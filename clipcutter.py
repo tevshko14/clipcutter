@@ -2321,10 +2321,10 @@ def main():
     window = webview.create_window(
         "ClipCutter",
         "http://127.0.0.1:5557",
-        width=960,
+        width=1120,
         height=840,
         resizable=True,
-        min_size=(540, 600),
+        min_size=(760, 600),
     )
 
     webview.start()
