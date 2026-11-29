@@ -1944,6 +1944,281 @@
     .btn-row { flex-direction: column; }
     .session-url { max-width: 200px; }
   }
+
+  /* ── Rough Cut Studio ── */
+  .app.rc-wide { max-width: 1060px; }
+  .rc-setup-card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    padding: 20px 22px;
+  }
+  .rc-field-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 14px;
+    margin-bottom: 14px;
+  }
+  @media (max-width: 720px) { .rc-field-grid { grid-template-columns: 1fr; } }
+  .rc-field-box {
+    background: var(--surface-2);
+    border: 1px dashed var(--border-hover);
+    border-radius: 10px;
+    padding: 14px;
+    transition: border-color .15s, background .15s;
+  }
+  .rc-field-box.active { border-color: var(--accent); background: var(--accent-glow); }
+  .rc-field-box.filled { border-style: solid; border-color: var(--green-border); }
+  .rc-field-label {
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--text-dim);
+    margin-bottom: 8px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }
+  .rc-path-row { display: flex; gap: 8px; align-items: center; }
+  .rc-path-row input {
+    flex: 1;
+    min-width: 0;
+    font-family: var(--mono);
+    font-size: 11.5px;
+    padding: 8px 10px;
+  }
+  .rc-script-paste {
+    width: 100%;
+    min-height: 84px;
+    margin-top: 8px;
+    font-family: var(--sans);
+    font-size: 12.5px;
+    padding: 9px 11px;
+    background: var(--input-bg);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    color: var(--text);
+    resize: vertical;
+  }
+  .rc-studio-bar {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 12px;
+    flex-wrap: wrap;
+    margin-bottom: 14px;
+  }
+  .rc-stats-row {
+    display: flex;
+    gap: 8px;
+    flex-wrap: wrap;
+    align-items: center;
+  }
+  .rc-pill {
+    font-family: var(--mono);
+    font-size: 11px;
+    padding: 4px 9px;
+    border-radius: 6px;
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    color: var(--text-dim);
+  }
+  .rc-pill.green { background: var(--green-dim); border-color: var(--green-border); color: var(--green); }
+  .rc-pill.yellow { background: var(--yellow-dim); border-color: var(--yellow-border); color: var(--yellow); }
+  .rc-pill.blue { background: var(--blue-dim); border-color: var(--blue-border); color: var(--blue); }
+  .rc-reorder-banner {
+    background: var(--yellow-dim);
+    border: 1px solid var(--yellow-border);
+    border-radius: 10px;
+    padding: 11px 14px;
+    margin-bottom: 14px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 12px;
+    flex-wrap: wrap;
+    font-size: 12.5px;
+  }
+  .rc-player-card {
+    position: sticky;
+    top: 10px;
+    z-index: 20;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 12px;
+    margin-bottom: 14px;
+    box-shadow: 0 12px 30px rgba(0, 0, 0, 0.45);
+  }
+  .rc-player-top {
+    display: grid;
+    grid-template-columns: 320px 1fr;
+    gap: 14px;
+    align-items: center;
+  }
+  @media (max-width: 780px) { .rc-player-top { grid-template-columns: 1fr; } }
+  .rc-video {
+    width: 100%;
+    aspect-ratio: 16 / 9;
+    background: #000;
+    border-radius: 8px;
+    display: block;
+  }
+  .rc-controls { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+  .rc-btn-row { display: flex; gap: 7px; flex-wrap: wrap; align-items: center; }
+  .rc-speed-btn {
+    font-family: var(--mono);
+    font-size: 11px;
+    padding: 5px 9px;
+    border-radius: 6px;
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    color: var(--text-dim);
+    cursor: pointer;
+  }
+  .rc-speed-btn.active {
+    background: var(--accent-glow);
+    border-color: var(--accent);
+    color: var(--text);
+  }
+  .rc-timeline-bar {
+    position: relative;
+    height: 18px;
+    background: var(--input-bg);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    overflow: hidden;
+    cursor: pointer;
+  }
+  .rc-tl-seg {
+    position: absolute;
+    top: 2px;
+    bottom: 2px;
+    background: rgba(34, 197, 94, 0.55);
+    border-radius: 2px;
+    pointer-events: none;
+  }
+  .rc-tl-seg.reordered { background: rgba(234, 179, 8, 0.65); }
+  .rc-tl-playhead {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    width: 2px;
+    background: var(--accent);
+    pointer-events: none;
+  }
+  .rc-tuning-row {
+    display: flex;
+    gap: 14px;
+    flex-wrap: wrap;
+    align-items: center;
+    padding-top: 8px;
+    border-top: 1px solid var(--border);
+    font-size: 11.5px;
+    color: var(--text-dim);
+  }
+  .rc-slider-grp { display: flex; align-items: center; gap: 6px; }
+  .rc-slider-grp input[type="range"] { width: 82px; accent-color: var(--accent); }
+  .rc-slider-val { font-family: var(--mono); color: var(--text); min-width: 40px; }
+  .rc-filter-bar {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+    margin-bottom: 10px;
+  }
+  .rc-units-list {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .rc-unit {
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+    padding: 9px 12px;
+    border-radius: 9px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-left: 3px solid var(--green);
+    transition: border-color .12s, background .12s, opacity .12s;
+  }
+  .rc-unit:hover { border-color: var(--border-hover); background: var(--surface-2); }
+  .rc-unit.playing { border-color: var(--accent); background: var(--accent-glow); }
+  .rc-unit.is-cut {
+    border-left-color: var(--yellow);
+    opacity: 0.62;
+    background: rgba(20, 20, 24, 0.65);
+  }
+  .rc-unit.is-cut.cat-pre_roll, .rc-unit.is-cut.cat-hallucination { border-left-color: var(--text-dimmer); opacity: 0.45; }
+  .rc-unit.is-cut.cat-manual { border-left-color: var(--red); }
+  .rc-unit-play {
+    flex-shrink: 0;
+    width: 26px;
+    height: 26px;
+    border-radius: 6px;
+    border: 1px solid var(--border);
+    background: var(--surface-2);
+    color: var(--text-dim);
+    cursor: pointer;
+    font-size: 11px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .rc-unit-play:hover { color: var(--text); border-color: var(--accent); }
+  .rc-unit-body { flex: 1; min-width: 0; cursor: pointer; }
+  .rc-unit-meta {
+    display: flex;
+    gap: 6px;
+    align-items: center;
+    flex-wrap: wrap;
+    margin-bottom: 3px;
+    font-family: var(--mono);
+    font-size: 10.5px;
+    color: var(--text-dim);
+  }
+  .rc-unit-text { font-size: 13px; line-height: 1.45; color: var(--text); }
+  .rc-unit.is-cut .rc-unit-text { text-decoration: line-through; color: var(--text-dim); }
+  .rc-tag {
+    font-family: var(--mono);
+    font-size: 10px;
+    padding: 1px 6px;
+    border-radius: 4px;
+    background: var(--surface-3);
+    color: var(--text-dim);
+  }
+  .rc-tag.script { background: var(--blue-dim); color: var(--blue); }
+  .rc-tag.cut { background: var(--yellow-dim); color: var(--yellow); }
+  .rc-tag.manual { background: var(--red-dim); color: var(--red); }
+  .rc-unit-toggle {
+    flex-shrink: 0;
+    font-family: var(--mono);
+    font-size: 11px;
+    padding: 5px 10px;
+    border-radius: 6px;
+    border: 1px solid var(--border);
+    background: var(--surface-2);
+    color: var(--text-dim);
+    cursor: pointer;
+  }
+  .rc-unit-toggle:hover { border-color: var(--border-hover); color: var(--text); }
+  .rc-unit.is-cut .rc-unit-toggle { border-color: var(--green-border); color: var(--green); }
+  .rc-export-bar {
+    background: var(--green-dim);
+    border: 1px solid var(--green-border);
+    border-radius: 10px;
+    padding: 10px 14px;
+    margin-bottom: 14px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+    font-size: 12px;
+  }
 </style>
 </head>
 <body>
@@ -1959,6 +2234,7 @@
       <div class="tabs">
         <button class="tab active" data-view="live" onclick="switchView('live')">Live</button>
         <button class="tab" data-view="clips" onclick="switchView('clips')">Clips</button>
+        <button class="tab" data-view="roughcut" onclick="switchView('roughcut')">Rough Cut</button>
         <button class="tab" data-view="snipcut" onclick="switchView('snipcut')">Convert</button>
         <button class="tab" data-view="history" onclick="switchView('history')">History</button>
       </div>
@@ -1988,6 +2264,58 @@
         <div class="empty-sub">End a show and Get Clips to see progress here</div>
       </div>
     </div>
+  </div>
+
+  <!-- ══ ROUGH CUT STUDIO VIEW ══ -->
+  <div class="view" id="view-roughcut">
+    <div id="rcHomeView">
+      <div class="conv-head">
+        <span class="conv-title">Rough Cut Studio</span>
+        <span class="conv-sub">Raw video + script &rarr; non-destructive DaVinci Resolve timeline (.fcpxml + .srt) &middot; $0 local</span>
+      </div>
+      <div class="rc-setup-card">
+        <div class="rc-field-grid">
+          <div class="rc-field-box" id="rcVideoDropBox">
+            <div class="rc-field-label">
+              <span>1. Raw Video <span style="color:var(--accent);">*</span></span>
+              <span style="font-weight:400;text-transform:none;">.mp4 / .mov / .mkv</span>
+            </div>
+            <div class="rc-path-row">
+              <input type="text" id="rcVideoPath" placeholder="/path/to/raw_video.mp4" oninput="rcRefreshFieldStyles()">
+              <button class="btn-ghost btn-sm" onclick="rcPickVideo()" style="flex:0 0 auto;">Browse</button>
+            </div>
+          </div>
+          <div class="rc-field-box" id="rcScriptDropBox">
+            <div class="rc-field-label">
+              <span>2. Written Script (Recommended)</span>
+              <span style="font-weight:400;text-transform:none;">.pdf / .txt / paste</span>
+            </div>
+            <div class="rc-path-row">
+              <input type="text" id="rcScriptPath" placeholder="/path/to/script.pdf (optional)" oninput="rcRefreshFieldStyles()">
+              <button class="btn-ghost btn-sm" onclick="rcPickScript()" style="flex:0 0 auto;">Browse</button>
+            </div>
+            <textarea id="rcScriptText" class="rc-script-paste" placeholder="Or paste your written script text here (improves retake &amp; paragraph detection)…"></textarea>
+          </div>
+        </div>
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;">
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:12px;color:var(--text-dim);">
+            <label for="rcAudioSyncMs" style="font-weight:600;color:var(--text);">Audio Sync:</label>
+            <select id="rcAudioSyncMs" style="font-size:12px;padding:7px 10px;border-radius:8px;background:var(--surface-2);border:1px solid var(--border);color:var(--text);">
+              <option value="300" selected>+300ms (+9f &middot; StreamYard)</option>
+              <option value="333">+333ms (+10f)</option>
+              <option value="267">+267ms (+8f)</option>
+              <option value="0">0ms (Already in sync)</option>
+            </select>
+            <span>Runs 100% locally on Apple Silicon GPU.</span>
+          </div>
+          <button class="btn-primary" id="rcStartBtn" onclick="rcCreateJob()" style="flex:0 0 auto;padding:11px 26px;font-size:13.5px;">
+            &#9986; Analyze &amp; Build Rough Cut
+          </button>
+        </div>
+      </div>
+      <div id="rcJobsList" style="margin-top:22px;"></div>
+    </div>
+    <div id="rcStudioView" style="display:none;"></div>
   </div>
 
   <!-- ══ CONVERT VIEW ══ -->
@@ -2188,11 +2516,15 @@ function shortUrl(url) {
 function switchView(name) {
   document.querySelectorAll('.tab').forEach(t => t.classList.toggle('active', t.dataset.view === name));
   document.querySelectorAll('.view').forEach(v => v.classList.toggle('active', v.id === 'view-' + name));
+  const appEl = document.querySelector('.app');
+  if (appEl) appEl.classList.toggle('rc-wide', name === 'roughcut');
 
   if (name !== 'clips') { const b = $('stepBar'); if (b) b.style.display = 'none'; }
   if (name === 'history') loadHistory();
   if (name === 'clips' && currentSessionId) loadSession(currentSessionId);
   if (name === 'snipcut') loadSnipcutJobs();
+  if (name === 'roughcut') loadRoughcutView();
+  if (name !== 'roughcut') rcPausePlayer();
   if (name === 'live') loadLiveTab();
   if (name !== 'live') stopLiveTimer();
 }
@@ -3953,6 +4285,703 @@ $('tsReminderModal').addEventListener('click', function(e) {
 });
 $('repullModal').addEventListener('click', function(e) {
   if (e.target === this) closeRepull();
+});
+
+// ══════════════════════════════════════════════════════════════
+// ── Rough Cut Studio (Script-Guided DaVinci Resolve Cutter) ──
+// ══════════════════════════════════════════════════════════════
+let rcCurrentJobId = null;
+let rcCurrentJob = null;
+let rcPollTimer = null;
+let rcFilter = 'all';
+let rcPlayMode = 'cut';       // 'cut' (skips cut regions) | 'raw'
+let rcPlaybackRate = 1.0;
+let rcActiveClipIdx = 0;
+let rcSliderTimer = null;
+
+function rcFmtTime(sec) {
+  sec = Math.max(0, Number(sec) || 0);
+  const h = Math.floor(sec / 3600);
+  const m = Math.floor((sec % 3600) / 60);
+  const s = Math.floor(sec % 60);
+  if (h > 0) return `${h}:${String(m).padStart(2,'0')}:${String(s).padStart(2,'0')}`;
+  return `${m}:${String(s).padStart(2,'0')}`;
+}
+
+function rcRefreshFieldStyles() {
+  const vb = $('rcVideoDropBox');
+  const sb = $('rcScriptDropBox');
+  if (vb) vb.classList.toggle('filled', !!($('rcVideoPath')?.value || '').trim());
+  if (sb) sb.classList.toggle('filled', !!($('rcScriptPath')?.value || '').trim() || !!($('rcScriptText')?.value || '').trim());
+}
+
+async function rcPickVideo() {
+  try {
+    const d = await api('POST', '/api/snipcut/pick-file');
+    if (d.error) { toast(d.error); return; }
+    if (d.cancelled || !d.path) return;
+    $('rcVideoPath').value = d.path;
+    rcRefreshFieldStyles();
+  } catch(e) { toast('Video picker failed'); }
+}
+
+async function rcPickScript() {
+  try {
+    const d = await api('POST', '/api/roughcut/pick-script');
+    if (d.error) { toast(d.error); return; }
+    if (d.cancelled || !d.path) return;
+    $('rcScriptPath').value = d.path;
+    rcRefreshFieldStyles();
+  } catch(e) { toast('Script picker failed'); }
+}
+
+async function rcCreateJob() {
+  const video_path = ($('rcVideoPath')?.value || '').trim();
+  const script_path = ($('rcScriptPath')?.value || '').trim();
+  const script_text = ($('rcScriptText')?.value || '').trim();
+  const audio_sync_ms = Number($('rcAudioSyncMs')?.value ?? 300);
+  if (!video_path) { toast('Select or paste a raw video path first'); return; }
+
+  const btn = $('rcStartBtn');
+  if (btn) btn.disabled = true;
+  try {
+    const d = await api('POST', '/api/roughcut/jobs', { video_path, script_path, script_text, audio_sync_ms });
+    if (d.error) { toast(d.error); return; }
+    $('rcVideoPath').value = '';
+    $('rcScriptPath').value = '';
+    $('rcScriptText').value = '';
+    rcRefreshFieldStyles();
+    rcOpenJob(d.job_id);
+  } catch(e) {
+    toast('Failed to start Rough Cut job');
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+function loadRoughcutView() {
+  if (rcCurrentJobId) {
+    rcLoadJobDetail(rcCurrentJobId);
+  } else {
+    rcShowHome();
+  }
+}
+
+function rcShowHome() {
+  rcPausePlayer();
+  rcCurrentJobId = null;
+  rcCurrentJob = null;
+  rcStopPolling();
+  const h = $('rcHomeView'), s = $('rcStudioView');
+  if (h) h.style.display = '';
+  if (s) { s.style.display = 'none'; s.innerHTML = ''; }
+  rcLoadJobsList();
+}
+
+function rcOpenJob(jobId) {
+  rcCurrentJobId = jobId;
+  rcFilter = 'all';
+  rcPlayMode = 'cut';
+  rcActiveClipIdx = 0;
+  const h = $('rcHomeView'), s = $('rcStudioView');
+  if (h) h.style.display = 'none';
+  if (s) s.style.display = '';
+  rcLoadJobDetail(jobId);
+}
+
+async function rcLoadJobsList() {
+  try {
+    const d = await api('GET', '/api/roughcut/jobs');
+    const list = $('rcJobsList');
+    if (!list) return;
+    const jobs = d.jobs || [];
+    if (!jobs.length) {
+      list.innerHTML = '<div class="empty" style="padding:28px 0;"><div class="empty-sub">No rough cuts yet — drop a raw video + script above to get started.</div></div>';
+      return;
+    }
+    let html = '<div class="section-label" style="margin-bottom:10px;">Recent Rough Cuts</div>';
+    jobs.forEach(j => {
+      const durInfo = j.raw_duration ? `${rcFmtTime(j.raw_duration)} &rarr; ${j.kept_duration ? rcFmtTime(j.kept_duration) : '…'}` : 'Queued';
+      const cutInfo = j.cut_pct ? ` &middot; -${j.cut_pct}% &middot; ${j.clip_count} clips` : '';
+      const badge = j.status === 'ready'
+        ? '<span class="clip-badge exported">Ready</span>'
+        : j.status === 'error'
+          ? '<span class="clip-badge error">Error</span>'
+          : `<span class="clip-badge transcribing">${esc(j.status)} ${Math.round(j.progress || 0)}%</span>`;
+      html += `
+        <div class="snipcut-job-card ${j.status === 'ready' ? 'done' : esc(j.status)}" style="cursor:pointer;" onclick="rcOpenJob('${j.id}')">
+          <div class="snipcut-job-header">
+            <div style="flex:1;min-width:0;">
+              <div class="snipcut-job-title">${esc(j.video_filename || 'Untitled')}</div>
+              <div class="snipcut-job-meta">${durInfo}${cutInfo}${j.has_script ? ' &middot; Script' : ''}${j.backend_used ? ' &middot; ' + esc(j.backend_used) : ''}</div>
+            </div>
+            <div style="display:flex;gap:8px;align-items:center;flex-shrink:0;" onclick="event.stopPropagation()">
+              ${j.fcpxml_path ? '<span class="rc-pill green">FCPXML</span>' : ''}
+              ${badge}
+              <button class="show-row-x" onclick="rcDeleteJob('${j.id}')" title="Delete">&#10005;</button>
+            </div>
+          </div>
+          ${j.status === 'error' ? `<div class="clip-error" style="margin-top:6px;">${esc(j.error_text || '').slice(0, 180)}</div>` : ''}
+        </div>`;
+    });
+    list.innerHTML = html;
+
+    const anyActive = jobs.some(j => !['ready', 'error'].includes(j.status));
+    if (anyActive && !rcCurrentJobId) rcStartPolling(() => rcLoadJobsList());
+    else if (!rcCurrentJobId) rcStopPolling();
+  } catch(e) {}
+}
+
+async function rcLoadJobDetail(jobId) {
+  try {
+    const job = await api('GET', `/api/roughcut/jobs/${jobId}`);
+    if (job.error) { toast(job.error); rcShowHome(); return; }
+    const prevStatus = rcCurrentJob ? rcCurrentJob.status : null;
+    rcCurrentJob = job;
+
+    if (job.status !== 'ready') {
+      rcRenderProcessing(job);
+      if (job.status !== 'error') {
+        rcStartPolling(() => rcLoadJobDetail(jobId));
+      } else {
+        rcStopPolling();
+      }
+    } else {
+      rcStopPolling();
+      if (prevStatus !== 'ready' || !$('rcVideoPlayer')) {
+        rcRenderStudio(job);
+      } else {
+        rcUpdateStudioStatsAndList();
+      }
+    }
+  } catch(e) { toast('Failed to load job'); }
+}
+
+function rcStartPolling(fn) {
+  rcStopPolling();
+  rcPollTimer = setInterval(fn, 1500);
+}
+
+function rcStopPolling() {
+  if (rcPollTimer) { clearInterval(rcPollTimer); rcPollTimer = null; }
+}
+
+function rcRenderProcessing(job) {
+  const container = $('rcStudioView');
+  if (!container) return;
+  const pct = Math.max(0, Math.min(100, Number(job.progress) || 0));
+  const stages = [
+    { key: 'probing', label: 'Probe' },
+    { key: 'cfr', label: 'CFR Check' },
+    { key: 'transcribing', label: 'Transcribe (Local)' },
+    { key: 'analyzing', label: 'Script Align' },
+    { key: 'ready', label: 'Ready' },
+  ];
+  const idx = Math.max(0, stages.findIndex(s => s.key === job.status));
+  let stepper = '<div class="snipcut-stepper">';
+  stages.forEach((st, i) => {
+    const cls = job.status === 'error' ? (i < idx ? 'done' : 'pending') : (i < idx ? 'done' : i === idx ? 'active' : 'pending');
+    stepper += `<div class="snipcut-step ${cls}"><div class="snipcut-step-dot">${i < idx ? '&#10003;' : i + 1}</div><div class="snipcut-step-label">${st.label}</div></div>`;
+    if (i < stages.length - 1) stepper += `<div class="snipcut-step-connector ${i < idx ? 'done' : ''}"></div>`;
+  });
+  stepper += '</div>';
+
+  container.innerHTML = `
+    <div class="rc-studio-bar">
+      <button class="btn-ghost btn-sm" onclick="rcShowHome()" style="flex:0 0 auto;">&larr; All Rough Cuts</button>
+      <div style="font-weight:600;font-size:15px;">${esc(job.video_filename || '')}</div>
+    </div>
+    <div class="snipcut-job-card ${job.status === 'error' ? 'error' : 'processing'}">
+      ${stepper}
+      ${job.status === 'error'
+        ? `<div class="clip-error" style="margin-top:12px;">${esc(job.error_text || 'Unknown error')}</div>
+           <div style="margin-top:12px;display:flex;gap:8px;">
+             <button class="btn-primary btn-sm" onclick="rcRetryJob('${job.id}')" style="flex:0 0 auto;">Retry</button>
+             <button class="btn-ghost btn-sm" onclick="rcDeleteJob('${job.id}')" style="flex:0 0 auto;">Delete</button>
+           </div>`
+        : `<div class="snipcut-progress-row" style="margin-top:14px;">
+             <div class="snipcut-progress-label">${Math.round(pct)}%</div>
+             <div class="snipcut-progress-bar"><div class="snipcut-progress-fill" style="width:${pct}%"></div></div>
+           </div>
+           <div style="font-size:12px;color:var(--text-dim);margin-top:8px;">${esc(job.status_message || 'Working…')}</div>`
+      }
+    </div>`;
+}
+
+function rcRenderStudio(job) {
+  const container = $('rcStudioView');
+  if (!container) return;
+  const st = job.settings || {};
+  const sugs = job.reorder_suggestions || [];
+
+  let reorderHtml = '';
+  if (sugs.length > 0) {
+    const s0 = sugs[0];
+    reorderHtml = `
+      <div class="rc-reorder-banner">
+        <div>
+          <strong style="color:var(--yellow);">&#8645; Out-of-order re-recording detected:</strong>
+          <span style="color:var(--text-dim);margin-left:4px;">${esc(s0.script_sents)} re-recorded at ${rcFmtTime(s0.time_start)} (&ldquo;${esc(s0.preview)}…&rdquo;)</span>
+        </div>
+        <label style="display:flex;align-items:center;gap:7px;cursor:pointer;font-weight:600;white-space:nowrap;">
+          <input type="checkbox" id="rcReorderToggle" ${st.reorder_to_script ? 'checked' : ''} onchange="rcOnSettingChange()">
+          Match Script Order
+        </label>
+      </div>`;
+  }
+
+  container.innerHTML = `
+    <div class="rc-studio-bar">
+      <div style="display:flex;align-items:center;gap:10px;min-width:0;">
+        <button class="btn-ghost btn-sm" onclick="rcShowHome()" style="flex:0 0 auto;">&larr; Back</button>
+        <div style="font-weight:600;font-size:15px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(job.video_filename || '')}</div>
+      </div>
+      <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+        <select id="rcExportMode" style="font-size:12px;padding:8px 10px;border-radius:8px;background:var(--surface-2);border:1px solid var(--border);color:var(--text);" title="2-Track puts kept clips on Track 1 and cut outtakes on Track 2 in real time so you can verify every cut in Resolve">
+          <option value="dual_track" selected>2-Track Safe Review (V1 Keep · V2 Cut)</option>
+          <option value="rippled">Rippled Jump Cuts (Gaps Closed)</option>
+        </select>
+        <button class="btn-primary btn-sm" id="rcExportBtn" onclick="rcExportResolve()" style="flex:0 0 auto;padding:9px 18px;">
+          &#127916; Export to DaVinci
+        </button>
+      </div>
+    </div>
+
+    <div id="rcExportBanner"></div>
+    ${reorderHtml}
+
+    <div class="rc-player-card">
+      <div class="rc-player-top">
+        <video id="rcVideoPlayer" class="rc-video" preload="metadata" playsinline
+               src="/api/roughcut/jobs/${job.id}/media"></video>
+        <div class="rc-controls">
+          <div class="rc-stats-row" id="rcStatsRow"></div>
+          <div class="rc-btn-row">
+            <button class="btn-primary btn-sm" id="rcPlayBtn" onclick="rcTogglePlay()" style="flex:0 0 auto;min-width:86px;">&#9654; Play</button>
+            <button class="rc-speed-btn ${rcPlayMode === 'cut' ? 'active' : ''}" id="rcModeCutBtn" onclick="rcSetPlayMode('cut')">Rough Cut</button>
+            <button class="rc-speed-btn ${rcPlayMode === 'raw' ? 'active' : ''}" id="rcModeRawBtn" onclick="rcSetPlayMode('raw')">Raw</button>
+            <span style="width:1px;height:16px;background:var(--border);margin:0 2px;"></span>
+            ${[1, 1.25, 1.5, 2].map(r => `<button class="rc-speed-btn ${rcPlaybackRate === r ? 'active' : ''}" data-rate="${r}" onclick="rcSetSpeed(${r})">${r}x</button>`).join('')}
+            <span id="rcTimeReadout" style="margin-left:auto;font-family:var(--mono);font-size:11.5px;color:var(--text-dim);">0:00</span>
+          </div>
+          <div class="rc-timeline-bar" id="rcTimelineBar" onclick="rcSeekFromBar(event)" title="Green = kept clips · Dark = cut regions · Click to seek"></div>
+        </div>
+      </div>
+
+      <div class="rc-tuning-row">
+        <div class="rc-slider-grp">
+          <span>Pre-pad</span>
+          <input type="range" id="rcPrePad" min="0" max="250" step="5" value="${st.pre_pad_ms ?? 85}" oninput="rcOnSliderInput()">
+          <span class="rc-slider-val" id="rcPrePadVal">${st.pre_pad_ms ?? 85}ms</span>
+        </div>
+        <div class="rc-slider-grp">
+          <span>Post-pad</span>
+          <input type="range" id="rcPostPad" min="0" max="250" step="5" value="${st.post_pad_ms ?? 90}" oninput="rcOnSliderInput()">
+          <span class="rc-slider-val" id="rcPostPadVal">${st.post_pad_ms ?? 90}ms</span>
+        </div>
+        <div class="rc-slider-grp">
+          <span>Cut pauses &ge;</span>
+          <input type="range" id="rcMinSil" min="350" max="1500" step="50" value="${st.min_silence_ms ?? 720}" oninput="rcOnSliderInput()">
+          <span class="rc-slider-val" id="rcMinSilVal">${((st.min_silence_ms ?? 720) / 1000).toFixed(2)}s</span>
+        </div>
+        <button class="btn-ghost btn-sm" onclick="rcResetAuto()" style="margin-left:auto;flex:0 0 auto;font-size:11px;padding:4px 10px;">Reset Auto Cuts</button>
+      </div>
+    </div>
+
+    <div class="rc-filter-bar">
+      <div class="rc-btn-row" id="rcFilterBtns"></div>
+      <span style="font-size:11.5px;color:var(--text-dim);">Click any line to toggle Keep / Cut &middot; Play icon jumps right to it</span>
+    </div>
+
+    <div class="rc-units-list" id="rcUnitsList"></div>
+  `;
+
+  rcWireVideoEvents();
+  rcUpdateStudioStatsAndList();
+}
+
+function rcWireVideoEvents() {
+  const v = $('rcVideoPlayer');
+  if (!v) return;
+  v.playbackRate = rcPlaybackRate;
+
+  v.addEventListener('play', () => {
+    const btn = $('rcPlayBtn');
+    if (btn) btn.innerHTML = '&#10074;&#10074; Pause';
+  });
+  v.addEventListener('pause', () => {
+    const btn = $('rcPlayBtn');
+    if (btn) btn.innerHTML = '&#9654; Play';
+  });
+  v.addEventListener('timeupdate', () => {
+    if (!rcCurrentJob || !rcCurrentJob.timeline) return;
+    const tl = rcCurrentJob.timeline;
+    const clips = tl.clips || [];
+    const t = v.currentTime;
+
+    if (rcPlayMode === 'cut' && clips.length > 0 && !v.paused) {
+      let cur = clips[rcActiveClipIdx];
+      // If playhead isn't inside cur, locate or jump to next clip
+      if (!cur || t < cur.src_start - 0.15 || t >= cur.src_end - 0.03) {
+        if (cur && t >= cur.src_end - 0.03) {
+          if (rcActiveClipIdx + 1 < clips.length) {
+            rcActiveClipIdx += 1;
+            v.currentTime = clips[rcActiveClipIdx].src_start;
+            return;
+          } else {
+            v.pause();
+            return;
+          }
+        }
+        const foundIdx = clips.findIndex(c => t >= c.src_start - 0.1 && t < c.src_end - 0.03);
+        if (foundIdx >= 0) {
+          rcActiveClipIdx = foundIdx;
+        } else {
+          const nextIdx = clips.findIndex(c => c.src_start > t);
+          if (nextIdx >= 0) {
+            rcActiveClipIdx = nextIdx;
+            v.currentTime = clips[nextIdx].src_start;
+            return;
+          } else {
+            v.pause();
+            return;
+          }
+        }
+      }
+    }
+
+    // Update playhead & time readout
+    const dur = tl.raw_duration || v.duration || 1;
+    const ph = $('rcPlayhead');
+    if (ph) ph.style.left = `${Math.min(100, (t / dur) * 100)}%`;
+    const rd = $('rcTimeReadout');
+    if (rd) {
+      let editedStr = '';
+      if (rcPlayMode === 'cut' && clips[rcActiveClipIdx]) {
+        const c = clips[rcActiveClipIdx];
+        const edT = c.tl_start + Math.max(0, t - c.src_start);
+        editedStr = `Cut ${rcFmtTime(edT)} / ${rcFmtTime(tl.kept_duration)} · `;
+      }
+      rd.textContent = `${editedStr}Raw ${rcFmtTime(t)}`;
+    }
+    rcHighlightPlayingUnit(t);
+  });
+}
+
+function rcHighlightPlayingUnit(t) {
+  if (!rcCurrentJob) return;
+  const units = rcCurrentJob.units || [];
+  let activeUid = -1;
+  for (let i = 0; i < units.length; i++) {
+    if (t >= units[i].start - 0.1 && t <= units[i].end + 0.15) {
+      activeUid = units[i].uid;
+      break;
+    }
+  }
+  document.querySelectorAll('.rc-unit.playing').forEach(el => {
+    if (Number(el.dataset.uid) !== activeUid) el.classList.remove('playing');
+  });
+  if (activeUid >= 0) {
+    const el = document.querySelector(`.rc-unit[data-uid="${activeUid}"]`);
+    if (el) el.classList.add('playing');
+  }
+}
+
+function rcTogglePlay() {
+  const v = $('rcVideoPlayer');
+  if (!v || !rcCurrentJob) return;
+  if (v.paused) {
+    const clips = (rcCurrentJob.timeline && rcCurrentJob.timeline.clips) || [];
+    if (rcPlayMode === 'cut' && clips.length > 0) {
+      const inside = clips.findIndex(c => v.currentTime >= c.src_start - 0.1 && v.currentTime < c.src_end - 0.05);
+      if (inside >= 0) {
+        rcActiveClipIdx = inside;
+      } else {
+        const next = clips.findIndex(c => c.src_start >= v.currentTime);
+        rcActiveClipIdx = next >= 0 ? next : 0;
+        v.currentTime = clips[rcActiveClipIdx].src_start;
+      }
+    }
+    v.playbackRate = rcPlaybackRate;
+    v.play().catch(() => {});
+  } else {
+    v.pause();
+  }
+}
+
+function rcPausePlayer() {
+  const v = $('rcVideoPlayer');
+  if (v && !v.paused) v.pause();
+}
+
+function rcSetPlayMode(mode) {
+  rcPlayMode = mode;
+  const mc = $('rcModeCutBtn'), mr = $('rcModeRawBtn');
+  if (mc) mc.classList.toggle('active', mode === 'cut');
+  if (mr) mr.classList.toggle('active', mode === 'raw');
+}
+
+function rcSetSpeed(rate) {
+  rcPlaybackRate = rate;
+  const v = $('rcVideoPlayer');
+  if (v) v.playbackRate = rate;
+  document.querySelectorAll('.rc-speed-btn[data-rate]').forEach(b => {
+    b.classList.toggle('active', Number(b.dataset.rate) === rate);
+  });
+}
+
+function rcSeekFromBar(e) {
+  const bar = $('rcTimelineBar');
+  const v = $('rcVideoPlayer');
+  if (!bar || !v || !rcCurrentJob || !rcCurrentJob.timeline) return;
+  const rect = bar.getBoundingClientRect();
+  const frac = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+  const rawT = frac * (rcCurrentJob.timeline.raw_duration || v.duration || 1);
+  const clips = rcCurrentJob.timeline.clips || [];
+  if (rcPlayMode === 'cut' && clips.length > 0) {
+    let idx = clips.findIndex(c => rawT >= c.src_start && rawT <= c.src_end);
+    if (idx < 0) idx = clips.findIndex(c => c.src_start >= rawT);
+    if (idx < 0) idx = clips.length - 1;
+    rcActiveClipIdx = idx;
+    v.currentTime = Math.max(clips[idx].src_start, Math.min(clips[idx].src_end - 0.05, rawT));
+  } else {
+    v.currentTime = rawT;
+  }
+}
+
+function rcPlayUnit(uid) {
+  if (!rcCurrentJob) return;
+  const u = (rcCurrentJob.units || []).find(x => x.uid === uid);
+  const v = $('rcVideoPlayer');
+  if (!u || !v) return;
+  if (u.keep) {
+    rcSetPlayMode('cut');
+    const clips = (rcCurrentJob.timeline && rcCurrentJob.timeline.clips) || [];
+    const ci = clips.findIndex(c => (c.unit_ids || []).includes(uid));
+    if (ci >= 0) rcActiveClipIdx = ci;
+  } else {
+    // Auditioning a cut unit plays in raw mode so you can hear why it was cut
+    rcSetPlayMode('raw');
+  }
+  v.currentTime = Math.max(0, u.start - 0.08);
+  v.playbackRate = rcPlaybackRate;
+  v.play().catch(() => {});
+}
+
+function rcOnSliderInput() {
+  const pre = $('rcPrePad'), post = $('rcPostPad'), sil = $('rcMinSil');
+  if (pre) $('rcPrePadVal').textContent = `${pre.value}ms`;
+  if (post) $('rcPostPadVal').textContent = `${post.value}ms`;
+  if (sil) $('rcMinSilVal').textContent = `${(Number(sil.value) / 1000).toFixed(2)}s`;
+  clearTimeout(rcSliderTimer);
+  rcSliderTimer = setTimeout(() => rcOnSettingChange(), 220);
+}
+
+async function rcOnSettingChange() {
+  if (!rcCurrentJobId) return;
+  const settings = {
+    pre_pad_ms: Number($('rcPrePad')?.value ?? 85),
+    post_pad_ms: Number($('rcPostPad')?.value ?? 90),
+    min_silence_ms: Number($('rcMinSil')?.value ?? 720),
+  };
+  const rt = $('rcReorderToggle');
+  if (rt) settings.reorder_to_script = !!rt.checked;
+  const d = await api('PUT', `/api/roughcut/jobs/${rcCurrentJobId}/edits`, { settings });
+  if (d.error) { toast(d.error); return; }
+  rcCurrentJob.settings = d.settings;
+  rcCurrentJob.timeline = d.timeline;
+  rcCurrentJob.units = d.units;
+  rcUpdateStudioStatsAndList();
+}
+
+async function rcToggleUnit(uid) {
+  if (!rcCurrentJob || !rcCurrentJobId) return;
+  const u = (rcCurrentJob.units || []).find(x => x.uid === uid);
+  if (!u) return;
+  const nextKeep = !u.keep;
+  const d = await api('PUT', `/api/roughcut/jobs/${rcCurrentJobId}/edits`, {
+    unit_updates: { [uid]: nextKeep }
+  });
+  if (d.error) { toast(d.error); return; }
+  rcCurrentJob.timeline = d.timeline;
+  rcCurrentJob.units = d.units;
+  rcUpdateStudioStatsAndList();
+}
+
+async function rcResetAuto() {
+  if (!rcCurrentJobId) return;
+  const d = await api('POST', `/api/roughcut/jobs/${rcCurrentJobId}/reset`);
+  if (d.error) { toast(d.error); return; }
+  rcCurrentJob.settings = d.settings;
+  rcCurrentJob.timeline = d.timeline;
+  rcCurrentJob.units = d.units;
+  rcRenderStudio(rcCurrentJob);
+  toast('Reset to automatic cuts');
+}
+
+async function rcExportResolve() {
+  if (!rcCurrentJobId) return;
+  const btn = $('rcExportBtn');
+  if (btn) btn.disabled = true;
+  const mode = $('rcExportMode')?.value || 'dual_track';
+  try {
+    const d = await api('POST', `/api/roughcut/jobs/${rcCurrentJobId}/export`, { mode });
+    if (d.error) { toast(d.error); return; }
+    rcCurrentJob.fcpxml_path = d.fcpxml_path;
+    rcCurrentJob.srt_path = d.srt_path;
+    rcRenderExportBanner();
+    const lbl = mode === 'dual_track' ? '2-Track Review timeline' : 'Rippled jump-cut timeline';
+    toast(`Exported ${lbl} (.fcpxml + .srt)!`);
+  } catch(e) {
+    toast('Export failed');
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+function rcRenderExportBanner() {
+  const b = $('rcExportBanner');
+  if (!b || !rcCurrentJob) return;
+  if (!rcCurrentJob.fcpxml_path) { b.innerHTML = ''; return; }
+  const fname = rcCurrentJob.fcpxml_path.split('/').pop();
+  const safePath = rcCurrentJob.fcpxml_path.replace(/'/g, "\\'");
+  b.innerHTML = `
+    <div class="rc-export-bar">
+      <div>
+        <strong style="color:var(--green);">&#10003; DaVinci Resolve Timeline Ready:</strong>
+        <span style="font-family:var(--mono);font-size:11.5px;margin-left:6px;">${esc(fname)}</span>
+        <span style="color:var(--text-dim);margin-left:6px;">(File &rarr; Import &rarr; Timeline in Resolve)</span>
+      </div>
+      <button class="btn-ghost btn-sm" onclick="snipcutRevealFile('${safePath}')" style="flex:0 0 auto;">&#128193; Reveal in Finder</button>
+    </div>`;
+}
+
+function rcSetFilter(f) {
+  rcFilter = f;
+  rcUpdateStudioStatsAndList();
+}
+
+function rcUpdateStudioStatsAndList() {
+  if (!rcCurrentJob) return;
+  const tl = rcCurrentJob.timeline || {};
+  const units = rcCurrentJob.units || [];
+  rcRenderExportBanner();
+
+  // Stats pills
+  const sr = $('rcStatsRow');
+  if (sr) {
+    sr.innerHTML = `
+      <span class="rc-pill">Raw ${rcFmtTime(tl.raw_duration)}</span>
+      <span class="rc-pill green">Cut ${rcFmtTime(tl.kept_duration)} (-${tl.cut_pct || 0}%)</span>
+      <span class="rc-pill">${tl.clip_count || 0} clips</span>
+      ${rcCurrentJob.has_script ? '<span class="rc-pill blue">Script-Aligned</span>' : ''}
+      ${rcCurrentJob.backend_used ? `<span class="rc-pill">${esc(rcCurrentJob.backend_used)}</span>` : ''}
+    `;
+  }
+
+  // Timeline cut bar
+  const bar = $('rcTimelineBar');
+  if (bar && tl.raw_duration > 0) {
+    let segsHtml = '';
+    (tl.clips || []).forEach(c => {
+      const left = (c.src_start / tl.raw_duration) * 100;
+      const width = Math.max(0.25, ((c.src_end - c.src_start) / tl.raw_duration) * 100);
+      segsHtml += `<div class="rc-tl-seg ${c.reordered ? 'reordered' : ''}" style="left:${left.toFixed(3)}%;width:${width.toFixed(3)}%;"></div>`;
+    });
+    segsHtml += '<div class="rc-tl-playhead" id="rcPlayhead" style="left:0%;"></div>';
+    bar.innerHTML = segsHtml;
+  }
+
+  // Filter counts
+  const keptCnt = units.filter(u => u.keep).length;
+  const cutCnt = units.length - keptCnt;
+  const retakeCnt = units.filter(u => !u.keep && ['retake', 'para_retake', 'stumble'].includes(u.cut_category)).length;
+  const fb = $('rcFilterBtns');
+  if (fb) {
+    const pills = [
+      ['all', `All (${units.length})`],
+      ['kept', `Kept (${keptCnt})`],
+      ['cut', `Cut (${cutCnt})`],
+      ['retakes', `Retakes (${retakeCnt})`],
+    ];
+    fb.innerHTML = pills.map(([k, lbl]) =>
+      `<button class="rc-speed-btn ${rcFilter === k ? 'active' : ''}" onclick="rcSetFilter('${k}')">${lbl}</button>`
+    ).join('');
+  }
+
+  // Filtered transcript units
+  const list = $('rcUnitsList');
+  if (!list) return;
+  const shown = units.filter(u => {
+    if (rcFilter === 'kept') return u.keep;
+    if (rcFilter === 'cut') return !u.keep;
+    if (rcFilter === 'retakes') return !u.keep && ['retake', 'para_retake', 'stumble'].includes(u.cut_category);
+    return true;
+  });
+
+  const catLabels = {
+    pre_roll: 'Pre-roll',
+    para_retake: 'Paragraph Retake',
+    retake: 'Retake',
+    stumble: 'Stumble',
+    hallucination: 'Noise',
+    manual: 'Manual Cut',
+  };
+
+  let html = '';
+  shown.forEach(u => {
+    const isCut = !u.keep;
+    const cat = u.cut_category || '';
+    const scriptBadge = (u.sid !== null && u.sid !== undefined)
+      ? `<span class="rc-tag script">S${u.sid + 1}</span>`
+      : '<span class="rc-tag">Ad-lib</span>';
+    const cutBadge = isCut
+      ? `<span class="rc-tag ${cat === 'manual' ? 'manual' : 'cut'}" title="${esc(u.cut_reason || '')}">${esc(catLabels[cat] || 'Cut')}</span>`
+      : '';
+    html += `
+      <div class="rc-unit ${isCut ? 'is-cut cat-' + esc(cat) : ''}" data-uid="${u.uid}">
+        <button class="rc-unit-play" onclick="rcPlayUnit(${u.uid})" title="Play from ${rcFmtTime(u.start)}">&#9654;</button>
+        <div class="rc-unit-body" onclick="rcToggleUnit(${u.uid})">
+          <div class="rc-unit-meta">
+            <span>${rcFmtTime(u.start)} &ndash; ${rcFmtTime(u.end)}</span>
+            ${scriptBadge}
+            ${cutBadge}
+            ${isCut && u.cut_reason ? `<span style="color:var(--text-dimmer);font-family:var(--sans);">${esc(u.cut_reason)}</span>` : ''}
+          </div>
+          <div class="rc-unit-text">${esc(u.text)}</div>
+        </div>
+        <button class="rc-unit-toggle" onclick="rcToggleUnit(${u.uid})">${isCut ? 'Restore' : 'Cut'}</button>
+      </div>`;
+  });
+  list.innerHTML = html || '<div class="empty" style="padding:24px 0;"><div class="empty-sub">No lines match this filter.</div></div>';
+}
+
+async function rcRetryJob(jobId) {
+  await api('POST', `/api/roughcut/jobs/${jobId}/retry`);
+  rcLoadJobDetail(jobId);
+}
+
+async function rcDeleteJob(jobId) {
+  await api('DELETE', `/api/roughcut/jobs/${jobId}`);
+  if (rcCurrentJobId === jobId) rcShowHome();
+  else rcLoadJobsList();
+}
+
+// Drag-and-drop wiring for Rough Cut video & script boxes
+document.addEventListener('DOMContentLoaded', () => {
+  [['rcVideoDropBox', 'rcVideoPath'], ['rcScriptDropBox', 'rcScriptPath']].forEach(([boxId, inputId]) => {
+    const box = $(boxId);
+    if (!box) return;
+    ['dragenter', 'dragover'].forEach(ev => box.addEventListener(ev, e => { e.preventDefault(); e.stopPropagation(); box.classList.add('active'); }));
+    ['dragleave', 'drop'].forEach(ev => box.addEventListener(ev, e => { e.preventDefault(); e.stopPropagation(); box.classList.remove('active'); }));
+    box.addEventListener('drop', e => {
+      const f = e.dataTransfer && e.dataTransfer.files[0];
+      if (f && f.path) {
+        $(inputId).value = f.path;
+        rcRefreshFieldStyles();
+      }
+    });
+  });
 });
 </script>
 </body>

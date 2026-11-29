@@ -95,12 +95,14 @@ from cc_config import (
 from cc_db import (
     get_db, with_db, init_db, row_to_dict, rows_to_list,
     get_session_output_dir, snipcut_update as _snipcut_update,
+    roughcut_update as _roughcut_update,
 )
 from cc_helpers import (
     sanitize_note, resolve_user_path,
     seconds_to_hms,
 )
 from cc_log import log
+import cc_roughcut as rc
 
 app = Flask(__name__)
 
@@ -716,7 +718,7 @@ def snipcut_process(job_id: str):
 @app.route("/")
 def index():
     # Read from file on each request so HTML/JS/CSS changes are live without restart
-    for candidate in [Path.cwd() / "index.html", APP_DIR / "index.html"]:
+    for candidate in [Path(__file__).resolve().parent / "index.html", Path.cwd() / "index.html", APP_DIR / "index.html"]:
         if candidate.exists():
             return candidate.read_text()
     return "index.html not found", 404
@@ -1825,6 +1827,457 @@ def api_snipcut_pending_file():
     return jsonify({"path": None})
 
 
+# ---------- Rough Cut Studio (Script-Guided Non-Destructive Resolve Export) ----------
+
+ROUGHCUT_CACHE_DIR = APP_DIR / "roughcut"
+ROUGHCUT_CACHE_DIR.mkdir(exist_ok=True)
+_rc_energy_cache: dict[str, tuple] = {}  # job_id -> (db_array, thresh_db)
+
+
+def _rc_get_energy(job_id: str, wav_path: str):
+    """Cached 10ms RMS dB envelope so live UI slider/toggle edits recompute in <20ms."""
+    if job_id in _rc_energy_cache:
+        return _rc_energy_cache[job_id]
+    if wav_path and os.path.exists(wav_path):
+        info = rc.load_audio_and_energy(wav_path)
+        _rc_energy_cache[job_id] = (info["db"], info["thresh_db"])
+        return _rc_energy_cache[job_id]
+    return None, -36.0
+
+
+def roughcut_process(job_id: str):
+    """Background worker: probe -> optional CFR -> chunked GPU Whisper -> script align -> timeline."""
+    with with_db() as conn:
+        job = row_to_dict(conn.execute("SELECT * FROM roughcut_jobs WHERE id = ?", (job_id,)).fetchone())
+    if not job:
+        return
+
+    video_path = job["video_path"]
+    script_path = (job.get("script_path") or "").strip()
+    script_text = job.get("script_text") or ""
+    work_dir = ROUGHCUT_CACHE_DIR / job_id
+    work_dir.mkdir(parents=True, exist_ok=True)
+    wav_path = str(work_dir / "audio_16k.wav")
+
+    try:
+        # 1. Probe
+        _roughcut_update(job_id, status="probing", progress=5.0, status_message="Probing video metadata…", error_text="")
+        info = rc.probe_video(video_path)
+        _roughcut_update(job_id, video_info_json=json.dumps(info))
+
+        # 2. CFR & Audio Sync (only re-encode video if VFR; lossless -c:v copy if only shifting audio sync!)
+        settings = dict(rc.DEFAULT_SETTINGS)
+        if job.get("settings_json"):
+            try:
+                settings.update(json.loads(job["settings_json"]))
+            except Exception:
+                pass
+        audio_sync_ms = int(settings.get("audio_sync_ms", 0) or 0)
+
+        if info["is_vfr"] or audio_sync_ms != 0:
+            step_lbl = (
+                f"Converting VFR & shifting audio {audio_sync_ms:+d}ms…"
+                if (info["is_vfr"] and audio_sync_ms)
+                else ("Converting VFR to constant frame rate…" if info["is_vfr"]
+                      else f"Syncing audio ({audio_sync_ms:+d}ms, lossless video copy)…")
+            )
+            _roughcut_update(job_id, status="cfr", progress=10.0, status_message=step_lbl)
+            cfr_path, info = rc.ensure_cfr(
+                video_path, info,
+                audio_sync_ms=audio_sync_ms,
+                progress_cb=lambda pct: _roughcut_update(job_id, progress=round(10.0 + 0.20 * pct, 1)),
+            )
+        else:
+            cfr_path = video_path
+        _roughcut_update(job_id, cfr_path=cfr_path, video_info_json=json.dumps(info))
+
+        # 3. Extract script text if file path provided
+        if script_path and not script_text.strip():
+            script_text = rc.extract_script_from_file(script_path)
+            _roughcut_update(job_id, script_text=script_text)
+
+        # 4. Extract 16kHz audio + adaptive silence chunking
+        _roughcut_update(job_id, status="transcribing", progress=30.0, status_message="Extracting audio & detecting speech chunks…")
+        rc.extract_audio_16k(cfr_path, wav_path)
+        audio_info = rc.load_audio_and_energy(wav_path)
+        _rc_energy_cache[job_id] = (audio_info["db"], audio_info["thresh_db"])
+        chunks = rc.segment_utterances(audio_info)
+        _roughcut_update(job_id, wav_path=wav_path, progress=35.0,
+                         status_message=f"Found {len(chunks)} speech chunks — starting local transcription…")
+
+        # 5. Transcribe chunks locally (mlx-whisper GPU -> faster-whisper fallback)
+        model_size = load_config().get("whisper_model", "small") or "small"
+        prompt_vocab = rc.extract_prompt_vocab(script_text)
+        chunks, backend_used = rc.transcribe_chunks(
+            audio_info, chunks,
+            model_size=model_size,
+            initial_prompt=prompt_vocab,
+            progress_cb=lambda pct, msg: _roughcut_update(
+                job_id, progress=round(35.0 + 0.55 * pct, 1), status_message=msg
+            ),
+        )
+
+        # 6. Script-guided 3-layer take selection + initial timeline build
+        _roughcut_update(job_id, status="analyzing", progress=92.0, status_message="Aligning takes against script…")
+        analysis = rc.analyze_roughcut(chunks, audio_info, script_text=script_text)
+
+        settings = dict(rc.DEFAULT_SETTINGS)
+        if job.get("settings_json"):
+            try:
+                settings.update(json.loads(job["settings_json"]))
+            except Exception:
+                pass
+
+        timeline = rc.build_timeline(
+            analysis["units"],
+            audio_info["db"],
+            analysis["energy_thresh_db"],
+            info["duration"],
+            fps_num=info["fps_num"],
+            fps_den=info["fps_den"],
+            pre_pad_ms=int(settings["pre_pad_ms"]),
+            post_pad_ms=int(settings["post_pad_ms"]),
+            min_silence_ms=int(settings["min_silence_ms"]),
+            reorder_suggestions=analysis.get("reorder_suggestions"),
+            reorder_to_script=bool(settings.get("reorder_to_script", False)),
+        )
+
+        _roughcut_update(
+            job_id,
+            status="ready",
+            progress=100.0,
+            status_message="Ready for review",
+            backend_used=backend_used,
+            settings_json=json.dumps(settings),
+            analysis_json=json.dumps(analysis),
+            timeline_json=json.dumps(timeline),
+        )
+        log.info("RoughCut %s ready (%s): %.1fs -> %.1fs (-%.1f%%, %d clips)",
+                 job_id, backend_used, timeline["raw_duration"],
+                 timeline["kept_duration"], timeline["cut_pct"], timeline["clip_count"])
+    except Exception as e:
+        log.exception("RoughCut %s failed", job_id)
+        _roughcut_update(job_id, status="error", error_text=str(e)[:400], status_message="Failed")
+
+
+@app.route("/api/roughcut/jobs", methods=["POST"])
+def api_roughcut_create():
+    data = request.json or {}
+    raw_video = (data.get("video_path") or "").strip()
+    if not raw_video:
+        return jsonify({"error": "video_path is required"}), 400
+    try:
+        resolved_video = resolve_user_path(raw_video)
+    except FileNotFoundError as e:
+        return jsonify({"error": f"Video not found: {e}"}), 400
+
+    video_path = str(resolved_video)
+    if not video_path.lower().endswith(SUPPORTED_VIDEO_EXTS):
+        return jsonify({"error": f"Unsupported video format. Accepted: {', '.join(SUPPORTED_VIDEO_EXTS)}"}), 400
+
+    raw_script_path = (data.get("script_path") or "").strip()
+    script_path = ""
+    if raw_script_path:
+        try:
+            script_path = str(resolve_user_path(raw_script_path))
+        except FileNotFoundError as e:
+            return jsonify({"error": f"Script file not found: {e}"}), 400
+
+    script_text = (data.get("script_text") or "").strip()
+    settings = dict(rc.DEFAULT_SETTINGS)
+    if "audio_sync_ms" in data:
+        try:
+            settings["audio_sync_ms"] = max(-2000, min(2000, int(data["audio_sync_ms"])))
+        except (ValueError, TypeError):
+            pass
+    job_id = uuid.uuid4().hex[:12]
+
+    with with_db() as conn:
+        conn.execute(
+            "INSERT INTO roughcut_jobs (id, video_path, video_filename, script_path, script_text, status, settings_json) "
+            "VALUES (?, ?, ?, ?, ?, 'queued', ?)",
+            (job_id, video_path, resolved_video.name, script_path, script_text, json.dumps(settings)),
+        )
+        conn.commit()
+
+    threading.Thread(target=roughcut_process, args=(job_id,), daemon=True).start()
+    return jsonify({"ok": True, "job_id": job_id})
+
+
+@app.route("/api/roughcut/jobs", methods=["GET"])
+def api_roughcut_list():
+    with with_db() as conn:
+        rows = rows_to_list(conn.execute(
+            "SELECT id, video_filename, script_path, status, progress, status_message, error_text, "
+            "backend_used, fcpxml_path, srt_path, video_info_json, timeline_json, created_at "
+            "FROM roughcut_jobs ORDER BY created_at DESC LIMIT 20"
+        ).fetchall())
+    jobs = []
+    for r in rows:
+        tl = {}
+        vi = {}
+        try:
+            tl = json.loads(r.pop("timeline_json") or "{}")
+        except Exception:
+            pass
+        try:
+            vi = json.loads(r.pop("video_info_json") or "{}")
+        except Exception:
+            pass
+        r["raw_duration"] = tl.get("raw_duration") or vi.get("duration") or 0
+        r["kept_duration"] = tl.get("kept_duration") or 0
+        r["cut_pct"] = tl.get("cut_pct") or 0
+        r["clip_count"] = tl.get("clip_count") or 0
+        r["is_vfr"] = vi.get("is_vfr", False)
+        r["has_script"] = bool(r.get("script_path"))
+        jobs.append(r)
+    return jsonify({"jobs": jobs})
+
+
+@app.route("/api/roughcut/jobs/<job_id>", methods=["GET"])
+def api_roughcut_get(job_id):
+    with with_db() as conn:
+        job = row_to_dict(conn.execute("SELECT * FROM roughcut_jobs WHERE id = ?", (job_id,)).fetchone())
+    if not job:
+        return jsonify({"error": "Rough cut job not found"}), 404
+
+    def _loads(s, default):
+        try:
+            return json.loads(s) if s else default
+        except Exception:
+            return default
+
+    analysis = _loads(job.pop("analysis_json", ""), {})
+    timeline = _loads(job.pop("timeline_json", ""), {})
+    video_info = _loads(job.pop("video_info_json", ""), {})
+    settings = {**rc.DEFAULT_SETTINGS, **_loads(job.pop("settings_json", ""), {})}
+    # Don't send raw script_text blob unless needed; send script_preview & has_script
+    script_text = job.pop("script_text", "") or ""
+    job["has_script"] = bool(script_text.strip()) or bool(analysis.get("has_script"))
+    job["video_info"] = video_info
+    job["settings"] = settings
+    job["units"] = analysis.get("units", [])
+    job["reorder_suggestions"] = analysis.get("reorder_suggestions", [])
+    job["script_sentence_count"] = analysis.get("script_sentence_count", 0)
+    job["timeline"] = timeline
+    return jsonify(job)
+
+
+@app.route("/api/roughcut/jobs/<job_id>/edits", methods=["PUT"])
+def api_roughcut_edits(job_id):
+    """Apply unit keep/cut toggles or timing/reorder slider changes and recompute timeline."""
+    data = request.json or {}
+    with with_db() as conn:
+        job = row_to_dict(conn.execute("SELECT * FROM roughcut_jobs WHERE id = ?", (job_id,)).fetchone())
+    if not job:
+        return jsonify({"error": "Job not found"}), 404
+    if job["status"] != "ready":
+        return jsonify({"error": "Job is not ready for editing yet"}), 400
+
+    analysis = json.loads(job["analysis_json"] or "{}")
+    video_info = json.loads(job["video_info_json"] or "{}")
+    settings = {**rc.DEFAULT_SETTINGS, **json.loads(job["settings_json"] or "{}")}
+    units = analysis.get("units", [])
+    uid_map = {u["uid"]: u for u in units}
+
+    # Unit keep/cut updates: {uid: bool} or list of {uid, keep}
+    unit_updates = data.get("unit_updates")
+    if isinstance(unit_updates, dict):
+        for k, val in unit_updates.items():
+            u = uid_map.get(int(k))
+            if u is not None:
+                u["keep"] = bool(val)
+                if not u["keep"] and not u.get("cut_category"):
+                    u["cut_category"] = "manual"
+                    u["cut_reason"] = "Manually cut"
+                elif u["keep"] and u.get("cut_category") == "manual":
+                    u["cut_category"] = ""
+                    u["cut_reason"] = ""
+    elif isinstance(unit_updates, list):
+        for item in unit_updates:
+            u = uid_map.get(int(item["uid"]))
+            if u is not None:
+                u["keep"] = bool(item["keep"])
+                if not u["keep"] and not u.get("cut_category"):
+                    u["cut_category"] = "manual"
+                    u["cut_reason"] = "Manually cut"
+                elif u["keep"] and u.get("cut_category") == "manual":
+                    u["cut_category"] = ""
+                    u["cut_reason"] = ""
+
+    # Slider / settings updates
+    new_settings = data.get("settings") or {}
+    for key in ("pre_pad_ms", "post_pad_ms", "min_silence_ms"):
+        if key in new_settings:
+            settings[key] = max(0, min(2000, int(new_settings[key])))
+    if "reorder_to_script" in new_settings:
+        settings["reorder_to_script"] = bool(new_settings["reorder_to_script"])
+
+    db_arr, thresh_db = _rc_get_energy(job_id, job.get("wav_path", ""))
+    timeline = rc.build_timeline(
+        units,
+        db_arr,
+        analysis.get("energy_thresh_db", thresh_db),
+        float(video_info.get("duration", 0)),
+        fps_num=int(video_info.get("fps_num", 30)),
+        fps_den=int(video_info.get("fps_den", 1)),
+        pre_pad_ms=int(settings["pre_pad_ms"]),
+        post_pad_ms=int(settings["post_pad_ms"]),
+        min_silence_ms=int(settings["min_silence_ms"]),
+        reorder_suggestions=analysis.get("reorder_suggestions"),
+        reorder_to_script=bool(settings.get("reorder_to_script", False)),
+    )
+
+    _roughcut_update(
+        job_id,
+        analysis_json=json.dumps(analysis),
+        settings_json=json.dumps(settings),
+        timeline_json=json.dumps(timeline),
+    )
+    return jsonify({"ok": True, "settings": settings, "timeline": timeline, "units": units})
+
+
+@app.route("/api/roughcut/jobs/<job_id>/reset", methods=["POST"])
+def api_roughcut_reset(job_id):
+    """Reset all manual keep/cut overrides back to auto-detected state."""
+    with with_db() as conn:
+        job = row_to_dict(conn.execute("SELECT * FROM roughcut_jobs WHERE id = ?", (job_id,)).fetchone())
+    if not job:
+        return jsonify({"error": "Job not found"}), 404
+    analysis = json.loads(job["analysis_json"] or "{}")
+    video_info = json.loads(job["video_info_json"] or "{}")
+    settings = dict(rc.DEFAULT_SETTINGS)
+    units = analysis.get("units", [])
+    for u in units:
+        u["keep"] = bool(u.get("auto_keep", True))
+        if u["cut_category"] == "manual":
+            u["cut_category"] = ""
+            u["cut_reason"] = ""
+
+    db_arr, thresh_db = _rc_get_energy(job_id, job.get("wav_path", ""))
+    timeline = rc.build_timeline(
+        units,
+        db_arr,
+        analysis.get("energy_thresh_db", thresh_db),
+        float(video_info.get("duration", 0)),
+        fps_num=int(video_info.get("fps_num", 30)),
+        fps_den=int(video_info.get("fps_den", 1)),
+        pre_pad_ms=int(settings["pre_pad_ms"]),
+        post_pad_ms=int(settings["post_pad_ms"]),
+        min_silence_ms=int(settings["min_silence_ms"]),
+        reorder_suggestions=analysis.get("reorder_suggestions"),
+        reorder_to_script=False,
+    )
+    _roughcut_update(
+        job_id,
+        analysis_json=json.dumps(analysis),
+        settings_json=json.dumps(settings),
+        timeline_json=json.dumps(timeline),
+    )
+    return jsonify({"ok": True, "settings": settings, "timeline": timeline, "units": units})
+
+
+@app.route("/api/roughcut/jobs/<job_id>/export", methods=["POST"])
+def api_roughcut_export(job_id):
+    """Export DaVinci Resolve .fcpxml (dual_track or rippled) + synced .srt right next to the raw video."""
+    data = request.json or {}
+    mode = data.get("mode", "dual_track")
+    if mode not in ("dual_track", "rippled"):
+        mode = "dual_track"
+
+    with with_db() as conn:
+        job = row_to_dict(conn.execute("SELECT * FROM roughcut_jobs WHERE id = ?", (job_id,)).fetchone())
+    if not job:
+        return jsonify({"error": "Job not found"}), 404
+    if job["status"] != "ready":
+        return jsonify({"error": "Job is not ready to export"}), 400
+
+    analysis = json.loads(job["analysis_json"] or "{}")
+    timeline = json.loads(job["timeline_json"] or "{}")
+    video_info = json.loads(job["video_info_json"] or "{}")
+    src_video = job.get("cfr_path") or job["video_path"]
+    if not os.path.exists(src_video):
+        return jsonify({"error": f"Source video missing on disk: {src_video}"}), 400
+
+    out_dir = Path(data.get("output_dir") or Path(src_video).parent)
+    stem = Path(job["video_path"]).stem
+    suffix = "_roughcut_2track.fcpxml" if mode == "dual_track" else "_roughcut.fcpxml"
+    fcpxml_path = str(out_dir / f"{stem}{suffix}")
+    srt_path = str(out_dir / f"{stem}_roughcut.srt")
+
+    rc.export_fcpxml(
+        src_video, video_info, timeline, fcpxml_path,
+        mode=mode, units=analysis.get("units", []),
+    )
+    rc.export_srt(analysis.get("units", []), timeline, srt_path)
+    _roughcut_update(job_id, fcpxml_path=fcpxml_path, srt_path=srt_path)
+
+    return jsonify({
+        "ok": True,
+        "mode": mode,
+        "fcpxml_path": fcpxml_path,
+        "srt_path": srt_path,
+        "clip_count": timeline.get("clip_count", 0),
+        "kept_duration": timeline.get("kept_duration", 0),
+        "cut_duration": timeline.get("cut_duration", 0),
+        "cut_pct": timeline.get("cut_pct", 0),
+    })
+
+
+@app.route("/api/roughcut/jobs/<job_id>/retry", methods=["POST"])
+def api_roughcut_retry(job_id):
+    with with_db() as conn:
+        job = row_to_dict(conn.execute("SELECT id, status FROM roughcut_jobs WHERE id = ?", (job_id,)).fetchone())
+    if not job:
+        return jsonify({"error": "Job not found"}), 404
+    _roughcut_update(job_id, status="queued", progress=0.0, error_text="", status_message="Queued…")
+    threading.Thread(target=roughcut_process, args=(job_id,), daemon=True).start()
+    return jsonify({"ok": True})
+
+
+@app.route("/api/roughcut/jobs/<job_id>", methods=["DELETE"])
+def api_roughcut_delete(job_id):
+    _rc_energy_cache.pop(job_id, None)
+    with with_db() as conn:
+        conn.execute("DELETE FROM roughcut_jobs WHERE id = ?", (job_id,))
+        conn.commit()
+    work_dir = ROUGHCUT_CACHE_DIR / job_id
+    if work_dir.exists():
+        shutil.rmtree(work_dir, ignore_errors=True)
+    return jsonify({"ok": True})
+
+
+@app.route("/api/roughcut/jobs/<job_id>/media")
+def api_roughcut_media(job_id):
+    """Serve source video with HTTP Range support for instant browser jump-cut preview."""
+    with with_db() as conn:
+        row = conn.execute("SELECT cfr_path, video_path FROM roughcut_jobs WHERE id = ?", (job_id,)).fetchone()
+    if not row:
+        return jsonify({"error": "Job not found"}), 404
+    path = row["cfr_path"] or row["video_path"]
+    if not path or not os.path.exists(path):
+        return jsonify({"error": "Video file not found on disk"}), 404
+    return send_file(path, conditional=True)
+
+
+@app.route("/api/roughcut/pick-script", methods=["POST"])
+def api_roughcut_pick_script():
+    """Open native file dialog to pick a PDF/TXT/MD script."""
+    try:
+        windows = webview.windows
+        if windows:
+            result = windows[0].create_file_dialog(
+                webview.OPEN_DIALOG,
+                file_types=("Script Files (*.pdf;*.txt;*.md)",),
+            )
+            if result and len(result) > 0:
+                return jsonify({"path": result[0]})
+            return jsonify({"path": None, "cancelled": True})
+        return jsonify({"error": "No window available"}), 500
+    except Exception as e:
+        return jsonify({"error": str(e)[:200]}), 500
+
+
 # ---------- Entry Point ----------
 
 
@@ -1868,10 +2321,10 @@ def main():
     window = webview.create_window(
         "ClipCutter",
         "http://127.0.0.1:5557",
-        width=760,
-        height=820,
+        width=960,
+        height=840,
         resizable=True,
-        min_size=(500, 600),
+        min_size=(540, 600),
     )
 
     webview.start()
