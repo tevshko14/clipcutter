@@ -1335,47 +1335,75 @@ def export_fcpxml(
     asset = ET.SubElement(resources, "asset", **asset_attrs)
     ET.SubElement(asset, "media-rep", kind="original-media", src=file_url)
 
-    # Register still-image <format> and <asset> resources for enabled visual aids
-    img_fmt_ids: dict[tuple[int, int], str] = {}
-    img_asset_ids: dict[str, str] = {}
+    # Register still-image / video-clip <format> and <asset> resources for enabled visual aids
+    _VIDEO_VIS_EXTS = (".mp4", ".mov", ".mkv", ".webm", ".m4v")
+    img_fmt_ids: dict[tuple, str] = {}
+    img_asset_ids: dict[str, tuple[str, bool]] = {}  # abs_path -> (asset_id, is_video)
     res_counter = 3
     for v in active_visuals:
         abs_img = os.path.abspath(v["file_path"])
         if abs_img in img_asset_ids:
             continue
+        is_vid = (v.get("media_type") == "video") or abs_img.lower().endswith(_VIDEO_VIS_EXTS)
         iw = int(v.get("width") or width)
         ih = int(v.get("height") or height)
-        if (iw, ih) == (width, height):
+        v_fps_num = int(v.get("fps_num") or fps_num) if is_vid else fps_num
+        v_fps_den = int(v.get("fps_den") or fps_den) if is_vid else fps_den
+        v_fdur = f"{v_fps_den}/{v_fps_num}s"
+
+        fmt_key = (iw, ih, v_fps_num, v_fps_den, is_vid)
+        if (iw, ih) == (width, height) and (not is_vid or (v_fps_num, v_fps_den) == (fps_num, fps_den)):
             fmt_id = "r1"
-        elif (iw, ih) in img_fmt_ids:
-            fmt_id = img_fmt_ids[(iw, ih)]
+        elif fmt_key in img_fmt_ids:
+            fmt_id = img_fmt_ids[fmt_key]
         else:
             fmt_id = f"r{res_counter}"
             res_counter += 1
+            v_fps_val = int(round(v_fps_num / max(1, v_fps_den)))
             ET.SubElement(
                 resources, "format",
                 id=fmt_id,
-                name=f"FFVideoFormatRateUndefined",
-                frameDuration=frame_dur,
+                name=(f"FFVideoFormat{ih}p{v_fps_val}" if is_vid else "FFVideoFormatRateUndefined"),
+                frameDuration=v_fdur,
                 width=str(iw),
                 height=str(ih),
             )
-            img_fmt_ids[(iw, ih)] = fmt_id
+            img_fmt_ids[fmt_key] = fmt_id
 
         aid = f"r{res_counter}"
         res_counter += 1
         img_url = "file://" + urllib.parse.quote(abs_img)
-        v_asset = ET.SubElement(
-            resources, "asset",
-            id=aid,
-            name=Path(abs_img).name,
-            start="0s",
-            duration="0s",
-            hasVideo="1",
-            format=fmt_id,
-        )
+        if is_vid:
+            nat_dur = float(v.get("native_duration_sec") or v.get("duration_sec") or (v["end_sec"] - v["start_sec"]))
+            v_frames = max(1, _quantize_frame(nat_dur, v_fps_num, v_fps_den))
+            va_attrs = {
+                "id": aid,
+                "name": Path(abs_img).name,
+                "start": "0s",
+                "duration": _fcpx_time(v_frames, v_fps_num, v_fps_den),
+                "hasVideo": "1",
+                "format": fmt_id,
+            }
+            if v.get("has_audio"):
+                va_attrs.update({
+                    "hasAudio": "1",
+                    "audioSources": "1",
+                    "audioChannels": str(int(v.get("audio_channels") or 2)),
+                    "audioRate": str(int(v.get("audio_rate") or 48000)),
+                })
+            v_asset = ET.SubElement(resources, "asset", **va_attrs)
+        else:
+            v_asset = ET.SubElement(
+                resources, "asset",
+                id=aid,
+                name=Path(abs_img).name,
+                start="0s",
+                duration="0s",
+                hasVideo="1",
+                format=fmt_id,
+            )
         ET.SubElement(v_asset, "media-rep", kind="original-media", src=img_url)
-        img_asset_ids[abs_img] = aid
+        img_asset_ids[abs_img] = (aid, is_vid)
 
     library = ET.SubElement(fcpxml, "library")
     event = ET.SubElement(library, "event", name="ClipCutter Rough Cuts")
@@ -1478,15 +1506,18 @@ def export_fcpxml(
             p_el, p_tl_s, _, p_int_s = parent
             child_off_f = p_int_s + (vf_s - p_tl_s)
             abs_img = os.path.abspath(v["file_path"])
-            ET.SubElement(
-                p_el, "video",
-                name=Path(abs_img).stem,
-                ref=img_asset_ids[abs_img],
-                lane=vis_lane,
-                offset=_fcpx_time(child_off_f, fps_num, fps_den),
-                start="0s",
-                duration=_fcpx_time(vf_e - vf_s, fps_num, fps_den),
-            )
+            aid, is_vid = img_asset_ids[abs_img]
+            vis_attrs = {
+                "name": Path(abs_img).stem,
+                "ref": aid,
+                "lane": vis_lane,
+                "offset": _fcpx_time(child_off_f, fps_num, fps_den),
+                "start": "0s",
+                "duration": _fcpx_time(vf_e - vf_s, fps_num, fps_den),
+            }
+            if is_vid:
+                vis_attrs["tcFormat"] = "NDF"
+            ET.SubElement(p_el, "asset-clip" if is_vid else "video", **vis_attrs)
     else:
         markers_by_clip: dict[int, list[dict]] = {}
         for m in timeline.get("markers", []):
@@ -1544,15 +1575,18 @@ def export_fcpxml(
 
         for item in mapped_vis:
             abs_img = os.path.abspath(item["v"]["file_path"])
-            ET.SubElement(
-                item["h_el"], "video",
-                name=Path(abs_img).stem,
-                ref=img_asset_ids[abs_img],
-                lane="1",
-                offset=_fcpx_time(item["child_off_f"], fps_num, fps_den),
-                start="0s",
-                duration=_fcpx_time(item["dur_f"], fps_num, fps_den),
-            )
+            aid, is_vid = img_asset_ids[abs_img]
+            vis_attrs = {
+                "name": Path(abs_img).stem,
+                "ref": aid,
+                "lane": "1",
+                "offset": _fcpx_time(item["child_off_f"], fps_num, fps_den),
+                "start": "0s",
+                "duration": _fcpx_time(item["dur_f"], fps_num, fps_den),
+            }
+            if is_vid:
+                vis_attrs["tcFormat"] = "NDF"
+            ET.SubElement(item["h_el"], "asset-clip" if is_vid else "video", **vis_attrs)
 
     ET.indent(fcpxml, space="  ")
     xml_bytes = b'<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE fcpxml>\n' + ET.tostring(fcpxml, encoding="utf-8")

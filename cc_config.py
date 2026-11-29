@@ -40,6 +40,15 @@ DEFAULT_CONFIG = {
     # faster-whisper model for the per-clip Script (transcript). Bigger = more
     # accurate, slower, larger one-time download. tiny/base/small/medium.
     "whisper_model": "small",
+    # Persistent Rough Cut auto title card (dropped on V3/V2 whenever an intro
+    # transition phrase is spoken — works with or without a Phase 3 folder).
+    "title_card_path": "",
+    "title_card_duration": 4.5,
+    "title_card_phrases": (
+        "without further ado, let's get into the news, "
+        "let's get into the content, let's get into it, "
+        "let's jump right in, let's dive right in"
+    ),
 }
 
 

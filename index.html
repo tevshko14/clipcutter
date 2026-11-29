@@ -2601,14 +2601,22 @@
           </div>
         </div>
         <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;">
-          <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;font-size:12px;color:var(--text-dim);">
-            <span style="font-weight:500;color:var(--text-dim);">Audio Sync</span>
-            <select id="rcAudioSyncMs" style="width:auto;font-family:var(--mono);font-size:11.5px;padding:6px 10px;border-radius:7px;background:var(--input-bg);border:1px solid var(--border);color:var(--text);">
-              <option value="300" selected>+300ms (+9f &middot; StreamYard)</option>
-              <option value="333">+333ms (+10f)</option>
-              <option value="267">+267ms (+8f)</option>
-              <option value="0">0ms (No shift)</option>
-            </select>
+          <div style="display:flex;align-items:center;gap:14px;flex-wrap:wrap;font-size:12px;color:var(--text-dim);">
+            <div style="display:flex;align-items:center;gap:8px;">
+              <span style="font-weight:500;color:var(--text-dim);">Audio Sync</span>
+              <select id="rcAudioSyncMs" style="width:auto;font-family:var(--mono);font-size:11.5px;padding:6px 10px;border-radius:7px;background:var(--input-bg);border:1px solid var(--border);color:var(--text);">
+                <option value="300" selected>+300ms (+9f &middot; StreamYard)</option>
+                <option value="333">+333ms (+10f)</option>
+                <option value="267">+267ms (+8f)</option>
+                <option value="0">0ms (No shift)</option>
+              </select>
+            </div>
+            <div id="rcTitleCardChip" style="display:inline-flex;align-items:center;gap:7px;padding:4px 9px;border-radius:7px;background:var(--surface-2);border:1px solid var(--border);">
+              <span style="color:var(--text-dimmer);font-weight:500;">Title Card</span>
+              <span id="rcTitleCardLabel" style="font-family:var(--mono);font-size:11px;color:var(--text-dim);max-width:190px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">Not set</span>
+              <button class="btn-ghost btn-sm" onclick="rcPickTitleCard(false)" style="padding:2px 8px;font-size:11px;flex:0 0 auto;">Pick…</button>
+              <button id="rcTitleCardClearBtn" class="btn-ghost btn-sm" onclick="rcClearTitleCard(false)" style="display:none;padding:2px 6px;font-size:11px;flex:0 0 auto;" title="Clear auto title card">&times;</button>
+            </div>
           </div>
           <button class="btn-primary" id="rcStartBtn" onclick="rcCreateJob()" style="flex:0 0 auto;padding:9px 20px;font-size:13px;display:inline-flex;align-items:center;gap:7px;">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><line x1="20" y1="4" x2="8.12" y2="15.88"/><line x1="14.47" y1="14.48" x2="20" y2="20"/><line x1="8.12" y1="8.12" x2="12" y2="12"/></svg>
@@ -2696,6 +2704,28 @@
           <option value="brave">Brave</option>
         </select>
         <div class="hint">Authenticates YouTube downloads with your browser login — fixes the "confirm you're not a bot" / rate-limit blocks. Pick the browser you're signed into YouTube on. macOS may prompt once for keychain access. Local-recording pulls don't use this.</div>
+      </div>
+      <div style="margin-top:14px;padding-top:14px;border-top:1px solid var(--border);">
+        <div style="font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:0.06em;color:var(--text-dimmer);margin-bottom:10px;">Auto Title Card (Rough Cut)</div>
+        <div class="field">
+          <label>Title card file (image or video)</label>
+          <div style="display:flex;gap:7px;align-items:center;">
+            <input type="text" id="settingsTitleCardPath" placeholder="/path/to/your_title_card.png (or .mp4 / .mov)">
+            <button class="btn-ghost btn-sm" onclick="rcPickTitleCard(true)" style="flex:0 0 auto;">Browse</button>
+            <button class="btn-ghost btn-sm" onclick="rcClearTitleCard(true)" style="flex:0 0 auto;">Clear</button>
+          </div>
+          <div class="hint">Saved permanently. Automatically placed on V3 (or V2 in Rippled mode) whenever you say your intro transition phrase — works with or without a Phase 3 folder.</div>
+        </div>
+        <div class="field" style="display:grid;grid-template-columns:130px 1fr;gap:10px;">
+          <div>
+            <label>Duration (sec)</label>
+            <input type="number" id="settingsTitleCardDur" value="4.5" min="1" max="30" step="0.5">
+          </div>
+          <div>
+            <label>Trigger phrases (comma-separated)</label>
+            <input type="text" id="settingsTitleCardPhrases" placeholder="without further ado, let's get into the news, let's get into the content, let's get into it, let's jump right in">
+          </div>
+        </div>
       </div>
       <div class="modal-actions">
         <button class="btn-ghost btn-sm" onclick="closeSettings()">Cancel</button>
@@ -4563,6 +4593,9 @@ async function openSettings() {
     $('settingsBatchSize').value = config.download_batch_size || 5;
     $('settingsWhisperModel').value = config.whisper_model || 'small';
     $('settingsCookiesBrowser').value = config.youtube_cookies_browser || '';
+    if ($('settingsTitleCardPath')) $('settingsTitleCardPath').value = config.title_card_path || '';
+    if ($('settingsTitleCardDur')) $('settingsTitleCardDur').value = config.title_card_duration ?? 4.5;
+    if ($('settingsTitleCardPhrases')) $('settingsTitleCardPhrases').value = config.title_card_phrases || '';
   } catch(e) {}
   $('settingsModal').classList.add('show');
 }
@@ -4573,12 +4606,16 @@ function closeSettings() {
 
 async function saveSettings() {
   try {
-    await api('PUT', '/api/config', {
+    const d = await api('PUT', '/api/config', {
       default_clip_window: parseInt($('settingsClipWindow').value) || 5,
       download_batch_size: parseInt($('settingsBatchSize').value) || 5,
       whisper_model: $('settingsWhisperModel').value,
       youtube_cookies_browser: $('settingsCookiesBrowser').value,
+      title_card_path: ($('settingsTitleCardPath')?.value || '').trim(),
+      title_card_duration: parseFloat($('settingsTitleCardDur')?.value) || 4.5,
+      title_card_phrases: ($('settingsTitleCardPhrases')?.value || '').trim(),
     });
+    if (d.config) rcApplyTitleCardBadge(d.config);
     closeSettings();
     toast('Settings saved');
   } catch(e) { toast('Failed to save settings'); }
@@ -4665,6 +4702,61 @@ async function rcPickScript() {
   } catch(e) { toast('Script picker failed'); }
 }
 
+function rcApplyTitleCardBadge(cfg) {
+  const lbl = $('rcTitleCardLabel'), clr = $('rcTitleCardClearBtn'), chip = $('rcTitleCardChip');
+  if (!lbl) return;
+  const p = (cfg && cfg.title_card_path) ? cfg.title_card_path.trim() : '';
+  const dur = (cfg && cfg.title_card_duration) ? Number(cfg.title_card_duration) : 4.5;
+  if (p) {
+    const fname = p.split('/').pop();
+    lbl.textContent = `${fname} · ${dur}s`;
+    lbl.style.color = 'var(--green)';
+    lbl.title = `Auto-placed on: ${(cfg.title_card_phrases || 'intro transition')}\n${p}`;
+    if (clr) clr.style.display = '';
+    if (chip) chip.style.borderColor = 'rgba(48,164,108,0.35)';
+  } else {
+    lbl.textContent = 'Not set';
+    lbl.style.color = 'var(--text-dim)';
+    lbl.title = 'Pick your permanent channel title card once — auto-added on every video';
+    if (clr) clr.style.display = 'none';
+    if (chip) chip.style.borderColor = 'var(--border)';
+  }
+}
+
+async function rcLoadTitleCardStatus() {
+  try {
+    const cfg = await api('GET', '/api/config');
+    rcApplyTitleCardBadge(cfg);
+  } catch(e) {}
+}
+
+async function rcPickTitleCard(inModal) {
+  try {
+    const d = await api('POST', '/api/roughcut/pick-title-card');
+    if (d.error) { toast(d.error); return; }
+    if (d.cancelled || !d.path) return;
+    if (inModal) {
+      if ($('settingsTitleCardPath')) $('settingsTitleCardPath').value = d.path;
+    } else {
+      const saved = await api('PUT', '/api/config', { title_card_path: d.path });
+      if (saved.config) rcApplyTitleCardBadge(saved.config);
+      toast(`Auto title card saved: ${d.path.split('/').pop()}`);
+    }
+  } catch(e) { toast('Title card picker failed'); }
+}
+
+async function rcClearTitleCard(inModal) {
+  if (inModal) {
+    if ($('settingsTitleCardPath')) $('settingsTitleCardPath').value = '';
+    return;
+  }
+  try {
+    const saved = await api('PUT', '/api/config', { title_card_path: '' });
+    if (saved.config) rcApplyTitleCardBadge(saved.config);
+    toast('Auto title card cleared');
+  } catch(e) { toast('Failed to clear title card'); }
+}
+
 async function rcCreateJob() {
   const video_path = ($('rcVideoPath')?.value || '').trim();
   const package_dir = ($('rcPackageDir')?.value || '').trim();
@@ -4709,6 +4801,7 @@ function rcShowHome() {
   if (h) h.style.display = '';
   if (s) { s.style.display = 'none'; s.innerHTML = ''; }
   _updateBleed();
+  rcLoadTitleCardStatus();
   rcLoadJobsList();
 }
 
@@ -4915,6 +5008,7 @@ function rcRenderStudio(job) {
               <div class="rc-vis-overlay" id="rcVisOverlay">
                 <span class="rc-vis-overlay-tag" id="rcVisOverlayTag">V3</span>
                 <img id="rcVisOverlayImg" src="" alt="">
+                <video id="rcVisOverlayVid" muted playsinline style="display:none;width:100%;height:100%;object-fit:contain;"></video>
               </div>
             </div>
 
@@ -5050,19 +5144,40 @@ function rcAssetUrl(filePath) {
   return `/api/roughcut/jobs/${rcCurrentJobId}/asset?path=${encodeURIComponent(filePath)}`;
 }
 
+function rcIsVideoVis(v) {
+  if (!v) return false;
+  if (v.media_type === 'video') return true;
+  const f = (v.filename || v.file_path || '').toLowerCase();
+  return /\.(mp4|mov|mkv|webm|m4v)$/.test(f);
+}
+
 function rcUpdateVisOverlay(t) {
-  const ov = $('rcVisOverlay'), img = $('rcVisOverlayImg'), tag = $('rcVisOverlayTag');
+  const ov = $('rcVisOverlay'), img = $('rcVisOverlayImg'), vid = $('rcVisOverlayVid'), tag = $('rcVisOverlayTag');
   if (!ov || !img || !rcCurrentJob) return;
-  if (!rcShowVisOverlay) { ov.classList.remove('on'); return; }
+  if (!rcShowVisOverlay) { ov.classList.remove('on'); if (vid) vid.pause(); return; }
   const pls = (rcCurrentJob.visuals && rcCurrentJob.visuals.placements) || [];
   const active = pls.find(p => p.enabled && t >= p.start_sec && t <= p.end_sec);
   if (active && active.file_path) {
     const src = rcAssetUrl(active.file_path);
-    if (img.dataset.src !== src) { img.src = src; img.dataset.src = src; }
-    if (tag) tag.textContent = `V3 · ${active.filename}`;
+    const isVid = rcIsVideoVis(active);
+    if (isVid && vid) {
+      img.style.display = 'none';
+      vid.style.display = 'block';
+      if (vid.dataset.src !== src) { vid.src = src; vid.dataset.src = src; }
+      const rel = Math.max(0, t - active.start_sec);
+      if (Math.abs((vid.currentTime || 0) - rel) > 0.35) {
+        try { vid.currentTime = rel; } catch(e) {}
+      }
+    } else {
+      if (vid) { vid.style.display = 'none'; vid.pause(); }
+      img.style.display = 'block';
+      if (img.dataset.src !== src) { img.src = src; img.dataset.src = src; }
+    }
+    if (tag) tag.textContent = `${active.kind === 'title_card' ? 'TITLE CARD' : 'V3'} · ${active.filename}`;
     ov.classList.add('on');
   } else {
     ov.classList.remove('on');
+    if (vid) vid.pause();
   }
 }
 
@@ -5437,16 +5552,24 @@ function rcUpdateStudioStatsAndList() {
                ${extraAssets.map(ex => `<option value="${esc(ex.path)}">${esc(ex.filename)}</option>`).join('')}
              </select>`
           : '';
+        const isVid = rcIsVideoVis(v);
+        const thumbHtml = isVid
+          ? `<video src="${rcAssetUrl(v.file_path)}" muted preload="metadata" style="width:100%;height:100%;object-fit:cover;"></video>`
+          : `<img src="${rcAssetUrl(v.file_path)}" alt="${esc(v.filename)}" loading="lazy">`;
+        const tcBadge = v.kind === 'title_card'
+          ? `<span style="font-size:9.5px;font-weight:600;padding:1px 6px;border-radius:4px;background:rgba(229,72,77,0.16);color:var(--accent-bright);border:1px solid rgba(229,72,77,0.3);">TITLE CARD</span>`
+          : '';
         vHtml += `
           <div class="rc-vis-row ${v.enabled ? '' : 'off'} ${isArmed ? 'armed' : ''}">
             <div class="rc-vis-thumb" onclick="if($('rcVideoPlayer')){$('rcVideoPlayer').currentTime=${v.start_sec};rcUpdateVisOverlay(${v.start_sec});}" title="Jump player to ${rcFmtTime(v.start_sec)}">
-              <img src="${rcAssetUrl(v.file_path)}" alt="${esc(v.filename)}" loading="lazy">
+              ${thumbHtml}
             </div>
             <div style="min-width:0;">
               <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                ${tcBadge}
                 <span style="font-size:12.5px;font-weight:600;color:var(--text);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(v.filename)}</span>
                 <span style="font-family:var(--mono);font-size:10.5px;color:var(--blue);">${v.start_uid !== null ? rcFmtTime(v.start_sec) + ' · ' + (v.duration_sec || 0).toFixed(1) + 's' : 'Unplaced'}</span>
-                <span style="font-family:var(--mono);font-size:10px;color:var(--text-dimmer);">${v.width}×${v.height}</span>
+                <span style="font-family:var(--mono);font-size:10px;color:var(--text-dimmer);">${v.width}×${v.height}${isVid ? ' · VIDEO' : ''}</span>
               </div>
               <div style="font-size:11.5px;color:var(--text-dim);margin-top:3px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(v.matched_text || v.cue_text || '')}</div>
               <div style="display:flex;gap:5px;align-items:center;flex-wrap:wrap;margin-top:6px;">

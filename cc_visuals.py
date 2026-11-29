@@ -22,10 +22,18 @@ from difflib import SequenceMatcher
 from pathlib import Path
 from typing import Optional
 
-from cc_roughcut import STOPWORDS, normalize_text
+from cc_roughcut import STOPWORDS, normalize_text, probe_video
 
 IMAGE_EXTS = (".png", ".jpg", ".jpeg", ".webp")
-SIGNATURE_TITLE_CUE = "without further ado let s get into the news"
+VIDEO_EXTS = (".mp4", ".mov", ".mkv", ".webm", ".m4v")
+DEFAULT_TITLE_CARD_PHRASES = [
+    "without further ado",
+    "let's get into the news",
+    "let's get into the content",
+    "let's get into it",
+    "let's jump right in",
+    "let's dive right in",
+]
 
 # Common ticker aliases for smart Fiscal AI swap suggestions
 TICKER_ALIASES = {
@@ -434,60 +442,227 @@ def _match_cue_to_units(cue_text: str, kept_units: list[dict], min_uid: int = -1
     return best
 
 
-def _find_signature_title_unit(kept_units: list[dict]) -> Optional[dict]:
-    """Locate 'Without further ado, let's get into the news.' in kept units."""
-    best = None
-    for u in kept_units[:35]:  # Always near the opening hook
-        low = " ".join(normalize_text(u["text"]))
-        if "without further ado" in low or "into the news" in low:
-            return u
-        ratio = SequenceMatcher(None, SIGNATURE_TITLE_CUE, low).ratio()
-        if ratio >= 0.55 and (best is None or ratio > best[0]):
-            best = (ratio, u)
-    return best[1] if best else None
+def parse_title_card_phrases(phrases_raw) -> list[str]:
+    """Parse comma- or newline-separated trigger phrases into clean normalized strings."""
+    if not phrases_raw:
+        return list(DEFAULT_TITLE_CARD_PHRASES)
+    if isinstance(phrases_raw, (list, tuple)):
+        items = [str(x).strip() for x in phrases_raw if str(x).strip()]
+    else:
+        items = [s.strip() for s in re.split(r"[,;\n]+", str(phrases_raw)) if s.strip()]
+    return items or list(DEFAULT_TITLE_CARD_PHRASES)
+
+
+def _inspect_media_asset(path: str, default_duration_sec: float = 4.5) -> Optional[dict]:
+    """Inspect an image or video file for use as a title card or visual aid."""
+    if not path:
+        return None
+    p = Path(path).expanduser()
+    if not p.exists() or not p.is_file():
+        return None
+    abs_p = str(p.resolve())
+    ext = p.suffix.lower()
+    if ext in VIDEO_EXTS:
+        info = probe_video(abs_p)
+        nat_dur = float(info.get("duration") or default_duration_sec)
+        return {
+            "path": abs_p,
+            "filename": p.name,
+            "media_type": "video",
+            "width": int(info.get("width") or 1920),
+            "height": int(info.get("height") or 1080),
+            "duration_sec": round(max(1.0, min(30.0, nat_dur)), 3),
+            "native_duration_sec": round(nat_dur, 3),
+            "fps_num": int(info.get("fps_num") or 30),
+            "fps_den": int(info.get("fps_den") or 1),
+            "has_audio": bool(info.get("has_audio", False)),
+            "audio_rate": int(info.get("audio_rate") or 48000),
+            "audio_channels": int(info.get("audio_channels") or 2),
+            "tickers": [],
+        }
+    w, h = read_image_size(abs_p)
+    return {
+        "path": abs_p,
+        "filename": p.name,
+        "media_type": "image",
+        "width": w,
+        "height": h,
+        "duration_sec": round(max(1.0, min(30.0, float(default_duration_sec or 4.5))), 2),
+        "tickers": sorted(extract_tickers_from_name(p.stem)),
+    }
+
+
+def _find_phrase_word_start(unit: dict, phrase_toks: list[str]) -> Optional[float]:
+    """If a unit is long (>4.5s), locate the exact word start where the trigger phrase begins."""
+    words = unit.get("words") or []
+    if not words or not phrase_toks:
+        return None
+    norm_words = []
+    for w in words:
+        toks = normalize_text(w.get("word") or "")
+        for tk in toks:
+            norm_words.append((tk, float(w.get("start", unit["start"]))))
+    if not norm_words:
+        return None
+    first_tok = phrase_toks[0]
+    for idx, (tk, ts) in enumerate(norm_words):
+        if tk == first_tok:
+            window = [x[0] for x in norm_words[idx : idx + len(phrase_toks) + 3]]
+            hits = sum(1 for pt in phrase_toks if pt in window)
+            if hits >= max(2, math.ceil(len(phrase_toks) * 0.75)):
+                return ts
+    return None
+
+
+def _find_signature_title_unit(
+    kept_units: list[dict],
+    phrases: Optional[list[str]] = None,
+) -> Optional[tuple[dict, str, float]]:
+    """Locate the intro-to-body transition phrase in the opening kept units.
+
+    Returns (unit, matched_phrase, trigger_start_sec) or None.
+    """
+    phrase_list = parse_title_card_phrases(phrases)
+    norm_phrases = [(p, normalize_text(p), " ".join(normalize_text(p))) for p in phrase_list]
+    norm_phrases = [x for x in norm_phrases if x[1]]
+
+    # Scan the opening ~50 kept units (covers up to ~3 min of intro) in chronological order
+    # so the first real intro->body transition wins.
+    search_units = kept_units[:55]
+    fuzzy_best = None
+
+    for idx, u in enumerate(search_units):
+        utoks = normalize_text(u["text"])
+        if not utoks:
+            continue
+        low = " ".join(utoks)
+        # Also peek a few tokens into the next unit in case the phrase straddles a tiny pause
+        nxt_toks = normalize_text(search_units[idx + 1]["text"])[:8] if idx + 1 < len(search_units) else []
+        combined = " ".join(utoks + nxt_toks)
+
+        # 1. Exact phrase match (fast & highest confidence)
+        for orig_p, ptoks, pstr in norm_phrases:
+            if pstr in low or (len(ptoks) >= 3 and pstr in combined and ptoks[0] in utoks):
+                u_dur = float(u["end"]) - float(u["start"])
+                t_start = float(u["start"])
+                if u_dur > 4.5:
+                    ws = _find_phrase_word_start(u, ptoks)
+                    if ws is not None:
+                        t_start = ws
+                return u, orig_p, t_start
+
+        # 2. Flexible ordered-token match (catches "without any further ado", "let's get right into the content")
+        for orig_p, ptoks, pstr in norm_phrases:
+            if len(ptoks) < 3:
+                continue
+            # Check ordered subsequence with up to 2 extra filler words inserted
+            pos = 0
+            first_hit = -1
+            last_hit = -1
+            for wi, wtok in enumerate(utoks + nxt_toks):
+                if pos < len(ptoks) and wtok == ptoks[pos]:
+                    if first_hit < 0:
+                        first_hit = wi
+                    last_hit = wi
+                    pos += 1
+            if pos == len(ptoks) and first_hit < len(utoks) and (last_hit - first_hit) <= len(ptoks) + 2:
+                u_dur = float(u["end"]) - float(u["start"])
+                t_start = float(u["start"])
+                if u_dur > 4.5:
+                    ws = _find_phrase_word_start(u, ptoks)
+                    if ws is not None:
+                        t_start = ws
+                return u, orig_p, t_start
+
+        # 3. SequenceMatcher fallback for slight transcription slips
+        for orig_p, ptoks, pstr in norm_phrases:
+            if len(ptoks) < 3:
+                continue
+            ratio = SequenceMatcher(None, pstr, low).ratio()
+            if ratio >= 0.62 and (fuzzy_best is None or ratio > fuzzy_best[0]):
+                fuzzy_best = (ratio, u, orig_p, float(u["start"]))
+
+    if fuzzy_best:
+        _, u, orig_p, t_start = fuzzy_best
+        return u, orig_p, t_start
+    return None
 
 
 def align_visuals_to_roughcut(
-    package: dict,
+    package: Optional[dict],
     units: list[dict],
     duration: float,
+    title_card_cfg: Optional[dict] = None,
 ) -> dict:
-    """Map Phase 3 visual cues to exact spoken timestamps on the raw/synced video."""
+    """Map persistent Channel Title Card + Phase 3 visual cues to exact spoken timestamps."""
+    pkg = package or {"package_dir": "", "map_source": "", "title_slide": None, "cues": [], "extra_assets": []}
     kept_units = [u for u in units if u.get("keep")]
-    extra_assets = package.get("extra_assets") or []
+    extra_assets = list(pkg.get("extra_assets") or [])
     placements = []
 
-    # 1. Signature Title Slide (right after "Without further ado, let's get into the news.")
-    ts_img = package.get("title_slide")
-    if ts_img:
-        sig_u = _find_signature_title_unit(kept_units)
-        if sig_u:
-            # Place right at the end of "let's get into the news." for 3.0s
-            t0 = round(float(sig_u["end"]), 3)
-            t1 = round(min(duration, t0 + 3.0), 3)
-            placements.append({
+    # 1. Persistent Channel Title Card (preferred) OR Phase 3 package 00_Title_Slide.png fallback
+    tc_cfg = title_card_cfg or {}
+    tc_asset = _inspect_media_asset(tc_cfg.get("path") or "", float(tc_cfg.get("duration_sec") or 4.5))
+    tc_phrases = parse_title_card_phrases(tc_cfg.get("phrases"))
+
+    title_asset = None
+    title_note = ""
+    if tc_asset:
+        title_asset = tc_asset
+        title_note = "Auto Channel Title Card"
+        # If Phase 3 folder also had a ChatGPT 00_Title_Slide.png, keep it in extra_assets rather than duplicating
+        pkg_ts = pkg.get("title_slide")
+        if pkg_ts and pkg_ts.get("path") != tc_asset["path"]:
+            if not any(ex["path"] == pkg_ts["path"] for ex in extra_assets):
+                extra_assets.insert(0, pkg_ts)
+    elif pkg.get("title_slide"):
+        pkg_ts = pkg["title_slide"]
+        title_asset = {
+            **pkg_ts,
+            "media_type": "image",
+            "duration_sec": 3.5,
+        }
+        title_note = "Phase 3 Title Slide"
+
+    if title_asset:
+        hit = _find_signature_title_unit(kept_units, phrases=tc_phrases)
+        if hit:
+            sig_u, matched_phrase, t_trigger = hit
+            dur_s = float(title_asset.get("duration_sec") or 4.5)
+            t0 = round(max(0.0, t_trigger), 3)
+            t1 = round(min(duration, t0 + dur_s), 3)
+            pl = {
                 "id": uuid.uuid4().hex[:8],
-                "kind": "title_slide",
-                "file_path": ts_img["path"],
-                "filename": ts_img["filename"],
-                "width": ts_img["width"],
-                "height": ts_img["height"],
+                "kind": "title_card" if tc_asset else "title_slide",
+                "media_type": title_asset.get("media_type", "image"),
+                "file_path": title_asset["path"],
+                "filename": title_asset["filename"],
+                "width": title_asset["width"],
+                "height": title_asset["height"],
                 "enabled": True,
                 "start_uid": sig_u["uid"],
                 "end_uid": sig_u["uid"],
                 "start_sec": t0,
                 "end_sec": t1,
                 "duration_sec": round(t1 - t0, 2),
-                "cue_text": 'After "Without further ado, let\'s get into the news."',
-                "matched_text": sig_u["text"][:100],
-                "note": "Signature title slide",
-                "tickers": ts_img.get("tickers", []),
+                "cue_text": f'Auto-matched "{matched_phrase}"',
+                "matched_text": sig_u["text"][:110],
+                "note": title_note,
+                "tickers": title_asset.get("tickers", []),
                 "suggested_swaps": [],
-            })
+            }
+            if title_asset.get("media_type") == "video":
+                pl["native_duration_sec"] = title_asset.get("native_duration_sec", dur_s)
+                pl["fps_num"] = title_asset.get("fps_num", 30)
+                pl["fps_den"] = title_asset.get("fps_den", 1)
+                pl["has_audio"] = bool(title_asset.get("has_audio", False))
+                pl["audio_rate"] = int(title_asset.get("audio_rate", 48000))
+                pl["audio_channels"] = int(title_asset.get("audio_channels", 2))
+            placements.append(pl)
 
     # 2. Mapped content visual cues
     last_uid = -1
-    for c in package.get("cues") or []:
+    for c in pkg.get("cues") or []:
         img = c.get("img")
         if not img:
             continue
@@ -601,7 +776,7 @@ def align_visuals_to_roughcut(
     # 3. Sort matched placements chronologically & prevent overlap between consecutive enabled visuals
     matched = [p for p in placements if p["start_uid"] is not None]
     unmatched = [p for p in placements if p["start_uid"] is None]
-    matched.sort(key=lambda p: (p["start_sec"], 0 if p["kind"] == "title_slide" else 1))
+    matched.sort(key=lambda p: (p["start_sec"], 0 if p["kind"] in ("title_card", "title_slide") else 1))
 
     for i in range(len(matched) - 1):
         a, b = matched[i], matched[i + 1]
@@ -619,8 +794,8 @@ def align_visuals_to_roughcut(
                 a["duration_sec"] = round(a["end_sec"] - a["start_sec"], 2)
 
     return {
-        "package_dir": package.get("package_dir", ""),
-        "map_source": package.get("map_source", ""),
+        "package_dir": pkg.get("package_dir", ""),
+        "map_source": pkg.get("map_source", "") or ("title_card" if tc_asset else ""),
         "placements": matched + unmatched,
         "extra_assets": extra_assets,
     }

@@ -758,8 +758,22 @@ def api_update_config():
         m = (data["whisper_model"] or "").strip().lower()
         if m in ("tiny", "base", "small", "medium"):
             config["whisper_model"] = m
+    if "title_card_path" in data:
+        raw_tc = (data["title_card_path"] or "").strip()
+        if raw_tc:
+            config["title_card_path"] = str(Path(raw_tc).expanduser())
+        else:
+            config["title_card_path"] = ""
+    if "title_card_duration" in data:
+        try:
+            config["title_card_duration"] = round(max(1.0, min(30.0, float(data["title_card_duration"]))), 2)
+        except (TypeError, ValueError):
+            pass
+    if "title_card_phrases" in data:
+        phrases = (data["title_card_phrases"] or "").strip()
+        config["title_card_phrases"] = phrases
     save_config(config)
-    return jsonify({"ok": True})
+    return jsonify({"ok": True, "config": config})
 
 
 @app.route("/api/clipboard", methods=["POST"])
@@ -1941,9 +1955,19 @@ def roughcut_process(job_id: str):
         _roughcut_update(job_id, status="analyzing", progress=92.0, status_message="Aligning takes & visual aids against script…")
         analysis = rc.analyze_roughcut(chunks, audio_info, script_text=script_text)
 
+        cfg = load_config()
+        title_card_cfg = {
+            "path": (cfg.get("title_card_path") or "").strip(),
+            "duration_sec": float(cfg.get("title_card_duration") or 4.5),
+            "phrases": (cfg.get("title_card_phrases") or "").strip(),
+        }
+        has_title_card = bool(title_card_cfg["path"] and os.path.isfile(title_card_cfg["path"]))
         visuals_data = (
-            vis.align_visuals_to_roughcut(package, analysis["units"], info["duration"])
-            if package else {"package_dir": "", "map_source": "", "placements": [], "extra_assets": []}
+            vis.align_visuals_to_roughcut(
+                package, analysis["units"], info["duration"], title_card_cfg=title_card_cfg
+            )
+            if (package or has_title_card)
+            else {"package_dir": "", "map_source": "", "placements": [], "extra_assets": []}
         )
 
         settings = dict(rc.DEFAULT_SETTINGS)
@@ -2336,26 +2360,58 @@ def api_roughcut_pick_folder():
         return jsonify({"error": str(e)[:200]}), 500
 
 
+@app.route("/api/roughcut/pick-title-card", methods=["POST"])
+def api_roughcut_pick_title_card():
+    """Open native file dialog to pick a persistent channel title card (image or video)."""
+    try:
+        windows = webview.windows
+        if windows:
+            result = windows[0].create_file_dialog(
+                webview.OPEN_DIALOG,
+                file_types=("Title Card (*.png;*.jpg;*.jpeg;*.webp;*.mp4;*.mov;*.mkv;*.webm)",),
+            )
+            if result and len(result) > 0:
+                return jsonify({"path": result[0]})
+            return jsonify({"path": None, "cancelled": True})
+        return jsonify({"error": "No window available"}), 500
+    except Exception as e:
+        return jsonify({"error": str(e)[:200]}), 500
+
+
 @app.route("/api/roughcut/jobs/<job_id>/asset")
 def api_roughcut_asset(job_id):
-    """Safely serve a visual PNG/JPG asset belonging to this job's package or cache dir."""
+    """Safely serve a visual image/video asset belonging to this job's package, cache dir, or configured title card."""
     req_path = (request.args.get("path") or "").strip()
     if not req_path:
         return jsonify({"error": "path required"}), 400
     with with_db() as conn:
-        row = conn.execute("SELECT package_dir FROM roughcut_jobs WHERE id = ?", (job_id,)).fetchone()
+        row = conn.execute("SELECT package_dir, visuals_json FROM roughcut_jobs WHERE id = ?", (job_id,)).fetchone()
     if not row:
         return jsonify({"error": "Job not found"}), 404
 
     target = Path(req_path).resolve()
-    allowed_roots = [ (ROUGHCUT_CACHE_DIR / job_id).resolve() ]
+    allowed_roots = [(ROUGHCUT_CACHE_DIR / job_id).resolve()]
     if row["package_dir"]:
         allowed_roots.append(Path(row["package_dir"]).resolve())
-    if not any(target == r or r in target.parents for r in allowed_roots):
+    allowed_files = set()
+    cfg_tc = (load_config().get("title_card_path") or "").strip()
+    if cfg_tc:
+        allowed_files.add(Path(cfg_tc).expanduser().resolve())
+    # Also allow any file explicitly stored in this job's visuals_json (e.g. title card at job creation time)
+    if row["visuals_json"]:
+        try:
+            vj = json.loads(row["visuals_json"])
+            for p in vj.get("placements") or []:
+                if p.get("file_path"):
+                    allowed_files.add(Path(p["file_path"]).expanduser().resolve())
+        except Exception:
+            pass
+    in_root = any(target == r or r in target.parents for r in allowed_roots)
+    if not in_root and target not in allowed_files:
         return jsonify({"error": "Access denied outside job folder"}), 403
     if not target.exists() or not target.is_file():
         return jsonify({"error": "Asset not found"}), 404
-    return send_file(str(target))
+    return send_file(str(target), conditional=True)
 
 
 @app.route("/api/roughcut/jobs/<job_id>/visuals", methods=["PUT"])
