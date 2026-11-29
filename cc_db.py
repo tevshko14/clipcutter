@@ -178,6 +178,33 @@ def init_db():
     """)
     conn.commit()
 
+    # Rough Cut Studio tables (script-guided non-destructive DaVinci Resolve rough cuts)
+    conn.executescript("""
+        CREATE TABLE IF NOT EXISTS roughcut_jobs (
+            id TEXT PRIMARY KEY,
+            video_path TEXT NOT NULL,
+            video_filename TEXT DEFAULT '',
+            cfr_path TEXT DEFAULT '',
+            script_path TEXT DEFAULT '',
+            script_text TEXT DEFAULT '',
+            status TEXT DEFAULT 'queued',
+            progress REAL DEFAULT 0,
+            status_message TEXT DEFAULT '',
+            error_text TEXT DEFAULT '',
+            video_info_json TEXT DEFAULT '{}',
+            settings_json TEXT DEFAULT '{}',
+            analysis_json TEXT DEFAULT '',
+            timeline_json TEXT DEFAULT '',
+            wav_path TEXT DEFAULT '',
+            fcpxml_path TEXT DEFAULT '',
+            srt_path TEXT DEFAULT '',
+            backend_used TEXT DEFAULT '',
+            created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+            updated_at TEXT DEFAULT CURRENT_TIMESTAMP
+        );
+    """)
+    conn.commit()
+
     # Migration for existing shows tables (the CREATE above only adds the column
     # to brand-new databases). Idempotent.
     try:
@@ -270,4 +297,18 @@ def snipcut_update(job_id: str, **fields):
         cols = ", ".join(f"{k} = ?" for k in fields.keys())
         values = list(fields.values()) + [job_id]
         conn.execute(f"UPDATE snipcut_jobs SET {cols} WHERE id = ?", values)
+        conn.commit()
+
+
+def roughcut_update(job_id: str, **fields):
+    """Update a roughcut job's fields in DB. No-op if fields is empty."""
+    if not fields:
+        return
+    with with_db() as conn:
+        cols = ", ".join(f"{k} = ?" for k in fields.keys())
+        values = list(fields.values()) + [job_id]
+        conn.execute(
+            f"UPDATE roughcut_jobs SET {cols}, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+            values,
+        )
         conn.commit()

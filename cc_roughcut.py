@@ -1,0 +1,1515 @@
+"""Script-guided local rough-cut engine for ClipCutter (Phase 1).
+
+100% local, $0 API cost pipeline:
+  1. Probe video (convert to CFR only if VFR; never duplicate already-CFR files).
+  2. Extract 16kHz mono WAV and split into silence-separated utterance chunks
+     (prevents Whisper from swallowing/deduplicating repeated takes).
+  3. Transcribe chunks locally via mlx-whisper (Apple Silicon GPU) with
+     automatic fallback to faster-whisper (CPU int8).
+  4. Align spoken units to the written script (PDF or text) and run 3-layer
+     take selection:
+       - Pre-roll / mic-check / aborted opening trim
+       - Paragraph / multi-sentence pass retake detection (+ out-of-order
+         re-recorded section detection)
+       - Sentence retakes, ad-lib retakes, mid-word stumbles, and dead air
+  5. Snap clip boundaries to exact audio energy onset/offset + configurable
+     pre/post padding (default ~85ms/90ms) and export non-destructive
+     DaVinci Resolve FCPXML v1.9 + synced post-cut SRT captions.
+"""
+
+from __future__ import annotations
+
+import json
+import math
+import os
+import re
+import subprocess
+import time
+import urllib.parse
+import wave
+from difflib import SequenceMatcher
+from pathlib import Path
+from typing import Callable, Optional
+from xml.etree import ElementTree as ET
+
+import numpy as np
+
+# ---------- Constants & Dictionaries ----------
+
+STOPWORDS = {
+    "the", "a", "an", "and", "or", "but", "of", "to", "in", "on", "at", "for",
+    "with", "by", "is", "are", "was", "were", "be", "been", "that", "this",
+    "it", "its", "i", "we", "you", "they", "he", "she", "so", "now", "well",
+    "just", "actually", "really", "very", "about", "as", "if", "from", "into",
+    "has", "have", "had", "not", "no", "also", "then", "than", "here", "there",
+    "what", "when", "which", "who", "how", "why", "all", "can", "will", "would",
+    "could", "should", "do", "does", "did", "my", "our", "your", "their", "them",
+    "up", "out", "over", "more", "some", "these", "those", "one", "like", "right",
+    "back", "today", "going", "got", "get", "getting", "okay", "ok", "let", "lets",
+}
+
+HALLUCINATIONS = {
+    "thank you", "thanks", "thanks for watching", "thank you for watching",
+    "you", "bye", "uh", "um", "hmm", "subtitles by", "amara org",
+}
+
+MLX_MODEL_REPOS = {
+    "tiny": "mlx-community/whisper-tiny-mlx",
+    "base": "mlx-community/whisper-base-mlx",
+    "small": "mlx-community/whisper-small-mlx",
+    "medium": "mlx-community/whisper-medium-mlx",
+    "turbo": "mlx-community/whisper-large-v3-turbo",
+}
+
+DEFAULT_SETTINGS = {
+    "pre_pad_ms": 85,
+    "post_pad_ms": 90,
+    "min_silence_ms": 720,
+    "reorder_to_script": False,
+    "audio_sync_ms": 300,  # +9 frames @ 30fps (StreamYard default; 0 = no shift)
+}
+
+
+# ---------- 1. Video Probe & CFR Normalization ----------
+
+def _parse_rate(rate_str: str) -> tuple[float, int, int]:
+    try:
+        num, den = map(int, rate_str.split("/"))
+        if den > 0:
+            return num / den, num, den
+    except Exception:
+        pass
+    return 30.0, 30, 1
+
+
+def probe_video(input_path: str) -> dict:
+    """Probe video/audio metadata via ffprobe."""
+    cmd = [
+        "ffprobe", "-v", "quiet", "-print_format", "json",
+        "-show_format", "-show_streams", input_path,
+    ]
+    res = subprocess.run(cmd, capture_output=True, text=True)
+    if res.returncode != 0:
+        raise RuntimeError(f"ffprobe failed: {res.stderr[:240]}")
+
+    data = json.loads(res.stdout)
+    v_stream = next((s for s in data.get("streams", []) if s.get("codec_type") == "video"), None)
+    a_stream = next((s for s in data.get("streams", []) if s.get("codec_type") == "audio"), None)
+    if not v_stream:
+        raise RuntimeError("No video stream found in file.")
+
+    r_fps, r_num, r_den = _parse_rate(v_stream.get("r_frame_rate", "30/1"))
+    avg_fps, _, _ = _parse_rate(v_stream.get("avg_frame_rate", "30/1"))
+    is_vfr = abs(r_fps - avg_fps) > 1.0
+
+    # Canonical clean rational frame rate for FCPXML (strict 0.01 tolerance so 30.0 stays 30/1, not 29.97!)
+    if abs(r_fps - 30000 / 1001) < 0.01:
+        fps_num, fps_den = 30000, 1001
+    elif abs(r_fps - 24000 / 1001) < 0.01:
+        fps_num, fps_den = 24000, 1001
+    elif abs(r_fps - 60000 / 1001) < 0.01:
+        fps_num, fps_den = 60000, 1001
+    else:
+        fps_num, fps_den = max(1, int(round(r_fps))), 1
+
+    return {
+        "duration": float(data.get("format", {}).get("duration", 0.0)),
+        "fps": fps_num / fps_den,
+        "fps_num": fps_num,
+        "fps_den": fps_den,
+        "width": int(v_stream.get("width", 1920)),
+        "height": int(v_stream.get("height", 1080)),
+        "is_vfr": is_vfr,
+        "has_audio": a_stream is not None,
+        "audio_rate": int(a_stream.get("sample_rate", 48000)) if a_stream else 48000,
+        "audio_channels": int(a_stream.get("channels", 2)) if a_stream else 2,
+        "size_mb": round(os.path.getsize(input_path) / (1024 * 1024), 1),
+    }
+
+
+def ensure_cfr(
+    input_path: str,
+    info: dict,
+    progress_cb: Optional[Callable[[float], None]] = None,
+    target_fps: int = 30,
+    audio_sync_ms: int = 0,
+) -> tuple[str, dict]:
+    """Return a CFR (and optionally A/V-synced) video path.
+
+    - If already CFR and audio_sync_ms == 0: returns input_path directly (zero copy).
+    - If already CFR and audio_sync_ms != 0: lossless video stream-copy (-c:v copy) with
+      audio shifted by audio_sync_ms (e.g. +300ms = +9 frames for StreamYard) in ~5-10s.
+    - If VFR: converts to CFR (and applies audio_sync_ms in the same pass if non-zero).
+    """
+    needs_vfr = bool(info.get("is_vfr"))
+    needs_sync = bool(audio_sync_ms)
+
+    if not needs_vfr and not needs_sync:
+        if progress_cb:
+            progress_cb(100.0)
+        return input_path, info
+
+    p = Path(input_path)
+    if needs_vfr and needs_sync:
+        out_path = str(p.with_name(f"{p.stem}_cfr_sync{audio_sync_ms:+d}ms{p.suffix}"))
+    elif needs_vfr:
+        out_path = str(p.with_name(f"{p.stem}_cfr{p.suffix}"))
+    else:
+        out_path = str(p.with_name(f"{p.stem}_synced{audio_sync_ms:+d}ms{p.suffix}"))
+
+    if os.path.exists(out_path) and os.path.getsize(out_path) > 0:
+        if progress_cb:
+            progress_cb(100.0)
+        return out_path, probe_video(out_path)
+
+    duration_us = max(1.0, info["duration"] * 1_000_000)
+    cmd = ["ffmpeg", "-y", "-i", input_path]
+
+    if needs_vfr:
+        cmd += ["-fps_mode", "cfr", "-r", str(target_fps), "-c:v", "libx264", "-preset", "fast", "-crf", "16"]
+    else:
+        cmd += ["-c:v", "copy"]
+
+    if needs_sync:
+        if audio_sync_ms > 0:
+            # Delay audio right by +audio_sync_ms (e.g. +300ms = +9 frames @ 30fps)
+            cmd += ["-af", f"adelay={int(audio_sync_ms)}:all=1", "-c:a", "aac", "-b:a", "192k"]
+        else:
+            trim_s = abs(audio_sync_ms) / 1000.0
+            cmd += ["-af", f"atrim=start={trim_s:.4f},asetpts=PTS-STARTPTS", "-c:a", "aac", "-b:a", "192k"]
+    else:
+        cmd += ["-c:a", "copy"]
+
+    cmd += ["-movflags", "+faststart", "-progress", "pipe:1", out_path]
+
+    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    assert proc.stdout is not None
+    for line in proc.stdout:
+        line = line.strip()
+        if line.startswith("out_time_us=") and progress_cb:
+            try:
+                pct = min(99.0, float(line.split("=", 1)[1]) / duration_us * 100.0)
+                progress_cb(pct)
+            except ValueError:
+                pass
+    proc.wait()
+    if proc.returncode != 0:
+        err = proc.stderr.read() if proc.stderr else ""
+        if os.path.exists(out_path):
+            os.remove(out_path)
+        raise RuntimeError(f"Media prep (CFR/sync) failed: {err[-300:]}")
+
+    if progress_cb:
+        progress_cb(100.0)
+    return out_path, probe_video(out_path)
+
+
+# ---------- 2. Audio Extraction & Silence-Split Chunking ----------
+
+def extract_audio_16k(video_path: str, wav_path: str) -> str:
+    """Extract 16kHz mono 16-bit PCM WAV for energy analysis + Whisper."""
+    Path(wav_path).parent.mkdir(parents=True, exist_ok=True)
+    cmd = [
+        "ffmpeg", "-y", "-v", "error",
+        "-i", video_path,
+        "-vn", "-ac", "1", "-ar", "16000", "-sample_fmt", "s16",
+        wav_path,
+    ]
+    res = subprocess.run(cmd, capture_output=True, text=True)
+    if res.returncode != 0:
+        raise RuntimeError(f"Audio extraction failed: {res.stderr[:300]}")
+    return wav_path
+
+
+def load_audio_and_energy(wav_path: str) -> dict:
+    """Load 16kHz mono WAV and compute 10ms RMS dB envelope + adaptive thresholds."""
+    with wave.open(wav_path, "rb") as w:
+        sr = w.getframerate()
+        if sr != 16000:
+            raise RuntimeError(f"Expected 16kHz WAV, got {sr}Hz")
+        raw = np.frombuffer(w.readframes(w.getnframes()), dtype=np.int16).astype(np.float32) / 32768.0
+
+    dur = len(raw) / sr
+    hop = 160  # 10ms
+    n_frames = len(raw) // hop
+    frames = raw[: n_frames * hop].reshape(n_frames, hop)
+    rms = np.sqrt(np.mean(frames ** 2, axis=1) + 1e-12)
+    db = 20.0 * np.log10(rms)
+
+    noise_floor = float(np.percentile(db, 10))
+    speech_lvl = float(np.percentile(db, 85))
+    # Clamp so digital-zero noise gates (-83dB) never drag threshold too low
+    thresh_db = max(speech_lvl - 20.0, min(-34.0, noise_floor + 8.0))
+
+    return {
+        "sr": sr,
+        "raw": raw,
+        "duration": dur,
+        "db": db,
+        "n_frames": n_frames,
+        "noise_floor_db": round(noise_floor, 1),
+        "speech_level_db": round(speech_lvl, 1),
+        "thresh_db": round(thresh_db, 1),
+    }
+
+
+def segment_utterances(audio_info: dict, min_gap_s: float = 0.30, max_chunk_s: float = 24.0) -> list[dict]:
+    """Split audio into utterance chunks separated by >= min_gap_s pauses.
+
+    Transcribing each utterance chunk independently guarantees Whisper never
+    silently swallows/deduplicates a repeated take across a pause.
+    """
+    db = audio_info["db"]
+    n_frames = audio_info["n_frames"]
+    dur = audio_info["duration"]
+    thresh_db = audio_info["thresh_db"]
+    speech_lvl = audio_info["speech_level_db"]
+
+    active = db > thresh_db
+    runs = []
+    in_run = False
+    s_idx = 0
+    for i, a in enumerate(active):
+        if a and not in_run:
+            in_run = True
+            s_idx = i
+        elif not a and in_run:
+            in_run = False
+            runs.append([s_idx, i])
+    if in_run:
+        runs.append([s_idx, n_frames])
+
+    min_gap_frames = int(round(min_gap_s * 100))
+    merged = []
+    for r in runs:
+        if merged and (r[0] - merged[-1][1]) < min_gap_frames:
+            merged[-1][1] = r[1]
+        else:
+            merged.append(r)
+
+    # Drop tiny noise clicks/blips
+    clean = []
+    for s_i, e_i in merged:
+        peak = float(np.max(db[s_i:e_i]))
+        if (e_i - s_i) < 12 and peak < speech_lvl - 8.0:
+            continue
+        if (e_i - s_i) < 6:
+            continue
+        clean.append([s_i, e_i])
+
+    # Split very long fluent runs (> max_chunk_s) at quietest 100ms dip
+    max_frames = int(round(max_chunk_s * 100))
+    final_runs = []
+    for s_i, e_i in clean:
+        cur_s = s_i
+        while (e_i - cur_s) > max_frames:
+            lo = cur_s + 1000
+            hi = min(e_i - 300, cur_s + max_frames - 200)
+            if hi <= lo:
+                break
+            sub = db[lo:hi]
+            win = np.convolve(sub, np.ones(10) / 10.0, mode="valid")
+            split_at = lo + int(np.argmin(win)) + 5
+            final_runs.append([cur_s, split_at])
+            cur_s = split_at
+        final_runs.append([cur_s, e_i])
+
+    chunks = []
+    for idx, (s_i, e_i) in enumerate(final_runs):
+        speech_s = s_i / 100.0
+        speech_e = e_i / 100.0
+        prev_e = (final_runs[idx - 1][1] / 100.0) if idx > 0 else 0.0
+        next_s = (final_runs[idx + 1][0] / 100.0) if idx + 1 < len(final_runs) else dur
+        pad_s = max(0.0, speech_s - min(0.12, 0.45 * (speech_s - prev_e)))
+        pad_e = min(dur, speech_e + min(0.12, 0.45 * (next_s - speech_e)))
+        chunks.append({
+            "id": idx,
+            "speech_start": round(speech_s, 3),
+            "speech_end": round(speech_e, 3),
+            "audio_start": round(pad_s, 3),
+            "audio_end": round(pad_e, 3),
+            "gap_before": round(speech_s - prev_e, 3) if idx > 0 else round(speech_s, 3),
+            "gap_after": round(next_s - speech_e, 3) if idx + 1 < len(final_runs) else round(dur - speech_e, 3),
+        })
+    return chunks
+
+
+def extract_prompt_vocab(script_text: str, max_terms: int = 30) -> str:
+    """Pull distinctive proper nouns / tickers from the script as a Whisper initial_prompt.
+
+    Improves spelling of finance tickers & names (e.g. Nebius, IREN, SoFi, ClickHouse)
+    for both alignment and exported .srt captions.
+    """
+    if not script_text or not script_text.strip():
+        return ""
+    # Find capitalized words/acronyms not at start of sentence, plus ticker-like tokens
+    terms: list[str] = []
+    seen: set[str] = set()
+    for m in re.finditer(r"\b([A-Z]{2,6}|[A-Z][a-z]+(?:[A-Z][a-zA-Z]*|[a-z]+))\b", script_text):
+        tok = m.group(1)
+        low = tok.lower()
+        if low in STOPWORDS or low in seen or len(tok) < 3:
+            continue
+        if low in {"the", "and", "but", "now", "this", "that", "here", "there", "today", "back", "what", "when", "with", "from", "for", "also", "even", "just", "more", "some", "these", "those", "recording", "script", "approved"}:
+            continue
+        seen.add(low)
+        terms.append(tok)
+        if len(terms) >= max_terms:
+            break
+    return ", ".join(terms)
+
+
+# ---------- 3. Chunked Transcription (mlx-whisper GPU -> faster-whisper fallback) ----------
+
+def transcribe_chunks(
+    audio_info: dict,
+    chunks: list[dict],
+    model_size: str = "small",
+    initial_prompt: str = "",
+    progress_cb: Optional[Callable[[float, str], None]] = None,
+) -> tuple[list[dict], str]:
+    """Transcribe each utterance chunk independently.
+
+    Uses mlx-whisper (Apple Silicon GPU) when available; falls back to faster-whisper.
+    Returns (chunks_with_words, backend_used).
+    """
+    raw = audio_info["raw"]
+    sr = audio_info["sr"]
+    total = max(1, len(chunks))
+
+    # Try mlx-whisper first (5-10x faster on Apple Silicon GPU)
+    mlx_whisper = None
+    try:
+        import mlx_whisper as _mlx  # type: ignore
+        mlx_whisper = _mlx
+    except Exception:
+        mlx_whisper = None
+
+    if mlx_whisper is not None:
+        repo = MLX_MODEL_REPOS.get(model_size, MLX_MODEL_REPOS["small"])
+        if progress_cb:
+            progress_cb(2.0, f"Loading mlx-whisper ({model_size}) on GPU…")
+        try:
+            for idx, c in enumerate(chunks):
+                a0 = int(c["audio_start"] * sr)
+                a1 = int(c["audio_end"] * sr)
+                seg_audio = raw[a0:a1]
+                res = mlx_whisper.transcribe(
+                    seg_audio,
+                    path_or_hf_repo=repo,
+                    language="en",
+                    word_timestamps=True,
+                    condition_on_previous_text=False,
+                    initial_prompt=initial_prompt or None,
+                    verbose=False,
+                )
+                c_words = []
+                texts = []
+                for seg in res.get("segments", []):
+                    t = (seg.get("text") or "").strip()
+                    if t:
+                        texts.append(t)
+                    for w in seg.get("words") or []:
+                        ws = float(w.get("start", 0.0))
+                        we = float(w.get("end", ws))
+                        c_words.append({
+                            "word": w.get("word", ""),
+                            "start": round(c["audio_start"] + ws, 3),
+                            "end": round(c["audio_start"] + we, 3),
+                            "prob": round(float(w.get("probability", 1.0)), 3),
+                            "chunk_id": c["id"],
+                        })
+                c["text"] = " ".join(texts).strip()
+                c["words"] = c_words
+                if progress_cb and (idx % 3 == 0 or idx == total - 1):
+                    pct = 5.0 + 95.0 * (idx + 1) / total
+                    progress_cb(pct, f"Transcribing chunk {idx + 1}/{total} (GPU)…")
+            return chunks, f"mlx-whisper ({model_size})"
+        except Exception as e:
+            # Fall back cleanly to faster-whisper if mlx fails (e.g. offline first run)
+            if progress_cb:
+                progress_cb(5.0, f"mlx-whisper unavailable ({str(e)[:60]}), using faster-whisper…")
+
+    # Fallback: faster-whisper (CPU int8)
+    from faster_whisper import WhisperModel  # type: ignore
+
+    if progress_cb:
+        progress_cb(5.0, f"Loading faster-whisper ({model_size})…")
+    try:
+        model = WhisperModel(model_size, device="cpu", compute_type="int8", local_files_only=True)
+    except Exception:
+        model = WhisperModel(model_size, device="cpu", compute_type="int8")
+
+    for idx, c in enumerate(chunks):
+        a0 = int(c["audio_start"] * sr)
+        a1 = int(c["audio_end"] * sr)
+        seg_audio = raw[a0:a1]
+        segs, _ = model.transcribe(
+            seg_audio,
+            language="en",
+            word_timestamps=True,
+            vad_filter=False,
+            condition_on_previous_text=False,
+            initial_prompt=initial_prompt or None,
+            beam_size=1,
+        )
+        c_words = []
+        texts = []
+        for seg in segs:
+            t = seg.text.strip()
+            if t:
+                texts.append(t)
+            if seg.words:
+                for w in seg.words:
+                    c_words.append({
+                        "word": w.word,
+                        "start": round(c["audio_start"] + float(w.start), 3),
+                        "end": round(c["audio_start"] + float(w.end), 3),
+                        "prob": round(float(w.probability), 3),
+                        "chunk_id": c["id"],
+                    })
+        c["text"] = " ".join(texts).strip()
+        c["words"] = c_words
+        if progress_cb and (idx % 2 == 0 or idx == total - 1):
+            pct = 5.0 + 95.0 * (idx + 1) / total
+            progress_cb(pct, f"Transcribing chunk {idx + 1}/{total} (CPU)…")
+
+    return chunks, f"faster-whisper ({model_size})"
+
+
+# ---------- 4. Script Parsing & Normalization ----------
+
+def extract_script_from_file(script_path: str) -> str:
+    """Read a script from .pdf (via pdftotext), .txt, or .md."""
+    p = Path(script_path)
+    if not p.exists():
+        raise FileNotFoundError(f"Script file not found: {script_path}")
+    ext = p.suffix.lower()
+    if ext == ".pdf":
+        for bin_name in ("/opt/homebrew/bin/pdftotext", "/usr/local/bin/pdftotext", "pdftotext"):
+            try:
+                res = subprocess.run([bin_name, str(p), "-"], capture_output=True, text=True)
+                if res.returncode == 0 and res.stdout.strip():
+                    return res.stdout
+            except FileNotFoundError:
+                continue
+        # Fallback: pypdf if installed
+        try:
+            from pypdf import PdfReader  # type: ignore
+            reader = PdfReader(str(p))
+            return "\n".join((page.extract_text() or "") for page in reader.pages)
+        except Exception as e:
+            raise RuntimeError(f"Cannot extract PDF text (install poppler/pdftotext): {e}")
+    return p.read_text(encoding="utf-8", errors="replace")
+
+
+def normalize_text(text: str) -> list[str]:
+    """Normalize text for finance/markets speech-to-script matching."""
+    t = text.lower()
+    t = re.sub(r"\$(\d+(?:\.\d+)?)\s*b\b", r"\1 billion", t)
+    t = re.sub(r"\$(\d+(?:\.\d+)?)\s*m\b", r"\1 million", t)
+    t = re.sub(r"(\d+(?:\.\d+)?)\s*b\b", r"\1 billion", t)
+    t = re.sub(r"(\d+(?:\.\d+)?)\s*m\b", r"\1 million", t)
+    t = re.sub(r"(\d+(?:\.\d+)?)\s*gw\b", r"\1 gigawatt", t)
+    t = re.sub(r"(\d+(?:\.\d+)?)\s*mw\b", r"\1 megawatt", t)
+    t = re.sub(r"(\d+)%", r"\1 percent", t)
+    # Common finance ASR phonetic variants
+    for src, dst in (
+        ("nevious", "nebius"), ("nevis", "nebius"), ("nebia", "nebius"),
+        ("nabias", "nebius"), ("nambi", "nebius"), ("metta", "meta"),
+        ("sofi's", "sofi"), ("iron", "iren"), ("i ran", "iren"),
+        ("city", "citi"), ("aorq", "arr"), ("ar", "arr"),
+    ):
+        t = re.sub(rf"\b{re.escape(src)}\b", dst, t)
+    t = t.replace("'", "").replace("\u2019", "")
+    return re.findall(r"[a-z0-9]+", t)
+
+
+def _tok_sim(a: str, b: str) -> float:
+    if a == b:
+        return 1.0
+    if len(a) >= 4 and len(b) >= 4:
+        if a.startswith(b[:4]) or b.startswith(a[:4]):
+            return max(0.75, SequenceMatcher(None, a, b).ratio())
+        return SequenceMatcher(None, a, b).ratio()
+    return 0.0
+
+
+def parse_script(raw_script: str) -> tuple[list[str], list[dict]]:
+    """Strip PDF headers/footers/page numbers and split script into sentences."""
+    if not raw_script or not raw_script.strip():
+        return [], []
+
+    lines = []
+    for line in raw_script.splitlines():
+        s = line.replace("\x0c", "").strip()
+        if not s:
+            lines.append("")
+            continue
+        if re.match(r"^\d+$", s):
+            continue
+        if any(marker in s for marker in ("Recording script", "Approved v", "APPROVED v", "Research cutoff:")):
+            continue
+        lines.append(s)
+
+    text = "\n".join(lines)
+    paras = [re.sub(r"\s+", " ", p.strip()) for p in re.split(r"\n\s*\n", text) if p.strip()]
+    sents_out = []
+    full_tokens = []
+
+    for p_idx, p in enumerate(paras):
+        # Skip non-spoken section headers (e.g. "THE Q3 NUMBERS - REVENUE..." or "Nebius — NBIS")
+        if p.isupper() and len(p.split()) <= 16:
+            continue
+        if " \u2014 " in p and len(p.split()) <= 5:
+            continue
+        for s in re.split(r"(?<=[.!?])\s+", p):
+            toks = normalize_text(s)
+            if not toks:
+                continue
+            ts = len(full_tokens)
+            full_tokens.extend(toks)
+            sents_out.append({
+                "sid": len(sents_out),
+                "para_idx": p_idx,
+                "text": s,
+                "tok_start": ts,
+                "tok_end": len(full_tokens),
+                "tokens": toks,
+                "content": [x for x in toks if x not in STOPWORDS],
+            })
+    return full_tokens, sents_out
+
+
+# ---------- 5. Script-Guided 3-Layer Take Selection ----------
+
+def _build_units(chunks: list[dict], db: np.ndarray, speech_lvl: float) -> list[dict]:
+    """Split utterance chunks into atomic sentence/clause units and split tail/intra restarts."""
+    n_frames = len(db)
+    units = []
+    for ck in chunks:
+        words = ck.get("words") or []
+        if not words:
+            continue
+        splits = [0]
+        for i in range(len(words) - 1):
+            w_txt = words[i]["word"].strip()
+            gap = words[i + 1]["start"] - words[i]["end"]
+            if (w_txt.endswith((".", "?", "!")) and not re.match(r"^\$?\d+\.$", w_txt)) or w_txt.endswith("-"):
+                splits.append(i + 1)
+            elif gap >= 0.35:
+                splits.append(i + 1)
+        splits.append(len(words))
+        splits = sorted(set(splits))
+
+        for a, b in zip(splits, splits[1:]):
+            if b <= a:
+                continue
+            u_words = words[a:b]
+            txt = " ".join(w["word"].strip() for w in u_words).strip()
+            toks = normalize_text(txt)
+            if not toks:
+                continue
+            i0 = max(0, int(u_words[0]["start"] * 100))
+            i1 = min(n_frames, int(u_words[-1]["end"] * 100) + 1)
+            peak_db = float(np.max(db[i0:i1])) if i1 > i0 else -99.0
+            norm_str = " ".join(toks)
+            is_halluc = (
+                norm_str in HALLUCINATIONS
+                and (u_words[-1]["end"] - u_words[0]["start"]) < 1.2
+                and (peak_db < speech_lvl - 6.0 or len(words) <= 3)
+            )
+            units.append({
+                "uid": len(units),
+                "chunk_id": ck["id"],
+                "start": round(float(u_words[0]["start"]), 3),
+                "end": round(float(u_words[-1]["end"]), 3),
+                "text": txt,
+                "tokens": toks,
+                "content": [x for x in toks if x not in STOPWORDS],
+                "words": u_words,
+                "cutoff": (txt.endswith("-") or txt.endswith(" -")) and not re.search(r"[a-z]{3,}-$", txt.lower()),
+                "halluc": is_halluc,
+            })
+
+    # Split cross-unit tail restarts & intra-unit restarts
+    refined = []
+    for idx, u in enumerate(units):
+        ws = u["words"]
+        toks_per_w = [normalize_text(w["word"]) for w in ws]
+        flat = [(wi, tk) for wi, tks in enumerate(toks_per_w) for tk in tks]
+        split_w_idx = None
+
+        if idx + 1 < len(units) and (units[idx + 1]["start"] - u["end"]) <= 5.0 and len(ws) >= 6:
+            nxt_toks = units[idx + 1]["tokens"]
+            if len(nxt_toks) >= 2:
+                for k in range(2, len(flat) - 1):
+                    for offset in (0, 1):
+                        if offset + 2 <= len(nxt_toks):
+                            if _tok_sim(flat[k][1], nxt_toks[offset]) >= 0.85 and _tok_sim(flat[k + 1][1], nxt_toks[offset + 1]) >= 0.85:
+                                m3 = (
+                                    k + 2 < len(flat)
+                                    and offset + 2 < len(nxt_toks)
+                                    and _tok_sim(flat[k + 2][1], nxt_toks[offset + 2]) >= 0.85
+                                )
+                                has_c = (flat[k][1] not in STOPWORDS or flat[k + 1][1] not in STOPWORDS)
+                                if (m3 or (has_c and (len(flat) - k) <= 10)) and (len(flat) - k) <= len(nxt_toks) + 2:
+                                    split_w_idx = flat[k][0]
+                                    break
+                    if split_w_idx is not None:
+                        break
+
+        if split_w_idx is None and len(flat) >= 5:
+            for k in range(len(flat) - 3):
+                for j in range(k + 2, min(len(flat) - 1, k + 16)):
+                    if (
+                        j + 2 < len(flat)
+                        and flat[k][1] == flat[j][1]
+                        and flat[k + 1][1] == flat[j + 1][1]
+                        and flat[k + 2][1] == flat[j + 2][1]
+                    ):
+                        if flat[j][0] > 0 and not ws[flat[j][0] - 1]["word"].strip().endswith(","):
+                            split_w_idx = flat[j][0]
+                            break
+                if split_w_idx is not None:
+                    break
+
+        if split_w_idx is not None and 0 < split_w_idx < len(ws):
+            for part_ws in (ws[:split_w_idx], ws[split_w_idx:]):
+                txt = " ".join(w["word"].strip() for w in part_ws).strip()
+                toks = normalize_text(txt)
+                if toks:
+                    refined.append({
+                        "uid": len(refined),
+                        "chunk_id": u["chunk_id"],
+                        "start": round(float(part_ws[0]["start"]), 3),
+                        "end": round(float(part_ws[-1]["end"]), 3),
+                        "text": txt,
+                        "tokens": toks,
+                        "content": [x for x in toks if x not in STOPWORDS],
+                        "words": part_ws,
+                        "cutoff": (txt.endswith("-") or txt.endswith(" -")) and not re.search(r"[a-z]{3,}-$", txt.lower()),
+                        "halluc": False,
+                    })
+        else:
+            u["uid"] = len(refined)
+            refined.append(u)
+    return refined
+
+
+def analyze_roughcut(
+    chunks: list[dict],
+    audio_info: dict,
+    script_text: str = "",
+) -> dict:
+    """Run script alignment + 3-layer take selection on transcribed utterance chunks."""
+    db = audio_info["db"]
+    speech_lvl = audio_info["speech_level_db"]
+    _, script_sents = parse_script(script_text)
+    units = _build_units(chunks, db, speech_lvl)
+
+    # Script sentence TF-IDF-weighted matching
+    tok_df: dict[str, int] = {}
+    for s in script_sents:
+        for tk in set(s["tokens"]):
+            tok_df[tk] = tok_df.get(tk, 0) + 1
+
+    def tok_weight(tk: str) -> float:
+        if tk in STOPWORDS:
+            return 0.15
+        return 1.0 / (1.0 + 0.35 * math.log1p(tok_df.get(tk, 1)))
+
+    def score_unit_vs_sent(u_toks: list[str], s_toks: list[str]) -> tuple[float, int, float, float]:
+        if not u_toks or not s_toks:
+            return 0.0, 0, 0.0, 0.0
+        sm = SequenceMatcher(None, u_toks, s_toks, autojunk=False)
+        mw, mc = 0.0, 0
+        u_tw = sum(tok_weight(x) for x in u_toks)
+        s_tw = sum(tok_weight(x) for x in s_toks)
+        for bl in sm.get_matching_blocks():
+            for k in range(bl.size):
+                tk = u_toks[bl.a + k]
+                mw += tok_weight(tk)
+                if tk not in STOPWORDS:
+                    mc += 1
+        return mw, mc, mw / max(1e-6, u_tw), mw / max(1e-6, s_tw)
+
+    for u in units:
+        best = None
+        if script_sents:
+            for s in script_sents:
+                mw, mc, uc, sc = score_unit_vs_sent(u["tokens"], s["tokens"])
+                if mc >= 2 or (len(u["tokens"]) <= 5 and uc >= 0.55 and mc >= 1):
+                    score = mw * (0.5 + 0.5 * uc)
+                    if best is None or score > best["score"]:
+                        best = {
+                            "sid": s["sid"], "sid_end": s["sid"],
+                            "para_idx": s["para_idx"],
+                            "mw": round(mw, 3), "mc": mc,
+                            "u_cov": round(uc, 3), "s_cov": round(sc, 3),
+                            "score": round(score, 3),
+                        }
+            if best and best["u_cov"] < 0.70 and best["sid"] + 1 < len(script_sents):
+                s1, s2 = script_sents[best["sid"]], script_sents[best["sid"] + 1]
+                mw2, mc2, uc2, sc2 = score_unit_vs_sent(u["tokens"], s1["tokens"] + s2["tokens"])
+                if mw2 > best["mw"] + 0.8:
+                    best = {
+                        "sid": s1["sid"], "sid_end": s2["sid"],
+                        "para_idx": s1["para_idx"],
+                        "mw": round(mw2, 3), "mc": mc2,
+                        "u_cov": round(uc2, 3), "s_cov": round(sc2, 3),
+                        "score": round(mw2 * (0.5 + 0.5 * uc2), 3),
+                    }
+        u["sm"] = best
+        u["keep"] = True
+        u["auto_keep"] = True
+        u["cut_category"] = ""   # "", "hallucination", "pre_roll", "para_retake", "retake", "stumble", "manual"
+        u["cut_reason"] = ""
+
+    # 0. Filter Whisper silence hallucinations
+    for u in units:
+        if u["halluc"]:
+            u["keep"] = False
+            u["cut_category"] = "hallucination"
+            u["cut_reason"] = "Whisper silence hallucination"
+
+    # 1. Pre-roll trim (mic checks, playback tests, aborted opening hook takes)
+    if script_sents:
+        first_body_uid = next(
+            (u["uid"] for u in units if u["keep"] and u["sm"] and u["sm"]["sid"] >= 6 and u["sm"]["mc"] >= 3),
+            len(units),
+        )
+        opening_cands = [
+            u for u in units[:first_body_uid]
+            if u["keep"] and u["sm"] and u["sm"]["sid"] <= 2 and u["sm"]["mc"] >= 3
+        ]
+        if opening_cands:
+            min_open_sid = min(u["sm"]["sid"] for u in opening_cands)
+            first_real_uid = [u["uid"] for u in opening_cands if u["sm"]["sid"] == min_open_sid][-1]
+            for u in units[:first_real_uid]:
+                if u["keep"]:
+                    u["keep"] = False
+                    u["cut_category"] = "pre_roll"
+                    u["cut_reason"] = f"Pre-roll / aborted opening (starts at {units[first_real_uid]['start']:.1f}s)"
+
+    # 2. Paragraph / Multi-Sentence Pass Retake Detection + Out-of-Order Section Swap Detection
+    reorder_suggestions = []
+    if script_sents:
+        matched_uids = [u["uid"] for u in units if u["keep"] and u["sm"] and u["sm"]["mc"] >= 2]
+        # Denoise isolated stray script jumps
+        for idx_m in range(1, len(matched_uids) - 1):
+            u_l = units[matched_uids[idx_m - 1]]
+            u_c = units[matched_uids[idx_m]]
+            u_r = units[matched_uids[idx_m + 1]]
+            if not (u_l["sm"] and u_c["sm"] and u_r["sm"]):
+                continue
+            sl, sc, sr_ = u_l["sm"]["sid"], u_c["sm"]["sid"], u_r["sm"]["sid"]
+            if abs(sr_ - sl) <= 10 and (abs(sc - sl) > 15 and abs(sc - sr_) > 15):
+                u_c["sm"] = None
+
+        matched_uids = [u["uid"] for u in units if u["keep"] and u["sm"] and u["sm"]["mc"] >= 2]
+        passes: list[list[int]] = []
+        cur_pass: list[int] = []
+        for k_m, uid in enumerate(matched_uids):
+            sid = units[uid]["sm"]["sid"]
+            if not cur_pass:
+                cur_pass = [uid]
+            else:
+                prev_sid = units[cur_pass[-1]]["sm"]["sid"]
+                if sid <= prev_sid - 2:
+                    nxt_near = (k_m + 1 < len(matched_uids) and abs(units[matched_uids[k_m + 1]]["sm"]["sid"] - sid) <= 8)
+                    if nxt_near or units[uid]["sm"]["mc"] >= 4:
+                        passes.append(cur_pass)
+                        cur_pass = [uid]
+                    else:
+                        cur_pass.append(uid)
+                else:
+                    cur_pass.append(uid)
+        if cur_pass:
+            passes.append(cur_pass)
+
+        pass_infos = [
+            {
+                "p_idx": p_idx,
+                "uids": p_uids,
+                "sids": {units[uid]["sm"]["sid"] for uid in p_uids},
+            }
+            for p_idx, p_uids in enumerate(passes)
+        ]
+
+        for b_idx in range(1, len(pass_infos)):
+            pb = pass_infos[b_idx]
+            if len(pb["sids"]) < 2:
+                continue
+            for a_idx in range(b_idx):
+                pa = pass_infos[a_idx]
+                ov_sids = pa["sids"] & pb["sids"]
+                if len(ov_sids) >= 2:
+                    ov_uids = [uid for uid in pa["uids"] if units[uid]["sm"]["sid"] in ov_sids]
+                    if len(ov_uids) >= 2:
+                        cut_set = set(ov_uids)
+                        sorted_ov = sorted(ov_uids)
+                        for x, y in zip(sorted_ov, sorted_ov[1:]):
+                            if y - x <= 4 and all(
+                                not units[k]["sm"] or units[k]["sm"]["sid"] in ov_sids
+                                for k in range(x + 1, y)
+                            ):
+                                for k in range(x + 1, y):
+                                    cut_set.add(k)
+                        u_hi = sorted_ov[-1]
+                        if b_idx == a_idx + 1 and 0 < (pb["uids"][0] - u_hi) <= 6:
+                            between = range(u_hi + 1, pb["uids"][0])
+                            if all(not units[k]["sm"] or units[k]["sm"]["sid"] in ov_sids for k in between):
+                                for k in between:
+                                    cut_set.add(k)
+                        for k in sorted(cut_set):
+                            if units[k]["keep"]:
+                                units[k]["keep"] = False
+                                units[k]["cut_category"] = "para_retake"
+                                units[k]["cut_reason"] = f"Paragraph re-recorded later (at {units[pb['uids'][0]]['start']:.1f}s)"
+
+                        # Detect out-of-order re-recording!
+                        # If there are kept units in pa AFTER sorted_ov[-1] whose sids are GREATER than max(ov_sids),
+                        # then pb belongs BEFORE those kept units in script order!
+                        mid_kept = [
+                            uid for uid in pa["uids"]
+                            if uid > sorted_ov[-1] and units[uid]["keep"] and units[uid]["sm"]["sid"] > max(ov_sids)
+                        ]
+                        if len(mid_kept) >= 2:
+                            pb_re_uids = [uid for uid in pb["uids"] if units[uid]["sm"]["sid"] <= max(ov_sids) + 1]
+                            if pb_re_uids:
+                                reorder_suggestions.append({
+                                    "move_uid_start": min(pb_re_uids),
+                                    "move_uid_end": max(pb_re_uids),
+                                    "before_uid": min(mid_kept),
+                                    "time_start": units[min(pb_re_uids)]["start"],
+                                    "time_end": units[max(pb_re_uids)]["end"],
+                                    "before_time": units[min(mid_kept)]["start"],
+                                    "script_sents": f"S{min(ov_sids) + 1}–S{max(ov_sids) + 1}",
+                                    "preview": units[min(pb_re_uids)]["text"][:90],
+                                })
+
+    # 3. Sentence-level retakes, spoken repeats, stumbles, and orphaned fragments
+    for i, u in enumerate(units):
+        if not u["keep"]:
+            continue
+        nxt = units[i + 1] if i + 1 < len(units) else None
+        gap_after = (nxt["start"] - u["end"]) if nxt else 99.0
+
+        if u["cutoff"]:
+            u["keep"] = False
+            u["cut_category"] = "stumble"
+            u["cut_reason"] = "Cut off mid-word"
+            continue
+
+        m1 = u["sm"]
+        if m1:
+            for j in range(i + 1, min(len(units), i + 30)):
+                v = units[j]
+                if not v["keep"]:
+                    continue
+                m2 = v["sm"]
+                if not m2:
+                    continue
+                dt = v["start"] - u["end"]
+                if dt > 240:
+                    break
+                same_sent = (m1["sid"] <= m2["sid_end"] and m2["sid"] <= m1["sid_end"])
+                if same_sent:
+                    c1_set, c2_set = set(u["content"]), set(v["content"])
+                    fuzzy_shared = sum(1 for a in c1_set if any(_tok_sim(a, b) >= 0.72 for b in c2_set))
+                    f_rep = fuzzy_shared / max(1, len(c1_set))
+                    unique_u_c = len(c1_set - c2_set)
+
+                    s_toks = script_sents[m1["sid"]]["tokens"]
+                    if m1["sid_end"] > m1["sid"]:
+                        s_toks = s_toks + script_sents[m1["sid_end"]]["tokens"]
+                    sm1 = SequenceMatcher(None, u["tokens"], s_toks, autojunk=False).get_matching_blocks()
+                    sm2 = SequenceMatcher(None, v["tokens"], s_toks, autojunk=False).get_matching_blocks()
+                    pos1 = [bl.b + k for bl in sm1 for k in range(bl.size) if s_toks[bl.b + k] not in STOPWORDS]
+                    pos2 = [bl.b + k for bl in sm2 for k in range(bl.size) if s_toks[bl.b + k] not in STOPWORDS]
+                    if pos1 and pos2:
+                        p1_s, p1_e = min(pos1), max(pos1) + 1
+                        p2_s, p2_e = min(pos2), max(pos2) + 1
+                        tok_ov = max(0, min(p1_e, p2_e) - max(p1_s, p2_s))
+                        u_span = max(1, p1_e - p1_s)
+                        is_real_retake = (
+                            (f_rep >= 0.45 and (fuzzy_shared >= 2 or len(c1_set) <= 2))
+                            or (tok_ov >= 2 and tok_ov / u_span >= 0.55 and fuzzy_shared >= 2)
+                            or (len(u["tokens"]) <= 6 and p2_s <= p1_s + 1 and fuzzy_shared >= 1 and dt < 25)
+                        )
+                        if unique_u_c >= 3 and p2_s >= p1_e - 1 and f_rep < 0.45:
+                            is_real_retake = False
+                        if is_real_retake and (
+                            m2["s_cov"] >= m1["s_cov"] * 0.70
+                            or (dt < 45 and len(v["tokens"]) >= len(u["tokens"]) * 0.85)
+                        ):
+                            u["keep"] = False
+                            u["cut_category"] = "retake"
+                            u["cut_reason"] = f"Retake (better take at {v['start']:.1f}s)"
+                            break
+            if not u["keep"]:
+                continue
+
+        # Spoken repetition (catches ad-lib retakes & stumbles without breaking adjacent script sentences)
+        for j in range(i + 1, min(len(units), i + 6)):
+            v = units[j]
+            if not v["keep"]:
+                continue
+            dt = v["start"] - u["end"]
+            if dt > 20.0:
+                break
+            if m1 and v["sm"] and m1["sid"] != v["sm"]["sid"] and m1["sid_end"] < v["sm"]["sid"]:
+                continue
+            sm = SequenceMatcher(None, u["tokens"], v["tokens"], autojunk=False)
+            matched_t = sum(bl.size for bl in sm.get_matching_blocks())
+            cov_u = matched_t / max(1, len(u["tokens"]))
+            c1, c2 = set(u["content"]), set(v["content"])
+            shared_c = len(c1 & c2)
+            pref = 0
+            for a, b in zip(u["tokens"][:5], v["tokens"][:5]):
+                if _tok_sim(a, b) >= 0.8:
+                    pref += 1
+                else:
+                    break
+            is_list = (
+                len(c1 - c2) >= 1 and len(c2 - c1) >= 1
+                and cov_u < 0.60 and u["text"].endswith((",", ".", "?"))
+                and len(u["tokens"]) >= 5
+            )
+            if not is_list:
+                if (cov_u >= 0.55 and (shared_c >= 2 or len(u["tokens"]) <= 5)) or (
+                    pref >= 3 and len(v["tokens"]) >= len(u["tokens"])
+                ):
+                    u["keep"] = False
+                    u["cut_category"] = "retake"
+                    u["cut_reason"] = f"Repeated phrase (kept take at {v['start']:.1f}s)"
+                    break
+                if j == i + 1 and len(u["tokens"]) <= 4 and dt < 1.5:
+                    if any(_tok_sim(a, b) >= 0.72 for a in u["content"] for b in v["content"][:5]):
+                        u["keep"] = False
+                        u["cut_category"] = "stumble"
+                        u["cut_reason"] = f"Stumbled start (before {v['start']:.1f}s)"
+                        break
+
+        if not u["keep"]:
+            continue
+
+        if len(u["tokens"]) <= 3 and not u["text"].endswith((".", "?", "!")):
+            if (nxt and not nxt["keep"]) or gap_after >= 0.45:
+                if not m1 or m1["s_cov"] < 0.7:
+                    u["keep"] = False
+                    u["cut_category"] = "stumble"
+                    u["cut_reason"] = "Short aborted fragment"
+
+    # Snapshot auto_keep and drop heavy scratch fields before serializing
+    clean_units = []
+    for u in units:
+        u["auto_keep"] = u["keep"]
+        clean_units.append({
+            "uid": u["uid"],
+            "chunk_id": u["chunk_id"],
+            "start": u["start"],
+            "end": u["end"],
+            "text": u["text"],
+            "words": u["words"],
+            "sid": u["sm"]["sid"] if u["sm"] else None,
+            "para_idx": u["sm"]["para_idx"] if u["sm"] else None,
+            "keep": u["keep"],
+            "auto_keep": u["auto_keep"],
+            "cut_category": u["cut_category"],
+            "cut_reason": u["cut_reason"],
+        })
+
+    return {
+        "units": clean_units,
+        "script_sentence_count": len(script_sents),
+        "has_script": len(script_sents) > 0,
+        "reorder_suggestions": reorder_suggestions,
+        "energy_thresh_db": audio_info["thresh_db"],
+        "noise_floor_db": audio_info["noise_floor_db"],
+        "speech_level_db": audio_info["speech_level_db"],
+    }
+
+
+# ---------- 6. Fast Audio-Snapped Timeline Builder ----------
+
+def _snap_speech_start(db: np.ndarray, energy_thresh: float, t_word: float, t_min_bound: float) -> float:
+    n_frames = len(db)
+    i_w = max(0, min(n_frames - 1, int(t_word * 100)))
+    i_lo = max(0, int(t_min_bound * 100))
+    k = i_w
+    while k > i_lo and k > i_w - 25 and db[k - 1] > energy_thresh:
+        k -= 1
+    if db[k] <= energy_thresh:
+        while k < n_frames - 1 and k < i_w + 25 and db[k] <= energy_thresh:
+            k += 1
+    return k / 100.0
+
+
+def _snap_speech_end(db: np.ndarray, energy_thresh: float, t_word: float, t_max_bound: float) -> float:
+    n_frames = len(db)
+    i_w = max(0, min(n_frames - 1, int(t_word * 100)))
+    i_hi = min(n_frames - 1, int(t_max_bound * 100))
+    k = i_w
+    while k < i_hi and k < i_w + 25 and db[k + 1] > energy_thresh:
+        k += 1
+    if db[k] <= energy_thresh:
+        while k > 0 and k > i_w - 25 and db[k] <= energy_thresh:
+            k -= 1
+    return k / 100.0
+
+
+def _quantize_frame(t_sec: float, fps_num: int, fps_den: int) -> int:
+    return max(0, int(round(t_sec * fps_num / fps_den)))
+
+
+def build_timeline(
+    units: list[dict],
+    db: Optional[np.ndarray],
+    energy_thresh: float,
+    duration: float,
+    fps_num: int = 30,
+    fps_den: int = 1,
+    pre_pad_ms: int = 85,
+    post_pad_ms: int = 90,
+    min_silence_ms: int = 720,
+    reorder_suggestions: Optional[list[dict]] = None,
+    reorder_to_script: bool = False,
+) -> dict:
+    """Build frame-accurate non-destructive clip list + Resolve markers from units."""
+    pre_pad = max(0.0, pre_pad_ms / 1000.0)
+    post_pad = max(0.0, post_pad_ms / 1000.0)
+    min_sil = max(0.15, min_silence_ms / 1000.0)
+    fps = fps_num / fps_den
+
+    uid_map = {u["uid"]: u for u in units}
+    kept_order = [u["uid"] for u in units if u.get("keep")]
+    reordered_uids: set[int] = set()
+
+    # Optional: apply detected out-of-order re-recorded section swaps to match written script order
+    if reorder_to_script and reorder_suggestions:
+        for sug in reorder_suggestions:
+            move_ids = [
+                uid for uid in kept_order
+                if sug["move_uid_start"] <= uid <= sug["move_uid_end"]
+            ]
+            if not move_ids:
+                continue
+            target_idx = next(
+                (idx for idx, uid in enumerate(kept_order) if uid >= sug["before_uid"] and uid not in move_ids),
+                None,
+            )
+            if target_idx is not None:
+                remaining = [uid for uid in kept_order if uid not in move_ids]
+                # Recompute target_idx in remaining
+                ins_idx = next(
+                    (idx for idx, uid in enumerate(remaining) if uid >= sug["before_uid"]),
+                    len(remaining),
+                )
+                kept_order = remaining[:ins_idx] + move_ids + remaining[ins_idx:]
+                reordered_uids.update(move_ids)
+
+    # Group contiguous kept units into clips
+    clip_groups: list[list[dict]] = []
+    for uid in kept_order:
+        u = uid_map[uid]
+        if not clip_groups:
+            clip_groups.append([u])
+            continue
+        prev_u = clip_groups[-1][-1]
+        is_adjacent = (u["uid"] == prev_u["uid"] + 1)
+        gap = u["start"] - prev_u["end"]
+        same_reorder_flag = (u["uid"] in reordered_uids) == (prev_u["uid"] in reordered_uids)
+        if is_adjacent and same_reorder_flag and 0.0 <= gap < min_sil:
+            clip_groups[-1].append(u)
+        else:
+            clip_groups.append([u])
+
+    total_frames_src = _quantize_frame(duration, fps_num, fps_den)
+    clips = []
+    markers = []
+    tl_offset_frames = 0
+
+    for grp in clip_groups:
+        first_u, last_u = grp[0], grp[-1]
+        prev_bound = uid_map[first_u["uid"] - 1]["end"] if (first_u["uid"] - 1) in uid_map else 0.0
+        next_bound = uid_map[last_u["uid"] + 1]["start"] if (last_u["uid"] + 1) in uid_map else duration
+
+        if db is not None and len(db) > 0:
+            s_on = _snap_speech_start(db, energy_thresh, first_u["start"], prev_bound)
+            s_off = _snap_speech_end(db, energy_thresh, last_u["end"], next_bound)
+        else:
+            s_on = first_u["start"]
+            s_off = last_u["end"]
+
+        t_in = max(prev_bound, s_on - pre_pad)
+        t_out = min(next_bound, s_off + post_pad)
+        f_in = _quantize_frame(t_in, fps_num, fps_den)
+        f_out = min(total_frames_src, _quantize_frame(t_out, fps_num, fps_den))
+        if f_out <= f_in:
+            continue
+
+        # Merge with previous clip if contiguous in source AND not a reorder boundary
+        is_reordered = first_u["uid"] in reordered_uids
+        if (
+            clips
+            and not is_reordered
+            and not clips[-1]["reordered"]
+            and f_in <= clips[-1]["end_frame"] + 2
+            and f_in >= clips[-1]["start_frame"]
+        ):
+            extra = max(0, f_out - clips[-1]["end_frame"])
+            clips[-1]["end_frame"] = max(clips[-1]["end_frame"], f_out)
+            clips[-1]["src_end"] = round(clips[-1]["end_frame"] / fps, 3)
+            clips[-1]["duration_frames"] = clips[-1]["end_frame"] - clips[-1]["start_frame"]
+            clips[-1]["duration"] = round(clips[-1]["duration_frames"] / fps, 3)
+            clips[-1]["tl_end"] = round((clips[-1]["tl_offset_frames"] + clips[-1]["duration_frames"]) / fps, 3)
+            clips[-1]["unit_ids"].extend(u["uid"] for u in grp)
+            tl_offset_frames += extra
+            continue
+
+        dur_frames = f_out - f_in
+        clip_entry = {
+            "index": len(clips),
+            "start_frame": f_in,
+            "end_frame": f_out,
+            "duration_frames": dur_frames,
+            "tl_offset_frames": tl_offset_frames,
+            "src_start": round(f_in / fps, 3),
+            "src_end": round(f_out / fps, 3),
+            "duration": round(dur_frames / fps, 3),
+            "tl_start": round(tl_offset_frames / fps, 3),
+            "tl_end": round((tl_offset_frames + dur_frames) / fps, 3),
+            "unit_ids": [u["uid"] for u in grp],
+            "reordered": is_reordered,
+        }
+        clips.append(clip_entry)
+
+        if is_reordered:
+            markers.append({
+                "clip_index": clip_entry["index"],
+                "offset_frames": f_in,
+                "tl_time": clip_entry["tl_start"],
+                "label": "Reordered to script order",
+                "note": first_u["text"][:80],
+            })
+        elif any(u.get("keep") != u.get("auto_keep") for u in grp):
+            markers.append({
+                "clip_index": clip_entry["index"],
+                "offset_frames": f_in,
+                "tl_time": clip_entry["tl_start"],
+                "label": "Manual override",
+                "note": first_u["text"][:80],
+            })
+
+        tl_offset_frames += dur_frames
+
+    kept_seconds = round(tl_offset_frames / fps, 2)
+    cut_seconds = round(max(0.0, duration - kept_seconds), 2)
+    cut_pct = round(100.0 * cut_seconds / max(0.01, duration), 1)
+
+    return {
+        "clips": clips,
+        "markers": markers,
+        "fps_num": fps_num,
+        "fps_den": fps_den,
+        "fps": round(fps, 4),
+        "total_frames": tl_offset_frames,
+        "raw_duration": round(duration, 2),
+        "kept_duration": kept_seconds,
+        "cut_duration": cut_seconds,
+        "cut_pct": cut_pct,
+        "clip_count": len(clips),
+    }
+
+
+# ---------- 7. DaVinci Resolve FCPXML v1.9 & Synced SRT Export ----------
+
+def _fcpx_time(frames: int, fps_num: int, fps_den: int) -> str:
+    """Format exact rational FCPXML time string (zero drift in DaVinci Resolve)."""
+    if frames == 0:
+        return "0s"
+    if fps_den == 1:
+        return f"{frames}/{fps_num}s"
+    return f"{frames * fps_den}/{fps_num}s"
+
+
+def _describe_gap_cut(units: list[dict], t_start: float, t_end: float) -> tuple[str, str]:
+    """Return (short_label, detailed_note) for a cut gap [t_start, t_end] on Track 2."""
+    overlapping = [
+        u for u in units
+        if not u.get("keep") and u["end"] > t_start + 0.05 and u["start"] < t_end - 0.05
+    ]
+    if not overlapping:
+        return "Silence", f"Dead air ({t_end - t_start:.1f}s)"
+    cat_priority = ["pre_roll", "para_retake", "retake", "stumble", "manual", "hallucination"]
+    cat_names = {
+        "pre_roll": "Pre-roll",
+        "para_retake": "Paragraph Retake",
+        "retake": "Retake",
+        "stumble": "Stumble",
+        "manual": "Manual Cut",
+        "hallucination": "Silence",
+    }
+    cats = [u.get("cut_category") or "retake" for u in overlapping]
+    chosen = next((c for c in cat_priority if c in cats), cats[0])
+    label = cat_names.get(chosen, "Cut")
+    reasons = [u.get("cut_reason") for u in overlapping if u.get("cut_reason")]
+    snippet = " ".join(u["text"] for u in overlapping)[:110]
+    note = f"{reasons[0]} — {snippet}" if reasons else snippet
+    return label, note
+
+
+def export_fcpxml(
+    video_path: str,
+    video_info: dict,
+    timeline: dict,
+    out_path: str,
+    timeline_name: Optional[str] = None,
+    mode: str = "rippled",
+    units: Optional[list[dict]] = None,
+) -> str:
+    """Export a non-destructive DaVinci Resolve FCPXML v1.9 timeline.
+
+    Modes:
+      - 'rippled':    Outtakes removed and gaps closed into finished jump cuts on V1/A1.
+      - 'dual_track': Real-time 2-track review timeline:
+                        Track 1 (V1/A1) = Kept clips at exact raw timecode (with gaps)
+                        Track 2 (V2/A2) = Cut outtakes/silences sitting directly in the gaps
+                      Playing both tracks plays the exact full raw file; mute/disable V2+A2
+                      to preview only kept clips; Option+Up/Down to swap any clip between tracks;
+                      delete Track 2 + Edit -> Delete Gaps in Resolve when satisfied.
+
+    Compatible with DaVinci Resolve Free and Studio (17/18/19/20).
+    """
+    abs_video = os.path.abspath(video_path)
+    stem = Path(abs_video).stem
+    is_dual = (mode == "dual_track")
+    tl_name = timeline_name or (f"{stem} — Rough Cut (2-Track Review)" if is_dual else f"{stem} — Rough Cut")
+
+    fps_num = int(timeline["fps_num"])
+    fps_den = int(timeline["fps_den"])
+    fps = fps_num / fps_den
+    width = int(video_info.get("width", 1920))
+    height = int(video_info.get("height", 1080))
+    audio_rate = int(video_info.get("audio_rate", 48000))
+    audio_ch = int(video_info.get("audio_channels", 2))
+    src_frames = _quantize_frame(video_info.get("duration", timeline["raw_duration"]), fps_num, fps_den)
+    tl_frames = src_frames if is_dual else int(timeline["total_frames"])
+
+    file_url = "file://" + urllib.parse.quote(abs_video)
+    frame_dur = f"{fps_den}/{fps_num}s"
+
+    fcpxml = ET.Element("fcpxml", version="1.9")
+    resources = ET.SubElement(fcpxml, "resources")
+
+    ET.SubElement(
+        resources, "format",
+        id="r1",
+        name=f"FFVideoFormat{height}p{int(round(fps))}",
+        frameDuration=frame_dur,
+        width=str(width),
+        height=str(height),
+    )
+
+    asset_attrs = {
+        "id": "r2",
+        "name": Path(abs_video).name,
+        "start": "0s",
+        "duration": _fcpx_time(src_frames, fps_num, fps_den),
+        "hasVideo": "1",
+        "format": "r1",
+    }
+    if video_info.get("has_audio", True):
+        asset_attrs.update({
+            "hasAudio": "1",
+            "audioSources": "1",
+            "audioChannels": str(audio_ch),
+            "audioRate": str(audio_rate),
+        })
+    asset = ET.SubElement(resources, "asset", **asset_attrs)
+    ET.SubElement(asset, "media-rep", kind="original-media", src=file_url)
+
+    library = ET.SubElement(fcpxml, "library")
+    event = ET.SubElement(library, "event", name="ClipCutter Rough Cuts")
+    project = ET.SubElement(event, "project", name=tl_name)
+
+    sequence = ET.SubElement(
+        project, "sequence",
+        format="r1",
+        duration=_fcpx_time(tl_frames, fps_num, fps_den),
+        tcStart="0s",
+        tcFormat="NDF",
+        audioLayout="stereo" if audio_ch >= 2 else "mono",
+        audioRate=f"{audio_rate // 1000}k" if audio_rate in (44100, 48000, 96000) else "48k",
+    )
+    spine = ET.SubElement(sequence, "spine")
+
+    if is_dual:
+        # Sort kept clips in raw chronological order and merge any overlaps so Track 1 + Track 2
+        # form a 100% continuous, frame-exact partition of [0 .. src_frames].
+        kept_spans = []
+        for c in sorted(timeline["clips"], key=lambda x: x["start_frame"]):
+            s_f, e_f = int(c["start_frame"]), min(src_frames, int(c["end_frame"]))
+            if e_f <= s_f:
+                continue
+            if kept_spans and s_f <= kept_spans[-1][1]:
+                kept_spans[-1] = (kept_spans[-1][0], max(kept_spans[-1][1], e_f), kept_spans[-1][2] or c.get("reordered", False))
+            else:
+                kept_spans.append((s_f, e_f, bool(c.get("reordered", False))))
+
+        def _append_cut_gap(g_start: int, g_end: int):
+            g_dur = g_end - g_start
+            if g_dur <= 0:
+                return
+            label, note = _describe_gap_cut(units or [], g_start / fps, g_end / fps)
+            gap_el = ET.SubElement(
+                spine, "gap",
+                name=f"Cut: {label}",
+                offset=_fcpx_time(g_start, fps_num, fps_den),
+                start="0s",
+                duration=_fcpx_time(g_dur, fps_num, fps_den),
+            )
+            cut_clip = ET.SubElement(
+                gap_el, "asset-clip",
+                lane="1",
+                name=f"{stem} [{label}]",
+                ref="r2",
+                offset="0s",
+                start=_fcpx_time(g_start, fps_num, fps_den),
+                duration=_fcpx_time(g_dur, fps_num, fps_den),
+                tcFormat="NDF",
+            )
+            ET.SubElement(
+                cut_clip, "marker",
+                start=_fcpx_time(g_start, fps_num, fps_den),
+                duration=frame_dur,
+                value=label,
+                note=note,
+            )
+
+        cursor = 0
+        for s_f, e_f, is_reordered in kept_spans:
+            if s_f > cursor:
+                _append_cut_gap(cursor, s_f)
+            clip_el = ET.SubElement(
+                spine, "asset-clip",
+                name=stem,
+                ref="r2",
+                offset=_fcpx_time(s_f, fps_num, fps_den),
+                start=_fcpx_time(s_f, fps_num, fps_den),
+                duration=_fcpx_time(e_f - s_f, fps_num, fps_den),
+                tcFormat="NDF",
+            )
+            if is_reordered:
+                ET.SubElement(
+                    clip_el, "marker",
+                    start=_fcpx_time(s_f, fps_num, fps_den),
+                    duration=frame_dur,
+                    value="Re-recorded section (out of script order)",
+                    note="In Rippled mode with Match Script Order enabled, this clip moves into script position.",
+                )
+            cursor = e_f
+
+        if cursor < src_frames:
+            _append_cut_gap(cursor, src_frames)
+    else:
+        markers_by_clip: dict[int, list[dict]] = {}
+        for m in timeline.get("markers", []):
+            markers_by_clip.setdefault(m["clip_index"], []).append(m)
+
+        for c in timeline["clips"]:
+            clip_el = ET.SubElement(
+                spine, "asset-clip",
+                name=stem,
+                ref="r2",
+                offset=_fcpx_time(c["tl_offset_frames"], fps_num, fps_den),
+                start=_fcpx_time(c["start_frame"], fps_num, fps_den),
+                duration=_fcpx_time(c["duration_frames"], fps_num, fps_den),
+                tcFormat="NDF",
+            )
+            for m in markers_by_clip.get(c["index"], []):
+                ET.SubElement(
+                    clip_el, "marker",
+                    start=_fcpx_time(m["offset_frames"], fps_num, fps_den),
+                    duration=frame_dur,
+                    value=m["label"],
+                    note=m.get("note", ""),
+                )
+
+    ET.indent(fcpxml, space="  ")
+    xml_bytes = b'<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE fcpxml>\n' + ET.tostring(fcpxml, encoding="utf-8")
+    Path(out_path).parent.mkdir(parents=True, exist_ok=True)
+    with open(out_path, "wb") as f:
+        f.write(xml_bytes)
+    return out_path
+
+
+def _fmt_srt_time(sec: float) -> str:
+    sec = max(0.0, sec)
+    h = int(sec // 3600)
+    m = int((sec % 3600) // 60)
+    s = int(sec % 60)
+    ms = int(round((sec - math.floor(sec)) * 1000))
+    if ms >= 1000:
+        s += 1
+        ms -= 1000
+    return f"{h:02d}:{m:02d}:{s:02d},{ms:03d}"
+
+
+def export_srt(units: list[dict], timeline: dict, out_path: str, max_chars: int = 44) -> str:
+    """Export post-cut synced .srt captions matching the exact exported timeline."""
+    uid_map = {u["uid"]: u for u in units}
+    mapped_words = []
+
+    for c in timeline["clips"]:
+        src_start = c["src_start"]
+        src_end = c["src_end"]
+        tl_start = c["tl_start"]
+        for uid in c["unit_ids"]:
+            u = uid_map.get(uid)
+            if not u:
+                continue
+            for w in u.get("words") or []:
+                ws = float(w["start"])
+                we = float(w["end"])
+                if we <= src_start or ws >= src_end:
+                    continue
+                tl_ws = tl_start + max(0.0, ws - src_start)
+                tl_we = tl_start + min(src_end - src_start, max(0.05, we - src_start))
+                txt = (w.get("word") or "").strip()
+                if txt:
+                    mapped_words.append({"word": txt, "start": tl_ws, "end": tl_we})
+
+    # Group into crisp subtitle cues (<= max_chars or <= 3.5s or sentence end)
+    cues = []
+    cur: list[dict] = []
+    cur_len = 0
+    for w in mapped_words:
+        wlen = len(w["word"]) + (1 if cur else 0)
+        too_long = cur and (cur_len + wlen > max_chars or (w["end"] - cur[0]["start"]) > 3.8 or (w["start"] - cur[-1]["end"]) > 0.9)
+        if too_long:
+            cues.append(cur)
+            cur = []
+            cur_len = 0
+        cur.append(w)
+        cur_len += len(w["word"]) + 1
+        if w["word"].endswith((".", "?", "!")) and cur_len >= 18:
+            cues.append(cur)
+            cur = []
+            cur_len = 0
+    if cur:
+        cues.append(cur)
+
+    lines = []
+    for idx, cue in enumerate(cues, start=1):
+        t0 = _fmt_srt_time(cue[0]["start"])
+        t1 = _fmt_srt_time(max(cue[-1]["end"], cue[0]["start"] + 0.35))
+        txt = " ".join(x["word"] for x in cue)
+        lines.append(f"{idx}\n{t0} --> {t1}\n{txt}\n")
+
+    Path(out_path).parent.mkdir(parents=True, exist_ok=True)
+    with open(out_path, "w", encoding="utf-8") as f:
+        f.write("\n".join(lines))
+    return out_path
