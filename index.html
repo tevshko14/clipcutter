@@ -2367,6 +2367,102 @@
     color: var(--text-dim);
     margin-right: 4px;
   }
+  /* Visual Aids Panel & V3 Overlay Preview */
+  .rc-vis-overlay {
+    position: absolute;
+    inset: 0;
+    background: #08090c;
+    display: none;
+    align-items: center;
+    justify-content: center;
+    pointer-events: none;
+  }
+  .rc-vis-overlay.on { display: flex; }
+  .rc-vis-overlay img { max-width: 100%; max-height: 100%; object-fit: contain; display: block; }
+  .rc-vis-overlay-tag {
+    position: absolute;
+    top: 8px;
+    left: 8px;
+    font-family: var(--mono);
+    font-size: 10px;
+    padding: 2px 7px;
+    border-radius: 5px;
+    background: rgba(8, 9, 12, 0.8);
+    border: 1px solid var(--blue-border);
+    color: var(--blue);
+  }
+  .rc-tl-vis {
+    position: absolute;
+    top: 0;
+    height: 4px;
+    background: var(--blue);
+    opacity: 0.85;
+    pointer-events: none;
+  }
+  .rc-vis-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    margin-left: 7px;
+    font-family: var(--mono);
+    font-size: 10px;
+    padding: 1px 6px;
+    border-radius: 4px;
+    background: var(--blue-dim);
+    border: 1px solid var(--blue-border);
+    color: var(--blue);
+    vertical-align: middle;
+  }
+  .rc-vis-row {
+    display: grid;
+    grid-template-columns: 112px 1fr auto;
+    gap: 12px;
+    align-items: center;
+    padding: 10px 12px;
+    border-radius: 9px;
+    border: 1px solid var(--border);
+    background: var(--surface);
+    margin-bottom: 8px;
+    transition: border-color 0.12s, opacity 0.12s;
+  }
+  .rc-vis-row:hover { border-color: var(--border-hover); }
+  .rc-vis-row.off { opacity: 0.45; }
+  .rc-vis-row.armed { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-glow); }
+  .rc-vis-thumb {
+    width: 112px;
+    height: 63px;
+    border-radius: 6px;
+    overflow: hidden;
+    background: #08090c;
+    border: 1px solid var(--border);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+  }
+  .rc-vis-thumb img { width: 100%; height: 100%; object-fit: contain; display: block; }
+  .rc-extra-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+    gap: 10px;
+    margin-top: 10px;
+  }
+  .rc-extra-card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 8px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .rc-extra-card img {
+    width: 100%;
+    aspect-ratio: 16 / 9;
+    object-fit: contain;
+    background: #08090c;
+    border-radius: 5px;
+  }
 </style>
 </head>
 <body>
@@ -2477,24 +2573,31 @@
         <div class="rc-field-grid">
           <div class="rc-field-box" id="rcVideoDropBox">
             <div class="rc-field-label">
-              <span>Raw Video <span style="color:var(--accent);">*</span></span>
+              <span>1. Raw Video <span style="color:var(--accent);">*</span></span>
               <span class="rc-field-hint">.mp4 / .mov / .mkv</span>
             </div>
             <div class="rc-path-row">
-              <input type="text" id="rcVideoPath" placeholder="Drop video or browse…" oninput="rcRefreshFieldStyles()">
+              <input type="text" id="rcVideoPath" placeholder="Drop raw video or browse…" oninput="rcRefreshFieldStyles()">
               <button class="btn-ghost btn-sm" onclick="rcPickVideo()" style="flex:0 0 auto;">Browse</button>
             </div>
           </div>
-          <div class="rc-field-box" id="rcScriptDropBox">
+          <div class="rc-field-box" id="rcPackageDropBox">
             <div class="rc-field-label">
-              <span>Written Script</span>
-              <span class="rc-field-hint">.pdf / .txt / paste</span>
+              <span>2. ChatGPT Phase 3 Folder (Script + Slides)</span>
+              <span class="rc-field-hint">Folder or .zip</span>
             </div>
             <div class="rc-path-row">
-              <input type="text" id="rcScriptPath" placeholder="Drop PDF/TXT script or paste below…" oninput="rcRefreshFieldStyles()">
-              <button class="btn-ghost btn-sm" onclick="rcPickScript()" style="flex:0 0 auto;">Browse</button>
+              <input type="text" id="rcPackageDir" placeholder="Drop Phase 3 folder (auto-loads script + slides + Fiscal AI)…" oninput="rcRefreshFieldStyles()">
+              <button class="btn-ghost btn-sm" onclick="rcPickPackage()" style="flex:0 0 auto;">Folder</button>
             </div>
-            <textarea id="rcScriptText" class="rc-script-paste" placeholder="Or paste script text here (improves multi-take &amp; paragraph detection)…"></textarea>
+            <details style="margin-top:9px;">
+              <summary style="font-size:11.5px;color:var(--text-dim);cursor:pointer;user-select:none;">Or pick standalone script file / paste text</summary>
+              <div class="rc-path-row" style="margin-top:8px;" id="rcScriptDropBox">
+                <input type="text" id="rcScriptPath" placeholder="/path/to/script.pdf (optional)" oninput="rcRefreshFieldStyles()">
+                <button class="btn-ghost btn-sm" onclick="rcPickScript()" style="flex:0 0 auto;">Browse</button>
+              </div>
+              <textarea id="rcScriptText" class="rc-script-paste" placeholder="Or paste script text here…"></textarea>
+            </details>
           </div>
         </div>
         <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;">
@@ -4505,6 +4608,9 @@ let rcCurrentJobId = null;
 let rcCurrentJob = null;
 let rcPollTimer = null;
 let rcFilter = 'all';
+let rcLeftTab = 'transcript'; // 'transcript' | 'visuals'
+let rcShowVisOverlay = true;
+let rcPasteTargetVisId = null;
 let rcPlayMode = 'cut';       // 'cut' (skips cut regions) | 'raw'
 let rcExportMode = 'dual_track'; // 'dual_track' | 'rippled'
 let rcTimingOpen = false;
@@ -4524,9 +4630,9 @@ function rcFmtTime(sec) {
 
 function rcRefreshFieldStyles() {
   const vb = $('rcVideoDropBox');
-  const sb = $('rcScriptDropBox');
+  const pb = $('rcPackageDropBox');
   if (vb) vb.classList.toggle('filled', !!($('rcVideoPath')?.value || '').trim());
-  if (sb) sb.classList.toggle('filled', !!($('rcScriptPath')?.value || '').trim() || !!($('rcScriptText')?.value || '').trim());
+  if (pb) pb.classList.toggle('filled', !!($('rcPackageDir')?.value || '').trim() || !!($('rcScriptPath')?.value || '').trim() || !!($('rcScriptText')?.value || '').trim());
 }
 
 async function rcPickVideo() {
@@ -4537,6 +4643,16 @@ async function rcPickVideo() {
     $('rcVideoPath').value = d.path;
     rcRefreshFieldStyles();
   } catch(e) { toast('Video picker failed'); }
+}
+
+async function rcPickPackage() {
+  try {
+    const d = await api('POST', '/api/roughcut/pick-folder');
+    if (d.error) { toast(d.error); return; }
+    if (d.cancelled || !d.path) return;
+    $('rcPackageDir').value = d.path;
+    rcRefreshFieldStyles();
+  } catch(e) { toast('Folder picker failed'); }
 }
 
 async function rcPickScript() {
@@ -4551,6 +4667,7 @@ async function rcPickScript() {
 
 async function rcCreateJob() {
   const video_path = ($('rcVideoPath')?.value || '').trim();
+  const package_dir = ($('rcPackageDir')?.value || '').trim();
   const script_path = ($('rcScriptPath')?.value || '').trim();
   const script_text = ($('rcScriptText')?.value || '').trim();
   const audio_sync_ms = Number($('rcAudioSyncMs')?.value ?? 300);
@@ -4559,9 +4676,10 @@ async function rcCreateJob() {
   const btn = $('rcStartBtn');
   if (btn) btn.disabled = true;
   try {
-    const d = await api('POST', '/api/roughcut/jobs', { video_path, script_path, script_text, audio_sync_ms });
+    const d = await api('POST', '/api/roughcut/jobs', { video_path, package_dir, script_path, script_text, audio_sync_ms });
     if (d.error) { toast(d.error); return; }
     $('rcVideoPath').value = '';
+    if ($('rcPackageDir')) $('rcPackageDir').value = '';
     $('rcScriptPath').value = '';
     $('rcScriptText').value = '';
     rcRefreshFieldStyles();
@@ -4759,8 +4877,9 @@ function rcRenderStudio(job) {
           <div id="rcStatsRow" style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;"></div>
         </div>
         <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
-          <div class="rc-seg" title="2-Track puts kept clips on V1 and lifted outtakes on V2 in real time">
-            <button id="rcExpDualBtn" class="${rcExportMode === 'dual_track' ? 'active' : ''}" onclick="rcSetExportMode('dual_track')">2-Track Safe</button>
+          <button class="btn-ghost btn-sm" onclick="rcCopyPhase4Notes()" style="flex:0 0 auto;padding:6px 10px;font-size:11.5px;" title="Copy post-cut runtime &amp; script deviations for ChatGPT Phase 4">Phase 4 Notes</button>
+          <div class="rc-seg" title="2-Track puts kept clips on V1, lifted cuts on V2, and visual aids on V3">
+            <button id="rcExpDualBtn" class="${rcExportMode === 'dual_track' ? 'active' : ''}" onclick="rcSetExportMode('dual_track')">Safe Tracks</button>
             <button id="rcExpRipBtn" class="${rcExportMode === 'rippled' ? 'active' : ''}" onclick="rcSetExportMode('rippled')">Rippled</button>
           </div>
           <button class="btn-primary btn-sm" id="rcExportBtn" onclick="rcExportResolve()" style="flex:0 0 auto;padding:7px 14px;display:inline-flex;align-items:center;gap:6px;">
@@ -4772,12 +4891,15 @@ function rcRenderStudio(job) {
 
       <!-- 2-Pane Split Studio -->
       <div class="rc-split">
-        <!-- Left Pane: Flowing Document Transcript -->
+        <!-- Left Pane: Flowing Document Transcript OR Visual Aids Checklist -->
         <div class="rc-doc-pane">
           ${reorderHtml}
           <div class="rc-doc-toolbar">
+            <div class="rc-seg" id="rcLeftModeBtns">
+              <button class="${rcLeftTab === 'transcript' ? 'active' : ''}" onclick="rcSetLeftTab('transcript')">Transcript</button>
+              <button id="rcVisTabBtn" class="${rcLeftTab === 'visuals' ? 'active' : ''}" onclick="rcSetLeftTab('visuals')">Visuals (0)</button>
+            </div>
             <div class="rc-seg" id="rcFilterBtns"></div>
-            <span style="font-size:11px;color:var(--text-dimmer);">Click line to toggle Keep / Cut</span>
           </div>
           <div class="rc-doc-scroll" id="rcUnitsList"></div>
         </div>
@@ -4790,12 +4912,19 @@ function rcRenderStudio(job) {
             <div class="rc-video-wrap">
               <video id="rcVideoPlayer" class="rc-video" preload="metadata" playsinline
                      src="/api/roughcut/jobs/${job.id}/media"></video>
+              <div class="rc-vis-overlay" id="rcVisOverlay">
+                <span class="rc-vis-overlay-tag" id="rcVisOverlayTag">V3</span>
+                <img id="rcVisOverlayImg" src="" alt="">
+              </div>
             </div>
 
             <div>
-              <div class="rc-timeline-bar" id="rcTimelineBar" onclick="rcSeekFromBar(event)" title="Green = V1 Keep · Dark = V2 Lifted Cuts · Click to seek"></div>
+              <div class="rc-timeline-bar" id="rcTimelineBar" onclick="rcSeekFromBar(event)" title="Green = V1 Keep · Blue = V3 Visual Aids · Dark = V2 Cuts · Click to seek"></div>
               <div style="display:flex;justify-content:space-between;align-items:center;margin-top:6px;">
-                <span style="font-size:10.5px;color:var(--text-dimmer);">V1 Keep (green) &middot; V2 Cut (dark)</span>
+                <label style="display:inline-flex;align-items:center;gap:5px;font-size:10.5px;color:var(--text-dimmer);margin:0;cursor:pointer;">
+                  <input type="checkbox" id="rcVisOverlayToggle" ${rcShowVisOverlay ? 'checked' : ''} onchange="rcShowVisOverlay=this.checked;rcUpdateVisOverlay($('rcVideoPlayer')?.currentTime||0);">
+                  Preview V3 visuals
+                </label>
                 <span id="rcTimeReadout" style="font-family:var(--mono);font-size:11px;color:var(--text-dim);">0:00</span>
               </div>
             </div>
@@ -4913,7 +5042,81 @@ function rcWireVideoEvents() {
       rd.textContent = `${editedStr}Raw ${rcFmtTime(t)}`;
     }
     rcHighlightPlayingUnit(t);
+    rcUpdateVisOverlay(t);
   });
+}
+
+function rcAssetUrl(filePath) {
+  return `/api/roughcut/jobs/${rcCurrentJobId}/asset?path=${encodeURIComponent(filePath)}`;
+}
+
+function rcUpdateVisOverlay(t) {
+  const ov = $('rcVisOverlay'), img = $('rcVisOverlayImg'), tag = $('rcVisOverlayTag');
+  if (!ov || !img || !rcCurrentJob) return;
+  if (!rcShowVisOverlay) { ov.classList.remove('on'); return; }
+  const pls = (rcCurrentJob.visuals && rcCurrentJob.visuals.placements) || [];
+  const active = pls.find(p => p.enabled && t >= p.start_sec && t <= p.end_sec);
+  if (active && active.file_path) {
+    const src = rcAssetUrl(active.file_path);
+    if (img.dataset.src !== src) { img.src = src; img.dataset.src = src; }
+    if (tag) tag.textContent = `V3 · ${active.filename}`;
+    ov.classList.add('on');
+  } else {
+    ov.classList.remove('on');
+  }
+}
+
+function rcSetLeftTab(tab) {
+  rcLeftTab = tab;
+  rcPasteTargetVisId = null;
+  document.querySelectorAll('#rcLeftModeBtns button').forEach((b, i) => {
+    b.classList.toggle('active', (i === 0 && tab === 'transcript') || (i === 1 && tab === 'visuals'));
+  });
+  rcUpdateStudioStatsAndList();
+}
+
+async function rcCopyPhase4Notes() {
+  if (!rcCurrentJobId) return;
+  const d = await api('GET', `/api/roughcut/jobs/${rcCurrentJobId}/phase4-summary`);
+  if (d.error) { toast(d.error); return; }
+  try {
+    await navigator.clipboard.writeText(d.summary);
+    toast('Copied Phase 4 recording summary to clipboard!');
+  } catch(e) {
+    toast('Copy failed');
+  }
+}
+
+async function rcUpdateVisual(payload) {
+  if (!rcCurrentJobId) return;
+  const d = await api('PUT', `/api/roughcut/jobs/${rcCurrentJobId}/visuals`, payload);
+  if (d.error) { toast(d.error); return; }
+  rcCurrentJob.visuals = d.visuals;
+  rcUpdateStudioStatsAndList();
+  rcUpdateVisOverlay($('rcVideoPlayer')?.currentTime || 0);
+}
+
+function rcArmPaste(visId) {
+  rcPasteTargetVisId = (rcPasteTargetVisId === visId) ? null : visId;
+  rcUpdateStudioStatsAndList();
+  if (rcPasteTargetVisId) toast('Press Cmd+V now to paste your Fiscal AI / X screenshot onto this beat!');
+}
+
+function rcPlaceExtraAtPlayhead(filePath) {
+  const v = $('rcVideoPlayer');
+  const t = v ? v.currentTime : 0;
+  const units = (rcCurrentJob && rcCurrentJob.units) || [];
+  const near = units.find(u => u.keep && t >= u.start - 0.5 && t <= u.end + 1.0)
+    || units.find(u => u.keep && u.start >= t)
+    || units.find(u => u.keep);
+  rcUpdateVisual({
+    action: 'add',
+    file_path: filePath,
+    start_uid: near ? near.uid : null,
+    start_sec: near ? near.start : t,
+    duration_sec: 8.0,
+  });
+  toast('Placed visual onto V3 at current playhead');
 }
 
 function rcHighlightPlayingUnit(t) {
@@ -5150,8 +5353,14 @@ function rcUpdateStudioStatsAndList() {
   if (!rcCurrentJob) return;
   const tl = rcCurrentJob.timeline || {};
   const units = rcCurrentJob.units || [];
+  const visuals = (rcCurrentJob.visuals && rcCurrentJob.visuals.placements) || [];
+  const extraAssets = (rcCurrentJob.visuals && rcCurrentJob.visuals.extra_assets) || [];
+  const enabledVis = visuals.filter(v => v.enabled);
   const syncMs = (rcCurrentJob.settings && rcCurrentJob.settings.audio_sync_ms) || 0;
   rcRenderExportBanner();
+
+  const visTabBtn = $('rcVisTabBtn');
+  if (visTabBtn) visTabBtn.textContent = `Visuals (${enabledVis.length}/${visuals.length})`;
 
   // Compact header stats
   const sr = $('rcStatsRow');
@@ -5159,11 +5368,12 @@ function rcUpdateStudioStatsAndList() {
     sr.innerHTML = `
       <span class="rc-pill green">${rcFmtTime(tl.raw_duration)} &rarr; ${rcFmtTime(tl.kept_duration)} (-${tl.cut_pct || 0}%)</span>
       <span class="rc-pill">${tl.clip_count || 0} clips</span>
+      ${enabledVis.length ? `<span class="rc-pill blue">${enabledVis.length} visuals</span>` : ''}
       ${syncMs ? `<span class="rc-pill">${syncMs > 0 ? '+' : ''}${syncMs}ms sync</span>` : ''}
     `;
   }
 
-  // Timeline cut bar
+  // Timeline cut bar (V1 green + V3 blue visual ticks)
   const bar = $('rcTimelineBar');
   if (bar && tl.raw_duration > 0) {
     let segsHtml = '';
@@ -5172,30 +5382,113 @@ function rcUpdateStudioStatsAndList() {
       const width = Math.max(0.25, ((c.src_end - c.src_start) / tl.raw_duration) * 100);
       segsHtml += `<div class="rc-tl-seg ${c.reordered ? 'reordered' : ''}" style="left:${left.toFixed(3)}%;width:${width.toFixed(3)}%;"></div>`;
     });
+    enabledVis.forEach(v => {
+      if (v.end_sec > v.start_sec) {
+        const left = (v.start_sec / tl.raw_duration) * 100;
+        const width = Math.max(0.4, ((v.end_sec - v.start_sec) / tl.raw_duration) * 100);
+        segsHtml += `<div class="rc-tl-vis" style="left:${left.toFixed(3)}%;width:${width.toFixed(3)}%;" title="${esc(v.filename)}"></div>`;
+      }
+    });
     segsHtml += '<div class="rc-tl-playhead" id="rcPlayhead" style="left:0%;"></div>';
     bar.innerHTML = segsHtml;
   }
 
-  // Filter segmented control
+  // Filter segmented control (shown in Transcript tab; hidden in Visuals tab)
   const keptCnt = units.filter(u => u.keep).length;
   const cutCnt = units.length - keptCnt;
   const retakeCnt = units.filter(u => !u.keep && ['retake', 'para_retake', 'stumble'].includes(u.cut_category)).length;
   const fb = $('rcFilterBtns');
   if (fb) {
-    const pills = [
-      ['all', `All (${units.length})`],
-      ['kept', `Kept (${keptCnt})`],
-      ['cut', `Cut (${cutCnt})`],
-      ['retakes', `Retakes (${retakeCnt})`],
-    ];
-    fb.innerHTML = pills.map(([k, lbl]) =>
-      `<button class="${rcFilter === k ? 'active' : ''}" onclick="rcSetFilter('${k}')">${lbl}</button>`
-    ).join('');
+    if (rcLeftTab === 'transcript') {
+      fb.style.display = 'inline-flex';
+      const pills = [
+        ['all', `All (${units.length})`],
+        ['kept', `Kept (${keptCnt})`],
+        ['cut', `Cut (${cutCnt})`],
+        ['retakes', `Retakes (${retakeCnt})`],
+      ];
+      fb.innerHTML = pills.map(([k, lbl]) =>
+        `<button class="${rcFilter === k ? 'active' : ''}" onclick="rcSetFilter('${k}')">${lbl}</button>`
+      ).join('');
+    } else {
+      fb.style.display = 'none';
+    }
   }
 
-  // Flowing document-style transcript lines
   const list = $('rcUnitsList');
   if (!list) return;
+
+  if (rcLeftTab === 'visuals') {
+    let vHtml = '';
+    if (!visuals.length && !extraAssets.length) {
+      vHtml = '<div class="empty" style="padding:36px 0;"><div class="empty-title">No Phase 3 package attached</div><div class="empty-sub">Press Cmd+V anytime while a transcript line is selected to paste a screenshot onto V3.</div></div>';
+    } else {
+      visuals.forEach(v => {
+        const isArmed = rcPasteTargetVisId === v.id;
+        const safeId = v.id;
+        const swapsHtml = (v.suggested_swaps || []).map(sp => {
+          const sname = sp.split('/').pop();
+          const escP = sp.replace(/'/g, "\\'");
+          return `<button class="rc-mini-btn restore" onclick="rcUpdateVisual({action:'update',id:'${safeId}',file_path:'${escP}'})" title="Swap with your Fiscal AI chart">Swap &rarr; ${esc(sname.slice(0, 26))}</button>`;
+        }).join(' ');
+        const extraOpts = extraAssets.length
+          ? `<select onchange="if(this.value){rcUpdateVisual({action:'update',id:'${safeId}',file_path:this.value});this.value='';}" style="width:auto;font-size:10.5px;padding:2px 6px;border-radius:5px;background:var(--surface-2);border:1px solid var(--border);color:var(--text-dim);">
+               <option value="">Swap with folder image…</option>
+               ${extraAssets.map(ex => `<option value="${esc(ex.path)}">${esc(ex.filename)}</option>`).join('')}
+             </select>`
+          : '';
+        vHtml += `
+          <div class="rc-vis-row ${v.enabled ? '' : 'off'} ${isArmed ? 'armed' : ''}">
+            <div class="rc-vis-thumb" onclick="if($('rcVideoPlayer')){$('rcVideoPlayer').currentTime=${v.start_sec};rcUpdateVisOverlay(${v.start_sec});}" title="Jump player to ${rcFmtTime(v.start_sec)}">
+              <img src="${rcAssetUrl(v.file_path)}" alt="${esc(v.filename)}" loading="lazy">
+            </div>
+            <div style="min-width:0;">
+              <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                <span style="font-size:12.5px;font-weight:600;color:var(--text);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(v.filename)}</span>
+                <span style="font-family:var(--mono);font-size:10.5px;color:var(--blue);">${v.start_uid !== null ? rcFmtTime(v.start_sec) + ' · ' + (v.duration_sec || 0).toFixed(1) + 's' : 'Unplaced'}</span>
+                <span style="font-family:var(--mono);font-size:10px;color:var(--text-dimmer);">${v.width}×${v.height}</span>
+              </div>
+              <div style="font-size:11.5px;color:var(--text-dim);margin-top:3px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(v.matched_text || v.cue_text || '')}</div>
+              <div style="display:flex;gap:5px;align-items:center;flex-wrap:wrap;margin-top:6px;">
+                ${swapsHtml}
+                ${extraOpts}
+                <button class="rc-mini-btn" onclick="rcArmPaste('${safeId}')">${isArmed ? 'Waiting for Cmd+V…' : 'Paste ⌘V'}</button>
+                ${v.start_uid !== null ? `<button class="rc-mini-btn" onclick="rcUpdateVisual({action:'update',id:'${safeId}',duration_sec:${Math.max(1.5, (v.duration_sec||8)-2)}})">-2s</button><button class="rc-mini-btn" onclick="rcUpdateVisual({action:'update',id:'${safeId}',duration_sec:${Math.min(45, (v.duration_sec||8)+2)}})">+2s</button>` : ''}
+              </div>
+            </div>
+            <div style="display:flex;flex-direction:column;gap:5px;align-items:flex-end;">
+              <button class="rc-mini-btn ${v.enabled ? '' : 'restore'}" onclick="rcUpdateVisual({action:'update',id:'${safeId}',enabled:${!v.enabled}})">${v.enabled ? 'Hide' : 'Enable'}</button>
+            </div>
+          </div>`;
+      });
+      if (extraAssets.length) {
+        vHtml += `<div style="margin-top:16px;padding-top:12px;border-top:1px solid var(--border);">
+          <div style="font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:0.06em;color:var(--text-dimmer);">Your Extra Folder Images (${extraAssets.length} · Fiscal AI / Screenshots)</div>
+          <div class="rc-extra-grid">
+            ${extraAssets.map(ex => {
+              const escP = ex.path.replace(/'/g, "\\'");
+              return `<div class="rc-extra-card">
+                <img src="${rcAssetUrl(ex.path)}" alt="${esc(ex.filename)}" loading="lazy">
+                <div style="font-size:11px;color:var(--text-dim);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${esc(ex.filename)}">${esc(ex.filename)}</div>
+                <button class="rc-mini-btn restore" style="justify-content:center;" onclick="rcPlaceExtraAtPlayhead('${escP}')">+ Place at Playhead</button>
+              </div>`;
+            }).join('')}
+          </div>
+        </div>`;
+      }
+    }
+    list.innerHTML = vHtml;
+    return;
+  }
+
+  // Flowing document-style transcript lines (with subtle inline visual-aid badges!)
+  const visByUid = {};
+  enabledVis.forEach(v => {
+    if (v.start_uid !== null && v.start_uid !== undefined) {
+      visByUid[v.start_uid] = v;
+    }
+  });
+
   const shown = units.filter(u => {
     if (rcFilter === 'kept') return u.keep;
     if (rcFilter === 'cut') return !u.keep;
@@ -5220,12 +5513,16 @@ function rcUpdateStudioStatsAndList() {
     const inlineTag = isCut
       ? `<span class="rc-inline-tag ${tagCls}" title="${esc(u.cut_reason || '')}">${esc(catLabels[cat] || 'Cut')}</span>`
       : '';
+    const vMatch = visByUid[u.uid];
+    const visBadge = (!isCut && vMatch)
+      ? `<span class="rc-vis-badge" onclick="event.stopPropagation();rcSetLeftTab('visuals');" title="V3 Visual Aid (${(vMatch.duration_sec||0).toFixed(1)}s)">V3 · ${esc(vMatch.filename.slice(0, 26))}</span>`
+      : '';
     html += `
       <div class="rc-doc-line ${isCut ? 'is-cut cat-' + esc(cat) : ''} ${u.uid === rcSelectedUid ? 'playing' : ''}"
            data-uid="${u.uid}" onclick="rcSelectedUid=${u.uid};rcToggleUnit(${u.uid})">
         <span class="rc-doc-time">${rcFmtTime(u.start)}</span>
         <div style="min-width:0;">
-          <span class="rc-doc-text">${esc(u.text)}</span>${inlineTag}
+          <span class="rc-doc-text">${esc(u.text)}</span>${inlineTag}${visBadge}
         </div>
         <div class="rc-doc-actions" onclick="event.stopPropagation()">
           <button class="rc-mini-btn" onclick="rcSelectedUid=${u.uid};rcPlayUnit(${u.uid})" title="Play from ${rcFmtTime(u.start)}">&#9654;</button>
@@ -5269,9 +5566,44 @@ async function rcDeleteJob(jobId) {
   else rcLoadJobsList();
 }
 
-// Drag-and-drop wiring for Rough Cut video & script boxes
+// Clipboard Cmd+V image paste handler for Rough Cut Studio (Fiscal AI / X screenshots)
+document.addEventListener('paste', (e) => {
+  if (!$('view-roughcut')?.classList.contains('active') || !rcCurrentJob || rcCurrentJob.status !== 'ready') return;
+  const items = (e.clipboardData && e.clipboardData.items) || [];
+  let imgFile = null;
+  for (let i = 0; i < items.length; i++) {
+    if (items[i].type && items[i].type.startsWith('image/')) {
+      imgFile = items[i].getAsFile();
+      break;
+    }
+  }
+  if (!imgFile) return;
+  e.preventDefault();
+  const reader = new FileReader();
+  reader.onload = async () => {
+    const payload = { image_data: reader.result };
+    if (rcPasteTargetVisId) {
+      payload.visual_id = rcPasteTargetVisId;
+    } else if (rcSelectedUid >= 0) {
+      payload.start_uid = rcSelectedUid;
+    } else {
+      const v = $('rcVideoPlayer');
+      payload.start_sec = v ? v.currentTime : 0;
+    }
+    const d = await api('POST', `/api/roughcut/jobs/${rcCurrentJobId}/visuals/paste`, payload);
+    if (d.error) { toast(d.error); return; }
+    rcPasteTargetVisId = null;
+    rcCurrentJob.visuals = d.visuals;
+    rcUpdateStudioStatsAndList();
+    rcUpdateVisOverlay($('rcVideoPlayer')?.currentTime || 0);
+    toast(`Pasted ${d.filename} onto V3!`);
+  };
+  reader.readAsDataURL(imgFile);
+});
+
+// Drag-and-drop wiring for Rough Cut video, Phase 3 folder & script boxes
 document.addEventListener('DOMContentLoaded', () => {
-  [['rcVideoDropBox', 'rcVideoPath'], ['rcScriptDropBox', 'rcScriptPath']].forEach(([boxId, inputId]) => {
+  [['rcVideoDropBox', 'rcVideoPath'], ['rcPackageDropBox', 'rcPackageDir'], ['rcScriptDropBox', 'rcScriptPath']].forEach(([boxId, inputId]) => {
     const box = $(boxId);
     if (!box) return;
     ['dragenter', 'dragover'].forEach(ev => box.addEventListener(ev, e => { e.preventDefault(); e.stopPropagation(); box.classList.add('active'); }));

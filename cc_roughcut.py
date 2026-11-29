@@ -1269,24 +1269,28 @@ def export_fcpxml(
     timeline_name: Optional[str] = None,
     mode: str = "rippled",
     units: Optional[list[dict]] = None,
+    visuals: Optional[list[dict]] = None,
 ) -> str:
     """Export a non-destructive DaVinci Resolve FCPXML v1.9 timeline.
 
     Modes:
-      - 'rippled':    Outtakes removed and gaps closed into finished jump cuts on V1/A1.
-      - 'dual_track': Real-time 2-track review timeline:
-                        Track 1 (V1/A1) = Kept clips at exact raw timecode (with gaps)
-                        Track 2 (V2/A2) = Cut outtakes/silences sitting directly in the gaps
-                      Playing both tracks plays the exact full raw file; mute/disable V2+A2
-                      to preview only kept clips; Option+Up/Down to swap any clip between tracks;
-                      delete Track 2 + Edit -> Delete Gaps in Resolve when satisfied.
+      - 'rippled':    V1/A1 = closed jump cuts; V2 (lane 1) = timed visual aids (if provided).
+      - 'dual_track': Real-time 2-track (or 3-track with visuals) review timeline:
+                        V1/A1 = Kept clips at exact raw timecode (with gaps)
+                        V2/A2 = Lifted outtakes/silences sitting directly in the gaps
+                        V3    = Timed visual aids (slides, Fiscal AI charts, screenshots)
 
     Compatible with DaVinci Resolve Free and Studio (17/18/19/20).
     """
     abs_video = os.path.abspath(video_path)
     stem = Path(abs_video).stem
     is_dual = (mode == "dual_track")
-    tl_name = timeline_name or (f"{stem} — Rough Cut (2-Track Review)" if is_dual else f"{stem} — Rough Cut")
+    active_visuals = [
+        v for v in (visuals or [])
+        if v.get("enabled") and v.get("file_path") and os.path.exists(v["file_path"]) and (v.get("end_sec", 0) > v.get("start_sec", 0))
+    ]
+    tl_suffix = " (3-Track Review)" if (is_dual and active_visuals) else (" (2-Track Review)" if is_dual else "")
+    tl_name = timeline_name or f"{stem} — Rough Cut{tl_suffix}"
 
     fps_num = int(timeline["fps_num"])
     fps_den = int(timeline["fps_den"])
@@ -1331,6 +1335,48 @@ def export_fcpxml(
     asset = ET.SubElement(resources, "asset", **asset_attrs)
     ET.SubElement(asset, "media-rep", kind="original-media", src=file_url)
 
+    # Register still-image <format> and <asset> resources for enabled visual aids
+    img_fmt_ids: dict[tuple[int, int], str] = {}
+    img_asset_ids: dict[str, str] = {}
+    res_counter = 3
+    for v in active_visuals:
+        abs_img = os.path.abspath(v["file_path"])
+        if abs_img in img_asset_ids:
+            continue
+        iw = int(v.get("width") or width)
+        ih = int(v.get("height") or height)
+        if (iw, ih) == (width, height):
+            fmt_id = "r1"
+        elif (iw, ih) in img_fmt_ids:
+            fmt_id = img_fmt_ids[(iw, ih)]
+        else:
+            fmt_id = f"r{res_counter}"
+            res_counter += 1
+            ET.SubElement(
+                resources, "format",
+                id=fmt_id,
+                name=f"FFVideoFormatRateUndefined",
+                frameDuration=frame_dur,
+                width=str(iw),
+                height=str(ih),
+            )
+            img_fmt_ids[(iw, ih)] = fmt_id
+
+        aid = f"r{res_counter}"
+        res_counter += 1
+        img_url = "file://" + urllib.parse.quote(abs_img)
+        v_asset = ET.SubElement(
+            resources, "asset",
+            id=aid,
+            name=Path(abs_img).name,
+            start="0s",
+            duration="0s",
+            hasVideo="1",
+            format=fmt_id,
+        )
+        ET.SubElement(v_asset, "media-rep", kind="original-media", src=img_url)
+        img_asset_ids[abs_img] = aid
+
     library = ET.SubElement(fcpxml, "library")
     event = ET.SubElement(library, "event", name="ClipCutter Rough Cuts")
     project = ET.SubElement(event, "project", name=tl_name)
@@ -1346,9 +1392,11 @@ def export_fcpxml(
     )
     spine = ET.SubElement(sequence, "spine")
 
+    # Track spine elements as (element, tl_offset_f, tl_end_f, internal_start_f) so we can
+    # attach connected visual-aid <video> clips onto lane 2 (V3) or lane 1 (V2) frame-accurately!
+    spine_index: list[tuple[ET.Element, int, int, int]] = []
+
     if is_dual:
-        # Sort kept clips in raw chronological order and merge any overlaps so Track 1 + Track 2
-        # form a 100% continuous, frame-exact partition of [0 .. src_frames].
         kept_spans = []
         for c in sorted(timeline["clips"], key=lambda x: x["start_frame"]):
             s_f, e_f = int(c["start_frame"]), min(src_frames, int(c["end_frame"]))
@@ -1388,6 +1436,7 @@ def export_fcpxml(
                 value=label,
                 note=note,
             )
+            spine_index.append((gap_el, g_start, g_end, 0))
 
         cursor = 0
         for s_f, e_f, is_reordered in kept_spans:
@@ -1410,15 +1459,40 @@ def export_fcpxml(
                     value="Re-recorded section (out of script order)",
                     note="In Rippled mode with Match Script Order enabled, this clip moves into script position.",
                 )
+            spine_index.append((clip_el, s_f, e_f, s_f))
             cursor = e_f
 
         if cursor < src_frames:
             _append_cut_gap(cursor, src_frames)
+
+        # Attach Visual Aids onto V3 (lane="2") at exact raw timecode
+        vis_lane = "2"
+        for v in sorted(active_visuals, key=lambda x: x["start_sec"]):
+            vf_s = _quantize_frame(float(v["start_sec"]), fps_num, fps_den)
+            vf_e = min(src_frames, _quantize_frame(float(v["end_sec"]), fps_num, fps_den))
+            if vf_e <= vf_s:
+                continue
+            parent = next((item for item in spine_index if item[1] <= vf_s < item[2]), None)
+            if not parent:
+                continue
+            p_el, p_tl_s, _, p_int_s = parent
+            child_off_f = p_int_s + (vf_s - p_tl_s)
+            abs_img = os.path.abspath(v["file_path"])
+            ET.SubElement(
+                p_el, "video",
+                name=Path(abs_img).stem,
+                ref=img_asset_ids[abs_img],
+                lane=vis_lane,
+                offset=_fcpx_time(child_off_f, fps_num, fps_den),
+                start="0s",
+                duration=_fcpx_time(vf_e - vf_s, fps_num, fps_den),
+            )
     else:
         markers_by_clip: dict[int, list[dict]] = {}
         for m in timeline.get("markers", []):
             markers_by_clip.setdefault(m["clip_index"], []).append(m)
 
+        clip_els: list[tuple[dict, ET.Element]] = []
         for c in timeline["clips"]:
             clip_el = ET.SubElement(
                 spine, "asset-clip",
@@ -1437,6 +1511,48 @@ def export_fcpxml(
                     value=m["label"],
                     note=m.get("note", ""),
                 )
+            clip_els.append((c, clip_el))
+
+        # Map each visual aid onto V2 (lane="1") in post-cut rippled timeline coordinates
+        mapped_vis = []
+        for v in sorted(active_visuals, key=lambda x: x["start_sec"]):
+            vf_s = _quantize_frame(float(v["start_sec"]), fps_num, fps_den)
+            vf_e = _quantize_frame(float(v["end_sec"]), fps_num, fps_den)
+            dur_f = max(int(round(1.5 * fps)), vf_e - vf_s)
+            # Find kept clip covering vf_s (or closest clip immediately around it)
+            host = next((pair for pair in clip_els if pair[0]["start_frame"] <= vf_s < pair[0]["end_frame"]), None)
+            if not host:
+                host = next((pair for pair in clip_els if abs(pair[0]["end_frame"] - vf_s) <= int(1.5 * fps)), None)
+            if not host:
+                continue
+            hc, h_el = host
+            clamped_src = max(hc["start_frame"], min(hc["end_frame"] - 1, vf_s))
+            tl_pos = hc["tl_offset_frames"] + (clamped_src - hc["start_frame"])
+            mapped_vis.append({
+                "v": v, "hc": hc, "h_el": h_el,
+                "tl_pos": tl_pos,
+                "dur_f": min(dur_f, max(1, tl_frames - tl_pos)),
+                "child_off_f": clamped_src,
+            })
+
+        # Prevent consecutive V2 visuals from overlapping in rippled mode
+        mapped_vis.sort(key=lambda x: x["tl_pos"])
+        for i in range(len(mapped_vis) - 1):
+            gap_f = mapped_vis[i + 1]["tl_pos"] - mapped_vis[i]["tl_pos"]
+            if gap_f > 0 and mapped_vis[i]["dur_f"] > gap_f - 2:
+                mapped_vis[i]["dur_f"] = max(1, gap_f - 2)
+
+        for item in mapped_vis:
+            abs_img = os.path.abspath(item["v"]["file_path"])
+            ET.SubElement(
+                item["h_el"], "video",
+                name=Path(abs_img).stem,
+                ref=img_asset_ids[abs_img],
+                lane="1",
+                offset=_fcpx_time(item["child_off_f"], fps_num, fps_den),
+                start="0s",
+                duration=_fcpx_time(item["dur_f"], fps_num, fps_den),
+            )
 
     ET.indent(fcpxml, space="  ")
     xml_bytes = b'<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE fcpxml>\n' + ET.tostring(fcpxml, encoding="utf-8")

@@ -103,6 +103,9 @@ from cc_helpers import (
 )
 from cc_log import log
 import cc_roughcut as rc
+import cc_visuals as vis
+import base64
+import zipfile
 
 app = Flask(__name__)
 
@@ -1853,6 +1856,7 @@ def roughcut_process(job_id: str):
         return
 
     video_path = job["video_path"]
+    package_dir = (job.get("package_dir") or "").strip()
     script_path = (job.get("script_path") or "").strip()
     script_text = job.get("script_text") or ""
     work_dir = ROUGHCUT_CACHE_DIR / job_id
@@ -1860,6 +1864,22 @@ def roughcut_process(job_id: str):
     wav_path = str(work_dir / "audio_16k.wav")
 
     try:
+        # 0. Scan Phase 3 package folder (or ZIP) if supplied
+        package = None
+        if package_dir:
+            _roughcut_update(job_id, status="probing", progress=3.0, status_message="Scanning Phase 3 package folder…", error_text="")
+            if package_dir.lower().endswith(".zip") and os.path.isfile(package_dir):
+                unzip_dir = work_dir / "package"
+                unzip_dir.mkdir(parents=True, exist_ok=True)
+                with zipfile.ZipFile(package_dir, "r") as zf:
+                    zf.extractall(unzip_dir)
+                package_dir = str(unzip_dir)
+                _roughcut_update(job_id, package_dir=package_dir)
+            package = vis.scan_phase3_package(package_dir)
+            if not script_path and not script_text.strip() and package.get("script_path"):
+                script_path = package["script_path"]
+                _roughcut_update(job_id, script_path=script_path)
+
         # 1. Probe
         _roughcut_update(job_id, status="probing", progress=5.0, status_message="Probing video metadata…", error_text="")
         info = rc.probe_video(video_path)
@@ -1917,9 +1937,14 @@ def roughcut_process(job_id: str):
             ),
         )
 
-        # 6. Script-guided 3-layer take selection + initial timeline build
-        _roughcut_update(job_id, status="analyzing", progress=92.0, status_message="Aligning takes against script…")
+        # 6. Script-guided 3-layer take selection + visual alignment + initial timeline build
+        _roughcut_update(job_id, status="analyzing", progress=92.0, status_message="Aligning takes & visual aids against script…")
         analysis = rc.analyze_roughcut(chunks, audio_info, script_text=script_text)
+
+        visuals_data = (
+            vis.align_visuals_to_roughcut(package, analysis["units"], info["duration"])
+            if package else {"package_dir": "", "map_source": "", "placements": [], "extra_assets": []}
+        )
 
         settings = dict(rc.DEFAULT_SETTINGS)
         if job.get("settings_json"):
@@ -1951,6 +1976,7 @@ def roughcut_process(job_id: str):
             settings_json=json.dumps(settings),
             analysis_json=json.dumps(analysis),
             timeline_json=json.dumps(timeline),
+            visuals_json=json.dumps(visuals_data),
         )
         log.info("RoughCut %s ready (%s): %.1fs -> %.1fs (-%.1f%%, %d clips)",
                  job_id, backend_used, timeline["raw_duration"],
@@ -1975,6 +2001,14 @@ def api_roughcut_create():
     if not video_path.lower().endswith(SUPPORTED_VIDEO_EXTS):
         return jsonify({"error": f"Unsupported video format. Accepted: {', '.join(SUPPORTED_VIDEO_EXTS)}"}), 400
 
+    raw_package = (data.get("package_dir") or "").strip()
+    package_dir = ""
+    if raw_package:
+        p_exp = Path(raw_package).expanduser()
+        if not p_exp.exists():
+            return jsonify({"error": f"Package folder/ZIP not found: {raw_package}"}), 400
+        package_dir = str(p_exp.resolve())
+
     raw_script_path = (data.get("script_path") or "").strip()
     script_path = ""
     if raw_script_path:
@@ -1994,9 +2028,9 @@ def api_roughcut_create():
 
     with with_db() as conn:
         conn.execute(
-            "INSERT INTO roughcut_jobs (id, video_path, video_filename, script_path, script_text, status, settings_json) "
-            "VALUES (?, ?, ?, ?, ?, 'queued', ?)",
-            (job_id, video_path, resolved_video.name, script_path, script_text, json.dumps(settings)),
+            "INSERT INTO roughcut_jobs (id, video_path, video_filename, package_dir, script_path, script_text, status, settings_json) "
+            "VALUES (?, ?, ?, ?, ?, ?, 'queued', ?)",
+            (job_id, video_path, resolved_video.name, package_dir, script_path, script_text, json.dumps(settings)),
         )
         conn.commit()
 
@@ -2050,6 +2084,7 @@ def api_roughcut_get(job_id):
     analysis = _loads(job.pop("analysis_json", ""), {})
     timeline = _loads(job.pop("timeline_json", ""), {})
     video_info = _loads(job.pop("video_info_json", ""), {})
+    visuals_data = _loads(job.pop("visuals_json", ""), {"package_dir": "", "map_source": "", "placements": [], "extra_assets": []})
     settings = {**rc.DEFAULT_SETTINGS, **_loads(job.pop("settings_json", ""), {})}
     # Don't send raw script_text blob unless needed; send script_preview & has_script
     script_text = job.pop("script_text", "") or ""
@@ -2060,6 +2095,7 @@ def api_roughcut_get(job_id):
     job["reorder_suggestions"] = analysis.get("reorder_suggestions", [])
     job["script_sentence_count"] = analysis.get("script_sentence_count", 0)
     job["timeline"] = timeline
+    job["visuals"] = visuals_data
     return jsonify(job)
 
 
@@ -2195,19 +2231,25 @@ def api_roughcut_export(job_id):
     analysis = json.loads(job["analysis_json"] or "{}")
     timeline = json.loads(job["timeline_json"] or "{}")
     video_info = json.loads(job["video_info_json"] or "{}")
+    visuals_data = json.loads(job.get("visuals_json") or "{}")
+    placements = visuals_data.get("placements", [])
     src_video = job.get("cfr_path") or job["video_path"]
     if not os.path.exists(src_video):
         return jsonify({"error": f"Source video missing on disk: {src_video}"}), 400
 
     out_dir = Path(data.get("output_dir") or Path(src_video).parent)
     stem = Path(job["video_path"]).stem
-    suffix = "_roughcut_2track.fcpxml" if mode == "dual_track" else "_roughcut.fcpxml"
+    has_vis = any(v.get("enabled") and v.get("file_path") and os.path.exists(v["file_path"]) for v in placements)
+    if mode == "dual_track":
+        suffix = "_roughcut_3track.fcpxml" if has_vis else "_roughcut_2track.fcpxml"
+    else:
+        suffix = "_roughcut.fcpxml"
     fcpxml_path = str(out_dir / f"{stem}{suffix}")
     srt_path = str(out_dir / f"{stem}_roughcut.srt")
 
     rc.export_fcpxml(
         src_video, video_info, timeline, fcpxml_path,
-        mode=mode, units=analysis.get("units", []),
+        mode=mode, units=analysis.get("units", []), visuals=placements,
     )
     rc.export_srt(analysis.get("units", []), timeline, srt_path)
     _roughcut_update(job_id, fcpxml_path=fcpxml_path, srt_path=srt_path)
@@ -2218,6 +2260,7 @@ def api_roughcut_export(job_id):
         "fcpxml_path": fcpxml_path,
         "srt_path": srt_path,
         "clip_count": timeline.get("clip_count", 0),
+        "visual_count": sum(1 for v in placements if v.get("enabled")),
         "kept_duration": timeline.get("kept_duration", 0),
         "cut_duration": timeline.get("cut_duration", 0),
         "cut_pct": timeline.get("cut_pct", 0),
@@ -2276,6 +2319,231 @@ def api_roughcut_pick_script():
         return jsonify({"error": "No window available"}), 500
     except Exception as e:
         return jsonify({"error": str(e)[:200]}), 500
+
+
+@app.route("/api/roughcut/pick-folder", methods=["POST"])
+def api_roughcut_pick_folder():
+    """Open native folder dialog to pick a ChatGPT Phase 3 Editing Package folder."""
+    try:
+        windows = webview.windows
+        if windows:
+            result = windows[0].create_file_dialog(webview.FOLDER_DIALOG)
+            if result and len(result) > 0:
+                return jsonify({"path": result[0]})
+            return jsonify({"path": None, "cancelled": True})
+        return jsonify({"error": "No window available"}), 500
+    except Exception as e:
+        return jsonify({"error": str(e)[:200]}), 500
+
+
+@app.route("/api/roughcut/jobs/<job_id>/asset")
+def api_roughcut_asset(job_id):
+    """Safely serve a visual PNG/JPG asset belonging to this job's package or cache dir."""
+    req_path = (request.args.get("path") or "").strip()
+    if not req_path:
+        return jsonify({"error": "path required"}), 400
+    with with_db() as conn:
+        row = conn.execute("SELECT package_dir FROM roughcut_jobs WHERE id = ?", (job_id,)).fetchone()
+    if not row:
+        return jsonify({"error": "Job not found"}), 404
+
+    target = Path(req_path).resolve()
+    allowed_roots = [ (ROUGHCUT_CACHE_DIR / job_id).resolve() ]
+    if row["package_dir"]:
+        allowed_roots.append(Path(row["package_dir"]).resolve())
+    if not any(target == r or r in target.parents for r in allowed_roots):
+        return jsonify({"error": "Access denied outside job folder"}), 403
+    if not target.exists() or not target.is_file():
+        return jsonify({"error": "Asset not found"}), 404
+    return send_file(str(target))
+
+
+@app.route("/api/roughcut/jobs/<job_id>/visuals", methods=["PUT"])
+def api_roughcut_visuals_update(job_id):
+    """Toggle, swap, time-adjust, add, or remove visual aids for a rough cut job."""
+    data = request.json or {}
+    with with_db() as conn:
+        job = row_to_dict(conn.execute("SELECT * FROM roughcut_jobs WHERE id = ?", (job_id,)).fetchone())
+    if not job:
+        return jsonify({"error": "Job not found"}), 404
+
+    visuals_data = json.loads(job.get("visuals_json") or '{"package_dir":"","map_source":"","placements":[],"extra_assets":[]}')
+    analysis = json.loads(job.get("analysis_json") or "{}")
+    video_info = json.loads(job.get("video_info_json") or "{}")
+    duration = float(video_info.get("duration") or 0.0)
+    placements = visuals_data.setdefault("placements", [])
+    action = data.get("action") or "update"
+
+    if action == "update":
+        vid = data.get("id")
+        item = next((p for p in placements if p["id"] == vid), None)
+        if not item:
+            return jsonify({"error": "Visual placement not found"}), 404
+        if "enabled" in data:
+            item["enabled"] = bool(data["enabled"])
+        if "file_path" in data and data["file_path"]:
+            fp = str(Path(data["file_path"]).resolve())
+            if not os.path.exists(fp):
+                return jsonify({"error": "Replacement image not found"}), 400
+            w, h = vis.read_image_size(fp)
+            item["file_path"] = fp
+            item["filename"] = Path(fp).name
+            item["width"] = w
+            item["height"] = h
+            item["enabled"] = True
+        if "start_sec" in data:
+            item["start_sec"] = max(0.0, round(float(data["start_sec"]), 3))
+        if "duration_sec" in data:
+            dur = max(1.0, min(60.0, float(data["duration_sec"])))
+            item["duration_sec"] = round(dur, 2)
+            item["end_sec"] = round(min(duration or 99999.0, item["start_sec"] + dur), 3)
+        elif "end_sec" in data:
+            item["end_sec"] = max(item["start_sec"] + 0.5, round(float(data["end_sec"]), 3))
+            item["duration_sec"] = round(item["end_sec"] - item["start_sec"], 2)
+        if "start_uid" in data and data["start_uid"] is not None:
+            u = next((x for x in analysis.get("units", []) if x["uid"] == int(data["start_uid"])), None)
+            if u:
+                dur = float(item.get("duration_sec") or 8.0)
+                item["start_uid"] = u["uid"]
+                item["end_uid"] = u["uid"]
+                item["start_sec"] = round(float(u["start"]), 3)
+                item["end_sec"] = round(min(duration or 99999.0, u["start"] + dur), 3)
+                item["duration_sec"] = round(item["end_sec"] - item["start_sec"], 2)
+                item["matched_text"] = u["text"][:110]
+                item["enabled"] = True
+    elif action == "add":
+        fp = str(Path(data.get("file_path") or "").resolve())
+        if not fp or not os.path.exists(fp):
+            return jsonify({"error": "Image file not found"}), 400
+        start_uid = data.get("start_uid")
+        start_sec = float(data.get("start_sec") or 0.0)
+        matched_text = ""
+        if start_uid is not None:
+            u = next((x for x in analysis.get("units", []) if x["uid"] == int(start_uid)), None)
+            if u:
+                start_sec = float(u["start"])
+                matched_text = u["text"][:110]
+        dur = max(1.5, float(data.get("duration_sec") or 8.0))
+        w, h = vis.read_image_size(fp)
+        placements.append({
+            "id": uuid.uuid4().hex[:8],
+            "kind": "extra",
+            "file_path": fp,
+            "filename": Path(fp).name,
+            "width": w,
+            "height": h,
+            "enabled": True,
+            "start_uid": int(start_uid) if start_uid is not None else None,
+            "end_uid": int(start_uid) if start_uid is not None else None,
+            "start_sec": round(start_sec, 3),
+            "end_sec": round(min(duration or 99999.0, start_sec + dur), 3),
+            "duration_sec": round(dur, 2),
+            "cue_text": data.get("cue_text") or "Added manually",
+            "matched_text": matched_text,
+            "note": "Manual visual",
+            "tickers": sorted(vis.extract_tickers_from_name(Path(fp).stem)),
+            "suggested_swaps": [],
+        })
+        placements.sort(key=lambda p: (0 if p.get("start_uid") is not None else 1, p.get("start_sec", 0)))
+    elif action == "delete":
+        vid = data.get("id")
+        visuals_data["placements"] = [p for p in placements if p["id"] != vid]
+
+    _roughcut_update(job_id, visuals_json=json.dumps(visuals_data))
+    return jsonify({"ok": True, "visuals": visuals_data})
+
+
+@app.route("/api/roughcut/jobs/<job_id>/visuals/paste", methods=["POST"])
+def api_roughcut_visuals_paste(job_id):
+    """Save a clipboard-pasted PNG/JPEG (Cmd+V) and swap onto a beat or add at a unit."""
+    data = request.json or {}
+    data_url = (data.get("image_data") or "").strip()
+    if not data_url.startswith("data:image/"):
+        return jsonify({"error": "Invalid image data"}), 400
+
+    with with_db() as conn:
+        job = row_to_dict(conn.execute("SELECT * FROM roughcut_jobs WHERE id = ?", (job_id,)).fetchone())
+    if not job:
+        return jsonify({"error": "Job not found"}), 404
+
+    header, b64 = data_url.split(",", 1)
+    ext = ".jpg" if "jpeg" in header or "jpg" in header else (".webp" if "webp" in header else ".png")
+    raw_bytes = base64.b64decode(b64)
+
+    save_dir = Path(job["package_dir"]) if (job.get("package_dir") and os.path.isdir(job["package_dir"])) else (ROUGHCUT_CACHE_DIR / job_id / "visuals")
+    save_dir.mkdir(parents=True, exist_ok=True)
+    fname = f"pasted_{uuid.uuid4().hex[:6]}{ext}"
+    out_path = str((save_dir / fname).resolve())
+    with open(out_path, "wb") as f:
+        f.write(raw_bytes)
+
+    w, h = vis.read_image_size(out_path)
+    visuals_data = json.loads(job.get("visuals_json") or '{"package_dir":"","map_source":"","placements":[],"extra_assets":[]}')
+    analysis = json.loads(job.get("analysis_json") or "{}")
+    video_info = json.loads(job.get("video_info_json") or "{}")
+    duration = float(video_info.get("duration") or 0.0)
+    placements = visuals_data.setdefault("placements", [])
+
+    target_id = data.get("visual_id")
+    if target_id:
+        item = next((p for p in placements if p["id"] == target_id), None)
+        if item:
+            item["file_path"] = out_path
+            item["filename"] = fname
+            item["width"] = w
+            item["height"] = h
+            item["kind"] = "clipboard"
+            item["enabled"] = True
+    else:
+        start_uid = data.get("start_uid")
+        start_sec = float(data.get("start_sec") or 0.0)
+        matched_text = ""
+        if start_uid is not None:
+            u = next((x for x in analysis.get("units", []) if x["uid"] == int(start_uid)), None)
+            if u:
+                start_sec = float(u["start"])
+                matched_text = u["text"][:110]
+        dur = 8.0
+        placements.append({
+            "id": uuid.uuid4().hex[:8],
+            "kind": "clipboard",
+            "file_path": out_path,
+            "filename": fname,
+            "width": w,
+            "height": h,
+            "enabled": True,
+            "start_uid": int(start_uid) if start_uid is not None else None,
+            "end_uid": int(start_uid) if start_uid is not None else None,
+            "start_sec": round(start_sec, 3),
+            "end_sec": round(min(duration or 99999.0, start_sec + dur), 3),
+            "duration_sec": dur,
+            "cue_text": "Pasted from clipboard",
+            "matched_text": matched_text,
+            "note": "Clipboard capture",
+            "tickers": [],
+            "suggested_swaps": [],
+        })
+        placements.sort(key=lambda p: (0 if p.get("start_uid") is not None else 1, p.get("start_sec", 0)))
+
+    _roughcut_update(job_id, visuals_json=json.dumps(visuals_data))
+    return jsonify({"ok": True, "filename": fname, "visuals": visuals_data})
+
+
+@app.route("/api/roughcut/jobs/<job_id>/phase4-summary")
+def api_roughcut_phase4_summary(job_id):
+    """Return a paste-ready recording summary for ChatGPT Phase 4 (Titles & Packaging)."""
+    with with_db() as conn:
+        job = row_to_dict(conn.execute("SELECT analysis_json, timeline_json FROM roughcut_jobs WHERE id = ?", (job_id,)).fetchone())
+    if not job:
+        return jsonify({"error": "Job not found"}), 404
+    analysis = json.loads(job.get("analysis_json") or "{}")
+    timeline = json.loads(job.get("timeline_json") or "{}")
+    summary = vis.build_phase4_summary(
+        analysis.get("units", []),
+        timeline,
+        int(analysis.get("script_sentence_count", 0)),
+    )
+    return jsonify({"ok": True, "summary": summary})
 
 
 # ---------- Entry Point ----------

@@ -199,10 +199,22 @@ def init_db():
             fcpxml_path TEXT DEFAULT '',
             srt_path TEXT DEFAULT '',
             backend_used TEXT DEFAULT '',
+            package_dir TEXT DEFAULT '',
+            visuals_json TEXT DEFAULT '',
             created_at TEXT DEFAULT CURRENT_TIMESTAMP,
             updated_at TEXT DEFAULT CURRENT_TIMESTAMP
         );
     """)
+    conn.commit()
+    for rc_mig in [
+        "ALTER TABLE roughcut_jobs ADD COLUMN package_dir TEXT DEFAULT ''",
+        "ALTER TABLE roughcut_jobs ADD COLUMN visuals_json TEXT DEFAULT ''",
+    ]:
+        try:
+            conn.execute(rc_mig)
+        except sqlite3.OperationalError as e:
+            if "duplicate column name" not in str(e):
+                raise
     conn.commit()
 
     # Migration for existing shows tables (the CREATE above only adds the column
