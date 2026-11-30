@@ -2419,9 +2419,11 @@ def api_roughcut_export(job_id):
     visuals_data = json.loads(job.get("visuals_json") or "{}")
     prevet_data = json.loads(job.get("prevet_json") or "{}")
     placements = visuals_data.get("placements", [])
-    src_video = job.get("cfr_path") or job["video_path"]
-    if not os.path.exists(src_video):
-        return jsonify({"error": f"Source video missing on disk: {src_video}"}), 400
+    cfr_p = (job.get("cfr_path") or "").strip()
+    vid_p = (job.get("video_path") or "").strip()
+    src_video = cfr_p if (cfr_p and os.path.exists(cfr_p)) else vid_p
+    if not src_video or not os.path.exists(src_video):
+        return jsonify({"error": f"Source video missing on disk: {cfr_p or vid_p}"}), 400
 
     out_dir = Path(data.get("output_dir") or Path(src_video).parent)
     stem = Path(job["video_path"]).stem
@@ -2600,12 +2602,15 @@ def api_roughcut_delete(job_id):
 
 @app.route("/api/roughcut/jobs/<job_id>/media")
 def api_roughcut_media(job_id):
-    """Serve source video with HTTP Range support for instant browser jump-cut preview."""
+    """Serve source video with HTTP Range support for instant browser jump-cut preview.
+    Falls back cleanly from cfr_path to original video_path if the synced copy was moved."""
     with with_db() as conn:
         row = conn.execute("SELECT cfr_path, video_path FROM roughcut_jobs WHERE id = ?", (job_id,)).fetchone()
     if not row:
         return jsonify({"error": "Job not found"}), 404
-    path = row["cfr_path"] or row["video_path"]
+    cfr_p = (row["cfr_path"] or "").strip()
+    vid_p = (row["video_path"] or "").strip()
+    path = cfr_p if (cfr_p and os.path.exists(cfr_p)) else vid_p
     if not path or not os.path.exists(path):
         return jsonify({"error": "Video file not found on disk"}), 404
     return send_file(path, conditional=True)
