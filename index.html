@@ -2413,6 +2413,192 @@
     color: var(--blue);
     vertical-align: middle;
   }
+
+  /* Pre-Vet Studio (3-Step Guided Dead Space Waveforms -> Video-First Take Stack -> Export) */
+  .pv-wrap {
+    flex: 1 1 auto;
+    overflow-y: auto;
+    padding: 16px 22px 28px;
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+  }
+  .pv-stepper {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+  }
+  .pv-step-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 5px 11px;
+    border-radius: 999px;
+    font-size: 12px;
+    font-weight: 500;
+    border: 1px solid transparent;
+    background: transparent;
+    color: var(--text-dim);
+    cursor: pointer;
+    transition: all 0.14s ease;
+  }
+  .pv-step-pill:hover { color: var(--text); background: var(--surface-2); }
+  .pv-step-pill.active { background: var(--surface-2); border-color: var(--border-strong); color: var(--text); }
+  .pv-step-num {
+    width: 18px;
+    height: 18px;
+    border-radius: 999px;
+    font-size: 10.5px;
+    font-weight: 700;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    background: #232838;
+    color: #9aa4b8;
+  }
+  .pv-step-pill.active .pv-step-num { background: var(--accent); color: #fff; }
+  .pv-step-pill.done .pv-step-num { background: var(--green); color: #05160d; }
+  .pv-top-grid {
+    display: grid;
+    grid-template-columns: minmax(280px, 420px) 1fr;
+    gap: 14px;
+    align-items: stretch;
+  }
+  @media (max-width: 900px) { .pv-top-grid { grid-template-columns: 1fr; } }
+  .pv-panel {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 14px 16px;
+  }
+  .pv-wf-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+    gap: 10px;
+  }
+  .pv-wf-card {
+    background: #0f1219;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+    transition: border-color 0.12s ease, background 0.12s ease;
+  }
+  .pv-wf-card:hover { border-color: var(--border-strong); }
+  .pv-wf-card.playing { border-color: var(--blue); box-shadow: 0 0 0 1px rgba(124,179,255,0.35); }
+  .pv-wf-card.has-spike.is-delete { border-color: rgba(245, 166, 35, 0.42); }
+  .pv-wf-card.is-keep { border-color: rgba(48, 164, 108, 0.55); background: rgba(48, 164, 108, 0.06); }
+  .pv-wf-canvas {
+    width: 100%;
+    height: 46px;
+    border-radius: 6px;
+    background: #080a0f;
+    border: 1px solid #1b202d;
+    cursor: pointer;
+    display: block;
+  }
+  .pv-take-shell {
+    max-width: 900px;
+    width: 100%;
+    margin: 0 auto;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+  }
+  .pv-player-card {
+    position: relative;
+    background: #050608;
+    border: 1px solid var(--border-strong);
+    border-radius: 12px;
+    overflow: hidden;
+  }
+  .pv-player-video {
+    width: 100%;
+    max-height: 360px;
+    aspect-ratio: 16 / 9;
+    object-fit: contain;
+    background: #000;
+    display: block;
+  }
+  .pv-caption-strip {
+    padding: 10px 14px;
+    background: #0c0f15;
+    border-top: 1px solid var(--border);
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+  .pv-tabs-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+  }
+  .pv-take-tab {
+    flex: 1 1 165px;
+    min-width: 155px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 10px 12px;
+    cursor: pointer;
+    transition: all 0.12s ease;
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+  }
+  .pv-take-tab:hover { border-color: var(--border-strong); background: var(--surface-2); }
+  .pv-take-tab.previewing { border-color: var(--accent); background: rgba(229, 72, 77, 0.08); box-shadow: 0 0 0 1px rgba(229,72,77,0.3); }
+  .pv-take-tab.checked { border-color: rgba(48, 164, 108, 0.55); }
+  .pv-take-tab.previewing.checked { border-color: var(--accent); }
+  .pv-tab-check {
+    width: 18px;
+    height: 18px;
+    border-radius: 5px;
+    border: 1.5px solid #3c4459;
+    background: #0a0c11;
+    color: transparent;
+    font-size: 11px;
+    font-weight: 700;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    flex-shrink: 0;
+  }
+  .pv-tab-check.on { background: var(--green); border-color: var(--green); color: #05160d; }
+  .pv-badge-last {
+    font-size: 9.5px;
+    font-weight: 700;
+    padding: 1px 6px;
+    border-radius: 4px;
+    background: var(--blue-dim);
+    color: var(--blue);
+    border: 1px solid var(--blue-border);
+  }
+  .pv-badge-rec {
+    font-size: 9.5px;
+    font-weight: 700;
+    padding: 1px 6px;
+    border-radius: 4px;
+    background: rgba(48, 164, 108, 0.16);
+    color: var(--green);
+    border: 1px solid rgba(48, 164, 108, 0.36);
+  }
+  .pv-stats-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+    gap: 10px;
+  }
+  .pv-stat-card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 14px 12px;
+    text-align: center;
+  }
   .rc-vis-row {
     display: grid;
     grid-template-columns: 112px 1fr auto;
@@ -4668,12 +4854,19 @@ $('repullModal').addEventListener('click', function(e) {
 let rcCurrentJobId = null;
 let rcCurrentJob = null;
 let rcPollTimer = null;
+let rcStudioMode = 'prevet'; // 'prevet' (3-step wizard) | 'studio' (full transcript + visuals)
+let pvStep = 1;              // 1 = Dead Space Waveforms, 2 = Multi-Take Stack, 3 = Export Summary
+let pvStackIdx = 0;
+let pvActiveSilId = null;
+let pvSilFilter = 'all';     // 'all' | 'spikes'
+let pvStopAtSec = null;      // auto-pause bound for bounded clip audition
+let pvPlaybackRate = 1.25;
 let rcFilter = 'all';
 let rcLeftTab = 'transcript'; // 'transcript' | 'visuals'
 let rcShowVisOverlay = true;
 let rcPasteTargetVisId = null;
 let rcPlayMode = 'cut';       // 'cut' (skips cut regions) | 'raw'
-let rcExportMode = 'dual_track'; // 'dual_track' | 'rippled'
+let rcExportMode = 'prevet';  // 'prevet' | 'dual_track' | 'rippled'
 let rcTimingOpen = false;
 let rcPlaybackRate = 1.0;
 let rcActiveClipIdx = 0;
@@ -4817,6 +5010,7 @@ function loadRoughcutView() {
 
 function rcShowHome() {
   rcPausePlayer();
+  pvStopPlayback();
   rcCurrentJobId = null;
   rcCurrentJob = null;
   rcSelectedUid = -1;
@@ -4831,6 +5025,12 @@ function rcShowHome() {
 
 function rcOpenJob(jobId) {
   rcCurrentJobId = jobId;
+  rcStudioMode = 'prevet';
+  pvStep = 1;
+  pvStackIdx = 0;
+  pvActiveSilId = null;
+  pvSilFilter = 'all';
+  pvStopAtSec = null;
   rcFilter = 'all';
   rcPlayMode = 'cut';
   rcActiveClipIdx = 0;
@@ -4961,12 +5161,75 @@ function rcRenderProcessing(job) {
     </div>`;
 }
 
+function rcSetStudioMode(mode, subTab) {
+  rcPausePlayer();
+  pvStopPlayback();
+  rcStudioMode = mode;
+  if (subTab) rcLeftTab = subTab;
+  if (rcCurrentJob) rcRenderStudio(rcCurrentJob);
+}
+
 function rcRenderStudio(job) {
   const container = $('rcStudioView');
   if (!container) return;
   _updateBleed();
   const st = job.settings || {};
   const sugs = job.reorder_suggestions || [];
+  const visList = (job.visuals && job.visuals.placements) || [];
+  const enVisCnt = visList.filter(v => v.enabled).length;
+  const pv = job.prevet || { dead_spaces: [], take_clusters: [], preroll_sec: 0, auto_stumble_count: 0, auto_stumble_sec: 0 };
+  const sils = pv.dead_spaces || [];
+  const clusters = pv.take_clusters || [];
+  const delSilCnt = sils.filter(s => s.action === 'delete').length;
+  const leftTakeCnt = clusters.filter(c => !c.decided).length;
+
+  // If Pre-Vet mode is active, render the exact 3-step guided Pre-Vet Studio
+  if (rcStudioMode === 'prevet') {
+    const tl = job.timeline || {};
+    container.innerHTML = `
+      <div class="rc-studio-wrap">
+        <div class="rc-topbar">
+          <div class="rc-topbar-left">
+            <button class="btn-ghost btn-sm" onclick="rcShowHome()" style="flex:0 0 auto;padding:5px 10px;display:inline-flex;align-items:center;gap:5px;">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg>
+              Back
+            </button>
+            <div class="rc-topbar-title" title="${esc(job.video_filename || '')}">${esc(job.video_filename || '')}</div>
+            <span class="rc-pill green" id="pvTopRuntime">${rcFmtTime(tl.raw_duration)} &rarr; ${rcFmtTime(tl.kept_duration)} (-${tl.cut_pct || 0}%)</span>
+          </div>
+
+          <div class="pv-stepper">
+            <button class="pv-step-pill ${pvStep === 1 ? 'active' : (pvStep > 1 ? 'done' : '')}" onclick="pvGoStep(1)">
+              <span class="pv-step-num">${pvStep > 1 ? '&#10003;' : '1'}</span>
+              <span>Dead Space</span>
+              <span style="font-family:var(--mono);font-size:10.5px;opacity:0.75;">(${delSilCnt}/${sils.length})</span>
+            </button>
+            <span style="color:var(--text-dimmer);">&rsaquo;</span>
+            <button class="pv-step-pill ${pvStep === 2 ? 'active' : (leftTakeCnt === 0 && clusters.length > 0 ? 'done' : '')}" onclick="pvGoStep(2)">
+              <span class="pv-step-num">${leftTakeCnt === 0 && clusters.length > 0 && pvStep !== 2 ? '&#10003;' : '2'}</span>
+              <span>Multi-Takes</span>
+              <span style="font-family:var(--mono);font-size:10.5px;opacity:0.75;">(${leftTakeCnt === 0 ? 'done' : leftTakeCnt + ' left'})</span>
+            </button>
+            <span style="color:var(--text-dimmer);">&rsaquo;</span>
+            <button class="pv-step-pill ${pvStep === 3 ? 'active' : ''}" onclick="pvGoStep(3)">
+              <span class="pv-step-num">3</span>
+              <span>Export</span>
+            </button>
+          </div>
+
+          <div style="display:flex;gap:8px;align-items:center;">
+            <div class="rc-seg">
+              <button class="active" onclick="rcSetStudioMode('prevet')">Pre-Vet</button>
+              <button onclick="rcSetStudioMode('studio', 'visuals')">Visuals (${enVisCnt})</button>
+              <button onclick="rcSetStudioMode('studio', 'transcript')">Transcript</button>
+            </div>
+          </div>
+        </div>
+        <div id="pvStageRoot" class="pv-wrap"></div>
+      </div>`;
+    pvRenderStage();
+    return;
+  }
 
   let reorderHtml = '';
   if (sugs.length > 0) {
@@ -4994,8 +5257,13 @@ function rcRenderStudio(job) {
           <div id="rcStatsRow" style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;"></div>
         </div>
         <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+          <div class="rc-seg">
+            <button onclick="rcSetStudioMode('prevet')">Pre-Vet</button>
+            <button class="active" onclick="rcSetStudioMode('studio')">Full Studio</button>
+          </div>
           <button class="btn-ghost btn-sm" onclick="rcCopyPhase4Notes()" style="flex:0 0 auto;padding:6px 10px;font-size:11.5px;" title="Copy post-cut runtime &amp; script deviations for ChatGPT Phase 4">Phase 4 Notes</button>
-          <div class="rc-seg" title="2-Track puts kept clips on V1, lifted cuts on V2, and visual aids on V3">
+          <div class="rc-seg" title="Pre-Vetted strips rejected cuts before Resolve; Safe Tracks lifts all cuts to V2">
+            <button id="rcExpPreBtn" class="${rcExportMode === 'prevet' ? 'active' : ''}" onclick="rcSetExportMode('prevet')">Pre-Vetted</button>
             <button id="rcExpDualBtn" class="${rcExportMode === 'dual_track' ? 'active' : ''}" onclick="rcSetExportMode('dual_track')">Safe Tracks</button>
             <button id="rcExpRipBtn" class="${rcExportMode === 'rippled' ? 'active' : ''}" onclick="rcSetExportMode('rippled')">Rippled</button>
           </div>
@@ -5324,7 +5592,8 @@ function rcSetSpeed(rate) {
 
 function rcSetExportMode(mode) {
   rcExportMode = mode;
-  const d = $('rcExpDualBtn'), r = $('rcExpRipBtn');
+  const p = $('rcExpPreBtn'), d = $('rcExpDualBtn'), r = $('rcExpRipBtn');
+  if (p) p.classList.toggle('active', mode === 'prevet');
   if (d) d.classList.toggle('active', mode === 'dual_track');
   if (r) r.classList.toggle('active', mode === 'rippled');
 }
@@ -5444,6 +5713,7 @@ async function rcResetAuto() {
   rcCurrentJob.settings = d.settings;
   rcCurrentJob.timeline = d.timeline;
   rcCurrentJob.units = d.units;
+  if (d.prevet) rcCurrentJob.prevet = d.prevet;
   rcRenderStudio(rcCurrentJob);
   toast('Reset to automatic cuts');
 }
@@ -5459,6 +5729,8 @@ async function rcReanalyzeCuts() {
     rcCurrentJob.reorder_suggestions = d.reorder_suggestions || [];
     rcCurrentJob.timeline = d.timeline;
     rcCurrentJob.visuals = d.visuals;
+    if (d.prevet) rcCurrentJob.prevet = d.prevet;
+    pvStackIdx = 0;
     rcRenderStudio(rcCurrentJob);
     toast(`Re-analyzed cuts (${d.cut_engine || 'heuristic-v4'})`);
   } catch(e) {
@@ -5707,11 +5979,631 @@ function rcUpdateStudioStatsAndList() {
   list.innerHTML = html || '<div class="empty" style="padding:36px 0;"><div class="empty-sub">No lines match this filter.</div></div>';
 }
 
-// Keyboard shortcuts inside Rough Cut Studio (Space = Play/Pause, X = Cut/Restore, J/K = Prev/Next Cut)
+// ── Pre-Vet Studio (Step 1: Dead Space Waveforms -> Step 2: Video-First Take Stack -> Step 3: Export) ──
+
+function pvStopPlayback() {
+  pvStopAtSec = null;
+  const v1 = $('pvSilVideo'); if (v1 && !v1.paused) v1.pause();
+  const v2 = $('pvTakeVideo'); if (v2 && !v2.paused) v2.pause();
+}
+
+function pvGoStep(stepNum) {
+  pvStopPlayback();
+  pvStep = stepNum;
+  if (rcCurrentJob) rcRenderStudio(rcCurrentJob);
+}
+
+function pvRenderStage() {
+  const root = $('pvStageRoot');
+  if (!root || !rcCurrentJob) return;
+  if (pvStep === 1) {
+    root.innerHTML = pvRenderStep1();
+    pvWireBoundedVideo('pvSilVideo', () => pvDrawAllWaveforms());
+    requestAnimationFrame(() => pvDrawAllWaveforms());
+  } else if (pvStep === 2) {
+    root.innerHTML = pvRenderStep2();
+    pvWireBoundedVideo('pvTakeVideo');
+    pvSeekActiveTake(false);
+  } else {
+    root.innerHTML = pvRenderStep3();
+  }
+}
+
+function pvWireBoundedVideo(elId, onTick) {
+  const v = $(elId);
+  if (!v) return;
+  v.playbackRate = pvPlaybackRate;
+  v.addEventListener('timeupdate', () => {
+    if (pvStopAtSec !== null && v.currentTime >= pvStopAtSec) {
+      v.pause();
+      pvStopAtSec = null;
+    }
+    if (onTick) onTick(v.currentTime);
+  });
+}
+
+function pvRenderStep1() {
+  const pv = rcCurrentJob.prevet || {};
+  const allSils = pv.dead_spaces || [];
+  const spikes = allSils.filter(s => s.has_spike);
+  const shown = pvSilFilter === 'spikes' ? spikes : allSils;
+  const delSils = allSils.filter(s => s.action === 'delete');
+  const delSec = delSils.reduce((a, b) => a + (Number(b.dur) || 0), 0);
+  if (!pvActiveSilId && allSils.length) {
+    pvActiveSilId = (spikes[0] || allSils[0]).id;
+  }
+  const active = allSils.find(s => s.id === pvActiveSilId) || allSils[0] || null;
+  const clusters = pv.take_clusters || [];
+
+  if (!allSils.length) {
+    return `
+      <div class="pv-panel" style="max-width:680px;margin:28px auto;text-align:center;padding:36px 24px;">
+        <div style="font-size:16px;font-weight:600;color:var(--text);">No Dead Space Gaps Found</div>
+        <div style="font-size:12.5px;color:var(--text-dim);margin-top:6px;">Your pacing had zero long pauses (&ge;0.72s) between kept speech clips.</div>
+        <button class="btn-primary" style="margin-top:16px;" onclick="pvGoStep(${clusters.length ? 2 : 3})">
+          Continue to ${clusters.length ? 'Multi-Takes (' + clusters.length + ')' : 'Export'} &rarr;
+        </button>
+      </div>`;
+  }
+
+  return `
+    <div class="pv-top-grid">
+      <div class="pv-panel" style="padding:10px;display:flex;flex-direction:column;gap:8px;">
+        <div style="position:relative;border-radius:8px;overflow:hidden;background:#000;">
+          <video id="pvSilVideo" preload="auto" playsinline style="width:100%;aspect-ratio:16/9;object-fit:contain;display:block;max-height:210px;"
+                 src="/api/roughcut/jobs/${rcCurrentJob.id}/media"></video>
+          <span style="position:absolute;top:7px;left:7px;font-family:var(--mono);font-size:10.5px;padding:2px 7px;border-radius:5px;background:rgba(8,9,12,0.82);border:1px solid var(--border);color:var(--text);" id="pvSilActiveLabel">
+            ${active ? `${rcFmtTime(active.start)} · ${active.dur.toFixed(1)}s` : ''}
+          </span>
+          ${active && active.has_spike ? '<span style="position:absolute;top:7px;right:7px;font-size:10px;font-weight:700;padding:2px 7px;border-radius:5px;background:rgba(245,166,35,0.22);border:1px solid rgba(245,166,35,0.5);color:#f5b942;">SPIKE</span>' : ''}
+        </div>
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
+          <button class="btn-ghost btn-sm" onclick="pvPlaySilence('${active.id}', 0)" style="flex:0 0 auto;">&#9654; Play Video + Audio</button>
+          <button class="btn-ghost btn-sm" onclick="pvToggleSilence('${active.id}')" style="flex:0 0 auto;${active.action === 'keep' ? 'border-color:rgba(48,164,108,0.5);color:var(--green);' : 'border-color:rgba(229,72,77,0.45);color:var(--accent-bright);'}">
+            ${active.action === 'delete' ? '&#10005; Delete Gap (Click to Keep)' : '&#10003; Keeping Gap (Click to Delete)'}
+          </button>
+        </div>
+      </div>
+
+      <div class="pv-panel" style="display:flex;flex-direction:column;justify-content:space-between;gap:12px;">
+        <div>
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
+            <div style="font-size:14px;font-weight:600;color:var(--text);">Dead Space Waveforms (${allSils.length} gaps)</div>
+            <div style="display:flex;gap:6px;align-items:center;">
+              ${spikes.length ? `<span style="font-size:11px;font-weight:600;padding:2px 8px;border-radius:999px;background:rgba(245,166,35,0.14);color:#f5b942;border:1px solid rgba(245,166,35,0.35);">${spikes.length} with audio spikes</span>` : '<span class="rc-pill green">All flat silence</span>'}
+              <div class="rc-seg">
+                <button class="${pvSilFilter === 'all' ? 'active' : ''}" onclick="pvSilFilter='all';pvRenderStage();">All (${allSils.length})</button>
+                <button class="${pvSilFilter === 'spikes' ? 'active' : ''}" onclick="pvSilFilter='spikes';pvRenderStage();">Spikes (${spikes.length})</button>
+              </div>
+            </div>
+          </div>
+          <div style="font-size:12px;color:var(--text-dim);margin-top:8px;line-height:1.5;">
+            Scan all audio bars below on one screen. <strong style="color:var(--accent-bright);">Flat red bars</strong> are pure dead air. <strong style="color:#f5b942;">Yellow spikes</strong> indicate a breath, cough, or quiet word — <strong>click directly on any spike</strong> to play audio &amp; video from that exact spot.
+          </div>
+        </div>
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;padding-top:10px;border-top:1px solid var(--border);">
+          <div style="display:flex;gap:8px;flex-wrap:wrap;">
+            <button class="btn-ghost btn-sm" onclick="pvBulkSilence('delete_flat')" style="flex:0 0 auto;">Delete All Flat</button>
+            <button class="btn-ghost btn-sm" onclick="pvBulkSilence('delete_all')" style="flex:0 0 auto;">Delete All (${allSils.length})</button>
+            <button class="btn-ghost btn-sm" onclick="pvBulkSilence('keep_all')" style="flex:0 0 auto;">Keep All</button>
+          </div>
+          <button class="btn-primary btn-sm" onclick="pvGoStep(${clusters.length ? 2 : 3})" style="flex:0 0 auto;padding:8px 16px;">
+            Delete ${delSils.length} Gaps (${delSec.toFixed(1)}s) &amp; Next: ${clusters.length ? 'Multi-Takes (' + clusters.length + ')' : 'Export'} &rarr;
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <div class="pv-wf-grid">
+      ${shown.map(s => `
+        <div class="pv-wf-card ${s.action === 'delete' ? 'is-delete' : 'is-keep'} ${s.has_spike ? 'has-spike' : ''} ${pvActiveSilId === s.id ? 'playing' : ''}" id="pvCard-${s.id}">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;">
+            <span style="font-family:var(--mono);font-size:11px;font-weight:600;color:var(--text);">${rcFmtTime(s.start)} <span style="color:var(--text-dim);font-weight:400;">&middot; ${s.dur.toFixed(1)}s</span></span>
+            ${s.has_spike
+              ? '<span style="font-size:9.5px;font-weight:700;padding:1px 6px;border-radius:4px;background:rgba(245,166,35,0.16);color:#f5b942;">SPIKE</span>'
+              : '<span style="font-size:9.5px;color:var(--text-dimmer);">FLAT</span>'}
+          </div>
+          <canvas id="pvwf-${s.id}" class="pv-wf-canvas" onclick="pvOnWaveClick('${s.id}', event)"
+                  title="Click anywhere on waveform to play audio &amp; video from that spot"></canvas>
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;">
+            <button class="rc-mini-btn" onclick="pvPlaySilence('${s.id}', 0)">&#9654; Play</button>
+            <button class="rc-mini-btn ${s.action === 'keep' ? 'restore' : ''}"
+                    style="${s.action === 'delete' ? 'border-color:rgba(229,72,77,0.4);color:var(--accent-bright);background:rgba(229,72,77,0.1);' : ''}"
+                    onclick="pvToggleSilence('${s.id}')">
+              ${s.action === 'delete' ? '&#10005; Delete' : '&#10003; Keep'}
+            </button>
+          </div>
+        </div>
+      `).join('')}
+    </div>`;
+}
+
+function pvDrawAllWaveforms() {
+  const pv = rcCurrentJob && rcCurrentJob.prevet;
+  if (!pv) return;
+  const v = $('pvSilVideo');
+  const curT = v ? v.currentTime : -1;
+  (pv.dead_spaces || []).forEach(s => {
+    const cv = $(`pvwf-${s.id}`);
+    if (!cv) return;
+    const ctx = cv.getContext('2d');
+    const dpr = window.devicePixelRatio || 1;
+    const w = cv.clientWidth || 200;
+    const h = cv.clientHeight || 46;
+    if (cv.width !== Math.round(w * dpr) || cv.height !== Math.round(h * dpr)) {
+      cv.width = Math.round(w * dpr);
+      cv.height = Math.round(h * dpr);
+    }
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, w, h);
+
+    ctx.strokeStyle = '#1f2533';
+    ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.moveTo(0, h / 2); ctx.lineTo(w, h / 2); ctx.stroke();
+
+    const wave = s.wave || [];
+    const n = wave.length || 1;
+    const bw = Math.max(2, (w / n) - 1.5);
+    for (let i = 0; i < n; i++) {
+      const amp = Number(wave[i]) || 0.04;
+      const bh = Math.max(2, amp * (h - 6));
+      const x = (i / n) * w;
+      const y = (h - bh) / 2;
+      const isEdge = (i < 4 || i > n - 5);
+      const isSpike = !isEdge && amp > 0.34;
+      if (isSpike) ctx.fillStyle = '#f5b942';
+      else if (isEdge) ctx.fillStyle = '#3b4459';
+      else ctx.fillStyle = s.action === 'keep' ? '#4cc38a' : '#e5484d';
+      ctx.fillRect(x, y, bw, bh);
+    }
+
+    const wStart = Math.max(0, s.start - 0.15);
+    const wEnd = s.end + 0.15;
+    if (pvActiveSilId === s.id && curT >= wStart && curT <= wEnd) {
+      const frac = Math.max(0, Math.min(1, (curT - wStart) / Math.max(0.1, wEnd - wStart)));
+      const px = frac * w;
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath(); ctx.moveTo(px, 0); ctx.lineTo(px, h); ctx.stroke();
+    }
+  });
+}
+
+function pvOnWaveClick(silId, ev) {
+  const cv = $(`pvwf-${silId}`);
+  if (!cv) return;
+  const rect = cv.getBoundingClientRect();
+  const frac = Math.max(0, Math.min(0.96, (ev.clientX - rect.left) / Math.max(1, rect.width)));
+  pvPlaySilence(silId, frac);
+}
+
+function pvPlaySilence(silId, frac = 0) {
+  const pv = rcCurrentJob && rcCurrentJob.prevet;
+  if (!pv) return;
+  const s = (pv.dead_spaces || []).find(x => x.id === silId);
+  if (!s) return;
+  const changed = pvActiveSilId !== silId;
+  pvActiveSilId = silId;
+  if (changed) {
+    document.querySelectorAll('.pv-wf-card.playing').forEach(el => el.classList.remove('playing'));
+    const card = $(`pvCard-${silId}`);
+    if (card) card.classList.add('playing');
+    const lbl = $('pvSilActiveLabel');
+    if (lbl) lbl.textContent = `${rcFmtTime(s.start)} · ${s.dur.toFixed(1)}s`;
+  }
+  const v = $('pvSilVideo');
+  if (!v) return;
+  const wStart = Math.max(0, s.start - 0.15);
+  const wEnd = s.end + 0.15;
+  v.currentTime = wStart + frac * Math.max(0.1, wEnd - wStart);
+  pvStopAtSec = wEnd;
+  v.playbackRate = 1.0;
+  v.play().catch(() => {});
+  pvDrawAllWaveforms();
+}
+
+async function pvToggleSilence(silId) {
+  if (!rcCurrentJobId) return;
+  const d = await api('PUT', `/api/roughcut/jobs/${rcCurrentJobId}/prevet`, { action: 'silence_toggle', id: silId });
+  if (d.error) { toast(d.error); return; }
+  rcCurrentJob.prevet = d.prevet;
+  rcCurrentJob.timeline = d.timeline;
+  rcCurrentJob.units = d.units;
+  rcRenderStudio(rcCurrentJob);
+}
+
+async function pvBulkSilence(mode) {
+  if (!rcCurrentJobId) return;
+  const d = await api('PUT', `/api/roughcut/jobs/${rcCurrentJobId}/prevet`, { action: 'silence_bulk', mode });
+  if (d.error) { toast(d.error); return; }
+  rcCurrentJob.prevet = d.prevet;
+  rcCurrentJob.timeline = d.timeline;
+  rcCurrentJob.units = d.units;
+  rcRenderStudio(rcCurrentJob);
+}
+
+// ── Step 2: Video-First Multi-Take Stack ──
+
+function pvRenderStep2() {
+  const pv = rcCurrentJob.prevet || {};
+  const clusters = pv.take_clusters || [];
+  if (!clusters.length) {
+    return `
+      <div class="pv-panel" style="max-width:680px;margin:28px auto;text-align:center;padding:36px 24px;">
+        <div style="font-size:16px;font-weight:600;color:var(--text);">No Multi-Take Clusters Detected</div>
+        <div style="font-size:12.5px;color:var(--text-dim);margin-top:6px;">Clean single-take recording — ready to export!</div>
+        <button class="btn-primary" style="margin-top:16px;" onclick="pvGoStep(3)">Continue to Export &rarr;</button>
+      </div>`;
+  }
+
+  pvStackIdx = Math.max(0, Math.min(clusters.length - 1, pvStackIdx));
+  const card = clusters[pvStackIdx];
+  const remaining = clusters.length - pvStackIdx - 1;
+  const activeTab = Math.max(0, Math.min(card.takes.length - 1, Number(card.active_tab ?? (card.takes.length - 1))));
+  card.active_tab = activeTab;
+  const activeTake = card.takes[activeTab];
+  const checkedTakes = card.takes.filter(t => t.checked);
+  const isMulti = checkedTakes.length > 1;
+  const primaryLabel = isMulti
+    ? `Keep ${checkedTakes.length} Selected Takes &amp; Next &rarr;`
+    : `Select ${esc(activeTake.label)} &amp; Next &rarr;`;
+
+  return `
+    <div class="pv-take-shell">
+      <!-- Top Progress Bar & Back Button -->
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;">
+        <div style="display:flex;align-items:center;gap:10px;">
+          <button class="btn-ghost btn-sm" onclick="pvBackStack()" style="flex:0 0 auto;">&larr; Back</button>
+          <div>
+            <div style="font-size:13px;font-weight:600;color:var(--text);">
+              Take Selection ${pvStackIdx + 1} of ${clusters.length}
+              <span style="color:var(--text-dim);font-weight:400;">&middot; ${remaining === 0 ? 'Last card in stack' : `${remaining} more after this`}</span>
+            </div>
+            <div style="font-family:var(--mono);font-size:11px;color:var(--blue);">${rcFmtTime(card.time_sec)} &middot; ${esc(card.topic || '')}</div>
+          </div>
+        </div>
+        <div style="display:flex;align-items:center;gap:4px;flex-wrap:wrap;max-width:340px;">
+          ${clusters.map((c, i) => `
+            <button onclick="pvStopPlayback();pvStackIdx=${i};pvRenderStage();" title="#${i + 1}: ${esc(c.topic || '')}"
+              style="height:7px;border:none;border-radius:999px;cursor:pointer;transition:all 0.14s ease;width:${i === pvStackIdx ? '24px' : '11px'};background:${
+                i === pvStackIdx ? 'var(--accent)' : (c.decided ? (c.sent_to_v2 ? '#f5b942' : 'var(--green)') : '#262c3c')
+              };"></button>
+          `).join('')}
+        </div>
+      </div>
+
+      <!-- HERO TOP: Large 16:9 Video Preview FIRST -->
+      <div class="pv-player-card">
+        <div style="position:relative;">
+          <video id="pvTakeVideo" class="pv-player-video" preload="auto" playsinline
+                 src="/api/roughcut/jobs/${rcCurrentJob.id}/media"></video>
+          <div style="position:absolute;top:10px;left:10px;display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+            <span style="font-family:var(--mono);font-size:11px;font-weight:600;padding:3px 9px;border-radius:6px;background:rgba(8,9,12,0.82);border:1px solid rgba(255,255,255,0.12);color:#fff;">
+              Previewing ${esc(activeTake.label)} &middot; ${Number(activeTake.dur).toFixed(1)}s
+            </span>
+            ${activeTake.is_last ? '<span class="pv-badge-last">&#9733; LAST TAKE</span>' : ''}
+            ${activeTake.is_recommended ? '<span class="pv-badge-rec">&#10003; RECOMMENDED</span>' : ''}
+          </div>
+          <div style="position:absolute;bottom:10px;left:10px;right:10px;display:flex;justify-content:space-between;align-items:center;">
+            <div style="display:flex;gap:6px;align-items:center;">
+              <button class="btn-primary btn-sm" onclick="pvPlayActiveTake()" style="flex:0 0 auto;padding:5px 12px;">&#9654; Play ${esc(activeTake.label)}</button>
+              <div class="rc-seg" style="background:rgba(8,9,12,0.82);">
+                ${[1, 1.25, 1.5].map(r => `<button class="${pvPlaybackRate === r ? 'active' : ''}" onclick="pvSetRate(${r})">${r}x</button>`).join('')}
+              </div>
+            </div>
+            <span style="font-family:var(--mono);font-size:10.5px;padding:3px 8px;border-radius:5px;background:rgba(8,9,12,0.78);color:var(--text-dim);">
+              ${rcFmtTime(activeTake.start)} &ndash; ${rcFmtTime(activeTake.end)}
+            </span>
+          </div>
+        </div>
+        <div class="pv-caption-strip">
+          ${card.before_text ? `<div style="font-size:11px;color:var(--text-dimmer);font-style:italic;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">Before: “${esc(card.before_text)}”</div>` : ''}
+          <div style="font-size:13.5px;font-weight:500;color:var(--text);line-height:1.45;">“${esc(activeTake.text)}”</div>
+          ${card.after_text ? `<div style="font-size:11px;color:var(--text-dimmer);font-style:italic;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">After: “${esc(card.after_text)}”</div>` : ''}
+        </div>
+      </div>
+
+      <!-- BELOW PLAYER: Horizontal Take Tabs (with LAST + RECOMMENDED + Multi-Select Checkboxes) -->
+      <div style="display:flex;flex-direction:column;gap:8px;">
+        <div style="display:flex;justify-content:space-between;align-items:center;font-size:11.5px;color:var(--text-dim);">
+          <span>Click any tab to switch &amp; play preview &middot; Check multiple boxes to keep more than one take</span>
+          <span style="font-family:var(--mono);color:var(--green);">${checkedTakes.length} of ${card.takes.length} checked</span>
+        </div>
+        <div class="pv-tabs-row">
+          ${card.takes.map((t, idx) => `
+            <div class="pv-take-tab ${activeTab === idx ? 'previewing' : ''} ${t.checked ? 'checked' : ''}" onclick="pvSelectTakeTab(${idx}, true)">
+              <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;">
+                <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                  <span style="font-size:12.5px;font-weight:600;color:${activeTab === idx ? 'var(--text)' : '#cfd6e3'};">${esc(t.label)}</span>
+                  <span style="font-family:var(--mono);font-size:10.5px;color:var(--text-dimmer);">${Number(t.dur).toFixed(1)}s</span>
+                </div>
+                <button class="pv-tab-check ${t.checked ? 'on' : ''}" onclick="pvToggleTakeCheck(${idx}, event)" title="Multi-select: keep ${esc(t.label)}">${t.checked ? '&#10003;' : ''}</button>
+              </div>
+              <div style="display:flex;gap:5px;flex-wrap:wrap;">
+                ${t.is_last ? '<span class="pv-badge-last">&#9733; LAST</span>' : ''}
+                ${t.is_recommended ? '<span class="pv-badge-rec">RECOMMENDED</span>' : ''}
+              </div>
+              <div style="font-size:11.5px;line-height:1.4;color:${activeTab === idx ? 'var(--text)' : 'var(--text-dim)'};display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;">
+                ${esc(t.text)}
+              </div>
+            </div>
+          `).join('')}
+        </div>
+      </div>
+
+      <!-- Decision Footer -->
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;padding-top:10px;border-top:1px solid var(--border);">
+        <div style="display:flex;gap:8px;flex-wrap:wrap;">
+          <button class="btn-ghost btn-sm" onclick="pvDropAllAndNext()" style="flex:0 0 auto;">Drop All Takes</button>
+          <button class="btn-ghost btn-sm" onclick="pvSendToV2AndNext()" style="flex:0 0 auto;border-color:rgba(245,166,35,0.4);color:#f5b942;">Not Sure &rarr; Send to Resolve V2</button>
+        </div>
+        <button class="btn-primary" onclick="pvConfirmTakeAndNext()" style="flex:0 0 auto;padding:9px 20px;font-size:13px;">
+          ${primaryLabel}
+        </button>
+      </div>
+    </div>`;
+}
+
+function pvSetRate(r) {
+  pvPlaybackRate = r;
+  const v = $('pvTakeVideo');
+  if (v) v.playbackRate = r;
+  pvRenderStage();
+}
+
+function pvSeekActiveTake(autoPlay = false) {
+  const pv = rcCurrentJob && rcCurrentJob.prevet;
+  const card = pv && (pv.take_clusters || [])[pvStackIdx];
+  const v = $('pvTakeVideo');
+  if (!card || !v) return;
+  const t = card.takes[card.active_tab ?? (card.takes.length - 1)];
+  if (!t) return;
+  const seekStart = Math.max(0, Number(t.start) - 0.12);
+  const stopEnd = Number(t.end) + 0.15;
+  const doSeek = () => {
+    v.currentTime = seekStart;
+    v.playbackRate = pvPlaybackRate;
+    pvStopAtSec = stopEnd;
+    if (autoPlay) v.play().catch(() => {});
+  };
+  if (v.readyState >= 1) doSeek();
+  else v.addEventListener('loadedmetadata', doSeek, { once: true });
+}
+
+function pvPlayActiveTake() {
+  pvSeekActiveTake(true);
+}
+
+function pvSelectTakeTab(tabIdx, autoPlay = true) {
+  const pv = rcCurrentJob && rcCurrentJob.prevet;
+  const card = pv && (pv.take_clusters || [])[pvStackIdx];
+  if (!card) return;
+  card.active_tab = tabIdx;
+  pvRenderStage();
+  if (autoPlay) pvSeekActiveTake(true);
+}
+
+function pvToggleTakeCheck(tabIdx, ev) {
+  if (ev) ev.stopPropagation();
+  const pv = rcCurrentJob && rcCurrentJob.prevet;
+  const card = pv && (pv.take_clusters || [])[pvStackIdx];
+  if (!card) return;
+  card.takes[tabIdx].checked = !card.takes[tabIdx].checked;
+  card.active_tab = tabIdx;
+  card.sent_to_v2 = false;
+  pvRenderStage();
+}
+
+async function pvSaveCardAndAdvance(checkedIds, sentToV2) {
+  const pv = rcCurrentJob && rcCurrentJob.prevet;
+  const clusters = (pv && pv.take_clusters) || [];
+  const card = clusters[pvStackIdx];
+  if (!card || !rcCurrentJobId) return;
+  pvStopPlayback();
+
+  const d = await api('PUT', `/api/roughcut/jobs/${rcCurrentJobId}/prevet`, {
+    action: 'take_decision',
+    cluster_id: card.id,
+    checked_take_ids: checkedIds,
+    decided: true,
+    sent_to_v2: !!sentToV2,
+    active_tab: card.active_tab,
+  });
+  if (d.error) { toast(d.error); return; }
+  rcCurrentJob.prevet = d.prevet;
+  rcCurrentJob.timeline = d.timeline;
+  rcCurrentJob.units = d.units;
+
+  if (pvStackIdx + 1 < clusters.length) {
+    pvStackIdx += 1;
+  } else {
+    pvStep = 3;
+  }
+  rcRenderStudio(rcCurrentJob);
+}
+
+function pvConfirmTakeAndNext() {
+  const pv = rcCurrentJob && rcCurrentJob.prevet;
+  const card = pv && (pv.take_clusters || [])[pvStackIdx];
+  if (!card) return;
+  const checked = card.takes.filter(t => t.checked);
+  // If 2+ checked (multi-select), keep all checked; otherwise lock in the currently previewed tab!
+  const chosenIds = checked.length > 1
+    ? checked.map(t => t.id)
+    : [card.takes[card.active_tab ?? (card.takes.length - 1)].id];
+  pvSaveCardAndAdvance(chosenIds, false);
+}
+
+function pvDropAllAndNext() {
+  pvSaveCardAndAdvance([], false);
+}
+
+function pvSendToV2AndNext() {
+  const pv = rcCurrentJob && rcCurrentJob.prevet;
+  const card = pv && (pv.take_clusters || [])[pvStackIdx];
+  if (!card) return;
+  const checked = card.takes.filter(t => t.checked);
+  const chosenIds = checked.length
+    ? checked.map(t => t.id)
+    : [card.takes[card.active_tab ?? (card.takes.length - 1)].id];
+  pvSaveCardAndAdvance(chosenIds, true);
+}
+
+function pvBackStack() {
+  pvStopPlayback();
+  if (pvStackIdx > 0) {
+    pvStackIdx -= 1;
+    pvRenderStage();
+  } else {
+    pvGoStep(1);
+  }
+}
+
+// ── Step 3: Completion & Clean Export Summary ──
+
+function pvRenderStep3() {
+  const pv = rcCurrentJob.prevet || {};
+  const tl = rcCurrentJob.timeline || {};
+  const sils = pv.dead_spaces || [];
+  const clusters = pv.take_clusters || [];
+  const delSil = sils.filter(s => s.action === 'delete');
+  const keptSil = sils.filter(s => s.action === 'keep');
+  const delSilSec = delSil.reduce((a, b) => a + (Number(b.dur) || 0), 0);
+
+  let rejectedTakes = 0, rejectedTakeSec = 0, keptTakes = 0, v2Spots = 0;
+  clusters.forEach(c => {
+    if (c.sent_to_v2) {
+      v2Spots += 1;
+    } else {
+      (c.takes || []).forEach(t => {
+        if (t.checked) keptTakes += 1;
+        else { rejectedTakes += 1; rejectedTakeSec += Number(t.dur) || 0; }
+      });
+    }
+  });
+
+  const visList = (rcCurrentJob.visuals && rcCurrentJob.visuals.placements) || [];
+  const enVisCnt = visList.filter(v => v.enabled).length;
+  const hasExport = !!rcCurrentJob.fcpxml_path;
+  const expFname = hasExport ? rcCurrentJob.fcpxml_path.split('/').pop() : '';
+  const safePath = hasExport ? rcCurrentJob.fcpxml_path.replace(/'/g, "\\'") : '';
+
+  return `
+    <div style="max-width:780px;width:100%;margin:16px auto;display:flex;flex-direction:column;gap:18px;">
+      <div style="text-align:center;">
+        <div style="width:46px;height:46px;border-radius:999px;background:rgba(48,164,108,0.16);border:1px solid rgba(48,164,108,0.4);color:var(--green);font-size:20px;font-weight:700;display:inline-flex;align-items:center;justify-content:center;">&#10003;</div>
+        <div style="font-size:20px;font-weight:600;color:var(--text);margin-top:10px;">Pre-Vet Complete — Ready to Export to DaVinci Resolve</div>
+        <div style="font-size:12.5px;color:var(--text-dim);margin-top:6px;">
+          Rejected dead space and unused takes are stripped before export — only clean footage${v2Spots ? ` + ${v2Spots} deferred spot(s) on V2` : ''}${enVisCnt ? ` + ${enVisCnt} timed visuals` : ''} will land in Resolve.
+        </div>
+      </div>
+
+      <div class="pv-stats-grid">
+        <div class="pv-stat-card">
+          <div style="font-family:var(--mono);font-size:22px;font-weight:700;color:var(--accent-bright);">${delSil.length}</div>
+          <div style="font-size:11.5px;font-weight:600;color:var(--text);margin-top:4px;">Dead Space Rejected</div>
+          <div style="font-size:10.5px;color:var(--text-dim);margin-top:2px;">${delSilSec.toFixed(1)}s removed &middot; ${keptSil.length} kept</div>
+        </div>
+        <div class="pv-stat-card">
+          <div style="font-family:var(--mono);font-size:22px;font-weight:700;color:var(--accent-bright);">${rejectedTakes}</div>
+          <div style="font-size:11.5px;font-weight:600;color:var(--text);margin-top:4px;">Unused Takes Stripped</div>
+          <div style="font-size:10.5px;color:var(--text-dim);margin-top:2px;">${rejectedTakeSec.toFixed(1)}s dropped before Resolve</div>
+        </div>
+        <div class="pv-stat-card">
+          <div style="font-family:var(--mono);font-size:22px;font-weight:700;color:var(--green);">${keptTakes}</div>
+          <div style="font-size:11.5px;font-weight:600;color:var(--text);margin-top:4px;">Winning Takes Kept</div>
+          <div style="font-size:10.5px;color:var(--text-dim);margin-top:2px;">${v2Spots === 0 ? 'Zero clutter on V2!' : `${v2Spots} deferred to V2`}</div>
+        </div>
+        <div class="pv-stat-card">
+          <div style="font-family:var(--mono);font-size:22px;font-weight:700;color:var(--blue);">${rcFmtTime(tl.kept_duration)}</div>
+          <div style="font-size:11.5px;font-weight:600;color:var(--text);margin-top:4px;">Clean Runtime (-${tl.cut_pct || 0}%)</div>
+          <div style="font-size:10.5px;color:var(--text-dim);margin-top:2px;">From ${rcFmtTime(tl.raw_duration)} raw</div>
+        </div>
+      </div>
+
+      <div class="pv-panel" style="display:flex;flex-direction:column;gap:8px;font-size:12px;">
+        <div style="font-weight:600;color:var(--text);margin-bottom:2px;">DaVinci Resolve Timeline Breakdown</div>
+        <div style="display:flex;justify-content:space-between;gap:12px;padding-bottom:6px;border-bottom:1px solid var(--border);">
+          <span style="font-family:var(--mono);color:var(--green);font-weight:600;">V1 / A1</span>
+          <span style="color:var(--text-dim);">Approved clean speech + ${keptTakes} selected takes (${tl.clip_count || 0} clips)</span>
+        </div>
+        <div style="display:flex;justify-content:space-between;gap:12px;padding-bottom:6px;border-bottom:1px solid var(--border);">
+          <span style="font-family:var(--mono);color:#f5b942;font-weight:600;">V2 / A2</span>
+          <span style="color:var(--text-dim);">${v2Spots === 0 ? 'Empty — zero V2 clutter to clean up!' : `${v2Spots} deferred take cluster(s) sent to V2`}</span>
+        </div>
+        <div style="display:flex;justify-content:space-between;gap:12px;">
+          <span style="font-family:var(--mono);color:var(--blue);font-weight:600;">${v2Spots === 0 ? 'V2' : 'V3'}</span>
+          <span style="color:var(--text-dim);">${enVisCnt ? `${enVisCnt} timed visual aid(s) + Auto Title Card (0 bridged gaps)` : 'No visual aids attached'}</span>
+        </div>
+      </div>
+
+      ${hasExport ? `
+        <div class="rc-export-card">
+          <div style="min-width:0;">
+            <div style="color:var(--green);font-weight:600;">Exported &amp; Ready for DaVinci Resolve</div>
+            <div style="font-family:var(--mono);font-size:11px;color:var(--text-dim);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(expFname)}</div>
+          </div>
+          <button class="btn-ghost btn-sm" onclick="snipcutRevealFile('${safePath}')" style="flex:0 0 auto;padding:5px 12px;">Reveal in Finder</button>
+        </div>` : ''}
+
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;padding-top:6px;">
+        <div style="display:flex;gap:8px;flex-wrap:wrap;">
+          <button class="btn-ghost btn-sm" onclick="pvGoStep(1)" style="flex:0 0 auto;">&larr; Re-check Dead Space</button>
+          ${clusters.length ? `<button class="btn-ghost btn-sm" onclick="pvStackIdx=${clusters.length - 1};pvGoStep(2)" style="flex:0 0 auto;">&larr; Back to Takes</button>` : ''}
+          <button class="btn-ghost btn-sm" onclick="rcSetStudioMode('studio', 'visuals')" style="flex:0 0 auto;">Edit Visuals (${enVisCnt})</button>
+        </div>
+        <button class="btn-primary" id="pvExportBtn" onclick="pvExportPrevet()" style="flex:0 0 auto;padding:10px 22px;font-size:13.5px;">
+          Export Clean Timeline to Resolve (.fcpxml + .srt)
+        </button>
+      </div>
+    </div>`;
+}
+
+async function pvExportPrevet() {
+  if (!rcCurrentJobId) return;
+  const btn = $('pvExportBtn');
+  if (btn) { btn.disabled = true; btn.textContent = 'Exporting…'; }
+  try {
+    const d = await api('POST', `/api/roughcut/jobs/${rcCurrentJobId}/export`, { mode: 'prevet' });
+    if (d.error) { toast(d.error); return; }
+    rcCurrentJob.fcpxml_path = d.fcpxml_path;
+    rcCurrentJob.srt_path = d.srt_path;
+    pvRenderStage();
+    toast('Exported Pre-Vetted Clean Timeline (.fcpxml + .srt + markers .edl)');
+  } catch(e) {
+    toast('Export failed');
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = 'Export Clean Timeline to Resolve (.fcpxml + .srt)'; }
+  }
+}
+
+// Keyboard shortcuts inside Rough Cut Studio
 document.addEventListener('keydown', (e) => {
   if (!$('view-roughcut')?.classList.contains('active') || !rcCurrentJob || rcCurrentJob.status !== 'ready') return;
   const tag = (e.target && e.target.tagName || '').toLowerCase();
   if (tag === 'input' || tag === 'textarea' || tag === 'select' || e.metaKey || e.ctrlKey || e.altKey) return;
+
+  if (rcStudioMode === 'prevet') {
+    if (pvStep === 2) {
+      if (e.code === 'Space') {
+        e.preventDefault();
+        const v = $('pvTakeVideo');
+        if (v) { if (v.paused) pvPlayActiveTake(); else v.pause(); }
+      } else if (e.key >= '1' && e.key <= '5') {
+        const idx = Number(e.key) - 1;
+        const card = (rcCurrentJob.prevet?.take_clusters || [])[pvStackIdx];
+        if (card && card.takes[idx]) { e.preventDefault(); pvSelectTakeTab(idx, true); }
+      } else if (e.key === 'Enter') {
+        e.preventDefault();
+        pvConfirmTakeAndNext();
+      } else if (e.key === 'Backspace') {
+        e.preventDefault();
+        pvBackStack();
+      }
+    }
+    return;
+  }
+
   if (e.code === 'Space') {
     e.preventDefault();
     rcTogglePlay();

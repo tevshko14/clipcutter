@@ -2016,6 +2016,14 @@ def roughcut_process(job_id: str):
             reorder_to_script=bool(settings.get("reorder_to_script", False)),
         )
 
+        prevet_data = rc.extract_prevet_data(
+            analysis["units"],
+            audio_info["db"],
+            analysis,
+            info["duration"],
+            min_silence_ms=int(settings["min_silence_ms"]),
+        )
+
         _roughcut_update(
             job_id,
             status="ready",
@@ -2026,6 +2034,7 @@ def roughcut_process(job_id: str):
             analysis_json=json.dumps(analysis),
             timeline_json=json.dumps(timeline),
             visuals_json=json.dumps(visuals_data),
+            prevet_json=json.dumps(prevet_data),
         )
         log.info("RoughCut %s ready (%s): %.1fs -> %.1fs (-%.1f%%, %d clips)",
                  job_id, backend_used, timeline["raw_duration"],
@@ -2134,7 +2143,19 @@ def api_roughcut_get(job_id):
     timeline = _loads(job.pop("timeline_json", ""), {})
     video_info = _loads(job.pop("video_info_json", ""), {})
     visuals_data = _loads(job.pop("visuals_json", ""), {"package_dir": "", "map_source": "", "placements": [], "extra_assets": []})
+    prevet_data = _loads(job.pop("prevet_json", ""), None)
     settings = {**rc.DEFAULT_SETTINGS, **_loads(job.pop("settings_json", ""), {})}
+    # Lazily generate prevet waveform/cluster data for existing jobs created before Pre-Vet Studio
+    if job.get("status") == "ready" and not prevet_data and analysis.get("units"):
+        db_arr, _ = _rc_get_energy(job_id, job.get("wav_path", ""))
+        prevet_data = rc.extract_prevet_data(
+            analysis["units"],
+            db_arr,
+            analysis,
+            float(video_info.get("duration") or 0.0),
+            min_silence_ms=int(settings.get("min_silence_ms", 720)),
+        )
+        _roughcut_update(job_id, prevet_json=json.dumps(prevet_data))
     # Don't send raw script_text blob unless needed; send script_preview & has_script
     script_text = job.pop("script_text", "") or ""
     job["has_script"] = bool(script_text.strip()) or bool(analysis.get("has_script"))
@@ -2145,6 +2166,7 @@ def api_roughcut_get(job_id):
     job["script_sentence_count"] = analysis.get("script_sentence_count", 0)
     job["timeline"] = timeline
     job["visuals"] = visuals_data
+    job["prevet"] = prevet_data or {"dead_spaces": [], "take_clusters": [], "preroll_sec": 0.0, "auto_stumble_count": 0, "auto_stumble_sec": 0.0}
     return jsonify(job)
 
 
@@ -2213,13 +2235,18 @@ def api_roughcut_edits(job_id):
         reorder_to_script=bool(settings.get("reorder_to_script", False)),
     )
 
+    prevet_data = rc.extract_prevet_data(
+        units, db_arr, analysis, float(video_info.get("duration", 0)),
+        min_silence_ms=int(settings["min_silence_ms"]),
+    )
     _roughcut_update(
         job_id,
         analysis_json=json.dumps(analysis),
         settings_json=json.dumps(settings),
         timeline_json=json.dumps(timeline),
+        prevet_json=json.dumps(prevet_data),
     )
-    return jsonify({"ok": True, "settings": settings, "timeline": timeline, "units": units})
+    return jsonify({"ok": True, "settings": settings, "timeline": timeline, "units": units, "prevet": prevet_data})
 
 
 @app.route("/api/roughcut/jobs/<job_id>/reset", methods=["POST"])
@@ -2253,22 +2280,131 @@ def api_roughcut_reset(job_id):
         reorder_suggestions=analysis.get("reorder_suggestions"),
         reorder_to_script=False,
     )
+    prevet_data = rc.extract_prevet_data(
+        units, db_arr, analysis, float(video_info.get("duration", 0)),
+        min_silence_ms=int(settings["min_silence_ms"]),
+    )
     _roughcut_update(
         job_id,
         analysis_json=json.dumps(analysis),
         settings_json=json.dumps(settings),
         timeline_json=json.dumps(timeline),
+        prevet_json=json.dumps(prevet_data),
     )
-    return jsonify({"ok": True, "settings": settings, "timeline": timeline, "units": units})
+    return jsonify({"ok": True, "settings": settings, "timeline": timeline, "units": units, "prevet": prevet_data})
+
+
+def _rc_keep_silence_ranges(prevet_data) -> list[tuple[float, float]]:
+    if not prevet_data:
+        return []
+    return [
+        (float(s["start"]), float(s["end"]))
+        for s in (prevet_data.get("dead_spaces") or [])
+        if s.get("action") == "keep"
+    ]
+
+
+@app.route("/api/roughcut/jobs/<job_id>/prevet", methods=["PUT"])
+def api_roughcut_prevet_update(job_id):
+    """Apply Pre-Vet Studio dead-space decisions or multi-take selections and rebuild timeline."""
+    data = request.json or {}
+    with with_db() as conn:
+        job = row_to_dict(conn.execute("SELECT * FROM roughcut_jobs WHERE id = ?", (job_id,)).fetchone())
+    if not job:
+        return jsonify({"error": "Job not found"}), 404
+    if job["status"] != "ready":
+        return jsonify({"error": "Job is not ready yet"}), 400
+
+    analysis = json.loads(job.get("analysis_json") or "{}")
+    video_info = json.loads(job.get("video_info_json") or "{}")
+    settings = {**rc.DEFAULT_SETTINGS, **json.loads(job.get("settings_json") or "{}")}
+    prevet = json.loads(job.get("prevet_json") or "{}")
+    units = analysis.get("units") or []
+    uid_map = {u["uid"]: u for u in units}
+    db_arr, thresh_db = _rc_get_energy(job_id, job.get("wav_path", ""))
+
+    if not prevet:
+        prevet = rc.extract_prevet_data(
+            units, db_arr, analysis, float(video_info.get("duration") or 0.0),
+            min_silence_ms=int(settings.get("min_silence_ms", 720)),
+        )
+
+    action = data.get("action") or ""
+    if action == "silence_toggle":
+        sid = data.get("id")
+        item = next((s for s in (prevet.get("dead_spaces") or []) if s["id"] == sid), None)
+        if item:
+            if data.get("sil_action") in ("keep", "delete"):
+                item["action"] = data["sil_action"]
+            else:
+                item["action"] = "keep" if item.get("action", "delete") == "delete" else "delete"
+    elif action == "silence_bulk":
+        mode_b = data.get("mode") or "delete_flat"
+        for s in (prevet.get("dead_spaces") or []):
+            if mode_b == "delete_flat":
+                if not s.get("has_spike"):
+                    s["action"] = "delete"
+            elif mode_b == "delete_all":
+                s["action"] = "delete"
+            elif mode_b == "keep_all":
+                s["action"] = "keep"
+    elif action == "take_decision":
+        cid = data.get("cluster_id")
+        cl = next((c for c in (prevet.get("take_clusters") or []) if c["id"] == cid), None)
+        if not cl:
+            return jsonify({"error": "Take cluster not found"}), 404
+        if "active_tab" in data and data["active_tab"] is not None:
+            cl["active_tab"] = max(0, min(len(cl["takes"]) - 1, int(data["active_tab"])))
+        if "checked_take_ids" in data and isinstance(data["checked_take_ids"], list):
+            checked_set = set(data["checked_take_ids"])
+            for t in cl["takes"]:
+                t["checked"] = (t["id"] in checked_set)
+                for uid in t.get("unit_ids") or []:
+                    u = uid_map.get(int(uid))
+                    if u is not None:
+                        u["keep"] = bool(t["checked"])
+                        if not u["keep"] and not u.get("cut_category"):
+                            u["cut_category"] = "manual"
+                            u["cut_reason"] = "Rejected in Pre-Vet Take Selector"
+                        elif u["keep"] and u.get("cut_category") == "manual":
+                            u["cut_category"] = ""
+                            u["cut_reason"] = ""
+        if "decided" in data:
+            cl["decided"] = bool(data["decided"])
+        if "sent_to_v2" in data:
+            cl["sent_to_v2"] = bool(data["sent_to_v2"])
+
+    timeline = rc.build_timeline(
+        units,
+        db_arr,
+        analysis.get("energy_thresh_db", thresh_db),
+        float(video_info.get("duration") or 0.0),
+        fps_num=int(video_info.get("fps_num", 30)),
+        fps_den=int(video_info.get("fps_den", 1)),
+        pre_pad_ms=int(settings["pre_pad_ms"]),
+        post_pad_ms=int(settings["post_pad_ms"]),
+        min_silence_ms=int(settings["min_silence_ms"]),
+        reorder_suggestions=analysis.get("reorder_suggestions"),
+        reorder_to_script=bool(settings.get("reorder_to_script", False)),
+        keep_silence_ranges=_rc_keep_silence_ranges(prevet),
+    )
+
+    _roughcut_update(
+        job_id,
+        analysis_json=json.dumps(analysis),
+        timeline_json=json.dumps(timeline),
+        prevet_json=json.dumps(prevet),
+    )
+    return jsonify({"ok": True, "prevet": prevet, "timeline": timeline, "units": units})
 
 
 @app.route("/api/roughcut/jobs/<job_id>/export", methods=["POST"])
 def api_roughcut_export(job_id):
-    """Export DaVinci Resolve .fcpxml (dual_track or rippled) + synced .srt right next to the raw video."""
+    """Export DaVinci Resolve .fcpxml (prevet, dual_track, or rippled) + synced .srt + color markers .edl."""
     data = request.json or {}
-    mode = data.get("mode", "dual_track")
-    if mode not in ("dual_track", "rippled"):
-        mode = "dual_track"
+    mode = data.get("mode", "prevet")
+    if mode not in ("prevet", "dual_track", "rippled"):
+        mode = "prevet"
 
     with with_db() as conn:
         job = row_to_dict(conn.execute("SELECT * FROM roughcut_jobs WHERE id = ?", (job_id,)).fetchone())
@@ -2281,6 +2417,7 @@ def api_roughcut_export(job_id):
     timeline = json.loads(job["timeline_json"] or "{}")
     video_info = json.loads(job["video_info_json"] or "{}")
     visuals_data = json.loads(job.get("visuals_json") or "{}")
+    prevet_data = json.loads(job.get("prevet_json") or "{}")
     placements = visuals_data.get("placements", [])
     src_video = job.get("cfr_path") or job["video_path"]
     if not os.path.exists(src_video):
@@ -2289,7 +2426,9 @@ def api_roughcut_export(job_id):
     out_dir = Path(data.get("output_dir") or Path(src_video).parent)
     stem = Path(job["video_path"]).stem
     has_vis = any(v.get("enabled") and v.get("file_path") and os.path.exists(v["file_path"]) for v in placements)
-    if mode == "dual_track":
+    if mode == "prevet":
+        suffix = "_prevetted.fcpxml"
+    elif mode == "dual_track":
         suffix = "_roughcut_3track.fcpxml" if has_vis else "_roughcut_2track.fcpxml"
     else:
         suffix = "_roughcut.fcpxml"
@@ -2299,10 +2438,13 @@ def api_roughcut_export(job_id):
 
     rc.export_fcpxml(
         src_video, video_info, timeline, fcpxml_path,
-        mode=mode, units=analysis.get("units", []), visuals=placements,
+        mode=mode, units=analysis.get("units", []), visuals=placements, prevet_data=prevet_data,
     )
     rc.export_srt(analysis.get("units", []), timeline, srt_path)
-    rc.export_markers_edl(analysis.get("units", []), timeline, markers_edl_path, mode=mode, title=stem[:32])
+    rc.export_markers_edl(
+        analysis.get("units", []), timeline, markers_edl_path,
+        mode=("dual_track" if mode == "dual_track" else "rippled"), title=stem[:32],
+    )
     _roughcut_update(job_id, fcpxml_path=fcpxml_path, srt_path=srt_path)
 
     return jsonify({
@@ -2407,11 +2549,20 @@ def api_roughcut_reanalyze(job_id):
         reorder_to_script=bool(settings.get("reorder_to_script", False)),
     )
 
+    prevet_data = rc.extract_prevet_data(
+        analysis["units"],
+        audio_info["db"],
+        analysis,
+        float(video_info.get("duration") or 0.0),
+        min_silence_ms=int(settings["min_silence_ms"]),
+    )
+
     _roughcut_update(
         job_id,
         analysis_json=json.dumps(analysis),
         timeline_json=json.dumps(timeline),
         visuals_json=json.dumps(visuals_data),
+        prevet_json=json.dumps(prevet_data),
     )
     return jsonify({
         "ok": True,
@@ -2420,6 +2571,7 @@ def api_roughcut_reanalyze(job_id):
         "reorder_suggestions": analysis.get("reorder_suggestions", []),
         "timeline": timeline,
         "visuals": visuals_data,
+        "prevet": prevet_data,
     })
 
 

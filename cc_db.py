@@ -201,6 +201,7 @@ def init_db():
             backend_used TEXT DEFAULT '',
             package_dir TEXT DEFAULT '',
             visuals_json TEXT DEFAULT '',
+            prevet_json TEXT DEFAULT '',
             created_at TEXT DEFAULT CURRENT_TIMESTAMP,
             updated_at TEXT DEFAULT CURRENT_TIMESTAMP
         );
@@ -209,6 +210,7 @@ def init_db():
     for rc_mig in [
         "ALTER TABLE roughcut_jobs ADD COLUMN package_dir TEXT DEFAULT ''",
         "ALTER TABLE roughcut_jobs ADD COLUMN visuals_json TEXT DEFAULT ''",
+        "ALTER TABLE roughcut_jobs ADD COLUMN prevet_json TEXT DEFAULT ''",
     ]:
         try:
             conn.execute(rc_mig)

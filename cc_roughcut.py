@@ -1218,6 +1218,7 @@ def build_timeline(
     min_silence_ms: int = 720,
     reorder_suggestions: Optional[list[dict]] = None,
     reorder_to_script: bool = False,
+    keep_silence_ranges: Optional[list[tuple[float, float]]] = None,
 ) -> dict:
     """Build frame-accurate non-destructive clip list + Resolve markers from units."""
     pre_pad = max(0.0, pre_pad_ms / 1000.0)
@@ -1263,7 +1264,11 @@ def build_timeline(
         is_adjacent = (u["uid"] == prev_u["uid"] + 1)
         gap = u["start"] - prev_u["end"]
         same_reorder_flag = (u["uid"] in reordered_uids) == (prev_u["uid"] in reordered_uids)
-        if is_adjacent and same_reorder_flag and 0.0 <= gap < min_sil:
+        kept_gap = bool(
+            keep_silence_ranges
+            and any(gs <= prev_u["end"] + 0.35 and ge >= u["start"] - 0.35 for gs, ge in keep_silence_ranges)
+        )
+        if is_adjacent and same_reorder_flag and 0.0 <= gap and (gap < min_sil or kept_gap):
             clip_groups[-1].append(u)
         else:
             clip_groups.append([u])
@@ -1415,10 +1420,16 @@ def export_fcpxml(
     mode: str = "rippled",
     units: Optional[list[dict]] = None,
     visuals: Optional[list[dict]] = None,
+    prevet_data: Optional[dict] = None,
 ) -> str:
     """Export a non-destructive DaVinci Resolve FCPXML v1.9 timeline.
 
     Modes:
+      - 'prevet':     Clean Pre-Vetted timeline:
+                        ALL rejected dead-space & decided rejected takes are stripped completely!
+                        V1/A1 = approved speech & selected takes
+                        V2/A2 = ONLY clusters explicitly sent to V2 (omitted if 0 deferred!)
+                        V2/V3 = timed visual aids & Auto Title Card (never bridging gaps)
       - 'rippled':    V1/A1 = closed jump cuts; V2 (lane 1) = timed visual aids (if provided).
       - 'dual_track': Real-time 2-track (or 3-track with visuals) review timeline:
                         V1/A1 = Kept clips at exact raw timecode (with gaps)
@@ -1430,22 +1441,43 @@ def export_fcpxml(
     abs_video = os.path.abspath(video_path)
     stem = Path(abs_video).stem
     is_dual = (mode == "dual_track")
+    is_prevet = (mode == "prevet")
+    # Collect any alternate take spans explicitly deferred to Resolve V2 during Pre-Vet
+    v2_deferred_spans: list[tuple[int, int, str, str]] = []  # (start_f, end_f, label, note)
+    fps_num = int(timeline["fps_num"])
+    fps_den = int(timeline["fps_den"])
+    fps = fps_num / fps_den
+    src_frames = _quantize_frame(video_info.get("duration", timeline["raw_duration"]), fps_num, fps_den)
+    if is_prevet and prevet_data:
+        for cl in prevet_data.get("take_clusters") or []:
+            if not cl.get("sent_to_v2"):
+                continue
+            alt_takes = [t for t in (cl.get("takes") or []) if not t.get("checked")]
+            if not alt_takes:
+                continue
+            a_s = _quantize_frame(float(alt_takes[0]["start"]), fps_num, fps_den)
+            a_e = min(src_frames, _quantize_frame(float(alt_takes[-1]["end"]), fps_num, fps_den))
+            if a_e > a_s:
+                note = " | ".join(t.get("text", "")[:50] for t in alt_takes)[:120]
+                v2_deferred_spans.append((a_s, a_e, f"Deferred Take: {cl.get('topic','')[:32]}", note))
+        v2_deferred_spans.sort(key=lambda x: x[0])
+
     active_visuals = [
         v for v in (visuals or [])
         if v.get("enabled") and v.get("file_path") and os.path.exists(v["file_path"]) and (v.get("end_sec", 0) > v.get("start_sec", 0))
     ]
-    tl_suffix = " (3-Track Review)" if (is_dual and active_visuals) else (" (2-Track Review)" if is_dual else "")
+    if is_prevet:
+        tl_suffix = " (Pre-Vetted + V2)" if v2_deferred_spans else " (Pre-Vetted Clean)"
+    else:
+        tl_suffix = " (3-Track Review)" if (is_dual and active_visuals) else (" (2-Track Review)" if is_dual else "")
     tl_name = timeline_name or f"{stem} — Rough Cut{tl_suffix}"
 
-    fps_num = int(timeline["fps_num"])
-    fps_den = int(timeline["fps_den"])
-    fps = fps_num / fps_den
     width = int(video_info.get("width", 1920))
     height = int(video_info.get("height", 1080))
     audio_rate = int(video_info.get("audio_rate", 48000))
     audio_ch = int(video_info.get("audio_channels", 2))
-    src_frames = _quantize_frame(video_info.get("duration", timeline["raw_duration"]), fps_num, fps_den)
-    tl_frames = src_frames if is_dual else int(timeline["total_frames"])
+    extra_v2_frames = sum(e - s for s, e, _, _ in v2_deferred_spans)
+    tl_frames = src_frames if is_dual else (int(timeline["total_frames"]) + extra_v2_frames)
 
     file_url = "file://" + urllib.parse.quote(abs_video)
     frame_dur = f"{fps_den}/{fps_num}s"
@@ -1706,13 +1738,54 @@ def export_fcpxml(
         for m in timeline.get("markers", []):
             markers_by_clip.setdefault(m["clip_index"], []).append(m)
 
-        clip_els: list[tuple[dict, ET.Element]] = []
+        # Build clean rippled spine, optionally inserting ONLY explicitly deferred V2 takes
+        clip_els: list[tuple[dict, ET.Element, int]] = []  # (clip_dict, clip_el, actual_tl_offset_f)
+        vis_lane = "2" if v2_deferred_spans else "1"
+        pending_v2 = list(v2_deferred_spans)
+        tl_cursor = 0
+
+        def _insert_v2_gap(vs: int, ve: int, vlbl: str, vnote: str):
+            nonlocal tl_cursor
+            vdur = ve - vs
+            if vdur <= 0:
+                return
+            gap_el = ET.SubElement(
+                spine, "gap",
+                name=vlbl,
+                offset=_fcpx_time(tl_cursor, fps_num, fps_den),
+                start="0s",
+                duration=_fcpx_time(vdur, fps_num, fps_den),
+            )
+            alt_clip = ET.SubElement(
+                gap_el, "asset-clip",
+                lane="1",
+                name=f"{stem} [Alt Take]",
+                ref="r2",
+                offset="0s",
+                start=_fcpx_time(vs, fps_num, fps_den),
+                duration=_fcpx_time(vdur, fps_num, fps_den),
+                tcFormat="NDF",
+            )
+            ET.SubElement(
+                alt_clip, "marker",
+                start=_fcpx_time(vs, fps_num, fps_den),
+                duration=frame_dur,
+                value=vlbl,
+                note=vnote,
+                completed="0",
+            )
+            tl_cursor += vdur
+
         for c in timeline["clips"]:
+            while pending_v2 and pending_v2[0][1] <= c["start_frame"] + int(0.5 * fps):
+                vs, ve, vlbl, vnote = pending_v2.pop(0)
+                _insert_v2_gap(vs, ve, vlbl, vnote)
+
             clip_el = ET.SubElement(
                 spine, "asset-clip",
                 name=stem,
                 ref="r2",
-                offset=_fcpx_time(c["tl_offset_frames"], fps_num, fps_den),
+                offset=_fcpx_time(tl_cursor, fps_num, fps_den),
                 start=_fcpx_time(c["start_frame"], fps_num, fps_den),
                 duration=_fcpx_time(c["duration_frames"], fps_num, fps_den),
                 tcFormat="NDF",
@@ -1725,31 +1798,36 @@ def export_fcpxml(
                     value=m["label"],
                     note=m.get("note", ""),
                 )
-            clip_els.append((c, clip_el))
+            clip_els.append((c, clip_el, tl_cursor))
+            tl_cursor += c["duration_frames"]
 
-        # Map each visual aid onto V2 (lane="1") in post-cut rippled timeline coordinates
+        for vs, ve, vlbl, vnote in pending_v2:
+            _insert_v2_gap(vs, ve, vlbl, vnote)
+
+        # Map each visual aid onto V2 (or V3 if deferred V2 takes exist) in post-cut coordinates
         mapped_vis = []
         for v in sorted(active_visuals, key=lambda x: x["start_sec"]):
             vf_s = _quantize_frame(float(v["start_sec"]), fps_num, fps_den)
             vf_e = _quantize_frame(float(v["end_sec"]), fps_num, fps_den)
             dur_f = max(int(round(1.5 * fps)), vf_e - vf_s)
-            # Find kept clip covering vf_s (or closest clip immediately around it)
-            host = next((pair for pair in clip_els if pair[0]["start_frame"] <= vf_s < pair[0]["end_frame"]), None)
+            host = next((trio for trio in clip_els if trio[0]["start_frame"] <= vf_s < trio[0]["end_frame"]), None)
             if not host:
-                host = next((pair for pair in clip_els if abs(pair[0]["end_frame"] - vf_s) <= int(1.5 * fps)), None)
+                host = next((trio for trio in clip_els if abs(trio[0]["end_frame"] - vf_s) <= int(1.5 * fps)), None)
             if not host:
                 continue
-            hc, h_el = host
+            hc, h_el, h_tl_off = host
             clamped_src = max(hc["start_frame"], min(hc["end_frame"] - 1, vf_s))
-            tl_pos = hc["tl_offset_frames"] + (clamped_src - hc["start_frame"])
+            tl_pos = h_tl_off + (clamped_src - hc["start_frame"])
+            # When deferred V2 gaps exist, clamp visual duration strictly within its host clip so gaps never bridge!
+            max_dur = (hc["end_frame"] - clamped_src) if v2_deferred_spans else max(1, tl_cursor - tl_pos)
             mapped_vis.append({
                 "v": v, "hc": hc, "h_el": h_el,
                 "tl_pos": tl_pos,
-                "dur_f": min(dur_f, max(1, tl_frames - tl_pos)),
+                "dur_f": max(1, min(dur_f, max_dur)),
                 "child_off_f": clamped_src,
             })
 
-        # Prevent consecutive V2 visuals from overlapping in rippled mode
+        # Prevent consecutive visuals from overlapping
         mapped_vis.sort(key=lambda x: x["tl_pos"])
         for i in range(len(mapped_vis) - 1):
             gap_f = mapped_vis[i + 1]["tl_pos"] - mapped_vis[i]["tl_pos"]
@@ -1762,7 +1840,7 @@ def export_fcpxml(
             vis_attrs = {
                 "name": Path(abs_img).stem,
                 "ref": aid,
-                "lane": "1",
+                "lane": vis_lane,
                 "offset": _fcpx_time(item["child_off_f"], fps_num, fps_den),
                 "start": "0s",
                 "duration": _fcpx_time(item["dur_f"], fps_num, fps_den),
@@ -1846,6 +1924,240 @@ def export_srt(units: list[dict], timeline: dict, out_path: str, max_chars: int 
     with open(out_path, "w", encoding="utf-8") as f:
         f.write("\n".join(lines))
     return out_path
+
+
+def extract_prevet_data(
+    units: list[dict],
+    db: Optional[np.ndarray],
+    audio_stats: dict,
+    duration: float,
+    min_silence_ms: int = 720,
+) -> dict:
+    """Build Pre-Vet Studio data from analyzed units + 10ms RMS dB audio envelope.
+
+    Returns:
+      - dead_spaces   : pure silent gaps (>= min_silence_ms) between adjacent kept units,
+                        each with 48 real normalized waveform bars + spike detection
+      - take_clusters : focused 1-by-1 multi-take decision cards (each with 2-5 takes,
+                        is_last + is_recommended badges, multi-select checked state,
+                        and before/after transcript context)
+      - preroll_sec   : auto-trimmed opening pre-roll seconds
+      - auto_stumbles : count & seconds of trivial <0.6s noise/hallucination cuts
+    """
+    min_sil = max(0.35, min_silence_ms / 1000.0)
+    thresh_db = float(audio_stats.get("energy_thresh_db", -36.0))
+    noise_floor = float(audio_stats.get("noise_floor_db", -58.0))
+    speech_lvl = float(audio_stats.get("speech_level_db", -18.0))
+    dyn_range = max(14.0, speech_lvl - noise_floor)
+    n_db = len(db) if (db is not None and len(db) > 0) else 0
+
+    def _sample_wave(t0: float, t1: float, n_bars: int = 48) -> tuple[list[float], bool, float, float]:
+        """Extract n_bars normalized amplitudes [0.03..1.0] + detect interior spikes."""
+        w_start = max(0.0, t0 - 0.15)
+        w_end = min(duration, t1 + 0.15)
+        span = max(0.1, w_end - w_start)
+        if n_db == 0:
+            return [0.06] * n_bars, False, round((t0 + t1) * 0.5, 2), noise_floor
+        bars = []
+        peak_db = -90.0
+        peak_sec = (t0 + t1) * 0.5
+        for k in range(n_bars):
+            bs = w_start + (k / n_bars) * span
+            be = w_start + ((k + 1) / n_bars) * span
+            i0 = max(0, min(n_db - 1, int(bs * 100)))
+            i1 = max(i0 + 1, min(n_db, int(math.ceil(be * 100))))
+            val_db = float(np.max(db[i0:i1]))
+            norm = max(0.03, min(1.0, (val_db - noise_floor) / dyn_range))
+            bars.append(round(norm, 3))
+            # Check interior bars (skip the 0.15s speech edges at far left/right)
+            if 4 <= k <= n_bars - 5 and val_db > peak_db:
+                peak_db = val_db
+                peak_sec = (bs + be) * 0.5
+        # Spike if interior energy clearly rises above silence threshold or >0.34 normalized
+        has_spike = bool(peak_db > (thresh_db + 2.5) and ((peak_db - noise_floor) / dyn_range) > 0.34)
+        return bars, has_spike, round(peak_sec, 2), round(peak_db, 1)
+
+    # 1. Dead Space Gaps (pure silence >= min_sil between consecutive kept units — no spoken cuts inside!)
+    dead_spaces = []
+    for i in range(len(units) - 1):
+        a, b = units[i], units[i + 1]
+        if a.get("keep") and b.get("keep"):
+            gap_s = float(a["end"])
+            gap_e = float(b["start"])
+            gap_dur = gap_e - gap_s
+            if gap_dur >= min_sil:
+                wave, has_spike, spike_sec, peak_db = _sample_wave(gap_s, gap_e, 48)
+                dead_spaces.append({
+                    "id": f"s{len(dead_spaces) + 1}",
+                    "start": round(gap_s, 3),
+                    "end": round(gap_e, 3),
+                    "dur": round(gap_dur, 2),
+                    "has_spike": has_spike,
+                    "spike_sec": spike_sec,
+                    "peak_db": peak_db,
+                    "action": "delete",
+                    "wave": wave,
+                    "before_text": a["text"][-55:],
+                    "after_text": b["text"][:55],
+                })
+
+    # 2. Multi-Take Clusters (grouped cut attempts + winning kept delivery)
+    take_clusters = []
+    preroll_sec = 0.0
+    preroll_uids: list[int] = []
+    auto_stumble_count = 0
+    auto_stumble_sec = 0.0
+
+    # Find first kept unit to separate opening pre-roll / abandoned intro
+    first_kept_idx = next((idx for idx, u in enumerate(units) if u.get("keep")), len(units))
+    if first_kept_idx > 0:
+        pre_units = units[:first_kept_idx]
+        preroll_uids = [u["uid"] for u in pre_units]
+        preroll_sec = round(float(units[first_kept_idx]["start"]), 1) if first_kept_idx < len(units) else 0.0
+        # Add clean 2-tab Opening Card so user can verify their real intro start in 1 glance!
+        if preroll_sec >= 2.5 and first_kept_idx < len(units):
+            u_open = units[first_kept_idx]
+            pre_preview = " ".join(u["text"] for u in pre_units[:4])[:140]
+            take_clusters.append({
+                "id": "k_intro",
+                "time_sec": round(float(u_open["start"]), 2),
+                "topic": "Opening Pre-Roll / Intro Start",
+                "before_text": "Start of raw recording (0:00)",
+                "after_text": units[first_kept_idx + 1]["text"][:100] if first_kept_idx + 1 < len(units) else "",
+                "decided": False,
+                "sent_to_v2": False,
+                "active_tab": 1,
+                "is_preroll": True,
+                "takes": [
+                    {
+                        "id": "t1",
+                        "label": f"Earlier Intro ({len(pre_units)} clips)",
+                        "unit_ids": preroll_uids,
+                        "start": round(float(pre_units[0]["start"]), 3),
+                        "end": round(float(pre_units[-1]["end"]), 3),
+                        "dur": round(max(0.1, float(pre_units[-1]["end"]) - float(pre_units[0]["start"])), 1),
+                        "text": pre_preview + ("…" if len(pre_units) > 4 else ""),
+                        "is_last": False,
+                        "is_recommended": False,
+                        "checked": False,
+                    },
+                    {
+                        "id": "t2",
+                        "label": "Final Intro",
+                        "unit_ids": [u_open["uid"]],
+                        "start": round(float(u_open["start"]), 3),
+                        "end": round(float(u_open["end"]), 3),
+                        "dur": round(max(0.1, float(u_open["end"]) - float(u_open["start"])), 1),
+                        "text": u_open["text"],
+                        "is_last": True,
+                        "is_recommended": True,
+                        "checked": True,
+                    },
+                ],
+            })
+
+    # Scan body from first_kept_idx onward for cut runs preceding a kept unit
+    i = first_kept_idx
+    while i < len(units):
+        if units[i].get("keep"):
+            i += 1
+            continue
+        # Gather contiguous run of cut units
+        run_start = i
+        while i < len(units) and not units[i].get("keep"):
+            i += 1
+        cut_run = [u for u in units[run_start:i] if u.get("cut_category") != "hallucination"]
+        if not cut_run:
+            continue
+
+        # Skip tiny isolated <0.8s 1-2 word noise/stumbles so stack stays ultra-focused
+        total_cut_dur = sum(max(0.0, float(u["end"]) - float(u["start"])) for u in cut_run)
+        total_cut_words = sum(len(u["text"].split()) for u in cut_run)
+        if len(cut_run) == 1 and (total_cut_dur < 1.1 or total_cut_words <= 2):
+            auto_stumble_count += 1
+            auto_stumble_sec += total_cut_dur
+            continue
+
+        # Group nearby tiny cut fragments within a single attempt into clean take tabs (max 4 failed + 1 winner)
+        attempt_groups: list[list[dict]] = []
+        for cu in cut_run:
+            if (
+                attempt_groups
+                and (float(cu["start"]) - float(attempt_groups[-1][-1]["end"])) < 0.45
+                and len(cu["text"].split()) <= 4
+            ):
+                attempt_groups[-1].append(cu)
+            else:
+                attempt_groups.append([cu])
+
+        # Cap failed attempt tabs to 4 so tabs stay sleek horizontally
+        if len(attempt_groups) > 4:
+            merged_early = [u for g in attempt_groups[:-3] for u in g]
+            attempt_groups = [merged_early] + attempt_groups[-3:]
+
+        takes = []
+        for idx_g, grp in enumerate(attempt_groups):
+            txt = " ".join(u["text"] for u in grp).strip()
+            takes.append({
+                "id": f"t{idx_g + 1}",
+                "label": f"Take {idx_g + 1}" if len(grp) == 1 else f"Earlier ({len(grp)})",
+                "unit_ids": [u["uid"] for u in grp],
+                "start": round(float(grp[0]["start"]), 3),
+                "end": round(float(grp[-1]["end"]), 3),
+                "dur": round(max(0.1, float(grp[-1]["end"]) - float(grp[0]["start"])), 1),
+                "text": txt[:200],
+                "is_last": False,
+                "is_recommended": False,
+                "checked": False,
+            })
+
+        # Winning kept take immediately following the cut run (if within 10s)
+        win_u = units[i] if (i < len(units) and units[i].get("keep") and (float(units[i]["start"]) - float(cut_run[-1]["end"])) <= 12.0) else None
+        if win_u is not None:
+            takes.append({
+                "id": f"t{len(takes) + 1}",
+                "label": f"Take {len(takes) + 1}",
+                "unit_ids": [win_u["uid"]],
+                "start": round(float(win_u["start"]), 3),
+                "end": round(float(win_u["end"]), 3),
+                "dur": round(max(0.1, float(win_u["end"]) - float(win_u["start"])), 1),
+                "text": win_u["text"][:220],
+                "is_last": True,
+                "is_recommended": True,
+                "checked": True,
+            })
+        else:
+            takes[-1]["is_last"] = True
+
+        # Context snippets before and after
+        prev_kept = next((units[k] for k in range(run_start - 1, -1, -1) if units[k].get("keep")), None)
+        after_idx = (i + 1) if win_u is not None else i
+        next_kept = next((units[k] for k in range(after_idx, len(units)) if units[k].get("keep")), None)
+
+        topic_src = (win_u["text"] if win_u else cut_run[-1]["text"]).strip()
+        topic = topic_src[:58] + ("…" if len(topic_src) > 58 else "")
+        rec_idx = next((k for k, t in enumerate(takes) if t["is_recommended"]), len(takes) - 1)
+
+        take_clusters.append({
+            "id": f"k{len(take_clusters) + 1}",
+            "time_sec": round(float(takes[rec_idx]["start"]), 2),
+            "topic": topic,
+            "before_text": prev_kept["text"][-110:] if prev_kept else "",
+            "after_text": next_kept["text"][:110] if next_kept else "",
+            "decided": False,
+            "sent_to_v2": False,
+            "active_tab": rec_idx,
+            "is_preroll": False,
+            "takes": takes,
+        })
+
+    return {
+        "dead_spaces": dead_spaces,
+        "take_clusters": take_clusters,
+        "preroll_sec": preroll_sec,
+        "auto_stumble_count": auto_stumble_count,
+        "auto_stumble_sec": round(auto_stumble_sec, 1),
+    }
 
 
 def _fmt_edl_tc(sec: float, fps: float = 30.0, start_hour: int = 0) -> str:
