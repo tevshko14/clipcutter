@@ -1067,17 +1067,19 @@ def analyze_roughcut(
                     u["cut_category"] = "retake"
                     u["cut_reason"] = f"Repeated phrase (kept take at {v['start']:.1f}s)"
                     break
-                # 2. Same opening 3+ words (or 4+ words even if the clean final take is tighter/shorter!)
-                if (pref >= 4 and pref_content >= 1 and dt <= 25.0) or (
-                    pref >= 3 and len(v["tokens"]) >= len(u["tokens"]) * 0.75 and dt <= 30.0
+                # 2. Same opening 3+ words (must include >=2 real content words for 4-word prefix so
+                #    common openings like "So I think it's..." / "You're going to have..." never false-cut!)
+                if (pref >= 4 and pref_content >= 2 and dt <= 25.0) or (
+                    pref >= 3 and pref_content >= 2 and len(v["tokens"]) >= len(u["tokens"]) * 0.75 and dt <= 30.0
                 ):
                     u["keep"] = False
                     u["cut_category"] = "retake"
                     u["cut_reason"] = f"Restarted sentence (kept take at {v['start']:.1f}s)"
                     break
-                # 3. Incomplete/dangling clause followed closely by a cleaner take sharing >= 2 content words
-                if (ends_ellipsis or ends_dangling) and dt <= 18.0 and (
-                    fuzzy_c >= 2 or (pref >= 2 and len(v["tokens"]) >= len(u["tokens"]))
+                # 3. Incomplete/dangling clause followed by a real pause (>=0.30s) or stumble before a cleaner take
+                #    (if gap_after < 0.25s, speaker flowed straight into the second half of a compound sentence!)
+                if (ends_ellipsis or (ends_dangling and (gap_after >= 0.30 or (nxt and not nxt["keep"])))) and dt <= 18.0 and (
+                    fuzzy_c >= 2 or (pref >= 2 and pref_content >= 1 and len(v["tokens"]) >= len(u["tokens"]))
                 ):
                     u["keep"] = False
                     u["cut_category"] = "retake"
