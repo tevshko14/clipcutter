@@ -2001,29 +2001,49 @@ def extract_prevet_data(
                     "after_text": b["text"][:55],
                 })
 
-    # 2. Multi-Take Clusters (grouped cut attempts + winning kept delivery)
+    # 2. Multi-Take Clusters (grouped cut attempts + complete winning kept delivery)
     take_clusters = []
     preroll_sec = 0.0
     preroll_uids: list[int] = []
     auto_stumble_count = 0
     auto_stumble_sec = 0.0
 
-    # Find first kept unit to separate opening pre-roll / abandoned intro
-    first_kept_idx = next((idx for idx, u in enumerate(units) if u.get("keep")), len(units))
-    if first_kept_idx > 0:
+    # Find first real kept unit (>=1.2s or >=3 words, skipping any stray 0.3-0.8s artifact!)
+    first_kept_idx = next(
+        (
+            idx for idx, u in enumerate(units)
+            if u.get("keep") and (
+                (float(u["end"]) - float(u["start"])) >= 1.2
+                or len(u["text"].split()) >= 4
+            )
+        ),
+        next((idx for idx, u in enumerate(units) if u.get("keep")), len(units)),
+    )
+    if first_kept_idx > 0 and first_kept_idx < len(units):
         pre_units = units[:first_kept_idx]
         preroll_uids = [u["uid"] for u in pre_units]
-        preroll_sec = round(float(units[first_kept_idx]["start"]), 1) if first_kept_idx < len(units) else 0.0
-        # Add clean 2-tab Opening Card so user can verify their real intro start in 1 glance!
-        if preroll_sec >= 2.5 and first_kept_idx < len(units):
-            u_open = units[first_kept_idx]
+        preroll_sec = round(float(units[first_kept_idx]["start"]), 1)
+        # Merge any short immediate continuation of the opening sentence so Final Intro is always a full thought
+        open_grp = [units[first_kept_idx]]
+        k_o = first_kept_idx + 1
+        while (
+            k_o < len(units)
+            and units[k_o].get("keep")
+            and (float(units[k_o]["start"]) - float(open_grp[-1]["end"])) < 0.65
+            and (float(open_grp[-1]["end"]) - float(open_grp[0]["start"])) < 3.5
+        ):
+            open_grp.append(units[k_o])
+            k_o += 1
+
+        if preroll_sec >= 2.5:
             pre_preview = " ".join(u["text"] for u in pre_units[:4])[:140]
+            open_txt = " ".join(u["text"] for u in open_grp).strip()
             take_clusters.append({
                 "id": "k_intro",
-                "time_sec": round(float(u_open["start"]), 2),
+                "time_sec": round(float(open_grp[0]["start"]), 2),
                 "topic": "Opening Pre-Roll / Intro Start",
                 "before_text": "Start of raw recording (0:00)",
-                "after_text": units[first_kept_idx + 1]["text"][:100] if first_kept_idx + 1 < len(units) else "",
+                "after_text": units[k_o]["text"][:100] if k_o < len(units) else "",
                 "decided": False,
                 "sent_to_v2": False,
                 "active_tab": 1,
@@ -2044,11 +2064,11 @@ def extract_prevet_data(
                     {
                         "id": "t2",
                         "label": "Final Intro",
-                        "unit_ids": [u_open["uid"]],
-                        "start": round(float(u_open["start"]), 3),
-                        "end": round(float(u_open["end"]), 3),
-                        "dur": round(max(0.1, float(u_open["end"]) - float(u_open["start"])), 1),
-                        "text": u_open["text"],
+                        "unit_ids": [u["uid"] for u in open_grp],
+                        "start": round(float(open_grp[0]["start"]), 3),
+                        "end": round(float(open_grp[-1]["end"]), 3),
+                        "dur": round(max(0.1, float(open_grp[-1]["end"]) - float(open_grp[0]["start"])), 1),
+                        "text": open_txt[:220],
                         "is_last": True,
                         "is_recommended": True,
                         "checked": True,
@@ -2056,24 +2076,51 @@ def extract_prevet_data(
                 ],
             })
 
-    # Scan body from first_kept_idx onward for cut runs preceding a kept unit
+    # Scan body from first_kept_idx onward for meaningful multi-take clusters
+    def _is_tiny_filler(u: dict) -> bool:
+        d = float(u["end"]) - float(u["start"])
+        w = len(u["text"].split())
+        return d < 0.95 and w <= 3
+
     i = first_kept_idx
     while i < len(units):
         if units[i].get("keep"):
             i += 1
             continue
-        # Gather contiguous run of cut units
+        # Gather contiguous run of cut units (also bridging across tiny <0.95s isolated kept fillers like "Alright." / "I mean..." sandwiched between cuts!)
         run_start = i
-        while i < len(units) and not units[i].get("keep"):
-            i += 1
-        cut_run = [u for u in units[run_start:i] if u.get("cut_category") != "hallucination"]
+        while i < len(units):
+            if not units[i].get("keep"):
+                i += 1
+            elif (
+                _is_tiny_filler(units[i])
+                and i + 1 < len(units)
+                and not units[i + 1].get("keep")
+                and (float(units[i + 1]["start"]) - float(units[i]["end"])) < 2.5
+            ):
+                i += 1
+            else:
+                break
+
+        cut_run = [
+            u for u in units[run_start:i]
+            if not u.get("keep") and u.get("cut_category") != "hallucination"
+        ]
         if not cut_run:
             continue
 
-        # Skip tiny isolated <0.8s 1-2 word noise/stumbles so stack stays ultra-focused
+        # Skip obvious single tiny false starts (<1.8s or <=4 words) so the Take Stack only asks about real takes!
         total_cut_dur = sum(max(0.0, float(u["end"]) - float(u["start"])) for u in cut_run)
         total_cut_words = sum(len(u["text"].split()) for u in cut_run)
-        if len(cut_run) == 1 and (total_cut_dur < 1.1 or total_cut_words <= 2):
+        is_single_obvious_stumble = (
+            len(cut_run) == 1
+            and (
+                total_cut_dur < 1.8
+                or total_cut_words <= 4
+                or cut_run[0].get("cut_category") in ("stumble", "sliver")
+            )
+        )
+        if is_single_obvious_stumble:
             auto_stumble_count += 1
             auto_stumble_sec += total_cut_dur
             continue
@@ -2083,8 +2130,8 @@ def extract_prevet_data(
         for cu in cut_run:
             if (
                 attempt_groups
-                and (float(cu["start"]) - float(attempt_groups[-1][-1]["end"])) < 0.45
-                and len(cu["text"].split()) <= 4
+                and (float(cu["start"]) - float(attempt_groups[-1][-1]["end"])) < 0.55
+                and (len(cu["text"].split()) <= 5 or (float(cu["end"]) - float(cu["start"])) < 1.2)
             ):
                 attempt_groups[-1].append(cu)
             else:
@@ -2111,32 +2158,56 @@ def extract_prevet_data(
                 "checked": False,
             })
 
-        # Winning kept take immediately following the cut run (if within 10s)
-        win_u = units[i] if (i < len(units) and units[i].get("keep") and (float(units[i]["start"]) - float(cut_run[-1]["end"])) <= 12.0) else None
-        if win_u is not None:
+        # Winning kept delivery immediately following the cut run (merging any short lead-in like "I mean," into its full sentence!)
+        win_grp: list[dict] = []
+        after_idx = i
+        if i < len(units) and units[i].get("keep") and (float(units[i]["start"]) - float(cut_run[-1]["end"])) <= 12.0:
+            win_grp = [units[i]]
+            k_w = i + 1
+            while k_w < len(units) and units[k_w].get("keep"):
+                cur_dur = float(win_grp[-1]["end"]) - float(win_grp[0]["start"])
+                cur_txt = win_grp[-1]["text"].strip()
+                gap_nxt = float(units[k_w]["start"]) - float(win_grp[-1]["end"])
+                needs_more = (cur_dur < 1.8) or (len(" ".join(x["text"] for x in win_grp).split()) <= 4) or (not cur_txt.endswith((".", "?", "!")))
+                if needs_more and gap_nxt < 0.75 and (float(units[k_w]["end"]) - float(win_grp[0]["start"])) <= 12.0:
+                    win_grp.append(units[k_w])
+                    k_w += 1
+                else:
+                    break
+            after_idx = k_w
+
+        if win_grp:
+            win_dur = round(max(0.1, float(win_grp[-1]["end"]) - float(win_grp[0]["start"])), 1)
+            win_txt = " ".join(u["text"] for u in win_grp).strip()
+            # Sanity guard: never recommend a tiny <1.0s meaningless filler as the winning take
+            is_valid_rec = (win_dur >= 1.0 or len(win_txt.split()) >= 4)
             takes.append({
                 "id": f"t{len(takes) + 1}",
                 "label": f"Take {len(takes) + 1}",
-                "unit_ids": [win_u["uid"]],
-                "start": round(float(win_u["start"]), 3),
-                "end": round(float(win_u["end"]), 3),
-                "dur": round(max(0.1, float(win_u["end"]) - float(win_u["start"])), 1),
-                "text": win_u["text"][:220],
+                "unit_ids": [u["uid"] for u in win_grp],
+                "start": round(float(win_grp[0]["start"]), 3),
+                "end": round(float(win_grp[-1]["end"]), 3),
+                "dur": win_dur,
+                "text": win_txt[:220],
                 "is_last": True,
-                "is_recommended": True,
-                "checked": True,
+                "is_recommended": is_valid_rec,
+                "checked": is_valid_rec,
             })
+            if not is_valid_rec and len(takes) >= 2:
+                # Pick the longest substantive take as recommended instead of a 0.5s filler
+                best_idx = max(range(len(takes) - 1), key=lambda k: takes[k]["dur"])
+                takes[best_idx]["is_recommended"] = True
+                takes[best_idx]["checked"] = True
         else:
             takes[-1]["is_last"] = True
 
         # Context snippets before and after
         prev_kept = next((units[k] for k in range(run_start - 1, -1, -1) if units[k].get("keep")), None)
-        after_idx = (i + 1) if win_u is not None else i
         next_kept = next((units[k] for k in range(after_idx, len(units)) if units[k].get("keep")), None)
 
-        topic_src = (win_u["text"] if win_u else cut_run[-1]["text"]).strip()
-        topic = topic_src[:58] + ("…" if len(topic_src) > 58 else "")
         rec_idx = next((k for k, t in enumerate(takes) if t["is_recommended"]), len(takes) - 1)
+        topic_src = takes[rec_idx]["text"].strip()
+        topic = topic_src[:58] + ("…" if len(topic_src) > 58 else "")
 
         take_clusters.append({
             "id": f"k{len(take_clusters) + 1}",
