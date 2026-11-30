@@ -763,8 +763,9 @@ def analyze_roughcut(
         u["sm"] = best
         u["keep"] = True
         u["auto_keep"] = True
-        u["cut_category"] = ""   # "", "hallucination", "pre_roll", "para_retake", "retake", "stumble", "manual"
+        u["cut_category"] = ""   # "", "hallucination", "pre_roll", "abandoned_pass", "para_retake", "multi_take", "retake", "stumble", "sliver", "manual"
         u["cut_reason"] = ""
+        u["review_note"] = ""
 
     # 0. Filter Whisper silence hallucinations
     for u in units:
@@ -773,14 +774,49 @@ def analyze_roughcut(
             u["cut_category"] = "hallucination"
             u["cut_reason"] = "Whisper silence hallucination"
 
-    # 1. Pre-roll trim (mic checks, playback tests, aborted opening hook takes)
+    # 0.5. Local-median script alignment denoiser (prevents stray body/conclusion matches inside intro or ad-libs!)
     if script_sents:
-        first_body_uid = next(
-            (u["uid"] for u in units if u["keep"] and u["sm"] and u["sm"]["sid"] >= 6 and u["sm"]["mc"] >= 3),
-            len(units),
-        )
+        matched_idxs = [idx for idx, u in enumerate(units) if u["keep"] and u["sm"] and u["sm"]["mc"] >= 2]
+        for pos, idx in enumerate(matched_idxs):
+            u_c = units[idx]
+            sc = u_c["sm"]["sid"]
+            # Gather up to 3 matched neighbors on each side
+            nbrs = []
+            for d in (-3, -2, -1, 1, 2, 3):
+                p2 = pos + d
+                if 0 <= p2 < len(matched_idxs):
+                    sm2 = units[matched_idxs[p2]]["sm"]
+                    if sm2:
+                        nbrs.append(sm2["sid"])
+            if len(nbrs) >= 2:
+                nbrs.sort()
+                med = nbrs[len(nbrs) // 2]
+                # Check if either immediate neighbor agrees with sc (real section jump/pass)
+                prev_ok = (pos > 0 and units[matched_idxs[pos - 1]]["sm"] and abs(units[matched_idxs[pos - 1]]["sm"]["sid"] - sc) <= 8)
+                next_ok = (pos + 1 < len(matched_idxs) and units[matched_idxs[pos + 1]]["sm"] and abs(units[matched_idxs[pos + 1]]["sm"]["sid"] - sc) <= 8)
+                if not prev_ok and not next_ok and abs(sc - med) > 12:
+                    u_c["sm"] = None
+
+    # 1. Pre-roll & Abandoned Multi-Pass Intro Sweep (handles 1, 2, or 3+ full opening restarts cleanly!)
+    first_real_uid = 0
+    if script_sents:
+        # Stop scanning for opening restarts once we're genuinely deep into the body
+        # (2 consecutive high-confidence matches at sid >= 12)
+        body_confirmed_uid = len(units)
+        consec_body = 0
+        for u in units:
+            if u["keep"] and u["sm"] and u["sm"]["sid"] >= 12 and u["sm"]["mc"] >= 3:
+                consec_body += 1
+                if consec_body >= 2:
+                    body_confirmed_uid = u["uid"]
+                    break
+            elif u["keep"] and u["sm"] and u["sm"]["sid"] <= 5 and u["sm"]["mc"] >= 3:
+                consec_body = 0
+
+        # Allow opening restarts up to body_confirmed_uid (capped at first 35% of video)
+        scan_lim = min(body_confirmed_uid, max(45, int(len(units) * 0.35)))
         opening_cands = [
-            u for u in units[:first_body_uid]
+            u for u in units[:scan_lim]
             if u["keep"] and u["sm"] and u["sm"]["sid"] <= 2 and u["sm"]["mc"] >= 3
         ]
         if opening_cands:
@@ -789,24 +825,12 @@ def analyze_roughcut(
             for u in units[:first_real_uid]:
                 if u["keep"]:
                     u["keep"] = False
-                    u["cut_category"] = "pre_roll"
-                    u["cut_reason"] = f"Pre-roll / aborted opening (starts at {units[first_real_uid]['start']:.1f}s)"
+                    u["cut_category"] = "abandoned_pass" if first_real_uid >= 12 else "pre_roll"
+                    u["cut_reason"] = f"Abandoned opening pass (final intro starts at {units[first_real_uid]['start']:.1f}s)"
 
-    # 2. Paragraph / Multi-Sentence Pass Retake Detection + Out-of-Order Section Swap Detection
+    # 2. Strict Paragraph / Multi-Sentence Pass Retake Detection + Out-of-Order Section Swap Detection
     reorder_suggestions = []
     if script_sents:
-        matched_uids = [u["uid"] for u in units if u["keep"] and u["sm"] and u["sm"]["mc"] >= 2]
-        # Denoise isolated stray script jumps
-        for idx_m in range(1, len(matched_uids) - 1):
-            u_l = units[matched_uids[idx_m - 1]]
-            u_c = units[matched_uids[idx_m]]
-            u_r = units[matched_uids[idx_m + 1]]
-            if not (u_l["sm"] and u_c["sm"] and u_r["sm"]):
-                continue
-            sl, sc, sr_ = u_l["sm"]["sid"], u_c["sm"]["sid"], u_r["sm"]["sid"]
-            if abs(sr_ - sl) <= 10 and (abs(sc - sl) > 15 and abs(sc - sr_) > 15):
-                u_c["sm"] = None
-
         matched_uids = [u["uid"] for u in units if u["keep"] and u["sm"] and u["sm"]["mc"] >= 2]
         passes: list[list[int]] = []
         cur_pass: list[int] = []
@@ -844,63 +868,113 @@ def analyze_roughcut(
             for a_idx in range(b_idx):
                 pa = pass_infos[a_idx]
                 ov_sids = pa["sids"] & pb["sids"]
-                if len(ov_sids) >= 2:
-                    ov_uids = [uid for uid in pa["uids"] if units[uid]["sm"]["sid"] in ov_sids]
-                    if len(ov_uids) >= 2:
-                        cut_set = set(ov_uids)
-                        sorted_ov = sorted(ov_uids)
-                        for x, y in zip(sorted_ov, sorted_ov[1:]):
-                            if y - x <= 4 and all(
-                                not units[k]["sm"] or units[k]["sm"]["sid"] in ov_sids
-                                for k in range(x + 1, y)
-                            ):
-                                for k in range(x + 1, y):
-                                    cut_set.add(k)
-                        u_hi = sorted_ov[-1]
-                        if b_idx == a_idx + 1 and 0 < (pb["uids"][0] - u_hi) <= 6:
-                            between = range(u_hi + 1, pb["uids"][0])
-                            if all(not units[k]["sm"] or units[k]["sm"]["sid"] in ov_sids for k in between):
-                                for k in between:
-                                    cut_set.add(k)
-                        for k in sorted(cut_set):
-                            if units[k]["keep"]:
-                                units[k]["keep"] = False
-                                units[k]["cut_category"] = "para_retake"
-                                units[k]["cut_reason"] = f"Paragraph re-recorded later (at {units[pb['uids'][0]]['start']:.1f}s)"
+                if len(ov_sids) < 2:
+                    continue
+                ov_uids_a = [uid for uid in pa["uids"] if units[uid]["sm"]["sid"] in ov_sids]
+                ov_uids_b = [uid for uid in pb["uids"] if units[uid]["sm"]["sid"] in ov_sids]
+                if len(ov_uids_a) < 2 or not ov_uids_b:
+                    continue
 
-                        # Detect out-of-order re-recording!
-                        # If there are kept units in pa AFTER sorted_ov[-1] whose sids are GREATER than max(ov_sids),
-                        # then pb belongs BEFORE those kept units in script order!
-                        mid_kept = [
-                            uid for uid in pa["uids"]
-                            if uid > sorted_ov[-1] and units[uid]["keep"] and units[uid]["sm"]["sid"] > max(ov_sids)
-                        ]
-                        if len(mid_kept) >= 2:
-                            pb_re_uids = [uid for uid in pb["uids"] if units[uid]["sm"]["sid"] <= max(ov_sids) + 1]
-                            if pb_re_uids:
-                                reorder_suggestions.append({
-                                    "move_uid_start": min(pb_re_uids),
-                                    "move_uid_end": max(pb_re_uids),
-                                    "before_uid": min(mid_kept),
-                                    "time_start": units[min(pb_re_uids)]["start"],
-                                    "time_end": units[max(pb_re_uids)]["end"],
-                                    "before_time": units[min(mid_kept)]["start"],
-                                    "script_sents": f"S{min(ov_sids) + 1}–S{max(ov_sids) + 1}",
-                                    "preview": units[min(pb_re_uids)]["text"][:90],
-                                })
+                # Protect intro previews from being cut by a later body paragraph!
+                if min(ov_sids) <= 8 and max(pb["sids"]) >= 14 and (units[ov_uids_b[0]]["start"] - units[ov_uids_a[-1]]["end"]) > 90.0:
+                    continue
 
-    # 3. Sentence-level retakes, spoken repeats, stumbles, and orphaned fragments
+                # Require genuine paragraph re-recording (either immediate <= 95s OR >= 3 strong overlapping sentences)
+                dt_passes = units[ov_uids_b[0]]["start"] - units[ov_uids_a[-1]]["end"]
+                span_a = units[ov_uids_a[-1]]["end"] - units[ov_uids_a[0]]["start"]
+                strong_ov = sum(
+                    1 for s in ov_sids
+                    if any(units[u]["sm"]["mc"] >= 3 for u in ov_uids_a if units[u]["sm"]["sid"] == s)
+                    and any(units[u]["sm"]["mc"] >= 3 for u in ov_uids_b if units[u]["sm"]["sid"] == s)
+                )
+                mean_scov_b = sum(units[u]["sm"]["s_cov"] for u in ov_uids_b) / max(1, len(ov_uids_b))
+
+                is_immediate_redo = (dt_passes <= 95.0 and span_a <= 110.0 and (strong_ov >= 2 or len(ov_sids) >= 3))
+                is_distant_rerecord = (len(ov_sids) >= 3 and strong_ov >= 2 and mean_scov_b >= 0.48 and span_a <= 140.0)
+                if not (is_immediate_redo or is_distant_rerecord):
+                    continue
+
+                cut_set = set(ov_uids_a)
+                sorted_ov = sorted(ov_uids_a)
+                for x, y in zip(sorted_ov, sorted_ov[1:]):
+                    if y - x <= 4 and all(
+                        (not units[k]["sm"] or units[k]["sm"]["sid"] in ov_sids)
+                        and (is_immediate_redo or len(units[k]["tokens"]) < 14)
+                        for k in range(x + 1, y)
+                    ):
+                        for k in range(x + 1, y):
+                            cut_set.add(k)
+                u_hi = sorted_ov[-1]
+                if is_immediate_redo and b_idx == a_idx + 1 and 0 < (pb["uids"][0] - u_hi) <= 5:
+                    between = range(u_hi + 1, pb["uids"][0])
+                    if all(
+                        (not units[k]["sm"] or units[k]["sm"]["sid"] in ov_sids)
+                        and len(units[k]["tokens"]) < 14
+                        for k in between
+                    ):
+                        for k in between:
+                            cut_set.add(k)
+                for k in sorted(cut_set):
+                    if units[k]["keep"]:
+                        units[k]["keep"] = False
+                        units[k]["cut_category"] = "para_retake"
+                        units[k]["cut_reason"] = f"Paragraph re-recorded later (at {units[ov_uids_b[0]]['start']:.1f}s)"
+
+                # Detect out-of-order re-recording!
+                mid_kept = [
+                    uid for uid in pa["uids"]
+                    if uid > sorted_ov[-1] and units[uid]["keep"] and units[uid]["sm"]["sid"] > max(ov_sids)
+                ]
+                if len(mid_kept) >= 2:
+                    pb_re_uids = [uid for uid in pb["uids"] if units[uid]["sm"]["sid"] <= max(ov_sids) + 1]
+                    if pb_re_uids:
+                        reorder_suggestions.append({
+                            "move_uid_start": min(pb_re_uids),
+                            "move_uid_end": max(pb_re_uids),
+                            "before_uid": min(mid_kept),
+                            "time_start": units[min(pb_re_uids)]["start"],
+                            "time_end": units[max(pb_re_uids)]["end"],
+                            "before_time": units[min(mid_kept)]["start"],
+                            "script_sents": f"S{min(ov_sids) + 1}–S{max(ov_sids) + 1}",
+                            "preview": units[min(pb_re_uids)]["text"][:90],
+                        })
+
+    # 3. Sentence-level retakes, off-script multi-takes, stumbles, and orphaned slivers
+    _DANGLING_TAIL = {
+        "and", "or", "but", "so", "like", "to", "of", "the", "a", "an", "in", "on", "for",
+        "with", "that", "is", "are", "was", "were", "be", "if", "because", "about", "into",
+        "without", "from", "at", "by", "as", "my", "his", "her", "their", "our", "your", "this",
+    }
+    _RESTART_HEAD = {
+        "so", "and", "but", "now", "okay", "ok", "because", "he", "she", "they", "we", "i",
+        "it", "this", "that", "the", "in", "for", "if", "when", "while", "even", "all",
+    }
+
     for i, u in enumerate(units):
         if not u["keep"]:
             continue
         nxt = units[i + 1] if i + 1 < len(units) else None
         gap_after = (nxt["start"] - u["end"]) if nxt else 99.0
+        raw_txt = u["text"].strip()
+        toks = u["tokens"]
+        last_tok = toks[-1] if toks else ""
+        ends_ellipsis = raw_txt.endswith(("...", "…"))
+        ends_dangling = (last_tok in _DANGLING_TAIL) and not raw_txt.endswith((".", "?", "!"))
 
         if u["cutoff"]:
             u["keep"] = False
             u["cut_category"] = "stumble"
             u["cut_reason"] = "Cut off mid-word"
             continue
+
+        # Isolated ALL-CAPS Whisper artifact (e.g. "BEYOND THAT.", "PRODUCT SHIFT", "ENTERED", "SHARING")
+        alpha_only = re.sub(r"[^A-Za-z]", "", raw_txt)
+        if alpha_only and alpha_only.isupper() and len(toks) <= 3 and (u["end"] - u["start"]) < 1.6:
+            if (not u["sm"] or u["sm"]["s_cov"] < 0.6):
+                u["keep"] = False
+                u["cut_category"] = "sliver"
+                u["cut_reason"] = "Isolated short Whisper artifact"
+                continue
 
         m1 = u["sm"]
         if m1:
@@ -951,13 +1025,13 @@ def analyze_roughcut(
             if not u["keep"]:
                 continue
 
-        # Spoken repetition (catches ad-lib retakes & stumbles without breaking adjacent script sentences)
-        for j in range(i + 1, min(len(units), i + 6)):
+        # Spoken repetition & off-script multi-take detector (wider 10-unit / 40s window for 2-4x attempts!)
+        for j in range(i + 1, min(len(units), i + 10)):
             v = units[j]
             if not v["keep"]:
                 continue
             dt = v["start"] - u["end"]
-            if dt > 20.0:
+            if dt > 40.0:
                 break
             if m1 and v["sm"] and m1["sid"] != v["sm"]["sid"] and m1["sid_end"] < v["sm"]["sid"]:
                 continue
@@ -965,28 +1039,53 @@ def analyze_roughcut(
             matched_t = sum(bl.size for bl in sm.get_matching_blocks())
             cov_u = matched_t / max(1, len(u["tokens"]))
             c1, c2 = set(u["content"]), set(v["content"])
-            shared_c = len(c1 & c2)
+            fuzzy_c = sum(1 for a in c1 if any(_tok_sim(a, b) >= 0.78 for b in c2))
             pref = 0
-            for a, b in zip(u["tokens"][:5], v["tokens"][:5]):
+            for a, b in zip(u["tokens"][:7], v["tokens"][:7]):
                 if _tok_sim(a, b) >= 0.8:
                     pref += 1
                 else:
                     break
-            is_list = (
-                len(c1 - c2) >= 1 and len(c2 - c1) >= 1
-                and cov_u < 0.60 and u["text"].endswith((",", ".", "?"))
-                and len(u["tokens"]) >= 5
+            pref_content = sum(1 for t in u["tokens"][:pref] if t not in STOPWORDS)
+            # Protect rhetorical numerical progressions ("not in the next 5 years" -> "not in the next 10 years")
+            nums_u = [t for t in u["tokens"] if any(ch.isdigit() for ch in t) or t in ("one","two","three","four","five","six","seven","eight","nine","ten","twenty","fifty","hundred")]
+            nums_v = [t for t in v["tokens"] if any(ch.isdigit() for ch in t) or t in ("one","two","three","four","five","six","seven","eight","nine","ten","twenty","fifty","hundred")]
+            num_progression = bool(nums_u and nums_v and set(nums_u) != set(nums_v) and not ends_ellipsis and not ends_dangling and raw_txt.endswith((".", "?", "!")))
+            is_list = num_progression or (
+                len(c1 - c2) >= 2 and len(c2 - c1) >= 2
+                and cov_u < 0.58 and pref < 4
+                and raw_txt.endswith((",", ".", "?"))
+                and not ends_ellipsis and not ends_dangling
+                and len(u["tokens"]) >= 6
             )
             if not is_list:
-                if (cov_u >= 0.55 and (shared_c >= 2 or len(u["tokens"]) <= 5)) or (
-                    pref >= 3 and len(v["tokens"]) >= len(u["tokens"])
+                # 1. Strong overall overlap (or fuzzy content overlap >= 60% on off-script retakes)
+                if (cov_u >= 0.52 and (fuzzy_c >= 2 or len(u["tokens"]) <= 5)) or (
+                    len(c1) >= 2 and (fuzzy_c / len(c1)) >= 0.65 and dt <= 25.0 and len(v["tokens"]) >= len(u["tokens"]) * 0.6
                 ):
                     u["keep"] = False
                     u["cut_category"] = "retake"
                     u["cut_reason"] = f"Repeated phrase (kept take at {v['start']:.1f}s)"
                     break
-                if j == i + 1 and len(u["tokens"]) <= 4 and dt < 1.5:
-                    if any(_tok_sim(a, b) >= 0.72 for a in u["content"] for b in v["content"][:5]):
+                # 2. Same opening 3+ words (or 4+ words even if the clean final take is tighter/shorter!)
+                if (pref >= 4 and pref_content >= 1 and dt <= 25.0) or (
+                    pref >= 3 and len(v["tokens"]) >= len(u["tokens"]) * 0.75 and dt <= 30.0
+                ):
+                    u["keep"] = False
+                    u["cut_category"] = "retake"
+                    u["cut_reason"] = f"Restarted sentence (kept take at {v['start']:.1f}s)"
+                    break
+                # 3. Incomplete/dangling clause followed closely by a cleaner take sharing >= 2 content words
+                if (ends_ellipsis or ends_dangling) and dt <= 18.0 and (
+                    fuzzy_c >= 2 or (pref >= 2 and len(v["tokens"]) >= len(u["tokens"]))
+                ):
+                    u["keep"] = False
+                    u["cut_category"] = "retake"
+                    u["cut_reason"] = f"Aborted take (redone at {v['start']:.1f}s)"
+                    break
+                # 4. Very short stumbled start immediately before the real take
+                if j <= i + 2 and len(u["tokens"]) <= 4 and dt < 2.2:
+                    if any(_tok_sim(a, b) >= 0.72 for a in u["content"] for b in v["content"][:6]):
                         u["keep"] = False
                         u["cut_category"] = "stumble"
                         u["cut_reason"] = f"Stumbled start (before {v['start']:.1f}s)"
@@ -995,12 +1094,52 @@ def analyze_roughcut(
         if not u["keep"]:
             continue
 
-        if len(u["tokens"]) <= 3 and not u["text"].endswith((".", "?", "!")):
+        # 3.5. Abandoned trailing slivers ("main thesis of like...", "committed to...", "And this is like...", "I look...")
+        nxt_kept = next((units[k] for k in range(i + 1, min(len(units), i + 5)) if units[k]["keep"]), None)
+        nxt_head = nxt_kept["tokens"][0] if (nxt_kept and nxt_kept["tokens"]) else ""
+        nxt_starts_new = (
+            not nxt_kept
+            or nxt_head in _RESTART_HEAD
+            or (nxt_kept["text"].strip()[:1].isupper() and gap_after >= 0.45)
+            or (nxt_kept["start"] - u["end"]) >= 0.85
+        )
+        if ends_ellipsis and len(toks) <= 10 and (nxt_starts_new or (nxt and not nxt["keep"])):
+            u["keep"] = False
+            u["cut_category"] = "sliver"
+            u["cut_reason"] = "Incomplete trailing thought"
+            continue
+
+        if ends_dangling and len(toks) <= 8 and ((nxt and not nxt["keep"]) or (gap_after >= 0.55 and nxt_starts_new)):
+            if not m1 or m1["s_cov"] < 0.65:
+                u["keep"] = False
+                u["cut_category"] = "sliver"
+                u["cut_reason"] = "Dangling incomplete fragment"
+                continue
+
+        if len(toks) <= 3 and not raw_txt.endswith((".", "?", "!")):
             if (nxt and not nxt["keep"]) or gap_after >= 0.45:
                 if not m1 or m1["s_cov"] < 0.7:
                     u["keep"] = False
-                    u["cut_category"] = "stumble"
+                    u["cut_category"] = "sliver"
                     u["cut_reason"] = "Short aborted fragment"
+
+    # 4. Tag multi-take clusters (2+ failed takes immediately preceding a kept take -> color-coded review marker!)
+    run_cuts: list[dict] = []
+    for u in units:
+        if not u["keep"]:
+            if u["cut_category"] in ("retake", "stumble", "sliver", "multi_take"):
+                if run_cuts and (u["start"] - run_cuts[-1]["end"]) > 20.0:
+                    run_cuts = []
+                run_cuts.append(u)
+            elif u["cut_category"] not in ("hallucination",):
+                run_cuts = []
+        else:
+            if len(run_cuts) >= 2 and (u["start"] - run_cuts[-1]["end"]) <= 8.0:
+                for cu in run_cuts:
+                    if cu["cut_category"] in ("retake", "stumble", "sliver"):
+                        cu["cut_category"] = "multi_take"
+                u["review_note"] = f"Kept after {len(run_cuts)} failed attempts — check V2"
+            run_cuts = []
 
     # Snapshot auto_keep and drop heavy scratch fields before serializing
     clean_units = []
@@ -1019,6 +1158,7 @@ def analyze_roughcut(
             "auto_keep": u["auto_keep"],
             "cut_category": u["cut_category"],
             "cut_reason": u["cut_reason"],
+            "review_note": u["review_note"],
         })
 
     return {
@@ -1243,12 +1383,15 @@ def _describe_gap_cut(units: list[dict], t_start: float, t_end: float) -> tuple[
     ]
     if not overlapping:
         return "Silence", f"Dead air ({t_end - t_start:.1f}s)"
-    cat_priority = ["pre_roll", "para_retake", "retake", "stumble", "manual", "hallucination"]
+    cat_priority = ["pre_roll", "abandoned_pass", "para_retake", "multi_take", "retake", "stumble", "sliver", "manual", "hallucination"]
     cat_names = {
         "pre_roll": "Pre-roll",
+        "abandoned_pass": "Abandoned Pass",
         "para_retake": "Paragraph Retake",
+        "multi_take": "Multi-Take Retake",
         "retake": "Retake",
         "stumble": "Stumble",
+        "sliver": "Fragment",
         "manual": "Manual Cut",
         "hallucination": "Silence",
     }
@@ -1420,9 +1563,10 @@ def export_fcpxml(
     )
     spine = ET.SubElement(sequence, "spine")
 
-    # Track spine elements as (element, tl_offset_f, tl_end_f, internal_start_f) so we can
-    # attach connected visual-aid <video> clips onto lane 2 (V3) or lane 1 (V2) frame-accurately!
-    spine_index: list[tuple[ET.Element, int, int, int]] = []
+    # Track spine elements as (element, tl_offset_f, tl_end_f, internal_start_f, is_kept) so we can
+    # attach connected V3 visual aids strictly onto kept V1 clips (never bridging over V1 cut gaps,
+    # so DaVinci Resolve's Edit -> Delete Gaps always closes 100% of gaps cleanly!).
+    spine_index: list[tuple[ET.Element, int, int, int, bool]] = []
 
     if is_dual:
         kept_spans = []
@@ -1457,14 +1601,16 @@ def export_fcpxml(
                 duration=_fcpx_time(g_dur, fps_num, fps_den),
                 tcFormat="NDF",
             )
-            ET.SubElement(
-                cut_clip, "marker",
-                start=_fcpx_time(g_start, fps_num, fps_den),
-                duration=frame_dur,
-                value=label,
-                note=note,
-            )
-            spine_index.append((gap_el, g_start, g_end, 0))
+            mk_attrs = {
+                "start": _fcpx_time(g_start, fps_num, fps_den),
+                "duration": frame_dur,
+                "value": label,
+                "note": note,
+            }
+            if label in ("Multi-Take Retake", "Abandoned Pass", "Paragraph Retake", "Retake"):
+                mk_attrs["completed"] = "0"
+            ET.SubElement(cut_clip, "marker", **mk_attrs)
+            spine_index.append((gap_el, g_start, g_end, 0, False))
 
         cursor = 0
         for s_f, e_f, is_reordered in kept_spans:
@@ -1479,6 +1625,19 @@ def export_fcpxml(
                 duration=_fcpx_time(e_f - s_f, fps_num, fps_den),
                 tcFormat="NDF",
             )
+            # Attach review markers on kept clips that follow a multi-take cluster
+            for u in (units or []):
+                if u.get("keep") and u.get("review_note"):
+                    uf = _quantize_frame(float(u["start"]), fps_num, fps_den)
+                    if s_f <= uf < e_f:
+                        ET.SubElement(
+                            clip_el, "marker",
+                            start=_fcpx_time(uf, fps_num, fps_den),
+                            duration=frame_dur,
+                            value="Check Multi-Take",
+                            note=str(u["review_note"])[:120],
+                            completed="0",
+                        )
             if is_reordered:
                 ET.SubElement(
                     clip_el, "marker",
@@ -1487,37 +1646,59 @@ def export_fcpxml(
                     value="Re-recorded section (out of script order)",
                     note="In Rippled mode with Match Script Order enabled, this clip moves into script position.",
                 )
-            spine_index.append((clip_el, s_f, e_f, s_f))
+            spine_index.append((clip_el, s_f, e_f, s_f, True))
             cursor = e_f
 
         if cursor < src_frames:
             _append_cut_gap(cursor, src_frames)
 
-        # Attach Visual Aids onto V3 (lane="2") at exact raw timecode
+        # Attach Visual Aids onto V3 (lane="2") clipped strictly to kept V1 clips (never bridging gaps!)
         vis_lane = "2"
+        kept_spine = [item for item in spine_index if item[4]]
         for v in sorted(active_visuals, key=lambda x: x["start_sec"]):
             vf_s = _quantize_frame(float(v["start_sec"]), fps_num, fps_den)
             vf_e = min(src_frames, _quantize_frame(float(v["end_sec"]), fps_num, fps_den))
             if vf_e <= vf_s:
                 continue
-            parent = next((item for item in spine_index if item[1] <= vf_s < item[2]), None)
-            if not parent:
-                continue
-            p_el, p_tl_s, _, p_int_s = parent
-            child_off_f = p_int_s + (vf_s - p_tl_s)
             abs_img = os.path.abspath(v["file_path"])
             aid, is_vid = img_asset_ids[abs_img]
-            vis_attrs = {
-                "name": Path(abs_img).stem,
-                "ref": aid,
-                "lane": vis_lane,
-                "offset": _fcpx_time(child_off_f, fps_num, fps_den),
-                "start": "0s",
-                "duration": _fcpx_time(vf_e - vf_s, fps_num, fps_den),
-            }
-            if is_vid:
-                vis_attrs["tcFormat"] = "NDF"
-            ET.SubElement(p_el, "asset-clip" if is_vid else "video", **vis_attrs)
+            placed_any = False
+            for p_el, p_tl_s, p_tl_e, p_int_s, _ in kept_spine:
+                ov_s = max(vf_s, p_tl_s)
+                ov_e = min(vf_e, p_tl_e)
+                if ov_e - ov_s < max(6, int(round(0.25 * fps))):
+                    continue
+                child_off_f = p_int_s + (ov_s - p_tl_s)
+                src_in_f = (ov_s - vf_s) if is_vid else 0
+                vis_attrs = {
+                    "name": Path(abs_img).stem,
+                    "ref": aid,
+                    "lane": vis_lane,
+                    "offset": _fcpx_time(child_off_f, fps_num, fps_den),
+                    "start": _fcpx_time(src_in_f, fps_num, fps_den),
+                    "duration": _fcpx_time(ov_e - ov_s, fps_num, fps_den),
+                }
+                if is_vid:
+                    vis_attrs["tcFormat"] = "NDF"
+                ET.SubElement(p_el, "asset-clip" if is_vid else "video", **vis_attrs)
+                placed_any = True
+            # Fallback if visual fell entirely inside a gap (e.g. manual placement)
+            if not placed_any:
+                parent = next((item for item in spine_index if item[1] <= vf_s < item[2]), None)
+                if parent:
+                    p_el, p_tl_s, p_tl_e, p_int_s, _ = parent
+                    child_off_f = p_int_s + (vf_s - p_tl_s)
+                    vis_attrs = {
+                        "name": Path(abs_img).stem,
+                        "ref": aid,
+                        "lane": vis_lane,
+                        "offset": _fcpx_time(child_off_f, fps_num, fps_den),
+                        "start": "0s",
+                        "duration": _fcpx_time(min(vf_e, p_tl_e) - vf_s, fps_num, fps_den),
+                    }
+                    if is_vid:
+                        vis_attrs["tcFormat"] = "NDF"
+                    ET.SubElement(p_el, "asset-clip" if is_vid else "video", **vis_attrs)
     else:
         markers_by_clip: dict[int, list[dict]] = {}
         for m in timeline.get("markers", []):
@@ -1658,6 +1839,121 @@ def export_srt(units: list[dict], timeline: dict, out_path: str, max_chars: int 
         t1 = _fmt_srt_time(max(cue[-1]["end"], cue[0]["start"] + 0.35))
         txt = " ".join(x["word"] for x in cue)
         lines.append(f"{idx}\n{t0} --> {t1}\n{txt}\n")
+
+    Path(out_path).parent.mkdir(parents=True, exist_ok=True)
+    with open(out_path, "w", encoding="utf-8") as f:
+        f.write("\n".join(lines))
+    return out_path
+
+
+def _fmt_edl_tc(sec: float, fps: float = 30.0, start_hour: int = 0) -> str:
+    """Format SMPTE non-drop-frame timecode HH:MM:SS:FF for DaVinci Resolve Marker EDL."""
+    fps_i = max(1, int(round(fps)))
+    total_f = max(0, int(round(sec * fps_i))) + start_hour * 3600 * fps_i
+    ff = total_f % fps_i
+    tot_s = total_f // fps_i
+    ss = tot_s % 60
+    mm = (tot_s // 60) % 60
+    hh = tot_s // 3600
+    return f"{hh:02d}:{mm:02d}:{ss:02d}:{ff:02d}"
+
+
+def export_markers_edl(
+    units: list[dict],
+    timeline: dict,
+    out_path: str,
+    mode: str = "dual_track",
+    title: str = "CLIPCUTTER_MARKERS",
+) -> str:
+    """Export DaVinci Resolve color-coded Timeline Markers EDL (CMX 3600).
+
+    Color key:
+      - ResolveColorRed    : Multi-take cluster (2-4x attempts — review chosen take!)
+      - ResolveColorPurple : Abandoned full pass / paragraph retake
+      - ResolveColorYellow : Single retake
+    Import in Resolve: Right-click timeline -> Timelines -> Import -> Timeline Markers from EDL.
+    """
+    fps_num = int(timeline.get("fps_num", 30))
+    fps_den = int(timeline.get("fps_den", 1))
+    fps = fps_num / max(1, fps_den)
+    is_dual = (mode == "dual_track")
+
+    def _raw_to_tl(raw_sec: float) -> Optional[float]:
+        if is_dual:
+            return raw_sec
+        for c in timeline.get("clips") or []:
+            if c["src_start"] - 0.1 <= raw_sec <= c["src_end"] + 0.1:
+                return c["tl_start"] + max(0.0, raw_sec - c["src_start"])
+        # Closest clip boundary for cut points in rippled mode
+        for c in timeline.get("clips") or []:
+            if c["src_start"] >= raw_sec:
+                return c["tl_start"]
+        return None
+
+    events: list[tuple[float, str, str, str]] = []  # (tl_sec, color, name, note)
+
+    # 1. Review markers on kept multi-take finals (highest priority — Red!)
+    for u in units:
+        if u.get("keep") and u.get("review_note"):
+            ts = _raw_to_tl(float(u["start"]))
+            if ts is not None:
+                events.append((ts, "ResolveColorRed", "Check Multi-Take", str(u["review_note"])[:110]))
+
+    # 2. Cluster consecutive cut units by category so we emit 1 clean marker per cut block
+    cur_block: list[dict] = []
+    def _flush_block():
+        if not cur_block:
+            return
+        cats = [u.get("cut_category") or "" for u in cur_block]
+        if "abandoned_pass" in cats or "para_retake" in cats:
+            color, name = "ResolveColorPurple", "Abandoned Pass"
+        elif "multi_take" in cats or len([c for c in cats if c in ("retake", "stumble", "sliver")]) >= 2:
+            color, name = "ResolveColorRed", f"Multi-Take ({len(cur_block)} cuts)"
+        elif "retake" in cats:
+            color, name = "ResolveColorYellow", "Retake"
+        else:
+            # Skip isolated 1-word stumbles/slivers/hallucinations to keep markers clean
+            cur_block.clear()
+            return
+        t0 = float(cur_block[0]["start"])
+        ts = _raw_to_tl(t0)
+        if ts is not None:
+            reason = next((u.get("cut_reason") for u in cur_block if u.get("cut_reason")), "")
+            snip = " ".join(u["text"] for u in cur_block)[:90]
+            note = f"{reason} | {snip}" if reason else snip
+            events.append((ts, color, name, note[:120]))
+        cur_block.clear()
+
+    for u in units:
+        if not u.get("keep"):
+            if cur_block and (float(u["start"]) - float(cur_block[-1]["end"])) > 8.0:
+                _flush_block()
+            cur_block.append(u)
+        else:
+            _flush_block()
+    _flush_block()
+
+    # Sort & deduplicate markers within 1.0s (keeping higher priority Red > Purple > Yellow)
+    prio = {"ResolveColorRed": 0, "ResolveColorPurple": 1, "ResolveColorYellow": 2}
+    events.sort(key=lambda e: (e[0], prio.get(e[1], 9)))
+    deduped = []
+    for ev in events:
+        if deduped and abs(ev[0] - deduped[-1][0]) < 1.0:
+            if prio.get(ev[1], 9) < prio.get(deduped[-1][1], 9):
+                deduped[-1] = ev
+        else:
+            deduped.append(ev)
+
+    # Note: FCPXML v1.9 timelines in Resolve default to tcStart="0s" (00:00:00:00)
+    lines = [f"TITLE: {title}", "FCM: NON-DROP FRAME", ""]
+    for idx, (ts, color, name, note) in enumerate(deduped, start=1):
+        tc_in = _fmt_edl_tc(ts, fps=fps, start_hour=0)
+        tc_out = _fmt_edl_tc(ts + 1.0 / fps, fps=fps, start_hour=0)
+        safe_note = note.replace("|", "-").replace("\n", " ").strip()
+        safe_name = name.replace("|", "-").replace("\n", " ").strip()
+        lines.append(f"{idx:03d}  001      V     C        {tc_in} {tc_out} {tc_in} {tc_out}")
+        lines.append(f" {safe_note} |C:{color} |M:{safe_name} |D:1")
+        lines.append("")
 
     Path(out_path).parent.mkdir(parents=True, exist_ok=True)
     with open(out_path, "w", encoding="utf-8") as f:

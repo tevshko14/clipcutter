@@ -723,11 +723,11 @@ def align_visuals_to_roughcut(
         t_end = None
 
         if c.get("end_cue"):
-            after_start = [u for u in kept_units if u["uid"] >= u_start["uid"] and u["start"] <= t_start + 35.0]
+            after_start = [u for u in kept_units if u["uid"] >= u_start["uid"] and u["start"] <= t_start + 24.0]
             m_end = _match_cue_to_units(c["end_cue"], after_start, min_uid=u_start["uid"])
             if m_end:
                 u_end = m_end["unit"]
-                t_end = float(u_end["end"])
+                t_end = min(t_start + 22.0, float(u_end["end"]))
 
         if t_end is None or t_end <= t_start + 1.5:
             # Span cleanly over the spoken sentence + immediate continuation up to default_duration_s (~8s)

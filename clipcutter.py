@@ -104,6 +104,7 @@ from cc_helpers import (
 from cc_log import log
 import cc_roughcut as rc
 import cc_visuals as vis
+import cc_llm_editor as llm_ed
 import base64
 import zipfile
 
@@ -772,6 +773,14 @@ def api_update_config():
     if "title_card_phrases" in data:
         phrases = (data["title_card_phrases"] or "").strip()
         config["title_card_phrases"] = phrases
+    if "llm_editor_provider" in data:
+        prov = (data["llm_editor_provider"] or "off").strip().lower()
+        if prov in ("off", "gemini", "openai", "anthropic", "mlx"):
+            config["llm_editor_provider"] = prov
+    if "llm_editor_api_key" in data:
+        config["llm_editor_api_key"] = (data["llm_editor_api_key"] or "").strip()
+    if "llm_editor_model" in data:
+        config["llm_editor_model"] = (data["llm_editor_model"] or "").strip()
     save_config(config)
     return jsonify({"ok": True, "config": config})
 
@@ -1951,11 +1960,27 @@ def roughcut_process(job_id: str):
             ),
         )
 
-        # 6. Script-guided 3-layer take selection + visual alignment + initial timeline build
-        _roughcut_update(job_id, status="analyzing", progress=92.0, status_message="Aligning takes & visual aids against script…")
+        # 6. Script-guided 3-layer take selection + optional LLM editorial cut pass + visual alignment
+        _roughcut_update(job_id, status="analyzing", progress=91.0, status_message="Aligning takes & visual aids against script…")
         analysis = rc.analyze_roughcut(chunks, audio_info, script_text=script_text)
 
         cfg = load_config()
+        llm_prov = (cfg.get("llm_editor_provider") or "off").strip().lower()
+        if llm_prov != "off":
+            analysis["units"], ed_engine = llm_ed.refine_cuts_with_llm(
+                analysis["units"],
+                provider=llm_prov,
+                api_key=cfg.get("llm_editor_api_key") or "",
+                model=cfg.get("llm_editor_model") or "",
+                progress_cb=lambda pct, msg: _roughcut_update(
+                    job_id, progress=round(91.0 + 0.07 * pct, 1), status_message=msg
+                ),
+            )
+            analysis["cut_engine"] = ed_engine
+            backend_used = f"{backend_used} + {ed_engine}"
+        else:
+            analysis["cut_engine"] = "heuristic-v4"
+
         title_card_cfg = {
             "path": (cfg.get("title_card_path") or "").strip(),
             "duration_sec": float(cfg.get("title_card_duration") or 4.5),
@@ -2270,12 +2295,14 @@ def api_roughcut_export(job_id):
         suffix = "_roughcut.fcpxml"
     fcpxml_path = str(out_dir / f"{stem}{suffix}")
     srt_path = str(out_dir / f"{stem}_roughcut.srt")
+    markers_edl_path = str(out_dir / f"{stem}_roughcut_markers.edl")
 
     rc.export_fcpxml(
         src_video, video_info, timeline, fcpxml_path,
         mode=mode, units=analysis.get("units", []), visuals=placements,
     )
     rc.export_srt(analysis.get("units", []), timeline, srt_path)
+    rc.export_markers_edl(analysis.get("units", []), timeline, markers_edl_path, mode=mode, title=stem[:32])
     _roughcut_update(job_id, fcpxml_path=fcpxml_path, srt_path=srt_path)
 
     return jsonify({
@@ -2283,11 +2310,116 @@ def api_roughcut_export(job_id):
         "mode": mode,
         "fcpxml_path": fcpxml_path,
         "srt_path": srt_path,
+        "markers_edl_path": markers_edl_path,
         "clip_count": timeline.get("clip_count", 0),
         "visual_count": sum(1 for v in placements if v.get("enabled")),
         "kept_duration": timeline.get("kept_duration", 0),
         "cut_duration": timeline.get("cut_duration", 0),
         "cut_pct": timeline.get("cut_pct", 0),
+    })
+
+
+@app.route("/api/roughcut/jobs/<job_id>/reanalyze", methods=["POST"])
+def api_roughcut_reanalyze(job_id):
+    """Instantly re-run cut selection (Heuristic v4 or configured AI Editorial Engine) + visual alignment
+    using the cached transcript & WAV — skips Whisper so iterating takes 0.3s-8s instead of 60s!"""
+    with with_db() as conn:
+        job = row_to_dict(conn.execute("SELECT * FROM roughcut_jobs WHERE id = ?", (job_id,)).fetchone())
+    if not job:
+        return jsonify({"error": "Job not found"}), 404
+    old_an = json.loads(job.get("analysis_json") or "{}")
+    old_units = old_an.get("units") or []
+    if not old_units:
+        return jsonify({"error": "No cached transcript yet — run full Retry instead"}), 400
+
+    video_info = json.loads(job.get("video_info_json") or "{}")
+    settings = {**rc.DEFAULT_SETTINGS, **json.loads(job.get("settings_json") or "{}")}
+    wav_path = job.get("wav_path") or ""
+    if wav_path and os.path.exists(wav_path):
+        audio_info = rc.load_audio_and_energy(wav_path)
+        _rc_energy_cache[job_id] = (audio_info["db"], audio_info["thresh_db"])
+    else:
+        db_arr, thresh_db = _rc_get_energy(job_id, wav_path)
+        audio_info = {
+            "duration": float(video_info.get("duration") or 0.0),
+            "db": db_arr,
+            "thresh_db": float(old_an.get("energy_thresh_db", thresh_db)),
+            "noise_floor_db": float(old_an.get("noise_floor_db", -55.0)),
+            "speech_level_db": float(old_an.get("speech_level_db", -20.0)),
+        }
+
+    # Reconstruct utterance chunks from cached Whisper word timestamps
+    by_cid: dict[int, list[dict]] = {}
+    for u in old_units:
+        by_cid.setdefault(int(u.get("chunk_id", u["uid"])), []).append(u)
+    chunks = []
+    for cid in sorted(by_cid.keys()):
+        us = by_cid[cid]
+        ws = [w for u in us for w in (u.get("words") or [])]
+        chunks.append({
+            "id": cid,
+            "start": us[0]["start"],
+            "end": us[-1]["end"],
+            "words": ws,
+            "text": " ".join(u["text"] for u in us),
+        })
+
+    analysis = rc.analyze_roughcut(chunks, audio_info, script_text=job.get("script_text") or "")
+    cfg = load_config()
+    llm_prov = (cfg.get("llm_editor_provider") or "off").strip().lower()
+    if llm_prov != "off":
+        analysis["units"], ed_engine = llm_ed.refine_cuts_with_llm(
+            analysis["units"],
+            provider=llm_prov,
+            api_key=cfg.get("llm_editor_api_key") or "",
+            model=cfg.get("llm_editor_model") or "",
+        )
+        analysis["cut_engine"] = ed_engine
+    else:
+        analysis["cut_engine"] = "heuristic-v4"
+
+    # Re-align visuals + persistent title card against the updated kept units
+    package_dir = (job.get("package_dir") or "").strip()
+    package = vis.scan_phase3_package(package_dir) if (package_dir and os.path.isdir(package_dir)) else None
+    title_card_cfg = {
+        "path": (cfg.get("title_card_path") or "").strip(),
+        "duration_sec": float(cfg.get("title_card_duration") or 4.5),
+        "phrases": (cfg.get("title_card_phrases") or "").strip(),
+    }
+    has_tc = bool(title_card_cfg["path"] and os.path.isfile(title_card_cfg["path"]))
+    visuals_data = (
+        vis.align_visuals_to_roughcut(package, analysis["units"], float(video_info.get("duration") or 0.0), title_card_cfg=title_card_cfg)
+        if (package or has_tc)
+        else json.loads(job.get("visuals_json") or '{"package_dir":"","map_source":"","placements":[],"extra_assets":[]}')
+    )
+
+    timeline = rc.build_timeline(
+        analysis["units"],
+        audio_info["db"],
+        analysis["energy_thresh_db"],
+        float(video_info.get("duration") or 0.0),
+        fps_num=int(video_info.get("fps_num", 30)),
+        fps_den=int(video_info.get("fps_den", 1)),
+        pre_pad_ms=int(settings["pre_pad_ms"]),
+        post_pad_ms=int(settings["post_pad_ms"]),
+        min_silence_ms=int(settings["min_silence_ms"]),
+        reorder_suggestions=analysis.get("reorder_suggestions"),
+        reorder_to_script=bool(settings.get("reorder_to_script", False)),
+    )
+
+    _roughcut_update(
+        job_id,
+        analysis_json=json.dumps(analysis),
+        timeline_json=json.dumps(timeline),
+        visuals_json=json.dumps(visuals_data),
+    )
+    return jsonify({
+        "ok": True,
+        "cut_engine": analysis.get("cut_engine", "heuristic-v4"),
+        "units": analysis["units"],
+        "reorder_suggestions": analysis.get("reorder_suggestions", []),
+        "timeline": timeline,
+        "visuals": visuals_data,
     })
 
 

@@ -2727,6 +2727,26 @@
           </div>
         </div>
       </div>
+      <div style="margin-top:14px;padding-top:14px;border-top:1px solid var(--border);">
+        <div style="font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:0.06em;color:var(--text-dimmer);margin-bottom:10px;">AI Editorial Cut Engine (Rough Cut)</div>
+        <div class="field" style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
+          <div>
+            <label>Cut engine</label>
+            <select id="settingsLlmProvider">
+              <option value="off">Heuristic v4 (Instant · $0)</option>
+              <option value="gemini">Gemini 2.5 Flash (~5s · ~$0.01/vid)</option>
+              <option value="openai">OpenAI GPT-4.1 mini (~6s · ~$0.01/vid)</option>
+              <option value="anthropic">Claude Haiku 4.5 (~6s · ~$0.02/vid)</option>
+              <option value="mlx">Local M4 Max (MLX Qwen2.5-7B · $0)</option>
+            </select>
+          </div>
+          <div>
+            <label>API key (Cloud providers only)</label>
+            <input type="password" id="settingsLlmApiKey" placeholder="Paste API key (blank for Local/Heuristic)">
+          </div>
+        </div>
+        <div class="hint" style="margin-top:-6px;">Reads your full transcript like a human editor to nail 3–4x off-script retakes while protecting novel points. Click <b>Re-analyze Cuts</b> inside any Rough Cut to test instantly without re-transcribing.</div>
+      </div>
       <div class="modal-actions">
         <button class="btn-ghost btn-sm" onclick="closeSettings()">Cancel</button>
         <button class="btn-primary btn-sm" onclick="saveSettings()">Save</button>
@@ -4596,6 +4616,8 @@ async function openSettings() {
     if ($('settingsTitleCardPath')) $('settingsTitleCardPath').value = config.title_card_path || '';
     if ($('settingsTitleCardDur')) $('settingsTitleCardDur').value = config.title_card_duration ?? 4.5;
     if ($('settingsTitleCardPhrases')) $('settingsTitleCardPhrases').value = config.title_card_phrases || '';
+    if ($('settingsLlmProvider')) $('settingsLlmProvider').value = config.llm_editor_provider || 'off';
+    if ($('settingsLlmApiKey')) $('settingsLlmApiKey').value = config.llm_editor_api_key || '';
   } catch(e) {}
   $('settingsModal').classList.add('show');
 }
@@ -4614,6 +4636,8 @@ async function saveSettings() {
       title_card_path: ($('settingsTitleCardPath')?.value || '').trim(),
       title_card_duration: parseFloat($('settingsTitleCardDur')?.value) || 4.5,
       title_card_phrases: ($('settingsTitleCardPhrases')?.value || '').trim(),
+      llm_editor_provider: $('settingsLlmProvider')?.value || 'off',
+      llm_editor_api_key: ($('settingsLlmApiKey')?.value || '').trim(),
     });
     if (d.config) rcApplyTitleCardBadge(d.config);
     closeSettings();
@@ -5051,7 +5075,8 @@ function rcRenderStudio(job) {
                 <input type="range" id="rcMinSil" min="350" max="1500" step="50" value="${st.min_silence_ms ?? 720}" oninput="rcOnSliderInput()">
                 <span class="rc-slider-val" id="rcMinSilVal">${((st.min_silence_ms ?? 720) / 1000).toFixed(2)}s</span>
               </div>
-              <div style="display:flex;justify-content:flex-end;padding-top:4px;border-top:1px solid var(--border);">
+              <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;padding-top:4px;border-top:1px solid var(--border);">
+                <button class="btn-ghost btn-sm" id="rcReanalyzeBtn" onclick="rcReanalyzeCuts()" style="flex:0 0 auto;font-size:11px;padding:4px 10px;" title="Re-run cut engine (Heuristic v4 / AI Editor) using cached transcript">Re-analyze Cuts</button>
                 <button class="btn-ghost btn-sm" onclick="rcResetAuto()" style="flex:0 0 auto;font-size:11px;padding:4px 10px;">Reset Auto Cuts</button>
               </div>
             </div>
@@ -5423,6 +5448,26 @@ async function rcResetAuto() {
   toast('Reset to automatic cuts');
 }
 
+async function rcReanalyzeCuts() {
+  if (!rcCurrentJobId) return;
+  const btn = $('rcReanalyzeBtn');
+  if (btn) { btn.disabled = true; btn.textContent = 'Re-analyzing…'; }
+  try {
+    const d = await api('POST', `/api/roughcut/jobs/${rcCurrentJobId}/reanalyze`);
+    if (d.error) { toast(d.error); return; }
+    rcCurrentJob.units = d.units;
+    rcCurrentJob.reorder_suggestions = d.reorder_suggestions || [];
+    rcCurrentJob.timeline = d.timeline;
+    rcCurrentJob.visuals = d.visuals;
+    rcRenderStudio(rcCurrentJob);
+    toast(`Re-analyzed cuts (${d.cut_engine || 'heuristic-v4'})`);
+  } catch(e) {
+    toast('Re-analyze failed');
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = 'Re-analyze Cuts'; }
+  }
+}
+
 async function rcExportResolve() {
   if (!rcCurrentJobId) return;
   const btn = $('rcExportBtn');
@@ -5434,8 +5479,8 @@ async function rcExportResolve() {
     rcCurrentJob.fcpxml_path = d.fcpxml_path;
     rcCurrentJob.srt_path = d.srt_path;
     rcRenderExportBanner();
-    const lbl = mode === 'dual_track' ? '2-Track Safe timeline' : 'Rippled jump-cut timeline';
-    toast(`Exported ${lbl} (.fcpxml + .srt)`);
+    const lbl = mode === 'dual_track' ? 'Safe Tracks timeline' : 'Rippled jump-cut timeline';
+    toast(`Exported ${lbl} (.fcpxml + .srt + color markers .edl)`);
   } catch(e) {
     toast('Export failed');
   } finally {
@@ -5511,13 +5556,15 @@ function rcUpdateStudioStatsAndList() {
   // Filter segmented control (shown in Transcript tab; hidden in Visuals tab)
   const keptCnt = units.filter(u => u.keep).length;
   const cutCnt = units.length - keptCnt;
-  const retakeCnt = units.filter(u => !u.keep && ['retake', 'para_retake', 'stumble'].includes(u.cut_category)).length;
+  const reviewCnt = units.filter(u => u.keep && u.review_note).length;
+  const retakeCnt = units.filter(u => !u.keep && ['retake', 'multi_take', 'para_retake', 'abandoned_pass', 'stumble'].includes(u.cut_category)).length;
   const fb = $('rcFilterBtns');
   if (fb) {
     if (rcLeftTab === 'transcript') {
       fb.style.display = 'inline-flex';
       const pills = [
         ['all', `All (${units.length})`],
+        ['review', `Review (${reviewCnt})`],
         ['kept', `Kept (${keptCnt})`],
         ['cut', `Cut (${cutCnt})`],
         ['retakes', `Retakes (${retakeCnt})`],
@@ -5613,17 +5660,21 @@ function rcUpdateStudioStatsAndList() {
   });
 
   const shown = units.filter(u => {
+    if (rcFilter === 'review') return u.keep && !!u.review_note;
     if (rcFilter === 'kept') return u.keep;
     if (rcFilter === 'cut') return !u.keep;
-    if (rcFilter === 'retakes') return !u.keep && ['retake', 'para_retake', 'stumble'].includes(u.cut_category);
+    if (rcFilter === 'retakes') return !u.keep && ['retake', 'multi_take', 'para_retake', 'abandoned_pass', 'stumble'].includes(u.cut_category);
     return true;
   });
 
   const catLabels = {
     pre_roll: 'Pre-roll',
+    abandoned_pass: 'Abandoned pass',
     para_retake: 'Paragraph retake',
+    multi_take: 'Multi-take',
     retake: 'Retake',
     stumble: 'Stumble',
+    sliver: 'Fragment',
     hallucination: 'Noise',
     manual: 'Manual cut',
   };
@@ -5632,10 +5683,10 @@ function rcUpdateStudioStatsAndList() {
   shown.forEach(u => {
     const isCut = !u.keep;
     const cat = u.cut_category || '';
-    const tagCls = cat === 'manual' ? 'manual' : (cat === 'pre_roll' || cat === 'hallucination' ? 'muted' : '');
+    const tagCls = cat === 'manual' ? 'manual' : (cat === 'pre_roll' || cat === 'hallucination' || cat === 'abandoned_pass' ? 'muted' : '');
     const inlineTag = isCut
       ? `<span class="rc-inline-tag ${tagCls}" title="${esc(u.cut_reason || '')}">${esc(catLabels[cat] || 'Cut')}</span>`
-      : '';
+      : (u.review_note ? `<span class="rc-inline-tag" style="background:rgba(229,72,77,0.16);color:var(--accent-bright);border-color:rgba(229,72,77,0.35);" title="${esc(u.review_note)}">Check multi-take</span>` : '');
     const vMatch = visByUid[u.uid];
     const visBadge = (!isCut && vMatch)
       ? `<span class="rc-vis-badge" onclick="event.stopPropagation();rcSetLeftTab('visuals');" title="V3 Visual Aid (${(vMatch.duration_sec||0).toFixed(1)}s)">V3 · ${esc(vMatch.filename.slice(0, 26))}</span>`

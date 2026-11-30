@@ -49,6 +49,11 @@ DEFAULT_CONFIG = {
         "let's get into the content, let's get into it, "
         "let's jump right in, let's dive right in"
     ),
+    # Optional AI Editorial Cut Engine for heavy off-script / multi-take videos.
+    # Provider: 'off' (fast Heuristic v4), 'gemini', 'openai', 'anthropic', or 'mlx' (local M4 Max).
+    "llm_editor_provider": "off",
+    "llm_editor_api_key": "",
+    "llm_editor_model": "",
 }
 
 
