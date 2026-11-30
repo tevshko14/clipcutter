@@ -1283,15 +1283,17 @@ def build_timeline(
         prev_bound = uid_map[first_u["uid"] - 1]["end"] if (first_u["uid"] - 1) in uid_map else 0.0
         next_bound = uid_map[last_u["uid"] + 1]["start"] if (last_u["uid"] + 1) in uid_map else duration
 
-        if db is not None and len(db) > 0:
-            s_on = _snap_speech_start(db, energy_thresh, first_u["start"], prev_bound)
-            s_off = _snap_speech_end(db, energy_thresh, last_u["end"], next_bound)
+        if first_u.get("manual_start") is not None:
+            t_in = max(0.0, float(first_u["manual_start"]))
         else:
-            s_on = first_u["start"]
-            s_off = last_u["end"]
+            s_on = _snap_speech_start(db, energy_thresh, first_u["start"], prev_bound) if (db is not None and len(db) > 0) else first_u["start"]
+            t_in = max(prev_bound, s_on - pre_pad)
 
-        t_in = max(prev_bound, s_on - pre_pad)
-        t_out = min(next_bound, s_off + post_pad)
+        if last_u.get("manual_end") is not None:
+            t_out = min(duration, float(last_u["manual_end"]))
+        else:
+            s_off = _snap_speech_end(db, energy_thresh, last_u["end"], next_bound) if (db is not None and len(db) > 0) else last_u["end"]
+            t_out = min(next_bound, s_off + post_pad)
         f_in = _quantize_frame(t_in, fps_num, fps_den)
         f_out = min(total_frames_src, _quantize_frame(t_out, fps_num, fps_den))
         if f_out <= f_in:
@@ -1977,7 +1979,55 @@ def extract_prevet_data(
         has_spike = bool(peak_db > (thresh_db + 2.5) and ((peak_db - noise_floor) / dyn_range) > 0.34)
         return bars, has_spike, round(peak_sec, 2), round(peak_db, 1)
 
-    # 1. Dead Space Gaps (pure silence >= min_sil between consecutive kept units — no spoken cuts inside!)
+    # Helper: strict definition of a genuine competing Take (not gibberish / mid-word cutoff)
+    def _is_real_take_text(txt: str, dur: float) -> bool:
+        s = (txt or "").strip()
+        if not s or dur < 1.5:
+            return False
+        # Reject mid-word cutoffs ("He wrote in an -", "IT'S -") and trailing ellipses ("And this is like...")
+        if s.endswith(("-", "–", "—", "...", "…")):
+            return False
+        toks = normalize_text(s)
+        # Must have at least 5 spoken words and >=2 non-stopword content words
+        content_w = [t for t in toks if t not in STOPWORDS and len(t) >= 2]
+        return len(toks) >= 5 and len(content_w) >= 2
+
+    def _ordered_word_overlap(txt_a: str, txt_b: str) -> tuple[int, int]:
+        """Return (ordered_matching_words, ordered_matching_content_words) between two spoken takes."""
+        ta = normalize_text(txt_a)
+        tb = normalize_text(txt_b)
+        if not ta or not tb:
+            return 0, 0
+        sm = SequenceMatcher(None, ta, tb, autojunk=False)
+        tot = 0
+        cont = 0
+        for bl in sm.get_matching_blocks():
+            for k in range(bl.size):
+                w = ta[bl.a + k]
+                tot += 1
+                if w not in STOPWORDS:
+                    cont += 1
+        return tot, cont
+
+    def _shares_take_intent(cand_u_list: list[dict], ref_u_list: list[dict]) -> bool:
+        """True if cand is genuinely another take of ref (>=4 words in same order,
+        or >=3 words in order with >=2 content words, or same script sentence)."""
+        cand_txt = " ".join(u["text"] for u in cand_u_list)
+        ref_txt = " ".join(u["text"] for u in ref_u_list)
+        ord_w, ord_c = _ordered_word_overlap(cand_txt, ref_txt)
+        if ord_w >= 4 or (ord_w >= 3 and ord_c >= 2):
+            return True
+        # Same aligned script sentence with >=2 shared content words
+        c_sids = {u.get("sid") for u in cand_u_list if u.get("sid") is not None}
+        r_sids = {u.get("sid") for u in ref_u_list if u.get("sid") is not None}
+        if c_sids and (c_sids & r_sids):
+            c_cw = {t for t in normalize_text(cand_txt) if t not in STOPWORDS}
+            r_cw = {t for t in normalize_text(ref_txt) if t not in STOPWORDS}
+            if len(c_cw & r_cw) >= 2:
+                return True
+        return False
+
+    # 1. Dead Space & Noise Gaps (pure silence >= min_sil between consecutive kept units)
     dead_spaces = []
     for i in range(len(units) - 1):
         a, b = units[i], units[i + 1]
@@ -1989,6 +2039,8 @@ def extract_prevet_data(
                 wave, has_spike, spike_sec, peak_db = _sample_wave(gap_s, gap_e, 48)
                 dead_spaces.append({
                     "id": f"s{len(dead_spaces) + 1}",
+                    "kind": "silence",
+                    "unit_ids": [],
                     "start": round(gap_s, 3),
                     "end": round(gap_e, 3),
                     "dur": round(gap_dur, 2),
@@ -1997,6 +2049,7 @@ def extract_prevet_data(
                     "peak_db": peak_db,
                     "action": "delete",
                     "wave": wave,
+                    "label": "Dead space",
                     "before_text": a["text"][-55:],
                     "after_text": b["text"][:55],
                 })
@@ -2109,56 +2162,7 @@ def extract_prevet_data(
         if not cut_run:
             continue
 
-        # Skip obvious single tiny false starts (<1.8s or <=4 words) so the Take Stack only asks about real takes!
-        total_cut_dur = sum(max(0.0, float(u["end"]) - float(u["start"])) for u in cut_run)
-        total_cut_words = sum(len(u["text"].split()) for u in cut_run)
-        is_single_obvious_stumble = (
-            len(cut_run) == 1
-            and (
-                total_cut_dur < 1.8
-                or total_cut_words <= 4
-                or cut_run[0].get("cut_category") in ("stumble", "sliver")
-            )
-        )
-        if is_single_obvious_stumble:
-            auto_stumble_count += 1
-            auto_stumble_sec += total_cut_dur
-            continue
-
-        # Group nearby tiny cut fragments within a single attempt into clean take tabs (max 4 failed + 1 winner)
-        attempt_groups: list[list[dict]] = []
-        for cu in cut_run:
-            if (
-                attempt_groups
-                and (float(cu["start"]) - float(attempt_groups[-1][-1]["end"])) < 0.55
-                and (len(cu["text"].split()) <= 5 or (float(cu["end"]) - float(cu["start"])) < 1.2)
-            ):
-                attempt_groups[-1].append(cu)
-            else:
-                attempt_groups.append([cu])
-
-        # Cap failed attempt tabs to 4 so tabs stay sleek horizontally
-        if len(attempt_groups) > 4:
-            merged_early = [u for g in attempt_groups[:-3] for u in g]
-            attempt_groups = [merged_early] + attempt_groups[-3:]
-
-        takes = []
-        for idx_g, grp in enumerate(attempt_groups):
-            txt = " ".join(u["text"] for u in grp).strip()
-            takes.append({
-                "id": f"t{idx_g + 1}",
-                "label": f"Take {idx_g + 1}" if len(grp) == 1 else f"Earlier ({len(grp)})",
-                "unit_ids": [u["uid"] for u in grp],
-                "start": round(float(grp[0]["start"]), 3),
-                "end": round(float(grp[-1]["end"]), 3),
-                "dur": round(max(0.1, float(grp[-1]["end"]) - float(grp[0]["start"])), 1),
-                "text": txt[:200],
-                "is_last": False,
-                "is_recommended": False,
-                "checked": False,
-            })
-
-        # Winning kept delivery immediately following the cut run (merging any short lead-in like "I mean," into its full sentence!)
+        # Winning kept delivery immediately following the cut run (merging short lead-ins into full sentence)
         win_grp: list[dict] = []
         after_idx = i
         if i < len(units) and units[i].get("keep") and (float(units[i]["start"]) - float(cut_run[-1]["end"])) <= 12.0:
@@ -2176,11 +2180,94 @@ def extract_prevet_data(
                     break
             after_idx = k_w
 
+        # Group cut_run into coherent attempt spans (merging adjacent flowing fragments <0.45s apart)
+        attempt_groups: list[list[dict]] = []
+        for cu in cut_run:
+            if (
+                attempt_groups
+                and (float(cu["start"]) - float(attempt_groups[-1][-1]["end"])) < 0.45
+                and not attempt_groups[-1][-1]["text"].strip().endswith((".", "?", "!", "-", "–", "—"))
+            ):
+                attempt_groups[-1].append(cu)
+            else:
+                attempt_groups.append([cu])
+
+        # Filter strictly to QUALIFYING competing takes:
+        #   - Must be a real spoken delivery (>=5 words, >=1.5s, NOT cut off mid-word / gibberish)
+        #   - Must share >=4 words in order (or same script sentence) with the winning take or another take!
+        qualifying_attempts: list[list[dict]] = []
+        stumble_units: list[dict] = []
+
+        for grp in attempt_groups:
+            g_txt = " ".join(u["text"] for u in grp).strip()
+            g_dur = max(0.1, float(grp[-1]["end"]) - float(grp[0]["start"]))
+            is_real = _is_real_take_text(g_txt, g_dur)
+            matches_win = bool(win_grp and _shares_take_intent(grp, win_grp))
+            matches_peer = any(
+                other is not grp and _shares_take_intent(grp, other)
+                for other in attempt_groups
+            )
+            if is_real and (matches_win or matches_peer):
+                qualifying_attempts.append(grp)
+            else:
+                stumble_units.extend(grp)
+
+        # Route non-qualifying short gibberish / mid-word stumbles to Step 1 (Dead Space & Noise) or auto_stumbles
+        if stumble_units:
+            st_s = float(stumble_units[0]["start"])
+            st_e = float(stumble_units[-1]["end"])
+            st_dur = max(0.1, st_e - st_s)
+            auto_stumble_count += len(stumble_units)
+            auto_stumble_sec += st_dur
+            # Only surface a stumble block in Step 1 Dead Space if there's NO qualifying multi-take card at this spot
+            # (so the user sees its waveform spike in Step 1 if they ever want to inspect/keep it!)
+            if not qualifying_attempts and st_dur >= 0.7:
+                wave, _, spike_sec, peak_db = _sample_wave(st_s, st_e, 48)
+                st_txt = " ".join(u["text"] for u in stumble_units).strip()[:50]
+                dead_spaces.append({
+                    "id": f"s{len(dead_spaces) + 1}",
+                    "kind": "stumble",
+                    "unit_ids": [u["uid"] for u in stumble_units],
+                    "start": round(st_s, 3),
+                    "end": round(st_e, 3),
+                    "dur": round(st_dur, 2),
+                    "has_spike": True,
+                    "spike_sec": spike_sec,
+                    "peak_db": peak_db,
+                    "action": "delete",
+                    "wave": wave,
+                    "label": f'Stumble: "{st_txt}"',
+                    "before_text": "",
+                    "after_text": "",
+                })
+
+        if not qualifying_attempts:
+            continue
+
+        # Cap competing failed attempt tabs to 4
+        if len(qualifying_attempts) > 4:
+            qualifying_attempts = qualifying_attempts[-4:]
+
+        takes = []
+        for idx_g, grp in enumerate(qualifying_attempts):
+            txt = " ".join(u["text"] for u in grp).strip()
+            takes.append({
+                "id": f"t{idx_g + 1}",
+                "label": f"Take {idx_g + 1}",
+                "unit_ids": [u["uid"] for u in grp],
+                "start": round(float(grp[0]["start"]), 3),
+                "end": round(float(grp[-1]["end"]), 3),
+                "dur": round(max(0.1, float(grp[-1]["end"]) - float(grp[0]["start"])), 1),
+                "text": txt[:220],
+                "is_last": False,
+                "is_recommended": False,
+                "checked": False,
+            })
+
         if win_grp:
             win_dur = round(max(0.1, float(win_grp[-1]["end"]) - float(win_grp[0]["start"])), 1)
             win_txt = " ".join(u["text"] for u in win_grp).strip()
-            # Sanity guard: never recommend a tiny <1.0s meaningless filler as the winning take
-            is_valid_rec = (win_dur >= 1.0 or len(win_txt.split()) >= 4)
+            is_valid_rec = (win_dur >= 1.2 or len(win_txt.split()) >= 4)
             takes.append({
                 "id": f"t{len(takes) + 1}",
                 "label": f"Take {len(takes) + 1}",
@@ -2194,12 +2281,17 @@ def extract_prevet_data(
                 "checked": is_valid_rec,
             })
             if not is_valid_rec and len(takes) >= 2:
-                # Pick the longest substantive take as recommended instead of a 0.5s filler
                 best_idx = max(range(len(takes) - 1), key=lambda k: takes[k]["dur"])
                 takes[best_idx]["is_recommended"] = True
                 takes[best_idx]["checked"] = True
         else:
             takes[-1]["is_last"] = True
+            takes[-1]["is_recommended"] = True
+            takes[-1]["checked"] = True
+
+        # Must have >= 2 real takes to qualify for Step 2 Multi-Take Stack!
+        if len(takes) < 2:
+            continue
 
         # Context snippets before and after
         prev_kept = next((units[k] for k in range(run_start - 1, -1, -1) if units[k].get("keep")), None)
@@ -2221,6 +2313,11 @@ def extract_prevet_data(
             "is_preroll": False,
             "takes": takes,
         })
+
+    # Keep Step 1 dead_spaces + stumble waveforms sorted chronologically
+    dead_spaces.sort(key=lambda x: x["start"])
+    for idx_s, ds in enumerate(dead_spaces, start=1):
+        ds["id"] = f"s{idx_s}"
 
     return {
         "dead_spaces": dead_spaces,

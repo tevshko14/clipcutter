@@ -2329,6 +2329,13 @@ def api_roughcut_prevet_update(job_id):
             min_silence_ms=int(settings.get("min_silence_ms", 720)),
         )
 
+    def _sync_ds_units(ds_item):
+        is_keep = (ds_item.get("action") == "keep")
+        for uid in ds_item.get("unit_ids") or []:
+            u = uid_map.get(int(uid))
+            if u is not None:
+                u["keep"] = is_keep
+
     action = data.get("action") or ""
     if action == "silence_toggle":
         sid = data.get("id")
@@ -2338,16 +2345,52 @@ def api_roughcut_prevet_update(job_id):
                 item["action"] = data["sil_action"]
             else:
                 item["action"] = "keep" if item.get("action", "delete") == "delete" else "delete"
+            _sync_ds_units(item)
     elif action == "silence_bulk":
         mode_b = data.get("mode") or "delete_flat"
         for s in (prevet.get("dead_spaces") or []):
             if mode_b == "delete_flat":
                 if not s.get("has_spike"):
                     s["action"] = "delete"
+                    _sync_ds_units(s)
             elif mode_b == "delete_all":
                 s["action"] = "delete"
+                _sync_ds_units(s)
             elif mode_b == "keep_all":
                 s["action"] = "keep"
+                _sync_ds_units(s)
+    elif action == "take_trim":
+        cid = data.get("cluster_id")
+        tid = data.get("take_id")
+        cl = next((c for c in (prevet.get("take_clusters") or []) if c["id"] == cid), None)
+        if not cl:
+            return jsonify({"error": "Take cluster not found"}), 404
+        tk = next((t for t in (cl.get("takes") or []) if t["id"] == tid), None)
+        if not tk:
+            return jsonify({"error": "Take not found"}), 404
+        vid_dur = float(video_info.get("duration") or 99999.0)
+        ds_sec = float(data.get("delta_start_sec") or 0.0)
+        de_sec = float(data.get("delta_end_sec") or 0.0)
+        new_s = max(0.0, round(float(tk["start"]) + ds_sec, 3))
+        new_e = min(vid_dur, round(float(tk["end"]) + de_sec, 3))
+        if new_e < new_s + 0.35:
+            if ds_sec != 0.0:
+                new_s = max(0.0, round(new_e - 0.35, 3))
+            else:
+                new_e = min(vid_dur, round(new_s + 0.35, 3))
+        tk["start"] = new_s
+        tk["end"] = new_e
+        tk["dur"] = round(new_e - new_s, 2)
+        uids = tk.get("unit_ids") or []
+        if uids:
+            u_first = uid_map.get(int(uids[0]))
+            u_last = uid_map.get(int(uids[-1]))
+            if u_first is not None:
+                u_first["start"] = new_s
+                u_first["manual_start"] = new_s
+            if u_last is not None:
+                u_last["end"] = new_e
+                u_last["manual_end"] = new_e
     elif action == "take_decision":
         cid = data.get("cluster_id")
         cl = next((c for c in (prevet.get("take_clusters") or []) if c["id"] == cid), None)

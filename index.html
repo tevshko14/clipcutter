@@ -6126,10 +6126,13 @@ function pvRenderStep1() {
         <div class="pv-wf-card ${s.action === 'delete' ? 'is-delete' : 'is-keep'} ${s.has_spike ? 'has-spike' : ''} ${pvActiveSilId === s.id ? 'playing' : ''}" id="pvCard-${s.id}">
           <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;">
             <span style="font-family:var(--mono);font-size:11px;font-weight:600;color:var(--text);">${rcFmtTime(s.start)} <span style="color:var(--text-dim);font-weight:400;">&middot; ${s.dur.toFixed(1)}s</span></span>
-            ${s.has_spike
-              ? '<span style="font-size:9.5px;font-weight:700;padding:1px 6px;border-radius:4px;background:rgba(245,166,35,0.16);color:#f5b942;">SPIKE</span>'
-              : '<span style="font-size:9.5px;color:var(--text-dimmer);">FLAT</span>'}
+            ${s.kind === 'stumble'
+              ? '<span style="font-size:9.5px;font-weight:700;padding:1px 6px;border-radius:4px;background:rgba(245,166,35,0.16);color:#f5b942;">STUMBLE</span>'
+              : (s.has_spike
+                ? '<span style="font-size:9.5px;font-weight:700;padding:1px 6px;border-radius:4px;background:rgba(245,166,35,0.16);color:#f5b942;">SPIKE</span>'
+                : '<span style="font-size:9.5px;color:var(--text-dimmer);">FLAT</span>')}
           </div>
+          ${s.label && s.kind === 'stumble' ? `<div style="font-size:10.5px;color:var(--text-dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;" title="${esc(s.label)}">${esc(s.label)}</div>` : ''}
           <canvas id="pvwf-${s.id}" class="pv-wf-canvas" onclick="pvOnWaveClick('${s.id}', event)"
                   title="Click anywhere on waveform to play audio &amp; video from that spot"></canvas>
           <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;">
@@ -6361,7 +6364,25 @@ function pvUpdateStep2UI() {
     cap.innerHTML = `
       ${card.before_text ? `<div style="font-size:11px;color:var(--text-dimmer);font-style:italic;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">Before: “${esc(card.before_text)}”</div>` : ''}
       <div style="font-size:13.5px;font-weight:500;color:var(--text);line-height:1.45;">“${esc(activeTake.text)}”</div>
-      ${card.after_text ? `<div style="font-size:11px;color:var(--text-dimmer);font-style:italic;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">After: “${esc(card.after_text)}”</div>` : ''}`;
+      ${card.after_text ? `<div style="font-size:11px;color:var(--text-dimmer);font-style:italic;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">After: “${esc(card.after_text)}”</div>` : ''}
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-top:6px;padding-top:7px;border-top:1px solid var(--border);">
+        <div style="display:inline-flex;align-items:center;gap:5px;font-size:11px;color:var(--text-dim);">
+          <span style="font-weight:600;">Trim Start</span>
+          <button class="rc-mini-btn" onclick="pvTrimActiveTake(-0.5, 0)" title="Start 0.5s earlier">-0.5s</button>
+          <button class="rc-mini-btn" onclick="pvTrimActiveTake(-0.15, 0)" title="Start 0.15s earlier">-0.15s</button>
+          <span style="font-family:var(--mono);color:var(--text);min-width:48px;text-align:center;">${rcFmtTime(activeTake.start)}</span>
+          <button class="rc-mini-btn" onclick="pvTrimActiveTake(0.15, 0)" title="Start 0.15s later">+0.15s</button>
+          <button class="rc-mini-btn" onclick="pvTrimActiveTake(0.5, 0)" title="Start 0.5s later">+0.5s</button>
+        </div>
+        <div style="display:inline-flex;align-items:center;gap:5px;font-size:11px;color:var(--text-dim);">
+          <span style="font-weight:600;">Trim End</span>
+          <button class="rc-mini-btn" onclick="pvTrimActiveTake(0, -0.5)" title="End 0.5s earlier">-0.5s</button>
+          <button class="rc-mini-btn" onclick="pvTrimActiveTake(0, -0.15)" title="End 0.15s earlier">-0.15s</button>
+          <span style="font-family:var(--mono);color:var(--text);min-width:48px;text-align:center;">${rcFmtTime(activeTake.end)}</span>
+          <button class="rc-mini-btn" onclick="pvTrimActiveTake(0, 0.15)" title="Extend end +0.15s">+0.15s</button>
+          <button class="rc-mini-btn" onclick="pvTrimActiveTake(0, 0.5)" title="Extend end +0.5s">+0.5s</button>
+        </div>
+      </div>`;
   }
   const tw = $('pvTakeTabsWrap');
   if (tw) {
@@ -6443,6 +6464,34 @@ function pvToggleTakeCheck(tabIdx, ev) {
   card.active_tab = tabIdx;
   card.sent_to_v2 = false;
   pvUpdateStep2UI();
+}
+
+async function pvTrimActiveTake(deltaStart, deltaEnd) {
+  const pv = rcCurrentJob && rcCurrentJob.prevet;
+  const card = pv && (pv.take_clusters || [])[pvStackIdx];
+  if (!card || !rcCurrentJobId) return;
+  const t = card.takes[card.active_tab ?? (card.takes.length - 1)];
+  if (!t) return;
+  const d = await api('PUT', `/api/roughcut/jobs/${rcCurrentJobId}/prevet`, {
+    action: 'take_trim',
+    cluster_id: card.id,
+    take_id: t.id,
+    delta_start_sec: deltaStart,
+    delta_end_sec: deltaEnd,
+  });
+  if (d.error) { toast(d.error); return; }
+  rcCurrentJob.prevet = d.prevet;
+  rcCurrentJob.timeline = d.timeline;
+  rcCurrentJob.units = d.units;
+  pvUpdateStep2UI();
+  // Immediately audition the trimmed edge so you hear whether the word is clean now!
+  const updatedCard = (rcCurrentJob.prevet.take_clusters || [])[pvStackIdx];
+  const ut = updatedCard && updatedCard.takes[updatedCard.active_tab ?? (updatedCard.takes.length - 1)];
+  const v = $('pvTakeVideo');
+  if (ut && v) {
+    const playFrom = deltaEnd !== 0 ? Math.max(Number(ut.start), Number(ut.end) - 1.8) : Math.max(0, Number(ut.start) - 0.12);
+    pvSeekAndPlay(v, playFrom, Number(ut.end) + 0.08, pvPlaybackRate, true);
+  }
 }
 
 async function pvSaveCardAndAdvance(checkedIds, sentToV2) {
