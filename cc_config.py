@@ -43,7 +43,8 @@ DEFAULT_CONFIG = {
     # Persistent Rough Cut auto title card (dropped on V3/V2 whenever an intro
     # transition phrase is spoken — works with or without a Phase 3 folder).
     "title_card_path": "",
-    "title_card_duration": 4.5,
+    "title_card_duration": 3.0,
+    "title_card_gap_sec": 1.5,
     "title_card_phrases": (
         "without further ado, let's get into the news, "
         "let's get into the content, let's get into it, "

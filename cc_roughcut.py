@@ -334,29 +334,41 @@ def segment_utterances(audio_info: dict, min_gap_s: float = 0.30, max_chunk_s: f
     return chunks
 
 
-def extract_prompt_vocab(script_text: str, max_terms: int = 30) -> str:
-    """Pull distinctive proper nouns / tickers from the script as a Whisper initial_prompt.
+def extract_prompt_vocab(script_text: str, max_terms: int = 15) -> str:
+    """Pull distinctive proper nouns / tickers from the script as a natural-prose Whisper initial_prompt.
 
-    Improves spelling of finance tickers & names (e.g. Nebius, IREN, SoFi, ClickHouse)
-    for both alignment and exported .srt captions.
+    IMPORTANT: Never pass a bare comma-separated Title-Case list ("Nebius, December, November, ..."),
+    because mlx-whisper mimics the prompt style by inserting commas between every word and entering
+    month-repetition hallucination loops. Wrapping true proper nouns in a normal sentence prevents that.
     """
     if not script_text or not script_text.strip():
         return ""
-    # Find capitalized words/acronyms not at start of sentence, plus ticker-like tokens
+    skip_words = {
+        "the", "and", "but", "now", "this", "that", "here", "there", "today", "back",
+        "what", "when", "with", "from", "for", "also", "even", "just", "more", "some",
+        "these", "those", "recording", "script", "approved", "intro", "body", "outro",
+        "section", "slide", "chart", "note", "final", "phase", "video", "youtube",
+        "january", "february", "march", "april", "may", "june", "july", "august",
+        "september", "october", "november", "december",
+        "monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday",
+    }
     terms: list[str] = []
     seen: set[str] = set()
-    for m in re.finditer(r"\b([A-Z]{2,6}|[A-Z][a-z]+(?:[A-Z][a-zA-Z]*|[a-z]+))\b", script_text):
+    # Prefer ALL-CAPS tickers/acronyms (NBIS, CRWV, NVDA, AI) or mid-sentence Proper Nouns
+    for m in re.finditer(r"(?<=[a-z0-9,;:\s])\b([A-Z]{2,6}|[A-Z][a-z]+(?:[A-Z][a-zA-Z]*|[a-z]{2,}))\b", script_text):
         tok = m.group(1)
         low = tok.lower()
-        if low in STOPWORDS or low in seen or len(tok) < 3:
-            continue
-        if low in {"the", "and", "but", "now", "this", "that", "here", "there", "today", "back", "what", "when", "with", "from", "for", "also", "even", "just", "more", "some", "these", "those", "recording", "script", "approved"}:
+        if low in STOPWORDS or low in seen or low in skip_words or len(tok) < 3:
             continue
         seen.add(low)
         terms.append(tok)
         if len(terms) >= max_terms:
             break
-    return ", ".join(terms)
+    if not terms:
+        return ""
+    if len(terms) == 1:
+        return f"In this video we discuss {terms[0]}."
+    return f"In this video we discuss {', '.join(terms[:-1])}, and {terms[-1]}."
 
 
 # ---------- 3. Chunked Transcription (mlx-whisper GPU -> faster-whisper fallback) ----------
@@ -767,12 +779,30 @@ def analyze_roughcut(
         u["cut_reason"] = ""
         u["review_note"] = ""
 
-    # 0. Filter Whisper silence hallucinations
+    # 0. Filter Whisper silence & repetition-loop hallucinations
     for u in units:
+        if not u["halluc"]:
+            toks = u.get("tokens") or []
+            if len(toks) >= 8:
+                # Detect consecutive 3+ repeats ("december, december, december...") or >=40% single-word dominance
+                consec = 1
+                max_consec = 1
+                counts: dict[str, int] = {}
+                for k_t, tk in enumerate(toks):
+                    counts[tk] = counts.get(tk, 0) + 1
+                    if k_t > 0 and tk == toks[k_t - 1]:
+                        consec += 1
+                        if consec > max_consec:
+                            max_consec = consec
+                    else:
+                        consec = 1
+                top_cnt = max(counts.values()) if counts else 0
+                if max_consec >= 3 or (top_cnt >= 4 and top_cnt / len(toks) >= 0.40):
+                    u["halluc"] = True
         if u["halluc"]:
             u["keep"] = False
             u["cut_category"] = "hallucination"
-            u["cut_reason"] = "Whisper silence hallucination"
+            u["cut_reason"] = "Whisper silence/repetition hallucination"
 
     # 0.5. Local-median script alignment denoiser (prevents stray body/conclusion matches inside intro or ad-libs!)
     if script_sents:
@@ -1202,6 +1232,58 @@ def _snap_speech_end(db: np.ndarray, energy_thresh: float, t_word: float, t_max_
     return k / 100.0
 
 
+def _longest_quiet_span(
+    db: Optional[np.ndarray],
+    t0: float,
+    t1: float,
+    energy_thresh: float,
+) -> tuple[float, float, float]:
+    """Measure the longest genuinely silent span inside [t0, t1] using 10ms energy frames.
+
+    Returns (quiet_dur_sec, quiet_start_sec, quiet_end_sec). Prevents Whisper timestamp drift
+    over full-volume talking (-15 dB) from ever being misclassified or cut as "dead space".
+    """
+    raw_gap = max(0.0, t1 - t0)
+    if db is None or len(db) == 0 or raw_gap <= 0.05:
+        return raw_gap, t0, t1
+    n_db = len(db)
+    i0 = max(0, min(n_db - 1, int(round(t0 * 100))))
+    i1 = max(i0 + 1, min(n_db, int(round(t1 * 100))))
+    seg = db[i0:i1]
+    if len(seg) == 0:
+        return raw_gap, t0, t1
+    # Quiet = below energy_thresh + 1.5 dB; tolerate brief <= 40ms micro-clicks (<= 4 frames)
+    quiet_mask = (seg <= (energy_thresh + 1.5))
+    best_len = 0
+    best_s = 0
+    best_e = 0
+    cur_s = -1
+    loud_run = 0
+    for idx, is_q in enumerate(quiet_mask):
+        if is_q:
+            if cur_s < 0:
+                cur_s = idx
+            loud_run = 0
+        else:
+            if cur_s >= 0:
+                loud_run += 1
+                if loud_run > 4:
+                    q_end = idx - loud_run + 1
+                    if q_end - cur_s > best_len:
+                        best_len = q_end - cur_s
+                        best_s, best_e = cur_s, q_end
+                    cur_s = -1
+                    loud_run = 0
+    if cur_s >= 0:
+        q_end = len(quiet_mask) - loud_run
+        if q_end - cur_s > best_len:
+            best_len = q_end - cur_s
+            best_s, best_e = cur_s, q_end
+    if best_len <= 0:
+        return 0.0, t0, t0
+    return round(best_len / 100.0, 3), round((i0 + best_s) / 100.0, 3), round((i0 + best_e) / 100.0, 3)
+
+
 def _quantize_frame(t_sec: float, fps_num: int, fps_den: int) -> int:
     return max(0, int(round(t_sec * fps_num / fps_den)))
 
@@ -1268,7 +1350,13 @@ def build_timeline(
             keep_silence_ranges
             and any(gs <= prev_u["end"] + 0.35 and ge >= u["start"] - 0.35 for gs, ge in keep_silence_ranges)
         )
-        if is_adjacent and same_reorder_flag and 0.0 <= gap and (gap < min_sil or kept_gap):
+        # Never slice a gap between adjacent kept units if the audio is actually continuous speech!
+        is_truly_silent = True
+        if is_adjacent and gap >= min_sil and not kept_gap and db is not None and len(db) > 0:
+            q_dur, _, _ = _longest_quiet_span(db, prev_u["end"], u["start"], energy_thresh)
+            if q_dur < min_sil:
+                is_truly_silent = False
+        if is_adjacent and same_reorder_flag and 0.0 <= gap and (gap < min_sil or kept_gap or not is_truly_silent):
             clip_groups[-1].append(u)
         else:
             clip_groups.append([u])
@@ -1427,9 +1515,14 @@ def export_fcpxml(
     """Export a non-destructive DaVinci Resolve FCPXML v1.9 timeline.
 
     Modes:
-      - 'prevet':     Clean Pre-Vetted timeline:
+      - 'prevet_multitrack': Pre-Vetted 3-Track timeline (recommended):
+                        ALL explicitly rejected dead-space & rejected takes are stripped completely!
+                        V1/A1 = approved speech & selected takes (with silent Title Card break)
+                        V2/A2 = unreviewed auto-cut safety net + deferred takes
+                        V3    = timed visual aids & Auto Title Card (never bridging gaps)
+      - 'prevet':     Pre-Vetted Single-Track rippled timeline:
                         ALL rejected dead-space & decided rejected takes are stripped completely!
-                        V1/A1 = approved speech & selected takes
+                        V1/A1 = approved speech & selected takes (with silent Title Card break)
                         V2/A2 = ONLY clusters explicitly sent to V2 (omitted if 0 deferred!)
                         V2/V3 = timed visual aids & Auto Title Card (never bridging gaps)
       - 'rippled':    V1/A1 = closed jump cuts; V2 (lane 1) = timed visual aids (if provided).
@@ -1438,37 +1531,89 @@ def export_fcpxml(
                         V2/A2 = Lifted outtakes/silences sitting directly in the gaps
                         V3    = Timed visual aids (slides, Fiscal AI charts, screenshots)
 
-    Compatible with DaVinci Resolve Free and Studio (17/18/19/20).
+    Compatible with DaVinci Resolve Free and Studio (17/18/19/20/21).
     """
     abs_video = os.path.abspath(video_path)
     stem = Path(abs_video).stem
     is_dual = (mode == "dual_track")
-    is_prevet = (mode == "prevet")
-    # Collect any alternate take spans explicitly deferred to Resolve V2 during Pre-Vet
+    is_prevet_mt = (mode == "prevet_multitrack")
+    is_prevet = (mode in ("prevet", "prevet_multitrack"))
+    # Collect spans to place on V2 (lane 1): deferred takes (both prevet modes) + unreviewed auto-cuts (prevet_multitrack)
     v2_deferred_spans: list[tuple[int, int, str, str]] = []  # (start_f, end_f, label, note)
     fps_num = int(timeline["fps_num"])
     fps_den = int(timeline["fps_den"])
     fps = fps_num / fps_den
     src_frames = _quantize_frame(video_info.get("duration", timeline["raw_duration"]), fps_num, fps_den)
     if is_prevet and prevet_data:
+        rejected_take_uids: set[int] = set()
+        deferred_uids: set[int] = set()
         for cl in prevet_data.get("take_clusters") or []:
-            if not cl.get("sent_to_v2"):
-                continue
             alt_takes = [t for t in (cl.get("takes") or []) if not t.get("checked")]
-            if not alt_takes:
-                continue
-            a_s = _quantize_frame(float(alt_takes[0]["start"]), fps_num, fps_den)
-            a_e = min(src_frames, _quantize_frame(float(alt_takes[-1]["end"]), fps_num, fps_den))
-            if a_e > a_s:
-                note = " | ".join(t.get("text", "")[:50] for t in alt_takes)[:120]
-                v2_deferred_spans.append((a_s, a_e, f"Deferred Take: {cl.get('topic','')[:32]}", note))
+            if cl.get("sent_to_v2"):
+                if alt_takes:
+                    a_s = _quantize_frame(float(alt_takes[0]["start"]), fps_num, fps_den)
+                    a_e = min(src_frames, _quantize_frame(float(alt_takes[-1]["end"]), fps_num, fps_den))
+                    if a_e > a_s:
+                        note = " | ".join(t.get("text", "")[:50] for t in alt_takes)[:120]
+                        v2_deferred_spans.append((a_s, a_e, f"Deferred Take: {cl.get('topic','')[:32]}", note))
+                        for t in alt_takes:
+                            deferred_uids.update(int(u) for u in (t.get("unit_ids") or []))
+            else:
+                # Explicitly rejected in Take Selector -> strip completely (never clutter Resolve V2!)
+                for t in alt_takes:
+                    rejected_take_uids.update(int(u) for u in (t.get("unit_ids") or []))
+
+        if is_prevet_mt and units:
+            # Put unreviewed auto-cut speech (stumbles/fragments not explicitly rejected) onto V2 safety net
+            unrev_cut = [
+                u for u in units
+                if (not u.get("keep"))
+                and u.get("cut_category") not in ("hallucination", "pre_roll")
+                and int(u["uid"]) not in rejected_take_uids
+                and int(u["uid"]) not in deferred_uids
+            ]
+            # Group adjacent unreviewed cut units within 0.6s into clean V2 clips
+            grp_v2: list[list[dict]] = []
+            for cu in unrev_cut:
+                if grp_v2 and (float(cu["start"]) - float(grp_v2[-1][-1]["end"])) <= 0.65:
+                    grp_v2[-1].append(cu)
+                else:
+                    grp_v2.append([cu])
+            for g in grp_v2:
+                gs = _quantize_frame(float(g[0]["start"]), fps_num, fps_den)
+                ge = min(src_frames, _quantize_frame(float(g[-1]["end"]), fps_num, fps_den))
+                if ge - gs >= max(6, int(round(0.25 * fps))):
+                    lbl = (g[0].get("cut_category") or "auto_cut").replace("_", " ").title()
+                    note = " ".join(x.get("text", "") for x in g)[:120]
+                    v2_deferred_spans.append((gs, ge, f"Auto-Cut ({lbl})", note))
+
         v2_deferred_spans.sort(key=lambda x: x[0])
 
     active_visuals = [
         v for v in (visuals or [])
         if v.get("enabled") and v.get("file_path") and os.path.exists(v["file_path"]) and (v.get("end_sec", 0) > v.get("start_sec", 0))
     ]
-    if is_prevet:
+    # Detect persistent Title Card so we can bake in a clean silent audio break between intro & body
+    tc_visual = next((v for v in active_visuals if v.get("kind") == "title_card"), None)
+    tc_gap_sec = 0.0
+    tc_split_f: Optional[int] = None
+    tc_dur_f = 0
+    if tc_visual and not is_dual:
+        tc_gap_sec = float(tc_visual.get("gap_sec") if tc_visual.get("gap_sec") is not None else 1.5)
+        tc_dur_f = max(int(round(1.5 * fps)), _quantize_frame(float(tc_visual.get("duration_sec") or (tc_visual["end_sec"] - tc_visual["start_sec"])), fps_num, fps_den))
+        if tc_visual.get("split_sec") is not None:
+            tc_split_f = _quantize_frame(float(tc_visual["split_sec"]), fps_num, fps_den)
+        elif tc_visual.get("start_uid") is not None and units:
+            su = next((u for u in units if u.get("uid") == int(tc_visual["start_uid"])), None)
+            if su:
+                tc_split_f = _quantize_frame(float(su["end"]), fps_num, fps_den)
+        if tc_split_f is None:
+            tc_split_f = _quantize_frame(float(tc_visual["start_sec"]) + min(1.35, float(tc_visual.get("duration_sec") or 3.0) * 0.45), fps_num, fps_den)
+    tc_gap_frames = _quantize_frame(tc_gap_sec, fps_num, fps_den) if (tc_visual and tc_gap_sec > 0.05) else 0
+
+    if is_prevet_mt:
+        tl_suffix = " (Pre-Vetted Multi-Track)"
+    elif is_prevet:
         tl_suffix = " (Pre-Vetted + V2)" if v2_deferred_spans else " (Pre-Vetted Clean)"
     else:
         tl_suffix = " (3-Track Review)" if (is_dual and active_visuals) else (" (2-Track Review)" if is_dual else "")
@@ -1479,7 +1624,7 @@ def export_fcpxml(
     audio_rate = int(video_info.get("audio_rate", 48000))
     audio_ch = int(video_info.get("audio_channels", 2))
     extra_v2_frames = sum(e - s for s, e, _, _ in v2_deferred_spans)
-    tl_frames = src_frames if is_dual else (int(timeline["total_frames"]) + extra_v2_frames)
+    tl_frames = src_frames if is_dual else (int(timeline["total_frames"]) + extra_v2_frames + tc_gap_frames)
 
     file_url = "file://" + urllib.parse.quote(abs_video)
     frame_dur = f"{fps_den}/{fps_num}s"
@@ -1740,11 +1885,39 @@ def export_fcpxml(
         for m in timeline.get("markers", []):
             markers_by_clip.setdefault(m["clip_index"], []).append(m)
 
-        # Build clean rippled spine, optionally inserting ONLY explicitly deferred V2 takes
+        # Build spine: V1 = kept speech (+ silent Title Card Break), V2 = deferred / unreviewed safety net
         clip_els: list[tuple[dict, ET.Element, int]] = []  # (clip_dict, clip_el, actual_tl_offset_f)
-        vis_lane = "2" if v2_deferred_spans else "1"
+        vis_lane = "2" if (v2_deferred_spans or is_prevet_mt) else "1"
         pending_v2 = list(v2_deferred_spans)
         tl_cursor = 0
+
+        # If an Auto Title Card has a silent intro->body break, split any clip straddling tc_split_f
+        spine_clips: list[dict] = []
+        for c in timeline["clips"]:
+            if (
+                tc_visual
+                and tc_gap_frames > 0
+                and tc_split_f is not None
+                and c["start_frame"] + 6 < tc_split_f < c["end_frame"] - 6
+            ):
+                c1 = dict(c)
+                c1["end_frame"] = tc_split_f
+                c1["duration_frames"] = tc_split_f - c1["start_frame"]
+                c2 = dict(c)
+                c2["start_frame"] = tc_split_f
+                c2["duration_frames"] = c2["end_frame"] - tc_split_f
+                c2["index"] = -1  # markers stay on first half
+                spine_clips.append(c1)
+                spine_clips.append(c2)
+            else:
+                spine_clips.append(c)
+
+        # Pick the exact intro clip index after which the silent Title Card Break belongs
+        tc_insert_after_idx: Optional[int] = None
+        if tc_visual and tc_gap_frames > 0 and tc_split_f is not None and spine_clips:
+            cands = [idx for idx, c in enumerate(spine_clips) if c["end_frame"] <= tc_split_f + int(0.6 * fps)]
+            if cands:
+                tc_insert_after_idx = cands[-1]
 
         def _insert_v2_gap(vs: int, ve: int, vlbl: str, vnote: str):
             nonlocal tl_cursor
@@ -1761,7 +1934,7 @@ def export_fcpxml(
             alt_clip = ET.SubElement(
                 gap_el, "asset-clip",
                 lane="1",
-                name=f"{stem} [Alt Take]",
+                name=f"{stem} [{vlbl[:24]}]",
                 ref="r2",
                 offset="0s",
                 start=_fcpx_time(vs, fps_num, fps_den),
@@ -1778,7 +1951,8 @@ def export_fcpxml(
             )
             tl_cursor += vdur
 
-        for c in timeline["clips"]:
+        tc_placed_via_break = False
+        for c_idx, c in enumerate(spine_clips):
             while pending_v2 and pending_v2[0][1] <= c["start_frame"] + int(0.5 * fps):
                 vs, ve, vlbl, vnote = pending_v2.pop(0)
                 _insert_v2_gap(vs, ve, vlbl, vnote)
@@ -1803,12 +1977,53 @@ def export_fcpxml(
             clip_els.append((c, clip_el, tl_cursor))
             tl_cursor += c["duration_frames"]
 
+            # Bake in the silent audio break right after the intro transition sentence + anchor Title Card!
+            if tc_insert_after_idx is not None and c_idx == tc_insert_after_idx and tc_visual is not None:
+                gap_el = ET.SubElement(
+                    spine, "gap",
+                    name="Title Card Break (No Audio)",
+                    offset=_fcpx_time(tl_cursor, fps_num, fps_den),
+                    start="0s",
+                    duration=_fcpx_time(tc_gap_frames, fps_num, fps_den),
+                )
+                abs_tc = os.path.abspath(tc_visual["file_path"])
+                aid_tc, is_vid_tc = img_asset_ids[abs_tc]
+                lead_in_f = min(
+                    int(round(1.35 * fps)),
+                    max(0, tc_dur_f - tc_gap_frames),
+                    max(0, c["duration_frames"] - 2),
+                )
+                if lead_in_f > 0:
+                    tc_anchor_el = clip_el
+                    tc_child_off = c["end_frame"] - lead_in_f
+                else:
+                    tc_anchor_el = gap_el
+                    tc_child_off = 0
+                tc_attrs = {
+                    "name": Path(abs_tc).stem,
+                    "ref": aid_tc,
+                    "lane": vis_lane,
+                    "offset": _fcpx_time(tc_child_off, fps_num, fps_den),
+                    "start": "0s",
+                    "duration": _fcpx_time(max(tc_gap_frames, tc_dur_f), fps_num, fps_den),
+                }
+                if is_vid_tc:
+                    tc_attrs["tcFormat"] = "NDF"
+                ET.SubElement(tc_anchor_el, "asset-clip" if is_vid_tc else "video", **tc_attrs)
+                tl_cursor += tc_gap_frames
+                tc_placed_via_break = True
+
         for vs, ve, vlbl, vnote in pending_v2:
             _insert_v2_gap(vs, ve, vlbl, vnote)
 
-        # Map each visual aid onto V2 (or V3 if deferred V2 takes exist) in post-cut coordinates
+        # Keep exact sequence duration matching the built spine
+        sequence.set("duration", _fcpx_time(max(1, tl_cursor), fps_num, fps_den))
+
+        # Map remaining visual aids onto V3 (or V2 if single-track) in post-cut coordinates
         mapped_vis = []
         for v in sorted(active_visuals, key=lambda x: x["start_sec"]):
+            if tc_placed_via_break and v is tc_visual:
+                continue
             vf_s = _quantize_frame(float(v["start_sec"]), fps_num, fps_den)
             vf_e = _quantize_frame(float(v["end_sec"]), fps_num, fps_den)
             dur_f = max(int(round(1.5 * fps)), vf_e - vf_s)
@@ -1820,8 +2035,8 @@ def export_fcpxml(
             hc, h_el, h_tl_off = host
             clamped_src = max(hc["start_frame"], min(hc["end_frame"] - 1, vf_s))
             tl_pos = h_tl_off + (clamped_src - hc["start_frame"])
-            # When deferred V2 gaps exist, clamp visual duration strictly within its host clip so gaps never bridge!
-            max_dur = (hc["end_frame"] - clamped_src) if v2_deferred_spans else max(1, tl_cursor - tl_pos)
+            # When V2 gaps exist, clamp visual duration strictly within its host clip so gaps never bridge!
+            max_dur = (hc["end_frame"] - clamped_src) if (v2_deferred_spans or is_prevet_mt) else max(1, tl_cursor - tl_pos)
             mapped_vis.append({
                 "v": v, "hc": hc, "h_el": h_el,
                 "tl_pos": tl_pos,
@@ -1982,7 +2197,7 @@ def extract_prevet_data(
     # Helper: strict definition of a genuine competing Take (not gibberish / mid-word cutoff)
     def _is_real_take_text(txt: str, dur: float) -> bool:
         s = (txt or "").strip()
-        if not s or dur < 1.5:
+        if not s or dur < 2.0:
             return False
         # Reject mid-word cutoffs ("He wrote in an -", "IT'S -") and trailing ellipses ("And this is like...")
         if s.endswith(("-", "–", "—", "...", "…")):
@@ -1991,6 +2206,12 @@ def extract_prevet_data(
         # Must have at least 5 spoken words and >=2 non-stopword content words
         content_w = [t for t in toks if t not in STOPWORDS and len(t) >= 2]
         return len(toks) >= 5 and len(content_w) >= 2
+
+    def _has_comparable_length(dur_a: float, dur_b: float) -> bool:
+        """Competing takes must be relatively similar in length (shorter >= 45% of longer)."""
+        hi = max(dur_a, dur_b, 0.1)
+        lo = min(dur_a, dur_b)
+        return (lo / hi) >= 0.45
 
     def _ordered_word_overlap(txt_a: str, txt_b: str) -> tuple[int, int]:
         """Return (ordered_matching_words, ordered_matching_content_words) between two spoken takes."""
@@ -2027,7 +2248,7 @@ def extract_prevet_data(
                 return True
         return False
 
-    # 1. Dead Space & Noise Gaps (pure silence >= min_sil between consecutive kept units)
+    # 1. Dead Space Gaps (ONLY genuinely silent stretches >= min_sil between consecutive kept units — NEVER loud speech!)
     dead_spaces = []
     for i in range(len(units) - 1):
         a, b = units[i], units[i + 1]
@@ -2036,14 +2257,22 @@ def extract_prevet_data(
             gap_e = float(b["start"])
             gap_dur = gap_e - gap_s
             if gap_dur >= min_sil:
-                wave, has_spike, spike_sec, peak_db = _sample_wave(gap_s, gap_e, 48)
+                q_dur, q_s, q_e = _longest_quiet_span(db, gap_s, gap_e, thresh_db)
+                if q_dur < min_sil:
+                    # Audio inside this transcript gap is actually talking (Whisper timestamp drift) — skip!
+                    continue
+                # Tighten display span to the actual silent window so waveforms aren't cluttered with adjacent talking
+                ds_s = max(gap_s, q_s)
+                ds_e = min(gap_e, q_e)
+                ds_dur = max(q_dur, ds_e - ds_s)
+                wave, has_spike, spike_sec, peak_db = _sample_wave(ds_s, ds_e, 48)
                 dead_spaces.append({
                     "id": f"s{len(dead_spaces) + 1}",
                     "kind": "silence",
                     "unit_ids": [],
-                    "start": round(gap_s, 3),
-                    "end": round(gap_e, 3),
-                    "dur": round(gap_dur, 2),
+                    "start": round(ds_s, 3),
+                    "end": round(ds_e, 3),
+                    "dur": round(ds_dur, 2),
                     "has_spike": has_spike,
                     "spike_sec": spike_sec,
                     "peak_db": peak_db,
@@ -2193,8 +2422,13 @@ def extract_prevet_data(
                 attempt_groups.append([cu])
 
         # Filter strictly to QUALIFYING competing takes:
-        #   - Must be a real spoken delivery (>=5 words, >=1.5s, NOT cut off mid-word / gibberish)
-        #   - Must share >=4 words in order (or same script sentence) with the winning take or another take!
+        #   - Must be a real spoken delivery (>=5 words, >=2.0s, NOT cut off mid-word / gibberish)
+        #   - Must share >=4 words in order (or same script sentence) with the winning take or another take
+        #   - Must have comparable duration (shorter >= 45% of longer — never pair a 1-2s stumble with a 10s take!)
+        win_txt_ref = " ".join(u["text"] for u in win_grp).strip() if win_grp else ""
+        win_dur_ref = max(0.1, float(win_grp[-1]["end"]) - float(win_grp[0]["start"])) if win_grp else 0.0
+        win_is_real = bool(win_grp and _is_real_take_text(win_txt_ref, win_dur_ref))
+
         qualifying_attempts: list[list[dict]] = []
         stumble_units: list[dict] = []
 
@@ -2202,9 +2436,16 @@ def extract_prevet_data(
             g_txt = " ".join(u["text"] for u in grp).strip()
             g_dur = max(0.1, float(grp[-1]["end"]) - float(grp[0]["start"]))
             is_real = _is_real_take_text(g_txt, g_dur)
-            matches_win = bool(win_grp and _shares_take_intent(grp, win_grp))
+            matches_win = bool(
+                win_is_real
+                and _shares_take_intent(grp, win_grp)
+                and _has_comparable_length(g_dur, win_dur_ref)
+            )
             matches_peer = any(
-                other is not grp and _shares_take_intent(grp, other)
+                other is not grp
+                and _is_real_take_text(" ".join(u["text"] for u in other).strip(), max(0.1, float(other[-1]["end"]) - float(other[0]["start"])))
+                and _shares_take_intent(grp, other)
+                and _has_comparable_length(g_dur, max(0.1, float(other[-1]["end"]) - float(other[0]["start"])))
                 for other in attempt_groups
             )
             if is_real and (matches_win or matches_peer):
@@ -2212,34 +2453,13 @@ def extract_prevet_data(
             else:
                 stumble_units.extend(grp)
 
-        # Route non-qualifying short gibberish / mid-word stumbles to Step 1 (Dead Space & Noise) or auto_stumbles
+        # Track auto-cut stumbles for stats (kept safely on V2 in Multi-Track export, NOT polluting Step 1 Dead Space!)
         if stumble_units:
             st_s = float(stumble_units[0]["start"])
             st_e = float(stumble_units[-1]["end"])
             st_dur = max(0.1, st_e - st_s)
             auto_stumble_count += len(stumble_units)
             auto_stumble_sec += st_dur
-            # Only surface a stumble block in Step 1 Dead Space if there's NO qualifying multi-take card at this spot
-            # (so the user sees its waveform spike in Step 1 if they ever want to inspect/keep it!)
-            if not qualifying_attempts and st_dur >= 0.7:
-                wave, _, spike_sec, peak_db = _sample_wave(st_s, st_e, 48)
-                st_txt = " ".join(u["text"] for u in stumble_units).strip()[:50]
-                dead_spaces.append({
-                    "id": f"s{len(dead_spaces) + 1}",
-                    "kind": "stumble",
-                    "unit_ids": [u["uid"] for u in stumble_units],
-                    "start": round(st_s, 3),
-                    "end": round(st_e, 3),
-                    "dur": round(st_dur, 2),
-                    "has_spike": True,
-                    "spike_sec": spike_sec,
-                    "peak_db": peak_db,
-                    "action": "delete",
-                    "wave": wave,
-                    "label": f'Stumble: "{st_txt}"',
-                    "before_text": "",
-                    "after_text": "",
-                })
 
         if not qualifying_attempts:
             continue
@@ -2264,10 +2484,8 @@ def extract_prevet_data(
                 "checked": False,
             })
 
-        if win_grp:
-            win_dur = round(max(0.1, float(win_grp[-1]["end"]) - float(win_grp[0]["start"])), 1)
-            win_txt = " ".join(u["text"] for u in win_grp).strip()
-            is_valid_rec = (win_dur >= 1.2 or len(win_txt.split()) >= 4)
+        if win_is_real and any(_has_comparable_length(t["dur"], win_dur_ref) for t in takes):
+            win_dur = round(win_dur_ref, 1)
             takes.append({
                 "id": f"t{len(takes) + 1}",
                 "label": f"Take {len(takes) + 1}",
@@ -2275,15 +2493,11 @@ def extract_prevet_data(
                 "start": round(float(win_grp[0]["start"]), 3),
                 "end": round(float(win_grp[-1]["end"]), 3),
                 "dur": win_dur,
-                "text": win_txt[:220],
+                "text": win_txt_ref[:220],
                 "is_last": True,
-                "is_recommended": is_valid_rec,
-                "checked": is_valid_rec,
+                "is_recommended": True,
+                "checked": True,
             })
-            if not is_valid_rec and len(takes) >= 2:
-                best_idx = max(range(len(takes) - 1), key=lambda k: takes[k]["dur"])
-                takes[best_idx]["is_recommended"] = True
-                takes[best_idx]["checked"] = True
         else:
             takes[-1]["is_last"] = True
             takes[-1]["is_recommended"] = True

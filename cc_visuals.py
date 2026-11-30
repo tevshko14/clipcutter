@@ -628,8 +628,12 @@ def align_visuals_to_roughcut(
         hit = _find_signature_title_unit(kept_units, phrases=tc_phrases)
         if hit:
             sig_u, matched_phrase, t_trigger = hit
-            dur_s = float(title_asset.get("duration_sec") or 4.5)
-            t0 = round(max(0.0, t_trigger), 3)
+            dur_s = float(title_asset.get("duration_sec") or 3.0)
+            gap_s = float(tc_cfg.get("gap_sec") if tc_cfg.get("gap_sec") is not None else 1.5)
+            split_s = round(float(sig_u["end"]), 3)
+            # Overlap the tail of the intro phrase slightly (~1.3s), then span across the silent audio break
+            lead_in_s = min(1.35, max(0.0, dur_s - gap_s))
+            t0 = round(max(0.0, split_s - lead_in_s), 3)
             t1 = round(min(duration, t0 + dur_s), 3)
             pl = {
                 "id": uuid.uuid4().hex[:8],
@@ -644,7 +648,9 @@ def align_visuals_to_roughcut(
                 "end_uid": sig_u["uid"],
                 "start_sec": t0,
                 "end_sec": t1,
-                "duration_sec": round(t1 - t0, 2),
+                "split_sec": split_s,
+                "gap_sec": round(max(0.0, gap_s), 2),
+                "duration_sec": round(dur_s, 2),
                 "cue_text": f'Auto-matched "{matched_phrase}"',
                 "matched_text": sig_u["text"][:110],
                 "note": title_note,

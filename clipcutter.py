@@ -770,6 +770,11 @@ def api_update_config():
             config["title_card_duration"] = round(max(1.0, min(30.0, float(data["title_card_duration"]))), 2)
         except (TypeError, ValueError):
             pass
+    if "title_card_gap_sec" in data:
+        try:
+            config["title_card_gap_sec"] = round(max(0.0, min(5.0, float(data["title_card_gap_sec"]))), 2)
+        except (TypeError, ValueError):
+            pass
     if "title_card_phrases" in data:
         phrases = (data["title_card_phrases"] or "").strip()
         config["title_card_phrases"] = phrases
@@ -1983,7 +1988,8 @@ def roughcut_process(job_id: str):
 
         title_card_cfg = {
             "path": (cfg.get("title_card_path") or "").strip(),
-            "duration_sec": float(cfg.get("title_card_duration") or 4.5),
+            "duration_sec": float(cfg.get("title_card_duration") or 3.0),
+            "gap_sec": float(cfg.get("title_card_gap_sec") if cfg.get("title_card_gap_sec") is not None else 1.5),
             "phrases": (cfg.get("title_card_phrases") or "").strip(),
         }
         has_title_card = bool(title_card_cfg["path"] and os.path.isfile(title_card_cfg["path"]))
@@ -2441,13 +2447,81 @@ def api_roughcut_prevet_update(job_id):
     return jsonify({"ok": True, "prevet": prevet, "timeline": timeline, "units": units})
 
 
+def _open_in_davinci_resolve(fcpxml_path: str, srt_path: str = "", reveal_finder: bool = True) -> dict:
+    """Launch/focus DaVinci Resolve on macOS and attempt 0-click API timeline import (Resolve Studio).
+
+    On DaVinci Resolve Studio (with External Scripting -> Local enabled), directly calls
+    mediaPool.ImportTimelineFromFile(fcpxml_path) + ImportMedia([srt_path]).
+    On DaVinci Resolve Free (which disables external Python scripting), launches/focuses Resolve
+    and reveals the exported .fcpxml in Finder so Cmd+Shift+I / drag-import takes 2 seconds.
+    """
+    res = {"opened": False, "auto_imported": False, "timeline_name": "", "message": ""}
+    if platform.system() != "Darwin":
+        return res
+
+    app_path = Path("/Applications/DaVinci Resolve/DaVinci Resolve.app")
+    if app_path.exists():
+        try:
+            subprocess.Popen(["open", "-a", "DaVinci Resolve"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            res["opened"] = True
+        except Exception as e:
+            log.warning("Could not open DaVinci Resolve: %s", e)
+
+    # Attempt Blackmagic DaVinciResolveScript direct import (works automatically on Resolve Studio)
+    dev_mod = Path("/Library/Application Support/Blackmagic Design/DaVinci Resolve/Developer/Scripting/Modules")
+    fusion_lib = Path("/Applications/DaVinci Resolve/DaVinci Resolve.app/Contents/Libraries/Fusion/fusionscript.so")
+    if dev_mod.exists() and fusion_lib.exists():
+        try:
+            os.environ.setdefault("RESOLVE_SCRIPT_API", "/Library/Application Support/Blackmagic Design/DaVinci Resolve/Developer/Scripting")
+            os.environ.setdefault("RESOLVE_SCRIPT_LIB", str(fusion_lib))
+            if str(dev_mod) not in sys.path:
+                sys.path.insert(0, str(dev_mod))
+            import DaVinciResolveScript as dvr  # type: ignore
+            resolve = dvr.scriptapp("Resolve")
+            if resolve:
+                pm = resolve.GetProjectManager()
+                proj = pm.GetCurrentProject() if pm else None
+                mp = proj.GetMediaPool() if proj else None
+                if mp:
+                    tl = mp.ImportTimelineFromFile(
+                        str(fcpxml_path),
+                        {"importSourceClips": True},
+                    )
+                    if tl:
+                        res["auto_imported"] = True
+                        res["timeline_name"] = str(tl.GetName() or "")
+                        if srt_path and os.path.exists(srt_path):
+                            try:
+                                mp.ImportMedia([str(srt_path)])
+                            except Exception:
+                                pass
+                        res["message"] = f"Auto-imported timeline into DaVinci Resolve ({res['timeline_name']})"
+                        return res
+        except Exception as e:
+            log.info("DaVinci Resolve scripting API unavailable (Free edition or no open project): %s", e)
+
+    if reveal_finder and fcpxml_path and os.path.exists(fcpxml_path):
+        try:
+            subprocess.Popen(["open", "-R", str(fcpxml_path)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        except Exception:
+            pass
+
+    if res["opened"]:
+        res["message"] = "Opened DaVinci Resolve & revealed .fcpxml — press Cmd+Shift+I in Resolve to import timeline."
+    else:
+        res["message"] = "Exported .fcpxml — open DaVinci Resolve and press Cmd+Shift+I to import."
+    return res
+
+
 @app.route("/api/roughcut/jobs/<job_id>/export", methods=["POST"])
 def api_roughcut_export(job_id):
-    """Export DaVinci Resolve .fcpxml (prevet, dual_track, or rippled) + synced .srt + color markers .edl."""
+    """Export DaVinci Resolve .fcpxml (prevet_multitrack, prevet, dual_track, or rippled) + synced .srt (+ optional markers .edl)."""
     data = request.json or {}
-    mode = data.get("mode", "prevet")
-    if mode not in ("prevet", "dual_track", "rippled"):
-        mode = "prevet"
+    mode = data.get("mode", "prevet_multitrack")
+    if mode not in ("prevet_multitrack", "prevet", "dual_track", "rippled"):
+        mode = "prevet_multitrack"
+    auto_open_resolve = bool(data.get("auto_open_resolve", True))
+    include_markers_edl = bool(data.get("include_markers_edl", mode == "dual_track"))
 
     with with_db() as conn:
         job = row_to_dict(conn.execute("SELECT * FROM roughcut_jobs WHERE id = ?", (job_id,)).fetchone())
@@ -2471,7 +2545,9 @@ def api_roughcut_export(job_id):
     out_dir = Path(data.get("output_dir") or Path(src_video).parent)
     stem = Path(job["video_path"]).stem
     has_vis = any(v.get("enabled") and v.get("file_path") and os.path.exists(v["file_path"]) for v in placements)
-    if mode == "prevet":
+    if mode == "prevet_multitrack":
+        suffix = "_prevetted_3track.fcpxml"
+    elif mode == "prevet":
         suffix = "_prevetted.fcpxml"
     elif mode == "dual_track":
         suffix = "_roughcut_3track.fcpxml" if has_vis else "_roughcut_2track.fcpxml"
@@ -2479,18 +2555,24 @@ def api_roughcut_export(job_id):
         suffix = "_roughcut.fcpxml"
     fcpxml_path = str(out_dir / f"{stem}{suffix}")
     srt_path = str(out_dir / f"{stem}_roughcut.srt")
-    markers_edl_path = str(out_dir / f"{stem}_roughcut_markers.edl")
+    markers_edl_path = ""
 
     rc.export_fcpxml(
         src_video, video_info, timeline, fcpxml_path,
         mode=mode, units=analysis.get("units", []), visuals=placements, prevet_data=prevet_data,
     )
     rc.export_srt(analysis.get("units", []), timeline, srt_path)
-    rc.export_markers_edl(
-        analysis.get("units", []), timeline, markers_edl_path,
-        mode=("dual_track" if mode == "dual_track" else "rippled"), title=stem[:32],
-    )
+    if include_markers_edl:
+        markers_edl_path = str(out_dir / f"{stem}_roughcut_markers.edl")
+        rc.export_markers_edl(
+            analysis.get("units", []), timeline, markers_edl_path,
+            mode=("dual_track" if mode == "dual_track" else "rippled"), title=stem[:32],
+        )
     _roughcut_update(job_id, fcpxml_path=fcpxml_path, srt_path=srt_path)
+
+    resolve_info = {"opened": False, "auto_imported": False, "timeline_name": "", "message": ""}
+    if auto_open_resolve:
+        resolve_info = _open_in_davinci_resolve(fcpxml_path, srt_path, reveal_finder=True)
 
     return jsonify({
         "ok": True,
@@ -2498,6 +2580,7 @@ def api_roughcut_export(job_id):
         "fcpxml_path": fcpxml_path,
         "srt_path": srt_path,
         "markers_edl_path": markers_edl_path,
+        "resolve": resolve_info,
         "clip_count": timeline.get("clip_count", 0),
         "visual_count": sum(1 for v in placements if v.get("enabled")),
         "kept_duration": timeline.get("kept_duration", 0),
@@ -2570,7 +2653,8 @@ def api_roughcut_reanalyze(job_id):
     package = vis.scan_phase3_package(package_dir) if (package_dir and os.path.isdir(package_dir)) else None
     title_card_cfg = {
         "path": (cfg.get("title_card_path") or "").strip(),
-        "duration_sec": float(cfg.get("title_card_duration") or 4.5),
+        "duration_sec": float(cfg.get("title_card_duration") or 3.0),
+        "gap_sec": float(cfg.get("title_card_gap_sec") if cfg.get("title_card_gap_sec") is not None else 1.5),
         "phrases": (cfg.get("title_card_phrases") or "").strip(),
     }
     has_tc = bool(title_card_cfg["path"] and os.path.isfile(title_card_cfg["path"]))

@@ -2491,6 +2491,17 @@
   .pv-wf-card.playing { border-color: var(--blue); box-shadow: 0 0 0 1px rgba(124,179,255,0.35); }
   .pv-wf-card.has-spike.is-delete { border-color: rgba(245, 166, 35, 0.42); }
   .pv-wf-card.is-keep { border-color: rgba(48, 164, 108, 0.55); background: rgba(48, 164, 108, 0.06); }
+  .pv-kd-seg { display: inline-flex; border-radius: 6px; overflow: hidden; border: 1px solid var(--border); background: rgba(255,255,255,0.03); }
+  .pv-kd-btn {
+    border: none; background: transparent; color: var(--text-dim); font-size: 11px; font-weight: 600;
+    padding: 4px 10px; cursor: pointer; transition: all 0.12s ease;
+  }
+  .pv-kd-btn:hover { color: var(--text); background: rgba(255,255,255,0.05); }
+  .pv-kd-btn.keep.active { background: rgba(48, 164, 108, 0.24); color: #4cc38a; box-shadow: inset 0 0 0 1px rgba(48,164,108,0.55); }
+  .pv-kd-btn.del.active { background: rgba(229, 72, 77, 0.24); color: #ff6b70; box-shadow: inset 0 0 0 1px rgba(229,72,77,0.55); }
+  .pv-status-pill { font-size: 9.5px; font-weight: 700; padding: 1px 6px; border-radius: 4px; letter-spacing: 0.03em; }
+  .pv-status-pill.del { background: rgba(229, 72, 77, 0.16); color: #ff6b70; }
+  .pv-status-pill.keep { background: rgba(48, 164, 108, 0.18); color: #4cc38a; }
   .pv-wf-canvas {
     width: 100%;
     height: 46px;
@@ -2902,10 +2913,14 @@
           </div>
           <div class="hint">Saved permanently. Automatically placed on V3 (or V2 in Rippled mode) whenever you say your intro transition phrase — works with or without a Phase 3 folder.</div>
         </div>
-        <div class="field" style="display:grid;grid-template-columns:130px 1fr;gap:10px;">
+        <div class="field" style="display:grid;grid-template-columns:110px 115px 1fr;gap:10px;">
           <div>
             <label>Duration (sec)</label>
-            <input type="number" id="settingsTitleCardDur" value="4.5" min="1" max="30" step="0.5">
+            <input type="number" id="settingsTitleCardDur" value="3.0" min="1" max="30" step="0.5">
+          </div>
+          <div>
+            <label>Silent gap (sec)</label>
+            <input type="number" id="settingsTitleCardGap" value="1.5" min="0" max="5" step="0.1" title="No-audio break between intro and body where the title card sits">
           </div>
           <div>
             <label>Trigger phrases (comma-separated)</label>
@@ -4800,7 +4815,8 @@ async function openSettings() {
     $('settingsWhisperModel').value = config.whisper_model || 'small';
     $('settingsCookiesBrowser').value = config.youtube_cookies_browser || '';
     if ($('settingsTitleCardPath')) $('settingsTitleCardPath').value = config.title_card_path || '';
-    if ($('settingsTitleCardDur')) $('settingsTitleCardDur').value = config.title_card_duration ?? 4.5;
+    if ($('settingsTitleCardDur')) $('settingsTitleCardDur').value = config.title_card_duration ?? 3.0;
+    if ($('settingsTitleCardGap')) $('settingsTitleCardGap').value = config.title_card_gap_sec ?? 1.5;
     if ($('settingsTitleCardPhrases')) $('settingsTitleCardPhrases').value = config.title_card_phrases || '';
     if ($('settingsLlmProvider')) $('settingsLlmProvider').value = config.llm_editor_provider || 'off';
     if ($('settingsLlmApiKey')) $('settingsLlmApiKey').value = config.llm_editor_api_key || '';
@@ -4820,7 +4836,8 @@ async function saveSettings() {
       whisper_model: $('settingsWhisperModel').value,
       youtube_cookies_browser: $('settingsCookiesBrowser').value,
       title_card_path: ($('settingsTitleCardPath')?.value || '').trim(),
-      title_card_duration: parseFloat($('settingsTitleCardDur')?.value) || 4.5,
+      title_card_duration: parseFloat($('settingsTitleCardDur')?.value) || 3.0,
+      title_card_gap_sec: $('settingsTitleCardGap') ? parseFloat($('settingsTitleCardGap').value) : 1.5,
       title_card_phrases: ($('settingsTitleCardPhrases')?.value || '').trim(),
       llm_editor_provider: $('settingsLlmProvider')?.value || 'off',
       llm_editor_api_key: ($('settingsLlmApiKey')?.value || '').trim(),
@@ -6086,9 +6103,10 @@ function pvRenderStep1() {
         </div>
         <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
           <button class="btn-ghost btn-sm" onclick="pvPlaySilence('${active.id}', 0)" style="flex:0 0 auto;">&#9654; Play Video + Audio</button>
-          <button class="btn-ghost btn-sm" onclick="pvToggleSilence('${active.id}')" style="flex:0 0 auto;${active.action === 'keep' ? 'border-color:rgba(48,164,108,0.5);color:var(--green);' : 'border-color:rgba(229,72,77,0.45);color:var(--accent-bright);'}">
-            ${active.action === 'delete' ? '&#10005; Delete Gap (Click to Keep)' : '&#10003; Keeping Gap (Click to Delete)'}
-          </button>
+          <div class="pv-kd-seg" role="group" aria-label="Keep or Delete active gap">
+            <button class="pv-kd-btn keep ${active.action === 'keep' ? 'active' : ''}" onclick="pvSetSilenceAction('${active.id}', 'keep')">&#10003; Keep</button>
+            <button class="pv-kd-btn del ${active.action === 'delete' ? 'active' : ''}" onclick="pvSetSilenceAction('${active.id}', 'delete')">&#10005; Delete</button>
+          </div>
         </div>
       </div>
 
@@ -6126,22 +6144,21 @@ function pvRenderStep1() {
         <div class="pv-wf-card ${s.action === 'delete' ? 'is-delete' : 'is-keep'} ${s.has_spike ? 'has-spike' : ''} ${pvActiveSilId === s.id ? 'playing' : ''}" id="pvCard-${s.id}">
           <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;">
             <span style="font-family:var(--mono);font-size:11px;font-weight:600;color:var(--text);">${rcFmtTime(s.start)} <span style="color:var(--text-dim);font-weight:400;">&middot; ${s.dur.toFixed(1)}s</span></span>
-            ${s.kind === 'stumble'
-              ? '<span style="font-size:9.5px;font-weight:700;padding:1px 6px;border-radius:4px;background:rgba(245,166,35,0.16);color:#f5b942;">STUMBLE</span>'
-              : (s.has_spike
-                ? '<span style="font-size:9.5px;font-weight:700;padding:1px 6px;border-radius:4px;background:rgba(245,166,35,0.16);color:#f5b942;">SPIKE</span>'
-                : '<span style="font-size:9.5px;color:var(--text-dimmer);">FLAT</span>')}
+            <div style="display:flex;align-items:center;gap:4px;">
+              ${s.has_spike
+                ? '<span style="font-size:9.5px;font-weight:700;padding:1px 5px;border-radius:4px;background:rgba(245,166,35,0.16);color:#f5b942;">SPIKE</span>'
+                : '<span style="font-size:9.5px;color:var(--text-dimmer);">FLAT</span>'}
+              <span class="pv-status-pill ${s.action === 'keep' ? 'keep' : 'del'}">${s.action === 'keep' ? 'KEEPING' : 'WILL DELETE'}</span>
+            </div>
           </div>
-          ${s.label && s.kind === 'stumble' ? `<div style="font-size:10.5px;color:var(--text-dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;" title="${esc(s.label)}">${esc(s.label)}</div>` : ''}
           <canvas id="pvwf-${s.id}" class="pv-wf-canvas" onclick="pvOnWaveClick('${s.id}', event)"
                   title="Click anywhere on waveform to play audio &amp; video from that spot"></canvas>
           <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;">
             <button class="rc-mini-btn" onclick="pvPlaySilence('${s.id}', 0)">&#9654; Play</button>
-            <button class="rc-mini-btn ${s.action === 'keep' ? 'restore' : ''}"
-                    style="${s.action === 'delete' ? 'border-color:rgba(229,72,77,0.4);color:var(--accent-bright);background:rgba(229,72,77,0.1);' : ''}"
-                    onclick="pvToggleSilence('${s.id}')">
-              ${s.action === 'delete' ? '&#10005; Delete' : '&#10003; Keep'}
-            </button>
+            <div class="pv-kd-seg" role="group" aria-label="Keep or Delete gap">
+              <button class="pv-kd-btn keep ${s.action === 'keep' ? 'active' : ''}" onclick="pvSetSilenceAction('${s.id}', 'keep')">Keep</button>
+              <button class="pv-kd-btn del ${s.action === 'delete' ? 'active' : ''}" onclick="pvSetSilenceAction('${s.id}', 'delete')">Delete</button>
+            </div>
           </div>
         </div>
       `).join('')}
@@ -6228,6 +6245,23 @@ function pvPlaySilence(silId, frac = 0) {
   const target = wStart + frac * Math.max(0.1, wEnd - wStart);
   pvSeekAndPlay(v, target, wEnd, 1.0, true);
   pvDrawAllWaveforms();
+}
+
+async function pvSetSilenceAction(silId, silAction) {
+  if (!rcCurrentJobId) return;
+  const pv = rcCurrentJob && rcCurrentJob.prevet;
+  const cur = pv && (pv.dead_spaces || []).find(s => s.id === silId);
+  if (cur && cur.action === silAction) return;
+  const d = await api('PUT', `/api/roughcut/jobs/${rcCurrentJobId}/prevet`, {
+    action: 'silence_toggle',
+    id: silId,
+    sil_action: silAction,
+  });
+  if (d.error) { toast(d.error); return; }
+  rcCurrentJob.prevet = d.prevet;
+  rcCurrentJob.timeline = d.timeline;
+  rcCurrentJob.units = d.units;
+  rcRenderStudio(rcCurrentJob);
 }
 
 async function pvToggleSilence(silId) {
@@ -6561,6 +6595,11 @@ function pvBackStack() {
 
 // ── Step 3: Completion & Clean Export Summary ──
 
+let pvExportMode = 'prevet_multitrack';
+let pvAutoOpenResolve = true;
+let pvExportMarkersEdl = false;
+let pvLastResolveMsg = '';
+
 function pvRenderStep3() {
   const pv = rcCurrentJob.prevet || {};
   const tl = rcCurrentJob.timeline || {};
@@ -6582,19 +6621,21 @@ function pvRenderStep3() {
     }
   });
 
+  const isMT = (pvExportMode === 'prevet_multitrack');
   const visList = (rcCurrentJob.visuals && rcCurrentJob.visuals.placements) || [];
   const enVisCnt = visList.filter(v => v.enabled).length;
+  const hasTitleCard = visList.some(v => v.enabled && v.kind === 'title_card');
   const hasExport = !!rcCurrentJob.fcpxml_path;
   const expFname = hasExport ? rcCurrentJob.fcpxml_path.split('/').pop() : '';
   const safePath = hasExport ? rcCurrentJob.fcpxml_path.replace(/'/g, "\\'") : '';
 
   return `
-    <div style="max-width:780px;width:100%;margin:16px auto;display:flex;flex-direction:column;gap:18px;">
+    <div style="max-width:780px;width:100%;margin:16px auto;display:flex;flex-direction:column;gap:16px;">
       <div style="text-align:center;">
         <div style="width:46px;height:46px;border-radius:999px;background:rgba(48,164,108,0.16);border:1px solid rgba(48,164,108,0.4);color:var(--green);font-size:20px;font-weight:700;display:inline-flex;align-items:center;justify-content:center;">&#10003;</div>
-        <div style="font-size:20px;font-weight:600;color:var(--text);margin-top:10px;">Pre-Vet Complete — Ready to Export to DaVinci Resolve</div>
+        <div style="font-size:20px;font-weight:600;color:var(--text);margin-top:10px;">Pre-Vet Complete — Ready for DaVinci Resolve</div>
         <div style="font-size:12.5px;color:var(--text-dim);margin-top:6px;">
-          Rejected dead space and unused takes are stripped before export — only clean footage${v2Spots ? ` + ${v2Spots} deferred spot(s) on V2` : ''}${enVisCnt ? ` + ${enVisCnt} timed visuals` : ''} will land in Resolve.
+          Rejected dead space and unused takes are stripped before export.${hasTitleCard ? ' Auto Title Card includes a silent audio break between intro &amp; body.' : ''}
         </div>
       </div>
 
@@ -6612,7 +6653,7 @@ function pvRenderStep3() {
         <div class="pv-stat-card">
           <div style="font-family:var(--mono);font-size:22px;font-weight:700;color:var(--green);">${keptTakes}</div>
           <div style="font-size:11.5px;font-weight:600;color:var(--text);margin-top:4px;">Winning Takes Kept</div>
-          <div style="font-size:10.5px;color:var(--text-dim);margin-top:2px;">${v2Spots === 0 ? 'Zero clutter on V2!' : `${v2Spots} deferred to V2`}</div>
+          <div style="font-size:10.5px;color:var(--text-dim);margin-top:2px;">${v2Spots === 0 ? (isMT ? 'Unreviewed cuts safe on V2' : 'Single-track clean V1') : `${v2Spots} deferred to V2`}</div>
         </div>
         <div class="pv-stat-card">
           <div style="font-family:var(--mono);font-size:22px;font-weight:700;color:var(--blue);">${rcFmtTime(tl.kept_duration)}</div>
@@ -6621,26 +6662,44 @@ function pvRenderStep3() {
         </div>
       </div>
 
-      <div class="pv-panel" style="display:flex;flex-direction:column;gap:8px;font-size:12px;">
-        <div style="font-weight:600;color:var(--text);margin-bottom:2px;">DaVinci Resolve Timeline Breakdown</div>
+      <div class="pv-panel" style="display:flex;flex-direction:column;gap:10px;font-size:12px;">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
+          <div style="font-weight:600;color:var(--text);">DaVinci Resolve Track Layout</div>
+          <div class="rc-seg">
+            <button class="${isMT ? 'active' : ''}" onclick="pvExportMode='prevet_multitrack';pvRenderStage();">Multi-Track (V1 / V2 / V3)</button>
+            <button class="${!isMT ? 'active' : ''}" onclick="pvExportMode='prevet';pvRenderStage();">Single-Track Clean</button>
+          </div>
+        </div>
         <div style="display:flex;justify-content:space-between;gap:12px;padding-bottom:6px;border-bottom:1px solid var(--border);">
           <span style="font-family:var(--mono);color:var(--green);font-weight:600;">V1 / A1</span>
-          <span style="color:var(--text-dim);">Approved clean speech + ${keptTakes} selected takes (${tl.clip_count || 0} clips)</span>
+          <span style="color:var(--text-dim);">Approved speech + ${keptTakes} selected takes (${tl.clip_count || 0} clips)${hasTitleCard ? ' + silent Title Card break' : ''}</span>
         </div>
         <div style="display:flex;justify-content:space-between;gap:12px;padding-bottom:6px;border-bottom:1px solid var(--border);">
           <span style="font-family:var(--mono);color:#f5b942;font-weight:600;">V2 / A2</span>
-          <span style="color:var(--text-dim);">${v2Spots === 0 ? 'Empty — zero V2 clutter to clean up!' : `${v2Spots} deferred take cluster(s) sent to V2`}</span>
+          <span style="color:var(--text-dim);">${isMT
+            ? `Unreviewed auto-cut safety net${v2Spots ? ` + ${v2Spots} deferred take(s)` : ''} (rejected Pre-Vet items stripped!)`
+            : (v2Spots === 0 ? 'Empty — single-track rippled timeline' : `${v2Spots} deferred take cluster(s) sent to V2`)}</span>
         </div>
         <div style="display:flex;justify-content:space-between;gap:12px;">
-          <span style="font-family:var(--mono);color:var(--blue);font-weight:600;">${v2Spots === 0 ? 'V2' : 'V3'}</span>
-          <span style="color:var(--text-dim);">${enVisCnt ? `${enVisCnt} timed visual aid(s) + Auto Title Card (0 bridged gaps)` : 'No visual aids attached'}</span>
+          <span style="font-family:var(--mono);color:var(--blue);font-weight:600;">${(isMT || v2Spots > 0) ? 'V3' : 'V2'}</span>
+          <span style="color:var(--text-dim);">${enVisCnt ? `${enVisCnt} timed visual aid(s)${hasTitleCard ? ' + Auto Title Card' : ''} (0 bridged gaps)` : 'No visual aids attached'}</span>
+        </div>
+        <div style="display:flex;gap:18px;flex-wrap:wrap;padding-top:8px;border-top:1px solid var(--border);color:var(--text-dim);font-size:11.5px;">
+          <label style="display:inline-flex;align-items:center;gap:6px;cursor:pointer;">
+            <input type="checkbox" ${pvAutoOpenResolve ? 'checked' : ''} onchange="pvAutoOpenResolve=this.checked;">
+            <span>Auto-open DaVinci Resolve on export (auto-imports on Studio)</span>
+          </label>
+          <label style="display:inline-flex;align-items:center;gap:6px;cursor:pointer;" title="Optional: .fcpxml already includes timeline markers; only needed if you want Resolve Red/Yellow/Purple marker colors">
+            <input type="checkbox" ${pvExportMarkersEdl ? 'checked' : ''} onchange="pvExportMarkersEdl=this.checked;">
+            <span>Also export color markers (.edl)</span>
+          </label>
         </div>
       </div>
 
       ${hasExport ? `
         <div class="rc-export-card">
           <div style="min-width:0;">
-            <div style="color:var(--green);font-weight:600;">Exported &amp; Ready for DaVinci Resolve</div>
+            <div style="color:var(--green);font-weight:600;">${esc(pvLastResolveMsg || 'Exported & Ready for DaVinci Resolve')}</div>
             <div style="font-family:var(--mono);font-size:11px;color:var(--text-dim);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(expFname)}</div>
           </div>
           <button class="btn-ghost btn-sm" onclick="snipcutRevealFile('${safePath}')" style="flex:0 0 auto;padding:5px 12px;">Reveal in Finder</button>
@@ -6653,7 +6712,7 @@ function pvRenderStep3() {
           <button class="btn-ghost btn-sm" onclick="rcSetStudioMode('studio', 'visuals')" style="flex:0 0 auto;">Edit Visuals (${enVisCnt})</button>
         </div>
         <button class="btn-primary" id="pvExportBtn" onclick="pvExportPrevet()" style="flex:0 0 auto;padding:10px 22px;font-size:13.5px;">
-          Export Clean Timeline to Resolve (.fcpxml + .srt)
+          ${isMT ? 'Export Multi-Track Timeline to Resolve' : 'Export Clean Timeline to Resolve'} (.fcpxml + .srt)
         </button>
       </div>
     </div>`;
@@ -6662,18 +6721,26 @@ function pvRenderStep3() {
 async function pvExportPrevet() {
   if (!rcCurrentJobId) return;
   const btn = $('pvExportBtn');
-  if (btn) { btn.disabled = true; btn.textContent = 'Exporting…'; }
+  if (btn) { btn.disabled = true; btn.textContent = 'Exporting & Opening Resolve…'; }
   try {
-    const d = await api('POST', `/api/roughcut/jobs/${rcCurrentJobId}/export`, { mode: 'prevet' });
+    const d = await api('POST', `/api/roughcut/jobs/${rcCurrentJobId}/export`, {
+      mode: pvExportMode,
+      auto_open_resolve: pvAutoOpenResolve,
+      include_markers_edl: pvExportMarkersEdl,
+    });
     if (d.error) { toast(d.error); return; }
     rcCurrentJob.fcpxml_path = d.fcpxml_path;
     rcCurrentJob.srt_path = d.srt_path;
+    pvLastResolveMsg = (d.resolve && d.resolve.message) ? d.resolve.message : 'Exported & Ready for DaVinci Resolve';
     pvRenderStage();
-    toast('Exported Pre-Vetted Clean Timeline (.fcpxml + .srt + markers .edl)');
+    toast(pvLastResolveMsg);
   } catch(e) {
     toast('Export failed');
   } finally {
-    if (btn) { btn.disabled = false; btn.textContent = 'Export Clean Timeline to Resolve (.fcpxml + .srt)'; }
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = (pvExportMode === 'prevet_multitrack' ? 'Export Multi-Track Timeline to Resolve' : 'Export Clean Timeline to Resolve') + ' (.fcpxml + .srt)';
+    }
   }
 }
 
