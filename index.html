@@ -2661,15 +2661,125 @@
     border-radius: 5px;
   }
 
-  /* ── Producer Studio (1-Prompt Voice -> Angles -> Auto PDF+Slides -> Rough Cut -> Publish) ── */
+  /* ── Producer Studio (Linear Obsidian — Scoped & Consistent) ── */
+  #view-producer .btn-primary,
+  #view-producer .btn-ghost {
+    flex: 0 0 auto;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    white-space: nowrap;
+    padding: 8px 14px;
+    font-size: 12.5px;
+    line-height: 1;
+    border-radius: 8px;
+  }
+  #view-producer .btn-sm {
+    padding: 7px 11px;
+    font-size: 12px;
+  }
+  #view-producer input[type="checkbox"] {
+    appearance: none;
+    -webkit-appearance: none;
+    width: 15px;
+    height: 15px;
+    padding: 0;
+    margin: 0;
+    border: 1.5px solid var(--border-hover);
+    border-radius: 4px;
+    box-shadow: none;
+    background: var(--input-bg);
+    cursor: pointer;
+    flex-shrink: 0;
+    position: relative;
+    transition: background 0.12s, border-color 0.12s;
+  }
+  #view-producer input[type="checkbox"]:checked {
+    background: var(--accent);
+    border-color: var(--accent);
+  }
+  #view-producer input[type="checkbox"]:checked::after {
+    content: "";
+    position: absolute;
+    left: 4px;
+    top: 1px;
+    width: 4px;
+    height: 8px;
+    border: solid #fff;
+    border-width: 0 1.8px 1.8px 0;
+    transform: rotate(42deg);
+  }
+  .prod-icon-btn {
+    flex: 0 0 auto;
+    width: 30px;
+    height: 30px;
+    padding: 0;
+    border-radius: 7px;
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    color: var(--text-dim);
+    display: inline-grid;
+    place-items: center;
+    cursor: pointer;
+    transition: background 0.13s, border-color 0.13s, color 0.13s;
+  }
+  .prod-icon-btn:hover {
+    background: var(--surface-3);
+    border-color: var(--border-hover);
+    color: var(--text);
+  }
+  .prod-icon-btn.sm {
+    width: 26px;
+    height: 26px;
+    border-radius: 6px;
+  }
+  .prod-icon-btn.danger:hover {
+    background: var(--red-dim);
+    border-color: var(--red-border);
+    color: var(--red);
+  }
   .prod-head {
     display: flex;
     justify-content: space-between;
-    align-items: flex-start;
+    align-items: center;
     gap: 16px;
     margin-bottom: 18px;
     flex-wrap: wrap;
   }
+  .prod-head-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+  .prod-section-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    margin: 22px 0 11px;
+    padding-bottom: 8px;
+    border-bottom: 1px solid var(--border);
+  }
+  .prod-section-title {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 11.5px;
+    font-weight: 600;
+    letter-spacing: 0.07em;
+    text-transform: uppercase;
+    color: var(--text-dim);
+  }
+  .prod-section-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--yellow);
+    flex-shrink: 0;
+  }
+  .prod-section-dot.published { background: var(--green); }
   .prod-card {
     background: var(--surface);
     border: 1px solid var(--border);
@@ -2679,31 +2789,31 @@
   }
   .prod-pitch-box {
     width: 100%;
-    min-height: 128px;
+    min-height: 124px;
     resize: vertical;
     background: var(--input-bg);
     border: 1px solid var(--border);
-    border-radius: 10px;
+    border-radius: 9px;
     color: var(--text);
     font-family: var(--sans);
-    font-size: 14px;
+    font-size: 13.5px;
     line-height: 1.55;
-    padding: 14px 16px;
+    padding: 13px 15px;
     outline: none;
     transition: border-color 0.15s;
   }
-  .prod-pitch-box:focus { border-color: var(--accent); }
+  .prod-pitch-box:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-glow); }
   .prod-stepper {
     display: grid;
     grid-template-columns: repeat(4, 1fr);
     gap: 8px;
-    margin-bottom: 18px;
+    margin-bottom: 16px;
   }
   .prod-step {
     background: var(--surface);
     border: 1px solid var(--border);
     border-radius: 9px;
-    padding: 10px 13px;
+    padding: 10px 12px;
     cursor: pointer;
     text-align: left;
     transition: border-color 0.14s, background 0.14s;
@@ -2741,24 +2851,25 @@
     border-color: var(--accent);
   }
   .prod-step-lbl { font-size: 12.5px; font-weight: 600; color: var(--text); line-height: 1.2; }
-  .prod-step-sub { font-size: 10.5px; color: var(--text-dim); margin-top: 2px; }
+  .prod-step-sub { font-size: 10.5px; color: var(--text-dim); margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .prod-banner {
     display: flex;
     align-items: center;
-    gap: 12px;
-    padding: 12px 16px;
-    border-radius: 10px;
+    gap: 10px;
+    padding: 10px 14px;
+    border-radius: 9px;
     margin-bottom: 16px;
-    font-size: 13px;
+    font-size: 12.5px;
     border: 1px solid var(--blue-border);
     background: var(--blue-dim);
     color: var(--text);
   }
   .prod-banner.error { border-color: var(--red-border); background: var(--red-dim); color: var(--red); }
   .prod-banner.ready { border-color: var(--green-border); background: var(--green-dim); }
+  .prod-banner.neutral { border-color: var(--border); background: var(--surface-2); color: var(--text-dim); }
   .prod-spin {
-    width: 15px;
-    height: 15px;
+    width: 14px;
+    height: 14px;
     border-radius: 50%;
     border: 2px solid rgba(96, 165, 250, 0.25);
     border-top-color: var(--blue);
@@ -2769,100 +2880,181 @@
   .prod-angles-grid {
     display: grid;
     grid-template-columns: repeat(3, 1fr);
-    gap: 14px;
+    gap: 12px;
     margin-top: 12px;
   }
-  @media (max-width: 980px) { .prod-angles-grid { grid-template-columns: 1fr; } }
+  @media (max-width: 960px) { .prod-angles-grid { grid-template-columns: 1fr; } }
   .prod-angle-card {
     background: var(--surface-2);
     border: 1px solid var(--border);
-    border-radius: 11px;
-    padding: 16px;
+    border-radius: 10px;
+    padding: 15px;
     display: flex;
     flex-direction: column;
-    gap: 10px;
+    gap: 9px;
     cursor: pointer;
-    transition: border-color 0.14s, transform 0.12s, background 0.14s;
+    transition: border-color 0.14s, background 0.14s;
   }
   .prod-angle-card:hover { border-color: var(--border-hover); background: var(--surface-3); }
   .prod-angle-card.selected {
     border-color: var(--accent);
-    box-shadow: 0 0 0 1px var(--accent), 0 8px 24px rgba(229, 72, 77, 0.12);
+    box-shadow: 0 0 0 1px var(--accent), 0 8px 20px rgba(229, 72, 77, 0.10);
   }
   .prod-pill {
     display: inline-flex;
     align-items: center;
     gap: 5px;
-    padding: 3px 9px;
-    border-radius: 999px;
+    padding: 3px 8px;
+    border-radius: 6px;
     font-family: var(--mono);
     font-size: 10.5px;
     font-weight: 600;
     background: var(--surface-3);
     border: 1px solid var(--border);
     color: var(--text-dim);
+    white-space: nowrap;
   }
   .prod-pill.green { background: var(--green-dim); border-color: var(--green-border); color: var(--green); }
   .prod-pill.yellow { background: var(--yellow-dim); border-color: var(--yellow-border); color: var(--yellow); }
   .prod-pill.blue { background: var(--blue-dim); border-color: var(--blue-border); color: var(--blue); }
   .prod-pill.red { background: var(--red-dim); border-color: var(--red-border); color: var(--red); }
-  .prod-toggle-bar {
+  .prod-toolbar {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 11px;
+    padding: 12px 15px;
+    margin-bottom: 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .prod-toolbar-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    flex-wrap: wrap;
+  }
+  .prod-toggle-group {
     display: flex;
     flex-wrap: wrap;
-    gap: 8px;
+    gap: 6px;
     align-items: center;
-    padding: 12px 14px;
-    background: var(--surface-2);
-    border: 1px solid var(--border);
-    border-radius: 10px;
-    margin-bottom: 14px;
   }
   .prod-toggle-btn {
-    padding: 6px 12px;
+    flex: 0 0 auto;
+    padding: 6px 11px;
     border-radius: 7px;
-    background: var(--surface-3);
+    background: var(--surface-2);
     border: 1px solid var(--border);
-    color: var(--text);
+    color: var(--text-dim);
     font-size: 12px;
     font-weight: 500;
+    line-height: 1.2;
     cursor: pointer;
-    transition: border-color 0.13s, background 0.13s;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    transition: border-color 0.13s, background 0.13s, color 0.13s;
   }
-  .prod-toggle-btn:hover:not(:disabled) { border-color: var(--accent); background: var(--accent-glow); }
-  .prod-toggle-btn:disabled { opacity: 0.45; cursor: not-allowed; }
-  .prod-toggle-btn.active { border-color: var(--green); background: var(--green-dim); color: var(--green); }
+  .prod-toggle-btn:hover:not(:disabled) { border-color: var(--border-hover); background: var(--surface-3); color: var(--text); }
+  .prod-toggle-btn:disabled { opacity: 0.4; cursor: not-allowed; }
+  .prod-toggle-btn.active { border-color: var(--green-border); background: var(--green-dim); color: var(--green); }
   .prod-script-area {
     width: 100%;
-    min-height: 360px;
+    min-height: 340px;
     background: var(--input-bg);
     border: 1px solid var(--border);
-    border-radius: 10px;
+    border-radius: 9px;
     color: var(--text);
     font-family: var(--sans);
     font-size: 13.5px;
     line-height: 1.65;
-    padding: 16px 18px;
+    padding: 15px 17px;
     resize: vertical;
     outline: none;
   }
-  .prod-script-area:focus { border-color: var(--border-hover); }
+  .prod-script-area:focus { border-color: var(--border-hover); box-shadow: none; }
   .prod-proj-list {
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+    grid-template-columns: repeat(auto-fill, minmax(310px, 1fr));
     gap: 12px;
   }
   .prod-proj-card {
     background: var(--surface);
     border: 1px solid var(--border);
-    border-radius: 11px;
-    padding: 15px 16px;
+    border-left: 3px solid var(--yellow);
+    border-radius: 10px;
+    padding: 14px 15px;
     cursor: pointer;
     transition: border-color 0.14s, background 0.14s;
     display: flex;
     flex-direction: column;
+    gap: 9px;
+  }
+  .prod-proj-card:hover { border-color: var(--border-hover); border-left-color: var(--yellow); background: var(--surface-2); }
+  .prod-proj-card.is-working { border-left-color: var(--blue); }
+  .prod-proj-card.is-working:hover { border-left-color: var(--blue); }
+  .prod-proj-card.is-ready { border-left-color: var(--accent); }
+  .prod-proj-card.is-ready:hover { border-left-color: var(--accent); }
+  .prod-proj-card.is-published {
+    border-left-color: var(--green);
+    background: linear-gradient(135deg, rgba(52, 211, 153, 0.035) 0%, var(--surface) 48%);
+  }
+  .prod-proj-card.is-published:hover {
+    border-color: var(--green-border);
+    border-left-color: var(--green);
+    background: linear-gradient(135deg, rgba(52, 211, 153, 0.065) 0%, var(--surface-2) 48%);
+  }
+  .prod-proj-top {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
     gap: 8px;
   }
-  .prod-proj-card:hover { border-color: var(--border-hover); background: var(--surface-2); }
+  .prod-ticker-tag {
+    font-family: var(--mono);
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    padding: 3px 8px;
+    border-radius: 5px;
+    background: var(--accent-glow);
+    color: var(--accent-text);
+    border: 1px solid rgba(229, 72, 77, 0.25);
+  }
+  .prod-proj-card.is-published .prod-ticker-tag {
+    background: var(--green-dim);
+    color: var(--green);
+    border-color: var(--green-border);
+  }
+  .prod-proj-title {
+    font-size: 13.5px;
+    font-weight: 600;
+    color: var(--text);
+    line-height: 1.38;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+  }
+  .prod-proj-meta {
+    display: flex;
+    gap: 6px;
+    flex-wrap: wrap;
+    align-items: center;
+  }
+  .prod-proj-foot {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+    margin-top: auto;
+    padding-top: 8px;
+    border-top: 1px solid var(--border);
+    font-size: 11.5px;
+    color: var(--text-dim);
+  }
   .prod-title-row {
     display: flex;
     align-items: flex-start;
@@ -2874,28 +3066,30 @@
     border: 1px solid var(--border);
     cursor: pointer;
     margin-bottom: 8px;
-    transition: border-color 0.13s;
+    transition: border-color 0.13s, background 0.13s;
   }
-  .prod-title-row:hover { border-color: var(--border-hover); }
+  .prod-title-row:hover { border-color: var(--border-hover); background: var(--surface-3); }
   .prod-title-row.selected { border-color: var(--accent); background: var(--accent-glow); }
   .prod-sponsor-check {
     display: inline-flex;
     align-items: center;
     gap: 8px;
-    padding: 8px 13px;
+    padding: 7px 12px;
     border-radius: 8px;
     background: var(--surface-2);
     border: 1px solid var(--border);
     font-size: 12.5px;
     font-weight: 500;
+    color: var(--text);
     cursor: pointer;
     user-select: none;
+    transition: border-color 0.13s;
   }
-  .prod-sponsor-check input { accent-color: var(--accent); width: 15px; height: 15px; }
+  .prod-sponsor-check:hover { border-color: var(--border-hover); }
   .prod-dropzone {
     border: 1.5px dashed var(--border-hover);
-    border-radius: 12px;
-    padding: 28px 20px;
+    border-radius: 11px;
+    padding: 26px 20px;
     text-align: center;
     background: var(--surface-2);
     transition: border-color 0.15s, background 0.15s;
@@ -2903,7 +3097,7 @@
   .prod-dropzone.active { border-color: var(--accent); background: var(--accent-glow); }
   .prod-cs-img {
     width: 100%;
-    border-radius: 10px;
+    border-radius: 9px;
     border: 1px solid var(--border);
     display: block;
     background: #060911;
@@ -7196,6 +7390,7 @@ document.addEventListener('DOMContentLoaded', () => {
 // ══════════════════════════════════════════════════════════════════════════════
 
 let prodProjects = [];
+let prodRootPath = '';
 let prodCurrentId = null;
 let prodCurrent = null;
 let prodActiveStep = 1; // 1..4
@@ -7208,6 +7403,23 @@ let prodNewDarkPdf = false;
 let prodDraftSponsors = { fiscal: true, kalshi: false, custom: '' };
 let prodDraftTitleIdx = 0;
 let prodDescPreviewText = '';
+
+const PROD_ICONS = {
+  folder: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>',
+  plus: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>',
+  refresh: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/></svg>',
+  trash: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/></svg>',
+  doc: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>',
+  back: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="19" y1="12" x2="5" y2="12"/><polyline points="12 19 5 12 12 5"/></svg>',
+  check: '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>',
+  copy: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>',
+};
+
+function prodOpenFolder(path) {
+  const target = path || prodRootPath;
+  if (!target) { toast('Production folder path not set yet'); return; }
+  api('POST', '/api/open-folder', { path: target });
+}
 
 function prodStopPoll() {
   if (prodPollTimer) {
@@ -7241,6 +7453,7 @@ async function prodLoadList(syncFolders = false) {
   try {
     const d = await api('GET', '/api/producer/projects' + (syncFolders ? '?sync=1' : ''));
     prodProjects = d.projects || [];
+    if (d.production_root) prodRootPath = d.production_root;
     const anyBusy = prodProjects.some(p => p.busy || p.visuals_status === 'building');
     const tag = $('sbProdTag');
     if (tag) {
@@ -7258,18 +7471,49 @@ async function prodLoadList(syncFolders = false) {
 
 function prodStatusPill(p) {
   if (p.busy || p.visuals_status === 'building') {
-    return `<span class="prod-pill blue">&#9679; Working</span>`;
+    return `<span class="prod-pill blue">Working…</span>`;
   }
   const map = {
     angles_ready: ['yellow', 'Pick Angle'],
-    ready_to_record: ['green', 'Ready to Record'],
+    ready_to_record: ['yellow', 'Ready to Record'],
     cutting: ['blue', 'In Rough Cut'],
     packaging: ['yellow', 'Publish Kit'],
-    published: ['green', 'Published ✓'],
+    published: ['green', 'Published'],
     error: ['red', 'Error'],
   };
   const [cls, lbl] = map[p.status] || ['', p.status || 'Draft'];
   return `<span class="prod-pill ${cls}">${lbl}</span>`;
+}
+
+function _renderProjectCard(p, isPublished) {
+  const stats = p.script_stats || {};
+  const vis = p.visuals_summary || {};
+  const slidesBadge = vis.rendered_count ? `<span class="prod-pill">${vis.rendered_count} slides</span>` : '';
+  const wordsBadge = stats.word_count ? `<span class="prod-pill">${stats.word_count}w &middot; ${esc(stats.est_range_min || '')}</span>` : '';
+  const rcBadge = p.roughcut_job ? `<span class="prod-pill blue">Cut: ${esc(p.roughcut_job.status)}</span>` : '';
+  const stateCls = isPublished
+    ? 'is-published'
+    : (p.busy || p.visuals_status === 'building' ? 'is-working' : (p.status === 'ready_to_record' ? 'is-ready' : ''));
+  const folderBtn = p.folder_path
+    ? `<button class="prod-icon-btn sm" onclick="event.stopPropagation();prodOpenFolder(${JSON.stringify(p.folder_path)})" title="Open video folder in Finder">${PROD_ICONS.folder}</button>`
+    : '';
+  return `
+    <div class="prod-proj-card ${stateCls}" onclick="prodOpenProject('${p.id}')">
+      <div class="prod-proj-top">
+        <span class="prod-ticker-tag">${esc(p.ticker || 'NEW')}</span>
+        <div style="display:flex;gap:5px;align-items:center;">
+          ${prodStatusPill(p)}
+          ${folderBtn}
+          <button class="prod-icon-btn sm danger" onclick="event.stopPropagation();prodDeleteProject('${p.id}')" title="Remove from list">${PROD_ICONS.trash}</button>
+        </div>
+      </div>
+      <div class="prod-proj-title">${esc(p.title || p.ticker || 'Untitled Video')}</div>
+      ${(wordsBadge || slidesBadge || rcBadge) ? `<div class="prod-proj-meta">${wordsBadge}${slidesBadge}${rcBadge}</div>` : ''}
+      <div class="prod-proj-foot">
+        <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(p.status_message || (isPublished ? 'Published & archived' : 'Click to continue'))}</span>
+        <span style="font-family:var(--mono);font-size:10.5px;color:var(--text-dimmer);flex-shrink:0;">Open &rarr;</span>
+      </div>
+    </div>`;
 }
 
 function renderProducerHome() {
@@ -7279,69 +7523,73 @@ function renderProducerHome() {
   home.style.display = 'block';
   detail.style.display = 'none';
 
+  const inProgress = prodProjects.filter(p => p.status !== 'published');
+  const published = prodProjects.filter(p => p.status === 'published');
   const openPitch = prodShowNewPitch || prodProjects.length === 0;
 
   let html = `
     <div class="prod-head">
       <div>
         <div class="rc-page-title">Producer Studio</div>
-        <div class="rc-page-sub">One voice pitch &rarr; angles &rarr; auto Screen-2 PDF &amp; 1080p slides &rarr; Rough Cut &rarr; Publish Kit &middot; \$0 extra API via Antigravity</div>
+        <div class="rc-page-sub">Voice pitch &rarr; angles &rarr; Screen-2 PDF &amp; 1080p slides &rarr; Rough Cut &rarr; Publish</div>
       </div>
-      <div style="display:flex;gap:8px;align-items:center;">
-        <button class="btn-ghost btn-sm" onclick="prodLoadList(true).then(()=>toast('Synced Production folder'))">Sync Folder</button>
-        <button class="btn-primary" onclick="prodToggleNewPitch()" style="padding:8px 16px;font-size:13px;">+ New Video</button>
+      <div class="prod-head-actions">
+        <button class="prod-icon-btn" onclick="prodOpenFolder('')" title="Open Production folder in Finder">${PROD_ICONS.folder}</button>
+        <button class="btn-ghost btn-sm" onclick="prodLoadList(true).then(()=>toast('Synced Production folder'))">${PROD_ICONS.refresh} Sync</button>
+        <button class="btn-primary" onclick="prodToggleNewPitch()">${PROD_ICONS.plus} New Video</button>
       </div>
     </div>`;
 
   if (openPitch) {
     html += `
-      <div class="prod-card" style="border-color:rgba(229,72,77,0.28);">
-        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;gap:12px;flex-wrap:wrap;">
+      <div class="prod-card" style="border-color:rgba(229,72,77,0.32);">
+        <div style="display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:10px;gap:12px;">
           <div>
             <div style="font-size:14px;font-weight:600;color:var(--text);">What video are we making?</div>
-            <div style="font-size:12px;color:var(--text-dim);margin-top:2px;">Turn on voice dictation and ramble your idea, ticker, or thesis. Antigravity handles continuity memory, live filings research, and 3 angles automatically.</div>
+            <div style="font-size:12px;color:var(--text-dim);margin-top:2px;">Turn on voice dictation and speak your idea, ticker, or thesis. Continuity memory, live research, and 3 angles build automatically.</div>
           </div>
-          ${prodProjects.length ? `<button class="btn-ghost btn-sm" onclick="prodShowNewPitch=false;renderProducerHome()">Close</button>` : ''}
+          ${prodProjects.length ? `<button class="btn-ghost btn-sm" onclick="prodShowNewPitch=false;renderProducerHome()">Cancel</button>` : ''}
         </div>
         <textarea id="prodNewPitchInput" class="prod-pitch-box" placeholder="Example: I want to make a video on BMNR acknowledging I haven't covered it in a month, why I trimmed part of my position, Ethereum's disconnect from fundamentals, and what happens once they hit 5%…"></textarea>
         <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;margin-top:12px;flex-wrap:wrap;">
-          <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
-            <span style="font-size:11.5px;color:var(--text-dim);">Target Length:</span>
+          <div class="prod-toggle-group">
+            <span style="font-size:11.5px;color:var(--text-dim);margin-right:2px;">Length:</span>
             <button class="prod-toggle-btn ${prodNewTier === 'tight' ? 'active' : ''}" onclick="prodNewTier='tight';renderProducerHome()">Tight (12–16m)</button>
             <button class="prod-toggle-btn ${prodNewTier === 'deep' ? 'active' : ''}" onclick="prodNewTier='deep';renderProducerHome()">Deep Dive (18–25m)</button>
             <button class="prod-toggle-btn ${prodNewDarkPdf ? 'active' : ''}" onclick="prodNewDarkPdf=!prodNewDarkPdf;renderProducerHome()">Dark Screen-2 PDF</button>
           </div>
-          <button class="btn-primary" id="prodPitchSubmitBtn" onclick="prodCreateProject()" style="padding:9px 20px;font-size:13px;">Research &amp; Build 3 Angles &rarr;</button>
+          <button class="btn-primary" id="prodPitchSubmitBtn" onclick="prodCreateProject()">Research &amp; Build 3 Angles &rarr;</button>
         </div>
       </div>`;
   }
 
-  if (prodProjects.length) {
-    html += `<div style="font-size:11.5px;font-weight:600;letter-spacing:0.06em;text-transform:uppercase;color:var(--text-dimmer);margin:18px 0 10px;">In-Progress &amp; Recent Videos (${prodProjects.length})</div>`;
-    html += `<div class="prod-proj-list">`;
-    prodProjects.forEach(p => {
-      const stats = p.script_stats || {};
-      const vis = p.visuals_summary || {};
-      const slidesBadge = vis.rendered_count ? `<span class="prod-pill">${vis.rendered_count} slides</span>` : '';
-      const wordsBadge = stats.word_count ? `<span class="prod-pill">${stats.word_count}w &middot; ${esc(stats.est_range_min || '')}</span>` : '';
-      const rcBadge = p.roughcut_job ? `<span class="prod-pill blue">Cut: ${esc(p.roughcut_job.status)}</span>` : '';
-      html += `
-        <div class="prod-proj-card" onclick="prodOpenProject('${p.id}')">
-          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
-            <span style="font-family:var(--mono);font-size:12px;font-weight:700;color:var(--accent-text);">${esc(p.ticker || 'NEW')}</span>
-            <div style="display:flex;gap:6px;align-items:center;">
-              ${prodStatusPill(p)}
-              <button class="btn-icon danger" onclick="event.stopPropagation();prodDeleteProject('${p.id}')" title="Remove from list" style="padding:2px 6px;font-size:11px;">&times;</button>
-            </div>
-          </div>
-          <div style="font-size:13.5px;font-weight:600;color:var(--text);line-height:1.35;">${esc(p.title || p.ticker || 'Untitled Video')}</div>
-          <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:2px;">
-            ${wordsBadge}${slidesBadge}${rcBadge}
-          </div>
-          <div style="font-size:11.5px;color:var(--text-dim);margin-top:auto;padding-top:4px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(p.status_message || '')}</div>
-        </div>`;
-    });
-    html += `</div>`;
+  // Section 1: In Progress
+  html += `
+    <div class="prod-section-head">
+      <div class="prod-section-title">
+        <span class="prod-section-dot"></span>
+        <span>In Progress</span>
+        <span class="prod-pill">${inProgress.length}</span>
+      </div>
+    </div>`;
+
+  if (inProgress.length) {
+    html += `<div class="prod-proj-list">${inProgress.map(p => _renderProjectCard(p, false)).join('')}</div>`;
+  } else {
+    html += `<div class="prod-card" style="text-align:center;padding:24px;color:var(--text-dim);font-size:12.5px;">No videos currently in progress. Click <strong>+ New Video</strong> above to start your next pitch.</div>`;
+  }
+
+  // Section 2: Published (highlighted separately below)
+  if (published.length) {
+    html += `
+      <div class="prod-section-head" style="margin-top:26px;">
+        <div class="prod-section-title">
+          <span class="prod-section-dot published"></span>
+          <span>Published</span>
+          <span class="prod-pill green">${published.length}</span>
+        </div>
+      </div>
+      <div class="prod-proj-list">${published.map(p => _renderProjectCard(p, true)).join('')}</div>`;
   }
 
   home.innerHTML = html;
@@ -7455,8 +7703,8 @@ function _prodRenderBanner(p) {
     return `<div class="prod-banner"><div class="prod-spin"></div><div><strong>Antigravity working…</strong> <span style="color:var(--text-dim);margin-left:6px;">${esc(p.status_message || '')}</span></div></div>`;
   }
   if (p.status_message) {
-    const cls = (p.status === 'ready_to_record' || p.status === 'published') ? 'ready' : '';
-    return `<div class="prod-banner ${cls}" style="${cls ? '' : 'border-color:var(--border);background:var(--surface-2);'}"><span>${esc(p.status_message)}</span></div>`;
+    const cls = (p.status === 'ready_to_record' || p.status === 'published') ? 'ready' : 'neutral';
+    return `<div class="prod-banner ${cls}"><span>${esc(p.status_message)}</span></div>`;
   }
   return '';
 }
@@ -7473,39 +7721,42 @@ function renderProducerDetail() {
   const hasScript = !!p.script_text;
   const visReady = p.visuals_status === 'ready';
   const hasCut = !!p.roughcut_job_id;
-  const hasPkg = !!((p.packaging && (p.packaging.titles || []).length) || p.status === 'published');
 
   const steps = [
     { n: 1, lbl: 'Pitch & Angles', sub: hasAngles ? '3 angles ready' : (p.busy ? 'Researching…' : 'Start'), done: hasAngles },
     { n: 2, lbl: 'Script, PDF & Visuals', sub: visReady ? `${(p.visuals_summary?.rendered_count || 0)} slides ready` : (hasScript ? 'PDF built' : 'Auto cascade'), done: hasScript && visReady },
     { n: 3, lbl: 'Record & Cut', sub: p.roughcut_job ? `Cut: ${p.roughcut_job.status}` : 'Drop .mp4', done: hasCut && p.roughcut_job?.status === 'ready' },
-    { n: 4, lbl: 'Publish Kit', sub: p.status === 'published' ? 'Published ✓' : 'Titles & Sponsors', done: p.status === 'published' },
+    { n: 4, lbl: 'Publish Kit', sub: p.status === 'published' ? 'Published' : 'Titles & Sponsors', done: p.status === 'published' },
   ];
 
+  const folderShort = p.folder_path ? p.folder_path.split('/').pop() : '';
+
   let html = `
-    <div class="prod-head" style="margin-bottom:14px;">
-      <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;">
-        <button class="btn-ghost btn-sm" onclick="prodBackHome()">&larr; Projects</button>
-        <div>
-          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
-            <span style="font-family:var(--mono);font-size:12px;font-weight:700;color:var(--accent-text);">${esc(p.ticker || 'VIDEO')}</span>
-            <span style="font-size:16px;font-weight:600;color:var(--text);">${esc(p.title || 'New Video')}</span>
-            ${prodStatusPill(p)}
+    <div class="prod-head" style="margin-bottom:14px;flex-wrap:nowrap;">
+      <div style="display:flex;align-items:center;gap:12px;min-width:0;flex:1;">
+        <button class="btn-ghost btn-sm" onclick="prodBackHome()">${PROD_ICONS.back} Projects</button>
+        <div style="min-width:0;flex:1;">
+          <div style="display:flex;align-items:center;gap:8px;min-width:0;">
+            <span class="prod-ticker-tag" style="flex-shrink:0;">${esc(p.ticker || 'VIDEO')}</span>
+            <span style="font-size:15px;font-weight:600;color:var(--text);letter-spacing:-0.015em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(p.title || 'New Video')}</span>
           </div>
-          ${p.folder_path ? `<div style="font-family:var(--mono);font-size:11px;color:var(--text-dimmer);margin-top:3px;">${esc(p.folder_path)}</div>` : ''}
+          <div style="display:flex;align-items:center;gap:8px;margin-top:4px;">
+            ${prodStatusPill(p)}
+            ${folderShort ? `<span style="font-family:var(--mono);font-size:11px;color:var(--text-dimmer);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${esc(p.folder_path)}">${esc(folderShort)}</span>` : ''}
+          </div>
         </div>
       </div>
-      <div style="display:flex;gap:8px;align-items:center;">
-        ${p.folder_path ? `<button class="btn-ghost btn-sm" onclick="api('POST','/api/open-folder',{path:${JSON.stringify(p.folder_path)}})">Open Folder</button>` : ''}
-        ${p.pdf_path ? `<button class="btn-ghost btn-sm" onclick="prodOpenPdf(false)">Open PDF</button>` : ''}
+      <div class="prod-head-actions" style="flex-shrink:0;">
+        ${p.folder_path ? `<button class="prod-icon-btn" onclick="prodOpenFolder(${JSON.stringify(p.folder_path)})" title="Open video folder in Finder">${PROD_ICONS.folder}</button>` : ''}
+        ${p.pdf_path ? `<button class="btn-ghost btn-sm" onclick="prodOpenPdf(false)">${PROD_ICONS.doc} Open PDF</button>` : ''}
       </div>
     </div>
 
     <div class="prod-stepper">
       ${steps.map(s => `
         <button class="prod-step ${prodActiveStep === s.n ? 'active' : ''} ${s.done ? 'done' : ''}" onclick="prodActiveStep=${s.n};renderProducerDetail()">
-          <div class="prod-step-num">${s.done ? '✓' : s.n}</div>
-          <div>
+          <div class="prod-step-num">${s.done ? PROD_ICONS.check : s.n}</div>
+          <div style="min-width:0;">
             <div class="prod-step-lbl">${s.lbl}</div>
             <div class="prod-step-sub">${esc(s.sub)}</div>
           </div>
@@ -7562,11 +7813,9 @@ function _renderProdStep1(p) {
 
   if (angles.length) {
     out += `<div class="prod-card">
-      <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
-        <div>
-          <div style="font-size:14px;font-weight:600;color:var(--text);">Pick an Angle (1 Click Fires Script + Auto-PDF + Auto-Visuals)</div>
-          ${cont.recommendation ? `<div style="font-size:12.5px;color:var(--text-dim);margin-top:3px;">${esc(cont.recommendation)}</div>` : ''}
-        </div>
+      <div>
+        <div style="font-size:14px;font-weight:600;color:var(--text);">Pick an Angle</div>
+        ${cont.recommendation ? `<div style="font-size:12.5px;color:var(--text-dim);margin-top:3px;">${esc(cont.recommendation)}</div>` : ''}
       </div>
       <div class="prod-angles-grid">
         ${angles.map((a, idx) => {
@@ -7576,25 +7825,25 @@ function _renderProdStep1(p) {
             <div class="prod-angle-card ${isSel ? 'selected' : ''}" onclick="prodSelectedAngle=${idx};renderProducerDetail()">
               <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;">
                 <span class="prod-pill ${isSel ? 'red' : ''}">Option ${esc(a.id || String.fromCharCode(65 + idx))}</span>
-                ${isRec ? `<span class="prod-pill green">★ Recommended</span>` : ''}
+                ${isRec ? `<span class="prod-pill green">Recommended</span>` : ''}
               </div>
-              <div style="font-size:14px;font-weight:600;color:var(--text);line-height:1.35;">${esc(a.title)}</div>
+              <div style="font-size:13.5px;font-weight:600;color:var(--text);line-height:1.35;">${esc(a.title)}</div>
               <div style="font-family:var(--mono);font-size:11px;color:var(--yellow);">THUMB: ${esc(a.thumbnail_hook)}</div>
               <div style="font-size:12px;color:var(--text-dim);line-height:1.45;font-style:italic;">"${esc(a.hook_30s)}"</div>
               <ol style="padding-left:16px;font-size:11.5px;color:var(--text-dim);line-height:1.45;margin-top:2px;">
                 ${(a.outline || []).map(s => `<li>${esc(s)}</li>`).join('')}
               </ol>
-              <div style="font-size:11.5px;color:var(--green);margin-top:auto;padding-top:6px;border-top:1px solid var(--border);">${esc(a.payoff)}</div>
+              <div style="font-size:11.5px;color:var(--green);margin-top:auto;padding-top:7px;border-top:1px solid var(--border);">${esc(a.payoff)}</div>
             </div>`;
         }).join('')}
       </div>
       <div style="margin-top:14px;display:flex;gap:10px;align-items:center;flex-wrap:wrap;">
-        <input type="text" id="prodTweakInput" placeholder="Optional: add a quick voice/text steer before building script (e.g. 'also mention SoFi comparison')…" style="flex:1;min-width:240px;padding:9px 12px;border-radius:8px;background:var(--input-bg);border:1px solid var(--border);color:var(--text);font-size:12.5px;">
-        <button class="btn-primary" ${p.busy ? 'disabled' : ''} onclick="prodApproveAngle()" style="padding:10px 20px;font-size:13px;">Approve Option ${esc((angles[prodSelectedAngle]?.id) || 'A')} &rarr; Auto-Build Script, PDF &amp; Slides</button>
+        <input type="text" id="prodTweakInput" placeholder="Optional: add a quick voice/text steer before building script…" style="flex:1;min-width:240px;padding:8px 12px;font-size:12.5px;">
+        <button class="btn-primary" ${p.busy ? 'disabled' : ''} onclick="prodApproveAngle()">Approve Option ${esc((angles[prodSelectedAngle]?.id) || 'A')} &rarr; Auto-Build Script, PDF &amp; Slides</button>
       </div>
     </div>`;
   } else if (!p.busy) {
-    out += `<div class="prod-card" style="text-align:center;color:var(--text-dim);padding:28px;">Imported project — jump straight to <strong>Step 2 (Script &amp; Visuals)</strong> or <strong>Step 3 (Record &amp; Cut)</strong>.</div>`;
+    out += `<div class="prod-card" style="text-align:center;color:var(--text-dim);padding:26px;font-size:13px;">Imported project &mdash; jump straight to <strong>Step 2 (Script, PDF &amp; Visuals)</strong> or <strong>Step 3 (Record &amp; Cut)</strong>.</div>`;
   }
   return out;
 }
@@ -7606,54 +7855,60 @@ function _renderProdStep2(p) {
   const csUrl = vis.contact_sheet_path ? `/api/producer/projects/${p.id}/contact-sheet?t=${Date.now()}` : '';
 
   return `
-    <div class="prod-toggle-bar">
-      <span style="font-size:11.5px;font-weight:600;color:var(--text-dimmer);text-transform:uppercase;margin-right:4px;">1-Click Script Toggles:</span>
-      <button class="prod-toggle-btn" ${p.busy ? 'disabled' : ''} onclick="prodRewrite('shorter')">Shorter (-20%)</button>
-      <button class="prod-toggle-btn" ${p.busy ? 'disabled' : ''} onclick="prodRewrite('less_ai')">Less AI / More Conversational</button>
-      <button class="prod-toggle-btn" ${p.busy ? 'disabled' : ''} onclick="prodRewrite('cut_fluff')">Cut Fluff</button>
-      <button class="prod-toggle-btn" ${p.busy ? 'disabled' : ''} onclick="prodRewrite('bullet_riff')">Bullet-Riff Mode</button>
-      <button class="prod-toggle-btn" ${p.busy ? 'disabled' : ''} onclick="prodRewrite('deeper')">Deep Dive (18–25m)</button>
-      <div style="display:flex;gap:6px;margin-left:auto;align-items:center;flex-wrap:wrap;">
-        <span class="prod-pill ${over ? 'red' : 'green'}">${stats.word_count || 0} words &middot; ${esc(stats.est_range_min || '—')}</span>
-        <button class="prod-toggle-btn ${p.pdf_dark ? 'active' : ''}" onclick="prodOpenPdf(true)" title="Toggle Dark/Light Recording PDF">${p.pdf_dark ? 'Dark PDF ✓' : 'Light PDF'}</button>
-        <button class="btn-primary" onclick="prodOpenPdf(false)" style="padding:6px 14px;font-size:12px;">Open Screen-2 PDF</button>
+    <div class="prod-toolbar">
+      <div class="prod-toolbar-row">
+        <div class="prod-toggle-group">
+          <span class="prod-pill ${over ? 'red' : 'green'}">${stats.word_count || 0} words &middot; ${esc(stats.est_range_min || '—')}</span>
+          <span class="prod-pill">${p.runtime_tier === 'deep' ? 'Deep Dive' : 'Tight'}</span>
+        </div>
+        <div class="prod-toggle-group">
+          <button class="prod-toggle-btn ${p.pdf_dark ? 'active' : ''}" onclick="prodOpenPdf(true)" title="Toggle Dark/Light Recording PDF">${p.pdf_dark ? 'Dark PDF' : 'Light PDF'}</button>
+          <button class="btn-ghost btn-sm" onclick="prodSaveManualScript(false)">Save Edits</button>
+          <button class="btn-primary" onclick="prodOpenPdf(false)">${PROD_ICONS.doc} Open Screen-2 PDF</button>
+        </div>
+      </div>
+      <div class="prod-toolbar-row" style="padding-top:10px;border-top:1px solid var(--border);">
+        <div class="prod-toggle-group">
+          <span style="font-size:11px;font-weight:600;color:var(--text-dimmer);text-transform:uppercase;letter-spacing:0.06em;margin-right:2px;">Rewrite:</span>
+          <button class="prod-toggle-btn" ${p.busy ? 'disabled' : ''} onclick="prodRewrite('shorter')">Shorter (-20%)</button>
+          <button class="prod-toggle-btn" ${p.busy ? 'disabled' : ''} onclick="prodRewrite('less_ai')">Less AI</button>
+          <button class="prod-toggle-btn" ${p.busy ? 'disabled' : ''} onclick="prodRewrite('cut_fluff')">Cut Fluff</button>
+          <button class="prod-toggle-btn" ${p.busy ? 'disabled' : ''} onclick="prodRewrite('bullet_riff')">Bullet-Riff</button>
+          <button class="prod-toggle-btn" ${p.busy ? 'disabled' : ''} onclick="prodRewrite('deeper')">Deep Dive</button>
+        </div>
+        <div style="display:flex;gap:6px;align-items:center;flex:1;justify-content:flex-end;min-width:190px;">
+          <input type="text" id="prodCustomRewrite" placeholder="Custom tweak…" style="flex:1;max-width:240px;padding:6px 10px;font-size:12px;">
+          <button class="btn-ghost btn-sm" ${p.busy ? 'disabled' : ''} onclick="prodRewriteCustom()">Apply</button>
+        </div>
       </div>
     </div>
 
-    <div class="prod-card">
-      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;gap:10px;flex-wrap:wrap;">
-        <div style="font-size:13.5px;font-weight:600;">Recording Script (Voice-Calibrated)</div>
-        <div style="display:flex;gap:8px;align-items:center;flex:1;justify-content:flex-end;min-width:260px;">
-          <input type="text" id="prodCustomRewrite" placeholder="Or quick voice/text tweak (e.g. 'add more on MAVAN yield')…" style="flex:1;max-width:340px;padding:6px 10px;border-radius:7px;background:var(--input-bg);border:1px solid var(--border);color:var(--text);font-size:12px;">
-          <button class="btn-ghost btn-sm" ${p.busy ? 'disabled' : ''} onclick="prodRewriteCustom()">Apply Tweak</button>
-          <button class="btn-ghost btn-sm" onclick="prodSaveManualScript(false)">Save &amp; Refresh PDF</button>
-        </div>
-      </div>
+    <div class="prod-card" style="padding:14px 16px;">
       <textarea id="prodScriptEditor" class="prod-script-area">${esc(p.script_text || '')}</textarea>
     </div>
 
     <div class="prod-card">
       <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;gap:10px;flex-wrap:wrap;">
         <div>
-          <div style="font-size:14px;font-weight:600;display:flex;align-items:center;gap:8px;">
-            Phase 3 Auto-Visuals (Linked to ClipCutter)
+          <div style="font-size:14px;font-weight:600;display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+            Phase 3 Branded Slides &amp; Visual Map
             ${p.visuals_status === 'building'
               ? `<span class="prod-pill blue">Building in background…</span>`
               : (p.visuals_status === 'ready'
-                ? `<span class="prod-pill green">${vis.rendered_count || 0} Branded Slides Ready ✓</span>`
+                ? `<span class="prod-pill green">${vis.rendered_count || 0} Slides Ready</span>`
                 : `<span class="prod-pill">Pending</span>`)}
           </div>
-          <div style="font-size:12px;color:var(--text-dim);margin-top:2px;">All rendered 1920&times;1080 slides and Visual_Map.json are automatically attached when you drop your recording in Step 3.</div>
+          <div style="font-size:12px;color:var(--text-dim);margin-top:2px;">Automatically attached to Rough Cut Studio when you drop your recording in Step 3.</div>
         </div>
-        <div style="display:flex;gap:8px;">
-          <button class="btn-ghost btn-sm" ${p.busy ? 'disabled' : ''} onclick="prodRebuildVisuals()">Rebuild Visual Map &amp; Slides</button>
-          <button class="btn-primary" onclick="prodActiveStep=3;renderProducerDetail()" style="padding:7px 16px;font-size:12.5px;">Next: Record &amp; Drop Video &rarr;</button>
+        <div class="prod-head-actions">
+          <button class="btn-ghost btn-sm" ${p.busy ? 'disabled' : ''} onclick="prodRebuildVisuals()">${PROD_ICONS.refresh} Rebuild Slides</button>
+          <button class="btn-primary" onclick="prodActiveStep=3;renderProducerDetail()">Next: Record &amp; Cut &rarr;</button>
         </div>
       </div>
       ${(vis.external_slots || []).length ? `
         <div style="margin-bottom:12px;padding:10px 13px;border-radius:8px;background:var(--surface-2);border:1px solid var(--border);font-size:12px;">
-          <div style="font-weight:600;color:var(--yellow);margin-bottom:5px;">${vis.external_slots.length} External Capture Slot(s) to &#8984;V Paste in ClipCutter:</div>
-          <ul style="padding-left:16px;color:var(--text-dim);line-height:1.5;">
+          <div style="font-weight:600;color:var(--yellow);margin-bottom:5px;">${vis.external_slots.length} External Capture Slot(s) to &#8984;V Paste in Rough Cut:</div>
+          <ul style="padding-left:16px;color:var(--text-dim);line-height:1.55;">
             ${vis.external_slots.map(s => `<li><code style="font-family:var(--mono);color:var(--text);">${esc(s.file)}</code> &mdash; ${esc(s.note)}</li>`).join('')}
           </ul>
         </div>` : ''}
@@ -7666,42 +7921,43 @@ function _renderProdStep3(p) {
   const rcj = p.roughcut_job;
   return `
     <div class="prod-card">
-      <div style="font-size:15px;font-weight:600;margin-bottom:6px;">Zero-Upload Rough Cut Handoff</div>
-      <div style="font-size:12.5px;color:var(--text-dim);margin-bottom:14px;">Everything below is already wired into this project. Just record using your Screen-2 PDF and drop your raw video here.</div>
-      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:18px;">
-        <span class="prod-pill ${p.script_path ? 'green' : ''}">Script ${p.script_path ? '✓' : '—'}</span>
-        <span class="prod-pill ${p.pdf_path ? 'green' : ''}">Screen-2 PDF ${p.pdf_path ? '✓' : '—'}</span>
-        <span class="prod-pill ${p.visual_map_path ? 'green' : ''}">Visual_Map.json ${p.visual_map_path ? '✓' : '—'}</span>
-        <span class="prod-pill ${vis.rendered_count ? 'green' : ''}">${vis.rendered_count || 0} Branded 1080p Slides ${vis.rendered_count ? '✓' : ''}</span>
+      <div style="font-size:14.5px;font-weight:600;margin-bottom:4px;">Zero-Upload Rough Cut Handoff</div>
+      <div style="font-size:12.5px;color:var(--text-dim);margin-bottom:14px;">Everything below is already attached to this project. Drop your recorded video here to jump straight into Rough Cut Studio.</div>
+      <div style="display:flex;gap:7px;flex-wrap:wrap;margin-bottom:16px;">
+        <span class="prod-pill ${p.script_path ? 'green' : ''}">Script ${p.script_path ? 'Ready' : '—'}</span>
+        <span class="prod-pill ${p.pdf_path ? 'green' : ''}">Screen-2 PDF ${p.pdf_path ? 'Ready' : '—'}</span>
+        <span class="prod-pill ${p.visual_map_path ? 'green' : ''}">Visual_Map.json ${p.visual_map_path ? 'Ready' : '—'}</span>
+        <span class="prod-pill ${vis.rendered_count ? 'green' : ''}">${vis.rendered_count || 0} Branded 1080p Slides</span>
       </div>
 
       ${rcj ? `
-        <div style="padding:14px 16px;border-radius:10px;background:var(--surface-2);border:1px solid var(--green-border);display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:16px;">
+        <div style="padding:13px 15px;border-radius:9px;background:var(--surface-2);border:1px solid var(--green-border);display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:16px;">
           <div>
             <div style="font-size:13.5px;font-weight:600;color:var(--text);">Linked Rough Cut: ${esc(rcj.video_filename || rcj.id)}</div>
             <div style="font-size:12px;color:var(--text-dim);margin-top:2px;">Status: <strong>${esc(rcj.status)}</strong> &middot; ${esc(rcj.status_message || '')}</div>
           </div>
-          <div style="display:flex;gap:8px;">
-            <button class="btn-primary" onclick="prodJumpToRoughcut('${rcj.id}')" style="padding:8px 16px;font-size:12.5px;">Open in Rough Cut Studio &rarr;</button>
-            <button class="btn-ghost btn-sm" onclick="prodActiveStep=4;renderProducerDetail()">Go to Publish Kit &rarr;</button>
+          <div class="prod-head-actions">
+            <button class="btn-primary" onclick="prodJumpToRoughcut('${rcj.id}')">Open Rough Cut Studio &rarr;</button>
+            <button class="btn-ghost btn-sm" onclick="prodActiveStep=4;renderProducerDetail()">Publish Kit &rarr;</button>
           </div>
         </div>` : ''}
 
       <div class="prod-dropzone" id="prodVideoDropZone">
-        <div style="font-size:14px;font-weight:600;color:var(--text);margin-bottom:4px;">Drop Your Recorded Video Here (.mp4 / .mov / .mkv)</div>
-        <div style="font-size:12px;color:var(--text-dim);margin-bottom:14px;">Automatically attaches your script, Visual_Map.json, and all rendered slides into Rough Cut Studio.</div>
-        <div style="display:flex;gap:8px;max-width:640px;margin:0 auto 12px;">
-          <input type="text" id="prodVideoPath" placeholder="/path/to/recorded_video.mp4" style="flex:1;padding:8px 11px;border-radius:8px;background:var(--input-bg);border:1px solid var(--border);color:var(--text);font-family:var(--mono);font-size:12px;">
+        <div style="font-size:14px;font-weight:600;color:var(--text);margin-bottom:4px;">Drop Recorded Video (.mp4 / .mov / .mkv)</div>
+        <div style="font-size:12px;color:var(--text-dim);margin-bottom:14px;">Attaches your script, Visual_Map.json, and all rendered slides automatically.</div>
+        <div style="display:flex;gap:8px;max-width:600px;margin:0 auto 12px;align-items:center;">
+          <input type="text" id="prodVideoPath" placeholder="/path/to/recorded_video.mp4" style="flex:1;padding:8px 11px;font-family:var(--mono);font-size:12px;">
           <button class="btn-ghost btn-sm" onclick="prodPickRecordedVideo()">Browse…</button>
         </div>
-        <div style="display:flex;justify-content:center;align-items:center;gap:12px;flex-wrap:wrap;">
-          <select id="prodAudioSyncMs" style="font-family:var(--mono);font-size:11.5px;padding:7px 10px;border-radius:7px;background:var(--input-bg);border:1px solid var(--border);color:var(--text);">
-            <option value="300" selected>Audio Sync: +300ms (StreamYard)</option>
+        <div style="display:flex;justify-content:center;align-items:center;gap:10px;flex-wrap:wrap;">
+          <span style="font-size:12px;color:var(--text-dim);">Audio Sync</span>
+          <select id="prodAudioSyncMs" style="width:auto;font-family:var(--mono);font-size:11.5px;padding:7px 26px 7px 11px;background-image:url('data:image/svg+xml;utf8,<svg xmlns=%22http://www.w3.org/2000/svg%22 width=%2212%22 height=%2212%22 viewBox=%220 0 24 24%22 fill=%22none%22 stroke=%22%238a8fa3%22 stroke-width=%222%22><polyline points=%226 9 12 15 18 9%22/></svg>');background-repeat:no-repeat;background-position:right 8px center;">
+            <option value="300" selected>+300ms (+9f · StreamYard)</option>
             <option value="333">+333ms (+10f)</option>
             <option value="267">+267ms (+8f)</option>
             <option value="0">0ms (No shift)</option>
           </select>
-          <button class="btn-primary" onclick="prodAttachVideoFromInput()" style="padding:9px 20px;font-size:13px;">Attach Video &amp; Start Rough Cut &rarr;</button>
+          <button class="btn-primary" onclick="prodAttachVideoFromInput()">Attach Video &amp; Start Rough Cut &rarr;</button>
         </div>
       </div>
     </div>`;
@@ -7714,17 +7970,17 @@ function _renderProdStep4(p) {
 
   return `
     <div class="prod-card">
-      <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:14px;">
-        <div>
-          <div style="font-size:15px;font-weight:600;">Publish Kit (Titles, Sponsors &amp; Continuity Memory)</div>
-          <div style="font-size:12px;color:var(--text-dim);margin-top:2px;">Grounded in your actual post-cut recording when Rough Cut is finished. Zero manual footer edits.</div>
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:14px;margin-bottom:14px;">
+        <div style="min-width:0;flex:1;">
+          <div style="font-size:14.5px;font-weight:600;">Publish Kit</div>
+          <div style="font-size:12px;color:var(--text-dim);margin-top:2px;">Grounded in your post-cut transcript. Toggle sponsors live with zero manual footer edits.</div>
         </div>
-        <button class="btn-primary" ${p.busy ? 'disabled' : ''} onclick="prodGeneratePublishKit()" style="padding:8px 16px;font-size:12.5px;">${titles.length ? 'Regenerate' : 'Generate'} Titles &amp; Description</button>
+        <button class="btn-primary" style="flex-shrink:0;" ${p.busy ? 'disabled' : ''} onclick="prodGeneratePublishKit()">${titles.length ? 'Regenerate' : 'Generate'} Titles &amp; Description</button>
       </div>
 
       ${titles.length ? `
         <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
-          <span style="font-size:11.5px;font-weight:600;text-transform:uppercase;letter-spacing:0.06em;color:var(--text-dimmer);">Click Your Lead Title</span>
+          <span style="font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:0.06em;color:var(--text-dimmer);">Select Lead Title</span>
           ${pkg.release_slot ? `<span class="prod-pill blue">Slot: ${esc(pkg.release_slot)}</span>` : ''}
         </div>
         ${titles.map((t, idx) => `
@@ -7735,43 +7991,43 @@ function _renderProdStep4(p) {
             </div>
             <div style="display:flex;flex-direction:column;align-items:flex-end;gap:4px;flex-shrink:0;">
               <span class="prod-pill yellow">THUMB: ${esc(t.thumbnail_hook || '')}</span>
-              ${t.recommended ? `<span class="prod-pill green">★ Recommended</span>` : ''}
+              ${t.recommended ? `<span class="prod-pill green">Recommended</span>` : ''}
             </div>
           </div>`).join('')}
 
-        <div style="margin-top:16px;">
-          <div style="font-size:11.5px;font-weight:600;text-transform:uppercase;letter-spacing:0.06em;color:var(--text-dimmer);margin-bottom:8px;">Sponsor Toggles (Live Description Update)</div>
-          <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:14px;">
+        <div style="margin-top:16px;padding-top:14px;border-top:1px solid var(--border);">
+          <div style="font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:0.06em;color:var(--text-dimmer);margin-bottom:8px;">Sponsors (Live Description Toggle)</div>
+          <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:14px;">
             <label class="prod-sponsor-check">
               <input type="checkbox" id="prodSpFiscal" ${sp.fiscal ? 'checked' : ''} onchange="prodDraftSponsors.fiscal=this.checked;prodUpdateLiveDescPreview()">
-              Fiscal AI (15% Off)
+              <span>Fiscal AI (15% Off)</span>
             </label>
             <label class="prod-sponsor-check">
               <input type="checkbox" id="prodSpKalshi" ${sp.kalshi ? 'checked' : ''} onchange="prodDraftSponsors.kalshi=this.checked;prodUpdateLiveDescPreview()">
-              Kalshi ($50 Bonus)
+              <span>Kalshi ($50 Bonus)</span>
             </label>
-            <input type="text" id="prodCustomSponsor" value="${esc(sp.custom || '')}" placeholder="Optional custom sponsor line…" oninput="prodDraftSponsors.custom=this.value;prodUpdateLiveDescPreview()" style="flex:1;min-width:220px;padding:8px 11px;border-radius:8px;background:var(--input-bg);border:1px solid var(--border);color:var(--text);font-size:12px;">
+            <input type="text" id="prodCustomSponsor" value="${esc(sp.custom || '')}" placeholder="Optional custom sponsor line…" oninput="prodDraftSponsors.custom=this.value;prodUpdateLiveDescPreview()" style="flex:1;min-width:220px;padding:7px 11px;font-size:12px;">
           </div>
 
           <div style="display:grid;grid-template-columns:1fr 1fr;gap:14px;">
             <div>
               <label style="display:block;font-size:11.5px;color:var(--text-dim);margin-bottom:5px;">2-Paragraph Intro</label>
-              <textarea id="prodDescIntro" oninput="prodUpdateLiveDescPreview()" style="width:100%;min-height:170px;background:var(--input-bg);border:1px solid var(--border);border-radius:8px;color:var(--text);font-family:var(--sans);font-size:12.5px;line-height:1.5;padding:10px 12px;">${esc(pkg.desc_intro || '')}</textarea>
+              <textarea id="prodDescIntro" oninput="prodUpdateLiveDescPreview()" style="width:100%;min-height:175px;font-size:12.5px;line-height:1.5;padding:10px 12px;">${esc(pkg.desc_intro || '')}</textarea>
               <label style="display:block;font-size:11.5px;color:var(--text-dim);margin:10px 0 5px;">Hashtags (2–4)</label>
-              <input type="text" id="prodHashtags" value="${esc(pkg.hashtags || '')}" oninput="prodUpdateLiveDescPreview()" style="width:100%;padding:8px 10px;border-radius:8px;background:var(--input-bg);border:1px solid var(--border);color:var(--text);font-family:var(--mono);font-size:12px;">
+              <input type="text" id="prodHashtags" value="${esc(pkg.hashtags || '')}" oninput="prodUpdateLiveDescPreview()" style="width:100%;padding:7px 10px;font-family:var(--mono);font-size:12px;">
             </div>
             <div>
-              <label style="display:block;font-size:11.5px;color:var(--text-dim);margin-bottom:5px;">Ready-to-Paste YouTube Description Preview</label>
-              <pre id="prodFullDescPreview" style="min-height:230px;max-height:280px;overflow:auto;white-space:pre-wrap;background:var(--input-bg);border:1px solid var(--border);border-radius:8px;color:var(--text-dim);font-family:var(--mono);font-size:11px;line-height:1.45;padding:11px 12px;"></pre>
+              <label style="display:block;font-size:11.5px;color:var(--text-dim);margin-bottom:5px;">Ready-to-Paste YouTube Description</label>
+              <pre id="prodFullDescPreview" style="min-height:235px;max-height:290px;overflow:auto;white-space:pre-wrap;background:var(--input-bg);border:1px solid var(--border);border-radius:8px;color:var(--text-dim);font-family:var(--mono);font-size:11px;line-height:1.45;padding:11px 12px;"></pre>
             </div>
           </div>
 
           <div style="display:flex;justify-content:flex-end;gap:10px;margin-top:16px;">
-            <button class="btn-primary" onclick="prodFinalizePublish()" style="padding:10px 22px;font-size:13px;">Copy Description to Clipboard &amp; Save Continuity Memory ✓</button>
+            <button class="btn-primary" onclick="prodFinalizePublish()">${PROD_ICONS.copy} Copy Description &amp; Save Continuity Memory</button>
           </div>
         </div>` : `
-        <div style="text-align:center;padding:28px;color:var(--text-dim);font-size:13px;">
-          Click <strong>Generate Titles &amp; Description</strong> once you're done recording (or cutting in Rough Cut Studio) to get clickable Title Cards + Sponsor Toggles.
+        <div style="text-align:center;padding:28px;color:var(--text-dim);font-size:12.5px;">
+          Click <strong>Generate Titles &amp; Description</strong> once you finish recording (or cutting in Rough Cut Studio) to get clickable Title Cards and Sponsor Toggles.
         </div>`}
     </div>`;
 }

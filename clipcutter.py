@@ -3056,7 +3056,9 @@ def api_producer_list():
                 rc_map[r["id"]] = dict(r)
     for p in projects:
         p["roughcut_job"] = rc_map.get(p.get("roughcut_job_id") or "")
-    return jsonify({"ok": True, "projects": projects})
+    prod_root = prod.get_neon_dir() / "Production"
+    prod_root.mkdir(parents=True, exist_ok=True)
+    return jsonify({"ok": True, "projects": projects, "production_root": str(prod_root)})
 
 
 @app.route("/api/producer/projects", methods=["POST"])
