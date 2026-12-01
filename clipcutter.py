@@ -3115,6 +3115,52 @@ def api_producer_delete(project_id):
     return jsonify({"ok": True})
 
 
+@app.route("/api/producer/projects/<project_id>/status", methods=["PUT"])
+def api_producer_set_status(project_id):
+    """Kanban board move between In Progress and Published."""
+    p = prod.get_project(project_id)
+    if not p:
+        return jsonify({"error": "Project not found"}), 404
+    data = request.json or {}
+    bucket = (data.get("bucket") or "").strip().lower()
+    explicit = (data.get("status") or "").strip().lower()
+
+    if bucket == "published" or explicit == "published":
+        from datetime import datetime
+        _producer_update(
+            project_id,
+            status="published",
+            published_at=p.get("published_at") or datetime.now().isoformat(timespec="seconds"),
+            status_message="Marked as published",
+        )
+    elif bucket == "in_progress":
+        # Smartly restore the most relevant active stage
+        if p.get("roughcut_job_id"):
+            next_status = "cutting"
+            msg = "Moved back to In Progress (Rough Cut linked)"
+        elif p.get("script_text"):
+            next_status = "ready_to_record"
+            msg = "Moved back to In Progress (Script & slides ready)"
+        elif p.get("angles"):
+            next_status = "angles_ready"
+            msg = "Moved back to In Progress (Pick angle)"
+        else:
+            next_status = "idle"
+            msg = "Moved back to In Progress"
+        _producer_update(
+            project_id,
+            status=next_status,
+            published_at="",
+            status_message=msg,
+        )
+    elif explicit in ("idle", "angles_ready", "ready_to_record", "cutting", "packaging"):
+        _producer_update(project_id, status=explicit)
+    else:
+        return jsonify({"error": "Invalid bucket or status"}), 400
+
+    return jsonify({"ok": True, "project": prod.get_project(project_id)})
+
+
 @app.route("/api/producer/projects/<project_id>/approve-angle", methods=["POST"])
 def api_producer_approve_angle(project_id):
     p = prod.get_project(project_id)

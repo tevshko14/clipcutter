@@ -2980,18 +2980,44 @@
     grid-template-columns: repeat(auto-fill, minmax(310px, 1fr));
     gap: 12px;
   }
+  .prod-kanban-zone {
+    border-radius: 12px;
+    padding: 4px;
+    margin: -4px;
+    border: 1.5px dashed transparent;
+    transition: border-color 0.14s, background 0.14s;
+  }
+  .prod-kanban-zone.drag-over {
+    border-color: var(--accent);
+    background: var(--accent-glow);
+  }
+  .prod-kanban-zone.is-pub.drag-over {
+    border-color: var(--green);
+    background: var(--green-dim);
+  }
+  .prod-empty-drop {
+    text-align: center;
+    padding: 20px 16px;
+    color: var(--text-dimmer);
+    font-size: 12px;
+    border: 1px dashed var(--border);
+    border-radius: 10px;
+    background: rgba(255, 255, 255, 0.012);
+  }
   .prod-proj-card {
     background: var(--surface);
     border: 1px solid var(--border);
     border-left: 3px solid var(--yellow);
     border-radius: 10px;
     padding: 14px 15px;
-    cursor: pointer;
-    transition: border-color 0.14s, background 0.14s;
+    cursor: grab;
+    transition: border-color 0.14s, background 0.14s, opacity 0.14s, transform 0.14s;
     display: flex;
     flex-direction: column;
     gap: 9px;
   }
+  .prod-proj-card:active { cursor: grabbing; }
+  .prod-proj-card.is-dragging { opacity: 0.42; transform: scale(0.985); }
   .prod-proj-card:hover { border-color: var(--border-hover); border-left-color: var(--yellow); background: var(--surface-2); }
   .prod-proj-card.is-working { border-left-color: var(--blue); }
   .prod-proj-card.is-working:hover { border-left-color: var(--blue); }
@@ -7413,7 +7439,64 @@ const PROD_ICONS = {
   back: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="19" y1="12" x2="5" y2="12"/><polyline points="12 19 5 12 12 5"/></svg>',
   check: '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>',
   copy: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>',
+  undo: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7v6h6"/><path d="M21 17a9 9 0 0 0-9-9 9 9 0 0 0-6 2.3L3 13"/></svg>',
 };
+
+let prodDragProjectId = null;
+
+function prodDragStart(e, pid) {
+  prodDragProjectId = pid;
+  e.dataTransfer.effectAllowed = 'move';
+  try { e.dataTransfer.setData('text/x-prod-card', pid); } catch {}
+  e.currentTarget.classList.add('is-dragging');
+}
+
+function prodDragEnd(e) {
+  prodDragProjectId = null;
+  e.currentTarget.classList.remove('is-dragging');
+  document.querySelectorAll('.prod-kanban-zone.drag-over').forEach(el => el.classList.remove('drag-over'));
+}
+
+function prodZoneDragOver(e) {
+  if (!prodDragProjectId) return;
+  e.preventDefault();
+  e.dataTransfer.dropEffect = 'move';
+  e.currentTarget.classList.add('drag-over');
+}
+
+function prodZoneDragLeave(e) {
+  if (e.currentTarget.contains(e.relatedTarget)) return;
+  e.currentTarget.classList.remove('drag-over');
+}
+
+async function prodZoneDrop(e, targetBucket) {
+  e.preventDefault();
+  e.currentTarget.classList.remove('drag-over');
+  const pid = prodDragProjectId || (e.dataTransfer && e.dataTransfer.getData('text/x-prod-card'));
+  prodDragProjectId = null;
+  if (!pid) return;
+  const proj = prodProjects.find(x => x.id === pid);
+  if (!proj) return;
+  const isAlreadyPub = proj.status === 'published';
+  if ((targetBucket === 'published' && isAlreadyPub) || (targetBucket === 'in_progress' && !isAlreadyPub)) return;
+  await prodMoveProjectBucket(pid, targetBucket);
+}
+
+async function prodMoveProjectBucket(pid, targetBucket) {
+  try {
+    const d = await api('PUT', `/api/producer/projects/${pid}/status`, { bucket: targetBucket });
+    if (d.error) { toast(d.error); return; }
+    const idx = prodProjects.findIndex(x => x.id === pid);
+    if (idx >= 0 && d.project) {
+      d.project.roughcut_job = prodProjects[idx].roughcut_job || null;
+      prodProjects[idx] = d.project;
+    }
+    renderProducerHome();
+    toast(targetBucket === 'published' ? 'Moved to Published' : 'Moved to In Progress');
+  } catch (err) {
+    toast('Could not move project: ' + err.message);
+  }
+}
 
 function prodOpenFolder(path) {
   const target = path || prodRootPath;
@@ -7497,12 +7580,16 @@ function _renderProjectCard(p, isPublished) {
   const folderBtn = p.folder_path
     ? `<button class="prod-icon-btn sm" onclick="event.stopPropagation();prodOpenFolder(${JSON.stringify(p.folder_path)})" title="Open video folder in Finder">${PROD_ICONS.folder}</button>`
     : '';
+  const moveBtn = isPublished
+    ? `<button class="prod-icon-btn sm" onclick="event.stopPropagation();prodMoveProjectBucket('${p.id}','in_progress')" title="Move back to In Progress">${PROD_ICONS.undo}</button>`
+    : `<button class="prod-icon-btn sm" onclick="event.stopPropagation();prodMoveProjectBucket('${p.id}','published')" title="Mark as Published">${PROD_ICONS.check}</button>`;
   return `
-    <div class="prod-proj-card ${stateCls}" onclick="prodOpenProject('${p.id}')">
+    <div class="prod-proj-card ${stateCls}" draggable="true" ondragstart="prodDragStart(event,'${p.id}')" ondragend="prodDragEnd(event)" onclick="prodOpenProject('${p.id}')">
       <div class="prod-proj-top">
         <span class="prod-ticker-tag">${esc(p.ticker || 'NEW')}</span>
         <div style="display:flex;gap:5px;align-items:center;">
           ${prodStatusPill(p)}
+          ${moveBtn}
           ${folderBtn}
           <button class="prod-icon-btn sm danger" onclick="event.stopPropagation();prodDeleteProject('${p.id}')" title="Remove from list">${PROD_ICONS.trash}</button>
         </div>
@@ -7563,7 +7650,7 @@ function renderProducerHome() {
       </div>`;
   }
 
-  // Section 1: In Progress
+  // Section 1: In Progress (Kanban Drop Zone)
   html += `
     <div class="prod-section-head">
       <div class="prod-section-title">
@@ -7571,26 +7658,28 @@ function renderProducerHome() {
         <span>In Progress</span>
         <span class="prod-pill">${inProgress.length}</span>
       </div>
+      <span style="font-size:11px;color:var(--text-dimmer);">Drag cards between sections or click &#8617; / &#10003;</span>
+    </div>
+    <div class="prod-kanban-zone" ondragover="prodZoneDragOver(event)" ondragleave="prodZoneDragLeave(event)" ondrop="prodZoneDrop(event,'in_progress')">
+      ${inProgress.length
+        ? `<div class="prod-proj-list">${inProgress.map(p => _renderProjectCard(p, false)).join('')}</div>`
+        : `<div class="prod-empty-drop">No videos currently in progress. Drop a card here or click <strong>+ New Video</strong> above.</div>`}
     </div>`;
 
-  if (inProgress.length) {
-    html += `<div class="prod-proj-list">${inProgress.map(p => _renderProjectCard(p, false)).join('')}</div>`;
-  } else {
-    html += `<div class="prod-card" style="text-align:center;padding:24px;color:var(--text-dim);font-size:12.5px;">No videos currently in progress. Click <strong>+ New Video</strong> above to start your next pitch.</div>`;
-  }
-
-  // Section 2: Published (highlighted separately below)
-  if (published.length) {
-    html += `
-      <div class="prod-section-head" style="margin-top:26px;">
-        <div class="prod-section-title">
-          <span class="prod-section-dot published"></span>
-          <span>Published</span>
-          <span class="prod-pill green">${published.length}</span>
-        </div>
+  // Section 2: Published (Always-available Kanban Drop Zone below)
+  html += `
+    <div class="prod-section-head" style="margin-top:26px;">
+      <div class="prod-section-title">
+        <span class="prod-section-dot published"></span>
+        <span>Published</span>
+        <span class="prod-pill green">${published.length}</span>
       </div>
-      <div class="prod-proj-list">${published.map(p => _renderProjectCard(p, true)).join('')}</div>`;
-  }
+    </div>
+    <div class="prod-kanban-zone is-pub" ondragover="prodZoneDragOver(event)" ondragleave="prodZoneDragLeave(event)" ondrop="prodZoneDrop(event,'published')">
+      ${published.length
+        ? `<div class="prod-proj-list">${published.map(p => _renderProjectCard(p, true)).join('')}</div>`
+        : `<div class="prod-empty-drop">Drag a finished video card here (or complete Step 4 Publish Kit) to mark it Published.</div>`}
+    </div>`;
 
   home.innerHTML = html;
 }
