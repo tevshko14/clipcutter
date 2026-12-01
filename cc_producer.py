@@ -1,0 +1,1275 @@
+"""ClipCutter Producer Studio backend — 1-Prompt Antigravity (`agy`) + Brand Engine Orchestrator.
+
+Connects ClipCutter directly to:
+  1. Local Antigravity CLI (`agy`) at $0 extra API cost using `--output-format json`,
+     `--json-schema`, and `--resume <conversation_id>` so each video project keeps
+     one persistent research/scripting brain across every button & toggle click.
+  2. Local NeonProject `brand_engine` scripts (`build_video_kit.py`, `slide_renderer.py`)
+     for instant Screen-2 Recording PDFs (auto-opened in macOS Preview), 1080p branded
+     PNG slides + CONTACT_SHEET.png, verbatim Cue QA, and Sponsor-Toggled YouTube descriptions.
+  3. Permanent on-disk Channel Continuity Memory (`Production/_Tickers/<TICKER>.md`)
+     and Growth Experiment Log (`Production/_Analytics/Experiment_Tracker.md`).
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import shutil
+import subprocess
+import tempfile
+import threading
+import uuid
+from datetime import datetime
+from difflib import SequenceMatcher
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Tuple
+
+from cc_config import load_config
+from cc_db import producer_update, row_to_dict, rows_to_list, with_db
+from cc_log import log
+
+# ---------- Constants & Sponsor Boilerplate ----------
+
+FISCAL_LINE = 'USE CODE "TEVIS" FOR 15% OFF FISCAL AI: OR USE THIS LINK https://fiscal.ai/?via=tevis'
+KALSHI_LINE = "GET A $50 SIGN-UP BONUS THROUGH MY KALSHI REFERRAL LINK: https://kalshi.com/r/tevis"
+SOCIAL_AND_DISCLAIMER = (
+    "Follow me on:\n\n"
+    "X - https://x.com/FunOfInvesting\n"
+    "Instagram - https://www.instagram.com/funofinvestingclips/\n\n"
+    "Disclaimer: This content is for education and entertainment purposes only. "
+    "Tevis / The Fundamentals of Investing Podcast does not provide investment or tax advice. "
+    "The information is being presented without consideration of the investment objectives, "
+    "risk tolerance, or financial circumstances of any specific investor and might not be suitable "
+    "for all investors. Past performance is not indicative of future results. All investing involves "
+    "risk, including the possible loss of principal. People appearing on this channel are not your "
+    "financial advisor and are not giving any financial advice or recommending that anybody buy or "
+    "sell any stocks or stock derivatives or other potential investments discussed or highlighted on "
+    "this channel, and people should consult their own financial advisor before investing, buying or "
+    "selling any stock, derivatives or other investments."
+)
+
+# ---------- JSON Schemas for `agy --json-schema` ----------
+
+PITCH_SCHEMA: Dict[str, Any] = {
+    "type": "object",
+    "properties": {
+        "ticker": {"type": "string"},
+        "topic_slug": {"type": "string"},
+        "growth_tier": {"type": "string"},
+        "research_cutoff": {"type": "string"},
+        "continuity_summary": {"type": "array", "items": {"type": "string"}},
+        "fact_ledger": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "label": {"type": "string"},
+                    "detail": {"type": "string"},
+                },
+                "required": ["label", "detail"],
+            },
+        },
+        "counterargument": {"type": "string"},
+        "recommendation": {"type": "string"},
+        "recommended_idx": {"type": "integer"},
+        "options": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "id": {"type": "string"},
+                    "label": {"type": "string"},
+                    "title": {"type": "string"},
+                    "thumbnail_hook": {"type": "string"},
+                    "hook_30s": {"type": "string"},
+                    "outline": {"type": "array", "items": {"type": "string"}},
+                    "payoff": {"type": "string"},
+                },
+                "required": ["id", "label", "title", "thumbnail_hook", "hook_30s", "outline", "payoff"],
+            },
+        },
+    },
+    "required": [
+        "ticker",
+        "topic_slug",
+        "growth_tier",
+        "research_cutoff",
+        "continuity_summary",
+        "fact_ledger",
+        "counterargument",
+        "recommendation",
+        "recommended_idx",
+        "options",
+    ],
+}
+
+SCRIPT_SCHEMA: Dict[str, Any] = {
+    "type": "object",
+    "properties": {
+        "title": {"type": "string"},
+        "script_markdown": {"type": "string"},
+        "sources": {"type": "array", "items": {"type": "string"}},
+    },
+    "required": ["title", "script_markdown", "sources"],
+}
+
+VISUAL_MAP_SCHEMA: Dict[str, Any] = {
+    "type": "object",
+    "properties": {
+        "title_slide": {"type": "string"},
+        "title_slide_spec": {"type": "object"},
+        "cues": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "file": {"type": "string"},
+                    "start_cue": {"type": "string"},
+                    "end_cue": {"type": "string"},
+                    "note": {"type": "string"},
+                    "slide": {"type": "object"},
+                },
+                "required": ["file", "start_cue", "end_cue"],
+            },
+        },
+    },
+    "required": ["title_slide", "title_slide_spec", "cues"],
+}
+
+PUBLISH_SCHEMA: Dict[str, Any] = {
+    "type": "object",
+    "properties": {
+        "titles": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "title": {"type": "string"},
+                    "thumbnail_hook": {"type": "string"},
+                    "mechanism": {"type": "string"},
+                    "recommended": {"type": "boolean"},
+                },
+                "required": ["title", "thumbnail_hook", "mechanism", "recommended"],
+            },
+        },
+        "release_slot": {"type": "string"},
+        "desc_intro": {"type": "string"},
+        "hashtags": {"type": "string"},
+        "exp_ids": {"type": "string"},
+        "continuity_entry": {
+            "type": "object",
+            "properties": {
+                "thesis_summary": {"type": "string"},
+                "disclosed_position": {"type": "string"},
+                "watch_items": {"type": "string"},
+            },
+            "required": ["thesis_summary", "disclosed_position", "watch_items"],
+        },
+    },
+    "required": ["titles", "release_slot", "desc_intro", "hashtags", "exp_ids", "continuity_entry"],
+}
+
+# ---------- Toggle Recipes (Aligned with Tevis_Voice_Style.md) ----------
+
+REWRITE_INSTRUCTIONS: Dict[str, str] = {
+    "shorter": (
+        "REWRITE MODE: SHORTER (-20%). Trim roughly 20% of spoken words by removing secondary examples "
+        "and tightening transitions while keeping every core argument, anchor number, and all 4 required "
+        "signature framing beats intact. Keep total narration strictly under 1,750 words."
+    ),
+    "less_ai": (
+        "REWRITE MODE: LESS AI / MORE CONVERSATIONAL. Rewrite any essay-like, stiff, or theatrical sentences "
+        "into natural spoken Tevis dialogue bridges ('So if you think about that...', 'You might be asking yourself...', "
+        "'So why are we back at these prices?', 'And then you have the financials, right?'). Delete every AI cliché "
+        "and LinkedIn mic-drop one-liner. Enforce max 2-3 anchor numbers per spoken beat—offload dense lists to slides "
+        "and spend the spoken sentences explaining the investor context behind them."
+    ),
+    "cut_fluff": (
+        "REWRITE MODE: CUT FLUFF. Strip setup paragraphs, throat-clearing, repeated takeaways, and generic framing. "
+        "Jump straight into the core thesis, concrete numbers, and investor logic while keeping Tevis's relatable voice "
+        "and all 4 signature framing beats."
+    ),
+    "bullet_riff": (
+        "REWRITE MODE: BULLET-RIFF HYBRID. Keep the Opening Hook (ending with 'Without further ado, let's get into the news.'), "
+        "the post-title subscribe beat, key data beats, and the final sign-off fully scripted. Convert personal opinion "
+        "and commentary sections into crisp, natural 2-3 line spoken anchor prompts so Tevis can riff naturally on camera "
+        "without sounding like he is reading an essay word-for-word."
+    ),
+    "deeper": (
+        "REWRITE MODE: DEEP DIVE (18-25 MIN). Expand the fundamental filing analysis, bull vs. bear mechanics, and "
+        "2027 scenario math to roughly 2,250-2,650 spoken words—keeping every paragraph grounded in Tevis's conversational "
+        "context-first voice with zero filler or repetitive disclaimers."
+    ),
+}
+
+# ---------- Helpers: Paths, Python Binary, Script Stats ----------
+
+_CACHED_BRAND_PYTHON: Optional[str] = None
+
+
+def get_neon_dir() -> Path:
+    cfg = load_config()
+    p = Path(cfg.get("neon_project_dir") or "/Users/Tevis_1/Claude Projects/NeonProject").expanduser()
+    return p
+
+
+def get_agy_bin() -> str:
+    cfg = load_config()
+    cand = (cfg.get("agy_bin") or "").strip()
+    if cand and Path(cand).expanduser().exists():
+        return str(Path(cand).expanduser())
+    for p in (
+        str(Path.home() / ".local" / "bin" / "agy"),
+        "/opt/homebrew/bin/agy",
+        "/usr/local/bin/agy",
+        shutil.which("agy") or "",
+    ):
+        if p and Path(p).exists():
+            return p
+    return "agy"
+
+
+def find_brand_engine_python() -> str:
+    """Locate a Python interpreter that has `playwright` and `PIL` installed for brand_engine scripts."""
+    global _CACHED_BRAND_PYTHON
+    if _CACHED_BRAND_PYTHON:
+        return _CACHED_BRAND_PYTHON
+
+    candidates = [
+        "/Library/Frameworks/Python.framework/Versions/3.8/bin/python3",
+        shutil.which("python3") or "",
+        "/opt/homebrew/bin/python3.12",
+        "/opt/homebrew/bin/python3.11",
+        "/usr/local/bin/python3",
+    ]
+    seen = set()
+    for py in candidates:
+        if not py or py in seen or not Path(py).exists():
+            continue
+        seen.add(py)
+        try:
+            r = subprocess.run(
+                [py, "-c", "import playwright, PIL"],
+                capture_output=True,
+                timeout=6,
+            )
+            if r.returncode == 0:
+                _CACHED_BRAND_PYTHON = py
+                return py
+        except Exception:
+            continue
+    return shutil.which("python3") or "python3"
+
+
+def sanitize_slug(raw: str, fallback: str = "VIDEO") -> str:
+    cleaned = re.sub(r"[^A-Za-z0-9_-]+", "_", (raw or "").strip()).strip("_")
+    return cleaned[:42] or fallback
+
+
+def compute_script_stats(raw_text: str) -> Dict[str, Any]:
+    """Mirror brand_engine/build_video_kit.py word count & 1.2x Tevis runtime estimator."""
+    lines = [ln.rstrip() for ln in (raw_text or "").splitlines()]
+    spoken_parts: List[str] = []
+    first_nonempty = True
+    for ln in lines:
+        s = ln.strip()
+        if not s:
+            continue
+        if s.startswith("#"):
+            first_nonempty = False
+            continue
+        if first_nonempty and len(s) < 90 and not s.endswith((".", "?", "!")):
+            first_nonempty = False
+            continue
+        if re.match(r"^(Recording script|Research cutoff)\b", s, flags=re.IGNORECASE):
+            continue
+        if s.isupper() and len(s) < 85 and not re.search(r"[.?!]$", s):
+            first_nonempty = False
+            continue
+        first_nonempty = False
+        spoken_parts.append(s)
+
+    spoken_text = " ".join(spoken_parts)
+    words = spoken_text.split()
+    word_count = len(words)
+    compact_nums = re.findall(r"(?:\$\d[\d,.]*[MB]?|\b\d+(?:\.\d+)?(?:%|[MB]\b))", spoken_text)
+    effective_words = word_count + int(len(compact_nums) * 2.2)
+    low_min = effective_words / 138.0
+    high_min = effective_words / 118.0
+    return {
+        "word_count": word_count,
+        "compact_numerals": len(compact_nums),
+        "effective_words": effective_words,
+        "est_range_min": f"{low_min:.1f}–{high_min:.1f} min",
+        "spoken_text": spoken_text,
+    }
+
+
+def _norm_words(text: str) -> List[Tuple[str, str]]:
+    """Return list of (normalized_token, original_token) for fuzzy verbatim cue snapping."""
+    out: List[Tuple[str, str]] = []
+    for tok in (text or "").split():
+        n = re.sub(r"[^a-z0-9$%]+", "", tok.lower())
+        if n:
+            out.append((n, tok))
+    return out
+
+
+def snap_cue_to_script(cue: str, spoken_text: str) -> str:
+    """Ensure a Visual_Map cue matches verbatim inside spoken_text; fuzzy-snap if slightly drifted."""
+    cue = (cue or "").strip()
+    if not cue or not spoken_text:
+        return cue
+    # Exact case-insensitive match already valid
+    if cue.lower() in spoken_text.lower():
+        m = re.search(re.escape(cue), spoken_text, flags=re.IGNORECASE)
+        return m.group(0) if m else cue
+
+    cue_toks = _norm_words(cue)
+    script_toks = _norm_words(spoken_text)
+    if not cue_toks or len(script_toks) < 4:
+        return cue
+
+    win = max(5, min(len(cue_toks), 10))
+    cue_str = " ".join(t[0] for t in cue_toks)
+    best_score = 0.0
+    best_slice: Optional[List[Tuple[str, str]]] = None
+
+    for i in range(0, len(script_toks) - win + 1):
+        cand_slice = script_toks[i : i + win]
+        cand_str = " ".join(t[0] for t in cand_slice)
+        score = SequenceMatcher(None, cue_str, cand_str).ratio()
+        if score > best_score:
+            best_score = score
+            best_slice = cand_slice
+
+    if best_slice and best_score >= 0.58:
+        return " ".join(t[1] for t in best_slice)
+    return cue
+
+
+def repair_visual_map_cues(vmap: Dict[str, Any], spoken_text: str) -> Dict[str, Any]:
+    """Auto-snap every start_cue and end_cue verbatim into spoken_text so Cue QA passes cleanly."""
+    cues = vmap.get("cues") or []
+    fixed_cues = []
+    for c in cues:
+        item = dict(c)
+        item["start_cue"] = snap_cue_to_script(item.get("start_cue", ""), spoken_text)
+        item["end_cue"] = snap_cue_to_script(item.get("end_cue", ""), spoken_text)
+        fixed_cues.append(item)
+    vmap["cues"] = fixed_cues
+    return vmap
+
+
+def build_full_description(
+    intro_text: str,
+    hashtags: str,
+    fiscal: bool = True,
+    kalshi: bool = False,
+    custom_sponsor: str = "",
+) -> str:
+    parts: List[str] = [intro_text.strip()]
+    if hashtags and hashtags.strip():
+        parts.append(hashtags.strip())
+    if custom_sponsor and custom_sponsor.strip():
+        parts.append(custom_sponsor.strip())
+    if fiscal:
+        parts.append(FISCAL_LINE)
+    if kalshi:
+        parts.append(KALSHI_LINE)
+    parts.append(SOCIAL_AND_DISCLAIMER)
+    return "\n\n".join(p for p in parts if p)
+
+
+def copy_to_clipboard(text: str) -> bool:
+    try:
+        r = subprocess.run(["pbcopy"], input=text.encode("utf-8"), timeout=5)
+        return r.returncode == 0
+    except Exception:
+        return False
+
+
+def open_file_macos(path: str) -> bool:
+    if not path or not Path(path).exists():
+        return False
+    try:
+        subprocess.Popen(["open", str(path)])
+        return True
+    except Exception:
+        return False
+
+
+# ---------- Headless Antigravity (`agy`) Bridge ($0 Extra API) ----------
+
+
+def _extract_json_fallback(raw: str) -> Optional[Dict[str, Any]]:
+    raw = (raw or "").strip()
+    if not raw:
+        return None
+    try:
+        obj = json.loads(raw)
+        if isinstance(obj, dict):
+            return obj
+    except Exception:
+        pass
+    # Scan for last valid JSON object in output
+    m = re.search(r"\{[\s\S]*\}", raw)
+    if m:
+        try:
+            obj = json.loads(m.group(0))
+            if isinstance(obj, dict):
+                return obj
+        except Exception:
+            pass
+    return None
+
+
+def call_agy(
+    prompt: str,
+    schema: Dict[str, Any],
+    conversation_id: str = "",
+    timeout_sec: int = 360,
+) -> Tuple[str, Dict[str, Any]]:
+    """Run local `agy` CLI in non-interactive JSON-schema mode.
+
+    Returns (conversation_id, structured_output_dict). Raises RuntimeError on failure.
+    """
+    agy_bin = get_agy_bin()
+    neon_dir = get_neon_dir()
+    cfg = load_config()
+    model = (cfg.get("producer_model") or "").strip()
+
+    schema_fd, schema_path = tempfile.mkstemp(prefix="cc_agy_schema_", suffix=".json")
+    try:
+        with os.fdopen(schema_fd, "w", encoding="utf-8") as f:
+            json.dump(schema, f)
+
+        cmd = [
+            agy_bin,
+            "--output-format",
+            "json",
+            "--json-schema",
+            schema_path,
+            "--mode",
+            "auto",
+            "--dangerously-skip-permissions",
+        ]
+        if neon_dir.exists():
+            cmd.extend(["--add-dir", str(neon_dir)])
+        if model:
+            cmd.extend(["--model", model])
+        if conversation_id:
+            cmd.extend(["--resume", conversation_id])
+
+        # Important: `agy` requires prompt attached directly to `-p=...`
+        cmd.append(f"-p={prompt}")
+
+        log.info("Producer calling agy (resume=%s, len=%d)", conversation_id[:8] if conversation_id else "new", len(prompt))
+        env = dict(os.environ)
+        env["PATH"] = f"/opt/homebrew/bin:/usr/local/bin:{Path.home() / '.local/bin'}:{env.get('PATH', '')}"
+
+        proc = subprocess.run(
+            cmd,
+            cwd=str(neon_dir) if neon_dir.exists() else None,
+            capture_output=True,
+            text=True,
+            timeout=timeout_sec,
+            env=env,
+        )
+
+        stdout = (proc.stdout or "").strip()
+        stderr = (proc.stderr or "").strip()
+
+        if proc.returncode != 0:
+            err_tail = (stderr or stdout)[-500:]
+            raise RuntimeError(f"Antigravity CLI failed (exit {proc.returncode}): {err_tail}")
+
+        envelope = _extract_json_fallback(stdout)
+        if not envelope:
+            raise RuntimeError(f"Antigravity CLI returned non-JSON output: {stdout[:300]}")
+
+        cid = str(envelope.get("conversation_id") or conversation_id or "").strip()
+        structured = envelope.get("structured_output")
+        if not isinstance(structured, dict):
+            # Fallback: try parsing envelope["response"] as JSON
+            structured = _extract_json_fallback(str(envelope.get("response") or ""))
+        if not isinstance(structured, dict):
+            raise RuntimeError(f"Antigravity CLI response missing structured_output: {stdout[:300]}")
+
+        return cid, structured
+    finally:
+        try:
+            os.unlink(schema_path)
+        except OSError:
+            pass
+
+
+# ---------- Local Brand Engine Runners (Recording PDF + 1080p Slides) ----------
+
+
+def build_recording_pdf(
+    script_txt_path: Path,
+    folder_path: Path,
+    dark_mode: bool = False,
+    auto_open: bool = True,
+) -> Path:
+    """Generate the Screen-2 Recording PDF via brand_engine/build_video_kit.py."""
+    neon_dir = get_neon_dir()
+    kit_script = neon_dir / "brand_engine" / "build_video_kit.py"
+    py = find_brand_engine_python()
+
+    cmd = [
+        py,
+        str(kit_script),
+        "--script",
+        str(script_txt_path),
+        "--out",
+        str(folder_path),
+    ]
+    if dark_mode:
+        cmd.append("--dark")
+
+    r = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
+    if r.returncode != 0:
+        raise RuntimeError(f"Recording PDF build failed: {(r.stderr or r.stdout)[-400:]}")
+
+    pdf_path = folder_path / "02_Script" / f"{script_txt_path.stem}.pdf"
+    if auto_open and pdf_path.exists():
+        open_file_macos(str(pdf_path))
+    return pdf_path
+
+
+def render_visual_map_slides(
+    script_txt_path: Path,
+    visual_map_path: Path,
+    folder_path: Path,
+) -> Dict[str, Any]:
+    """Validate cues and render all 1920x1080 branded PNG slides + CONTACT_SHEET.png."""
+    neon_dir = get_neon_dir()
+    kit_script = neon_dir / "brand_engine" / "build_video_kit.py"
+    py = find_brand_engine_python()
+
+    cmd = [
+        py,
+        str(kit_script),
+        "--script",
+        str(script_txt_path),
+        "--visual-map",
+        str(visual_map_path),
+        "--out",
+        str(folder_path),
+    ]
+    r = subprocess.run(cmd, capture_output=True, text=True, timeout=120)
+    out = (r.stdout or "") + "\n" + (r.stderr or "")
+    if r.returncode != 0:
+        raise RuntimeError(f"Slide rendering failed: {out[-500:]}")
+
+    vmap = json.loads(visual_map_path.read_text(encoding="utf-8"))
+    png_dir = folder_path / "04_Visual_Assets" / "PNGs"
+    rendered_pngs = sorted(
+        p.name for p in png_dir.glob("*.png") if p.name != "CONTACT_SHEET.png"
+    ) if png_dir.exists() else []
+
+    external_slots = []
+    for c in vmap.get("cues", []):
+        if not c.get("slide"):
+            external_slots.append({"file": c.get("file", ""), "note": c.get("note", "External capture")})
+
+    cue_warnings = [
+        ln.strip().lstrip("! ").strip()
+        for ln in out.splitlines()
+        if ln.strip().startswith("!")
+    ]
+
+    cs = png_dir / "CONTACT_SHEET.png"
+    return {
+        "rendered_count": len(rendered_pngs),
+        "rendered_files": rendered_pngs,
+        "external_slots": external_slots,
+        "cue_warnings": cue_warnings,
+        "contact_sheet_path": str(cs) if cs.exists() else "",
+    }
+
+
+# ---------- Project Serialization & Auto-Discovery ----------
+
+
+def _serialize_project(row: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+    if not row:
+        return None
+    p = dict(row)
+    for key, default in (
+        ("continuity_json", {}),
+        ("angles_json", []),
+        ("script_stats_json", {}),
+        ("visuals_summary_json", {}),
+        ("packaging_json", {}),
+        ("sponsors_json", {"fiscal": True, "kalshi": False, "custom": ""}),
+    ):
+        raw = p.pop(key, "")
+        short = key[:-5]  # strip _json
+        try:
+            p[short] = json.loads(raw) if raw else default
+        except Exception:
+            p[short] = default
+    p["busy"] = bool(p.get("busy"))
+    p["pdf_dark"] = bool(p.get("pdf_dark"))
+    return p
+
+
+def list_projects() -> List[Dict[str, Any]]:
+    with with_db() as conn:
+        rows = rows_to_list(
+            conn.execute(
+                "SELECT * FROM producer_projects ORDER BY updated_at DESC LIMIT 40"
+            ).fetchall()
+        )
+    return [_serialize_project(r) for r in rows]
+
+
+def get_project(project_id: str) -> Optional[Dict[str, Any]]:
+    with with_db() as conn:
+        row = row_to_dict(
+            conn.execute("SELECT * FROM producer_projects WHERE id = ?", (project_id,)).fetchone()
+        )
+    return _serialize_project(row)
+
+
+def sync_existing_production_folders() -> int:
+    """Import any existing NeonProject/Production/YYYY-MM-DD_* folders not yet tracked in SQLite."""
+    prod_root = get_neon_dir() / "Production"
+    if not prod_root.exists():
+        return 0
+    with with_db() as conn:
+        existing_paths = {
+            r["folder_path"]
+            for r in conn.execute("SELECT folder_path FROM producer_projects WHERE folder_path != ''").fetchall()
+        }
+
+    added = 0
+    for child in sorted(prod_root.iterdir(), reverse=True):
+        if not child.is_dir() or child.name.startswith("_") or child.name.startswith("."):
+            continue
+        fpath = str(child.resolve())
+        if fpath in existing_paths:
+            continue
+
+        # Infer ticker from YYYY-MM-DD_<TICKER>
+        parts = child.name.split("_", 1)
+        ticker = parts[1].upper() if len(parts) > 1 else child.name.upper()
+        script_dir = child / "02_Script"
+        script_txts = sorted(script_dir.glob("*.txt")) if script_dir.exists() else []
+        script_pdfs = sorted(script_dir.glob("*.pdf")) if script_dir.exists() else []
+        vmap_file = child / "Visual_Map.json"
+        png_dir = child / "04_Visual_Assets" / "PNGs"
+
+        script_text = script_txts[0].read_text(encoding="utf-8") if script_txts else ""
+        stats = compute_script_stats(script_text) if script_text else {}
+        title = ""
+        for ln in script_text.splitlines():
+            if ln.strip().startswith("# "):
+                title = ln.strip()[2:].strip()
+                break
+
+        vis_summary: Dict[str, Any] = {}
+        vis_status = "pending"
+        if vmap_file.exists():
+            try:
+                vm = json.loads(vmap_file.read_text(encoding="utf-8"))
+                pngs = sorted(p.name for p in png_dir.glob("*.png") if p.name != "CONTACT_SHEET.png") if png_dir.exists() else []
+                ext = [{"file": c.get("file", ""), "note": c.get("note", "")} for c in vm.get("cues", []) if not c.get("slide")]
+                cs = png_dir / "CONTACT_SHEET.png"
+                vis_summary = {
+                    "rendered_count": len(pngs),
+                    "rendered_files": pngs,
+                    "external_slots": ext,
+                    "cue_warnings": [],
+                    "contact_sheet_path": str(cs) if cs.exists() else "",
+                }
+                if pngs:
+                    vis_status = "ready"
+            except Exception:
+                pass
+
+        pkg_file = child / "05_Packaging" / "YouTube_Description_APPROVED.txt"
+        status = "published" if pkg_file.exists() else ("ready_to_record" if script_text else "idle")
+        pid = uuid.uuid4().hex[:12]
+
+        with with_db() as conn:
+            conn.execute(
+                "INSERT INTO producer_projects (id, ticker, title, folder_path, status, script_text, "
+                "script_stats_json, script_path, pdf_path, visual_map_path, visuals_status, visuals_summary_json, "
+                "status_message) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    pid,
+                    ticker[:18],
+                    title or child.name,
+                    fpath,
+                    status,
+                    script_text,
+                    json.dumps({k: v for k, v in stats.items() if k != "spoken_text"}),
+                    str(script_txts[0]) if script_txts else "",
+                    str(script_pdfs[0]) if script_pdfs else "",
+                    str(vmap_file) if vmap_file.exists() else "",
+                    vis_status,
+                    json.dumps(vis_summary),
+                    "Imported from Production folder",
+                ),
+            )
+            conn.commit()
+        added += 1
+    return added
+
+
+# ---------- Prompt Builders ----------
+
+
+def _context_file_paths() -> str:
+    neon = get_neon_dir()
+    return (
+        f"- Master Prompt: `{neon / 'brand_engine' / 'Master_Prompt_v2_0.md'}`\n"
+        f"- Tevis Voice Style Guide (CRITICAL — follow strictly!): `{neon / 'brand_engine' / 'Tevis_Voice_Style.md'}`\n"
+        f"- Channel Playbook: `{neon / 'brand_engine' / 'Channel_Analytics_Playbook_2026Q4.md'}`\n"
+        f"- Monthly Scorecard: `{neon / 'Production' / '_Analytics' / 'Monthly_Scorecard_LATEST.md'}`\n"
+        f"- Experiment Tracker: `{neon / 'Production' / '_Analytics' / 'Experiment_Tracker.md'}`\n"
+        f"- Ticker Continuity Folder: `{neon / 'Production' / '_Tickers'}`"
+    )
+
+
+def _build_pitch_prompt(pitch_text: str, runtime_tier: str) -> str:
+    tier_desc = "Deep Dive (18-25 min, 2,200-2,900 words)" if runtime_tier == "deep" else "Tight (12-16 min, 1,650-2,100 words)"
+    return (
+        "You are Tevis's Fundamentals of Investing Producer executing Domino 1 (Research, Continuity & 3 Angles).\n"
+        "FIRST read these local workspace files as needed:\n"
+        f"{_context_file_paths()}\n\n"
+        "TASK:\n"
+        f"Tevis pitched this video idea (often via voice-to-text, so normalize obvious speech-to-text typos like 'BMR'->'BMNR' or 'organization'->'tokenization'):\n"
+        f"\"\"\"{pitch_text}\"\"\"\n\n"
+        f"Target runtime preference: {tier_desc}.\n"
+        "1. Identify the primary ticker (or PORTFOLIO/MACRO if multi-stock) and check `_Tickers/<TICKER>.md` + `youtube_analytics_latest.csv` + `Monthly_Scorecard_LATEST.md` for Prior Channel Continuity and Growth Tier.\n"
+        "2. Use web search to verify current primary facts (prices, SEC filings, press releases, dates, macro/catalysts) as of today.\n"
+        "3. Build 3 genuinely distinct video options (A, B, C) with declarative open-loop titles (prefer declarative tension over '?', 2-3 punchy ALL-CAPS words max), complementary 2-4 word thumbnail hooks (never repeating title), natural conversational 30-second hooks in Tevis's voice, clear section outlines, and viewer payoff.\n"
+        "4. Include the strongest material counterargument and a crisp 2-sentence producer recommendation.\n"
+        "Return ONLY valid JSON matching the required schema."
+    )
+
+
+def _build_script_prompt(
+    project: Dict[str, Any],
+    angle: Dict[str, Any],
+    tweak_note: str = "",
+) -> str:
+    tier = project.get("runtime_tier") or "tight"
+    word_band = "2,200 to 2,800 words (18-25 min)" if tier == "deep" else "1,700 to 2,050 words (13-17 min, strict max 2,150 words)"
+    extra = f"\nTevis added this extra steering note: \"\"\"{tweak_note}\"\"\"\n" if tweak_note else ""
+    return (
+        "Execute Domino 2: Write the full pre-cleaned recording script for the approved angle.\n"
+        f"Approved Angle: {angle.get('id', 'A')} — {angle.get('title', '')}\n"
+        f"Outline: {json.dumps(angle.get('outline', []))}\n"
+        f"Target length: {word_band}.\n"
+        f"{extra}\n"
+        "MANDATORY VOICE & QUALITY RULES (re-read `brand_engine/Tevis_Voice_Style.md` if needed):\n"
+        "1. Sound 100% like an educated, relatable investor talking naturally to a friend—NOT an AI essay or news anchor reading a press release.\n"
+        "2. SLIDE CARRIES DATA, TEVIS CARRIES CONTEXT: Max 2-3 anchor numbers per spoken beat. Never rattle off 6+ chronological figures in one paragraph—let the upcoming slide carry the table/bars while your narration unpacks WHY the shift matters.\n"
+        "3. Use Tevis's real spoken dialogue bridges ('So why are we back at these prices?', 'You might be asking yourself...', 'So if you think about that...', 'And then you have the financials, right?').\n"
+        "4. ZERO AI clichés ('tore through', 'Wall Street plumbing', LinkedIn mic-drop 1-liners) and ZERO defensive lawyer crutches ('I'm not saying...', 'That does not mean...', 'To be clear...', 'Nothing is guaranteed...').\n"
+        "5. Include ALL 4 signature beats:\n"
+        "   - End Opening Hook with exact line: `Without further ado, let's get into the news.`\n"
+        "   - Post-title subscribe beat tied to this topic (`Let's get into the content. But first, if you're not already subscribed...`)\n"
+        "   - Specific viewer comment prompt near the end\n"
+        "   - Final exact sign-off: `For right now, thanks so much for watching, and I'll see you in the next one.`\n"
+        "6. Format script_markdown cleanly with `# <Title>`, `## <Section>` headings, plain spoken paragraphs, compact numeric shorthand (`$2.5B`, `4.5%`, `$1,670`), and ZERO URLs, citations, or stage directions inside narration. Put concise sources in the `sources` array.\n"
+        "Return ONLY valid JSON matching the required schema."
+    )
+
+
+def _build_visual_map_prompt(script_text: str, ticker: str) -> str:
+    today_tag = datetime.now().strftime("%b %d, %Y").upper()
+    return (
+        "Execute Domino 3 (Phase 3): Build `Visual_Map.json` for this exact approved recording script.\n"
+        f"Primary Ticker: {ticker or 'MARKET'} · Date Tag: {today_tag}\n\n"
+        "RULES:\n"
+        "1. Output 8 to 12 visuals in strict chronological script order: ~7-9 designed branded slides + 2-3 authentic external capture slots (Fiscal AI price/financial charts or primary press-release/article screenshots—NEVER fabricate screenshots; omit `slide` and supply a crisp `note` for external slots).\n"
+        "2. Use ONLY the 10 locked templates in `brand_engine/slide_renderer.py`: `title_card`, `kpi_cards`, `then_vs_now`, `catalyst_grid`, `pipeline_flow`, `sensitivity_matrix`, `callout_split`, `event_timeline`, `bar_chart`, `screenshot_frame`.\n"
+        "3. Always set `ticker` on each slide so cached official logos render. Keep slide headlines crisp (1 line, <=48 chars) and numbers clean so nothing wraps awkwardly.\n"
+        "4. Include `source_tag` + `source` ONLY for real primary filings/releases (`SEC 10-Q`, `SEC 10-K`, `PR NEWSWIRE`, `CREATOR SCENARIO` with `source_tone: amber`). Zero filler.\n"
+        "5. CRITICAL: Every `start_cue` and `end_cue` MUST be an EXACT verbatim contiguous 6-10 word substring copied straight from the script below, with `start_cue` appearing before `end_cue`.\n\n"
+        "APPROVED SCRIPT:\n"
+        f"\"\"\"\n{script_text}\n\"\"\"\n\n"
+        "Return ONLY valid JSON matching the required Visual_Map schema."
+    )
+
+
+def _build_publish_prompt(project: Dict[str, Any], phase4_summary: str = "") -> str:
+    dev_block = (
+        f"\nACTUAL POST-CUT RECORDING DEVIATIONS FROM CLIPCUTTER:\n\"\"\"\n{phase4_summary[:4000]}\n\"\"\"\n"
+        if phase4_summary
+        else "\nRecording matched the approved script.\n"
+    )
+    return (
+        "Execute Domino 4 (Phase 4 Publish Kit): Generate final YouTube packaging grounded in the actual recording.\n"
+        f"Ticker: {project.get('ticker', '')} · Working Title: {project.get('title', '')}\n"
+        f"{dev_block}\n"
+        "DELIVERABLES:\n"
+        "1. `titles`: 5 distinct declarative open-loop candidates (avoid passive '?' titles; max 2-3 punchy ALL-CAPS words; mark exactly 1 `recommended: true`), each with a complementary 2-4 word `thumbnail_hook` that NEVER repeats the title, plus `mechanism`.\n"
+        "2. `release_slot`: Best release day recommendation favoring Thu/Sat/Sun/Tue and avoiding same-day double-uploads.\n"
+        "3. `desc_intro`: 80-150 words across 2 crisp paragraphs opening directly with company name + ticker, central tension, and viewer payoff. No chapters, no timestamps, no fluff.\n"
+        "4. `hashtags`: Single line of 2-4 relevant `#` hashtags (e.g., `#BMNR #Ethereum #CryptoStocks #Investing`).\n"
+        "5. `exp_ids`: Applicable experiment tags from `Experiment_Tracker.md` (e.g., `EXP-P1, EXP-P2, EXP-P4`).\n"
+        "6. `continuity_entry`: Crisp thesis_summary, disclosed_position, and watch_items to append to `_Tickers/<TICKER>.md`.\n"
+        "Return ONLY valid JSON matching the required schema."
+    )
+
+
+# ---------- Background Workers ----------
+
+
+def start_pitch_worker(project_id: str, pitch_text: str, runtime_tier: str = "tight") -> None:
+    def _run():
+        try:
+            producer_update(
+                project_id,
+                busy=1,
+                status="pitching",
+                status_message="Antigravity researching continuity, filings & building 3 angles…",
+                error_text="",
+            )
+            cid, data = call_agy(_build_pitch_prompt(pitch_text, runtime_tier), PITCH_SCHEMA)
+
+            ticker = sanitize_slug(data.get("ticker") or "VIDEO", "VIDEO").upper()[:16]
+            slug = sanitize_slug(data.get("topic_slug") or ticker, ticker)
+            today = datetime.now().strftime("%Y-%m-%d")
+            folder = get_neon_dir() / "Production" / f"{today}_{slug}"
+            # Avoid colliding with a prior project folder of the same slug on same day
+            if folder.exists() and (folder / "02_Script").exists():
+                folder = get_neon_dir() / "Production" / f"{today}_{slug}_{project_id[:4]}"
+            (folder / "02_Script").mkdir(parents=True, exist_ok=True)
+            (folder / "04_Visual_Assets" / "PNGs").mkdir(parents=True, exist_ok=True)
+            (folder / "04_Raw_Video").mkdir(parents=True, exist_ok=True)
+            (folder / "05_Packaging").mkdir(parents=True, exist_ok=True)
+
+            continuity = {
+                "growth_tier": data.get("growth_tier", ""),
+                "research_cutoff": data.get("research_cutoff", ""),
+                "continuity_summary": data.get("continuity_summary", []),
+                "fact_ledger": data.get("fact_ledger", []),
+                "counterargument": data.get("counterargument", ""),
+                "recommendation": data.get("recommendation", ""),
+                "recommended_idx": int(data.get("recommended_idx", 0) or 0),
+            }
+            options = data.get("options") or []
+            rec_idx = continuity["recommended_idx"]
+            default_title = options[rec_idx]["title"] if 0 <= rec_idx < len(options) else (options[0]["title"] if options else ticker)
+
+            producer_update(
+                project_id,
+                busy=0,
+                status="angles_ready",
+                ticker=ticker,
+                title=default_title,
+                folder_path=str(folder),
+                agy_conversation_id=cid,
+                continuity_json=json.dumps(continuity),
+                angles_json=json.dumps(options),
+                status_message="3 angles ready — click an angle card to auto-build script, PDF & slides",
+            )
+        except Exception as e:
+            log.exception("Producer pitch failed: %s", e)
+            producer_update(
+                project_id,
+                busy=0,
+                status="error",
+                error_text=str(e)[:600],
+                status_message="Pitch failed",
+            )
+
+    threading.Thread(target=_run, daemon=True).start()
+
+
+def _cascade_script_pdf_and_visuals(
+    project_id: str,
+    prompt: str,
+    selected_angle_idx: Optional[int] = None,
+    auto_open_pdf: bool = True,
+) -> None:
+    """Shared automated cascade:
+      1. Generate/rewrite voice-calibrated script via `agy --resume`
+      2. Save `.txt` + generate & auto-open Screen-2 Recording PDF immediately
+      3. Without pausing, auto-generate `Visual_Map.json`, snap cues verbatim, and render all 1080p PNGs!
+    """
+    proj = get_project(project_id)
+    if not proj:
+        return
+    try:
+        update_kw: Dict[str, Any] = {
+            "busy": 1,
+            "status": "scripting",
+            "status_message": "Writing script in your voice (Tevis_Voice_Style.md)…",
+            "error_text": "",
+        }
+        if selected_angle_idx is not None:
+            update_kw["selected_angle_idx"] = selected_angle_idx
+        producer_update(project_id, **update_kw)
+
+        cid = proj.get("agy_conversation_id") or ""
+        cid, sdata = call_agy(prompt, SCRIPT_SCHEMA, conversation_id=cid)
+
+        script_md = (sdata.get("script_markdown") or "").strip()
+        title = (sdata.get("title") or proj.get("title") or proj.get("ticker") or "Video").strip()
+        if not script_md:
+            raise RuntimeError("Antigravity returned an empty script.")
+
+        folder = Path(proj["folder_path"])
+        (folder / "02_Script").mkdir(parents=True, exist_ok=True)
+        slug = sanitize_slug(proj.get("ticker") or "VIDEO", "VIDEO")
+        script_txt = folder / "02_Script" / f"{slug}_Recording_Script_APPROVED.txt"
+        script_txt.write_text(script_md + "\n", encoding="utf-8")
+
+        # Save sources outside narration for reference
+        sources = sdata.get("sources") or []
+        if sources:
+            (folder / "02_Script" / f"{slug}_Sources.md").write_text(
+                "# Compact Source List\n\n" + "\n".join(f"- {s}" for s in sources) + "\n",
+                encoding="utf-8",
+            )
+
+        stats = compute_script_stats(script_md)
+        spoken_text = stats.pop("spoken_text", "")
+
+        producer_update(
+            project_id,
+            agy_conversation_id=cid,
+            title=title,
+            script_text=script_md,
+            script_stats_json=json.dumps(stats),
+            script_path=str(script_txt),
+            status_message="Building & opening Screen-2 Recording PDF…",
+        )
+
+        # Step 2: Build & immediately open Screen-2 Recording PDF
+        pdf_path = build_recording_pdf(
+            script_txt,
+            folder,
+            dark_mode=bool(proj.get("pdf_dark")),
+            auto_open=auto_open_pdf,
+        )
+
+        # Immediately unlock PDF viewing & show live progress while visuals build automatically!
+        producer_update(
+            project_id,
+            pdf_path=str(pdf_path),
+            status="visuals_building",
+            visuals_status="building",
+            status_message="Recording PDF open! Auto-building Phase 3 Visual_Map.json & 1080p slides…",
+        )
+
+        # Step 3: AUTOMATIC Phase 3 Visual Mapping + Local 1080p Slide Render (zero extra click!)
+        cid, vmap = call_agy(
+            _build_visual_map_prompt(script_md, proj.get("ticker") or ""),
+            VISUAL_MAP_SCHEMA,
+            conversation_id=cid,
+        )
+        vmap = repair_visual_map_cues(vmap, spoken_text)
+        vmap_path = folder / "Visual_Map.json"
+        vmap_path.write_text(json.dumps(vmap, indent=2), encoding="utf-8")
+
+        producer_update(
+            project_id,
+            agy_conversation_id=cid,
+            visual_map_path=str(vmap_path),
+            status_message="Validating cues & rendering 1920×1080 branded PNG slides…",
+        )
+
+        vis_summary = render_visual_map_slides(script_txt, vmap_path, folder)
+        producer_update(
+            project_id,
+            busy=0,
+            status="ready_to_record",
+            visuals_status="ready",
+            visuals_summary_json=json.dumps(vis_summary),
+            status_message=(
+                f"Ready to record! PDF open · {vis_summary['rendered_count']} slides rendered · "
+                f"{len(vis_summary['external_slots'])} Fiscal AI / screenshot slots queued"
+            ),
+        )
+    except Exception as e:
+        log.exception("Producer script/visuals cascade failed: %s", e)
+        producer_update(
+            project_id,
+            busy=0,
+            status="error",
+            visuals_status="error",
+            error_text=str(e)[:600],
+            status_message="Build failed",
+        )
+
+
+def start_approve_angle_worker(project_id: str, angle_idx: int, tweak_note: str = "") -> None:
+    proj = get_project(project_id)
+    if not proj:
+        return
+    angles = proj.get("angles") or []
+    if not (0 <= angle_idx < len(angles)):
+        raise ValueError("Invalid angle index")
+    prompt = _build_script_prompt(proj, angles[angle_idx], tweak_note=tweak_note)
+    threading.Thread(
+        target=_cascade_script_pdf_and_visuals,
+        args=(project_id, prompt, angle_idx, True),
+        daemon=True,
+    ).start()
+
+
+def start_rewrite_worker(project_id: str, mode: str, custom_note: str = "") -> None:
+    proj = get_project(project_id)
+    if not proj:
+        return
+    recipe = REWRITE_INSTRUCTIONS.get(mode, "")
+    extra = f"\nAdditional user note: {custom_note.strip()}" if custom_note.strip() else ""
+    if not recipe and not extra:
+        raise ValueError("Unknown rewrite mode")
+
+    prompt = (
+        f"Revise the current recording script for {proj.get('ticker', '')} (`{proj.get('title', '')}`).\n"
+        f"{recipe}{extra}\n\n"
+        "Keep ALL factual numbers accurate, keep all 4 signature framing beats intact, and return the complete "
+        "revised script in `script_markdown` (clean to read aloud, zero citations/stage directions).\n"
+        "CURRENT SCRIPT:\n"
+        f"\"\"\"\n{proj.get('script_text', '')}\n\"\"\"\n\n"
+        "Return ONLY valid JSON matching the required schema."
+    )
+    threading.Thread(
+        target=_cascade_script_pdf_and_visuals,
+        args=(project_id, prompt, None, True),
+        daemon=True,
+    ).start()
+
+
+def start_rebuild_visuals_worker(project_id: str) -> None:
+    """Re-run only Phase 3 Visual_Map.json + 1080p Slide Render (e.g. after manual script edit)."""
+    def _run():
+        proj = get_project(project_id)
+        if not proj:
+            return
+        try:
+            producer_update(
+                project_id,
+                busy=1,
+                status="visuals_building",
+                visuals_status="building",
+                status_message="Re-mapping Visual_Map.json & rendering 1080p slides…",
+                error_text="",
+            )
+            script_md = proj.get("script_text") or ""
+            folder = Path(proj["folder_path"])
+            script_txt = Path(proj["script_path"])
+            stats = compute_script_stats(script_md)
+            spoken_text = stats.pop("spoken_text", "")
+
+            cid, vmap = call_agy(
+                _build_visual_map_prompt(script_md, proj.get("ticker") or ""),
+                VISUAL_MAP_SCHEMA,
+                conversation_id=proj.get("agy_conversation_id") or "",
+            )
+            vmap = repair_visual_map_cues(vmap, spoken_text)
+            vmap_path = folder / "Visual_Map.json"
+            vmap_path.write_text(json.dumps(vmap, indent=2), encoding="utf-8")
+
+            vis_summary = render_visual_map_slides(script_txt, vmap_path, folder)
+            producer_update(
+                project_id,
+                busy=0,
+                agy_conversation_id=cid,
+                visual_map_path=str(vmap_path),
+                status="ready_to_record",
+                visuals_status="ready",
+                visuals_summary_json=json.dumps(vis_summary),
+                status_message=f"Visuals updated — {vis_summary['rendered_count']} slides rendered",
+            )
+        except Exception as e:
+            log.exception("Producer visuals rebuild failed: %s", e)
+            producer_update(
+                project_id,
+                busy=0,
+                status="error",
+                visuals_status="error",
+                error_text=str(e)[:600],
+                status_message="Visuals rebuild failed",
+            )
+
+    threading.Thread(target=_run, daemon=True).start()
+
+
+def start_publish_kit_worker(project_id: str, phase4_summary: str = "") -> None:
+    def _run():
+        proj = get_project(project_id)
+        if not proj:
+            return
+        try:
+            producer_update(
+                project_id,
+                busy=1,
+                status="packaging",
+                status_message="Generating Title Test Set, Thumbnail Hooks & YouTube Description…",
+                error_text="",
+            )
+            cid, pdata = call_agy(
+                _build_publish_prompt(proj, phase4_summary=phase4_summary),
+                PUBLISH_SCHEMA,
+                conversation_id=proj.get("agy_conversation_id") or "",
+            )
+            titles = pdata.get("titles") or []
+            rec_idx = next((i for i, t in enumerate(titles) if t.get("recommended")), 0)
+            pdata["selected_title_idx"] = rec_idx
+
+            # Save initial description immediately with current sponsor toggles
+            sponsors = proj.get("sponsors") or {"fiscal": True, "kalshi": False, "custom": ""}
+            full_desc = build_full_description(
+                pdata.get("desc_intro", ""),
+                pdata.get("hashtags", ""),
+                fiscal=bool(sponsors.get("fiscal", True)),
+                kalshi=bool(sponsors.get("kalshi", False)),
+                custom_sponsor=str(sponsors.get("custom") or ""),
+            )
+            folder = Path(proj["folder_path"])
+            pkg_dir = folder / "05_Packaging"
+            pkg_dir.mkdir(parents=True, exist_ok=True)
+            (pkg_dir / "YouTube_Description_APPROVED.txt").write_text(full_desc, encoding="utf-8")
+            (pkg_dir / "YouTube_Description_APPROVED.md").write_text(full_desc, encoding="utf-8")
+
+            producer_update(
+                project_id,
+                busy=0,
+                agy_conversation_id=cid,
+                status="packaging",
+                packaging_json=json.dumps(pdata),
+                status_message="Publish Kit ready — pick title, toggle sponsors & copy to YouTube Studio",
+            )
+        except Exception as e:
+            log.exception("Producer publish kit failed: %s", e)
+            producer_update(
+                project_id,
+                busy=0,
+                status="error",
+                error_text=str(e)[:600],
+                status_message="Publish Kit failed",
+            )
+
+    threading.Thread(target=_run, daemon=True).start()
+
+
+def finalize_and_archive_memory(
+    project_id: str,
+    selected_title_idx: int,
+    sponsors: Dict[str, Any],
+    desc_intro_override: Optional[str] = None,
+    hashtags_override: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Assemble final sponsor-toggled description, copy to macOS clipboard, and append
+    permanent memory to `_Tickers/<TICKER>.md` + `_Analytics/Experiment_Tracker.md`.
+    """
+    proj = get_project(project_id)
+    if not proj:
+        raise ValueError("Project not found")
+
+    pkg = proj.get("packaging") or {}
+    titles = pkg.get("titles") or []
+    chosen_title = proj.get("title") or proj.get("ticker") or "Video"
+    if 0 <= selected_title_idx < len(titles):
+        chosen_title = titles[selected_title_idx].get("title") or chosen_title
+        pkg["selected_title_idx"] = selected_title_idx
+
+    intro = desc_intro_override if desc_intro_override is not None else pkg.get("desc_intro", "")
+    hashtags = hashtags_override if hashtags_override is not None else pkg.get("hashtags", "")
+    pkg["desc_intro"] = intro
+    pkg["hashtags"] = hashtags
+
+    full_desc = build_full_description(
+        intro,
+        hashtags,
+        fiscal=bool(sponsors.get("fiscal", True)),
+        kalshi=bool(sponsors.get("kalshi", False)),
+        custom_sponsor=str(sponsors.get("custom") or ""),
+    )
+
+    folder = Path(proj["folder_path"])
+    pkg_dir = folder / "05_Packaging"
+    pkg_dir.mkdir(parents=True, exist_ok=True)
+    desc_txt = pkg_dir / "YouTube_Description_APPROVED.txt"
+    desc_md = pkg_dir / "YouTube_Description_APPROVED.md"
+    desc_txt.write_text(full_desc, encoding="utf-8")
+    desc_md.write_text(full_desc, encoding="utf-8")
+
+    copied = copy_to_clipboard(full_desc)
+
+    # Append to Production/_Tickers/<TICKER>.md (idempotent by date + title)
+    neon = get_neon_dir()
+    today = datetime.now().strftime("%Y-%m-%d")
+    ticker = sanitize_slug(proj.get("ticker") or "", "").upper()
+    continuity_logged = False
+    if ticker and ticker not in ("VIDEO", "PORTFOLIO", "MACRO"):
+        tickers_dir = neon / "Production" / "_Tickers"
+        tickers_dir.mkdir(parents=True, exist_ok=True)
+        tfile = tickers_dir / f"{ticker}.md"
+        if not tfile.exists():
+            tfile.write_text(
+                f"# {ticker} — Channel Continuity Log\n\n"
+                "> Auto-maintained by ClipCutter Producer Studio & `produce-video`. "
+                "Preserves prior predictions, disclosed positions, and watch items across videos.\n",
+                encoding="utf-8",
+            )
+        existing_txt = tfile.read_text(encoding="utf-8")
+        heading = f"## {today} — {chosen_title}"
+        if heading not in existing_txt:
+            ce = pkg.get("continuity_entry") or {}
+            rel_script = proj.get("script_path", "")
+            try:
+                rel_script = str(Path(rel_script).relative_to(neon))
+            except Exception:
+                pass
+            entry = (
+                f"\n{heading}\n"
+                f"- **Script:** `{rel_script}`\n"
+                f"- **Core Thesis / Predictions:** {ce.get('thesis_summary') or intro.splitlines()[0]}\n"
+                f"- **Disclosed Position / Trades:** {ce.get('disclosed_position') or 'See script'}\n"
+                f"- **Key Risks / Watch Items:** {ce.get('watch_items') or 'See script'}\n"
+            )
+            tfile.write_text(existing_txt.rstrip() + "\n" + entry, encoding="utf-8")
+            continuity_logged = True
+
+    # Append to Production/_Analytics/Experiment_Tracker.md (idempotent)
+    tracker = neon / "Production" / "_Analytics" / "Experiment_Tracker.md"
+    tracker_logged = False
+    if tracker.exists():
+        t_content = tracker.read_text(encoding="utf-8")
+        if chosen_title not in t_content:
+            tier = (proj.get("continuity") or {}).get("growth_tier") or "Tier 1 Core"
+            exp_ids = pkg.get("exp_ids") or "EXP-P1, EXP-P2"
+            est = (proj.get("script_stats") or {}).get("est_range_min") or "~16m"
+            day_short = datetime.now().strftime("%a")
+            row_line = (
+                f"| {today} | {ticker or 'VIDEO'} | {tier[:24]} | {exp_ids} | "
+                f"{chosen_title} | {est} | {day_short} | TBD | TBD | TBD | Pending |\n"
+            )
+            tracker.write_text(t_content.rstrip() + "\n" + row_line, encoding="utf-8")
+            tracker_logged = True
+
+    producer_update(
+        project_id,
+        title=chosen_title,
+        status="published",
+        packaging_json=json.dumps(pkg),
+        sponsors_json=json.dumps(sponsors),
+        published_at=datetime.now().isoformat(timespec="seconds"),
+        status_message="Published! Description copied to clipboard & continuity memory saved",
+    )
+
+    return {
+        "ok": True,
+        "copied": copied,
+        "description": full_desc,
+        "desc_path": str(desc_txt),
+        "continuity_logged": continuity_logged,
+        "tracker_logged": tracker_logged,
+    }

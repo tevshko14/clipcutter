@@ -96,6 +96,7 @@ from cc_db import (
     get_db, with_db, init_db, row_to_dict, rows_to_list,
     get_session_output_dir, snipcut_update as _snipcut_update,
     roughcut_update as _roughcut_update,
+    producer_update as _producer_update,
 )
 from cc_helpers import (
     sanitize_note, resolve_user_path,
@@ -105,6 +106,7 @@ from cc_log import log
 import cc_roughcut as rc
 import cc_visuals as vis
 import cc_llm_editor as llm_ed
+import cc_producer as prod
 import base64
 import zipfile
 
@@ -3016,6 +3018,341 @@ def api_roughcut_phase4_summary(job_id):
         int(analysis.get("script_sentence_count", 0)),
     )
     return jsonify({"ok": True, "summary": summary})
+
+
+# ---------- Producer Studio API (1-Prompt Voice Idea -> Auto PDF + Slides -> Rough Cut -> Publish) ----------
+
+
+@app.route("/api/producer/projects", methods=["GET"])
+def api_producer_list():
+    if request.args.get("sync") == "1":
+        try:
+            prod.sync_existing_production_folders()
+        except Exception as e:
+            log.warning("Producer folder sync warning: %s", e)
+    projects = prod.list_projects()
+    # Attach live roughcut status summary when linked
+    rc_ids = [p["roughcut_job_id"] for p in projects if p.get("roughcut_job_id")]
+    rc_map = {}
+    if rc_ids:
+        placeholders = ",".join("?" for _ in rc_ids)
+        with with_db() as conn:
+            for r in conn.execute(
+                f"SELECT id, status, progress, status_message, video_filename FROM roughcut_jobs WHERE id IN ({placeholders})",
+                rc_ids,
+            ).fetchall():
+                rc_map[r["id"]] = dict(r)
+    for p in projects:
+        p["roughcut_job"] = rc_map.get(p.get("roughcut_job_id") or "")
+    return jsonify({"ok": True, "projects": projects})
+
+
+@app.route("/api/producer/projects", methods=["POST"])
+def api_producer_create():
+    data = request.json or {}
+    pitch_text = (data.get("pitch_text") or "").strip()
+    if not pitch_text:
+        return jsonify({"error": "Drop or dictate a video idea first."}), 400
+    runtime_tier = "deep" if data.get("runtime_tier") == "deep" else "tight"
+    cfg = load_config()
+    pdf_dark = 1 if data.get("pdf_dark", cfg.get("producer_pdf_dark", False)) else 0
+    sponsors = {
+        "fiscal": bool(cfg.get("producer_default_fiscal", True)),
+        "kalshi": bool(cfg.get("producer_default_kalshi", False)),
+        "custom": "",
+    }
+
+    pid = uuid.uuid4().hex[:12]
+    with with_db() as conn:
+        conn.execute(
+            "INSERT INTO producer_projects (id, ticker, title, status, busy, status_message, "
+            "pitch_text, runtime_tier, pdf_dark, sponsors_json) "
+            "VALUES (?, 'NEW', ?, 'pitching', 1, 'Starting Antigravity research…', ?, ?, ?, ?)",
+            (pid, pitch_text[:72], pitch_text, runtime_tier, pdf_dark, json.dumps(sponsors)),
+        )
+        conn.commit()
+
+    prod.start_pitch_worker(pid, pitch_text, runtime_tier=runtime_tier)
+    return jsonify({"ok": True, "project_id": pid, "project": prod.get_project(pid)})
+
+
+@app.route("/api/producer/projects/<project_id>", methods=["GET"])
+def api_producer_get(project_id):
+    p = prod.get_project(project_id)
+    if not p:
+        return jsonify({"error": "Project not found"}), 404
+    rc_job = None
+    if p.get("roughcut_job_id"):
+        with with_db() as conn:
+            row = conn.execute(
+                "SELECT id, status, progress, status_message, video_filename, fcpxml_path FROM roughcut_jobs WHERE id = ?",
+                (p["roughcut_job_id"],),
+            ).fetchone()
+            rc_job = dict(row) if row else None
+    p["roughcut_job"] = rc_job
+    return jsonify({"ok": True, "project": p})
+
+
+@app.route("/api/producer/projects/<project_id>", methods=["DELETE"])
+def api_producer_delete(project_id):
+    with with_db() as conn:
+        conn.execute("DELETE FROM producer_projects WHERE id = ?", (project_id,))
+        conn.commit()
+    return jsonify({"ok": True})
+
+
+@app.route("/api/producer/projects/<project_id>/approve-angle", methods=["POST"])
+def api_producer_approve_angle(project_id):
+    p = prod.get_project(project_id)
+    if not p:
+        return jsonify({"error": "Project not found"}), 404
+    if p.get("busy"):
+        return jsonify({"error": "Project is already running an Antigravity task."}), 409
+    data = request.json or {}
+    try:
+        angle_idx = int(data.get("angle_idx", 0))
+    except (TypeError, ValueError):
+        return jsonify({"error": "Invalid angle_idx"}), 400
+    tweak_note = (data.get("tweak_note") or "").strip()
+    if "runtime_tier" in data and data["runtime_tier"] in ("tight", "deep"):
+        _producer_update(project_id, runtime_tier=data["runtime_tier"])
+    if "pdf_dark" in data:
+        _producer_update(project_id, pdf_dark=1 if data["pdf_dark"] else 0)
+    try:
+        prod.start_approve_angle_worker(project_id, angle_idx, tweak_note=tweak_note)
+    except ValueError as e:
+        return jsonify({"error": str(e)}), 400
+    return jsonify({"ok": True, "project": prod.get_project(project_id)})
+
+
+@app.route("/api/producer/projects/<project_id>/rewrite", methods=["POST"])
+def api_producer_rewrite(project_id):
+    p = prod.get_project(project_id)
+    if not p:
+        return jsonify({"error": "Project not found"}), 404
+    if p.get("busy"):
+        return jsonify({"error": "Project is already running an Antigravity task."}), 409
+    data = request.json or {}
+    mode = (data.get("mode") or "").strip()
+    custom_note = (data.get("custom_note") or "").strip()
+    try:
+        prod.start_rewrite_worker(project_id, mode, custom_note=custom_note)
+    except ValueError as e:
+        return jsonify({"error": str(e)}), 400
+    return jsonify({"ok": True, "project": prod.get_project(project_id)})
+
+
+@app.route("/api/producer/projects/<project_id>/script", methods=["PUT"])
+def api_producer_save_script(project_id):
+    p = prod.get_project(project_id)
+    if not p:
+        return jsonify({"error": "Project not found"}), 404
+    data = request.json or {}
+    new_text = (data.get("script_text") or "").strip()
+    if not new_text:
+        return jsonify({"error": "Script text cannot be empty"}), 400
+    folder = Path(p["folder_path"])
+    (folder / "02_Script").mkdir(parents=True, exist_ok=True)
+    slug = prod.sanitize_slug(p.get("ticker") or "VIDEO", "VIDEO")
+    script_txt = Path(p["script_path"]) if p.get("script_path") else (folder / "02_Script" / f"{slug}_Recording_Script_APPROVED.txt")
+    script_txt.write_text(new_text + "\n", encoding="utf-8")
+
+    stats = prod.compute_script_stats(new_text)
+    stats.pop("spoken_text", None)
+    pdf_path = prod.build_recording_pdf(
+        script_txt,
+        folder,
+        dark_mode=bool(p.get("pdf_dark")),
+        auto_open=bool(data.get("open_pdf", False)),
+    )
+    _producer_update(
+        project_id,
+        script_text=new_text,
+        script_stats_json=json.dumps(stats),
+        script_path=str(script_txt),
+        pdf_path=str(pdf_path),
+        status_message="Script saved & Recording PDF refreshed",
+    )
+    if data.get("rebuild_visuals"):
+        prod.start_rebuild_visuals_worker(project_id)
+    return jsonify({"ok": True, "project": prod.get_project(project_id)})
+
+
+@app.route("/api/producer/projects/<project_id>/open-pdf", methods=["POST"])
+def api_producer_open_pdf(project_id):
+    p = prod.get_project(project_id)
+    if not p:
+        return jsonify({"error": "Project not found"}), 404
+    data = request.json or {}
+    dark = bool(data.get("dark", p.get("pdf_dark", False)))
+    force_rebuild = bool(data.get("rebuild", False)) or (dark != bool(p.get("pdf_dark", False)))
+    pdf_path = p.get("pdf_path") or ""
+    if (force_rebuild or not pdf_path or not Path(pdf_path).exists()) and p.get("script_path"):
+        try:
+            pdf_out = prod.build_recording_pdf(
+                Path(p["script_path"]),
+                Path(p["folder_path"]),
+                dark_mode=dark,
+                auto_open=True,
+            )
+            _producer_update(project_id, pdf_path=str(pdf_out), pdf_dark=1 if dark else 0)
+            return jsonify({"ok": True, "pdf_path": str(pdf_out), "pdf_dark": dark})
+        except Exception as e:
+            return jsonify({"error": str(e)}), 500
+    if pdf_path and Path(pdf_path).exists():
+        prod.open_file_macos(pdf_path)
+        return jsonify({"ok": True, "pdf_path": pdf_path, "pdf_dark": dark})
+    return jsonify({"error": "Recording PDF not generated yet."}), 404
+
+
+@app.route("/api/producer/projects/<project_id>/rebuild-visuals", methods=["POST"])
+def api_producer_rebuild_visuals(project_id):
+    p = prod.get_project(project_id)
+    if not p:
+        return jsonify({"error": "Project not found"}), 404
+    if p.get("busy"):
+        return jsonify({"error": "Project is busy"}), 409
+    prod.start_rebuild_visuals_worker(project_id)
+    return jsonify({"ok": True, "project": prod.get_project(project_id)})
+
+
+@app.route("/api/producer/projects/<project_id>/contact-sheet")
+def api_producer_contact_sheet(project_id):
+    p = prod.get_project(project_id)
+    if not p:
+        return jsonify({"error": "Project not found"}), 404
+    cs = (p.get("visuals_summary") or {}).get("contact_sheet_path") or ""
+    if not cs and p.get("folder_path"):
+        cand = Path(p["folder_path"]) / "04_Visual_Assets" / "PNGs" / "CONTACT_SHEET.png"
+        if cand.exists():
+            cs = str(cand)
+    if not cs or not Path(cs).exists():
+        return jsonify({"error": "Contact sheet not rendered yet"}), 404
+    return send_file(cs, mimetype="image/png")
+
+
+@app.route("/api/producer/projects/<project_id>/attach-video", methods=["POST"])
+def api_producer_attach_video(project_id):
+    """Zero-upload handoff: attach raw recording directly to this Producer project's
+    script + Visual_Map.json + rendered slides and launch Rough Cut Studio immediately.
+    """
+    p = prod.get_project(project_id)
+    if not p:
+        return jsonify({"error": "Project not found"}), 404
+    data = request.json or {}
+    raw_video = (data.get("video_path") or "").strip()
+    if not raw_video:
+        return jsonify({"error": "video_path is required"}), 400
+    try:
+        resolved_video = resolve_user_path(raw_video)
+    except FileNotFoundError as e:
+        return jsonify({"error": f"Video not found: {e}"}), 400
+
+    video_path = str(resolved_video)
+    if not video_path.lower().endswith(SUPPORTED_VIDEO_EXTS):
+        return jsonify({"error": f"Unsupported video format. Accepted: {', '.join(SUPPORTED_VIDEO_EXTS)}"}), 400
+
+    package_dir = str(Path(p["folder_path"]).resolve()) if p.get("folder_path") and Path(p["folder_path"]).exists() else ""
+    script_path = str(Path(p["script_path"]).resolve()) if p.get("script_path") and Path(p["script_path"]).exists() else ""
+    script_text = p.get("script_text") or ""
+
+    settings = dict(rc.DEFAULT_SETTINGS)
+    if "audio_sync_ms" in data:
+        try:
+            settings["audio_sync_ms"] = max(-2000, min(2000, int(data["audio_sync_ms"])))
+        except (ValueError, TypeError):
+            pass
+
+    job_id = uuid.uuid4().hex[:12]
+    with with_db() as conn:
+        conn.execute(
+            "INSERT INTO roughcut_jobs (id, video_path, video_filename, package_dir, script_path, script_text, status, settings_json) "
+            "VALUES (?, ?, ?, ?, ?, ?, 'queued', ?)",
+            (job_id, video_path, resolved_video.name, package_dir, script_path, script_text, json.dumps(settings)),
+        )
+        conn.commit()
+
+    _producer_update(
+        project_id,
+        roughcut_job_id=job_id,
+        status="cutting",
+        status_message=f"Attached {resolved_video.name} → Rough Cut Studio analyzing with script & slides…",
+    )
+    threading.Thread(target=roughcut_process, args=(job_id,), daemon=True).start()
+    return jsonify({"ok": True, "job_id": job_id, "project": prod.get_project(project_id)})
+
+
+@app.route("/api/producer/projects/<project_id>/publish-kit", methods=["POST"])
+def api_producer_publish_kit(project_id):
+    p = prod.get_project(project_id)
+    if not p:
+        return jsonify({"error": "Project not found"}), 404
+    if p.get("busy"):
+        return jsonify({"error": "Project is already running an Antigravity task."}), 409
+
+    # Automatically pull Post-Cut Deviations from the linked Rough Cut job if available
+    phase4_summary = ""
+    if p.get("roughcut_job_id"):
+        with with_db() as conn:
+            job = row_to_dict(
+                conn.execute(
+                    "SELECT status, analysis_json, timeline_json FROM roughcut_jobs WHERE id = ?",
+                    (p["roughcut_job_id"],),
+                ).fetchone()
+            )
+        if job and job.get("status") == "ready":
+            try:
+                analysis = json.loads(job.get("analysis_json") or "{}")
+                timeline = json.loads(job.get("timeline_json") or "{}")
+                phase4_summary = vis.build_phase4_summary(
+                    analysis.get("units", []),
+                    timeline,
+                    int(analysis.get("script_sentence_count", 0)),
+                )
+            except Exception as e:
+                log.warning("Could not build phase4 summary: %s", e)
+
+    prod.start_publish_kit_worker(project_id, phase4_summary=phase4_summary)
+    return jsonify({"ok": True, "has_postcut_deviations": bool(phase4_summary), "project": prod.get_project(project_id)})
+
+
+@app.route("/api/producer/projects/<project_id>/preview-description", methods=["POST"])
+def api_producer_preview_desc(project_id):
+    data = request.json or {}
+    full = prod.build_full_description(
+        intro_text=data.get("desc_intro", ""),
+        hashtags=data.get("hashtags", ""),
+        fiscal=bool(data.get("fiscal", True)),
+        kalshi=bool(data.get("kalshi", False)),
+        custom_sponsor=str(data.get("custom") or ""),
+    )
+    return jsonify({"ok": True, "description": full})
+
+
+@app.route("/api/producer/projects/<project_id>/finalize", methods=["POST"])
+def api_producer_finalize(project_id):
+    data = request.json or {}
+    try:
+        idx = int(data.get("selected_title_idx", 0))
+    except (TypeError, ValueError):
+        idx = 0
+    sponsors = {
+        "fiscal": bool(data.get("fiscal", True)),
+        "kalshi": bool(data.get("kalshi", False)),
+        "custom": str(data.get("custom") or ""),
+    }
+    try:
+        res = prod.finalize_and_archive_memory(
+            project_id,
+            selected_title_idx=idx,
+            sponsors=sponsors,
+            desc_intro_override=data.get("desc_intro"),
+            hashtags_override=data.get("hashtags"),
+        )
+        res["project"] = prod.get_project(project_id)
+        return jsonify(res)
+    except Exception as e:
+        return jsonify({"error": str(e)}), 500
 
 
 # ---------- Entry Point ----------

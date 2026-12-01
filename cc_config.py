@@ -55,6 +55,13 @@ DEFAULT_CONFIG = {
     "llm_editor_provider": "off",
     "llm_editor_api_key": "",
     "llm_editor_model": "",
+    # Producer Studio (Antigravity CLI bridge + NeonProject brand_engine)
+    "neon_project_dir": "/Users/Tevis_1/Claude Projects/NeonProject",
+    "agy_bin": "/Users/Tevis_1/.local/bin/agy",
+    "producer_model": "",
+    "producer_pdf_dark": False,
+    "producer_default_fiscal": True,
+    "producer_default_kalshi": False,
 }
 
 

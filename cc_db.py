@@ -228,6 +228,41 @@ def init_db():
             raise
     conn.commit()
 
+    # Producer Studio projects (1-prompt voice idea -> angles -> script/PDF -> auto visuals -> Rough Cut -> Publish)
+    conn.executescript("""
+        CREATE TABLE IF NOT EXISTS producer_projects (
+            id TEXT PRIMARY KEY,
+            ticker TEXT DEFAULT '',
+            title TEXT DEFAULT '',
+            folder_path TEXT DEFAULT '',
+            status TEXT DEFAULT 'idle',
+            busy INTEGER DEFAULT 0,
+            status_message TEXT DEFAULT '',
+            error_text TEXT DEFAULT '',
+            agy_conversation_id TEXT DEFAULT '',
+            pitch_text TEXT DEFAULT '',
+            runtime_tier TEXT DEFAULT 'tight',
+            pdf_dark INTEGER DEFAULT 0,
+            continuity_json TEXT DEFAULT '{}',
+            angles_json TEXT DEFAULT '[]',
+            selected_angle_idx INTEGER DEFAULT -1,
+            script_text TEXT DEFAULT '',
+            script_stats_json TEXT DEFAULT '{}',
+            script_path TEXT DEFAULT '',
+            pdf_path TEXT DEFAULT '',
+            visual_map_path TEXT DEFAULT '',
+            visuals_status TEXT DEFAULT 'pending',
+            visuals_summary_json TEXT DEFAULT '{}',
+            roughcut_job_id TEXT DEFAULT '',
+            packaging_json TEXT DEFAULT '{}',
+            sponsors_json TEXT DEFAULT '{"fiscal":true,"kalshi":false,"custom":""}',
+            published_at TEXT DEFAULT '',
+            created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+            updated_at TEXT DEFAULT CURRENT_TIMESTAMP
+        );
+    """)
+    conn.commit()
+
     conn.close()
 
 
@@ -323,6 +358,20 @@ def roughcut_update(job_id: str, **fields):
         values = list(fields.values()) + [job_id]
         conn.execute(
             f"UPDATE roughcut_jobs SET {cols}, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+            values,
+        )
+        conn.commit()
+
+
+def producer_update(project_id: str, **fields):
+    """Update a producer_projects row in DB. No-op if fields is empty."""
+    if not fields:
+        return
+    with with_db() as conn:
+        cols = ", ".join(f"{k} = ?" for k in fields.keys())
+        values = list(fields.values()) + [project_id]
+        conn.execute(
+            f"UPDATE producer_projects SET {cols}, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
             values,
         )
         conn.commit()
