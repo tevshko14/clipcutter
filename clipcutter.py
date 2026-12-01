@@ -22,6 +22,18 @@ for _p in ["/opt/homebrew/bin", "/usr/local/bin"]:
     if _p not in os.environ.get("PATH", ""):
         os.environ["PATH"] = _p + ":" + os.environ.get("PATH", "")
 
+# Self-sync sibling .py modules when launched via an older ClipCutter.app launcher
+# that only copied clipcutter.py + index.html from ~/.clipcutter/repo
+_CC_DIR = Path(__file__).resolve().parent
+_CC_REPO = _CC_DIR / "repo"
+if _CC_REPO.is_dir() and (_CC_REPO / ".git").exists():
+    for _mod in _CC_REPO.glob("*.py"):
+        if _mod.name != Path(__file__).name:
+            try:
+                shutil.copy2(_mod, _CC_DIR / _mod.name)
+            except OSError:
+                pass
+
 # ---------- Dependency Bootstrap ----------
 
 def check_and_install_pip_deps():
