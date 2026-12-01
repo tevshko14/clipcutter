@@ -2456,7 +2456,7 @@ def _open_in_davinci_resolve(fcpxml_path: str, srt_path: str = "", reveal_finder
     and reveals the exported .fcpxml in Finder so Cmd+Shift+I / drag-import takes 2 seconds.
     """
     res = {"opened": False, "auto_imported": False, "timeline_name": "", "message": ""}
-    if platform.system() != "Darwin":
+    if sys.platform != "darwin":
         return res
 
     app_path = Path("/Applications/DaVinci Resolve/DaVinci Resolve.app")
@@ -3067,6 +3067,42 @@ def main():
         min_size=(760, 600),
     )
 
+    def _bind_native_dnd():
+        """Enable full-path native Finder drag-and-drop for videos, Phase 3 folders, ZIPs, and scripts."""
+        try:
+            from webview.dom import DOMEventHandler, _dnd_state
+
+            def _on_drop(e):
+                items = []
+                files = (e.get("dataTransfer") or {}).get("files") or []
+                for f in files:
+                    p = (f.get("pywebviewFullPath") or "").strip()
+                    if p:
+                        p = p.rstrip("/") if len(p) > 1 else p
+                        items.append({"path": p, "is_dir": os.path.isdir(p)})
+                # Fallback for dropped folders if pywebview filename-matching left them in _dnd_state['paths']
+                if not items and _dnd_state.get("paths"):
+                    for _, raw_p in list(_dnd_state["paths"]):
+                        p = str(raw_p or "").strip()
+                        if p:
+                            p = p.rstrip("/") if len(p) > 1 else p
+                            items.append({"path": p, "is_dir": os.path.isdir(p)})
+                    _dnd_state["paths"].clear()
+                if not items:
+                    return
+                x = float(e.get("clientX", -1))
+                y = float(e.get("clientY", -1))
+                window.evaluate_js(
+                    f"window.ccHandleNativeDrop && window.ccHandleNativeDrop({json.dumps(items)}, {x}, {y})"
+                )
+
+            window.dom.document.events.dragenter += DOMEventHandler(lambda e: None, True, True)
+            window.dom.document.events.dragover += DOMEventHandler(lambda e: None, True, True)
+            window.dom.document.events.drop += DOMEventHandler(_on_drop, True, True)
+        except Exception as exc:
+            log.warning("Native drag-and-drop binding skipped: %s", exc)
+
+    window.events.loaded += _bind_native_dnd
     webview.start()
 
 

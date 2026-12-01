@@ -4541,19 +4541,21 @@ function stopSnipcutPolling() {
   document.addEventListener('DOMContentLoaded', () => {
     const dz = zone();
     if (!dz) return;
-    ['dragenter', 'dragover'].forEach(ev => dz.addEventListener(ev, (e) => { e.preventDefault(); e.stopPropagation(); dz.classList.add('active'); }));
-    ['dragleave', 'drop'].forEach(ev => dz.addEventListener(ev, (e) => { e.preventDefault(); e.stopPropagation(); dz.classList.remove('active'); }));
+    ['dragenter', 'dragover'].forEach(ev => dz.addEventListener(ev, (e) => { e.preventDefault(); dz.classList.add('active'); }));
+    ['dragleave', 'drop'].forEach(ev => dz.addEventListener(ev, (e) => { e.preventDefault(); dz.classList.remove('active'); }));
     dz.addEventListener('drop', (e) => {
       const file = e.dataTransfer && e.dataTransfer.files[0];
       if (!file) return;
-      const videoExts = ['.mp4','.mkv','.mov','.webm','.avi','.ts','.mts','.flv','.m4v','.wmv'];
-      if (!videoExts.some(ext => file.name.toLowerCase().endsWith(ext))) {
-        toast('Unsupported format — drop a video file (.mp4, .mkv, .mov, etc.)');
-        return;
+      const p = file.pywebviewFullPath || file.path;
+      if (p) {
+        const videoExts = ['.mp4','.mkv','.mov','.webm','.avi','.ts','.mts','.flv','.m4v','.wmv'];
+        if (!videoExts.some(ext => p.toLowerCase().endsWith(ext))) {
+          toast('Unsupported format — drop a video file (.mp4, .mkv, .mov, etc.)');
+          return;
+        }
+        snipcutStartFromPath(p);
       }
-      if (file.path) { snipcutStartFromPath(file.path); return; }
-      toast('Opening file picker…');
-      snipcutPickFile();
+      // Otherwise pywebview document drop handler calls ccHandleNativeDrop() with the full Finder path
     });
   });
 })();
@@ -6834,17 +6836,79 @@ document.addEventListener('paste', (e) => {
   reader.readAsDataURL(imgFile);
 });
 
-// Drag-and-drop wiring for Rough Cut video, Phase 3 folder & script boxes
+// Native macOS Finder drag-and-drop bridge (called by pywebview DOMEventHandler with real full paths)
+window.ccHandleNativeDrop = function(items, clientX, clientY) {
+  if (!Array.isArray(items) || !items.length) return;
+  const videoExts = ['.mp4', '.mkv', '.mov', '.webm', '.avi', '.ts', '.mts', '.flv', '.m4v', '.wmv'];
+  const scriptExts = ['.pdf', '.txt', '.md'];
+  const hitEl = (clientX >= 0 && clientY >= 0) ? document.elementFromPoint(clientX, clientY) : null;
+  document.querySelectorAll('.rc-field-box.active, #snipcutDropZone.active').forEach(el => el.classList.remove('active'));
+
+  // 1. SnipCut tab drop
+  if (hitEl && hitEl.closest('#snipcutDropZone')) {
+    const vid = items.find(it => !it.is_dir && videoExts.some(ext => it.path.toLowerCase().endsWith(ext)));
+    if (vid) { snipcutStartFromPath(vid.path); return; }
+    toast('Drop a video file (.mp4, .mkv, .mov, etc.)');
+    return;
+  }
+
+  // 2. Rough Cut setup form drop (supports dropping onto specific box OR smart-routing anywhere on the setup card!)
+  const inRc = $('view-roughcut')?.classList.contains('active');
+  if (!inRc) return;
+  const hitVideoBox = hitEl && hitEl.closest('#rcVideoDropBox');
+  const hitPkgBox = hitEl && hitEl.closest('#rcPackageDropBox');
+  const hitScriptBox = hitEl && hitEl.closest('#rcScriptDropBox');
+
+  let filled = [];
+  items.forEach(it => {
+    const p = it.path;
+    const low = p.toLowerCase();
+    const isVid = !it.is_dir && videoExts.some(ext => low.endsWith(ext));
+    const isPkg = it.is_dir || low.endsWith('.zip');
+    const isScript = !it.is_dir && scriptExts.some(ext => low.endsWith(ext));
+
+    if (hitVideoBox && isVid) {
+      $('rcVideoPath').value = p;
+      filled.push('video');
+    } else if (hitPkgBox && isPkg) {
+      $('rcPackageDir').value = p;
+      filled.push('Phase 3 package');
+    } else if (hitScriptBox && isScript) {
+      $('rcScriptPath').value = p;
+      filled.push('script');
+    } else if (isVid) {
+      $('rcVideoPath').value = p;
+      filled.push('video');
+    } else if (isPkg) {
+      $('rcPackageDir').value = p;
+      filled.push('Phase 3 package');
+    } else if (isScript) {
+      $('rcScriptPath').value = p;
+      filled.push('script');
+    }
+  });
+
+  if (filled.length) {
+    rcRefreshFieldStyles();
+    toast(`Loaded ${filled.join(' + ')}`);
+  } else {
+    toast('Drop a raw video (.mp4/.mov), Phase 3 folder/.zip, or script (.pdf/.txt)');
+  }
+};
+
+// Drag-and-drop visual highlight wiring for Rough Cut video, Phase 3 folder & script boxes
+// (Do NOT call stopPropagation on drop — event must bubble to document for pywebview full-path capture!)
 document.addEventListener('DOMContentLoaded', () => {
   [['rcVideoDropBox', 'rcVideoPath'], ['rcPackageDropBox', 'rcPackageDir'], ['rcScriptDropBox', 'rcScriptPath']].forEach(([boxId, inputId]) => {
     const box = $(boxId);
     if (!box) return;
-    ['dragenter', 'dragover'].forEach(ev => box.addEventListener(ev, e => { e.preventDefault(); e.stopPropagation(); box.classList.add('active'); }));
-    ['dragleave', 'drop'].forEach(ev => box.addEventListener(ev, e => { e.preventDefault(); e.stopPropagation(); box.classList.remove('active'); }));
+    ['dragenter', 'dragover'].forEach(ev => box.addEventListener(ev, e => { e.preventDefault(); box.classList.add('active'); }));
+    ['dragleave', 'drop'].forEach(ev => box.addEventListener(ev, e => { e.preventDefault(); box.classList.remove('active'); }));
     box.addEventListener('drop', e => {
       const f = e.dataTransfer && e.dataTransfer.files[0];
-      if (f && f.path) {
-        $(inputId).value = f.path;
+      const p = f && (f.pywebviewFullPath || f.path);
+      if (p) {
+        $(inputId).value = p;
         rcRefreshFieldStyles();
       }
     });
