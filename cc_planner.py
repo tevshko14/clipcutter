@@ -16,6 +16,7 @@ from __future__ import annotations
 import csv
 import html
 import json
+import re
 import shutil
 import subprocess
 import tempfile
@@ -23,8 +24,9 @@ import threading
 import uuid
 from collections import defaultdict
 from datetime import datetime, timedelta
+from difflib import SequenceMatcher
 from pathlib import Path
-from statistics import mean
+from statistics import mean, median
 from typing import Any, Dict, List, Optional
 
 from cc_db import planner_brief_update, row_to_dict, rows_to_list, with_db
@@ -206,8 +208,97 @@ def _load_analytics_videos() -> List[Dict[str, Any]]:
     return out
 
 
+def _score_video_verdict(views: float, ctr: Optional[float], subs_1k: float) -> str:
+    c = ctr if ctr is not None else 0.0
+    if views >= 15000 or (views >= 12500 and c >= 6.0):
+        return "STRONG PASS"
+    if views >= 12500 or (views >= 10000 and subs_1k >= 2.5):
+        return "PASS"
+    if views >= 7500:
+        return "MIXED"
+    return "BELOW"
+
+
+def _norm_title_cmp(t: str) -> str:
+    return re.sub(r"\s+", " ", re.sub(r"[^\w\s]", "", (t or "").lower())).strip()
+
+
+def sync_experiment_tracker_from_csv(csv_videos: Optional[List[Dict[str, Any]]] = None) -> Dict[str, Any]:
+    """Auto-match Published Test Log rows in `Experiment_Tracker.md` against
+    `youtube_analytics_latest.csv` and backfill Views, CTR, Subs & Verdict."""
+    videos = csv_videos if csv_videos is not None else _load_analytics_videos()
+    tracker = prod.get_neon_dir() / "Production" / "_Analytics" / "Experiment_Tracker.md"
+    if not tracker.exists() or not videos:
+        return {"updated": 0, "matched": 0}
+
+    raw_lines = tracker.read_text(encoding="utf-8").splitlines()
+    out_lines: List[str] = []
+    in_log = False
+    updated = 0
+    matched = 0
+
+    for ln in raw_lines:
+        if ln.strip().startswith("## 6."):
+            in_log = True
+            out_lines.append(ln)
+            continue
+        if in_log and ln.strip().startswith("## "):
+            in_log = False
+
+        if in_log and ln.strip().startswith("|"):
+            cells = [c.strip() for c in ln.strip().strip("|").split("|")]
+            # Header / divider / example rows
+            if (
+                len(cells) >= 11
+                and cells[0] not in ("Date", ":---", "---")
+                and not cells[0].startswith("*")
+                and not set(cells[0].replace("-", "").replace(":", "").strip()) == set()
+            ):
+                row_date = _parse_date(cells[0])
+                row_ticker = cells[1].strip().upper()
+                row_title_norm = _norm_title_cmp(cells[4])
+
+                best_vid = None
+                best_score = 0.0
+                for v in videos:
+                    t_sim = SequenceMatcher(None, row_title_norm, _norm_title_cmp(v["title"])).ratio() if row_title_norm else 0.0
+                    same_ticker = (v["ticker"] == row_ticker) and bool(row_ticker)
+                    day_diff = abs((v["date"] - row_date).days) if row_date else 999
+                    score = 0.0
+                    if t_sim >= 0.72:
+                        score = t_sim + (0.2 if day_diff <= 3 else 0.0)
+                    elif same_ticker and day_diff <= 2:
+                        score = 0.65 + (0.2 * t_sim)
+                    if score > best_score:
+                        best_score = score
+                        best_vid = v
+
+                if best_vid is not None:
+                    matched += 1
+                    views_str = f"{int(round(best_vid['views'])):,}"
+                    ctr_str = f"{best_vid['ctr']:.2f}%" if best_vid.get("ctr") is not None else "—"
+                    subs_str = f"+{int(round(best_vid['subs']))}"
+                    verdict = _score_video_verdict(
+                        best_vid["views"], best_vid.get("ctr"), best_vid.get("subs_1k", 0.0)
+                    )
+                    if (cells[7], cells[8], cells[9], cells[10]) != (views_str, ctr_str, subs_str, verdict):
+                        cells[7] = views_str
+                        cells[8] = ctr_str
+                        cells[9] = subs_str
+                        cells[10] = verdict
+                        updated += 1
+                        ln = "| " + " | ".join(cells) + " |"
+
+        out_lines.append(ln)
+
+    if updated > 0:
+        tracker.write_text("\n".join(out_lines) + "\n", encoding="utf-8")
+    return {"updated": updated, "matched": matched}
+
+
 def refresh_analytics_csv(source_csv_path: str) -> Dict[str, Any]:
-    """Copy a fresh YouTube Studio CSV into Production/_Analytics/ and re-run analyze_channel.py."""
+    """Copy a fresh YouTube Studio CSV into Production/_Analytics/, re-run analyze_channel.py,
+    and auto-backfill `Experiment_Tracker.md` published rows."""
     src = Path(source_csv_path).expanduser().resolve()
     if not src.exists():
         raise FileNotFoundError(f"CSV not found: {source_csv_path}")
@@ -226,7 +317,10 @@ def refresh_analytics_csv(source_csv_path: str) -> Dict[str, Any]:
         )
         if r.returncode != 0:
             log.warning("analyze_channel.py returned %d: %s", r.returncode, r.stderr)
-    return compute_channel_dashboard()
+    sync_res = sync_experiment_tracker_from_csv()
+    dash = compute_channel_dashboard()
+    dash["tracker_sync"] = sync_res
+    return dash
 
 
 def _monday_of_week(ref: datetime) -> datetime:
@@ -317,7 +411,7 @@ def compute_channel_dashboard(week_offset: int = 0) -> Dict[str, Any]:
             }
         )
 
-    # 2. Tier-2 Validation Cohort
+    # 2. Tier-2 Validation Cohort (+ Stage-2 Graduation Progress toward Tier 1 Core)
     val_status = []
     for t in TIER2_VALIDATION:
         t_90 = [v for v in csv_videos if v["ticker"] == t and v["date"] >= cutoff_90]
@@ -325,23 +419,37 @@ def compute_channel_dashboard(week_offset: int = 0) -> Dict[str, Any]:
         tests_done = len(t_90) + len(t_prod)
         last_dt = max((v["date"] for v in (t_90 + t_prod)), default=None)
         days_since = max(0, (now - last_dt).days) if last_dt else 999
-        avg_views = round(mean([v["views"] for v in t_90])) if t_90 else 0
+        views_list = [v["views"] for v in t_90]
+        avg_views = round(mean(views_list)) if views_list else 0
+        med_views = round(median(views_list)) if views_list else 0
+        above_p50 = sum(1 for vw in views_list if vw >= 12500)
         avg_s1k = round(mean([v["subs_1k"] for v in t_90]), 2) if t_90 else 0.0
         ctrs = [v["ctr"] for v in t_90 if v["ctr"] is not None]
         avg_ctr = round(mean(ctrs), 2) if ctrs else 0.0
+        meets_views = med_views >= 15000
+        meets_ctr = avg_ctr >= 6.0
+        meets_subs = avg_s1k >= 2.0
+        grad_ready = tests_done >= 4 and meets_views and meets_ctr and meets_subs and above_p50 >= 3
         val_status.append(
             {
                 "ticker": t,
                 "tests_done": tests_done,
                 "tests_needed": max(0, 4 - tests_done),
+                "progress_pct": min(100, int(round((tests_done / 4.0) * 100))),
                 "days_since": days_since,
                 "avg_views": avg_views,
+                "median_views": med_views,
+                "above_p50": above_p50,
                 "avg_ctr": avg_ctr,
                 "subs_1k": avg_s1k,
+                "meets_views": meets_views,
+                "meets_ctr": meets_ctr,
+                "meets_subs": meets_subs,
+                "graduation_ready": grad_ready,
                 "ready": days_since >= 10 and tests_done < 4,
             }
         )
-    val_status.sort(key=lambda x: (-x["subs_1k"], -x["days_since"]))
+    val_status.sort(key=lambda x: (-x["tests_done"], -x["subs_1k"], -x["days_since"]))
 
     # 3. Planner Slots for this week
     with with_db() as conn:
@@ -463,6 +571,49 @@ def compute_channel_dashboard(week_offset: int = 0) -> Dict[str, Any]:
     csv_path = prod.get_neon_dir() / "Production" / "_Analytics" / "youtube_analytics_latest.csv"
     csv_latest = csv_videos[0]["date_iso"] if csv_videos else ""
 
+    # 5. Weekly Post-Mortem & Recent Scorecard (last 14 days vs 90-day baseline)
+    v_90 = [v for v in csv_videos if v["date"] >= cutoff_90]
+    ch_med_views = round(median([v["views"] for v in v_90])) if v_90 else 12500
+    ctrs_90 = [v["ctr"] for v in v_90 if v["ctr"] is not None]
+    ch_avg_ctr = round(mean(ctrs_90), 2) if ctrs_90 else 6.0
+
+    cutoff_14 = now - timedelta(days=14)
+    v_14 = [v for v in csv_videos if v["date"] >= cutoff_14]
+    if not v_14:
+        v_14 = csv_videos[:6]  # fallback to latest 6 if CSV is >14d old
+    recent_med = round(median([v["views"] for v in v_14])) if v_14 else 0
+    recent_ctrs = [v["ctr"] for v in v_14 if v["ctr"] is not None]
+    recent_ctr = round(mean(recent_ctrs), 2) if recent_ctrs else 0.0
+
+    def _pack_vid(v: Dict[str, Any]) -> Dict[str, Any]:
+        return {
+            "id": v["id"],
+            "ticker": v["ticker"],
+            "title": v["title"],
+            "date_iso": v["date_iso"],
+            "views": int(round(v["views"])),
+            "ctr": round(v["ctr"], 2) if v.get("ctr") is not None else None,
+            "subs": int(round(v["subs"])),
+            "subs_1k": round(v["subs_1k"], 2),
+            "verdict": _score_video_verdict(v["views"], v.get("ctr"), v.get("subs_1k", 0.0)),
+        }
+
+    top_winner = _pack_vid(max(v_14, key=lambda x: x["views"])) if v_14 else None
+    low_cand = min(v_14, key=lambda x: x["views"]) if len(v_14) >= 2 else None
+    biggest_miss = _pack_vid(low_cand) if (low_cand and low_cand["views"] < 10000) else None
+    recent_scorecard = [_pack_vid(v) for v in csv_videos[:8]]
+
+    post_mortem = {
+        "channel_median_views": ch_med_views,
+        "channel_avg_ctr": ch_avg_ctr,
+        "recent_count": len(v_14),
+        "recent_median_views": recent_med,
+        "recent_avg_ctr": recent_ctr,
+        "top_winner": top_winner,
+        "biggest_miss": biggest_miss,
+        "recent_videos": recent_scorecard,
+    }
+
     return {
         "week_start": week_start_iso,
         "week_end": week_end_iso,
@@ -478,6 +629,7 @@ def compute_channel_dashboard(week_offset: int = 0) -> Dict[str, Any]:
         "validation_cohort": val_status,
         "cold_tickers": TIER5_COLD,
         "calendar_days": days,
+        "post_mortem": post_mortem,
     }
 
 

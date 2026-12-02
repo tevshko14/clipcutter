@@ -3427,6 +3427,122 @@ def api_producer_finalize(project_id):
         return jsonify({"error": str(e)}), 500
 
 
+@app.route("/api/producer/projects/<project_id>/thumbnail/pick", methods=["POST"])
+def api_producer_pick_thumbnail(project_id):
+    win = webview.windows[0] if webview.windows else None
+    if not win:
+        return jsonify({"error": "Window not available"}), 400
+    result = win.create_file_dialog(
+        webview.OPEN_DIALOG,
+        allow_multiple=False,
+        file_types=("Thumbnail Images (*.png;*.jpg;*.jpeg;*.webp)", "All files (*.*)"),
+    )
+    if not result:
+        return jsonify({"path": ""})
+    return jsonify({"path": result[0]})
+
+
+@app.route("/api/producer/projects/<project_id>/thumbnail", methods=["POST"])
+def api_producer_upload_thumbnail(project_id):
+    p = prod.get_project(project_id)
+    if not p:
+        return jsonify({"error": "Project not found"}), 404
+    try:
+        # Support multipart file upload (browser / file input) OR local path (native drag-drop / picker)
+        if request.files and "file" in request.files:
+            f = request.files["file"]
+            if not f or not f.filename:
+                return jsonify({"error": "No file provided"}), 400
+            ext = Path(f.filename).suffix.lower() or ".png"
+            if ext not in prod.THUMBNAIL_EXTS:
+                return jsonify({"error": f"Unsupported image type '{ext}'"}), 400
+            import tempfile as _tf
+            with _tf.NamedTemporaryFile(suffix=ext, delete=False) as tmp:
+                f.save(tmp.name)
+                tmp_path = tmp.name
+            try:
+                updated = prod.save_thumbnail_draft(project_id, tmp_path)
+            finally:
+                try:
+                    os.unlink(tmp_path)
+                except OSError:
+                    pass
+            return jsonify({"ok": True, "project": updated})
+
+        data = request.json or {}
+        raw_path = (data.get("path") or "").strip()
+        if not raw_path:
+            return jsonify({"error": "Image path is required"}), 400
+        resolved = resolve_user_path(raw_path)
+        updated = prod.save_thumbnail_draft(project_id, str(resolved))
+        return jsonify({"ok": True, "project": updated})
+    except Exception as e:
+        return jsonify({"error": str(e)}), 400
+
+
+@app.route("/api/producer/projects/<project_id>/thumbnail/image", methods=["GET"])
+def api_producer_thumbnail_image(project_id):
+    p = prod.get_project(project_id)
+    if not p:
+        return jsonify({"error": "Project not found"}), 404
+    tpath = (p.get("thumbnail_path") or "").strip()
+    if not tpath or not Path(tpath).exists():
+        return jsonify({"error": "No thumbnail uploaded"}), 404
+    resp = send_file(tpath)
+    resp.headers["Cache-Control"] = "no-store, max-age=0"
+    return resp
+
+
+@app.route("/api/producer/projects/<project_id>/thumbnail/audit", methods=["POST"])
+def api_producer_thumbnail_audit(project_id):
+    p = prod.get_project(project_id)
+    if not p:
+        return jsonify({"error": "Project not found"}), 404
+    if p.get("busy"):
+        return jsonify({"error": "Project is already running an Antigravity task."}), 409
+    data = request.json or {}
+    prod.start_thumbnail_audit_worker(
+        project_id,
+        title_override=(data.get("title") or "").strip(),
+        hook_override=(data.get("thumbnail_hook") or "").strip(),
+    )
+    return jsonify({"ok": True, "project": prod.get_project(project_id)})
+
+
+@app.route("/api/producer/projects/<project_id>/voice-calibrate", methods=["POST"])
+def api_producer_voice_calibrate(project_id):
+    p = prod.get_project(project_id)
+    if not p:
+        return jsonify({"error": "Project not found"}), 404
+    if p.get("busy"):
+        return jsonify({"error": "Project is already running an Antigravity task."}), 409
+    if not p.get("roughcut_job_id"):
+        return jsonify({"error": "Attach a Rough Cut recording first."}), 400
+    prod.start_voice_calibration_worker(project_id)
+    return jsonify({"ok": True, "project": prod.get_project(project_id)})
+
+
+@app.route("/api/producer/projects/<project_id>/voice-calibrate/apply", methods=["POST"])
+def api_producer_voice_calibrate_apply(project_id):
+    data = request.json or {}
+    rules = data.get("rules") or []
+    try:
+        res = prod.apply_voice_calibration_rules(project_id, rules)
+        return jsonify(res)
+    except Exception as e:
+        return jsonify({"error": str(e)}), 400
+
+
+@app.route("/api/planner/analytics/sync-tracker", methods=["POST"])
+def api_planner_sync_tracker():
+    try:
+        sync_res = plan.sync_experiment_tracker_from_csv()
+        dash = plan.compute_channel_dashboard()
+        return jsonify({"ok": True, "tracker_sync": sync_res, "dashboard": dash})
+    except Exception as e:
+        return jsonify({"error": str(e)}), 500
+
+
 # ---------- Planner Studio API (Weekly Quota Calendar, Daily Market Brief & Analytics-Scored Ideas) ----------
 
 

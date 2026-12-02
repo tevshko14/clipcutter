@@ -293,6 +293,19 @@ def init_db():
     """)
     conn.commit()
 
+    # Migrations for Producer Studio (Thumbnail Lab & Voice Calibration)
+    for prod_mig in [
+        "ALTER TABLE producer_projects ADD COLUMN thumbnail_path TEXT DEFAULT ''",
+        "ALTER TABLE producer_projects ADD COLUMN thumbnail_audit_json TEXT DEFAULT '{}'",
+        "ALTER TABLE producer_projects ADD COLUMN voice_calibration_json TEXT DEFAULT '{}'",
+    ]:
+        try:
+            conn.execute(prod_mig)
+        except sqlite3.OperationalError as e:
+            if "duplicate column name" not in str(e):
+                raise
+    conn.commit()
+
     conn.close()
 
 

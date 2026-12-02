@@ -171,6 +171,59 @@ PUBLISH_SCHEMA: Dict[str, Any] = {
     "required": ["titles", "release_slot", "desc_intro", "hashtags", "exp_ids", "continuity_entry"],
 }
 
+THUMBNAIL_AUDIT_SCHEMA: Dict[str, Any] = {
+    "type": "object",
+    "properties": {
+        "overall_score": {"type": "integer"},
+        "verdict": {"type": "string"},
+        "scores": {
+            "type": "object",
+            "properties": {
+                "mobile_legibility": {"type": "integer"},
+                "title_synergy": {"type": "integer"},
+                "visual_hierarchy": {"type": "integer"},
+                "emotional_hook": {"type": "integer"},
+            },
+            "required": ["mobile_legibility", "title_synergy", "visual_hierarchy", "emotional_hook"],
+        },
+        "working": {"type": "array", "items": {"type": "string"}},
+        "fixes": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "priority": {"type": "string"},
+                    "fix": {"type": "string"},
+                    "why": {"type": "string"},
+                },
+                "required": ["priority", "fix", "why"],
+            },
+        },
+        "title_synergy_note": {"type": "string"},
+        "suggested_text_swap": {"type": "string"},
+    },
+    "required": [
+        "overall_score",
+        "verdict",
+        "scores",
+        "working",
+        "fixes",
+        "title_synergy_note",
+        "suggested_text_swap",
+    ],
+}
+
+VOICE_CALIBRATION_SCHEMA: Dict[str, Any] = {
+    "type": "object",
+    "properties": {
+        "summary": {"type": "string"},
+        "kept_strengths": {"type": "array", "items": {"type": "string"}},
+        "trimmed_patterns": {"type": "array", "items": {"type": "string"}},
+        "proposed_rules": {"type": "array", "items": {"type": "string"}},
+    },
+    "required": ["summary", "kept_strengths", "trimmed_patterns", "proposed_rules"],
+}
+
 # ---------- Toggle Recipes (Aligned with Tevis_Voice_Style.md) ----------
 
 REWRITE_INSTRUCTIONS: Dict[str, str] = {
@@ -607,6 +660,8 @@ def _serialize_project(row: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]
         ("visuals_summary_json", {}),
         ("packaging_json", {}),
         ("sponsors_json", {"fiscal": True, "kalshi": False, "custom": ""}),
+        ("thumbnail_audit_json", {}),
+        ("voice_calibration_json", {}),
     ):
         raw = p.pop(key, "")
         short = key[:-5]  # strip _json
@@ -1313,3 +1368,363 @@ def finalize_and_archive_memory(
         "continuity_logged": continuity_logged,
         "tracker_logged": tracker_logged,
     }
+
+
+# ---------- Thumbnail Lab (Mobile Feed Preview + AI Packaging Audit) ----------
+
+THUMBNAIL_EXTS = (".png", ".jpg", ".jpeg", ".webp")
+
+
+def save_thumbnail_draft(project_id: str, source_path: str) -> Dict[str, Any]:
+    """Copy a user-selected or dropped thumbnail image into the project's 05_Packaging folder."""
+    proj = get_project(project_id)
+    if not proj:
+        raise ValueError("Project not found")
+    src = Path(source_path).expanduser().resolve()
+    if not src.exists() or not src.is_file():
+        raise FileNotFoundError(f"Thumbnail file not found: {source_path}")
+    ext = src.suffix.lower()
+    if ext not in THUMBNAIL_EXTS:
+        raise ValueError(f"Unsupported image type '{ext}'. Use PNG, JPG, or WEBP.")
+
+    folder_str = (proj.get("folder_path") or "").strip()
+    if folder_str and Path(folder_str).exists():
+        pkg_dir = Path(folder_str) / "05_Packaging"
+    else:
+        pkg_dir = get_neon_dir() / "Production" / "_Drafts" / project_id
+    pkg_dir.mkdir(parents=True, exist_ok=True)
+
+    dest = pkg_dir / f"Thumbnail_Draft{ext}"
+    if src != dest:
+        shutil.copy2(src, dest)
+
+    producer_update(
+        project_id,
+        thumbnail_path=str(dest),
+        status_message=f"Thumbnail loaded ({dest.name}) — ready for feed preview & audit",
+    )
+    return get_project(project_id) or {}
+
+
+def _build_thumbnail_audit_prompt(
+    proj: Dict[str, Any],
+    thumb_path: str,
+    active_title: str,
+    active_hook: str,
+) -> str:
+    ticker = proj.get("ticker") or ""
+    tier = (proj.get("continuity") or {}).get("growth_tier") or ""
+    return (
+        "You are Tevis's YouTube CTR & Packaging Director for *Fundamentals of Investing*.\n"
+        f"Inspect the actual thumbnail image file at this exact path: `{thumb_path}`\n"
+        "(Use your file/image reading tool to inspect the real pixels before scoring.)\n\n"
+        f"VIDEO CONTEXT:\n"
+        f"- Ticker: {ticker} ({tier})\n"
+        f"- Active Working / Selected Title: {active_title}\n"
+        f"- Planned Step-1 Thumbnail Hook: {active_hook or '(none specified)'}\n\n"
+        "CHANNEL PACKAGING RULES (from real YouTube Studio data):\n"
+        "1. Target CTR: >=6.0% (6.5%+ on Core/Validation). Mobile home feed displays thumbnails at ~168px wide.\n"
+        "2. Zero Title <-> Thumbnail duplication: The thumbnail should create visual tension/emotion that "
+        "COMPLEMENTS the title rather than repeating the same words.\n"
+        "3. Visual hierarchy: Max 3 focal elements (Host face + 1 unmistakable chart/visual prop + 2-4 giant words).\n"
+        "4. Color & contrast discipline: Badges/pills should match the emotional valence (don't use bright green pill "
+        "on a red/warning bear thesis unless intentionally contrasting); charts must be thick, bold, and readable at phone size.\n"
+        "5. Avoid bottom-right corner clutter (YouTube's timestamp badge covers bottom-right).\n\n"
+        "Return ONLY valid JSON matching the required schema with honest, specific, pixel-level feedback:\n"
+        "- `overall_score` (1-10) and `scores` (mobile_legibility, title_synergy, visual_hierarchy, emotional_hook each 1-10)\n"
+        "- `verdict`: short label like 'Ship Ready', 'Strong — 2 Quick Tweaks', or 'Needs Redesign'\n"
+        "- `working`: 2-3 specific things that already work well\n"
+        "- `fixes`: top 3 highest-ROI concrete edits (`priority`: P1/P2/P3, `fix`: exact visual change, `why`: CTR reason)\n"
+        "- `title_synergy_note`: 1-2 sentences evaluating how the title and thumbnail work together\n"
+        "- `suggested_text_swap`: either keep current text if strong, or propose a sharper 2-4 word overlay.\n"
+    )
+
+
+def start_thumbnail_audit_worker(
+    project_id: str,
+    title_override: str = "",
+    hook_override: str = "",
+) -> None:
+    """Run an Antigravity (`agy`) visual packaging critique on the saved thumbnail draft."""
+    def _run():
+        proj = get_project(project_id)
+        if not proj:
+            return
+        thumb_path = (proj.get("thumbnail_path") or "").strip()
+        if not thumb_path or not Path(thumb_path).exists():
+            producer_update(
+                project_id,
+                busy=0,
+                error_text="Attach a thumbnail image first before running an audit.",
+            )
+            return
+        try:
+            producer_update(
+                project_id,
+                busy=1,
+                status_message="Auditing thumbnail contrast, mobile legibility & title synergy…",
+                error_text="",
+            )
+            pkg = proj.get("packaging") or {}
+            titles = pkg.get("titles") or []
+            sel_idx = int(pkg.get("selected_title_idx", 0) or 0)
+            pkg_title = titles[sel_idx].get("title", "") if 0 <= sel_idx < len(titles) else ""
+            pkg_hook = titles[sel_idx].get("thumbnail_hook", "") if 0 <= sel_idx < len(titles) else ""
+
+            angles = proj.get("angles") or []
+            a_idx = int(proj.get("selected_angle_idx", -1) if proj.get("selected_angle_idx") is not None else -1)
+            ang_hook = angles[a_idx].get("thumbnail_hook", "") if 0 <= a_idx < len(angles) else ""
+
+            active_title = (title_override or pkg_title or proj.get("title") or proj.get("ticker") or "").strip()
+            active_hook = (hook_override or pkg_hook or ang_hook or "").strip()
+
+            prompt = _build_thumbnail_audit_prompt(proj, thumb_path, active_title, active_hook)
+            cid, audit = call_agy(
+                prompt,
+                THUMBNAIL_AUDIT_SCHEMA,
+                conversation_id=proj.get("agy_conversation_id") or "",
+                timeout=180,
+            )
+            audit["audited_at"] = datetime.now().isoformat(timespec="seconds")
+            audit["audited_title"] = active_title
+            audit["audited_file"] = Path(thumb_path).name
+
+            producer_update(
+                project_id,
+                busy=0,
+                agy_conversation_id=cid,
+                thumbnail_audit_json=json.dumps(audit),
+                status_message=f"Thumbnail audit ready — {audit.get('overall_score', '?')}/10 ({audit.get('verdict', '')})",
+            )
+        except Exception as e:
+            log.exception("Thumbnail audit failed: %s", e)
+            producer_update(
+                project_id,
+                busy=0,
+                error_text=f"Thumbnail audit failed: {str(e)[:450]}",
+                status_message="Thumbnail audit failed",
+            )
+
+    threading.Thread(target=_run, daemon=True).start()
+
+
+# ---------- Self-Learning Voice & Runtime Calibration ----------
+
+
+def _extract_roughcut_spoken_metrics(roughcut_job_id: str) -> Tuple[str, float]:
+    """Return (spoken_transcript_text, final_kept_duration_seconds) from a roughcut_jobs row."""
+    with with_db() as conn:
+        job = row_to_dict(
+            conn.execute("SELECT * FROM roughcut_jobs WHERE id = ?", (roughcut_job_id,)).fetchone()
+        )
+    if not job:
+        raise ValueError("Linked Rough Cut job not found.")
+
+    spoken_parts: List[str] = []
+    duration_s = 0.0
+
+    # Prefer kept timeline clips (reflects the actual edited recording)
+    raw_tl = job.get("timeline_json") or ""
+    if raw_tl:
+        try:
+            tl = json.loads(raw_tl)
+            clips = tl.get("clips") if isinstance(tl, dict) else (tl if isinstance(tl, list) else [])
+            for c in clips or []:
+                if not isinstance(c, dict):
+                    continue
+                if c.get("keep", True) is False or c.get("deleted") is True:
+                    continue
+                st = float(c.get("start") or c.get("in") or 0.0)
+                en = float(c.get("end") or c.get("out") or 0.0)
+                if en > st:
+                    duration_s += (en - st)
+                txt = (c.get("text") or "").strip()
+                if txt:
+                    spoken_parts.append(txt)
+        except Exception:
+            pass
+
+    # Fallback to SRT file if timeline clips didn't carry text
+    srt_path = (job.get("srt_path") or "").strip()
+    if not spoken_parts and srt_path and Path(srt_path).exists():
+        lines = Path(srt_path).read_text(encoding="utf-8", errors="replace").splitlines()
+        for ln in lines:
+            s = ln.strip()
+            if not s or s.isdigit() or "-->" in s:
+                continue
+            spoken_parts.append(s)
+
+    # Fallback to analysis_json units
+    raw_an = job.get("analysis_json") or ""
+    if (not spoken_parts or duration_s <= 0) and raw_an:
+        try:
+            an = json.loads(raw_an)
+            units = an.get("units") or an.get("segments") or []
+            for u in units:
+                if not isinstance(u, dict):
+                    continue
+                if u.get("status") in ("cut", "retake", "silence"):
+                    continue
+                txt = (u.get("text") or "").strip()
+                if txt and not spoken_parts:
+                    spoken_parts.append(txt)
+                st = float(u.get("start") or 0.0)
+                en = float(u.get("end") or 0.0)
+                if en > st and duration_s <= 0:
+                    duration_s += (en - st)
+        except Exception:
+            pass
+
+    # Fallback duration from video_info_json
+    if duration_s <= 0 and job.get("video_info_json"):
+        try:
+            vi = json.loads(job["video_info_json"])
+            duration_s = float(vi.get("duration") or 0.0)
+        except Exception:
+            pass
+
+    spoken_text = " ".join(spoken_parts).strip()
+    if not spoken_text:
+        raise ValueError("Rough Cut transcript is not ready yet. Finish Rough Cut transcription first.")
+    return spoken_text, duration_s
+
+
+def compute_recording_vs_script_metrics(script_text: str, spoken_text: str, duration_s: float) -> Dict[str, Any]:
+    """Deterministic pacing & adherence comparison between approved script and real recording."""
+    stats = compute_script_stats(script_text or "")
+    clean_script = stats.get("spoken_text") or (script_text or "")
+    script_words = len(re.findall(r"\b[\w']+\b", clean_script))
+    spoken_words = len(re.findall(r"\b[\w']+\b", spoken_text or ""))
+
+    runtime_min = round(duration_s / 60.0, 1) if duration_s > 0 else round(spoken_words / 145.0, 1)
+    actual_wpm = int(round(spoken_words / (duration_s / 60.0))) if duration_s > 15 else 0
+
+    norm_s = re.sub(r"\s+", " ", re.sub(r"[^\w\s]", "", clean_script.lower())).strip()
+    norm_r = re.sub(r"\s+", " ", re.sub(r"[^\w\s]", "", (spoken_text or "").lower())).strip()
+    # Cap length for fast SequenceMatcher comparison on long transcripts
+    sim = SequenceMatcher(None, norm_s[:14000], norm_r[:14000]).ratio() if norm_s and norm_r else 0.0
+    delta_pct = round(((spoken_words - script_words) / script_words) * 100.0, 1) if script_words > 0 else 0.0
+
+    return {
+        "script_words": script_words,
+        "spoken_words": spoken_words,
+        "actual_runtime_min": runtime_min,
+        "actual_wpm": actual_wpm,
+        "adherence_pct": round(sim * 100.0, 1),
+        "word_delta_pct": delta_pct,
+        "under_20m": runtime_min <= 20.0,
+    }
+
+
+def start_voice_calibration_worker(project_id: str) -> None:
+    """Compare Tevis's actual Rough Cut transcript vs. the approved script and propose
+    concrete voice/pacing updates for `brand_engine/Tevis_Voice_Style.md`."""
+    def _run():
+        proj = get_project(project_id)
+        if not proj:
+            return
+        rc_id = (proj.get("roughcut_job_id") or "").strip()
+        if not rc_id:
+            producer_update(project_id, busy=0, error_text="Attach a Rough Cut recording first to calibrate voice.")
+            return
+        try:
+            producer_update(
+                project_id,
+                busy=1,
+                status_message="Comparing your actual recording vs. script to calibrate voice & WPM…",
+                error_text="",
+            )
+            spoken_text, duration_s = _extract_roughcut_spoken_metrics(rc_id)
+            script_text = proj.get("script_text") or ""
+            metrics = compute_recording_vs_script_metrics(script_text, spoken_text, duration_s)
+
+            voice_file = get_neon_dir() / "brand_engine" / "Tevis_Voice_Style.md"
+            current_voice = voice_file.read_text(encoding="utf-8", errors="replace")[:3500] if voice_file.exists() else ""
+
+            prompt = (
+                "You are calibrating Tevis's personal scriptwriting style guide (`Tevis_Voice_Style.md`) "
+                "using a real side-by-side diff of what was SCRIPTED vs. what Tevis ACTUALLY SPOKE on camera.\n\n"
+                f"PACING METRICS:\n"
+                f"- Scripted words: {metrics['script_words']} | Spoken words: {metrics['spoken_words']} ({metrics['word_delta_pct']:+}%)\n"
+                f"- Actual runtime: {metrics['actual_runtime_min']} min | Actual WPM: {metrics['actual_wpm']} | Script adherence: {metrics['adherence_pct']}%\n\n"
+                f"CURRENT VOICE GUIDE EXCERPT:\n\"\"\"\n{current_voice}\n\"\"\"\n\n"
+                f"APPROVED SCRIPT (excerpt):\n\"\"\"\n{script_text[:6500]}\n\"\"\"\n\n"
+                f"ACTUAL SPOKEN TRANSCRIPT (from Rough Cut):\n\"\"\"\n{spoken_text[:6500]}\n\"\"\"\n\n"
+                "Analyze what Tevis naturally changed, cut, or improvised on camera:\n"
+                "1. `summary`: 2 crisp sentences on pacing (<20m target) and delivery fit.\n"
+                "2. `kept_strengths`: 2-3 specific phrasing habits/transitions Tevis delivered smoothly.\n"
+                "3. `trimmed_patterns`: 2-3 script habits Tevis skipped, simplified, or softened on camera.\n"
+                "4. `proposed_rules`: 3-4 ultra-specific, non-redundant bullet rules we can append to "
+                "`Tevis_Voice_Style.md` so future scripts sound even more effortless and stay cleanly under 20 min.\n"
+                "Return ONLY valid JSON matching the required schema."
+            )
+            cid, cal = call_agy(
+                prompt,
+                VOICE_CALIBRATION_SCHEMA,
+                conversation_id=proj.get("agy_conversation_id") or "",
+                timeout=180,
+            )
+            cal["metrics"] = metrics
+            cal["calibrated_at"] = datetime.now().isoformat(timespec="seconds")
+            cal["applied"] = False
+
+            producer_update(
+                project_id,
+                busy=0,
+                agy_conversation_id=cid,
+                voice_calibration_json=json.dumps(cal),
+                status_message=f"Voice calibrated — {metrics['actual_runtime_min']}m @ {metrics['actual_wpm']} WPM",
+            )
+        except Exception as e:
+            log.exception("Voice calibration failed: %s", e)
+            producer_update(
+                project_id,
+                busy=0,
+                error_text=f"Voice calibration failed: {str(e)[:450]}",
+                status_message="Voice calibration failed",
+            )
+
+    threading.Thread(target=_run, daemon=True).start()
+
+
+def apply_voice_calibration_rules(project_id: str, rules: List[str]) -> Dict[str, Any]:
+    """Append approved calibration rules to `NeonProject/brand_engine/Tevis_Voice_Style.md`."""
+    proj = get_project(project_id)
+    if not proj:
+        raise ValueError("Project not found")
+    clean_rules = [str(r).strip().lstrip("-• ").strip() for r in (rules or []) if str(r).strip()]
+    if not clean_rules:
+        raise ValueError("No rules selected to save.")
+
+    voice_file = get_neon_dir() / "brand_engine" / "Tevis_Voice_Style.md"
+    voice_file.parent.mkdir(parents=True, exist_ok=True)
+    existing = voice_file.read_text(encoding="utf-8") if voice_file.exists() else "# Tevis Voice & Style Guide\n"
+
+    section_hdr = "## Learned From Recordings (Auto-Calibrated)"
+    if section_hdr not in existing:
+        existing = existing.rstrip() + f"\n\n---\n\n{section_hdr}\n"
+
+    today = datetime.now().strftime("%Y-%m-%d")
+    ticker = proj.get("ticker") or "VIDEO"
+    cal = proj.get("voice_calibration") or {}
+    m = cal.get("metrics") or {}
+    meta = f" ({m.get('actual_runtime_min', '?')}m · {m.get('actual_wpm', '?')} WPM)" if m else ""
+
+    added = 0
+    lines_to_add: List[str] = []
+    for r in clean_rules:
+        if r.lower() not in existing.lower():
+            lines_to_add.append(f"- **[{today} · {ticker}{meta}]** {r}")
+            added += 1
+
+    if lines_to_add:
+        voice_file.write_text(existing.rstrip() + "\n" + "\n".join(lines_to_add) + "\n", encoding="utf-8")
+
+    cal["applied"] = True
+    cal["applied_at"] = datetime.now().isoformat(timespec="seconds")
+    producer_update(
+        project_id,
+        voice_calibration_json=json.dumps(cal),
+        status_message=f"Saved {added} voice rule{'s' if added != 1 else ''} to Tevis_Voice_Style.md",
+    )
+    return {"ok": True, "added": added, "voice_file": str(voice_file), "project": get_project(project_id)}
