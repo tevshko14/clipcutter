@@ -306,6 +306,24 @@ def init_db():
                 raise
     conn.commit()
 
+    # Recover any Producer projects or Planner briefs left busy/generating from a prior quit/crash
+    conn.execute(
+        "UPDATE producer_projects SET busy = 0, "
+        "visuals_status = CASE WHEN visuals_status = 'building' THEN 'error' ELSE visuals_status END, "
+        "status = CASE WHEN script_text != '' AND status IN ('scripting', 'visuals_building') THEN 'ready_to_record' "
+        "WHEN status IN ('pitching', 'scripting', 'visuals_building') THEN 'error' ELSE status END, "
+        "error_text = CASE WHEN error_text = '' THEN 'Task interrupted when ClipCutter closed — click Retry to run again.' ELSE error_text END, "
+        "status_message = 'Interrupted on last close — ready to retry' "
+        "WHERE busy = 1"
+    )
+    conn.execute(
+        "UPDATE planner_briefs SET status = 'error', "
+        "error_text = CASE WHEN error_text = '' THEN 'Brief generation interrupted when ClipCutter closed — click Generate or Import to retry.' ELSE error_text END, "
+        "status_message = 'Interrupted on last close' "
+        "WHERE status = 'generating'"
+    )
+    conn.commit()
+
     conn.close()
 
 

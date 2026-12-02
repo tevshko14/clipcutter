@@ -7864,7 +7864,7 @@ window.ccHandleNativeDrop = function(items, clientX, clientY) {
   if ($('view-planner')?.classList.contains('active')) {
     const csvIt = items.find(it => !it.is_dir && it.path.toLowerCase().endsWith('.csv'));
     if (csvIt) {
-      toast('Use Update CSV button to refresh analytics from CSV');
+      planImportCsvPath(csvIt.path);
       return;
     }
     const briefIt = items.find(it => !it.is_dir && scriptExts.some(ext => it.path.toLowerCase().endsWith(ext)));
@@ -7872,7 +7872,7 @@ window.ccHandleNativeDrop = function(items, clientX, clientY) {
       planImportBriefFile(briefIt.path);
       return;
     }
-    toast('Drop a Market Briefing (.pdf / .txt / .md) to parse & score video ideas');
+    toast('Drop a YouTube Analytics .csv or Market Briefing (.pdf / .txt / .md)');
     return;
   }
 
@@ -8125,7 +8125,7 @@ function _renderProjectCard(p, isPublished) {
     ? 'is-published'
     : (p.busy || p.visuals_status === 'building' ? 'is-working' : (p.status === 'ready_to_record' ? 'is-ready' : ''));
   const folderBtn = p.folder_path
-    ? `<button class="prod-icon-btn sm" onclick="event.stopPropagation();prodOpenFolder(${JSON.stringify(p.folder_path)})" title="Open video folder in Finder">${PROD_ICONS.folder}</button>`
+    ? `<button class="prod-icon-btn sm" onclick="event.stopPropagation();prodOpenProjectFolder('${p.id}')" title="Open video folder in Finder">${PROD_ICONS.folder}</button>`
     : '';
   const moveBtn = isPublished
     ? `<button class="prod-icon-btn sm" onclick="event.stopPropagation();prodMoveProjectBucket('${p.id}','in_progress')" title="Move back to In Progress">${PROD_ICONS.undo}</button>`
@@ -8331,18 +8331,62 @@ async function prodRefreshCurrent(autoPickStep = false) {
   }
 }
 
+function prodOpenProjectFolder(pid) {
+  const proj = (prodCurrent && prodCurrent.id === pid)
+    ? prodCurrent
+    : prodProjects.find(x => x.id === pid);
+  prodOpenFolder(proj?.folder_path || '');
+}
+
 function _prodRenderBanner(p) {
   if (p.error_text) {
-    return `<div class="prod-banner error"><strong>Error:</strong> <span>${esc(p.error_text)}</span></div>`;
+    const canRetrySlides = !p.busy && p.script_text && p.visuals_status === 'error';
+    const canRetryPitch = !p.busy && !(p.angles || []).length && !p.script_text;
+    return `
+      <div class="prod-banner error" style="justify-content:space-between;align-items:center;gap:12px;">
+        <div style="min-width:0;flex:1;"><strong>Error:</strong> <span>${esc(p.error_text)}</span></div>
+        <div class="prod-head-actions" style="flex-shrink:0;">
+          ${canRetrySlides ? `<button class="btn-primary btn-sm" onclick="prodRebuildVisuals()">Retry Slides</button>` : ''}
+          ${canRetryPitch ? `<button class="btn-primary btn-sm" onclick="prodRetryPitch()">Retry Research</button>` : ''}
+          <button class="btn-ghost btn-sm" onclick="prodClearError(false)" title="Dismiss error">&times;</button>
+        </div>
+      </div>`;
   }
   if (p.busy || p.visuals_status === 'building') {
-    return `<div class="prod-banner"><div class="prod-spin"></div><div><strong>Antigravity working…</strong> <span style="color:var(--text-dim);margin-left:6px;">${esc(p.status_message || '')}</span></div></div>`;
+    return `
+      <div class="prod-banner" style="justify-content:space-between;align-items:center;gap:12px;">
+        <div style="display:flex;align-items:center;gap:10px;min-width:0;flex:1;">
+          <div class="prod-spin"></div>
+          <div style="min-width:0;"><strong>Antigravity working…</strong> <span style="color:var(--text-dim);margin-left:6px;">${esc(p.status_message || '')}</span></div>
+        </div>
+        <button class="btn-ghost btn-sm" style="flex-shrink:0;" onclick="prodClearError(true)" title="Unlock if a background task appears stuck">Reset</button>
+      </div>`;
   }
   if (p.status_message) {
     const cls = (p.status === 'ready_to_record' || p.status === 'published') ? 'ready' : 'neutral';
     return `<div class="prod-banner ${cls}"><span>${esc(p.status_message)}</span></div>`;
   }
   return '';
+}
+
+async function prodClearError(resetBusy = false) {
+  if (!prodCurrentId) return;
+  if (resetBusy && !confirm('Reset this running task status so you can retry?')) return;
+  const d = await api('POST', `/api/producer/projects/${prodCurrentId}/clear-error`, { reset_busy: resetBusy });
+  if (d.error) { toast(d.error); return; }
+  prodCurrent = d.project;
+  if (resetBusy) prodStopPoll();
+  renderProducerDetail();
+}
+
+async function prodRetryPitch() {
+  if (!prodCurrentId) return;
+  const d = await api('POST', `/api/producer/projects/${prodCurrentId}/retry-pitch`, {});
+  if (d.error) { toast(d.error); return; }
+  prodCurrent = d.project;
+  renderProducerDetail();
+  prodSchedulePoll(2500);
+  toast('Retrying Antigravity research & 3 angles…');
 }
 
 function renderProducerDetail() {
@@ -8383,7 +8427,7 @@ function renderProducerDetail() {
         </div>
       </div>
       <div class="prod-head-actions" style="flex-shrink:0;">
-        ${p.folder_path ? `<button class="prod-icon-btn" onclick="prodOpenFolder(${JSON.stringify(p.folder_path)})" title="Open video folder in Finder">${PROD_ICONS.folder}</button>` : ''}
+        ${p.folder_path ? `<button class="prod-icon-btn" onclick="prodOpenProjectFolder('${p.id}')" title="Open video folder in Finder">${PROD_ICONS.folder}</button>` : ''}
         ${p.pdf_path ? `<button class="btn-ghost btn-sm" onclick="prodOpenPdf(false)">${PROD_ICONS.doc} Open PDF</button>` : ''}
       </div>
     </div>
@@ -8512,7 +8556,7 @@ function _renderProdStep2(p) {
   const stats = p.script_stats || {};
   const vis = p.visuals_summary || {};
   const over = (stats.word_count || 0) > 2200 && p.runtime_tier !== 'deep';
-  const csUrl = vis.contact_sheet_path ? `/api/producer/projects/${p.id}/contact-sheet?t=${Date.now()}` : '';
+  const csUrl = vis.contact_sheet_path ? `/api/producer/projects/${p.id}/contact-sheet?v=${encodeURIComponent(p.updated_at || '1')}` : '';
 
   return `
     <div class="prod-toolbar">
@@ -8520,6 +8564,7 @@ function _renderProdStep2(p) {
         <div class="prod-toggle-group">
           <span class="prod-pill ${over ? 'red' : 'green'}">${stats.word_count || 0} words &middot; ${esc(stats.est_range_min || '—')}</span>
           <span class="prod-pill">${p.runtime_tier === 'deep' ? 'Deep Dive (18–22m)' : 'Standard (<20m)'}</span>
+          <span class="prod-pill yellow" id="prodScriptDirtyBadge" style="display:none;">Unsaved edits</span>
         </div>
         <div class="prod-toggle-group">
           <button class="prod-toggle-btn ${p.pdf_dark ? 'active' : ''}" onclick="prodOpenPdf(true)" title="Toggle Dark/Light Recording PDF">${p.pdf_dark ? 'Dark PDF' : 'Light PDF'}</button>
@@ -8544,7 +8589,7 @@ function _renderProdStep2(p) {
     </div>
 
     <div class="prod-card" style="padding:14px 16px;">
-      <textarea id="prodScriptEditor" class="prod-script-area">${esc(p.script_text || '')}</textarea>
+      <textarea id="prodScriptEditor" class="prod-script-area" oninput="const b=$('prodScriptDirtyBadge');if(b)b.style.display='inline-flex';">${esc(p.script_text || '')}</textarea>
     </div>
 
     <div class="prod-card">
@@ -8556,7 +8601,9 @@ function _renderProdStep2(p) {
               ? `<span class="prod-pill blue">Building in background…</span>`
               : (p.visuals_status === 'ready'
                 ? `<span class="prod-pill green">${vis.rendered_count || 0} Slides Ready</span>`
-                : `<span class="prod-pill">Pending</span>`)}
+                : (p.visuals_status === 'error'
+                  ? `<span class="prod-pill red">Build Failed</span>`
+                  : `<span class="prod-pill">Pending</span>`))}
           </div>
           <div style="font-size:12px;color:var(--text-dim);margin-top:2px;">Automatically attached to Rough Cut Studio when you drop your recording in Step 3.</div>
         </div>
@@ -9277,7 +9324,7 @@ function renderPlannerView() {
 
   const coreChips = (d.core_pillars || []).map(c => {
     const cls = c.state === 'urgent' ? 'urgent' : (c.state === 'below_floor' ? 'warn' : (c.state === 'healthy' ? 'good' : ''));
-    return `<span class="plan-chip ${cls}" title="${esc(c.ticker)}: ${c.uploads_30d}/30d · ${c.days_since}d ago · ${c.avg_views_90d.toLocaleString()} avg views (${esc(c.note)})">${esc(c.ticker)} ${c.uploads_30d}/3 &middot; ${c.days_since}d</span>`;
+    return `<span class="plan-chip ${cls}" title="${esc(c.ticker)}: ${c.uploads_30d}/30d · ${c.days_since}d ago · ${Number(c.avg_views_90d || 0).toLocaleString()} avg views (${esc(c.note)})">${esc(c.ticker)} ${c.uploads_30d}/3 &middot; ${c.days_since}d</span>`;
   }).join('');
 
   const valChips = (d.validation_cohort || []).map(v => {
@@ -9401,7 +9448,7 @@ function renderPlannerView() {
                       <div style="display:flex;gap:3px;">
                         ${it.producer_project_id
                           ? `<button class="prod-icon-btn sm" style="width:19px;height:19px;" onclick="planJumpToProducer('${it.producer_project_id}')" title="Open in Producer">&rarr;</button>`
-                          : `<button class="prod-icon-btn sm" style="width:19px;height:19px;" onclick="planStartSlotInProducer('${it.id}','${esc(it.ticker)}',${JSON.stringify(it.title)},${JSON.stringify(it.notes || it.title)})" title="Send to Producer">&rarr;</button>`}
+                          : `<button class="prod-icon-btn sm" style="width:19px;height:19px;" onclick="planStartSlotById('${it.id}')" title="Send to Producer">&rarr;</button>`}
                         <button class="prod-icon-btn sm danger" style="width:19px;height:19px;" onclick="planDeleteSlot('${it.id}')" title="Remove">&times;</button>
                       </div>
                     </div>
@@ -9721,6 +9768,16 @@ async function planSendIdeaToProducer(idx, dayIso) {
   planJumpToProducer(d.project_id);
 }
 
+async function planStartSlotById(slotId) {
+  let found = null;
+  for (const day of (planDash?.calendar_days || [])) {
+    const hit = (day.items || []).find(it => it.kind === 'slot' && it.id === slotId);
+    if (hit) { found = hit; break; }
+  }
+  if (!found) { toast('Scheduled slot not found'); return; }
+  await planStartSlotInProducer(found.id, found.ticker || 'VIDEO', found.title || found.ticker || 'Video', found.notes || found.title || '');
+}
+
 async function planStartSlotInProducer(slotId, ticker, title, pitchSeed) {
   const d = await api('POST', '/api/planner/send-to-producer', {
     slot_id: slotId,
@@ -9736,6 +9793,17 @@ async function planStartSlotInProducer(slotId, ticker, title, pitchSeed) {
 function planJumpToProducer(projectId) {
   prodCurrentId = projectId;
   switchView('producer');
+}
+
+async function planImportCsvPath(csvPath) {
+  const d = await api('POST', '/api/planner/analytics/import-csv', { path: csvPath });
+  if (d.error) { toast(d.error); return; }
+  if (d.dashboard) {
+    planDash = d.dashboard;
+    renderPlannerView();
+    const upd = d.dashboard.tracker_sync?.updated || 0;
+    toast(upd ? `YouTube CSV loaded & ${upd} Experiment Tracker row${upd === 1 ? '' : 's'} backfilled!` : 'YouTube analytics refreshed from dropped CSV!');
+  }
 }
 
 async function planUpdateAnalyticsCsv() {

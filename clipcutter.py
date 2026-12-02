@@ -3543,6 +3543,50 @@ def api_planner_sync_tracker():
         return jsonify({"error": str(e)}), 500
 
 
+@app.route("/api/producer/projects/<project_id>/clear-error", methods=["POST"])
+def api_producer_clear_error(project_id):
+    p = prod.get_project(project_id)
+    if not p:
+        return jsonify({"error": "Project not found"}), 404
+    data = request.json or {}
+    kw = {"error_text": ""}
+    if data.get("reset_busy"):
+        kw["busy"] = 0
+        if p.get("visuals_status") == "building":
+            kw["visuals_status"] = "error"
+        kw["status_message"] = "Task cancelled — ready to retry"
+    _producer_update(project_id, **kw)
+    return jsonify({"ok": True, "project": prod.get_project(project_id)})
+
+
+@app.route("/api/producer/projects/<project_id>/retry-pitch", methods=["POST"])
+def api_producer_retry_pitch(project_id):
+    p = prod.get_project(project_id)
+    if not p:
+        return jsonify({"error": "Project not found"}), 404
+    if p.get("busy"):
+        return jsonify({"error": "Project is already running an Antigravity task."}), 409
+    pitch_text = (p.get("pitch_text") or p.get("title") or "").strip()
+    if not pitch_text:
+        return jsonify({"error": "No pitch text found to retry."}), 400
+    prod.start_pitch_worker(project_id, pitch_text, runtime_tier=p.get("runtime_tier") or "tight")
+    return jsonify({"ok": True, "project": prod.get_project(project_id)})
+
+
+@app.route("/api/planner/analytics/import-csv", methods=["POST"])
+def api_planner_import_csv():
+    data = request.json or {}
+    raw_path = (data.get("path") or "").strip()
+    if not raw_path:
+        return jsonify({"error": "CSV path is required"}), 400
+    try:
+        resolved = resolve_user_path(raw_path)
+        dash = plan.refresh_analytics_csv(str(resolved))
+        return jsonify({"ok": True, "dashboard": dash})
+    except Exception as e:
+        return jsonify({"error": str(e)}), 500
+
+
 # ---------- Planner Studio API (Weekly Quota Calendar, Daily Market Brief & Analytics-Scored Ideas) ----------
 
 

@@ -519,18 +519,27 @@ def call_agy(
         # Important: `agy` requires prompt attached directly to `-p=...`
         cmd.append(f"-p={prompt}")
 
-        log.info("Producer calling agy (resume=%s, len=%d)", conversation_id[:8] if conversation_id else "new", len(prompt))
+        log.info("Producer calling agy (resume=%s, len=%d, timeout=%ds)", conversation_id[:8] if conversation_id else "new", len(prompt), timeout_sec)
         env = dict(os.environ)
         env["PATH"] = f"/opt/homebrew/bin:/usr/local/bin:{Path.home() / '.local/bin'}:{env.get('PATH', '')}"
 
-        proc = subprocess.run(
-            cmd,
-            cwd=str(neon_dir) if neon_dir.exists() else None,
-            capture_output=True,
-            text=True,
-            timeout=timeout_sec,
-            env=env,
-        )
+        try:
+            proc = subprocess.run(
+                cmd,
+                cwd=str(neon_dir) if neon_dir.exists() else None,
+                capture_output=True,
+                text=True,
+                timeout=timeout_sec,
+                env=env,
+            )
+        except subprocess.TimeoutExpired:
+            raise RuntimeError(
+                f"Antigravity CLI timed out after {timeout_sec}s — click Retry to run cleanly."
+            )
+        except FileNotFoundError:
+            raise RuntimeError(
+                f"Antigravity CLI (`agy`) not found at '{agy_bin}'. Verify it is installed in ~/.local/bin/agy."
+            )
 
         stdout = (proc.stdout or "").strip()
         stderr = (proc.stderr or "").strip()
@@ -862,12 +871,24 @@ def _build_visual_map_prompt(script_text: str, ticker: str) -> str:
     return (
         "Execute Domino 3 (Phase 3): Build `Visual_Map.json` for this exact approved recording script.\n"
         f"Primary Ticker: {ticker or 'MARKET'} · Date Tag: {today_tag}\n\n"
-        "RULES:\n"
-        "1. Output 8 to 12 visuals in strict chronological script order: ~7-9 designed branded slides + 2-3 authentic external capture slots (Fiscal AI price/financial charts or primary press-release/article screenshots—NEVER fabricate screenshots; omit `slide` and supply a crisp `note` for external slots).\n"
-        "2. Use ONLY the 10 locked templates in `brand_engine/slide_renderer.py`: `title_card`, `kpi_cards`, `then_vs_now`, `catalyst_grid`, `pipeline_flow`, `sensitivity_matrix`, `callout_split`, `event_timeline`, `bar_chart`, `screenshot_frame`.\n"
-        "3. Always set `ticker` on each slide so cached official logos render. Keep slide headlines crisp (1 line, <=48 chars) and numbers clean so nothing wraps awkwardly.\n"
-        "4. Include `source_tag` + `source` ONLY for real primary filings/releases (`SEC 10-Q`, `SEC 10-K`, `PR NEWSWIRE`, `CREATOR SCENARIO` with `source_tone: amber`). Zero filler.\n"
-        "5. CRITICAL: Every `start_cue` and `end_cue` MUST be an EXACT verbatim contiguous 6-10 word substring copied straight from the script below, with `start_cue` appearing before `end_cue`.\n\n"
+        "FAST EXECUTION RULE (CRITICAL):\n"
+        "- Return ONLY JSON matching the schema. DO NOT run shell commands, DO NOT read external files, DO NOT write files to disk, "
+        "and DO NOT run slide_renderer.py or build_video_kit.py — ClipCutter renders all 1080p PNGs locally right after you return JSON.\n\n"
+        "SLIDE TEMPLATE CHEAT-SHEET (every `slide` object uses: `template`, `ticker`, `kicker`, `title` <=48 chars, `subtitle`, `date_tag`, optional `source_tag`/`source`/`source_tone`, and `data`):\n"
+        "- `title_card` (`title_slide_spec` for `00_Title_Slide.png`): data={kicker, line1, line2, subtitle, accent('green'|'cyan'|'amber'|'red'), tickers:[ticker]}\n"
+        "- `kpi_cards`: data={cards:[{label, value, tone, note, prior?, prior_label?}]} (2-3 cards)\n"
+        "- `then_vs_now`: data={columns:['Metric','Then','Now','Change'], rows:[{metric, then, now, change, tone}]}\n"
+        "- `catalyst_grid`: data={accent, items:[{title, tag, detail, tone}]}\n"
+        "- `pipeline_flow`: data={steps:[{title, detail}], targets:[{label, value, tone}]}\n"
+        "- `sensitivity_matrix`: data={col_headers:[...], rows:[{label, cells:[{value, highlight?:'green'|'cyan'|'amber'|'red'}]}]}\n"
+        "- `callout_split`: data={hero:{label, value, sub, tone}, list_title, items:[string]}\n"
+        "- `event_timeline`: data={events:[{date, title, detail, tag, tone}]}\n"
+        "- `bar_chart`: data={metric_label, unit_badge, bars:[{label, sub?, numeric, display, tone}]}\n\n"
+        "CONTENT RULES:\n"
+        "1. Output 8 to 11 visuals in strict chronological script order: ~7-8 designed branded slides (`01_...png` ..) + 2-3 authentic external capture slots (Fiscal AI price/financial charts or primary filing screenshots—omit `slide` and supply a crisp `note` for external slots).\n"
+        "2. Always set `ticker` on each slide so cached official logos render. Keep slide headlines crisp (1 line, <=48 chars) and numbers clean.\n"
+        "3. Include `source_tag` + `source` ONLY for real primary filings/releases (`SEC 10-Q`, `SEC 10-K`, `PR NEWSWIRE`, `CREATOR SCENARIO` with `source_tone: 'amber'`). Zero filler.\n"
+        "4. CRITICAL: Every `start_cue` and `end_cue` MUST be an EXACT verbatim contiguous 6-10 word substring copied straight from the script below, with `start_cue` appearing before `end_cue`.\n\n"
         "APPROVED SCRIPT:\n"
         f"\"\"\"\n{script_text}\n\"\"\"\n\n"
         "Return ONLY valid JSON matching the required Visual_Map schema."
@@ -1037,11 +1058,12 @@ def _cascade_script_pdf_and_visuals(
             status_message="Recording PDF open! Auto-building Phase 3 Visual_Map.json & 1080p slides…",
         )
 
-        # Step 3: AUTOMATIC Phase 3 Visual Mapping + Local 1080p Slide Render (zero extra click!)
-        cid, vmap = call_agy(
+        # Step 3: AUTOMATIC Phase 3 Visual Mapping + Local 1080p Slide Render (fresh fast agy call — no resume context bloat!)
+        _, vmap = call_agy(
             _build_visual_map_prompt(script_md, proj.get("ticker") or ""),
             VISUAL_MAP_SCHEMA,
-            conversation_id=cid,
+            conversation_id="",
+            timeout_sec=300,
         )
         vmap = repair_visual_map_cues(vmap, spoken_text)
         vmap_path = folder / "Visual_Map.json"
@@ -1049,7 +1071,6 @@ def _cascade_script_pdf_and_visuals(
 
         producer_update(
             project_id,
-            agy_conversation_id=cid,
             visual_map_path=str(vmap_path),
             status_message="Validating cues & rendering 1920×1080 branded PNG slides…",
         )
@@ -1068,13 +1089,15 @@ def _cascade_script_pdf_and_visuals(
         )
     except Exception as e:
         log.exception("Producer script/visuals cascade failed: %s", e)
+        cur = get_project(project_id) or {}
+        has_script_and_pdf = bool(cur.get("script_text") and cur.get("pdf_path"))
         producer_update(
             project_id,
             busy=0,
-            status="error",
+            status="ready_to_record" if has_script_and_pdf else "error",
             visuals_status="error",
             error_text=str(e)[:600],
-            status_message="Build failed",
+            status_message="Script & PDF ready — slide build failed (click Retry Slides)" if has_script_and_pdf else "Build failed",
         )
 
 
@@ -1162,10 +1185,11 @@ def start_rebuild_visuals_worker(project_id: str) -> None:
             stats = compute_script_stats(script_md)
             spoken_text = stats.pop("spoken_text", "")
 
-            cid, vmap = call_agy(
+            _, vmap = call_agy(
                 _build_visual_map_prompt(script_md, proj.get("ticker") or ""),
                 VISUAL_MAP_SCHEMA,
-                conversation_id=proj.get("agy_conversation_id") or "",
+                conversation_id="",
+                timeout_sec=300,
             )
             vmap = repair_visual_map_cues(vmap, spoken_text)
             vmap_path = folder / "Visual_Map.json"
@@ -1175,7 +1199,6 @@ def start_rebuild_visuals_worker(project_id: str) -> None:
             producer_update(
                 project_id,
                 busy=0,
-                agy_conversation_id=cid,
                 visual_map_path=str(vmap_path),
                 status="ready_to_record",
                 visuals_status="ready",
@@ -1187,10 +1210,10 @@ def start_rebuild_visuals_worker(project_id: str) -> None:
             producer_update(
                 project_id,
                 busy=0,
-                status="error",
+                status="ready_to_record" if proj.get("script_text") else "error",
                 visuals_status="error",
                 error_text=str(e)[:600],
-                status_message="Visuals rebuild failed",
+                status_message="Visuals rebuild failed — click Retry Slides",
             )
 
     threading.Thread(target=_run, daemon=True).start()
@@ -1479,11 +1502,11 @@ def start_thumbnail_audit_worker(
             active_hook = (hook_override or pkg_hook or ang_hook or "").strip()
 
             prompt = _build_thumbnail_audit_prompt(proj, thumb_path, active_title, active_hook)
-            cid, audit = call_agy(
+            _, audit = call_agy(
                 prompt,
                 THUMBNAIL_AUDIT_SCHEMA,
-                conversation_id=proj.get("agy_conversation_id") or "",
-                timeout=180,
+                conversation_id="",
+                timeout_sec=180,
             )
             audit["audited_at"] = datetime.now().isoformat(timespec="seconds")
             audit["audited_title"] = active_title
@@ -1492,7 +1515,6 @@ def start_thumbnail_audit_worker(
             producer_update(
                 project_id,
                 busy=0,
-                agy_conversation_id=cid,
                 thumbnail_audit_json=json.dumps(audit),
                 status_message=f"Thumbnail audit ready — {audit.get('overall_score', '?')}/10 ({audit.get('verdict', '')})",
             )
@@ -1658,11 +1680,11 @@ def start_voice_calibration_worker(project_id: str) -> None:
                 "`Tevis_Voice_Style.md` so future scripts sound even more effortless and stay cleanly under 20 min.\n"
                 "Return ONLY valid JSON matching the required schema."
             )
-            cid, cal = call_agy(
+            _, cal = call_agy(
                 prompt,
                 VOICE_CALIBRATION_SCHEMA,
-                conversation_id=proj.get("agy_conversation_id") or "",
-                timeout=180,
+                conversation_id="",
+                timeout_sec=180,
             )
             cal["metrics"] = metrics
             cal["calibrated_at"] = datetime.now().isoformat(timespec="seconds")
@@ -1671,7 +1693,6 @@ def start_voice_calibration_worker(project_id: str) -> None:
             producer_update(
                 project_id,
                 busy=0,
-                agy_conversation_id=cid,
                 voice_calibration_json=json.dumps(cal),
                 status_message=f"Voice calibrated — {metrics['actual_runtime_min']}m @ {metrics['actual_wpm']} WPM",
             )
