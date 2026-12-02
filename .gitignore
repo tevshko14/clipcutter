@@ -33,3 +33,6 @@ sessions/
 .idea/
 *.swp
 *.swo
+
+# Frontend build dependencies (compiled ui_dist/ IS tracked so ClipCutter.app needs zero Node at runtime)
+frontend/node_modules/

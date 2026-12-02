@@ -22,7 +22,7 @@ for _p in ["/opt/homebrew/bin", "/usr/local/bin"]:
     if _p not in os.environ.get("PATH", ""):
         os.environ["PATH"] = _p + ":" + os.environ.get("PATH", "")
 
-# Self-sync sibling .py modules when launched via an older ClipCutter.app launcher
+# Self-sync sibling .py modules + compiled ui_dist/ when launched via an older ClipCutter.app launcher
 # that only copied clipcutter.py + index.html from ~/.clipcutter/repo
 _CC_DIR = Path(__file__).resolve().parent
 _CC_REPO = _CC_DIR / "repo"
@@ -33,6 +33,12 @@ if _CC_REPO.is_dir() and (_CC_REPO / ".git").exists():
                 shutil.copy2(_mod, _CC_DIR / _mod.name)
             except OSError:
                 pass
+    _repo_ui = _CC_REPO / "ui_dist"
+    if _repo_ui.is_dir():
+        try:
+            shutil.copytree(_repo_ui, _CC_DIR / "ui_dist", dirs_exist_ok=True)
+        except OSError:
+            pass
 
 # ---------- Dependency Bootstrap ----------
 
@@ -735,8 +741,37 @@ def snipcut_process(job_id: str):
 
 # ---------- Flask Routes ----------
 
+def _find_ui_dist() -> Path:
+    for base in [Path(__file__).resolve().parent, Path.cwd(), APP_DIR]:
+        cand = base / "ui_dist"
+        if (cand / "index.html").exists():
+            return cand
+    return Path("")
+
+
 @app.route("/")
 def index():
+    ui_dir = _find_ui_dist()
+    if ui_dir and (ui_dir / "index.html").exists():
+        resp = send_file(ui_dir / "index.html")
+        resp.headers["Cache-Control"] = "no-store, max-age=0"
+        return resp
+    return legacy_index()
+
+
+@app.route("/ui_assets/<path:filename>")
+def ui_assets(filename):
+    ui_dir = _find_ui_dist()
+    if not ui_dir:
+        return "Asset not found", 404
+    target = (ui_dir / "ui_assets" / filename).resolve()
+    if not str(target).startswith(str((ui_dir / "ui_assets").resolve())) or not target.is_file():
+        return "Asset not found", 404
+    return send_file(target)
+
+
+@app.route("/legacy")
+def legacy_index():
     # Read from file on each request so HTML/JS/CSS changes are live without restart
     for candidate in [Path(__file__).resolve().parent / "index.html", Path.cwd() / "index.html", APP_DIR / "index.html"]:
         if candidate.exists():
