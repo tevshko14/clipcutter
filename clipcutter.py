@@ -3878,6 +3878,20 @@ def api_planner_delete_slot(slot_id):
     return jsonify({"ok": True})
 
 
+@app.route("/api/planner/slots/move-project", methods=["POST"])
+def api_planner_move_project():
+    data = request.json or {}
+    project_id = (data.get("project_id") or "").strip()
+    day_iso = (data.get("day_iso") or "").strip()
+    if not project_id or not day_iso:
+        return jsonify({"error": "project_id and day_iso are required"}), 400
+    try:
+        slot = plan.move_producer_project_to_day(project_id, day_iso)
+        return jsonify({"ok": True, "slot": slot})
+    except Exception as e:
+        return jsonify({"error": str(e)}), 400
+
+
 @app.route("/api/planner/send-to-producer", methods=["POST"])
 def api_planner_send_to_producer():
     """1-click handoff: turn a Planner Idea or scheduled slot into a live Producer project."""

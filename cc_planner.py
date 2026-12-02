@@ -451,7 +451,7 @@ def compute_channel_dashboard(week_offset: int = 0) -> Dict[str, Any]:
         )
     val_status.sort(key=lambda x: (-x["tests_done"], -x["subs_1k"], -x["days_since"]))
 
-    # 3. Planner Slots for this week
+    # 3. Planner Slots for this week (+ all linked producer IDs so moved projects never duplicate)
     with with_db() as conn:
         slots = rows_to_list(
             conn.execute(
@@ -459,14 +459,17 @@ def compute_channel_dashboard(week_offset: int = 0) -> Dict[str, Any]:
                 (week_start_iso, week_end_iso),
             ).fetchall()
         )
+        linked_prod_ids = {
+            r["producer_project_id"]
+            for r in conn.execute(
+                "SELECT producer_project_id FROM planner_slots WHERE producer_project_id != ''"
+            ).fetchall()
+        }
 
     # 4. Build 7-Day Calendar & Weekly Quota Counts
     days = []
     bucket_done = defaultdict(int)
     bucket_planned = defaultdict(int)
-
-    # Map producer projects by date within this week
-    linked_prod_ids = {s["producer_project_id"] for s in slots if s.get("producer_project_id")}
 
     for offset in range(7):
         d = monday + timedelta(days=offset)
@@ -944,3 +947,42 @@ def delete_slot(slot_id: str) -> None:
     with with_db() as conn:
         conn.execute("DELETE FROM planner_slots WHERE id = ?", (slot_id,))
         conn.commit()
+
+
+def move_producer_project_to_day(project_id: str, day_iso: str) -> Dict[str, Any]:
+    """Move an active/published Producer project onto a specific calendar day by upserting its linked planner_slot."""
+    dt = _parse_date(day_iso) or datetime.now()
+    norm_day = dt.strftime("%Y-%m-%d")
+    week_start = _monday_of_week(dt).strftime("%Y-%m-%d")
+
+    with with_db() as conn:
+        existing = row_to_dict(
+            conn.execute(
+                "SELECT * FROM planner_slots WHERE producer_project_id = ? LIMIT 1",
+                (project_id,),
+            ).fetchone()
+        )
+        if existing:
+            conn.execute(
+                "UPDATE planner_slots SET day_iso = ?, week_start = ? WHERE id = ?",
+                (norm_day, week_start, existing["id"]),
+            )
+            conn.commit()
+            return row_to_dict(conn.execute("SELECT * FROM planner_slots WHERE id = ?", (existing["id"],)).fetchone()) or {}
+
+    proj = prod.get_project(project_id)
+    if not proj:
+        raise ValueError("Producer project not found")
+
+    tk = (proj.get("ticker") or "VIDEO").upper()
+    tier = (proj.get("continuity") or {}).get("growth_tier") or "Tier 1 Core"
+    status = "done" if proj.get("status") == "published" else "in_progress"
+    return create_slot(
+        day_iso=norm_day,
+        ticker=tk,
+        tier=tier[:28],
+        title=proj.get("title") or tk,
+        notes=proj.get("pitch_text") or "",
+        producer_project_id=project_id,
+        status=status,
+    )

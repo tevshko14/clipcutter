@@ -17,7 +17,7 @@ import {
 import { toast } from 'sonner'
 import { api } from '@/lib/api'
 import { cn, fmtNum } from '@/lib/utils'
-import { Button, Input, Modal, StatusDot, Tag, Textarea } from '@/components/ui/primitives'
+import { Button, Input, Modal, SegmentedControl, StatusDot, Tag, Textarea } from '@/components/ui/primitives'
 
 export function PlannerView({ onOpenNewVideo, onJumpToProducer, externalCsvDrop, externalBriefDrop }) {
   const [dash, setDash] = useState(null)
@@ -30,9 +30,15 @@ export function PlannerView({ onOpenNewVideo, onJumpToProducer, externalCsvDrop,
   // Modals
   const [importOpen, setImportOpen] = useState(false)
   const [pasteText, setPasteText] = useState('')
-  const [slotModalDay, setSlotModalDay] = useState(null)
+  const [slotModalDay, setSlotModalDay] = useState(null) // { date_iso, dow, label, is_prime }
   const [slotTicker, setSlotTicker] = useState('')
   const [slotTitle, setSlotTitle] = useState('')
+  const [slotTier, setSlotTier] = useState('Tier 1 Core')
+  const [slotNotes, setSlotNotes] = useState('')
+
+  // Weekly Schedule drag-and-drop state
+  const [dragPayload, setDragPayload] = useState(null) // { type: 'slot'|'producer'|'idea', id, fromDay, item }
+  const [dragOverDay, setDragOverDay] = useState(null)
 
   const load = useCallback(async (briefId = '', silent = false) => {
     if (!silent) setLoading((prev) => prev && !dash)
@@ -147,15 +153,77 @@ export function PlannerView({ onOpenNewVideo, onJumpToProducer, externalCsvDrop,
 
   async function handleAddSlot() {
     if (!slotModalDay) return
+    const dayIso = typeof slotModalDay === 'string' ? slotModalDay : slotModalDay.date_iso
     const tk = (slotTicker.trim() || 'VIDEO').toUpperCase()
     const tl = slotTitle.trim() || tk
-    const d = await api('POST', '/api/planner/slots', { day_iso: slotModalDay, ticker: tk, title: tl, tier: 'Planned' })
+    const d = await api('POST', '/api/planner/slots', {
+      day_iso: dayIso,
+      ticker: tk,
+      title: tl,
+      tier: slotTier || 'Tier 1 Core',
+      notes: slotNotes.trim(),
+    })
     if (d.error) { toast.error(d.error); return }
     setSlotModalDay(null)
     setSlotTicker('')
     setSlotTitle('')
+    setSlotNotes('')
     load(brief?.id || '', true)
     toast.success(`Scheduled ${tk} on ${d.slot.day_iso}`)
+  }
+
+  async function handleDropOnDay(targetDay) {
+    setDragOverDay(null)
+    const payload = dragPayload
+    setDragPayload(null)
+    if (!payload) return
+    const targetIso = targetDay.date_iso
+    if (payload.fromDay && payload.fromDay === targetIso) return
+
+    if (payload.type === 'idea') {
+      const idea = payload.item
+      const d = await api('POST', '/api/planner/slots', {
+        day_iso: targetIso,
+        ticker: idea.ticker,
+        tier: idea.tier,
+        title: idea.title,
+        notes: idea.pitch_seed,
+      })
+      if (d.error) { toast.error(d.error); return }
+      load(brief?.id || '', true)
+      toast.success(`Pinned ${idea.ticker} to ${targetDay.dow} ${targetDay.label}`)
+      return
+    }
+
+    // Optimistic UI move across calendar_days so drag feels instantaneous
+    if (dash?.calendar_days) {
+      setDash((prev) => {
+        if (!prev) return prev
+        const nextDays = prev.calendar_days.map((d) => {
+          let items = d.items.filter((x) => !(x.kind === payload.item.kind && x.id === payload.item.id))
+          if (d.date_iso === targetIso) {
+            items = [...items, payload.item]
+          }
+          return { ...d, items }
+        })
+        return { ...prev, calendar_days: nextDays }
+      })
+    }
+
+    if (payload.type === 'slot') {
+      const d = await api('PUT', `/api/planner/slots/${payload.id}`, { day_iso: targetIso })
+      if (d.error) { toast.error(d.error); load(brief?.id || '', true); return }
+      load(brief?.id || '', true)
+      toast.success(`Moved ${payload.item.ticker || 'card'} to ${targetDay.dow} ${targetDay.label}`)
+    } else if (payload.type === 'producer') {
+      const d = await api('POST', '/api/planner/slots/move-project', {
+        project_id: payload.id,
+        day_iso: targetIso,
+      })
+      if (d.error) { toast.error(d.error); load(brief?.id || '', true); return }
+      load(brief?.id || '', true)
+      toast.success(`Moved ${payload.item.ticker || 'video'} to ${targetDay.dow} ${targetDay.label}`)
+    }
   }
 
   async function handleToggleSlot(slotId, done) {
@@ -335,7 +403,7 @@ export function PlannerView({ onOpenNewVideo, onJumpToProducer, externalCsvDrop,
               <span className="text-[var(--ink-muted)] tabular-nums">
                 {dash.weekly_total_done} done{dash.weekly_total_planned ? ` · ${dash.weekly_total_planned} planned` : ''} / 5–6 wk
               </span>
-              <span className="hidden sm:inline text-[11px] text-[var(--ink-muted)]">· ★ Prime lift (+106%)</span>
+              <span className="hidden sm:inline text-[11px] text-[var(--ink-muted)]">· ★ Prime lift (+106%) · Click a day to add · Drag cards to reschedule</span>
             </div>
             <div className="flex items-center gap-1">
               <Button variant="ghost" size="icon-xs" onClick={() => setWeekOffset((w) => w - 1)} aria-label="Previous week">
@@ -351,12 +419,19 @@ export function PlannerView({ onOpenNewVideo, onJumpToProducer, externalCsvDrop,
           </div>
 
           <div className="grid grid-cols-7 divide-x divide-[var(--border)]">
-            {(dash.calendar_days || []).map((day) => (
+            {(dash.calendar_days || []).map((day) => {
+              const isDropTarget = dragOverDay === day.date_iso
+              return (
               <div
                 key={day.date_iso}
+                onClick={() => setSlotModalDay(day)}
+                onDragOver={(e) => { e.preventDefault(); e.dataTransfer.dropEffect = 'move'; if (dragOverDay !== day.date_iso) setDragOverDay(day.date_iso) }}
+                onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget)) setDragOverDay(null) }}
+                onDrop={(e) => { e.preventDefault(); handleDropOnDay(day) }}
                 className={cn(
-                  'group min-h-[118px] p-2.5 flex flex-col gap-1.5 transition-colors',
-                  day.is_today ? 'bg-[var(--surface)]' : 'bg-transparent'
+                  'group min-h-[124px] p-2.5 flex flex-col gap-1.5 transition-colors cursor-pointer',
+                  day.is_today ? 'bg-[var(--surface)]' : 'bg-transparent hover:bg-[var(--surface-hover)]',
+                  isDropTarget && 'bg-[var(--surface-active)] ring-1 ring-inset ring-[var(--ink)]'
                 )}
               >
                 <div className="flex items-center justify-between text-[11.5px] tabular-nums mb-0.5">
@@ -372,7 +447,7 @@ export function PlannerView({ onOpenNewVideo, onJumpToProducer, externalCsvDrop,
                     </span>
                     <button
                       type="button"
-                      onClick={() => setSlotModalDay(day.date_iso)}
+                      onClick={(e) => { e.stopPropagation(); setSlotModalDay(day) }}
                       aria-label={`Schedule on ${day.dow}`}
                       className="opacity-0 group-hover:opacity-100 focus:opacity-100 h-4 w-4 inline-flex items-center justify-center rounded hover:bg-[var(--surface-hover)] text-[var(--ink-muted)] hover:text-[var(--ink)] cursor-pointer transition-opacity"
                     >
@@ -382,19 +457,36 @@ export function PlannerView({ onOpenNewVideo, onJumpToProducer, externalCsvDrop,
                 </div>
 
                 {day.items.length === 0 ? (
-                  <div className="my-auto text-center text-[10.5px] text-[var(--ink-muted)] opacity-55">
-                    {day.is_prime ? 'Open prime' : '—'}
+                  <div className="my-auto text-center text-[10.5px] text-[var(--ink-muted)] opacity-55 group-hover:opacity-90 transition-opacity">
+                    {isDropTarget ? 'Drop here' : (day.is_prime ? '+ Open prime' : '+ Add')}
                   </div>
                 ) : (
                   day.items.map((it) => {
                     const isDone = it.status === 'done'
                     const dotTone = isDone ? 'ok' : it.status === 'in_progress' ? 'warn' : 'info'
+                    const canDrag = it.kind === 'slot' || it.kind === 'producer'
+                    const isDraggingThis = dragPayload && dragPayload.id === it.id && dragPayload.type === it.kind
                     return (
                       <div
                         key={`${it.kind}-${it.id}`}
+                        draggable={canDrag}
+                        onClick={(e) => {
+                          e.stopPropagation()
+                          if (it.producer_project_id) onJumpToProducer(it.producer_project_id)
+                        }}
+                        onDragStart={(e) => {
+                          if (!canDrag) return
+                          e.stopPropagation()
+                          e.dataTransfer.effectAllowed = 'move'
+                          try { e.dataTransfer.setData('text/plain', it.id) } catch {}
+                          setDragPayload({ type: it.kind, id: it.id, fromDay: day.date_iso, item: it })
+                        }}
+                        onDragEnd={() => { setDragPayload(null); setDragOverDay(null) }}
                         className={cn(
-                          'group/item rounded-[6px] border border-[var(--border)] bg-[var(--surface)] px-2 py-1.5 text-[11px] leading-snug transition-colors hover:border-[var(--border-strong)]',
-                          isDone && 'opacity-65'
+                          'group/item rounded-[6px] border border-[var(--border)] bg-[var(--surface)] px-2 py-1.5 text-[11px] leading-snug transition-[border-color,opacity] hover:border-[var(--border-strong)]',
+                          canDrag && 'cursor-grab active:cursor-grabbing',
+                          isDone && 'opacity-65',
+                          isDraggingThis && 'opacity-35'
                         )}
                       >
                         <div className="flex items-center justify-between gap-1 mb-0.5">
@@ -402,7 +494,7 @@ export function PlannerView({ onOpenNewVideo, onJumpToProducer, externalCsvDrop,
                             {it.kind === 'slot' ? (
                               <button
                                 type="button"
-                                onClick={() => handleToggleSlot(it.id, !isDone)}
+                                onClick={(e) => { e.stopPropagation(); handleToggleSlot(it.id, !isDone) }}
                                 aria-label={isDone ? 'Mark planned' : 'Mark done'}
                                 className={cn(
                                   'h-3.5 w-3.5 shrink-0 inline-flex items-center justify-center rounded-[4px] border cursor-pointer transition-colors',
@@ -424,7 +516,7 @@ export function PlannerView({ onOpenNewVideo, onJumpToProducer, externalCsvDrop,
                             {(it.kind === 'slot' || it.producer_project_id) && (
                               <button
                                 type="button"
-                                onClick={() => handleStartSlot(it)}
+                                onClick={(e) => { e.stopPropagation(); handleStartSlot(it) }}
                                 title={it.producer_project_id ? 'Open in Producer' : 'Start in Producer'}
                                 className="h-4 w-4 inline-flex items-center justify-center rounded hover:bg-[var(--surface-hover)] text-[var(--ink-secondary)] cursor-pointer"
                               >
@@ -434,7 +526,7 @@ export function PlannerView({ onOpenNewVideo, onJumpToProducer, externalCsvDrop,
                             {it.kind === 'slot' && (
                               <button
                                 type="button"
-                                onClick={() => handleDeleteSlot(it.id)}
+                                onClick={(e) => { e.stopPropagation(); handleDeleteSlot(it.id) }}
                                 title="Remove slot"
                                 className="h-4 w-4 inline-flex items-center justify-center rounded hover:bg-[var(--brand-soft)] text-[var(--ink-muted)] hover:text-[var(--brand)] cursor-pointer"
                               >
@@ -451,7 +543,8 @@ export function PlannerView({ onOpenNewVideo, onJumpToProducer, externalCsvDrop,
                   })
                 )}
               </div>
-            ))}
+              )
+            })}
           </div>
         </section>
 
@@ -556,7 +649,14 @@ export function PlannerView({ onOpenNewVideo, onJumpToProducer, externalCsvDrop,
                     return (
                       <div
                         key={idea.id || idx}
-                        className="grid grid-cols-[88px_1fr_115px_85px_150px] items-center gap-4 px-6 py-3.5 hover:bg-[var(--surface-hover)] transition-colors"
+                        draggable
+                        onDragStart={(e) => {
+                          e.dataTransfer.effectAllowed = 'copy'
+                          try { e.dataTransfer.setData('text/plain', idea.ticker || 'idea') } catch {}
+                          setDragPayload({ type: 'idea', id: idea.id || String(idx), fromDay: null, item: idea })
+                        }}
+                        onDragEnd={() => { setDragPayload(null); setDragOverDay(null) }}
+                        className="grid grid-cols-[88px_1fr_115px_85px_150px] items-center gap-4 px-6 py-3.5 hover:bg-[var(--surface-hover)] transition-colors cursor-grab active:cursor-grabbing"
                       >
                         <div className="flex items-center gap-2 font-mono-ui text-[12px] font-semibold text-[var(--ink)]">
                           <StatusDot tone={tone} />
@@ -818,31 +918,59 @@ export function PlannerView({ onOpenNewVideo, onJumpToProducer, externalCsvDrop,
       <Modal
         open={Boolean(slotModalDay)}
         onOpenChange={(o) => !o && setSlotModalDay(null)}
-        title={`Schedule Video · ${slotModalDay || ''}`}
-        description="Add a planned slot to your weekly production checklist."
-        maxWidth="max-w-[440px]"
+        title={
+          slotModalDay && typeof slotModalDay === 'object'
+            ? `Schedule Video · ${slotModalDay.dow}, ${slotModalDay.label}${slotModalDay.is_prime ? ' ★ Prime' : ''}`
+            : `Schedule Video · ${slotModalDay || ''}`
+        }
+        description="Plan a slot on your weekly schedule. You can drag it between days or launch it into Producer anytime."
+        maxWidth="max-w-[480px]"
       >
-        <div className="space-y-3">
+        <div className="space-y-3.5">
           <div>
-            <label className="block text-[11.5px] font-medium text-[var(--ink-secondary)] mb-1">Ticker</label>
-            <Input
-              value={slotTicker}
-              onChange={(e) => setSlotTicker(e.target.value.toUpperCase())}
-              placeholder="e.g. SOFI, MU, BMNR"
-              className="font-mono-ui uppercase"
-              autoFocus
+            <label className="block text-[11.5px] font-medium text-[var(--ink-secondary)] mb-1.5">Tier Slot</label>
+            <SegmentedControl
+              value={slotTier}
+              onChange={setSlotTier}
+              options={[
+                { value: 'Tier 1 Core', label: 'Tier 1 Core' },
+                { value: 'Tier 2 Validation', label: 'Tier 2 Val' },
+                { value: 'Tier 3 Wrapper', label: 'Tier 3 Wrap' },
+                { value: 'Exploratory', label: 'Exploratory' },
+              ]}
             />
           </div>
+          <div className="grid grid-cols-[130px_1fr] gap-2.5">
+            <div>
+              <label className="block text-[11.5px] font-medium text-[var(--ink-secondary)] mb-1">Ticker</label>
+              <Input
+                value={slotTicker}
+                onChange={(e) => setSlotTicker(e.target.value.toUpperCase())}
+                placeholder="SOFI, MU…"
+                className="font-mono-ui uppercase"
+                autoFocus
+              />
+            </div>
+            <div>
+              <label className="block text-[11.5px] font-medium text-[var(--ink-secondary)] mb-1">Working Title / Topic</label>
+              <Input
+                value={slotTitle}
+                onChange={(e) => setSlotTitle(e.target.value)}
+                placeholder="Angle or video title…"
+                onKeyDown={(e) => e.key === 'Enter' && handleAddSlot()}
+              />
+            </div>
+          </div>
           <div>
-            <label className="block text-[11.5px] font-medium text-[var(--ink-secondary)] mb-1">Topic / Working Title</label>
-            <Input
-              value={slotTitle}
-              onChange={(e) => setSlotTitle(e.target.value)}
-              placeholder="Working angle or video title…"
-              onKeyDown={(e) => e.key === 'Enter' && handleAddSlot()}
+            <label className="block text-[11.5px] font-medium text-[var(--ink-secondary)] mb-1">Notes / Seed Pitch (optional)</label>
+            <Textarea
+              rows={2}
+              value={slotNotes}
+              onChange={(e) => setSlotNotes(e.target.value)}
+              placeholder="Optional talking points — passed directly to Producer when you click →"
             />
           </div>
-          <div className="flex justify-end gap-2 pt-2">
+          <div className="flex justify-end gap-2 pt-2 border-t border-[var(--border)]">
             <Button variant="ghost" size="sm" onClick={() => setSlotModalDay(null)}>Cancel</Button>
             <Button variant="primary" size="sm" onClick={handleAddSlot}>
               <CalendarPlus className="h-3.5 w-3.5" />
