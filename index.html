@@ -3128,6 +3128,243 @@
     display: block;
     background: #060911;
   }
+
+  /* ── Channel Planner Studio (Weekly Quota, 7-Day Calendar, Daily Brief & Ideas) ── */
+  #view-planner .btn-primary,
+  #view-planner .btn-ghost {
+    flex: 0 0 auto;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    white-space: nowrap;
+    padding: 8px 13px;
+    font-size: 12.5px;
+    line-height: 1;
+    border-radius: 8px;
+  }
+  #view-planner .btn-sm { padding: 7px 11px; font-size: 12px; }
+  #view-planner input[type="checkbox"] {
+    appearance: none;
+    -webkit-appearance: none;
+    width: 15px;
+    height: 15px;
+    padding: 0;
+    margin: 0;
+    border: 1.5px solid var(--border-hover);
+    border-radius: 4px;
+    background: var(--input-bg);
+    cursor: pointer;
+    flex-shrink: 0;
+    position: relative;
+  }
+  #view-planner input[type="checkbox"]:checked {
+    background: var(--green);
+    border-color: var(--green);
+  }
+  #view-planner input[type="checkbox"]:checked::after {
+    content: "";
+    position: absolute;
+    left: 4px;
+    top: 1px;
+    width: 4px;
+    height: 8px;
+    border: solid #08090c;
+    border-width: 0 2px 2px 0;
+    transform: rotate(42deg);
+  }
+  .plan-quota-grid {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 10px;
+    margin-bottom: 14px;
+  }
+  @media (max-width: 960px) { .plan-quota-grid { grid-template-columns: repeat(2, 1fr); } }
+  .plan-qcard {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 13px 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+  }
+  .plan-qcard-top {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 6px;
+  }
+  .plan-qcard-title { font-size: 12px; font-weight: 600; color: var(--text); white-space: nowrap; }
+  .plan-qcard-num { font-family: var(--mono); font-size: 11.5px; font-weight: 700; color: var(--text-dim); white-space: nowrap; }
+  .plan-qbar {
+    height: 5px;
+    border-radius: 999px;
+    background: var(--surface-3);
+    overflow: hidden;
+  }
+  .plan-qbar-fill {
+    height: 100%;
+    border-radius: 999px;
+    background: var(--blue);
+    transition: width 0.25s;
+  }
+  .plan-qbar-fill.met { background: var(--green); }
+  .plan-qchips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 5px;
+    margin-top: 2px;
+  }
+  .plan-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 2px 7px;
+    border-radius: 5px;
+    font-family: var(--mono);
+    font-size: 10px;
+    font-weight: 600;
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    color: var(--text-dim);
+  }
+  .plan-chip.urgent { background: var(--red-dim); border-color: var(--red-border); color: var(--red); }
+  .plan-chip.warn { background: var(--yellow-dim); border-color: var(--yellow-border); color: var(--yellow); }
+  .plan-chip.good { background: var(--green-dim); border-color: var(--green-border); color: var(--green); }
+  .plan-chip.blue { background: var(--blue-dim); border-color: var(--blue-border); color: var(--blue); }
+  .plan-cal-grid {
+    display: grid;
+    grid-template-columns: repeat(7, 1fr);
+    gap: 8px;
+  }
+  @media (max-width: 980px) { .plan-cal-grid { grid-template-columns: repeat(2, 1fr); } }
+  .plan-day {
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    border-radius: 9px;
+    padding: 9px 9px 10px;
+    min-height: 132px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .plan-day.today { border-color: var(--accent); box-shadow: inset 0 2px 0 var(--accent); }
+  .plan-day-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 4px;
+    padding-bottom: 6px;
+    border-bottom: 1px solid var(--border);
+  }
+  .plan-day-dow { font-size: 11.5px; font-weight: 700; color: var(--text); }
+  .plan-day-dt { font-family: var(--mono); font-size: 10px; color: var(--text-dimmer); }
+  .plan-prime-dot {
+    font-family: var(--mono);
+    font-size: 9px;
+    font-weight: 700;
+    padding: 1px 5px;
+    border-radius: 4px;
+    background: var(--yellow-dim);
+    color: var(--yellow);
+    border: 1px solid var(--yellow-border);
+  }
+  .plan-cal-item {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-left: 2.5px solid var(--yellow);
+    border-radius: 6px;
+    padding: 6px 7px;
+    font-size: 11px;
+    line-height: 1.3;
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+  }
+  .plan-cal-item.done { border-left-color: var(--green); opacity: 0.85; }
+  .plan-cal-item.in_progress { border-left-color: var(--blue); }
+  .plan-cal-item-top {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 4px;
+  }
+  .plan-subtabs {
+    display: inline-flex;
+    gap: 4px;
+    padding: 4px;
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    border-radius: 9px;
+  }
+  .plan-subtab {
+    flex: 0 0 auto;
+    padding: 6px 13px;
+    border-radius: 6px;
+    background: transparent;
+    color: var(--text-dim);
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+    border: none;
+  }
+  .plan-subtab.active { background: var(--surface-3); color: var(--text); }
+  .plan-ideas-grid {
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+    gap: 12px;
+  }
+  @media (max-width: 960px) { .plan-ideas-grid { grid-template-columns: 1fr; } }
+  .plan-idea-card {
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 14px 15px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .plan-brief-split {
+    display: grid;
+    grid-template-columns: 1.55fr 1fr;
+    gap: 16px;
+  }
+  @media (max-width: 960px) { .plan-brief-split { grid-template-columns: 1fr; } }
+  .plan-news-sec {
+    margin-bottom: 16px;
+  }
+  .plan-news-sec-title {
+    font-size: 11.5px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.07em;
+    color: var(--blue);
+    margin-bottom: 8px;
+    padding-bottom: 5px;
+    border-bottom: 1px solid var(--border);
+  }
+  .plan-news-item {
+    padding: 10px 12px;
+    border-radius: 8px;
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    margin-bottom: 8px;
+  }
+  .plan-onair-row {
+    display: flex;
+    align-items: flex-start;
+    gap: 9px;
+    padding: 7px 9px;
+    border-radius: 7px;
+    font-size: 12px;
+    line-height: 1.4;
+    color: var(--text);
+    cursor: pointer;
+    user-select: none;
+  }
+  .plan-onair-row:hover { background: var(--surface-3); }
+  .plan-onair-row.checked { color: var(--text-dimmer); text-decoration: line-through; }
 </style>
 </head>
 <body>
@@ -3171,6 +3408,13 @@
         <div>
           <div class="sb-group-label">Video Studio</div>
           <nav class="sb-nav">
+            <button class="tab" data-view="planner" onclick="switchView('planner')">
+              <span class="tab-left">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="2" ry="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>
+                Planner
+              </span>
+              <span class="sb-tag" id="sbPlanTag">CAL</span>
+            </button>
             <button class="tab" data-view="producer" onclick="switchView('producer')">
               <span class="tab-left">
                 <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="22"/></svg>
@@ -3230,6 +3474,11 @@
         <div class="empty-sub">End a show and click Get Clips to extract segments here</div>
       </div>
     </div>
+  </div>
+
+  <!-- ══ CHANNEL PLANNER VIEW ══ -->
+  <div class="view" id="view-planner">
+    <div id="plannerContent"></div>
   </div>
 
   <!-- ══ PRODUCER STUDIO VIEW ══ -->
@@ -3566,6 +3815,8 @@ function switchView(name) {
   if (name === 'history') loadHistory();
   if (name === 'clips' && currentSessionId) loadSession(currentSessionId);
   if (name === 'snipcut') loadSnipcutJobs();
+  if (name === 'planner') loadPlannerView();
+  if (name !== 'planner') planStopPoll();
   if (name === 'producer') loadProducerView();
   if (name !== 'producer') prodStopPoll();
   if (name === 'roughcut') loadRoughcutView();
@@ -7335,6 +7586,22 @@ window.ccHandleNativeDrop = function(items, clientX, clientY) {
     return;
   }
 
+  // 1a. Planner tab drop (ChatGPT Market Brief PDF/txt OR YouTube Analytics CSV)
+  if ($('view-planner')?.classList.contains('active')) {
+    const csvIt = items.find(it => !it.is_dir && it.path.toLowerCase().endsWith('.csv'));
+    if (csvIt) {
+      toast('Use Update CSV button to refresh analytics from CSV');
+      return;
+    }
+    const briefIt = items.find(it => !it.is_dir && scriptExts.some(ext => it.path.toLowerCase().endsWith(ext)));
+    if (briefIt) {
+      planImportBriefFile(briefIt.path);
+      return;
+    }
+    toast('Drop a Market Briefing (.pdf / .txt / .md) to parse & score video ideas');
+    return;
+  }
+
   // 1b. Producer Studio tab drop (Step 3 raw video attach)
   if ($('view-producer')?.classList.contains('active') && prodCurrentId) {
     const vid = items.find(it => !it.is_dir && videoExts.some(ext => it.path.toLowerCase().endsWith(ext)));
@@ -8303,6 +8570,460 @@ async function prodFinalizePublish() {
   if (d.continuity_logged) extras.push('saved to _Tickers');
   if (d.tracker_logged) extras.push('logged in Experiment Tracker');
   toast('Published! ' + (extras.join(' · ') || 'Saved'));
+}
+
+// ══════════════════════════════════════════════════════════════════════════════
+// CHANNEL PLANNER (Weekly Quota Checklist, 7-Day Calendar, Daily Brief & Scored Ideas)
+// ══════════════════════════════════════════════════════════════════════════════
+
+let planDash = null;
+let planBrief = null;
+let planBriefsList = [];
+let planWeekOffset = 0;
+let planSubTab = 'ideas'; // 'ideas' | 'brief'
+let planShowImportDrawer = false;
+let planAddSlotDay = null;
+let planPollTimer = null;
+
+function planStopPoll() {
+  if (planPollTimer) { clearTimeout(planPollTimer); planPollTimer = null; }
+}
+
+function planSchedulePoll(ms = 2500) {
+  planStopPoll();
+  planPollTimer = setTimeout(async () => {
+    if (!$('view-planner')?.classList.contains('active')) return;
+    await loadPlannerView(planBrief?.id || '', true);
+  }, ms);
+}
+
+async function loadPlannerView(briefId = '', silent = false) {
+  try {
+    const qs = `?week_offset=${planWeekOffset}` + (briefId ? `&brief_id=${encodeURIComponent(briefId)}` : '');
+    const d = await api('GET', '/api/planner/dashboard' + qs);
+    if (d.error) { if (!silent) toast(d.error); return; }
+    planDash = d.dashboard;
+    planBrief = d.brief || null;
+    planBriefsList = d.briefs || [];
+
+    const isGen = planBrief && planBrief.status === 'generating';
+    const tag = $('sbPlanTag');
+    if (tag) {
+      tag.textContent = isGen ? 'RUN' : 'CAL';
+      tag.style.color = isGen ? 'var(--blue)' : '';
+    }
+
+    // Avoid clobbering active typing in paste/slot inputs during poll
+    const ae = document.activeElement;
+    const typing = silent && ae && ['planPasteBrief', 'planSlotTicker', 'planSlotTitle'].includes(ae.id);
+    if (!typing) renderPlannerView();
+
+    if (isGen) planSchedulePoll(2500);
+    else planStopPoll();
+  } catch (e) {
+    if (!silent) toast('Could not load Planner: ' + e.message);
+  }
+}
+
+function _planResolveRecDayIso(recDayStr) {
+  if (!planDash || !planDash.calendar_days) return '';
+  const low = (recDayStr || '').toLowerCase();
+  const hit = planDash.calendar_days.find(d => low.includes(d.dow.toLowerCase()));
+  if (hit) return hit.date_iso;
+  const prime = planDash.calendar_days.find(d => d.is_prime && d.date_iso >= planDash.today_iso);
+  return prime ? prime.date_iso : planDash.today_iso;
+}
+
+function renderPlannerView() {
+  const root = $('plannerContent');
+  if (!root || !planDash) return;
+  const d = planDash;
+  const b = planBrief;
+  const ideas = (b && b.ideas) || [];
+  const briefObj = (b && b.brief) || {};
+  const isGen = b && b.status === 'generating';
+
+  const coreChips = (d.core_pillars || []).map(c => {
+    const cls = c.state === 'urgent' ? 'urgent' : (c.state === 'below_floor' ? 'warn' : (c.state === 'healthy' ? 'good' : ''));
+    return `<span class="plan-chip ${cls}" title="${esc(c.ticker)}: ${c.uploads_30d}/30d · ${c.days_since}d ago · ${c.avg_views_90d.toLocaleString()} avg views (${esc(c.note)})">${esc(c.ticker)} ${c.uploads_30d}/3 &middot; ${c.days_since}d</span>`;
+  }).join('');
+
+  const valChips = (d.validation_cohort || []).map(v => {
+    const cls = v.ready && v.subs_1k >= 3 ? 'good' : (v.ready ? 'blue' : '');
+    return `<span class="plan-chip ${cls}" title="${esc(v.ticker)}: ${v.tests_done}/4 tests · ${v.subs_1k} subs/1k · ${v.days_since}d ago">${esc(v.ticker)} ${v.tests_done}/4${v.subs_1k >= 3 ? ` · ${v.subs_1k}s` : ''}</span>`;
+  }).join('');
+
+  let html = `
+    <div class="prod-head" style="flex-wrap:nowrap;">
+      <div style="min-width:0;flex:1;">
+        <div class="rc-page-title">Channel Planner</div>
+        <div class="rc-page-sub">Weekly quota · Prime-day calendar · Daily brief &amp; scored ideas</div>
+      </div>
+      <div class="prod-head-actions" style="flex-shrink:0;">
+        <button class="btn-ghost btn-sm" onclick="planUpdateAnalyticsCsv()" title="Import fresh YouTube Studio CSV export">${PROD_ICONS.refresh} Update CSV</button>
+        <button class="btn-ghost btn-sm" onclick="planShowImportDrawer=!planShowImportDrawer;renderPlannerView()">${PROD_ICONS.doc} Import Brief</button>
+        <button class="btn-primary" ${isGen ? 'disabled' : ''} onclick="planGenerateTodayBrief()">${PROD_ICONS.plus} Generate Today's Brief</button>
+      </div>
+    </div>`;
+
+  if (planShowImportDrawer) {
+    html += `
+      <div class="prod-card" style="border-color:var(--blue-border);">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;gap:10px;">
+          <div>
+            <div style="font-size:13.5px;font-weight:600;color:var(--text);">Import ChatGPT Market Brief (PDF or Text)</div>
+            <div style="font-size:12px;color:var(--text-dim);margin-top:2px;">Pick or drag-drop a briefing PDF onto this window, or paste text below. ClipCutter will parse it and score video ideas against your 5-Tier scorecard.</div>
+          </div>
+          <div class="prod-head-actions">
+            <button class="btn-ghost btn-sm" onclick="planPickBriefPdf()">Browse PDF…</button>
+            <button class="btn-ghost btn-sm" onclick="planShowImportDrawer=false;renderPlannerView()">Close</button>
+          </div>
+        </div>
+        <textarea id="planPasteBrief" class="prod-pitch-box" style="min-height:96px;" placeholder="Paste your ChatGPT Market Close / News Desk briefing here (or click Browse PDF above)…"></textarea>
+        <div style="display:flex;justify-content:flex-end;margin-top:10px;">
+          <button class="btn-primary" onclick="planSubmitPastedBrief()">Parse Brief &amp; Score Video Ideas &rarr;</button>
+        </div>
+      </div>`;
+  }
+
+  if (b && b.status === 'generating') {
+    html += `<div class="prod-banner"><div class="prod-spin"></div><div><strong>Antigravity working…</strong> <span style="color:var(--text-dim);margin-left:6px;">${esc(b.status_message || 'Building Market News Desk & scoring video ideas…')}</span></div></div>`;
+  } else if (b && b.status === 'error') {
+    html += `<div class="prod-banner error"><strong>Brief Error:</strong> <span>${esc(b.error_text || 'Failed')}</span></div>`;
+  }
+
+  // 1. Weekly Operating Quota Grid (4 Tiers)
+  html += `<div class="plan-quota-grid">`;
+  (d.quotas || []).forEach(q => {
+    const targetMax = Math.max(1, q.max);
+    const pct = Math.min(100, Math.round(((q.done + q.planned * 0.5) / targetMax) * 100));
+    let subHtml = `<div style="font-size:11px;color:var(--text-dimmer);">${esc(q.tickers)}</div>`;
+    if (q.key === 'tier1') subHtml = `<div class="plan-qchips">${coreChips}</div>`;
+    else if (q.key === 'tier2') subHtml = `<div class="plan-qchips">${valChips}</div>`;
+    else if (q.key === 'exploratory') {
+      subHtml = `<div style="font-size:11px;color:var(--text-dimmer);">Max 1/wk · Cold Wrapper-Only: ${esc((d.cold_tickers || []).slice(0, 6).join(', '))}</div>`;
+    }
+    const targetTxt = q.min === q.max ? `${q.max}/wk` : `${q.min}–${q.max}/wk`;
+    const shortLabel = q.key === 'tier2' ? 'Tier 2 Val.' : q.label;
+    html += `
+      <div class="plan-qcard">
+        <div class="plan-qcard-top">
+          <span class="plan-qcard-title">${esc(shortLabel)}</span>
+          <span class="plan-qcard-num" style="color:${q.met ? 'var(--green)' : 'var(--text)'};">${q.done}${q.planned ? `+${q.planned}` : ''} / ${targetTxt}</span>
+        </div>
+        <div class="plan-qbar"><div class="plan-qbar-fill ${q.met ? 'met' : ''}" style="width:${pct}%;"></div></div>
+        ${subHtml}
+      </div>`;
+  });
+  html += `</div>`;
+
+  // 2. 7-Day Weekly Production Calendar
+  html += `
+    <div class="prod-card" style="padding:15px 16px;">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:12px;flex-wrap:wrap;">
+        <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+          <span style="font-size:13.5px;font-weight:600;color:var(--text);">Weekly Production Schedule</span>
+          <span class="prod-pill">${esc(d.week_label)}</span>
+          <span class="prod-pill ${d.weekly_total_done >= 5 ? 'green' : 'blue'}">${d.weekly_total_done} done${d.weekly_total_planned ? ` · ${d.weekly_total_planned} planned` : ''} / 5–6 wk</span>
+        </div>
+        <div class="prod-head-actions">
+          ${d.csv_latest_date ? `<span style="font-family:var(--mono);font-size:10.5px;color:var(--text-dimmer);">CSV thru ${esc(d.csv_latest_date)}</span>` : ''}
+          <button class="btn-ghost btn-sm" onclick="planWeekOffset--;loadPlannerView()">&lsaquo; Prev</button>
+          <button class="btn-ghost btn-sm" onclick="planWeekOffset=0;loadPlannerView()">This Week</button>
+          <button class="btn-ghost btn-sm" onclick="planWeekOffset++;loadPlannerView()">Next &rsaquo;</button>
+        </div>
+      </div>
+
+      ${planAddSlotDay ? `
+        <div style="display:flex;gap:8px;align-items:center;padding:10px 12px;border-radius:8px;background:var(--surface-2);border:1px solid var(--border);margin-bottom:12px;flex-wrap:wrap;">
+          <span class="prod-pill blue">${esc(planAddSlotDay)}</span>
+          <input type="text" id="planSlotTicker" placeholder="Ticker (e.g. SOFI)" style="width:120px;padding:6px 9px;font-family:var(--mono);font-size:12px;text-transform:uppercase;">
+          <input type="text" id="planSlotTitle" placeholder="Planned video title or topic…" style="flex:1;min-width:200px;padding:6px 10px;font-size:12px;">
+          <button class="btn-primary btn-sm" onclick="planSaveManualSlot()">Add to Schedule</button>
+          <button class="btn-ghost btn-sm" onclick="planAddSlotDay=null;renderPlannerView()">Cancel</button>
+        </div>` : ''}
+
+      <div class="plan-cal-grid">
+        ${(d.calendar_days || []).map(day => `
+          <div class="plan-day ${day.is_today ? 'today' : ''}">
+            <div class="plan-day-head">
+              <div style="min-width:0;">
+                <div style="display:flex;align-items:center;gap:4px;">
+                  <span class="plan-day-dow">${esc(day.dow)}</span>
+                  ${day.is_prime ? `<span class="plan-prime-dot" title="Prime Tentpole Day (+106% lift)">★</span>` : ''}
+                </div>
+                <div class="plan-day-dt" style="white-space:nowrap;margin-top:1px;">${esc(day.label)}</div>
+              </div>
+              <button class="prod-icon-btn sm" style="width:20px;height:20px;border-radius:5px;flex-shrink:0;" onclick="planAddSlotDay='${day.date_iso}';renderPlannerView()" title="Schedule video on ${esc(day.dow)}">${PROD_ICONS.plus}</button>
+            </div>
+            ${day.items.length ? day.items.map(it => {
+              const stCls = it.status === 'done' ? 'done' : (it.status === 'in_progress' ? 'in_progress' : '');
+              if (it.kind === 'slot') {
+                return `
+                  <div class="plan-cal-item ${stCls}">
+                    <div class="plan-cal-item-top">
+                      <label style="display:inline-flex;align-items:center;gap:5px;cursor:pointer;">
+                        <input type="checkbox" ${it.status === 'done' ? 'checked' : ''} onchange="planToggleSlot('${it.id}', this.checked)">
+                        <span style="font-family:var(--mono);font-size:10.5px;font-weight:700;color:${it.status === 'done' ? 'var(--green)' : 'var(--accent-text)'};">${esc(it.ticker || 'VID')}</span>
+                      </label>
+                      <div style="display:flex;gap:3px;">
+                        ${it.producer_project_id
+                          ? `<button class="prod-icon-btn sm" style="width:19px;height:19px;" onclick="planJumpToProducer('${it.producer_project_id}')" title="Open in Producer">&rarr;</button>`
+                          : `<button class="prod-icon-btn sm" style="width:19px;height:19px;" onclick="planStartSlotInProducer('${it.id}','${esc(it.ticker)}',${JSON.stringify(it.title)},${JSON.stringify(it.notes || it.title)})" title="Send to Producer">&rarr;</button>`}
+                        <button class="prod-icon-btn sm danger" style="width:19px;height:19px;" onclick="planDeleteSlot('${it.id}')" title="Remove">&times;</button>
+                      </div>
+                    </div>
+                    <div style="color:var(--text-dim);font-size:10.5px;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;">${esc(it.title)}</div>
+                  </div>`;
+              }
+              const clickAttr = it.producer_project_id ? `onclick="planJumpToProducer('${it.producer_project_id}')" style="cursor:pointer;"` : '';
+              return `
+                <div class="plan-cal-item ${stCls}" ${clickAttr}>
+                  <div class="plan-cal-item-top">
+                    <span style="font-family:var(--mono);font-size:10.5px;font-weight:700;color:${it.status === 'done' ? 'var(--green)' : 'var(--blue)'};">${esc(it.ticker)}</span>
+                    <span style="font-size:9.5px;color:var(--text-dimmer);">${it.status === 'done' ? '✓' : 'Active'}</span>
+                  </div>
+                  <div style="color:var(--text-dim);font-size:10.5px;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;">${esc(it.title)}</div>
+                </div>`;
+            }).join('') : `<div style="font-size:10.5px;color:var(--text-dimmer);margin:auto 0;text-align:center;opacity:0.65;">${day.is_prime ? 'Open prime slot' : '—'}</div>`}
+          </div>`).join('')}
+      </div>
+    </div>`;
+
+  // 3. Bottom Hub: Analytics-Scored Video Ideas + Daily Market News Desk
+  html += `
+    <div class="prod-card">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:14px;flex-wrap:wrap;">
+        <div class="plan-subtabs">
+          <button class="plan-subtab ${planSubTab === 'ideas' ? 'active' : ''}" onclick="planSubTab='ideas';renderPlannerView()">Scored Video Ideas (${ideas.length})</button>
+          <button class="plan-subtab ${planSubTab === 'brief' ? 'active' : ''}" onclick="planSubTab='brief';renderPlannerView()">Market News Desk &amp; On-Air Checklist</button>
+        </div>
+        <div class="prod-head-actions">
+          ${planBriefsList.length > 1 ? `
+            <select onchange="loadPlannerView(this.value)" style="width:auto;font-family:var(--mono);font-size:11px;padding:6px 10px;">
+              ${planBriefsList.map(br => `<option value="${br.id}" ${b && b.id === br.id ? 'selected' : ''}>${esc(br.brief_date)} · ${esc((br.title || 'Brief').slice(0, 26))}</option>`).join('')}
+            </select>` : ''}
+          ${b && b.pdf_path ? `<button class="btn-ghost btn-sm" onclick="planOpenBriefPdf('${b.id}')">${PROD_ICONS.doc} Open Brief PDF</button>` : ''}
+        </div>
+      </div>`;
+
+  if (!b || (!ideas.length && !(briefObj.sections || []).length)) {
+    html += `
+      <div style="text-align:center;padding:30px 18px;color:var(--text-dim);font-size:13px;">
+        <div style="font-weight:600;color:var(--text);margin-bottom:5px;">No Market Briefing Loaded Yet</div>
+        <div>Click <strong>Generate Today's Brief</strong> to scan today's market news &amp; auto-score video ideas against your 5-Tier scorecard—or click <strong>Import Brief</strong> (or drop a ChatGPT PDF right here).</div>
+      </div>`;
+  } else if (planSubTab === 'ideas') {
+    html += `<div class="plan-ideas-grid">`;
+    ideas.forEach((idea, idx) => {
+      const prioLow = (idea.priority || '').toLowerCase();
+      const prioCls = prioLow.includes('urgent') || prioLow.includes('1') ? 'red' : (prioLow.includes('high') ? 'yellow' : 'blue');
+      const recIso = _planResolveRecDayIso(idea.recommended_day);
+      html += `
+        <div class="plan-idea-card">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;">
+            <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
+              <span class="prod-ticker-tag">${esc(idea.ticker)}</span>
+              <span class="prod-pill">${esc(idea.tier)}</span>
+              <span class="prod-pill ${prioCls}">${esc(idea.priority)}</span>
+            </div>
+            <span class="prod-pill blue">${esc(idea.recommended_day)}</span>
+          </div>
+          <div style="font-size:14px;font-weight:600;color:var(--text);line-height:1.35;">${esc(idea.title)}</div>
+          <div style="font-family:var(--mono);font-size:11px;color:var(--yellow);">THUMB: ${esc(idea.thumbnail_hook)}</div>
+          <div style="font-size:12px;color:var(--text-dim);line-height:1.5;">${esc(idea.why_now)}</div>
+          ${idea.guardrail ? `<div style="font-size:11px;padding:7px 9px;border-radius:7px;background:var(--yellow-dim);border:1px solid var(--yellow-border);color:var(--yellow);">${esc(idea.guardrail)}</div>` : ''}
+          <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:auto;padding-top:8px;border-top:1px solid var(--border);">
+            <button class="btn-ghost btn-sm" onclick="planPinIdea(${idx}, '${recIso}')">Pin to ${esc(idea.recommended_day || 'Calendar')}</button>
+            <button class="btn-primary btn-sm" onclick="planSendIdeaToProducer(${idx}, '${recIso}')">Start in Producer &rarr;</button>
+          </div>
+        </div>`;
+    });
+    html += `</div>`;
+  } else {
+    const checkedArr = b.checked_on_air || [];
+    html += `
+      <div style="margin-bottom:12px;">
+        <div style="font-size:15px;font-weight:700;color:var(--text);">${esc(briefObj.brief_title || 'Market close | News desk')}</div>
+        <div style="font-family:var(--mono);font-size:11px;color:var(--blue);margin-top:2px;">${esc(briefObj.brief_subtitle || b.brief_date)}</div>
+      </div>
+      <div class="plan-brief-split">
+        <div>
+          ${(briefObj.sections || []).map(sec => `
+            <div class="plan-news-sec">
+              <div class="plan-news-sec-title">${esc(sec.name)}</div>
+              ${(sec.items || []).map(it => `
+                <div class="plan-news-item">
+                  <div style="display:flex;justify-content:space-between;align-items:baseline;gap:8px;flex-wrap:wrap;margin-bottom:5px;">
+                    <span style="font-size:13px;font-weight:600;color:var(--text);">${esc(it.num)} / ${esc(it.headline)}</span>
+                    <span style="font-family:var(--mono);font-size:10.5px;color:var(--blue);">${esc((it.tickers || []).join(' · '))}</span>
+                  </div>
+                  <ul style="padding-left:16px;font-size:12px;color:var(--text-dim);line-height:1.5;">
+                    ${(it.bullets || []).map(bl => `<li style="margin-bottom:3px;">${esc(bl)}</li>`).join('')}
+                  </ul>
+                </div>`).join('')}
+            </div>`).join('')}
+        </div>
+        <div>
+          <div style="background:var(--surface-2);border:1px solid var(--border);border-radius:10px;padding:13px 14px;margin-bottom:14px;">
+            <div style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.07em;color:var(--text-dimmer);margin-bottom:8px;">Catalyst Calendar</div>
+            <div style="display:flex;flex-direction:column;gap:7px;">
+              ${(briefObj.catalysts || []).map(c => `
+                <div style="display:grid;grid-template-columns:62px 1fr;gap:8px;font-size:12px;padding-bottom:6px;border-bottom:1px solid var(--border);">
+                  <span style="font-family:var(--mono);font-weight:700;color:var(--yellow);">${esc(c.date)}</span>
+                  <span style="color:var(--text-dim);">${esc(c.event)}</span>
+                </div>`).join('')}
+            </div>
+          </div>
+          <div style="background:var(--surface-2);border:1px solid var(--border);border-radius:10px;padding:13px 14px;">
+            <div style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.07em;color:var(--text-dimmer);margin-bottom:8px;">On-Air Livestream Checklist</div>
+            <div>
+              ${(briefObj.on_air_checklist || []).map((item, idx) => {
+                const isChk = checkedArr.includes(idx);
+                return `
+                  <label class="plan-onair-row ${isChk ? 'checked' : ''}">
+                    <input type="checkbox" ${isChk ? 'checked' : ''} onchange="planToggleOnAir(${idx}, this.checked)">
+                    <span>${esc(item)}</span>
+                  </label>`;
+              }).join('')}
+            </div>
+          </div>
+        </div>
+      </div>`;
+  }
+
+  html += `</div>`;
+  root.innerHTML = html;
+}
+
+async function planGenerateTodayBrief() {
+  const d = await api('POST', '/api/planner/brief/generate', {});
+  if (d.error) { toast(d.error); return; }
+  planBrief = d.brief;
+  renderPlannerView();
+  planSchedulePoll(2500);
+  toast('Scanning today’s market news & scoring ideas…');
+}
+
+async function planPickBriefPdf() {
+  const d = await api('POST', '/api/planner/brief/pick-file', {});
+  if (d.path) await planImportBriefFile(d.path);
+}
+
+async function planImportBriefFile(filePath) {
+  const d = await api('POST', '/api/planner/brief/import', { file_path: filePath });
+  if (d.error) { toast(d.error); return; }
+  planShowImportDrawer = false;
+  planBrief = d.brief;
+  renderPlannerView();
+  planSchedulePoll(2500);
+  toast('Importing briefing PDF & scoring video ideas…');
+}
+
+async function planSubmitPastedBrief() {
+  const txt = ($('planPasteBrief')?.value || '').trim();
+  if (!txt) { toast('Paste briefing text or browse a PDF first'); return; }
+  const d = await api('POST', '/api/planner/brief/import', { raw_text: txt });
+  if (d.error) { toast(d.error); return; }
+  planShowImportDrawer = false;
+  planBrief = d.brief;
+  renderPlannerView();
+  planSchedulePoll(2500);
+  toast('Parsing briefing & scoring video ideas…');
+}
+
+async function planOpenBriefPdf(briefId) {
+  const d = await api('POST', `/api/planner/brief/${briefId}/open-pdf`, {});
+  if (d.error) toast(d.error);
+  else toast('Opened Market News Desk PDF in Preview');
+}
+
+async function planToggleOnAir(idx, isChecked) {
+  if (!planBrief) return;
+  let arr = Array.isArray(planBrief.checked_on_air) ? [...planBrief.checked_on_air] : [];
+  if (isChecked && !arr.includes(idx)) arr.push(idx);
+  if (!isChecked) arr = arr.filter(x => x !== idx);
+  planBrief.checked_on_air = arr;
+  renderPlannerView();
+  await api('PUT', `/api/planner/brief/${planBrief.id}/checklist`, { checked: arr });
+}
+
+async function planSaveManualSlot() {
+  const ticker = ($('planSlotTicker')?.value || 'VIDEO').trim().toUpperCase();
+  const title = ($('planSlotTitle')?.value || ticker).trim();
+  if (!planAddSlotDay) return;
+  const d = await api('POST', '/api/planner/slots', { day_iso: planAddSlotDay, ticker, title, tier: 'Planned' });
+  if (d.error) { toast(d.error); return; }
+  planAddSlotDay = null;
+  await loadPlannerView(planBrief?.id || '', true);
+  toast(`Scheduled ${ticker} on ${d.slot.day_iso}`);
+}
+
+async function planToggleSlot(slotId, isDone) {
+  await api('PUT', `/api/planner/slots/${slotId}`, { status: isDone ? 'done' : 'planned' });
+  await loadPlannerView(planBrief?.id || '', true);
+}
+
+async function planDeleteSlot(slotId) {
+  await api('DELETE', `/api/planner/slots/${slotId}`);
+  await loadPlannerView(planBrief?.id || '', true);
+}
+
+async function planPinIdea(idx, dayIso) {
+  const idea = (planBrief?.ideas || [])[idx];
+  if (!idea) return;
+  const d = await api('POST', '/api/planner/slots', {
+    day_iso: dayIso || planDash.today_iso,
+    ticker: idea.ticker,
+    tier: idea.tier,
+    title: idea.title,
+    notes: idea.pitch_seed,
+  });
+  if (d.error) { toast(d.error); return; }
+  await loadPlannerView(planBrief?.id || '', true);
+  toast(`Pinned ${idea.ticker} to ${d.slot.day_iso}`);
+}
+
+async function planSendIdeaToProducer(idx, dayIso) {
+  const idea = (planBrief?.ideas || [])[idx];
+  if (!idea) return;
+  const d = await api('POST', '/api/planner/send-to-producer', {
+    ticker: idea.ticker,
+    tier: idea.tier,
+    title: idea.title,
+    pitch_seed: idea.pitch_seed,
+    day_iso: dayIso || planDash.today_iso,
+  });
+  if (d.error) { toast(d.error); return; }
+  toast(`Sent ${idea.ticker} to Producer Studio — researching & building 3 angles…`);
+  planJumpToProducer(d.project_id);
+}
+
+async function planStartSlotInProducer(slotId, ticker, title, pitchSeed) {
+  const d = await api('POST', '/api/planner/send-to-producer', {
+    slot_id: slotId,
+    ticker,
+    title,
+    pitch_seed: pitchSeed || title,
+  });
+  if (d.error) { toast(d.error); return; }
+  toast(`Started ${ticker} in Producer Studio…`);
+  planJumpToProducer(d.project_id);
+}
+
+function planJumpToProducer(projectId) {
+  prodCurrentId = projectId;
+  switchView('producer');
+}
+
+async function planUpdateAnalyticsCsv() {
+  const d = await api('POST', '/api/planner/analytics/pick-csv', {});
+  if (d.error) { toast(d.error); return; }
+  if (d.dashboard) {
+    planDash = d.dashboard;
+    renderPlannerView();
+    toast('YouTube analytics refreshed!');
+  }
 }
 </script>
 </body>

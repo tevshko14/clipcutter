@@ -109,6 +109,7 @@ from cc_db import (
     get_session_output_dir, snipcut_update as _snipcut_update,
     roughcut_update as _roughcut_update,
     producer_update as _producer_update,
+    planner_brief_update as _planner_brief_update,
 )
 from cc_helpers import (
     sanitize_note, resolve_user_path,
@@ -119,6 +120,7 @@ import cc_roughcut as rc
 import cc_visuals as vis
 import cc_llm_editor as llm_ed
 import cc_producer as prod
+import cc_planner as plan
 import base64
 import zipfile
 
@@ -3421,6 +3423,214 @@ def api_producer_finalize(project_id):
         )
         res["project"] = prod.get_project(project_id)
         return jsonify(res)
+    except Exception as e:
+        return jsonify({"error": str(e)}), 500
+
+
+# ---------- Planner Studio API (Weekly Quota Calendar, Daily Market Brief & Analytics-Scored Ideas) ----------
+
+
+@app.route("/api/planner/dashboard", methods=["GET"])
+def api_planner_dashboard():
+    try:
+        week_offset = int(request.args.get("week_offset", "0"))
+    except ValueError:
+        week_offset = 0
+    brief_id = (request.args.get("brief_id") or "").strip()
+    dash = plan.compute_channel_dashboard(week_offset=week_offset)
+    active_brief = plan.get_brief(brief_id) if brief_id else plan.get_latest_brief()
+    return jsonify({
+        "ok": True,
+        "dashboard": dash,
+        "brief": active_brief,
+        "briefs": plan.list_briefs(12),
+    })
+
+
+@app.route("/api/planner/brief/generate", methods=["POST"])
+def api_planner_brief_generate():
+    data = request.json or {}
+    extra = (data.get("extra_watchlist") or "").strip()
+    from datetime import datetime
+    bid = uuid.uuid4().hex[:12]
+    today = datetime.now().strftime("%Y-%m-%d")
+    with with_db() as conn:
+        conn.execute(
+            "INSERT INTO planner_briefs (id, brief_date, source, title, status, status_message) "
+            "VALUES (?, ?, 'agy', 'Generating Market News Desk…', 'generating', 'Starting Antigravity live market scan…')",
+            (bid, today),
+        )
+        conn.commit()
+    plan.start_brief_and_ideas_worker(bid, mode="live", extra_watchlist=extra)
+    return jsonify({"ok": True, "brief_id": bid, "brief": plan.get_brief(bid)})
+
+
+@app.route("/api/planner/brief/import", methods=["POST"])
+def api_planner_brief_import():
+    data = request.json or {}
+    file_path = (data.get("file_path") or "").strip()
+    raw_text = (data.get("raw_text") or "").strip()
+    source = "paste"
+    if file_path:
+        try:
+            resolved = resolve_user_path(file_path)
+            raw_text = rc.extract_script_from_file(str(resolved))
+            source = "pdf" if resolved.suffix.lower() == ".pdf" else "paste"
+        except Exception as e:
+            return jsonify({"error": f"Could not read briefing file: {e}"}), 400
+    if not raw_text.strip():
+        return jsonify({"error": "Provide a briefing PDF or paste briefing text first."}), 400
+
+    from datetime import datetime
+    bid = uuid.uuid4().hex[:12]
+    today = datetime.now().strftime("%Y-%m-%d")
+    with with_db() as conn:
+        conn.execute(
+            "INSERT INTO planner_briefs (id, brief_date, source, title, status, status_message, raw_text) "
+            "VALUES (?, ?, ?, 'Importing Market Briefing…', 'generating', 'Parsing briefing & scoring video ideas…', ?)",
+            (bid, today, source, raw_text[:25000]),
+        )
+        conn.commit()
+    plan.start_brief_and_ideas_worker(bid, mode="import", imported_text=raw_text)
+    return jsonify({"ok": True, "brief_id": bid, "brief": plan.get_brief(bid)})
+
+
+@app.route("/api/planner/brief/pick-file", methods=["POST"])
+def api_planner_pick_brief():
+    win = webview.windows[0] if webview.windows else None
+    if not win:
+        return jsonify({"error": "Window not available"}), 400
+    result = win.create_file_dialog(
+        webview.OPEN_DIALOG,
+        allow_multiple=False,
+        file_types=("Market Brief (*.pdf;*.txt;*.md)", "All files (*.*)"),
+    )
+    if not result:
+        return jsonify({"path": ""})
+    return jsonify({"path": result[0]})
+
+
+@app.route("/api/planner/brief/<brief_id>", methods=["GET"])
+def api_planner_get_brief(brief_id):
+    b = plan.get_brief(brief_id)
+    if not b:
+        return jsonify({"error": "Brief not found"}), 404
+    return jsonify({"ok": True, "brief": b})
+
+
+@app.route("/api/planner/brief/<brief_id>/open-pdf", methods=["POST"])
+def api_planner_open_brief_pdf(brief_id):
+    b = plan.get_brief(brief_id)
+    if not b:
+        return jsonify({"error": "Brief not found"}), 404
+    pdf_path = b.get("pdf_path") or ""
+    if (not pdf_path or not Path(pdf_path).exists()) and b.get("brief"):
+        rendered = plan.render_brief_pdf(b["brief"], b.get("brief_date") or "brief")
+        if rendered and str(rendered):
+            pdf_path = str(rendered)
+            _planner_brief_update(brief_id, pdf_path=pdf_path)
+    if pdf_path and Path(pdf_path).exists():
+        prod.open_file_macos(pdf_path)
+        return jsonify({"ok": True, "pdf_path": pdf_path})
+    return jsonify({"error": "Brief PDF not available yet"}), 404
+
+
+@app.route("/api/planner/brief/<brief_id>/checklist", methods=["PUT"])
+def api_planner_update_checklist(brief_id):
+    data = request.json or {}
+    checked = data.get("checked")
+    if not isinstance(checked, list):
+        return jsonify({"error": "checked must be a list"}), 400
+    _planner_brief_update(brief_id, checked_on_air_json=json.dumps(checked))
+    return jsonify({"ok": True, "checked": checked})
+
+
+@app.route("/api/planner/slots", methods=["POST"])
+def api_planner_create_slot():
+    data = request.json or {}
+    day_iso = (data.get("day_iso") or "").strip()
+    ticker = (data.get("ticker") or "VIDEO").strip().upper()
+    tier = (data.get("tier") or "Tier 1 Core").strip()
+    title = (data.get("title") or ticker).strip()
+    notes = (data.get("notes") or "").strip()
+    slot = plan.create_slot(day_iso=day_iso, ticker=ticker, tier=tier, title=title, notes=notes)
+    return jsonify({"ok": True, "slot": slot})
+
+
+@app.route("/api/planner/slots/<slot_id>", methods=["PUT"])
+def api_planner_update_slot(slot_id):
+    data = request.json or {}
+    slot = plan.update_slot(slot_id, **data)
+    if not slot:
+        return jsonify({"error": "Slot not found"}), 404
+    return jsonify({"ok": True, "slot": slot})
+
+
+@app.route("/api/planner/slots/<slot_id>", methods=["DELETE"])
+def api_planner_delete_slot(slot_id):
+    plan.delete_slot(slot_id)
+    return jsonify({"ok": True})
+
+
+@app.route("/api/planner/send-to-producer", methods=["POST"])
+def api_planner_send_to_producer():
+    """1-click handoff: turn a Planner Idea or scheduled slot into a live Producer project."""
+    data = request.json or {}
+    ticker = (data.get("ticker") or "VIDEO").strip().upper()
+    title = (data.get("title") or ticker).strip()
+    tier = (data.get("tier") or "Tier 1 Core").strip()
+    pitch_seed = (data.get("pitch_seed") or title).strip()
+    day_iso = (data.get("day_iso") or "").strip()
+    slot_id = (data.get("slot_id") or "").strip()
+
+    cfg = load_config()
+    pdf_dark = 1 if cfg.get("producer_pdf_dark", False) else 0
+    sponsors = {
+        "fiscal": bool(cfg.get("producer_default_fiscal", True)),
+        "kalshi": bool(cfg.get("producer_default_kalshi", False)),
+        "custom": "",
+    }
+    pid = uuid.uuid4().hex[:12]
+    with with_db() as conn:
+        conn.execute(
+            "INSERT INTO producer_projects (id, ticker, title, status, busy, status_message, "
+            "pitch_text, runtime_tier, pdf_dark, sponsors_json) "
+            "VALUES (?, ?, ?, 'pitching', 1, 'Starting Antigravity research from Planner idea…', ?, 'tight', ?, ?)",
+            (pid, ticker[:18], title, pitch_seed, pdf_dark, json.dumps(sponsors)),
+        )
+        conn.commit()
+
+    if slot_id:
+        plan.update_slot(slot_id, producer_project_id=pid, status="in_progress")
+    elif day_iso:
+        plan.create_slot(
+            day_iso=day_iso,
+            ticker=ticker,
+            tier=tier,
+            title=title,
+            producer_project_id=pid,
+            status="in_progress",
+        )
+
+    prod.start_pitch_worker(pid, pitch_seed, runtime_tier="tight")
+    return jsonify({"ok": True, "project_id": pid, "project": prod.get_project(pid)})
+
+
+@app.route("/api/planner/analytics/pick-csv", methods=["POST"])
+def api_planner_pick_csv():
+    win = webview.windows[0] if webview.windows else None
+    if not win:
+        return jsonify({"error": "Window not available"}), 400
+    result = win.create_file_dialog(
+        webview.OPEN_DIALOG,
+        allow_multiple=False,
+        file_types=("YouTube Analytics CSV (*.csv)",),
+    )
+    if not result:
+        return jsonify({"path": ""})
+    try:
+        dash = plan.refresh_analytics_csv(result[0])
+        return jsonify({"ok": True, "dashboard": dash})
     except Exception as e:
         return jsonify({"error": str(e)}), 500
 

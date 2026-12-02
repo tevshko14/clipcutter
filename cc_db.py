@@ -260,6 +260,36 @@ def init_db():
             created_at TEXT DEFAULT CURRENT_TIMESTAMP,
             updated_at TEXT DEFAULT CURRENT_TIMESTAMP
         );
+
+        CREATE TABLE IF NOT EXISTS planner_briefs (
+            id TEXT PRIMARY KEY,
+            brief_date TEXT NOT NULL,
+            source TEXT DEFAULT 'agy',
+            title TEXT DEFAULT '',
+            status TEXT DEFAULT 'ready',
+            status_message TEXT DEFAULT '',
+            error_text TEXT DEFAULT '',
+            raw_text TEXT DEFAULT '',
+            brief_json TEXT DEFAULT '{}',
+            ideas_json TEXT DEFAULT '[]',
+            checked_on_air_json TEXT DEFAULT '[]',
+            pdf_path TEXT DEFAULT '',
+            created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+            updated_at TEXT DEFAULT CURRENT_TIMESTAMP
+        );
+
+        CREATE TABLE IF NOT EXISTS planner_slots (
+            id TEXT PRIMARY KEY,
+            week_start TEXT NOT NULL,
+            day_iso TEXT NOT NULL,
+            ticker TEXT DEFAULT '',
+            tier TEXT DEFAULT 'Tier 1 Core',
+            title TEXT DEFAULT '',
+            status TEXT DEFAULT 'planned',
+            producer_project_id TEXT DEFAULT '',
+            notes TEXT DEFAULT '',
+            created_at TEXT DEFAULT CURRENT_TIMESTAMP
+        );
     """)
     conn.commit()
 
@@ -372,6 +402,20 @@ def producer_update(project_id: str, **fields):
         values = list(fields.values()) + [project_id]
         conn.execute(
             f"UPDATE producer_projects SET {cols}, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+            values,
+        )
+        conn.commit()
+
+
+def planner_brief_update(brief_id: str, **fields):
+    """Update a planner_briefs row in DB. No-op if fields is empty."""
+    if not fields:
+        return
+    with with_db() as conn:
+        cols = ", ".join(f"{k} = ?" for k in fields.keys())
+        values = list(fields.values()) + [brief_id]
+        conn.execute(
+            f"UPDATE planner_briefs SET {cols}, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
             values,
         )
         conn.commit()
