@@ -7641,8 +7641,8 @@ function renderProducerHome() {
         <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;margin-top:12px;flex-wrap:wrap;">
           <div class="prod-toggle-group">
             <span style="font-size:11.5px;color:var(--text-dim);margin-right:2px;">Length:</span>
-            <button class="prod-toggle-btn ${prodNewTier === 'tight' ? 'active' : ''}" onclick="prodNewTier='tight';renderProducerHome()">Tight (12–16m)</button>
-            <button class="prod-toggle-btn ${prodNewTier === 'deep' ? 'active' : ''}" onclick="prodNewTier='deep';renderProducerHome()">Deep Dive (18–25m)</button>
+            <button class="prod-toggle-btn ${prodNewTier === 'tight' ? 'active' : ''}" onclick="prodNewTier='tight';renderProducerHome()">Standard (&lt;20m)</button>
+            <button class="prod-toggle-btn ${prodNewTier === 'deep' ? 'active' : ''}" onclick="prodNewTier='deep';renderProducerHome()">Deep Dive (Rare · 18–22m)</button>
             <button class="prod-toggle-btn ${prodNewDarkPdf ? 'active' : ''}" onclick="prodNewDarkPdf=!prodNewDarkPdf;renderProducerHome()">Dark Screen-2 PDF</button>
           </div>
           <button class="btn-primary" id="prodPitchSubmitBtn" onclick="prodCreateProject()">Research &amp; Build 3 Angles &rarr;</button>
@@ -7767,7 +7767,7 @@ async function prodRefreshCurrent(autoPickStep = false) {
 
     // Avoid blowing away an active textarea edit while background polling
     const ae = document.activeElement;
-    const typingInEditor = !autoPickStep && ae && ['prodScriptEditor', 'prodTweakInput', 'prodCustomRewrite', 'prodDescIntro', 'prodHashtags', 'prodCustomSponsor'].includes(ae.id);
+    const typingInEditor = !autoPickStep && ae && ['prodScriptEditor', 'prodTweakInput', 'prodCustomRewrite', 'prodDescIntro', 'prodHashtags', 'prodCustomSponsor', 'prodLockTitle', 'prodLockThumb', 'prodLockHook'].includes(ae.id);
     if (!typingInEditor) {
       renderProducerDetail();
     } else {
@@ -7926,9 +7926,29 @@ function _renderProdStep1(p) {
             </div>`;
         }).join('')}
       </div>
-      <div style="margin-top:14px;display:flex;gap:10px;align-items:center;flex-wrap:wrap;">
-        <input type="text" id="prodTweakInput" placeholder="Optional: add a quick voice/text steer before building script…" style="flex:1;min-width:240px;padding:8px 12px;font-size:12.5px;">
-        <button class="btn-primary" ${p.busy ? 'disabled' : ''} onclick="prodApproveAngle()">Approve Option ${esc((angles[prodSelectedAngle]?.id) || 'A')} &rarr; Auto-Build Script, PDF &amp; Slides</button>
+      <div style="margin-top:16px;padding:14px 15px;border-radius:10px;background:var(--surface-2);border:1px solid var(--border);">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;gap:8px;flex-wrap:wrap;">
+          <span style="font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:0.06em;color:var(--text-dimmer);">Packaging North Star (Shapes the Script &amp; Intro)</span>
+          <span style="font-size:11px;color:var(--text-dim);">Auto-filled from Option ${esc((angles[prodSelectedAngle]?.id) || 'A')} &mdash; edit freely before generating script</span>
+        </div>
+        <div style="display:grid;grid-template-columns:1.6fr 0.8fr;gap:10px;margin-bottom:10px;">
+          <div>
+            <label style="display:block;font-size:11px;color:var(--text-dim);margin-bottom:4px;">Working Title</label>
+            <input type="text" id="prodLockTitle" value="${esc(angles[prodSelectedAngle]?.title || '')}" style="width:100%;padding:7px 10px;font-size:12.5px;">
+          </div>
+          <div>
+            <label style="display:block;font-size:11px;color:var(--text-dim);margin-bottom:4px;">Thumbnail Hook (2–4 words)</label>
+            <input type="text" id="prodLockThumb" value="${esc(angles[prodSelectedAngle]?.thumbnail_hook || '')}" style="width:100%;padding:7px 10px;font-family:var(--mono);font-size:12px;color:var(--yellow);">
+          </div>
+        </div>
+        <div style="margin-bottom:12px;">
+          <label style="display:block;font-size:11px;color:var(--text-dim);margin-bottom:4px;">Opening 30-Second Spoken Hook</label>
+          <textarea id="prodLockHook" style="width:100%;min-height:64px;padding:8px 11px;font-size:12.5px;line-height:1.5;">${esc(angles[prodSelectedAngle]?.hook_30s || '')}</textarea>
+        </div>
+        <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;">
+          <input type="text" id="prodTweakInput" placeholder="Optional extra steer (e.g. 'keep under 15 min, emphasize MAVAN')…" style="flex:1;min-width:220px;padding:8px 12px;font-size:12.5px;">
+          <button class="btn-primary" ${p.busy ? 'disabled' : ''} onclick="prodApproveAngle()">Lock Hook &amp; Auto-Build Script, PDF &amp; Slides &rarr;</button>
+        </div>
       </div>
     </div>`;
   } else if (!p.busy) {
@@ -7948,7 +7968,7 @@ function _renderProdStep2(p) {
       <div class="prod-toolbar-row">
         <div class="prod-toggle-group">
           <span class="prod-pill ${over ? 'red' : 'green'}">${stats.word_count || 0} words &middot; ${esc(stats.est_range_min || '—')}</span>
-          <span class="prod-pill">${p.runtime_tier === 'deep' ? 'Deep Dive' : 'Tight'}</span>
+          <span class="prod-pill">${p.runtime_tier === 'deep' ? 'Deep Dive (18–22m)' : 'Standard (<20m)'}</span>
         </div>
         <div class="prod-toggle-group">
           <button class="prod-toggle-btn ${p.pdf_dark ? 'active' : ''}" onclick="prodOpenPdf(true)" title="Toggle Dark/Light Recording PDF">${p.pdf_dark ? 'Dark PDF' : 'Light PDF'}</button>
@@ -7963,7 +7983,7 @@ function _renderProdStep2(p) {
           <button class="prod-toggle-btn" ${p.busy ? 'disabled' : ''} onclick="prodRewrite('less_ai')">Less AI</button>
           <button class="prod-toggle-btn" ${p.busy ? 'disabled' : ''} onclick="prodRewrite('cut_fluff')">Cut Fluff</button>
           <button class="prod-toggle-btn" ${p.busy ? 'disabled' : ''} onclick="prodRewrite('bullet_riff')">Bullet-Riff</button>
-          <button class="prod-toggle-btn" ${p.busy ? 'disabled' : ''} onclick="prodRewrite('deeper')">Deep Dive</button>
+          <button class="prod-toggle-btn" ${p.busy ? 'disabled' : ''} onclick="prodRewrite('deeper')">Expand (18–22m)</button>
         </div>
         <div style="display:flex;gap:6px;align-items:center;flex:1;justify-content:flex-end;min-width:190px;">
           <input type="text" id="prodCustomRewrite" placeholder="Custom tweak…" style="flex:1;max-width:240px;padding:6px 10px;font-size:12px;">
@@ -8124,16 +8144,22 @@ function _renderProdStep4(p) {
 async function prodApproveAngle() {
   if (!prodCurrentId) return;
   const tweak = ($('prodTweakInput')?.value || '').trim();
+  const lockedTitle = ($('prodLockTitle')?.value || '').trim();
+  const lockedThumb = ($('prodLockThumb')?.value || '').trim();
+  const lockedHook = ($('prodLockHook')?.value || '').trim();
   const d = await api('POST', `/api/producer/projects/${prodCurrentId}/approve-angle`, {
     angle_idx: prodSelectedAngle,
     tweak_note: tweak,
+    locked_title: lockedTitle,
+    locked_thumbnail_hook: lockedThumb,
+    locked_hook_30s: lockedHook,
   });
   if (d.error) { toast(d.error); return; }
   prodCurrent = d.project;
   prodActiveStep = 2;
   renderProducerDetail();
   prodSchedulePoll(2500);
-  toast('Building voice-calibrated script → auto-opening PDF → auto-rendering slides…');
+  toast('Locked hook & title → building script, Screen-2 PDF & 1080p slides…');
 }
 
 async function prodRewrite(mode) {

@@ -198,9 +198,9 @@ REWRITE_INSTRUCTIONS: Dict[str, str] = {
         "without sounding like he is reading an essay word-for-word."
     ),
     "deeper": (
-        "REWRITE MODE: DEEP DIVE (18-25 MIN). Expand the fundamental filing analysis, bull vs. bear mechanics, and "
-        "2027 scenario math to roughly 2,250-2,650 spoken words—keeping every paragraph grounded in Tevis's conversational "
-        "context-first voice with zero filler or repetitive disclaimers."
+        "REWRITE MODE: EXPANDED DEEP DIVE (RARE · 18–22 MIN). Expand the fundamental filing analysis, "
+        "bull vs. bear mechanics, and scenario math to roughly 2,200–2,500 spoken words (still tight and "
+        "digestible—avoid dragging past 22 min), keeping Tevis's conversational context-first voice with zero filler."
     ),
 }
 
@@ -739,9 +739,13 @@ def _context_file_paths() -> str:
 
 
 def _build_pitch_prompt(pitch_text: str, runtime_tier: str) -> str:
-    tier_desc = "Deep Dive (18-25 min, 2,200-2,900 words)" if runtime_tier == "deep" else "Tight (12-16 min, 1,650-2,100 words)"
+    tier_desc = (
+        "Rare Deep Dive (18–22 min, 2,200–2,500 words)"
+        if runtime_tier == "deep"
+        else "Standard Under-20-Min Video (12–18 min, 1,600–2,050 words — digestible, never bloated)"
+    )
     return (
-        "You are Tevis's Fundamentals of Investing Producer executing Domino 1 (Research, Continuity & 3 Angles).\n"
+        "You are Tevis's Fundamentals of Investing Producer executing Domino 1 (Packaging-First Research, Continuity & 3 Angles).\n"
         "FIRST read these local workspace files as needed:\n"
         f"{_context_file_paths()}\n\n"
         "TASK:\n"
@@ -750,7 +754,7 @@ def _build_pitch_prompt(pitch_text: str, runtime_tier: str) -> str:
         f"Target runtime preference: {tier_desc}.\n"
         "1. Identify the primary ticker (or PORTFOLIO/MACRO if multi-stock) and check `_Tickers/<TICKER>.md` + `youtube_analytics_latest.csv` + `Monthly_Scorecard_LATEST.md` for Prior Channel Continuity and Growth Tier.\n"
         "2. Use web search to verify current primary facts (prices, SEC filings, press releases, dates, macro/catalysts) as of today.\n"
-        "3. Build 3 genuinely distinct video options (A, B, C) with declarative open-loop titles (prefer declarative tension over '?', 2-3 punchy ALL-CAPS words max), complementary 2-4 word thumbnail hooks (never repeating title), natural conversational 30-second hooks in Tevis's voice, clear section outlines, and viewer payoff.\n"
+        "3. PACKAGING FIRST: Because the Title, Thumbnail Hook, and Opening 30-Second Spoken Hook shape the entire script, craft 3 genuinely distinct video options (A, B, C) with declarative open-loop titles (prefer declarative tension over '?', 2-3 punchy ALL-CAPS words max), complementary 2-4 word thumbnail hooks (never repeating the title), tight natural 30-second spoken hooks in Tevis's voice that immediately pay off the click promise, clear section outlines, and viewer payoff.\n"
         "4. Include the strongest material counterargument and a crisp 2-sentence producer recommendation.\n"
         "Return ONLY valid JSON matching the required schema."
     )
@@ -760,13 +764,26 @@ def _build_script_prompt(
     project: Dict[str, Any],
     angle: Dict[str, Any],
     tweak_note: str = "",
+    locked_title: str = "",
+    locked_thumbnail_hook: str = "",
+    locked_hook_30s: str = "",
 ) -> str:
     tier = project.get("runtime_tier") or "tight"
-    word_band = "2,200 to 2,800 words (18-25 min)" if tier == "deep" else "1,700 to 2,050 words (13-17 min, strict max 2,150 words)"
+    word_band = (
+        "2,200 to 2,500 words (18–22 min rare deep dive)"
+        if tier == "deep"
+        else "1,650 to 2,050 words (13–18 min standard under-20-min video; strict ceiling 2,150 words)"
+    )
+    final_title = (locked_title or angle.get("title") or "").strip()
+    final_thumb = (locked_thumbnail_hook or angle.get("thumbnail_hook") or "").strip()
+    final_hook = (locked_hook_30s or angle.get("hook_30s") or "").strip()
     extra = f"\nTevis added this extra steering note: \"\"\"{tweak_note}\"\"\"\n" if tweak_note else ""
     return (
-        "Execute Domino 2: Write the full pre-cleaned recording script for the approved angle.\n"
-        f"Approved Angle: {angle.get('id', 'A')} — {angle.get('title', '')}\n"
+        "Execute Domino 2: Write the full pre-cleaned recording script engineered to pay off the locked Phase 1 packaging.\n"
+        f"Approved Angle: {angle.get('id', 'A')}\n"
+        f"LOCKED WORKING TITLE (shape narrative around this promise): {final_title}\n"
+        f"LOCKED THUMBNAIL HOOK (visual curiosity the intro must satisfy): {final_thumb}\n"
+        f"LOCKED OPENING 30-SECOND HOOK DIRECTION (open with this exact energy/promise before the signature line): {final_hook}\n"
         f"Outline: {json.dumps(angle.get('outline', []))}\n"
         f"Target length: {word_band}.\n"
         f"{extra}\n"
@@ -1006,14 +1023,37 @@ def _cascade_script_pdf_and_visuals(
         )
 
 
-def start_approve_angle_worker(project_id: str, angle_idx: int, tweak_note: str = "") -> None:
+def start_approve_angle_worker(
+    project_id: str,
+    angle_idx: int,
+    tweak_note: str = "",
+    locked_title: str = "",
+    locked_thumbnail_hook: str = "",
+    locked_hook_30s: str = "",
+) -> None:
     proj = get_project(project_id)
     if not proj:
         return
     angles = proj.get("angles") or []
     if not (0 <= angle_idx < len(angles)):
         raise ValueError("Invalid angle index")
-    prompt = _build_script_prompt(proj, angles[angle_idx], tweak_note=tweak_note)
+    chosen = dict(angles[angle_idx])
+    if locked_title:
+        chosen["title"] = locked_title
+    if locked_thumbnail_hook:
+        chosen["thumbnail_hook"] = locked_thumbnail_hook
+    if locked_hook_30s:
+        chosen["hook_30s"] = locked_hook_30s
+    angles[angle_idx] = chosen
+    producer_update(project_id, angles_json=json.dumps(angles), title=chosen.get("title") or proj.get("title") or "")
+    prompt = _build_script_prompt(
+        proj,
+        chosen,
+        tweak_note=tweak_note,
+        locked_title=locked_title,
+        locked_thumbnail_hook=locked_thumbnail_hook,
+        locked_hook_30s=locked_hook_30s,
+    )
     threading.Thread(
         target=_cascade_script_pdf_and_visuals,
         args=(project_id, prompt, angle_idx, True),

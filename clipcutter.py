@@ -3174,12 +3174,22 @@ def api_producer_approve_angle(project_id):
     except (TypeError, ValueError):
         return jsonify({"error": "Invalid angle_idx"}), 400
     tweak_note = (data.get("tweak_note") or "").strip()
+    locked_title = (data.get("locked_title") or "").strip()
+    locked_thumbnail_hook = (data.get("locked_thumbnail_hook") or "").strip()
+    locked_hook_30s = (data.get("locked_hook_30s") or "").strip()
     if "runtime_tier" in data and data["runtime_tier"] in ("tight", "deep"):
         _producer_update(project_id, runtime_tier=data["runtime_tier"])
     if "pdf_dark" in data:
         _producer_update(project_id, pdf_dark=1 if data["pdf_dark"] else 0)
     try:
-        prod.start_approve_angle_worker(project_id, angle_idx, tweak_note=tweak_note)
+        prod.start_approve_angle_worker(
+            project_id,
+            angle_idx,
+            tweak_note=tweak_note,
+            locked_title=locked_title,
+            locked_thumbnail_hook=locked_thumbnail_hook,
+            locked_hook_30s=locked_hook_30s,
+        )
     except ValueError as e:
         return jsonify({"error": str(e)}), 400
     return jsonify({"ok": True, "project": prod.get_project(project_id)})
