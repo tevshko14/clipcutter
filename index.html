@@ -7876,22 +7876,36 @@ window.ccHandleNativeDrop = function(items, clientX, clientY) {
     return;
   }
 
-  // 1b. Producer Studio tab drop (Thumbnail image OR Step 3 raw video attach)
-  if ($('view-producer')?.classList.contains('active') && prodCurrentId) {
-    const imgExts = ['.png', '.jpg', '.jpeg', '.webp'];
-    const img = items.find(it => !it.is_dir && imgExts.some(ext => it.path.toLowerCase().endsWith(ext)));
-    if (img) {
-      prodUploadThumbnailPath(img.path);
+  // 1b. Producer Studio tab drop (Thumbnail image, Research/Script doc, OR Step 3 raw video attach)
+  if ($('view-producer')?.classList.contains('active')) {
+    const docExts = ['.pdf', '.txt', '.md', '.srt'];
+    const docIt = items.find(it => !it.is_dir && docExts.some(ext => it.path.toLowerCase().endsWith(ext)));
+    if (docIt) {
+      if (prodCurrentId && prodActiveStep === 2) {
+        prodImportDocIntoStep2(docIt.path);
+      } else {
+        prodImportDocIntoComposer(docIt.path);
+      }
       return;
     }
-    const vid = items.find(it => !it.is_dir && videoExts.some(ext => it.path.toLowerCase().endsWith(ext)));
-    if (vid) {
-      const inp = $('prodVideoPath');
-      if (inp) inp.value = vid.path;
-      prodAttachVideoPath(vid.path);
+    if (prodCurrentId) {
+      const imgExts = ['.png', '.jpg', '.jpeg', '.webp'];
+      const img = items.find(it => !it.is_dir && imgExts.some(ext => it.path.toLowerCase().endsWith(ext)));
+      if (img) {
+        prodUploadThumbnailPath(img.path);
+        return;
+      }
+      const vid = items.find(it => !it.is_dir && videoExts.some(ext => it.path.toLowerCase().endsWith(ext)));
+      if (vid) {
+        const inp = $('prodVideoPath');
+        if (inp) inp.value = vid.path;
+        prodAttachVideoPath(vid.path);
+        return;
+      }
+      toast('Drop a script/research (.txt/.md/.pdf), thumbnail (.png/.jpg), or recorded video (.mp4/.mov)');
       return;
     }
-    toast('Drop a thumbnail image (.png / .jpg) or recorded video (.mp4 / .mov)');
+    toast('Drop a research or script file (.pdf / .txt / .md) to start a new video');
     return;
   }
 
@@ -8150,6 +8164,50 @@ function _renderProjectCard(p, isPublished) {
     </div>`;
 }
 
+let prodNewEntryMode = 'pitch'; // 'pitch' | 'research' | 'script' | 'publish'
+let prodNewDirectScript = false;
+let prodNewBuildPdf = true;
+let prodNewBuildSlides = true;
+let prodNewPolishVoice = false;
+let prodNewPubAutoGen = true;
+let prodDraftInputText = '';
+let prodDraftTicker = '';
+let prodDraftTitle = '';
+let prodDraftFileName = '';
+
+function _prodComposerMeta(mode) {
+  if (mode === 'research') {
+    return {
+      heading: 'Start From Research / Notes / Transcript',
+      sub: 'Paste ChatGPT research, SEC notes, or drop a .pdf/.txt/.md. Skips redundant web search and turns your facts straight into 3 angles (or a script).',
+      placeholder: 'Paste your research notes, filing summary, or transcript here — or click Import File / drop a .pdf/.txt/.md right on this window…',
+      cta: prodNewDirectScript ? 'Write Script, PDF & Slides →' : 'Distill Into 3 Angles →',
+    };
+  }
+  if (mode === 'script') {
+    return {
+      heading: 'Start From Finished Script → PDF & Slides',
+      sub: 'Paste your script or drop a .txt/.md/.pdf. Keeps your exact wording untouched, opens your Screen-2 Recording PDF, and builds 1080p slides automatically.',
+      placeholder: '# Optional Working Title\n\nPaste your recording script here — or click Import File / drop a .txt/.md/.pdf…',
+      cta: prodNewBuildSlides ? 'Build Screen-2 PDF & 1080p Slides →' : 'Save Script & Build Screen-2 PDF →',
+    };
+  }
+  if (mode === 'publish') {
+    return {
+      heading: 'Jump Straight to Publish Kit & Thumbnail Lab',
+      sub: 'Already filmed or edited elsewhere? Drop your title, ticker & optional transcript/notes to test thumbnails at 168px mobile width and generate titles & sponsor-toggled descriptions.',
+      placeholder: 'Optional: paste your transcript, rough notes, or key talking points so Titles & Description are 100% grounded…',
+      cta: prodNewPubAutoGen ? 'Open Step 4 & Generate Publish Kit →' : 'Open Publish Kit & Thumbnail Lab →',
+    };
+  }
+  return {
+    heading: 'What video are we making?',
+    sub: 'Turn on voice dictation and speak your idea, ticker, or thesis. Continuity memory, live research, and 3 angles build automatically.',
+    placeholder: "Example: I want to make a video on BMNR acknowledging I haven't covered it in a month, why I trimmed part of my position, Ethereum's disconnect from fundamentals, and what happens once they hit 5%…",
+    cta: 'Research & Build 3 Angles →',
+  };
+}
+
 function renderProducerHome() {
   const home = $('prodHomeView');
   const detail = $('prodDetailView');
@@ -8160,12 +8218,13 @@ function renderProducerHome() {
   const inProgress = prodProjects.filter(p => p.status !== 'published');
   const published = prodProjects.filter(p => p.status === 'published');
   const openPitch = prodShowNewPitch || prodProjects.length === 0;
+  const meta = _prodComposerMeta(prodNewEntryMode);
 
   let html = `
     <div class="prod-head">
       <div>
         <div class="rc-page-title">Producer Studio</div>
-        <div class="rc-page-sub">Voice pitch &rarr; angles &rarr; Screen-2 PDF &amp; 1080p slides &rarr; Rough Cut &rarr; Publish</div>
+        <div class="rc-page-sub">Start anywhere: Pitch &rarr; Research &rarr; Script/Slides &rarr; Rough Cut &rarr; Publish</div>
       </div>
       <div class="prod-head-actions">
         <button class="prod-icon-btn" onclick="prodOpenFolder('')" title="Open Production folder in Finder">${PROD_ICONS.folder}</button>
@@ -8175,24 +8234,72 @@ function renderProducerHome() {
     </div>`;
 
   if (openPitch) {
+    const modeBtns = [
+      ['pitch', 'Voice Pitch'],
+      ['research', 'Research / Notes'],
+      ['script', 'Script → Slides'],
+      ['publish', 'Publish & Thumb'],
+    ];
+    const showTickerRow = prodNewEntryMode !== 'pitch';
+    const showImportBtn = prodNewEntryMode !== 'pitch';
+
+    let togglesHtml = '';
+    if (prodNewEntryMode === 'pitch') {
+      togglesHtml = `
+        <span style="font-size:11.5px;color:var(--text-dim);margin-right:2px;">Length:</span>
+        <button class="prod-toggle-btn ${prodNewTier === 'tight' ? 'active' : ''}" onclick="prodNewTier='tight';renderProducerHome()">Standard (&lt;20m)</button>
+        <button class="prod-toggle-btn ${prodNewTier === 'deep' ? 'active' : ''}" onclick="prodNewTier='deep';renderProducerHome()">Deep Dive (Rare · 18–22m)</button>
+        <button class="prod-toggle-btn ${prodNewDarkPdf ? 'active' : ''}" onclick="prodNewDarkPdf=!prodNewDarkPdf;renderProducerHome()">Dark Screen-2 PDF</button>`;
+    } else if (prodNewEntryMode === 'research') {
+      togglesHtml = `
+        <button class="prod-toggle-btn ${prodNewDirectScript ? 'active' : ''}" onclick="prodNewDirectScript=!prodNewDirectScript;renderProducerHome()">Skip Angles → Write Script Directly</button>
+        <button class="prod-toggle-btn ${prodNewTier === 'tight' ? 'active' : ''}" onclick="prodNewTier='tight';renderProducerHome()">Standard (&lt;20m)</button>
+        <button class="prod-toggle-btn ${prodNewTier === 'deep' ? 'active' : ''}" onclick="prodNewTier='deep';renderProducerHome()">Deep Dive (18–22m)</button>
+        <button class="prod-toggle-btn ${prodNewDarkPdf ? 'active' : ''}" onclick="prodNewDarkPdf=!prodNewDarkPdf;renderProducerHome()">Dark PDF</button>`;
+    } else if (prodNewEntryMode === 'script') {
+      togglesHtml = `
+        <button class="prod-toggle-btn ${prodNewBuildPdf ? 'active' : ''}" onclick="prodNewBuildPdf=!prodNewBuildPdf;renderProducerHome()">Screen-2 PDF</button>
+        <button class="prod-toggle-btn ${prodNewBuildSlides ? 'active' : ''}" onclick="prodNewBuildSlides=!prodNewBuildSlides;renderProducerHome()">Auto-Build 1080p Slides</button>
+        <button class="prod-toggle-btn ${prodNewPolishVoice ? 'active' : ''}" onclick="prodNewPolishVoice=!prodNewPolishVoice;renderProducerHome()" title="Off keeps your exact script untouched">Light Voice Polish</button>
+        <button class="prod-toggle-btn ${prodNewDarkPdf ? 'active' : ''}" onclick="prodNewDarkPdf=!prodNewDarkPdf;renderProducerHome()">Dark PDF</button>`;
+    } else {
+      togglesHtml = `
+        <button class="prod-toggle-btn ${prodNewPubAutoGen ? 'active' : ''}" onclick="prodNewPubAutoGen=!prodNewPubAutoGen;renderProducerHome()">Auto-Generate Titles &amp; Description</button>`;
+    }
+
     html += `
       <div class="prod-card" style="border-color:rgba(229,72,77,0.32);">
-        <div style="display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:10px;gap:12px;">
-          <div>
-            <div style="font-size:14px;font-weight:600;color:var(--text);">What video are we making?</div>
-            <div style="font-size:12px;color:var(--text-dim);margin-top:2px;">Turn on voice dictation and speak your idea, ticker, or thesis. Continuity memory, live research, and 3 angles build automatically.</div>
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;gap:10px;flex-wrap:wrap;">
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+            <span style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.06em;color:var(--text-dimmer);">Start From</span>
+            <div class="plan-subtabs">
+              ${modeBtns.map(([k, lbl]) => `<button class="plan-subtab ${prodNewEntryMode === k ? 'active' : ''}" onclick="prodSetEntryMode('${k}')">${lbl}</button>`).join('')}
+            </div>
           </div>
-          ${prodProjects.length ? `<button class="btn-ghost btn-sm" onclick="prodShowNewPitch=false;renderProducerHome()">Cancel</button>` : ''}
+          <div class="prod-head-actions">
+            ${showImportBtn ? `<button class="btn-ghost btn-sm" onclick="prodPickDocForComposer()">${PROD_ICONS.doc} Import File…</button>` : ''}
+            ${prodProjects.length ? `<button class="btn-ghost btn-sm" onclick="prodShowNewPitch=false;renderProducerHome()">Cancel</button>` : ''}
+          </div>
         </div>
-        <textarea id="prodNewPitchInput" class="prod-pitch-box" placeholder="Example: I want to make a video on BMNR acknowledging I haven't covered it in a month, why I trimmed part of my position, Ethereum's disconnect from fundamentals, and what happens once they hit 5%…"></textarea>
+
+        <div style="margin-bottom:10px;">
+          <div style="font-size:14px;font-weight:600;color:var(--text);">${meta.heading}</div>
+          <div style="font-size:12px;color:var(--text-dim);margin-top:2px;">${meta.sub}</div>
+        </div>
+
+        ${showTickerRow ? `
+          <div style="display:flex;gap:8px;margin-bottom:10px;flex-wrap:wrap;align-items:center;">
+            <input type="text" id="prodDraftTickerInp" value="${esc(prodDraftTicker)}" oninput="prodDraftTicker=this.value.toUpperCase()" placeholder="Ticker (auto-detected, e.g. MU)" style="width:205px;padding:7px 10px;font-family:var(--mono);font-size:12px;text-transform:uppercase;">
+            ${(prodNewEntryMode === 'script' || prodNewEntryMode === 'publish')
+              ? `<input type="text" id="prodDraftTitleInp" value="${esc(prodDraftTitle)}" oninput="prodDraftTitle=this.value" placeholder="Optional Working Title…" style="flex:1;min-width:220px;padding:7px 10px;font-size:12.5px;">`
+              : ''}
+            ${prodDraftFileName ? `<span class="prod-pill green">Loaded: ${esc(prodDraftFileName)}</span>` : ''}
+          </div>` : ''}
+
+        <textarea id="prodNewPitchInput" class="prod-pitch-box" style="${prodNewEntryMode === 'script' || prodNewEntryMode === 'research' ? 'min-height:150px;' : ''}" oninput="prodDraftInputText=this.value" placeholder="${esc(meta.placeholder)}">${esc(prodDraftInputText)}</textarea>
         <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;margin-top:12px;flex-wrap:wrap;">
-          <div class="prod-toggle-group">
-            <span style="font-size:11.5px;color:var(--text-dim);margin-right:2px;">Length:</span>
-            <button class="prod-toggle-btn ${prodNewTier === 'tight' ? 'active' : ''}" onclick="prodNewTier='tight';renderProducerHome()">Standard (&lt;20m)</button>
-            <button class="prod-toggle-btn ${prodNewTier === 'deep' ? 'active' : ''}" onclick="prodNewTier='deep';renderProducerHome()">Deep Dive (Rare · 18–22m)</button>
-            <button class="prod-toggle-btn ${prodNewDarkPdf ? 'active' : ''}" onclick="prodNewDarkPdf=!prodNewDarkPdf;renderProducerHome()">Dark Screen-2 PDF</button>
-          </div>
-          <button class="btn-primary" id="prodPitchSubmitBtn" onclick="prodCreateProject()">Research &amp; Build 3 Angles &rarr;</button>
+          <div class="prod-toggle-group">${togglesHtml}</div>
+          <button class="btn-primary" id="prodPitchSubmitBtn" onclick="prodCreateProject()">${meta.cta}</button>
         </div>
       </div>`;
   }
@@ -8231,6 +8338,58 @@ function renderProducerHome() {
   home.innerHTML = html;
 }
 
+function prodSetEntryMode(mode) {
+  prodNewEntryMode = mode;
+  renderProducerHome();
+  setTimeout(() => $('prodNewPitchInput')?.focus(), 30);
+}
+
+async function prodPickDocForComposer() {
+  const d = await api('POST', '/api/producer/pick-doc', {});
+  if (d.error) { toast(d.error); return; }
+  if (d.text) {
+    prodDraftInputText = d.text;
+    prodDraftFileName = d.filename || '';
+    renderProducerHome();
+    toast(`Loaded ${d.filename || 'file'} (${d.text.length.toLocaleString()} chars)`);
+  }
+}
+
+async function prodImportDocIntoComposer(filePath) {
+  const d = await api('POST', '/api/producer/extract-doc', { path: filePath });
+  if (d.error) { toast(d.error); return; }
+  prodCurrentId = null;
+  prodCurrent = null;
+  prodShowNewPitch = true;
+  if (prodNewEntryMode === 'pitch') prodNewEntryMode = 'research';
+  prodDraftInputText = d.text || '';
+  prodDraftFileName = d.filename || '';
+  renderProducerHome();
+  toast(`Loaded ${d.filename || 'file'} — pick Research or Script → Slides`);
+}
+
+async function prodPickDocForStep2() {
+  const d = await api('POST', '/api/producer/pick-doc', {});
+  if (d.error) { toast(d.error); return; }
+  if (d.text && $('prodScriptEditor')) {
+    $('prodScriptEditor').value = d.text;
+    const b = $('prodScriptDirtyBadge');
+    if (b) b.style.display = 'inline-flex';
+    toast(`Loaded ${d.filename || 'script'} — click Save Edits or Rebuild Slides`);
+  }
+}
+
+async function prodImportDocIntoStep2(filePath) {
+  const d = await api('POST', '/api/producer/extract-doc', { path: filePath });
+  if (d.error) { toast(d.error); return; }
+  if (d.text && $('prodScriptEditor')) {
+    $('prodScriptEditor').value = d.text;
+    const b = $('prodScriptDirtyBadge');
+    if (b) b.style.display = 'inline-flex';
+    toast(`Loaded ${d.filename || 'script'} into editor — click Save Edits`);
+  }
+}
+
 function prodToggleNewPitch() {
   prodShowNewPitch = !prodShowNewPitch;
   renderProducerHome();
@@ -8238,27 +8397,60 @@ function prodToggleNewPitch() {
 }
 
 async function prodCreateProject() {
-  const txt = ($('prodNewPitchInput')?.value || '').trim();
-  if (!txt) { toast('Dictate or type your video idea first'); return; }
+  const txt = ($('prodNewPitchInput')?.value || prodDraftInputText || '').trim();
+  const ticker = ($('prodDraftTickerInp')?.value || prodDraftTicker || '').trim().toUpperCase();
+  const title = ($('prodDraftTitleInp')?.value || prodDraftTitle || '').trim();
+
+  if (prodNewEntryMode !== 'publish' && !txt) {
+    const msgs = {
+      pitch: 'Dictate or type your video idea first',
+      research: 'Paste or import your research notes first',
+      script: 'Paste or import your script first',
+    };
+    toast(msgs[prodNewEntryMode] || 'Add input first');
+    return;
+  }
+  if (prodNewEntryMode === 'publish' && !txt && !ticker && !title) {
+    toast('Enter a ticker, title, or notes first');
+    return;
+  }
+
   const btn = $('prodPitchSubmitBtn');
-  if (btn) { btn.disabled = true; btn.textContent = 'Starting Antigravity…'; }
+  const origLbl = btn ? btn.textContent : '';
+  if (btn) { btn.disabled = true; btn.textContent = 'Starting…'; }
   try {
     const d = await api('POST', '/api/producer/projects', {
+      entry_mode: prodNewEntryMode,
+      content_text: txt,
       pitch_text: txt,
+      ticker,
+      title,
       runtime_tier: prodNewTier,
       pdf_dark: prodNewDarkPdf,
+      direct_to_script: prodNewDirectScript,
+      build_pdf: prodNewBuildPdf,
+      build_slides: prodNewBuildSlides,
+      polish_voice: prodNewPolishVoice,
+      auto_generate: prodNewPubAutoGen,
     });
-    if (d.error) { toast(d.error); if (btn) { btn.disabled = false; btn.textContent = 'Research & Build 3 Angles →'; } return; }
+    if (d.error) { toast(d.error); if (btn) { btn.disabled = false; btn.textContent = origLbl; } return; }
     prodShowNewPitch = false;
+    prodDraftInputText = '';
+    prodDraftTicker = '';
+    prodDraftTitle = '';
+    prodDraftFileName = '';
     prodCurrentId = d.project_id;
     prodCurrent = d.project;
-    prodActiveStep = 1;
+    prodActiveStep = d.initial_step || 1;
     prodSelectedAngle = 0;
+    prodDraftSponsors = Object.assign({ fiscal: true, kalshi: false, custom: '' }, prodCurrent.sponsors || {});
     renderProducerDetail();
-    prodSchedulePoll(2500);
+    if (prodCurrent.busy || prodCurrent.visuals_status === 'building') {
+      prodSchedulePoll(2500);
+    }
   } catch (e) {
     toast('Failed: ' + e.message);
-    if (btn) { btn.disabled = false; btn.textContent = 'Research & Build 3 Angles →'; }
+    if (btn) { btn.disabled = false; btn.textContent = origLbl; }
   }
 }
 
@@ -8567,6 +8759,7 @@ function _renderProdStep2(p) {
           <span class="prod-pill yellow" id="prodScriptDirtyBadge" style="display:none;">Unsaved edits</span>
         </div>
         <div class="prod-toggle-group">
+          <button class="btn-ghost btn-sm" onclick="prodPickDocForStep2()" title="Load a .txt / .md / .pdf script file into editor">${PROD_ICONS.doc} Import Script…</button>
           <button class="prod-toggle-btn ${p.pdf_dark ? 'active' : ''}" onclick="prodOpenPdf(true)" title="Toggle Dark/Light Recording PDF">${p.pdf_dark ? 'Dark PDF' : 'Light PDF'}</button>
           <button class="btn-ghost btn-sm" onclick="prodSaveManualScript(false)">Save Edits</button>
           <button class="btn-primary" onclick="prodOpenPdf(false)">${PROD_ICONS.doc} Open Screen-2 PDF</button>

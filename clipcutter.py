@@ -3063,12 +3063,58 @@ def api_producer_list():
     return jsonify({"ok": True, "projects": projects, "production_root": str(prod_root)})
 
 
+@app.route("/api/producer/pick-doc", methods=["POST"])
+def api_producer_pick_doc():
+    win = webview.windows[0] if webview.windows else None
+    if not win:
+        return jsonify({"error": "Window not available"}), 400
+    result = win.create_file_dialog(
+        webview.OPEN_DIALOG,
+        allow_multiple=False,
+        file_types=("Research / Script (*.txt;*.md;*.pdf;*.srt)", "All files (*.*)"),
+    )
+    if not result:
+        return jsonify({"path": "", "text": ""})
+    try:
+        resolved = resolve_user_path(result[0])
+        txt = rc.extract_script_from_file(str(resolved))
+        return jsonify({"ok": True, "path": str(resolved), "filename": resolved.name, "text": txt})
+    except Exception as e:
+        return jsonify({"error": f"Could not read file: {e}"}), 400
+
+
+@app.route("/api/producer/extract-doc", methods=["POST"])
+def api_producer_extract_doc():
+    data = request.json or {}
+    raw_path = (data.get("path") or "").strip()
+    if not raw_path:
+        return jsonify({"error": "File path is required"}), 400
+    try:
+        resolved = resolve_user_path(raw_path)
+        txt = rc.extract_script_from_file(str(resolved))
+        return jsonify({"ok": True, "path": str(resolved), "filename": resolved.name, "text": txt})
+    except Exception as e:
+        return jsonify({"error": f"Could not read file: {e}"}), 400
+
+
 @app.route("/api/producer/projects", methods=["POST"])
 def api_producer_create():
     data = request.json or {}
-    pitch_text = (data.get("pitch_text") or "").strip()
-    if not pitch_text:
-        return jsonify({"error": "Drop or dictate a video idea first."}), 400
+    entry_mode = (data.get("entry_mode") or "pitch").strip().lower()
+    if entry_mode not in ("pitch", "research", "script", "publish"):
+        entry_mode = "pitch"
+
+    content_text = (data.get("content_text") or data.get("pitch_text") or data.get("script_text") or "").strip()
+    file_path = (data.get("file_path") or "").strip()
+    if file_path and not content_text:
+        try:
+            resolved = resolve_user_path(file_path)
+            content_text = rc.extract_script_from_file(str(resolved)).strip()
+        except Exception as e:
+            return jsonify({"error": f"Could not read file: {e}"}), 400
+
+    ticker_hint = (data.get("ticker") or "").strip().upper()
+    title_hint = (data.get("title") or "").strip()
     runtime_tier = "deep" if data.get("runtime_tier") == "deep" else "tight"
     cfg = load_config()
     pdf_dark = 1 if data.get("pdf_dark", cfg.get("producer_pdf_dark", False)) else 0
@@ -3078,18 +3124,84 @@ def api_producer_create():
         "custom": "",
     }
 
+    if entry_mode in ("pitch", "research", "script") and not content_text:
+        msg_map = {
+            "pitch": "Drop or dictate a video idea first.",
+            "research": "Paste or import your research notes / transcript first.",
+            "script": "Paste or import your script first.",
+        }
+        return jsonify({"error": msg_map[entry_mode]}), 400
+    if entry_mode == "publish" and not (content_text or title_hint or ticker_hint):
+        return jsonify({"error": "Enter a ticker, title, or notes to start Publish Kit & Thumbnail Lab."}), 400
+
     pid = uuid.uuid4().hex[:12]
+    inferred_tk = prod.infer_ticker_from_text(f"{title_hint}\n{content_text}", ticker_hint) if entry_mode != "pitch" else "NEW"
+    init_title = title_hint or (prod.infer_title_from_script(content_text, fallback=inferred_tk) if entry_mode == "script" else (content_text[:72] or inferred_tk))
+
+    init_status = "pitching"
+    init_busy = 1
+    init_msg = "Starting Antigravity research…"
+    initial_step = 1
+
+    if entry_mode == "research":
+        direct = bool(data.get("direct_to_script", False))
+        init_status = "scripting" if direct else "pitching"
+        init_msg = "Writing script from your research…" if direct else "Building 3 angles from your research…"
+        initial_step = 2 if direct else 1
+    elif entry_mode == "script":
+        init_status = "visuals_building"
+        init_msg = "Saving script, building Screen-2 PDF & generating 1080p slides…"
+        initial_step = 2
+    elif entry_mode == "publish":
+        init_status = "packaging"
+        init_busy = 0
+        init_msg = "Publish Kit & Thumbnail Lab ready"
+        initial_step = 4
+
     with with_db() as conn:
         conn.execute(
             "INSERT INTO producer_projects (id, ticker, title, status, busy, status_message, "
             "pitch_text, runtime_tier, pdf_dark, sponsors_json) "
-            "VALUES (?, 'NEW', ?, 'pitching', 1, 'Starting Antigravity research…', ?, ?, ?, ?)",
-            (pid, pitch_text[:72], pitch_text, runtime_tier, pdf_dark, json.dumps(sponsors)),
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (pid, inferred_tk[:18], init_title, init_status, init_busy, init_msg, content_text[:15000], runtime_tier, pdf_dark, json.dumps(sponsors)),
         )
         conn.commit()
 
-    prod.start_pitch_worker(pid, pitch_text, runtime_tier=runtime_tier)
-    return jsonify({"ok": True, "project_id": pid, "project": prod.get_project(pid)})
+    if entry_mode == "pitch":
+        prod.start_pitch_worker(pid, content_text, runtime_tier=runtime_tier)
+    elif entry_mode == "research":
+        prod.start_from_research_worker(
+            pid,
+            content_text,
+            ticker_hint=ticker_hint,
+            runtime_tier=runtime_tier,
+            direct_to_script=bool(data.get("direct_to_script", False)),
+        )
+    elif entry_mode == "script":
+        prod.start_from_script_worker(
+            pid,
+            content_text,
+            ticker_hint=ticker_hint,
+            title_hint=title_hint,
+            build_pdf=bool(data.get("build_pdf", True)),
+            build_slides=bool(data.get("build_slides", True)),
+            polish_voice=bool(data.get("polish_voice", False)),
+        )
+    elif entry_mode == "publish":
+        prod.init_publish_only_project(
+            pid,
+            ticker_hint=ticker_hint,
+            title_hint=title_hint,
+            notes_text=content_text,
+            auto_generate=bool(data.get("auto_generate", False)),
+        )
+
+    return jsonify({
+        "ok": True,
+        "project_id": pid,
+        "initial_step": initial_step,
+        "project": prod.get_project(pid),
+    })
 
 
 @app.route("/api/producer/projects/<project_id>", methods=["GET"])
@@ -3223,8 +3335,7 @@ def api_producer_save_script(project_id):
     new_text = (data.get("script_text") or "").strip()
     if not new_text:
         return jsonify({"error": "Script text cannot be empty"}), 400
-    folder = Path(p["folder_path"])
-    (folder / "02_Script").mkdir(parents=True, exist_ok=True)
+    folder = prod.ensure_project_folder(project_id, ticker=p.get("ticker") or "VIDEO")
     slug = prod.sanitize_slug(p.get("ticker") or "VIDEO", "VIDEO")
     script_txt = Path(p["script_path"]) if p.get("script_path") else (folder / "02_Script" / f"{slug}_Recording_Script_APPROVED.txt")
     script_txt.write_text(new_text + "\n", encoding="utf-8")

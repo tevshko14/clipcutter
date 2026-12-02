@@ -901,9 +901,15 @@ def _build_publish_prompt(project: Dict[str, Any], phase4_summary: str = "") -> 
         if phase4_summary
         else "\nRecording matched the approved script.\n"
     )
+    script_excerpt = ""
+    if not (project.get("agy_conversation_id") or "").strip():
+        src_txt = (project.get("script_text") or project.get("pitch_text") or "").strip()
+        if src_txt:
+            script_excerpt = f"\nVIDEO SCRIPT / NOTES CONTEXT:\n\"\"\"\n{src_txt[:8000]}\n\"\"\"\n"
     return (
         "Execute Domino 4 (Phase 4 Publish Kit): Generate final YouTube packaging grounded in the actual recording.\n"
         f"Ticker: {project.get('ticker', '')} · Working Title: {project.get('title', '')}\n"
+        f"{script_excerpt}"
         f"{dev_block}\n"
         "DELIVERABLES:\n"
         "1. `titles`: 5 distinct declarative open-loop candidates (avoid passive '?' titles; max 2-3 punchy ALL-CAPS words; mark exactly 1 `recommended: true`), each with a complementary 2-4 word `thumbnail_hook` that NEVER repeats the title, plus `mechanism`.\n"
@@ -1749,3 +1755,353 @@ def apply_voice_calibration_rules(project_id: str, rules: List[str]) -> Dict[str
         status_message=f"Saved {added} voice rule{'s' if added != 1 else ''} to Tevis_Voice_Style.md",
     )
     return {"ok": True, "added": added, "voice_file": str(voice_file), "project": get_project(project_id)}
+
+
+# ---------- Modular / Interchangeable Entry Workers (Research -> Angles/Script, Script -> PDF & Slides, Publish Only) ----------
+
+KNOWN_TICKERS = (
+    "SOFI", "BMNR", "NBIS", "MU", "ONDS", "RKLB", "NOW", "TTWO", "IREN",
+    "NVDA", "MSFT", "AMZN", "GOOGL", "GOOG", "META", "TSLA", "PLTR", "HOOD",
+    "AAPL", "AVGO", "CRWV", "CLSK", "COIN", "SPCX", "UBER", "APP", "VST",
+    "RDDT", "AEHR", "BTC", "ETH", "SPY", "QQQ",
+)
+
+
+def infer_ticker_from_text(text: str, explicit: str = "") -> str:
+    """Resolve ticker from explicit input, $TICKER mention, or known channel tickers."""
+    exp = sanitize_slug(explicit or "", "").upper()
+    if exp and exp not in ("NEW", "VIDEO"):
+        return exp[:16]
+    head = (text or "")[:1200]
+    m = re.search(r"\$([A-Z]{2,5})\b", head)
+    if m:
+        return m.group(1).upper()
+    up_head = head.upper()
+    for tk in KNOWN_TICKERS:
+        if re.search(rf"\b{tk}\b", up_head):
+            return "GOOGL" if tk == "GOOG" else tk
+    return "VIDEO"
+
+
+def infer_title_from_script(script_text: str, fallback: str = "") -> str:
+    for ln in (script_text or "").splitlines()[:15]:
+        s = ln.strip()
+        if s.startswith("# "):
+            return s[2:].strip()
+    for ln in (script_text or "").splitlines()[:8]:
+        s = ln.strip()
+        if s and not s.startswith("##") and len(s) <= 110:
+            return s
+    return (fallback or "Video").strip()
+
+
+def ensure_project_folder(project_id: str, ticker: str = "", topic_slug: str = "") -> Path:
+    """Guarantee a valid Production/YYYY-MM-DD_<SLUG> folder + standard subfolders for any project."""
+    proj = get_project(project_id) or {}
+    existing = (proj.get("folder_path") or "").strip()
+    if existing and Path(existing).exists():
+        folder = Path(existing)
+    else:
+        slug = sanitize_slug(topic_slug or ticker or proj.get("ticker") or "VIDEO", "VIDEO")
+        today = datetime.now().strftime("%Y-%m-%d")
+        folder = get_neon_dir() / "Production" / f"{today}_{slug}"
+        if folder.exists() and (folder / "02_Script").exists():
+            folder = get_neon_dir() / "Production" / f"{today}_{slug}_{project_id[:4]}"
+    (folder / "02_Script").mkdir(parents=True, exist_ok=True)
+    (folder / "04_Visual_Assets" / "PNGs").mkdir(parents=True, exist_ok=True)
+    (folder / "04_Raw_Video").mkdir(parents=True, exist_ok=True)
+    (folder / "05_Packaging").mkdir(parents=True, exist_ok=True)
+    if not existing or str(folder) != existing:
+        producer_update(project_id, folder_path=str(folder))
+    return folder
+
+
+def _build_research_to_angles_prompt(research_text: str, ticker_hint: str, runtime_tier: str) -> str:
+    tier_desc = (
+        "Rare Deep Dive (18–22 min, 2,200–2,500 words)"
+        if runtime_tier == "deep"
+        else "Standard Under-20-Min Video (12–18 min, 1,600–2,050 words — digestible, never bloated)"
+    )
+    tk_line = f"Primary Ticker Hint: {ticker_hint}\n" if ticker_hint and ticker_hint != "VIDEO" else ""
+    return (
+        "You are Tevis's Fundamentals of Investing Producer executing Domino 1 from USER-SUPPLIED RESEARCH.\n"
+        f"{tk_line}"
+        f"Target runtime preference: {tier_desc}.\n\n"
+        "IMPORTANT — SKIP REDUNDANT WEB SEARCH:\n"
+        "- Tevis has ALREADY gathered the primary research/notes/transcript below. Treat it as your authoritative factual foundation.\n"
+        "- You may quickly check local `_Tickers/<TICKER>.md` and `Monthly_Scorecard_LATEST.md` for Prior Channel Continuity and Growth Tier, "
+        "but do NOT burn minutes re-researching facts already present below.\n\n"
+        "SUPPLIED RESEARCH / NOTES:\n"
+        f"\"\"\"\n{research_text[:24000]}\n\"\"\"\n\n"
+        "DELIVERABLES (JSON matching required schema):\n"
+        "1. Identify primary ticker, topic_slug, growth_tier, research_cutoff, continuity_summary, structured fact_ledger distilled from the supplied research, and strongest counterargument.\n"
+        "2. Craft 3 genuinely distinct Packaging-First video options (A, B, C) with declarative open-loop titles (2-3 punchy ALL-CAPS words max, avoid passive '?'), complementary 2-4 word thumbnail hooks (never repeating title words), natural 30-second spoken hooks in Tevis's voice, clear outlines, and viewer payoff.\n"
+        "Return ONLY valid JSON matching the required schema."
+    )
+
+
+def _build_research_direct_script_prompt(research_text: str, ticker_hint: str, runtime_tier: str) -> str:
+    word_band = (
+        "2,200 to 2,500 words (18–22 min rare deep dive)"
+        if runtime_tier == "deep"
+        else "1,650 to 2,050 words (13–18 min standard under-20-min video; strict ceiling 2,150 words)"
+    )
+    return (
+        "Execute Domino 2 DIRECTLY from Tevis's supplied research notes (skipping angle selection).\n"
+        f"Primary Ticker: {ticker_hint}\n"
+        f"Target length: {word_band}.\n\n"
+        "SUPPLIED RESEARCH / NOTES (authoritative facts — do NOT invent figures outside this research):\n"
+        f"\"\"\"\n{research_text[:24000]}\n\"\"\"\n\n"
+        "MANDATORY VOICE & QUALITY RULES (aligned with `brand_engine/Tevis_Voice_Style.md`):\n"
+        "1. Sound 100% like Tevis talking naturally to an educated friend—NOT an AI essay or news anchor.\n"
+        "2. SLIDE CARRIES DATA, TEVIS CARRIES CONTEXT: Max 2-3 anchor numbers per spoken beat.\n"
+        "3. Use natural spoken bridges ('So why are we back at these prices?', 'You might be asking yourself...', 'So if you think about that...').\n"
+        "4. ZERO AI clichés and ZERO defensive lawyer crutches.\n"
+        "5. Include ALL 4 signature beats: Opening hook ending with `Without further ado, let's get into the news.`, post-title subscribe beat, viewer comment prompt, and exact sign-off `For right now, thanks so much for watching, and I'll see you in the next one.`\n"
+        "6. Format cleanly with `# <Title>`, `## <Section>` headings, plain spoken paragraphs, ZERO URLs/citations/stage directions inside narration. Put sources in `sources`.\n"
+        "Return ONLY valid JSON matching the required schema."
+    )
+
+
+def start_from_research_worker(
+    project_id: str,
+    research_text: str,
+    ticker_hint: str = "",
+    runtime_tier: str = "tight",
+    direct_to_script: bool = False,
+) -> None:
+    """Interchangeable Entry Mode 2: Start from pasted/imported research notes, ChatGPT deep dive, or transcript."""
+    def _run():
+        try:
+            inferred_tk = infer_ticker_from_text(research_text, ticker_hint)
+            folder = ensure_project_folder(project_id, ticker=inferred_tk, topic_slug=inferred_tk)
+            (folder / "01_Research_Input.md").write_text(research_text.strip() + "\n", encoding="utf-8")
+
+            if direct_to_script:
+                producer_update(
+                    project_id,
+                    ticker=inferred_tk,
+                    folder_path=str(folder),
+                    busy=1,
+                    status="scripting",
+                    status_message="Writing voice-calibrated script directly from your research…",
+                    error_text="",
+                )
+                prompt = _build_research_direct_script_prompt(research_text, inferred_tk, runtime_tier)
+                _cascade_script_pdf_and_visuals(project_id, prompt, selected_angle_idx=None, auto_open_pdf=True)
+                return
+
+            producer_update(
+                project_id,
+                ticker=inferred_tk,
+                folder_path=str(folder),
+                busy=1,
+                status="pitching",
+                status_message="Distilling your research & continuity into 3 Packaging-First angles…",
+                error_text="",
+            )
+            cid, data = call_agy(
+                _build_research_to_angles_prompt(research_text, inferred_tk, runtime_tier),
+                PITCH_SCHEMA,
+                timeout_sec=300,
+            )
+            ticker = sanitize_slug(data.get("ticker") or inferred_tk, inferred_tk).upper()[:16]
+            continuity = {
+                "growth_tier": data.get("growth_tier", ""),
+                "research_cutoff": data.get("research_cutoff", ""),
+                "continuity_summary": data.get("continuity_summary", []),
+                "fact_ledger": data.get("fact_ledger", []),
+                "counterargument": data.get("counterargument", ""),
+                "recommendation": data.get("recommendation", ""),
+                "recommended_idx": int(data.get("recommended_idx", 0) or 0),
+            }
+            options = data.get("options") or []
+            rec_idx = continuity["recommended_idx"]
+            default_title = (
+                options[rec_idx]["title"]
+                if 0 <= rec_idx < len(options)
+                else (options[0]["title"] if options else ticker)
+            )
+            producer_update(
+                project_id,
+                busy=0,
+                status="angles_ready",
+                ticker=ticker,
+                title=default_title,
+                agy_conversation_id=cid,
+                continuity_json=json.dumps(continuity),
+                angles_json=json.dumps(options),
+                status_message="3 angles built from your research — lock hook to auto-build script, PDF & slides",
+            )
+        except Exception as e:
+            log.exception("Producer research entry failed: %s", e)
+            producer_update(
+                project_id,
+                busy=0,
+                status="error",
+                error_text=str(e)[:600],
+                status_message="Research import failed",
+            )
+
+    threading.Thread(target=_run, daemon=True).start()
+
+
+def start_from_script_worker(
+    project_id: str,
+    script_text: str,
+    ticker_hint: str = "",
+    title_hint: str = "",
+    build_pdf: bool = True,
+    build_slides: bool = True,
+    polish_voice: bool = False,
+) -> None:
+    """Interchangeable Entry Mode 3: Start directly from a finished/draft script -> Screen-2 PDF & 1080p Slides."""
+    def _run():
+        try:
+            tk = infer_ticker_from_text(script_text, ticker_hint)
+            title = (title_hint or "").strip() or infer_title_from_script(script_text, fallback=tk)
+            folder = ensure_project_folder(project_id, ticker=tk, topic_slug=tk)
+
+            if polish_voice:
+                producer_update(
+                    project_id,
+                    ticker=tk,
+                    title=title,
+                    folder_path=str(folder),
+                    busy=1,
+                    status="scripting",
+                    status_message="Polishing your script in Tevis's voice before building PDF & slides…",
+                    error_text="",
+                )
+                prompt = (
+                    "Lightly polish the supplied recording script in Tevis's conversational voice (`brand_engine/Tevis_Voice_Style.md`).\n"
+                    "Keep EVERY fact, number, ticker, and structural beat intact — only tighten essay-like phrasing, strip AI clichés, "
+                    "and ensure clean spoken flow with zero citations or stage directions.\n\n"
+                    f"SUPPLIED SCRIPT:\n\"\"\"\n{script_text}\n\"\"\"\n\n"
+                    "Return ONLY valid JSON matching the required schema."
+                )
+                _cascade_script_pdf_and_visuals(project_id, prompt, selected_angle_idx=None, auto_open_pdf=build_pdf)
+                return
+
+            slug = sanitize_slug(tk, "VIDEO")
+            script_txt = folder / "02_Script" / f"{slug}_Recording_Script_APPROVED.txt"
+            script_txt.write_text(script_text.strip() + "\n", encoding="utf-8")
+
+            stats = compute_script_stats(script_text)
+            spoken_text = stats.pop("spoken_text", "")
+
+            producer_update(
+                project_id,
+                ticker=tk,
+                title=title,
+                folder_path=str(folder),
+                script_text=script_text.strip(),
+                script_stats_json=json.dumps(stats),
+                script_path=str(script_txt),
+                busy=1 if (build_pdf or build_slides) else 0,
+                status="visuals_building" if build_slides else "ready_to_record",
+                visuals_status="building" if build_slides else "pending",
+                status_message="Building & opening Screen-2 Recording PDF…" if build_pdf else "Script saved!",
+                error_text="",
+            )
+
+            pdf_path_str = ""
+            if build_pdf:
+                proj_now = get_project(project_id) or {}
+                pdf_path = build_recording_pdf(
+                    script_txt,
+                    folder,
+                    dark_mode=bool(proj_now.get("pdf_dark")),
+                    auto_open=True,
+                )
+                pdf_path_str = str(pdf_path)
+                producer_update(
+                    project_id,
+                    pdf_path=pdf_path_str,
+                    status_message=(
+                        "Screen-2 PDF open! Building Phase 3 Visual_Map.json & 1080p slides…"
+                        if build_slides
+                        else "Script saved & Screen-2 Recording PDF ready!"
+                    ),
+                )
+
+            if not build_slides:
+                producer_update(
+                    project_id,
+                    busy=0,
+                    status="ready_to_record",
+                    status_message="Script & Screen-2 PDF ready! Click Rebuild Slides whenever you want visuals.",
+                )
+                return
+
+            _, vmap = call_agy(
+                _build_visual_map_prompt(script_text, tk),
+                VISUAL_MAP_SCHEMA,
+                conversation_id="",
+                timeout_sec=300,
+            )
+            vmap = repair_visual_map_cues(vmap, spoken_text)
+            vmap_path = folder / "Visual_Map.json"
+            vmap_path.write_text(json.dumps(vmap, indent=2), encoding="utf-8")
+
+            producer_update(
+                project_id,
+                visual_map_path=str(vmap_path),
+                status_message="Validating cues & rendering 1920×1080 branded PNG slides…",
+            )
+            vis_summary = render_visual_map_slides(script_txt, vmap_path, folder)
+            producer_update(
+                project_id,
+                busy=0,
+                status="ready_to_record",
+                visuals_status="ready",
+                visuals_summary_json=json.dumps(vis_summary),
+                status_message=(
+                    f"Ready to record! {vis_summary['rendered_count']} slides rendered · "
+                    f"{len(vis_summary['external_slots'])} Fiscal AI / screenshot slots queued"
+                ),
+            )
+        except Exception as e:
+            log.exception("Producer script-to-slides entry failed: %s", e)
+            cur = get_project(project_id) or {}
+            has_script = bool(cur.get("script_text"))
+            producer_update(
+                project_id,
+                busy=0,
+                status="ready_to_record" if has_script else "error",
+                visuals_status="error",
+                error_text=str(e)[:600],
+                status_message="Script saved — slide build failed (click Retry Slides)" if has_script else "Script import failed",
+            )
+
+    threading.Thread(target=_run, daemon=True).start()
+
+
+def init_publish_only_project(
+    project_id: str,
+    ticker_hint: str = "",
+    title_hint: str = "",
+    notes_text: str = "",
+    auto_generate: bool = True,
+) -> Dict[str, Any]:
+    """Interchangeable Entry Mode 4: Jump straight to Step 4 Publish Kit + Thumbnail Lab."""
+    tk = infer_ticker_from_text(f"{title_hint}\n{notes_text}", ticker_hint)
+    title = (title_hint or "").strip() or infer_title_from_script(notes_text, fallback=tk)
+    folder = ensure_project_folder(project_id, ticker=tk, topic_slug=tk)
+    if notes_text.strip():
+        (folder / "05_Packaging" / "Source_Notes.txt").write_text(notes_text.strip() + "\n", encoding="utf-8")
+
+    producer_update(
+        project_id,
+        ticker=tk,
+        title=title,
+        folder_path=str(folder),
+        script_text=notes_text.strip(),
+        status="packaging",
+        busy=0,
+        status_message="Publish Kit & Thumbnail Lab ready",
+        error_text="",
+    )
+    if auto_generate and (notes_text.strip() or title_hint.strip()):
+        start_publish_kit_worker(project_id)
+    return get_project(project_id) or {}
