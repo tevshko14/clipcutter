@@ -83,6 +83,19 @@
     font-family: inherit;
   }
 
+  select {
+    appearance: none;
+    -webkit-appearance: none;
+    background-image: none;
+  }
+
+  html {
+    color-scheme: light;
+  }
+  html.dark {
+    color-scheme: dark;
+  }
+
   *:focus-visible {
     outline: 2px solid var(--info);
     outline-offset: 2px;

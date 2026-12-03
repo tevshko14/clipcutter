@@ -17,7 +17,7 @@ import {
 import { toast } from 'sonner'
 import { api } from '@/lib/api'
 import { cn, fmtNum } from '@/lib/utils'
-import { Button, Input, Modal, SegmentedControl, StatusDot, Tag, Textarea } from '@/components/ui/primitives'
+import { Button, Input, Modal, SegmentedControl, Select, StatusDot, Tag, Textarea } from '@/components/ui/primitives'
 
 export function PlannerView({ onOpenNewVideo, onJumpToProducer, externalCsvDrop, externalBriefDrop }) {
   const [dash, setDash] = useState(null)
@@ -645,17 +645,17 @@ export function PlannerView({ onOpenNewVideo, onJumpToProducer, externalCsvDrop,
               ) : (
                 <>
                   {briefs.length > 1 && (
-                    <select
+                    <Select
                       value={brief?.id || ''}
                       onChange={(e) => load(e.target.value, false)}
-                      className="h-7 rounded-[6px] border border-[var(--border-strong)] bg-[var(--surface)] px-2 font-mono-ui text-[11px] text-[var(--ink-secondary)]"
+                      className="h-7 font-mono-ui text-[11px] text-[var(--ink-secondary)]"
                     >
                       {briefs.map((br) => (
                         <option key={br.id} value={br.id}>
                           {br.brief_date} · {(br.title || 'Brief').slice(0, 26)}
                         </option>
                       ))}
-                    </select>
+                    </Select>
                   )}
                   {brief?.pdf_path && (
                     <Button variant="ghost" size="xs" onClick={handleOpenBriefPdf}>

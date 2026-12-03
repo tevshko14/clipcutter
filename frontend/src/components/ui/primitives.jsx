@@ -1,7 +1,7 @@
 import React from 'react'
 import * as Dialog from '@radix-ui/react-dialog'
 import * as SwitchPrimitive from '@radix-ui/react-switch'
-import { X } from 'lucide-react'
+import { ChevronDown, X } from 'lucide-react'
 import { cn } from '@/lib/utils'
 
 export function Button({
@@ -167,6 +167,24 @@ export function Textarea({ className, ...props }) {
       )}
       {...props}
     />
+  )
+}
+
+export function Select({ className, children, ...props }) {
+  return (
+    <div className="relative inline-flex items-center">
+      <select
+        className={cn(
+          'appearance-none h-8 rounded-[7px] border border-[var(--border-strong)] bg-[var(--surface)] pl-3 pr-8 text-[12px] text-[var(--ink)]',
+          'hover:bg-[var(--surface-hover)] transition-colors duration-150 cursor-pointer focus:border-[var(--ink-secondary)]',
+          className
+        )}
+        {...props}
+      >
+        {children}
+      </select>
+      <ChevronDown className="pointer-events-none absolute right-2.5 h-3.5 w-3.5 text-[var(--ink-muted)]" />
+    </div>
   )
 }
 

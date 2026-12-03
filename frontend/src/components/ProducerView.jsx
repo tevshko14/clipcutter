@@ -20,7 +20,7 @@ import {
 import { toast } from 'sonner'
 import { api } from '@/lib/api'
 import { cn } from '@/lib/utils'
-import { Button, Input, StatusDot, Tag, Textarea, ToggleSwitch } from '@/components/ui/primitives'
+import { Button, Input, Select, StatusDot, Tag, Textarea, ToggleSwitch } from '@/components/ui/primitives'
 import { ThumbnailLab } from '@/components/ThumbnailLab'
 
 function inferBestStep(p) {
@@ -1064,16 +1064,16 @@ export function ProducerView({
                         <Button variant="secondary" size="sm" onClick={handlePickVideo}>Browse…</Button>
                       </div>
                       <div className="flex items-center justify-center gap-3 flex-wrap">
-                        <select
+                        <Select
                           value={audioSyncMs}
                           onChange={(e) => setAudioSyncMs(e.target.value)}
-                          className="h-8 rounded-[7px] border border-[var(--border-strong)] bg-[var(--surface)] px-2.5 font-mono-ui text-[11.5px] text-[var(--ink)]"
+                          className="font-mono-ui text-[11.5px]"
                         >
                           <option value="300">Audio Sync: +300ms (StreamYard)</option>
-                          <option value="333">+333ms (+10f)</option>
-                          <option value="267">+267ms (+8f)</option>
-                          <option value="0">0ms (No shift)</option>
-                        </select>
+                          <option value="333">Audio Sync: +333ms (+10f)</option>
+                          <option value="267">Audio Sync: +267ms (+8f)</option>
+                          <option value="0">Audio Sync: 0ms (No shift)</option>
+                        </Select>
                         <Button variant="primary" size="sm" onClick={() => handleAttachVideo()}>
                           Attach &amp; Start Rough Cut
                           <ArrowRight className="h-3.5 w-3.5" />
