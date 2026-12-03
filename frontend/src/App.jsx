@@ -92,6 +92,24 @@ export default function App() {
     navigate('roughcut', { action: 'openRoughcutJob', jobId })
   }, [navigate])
 
+  // Listen for Rough Cut -> Producer Step 4 handoff messages from legacy iframe
+  useEffect(() => {
+    const onMsg = (ev) => {
+      const m = ev.data || {}
+      if (m.source !== 'cc-legacy') return
+      if (m.action === 'openProducerPublish' && m.projectId) {
+        jumpToProducer(m.projectId, 4)
+        toast.success(m.resolveMsg || 'Exported timeline to DaVinci Resolve', {
+          description: m.publishKitStarted
+            ? 'Generating titles & YouTube description in Producer Step 4…'
+            : 'Opened Producer Step 4 (Publish Kit)',
+        })
+      }
+    }
+    window.addEventListener('message', onMsg)
+    return () => window.removeEventListener('message', onMsg)
+  }, [jumpToProducer])
+
   // Global pure-JS file-dragover prevention (zero Python IPC!) + non-blocking native drop handler
   useEffect(() => {
     const onDragOver = (e) => {

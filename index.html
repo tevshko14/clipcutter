@@ -6830,13 +6830,17 @@ async function rcExportResolve() {
   if (btn) btn.disabled = true;
   const mode = rcExportMode || 'dual_track';
   try {
-    const d = await api('POST', `/api/roughcut/jobs/${rcCurrentJobId}/export`, { mode });
+    const d = await api('POST', `/api/roughcut/jobs/${rcCurrentJobId}/export`, { mode, auto_publish_kit: true });
     if (d.error) { toast(d.error); return; }
     rcCurrentJob.fcpxml_path = d.fcpxml_path;
     rcCurrentJob.srt_path = d.srt_path;
     rcRenderExportBanner();
     const lbl = mode === 'dual_track' ? 'Safe Tracks timeline' : 'Rippled jump-cut timeline';
-    toast(`Exported ${lbl} (.fcpxml + .srt + color markers .edl)`);
+    const msg = (d.resolve && d.resolve.message) ? d.resolve.message : `Exported ${lbl} (.fcpxml + .srt)`;
+    toast(msg);
+    if (d.producer_project_id) {
+      rcHandoffToProducerPublish(d.producer_project_id, !!d.publish_kit_started, msg);
+    }
   } catch(e) {
     toast('Export failed');
   } finally {
@@ -7761,6 +7765,9 @@ function pvRenderStep3() {
             <span>Also export color markers (.edl)</span>
           </label>
         </div>
+        <div style="font-size:11.5px;color:var(--text-dim);margin-top:8px;">
+          Exporting opens DaVinci Resolve, jumps to Producer Step 4 (Publish Kit), and starts generating titles &amp; description automatically.
+        </div>
       </div>
 
       ${hasExport ? `
@@ -7785,15 +7792,33 @@ function pvRenderStep3() {
     </div>`;
 }
 
+function rcHandoffToProducerPublish(projectId, publishKitStarted, resolveMsg) {
+  if (!projectId) return;
+  if (window.parent && window.parent !== window) {
+    window.parent.postMessage({
+      source: 'cc-legacy',
+      action: 'openProducerPublish',
+      projectId,
+      publishKitStarted: !!publishKitStarted,
+      resolveMsg: resolveMsg || '',
+    }, '*');
+  } else if (typeof switchView === 'function' && typeof prodOpenProject === 'function') {
+    switchView('producer');
+    prodStep = 4;
+    prodOpenProject(projectId);
+  }
+}
+
 async function pvExportPrevet() {
   if (!rcCurrentJobId) return;
   const btn = $('pvExportBtn');
-  if (btn) { btn.disabled = true; btn.textContent = 'Exporting & Opening Resolve…'; }
+  if (btn) { btn.disabled = true; btn.textContent = 'Exporting & Starting Publish Kit…'; }
   try {
     const d = await api('POST', `/api/roughcut/jobs/${rcCurrentJobId}/export`, {
       mode: pvExportMode,
       auto_open_resolve: pvAutoOpenResolve,
       include_markers_edl: pvExportMarkersEdl,
+      auto_publish_kit: true,
     });
     if (d.error) { toast(d.error); return; }
     rcCurrentJob.fcpxml_path = d.fcpxml_path;
@@ -7801,6 +7826,9 @@ async function pvExportPrevet() {
     pvLastResolveMsg = (d.resolve && d.resolve.message) ? d.resolve.message : 'Exported & Ready for DaVinci Resolve';
     pvRenderStage();
     toast(pvLastResolveMsg);
+    if (d.producer_project_id) {
+      rcHandoffToProducerPublish(d.producer_project_id, !!d.publish_kit_started, pvLastResolveMsg);
+    }
   } catch(e) {
     toast('Export failed');
   } finally {

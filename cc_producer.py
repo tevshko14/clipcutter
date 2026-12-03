@@ -1249,18 +1249,20 @@ def start_rebuild_visuals_worker(project_id: str, script_override: str = "") -> 
 
 
 def start_publish_kit_worker(project_id: str, phase4_summary: str = "") -> None:
+    # Mark busy synchronously before starting thread so immediate UI redirects see live progress with zero race.
+    producer_update(
+        project_id,
+        busy=1,
+        status="packaging",
+        status_message="Generating Title Test Set, Thumbnail Hooks & YouTube Description…",
+        error_text="",
+    )
+
     def _run():
         proj = get_project(project_id)
         if not proj:
             return
         try:
-            producer_update(
-                project_id,
-                busy=1,
-                status="packaging",
-                status_message="Generating Title Test Set, Thumbnail Hooks & YouTube Description…",
-                error_text="",
-            )
             cid, pdata = call_agy(
                 _build_publish_prompt(proj, phase4_summary=phase4_summary),
                 PUBLISH_SCHEMA,
@@ -1279,7 +1281,15 @@ def start_publish_kit_worker(project_id: str, phase4_summary: str = "") -> None:
                 kalshi=bool(sponsors.get("kalshi", False)),
                 custom_sponsor=str(sponsors.get("custom") or ""),
             )
-            folder = Path(proj["folder_path"])
+            fp = (proj.get("folder_path") or "").strip()
+            if fp:
+                folder = Path(fp)
+            else:
+                today = datetime.now().strftime("%Y-%m-%d")
+                slug = sanitize_slug(proj.get("ticker") or proj.get("title") or "video", "video")
+                folder = get_neon_dir() / "Production" / f"{today}_{slug}"
+                folder.mkdir(parents=True, exist_ok=True)
+                producer_update(project_id, folder_path=str(folder))
             pkg_dir = folder / "05_Packaging"
             pkg_dir.mkdir(parents=True, exist_ok=True)
             (pkg_dir / "YouTube_Description_APPROVED.txt").write_text(full_desc, encoding="utf-8")

@@ -168,6 +168,13 @@ export function ProducerView({
     if (selectedProjectId) loadProject(selectedProjectId, true)
   }, [selectedProjectId])
 
+  useEffect(() => {
+    if (initialStepHint) {
+      setStep(initialStepHint)
+      if (selectedProjectId) loadProject(selectedProjectId, false)
+    }
+  }, [initialStepHint])
+
   // Background poll when current project or any list item is busy
   useEffect(() => {
     const needsPoll =

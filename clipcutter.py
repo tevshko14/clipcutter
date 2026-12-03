@@ -2564,6 +2564,99 @@ def _open_in_davinci_resolve(fcpxml_path: str, srt_path: str = "", reveal_finder
     return res
 
 
+def _find_or_create_producer_for_roughcut(job: dict, analysis: dict) -> dict:
+    """Resolve the matching Producer project for a Rough Cut job (or auto-create one for standalone recordings)."""
+    job_id = job["id"]
+    # 1. Exact roughcut_job_id link
+    with with_db() as conn:
+        row = conn.execute(
+            "SELECT id FROM producer_projects WHERE roughcut_job_id = ? ORDER BY updated_at DESC LIMIT 1",
+            (job_id,),
+        ).fetchone()
+    if row:
+        p = prod.get_project(row["id"])
+        if p:
+            return p
+
+    projects = prod.list_projects()
+    pkg_dir = (job.get("package_dir") or "").strip()
+    pkg_real = os.path.realpath(pkg_dir) if pkg_dir and os.path.exists(pkg_dir) else ""
+
+    # 2. Match by package_dir <-> folder_path (exact or subfolder)
+    if pkg_real:
+        for p in projects:
+            fp = (p.get("folder_path") or "").strip()
+            if not fp:
+                continue
+            fp_real = os.path.realpath(fp) if os.path.exists(fp) else fp
+            if pkg_real == fp_real or pkg_real.startswith(fp_real + os.sep) or fp_real.startswith(pkg_real + os.sep):
+                if not p.get("roughcut_job_id"):
+                    _producer_update(p["id"], roughcut_job_id=job_id)
+                return prod.get_project(p["id"]) or p
+
+    # 3. Smart ticker / stem token match against active (non-published) Producer projects
+    vid_name = job.get("video_filename") or Path(job.get("video_path") or "").name
+    stem = Path(vid_name).stem
+    stem_tokens = {
+        tok.upper() for tok in re.findall(r"[A-Za-z]{2,12}", stem)
+        if tok.lower() not in ("video", "recording", "untitled", "raw", "final", "cfr", "clip", "cut", "mp4", "mov")
+    }
+    if stem_tokens:
+        active_projs = [p for p in projects if p.get("status") != "published"]
+        for p in active_projs:
+            tk = (p.get("ticker") or "").strip().upper()
+            if tk and tk != "VIDEO" and tk != "NEW" and tk in stem_tokens:
+                _producer_update(p["id"], roughcut_job_id=job_id)
+                return prod.get_project(p["id"]) or p
+        for p in active_projs:
+            title_toks = {t.upper() for t in re.findall(r"[A-Za-z]{3,14}", (p.get("title") or "") + " " + Path(p.get("folder_path") or "").name)}
+            if stem_tokens & title_toks:
+                _producer_update(p["id"], roughcut_job_id=job_id)
+                return prod.get_project(p["id"]) or p
+
+    # 4. Auto-create a Publish Kit Producer project seeded with script or kept transcript
+    kept_transcript = " ".join(
+        (u.get("text") or "").strip() for u in (analysis.get("units") or []) if u.get("keep")
+    ).strip()
+    seed_script = (job.get("script_text") or "").strip() or kept_transcript
+    clean_title = re.sub(r"^\d+\s*[-_–—]\s*", "", stem).strip() or stem or "Video"
+    inferred_tk = prod.infer_ticker_from_text(f"{clean_title}\n{seed_script[:3000]}", "")
+    cfg = load_config()
+    sponsors = {
+        "fiscal": bool(cfg.get("producer_default_fiscal", True)),
+        "kalshi": bool(cfg.get("producer_default_kalshi", False)),
+        "custom": "",
+    }
+    pid = uuid.uuid4().hex[:12]
+    with with_db() as conn:
+        conn.execute(
+            "INSERT INTO producer_projects (id, ticker, title, status, busy, status_message, "
+            "pitch_text, script_text, roughcut_job_id, runtime_tier, pdf_dark, sponsors_json) "
+            "VALUES (?, ?, ?, 'packaging', 0, 'Exported from Rough Cut — preparing Publish Kit…', ?, ?, ?, 'tight', ?, ?)",
+            (
+                pid,
+                inferred_tk[:18],
+                clean_title[:120],
+                seed_script[:15000],
+                seed_script[:40000],
+                job_id,
+                1 if cfg.get("producer_pdf_dark", False) else 0,
+                json.dumps(sponsors),
+            ),
+        )
+        conn.commit()
+    prod.init_publish_only_project(
+        pid,
+        ticker_hint=inferred_tk,
+        title_hint=clean_title,
+        notes_text=seed_script[:15000],
+        auto_generate=False,
+    )
+    if seed_script:
+        _producer_update(pid, script_text=seed_script[:40000], roughcut_job_id=job_id)
+    return prod.get_project(pid)
+
+
 @app.route("/api/roughcut/jobs/<job_id>/export", methods=["POST"])
 def api_roughcut_export(job_id):
     """Export DaVinci Resolve .fcpxml (prevet_multitrack, prevet, dual_track, or rippled) + synced .srt (+ optional markers .edl)."""
@@ -2573,6 +2666,7 @@ def api_roughcut_export(job_id):
         mode = "prevet_multitrack"
     auto_open_resolve = bool(data.get("auto_open_resolve", True))
     include_markers_edl = bool(data.get("include_markers_edl", mode == "dual_track"))
+    auto_publish_kit = bool(data.get("auto_publish_kit", True))
 
     with with_db() as conn:
         job = row_to_dict(conn.execute("SELECT * FROM roughcut_jobs WHERE id = ?", (job_id,)).fetchone())
@@ -2625,6 +2719,28 @@ def api_roughcut_export(job_id):
     if auto_open_resolve:
         resolve_info = _open_in_davinci_resolve(fcpxml_path, srt_path, reveal_finder=True)
 
+    producer_project_id = ""
+    publish_kit_started = False
+    if auto_publish_kit:
+        try:
+            proj = _find_or_create_producer_for_roughcut(job, analysis)
+            if proj and proj.get("id"):
+                producer_project_id = proj["id"]
+                if not proj.get("busy"):
+                    phase4_summary = ""
+                    try:
+                        phase4_summary = vis.build_phase4_summary(
+                            analysis.get("units", []),
+                            timeline,
+                            int(analysis.get("script_sentence_count", 0)),
+                        )
+                    except Exception as e:
+                        log.warning("Could not build phase4 summary on export: %s", e)
+                    prod.start_publish_kit_worker(producer_project_id, phase4_summary=phase4_summary)
+                    publish_kit_started = True
+        except Exception as e:
+            log.warning("Auto-publish handoff after Resolve export failed: %s", e)
+
     return jsonify({
         "ok": True,
         "mode": mode,
@@ -2632,6 +2748,8 @@ def api_roughcut_export(job_id):
         "srt_path": srt_path,
         "markers_edl_path": markers_edl_path,
         "resolve": resolve_info,
+        "producer_project_id": producer_project_id,
+        "publish_kit_started": publish_kit_started,
         "clip_count": timeline.get("clip_count", 0),
         "visual_count": sum(1 for v in placements if v.get("enabled")),
         "kept_duration": timeline.get("kept_duration", 0),
