@@ -49,6 +49,9 @@ export default function App() {
   useEffect(() => {
     document.documentElement.classList.toggle('dark', theme === 'dark')
     localStorage.setItem('cc_theme', theme)
+    if (legacyRef.current?.contentWindow) {
+      legacyRef.current.contentWindow.postMessage({ source: 'cc-shell', action: 'setTheme', theme }, '*')
+    }
   }, [theme])
 
   const sendLegacy = useCallback((msg) => {
@@ -252,9 +255,10 @@ export default function App() {
         {legacyMounted && (
           <iframe
             ref={legacyRef}
-            src={`/legacy?embed=1&view=${encodeURIComponent(LEGACY_VIEWS.has(view) ? view : 'live')}`}
+            src={`/legacy?embed=1&theme=${theme}&view=${encodeURIComponent(LEGACY_VIEWS.has(view) ? view : 'live')}`}
             title="ClipCutter Workspace"
             onLoad={() => {
+              sendLegacy({ action: 'setTheme', theme })
               if (pendingLegacyMsg.current) {
                 sendLegacy(pendingLegacyMsg.current)
                 pendingLegacyMsg.current = null

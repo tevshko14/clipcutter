@@ -10022,13 +10022,177 @@ async function planSyncExperimentTracker() {
   toast(upd ? `Updated ${upd} row${upd === 1 ? '' : 's'} in Experiment_Tracker.md!` : `Experiment_Tracker.md already up to date (${matched} matched)`);
 }
 
-// Seamless embed bridge when loaded inside the React + shadcn/ui shell (/legacy?embed=1)
+// Seamless embed bridge + unified Linear/Craft v2 theme when loaded inside the React shell (/legacy?embed=1)
 (() => {
   const qs = new URLSearchParams(window.location.search);
   if (qs.get('embed') !== '1') return;
+
+  const applyEmbedTheme = (t) => {
+    const isLight = t === 'light';
+    document.documentElement.classList.toggle('cc-v2-light', isLight);
+    document.documentElement.style.colorScheme = isLight ? 'light' : 'dark';
+  };
+  document.documentElement.classList.add('cc-v2-embed');
+  applyEmbedTheme(qs.get('theme') || localStorage.getItem('cc_theme') || 'dark');
+
   const st = document.createElement('style');
-  st.textContent = '.sidebar { display: none !important; } .shell { grid-template-columns: 1fr !important; }';
+  st.textContent = `
+    html.cc-v2-embed {
+      --bg: #0b0b0d;
+      --surface: #111115;
+      --surface-2: #15151a;
+      --surface-3: #1c1c22;
+      --input-bg: #111115;
+      --border: rgba(255, 255, 255, 0.075);
+      --border-hover: rgba(255, 255, 255, 0.16);
+      --text: #f3f3f6;
+      --text-dim: #989aa6;
+      --text-dimmer: #626470;
+      --green: #30a46c;
+      --green-dim: rgba(48, 164, 108, 0.10);
+      --green-border: rgba(48, 164, 108, 0.24);
+      --yellow: #f5a524;
+      --yellow-dim: rgba(245, 165, 36, 0.10);
+      --yellow-border: rgba(245, 165, 36, 0.24);
+      --blue: #5b9bf8;
+      --blue-dim: rgba(91, 155, 248, 0.10);
+      --blue-border: rgba(91, 155, 248, 0.24);
+      --cta-bg: #f3f3f6;
+      --cta-ink: #0b0b0d;
+      --cta-hover: #ffffff;
+    }
+    html.cc-v2-embed.cc-v2-light {
+      --bg: #f5f5f7;
+      --surface: #ffffff;
+      --surface-2: #f8f8fa;
+      --surface-3: #ececef;
+      --input-bg: #ffffff;
+      --border: rgba(0, 0, 0, 0.08);
+      --border-hover: rgba(0, 0, 0, 0.16);
+      --text: #14151a;
+      --text-dim: #585a66;
+      --text-dimmer: #868896;
+      --green: #16a34a;
+      --green-dim: rgba(22, 163, 74, 0.09);
+      --green-border: rgba(22, 163, 74, 0.22);
+      --yellow: #d97706;
+      --yellow-dim: rgba(217, 119, 6, 0.09);
+      --yellow-border: rgba(217, 119, 6, 0.22);
+      --blue: #2563eb;
+      --blue-dim: rgba(37, 99, 235, 0.09);
+      --blue-border: rgba(37, 99, 235, 0.22);
+      --cta-bg: #14151a;
+      --cta-ink: #ffffff;
+      --cta-hover: #272933;
+    }
+    .sidebar { display: none !important; }
+    .shell { grid-template-columns: 1fr !important; }
+    body {
+      background: var(--bg) !important;
+      background-image: none !important;
+      color: var(--text) !important;
+      font-variant-numeric: tabular-nums;
+    }
+    .app { max-width: 1120px; padding: 24px 32px 48px !important; }
+    .rc-page-title { font-size: 16px !important; font-weight: 600 !important; letter-spacing: -0.015em !important; }
+    .rc-page-sub { font-size: 12.5px !important; color: var(--text-dim) !important; }
+
+    /* Kill AI-slop nested box glow & 3px colored left side-tab stripes */
+    .rc-setup-card, .card, .settings-card {
+      background: var(--surface) !important;
+      border: 1px solid var(--border) !important;
+      border-radius: 12px !important;
+      box-shadow: none !important;
+    }
+    .rc-field-box {
+      background: var(--surface-2) !important;
+      border: 1px solid var(--border) !important;
+      border-radius: 9px !important;
+    }
+    .snipcut-job-card, .clip-card, .show-row, .hist-run {
+      background: var(--surface) !important;
+      border: 1px solid var(--border) !important;
+      border-left: 1px solid var(--border) !important;
+      border-radius: 10px !important;
+      transition: border-color 0.15s, background-color 0.15s !important;
+    }
+    .snipcut-job-card:hover, .clip-card:hover, .show-row:hover, .hist-run:hover {
+      border-color: var(--border-hover) !important;
+      border-left-color: var(--border-hover) !important;
+      background: var(--surface-2) !important;
+    }
+    .snipcut-job-card.done, .snipcut-job-card.error, .snipcut-job-card.processing,
+    .clip-card.queued, .clip-card.downloading, .clip-card.ready, .clip-card.exporting, .clip-card.exported, .clip-card.error,
+    .show-row.is-live, .hist-run.is-live, .hist-run.is-ended {
+      border-left-color: var(--border) !important;
+    }
+
+    /* Unified Linear inverted primary button & crisp secondary buttons */
+    .btn-primary {
+      background: var(--cta-bg) !important;
+      color: var(--cta-ink) !important;
+      border: 1px solid transparent !important;
+      border-radius: 8px !important;
+      box-shadow: none !important;
+      font-size: 12.5px !important;
+      font-weight: 500 !important;
+      padding: 8px 15px !important;
+      transition: background-color 0.15s, transform 0.12s, opacity 0.15s !important;
+    }
+    .btn-primary:hover { background: var(--cta-hover) !important; transform: none !important; box-shadow: none !important; }
+    .btn-primary:active { transform: scale(0.97) !important; }
+    .btn-ghost {
+      background: var(--surface) !important;
+      color: var(--text) !important;
+      border: 1px solid var(--border-hover) !important;
+      border-radius: 7px !important;
+      font-size: 12px !important;
+      font-weight: 500 !important;
+    }
+    .btn-ghost:hover { background: var(--surface-2) !important; }
+
+    /* Quiet pills & status badges instead of neon rainbow fills */
+    .rc-pill, .snipcut-status, .status-badge {
+      background: var(--surface-2) !important;
+      border: 1px solid var(--border) !important;
+      border-radius: 5px !important;
+      font-size: 10.5px !important;
+      font-weight: 500 !important;
+      letter-spacing: 0.03em !important;
+    }
+    .rc-pill.green { color: var(--green) !important; }
+    .rc-pill.yellow { color: var(--yellow) !important; }
+    .rc-pill.blue { color: var(--blue) !important; }
+
+    /* Strip macOS WebKit glossy Aqua select bevel */
+    select {
+      appearance: none !important;
+      -webkit-appearance: none !important;
+      background-color: var(--surface) !important;
+      color: var(--text) !important;
+      border: 1px solid var(--border-hover) !important;
+      border-radius: 7px !important;
+      padding: 6px 28px 6px 10px !important;
+      font-size: 12px !important;
+      background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%23888b98' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'><polyline points='6 9 12 15 18 9'/></svg>") !important;
+      background-repeat: no-repeat !important;
+      background-position: right 9px center !important;
+    }
+    input[type="text"], input[type="url"], input[type="number"], textarea {
+      background: var(--input-bg) !important;
+      color: var(--text) !important;
+      border: 1px solid var(--border-hover) !important;
+      border-radius: 8px !important;
+    }
+    .rc-topbar, .rc-doc-pane, .rc-media-pane, .rc-timing-drawer {
+      background: var(--surface) !important;
+      border-color: var(--border) !important;
+    }
+    .rc-seg { background: var(--surface-2) !important; border: 1px solid var(--border) !important; }
+    .rc-seg button.active { background: var(--surface) !important; color: var(--text) !important; }
+  `;
   document.head.appendChild(st);
+
   const initView = qs.get('view');
   if (initView && typeof switchView === 'function') {
     setTimeout(() => switchView(initView), 40);
@@ -10036,6 +10200,7 @@ async function planSyncExperimentTracker() {
   window.addEventListener('message', (ev) => {
     const m = ev.data || {};
     if (m.source !== 'cc-shell') return;
+    if (m.action === 'setTheme' && m.theme) applyEmbedTheme(m.theme);
     if (m.action === 'switchView' && m.view) switchView(m.view);
     if (m.action === 'openRoughcutJob' && m.jobId) {
       switchView('roughcut');
