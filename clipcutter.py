@@ -3103,11 +3103,14 @@ def api_producer_pick_doc():
     win = webview.windows[0] if webview.windows else None
     if not win:
         return jsonify({"error": "Window not available"}), 400
-    result = win.create_file_dialog(
-        webview.OPEN_DIALOG,
-        allow_multiple=False,
-        file_types=("Research / Script (*.txt;*.md;*.pdf;*.srt)", "All files (*.*)"),
-    )
+    try:
+        result = win.create_file_dialog(
+            webview.OPEN_DIALOG,
+            allow_multiple=False,
+            file_types=("Script and Research (*.txt;*.md;*.pdf;*.srt)", "All files (*.*)"),
+        )
+    except Exception as e:
+        return jsonify({"error": f"File picker failed: {e}"}), 500
     if not result:
         return jsonify({"path": "", "text": ""})
     try:
@@ -3578,11 +3581,14 @@ def api_producer_pick_thumbnail(project_id):
     win = webview.windows[0] if webview.windows else None
     if not win:
         return jsonify({"error": "Window not available"}), 400
-    result = win.create_file_dialog(
-        webview.OPEN_DIALOG,
-        allow_multiple=False,
-        file_types=("Thumbnail Images (*.png;*.jpg;*.jpeg;*.webp)", "All files (*.*)"),
-    )
+    try:
+        result = win.create_file_dialog(
+            webview.OPEN_DIALOG,
+            allow_multiple=False,
+            file_types=("Thumbnail Images (*.png;*.jpg;*.jpeg;*.webp)", "All files (*.*)"),
+        )
+    except Exception as e:
+        return jsonify({"error": f"File picker failed: {e}"}), 500
     if not result:
         return jsonify({"path": ""})
     return jsonify({"path": result[0]})
@@ -3806,11 +3812,14 @@ def api_planner_pick_brief():
     win = webview.windows[0] if webview.windows else None
     if not win:
         return jsonify({"error": "Window not available"}), 400
-    result = win.create_file_dialog(
-        webview.OPEN_DIALOG,
-        allow_multiple=False,
-        file_types=("Market Brief (*.pdf;*.txt;*.md)", "All files (*.*)"),
-    )
+    try:
+        result = win.create_file_dialog(
+            webview.OPEN_DIALOG,
+            allow_multiple=False,
+            file_types=("Market Brief (*.pdf;*.txt;*.md)", "All files (*.*)"),
+        )
+    except Exception as e:
+        return jsonify({"error": f"File picker failed: {e}"}), 500
     if not result:
         return jsonify({"path": ""})
     return jsonify({"path": result[0]})
@@ -3941,11 +3950,14 @@ def api_planner_pick_csv():
     win = webview.windows[0] if webview.windows else None
     if not win:
         return jsonify({"error": "Window not available"}), 400
-    result = win.create_file_dialog(
-        webview.OPEN_DIALOG,
-        allow_multiple=False,
-        file_types=("YouTube Analytics CSV (*.csv)",),
-    )
+    try:
+        result = win.create_file_dialog(
+            webview.OPEN_DIALOG,
+            allow_multiple=False,
+            file_types=("YouTube Analytics CSV (*.csv)", "All files (*.*)"),
+        )
+    except Exception as e:
+        return jsonify({"error": f"File picker failed: {e}"}), 500
     if not result:
         return jsonify({"path": ""})
     try:
