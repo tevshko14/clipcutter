@@ -34,11 +34,12 @@ const MODE_COPY = {
   },
 }
 
-export function NewVideoModal({ open, onOpenChange, initialMode = 'pitch', initialFile = null, onCreated }) {
+export function NewVideoModal({ open, onOpenChange, initialMode = 'pitch', initialSeed = null, onCreated }) {
   const [mode, setMode] = useState(initialMode)
   const [text, setText] = useState('')
   const [ticker, setTicker] = useState('')
   const [title, setTitle] = useState('')
+  const [slotId, setSlotId] = useState('')
   const [filename, setFilename] = useState('')
   const [deepDive, setDeepDive] = useState(false)
   const [darkPdf, setDarkPdf] = useState(false)
@@ -51,13 +52,21 @@ export function NewVideoModal({ open, onOpenChange, initialMode = 'pitch', initi
 
   useEffect(() => {
     if (open) {
-      setMode(initialMode || 'pitch')
-      if (initialFile) {
-        setText(initialFile.text || '')
-        setFilename(initialFile.filename || '')
+      const m = initialMode || 'pitch'
+      setMode(m)
+      setTicker((initialSeed?.ticker || '').toUpperCase())
+      setTitle(initialSeed?.title || '')
+      setSlotId(initialSeed?.slot_id || '')
+      setFilename(initialSeed?.filename || '')
+      if (initialSeed?.text) {
+        setText(initialSeed.text)
+      } else if (m !== 'script' && initialSeed?.notes) {
+        setText(initialSeed.notes)
+      } else {
+        setText('')
       }
     }
-  }, [open, initialMode, initialFile])
+  }, [open, initialMode, initialSeed])
 
   const copy = MODE_COPY[mode] || MODE_COPY.pitch
   const ctaLabel =
@@ -99,6 +108,7 @@ export function NewVideoModal({ open, onOpenChange, initialMode = 'pitch', initi
         pitch_text: trimmed,
         ticker: ticker.trim().toUpperCase(),
         title: title.trim(),
+        slot_id: slotId,
         runtime_tier: deepDive ? 'deep' : 'tight',
         pdf_dark: darkPdf,
         direct_to_script: directToScript,
@@ -114,6 +124,7 @@ export function NewVideoModal({ open, onOpenChange, initialMode = 'pitch', initi
       setText('')
       setTicker('')
       setTitle('')
+      setSlotId('')
       setFilename('')
       onOpenChange(false)
       onCreated?.(d.project_id, d.initial_step || 1, d.project)

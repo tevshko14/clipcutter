@@ -29,7 +29,7 @@ export default function App() {
   // New Video Modal state
   const [newVideoOpen, setNewVideoOpen] = useState(false)
   const [newVideoMode, setNewVideoMode] = useState('pitch')
-  const [newVideoFile, setNewVideoFile] = useState(null)
+  const [newVideoSeed, setNewVideoSeed] = useState(null)
 
   // Shared Producer state for Command Palette + Planner handoffs
   const [projects, setProjects] = useState([])
@@ -69,9 +69,9 @@ export default function App() {
     }
   }, [sendLegacy])
 
-  const openNewVideo = useCallback((mode = 'pitch', fileObj = null) => {
+  const openNewVideo = useCallback((mode = 'pitch', seedObj = null) => {
     setNewVideoMode(mode)
-    setNewVideoFile(fileObj)
+    setNewVideoSeed(seedObj)
     setNewVideoOpen(true)
   }, [])
 
@@ -273,7 +273,7 @@ export default function App() {
         open={newVideoOpen}
         onOpenChange={setNewVideoOpen}
         initialMode={newVideoMode}
-        initialFile={newVideoFile}
+        initialSeed={newVideoSeed}
         onCreated={(pid, initStep) => jumpToProducer(pid, initStep)}
       />
 

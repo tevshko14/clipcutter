@@ -334,15 +334,14 @@ export function PlannerView({ onOpenNewVideo, onJumpToProducer, externalCsvDrop,
       onJumpToProducer(item.producer_project_id)
       return
     }
-    const d = await api('POST', '/api/planner/send-to-producer', {
+    // Open the modular New Video picker pre-filled with this card so Tevis chooses
+    // whether to start from Pitch, Research, Script -> Slides, or Publish (never blindly auto-running Angles!)
+    onOpenNewVideo('script', {
+      ticker: item.ticker || '',
+      title: item.title || '',
+      notes: item.notes || item.title || '',
       slot_id: item.id,
-      ticker: item.ticker,
-      title: item.title,
-      pitch_seed: item.notes || item.title,
     })
-    if (d.error) { toast.error(d.error); return }
-    toast.success(`Started ${item.ticker} in Producer Studio`)
-    onJumpToProducer(d.project_id, 1)
   }
 
   async function handleToggleOnAir(idx, checked) {

@@ -3234,6 +3234,10 @@ def api_producer_create():
             auto_generate=bool(data.get("auto_generate", False)),
         )
 
+    slot_id = (data.get("slot_id") or "").strip()
+    if slot_id:
+        plan.update_slot(slot_id, producer_project_id=pid, status="in_progress")
+
     return jsonify({
         "ok": True,
         "project_id": pid,
@@ -3433,7 +3437,11 @@ def api_producer_rebuild_visuals(project_id):
         return jsonify({"error": "Project not found"}), 404
     if p.get("busy"):
         return jsonify({"error": "Project is busy"}), 409
-    prod.start_rebuild_visuals_worker(project_id)
+    data = request.json or {}
+    script_override = (data.get("script_text") or "").strip()
+    if not script_override and not (p.get("script_text") or "").strip():
+        return jsonify({"error": "Upload or paste a script first before generating slides."}), 400
+    prod.start_rebuild_visuals_worker(project_id, script_override=script_override)
     return jsonify({"ok": True, "project": prod.get_project(project_id)})
 
 

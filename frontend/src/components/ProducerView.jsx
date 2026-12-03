@@ -215,9 +215,20 @@ export function ProducerView({
         if (d.error) toast.error(d.error)
         else if (d.text) {
           setScriptDraft(d.text)
-          setScriptDirty(true)
           setStep(2)
-          toast.success(`Loaded ${d.filename} into script editor — click Save Edits`)
+          const saved = await api('PUT', `/api/producer/projects/${current.id}/script`, {
+            script_text: d.text.trim(),
+            open_pdf: false,
+            rebuild_visuals: false,
+          })
+          if (saved.error) {
+            setScriptDirty(true)
+            toast.error(saved.error)
+          } else {
+            setCurrent(saved.project)
+            setScriptDirty(false)
+            toast.success(`Loaded ${d.filename} — click Generate Slides from Script`)
+          }
         }
       })()
     }
@@ -302,12 +313,25 @@ export function ProducerView({
   }
 
   async function handleImportScriptFile() {
+    if (!current) return
     const d = await api('POST', '/api/producer/pick-doc', {})
     if (d.error) { toast.error(d.error); return }
     if (d.text) {
       setScriptDraft(d.text)
-      setScriptDirty(true)
-      toast.success(`Loaded ${d.filename} — click Save Edits`)
+      // Immediately persist imported script so word count & Generate Slides use this exact script right away
+      const saved = await api('PUT', `/api/producer/projects/${current.id}/script`, {
+        script_text: d.text.trim(),
+        open_pdf: false,
+        rebuild_visuals: false,
+      })
+      if (saved.error) {
+        setScriptDirty(true)
+        toast.error(saved.error)
+      } else {
+        setCurrent(saved.project)
+        setScriptDirty(false)
+        toast.success(`Loaded ${d.filename} — click Generate Slides from Script`)
+      }
     }
   }
 
@@ -332,10 +356,18 @@ export function ProducerView({
 
   async function handleRebuildVisuals() {
     if (!current) return
-    const d = await api('POST', `/api/producer/projects/${current.id}/rebuild-visuals`, {})
+    const textToUse = (scriptDraft || current.script_text || '').trim()
+    if (!textToUse) {
+      toast.error('Import or paste a script first before generating slides')
+      return
+    }
+    const d = await api('POST', `/api/producer/projects/${current.id}/rebuild-visuals`, {
+      script_text: textToUse,
+    })
     if (d.error) { toast.error(d.error); return }
     setCurrent(d.project)
-    toast.success('Rebuilding Visual_Map.json & 1080p slides…')
+    setScriptDirty(false)
+    toast.success('Generating 1080p slides directly from your script…')
   }
 
   async function handlePickVideo() {
@@ -951,11 +983,22 @@ export function ProducerView({
                       )}
 
                       <div className="flex flex-col gap-1.5">
-                        <Button variant="secondary" size="sm" className="w-full" disabled={current.busy} onClick={handleRebuildVisuals}>
+                        <Button
+                          variant={current.visuals_status === 'ready' ? 'secondary' : 'primary'}
+                          size="sm"
+                          className="w-full"
+                          disabled={current.busy || !scriptDraft.trim()}
+                          onClick={handleRebuildVisuals}
+                        >
                           <RefreshCw className="h-3.5 w-3.5" />
-                          Rebuild Slides
+                          {current.visuals_status === 'ready' ? 'Regenerate Slides' : 'Generate Slides from Script'}
                         </Button>
-                        <Button variant="primary" size="sm" className="w-full" onClick={() => setStep(3)}>
+                        <Button
+                          variant={current.visuals_status === 'ready' ? 'primary' : 'secondary'}
+                          size="sm"
+                          className="w-full"
+                          onClick={() => setStep(3)}
+                        >
                           Next: Record &amp; Rough Cut
                           <ArrowRight className="h-3.5 w-3.5" />
                         </Button>

@@ -1170,29 +1170,45 @@ def start_rewrite_worker(project_id: str, mode: str, custom_note: str = "") -> N
     ).start()
 
 
-def start_rebuild_visuals_worker(project_id: str) -> None:
-    """Re-run only Phase 3 Visual_Map.json + 1080p Slide Render (e.g. after manual script edit)."""
+def start_rebuild_visuals_worker(project_id: str, script_override: str = "") -> None:
+    """Generate Visual_Map.json & render 1080p branded slides directly from the provided/current script.
+
+    100% standalone — never depends on Phase 1 angles or prior conversations.
+    """
     def _run():
         proj = get_project(project_id)
         if not proj:
             return
         try:
-            producer_update(
-                project_id,
-                busy=1,
-                status="visuals_building",
-                visuals_status="building",
-                status_message="Re-mapping Visual_Map.json & rendering 1080p slides…",
-                error_text="",
-            )
-            script_md = proj.get("script_text") or ""
-            folder = Path(proj["folder_path"])
-            script_txt = Path(proj["script_path"])
+            script_md = (script_override or proj.get("script_text") or "").strip()
+            if not script_md:
+                raise ValueError("Upload or paste a script first before generating slides.")
+
+            tk = infer_ticker_from_text(script_md, proj.get("ticker") or "")
+            folder = ensure_project_folder(project_id, ticker=tk, topic_slug=tk)
+            slug = sanitize_slug(tk, "VIDEO")
+            script_txt = folder / "02_Script" / f"{slug}_Recording_Script_APPROVED.txt"
+            script_txt.write_text(script_md + "\n", encoding="utf-8")
+
             stats = compute_script_stats(script_md)
             spoken_text = stats.pop("spoken_text", "")
 
+            producer_update(
+                project_id,
+                busy=1,
+                ticker=tk,
+                folder_path=str(folder),
+                script_text=script_md,
+                script_stats_json=json.dumps(stats),
+                script_path=str(script_txt),
+                status="visuals_building",
+                visuals_status="building",
+                status_message="Analyzing your script & building 1080p slides…",
+                error_text="",
+            )
+
             _, vmap = call_agy(
-                _build_visual_map_prompt(script_md, proj.get("ticker") or ""),
+                _build_visual_map_prompt(script_md, tk),
                 VISUAL_MAP_SCHEMA,
                 conversation_id="",
                 timeout_sec=300,
@@ -1200,6 +1216,12 @@ def start_rebuild_visuals_worker(project_id: str) -> None:
             vmap = repair_visual_map_cues(vmap, spoken_text)
             vmap_path = folder / "Visual_Map.json"
             vmap_path.write_text(json.dumps(vmap, indent=2), encoding="utf-8")
+
+            producer_update(
+                project_id,
+                visual_map_path=str(vmap_path),
+                status_message="Rendering 1920×1080 branded PNG slides…",
+            )
 
             vis_summary = render_visual_map_slides(script_txt, vmap_path, folder)
             producer_update(
@@ -1209,17 +1231,18 @@ def start_rebuild_visuals_worker(project_id: str) -> None:
                 status="ready_to_record",
                 visuals_status="ready",
                 visuals_summary_json=json.dumps(vis_summary),
-                status_message=f"Visuals updated — {vis_summary['rendered_count']} slides rendered",
+                status_message=f"Slides ready — {vis_summary['rendered_count']} branded 1080p slides rendered from your script",
             )
         except Exception as e:
             log.exception("Producer visuals rebuild failed: %s", e)
+            cur = get_project(project_id) or {}
             producer_update(
                 project_id,
                 busy=0,
-                status="ready_to_record" if proj.get("script_text") else "error",
+                status="ready_to_record" if cur.get("script_text") else "error",
                 visuals_status="error",
                 error_text=str(e)[:600],
-                status_message="Visuals rebuild failed — click Retry Slides",
+                status_message="Slide build failed — click Retry Slides",
             )
 
     threading.Thread(target=_run, daemon=True).start()
