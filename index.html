@@ -1106,43 +1106,96 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 10px;
+    gap: 12px;
     margin-bottom: 12px;
   }
+  .snipcut-job-header:last-child { margin-bottom: 0; }
   .snipcut-job-title { font-weight: 600; font-size: 14.5px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .snipcut-job-meta { font-family: var(--mono); font-size: 11.5px; color: #7c7c88; margin-top: 3px; }
+  .snipcut-job-meta { font-family: var(--mono); font-size: 11.5px; color: var(--text-dim); margin-top: 3px; }
+
+  .rc-studio-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 14px;
+    margin-bottom: 18px;
+  }
+  .rc-studio-bar-left {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    min-width: 0;
+  }
+  .rc-studio-bar-title {
+    font-weight: 600;
+    font-size: 15px;
+    letter-spacing: -0.015em;
+    color: var(--text);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .rc-proc-card {
+    padding: 24px 26px !important;
+  }
+  .rc-proc-meta {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    margin-top: 22px;
+    margin-bottom: 10px;
+  }
+  .rc-proc-status {
+    font-size: 12.5px;
+    color: var(--text-dim);
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .rc-proc-pct {
+    font-family: var(--mono);
+    font-size: 12px;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    color: var(--text);
+    flex-shrink: 0;
+  }
 
   .snipcut-progress-row {
     display: flex;
     align-items: center;
-    gap: 10px;
+    gap: 12px;
     margin-bottom: 6px;
   }
   .snipcut-progress-label {
     font-family: var(--mono);
-    font-size: 10px;
-    color: var(--text-dimmer);
+    font-size: 10.5px;
+    font-variant-numeric: tabular-nums;
+    color: var(--text-dim);
     text-transform: uppercase;
-    letter-spacing: 1px;
-    min-width: 70px;
+    letter-spacing: 0.04em;
+    min-width: 44px;
     flex-shrink: 0;
   }
   .snipcut-progress-bar {
     flex: 1;
-    height: 8px;
-    background: #22222c;
-    border-radius: 4px;
+    height: 6px;
+    background: var(--surface-3);
+    border-radius: 999px;
     overflow: hidden;
   }
   .snipcut-progress-fill {
     height: 100%;
     background: var(--accent);
-    transition: width 0.6s ease;
-    border-radius: 4px;
+    transition: width 0.45s ease;
+    border-radius: 999px;
   }
   .snipcut-progress-pct {
     font-family: var(--mono);
-    font-size: 10px;
+    font-size: 10.5px;
+    font-variant-numeric: tabular-nums;
     color: var(--text-dim);
     min-width: 36px;
     text-align: right;
@@ -1150,20 +1203,20 @@
 
   .snipcut-stepper {
     display: flex;
-    align-items: center;
+    align-items: flex-start;
     gap: 0;
-    margin-top: 4px;
+    margin-top: 2px;
   }
-  .snipcut-step { display: flex; flex-direction: column; align-items: center; gap: 4px; flex-shrink: 0; }
+  .snipcut-step { display: flex; flex-direction: column; align-items: center; gap: 7px; flex: 0 0 auto; min-width: 78px; }
   .snipcut-step-dot {
-    width: 22px; height: 22px;
+    width: 24px; height: 24px;
     border-radius: 50%;
     display: grid; place-items: center;
     font-family: var(--mono);
-    font-size: 10px;
-    font-weight: 700;
-    border: 2px solid var(--border);
-    background: var(--surface);
+    font-size: 10.5px;
+    font-weight: 600;
+    border: 1.5px solid var(--border);
+    background: var(--surface-2);
     color: var(--text-dimmer);
     transition: all 0.2s;
   }
@@ -1171,8 +1224,8 @@
     border-color: var(--accent);
     background: var(--accent);
     color: #fff;
-    box-shadow: 0 0 10px var(--accent-glow);
-    animation: pulse 1.5s ease-in-out infinite;
+    box-shadow: 0 0 0 3px rgba(229, 72, 77, 0.16);
+    animation: pulse 1.8s ease-in-out infinite;
   }
   .snipcut-step.done .snipcut-step-dot {
     border-color: var(--green-border);
@@ -1181,20 +1234,20 @@
   }
   .snipcut-step-label {
     font-family: var(--mono);
-    font-size: 9px;
+    font-size: 9.5px;
+    font-weight: 500;
     color: var(--text-dimmer);
     text-transform: uppercase;
-    letter-spacing: 0.5px;
+    letter-spacing: 0.05em;
     white-space: nowrap;
   }
-  .snipcut-step.active .snipcut-step-label { color: var(--text); }
+  .snipcut-step.active .snipcut-step-label { color: var(--text); font-weight: 600; }
   .snipcut-step.done .snipcut-step-label { color: var(--green); }
   .snipcut-step-connector {
     flex: 1;
-    height: 2px;
+    height: 1.5px;
     background: var(--border);
-    margin: 0 4px;
-    margin-bottom: 14px;
+    margin: 11px 6px 0;
     transition: background 0.2s;
   }
   .snipcut-step-connector.done { background: var(--green-border); }
@@ -3784,14 +3837,14 @@
           </div>
           <div class="rc-field-box" id="rcPackageDropBox">
             <div class="rc-field-label">
-              <span>2. ChatGPT Phase 3 Folder (Script + Slides)</span>
+              <span>2. Phase 3 Folder (Script + Slides)</span>
               <span class="rc-field-hint">Folder or .zip</span>
             </div>
             <div class="rc-path-row">
-              <input type="text" id="rcPackageDir" placeholder="Drop Phase 3 folder (auto-loads script + slides + Fiscal AI)…" oninput="rcRefreshFieldStyles()">
+              <input type="text" id="rcPackageDir" placeholder="Drop folder or .zip (script + slides)…" oninput="rcRefreshFieldStyles()">
               <button class="btn-ghost btn-sm" onclick="rcPickPackage()" style="flex:0 0 auto;">Folder</button>
             </div>
-            <details style="margin-top:9px;">
+            <details style="margin-top:10px;">
               <summary style="font-size:11.5px;color:var(--text-dim);cursor:pointer;user-select:none;">Or pick standalone script file / paste text</summary>
               <div class="rc-path-row" style="margin-top:8px;" id="rcScriptDropBox">
                 <input type="text" id="rcScriptPath" placeholder="/path/to/script.pdf (optional)" oninput="rcRefreshFieldStyles()">
@@ -3801,25 +3854,25 @@
             </details>
           </div>
         </div>
-        <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:14px;flex-wrap:wrap;padding-top:16px;border-top:1px solid var(--border);">
           <div style="display:flex;align-items:center;gap:14px;flex-wrap:wrap;font-size:12px;color:var(--text-dim);">
             <div style="display:flex;align-items:center;gap:8px;">
               <span style="font-weight:500;color:var(--text-dim);">Audio Sync</span>
-              <select id="rcAudioSyncMs" style="width:auto;font-family:var(--mono);font-size:11.5px;padding:6px 10px;border-radius:7px;background:var(--input-bg);border:1px solid var(--border);color:var(--text);">
+              <select id="rcAudioSyncMs" style="width:auto;font-family:var(--mono);font-size:11.5px;padding:6px 28px 6px 10px;border-radius:7px;background:var(--input-bg);border:1px solid var(--border);color:var(--text);">
                 <option value="300" selected>+300ms (+9f &middot; StreamYard)</option>
                 <option value="333">+333ms (+10f)</option>
                 <option value="267">+267ms (+8f)</option>
                 <option value="0">0ms (No shift)</option>
               </select>
             </div>
-            <div id="rcTitleCardChip" style="display:inline-flex;align-items:center;gap:7px;padding:4px 9px;border-radius:7px;background:var(--surface-2);border:1px solid var(--border);">
+            <div id="rcTitleCardChip" style="display:inline-flex;align-items:center;gap:8px;padding:4px 10px;border-radius:7px;background:var(--surface-2);border:1px solid var(--border);">
               <span style="color:var(--text-dimmer);font-weight:500;">Title Card</span>
               <span id="rcTitleCardLabel" style="font-family:var(--mono);font-size:11px;color:var(--text-dim);max-width:190px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">Not set</span>
-              <button class="btn-ghost btn-sm" onclick="rcPickTitleCard(false)" style="padding:2px 8px;font-size:11px;flex:0 0 auto;">Pick…</button>
-              <button id="rcTitleCardClearBtn" class="btn-ghost btn-sm" onclick="rcClearTitleCard(false)" style="display:none;padding:2px 6px;font-size:11px;flex:0 0 auto;" title="Clear auto title card">&times;</button>
+              <button class="btn-ghost btn-sm" onclick="rcPickTitleCard(false)" style="padding:3px 8px;font-size:11px;flex:0 0 auto;">Pick…</button>
+              <button id="rcTitleCardClearBtn" class="btn-ghost btn-sm" onclick="rcClearTitleCard(false)" style="display:none;padding:3px 7px;font-size:11px;flex:0 0 auto;" title="Clear auto title card">&times;</button>
             </div>
           </div>
-          <button class="btn-primary" id="rcStartBtn" onclick="rcCreateJob()" style="flex:0 0 auto;padding:9px 20px;font-size:13px;display:inline-flex;align-items:center;gap:7px;">
+          <button class="btn-primary" id="rcStartBtn" onclick="rcCreateJob()" style="flex:0 0 auto;display:inline-flex;align-items:center;gap:7px;">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><line x1="20" y1="4" x2="8.12" y2="15.88"/><line x1="14.47" y1="14.48" x2="20" y2="20"/><line x1="8.12" y1="8.12" x2="12" y2="12"/></svg>
             Analyze &amp; Build Rough Cut
           </button>
@@ -6153,11 +6206,12 @@ function rcRenderProcessing(job) {
   const stages = [
     { key: 'probing', label: 'Probe' },
     { key: 'cfr', label: 'CFR Check' },
-    { key: 'transcribing', label: 'Transcribe (Local)' },
+    { key: 'transcribing', label: 'Transcribe' },
     { key: 'analyzing', label: 'Script Align' },
     { key: 'ready', label: 'Ready' },
   ];
   const idx = Math.max(0, stages.findIndex(s => s.key === job.status));
+  const activeStage = stages[idx] ? stages[idx].label : 'Processing';
   let stepper = '<div class="snipcut-stepper">';
   stages.forEach((st, i) => {
     const cls = job.status === 'error' ? (i < idx ? 'done' : 'pending') : (i < idx ? 'done' : i === idx ? 'active' : 'pending');
@@ -6168,22 +6222,25 @@ function rcRenderProcessing(job) {
 
   container.innerHTML = `
     <div class="rc-studio-bar">
-      <button class="btn-ghost btn-sm" onclick="rcShowHome()" style="flex:0 0 auto;">&larr; All Rough Cuts</button>
-      <div style="font-weight:600;font-size:15px;">${esc(job.video_filename || '')}</div>
+      <div class="rc-studio-bar-left">
+        <button class="btn-ghost btn-sm" onclick="rcShowHome()" style="flex:0 0 auto;display:inline-flex;align-items:center;gap:5px;">&larr; All Rough Cuts</button>
+        <div class="rc-studio-bar-title" title="${esc(job.video_filename || '')}">${esc(job.video_filename || '')}</div>
+      </div>
+      <span class="rc-pill ${job.status === 'error' ? '' : 'yellow'}">${job.status === 'error' ? 'Error' : esc(activeStage) + ' · ' + Math.round(pct) + '%'}</span>
     </div>
-    <div class="snipcut-job-card ${job.status === 'error' ? 'error' : 'processing'}">
+    <div class="snipcut-job-card rc-proc-card ${job.status === 'error' ? 'error' : 'processing'}">
       ${stepper}
       ${job.status === 'error'
-        ? `<div class="clip-error" style="margin-top:12px;">${esc(job.error_text || 'Unknown error')}</div>
-           <div style="margin-top:12px;display:flex;gap:8px;">
+        ? `<div class="clip-error" style="margin-top:20px;">${esc(job.error_text || 'Unknown error')}</div>
+           <div style="margin-top:14px;display:flex;gap:8px;">
              <button class="btn-primary btn-sm" onclick="rcRetryJob('${job.id}')" style="flex:0 0 auto;">Retry</button>
              <button class="btn-ghost btn-sm" onclick="rcDeleteJob('${job.id}')" style="flex:0 0 auto;">Delete</button>
            </div>`
-        : `<div class="snipcut-progress-row" style="margin-top:14px;">
-             <div class="snipcut-progress-label">${Math.round(pct)}%</div>
-             <div class="snipcut-progress-bar"><div class="snipcut-progress-fill" style="width:${pct}%"></div></div>
+        : `<div class="rc-proc-meta">
+             <div class="rc-proc-status">${esc(job.status_message || 'Working…')}</div>
+             <div class="rc-proc-pct">${Math.round(pct)}%</div>
            </div>
-           <div style="font-size:12px;color:var(--text-dim);margin-top:8px;">${esc(job.status_message || 'Working…')}</div>`
+           <div class="snipcut-progress-bar"><div class="snipcut-progress-fill" style="width:${pct}%"></div></div>`
       }
     </div>`;
 }
@@ -10093,7 +10150,8 @@ async function planSyncExperimentTracker() {
       color: var(--text) !important;
       font-variant-numeric: tabular-nums;
     }
-    .app { max-width: 1120px; padding: 24px 32px 48px !important; }
+    .app:not(.rc-studio-bleed) { max-width: 1120px; padding: 24px 32px 48px !important; }
+    .app.rc-studio-bleed { max-width: none !important; padding: 0 !important; }
     .rc-page-title { font-size: 16px !important; font-weight: 600 !important; letter-spacing: -0.015em !important; }
     .rc-page-sub { font-size: 12.5px !important; color: var(--text-dim) !important; }
 
@@ -10114,12 +10172,21 @@ async function planSyncExperimentTracker() {
       border: 1px solid var(--border) !important;
       border-left: 1px solid var(--border) !important;
       border-radius: 10px !important;
+      padding: 14px 18px !important;
       transition: border-color 0.15s, background-color 0.15s !important;
+    }
+    .snipcut-job-card.rc-proc-card {
+      padding: 24px 26px !important;
     }
     .snipcut-job-card:hover, .clip-card:hover, .show-row:hover, .hist-run:hover {
       border-color: var(--border-hover) !important;
       border-left-color: var(--border-hover) !important;
       background: var(--surface-2) !important;
+    }
+    .snipcut-job-card.rc-proc-card:hover {
+      border-color: var(--border) !important;
+      border-left-color: var(--border) !important;
+      background: var(--surface) !important;
     }
     .snipcut-job-card.done, .snipcut-job-card.error, .snipcut-job-card.processing,
     .clip-card.queued, .clip-card.downloading, .clip-card.ready, .clip-card.exporting, .clip-card.exported, .clip-card.error,
@@ -10151,18 +10218,26 @@ async function planSyncExperimentTracker() {
     }
     .btn-ghost:hover { background: var(--surface-2) !important; }
 
-    /* Quiet pills & status badges instead of neon rainbow fills */
-    .rc-pill, .snipcut-status, .status-badge {
+    /* Quiet pills & status badges with consistent height */
+    .rc-pill, .snipcut-status, .status-badge, .clip-badge {
       background: var(--surface-2) !important;
       border: 1px solid var(--border) !important;
       border-radius: 5px !important;
+      padding: 3px 8px !important;
       font-size: 10.5px !important;
       font-weight: 500 !important;
+      line-height: 1.35 !important;
       letter-spacing: 0.03em !important;
     }
-    .rc-pill.green { color: var(--green) !important; }
-    .rc-pill.yellow { color: var(--yellow) !important; }
-    .rc-pill.blue { color: var(--blue) !important; }
+    .rc-pill.green, .clip-badge.exported, .clip-badge.downloaded, .clip-badge.transcribed { color: var(--green) !important; border-color: var(--green-border) !important; background: var(--green-dim) !important; }
+    .rc-pill.yellow, .clip-badge.transcribing, .clip-badge.downloading { color: var(--yellow) !important; border-color: var(--yellow-border) !important; background: var(--yellow-dim) !important; }
+    .rc-pill.blue, .clip-badge.ready, .clip-badge.exporting { color: var(--blue) !important; border-color: var(--blue-border) !important; background: var(--blue-dim) !important; }
+    .clip-badge.error { color: var(--red) !important; border-color: var(--red-border) !important; background: var(--red-dim) !important; }
+
+    /* Adaptive Light/Dark Pre-Vet & Progress surfaces */
+    .pv-wf-card, .pv-caption-strip { background: var(--surface-2) !important; border-color: var(--border) !important; }
+    .pv-step-num { background: var(--surface-3) !important; color: var(--text-dim) !important; }
+    .snipcut-progress-bar { background: var(--surface-3) !important; }
 
     /* Strip macOS WebKit glossy Aqua select bevel */
     select {
