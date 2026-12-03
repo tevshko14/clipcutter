@@ -10143,7 +10143,9 @@ async function planSyncExperimentTracker() {
       --cta-hover: #272933;
     }
     .sidebar { display: none !important; }
-    .shell { grid-template-columns: 1fr !important; }
+    html.cc-v2-embed, html.cc-v2-embed body { height: 100%; }
+    .shell { grid-template-columns: 1fr !important; min-height: 100% !important; height: 100%; }
+    .main-pane { min-height: 100% !important; height: 100%; }
     body {
       background: var(--bg) !important;
       background-image: none !important;
@@ -10151,7 +10153,8 @@ async function planSyncExperimentTracker() {
       font-variant-numeric: tabular-nums;
     }
     .app:not(.rc-studio-bleed) { max-width: 1120px; padding: 24px 32px 48px !important; }
-    .app.rc-studio-bleed { max-width: none !important; padding: 0 !important; }
+    .app.rc-studio-bleed { max-width: none !important; padding: 0 !important; height: 100% !important; }
+    .app.rc-studio-bleed .rc-studio-wrap { height: 100% !important; }
     .rc-page-title { font-size: 16px !important; font-weight: 600 !important; letter-spacing: -0.015em !important; }
     .rc-page-sub { font-size: 12.5px !important; color: var(--text-dim) !important; }
 

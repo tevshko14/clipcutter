@@ -43,6 +43,7 @@ export default function App() {
 
   // Legacy iframe bridge (for Live Show, Clips, History, Rough Cut, CFR Convert, Settings)
   const [legacyMounted, setLegacyMounted] = useState(false)
+  const legacyInitSrc = useRef(null)
   const legacyRef = useRef(null)
   const pendingLegacyMsg = useRef(null)
 
@@ -66,11 +67,14 @@ export default function App() {
   const navigate = useCallback((nextView, extraMsg = null) => {
     setView(nextView)
     if (LEGACY_VIEWS.has(nextView)) {
+      if (!legacyInitSrc.current) {
+        legacyInitSrc.current = `/legacy?embed=1&theme=${theme}&view=${encodeURIComponent(nextView)}`
+      }
       setLegacyMounted(true)
       const msg = extraMsg || { action: 'switchView', view: nextView }
       setTimeout(() => sendLegacy(msg), 60)
     }
-  }, [sendLegacy])
+  }, [sendLegacy, theme])
 
   const openNewVideo = useCallback((mode = 'pitch', seedObj = null) => {
     setNewVideoMode(mode)
@@ -171,9 +175,10 @@ export default function App() {
   const activeProjectsCount = projects.filter((p) => p.status !== 'published').length
 
   return (
-    <div className="grid h-screen w-screen grid-cols-[216px_1fr] overflow-hidden bg-[var(--bg)] text-[var(--ink)]">
-      {/* Unified Left Sidebar */}
-      <aside className="flex h-full flex-col justify-between border-r border-[var(--border)] bg-[var(--sidebar)] px-3 py-3.5 select-none">
+    <>
+      <div className="fixed inset-0 grid grid-cols-[216px_1fr] grid-rows-[minmax(0,1fr)] overflow-hidden bg-[var(--bg)] text-[var(--ink)]">
+        {/* Unified Left Sidebar */}
+        <aside className="flex h-full min-h-0 flex-col justify-between overflow-y-auto border-r border-[var(--border)] bg-[var(--sidebar)] px-3 py-3.5 select-none">
         <div className="space-y-5">
           {/* Brand + Command Palette trigger */}
           <div className="flex items-center justify-between px-2">
@@ -229,50 +234,51 @@ export default function App() {
         </div>
       </aside>
 
-      {/* Main Content Canvas */}
-      <div className="relative h-full w-full overflow-hidden">
-        {view === 'planner' && (
-          <PlannerView
-            onOpenNewVideo={openNewVideo}
-            onJumpToProducer={jumpToProducer}
-            externalCsvDrop={plannerCsvDrop}
-            externalBriefDrop={plannerBriefDrop}
-          />
-        )}
+        {/* Main Content Canvas */}
+        <div className="relative h-full w-full min-h-0 overflow-hidden">
+          {view === 'planner' && (
+            <PlannerView
+              onOpenNewVideo={openNewVideo}
+              onJumpToProducer={jumpToProducer}
+              externalCsvDrop={plannerCsvDrop}
+              externalBriefDrop={plannerBriefDrop}
+            />
+          )}
 
-        {view === 'producer' && (
-          <ProducerView
-            selectedProjectId={selectedProjectId}
-            initialStepHint={stepHint}
-            onSelectProjectId={(pid) => { setSelectedProjectId(pid); setStepHint(null) }}
-            onOpenNewVideo={openNewVideo}
-            onOpenRoughcutJob={openRoughcutJob}
-            onProjectsChange={setProjects}
-            externalDropEvent={producerDropEvt}
-          />
-        )}
+          {view === 'producer' && (
+            <ProducerView
+              selectedProjectId={selectedProjectId}
+              initialStepHint={stepHint}
+              onSelectProjectId={(pid) => { setSelectedProjectId(pid); setStepHint(null) }}
+              onOpenNewVideo={openNewVideo}
+              onOpenRoughcutJob={openRoughcutJob}
+              onProjectsChange={setProjects}
+              externalDropEvent={producerDropEvt}
+            />
+          )}
 
-        {legacyMounted && (
-          <iframe
-            ref={legacyRef}
-            src={`/legacy?embed=1&theme=${theme}&view=${encodeURIComponent(LEGACY_VIEWS.has(view) ? view : 'live')}`}
-            title="ClipCutter Workspace"
-            onLoad={() => {
-              sendLegacy({ action: 'setTheme', theme })
-              if (pendingLegacyMsg.current) {
-                sendLegacy(pendingLegacyMsg.current)
-                pendingLegacyMsg.current = null
-              }
-            }}
-            className={cn(
-              'h-full w-full border-0 bg-[var(--bg)]',
-              LEGACY_VIEWS.has(view) ? 'block' : 'hidden'
-            )}
-          />
-        )}
+          {legacyMounted && (
+            <iframe
+              ref={legacyRef}
+              src={legacyInitSrc.current || `/legacy?embed=1&theme=${theme}&view=roughcut`}
+              title="ClipCutter Workspace"
+              onLoad={() => {
+                sendLegacy({ action: 'setTheme', theme })
+                if (pendingLegacyMsg.current) {
+                  sendLegacy(pendingLegacyMsg.current)
+                  pendingLegacyMsg.current = null
+                }
+              }}
+              className={cn(
+                'block h-full w-full border-0 bg-[var(--bg)]',
+                LEGACY_VIEWS.has(view) ? 'block' : 'hidden'
+              )}
+            />
+          )}
+        </div>
       </div>
 
-      {/* Focused Modals & Sonner Toasts */}
+      {/* Focused Modals & Sonner Toasts — rendered outside the CSS grid so Toaster never creates a 2nd row */}
       <NewVideoModal
         open={newVideoOpen}
         onOpenChange={setNewVideoOpen}
@@ -299,7 +305,7 @@ export default function App() {
       />
 
       <Toaster theme={theme} position="bottom-right" richColors={false} closeButton />
-    </div>
+    </>
   )
 }
 
