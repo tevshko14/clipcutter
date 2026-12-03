@@ -868,9 +868,18 @@ def _build_script_prompt(
 
 def _build_visual_map_prompt(script_text: str, ticker: str) -> str:
     today_tag = datetime.now().strftime("%b %d, %Y").upper()
+    word_count = len((script_text or "").split())
+    est_min = max(4.0, word_count / 155.0)
+    designed_lo = max(8, round(est_min * 1.25))
+    designed_hi = max(designed_lo + 3, round(est_min * 1.55))
+    ext_lo = 2 if est_min < 9.0 else 3
+    ext_hi = 3 if est_min < 9.0 else (4 if est_min < 15.0 else 5)
+    total_lo = designed_lo + ext_lo
+    total_hi = designed_hi + ext_hi
+
     return (
         "Execute Domino 3 (Phase 3): Build `Visual_Map.json` for this exact approved recording script.\n"
-        f"Primary Ticker: {ticker or 'MARKET'} · Date Tag: {today_tag}\n\n"
+        f"Primary Ticker: {ticker or 'MARKET'} · Date Tag: {today_tag} · Script Length: ~{word_count} words (~{est_min:.1f} min)\n\n"
         "FAST EXECUTION RULE (CRITICAL):\n"
         "- Return ONLY JSON matching the schema. DO NOT run shell commands, DO NOT read external files, DO NOT write files to disk, "
         "and DO NOT run slide_renderer.py or build_video_kit.py — ClipCutter renders all 1080p PNGs locally right after you return JSON.\n\n"
@@ -884,11 +893,21 @@ def _build_visual_map_prompt(script_text: str, ticker: str) -> str:
         "- `callout_split`: data={hero:{label, value, sub, tone}, list_title, items:[string]}\n"
         "- `event_timeline`: data={events:[{date, title, detail, tag, tone}]}\n"
         "- `bar_chart`: data={metric_label, unit_badge, bars:[{label, sub?, numeric, display, tone}]}\n\n"
-        "CONTENT RULES:\n"
-        "1. Output 8 to 11 visuals in strict chronological script order: ~7-8 designed branded slides (`01_...png` ..) + 2-3 authentic external capture slots (Fiscal AI price/financial charts or primary filing screenshots—omit `slide` and supply a crisp `note` for external slots).\n"
-        "2. Always set `ticker` on each slide so cached official logos render. Keep slide headlines crisp (1 line, <=48 chars) and numbers clean.\n"
-        "3. Include `source_tag` + `source` ONLY for real primary filings/releases (`SEC 10-Q`, `SEC 10-K`, `PR NEWSWIRE`, `CREATOR SCENARIO` with `source_tone: 'amber'`). Zero filler.\n"
-        "4. CRITICAL: Every `start_cue` and `end_cue` MUST be an EXACT verbatim contiguous 6-10 word substring copied straight from the script below, with `start_cue` appearing before `end_cue`.\n\n"
+        "VISUAL DENSITY & PACING RULES (HIGH-RETENTION CADENCE):\n"
+        f"1. DYNAMIC TARGET COUNT: Output **{total_lo} to {total_hi} visuals** in strict chronological script order: **{designed_lo}-{designed_hi} designed branded slides** (`01_...png` ..) + **{ext_lo}-{ext_hi} authentic external capture slots** (Fiscal AI price/valuation/financial charts or real article/filing screenshots — omit `slide` and supply a crisp `note` for external slots).\n"
+        "2. PACING RHYTHM: Aim for ~1 visual beat every **90-120 script words (~30-40s)** across the body of the script. Never leave a gap longer than ~130 words (~45s) without a visual reset (keep the opening 10-15s hook and closing personal portfolio/sign-off as pure talking head).\n"
+        "3. WHAT DESERVES A DESIGNED SLIDE ('slide carries data, Tevis carries context'):\n"
+        "   - Any stat cluster or guidance beat (2+ numbers) -> `kpi_cards` or `bar_chart`\n"
+        "   - Any Then vs. Now / Bull vs. Bear / Market vs. Reality contrast -> `then_vs_now`\n"
+        "   - Any multi-step causal chain or macro transmission (A -> B -> C) -> `pipeline_flow`\n"
+        "   - Any valuation / EPS x multiple / scenario math -> `sensitivity_matrix` or `bar_chart`\n"
+        "   - Any numbered breakdown, mental model, or risk list ('Two components...', '3 catalysts...') -> `catalyst_grid` or `callout_split`\n"
+        "   - Any sequence of dates, earnings, or FOMC catalysts -> `event_timeline`\n"
+        "   - Any section thesis anchor (1 punchy hero stat + 2-3 crisp bullets) -> `callout_split`\n"
+        "4. TEMPLATE VARIETY: Never place two identical templates back-to-back; rotate templates so the deck feels dynamic and editorial.\n"
+        "5. Always set `ticker` on each slide so cached official logos render. Keep slide headlines crisp (1 line, <=48 chars) and numbers clean.\n"
+        "6. Include `source_tag` + `source` ONLY for real primary filings/releases (`SEC 10-Q`, `SEC 10-K`, `PR NEWSWIRE`, `CREATOR SCENARIO` with `source_tone: 'amber'`). Zero filler.\n"
+        "7. CRITICAL: Every `start_cue` and `end_cue` MUST be an EXACT verbatim contiguous 6-10 word substring copied straight from the script below, with `start_cue` appearing before `end_cue`.\n\n"
         "APPROVED SCRIPT:\n"
         f"\"\"\"\n{script_text}\n\"\"\"\n\n"
         "Return ONLY valid JSON matching the required Visual_Map schema."
