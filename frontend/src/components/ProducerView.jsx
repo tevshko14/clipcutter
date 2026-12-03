@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react'
+import React, { useState, useEffect, useCallback, useRef } from 'react'
 import {
   ArrowRight,
   Check,
@@ -56,9 +56,13 @@ export function ProducerView({
   const [step, setStep] = useState(1)
   const [loadingList, setLoadingList] = useState(true)
 
-  // Drag-and-drop between In Progress / Published in Master Rail
-  const [dragPid, setDragPid] = useState(null)
+  // Pointer-based drag-and-drop between In Progress / Published (WKWebView-safe)
+  const [railDrag, setRailDrag] = useState(null) // { proj, x, y }
   const [dropZone, setDropZone] = useState(null)
+  const railPendingRef = useRef(null)
+  const railActiveRef = useRef(null)
+  const railJustDraggedRef = useRef(false)
+  const railMoveRef = useRef(null)
 
   // Step 1 editable Packaging North Star
   const [selAngle, setSelAngle] = useState(0)
@@ -408,19 +412,72 @@ export function ProducerView({
     lockThumb ||
     ''
 
+  railMoveRef.current = (proj, targetBucket) => {
+    const isAlreadyPub = proj.status === 'published'
+    if ((targetBucket === 'published' && isAlreadyPub) || (targetBucket === 'in_progress' && !isAlreadyPub)) return
+    handleMoveBucket(proj.id, targetBucket)
+  }
+
+  useEffect(() => {
+    const cancel = () => {
+      railPendingRef.current = null
+      railActiveRef.current = null
+      setRailDrag(null)
+      setDropZone(null)
+    }
+    const onMove = (e) => {
+      if (railPendingRef.current && !railActiveRef.current) {
+        if (Math.hypot(e.clientX - railPendingRef.current.startX, e.clientY - railPendingRef.current.startY) >= 6) {
+          railActiveRef.current = railPendingRef.current.proj
+          railPendingRef.current = null
+          setRailDrag({ proj: railActiveRef.current, x: e.clientX, y: e.clientY })
+        }
+        return
+      }
+      if (!railActiveRef.current) return
+      setRailDrag({ proj: railActiveRef.current, x: e.clientX, y: e.clientY })
+      const hit = document.elementsFromPoint(e.clientX, e.clientY).find((el) => el.dataset?.dropBucket)
+      setDropZone(hit ? hit.dataset.dropBucket : null)
+    }
+    const onUp = (e) => {
+      const active = railActiveRef.current
+      railPendingRef.current = null
+      railActiveRef.current = null
+      if (!active) return
+      railJustDraggedRef.current = true
+      setTimeout(() => { railJustDraggedRef.current = false }, 100)
+      const hit = document.elementsFromPoint(e.clientX, e.clientY).find((el) => el.dataset?.dropBucket)
+      const bucket = hit?.dataset?.dropBucket
+      setRailDrag(null)
+      setDropZone(null)
+      if (bucket) railMoveRef.current?.(active, bucket)
+    }
+    window.addEventListener('pointermove', onMove)
+    window.addEventListener('pointerup', onUp)
+    window.addEventListener('blur', cancel)
+    return () => {
+      window.removeEventListener('pointermove', onMove)
+      window.removeEventListener('pointerup', onUp)
+      window.removeEventListener('blur', cancel)
+    }
+  }, [])
+
   const renderRailItem = (p, isPub) => {
     const selected = current?.id === p.id
     const st = statusTone(p)
+    const isDraggingThis = railDrag?.proj?.id === p.id
     return (
       <div
         key={p.id}
-        draggable
-        onDragStart={() => setDragPid(p.id)}
-        onDragEnd={() => { setDragPid(null); setDropZone(null) }}
-        onClick={() => onSelectProjectId?.(p.id)}
+        onPointerDown={(e) => {
+          if (e.button !== 0 || e.target.closest('button, input, a')) return
+          railPendingRef.current = { startX: e.clientX, startY: e.clientY, proj: p }
+        }}
+        onClick={() => { if (!railJustDraggedRef.current) onSelectProjectId?.(p.id) }}
         className={cn(
-          'group px-3.5 py-2.5 border-b border-[var(--border)] cursor-pointer transition-colors select-none',
-          selected ? 'bg-[var(--surface-active)]' : 'hover:bg-[var(--surface-hover)]'
+          'group px-3.5 py-2.5 border-b border-[var(--border)] cursor-grab active:cursor-grabbing transition-colors select-none touch-none',
+          selected ? 'bg-[var(--surface-active)]' : 'hover:bg-[var(--surface-hover)]',
+          isDraggingThis && 'opacity-30'
         )}
       >
         <div className="flex items-center justify-between gap-2 mb-1">
@@ -495,10 +552,8 @@ export function ProducerView({
         <div className="flex-1 overflow-y-auto">
           {/* In Progress Drop Zone */}
           <div
-            onDragOver={(e) => { e.preventDefault(); setDropZone('in_progress') }}
-            onDragLeave={() => setDropZone(null)}
-            onDrop={(e) => { e.preventDefault(); setDropZone(null); if (dragPid) handleMoveBucket(dragPid, 'in_progress') }}
-            className={cn('transition-colors', dropZone === 'in_progress' && 'bg-[var(--surface-hover)]')}
+            data-drop-bucket="in_progress"
+            className={cn('transition-colors', dropZone === 'in_progress' && 'bg-[var(--surface-active)] ring-1 ring-inset ring-[var(--ink)]')}
           >
             <div className="flex items-center justify-between px-3.5 py-2 text-[10.5px] font-semibold uppercase tracking-[0.07em] text-[var(--ink-muted)] border-b border-[var(--border)] bg-[var(--surface-subtle)]">
               <span>In Progress</span>
@@ -515,10 +570,8 @@ export function ProducerView({
 
           {/* Published Drop Zone */}
           <div
-            onDragOver={(e) => { e.preventDefault(); setDropZone('published') }}
-            onDragLeave={() => setDropZone(null)}
-            onDrop={(e) => { e.preventDefault(); setDropZone(null); if (dragPid) handleMoveBucket(dragPid, 'published') }}
-            className={cn('transition-colors', dropZone === 'published' && 'bg-[var(--surface-hover)]')}
+            data-drop-bucket="published"
+            className={cn('transition-colors min-h-[120px]', dropZone === 'published' && 'bg-[var(--surface-active)] ring-1 ring-inset ring-[var(--ink)]')}
           >
             <div className="flex items-center justify-between px-3.5 py-2 text-[10.5px] font-semibold uppercase tracking-[0.07em] text-[var(--ink-muted)] border-b border-[var(--border)] bg-[var(--surface-subtle)]">
               <span>Published</span>
@@ -1189,6 +1242,16 @@ export function ProducerView({
           </>
         )}
       </main>
+
+      {railDrag && (
+        <div
+          className="fixed z-50 pointer-events-none rounded-[8px] border border-[var(--ink)] bg-[var(--surface)] px-3 py-2 text-[11.5px] max-w-[220px]"
+          style={{ left: railDrag.x + 12, top: railDrag.y + 12, boxShadow: 'var(--shadow-popover)' }}
+        >
+          <div className="font-mono-ui text-[10px] font-semibold text-[var(--ink)]">{railDrag.proj.ticker || 'VIDEO'}</div>
+          <div className="text-[11px] text-[var(--ink-secondary)] truncate">{railDrag.proj.title || ''}</div>
+        </div>
+      )}
     </div>
   )
 }

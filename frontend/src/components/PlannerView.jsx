@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react'
+import React, { useState, useEffect, useCallback, useRef } from 'react'
 import {
   ArrowRight,
   CalendarPlus,
@@ -36,9 +36,13 @@ export function PlannerView({ onOpenNewVideo, onJumpToProducer, externalCsvDrop,
   const [slotTier, setSlotTier] = useState('Tier 1 Core')
   const [slotNotes, setSlotNotes] = useState('')
 
-  // Weekly Schedule drag-and-drop state
-  const [dragPayload, setDragPayload] = useState(null) // { type: 'slot'|'producer'|'idea', id, fromDay, item }
+  // Weekly Schedule pointer-based drag-and-drop (WKWebView-safe — never triggers Cocoa NSDraggingSession)
+  const [dragState, setDragState] = useState(null) // { payload, x, y }
   const [dragOverDay, setDragOverDay] = useState(null)
+  const dragPendingRef = useRef(null)
+  const dragActiveRef = useRef(null)
+  const justDraggedRef = useRef(false)
+  const dropHandlerRef = useRef(null)
 
   const load = useCallback(async (briefId = '', silent = false) => {
     if (!silent) setLoading((prev) => prev && !dash)
@@ -68,8 +72,9 @@ export function PlannerView({ onOpenNewVideo, onJumpToProducer, externalCsvDrop,
   // External native drag-drop hooks from App shell
   useEffect(() => {
     if (!externalCsvDrop) return
+    const path = String(externalCsvDrop).split('::')[0]
     ;(async () => {
-      const d = await api('POST', '/api/planner/analytics/import-csv', { path: externalCsvDrop })
+      const d = await api('POST', '/api/planner/analytics/import-csv', { path })
       if (d.error) toast.error(d.error)
       else {
         setDash(d.dashboard)
@@ -81,8 +86,9 @@ export function PlannerView({ onOpenNewVideo, onJumpToProducer, externalCsvDrop,
 
   useEffect(() => {
     if (!externalBriefDrop) return
+    const file_path = String(externalBriefDrop).split('::')[0]
     ;(async () => {
-      const d = await api('POST', '/api/planner/brief/import', { file_path: externalBriefDrop })
+      const d = await api('POST', '/api/planner/brief/import', { file_path })
       if (d.error) toast.error(d.error)
       else {
         setBrief(d.brief)
@@ -172,11 +178,10 @@ export function PlannerView({ onOpenNewVideo, onJumpToProducer, externalCsvDrop,
     toast.success(`Scheduled ${tk} on ${d.slot.day_iso}`)
   }
 
-  async function handleDropOnDay(targetDay) {
+  async function handleDropOnDay(targetDay, explicitPayload) {
     setDragOverDay(null)
-    const payload = dragPayload
-    setDragPayload(null)
-    if (!payload) return
+    const payload = explicitPayload
+    if (!payload || !targetDay) return
     const targetIso = targetDay.date_iso
     if (payload.fromDay && payload.fromDay === targetIso) return
 
@@ -225,6 +230,66 @@ export function PlannerView({ onOpenNewVideo, onJumpToProducer, externalCsvDrop,
       toast.success(`Moved ${payload.item.ticker || 'video'} to ${targetDay.dow} ${targetDay.label}`)
     }
   }
+
+  dropHandlerRef.current = (dayIso, payload) => {
+    const targetDay = (dash?.calendar_days || []).find((d) => d.date_iso === dayIso)
+    if (targetDay) handleDropOnDay(targetDay, payload)
+  }
+
+  function startPointerDrag(e, payload) {
+    if (e.button !== 0) return
+    if (e.target.closest('button, input, a, select, textarea')) return
+    dragPendingRef.current = { startX: e.clientX, startY: e.clientY, payload }
+  }
+
+  useEffect(() => {
+    const cancel = () => {
+      dragPendingRef.current = null
+      dragActiveRef.current = null
+      setDragState(null)
+      setDragOverDay(null)
+    }
+    const onMove = (e) => {
+      if (dragPendingRef.current && !dragActiveRef.current) {
+        const dx = e.clientX - dragPendingRef.current.startX
+        const dy = e.clientY - dragPendingRef.current.startY
+        if (Math.hypot(dx, dy) >= 6) {
+          dragActiveRef.current = dragPendingRef.current.payload
+          dragPendingRef.current = null
+          setDragState({ payload: dragActiveRef.current, x: e.clientX, y: e.clientY })
+        }
+        return
+      }
+      if (!dragActiveRef.current) return
+      setDragState({ payload: dragActiveRef.current, x: e.clientX, y: e.clientY })
+      const hit = document.elementsFromPoint(e.clientX, e.clientY).find((el) => el.dataset?.dropDay)
+      setDragOverDay(hit ? hit.dataset.dropDay : null)
+    }
+    const onUp = (e) => {
+      const active = dragActiveRef.current
+      dragPendingRef.current = null
+      dragActiveRef.current = null
+      if (!active) return
+      justDraggedRef.current = true
+      setTimeout(() => { justDraggedRef.current = false }, 100)
+      const hit = document.elementsFromPoint(e.clientX, e.clientY).find((el) => el.dataset?.dropDay)
+      const dayIso = hit?.dataset?.dropDay
+      setDragState(null)
+      setDragOverDay(null)
+      if (dayIso) dropHandlerRef.current?.(dayIso, active)
+    }
+    const onKey = (e) => { if (e.key === 'Escape') cancel() }
+    window.addEventListener('pointermove', onMove)
+    window.addEventListener('pointerup', onUp)
+    window.addEventListener('blur', cancel)
+    window.addEventListener('keydown', onKey)
+    return () => {
+      window.removeEventListener('pointermove', onMove)
+      window.removeEventListener('pointerup', onUp)
+      window.removeEventListener('blur', cancel)
+      window.removeEventListener('keydown', onKey)
+    }
+  }, [])
 
   async function handleToggleSlot(slotId, done) {
     await api('PUT', `/api/planner/slots/${slotId}`, { status: done ? 'done' : 'planned' })
@@ -418,16 +483,14 @@ export function PlannerView({ onOpenNewVideo, onJumpToProducer, externalCsvDrop,
             </div>
           </div>
 
-          <div className="grid grid-cols-7 divide-x divide-[var(--border)]">
+          <div className="grid grid-cols-7 divide-x divide-[var(--border)] select-none">
             {(dash.calendar_days || []).map((day) => {
               const isDropTarget = dragOverDay === day.date_iso
               return (
               <div
                 key={day.date_iso}
-                onClick={() => setSlotModalDay(day)}
-                onDragOver={(e) => { e.preventDefault(); e.dataTransfer.dropEffect = 'move'; if (dragOverDay !== day.date_iso) setDragOverDay(day.date_iso) }}
-                onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget)) setDragOverDay(null) }}
-                onDrop={(e) => { e.preventDefault(); handleDropOnDay(day) }}
+                data-drop-day={day.date_iso}
+                onClick={() => { if (!justDraggedRef.current) setSlotModalDay(day) }}
                 className={cn(
                   'group min-h-[124px] p-2.5 flex flex-col gap-1.5 transition-colors cursor-pointer',
                   day.is_today ? 'bg-[var(--surface)]' : 'bg-transparent hover:bg-[var(--surface-hover)]',
@@ -465,28 +528,24 @@ export function PlannerView({ onOpenNewVideo, onJumpToProducer, externalCsvDrop,
                     const isDone = it.status === 'done'
                     const dotTone = isDone ? 'ok' : it.status === 'in_progress' ? 'warn' : 'info'
                     const canDrag = it.kind === 'slot' || it.kind === 'producer'
-                    const isDraggingThis = dragPayload && dragPayload.id === it.id && dragPayload.type === it.kind
+                    const isDraggingThis =
+                      dragState?.payload && dragState.payload.id === it.id && dragState.payload.type === it.kind
                     return (
                       <div
                         key={`${it.kind}-${it.id}`}
-                        draggable={canDrag}
+                        onPointerDown={(e) => {
+                          if (canDrag) startPointerDrag(e, { type: it.kind, id: it.id, fromDay: day.date_iso, item: it })
+                        }}
                         onClick={(e) => {
                           e.stopPropagation()
+                          if (justDraggedRef.current) return
                           if (it.producer_project_id) onJumpToProducer(it.producer_project_id)
                         }}
-                        onDragStart={(e) => {
-                          if (!canDrag) return
-                          e.stopPropagation()
-                          e.dataTransfer.effectAllowed = 'move'
-                          try { e.dataTransfer.setData('text/plain', it.id) } catch {}
-                          setDragPayload({ type: it.kind, id: it.id, fromDay: day.date_iso, item: it })
-                        }}
-                        onDragEnd={() => { setDragPayload(null); setDragOverDay(null) }}
                         className={cn(
-                          'group/item rounded-[6px] border border-[var(--border)] bg-[var(--surface)] px-2 py-1.5 text-[11px] leading-snug transition-[border-color,opacity] hover:border-[var(--border-strong)]',
+                          'group/item rounded-[6px] border border-[var(--border)] bg-[var(--surface)] px-2 py-1.5 text-[11px] leading-snug transition-[border-color,opacity] hover:border-[var(--border-strong)] touch-none',
                           canDrag && 'cursor-grab active:cursor-grabbing',
                           isDone && 'opacity-65',
-                          isDraggingThis && 'opacity-35'
+                          isDraggingThis && 'opacity-30'
                         )}
                       >
                         <div className="flex items-center justify-between gap-1 mb-0.5">
@@ -649,14 +708,8 @@ export function PlannerView({ onOpenNewVideo, onJumpToProducer, externalCsvDrop,
                     return (
                       <div
                         key={idea.id || idx}
-                        draggable
-                        onDragStart={(e) => {
-                          e.dataTransfer.effectAllowed = 'copy'
-                          try { e.dataTransfer.setData('text/plain', idea.ticker || 'idea') } catch {}
-                          setDragPayload({ type: 'idea', id: idea.id || String(idx), fromDay: null, item: idea })
-                        }}
-                        onDragEnd={() => { setDragPayload(null); setDragOverDay(null) }}
-                        className="grid grid-cols-[88px_1fr_115px_85px_150px] items-center gap-4 px-6 py-3.5 hover:bg-[var(--surface-hover)] transition-colors cursor-grab active:cursor-grabbing"
+                        onPointerDown={(e) => startPointerDrag(e, { type: 'idea', id: idea.id || String(idx), fromDay: null, item: idea })}
+                        className="grid grid-cols-[88px_1fr_115px_85px_150px] items-center gap-4 px-6 py-3.5 hover:bg-[var(--surface-hover)] transition-colors cursor-grab active:cursor-grabbing select-none"
                       >
                         <div className="flex items-center gap-2 font-mono-ui text-[12px] font-semibold text-[var(--ink)]">
                           <StatusDot tone={tone} />
@@ -979,6 +1032,25 @@ export function PlannerView({ onOpenNewVideo, onJumpToProducer, externalCsvDrop,
           </div>
         </div>
       </Modal>
+
+      {/* Silky floating pointer-drag ghost card (zero WKWebView Cocoa drag involvement!) */}
+      {dragState && (
+        <div
+          className="fixed z-50 pointer-events-none rounded-[8px] border border-[var(--ink)] bg-[var(--surface)] px-3 py-2 text-[11.5px] max-w-[210px]"
+          style={{
+            left: dragState.x + 12,
+            top: dragState.y + 12,
+            boxShadow: 'var(--shadow-popover)',
+          }}
+        >
+          <div className="font-mono-ui text-[10px] font-semibold text-[var(--ink)]">
+            {dragState.payload.item?.ticker || 'VIDEO'}
+          </div>
+          <div className="text-[11px] text-[var(--ink-secondary)] truncate">
+            {dragState.payload.item?.title || ''}
+          </div>
+        </div>
+      )}
     </div>
   )
 }

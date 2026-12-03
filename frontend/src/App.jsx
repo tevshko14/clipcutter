@@ -85,53 +85,74 @@ export default function App() {
     navigate('roughcut', { action: 'openRoughcutJob', jobId })
   }, [navigate])
 
-  // Global pywebview native macOS Finder drag-and-drop handler
+  // Global pure-JS file-dragover prevention (zero Python IPC!) + non-blocking native drop handler
   useEffect(() => {
-    window.ccHandleNativeDrop = async (items, clientX, clientY) => {
-      if (!Array.isArray(items) || !items.length) return
-      const videoExts = ['.mp4', '.mkv', '.mov', '.webm', '.avi', '.ts', '.mts', '.flv', '.m4v', '.wmv']
-      const docExts = ['.pdf', '.txt', '.md', '.srt']
-      const imgExts = ['.png', '.jpg', '.jpeg', '.webp']
-
-      if (view === 'planner') {
-        const csvIt = items.find((it) => !it.is_dir && it.path.toLowerCase().endsWith('.csv'))
-        if (csvIt) { setPlannerCsvDrop(csvIt.path); return }
-        const briefIt = items.find((it) => !it.is_dir && docExts.some((e) => it.path.toLowerCase().endsWith(e)))
-        if (briefIt) { setPlannerBriefDrop(briefIt.path); return }
-        toast('Drop a YouTube .csv or Market Briefing (.pdf / .txt / .md)')
-        return
-      }
-
-      if (view === 'producer') {
-        const docIt = items.find((it) => !it.is_dir && docExts.some((e) => it.path.toLowerCase().endsWith(e)))
-        if (docIt) {
-          if (selectedProjectId) {
-            setProducerDropEvt({ kind: 'doc', path: docIt.path, ts: Date.now() })
-          } else {
-            const d = await api('POST', '/api/producer/extract-doc', { path: docIt.path })
-            if (d.text) openNewVideo('research', { text: d.text, filename: d.filename })
-          }
-          return
-        }
-        const imgIt = items.find((it) => !it.is_dir && imgExts.some((e) => it.path.toLowerCase().endsWith(e)))
-        if (imgIt && selectedProjectId) {
-          setProducerDropEvt({ kind: 'image', path: imgIt.path, ts: Date.now() })
-          return
-        }
-        const vidIt = items.find((it) => !it.is_dir && videoExts.some((e) => it.path.toLowerCase().endsWith(e)))
-        if (vidIt && selectedProjectId) {
-          setProducerDropEvt({ kind: 'video', path: vidIt.path, ts: Date.now() })
-          return
-        }
-        toast('Drop a script/research (.txt/.md/.pdf), thumbnail (.png/.jpg), or video (.mp4/.mov)')
-        return
-      }
-
-      if (LEGACY_VIEWS.has(view)) {
-        sendLegacy({ action: 'nativeDrop', items, clientX, clientY })
+    const onDragOver = (e) => {
+      if (e.dataTransfer?.types && Array.from(e.dataTransfer.types).includes('Files')) {
+        e.preventDefault()
+        e.dataTransfer.dropEffect = 'copy'
       }
     }
-    return () => { delete window.ccHandleNativeDrop }
+    const onDrop = (e) => {
+      if (e.dataTransfer?.types && Array.from(e.dataTransfer.types).includes('Files')) {
+        e.preventDefault()
+      }
+    }
+    window.addEventListener('dragover', onDragOver)
+    window.addEventListener('drop', onDrop)
+
+    window.ccHandleNativeDrop = (items, clientX, clientY) => {
+      if (!Array.isArray(items) || !items.length) return true
+      void (async () => {
+        const videoExts = ['.mp4', '.mkv', '.mov', '.webm', '.avi', '.ts', '.mts', '.flv', '.m4v', '.wmv']
+        const docExts = ['.pdf', '.txt', '.md', '.srt']
+        const imgExts = ['.png', '.jpg', '.jpeg', '.webp']
+
+        if (view === 'planner') {
+          const csvIt = items.find((it) => !it.is_dir && it.path.toLowerCase().endsWith('.csv'))
+          if (csvIt) { setPlannerCsvDrop(`${csvIt.path}::${Date.now()}`); return }
+          const briefIt = items.find((it) => !it.is_dir && docExts.some((e) => it.path.toLowerCase().endsWith(e)))
+          if (briefIt) { setPlannerBriefDrop(`${briefIt.path}::${Date.now()}`); return }
+          toast('Drop a YouTube .csv or Market Briefing (.pdf / .txt / .md)')
+          return
+        }
+
+        if (view === 'producer') {
+          const docIt = items.find((it) => !it.is_dir && docExts.some((e) => it.path.toLowerCase().endsWith(e)))
+          if (docIt) {
+            if (selectedProjectId) {
+              setProducerDropEvt({ kind: 'doc', path: docIt.path, ts: Date.now() })
+            } else {
+              const d = await api('POST', '/api/producer/extract-doc', { path: docIt.path })
+              if (d.text) openNewVideo('research', { text: d.text, filename: d.filename })
+            }
+            return
+          }
+          const imgIt = items.find((it) => !it.is_dir && imgExts.some((e) => it.path.toLowerCase().endsWith(e)))
+          if (imgIt && selectedProjectId) {
+            setProducerDropEvt({ kind: 'image', path: imgIt.path, ts: Date.now() })
+            return
+          }
+          const vidIt = items.find((it) => !it.is_dir && videoExts.some((e) => it.path.toLowerCase().endsWith(e)))
+          if (vidIt && selectedProjectId) {
+            setProducerDropEvt({ kind: 'video', path: vidIt.path, ts: Date.now() })
+            return
+          }
+          toast('Drop a script/research (.txt/.md/.pdf), thumbnail (.png/.jpg), or video (.mp4/.mov)')
+          return
+        }
+
+        if (LEGACY_VIEWS.has(view)) {
+          sendLegacy({ action: 'nativeDrop', items, clientX, clientY })
+        }
+      })()
+      return true
+    }
+    return () => {
+      window.removeEventListener('dragover', onDragOver)
+      window.removeEventListener('drop', onDrop)
+      delete window.ccHandleNativeDrop
+    }
   }, [view, selectedProjectId, openNewVideo, sendLegacy])
 
   // Check pending Open-With file on launch

@@ -4005,7 +4005,12 @@ def main():
     )
 
     def _bind_native_dnd():
-        """Enable full-path native Finder drag-and-drop for videos, Phase 3 folders, ZIPs, and scripts."""
+        """Enable non-blocking native Finder drag-and-drop for videos, folders, ZIPs, PDFs, CSVs, and images.
+
+        IMPORTANT: Never bind Python DOMEventHandler to dragenter/dragover (causes 60Hz IPC flooding
+        and WKWebView freezes) and never call window.evaluate_js synchronously inside _on_drop
+        (causes WebKit/Cocoa deadlock). Pure JS handles dragover; _on_drop dispatches off-thread.
+        """
         try:
             from webview.dom import DOMEventHandler, _dnd_state
 
@@ -4017,7 +4022,6 @@ def main():
                     if p:
                         p = p.rstrip("/") if len(p) > 1 else p
                         items.append({"path": p, "is_dir": os.path.isdir(p)})
-                # Fallback for dropped folders if pywebview filename-matching left them in _dnd_state['paths']
                 if not items and _dnd_state.get("paths"):
                     for _, raw_p in list(_dnd_state["paths"]):
                         p = str(raw_p or "").strip()
@@ -4029,13 +4033,15 @@ def main():
                     return
                 x = float(e.get("clientX", -1))
                 y = float(e.get("clientY", -1))
-                window.evaluate_js(
-                    f"window.ccHandleNativeDrop && window.ccHandleNativeDrop({json.dumps(items)}, {x}, {y})"
-                )
+                js_code = f"void (window.ccHandleNativeDrop && window.ccHandleNativeDrop({json.dumps(items)}, {x}, {y}))"
+                threading.Thread(
+                    target=lambda: window.evaluate_js(js_code),
+                    daemon=True,
+                ).start()
 
-            window.dom.document.events.dragenter += DOMEventHandler(lambda e: None, True, True)
-            window.dom.document.events.dragover += DOMEventHandler(lambda e: None, True, True)
-            window.dom.document.events.drop += DOMEventHandler(_on_drop, True, True)
+            # Register ONLY on `drop` with prevent_default=False, stop_propagation=False so
+            # _dnd_state['num_listeners'] > 0 without blocking WebKit or internal UI events.
+            window.dom.document.events.drop += DOMEventHandler(_on_drop, False, False)
         except Exception as exc:
             log.warning("Native drag-and-drop binding skipped: %s", exc)
 
