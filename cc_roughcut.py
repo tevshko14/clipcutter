@@ -44,9 +44,48 @@ STOPWORDS = {
     "has", "have", "had", "not", "no", "also", "then", "than", "here", "there",
     "what", "when", "which", "who", "how", "why", "all", "can", "will", "would",
     "could", "should", "do", "does", "did", "my", "our", "your", "their", "them",
-    "up", "out", "over", "more", "some", "these", "those", "one", "like", "right",
+    "up", "out", "over", "more", "some", "these", "those", "like", "right",
     "back", "today", "going", "got", "get", "getting", "okay", "ok", "let", "lets",
 }
+
+# Generic structural list/discourse frame words that shouldn't count as shared topic identity on their own
+_FRAME_WORDS = {
+    "number", "point", "thing", "things", "part", "step", "reason", "reasons",
+    "piece", "item", "component", "components", "factor", "factors", "way",
+    "ways", "section", "question", "example", "aspect", "element", "side",
+}
+
+_ORDINAL_MAP = {
+    "one": 1, "first": 1, "firstly": 1, "1": 1, "1st": 1,
+    "two": 2, "second": 2, "secondly": 2, "2": 2, "2nd": 2,
+    "three": 3, "third": 3, "thirdly": 3, "3": 3, "3rd": 3,
+    "four": 4, "fourth": 4, "fourthly": 4, "4": 4, "4th": 4,
+    "five": 5, "fifth": 5, "5": 5, "5th": 5,
+    "six": 6, "sixth": 6, "6": 6,
+    "seven": 7, "seventh": 7, "7": 7,
+    "eight": 8, "eighth": 8, "8": 8,
+    "nine": 9, "ninth": 9, "9": 9,
+    "ten": 10, "tenth": 10, "10": 10,
+}
+
+_NUMBER_WORDS = {
+    "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten",
+    "eleven", "twelve", "twenty", "thirty", "forty", "fifty", "hundred", "thousand", "million", "billion",
+    "first", "second", "third", "fourth", "fifth",
+}
+
+_CONTINUATION_OPENERS = (
+    "and number two", "and number three", "and number four", "and number five",
+    "number two", "number three", "number four", "number five",
+    "and second", "and third", "and fourth", "and finally", "and lastly",
+    "secondly", "thirdly", "fourthly", "finally", "lastly",
+    "on the other hand", "in contrast", "conversely", "meanwhile",
+    "however", "furthermore", "moreover", "in addition", "additionally",
+    "which means", "which is why", "because of that", "as a result",
+    "part two", "part three", "step two", "step three",
+    "point two", "point three", "reason two", "reason three",
+    "the second", "the third", "the fourth", "the next", "the other",
+)
 
 HALLUCINATIONS = {
     "thank you", "thanks", "thanks for watching", "thank you for watching",
@@ -537,6 +576,105 @@ def normalize_text(text: str) -> list[str]:
     return re.findall(r"[a-z0-9]+", t)
 
 
+def _semantic_tokens(tokens: list[str]) -> list[str]:
+    """Content words excluding generic list/discourse frame words ('number', 'point', 'thing', etc.)."""
+    return [t for t in tokens if t not in STOPWORDS and t not in _FRAME_WORDS and len(t) >= 2]
+
+
+def _semantic_overlap_stats(toks_a: list[str], toks_b: list[str]) -> tuple[int, float, float]:
+    """Return (fuzzy_shared_semantic_count, jaccard, min_side_coverage) between two token lists."""
+    sa = set(_semantic_tokens(toks_a))
+    sb = set(_semantic_tokens(toks_b))
+    if not sa or not sb:
+        return 0, 0.0, 0.0
+    shared = sum(1 for a in sa if any(_tok_sim(a, b) >= 0.78 for b in sb))
+    union = max(1, len(sa) + len(sb) - shared)
+    min_sz = max(1, min(len(sa), len(sb)))
+    return shared, shared / union, shared / min_sz
+
+
+def _is_sequential_continuation(u_txt: str, v_txt: str, gap_sec: float = 1.0) -> bool:
+    """True when v is clearly the next part of a multi-part statement/list rather than a retake of u.
+
+    Protects pairs like:
+      - "Number one is the earnings that company generates." -> "And number two is the multiple..."
+      - "First, revenue grew 30%." -> "Second, operating margins doubled."
+      - "Not in the next 5 years." -> "Probably not in the next 10 years."
+      - Clean punctuated sentence flowing straight (<0.65s) into "And/But/Which..." with novel content.
+    """
+    su = (u_txt or "").strip()
+    sv = (v_txt or "").strip()
+    if not su or not sv:
+        return False
+    # Never protect clearly aborted / mid-word cutoffs
+    if su.endswith(("-", "–", "—", "...", "…")):
+        return False
+    ut = normalize_text(su)
+    vt = normalize_text(sv)
+    if len(ut) < 4 or len(vt) < 4:
+        return False
+
+    _, sem_jacc, sem_cov = _semantic_overlap_stats(ut, vt)
+    # If the two deliveries share >=50% semantic Jaccard (or >=65% of the shorter one's semantic words),
+    # they're saying the same thing -> allow retake detection!
+    if sem_jacc >= 0.50 or sem_cov >= 0.68:
+        return False
+
+    # 1. Explicit ordinal progression in opening 5 tokens ("number one" -> "and number two", "first" -> "second")
+    ord_u = next((_ORDINAL_MAP[t] for t in ut[:5] if t in _ORDINAL_MAP), None)
+    ord_v = next((_ORDINAL_MAP[t] for t in vt[:5] if t in _ORDINAL_MAP), None)
+    if ord_u is not None and ord_v is not None and ord_v > ord_u and (ord_v - ord_u) <= 2:
+        return True
+
+    ul = " ".join(ut)
+    vl = " ".join(vt)
+
+    # 2. Classic paired rhetorical frames
+    if ("on one hand" in ul and "on the other hand" in vl) or ("not only" in ul and "but also" in vl):
+        return True
+
+    clean_u_end = su.endswith((".", "?", "!"))
+
+    # 3. Forward-continuation opener on Take 2 right after a clean complete Take 1
+    if clean_u_end and sem_jacc < 0.42:
+        if any(vl == op or vl.startswith(op + " ") for op in _CONTINUATION_OPENERS):
+            return True
+
+    # 4. Distinct numerical/year progression across two clean sentences ("5 years" -> "10 years", "2025" -> "2026")
+    #    Only fires when both have pure digits/years or matching quantitative units (never blocks "35%" vs "a third"!)
+    if clean_u_end and sem_jacc < 0.48:
+        dig_u = [t for t in ut if t.isdigit() or re.match(r"^\d+(\.\d+)?%?$", t)]
+        dig_v = [t for t in vt if t.isdigit() or re.match(r"^\d+(\.\d+)?%?$", t)]
+        if dig_u and dig_v and set(dig_u) != set(dig_v):
+            return True
+
+    # 5. Seamless flowing speech (<0.65s gap) from a complete sentence into a coordinating continuation with novel content
+    if clean_u_end and len(ut) >= 5 and gap_sec < 0.65 and sem_jacc < 0.30:
+        if vt[0] in ("and", "but", "so", "which", "because", "while", "whereas", "then", "plus"):
+            return True
+
+    return False
+
+
+def _same_script_clause_progression(u_toks: list[str], v_toks: list[str], s_toks: list[str]) -> bool:
+    """True if u cleanly covers an earlier clause of s_toks and v covers a later clause (not a restart)."""
+    sm1 = SequenceMatcher(None, u_toks, s_toks, autojunk=False).get_matching_blocks()
+    sm2 = SequenceMatcher(None, v_toks, s_toks, autojunk=False).get_matching_blocks()
+    p1 = [bl.b + k for bl in sm1 for k in range(bl.size) if s_toks[bl.b + k] not in STOPWORDS and s_toks[bl.b + k] not in _FRAME_WORDS]
+    p2 = [bl.b + k for bl in sm2 for k in range(bl.size) if s_toks[bl.b + k] not in STOPWORDS and s_toks[bl.b + k] not in _FRAME_WORDS]
+    if not p1 or not p2:
+        return False
+    # Compare unique token positions (ignoring a repeated topic noun like "earnings" appearing in both clauses)
+    u_sem = set(_semantic_tokens(u_toks))
+    v_sem = set(_semantic_tokens(v_toks))
+    p1_uniq = [idx for idx in p1 if s_toks[idx] in (u_sem - v_sem)] or p1
+    p2_uniq = [idx for idx in p2 if s_toks[idx] in (v_sem - u_sem)] or p2
+    med1 = sorted(p1_uniq)[len(p1_uniq) // 2]
+    med2 = sorted(p2_uniq)[len(p2_uniq) // 2]
+    _, sem_jacc, _ = _semantic_overlap_stats(u_toks, v_toks)
+    return (med2 >= med1 + 3) and (max(p1_uniq) <= min(p2_uniq) + 1) and sem_jacc < 0.35
+
+
 def _tok_sim(a: str, b: str) -> float:
     if a == b:
         return 1.0
@@ -1020,14 +1158,20 @@ def analyze_roughcut(
                     break
                 same_sent = (m1["sid"] <= m2["sid_end"] and m2["sid"] <= m1["sid_end"])
                 if same_sent:
-                    c1_set, c2_set = set(u["content"]), set(v["content"])
-                    fuzzy_shared = sum(1 for a in c1_set if any(_tok_sim(a, b) >= 0.72 for b in c2_set))
+                    # Never mark two halves of a multi-part statement/list ("Number one..." -> "And number two...") as retakes!
+                    if _is_sequential_continuation(u["text"], v["text"], dt):
+                        continue
+                    c1_set = set(_semantic_tokens(u["tokens"]))
+                    c2_set = set(_semantic_tokens(v["tokens"]))
+                    fuzzy_shared, sem_jacc, _ = _semantic_overlap_stats(u["tokens"], v["tokens"])
                     f_rep = fuzzy_shared / max(1, len(c1_set))
                     unique_u_c = len(c1_set - c2_set)
 
                     s_toks = script_sents[m1["sid"]]["tokens"]
                     if m1["sid_end"] > m1["sid"]:
                         s_toks = s_toks + script_sents[m1["sid_end"]]["tokens"]
+                    if _same_script_clause_progression(u["tokens"], v["tokens"], s_toks):
+                        continue
                     sm1 = SequenceMatcher(None, u["tokens"], s_toks, autojunk=False).get_matching_blocks()
                     sm2 = SequenceMatcher(None, v["tokens"], s_toks, autojunk=False).get_matching_blocks()
                     pos1 = [bl.b + k for bl in sm1 for k in range(bl.size) if s_toks[bl.b + k] not in STOPWORDS]
@@ -1038,8 +1182,8 @@ def analyze_roughcut(
                         tok_ov = max(0, min(p1_e, p2_e) - max(p1_s, p2_s))
                         u_span = max(1, p1_e - p1_s)
                         is_real_retake = (
-                            (f_rep >= 0.45 and (fuzzy_shared >= 2 or len(c1_set) <= 2))
-                            or (tok_ov >= 2 and tok_ov / u_span >= 0.55 and fuzzy_shared >= 2)
+                            (f_rep >= 0.45 and (fuzzy_shared >= 2 or len(c1_set) <= 2) and sem_jacc >= 0.25)
+                            or (tok_ov >= 2 and tok_ov / u_span >= 0.55 and fuzzy_shared >= 2 and sem_jacc >= 0.25)
                             or (len(u["tokens"]) <= 6 and p2_s <= p1_s + 1 and fuzzy_shared >= 1 and dt < 25)
                         )
                         if unique_u_c >= 3 and p2_s >= p1_e - 1 and f_rep < 0.45:
@@ -1077,9 +1221,11 @@ def analyze_roughcut(
                 else:
                     break
             pref_content = sum(1 for t in u["tokens"][:pref] if t not in STOPWORDS)
-            # Protect rhetorical numerical progressions ("not in the next 5 years" -> "not in the next 10 years")
-            nums_u = [t for t in u["tokens"] if any(ch.isdigit() for ch in t) or t in ("one","two","three","four","five","six","seven","eight","nine","ten","twenty","fifty","hundred")]
-            nums_v = [t for t in v["tokens"] if any(ch.isdigit() for ch in t) or t in ("one","two","three","four","five","six","seven","eight","nine","ten","twenty","fifty","hundred")]
+            # Protect multi-part statements, enumerations, and rhetorical numerical progressions
+            if _is_sequential_continuation(u["text"], v["text"], dt):
+                continue
+            nums_u = [t for t in u["tokens"] if any(ch.isdigit() for ch in t) or t in _NUMBER_WORDS]
+            nums_v = [t for t in v["tokens"] if any(ch.isdigit() for ch in t) or t in _NUMBER_WORDS]
             num_progression = bool(nums_u and nums_v and set(nums_u) != set(nums_v) and not ends_ellipsis and not ends_dangling and raw_txt.endswith((".", "?", "!")))
             is_list = num_progression or (
                 len(c1 - c2) >= 2 and len(c2 - c1) >= 2
@@ -2214,38 +2360,71 @@ def extract_prevet_data(
         return (lo / hi) >= 0.45
 
     def _ordered_word_overlap(txt_a: str, txt_b: str) -> tuple[int, int]:
-        """Return (ordered_matching_words, ordered_matching_content_words) between two spoken takes."""
+        """Return (ordered_matching_words, ordered_matching_semantic_words) between two spoken takes."""
         ta = normalize_text(txt_a)
         tb = normalize_text(txt_b)
         if not ta or not tb:
             return 0, 0
         sm = SequenceMatcher(None, ta, tb, autojunk=False)
         tot = 0
-        cont = 0
+        sem = 0
         for bl in sm.get_matching_blocks():
             for k in range(bl.size):
                 w = ta[bl.a + k]
                 tot += 1
-                if w not in STOPWORDS:
-                    cont += 1
-        return tot, cont
+                if w not in STOPWORDS and w not in _FRAME_WORDS and len(w) >= 2:
+                    sem += 1
+        return tot, sem
 
     def _shares_take_intent(cand_u_list: list[dict], ref_u_list: list[dict]) -> bool:
-        """True if cand is genuinely another take of ref (>=4 words in same order,
-        or >=3 words in order with >=2 content words, or same script sentence)."""
-        cand_txt = " ".join(u["text"] for u in cand_u_list)
-        ref_txt = " ".join(u["text"] for u in ref_u_list)
-        ord_w, ord_c = _ordered_word_overlap(cand_txt, ref_txt)
-        if ord_w >= 4 or (ord_w >= 3 and ord_c >= 2):
+        """True if cand is genuinely another take of ref (not a continuation / second half of a statement)."""
+        # Verify AI-flagged retake units aren't accidentally mislabeled as opening pre-roll if preceded by kept speech
+        if any((u.get("cut_reason") or "").startswith("AI retake") for u in cand_u_list):
             return True
-        # Same aligned script sentence with >=2 shared content words
+        cand_txt = " ".join(u["text"] for u in cand_u_list).strip()
+        ref_txt = " ".join(u["text"] for u in ref_u_list).strip()
+        # Chronological order for continuation check
+        c_start = float(cand_u_list[0]["start"])
+        r_start = float(ref_u_list[0]["start"])
+        if c_start <= r_start:
+            gap_s = max(0.0, r_start - float(cand_u_list[-1]["end"]))
+            if _is_sequential_continuation(cand_txt, ref_txt, gap_s):
+                return False
+        else:
+            gap_s = max(0.0, c_start - float(ref_u_list[-1]["end"]))
+            if _is_sequential_continuation(ref_txt, cand_txt, gap_s):
+                return False
+
+        ta = normalize_text(cand_txt)
+        tb = normalize_text(ref_txt)
+        ord_w, ord_sem = _ordered_word_overlap(cand_txt, ref_txt)
+        sem_shared, sem_jacc, sem_cov = _semantic_overlap_stats(ta, tb)
+
+        # 1. Strong ordered semantic overlap (never stopword-only matches!)
+        if ord_sem >= 3:
+            return True
+        if ord_sem >= 2 and (sem_jacc >= 0.28 or sem_cov >= 0.45):
+            return True
+
+        # 2. Matching opening clause (first 5 words share >=2 semantic words -> classic restarted sentence)
+        open_a = set(_semantic_tokens(ta[:5]))
+        open_b = set(_semantic_tokens(tb[:5]))
+        if open_a and open_b:
+            open_shared = sum(1 for a in open_a if any(_tok_sim(a, b) >= 0.80 for b in open_b))
+            if open_shared >= 2:
+                return True
+
+        # 3. Same aligned script sentence ONLY when semantic overlap confirms retake (not two clauses!)
         c_sids = {u.get("sid") for u in cand_u_list if u.get("sid") is not None}
         r_sids = {u.get("sid") for u in ref_u_list if u.get("sid") is not None}
         if c_sids and (c_sids & r_sids):
-            c_cw = {t for t in normalize_text(cand_txt) if t not in STOPWORDS}
-            r_cw = {t for t in normalize_text(ref_txt) if t not in STOPWORDS}
-            if len(c_cw & r_cw) >= 2:
+            if sem_shared >= 2 and (sem_jacc >= 0.28 or sem_cov >= 0.45):
                 return True
+
+        # 4. High overall semantic overlap (paraphrased retake with reordered words)
+        if sem_shared >= 3 and (sem_jacc >= 0.34 or sem_cov >= 0.55):
+            return True
+
         return False
 
     # 1. Dead Space Gaps (ONLY genuinely silent stretches >= min_sil between consecutive kept units — NEVER loud speech!)

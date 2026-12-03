@@ -2081,6 +2081,41 @@ def roughcut_process(job_id: str):
             min_silence_ms=int(settings["min_silence_ms"]),
         )
 
+        # Fast 1-shot AI Take Verifier: vetoes false-positive continuations ("Number one..." + "Number two...")
+        # and catches missed paraphrased off-script retakes! Runs automatically via agy/configured LLM unless disabled.
+        if cfg.get("smart_take_verify", True):
+            changed_v, v_note = llm_ed.verify_take_clusters_with_ai(
+                analysis["units"],
+                prevet_data,
+                provider=llm_prov,
+                api_key=cfg.get("llm_editor_api_key") or "",
+                model=cfg.get("llm_editor_model") or "",
+                progress_cb=lambda pct, msg: _roughcut_update(job_id, progress=pct, status_message=msg),
+            )
+            if changed_v:
+                timeline = rc.build_timeline(
+                    analysis["units"],
+                    audio_info["db"],
+                    analysis["energy_thresh_db"],
+                    info["duration"],
+                    fps_num=info["fps_num"],
+                    fps_den=info["fps_den"],
+                    pre_pad_ms=int(settings["pre_pad_ms"]),
+                    post_pad_ms=int(settings["post_pad_ms"]),
+                    min_silence_ms=int(settings["min_silence_ms"]),
+                    reorder_suggestions=analysis.get("reorder_suggestions"),
+                    reorder_to_script=bool(settings.get("reorder_to_script", False)),
+                )
+                prevet_data = rc.extract_prevet_data(
+                    analysis["units"],
+                    audio_info["db"],
+                    analysis,
+                    info["duration"],
+                    min_silence_ms=int(settings["min_silence_ms"]),
+                )
+                analysis["cut_engine"] = f"{analysis.get('cut_engine', 'heuristic-v4')} + {v_note}"
+                backend_used = f"{backend_used} + take-ai"
+
         _roughcut_update(
             job_id,
             status="ready",
@@ -2854,6 +2889,37 @@ def api_roughcut_reanalyze(job_id):
         float(video_info.get("duration") or 0.0),
         min_silence_ms=int(settings["min_silence_ms"]),
     )
+
+    if cfg.get("smart_take_verify", True):
+        changed_v, v_note = llm_ed.verify_take_clusters_with_ai(
+            analysis["units"],
+            prevet_data,
+            provider=llm_prov,
+            api_key=cfg.get("llm_editor_api_key") or "",
+            model=cfg.get("llm_editor_model") or "",
+        )
+        if changed_v:
+            timeline = rc.build_timeline(
+                analysis["units"],
+                audio_info["db"],
+                analysis["energy_thresh_db"],
+                float(video_info.get("duration") or 0.0),
+                fps_num=int(video_info.get("fps_num") or 30),
+                fps_den=int(video_info.get("fps_den") or 1),
+                pre_pad_ms=int(settings["pre_pad_ms"]),
+                post_pad_ms=int(settings["post_pad_ms"]),
+                min_silence_ms=int(settings["min_silence_ms"]),
+                reorder_suggestions=analysis.get("reorder_suggestions"),
+                reorder_to_script=bool(settings.get("reorder_to_script", False)),
+            )
+            prevet_data = rc.extract_prevet_data(
+                analysis["units"],
+                audio_info["db"],
+                analysis,
+                float(video_info.get("duration") or 0.0),
+                min_silence_ms=int(settings["min_silence_ms"]),
+            )
+            analysis["cut_engine"] = f"{analysis.get('cut_engine', 'heuristic-v4')} + {v_note}"
 
     _roughcut_update(
         job_id,

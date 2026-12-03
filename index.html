@@ -3991,7 +3991,8 @@
           <div>
             <label>Cut engine</label>
             <select id="settingsLlmProvider">
-              <option value="off">Heuristic v4 (Instant · $0)</option>
+              <option value="off">Heuristic v4 + Smart Take AI (Default · $0)</option>
+              <option value="agy">Antigravity CLI (Full AI Editorial · $0)</option>
               <option value="gemini">Gemini 2.5 Flash (~5s · ~$0.01/vid)</option>
               <option value="openai">OpenAI GPT-4.1 mini (~6s · ~$0.01/vid)</option>
               <option value="anthropic">Claude Haiku 4.5 (~6s · ~$0.02/vid)</option>
@@ -7431,11 +7432,16 @@ function pvRenderStep2() {
       <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;padding-top:10px;border-top:1px solid var(--border);">
         <div style="display:flex;gap:8px;flex-wrap:wrap;">
           <button class="btn-ghost btn-sm" onclick="pvDropAllAndNext()" style="flex:0 0 auto;">Drop All Takes</button>
-          <button class="btn-ghost btn-sm" onclick="pvSendToV2AndNext()" style="flex:0 0 auto;border-color:rgba(245,166,35,0.4);color:#f5b942;">Not Sure &rarr; Send to Resolve V2</button>
+          <button class="btn-ghost btn-sm" onclick="pvSendToV2AndNext()" style="flex:0 0 auto;border-color:rgba(245,166,35,0.4);color:var(--yellow);">Not Sure &rarr; Send to Resolve V2</button>
         </div>
-        <button class="btn-primary" id="pvConfirmTakeBtn" onclick="pvConfirmTakeAndNext()" style="flex:0 0 auto;padding:9px 20px;font-size:13px;">
-          ${primaryLabel}
-        </button>
+        <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+          <button class="btn-ghost btn-sm" id="pvKeepAllBtn" onclick="pvKeepAllAndNext()" style="flex:0 0 auto;border-color:var(--green-border);color:var(--green);" title="Not a retake — keep all clips in order and continue (Shortcut: B)">
+            ${card.takes.length === 2 ? 'Keep Both (Not a Retake)' : `Keep All ${card.takes.length} (Not a Retake)`}
+          </button>
+          <button class="btn-primary" id="pvConfirmTakeBtn" onclick="pvConfirmTakeAndNext()" style="flex:0 0 auto;padding:9px 20px;font-size:13px;">
+            ${primaryLabel}
+          </button>
+        </div>
       </div>
     </div>`;
 }
@@ -7501,7 +7507,7 @@ function pvUpdateStep2UI() {
           <div class="pv-take-tab ${activeTab === idx ? 'previewing' : ''} ${t.checked ? 'checked' : ''}" onclick="pvSelectTakeTab(${idx}, true)">
             <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;">
               <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
-                <span style="font-size:12.5px;font-weight:600;color:${activeTab === idx ? 'var(--text)' : '#cfd6e3'};">${esc(t.label)}</span>
+                <span style="font-size:12.5px;font-weight:600;color:${activeTab === idx ? 'var(--text)' : 'var(--text-dim)'};">${esc(t.label)}</span>
                 <span style="font-family:var(--mono);font-size:10.5px;color:var(--text-dimmer);">${Number(t.dur).toFixed(1)}s</span>
               </div>
               <button class="pv-tab-check ${t.checked ? 'on' : ''}" onclick="pvToggleTakeCheck(${idx}, event)" title="Multi-select: keep ${esc(t.label)}">${t.checked ? '&#10003;' : ''}</button>
@@ -7637,6 +7643,14 @@ function pvConfirmTakeAndNext() {
     ? checked.map(t => t.id)
     : [card.takes[card.active_tab ?? (card.takes.length - 1)].id];
   pvSaveCardAndAdvance(chosenIds, false);
+}
+
+function pvKeepAllAndNext() {
+  const pv = rcCurrentJob && rcCurrentJob.prevet;
+  const card = pv && (pv.take_clusters || [])[pvStackIdx];
+  if (!card) return;
+  const allIds = (card.takes || []).map(t => t.id);
+  pvSaveCardAndAdvance(allIds, false);
 }
 
 function pvDropAllAndNext() {
@@ -7855,6 +7869,9 @@ document.addEventListener('keydown', (e) => {
         const idx = Number(e.key) - 1;
         const card = (rcCurrentJob.prevet?.take_clusters || [])[pvStackIdx];
         if (card && card.takes[idx]) { e.preventDefault(); pvSelectTakeTab(idx, true); }
+      } else if (e.key === 'b' || e.key === 'B') {
+        e.preventDefault();
+        pvKeepAllAndNext();
       } else if (e.key === 'Enter') {
         e.preventDefault();
         pvConfirmTakeAndNext();
