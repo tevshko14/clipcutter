@@ -1,8 +1,10 @@
 import React, { useState, useRef, useMemo } from 'react'
 import {
   Archive,
+  Calendar as CalendarIcon,
   Check,
   CheckCircle2,
+  ChevronDown,
   FolderOpen,
   HardDrive,
   Plus,
@@ -10,40 +12,26 @@ import {
   Scissors,
   Search,
   Sparkles,
-  Tag as TagIcon,
   Trash2,
 } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { Button, Input, Select, Tag } from '@/components/ui/primitives'
+import {
+  ALL_STAGE_OPTIONS,
+  KANBAN_ACTIVE_STAGES,
+  formatPrettyDate,
+  getPreprodProgress,
+  getStageMeta,
+  isPostRecordStage,
+  stageDisplayLabel,
+  stagePillStyle,
+  stageShortLabel,
+} from '@/lib/stages'
 
-export const KANBAN_ACTIVE_STAGES = [
-  { id: 'idea', label: '1. Idea', accent: 'bg-amber-500' },
-  { id: 'scripting', label: '2. Scripting', accent: 'bg-sky-500' },
-  { id: 'ready_to_record', label: '3. Ready to Record', accent: 'bg-emerald-500' },
-  { id: 'editing', label: '4. Editing', accent: 'bg-violet-500' },
-  { id: 'packaging', label: '5. Packaging', accent: 'bg-amber-400' },
-]
-
-export const ALL_STAGE_OPTIONS = [
-  { id: 'idea', label: '1. Idea' },
-  { id: 'scripting', label: '2. Scripting' },
-  { id: 'ready_to_record', label: '3. Ready to Record' },
-  { id: 'editing', label: '4. Editing' },
-  { id: 'packaging', label: '5. Packaging' },
-  { id: 'published', label: '6. Published' },
-  { id: 'archived', label: 'Archived' },
-]
+export { ALL_STAGE_OPTIONS, KANBAN_ACTIVE_STAGES, stageDisplayLabel }
 
 export function stageBadgeTone(stage) {
-  if (stage === 'published' || stage === 'ready_to_record') return 'ok'
-  if (stage === 'editing' || stage === 'scripting') return 'info'
-  if (stage === 'packaging' || stage === 'idea') return 'warn'
-  return 'default'
-}
-
-export function stageDisplayLabel(stage) {
-  const f = ALL_STAGE_OPTIONS.find((s) => s.id === stage)
-  return f ? f.label : stage || 'Idea'
+  return getStageMeta(stage).tone
 }
 
 export function KanbanBoard({
@@ -143,10 +131,13 @@ export function KanbanBoard({
   }
 
   function renderCard(p) {
-    const done = p.checklist_done || 0
-    const tot = p.checklist_total || 7
-    const pct = Math.round((done / Math.max(1, tot)) * 100)
-    const isClosed = p.stage === 'published' || p.stage === 'archived'
+    const st = p.stage || 'idea'
+    const meta = getStageMeta(st)
+    const pre = getPreprodProgress(p)
+    const prePct = Math.round((pre.done / pre.total) * 100)
+    const postRecord = isPostRecordStage(st)
+    const prettyDate = formatPrettyDate(p.target_date)
+    const isClosed = st === 'published' || st === 'archived'
     const hasBigCache = isClosed && (p.cache_bytes || 0) > 250 * 1024 * 1024
 
     return (
@@ -160,26 +151,35 @@ export function KanbanBoard({
         )}
       >
         <div className="flex items-center justify-between gap-1.5 flex-wrap min-w-0">
-          <div className="flex items-center gap-1.5 min-w-0">
+          <div className="flex items-center gap-1.5 min-w-0 flex-wrap">
             <span className="font-mono-ui text-[10.5px] font-semibold px-1.5 py-0.5 rounded bg-[var(--surface-subtle)] border border-[var(--border)] text-[var(--ink)]">
               {p.ticker || 'VIDEO'}
             </span>
-            {p.target_date && (
-              <span className="font-mono-ui text-[10px] text-[var(--ink-muted)]">{p.target_date.slice(5)}</span>
+            {prettyDate && (
+              <span className="inline-flex items-center gap-1 rounded-full bg-[var(--surface-subtle)] border border-[var(--border)] px-2 py-0.5 text-[10px] font-medium text-[var(--ink-secondary)]">
+                <CalendarIcon className="h-2.5 w-2.5 opacity-75 shrink-0" />
+                {prettyDate}
+              </span>
             )}
           </div>
-          <div className="flex items-center gap-1">
-            <select
-              value={p.stage || 'idea'}
-              onChange={(e) => { e.stopPropagation(); onChangeStage?.(p.id, e.target.value) }}
-              onClick={(e) => e.stopPropagation()}
-              className="h-5 rounded border border-[var(--border)] bg-[var(--surface-subtle)] px-1 text-[10px] text-[var(--ink-secondary)] cursor-pointer focus:outline-none"
-              title="Move stage"
-            >
-              {ALL_STAGE_OPTIONS.map((o) => (
-                <option key={o.id} value={o.id}>{o.label}</option>
-              ))}
-            </select>
+          <div className="flex items-center gap-1 shrink-0">
+            <div className="relative">
+              <select
+                value={st}
+                onChange={(e) => { e.stopPropagation(); onChangeStage?.(p.id, e.target.value) }}
+                onClick={(e) => e.stopPropagation()}
+                className={cn(
+                  'appearance-none h-[22px] rounded-full border pl-2 pr-5 text-[10px] font-semibold cursor-pointer focus:outline-none',
+                  stagePillStyle(st)
+                )}
+                title="Move stage"
+              >
+                {ALL_STAGE_OPTIONS.map((o) => (
+                  <option key={o.id} value={o.id}>{stageShortLabel(o.id)}</option>
+                ))}
+              </select>
+              <ChevronDown className="pointer-events-none absolute right-1.5 top-1/2 -translate-y-1/2 h-2.5 w-2.5 opacity-75" />
+            </div>
             <button
               type="button"
               onClick={(e) => { e.stopPropagation(); onDeleteProject?.(p.id) }}
@@ -195,19 +195,34 @@ export function KanbanBoard({
           {p.title || p.ticker || 'Untitled Video'}
         </div>
 
-        {/* Checklist Progress Bar */}
-        <div className="space-y-1">
-          <div className="flex items-center justify-between text-[10px] font-mono-ui text-[var(--ink-muted)]">
-            <span>Checklist {done}/{tot}</span>
-            <span>{pct}%</span>
+        {/* Pre-Prod Checklist Bar (Idea -> Ready to Record) OR Post-Record Pipeline Status */}
+        {postRecord ? (
+          <div className="flex items-center justify-between gap-2 text-[10.5px] text-[var(--ink-secondary)]">
+            <span className="inline-flex items-center gap-1.5">
+              <span className={cn('h-1.5 w-1.5 rounded-full', meta.dot)} />
+              {st === 'editing'
+                ? 'In Rough Cut Studio'
+                : st === 'packaging'
+                  ? 'Title Lab & Packaging'
+                  : st === 'published'
+                    ? 'Published on YouTube'
+                    : 'Archived'}
+            </span>
           </div>
-          <div className="h-1.5 w-full rounded-full bg-[var(--surface-subtle)] overflow-hidden">
-            <div
-              className={cn('h-full rounded-full transition-all', pct >= 100 ? 'bg-emerald-500' : 'bg-amber-500')}
-              style={{ width: `${pct}%` }}
-            />
+        ) : (
+          <div className="space-y-1">
+            <div className="flex items-center justify-between text-[10px] font-mono-ui text-[var(--ink-muted)]">
+              <span>Pre-Prod {pre.done}/{pre.total}</span>
+              <span>{pre.done >= pre.total ? 'Ready to Record' : `${prePct}%`}</span>
+            </div>
+            <div className="h-1.5 w-full rounded-full bg-[var(--surface-subtle)] overflow-hidden">
+              <div
+                className={cn('h-full rounded-full transition-all', pre.done >= pre.total ? 'bg-amber-500' : meta.bar)}
+                style={{ width: `${prePct}%` }}
+              />
+            </div>
           </div>
-        </div>
+        )}
 
         {/* Tags & Quick Metadata */}
         {((p.tags || []).length > 0 || p.script_stats?.word_count || p.visuals_summary?.rendered_count) && (
@@ -338,7 +353,7 @@ export function KanbanBoard({
               >
                 <div className="px-3 py-2.5 border-b border-[var(--border)] flex items-center justify-between gap-2">
                   <div className="flex items-center gap-2 min-w-0">
-                    <span className={cn('h-2 w-2 rounded-full shrink-0', col.accent)} />
+                    <span className={cn('h-2 w-2 rounded-full shrink-0', col.dot)} />
                     <span className="text-[12px] font-semibold text-[var(--ink)] truncate">{col.label}</span>
                   </div>
                   <span className="font-mono-ui text-[11px] text-[var(--ink-muted)]">

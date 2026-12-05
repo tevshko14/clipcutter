@@ -16,7 +16,7 @@ const MODES = [
 
 const MODE_COPY = {
   card: {
-    desc: 'Create a placeholder card on your Calendar & Board with a 7-stage checklist. Upload/link ChatGPT docs & folders or trigger ClipCutter AI only on the stages you want.',
+    desc: 'Create a placeholder card on your Calendar & Board with a Pre-Production checklist (Idea → Ready to Record) and 1-click Rough Cut / Title Lab handoff.',
     placeholder: 'Optional working notes, thesis, or ChatGPT link — saved as plain notes (does NOT trigger an LLM)…',
     cta: 'Create Card',
   },
@@ -291,7 +291,7 @@ export function NewVideoModal({ open, onOpenChange, initialMode = 'card', initia
 
             <div className="flex items-center justify-between gap-2 pt-2.5 border-t border-[var(--border)] flex-wrap">
               <span className="text-[11.5px] text-[var(--ink-muted)]">
-                Opens the 7-stage Checklist where you can upload/link ChatGPT docs or generate in ClipCutter.
+                Opens the Pre-Production checklist (Brief, Script, Slides) + Rough Cut &amp; Title Lab handoff.
               </span>
               <div className="flex items-center gap-2 ml-auto">
                 <Button variant="ghost" size="sm" onClick={() => onOpenChange(false)}>

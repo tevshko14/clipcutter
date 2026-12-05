@@ -1,6 +1,7 @@
 import React, { useState, useRef, useMemo } from 'react'
 import {
   Archive,
+  Calendar as CalendarIcon,
   Check,
   ChevronDown,
   ChevronLeft,
@@ -13,8 +14,16 @@ import {
   Trash2,
 } from 'lucide-react'
 import { cn } from '@/lib/utils'
-import { Button, Input, Select, StatusDot, Tag } from '@/components/ui/primitives'
-import { ALL_STAGE_OPTIONS } from '@/components/KanbanBoard'
+import { Button, Input, Select, StatusDot } from '@/components/ui/primitives'
+import {
+  ALL_STAGE_OPTIONS,
+  formatPrettyDate,
+  getPreprodProgress,
+  getStageMeta,
+  isPostRecordStage,
+  stagePillStyle,
+  stageShortLabel,
+} from '@/lib/stages'
 
 const PRIME_WEEKDAYS = new Set([2, 4, 6, 0]) // Tue, Thu, Sat, Sun (JS getDay(): 0=Sun..6=Sat)
 const DAY_NAMES = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
@@ -47,38 +56,6 @@ function buildWeekDays(weekOffset = 0) {
   }
   const label = `${days[0].monthShort} ${days[0].dayNum} – ${days[6].monthShort} ${days[6].dayNum}, ${mon.getFullYear()}`
   return { days, label, todayIso }
-}
-
-function stagePillStyle(stage) {
-  switch (stage) {
-    case 'idea':
-      return 'border-amber-500/40 bg-amber-500/12 text-amber-700 dark:text-amber-300'
-    case 'scripting':
-      return 'border-sky-500/40 bg-sky-500/12 text-sky-700 dark:text-sky-300'
-    case 'ready_to_record':
-      return 'border-emerald-500/40 bg-emerald-500/12 text-emerald-700 dark:text-emerald-300'
-    case 'editing':
-      return 'border-violet-500/40 bg-violet-500/12 text-violet-700 dark:text-violet-300'
-    case 'packaging':
-      return 'border-amber-400/50 bg-amber-400/15 text-amber-800 dark:text-amber-200'
-    case 'published':
-      return 'border-emerald-500/45 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
-    default:
-      return 'border-[var(--border)] bg-[var(--surface-subtle)] text-[var(--ink-muted)]'
-  }
-}
-
-function stageShortLabel(stage) {
-  const map = {
-    idea: 'Idea',
-    scripting: 'Scripting',
-    ready_to_record: 'Record',
-    editing: 'Editing',
-    packaging: 'Packaging',
-    published: 'Published',
-    archived: 'Archived',
-  }
-  return map[stage] || 'Idea'
 }
 
 function fmtNum(n) {
@@ -234,11 +211,13 @@ export function WeeklyCalendarView({
       ? Math.round(((pm.recent_median_views - pm.channel_median_views) / pm.channel_median_views) * 100)
       : 0
 
-  function renderCalendarCard(p) {
-    const done = p.checklist_done || 0
-    const tot = p.checklist_total || 7
-    const pct = Math.round((done / Math.max(1, tot)) * 100)
+  function renderCalendarCard(p, showPrettyDate = false) {
     const st = p.stage || 'idea'
+    const meta = getStageMeta(st)
+    const pre = getPreprodProgress(p)
+    const prePct = Math.round((pre.done / pre.total) * 100)
+    const postRecord = isPostRecordStage(st)
+    const prettyDate = showPrettyDate ? formatPrettyDate(p.target_date) : ''
 
     return (
       <div
@@ -266,7 +245,7 @@ export function WeeklyCalendarView({
           </button>
         </div>
 
-        {/* Row 2: Dedicated Stage Tag Pill (never overflows or collides with ticker!) */}
+        {/* Row 2: Dedicated Stage Tag Pill (6 distinct semantic colors) */}
         <div className="relative w-full min-w-0">
           <select
             value={st}
@@ -290,17 +269,42 @@ export function WeeklyCalendarView({
           {p.title || p.ticker || 'Untitled Video'}
         </div>
 
-        {/* Row 4: Checklist progress bar + Tags */}
-        <div className="space-y-1 min-w-0">
-          <div className="flex items-center gap-1.5 min-w-0">
-            <div className="h-1 flex-1 min-w-0 rounded-full bg-[var(--surface-subtle)] overflow-hidden">
-              <div
-                className={cn('h-full rounded-full', pct >= 100 ? 'bg-emerald-500' : 'bg-amber-500')}
-                style={{ width: `${pct}%` }}
-              />
-            </div>
-            <span className="font-mono-ui text-[9.5px] text-[var(--ink-muted)] shrink-0">{done}/{tot}</span>
+        {/* Optional Pretty Date Pill (shown in Unscheduled/list contexts) */}
+        {prettyDate && (
+          <div className="inline-flex items-center gap-1 text-[10px] text-[var(--ink-muted)]">
+            <CalendarIcon className="h-2.5 w-2.5 shrink-0" />
+            <span className="truncate">{prettyDate}</span>
           </div>
+        )}
+
+        {/* Row 4: Pre-Prod Progress (0/3..3/3) OR Post-Record Flow Milestone + Tags */}
+        <div className="space-y-1 min-w-0">
+          {postRecord ? (
+            <div className="flex items-center gap-1.5 min-w-0">
+              <span className={cn('h-1.5 w-1.5 rounded-full shrink-0', meta.dot)} />
+              <span className="text-[10px] text-[var(--ink-muted)] truncate">
+                {st === 'editing'
+                  ? 'Rough Cut flow'
+                  : st === 'packaging'
+                    ? 'Title Lab & Publish'
+                    : st === 'published'
+                      ? 'Published ✓'
+                      : 'Archived'}
+              </span>
+            </div>
+          ) : (
+            <div className="flex items-center gap-1.5 min-w-0" title={`Pre-Production checklist: ${pre.done}/${pre.total} (Brief, Script, Slides)`}>
+              <div className="h-1 flex-1 min-w-0 rounded-full bg-[var(--surface-subtle)] overflow-hidden">
+                <div
+                  className={cn('h-full rounded-full transition-all', pre.done >= pre.total ? 'bg-amber-500' : meta.bar)}
+                  style={{ width: `${prePct}%` }}
+                />
+              </div>
+              <span className="font-mono-ui text-[9.5px] text-[var(--ink-muted)] shrink-0">
+                {pre.done}/{pre.total}
+              </span>
+            </div>
+          )}
           {(p.tags || []).length > 0 && (
             <div className="flex flex-wrap gap-1 min-w-0">
               {(p.tags || []).slice(0, 2).map((t) => (
@@ -449,7 +453,9 @@ export function WeeklyCalendarView({
                     <span className={cn('text-[11.5px] font-semibold', d.isToday ? 'text-amber-500' : 'text-[var(--ink)]')}>
                       {d.dayName}
                     </span>
-                    <span className="font-mono-ui text-[10.5px] text-[var(--ink-muted)]">{d.dayNum}</span>
+                    <span className="text-[10.5px] text-[var(--ink-muted)] truncate">
+                      {d.monthShort} {d.dayNum}
+                    </span>
                     {d.isPrime && (
                       <span className="text-[10px] text-amber-500 shrink-0" title="Prime Tentpole Release Day (+106% lift)">★</span>
                     )}
@@ -534,7 +540,7 @@ export function WeeklyCalendarView({
             </div>
           ) : (
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-5 gap-2.5">
-              {unscheduledActive.map((p) => renderCalendarCard(p))}
+              {unscheduledActive.map((p) => renderCalendarCard(p, true))}
 
               {unlinkedRoughcuts.map((rc) => (
                 <div

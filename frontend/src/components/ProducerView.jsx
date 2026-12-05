@@ -4,6 +4,7 @@ import {
   ArrowRight,
   Calendar,
   Check,
+  ChevronDown,
   Copy,
   FileText,
   FolderOpen,
@@ -30,6 +31,7 @@ import { Button, Input, Select, StatusDot, Tag, Textarea, ToggleSwitch } from '@
 import { ThumbnailLab } from '@/components/ThumbnailLab'
 import { TitleLabView } from '@/components/TitleLabView'
 import { ALL_STAGE_OPTIONS, KanbanBoard, stageDisplayLabel } from '@/components/KanbanBoard'
+import { formatPrettyDate, stageSelectStyle } from '@/lib/stages'
 import { WeeklyCalendarView } from '@/components/WeeklyCalendarView'
 import { PlannerView } from '@/components/PlannerView'
 import { StageChecklistBar } from '@/components/StageChecklistBar'
@@ -59,6 +61,8 @@ export function ProducerView({
   onSelectProjectId,
   onOpenNewVideo,
   onOpenRoughcutJob,
+  onOpenRoughcutStudio,
+  onOpenTitleLab,
   onProjectsChange,
   externalDropEvent,
   externalCsvDrop,
@@ -969,23 +973,37 @@ export function ProducerView({
                   {current.ticker || 'VIDEO'}
                 </span>
                 <span className="text-[13.5px] font-medium text-[var(--ink)] truncate max-w-[300px]">{current.title || 'Untitled Video'}</span>
-                <Select
-                  value={current.stage || 'idea'}
-                  onChange={(e) => handleChangeStage(current.id, e.target.value)}
-                  className="h-7 text-[11.5px] font-medium"
-                  title="Change video stage"
+                <div className="relative inline-flex items-center">
+                  <select
+                    value={current.stage || 'idea'}
+                    onChange={(e) => handleChangeStage(current.id, e.target.value)}
+                    className={cn(
+                      'appearance-none h-7 rounded-full border pl-2.5 pr-6 text-[11.5px] font-semibold cursor-pointer focus:outline-none',
+                      stageSelectStyle(current.stage)
+                    )}
+                    title="Change video stage"
+                  >
+                    {ALL_STAGE_OPTIONS.map((o) => (
+                      <option key={o.id} value={o.id}>{o.label}</option>
+                    ))}
+                  </select>
+                  <ChevronDown className="pointer-events-none absolute right-2 h-3 w-3 opacity-75" />
+                </div>
+                <label
+                  title="Scheduled publish date on Studio Calendar (click to change)"
+                  className="relative inline-flex items-center gap-1.5 h-7 rounded-full border border-[var(--border)] bg-[var(--surface-subtle)] px-2.5 text-[11.5px] font-medium text-[var(--ink-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--ink)] cursor-pointer transition-colors"
                 >
-                  {ALL_STAGE_OPTIONS.map((o) => (
-                    <option key={o.id} value={o.id}>{o.label}</option>
-                  ))}
-                </Select>
-                <input
-                  type="date"
-                  value={(current.target_date || '').slice(0, 10)}
-                  onChange={(e) => handleChangeDate(current.id, e.target.value)}
-                  title="Scheduled publish date on Studio Calendar"
-                  className="h-7 rounded-[6px] border border-[var(--border)] bg-[var(--surface-subtle)] px-2 font-mono-ui text-[11px] text-[var(--ink-secondary)] cursor-pointer"
-                />
+                  <Calendar className="h-3 w-3 shrink-0 opacity-75" />
+                  <span className="whitespace-nowrap">
+                    {formatPrettyDate(current.target_date) || 'Set Date'}
+                  </span>
+                  <input
+                    type="date"
+                    value={(current.target_date || '').slice(0, 10)}
+                    onChange={(e) => handleChangeDate(current.id, e.target.value)}
+                    className="absolute inset-0 opacity-0 cursor-pointer w-full h-full"
+                  />
+                </label>
               </div>
 
               <div className="flex items-center gap-2 shrink-0 flex-wrap">
@@ -1157,7 +1175,7 @@ export function ProducerView({
                     </div>
                   </div>
 
-                  {/* Full 7-Stage Deliverable Checklist (Upload/Link OR Generate in ClipCutter) */}
+                  {/* Pre-Production Checklist (Idea -> Ready to Record) + Post-Record Studio Pipeline */}
                   <StageChecklistBar
                     project={current}
                     onProjectUpdated={(nextProj) => {
@@ -1167,6 +1185,9 @@ export function ProducerView({
                     }}
                     onJumpStep={(targetStep) => setStep(targetStep)}
                     onMarkPublished={() => handleChangeStage(current.id, 'published')}
+                    onOpenRoughcutStudio={onOpenRoughcutStudio}
+                    onOpenRoughcutJob={onOpenRoughcutJob}
+                    onOpenTitleLab={onOpenTitleLab}
                   />
                 </div>
               )}

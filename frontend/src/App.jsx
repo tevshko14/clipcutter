@@ -279,6 +279,8 @@ export default function App() {
               onSelectProjectId={(pid) => { setSelectedProjectId(pid); setStepHint(null) }}
               onOpenNewVideo={openNewVideo}
               onOpenRoughcutJob={openRoughcutJob}
+              onOpenRoughcutStudio={() => navigate('roughcut')}
+              onOpenTitleLab={() => navigate('titlelab')}
               onProjectsChange={setProjects}
               externalDropEvent={producerDropEvt}
               externalCsvDrop={plannerCsvDrop}

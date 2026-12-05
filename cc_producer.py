@@ -695,6 +695,9 @@ def _serialize_project(row: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]
     p["checklist"] = checklist
     p["checklist_done"] = sum(1 for v in checklist.values() if v.get("done"))
     p["checklist_total"] = len(pipe.CHECKLIST_SPEC)
+    preprod_keys = ("research", "script", "visuals")
+    p["preprod_done"] = sum(1 for k in preprod_keys if checklist.get(k, {}).get("done"))
+    p["preprod_total"] = len(preprod_keys)
     p["target_date"] = (p.get("target_date") or "").strip()
     p["busy"] = bool(p.get("busy"))
     p["pdf_dark"] = bool(p.get("pdf_dark"))
