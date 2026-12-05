@@ -7792,8 +7792,12 @@ function _pvMotionSummaryText(c) {
 function pvRenderStep3Motion() {
   const pv = rcCurrentJob.prevet || {};
   const clusters = pv.take_clusters || [];
-  const motion = rcCurrentJob.motion || { cues: [], density: 'high', music_mode: 'hook_only', music_track: '01_Royal_Ambient_Piano.wav', director_used: '' };
+  const motion = rcCurrentJob.motion || { cues: [], phase3_items: [], phase3_modes: {}, density: 'high', music_mode: 'hook_only', music_track: '01_Royal_Ambient_Piano.wav', director_used: '' };
   const cues = motion.cues || [];
+  const p3Items = motion.phase3_items || [];
+  const p3FrameCnt = p3Items.filter(it => it.mode === 'frame_gold').length;
+  const p3UpgradeCnt = p3Items.filter(it => it.mode === 'upgrade_motion').length;
+  const p3RawCnt = p3Items.filter(it => it.mode === 'keep_raw').length;
   const tracks = rcCurrentJob.music_tracks || [];
   const enCues = cues.filter(c => c.enabled);
   const renCues = enCues.filter(c => c.status === 'rendered');
@@ -7906,11 +7910,63 @@ function pvRenderStep3Motion() {
       ${previewCue ? `
         <div class="pv-panel" style="display:flex;flex-direction:column;gap:8px;border-color:rgba(227,173,91,0.45);">
           <div style="display:flex;justify-content:space-between;align-items:center;">
-            <div style="font-size:12.5px;font-weight:600;color:#F3CC7E;">Preview: ${esc(previewCue.label)} <span style="font-family:var(--mono);font-size:11px;color:var(--text-dim);">(${rcFmtTime(previewCue.start_sec)} · ${previewCue.duration_sec}s · ${previewCue.transparent ? 'Alpha Overlay' : 'Full Card'})</span></div>
+            <div style="font-size:12.5px;font-weight:600;color:#F3CC7E;">Preview: ${esc(previewCue.label)} <span style="font-family:var(--mono);font-size:11px;color:var(--text-dim);">(${rcFmtTime(previewCue.start_sec)} · ${previewCue.duration_sec}s · ${previewCue.transparent ? 'Alpha Overlay' : (previewCue.template === 'media_showcase' ? 'Royal Gold Exhibit' : 'Full Card')})</span></div>
             <button class="btn-ghost btn-sm" onclick="pvMotionPreviewCueId=null;pvRenderStage();" style="flex:0 0 auto;">Close Preview</button>
           </div>
           <video controls autoplay loop playsinline style="width:100%;max-height:300px;border-radius:8px;background:#03061C;"
                  src="/api/roughcut/jobs/${rcCurrentJob.id}/motion/clip/${previewCue.id}?t=${Date.now()}"></video>
+        </div>
+      ` : ''}
+
+      <!-- Phase 3 Folder Integration (Best of Both Worlds: Fiscal.ai Screenshots + ChatGPT Slides) -->
+      ${p3Items.length ? `
+        <div class="pv-panel" style="display:flex;flex-direction:column;gap:10px;border-color:rgba(45,212,168,0.28);">
+          <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:10px;flex-wrap:wrap;">
+            <div>
+              <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                <span style="font-size:13.5px;font-weight:600;color:var(--text);">Phase 3 Folder Integration</span>
+                <span style="font-family:var(--mono);font-size:10.5px;padding:2px 7px;border-radius:999px;background:rgba(45,212,168,0.14);color:#2DD4A8;border:1px solid rgba(45,212,168,0.35);">${p3Items.length} visual(s) woven on V3</span>
+              </div>
+              <div style="font-size:11.5px;color:var(--text-dim);margin-top:3px;line-height:1.45;">
+                <strong style="color:#F3CC7E;">${p3FrameCnt}</strong> wrapped in Royal Navy &amp; Gold Glass Exhibit &middot;
+                <strong style="color:#60a5fa;">${p3UpgradeCnt}</strong> ChatGPT slide(s) upgraded into native animated graphics &middot;
+                <strong>${p3RawCnt}</strong> kept raw. AI Director weaves around reserved screenshots with zero overlaps.
+              </div>
+            </div>
+            <div style="display:flex;gap:6px;flex-wrap:wrap;">
+              <button class="btn-ghost btn-sm" onclick="pvMotionFramePhase3Only()" style="flex:0 0 auto;font-size:11px;border-color:rgba(227,173,91,0.4);color:#F3CC7E;" title="Add all Royal Gold Frame screenshots to the render queue without calling AI">Sync Gold Frames (${p3FrameCnt})</button>
+              <button class="btn-ghost btn-sm" onclick="pvMotionPhase3Bulk('all', 'frame_gold')" style="flex:0 0 auto;font-size:11px;">Frame All Gold</button>
+              <button class="btn-ghost btn-sm" onclick="pvMotionPhase3Bulk('chatgpt_slides', 'upgrade_motion')" style="flex:0 0 auto;font-size:11px;">Upgrade Slides</button>
+            </div>
+          </div>
+          <div style="display:flex;flex-direction:column;gap:6px;max-height:240px;overflow-y:auto;padding-right:4px;">
+            ${p3Items.map(it => {
+              const isShot = it.detected_kind === 'screenshot';
+              const thumbUrl = `/api/roughcut/jobs/${rcCurrentJob.id}/asset?path=${encodeURIComponent(it.file_path)}`;
+              return `
+                <div style="display:grid;grid-template-columns:64px 1fr auto;gap:10px;align-items:center;padding:7px 9px;border-radius:8px;background:rgba(255,255,255,0.028);border:1px solid var(--border);opacity:${it.mode === 'skip' ? '0.48' : '1'};">
+                  <img src="${thumbUrl}" alt="" style="width:64px;height:38px;object-fit:cover;border-radius:5px;border:1px solid rgba(227,173,91,0.3);background:#050B2F;">
+                  <div style="min-width:0;">
+                    <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                      <span style="font-size:9.5px;font-weight:700;padding:1px 6px;border-radius:4px;background:${isShot ? 'rgba(45,212,168,0.15)' : 'rgba(96,165,250,0.16)'};color:${isShot ? '#2DD4A8' : '#60a5fa'};">
+                        ${isShot ? 'DATA / SCREENSHOT' : 'CHATGPT SLIDE'}
+                      </span>
+                      <span style="font-family:var(--mono);font-size:10.5px;color:var(--text-dim);">${rcFmtTime(it.start_sec)} &ndash; ${rcFmtTime(it.end_sec)}</span>
+                      ${it.ticker ? `<span style="font-family:var(--mono);font-size:10px;color:#F3CC7E;">$${esc(it.ticker)}</span>` : ''}
+                    </div>
+                    <div style="font-size:12px;font-weight:600;color:var(--text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:2px;" title="${esc(it.filename)}">
+                      ${esc(it.caption)} <span style="font-weight:400;color:var(--text-dim);font-size:10.5px;">(${esc(it.filename)})</span>
+                    </div>
+                  </div>
+                  <div class="rc-seg" style="flex-shrink:0;">
+                    <button class="${it.mode === 'frame_gold' ? 'active' : ''}" onclick="pvMotionSetPhase3Mode('${it.placement_id}', 'frame_gold')" style="font-size:10.5px;padding:4px 8px;" title="Keep real image & wrap inside animated Royal Navy & Gold Glass Exhibit">Gold Frame</button>
+                    <button class="${it.mode === 'upgrade_motion' ? 'active' : ''}" onclick="pvMotionSetPhase3Mode('${it.placement_id}', 'upgrade_motion')" style="font-size:10.5px;padding:4px 8px;" title="Re-create this ChatGPT slide idea as a native animated Royal Navy & Gold graphic">Upgrade</button>
+                    <button class="${it.mode === 'keep_raw' ? 'active' : ''}" onclick="pvMotionSetPhase3Mode('${it.placement_id}', 'keep_raw')" style="font-size:10.5px;padding:4px 8px;" title="Keep raw image full-screen on V3 and reserve timestamp">Raw</button>
+                    <button class="${it.mode === 'skip' ? 'active' : ''}" onclick="pvMotionSetPhase3Mode('${it.placement_id}', 'skip')" style="font-size:10.5px;padding:4px 8px;" title="Exclude from V3">Skip</button>
+                  </div>
+                </div>`;
+            }).join('')}
+          </div>
         </div>
       ` : ''}
 
@@ -7952,8 +8008,8 @@ function pvRenderStep3Motion() {
                   </div>
                   <div style="min-width:0;display:flex;flex-direction:column;gap:3px;">
                     <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
-                      <span style="font-size:9.5px;font-weight:700;padding:1.5px 6px;border-radius:4px;background:${isOv ? 'rgba(45,212,168,0.15)' : 'rgba(227,173,91,0.15)'};color:${isOv ? '#2DD4A8' : '#F3CC7E'};border:1px solid ${isOv ? 'rgba(45,212,168,0.35)' : 'rgba(227,173,91,0.35)'};">
-                        ${isOv ? 'OVERLAY (ALPHA)' : 'FULL CARD'}
+                      <span style="font-size:9.5px;font-weight:700;padding:1.5px 6px;border-radius:4px;background:${isOv ? 'rgba(45,212,168,0.15)' : (c.template === 'media_showcase' ? 'rgba(96,165,250,0.16)' : 'rgba(227,173,91,0.15)')};color:${isOv ? '#2DD4A8' : (c.template === 'media_showcase' ? '#93c5fd' : '#F3CC7E')};border:1px solid ${isOv ? 'rgba(45,212,168,0.35)' : (c.template === 'media_showcase' ? 'rgba(96,165,250,0.4)' : 'rgba(227,173,91,0.35)')};">
+                        ${isOv ? 'OVERLAY (ALPHA)' : (c.template === 'media_showcase' ? 'GOLD EXHIBIT' : 'FULL CARD')}
                       </span>
                       <span style="font-size:10.5px;color:var(--text-dim);">${esc(c.template_label || c.template)}</span>
                       ${c.has_real_prices ? '<span style="font-size:9.5px;font-weight:700;padding:1px 5px;border-radius:4px;background:rgba(59,130,246,0.18);color:#60a5fa;">LIVE CHART</span>' : ''}
@@ -7996,6 +8052,39 @@ async function pvMotionSetOption(patch) {
   if (d.error) { toast(d.error); return; }
   rcCurrentJob.motion = d.motion;
   pvRenderStage();
+}
+
+async function pvMotionSetPhase3Mode(placementId, mode) {
+  if (!rcCurrentJobId) return;
+  const d = await api('PUT', `/api/roughcut/jobs/${rcCurrentJobId}/motion`, {
+    action: 'phase3_mode',
+    placement_id: placementId,
+    mode,
+  });
+  if (d.error) { toast(d.error); return; }
+  rcCurrentJob.motion = d.motion;
+  rcRenderStudio(rcCurrentJob);
+}
+
+async function pvMotionPhase3Bulk(scope, mode) {
+  if (!rcCurrentJobId) return;
+  const d = await api('PUT', `/api/roughcut/jobs/${rcCurrentJobId}/motion`, {
+    action: 'phase3_bulk',
+    scope,
+    mode,
+  });
+  if (d.error) { toast(d.error); return; }
+  rcCurrentJob.motion = d.motion;
+  rcRenderStudio(rcCurrentJob);
+}
+
+async function pvMotionFramePhase3Only() {
+  if (!rcCurrentJobId) return;
+  const d = await api('POST', `/api/roughcut/jobs/${rcCurrentJobId}/motion/generate`, { frame_only: true });
+  if (d.error) { toast(d.error); return; }
+  rcCurrentJob.motion = d.motion;
+  toast(`Synced ${d.framed_count || 0} Phase 3 screenshot(s) into Royal Gold Exhibits!`);
+  rcRenderStudio(rcCurrentJob);
 }
 
 async function pvMotionOpenMusicFolder() {

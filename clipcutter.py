@@ -2255,15 +2255,8 @@ def api_roughcut_get(job_id):
     video_info = _loads(job.pop("video_info_json", ""), {})
     visuals_data = _loads(job.pop("visuals_json", ""), {"package_dir": "", "map_source": "", "placements": [], "extra_assets": []})
     prevet_data = _loads(job.pop("prevet_json", ""), None)
-    cfg = load_config()
-    default_motion = {
-        "cues": [],
-        "density": cfg.get("motion_density") or "high",
-        "music_mode": cfg.get("motion_music_mode") or "hook_only",
-        "music_track": cfg.get("motion_music_track") or "01_Royal_Ambient_Piano.wav",
-        "director_used": "",
-    }
-    motion_data = {**default_motion, **_loads(job.pop("motion_json", ""), {})}
+    motion_data = _load_job_motion(job, visuals_data)
+    job.pop("motion_json", None)
     settings = {**rc.DEFAULT_SETTINGS, **_loads(job.pop("settings_json", ""), {})}
     # Lazily generate prevet waveform/cluster data for existing jobs created before Pre-Vet Studio
     if job.get("status") == "ready" and not prevet_data and analysis.get("units"):
@@ -2568,7 +2561,7 @@ def api_roughcut_prevet_update(job_id):
 _motion_render_state: dict[str, dict] = {}
 
 
-def _load_job_motion(job: dict) -> dict:
+def _load_job_motion(job: dict, visuals_data: Optional[dict] = None) -> dict:
     cfg = load_config()
     default_motion = {
         "cues": [],
@@ -2576,14 +2569,31 @@ def _load_job_motion(job: dict) -> dict:
         "music_mode": cfg.get("motion_music_mode") or "hook_only",
         "music_track": cfg.get("motion_music_track") or "01_Royal_Ambient_Piano.wav",
         "director_used": "",
+        "phase3_modes": {},
     }
+    motion = dict(default_motion)
     try:
         raw = json.loads(job.get("motion_json") or "{}")
         if isinstance(raw, dict):
-            return {**default_motion, **raw}
+            motion.update(raw)
     except Exception:
         pass
-    return default_motion
+    if visuals_data is None:
+        try:
+            visuals_data = json.loads(job.get("visuals_json") or "{}")
+        except Exception:
+            visuals_data = {}
+    placements = (visuals_data or {}).get("placements") or []
+    p3_items, p3_modes = mot.classify_phase3_placements(placements, motion.get("phase3_modes"))
+    motion["phase3_modes"] = p3_modes
+    motion["phase3_items"] = p3_items
+    return motion
+
+
+def _save_job_motion(job_id: str, motion: dict) -> None:
+    """Persist motion_json (omitting transient UI-computed phase3_items list)."""
+    to_save = {k: v for k, v in motion.items() if k != "phase3_items"}
+    _roughcut_update(job_id, motion_json=json.dumps(to_save))
 
 
 @app.route("/api/roughcut/motion/music", methods=["GET"])
@@ -2616,9 +2626,17 @@ def api_motion_prompt(job_id):
     if not job:
         return jsonify({"error": "Job not found"}), 404
     analysis = json.loads(job.get("analysis_json") or "{}")
-    motion = _load_job_motion(job)
+    visuals_data = json.loads(job.get("visuals_json") or "{}")
+    motion = _load_job_motion(job, visuals_data)
     density = (data.get("density") or motion.get("density") or "high").strip().lower()
-    prompt = mot.build_director_prompt(analysis.get("units", []), density=density)
+    units = analysis.get("units", [])
+    hybrid = mot.build_hybrid_context(visuals_data.get("placements") or [], motion["phase3_modes"], units)
+    prompt = mot.build_director_prompt(
+        units,
+        density=density,
+        reserved_windows=hybrid["reserved_windows"],
+        upgrade_briefs=hybrid["upgrade_briefs"],
+    )
     if not prompt:
         return jsonify({"error": "No kept speech found in transcript yet."}), 400
     return jsonify({"ok": True, "prompt": prompt, "density": density})
@@ -2626,7 +2644,7 @@ def api_motion_prompt(job_id):
 
 @app.route("/api/roughcut/jobs/<job_id>/motion/generate", methods=["POST"])
 def api_motion_generate(job_id):
-    """Generate motion graphic cue plan via Gemini/OpenAI/Anthropic API OR parse pasted JSON."""
+    """Generate motion graphic cue plan via Gemini/OpenAI/Anthropic API, pasted JSON, or Phase 3 framing only."""
     data = request.json or {}
     with with_db() as conn:
         job = row_to_dict(conn.execute("SELECT * FROM roughcut_jobs WHERE id = ?", (job_id,)).fetchone())
@@ -2637,17 +2655,31 @@ def api_motion_generate(job_id):
 
     analysis = json.loads(job.get("analysis_json") or "{}")
     video_info = json.loads(job.get("video_info_json") or "{}")
+    visuals_data = json.loads(job.get("visuals_json") or "{}")
     units = analysis.get("units", [])
     max_dur = float(video_info.get("duration") or 0.0)
-    motion = _load_job_motion(job)
+    motion = _load_job_motion(job, visuals_data)
     density = (data.get("density") or motion.get("density") or "high").strip().lower()
     if density not in ("high", "balanced", "hook_only"):
         density = "high"
 
+    hybrid = mot.build_hybrid_context(visuals_data.get("placements") or [], motion["phase3_modes"], units)
+    frame_only = bool(data.get("frame_only", False))
     pasted_json = (data.get("pasted_json") or "").strip()
+
     try:
-        if pasted_json:
-            cues = mot.parse_pasted_cue_plan(pasted_json, units, max_duration=max_dur)
+        if frame_only:
+            # Keep existing non-Phase-3 AI cues (if any), and refresh all framed Phase 3 media_showcase cues!
+            existing_ai = [c for c in (motion.get("cues") or []) if not c.get("source_placement_id")]
+            ai_cues = existing_ai
+            director_used = motion.get("director_used") or "phase3-gold-frame"
+        elif pasted_json:
+            ai_cues = mot.parse_pasted_cue_plan(
+                pasted_json,
+                units,
+                max_duration=max_dur,
+                reserved_windows=hybrid["reserved_windows"],
+            )
             director_used = "pasted-json"
         else:
             cfg = load_config()
@@ -2662,39 +2694,52 @@ def api_motion_generate(job_id):
                 return jsonify({
                     "error": f"No {provider.title()} API key configured. Add one in Settings → AI Motion Graphics Studio (free Gemini keys at aistudio.google.com), or use Copy Prompt / Paste JSON below."
                 }), 400
-            cues, director_used = mot.generate_motion_cues(
+            ai_cues, director_used = mot.generate_motion_cues(
                 units,
                 provider=provider,
                 api_key=api_key,
                 model=model,
                 density=density,
                 max_duration=max_dur,
+                reserved_windows=hybrid["reserved_windows"],
+                upgrade_briefs=hybrid["upgrade_briefs"],
             )
     except Exception as e:
         log.error("Motion cue generation failed for %s: %s", job_id, e)
         return jsonify({"error": str(e)}), 400
 
+    cues = mot.weave_cues_with_framed_phase3(ai_cues, hybrid["framed_cues"], previous_cues=motion.get("cues"))
     motion["cues"] = cues
     motion["density"] = density
     motion["director_used"] = director_used
+    motion["phase3_modes"] = hybrid["phase3_modes"]
+    motion["phase3_items"] = hybrid["phase3_items"]
     if "music_mode" in data:
         motion["music_mode"] = data["music_mode"]
     if "music_track" in data:
         motion["music_track"] = data["music_track"]
-    _roughcut_update(job_id, motion_json=json.dumps(motion))
-    return jsonify({"ok": True, "motion": motion, "count": len(cues)})
+    _save_job_motion(job_id, motion)
+    return jsonify({
+        "ok": True,
+        "motion": motion,
+        "count": len(cues),
+        "framed_count": len(hybrid["framed_cues"]),
+        "upgraded_briefs": len(hybrid["upgrade_briefs"]),
+    })
 
 
 @app.route("/api/roughcut/jobs/<job_id>/motion", methods=["PUT"])
 def api_motion_update(job_id):
-    """Update motion settings (density, music_mode, music_track) or toggle/edit/delete cues."""
+    """Update motion settings (density, music_mode, music_track, phase3_modes) or toggle/edit/delete cues."""
     data = request.json or {}
     with with_db() as conn:
         job = row_to_dict(conn.execute("SELECT * FROM roughcut_jobs WHERE id = ?", (job_id,)).fetchone())
     if not job:
         return jsonify({"error": "Job not found"}), 404
 
-    motion = _load_job_motion(job)
+    visuals_data = json.loads(job.get("visuals_json") or "{}")
+    analysis = json.loads(job.get("analysis_json") or "{}")
+    motion = _load_job_motion(job, visuals_data)
     cues = list(motion.get("cues") or [])
 
     if "density" in data and data["density"] in ("high", "balanced", "hook_only"):
@@ -2707,7 +2752,22 @@ def api_motion_update(job_id):
     action = (data.get("action") or "").strip().lower()
     cue_id = (data.get("cue_id") or "").strip()
 
-    if action == "delete" and cue_id:
+    phase3_changed = False
+    if action == "phase3_mode":
+        pid = str(data.get("placement_id") or "").strip()
+        pmode = str(data.get("mode") or "").strip()
+        if pid and pmode in mot.PHASE3_VALID_MODES:
+            motion["phase3_modes"][pid] = pmode
+            phase3_changed = True
+    elif action == "phase3_bulk":
+        scope = str(data.get("scope") or "all").strip().lower()
+        pmode = str(data.get("mode") or "").strip()
+        if pmode in mot.PHASE3_VALID_MODES:
+            for it in motion.get("phase3_items") or []:
+                if scope == "all" or (scope == "screenshots" and it["detected_kind"] == "screenshot") or (scope == "chatgpt_slides" and it["detected_kind"] == "chatgpt_slide"):
+                    motion["phase3_modes"][it["placement_id"]] = pmode
+            phase3_changed = True
+    elif action == "delete" and cue_id:
         cues = [c for c in cues if c.get("id") != cue_id]
     elif action == "clear":
         cues = []
@@ -2722,6 +2782,9 @@ def api_motion_update(job_id):
                     c["enabled"] = bool(data["enabled"])
                 if "label" in data and isinstance(data["label"], str):
                     c["label"] = data["label"].strip()[:120]
+                    if c.get("template") == "media_showcase" and isinstance(c.get("props"), dict):
+                        c["props"]["headline"] = c["label"]
+                        c["status"] = "planned"
                 if "start_sec" in data:
                     try:
                         c["start_sec"] = max(0.0, round(float(data["start_sec"]), 2))
@@ -2738,8 +2801,20 @@ def api_motion_update(job_id):
                     c["status"] = "planned"
                 break
 
+    if phase3_changed:
+        hybrid = mot.build_hybrid_context(
+            visuals_data.get("placements") or [],
+            motion["phase3_modes"],
+            analysis.get("units", []),
+        )
+        motion["phase3_modes"] = hybrid["phase3_modes"]
+        motion["phase3_items"] = hybrid["phase3_items"]
+        # Live-sync media_showcase cues while keeping existing AI cues intact
+        ai_only = [c for c in cues if not c.get("source_placement_id")]
+        cues = mot.weave_cues_with_framed_phase3(ai_only, hybrid["framed_cues"], previous_cues=cues)
+
     motion["cues"] = cues
-    _roughcut_update(job_id, motion_json=json.dumps(motion))
+    _save_job_motion(job_id, motion)
     return jsonify({"ok": True, "motion": motion})
 
 
@@ -2766,7 +2841,7 @@ def _motion_render_worker(job_id: str):
 
         rendered = mot.render_motion_cues_batch(cues, out_dir, progress_cb=_cb)
         motion["cues"] = rendered
-        _roughcut_update(job_id, motion_json=json.dumps(motion))
+        _save_job_motion(job_id, motion)
         rendered_ok = sum(1 for c in rendered if c.get("enabled") and c.get("status") == "rendered")
         errors = sum(1 for c in rendered if c.get("enabled") and c.get("status") == "error")
         state.update({
@@ -3016,9 +3091,38 @@ def api_roughcut_export(job_id):
     video_info = json.loads(job["video_info_json"] or "{}")
     visuals_data = json.loads(job.get("visuals_json") or "{}")
     prevet_data = json.loads(job.get("prevet_json") or "{}")
-    motion_data = _load_job_motion(job)
-    placements = list(visuals_data.get("placements", []))
-    motion_placements = mot.motion_cues_to_visual_placements(motion_data.get("cues") or [])
+    motion_data = _load_job_motion(job, visuals_data)
+    motion_cues = motion_data.get("cues") or []
+    p3_modes = motion_data.get("phase3_modes") or {}
+    rendered_framed_pids = {
+        c.get("source_placement_id")
+        for c in motion_cues
+        if c.get("enabled") and c.get("source_placement_id") and c.get("status") == "rendered" and c.get("rendered_path") and os.path.exists(c["rendered_path"])
+    }
+    has_rendered_ai_motion = any(
+        c.get("enabled") and not c.get("source_placement_id") and c.get("status") == "rendered" and c.get("rendered_path") and os.path.exists(c["rendered_path"])
+        for c in motion_cues
+    )
+
+    placements = []
+    for pl in (visuals_data.get("placements") or []):
+        kind = (pl.get("kind") or "").strip().lower()
+        pid = str(pl.get("id") or "")
+        if kind in ("title_card", "title_slide"):
+            placements.append(pl)
+            continue
+        pmode = p3_modes.get(pid)
+        if pmode == "skip":
+            continue
+        if pmode == "frame_gold" and pid in rendered_framed_pids:
+            # Replaced cleanly by its Royal Navy & Gold animated media_showcase .mp4 on V3!
+            continue
+        if pmode == "upgrade_motion" and has_rendered_ai_motion:
+            # Replaced cleanly by upgraded Royal Navy & Gold AI motion graphics on V3!
+            continue
+        placements.append(pl)
+
+    motion_placements = mot.motion_cues_to_visual_placements(motion_cues)
     if motion_placements:
         placements.extend(motion_placements)
 

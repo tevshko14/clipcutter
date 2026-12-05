@@ -5,6 +5,7 @@ import {
   CatalystChartTemplate,
   ChecklistOverlayTemplate,
   DrawdownOverlayTemplate,
+  MediaShowcaseTemplate,
   MetricCompareTemplate,
   NewsCalloutTemplate,
   PriceVsFundamentalsTemplate,
@@ -61,6 +62,9 @@ export const DynamicMotionClip: React.FC<MotionClipInputProps> = ({
     case 'metric_compare':
       body = <MetricCompareTemplate props={props} />;
       break;
+    case 'media_showcase':
+      body = <MediaShowcaseTemplate props={props} />;
+      break;
     default:
       body = <StatHeroTemplate props={props} />;
   }
@@ -98,6 +102,8 @@ export const DynamicMotionClip: React.FC<MotionClipInputProps> = ({
     [0, 1, 2].forEach((i) => popTimings.push({ sec: 0.2 + i * 1.1, file: 'sfx/pop_glass.wav', vol: 0.55 }));
   } else if (template === 'metric_compare') {
     popTimings.push({ sec: 0.75, file: 'sfx/pop_glass.wav', vol: 0.6 });
+  } else if (template === 'media_showcase') {
+    popTimings.push({ sec: 0.32, file: 'sfx/pop_glass.wav', vol: 0.55 });
   }
 
   return (

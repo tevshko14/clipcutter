@@ -1,5 +1,5 @@
 import React from 'react';
-import { Easing, interpolate, spring, useCurrentFrame, useVideoConfig } from 'remotion';
+import { Easing, Img, interpolate, spring, staticFile, useCurrentFrame, useVideoConfig } from 'remotion';
 import { BRAND, GlassPill, StageBackdrop } from './theme';
 
 const toF = (sec: number, fps: number) => Math.max(0, Math.round(sec * fps));
@@ -1090,6 +1090,171 @@ export const MetricCompareTemplate: React.FC<{ props: Record<string, any> }> = (
               </div>
             ))}
           </div>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+/* ── 11. MEDIA SHOWCASE (Elevated Glass Exhibit for Real Fiscal.ai Charts & Screenshots) ── */
+export const MediaShowcaseTemplate: React.FC<{ props: Record<string, any> }> = ({ props }) => {
+  const frame = useCurrentFrame();
+  const { fps, durationInFrames } = useVideoConfig();
+
+  const sourcePill = String(props.sourcePill || 'FISCAL.AI DATA');
+  const ticker = String(props.ticker || '').trim();
+  const headline = String(props.headline || props.caption || 'Key Data Exhibit');
+  const subline = String(props.subline || '');
+  const stageFile = String(props.stageFile || '');
+  const imgUrl = stageFile ? staticFile(stageFile) : String(props.imageUrl || '');
+
+  const enter = spring({ frame, fps, config: { damping: 16, stiffness: 120 } });
+  const barP = spring({ frame: frame - toF(0.22, fps), fps, config: { damping: 16, stiffness: 135 } });
+  const kenBurns = interpolate(frame, [0, Math.max(1, durationInFrames)], [1.0, 1.045], {
+    extrapolateLeft: 'clamp',
+    extrapolateRight: 'clamp',
+  });
+  const sheenX = interpolate(frame, [toF(0.35, fps), toF(1.35, fps)], [-260, 1880], {
+    extrapolateLeft: 'clamp',
+    extrapolateRight: 'clamp',
+    easing: Easing.inOut(Easing.cubic),
+  });
+
+  return (
+    <div style={{ position: 'relative', width: 1920, height: 1080, overflow: 'hidden' }}>
+      <StageBackdrop />
+
+      {/* Top Row: Source Pill + Optional Ticker Badge */}
+      <div
+        style={{
+          position: 'absolute',
+          top: 40,
+          left: 96,
+          right: 96,
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          opacity: interpolate(enter, [0, 0.4, 1], [0, 0.9, 1]),
+          transform: `translateY(${interpolate(enter, [0, 1], [-14, 0])}px)`,
+        }}
+      >
+        <GlassPill label={sourcePill} icon="doc" />
+        {ticker ? (
+          <div
+            style={{
+              padding: '10px 22px',
+              borderRadius: 999,
+              background: 'rgba(18, 23, 59, 0.86)',
+              border: `1.5px solid rgba(227, 173, 91, 0.55)`,
+              fontFamily: 'SF Mono, Menlo, Monaco, monospace',
+              fontSize: 21,
+              fontWeight: 800,
+              color: BRAND.goldBright,
+              letterSpacing: '0.06em',
+              boxShadow: '0 8px 26px rgba(2,4,18,0.55)',
+            }}
+          >
+            ${ticker.replace(/^\$/, '')}
+          </div>
+        ) : null}
+      </div>
+
+      {/* Elevated Royal Navy & Gold Glass Exhibit (~82% Frame Prominence) */}
+      <div
+        style={{
+          position: 'absolute',
+          top: 118,
+          left: 110,
+          width: 1700,
+          height: 804,
+          borderRadius: 24,
+          background: 'linear-gradient(155deg, rgba(16, 22, 58, 0.94) 0%, rgba(6, 11, 40, 0.98) 100%)',
+          border: `2px solid rgba(227, 173, 91, 0.62)`,
+          boxShadow: '0 34px 90px rgba(2, 4, 18, 0.86), 0 0 46px rgba(227, 173, 91, 0.18)',
+          padding: 16,
+          overflow: 'hidden',
+          transform: `translateY(${interpolate(enter, [0, 1], [28, 0])}px) scale(${interpolate(enter, [0, 1], [0.965, 1])})`,
+          opacity: interpolate(enter, [0, 0.35, 1], [0, 0.95, 1]),
+        }}
+      >
+        {/* Subtle inner clipped frame for crisp Ken Burns slow zoom */}
+        <div
+          style={{
+            position: 'relative',
+            width: '100%',
+            height: '100%',
+            borderRadius: 16,
+            overflow: 'hidden',
+            background: '#080D2B',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+          }}
+        >
+          {imgUrl ? (
+            <Img
+              src={imgUrl}
+              style={{
+                width: '100%',
+                height: '100%',
+                objectFit: 'contain',
+                transform: `scale(${kenBurns})`,
+                transformOrigin: 'center center',
+              }}
+            />
+          ) : null}
+        </div>
+
+        {/* Subtle Brushed-Gold Light Sheen Sweep across Glass Bezel */}
+        <div
+          style={{
+            position: 'absolute',
+            top: 0,
+            bottom: 0,
+            left: sheenX,
+            width: 220,
+            background: 'linear-gradient(105deg, transparent 0%, rgba(243,204,126,0.14) 50%, transparent 100%)',
+            pointerEvents: 'none',
+          }}
+        />
+      </div>
+
+      {/* Bottom Glass Takeaway Caption Strip */}
+      <div
+        style={{
+          position: 'absolute',
+          bottom: 36,
+          left: 110,
+          right: 110,
+          height: 86,
+          borderRadius: 18,
+          background: 'linear-gradient(95deg, rgba(16, 22, 58, 0.94) 0%, rgba(8, 13, 46, 0.92) 100%)',
+          border: `1.5px solid rgba(227, 173, 91, 0.42)`,
+          boxShadow: '0 14px 36px rgba(2, 4, 18, 0.72)',
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          padding: '0 30px',
+          gap: 24,
+          transform: `translateY(${interpolate(barP, [0, 1], [22, 0])}px)`,
+          opacity: interpolate(barP, [0, 0.35, 1], [0, 0.92, 1]),
+        }}
+      >
+        <div style={{ display: 'flex', alignItems: 'center', gap: 18, minWidth: 0 }}>
+          <div style={{ width: 5, height: 44, borderRadius: 4, background: `linear-gradient(180deg, ${BRAND.goldBright}, ${BRAND.gold})`, flexShrink: 0 }} />
+          <div style={{ minWidth: 0, fontFamily: BRAND.fontSans }}>
+            <div style={{ fontSize: 28, fontWeight: 700, color: '#F8FAFC', letterSpacing: '-0.015em', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+              {headline}
+            </div>
+            {subline ? (
+              <div style={{ fontSize: 17, color: BRAND.textMuted, marginTop: 2, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                {subline}
+              </div>
+            ) : null}
+          </div>
+        </div>
+        <div style={{ fontFamily: 'SF Mono, Menlo, Monaco, monospace', fontSize: 15, fontWeight: 700, color: BRAND.gold, letterSpacing: '0.08em', flexShrink: 0, opacity: 0.9 }}>
+          FUNDAMENTALS OF INVESTING
         </div>
       </div>
     </div>

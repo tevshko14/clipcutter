@@ -47,6 +47,7 @@ VALID_TEMPLATES = {
     "price_vs_fundamentals",
     "agenda_roadmap",
     "metric_compare",
+    "media_showcase",
 }
 
 TEMPLATE_LABELS = {
@@ -60,7 +61,248 @@ TEMPLATE_LABELS = {
     "price_vs_fundamentals": "Price vs. Fundamentals Gap",
     "agenda_roadmap": "3-Part Video Roadmap",
     "metric_compare": "Side-by-Side Comparison",
+    "media_showcase": "Royal Gold Exhibit (Phase 3 Screenshot)",
 }
+
+PHASE3_VALID_MODES = ("frame_gold", "upgrade_motion", "keep_raw", "skip")
+
+_SCREENSHOT_HINTS = (
+    "fiscal", "screenshot", "screen shot", "screen_shot", "cleanshot",
+    "chart", "graph", "sec", "10-k", "10-q", "10k", "10q", "filing",
+    "tweet", "twitter", "reddit", "yahoo", "finviz", "tradingview",
+    "bloomberg", "reuters", "cnbc", "table", "earnings", "valuation",
+    "revenue", "margin", "capex", "cashflow", "balance", "income",
+    "multiple", "pe_", "ev_", "img_", "capture", "press", "transcript",
+)
+
+
+def _infer_source_pill(filename: str, note: str) -> str:
+    blob = f"{filename} {note}".lower()
+    if "fiscal" in blob:
+        return "FISCAL.AI DATA"
+    if any(k in blob for k in ("10-k", "10-q", "10k", "10q", "sec", "filing", "earnings", "balance", "income", "cashflow")):
+        return "FILING EXHIBIT"
+    if any(k in blob for k in ("tweet", "twitter", "reddit", "x.com", "cnbc", "bloomberg", "reuters", "news", "press")):
+        return "MARKET REPORT"
+    if any(k in blob for k in ("chart", "graph", "tradingview", "finviz", "yahoo", "valuation", "multiple", "revenue", "margin")):
+        return "DATA EXHIBIT"
+    return "SOURCE EXHIBIT"
+
+
+def _clean_exhibit_caption(filename: str, note: str, cue_text: str) -> str:
+    n = (note or "").strip()
+    if n and n.lower() not in ("optional reference", "visual aid", "slide"):
+        # Trim verbose instructions like "Replace with Fiscal chart..."
+        n = re.sub(r"^(?:replace\s+with|use|show)\s+", "", n, flags=re.I).strip()
+        if len(n) >= 6:
+            return n[:78]
+    stem = Path(filename or "").stem
+    stem = re.sub(r"^\d+[\s_\-]+", "", stem)
+    stem = re.sub(r"[_\-]+", " ", stem).strip()
+    if stem and len(stem) >= 4:
+        return stem[:78]
+    ct = (cue_text or "").strip()
+    return (ct[:75] + "…") if len(ct) > 76 else (ct or "Key Visual Exhibit")
+
+
+def classify_phase3_placements(
+    placements: list[dict],
+    existing_modes: Optional[dict] = None,
+) -> tuple[list[dict], dict]:
+    """Classify Phase 3 folder visuals into Real Data Screenshots vs. ChatGPT Generic Slides.
+
+    Returns (items_for_ui, resolved_modes_map) where each item has:
+      placement_id, filename, file_path, start_sec, end_sec, duration_sec,
+      detected_kind ('screenshot' | 'chatgpt_slide'), mode ('frame_gold' | 'upgrade_motion' | 'keep_raw' | 'skip'),
+      source_pill, caption, ticker, note, enabled.
+    """
+    modes_in = existing_modes if isinstance(existing_modes, dict) else {}
+    resolved_modes: dict[str, str] = {}
+    items: list[dict] = []
+
+    for pl in (placements or []):
+        if not isinstance(pl, dict):
+            continue
+        kind = (pl.get("kind") or "").strip().lower()
+        if kind in ("title_card", "title_slide", "motion_graphic"):
+            continue
+        fp = (pl.get("file_path") or "").strip()
+        if not fp or not os.path.isfile(fp):
+            continue
+        pid = str(pl.get("id") or "")
+        if not pid:
+            continue
+        fname = pl.get("filename") or Path(fp).name
+        note = (pl.get("note") or "").strip()
+        cue_text = (pl.get("cue_text") or "").strip()
+        blob = f"{fname} {note}".lower()
+        w = int(pl.get("width") or 1920)
+        h = int(pl.get("height") or 1080)
+        aspect = (w / h) if h > 0 else (16.0 / 9.0)
+        is_numbered_slide = bool(re.match(r"^(?:\d{2}[_\-]|slide[_\-\s]?\d|asset[_\-\s]?\d)", fname.lower()))
+        has_screenshot_hint = any(k in blob for k in _SCREENSHOT_HINTS)
+        non_slide_aspect = abs(aspect - (16.0 / 9.0)) > 0.14
+
+        # Real screenshots / Fiscal charts / SEC tables -> 'screenshot' (default: Royal Gold Frame)
+        # Numbered 16:9 ChatGPT concept slides without screenshot/data hints -> 'chatgpt_slide' (default: Upgrade to Motion)
+        if has_screenshot_hint or non_slide_aspect or not is_numbered_slide:
+            detected_kind = "screenshot"
+            default_mode = "frame_gold" if pl.get("enabled", True) else "skip"
+        else:
+            detected_kind = "chatgpt_slide"
+            default_mode = "upgrade_motion" if pl.get("enabled", True) else "skip"
+
+        mode = modes_in.get(pid)
+        if mode not in PHASE3_VALID_MODES:
+            mode = default_mode
+        resolved_modes[pid] = mode
+
+        tks = pl.get("tickers") or []
+        ticker = str(tks[0]).upper() if tks else ""
+        s_sec = float(pl.get("start_sec") or 0.0)
+        e_sec = float(pl.get("end_sec") or 0.0)
+        dur = max(0.0, round(e_sec - s_sec, 2))
+        items.append({
+            "placement_id": pid,
+            "filename": fname,
+            "file_path": fp,
+            "start_sec": round(s_sec, 2),
+            "end_sec": round(e_sec, 2),
+            "duration_sec": dur,
+            "detected_kind": detected_kind,
+            "mode": mode,
+            "source_pill": _infer_source_pill(fname, note),
+            "caption": _clean_exhibit_caption(fname, note, cue_text),
+            "ticker": ticker,
+            "note": note,
+            "cue_text": cue_text,
+            "enabled": bool(pl.get("enabled", True)),
+        })
+
+    return items, resolved_modes
+
+
+def build_hybrid_context(
+    placements: list[dict],
+    phase3_modes: dict,
+    units: list[dict],
+) -> dict:
+    """Compute reserved V3 windows, ChatGPT slide upgrade briefs, and framed media_showcase cues."""
+    items, resolved_modes = classify_phase3_placements(placements, phase3_modes)
+    reserved_windows: list[dict] = []
+    upgrade_briefs: list[dict] = []
+    framed_cues: list[dict] = []
+
+    # 1. Always reserve the Auto Title Card / Title Slide window so AI motion never overlaps it
+    for pl in (placements or []):
+        if (pl.get("kind") or "") in ("title_card", "title_slide") and pl.get("enabled", True):
+            s = float(pl.get("start_sec") or 0.0)
+            e = float(pl.get("end_sec") or 0.0)
+            if e > s:
+                reserved_windows.append({
+                    "start_sec": round(max(0.0, s - 0.5), 2),
+                    "end_sec": round(e + 0.5, 2),
+                    "label": "Auto Title Card",
+                })
+
+    kept_units = [u for u in (units or []) if u.get("keep")]
+
+    def _spoken_in_window(s_t: float, e_t: float) -> str:
+        parts = [
+            (u.get("text") or "").strip()
+            for u in kept_units
+            if float(u.get("end", 0)) >= s_t - 0.5 and float(u.get("start", 0)) <= e_t + 0.5
+        ]
+        return " ".join(p for p in parts if p)[:280]
+
+    for it in items:
+        s = it["start_sec"]
+        e = it["end_sec"]
+        if e <= s + 0.4:
+            continue
+        mode = it["mode"]
+        if mode == "skip":
+            continue
+        if mode in ("frame_gold", "keep_raw"):
+            reserved_windows.append({
+                "start_sec": s,
+                "end_sec": e,
+                "label": f"Phase 3 Exhibit: {it['caption']}",
+            })
+        if mode == "frame_gold":
+            dur = max(2.5, min(16.0, round(e - s, 2)))
+            e_clamped = round(s + dur, 2)
+            framed_cues.append({
+                "id": f"p3_{it['placement_id'][:8]}",
+                "source_placement_id": it["placement_id"],
+                "enabled": True,
+                "template": "media_showcase",
+                "template_label": TEMPLATE_LABELS["media_showcase"],
+                "transparent": False,
+                "has_real_prices": False,
+                "label": it["caption"][:72],
+                "start_sec": s,
+                "end_sec": e_clamped,
+                "duration_sec": dur,
+                "props": {
+                    "imagePath": it["file_path"],
+                    "sourcePill": it["source_pill"],
+                    "ticker": it["ticker"],
+                    "headline": it["caption"],
+                    "subline": (it["note"][:96] if it["note"] and it["note"] != it["caption"] else ""),
+                },
+                "rendered_path": "",
+                "render_hash": "",
+                "status": "planned",
+            })
+        elif mode == "upgrade_motion":
+            upgrade_briefs.append({
+                "placement_id": it["placement_id"],
+                "start_sec": s,
+                "end_sec": e,
+                "filename": it["filename"],
+                "caption": it["caption"],
+                "note": it["note"],
+                "cue_text": it["cue_text"],
+                "spoken_text": _spoken_in_window(s, e),
+            })
+
+    reserved_windows.sort(key=lambda w: w["start_sec"])
+    return {
+        "phase3_items": items,
+        "phase3_modes": resolved_modes,
+        "reserved_windows": reserved_windows,
+        "upgrade_briefs": upgrade_briefs,
+        "framed_cues": framed_cues,
+    }
+
+
+def weave_cues_with_framed_phase3(
+    ai_cues: list[dict],
+    framed_cues: list[dict],
+    previous_cues: Optional[list[dict]] = None,
+) -> list[dict]:
+    """Combine AI-generated cues with framed Phase 3 media_showcase cues cleanly (preserving cached renders)."""
+    prev_by_pid = {
+        c.get("source_placement_id"): c
+        for c in (previous_cues or [])
+        if c.get("source_placement_id")
+    }
+    merged_framed = []
+    for fc in (framed_cues or []):
+        prev = prev_by_pid.get(fc.get("source_placement_id"))
+        if prev and prev.get("rendered_path") and os.path.isfile(prev["rendered_path"]) and prev.get("render_hash") == _cue_hash(fc):
+            fc = {
+                **fc,
+                "rendered_path": prev["rendered_path"],
+                "render_hash": prev["render_hash"],
+                "status": "rendered",
+            }
+        merged_framed.append(fc)
+
+    combined = list(ai_cues or []) + merged_framed
+    combined.sort(key=lambda c: float(c.get("start_sec") or 0.0))
+    return combined
 
 
 def find_motion_engine_dir() -> Optional[Path]:
@@ -239,7 +481,12 @@ def fetch_ticker_history(ticker: str, range_str: str = "1y", interval: str = "1w
         return None
 
 
-def build_director_prompt(units: list[dict], density: str = "high") -> str:
+def build_director_prompt(
+    units: list[dict],
+    density: str = "high",
+    reserved_windows: Optional[list[dict]] = None,
+    upgrade_briefs: Optional[list[dict]] = None,
+) -> str:
     """Build the AI Visual Director prompt from final kept units + exact source timestamps."""
     kept = [u for u in (units or []) if u.get("keep")]
     if not kept:
@@ -272,13 +519,41 @@ def build_director_prompt(units: list[dict], density: str = "high") -> str:
             lines.append(f"[{s:.2f}s - {e:.2f}s] {txt}")
     transcript_block = "\n".join(lines)
 
+    reserved_block = ""
+    if reserved_windows:
+        r_lines = [
+            f"- [{w['start_sec']:.2f}s - {w['end_sec']:.2f}s] {w.get('label', 'Reserved Visual')}"
+            for w in reserved_windows
+        ]
+        reserved_block = (
+            "\nRESERVED V3 WINDOWS (DO NOT OVERLAP — REAL FISCAL.AI SCREENSHOTS & TITLE CARD ALREADY SIT HERE):\n"
+            + "\n".join(r_lines)
+            + "\nLeave at least 1.0s breathing room before/after every reserved window above. Weave your motion graphics cleanly around them!\n"
+        )
+
+    upgrade_block = ""
+    if upgrade_briefs:
+        u_lines = []
+        for ub in upgrade_briefs:
+            u_lines.append(
+                f"- [{ub['start_sec']:.2f}s - {ub['end_sec']:.2f}s] Topic: \"{ub['caption']}\" "
+                f"| Note: \"{ub.get('note') or ub.get('cue_text') or ''}\" "
+                f"| Spoken: \"{ub.get('spoken_text', '')[:160]}\""
+            )
+        upgrade_block = (
+            "\nCHATGPT PHASE 3 SLIDES TO UPGRADE INTO ROYAL NAVY & GOLD ANIMATIONS:\n"
+            "The user's Phase 3 Visual Map requested slides at these exact moments. Re-create EVERY one of these beats as a high-impact Royal Navy & Gold animated graphic using the best matching template below (do NOT skip them), PLUS weave additional independent motion graphics into uncovered parts of the video:\n"
+            + "\n".join(u_lines)
+            + "\n"
+        )
+
     return f"""You are the Lead Motion Graphics Director for "Fundamentals of Investing" (an elevated, institutional tech & AI stock investing YouTube channel hosted by Tevis).
 
 Your job: Read the exact kept spoken transcript below (with source timestamps in seconds) and output a JSON array of animated motion graphics cues to be rendered locally in Tevis's Royal Navy (#050B2F) & Brushed Gold (#E3AD5B) brand kit and placed on Track V3 in DaVinci Resolve.
 
 PACING TARGET:
 {target_desc}
-
+{reserved_block}{upgrade_block}
 STRICT CREATIVE RULES:
 1. Pull EVERY graphic directly from what Tevis actually says — exact tickers, exact dollar amounts, percentages, dates, quotes, and business catalysts. Never invent fake numbers.
 2. NEVER use the same template twice in a row. Mix full-screen graphics with transparent floating overlays (`checklist_overlay`, `drawdown_overlay`) so Tevis stays connected on camera.
@@ -437,19 +712,28 @@ def _call_anthropic_director(prompt: str, api_key: str, model: str = "claude-son
     return "".join(b.get("text", "") for b in (data.get("content") or [])), mdl
 
 
-def normalize_and_enrich_cues(raw_cues: list[dict], units: list[dict], max_duration: float = 0.0) -> list[dict]:
-    """Validate AI-generated cues, prevent overlaps, and fetch real Yahoo Finance price data for charts."""
+def normalize_and_enrich_cues(
+    raw_cues: list[dict],
+    units: list[dict],
+    max_duration: float = 0.0,
+    reserved_windows: Optional[list[dict]] = None,
+) -> list[dict]:
+    """Validate AI-generated cues, prevent overlaps (including reserved Phase 3/Title Card windows), and fetch Yahoo Finance prices."""
     kept = [u for u in (units or []) if u.get("keep")]
     vid_dur = max_duration or (float(kept[-1]["end"]) if kept else 600.0)
 
     cleaned = []
     ticker_cache: dict[str, Optional[dict]] = {}
+    res_wins = sorted(
+        [(float(w["start_sec"]), float(w["end_sec"])) for w in (reserved_windows or []) if float(w["end_sec"]) > float(w["start_sec"])],
+        key=lambda x: x[0],
+    )
 
     for item in raw_cues:
         if not isinstance(item, dict):
             continue
         tpl = str(item.get("template") or "").strip().lower()
-        if tpl not in VALID_TEMPLATES:
+        if tpl not in VALID_TEMPLATES or tpl == "media_showcase":
             continue
         try:
             s = max(0.0, float(item.get("start_sec", 0.0)))
@@ -459,6 +743,21 @@ def normalize_and_enrich_cues(raw_cues: list[dict], units: list[dict], max_durat
         dur = max(2.5, min(14.0, e - s))
         e = min(vid_dur, s + dur)
         if e - s < 2.0:
+            continue
+
+        # Hard collision guard against reserved Phase 3 screenshots & Auto Title Card
+        collides = False
+        for rs, re_t in res_wins:
+            if e <= rs - 0.35 or s >= re_t + 0.35:
+                continue
+            if s < rs - 2.6:
+                e = round(rs - 0.4, 2)
+            elif e > re_t + 2.6:
+                s = round(re_t + 0.4, 2)
+            else:
+                collides = True
+                break
+        if collides or (e - s) < 2.2:
             continue
 
         props = item.get("props") if isinstance(item.get("props"), dict) else {}
@@ -521,9 +820,16 @@ def generate_motion_cues(
     model: str = "gemini-2.5-pro",
     density: str = "high",
     max_duration: float = 0.0,
+    reserved_windows: Optional[list[dict]] = None,
+    upgrade_briefs: Optional[list[dict]] = None,
 ) -> tuple[list[dict], str]:
     """Run the AI Visual Director to propose Royal Navy & Gold motion cues from kept transcript."""
-    prompt = build_director_prompt(units, density=density)
+    prompt = build_director_prompt(
+        units,
+        density=density,
+        reserved_windows=reserved_windows,
+        upgrade_briefs=upgrade_briefs,
+    )
     if not prompt:
         return [], "no-speech"
 
@@ -538,23 +844,39 @@ def generate_motion_cues(
         raise ValueError(f"Unsupported AI Director provider: {prov}")
 
     raw_cues = _extract_json_array(raw)
-    cues = normalize_and_enrich_cues(raw_cues, units, max_duration=max_duration)
+    cues = normalize_and_enrich_cues(
+        raw_cues, units, max_duration=max_duration, reserved_windows=reserved_windows
+    )
     return cues, f"{prov}:{used_model}"
 
 
-def parse_pasted_cue_plan(raw_json_text: str, units: list[dict], max_duration: float = 0.0) -> list[dict]:
+def parse_pasted_cue_plan(
+    raw_json_text: str,
+    units: list[dict],
+    max_duration: float = 0.0,
+    reserved_windows: Optional[list[dict]] = None,
+) -> list[dict]:
     """Parse a JSON cue plan pasted from ChatGPT/Claude (zero-API setup workflow)."""
     raw_cues = _extract_json_array(raw_json_text)
-    return normalize_and_enrich_cues(raw_cues, units, max_duration=max_duration)
+    return normalize_and_enrich_cues(
+        raw_cues, units, max_duration=max_duration, reserved_windows=reserved_windows
+    )
 
 
 def _cue_hash(cue: dict) -> str:
+    props = dict(cue.get("props") or {})
+    img_sig = ""
+    img_p = (props.get("imagePath") or "").strip()
+    if img_p and os.path.isfile(img_p):
+        st = os.stat(img_p)
+        img_sig = f"{st.st_size}:{int(st.st_mtime)}"
     payload = json.dumps(
         {
             "template": cue.get("template"),
             "duration_sec": round(float(cue.get("duration_sec") or 5.0), 2),
             "transparent": bool(cue.get("transparent")),
-            "props": cue.get("props") or {},
+            "props": props,
+            "img_sig": img_sig,
         },
         sort_keys=True,
     )
@@ -602,11 +924,27 @@ def render_motion_cues_batch(
             progress_cb(idx, total, f"Rendering {idx}/{total}: {cue.get('label', cue['template'])}")
         cue["status"] = "rendering"
 
+        render_props = dict(cue.get("props") or {})
+        staged_file: Optional[Path] = None
+        if cue["template"] == "media_showcase":
+            img_path = (render_props.get("imagePath") or "").strip()
+            if not img_path or not os.path.isfile(img_path):
+                cue["status"] = "error"
+                cue["error"] = f"Source screenshot missing on disk: {img_path}"
+                continue
+            stage_dir = engine_dir / "public" / "stage"
+            stage_dir.mkdir(parents=True, exist_ok=True)
+            img_ext = Path(img_path).suffix.lower() or ".png"
+            stage_name = f"{cue['id']}_{h}{img_ext}"
+            staged_file = stage_dir / stage_name
+            shutil.copy2(img_path, staged_file)
+            render_props["stageFile"] = f"stage/{stage_name}"
+
         input_props = {
             "template": cue["template"],
             "durationSec": float(cue.get("duration_sec") or 5.0),
             "transparent": is_overlay,
-            "props": cue.get("props") or {},
+            "props": render_props,
         }
         with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as tf:
             json.dump(input_props, tf)
@@ -652,6 +990,11 @@ def render_motion_cues_batch(
                 os.unlink(props_path)
             except OSError:
                 pass
+            if staged_file and staged_file.exists():
+                try:
+                    staged_file.unlink()
+                except OSError:
+                    pass
 
     return cues
 
