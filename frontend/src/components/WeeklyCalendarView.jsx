@@ -453,8 +453,8 @@ export function WeeklyCalendarView({
                     <span className={cn('text-[11.5px] font-semibold', d.isToday ? 'text-amber-500' : 'text-[var(--ink)]')}>
                       {d.dayName}
                     </span>
-                    <span className="text-[10.5px] text-[var(--ink-muted)] truncate">
-                      {d.monthShort} {d.dayNum}
+                    <span className="text-[10.5px] text-[var(--ink-muted)] whitespace-nowrap">
+                      <span className="hidden xl:inline">{d.monthShort} </span>{d.dayNum}
                     </span>
                     {d.isPrime && (
                       <span className="text-[10px] text-amber-500 shrink-0" title="Prime Tentpole Release Day (+106% lift)">★</span>
