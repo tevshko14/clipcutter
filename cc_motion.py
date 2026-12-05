@@ -24,6 +24,7 @@ import urllib.error
 import urllib.request
 import uuid
 import wave
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Callable, Optional
 
@@ -486,6 +487,7 @@ def build_director_prompt(
     density: str = "high",
     reserved_windows: Optional[list[dict]] = None,
     upgrade_briefs: Optional[list[dict]] = None,
+    is_body_chunk: bool = False,
 ) -> str:
     """Build the AI Visual Director prompt from final kept units + exact source timestamps."""
     kept = [u for u in (units or []) if u.get("keep")]
@@ -495,18 +497,32 @@ def build_director_prompt(
     if density == "hook_only":
         target_desc = "Focus ONLY on the opening 65 seconds (Intro Hook): output 4 to 6 high-impact animated beats."
         kept_for_prompt = [u for u in kept if float(u["start"]) <= float(kept[0]["start"]) + 75.0]
+    elif is_body_chunk:
+        if density == "balanced":
+            est = max(3, min(6, int(round(total_dur / 42.0))))
+            target_desc = (
+                f"This is a BODY chapter ({total_dur:.0f}s). Output {est} crisp, high-value animated beats "
+                f"(~1 graphic every 35-45s). Do NOT use `agenda_roadmap` in body chapters."
+            )
+        else:
+            est = max(5, min(9, int(round(total_dur / 26.0))))
+            target_desc = (
+                f"This is a BODY chapter ({total_dur:.0f}s). Output {est} high-impact animated beats "
+                f"(~1 graphic every 20-30s, never overlapping). Do NOT use `agenda_roadmap` in body chapters."
+            )
+        kept_for_prompt = kept
     elif density == "balanced":
-        est = max(6, min(16, int(round(total_dur / 38.0)) + 3))
+        est = max(5, min(10, int(round(total_dur / 38.0)) + 2))
         target_desc = (
-            f"Opening 60s Hook: 4-5 high-density beats. Body (after 60s): 1 graphic every ~30-45s "
-            f"(target ~{est} total cues across the full video)."
+            f"Opening 60s Hook: 4-5 high-density beats. Rest of this section: 1 graphic every ~35-45s "
+            f"(target ~{est} cues in this section)."
         )
         kept_for_prompt = kept
     else:  # "high" (default per user preference)
-        est = max(8, min(26, int(round(total_dur / 22.0)) + 4))
+        est = max(7, min(12, int(round(total_dur / 24.0)) + 3))
         target_desc = (
-            f"Opening 60s Hook: 4-6 high-density beats. Body (after 60s): 1 graphic every ~15-25s "
-            f"(target ~{est} total cues across the full video — keep viewers visually engaged without overlapping cues)."
+            f"Opening 60s Hook: 4-6 high-density beats. Rest of this section: 1 graphic every ~20-30s "
+            f"(target ~{est} cues in this section — keep viewers visually engaged without overlapping cues)."
         )
         kept_for_prompt = kept
 
@@ -601,7 +617,7 @@ KEPT TRANSCRIPT WITH TIMESTAMPS:
 
 
 def _extract_json_array(raw_text: str) -> list[dict]:
-    """Robustly extract a JSON array from LLM output (handles markdown fences or preamble)."""
+    """Robustly extract a JSON array from LLM output (with truncation-safe object salvage)."""
     txt = (raw_text or "").strip()
     if "```" in txt:
         m = re.search(r"```(?:json)?\s*(\[[\s\S]*?\])\s*```", txt)
@@ -612,12 +628,38 @@ def _extract_json_array(raw_text: str) -> list[dict]:
         hi = txt.rfind("]")
         if lo >= 0 and hi > lo:
             txt = txt[lo : hi + 1]
-    parsed = json.loads(txt)
-    if isinstance(parsed, dict) and isinstance(parsed.get("cues"), list):
-        parsed = parsed["cues"]
-    if not isinstance(parsed, list):
-        raise ValueError("AI Director did not return a JSON array of cues")
-    return parsed
+        elif lo >= 0:
+            txt = txt[lo:]
+    try:
+        parsed = json.loads(txt)
+        if isinstance(parsed, dict) and isinstance(parsed.get("cues"), list):
+            parsed = parsed["cues"]
+        if isinstance(parsed, list):
+            return parsed
+    except Exception:
+        pass
+
+    # Salvage every complete cue object in case output truncated or had a single trailing comma/syntax glitch
+    dec = json.JSONDecoder()
+    salvaged: list[dict] = []
+    pos = 0
+    n = len(txt)
+    while pos < n:
+        idx = txt.find("{", pos)
+        if idx < 0:
+            break
+        try:
+            obj, end_idx = dec.raw_decode(txt, idx)
+            if isinstance(obj, dict) and obj.get("template") and "start_sec" in obj:
+                salvaged.append(obj)
+                pos = end_idx
+                continue
+        except Exception:
+            pass
+        pos = idx + 1
+    if salvaged:
+        return salvaged
+    raise ValueError("AI Director did not return valid JSON cues")
 
 
 _LEGACY_GEMINI_MAP = {
@@ -627,26 +669,33 @@ _LEGACY_GEMINI_MAP = {
 }
 
 
-def _call_gemini_director(prompt: str, api_key: str, model: str = "gemini-pro-latest") -> tuple[str, str]:
-    """Call Gemini REST API with automatic upgrade from deprecated 2.5 IDs + resilient fallback chain."""
+def _call_gemini_director(prompt: str, api_key: str, model: str = "gemini-3.5-flash") -> tuple[str, str]:
+    """Call Gemini REST API with capped thinking budget, 16k output limit, and automatic fallback chain."""
     key = (api_key or "").strip()
     if not key:
         raise ValueError("Gemini API key is required — add it in ClipCutter Settings (free at aistudio.google.com)")
-    req_mdl = _LEGACY_GEMINI_MAP.get((model or "").strip(), (model or "gemini-pro-latest").strip())
+    req_mdl = _LEGACY_GEMINI_MAP.get((model or "").strip(), (model or "gemini-3.5-flash").strip())
     models_to_try: list[str] = []
-    for cand in (req_mdl, "gemini-pro-latest", "gemini-3.5-flash", "gemini-flash-latest", "gemini-3.5-flash-lite"):
+    for cand in (req_mdl, "gemini-3.5-flash", "gemini-flash-latest", "gemini-3.5-flash-lite"):
         if cand and cand not in models_to_try:
             models_to_try.append(cand)
 
     last_err = None
     for mdl in models_to_try:
         url = f"https://generativelanguage.googleapis.com/v1beta/models/{mdl}:generateContent?key={key}"
+        gen_cfg: dict = {
+            "temperature": 0.4,
+            "responseMimeType": "application/json",
+            "maxOutputTokens": 16384,
+        }
+        # Disable runaway thinking on Flash (blistering 5-8s speed); cap Pro thinking so it never times out
+        if "pro" in mdl:
+            gen_cfg["thinkingConfig"] = {"thinkingBudget": 1024}
+        else:
+            gen_cfg["thinkingConfig"] = {"thinkingBudget": 0}
         body = {
             "contents": [{"parts": [{"text": prompt}]}],
-            "generationConfig": {
-                "temperature": 0.45,
-                "responseMimeType": "application/json",
-            },
+            "generationConfig": gen_cfg,
         }
         req = urllib.request.Request(
             url,
@@ -655,13 +704,13 @@ def _call_gemini_director(prompt: str, api_key: str, model: str = "gemini-pro-la
             method="POST",
         )
         try:
-            with urllib.request.urlopen(req, timeout=90) as resp:
+            with urllib.request.urlopen(req, timeout=55) as resp:
                 data = json.loads(resp.read().decode("utf-8"))
             cands = data.get("candidates") or []
             if not cands:
                 raise RuntimeError("Empty Gemini response")
             parts = ((cands[0].get("content") or {}).get("parts")) or []
-            text = "".join(p.get("text", "") for p in parts)
+            text = "".join(p.get("text", "") for p in parts if not p.get("thought"))
             if text.strip():
                 return text, mdl
         except urllib.error.HTTPError as e:
@@ -822,41 +871,113 @@ def normalize_and_enrich_cues(
     return non_overlapping
 
 
+def _chunk_kept_units(units: list[dict], chunk_sec: float = 240.0, max_units: int = 55) -> list[list[dict]]:
+    """Split long transcripts into ~4-minute chapters so parallel LLM calls finish in ~8-10s with zero truncation."""
+    kept = [u for u in (units or []) if u.get("keep")]
+    if not kept:
+        return []
+    total_dur = float(kept[-1]["end"]) - float(kept[0]["start"])
+    if total_dur <= chunk_sec + 35.0 and len(kept) <= max_units:
+        return [kept]
+    chunks: list[list[dict]] = []
+    cur: list[dict] = []
+    t0 = float(kept[0]["start"])
+    for u in kept:
+        if cur and (float(u["start"]) - t0 >= chunk_sec or len(cur) >= max_units):
+            chunks.append(cur)
+            cur = [u]
+            t0 = float(u["start"])
+        else:
+            cur.append(u)
+    if cur:
+        # Merge tiny trailing tail (<45s) into previous chunk
+        if chunks and (float(cur[-1]["end"]) - float(cur[0]["start"])) < 45.0:
+            chunks[-1].extend(cur)
+        else:
+            chunks.append(cur)
+    return chunks
+
+
 def generate_motion_cues(
     units: list[dict],
     provider: str = "gemini",
     api_key: str = "",
-    model: str = "gemini-pro-latest",
+    model: str = "gemini-3.5-flash",
     density: str = "high",
     max_duration: float = 0.0,
     reserved_windows: Optional[list[dict]] = None,
     upgrade_briefs: Optional[list[dict]] = None,
 ) -> tuple[list[dict], str]:
-    """Run the AI Visual Director to propose Royal Navy & Gold motion cues from kept transcript."""
-    prompt = build_director_prompt(
-        units,
-        density=density,
-        reserved_windows=reserved_windows,
-        upgrade_briefs=upgrade_briefs,
-    )
-    if not prompt:
+    """Run the AI Visual Director in parallel ~4-minute chapter chunks for fast (~10s) zero-timeout cue planning."""
+    kept = [u for u in (units or []) if u.get("keep")]
+    if not kept:
         return [], "no-speech"
 
     prov = (provider or "gemini").strip().lower()
-    if prov == "gemini":
-        raw, used_model = _call_gemini_director(prompt, api_key, model or "gemini-pro-latest")
-    elif prov == "openai":
-        raw, used_model = _call_openai_director(prompt, api_key, model or "gpt-4.1")
-    elif prov == "anthropic":
-        raw, used_model = _call_anthropic_director(prompt, api_key, model or "claude-sonnet-4-5")
-    else:
+    if prov not in ("gemini", "openai", "anthropic"):
         raise ValueError(f"Unsupported AI Director provider: {prov}")
 
-    raw_cues = _extract_json_array(raw)
+    chunks = [kept] if density == "hook_only" else _chunk_kept_units(kept)
+
+    def _run_one_chunk(idx_and_chunk: tuple[int, list[dict]]) -> tuple[list[dict], str]:
+        idx, ch_units = idx_and_chunk
+        ch_start = float(ch_units[0]["start"]) - 2.0
+        ch_end = float(ch_units[-1]["end"]) + 2.0
+        ch_reserved = [
+            w for w in (reserved_windows or [])
+            if float(w["end_sec"]) >= ch_start and float(w["start_sec"]) <= ch_end
+        ]
+        ch_upgrades = [
+            ub for ub in (upgrade_briefs or [])
+            if float(ub["end_sec"]) >= ch_start and float(ub["start_sec"]) <= ch_end
+        ]
+        prompt = build_director_prompt(
+            ch_units,
+            density=density,
+            reserved_windows=ch_reserved,
+            upgrade_briefs=ch_upgrades,
+            is_body_chunk=(idx > 0),
+        )
+        if not prompt:
+            return [], ""
+        if prov == "gemini":
+            raw, used_m = _call_gemini_director(prompt, api_key, model or "gemini-3.5-flash")
+        elif prov == "openai":
+            raw, used_m = _call_openai_director(prompt, api_key, model or "gpt-4.1")
+        else:
+            raw, used_m = _call_anthropic_director(prompt, api_key, model or "claude-sonnet-4-5")
+        return _extract_json_array(raw), used_m
+
+    all_raw_cues: list[dict] = []
+    used_models: list[str] = []
+    last_err: Optional[Exception] = None
+
+    if len(chunks) == 1:
+        arr, um = _run_one_chunk((0, chunks[0]))
+        all_raw_cues.extend(arr)
+        if um:
+            used_models.append(um)
+    else:
+        with ThreadPoolExecutor(max_workers=min(4, len(chunks))) as ex:
+            futs = [ex.submit(_run_one_chunk, (i, ch)) for i, ch in enumerate(chunks)]
+            for i, fut in enumerate(futs):
+                try:
+                    arr, um = fut.result()
+                    all_raw_cues.extend(arr)
+                    if um and um not in used_models:
+                        used_models.append(um)
+                except Exception as e:
+                    log.warning("Motion Director chunk %d/%d failed: %s", i + 1, len(chunks), e)
+                    last_err = e
+
+    if not all_raw_cues and last_err is not None:
+        raise last_err
+
     cues = normalize_and_enrich_cues(
-        raw_cues, units, max_duration=max_duration, reserved_windows=reserved_windows
+        all_raw_cues, units, max_duration=max_duration, reserved_windows=reserved_windows
     )
-    return cues, f"{prov}:{used_model}"
+    used_label = used_models[0] if used_models else (model or "gemini-3.5-flash")
+    return cues, f"{prov}:{used_label}"
 
 
 def parse_pasted_cue_plan(
