@@ -5,13 +5,18 @@ import {
   CatalystChartTemplate,
   ChecklistOverlayTemplate,
   DrawdownOverlayTemplate,
+  LowerThirdStatTemplate,
   MediaShowcaseTemplate,
   MetricCompareTemplate,
   NewsCalloutTemplate,
   PriceVsFundamentalsTemplate,
   QuoteHighlightTemplate,
+  RevenueBarsTemplate,
   StatHeroTemplate,
+  StockPriceTraceTemplate,
+  TimelineMilestonesTemplate,
   TimeRewindTemplate,
+  VerdictGaugeTemplate,
 } from './templates';
 import { SceneTransition } from './theme';
 
@@ -28,7 +33,11 @@ export const DynamicMotionClip: React.FC<MotionClipInputProps> = ({
   props = {},
 }) => {
   const { fps } = useVideoConfig();
-  const isOverlay = transparent || template === 'checklist_overlay' || template === 'drawdown_overlay';
+  const isOverlay =
+    transparent ||
+    template === 'checklist_overlay' ||
+    template === 'drawdown_overlay' ||
+    template === 'lower_third_stat';
 
   let body: React.ReactNode = null;
   switch (template) {
@@ -64,6 +73,21 @@ export const DynamicMotionClip: React.FC<MotionClipInputProps> = ({
       break;
     case 'media_showcase':
       body = <MediaShowcaseTemplate props={props} />;
+      break;
+    case 'stock_price_trace':
+      body = <StockPriceTraceTemplate props={props} />;
+      break;
+    case 'lower_third_stat':
+      body = <LowerThirdStatTemplate props={props} />;
+      break;
+    case 'revenue_bars':
+      body = <RevenueBarsTemplate props={props} />;
+      break;
+    case 'timeline_milestones':
+      body = <TimelineMilestonesTemplate props={props} />;
+      break;
+    case 'verdict_gauge':
+      body = <VerdictGaugeTemplate props={props} />;
       break;
     default:
       body = <StatHeroTemplate props={props} />;
@@ -104,6 +128,16 @@ export const DynamicMotionClip: React.FC<MotionClipInputProps> = ({
     popTimings.push({ sec: 0.75, file: 'sfx/whisper_pop.wav', vol: 0.22 });
   } else if (template === 'media_showcase') {
     popTimings.push({ sec: 0.32, file: 'sfx/whisper_pop.wav', vol: 0.20 });
+  } else if (template === 'stock_price_trace') {
+    popTimings.push({ sec: 3.45, file: 'sfx/whisper_pop.wav', vol: 0.24 });
+  } else if (template === 'lower_third_stat') {
+    popTimings.push({ sec: 0.25, file: 'sfx/whisper_pop.wav', vol: 0.20 });
+  } else if (template === 'revenue_bars') {
+    [0, 1, 2, 3].forEach((i) => popTimings.push({ sec: 0.35 + i * 0.25, file: 'sfx/whisper_pop.wav', vol: 0.18 }));
+  } else if (template === 'timeline_milestones') {
+    [0, 1, 2, 3].forEach((i) => popTimings.push({ sec: 0.45 + i * 0.45, file: 'sfx/whisper_pop.wav', vol: 0.20 }));
+  } else if (template === 'verdict_gauge') {
+    popTimings.push({ sec: 0.95, file: 'sfx/whisper_pop.wav', vol: 0.24 });
   }
 
   return (

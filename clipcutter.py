@@ -2692,6 +2692,7 @@ def api_motion_generate(job_id):
                 units,
                 max_duration=max_dur,
                 reserved_windows=hybrid["reserved_windows"],
+                video_filename=job.get("filename") or "",
             )
             director_used = "pasted-json"
         else:
@@ -2716,6 +2717,7 @@ def api_motion_generate(job_id):
                 max_duration=max_dur,
                 reserved_windows=hybrid["reserved_windows"],
                 upgrade_briefs=hybrid["upgrade_briefs"],
+                video_filename=job.get("filename") or "",
             )
     except Exception as e:
         log.error("Motion cue generation failed for %s: %s", job_id, e)

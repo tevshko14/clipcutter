@@ -319,6 +319,12 @@ class TestStorageAndHevcAlpha(unittest.TestCase):
             max_alpha = max(buf[i + 3] for i in range(0, len(buf), 800))
             self.assertEqual(tl_alpha, 0, f"Top-left corner should be transparent (alpha=0), got {tl_alpha}")
             self.assertGreater(max_alpha, 200, f"Overlay card should have opaque pixels (>200), got {max_alpha}")
+            # Verify exact 30.00 fps playback speed (no slow-motion / timescale stretch!)
+            fps_out = subprocess.check_output(
+                ["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=avg_frame_rate,duration", "-of", "default=noprint_wrappers=1", str(mov)],
+                text=True,
+            )
+            self.assertIn("avg_frame_rate=30/1", fps_out, f"Expected exact 30/1 fps, got: {fps_out}")
 
     def test_option1_sfx_assets_and_no_whoosh_regression(self):
         """Verify Option 1 Tactile Micro-Tick & Whisper Pop SFX are wired with zero whoosh regression."""
@@ -336,6 +342,77 @@ class TestStorageAndHevcAlpha(unittest.TestCase):
         vols = [float(v) for v in re.findall(r"(?:vol:\s*|volume=\{)([0-9.]+)", tsx)]
         self.assertTrue(vols, "Expected SFX volume declarations")
         self.assertLessEqual(max(vols), 0.30, f"SFX volume too loud (>0.30): {vols}")
+
+    def test_new_5_templates_registered_and_prompt_documented(self):
+        """Verify all 5 new templates (16 total) are registered in Python, TSX, and the AI Director prompt."""
+        new_5 = ("stock_price_trace", "lower_third_stat", "revenue_bars", "timeline_milestones", "verdict_gauge")
+        self.assertEqual(len(mot.VALID_TEMPLATES), 16)
+        self.assertIn("lower_third_stat", mot.OVERLAY_TEMPLATES)
+        tsx = (ROOT / "motion_engine/src/DynamicMotionClip.tsx").read_text(encoding="utf-8")
+        units = [{"start": 0.0, "end": 120.0, "keep": True, "text": "Nvidia revenue grew 94 percent year over year."}]
+        prompt = mot.build_director_prompt(units, density="high")
+        self.assertIn("MANDATORY STOCK PRICE CHART RULE", prompt)
+        for tpl in new_5:
+            self.assertIn(tpl, mot.VALID_TEMPLATES)
+            self.assertIn(tpl, mot.TEMPLATE_LABELS)
+            self.assertIn(f"'{tpl}'", tsx)
+            self.assertIn(f'"{tpl}"', prompt)
+
+    def test_exchange_and_timeframe_normalization(self):
+        """Verify Yahoo Finance exchange codes & natural-language timeframes normalize cleanly."""
+        self.assertEqual(mot.normalize_exchange_name("NMS"), "NASDAQ")
+        self.assertEqual(mot.normalize_exchange_name("NGM"), "NASDAQ")
+        self.assertEqual(mot.normalize_exchange_name("NYQ"), "NYSE")
+        self.assertEqual(mot.normalize_exchange_name("PCX"), "NYSE ARCA")
+        self.assertEqual(mot.normalize_timeframe("monthly"), "1M")
+        self.assertEqual(mot.normalize_timeframe("ytd"), "YTD")
+        self.assertEqual(mot.normalize_timeframe("5 years"), "5Y")
+        self.assertEqual(mot.normalize_timeframe("invalid"), "1Y")
+        self.assertEqual(mot.infer_context_timeframe([{"keep": True, "text": "Over the past 5 years it compounded"}]), "5Y")
+        self.assertEqual(mot.infer_context_timeframe([{"keep": True, "text": "Just in the past month shares dropped"}]), "1M")
+        self.assertEqual(mot.infer_context_timeframe([{"keep": True, "text": "Let's review Nvidia earnings"}]), "1Y")
+
+    def test_mandatory_stock_price_trace_injection_rule(self):
+        """Verify deterministic fallback injects 1x stock_price_trace on stock videos without overlaps or duplicates."""
+        from unittest.mock import patch
+
+        fake_yf = {
+            "ticker": "NVDA",
+            "companyName": "NVIDIA Corporation",
+            "exchange": "NASDAQ",
+            "timeframe": "1Y",
+            "pricePoints": [100.0, 112.0, 125.0, 140.0, 132.0, 155.0],
+            "dateLabels": ["Jan '26", "Mar '26", "May '26", "Jul '26", "Sep '26", "Nov '26"],
+            "latestPrice": 155.0,
+        }
+        units = [
+            {"start": 0.0, "end": 12.0, "keep": True, "text": "Today we are breaking down Nvidia stock and its data center moat."},
+            {"start": 12.0, "end": 45.0, "keep": True, "text": "Revenue hit 35 billion dollars this quarter."},
+        ]
+        existing = [
+            {"id": "c1", "enabled": True, "template": "stat_hero", "start_sec": 4.0, "end_sec": 9.0, "duration_sec": 5.0, "props": {}}
+        ]
+        reserved = [{"start_sec": 9.5, "end_sec": 13.0, "label": "Title Card"}]
+
+        with patch.object(mot, "fetch_ticker_history", return_value=fake_yf), patch.object(mot, "fetch_ticker_logo", return_value=""):
+            out = mot.ensure_mandatory_stock_price_trace(existing, units, max_duration=45.0, reserved_windows=reserved, video_filename="768 - nvda.mp4")
+            traces = [c for c in out if c["template"] == "stock_price_trace"]
+            self.assertEqual(len(traces), 1, "Expected exactly 1 mandatory stock_price_trace injected")
+            tr = traces[0]
+            self.assertEqual(tr["props"]["ticker"], "NVDA")
+            self.assertEqual(tr["props"]["exchange"], "NASDAQ")
+            self.assertTrue(tr["has_real_prices"])
+            # Must not collide with existing cue (4-9s) or reserved window (9.5-13s)
+            self.assertGreaterEqual(tr["start_sec"], 13.4)
+
+            # Calling again when one already exists must NOT duplicate it
+            out2 = mot.ensure_mandatory_stock_price_trace(out, units, max_duration=45.0, reserved_windows=reserved, video_filename="768 - nvda.mp4")
+            self.assertEqual(len([c for c in out2 if c["template"] == "stock_price_trace"]), 1)
+
+            # Non-stock video must NOT get a fake stock chart injected
+            generic_units = [{"start": 0.0, "end": 30.0, "keep": True, "text": "How to build a disciplined long term savings habit."}]
+            out3 = mot.ensure_mandatory_stock_price_trace([], generic_units, max_duration=30.0, video_filename="799 - habits.mp4")
+            self.assertEqual(out3, [])
 
 
 if __name__ == "__main__":

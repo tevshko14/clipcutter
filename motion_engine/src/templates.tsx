@@ -1260,3 +1260,1089 @@ export const MediaShowcaseTemplate: React.FC<{ props: Record<string, any> }> = (
     </div>
   );
 };
+
+/* ── 12. STOCK PRICE TRACE (Signature Live Yahoo Finance Price Trace + Company Logo + Rolling Return) ── */
+export const StockPriceTraceTemplate: React.FC<{ props: Record<string, any> }> = ({ props }) => {
+  const frame = useCurrentFrame();
+  const { fps, durationInFrames } = useVideoConfig();
+
+  const ticker = String(props.ticker || 'NVDA').replace(/^\$/, '').toUpperCase();
+  const companyName = String(props.companyName || ticker);
+  const exchange = String(props.exchange || 'NASDAQ');
+  const timeframe = String(props.timeframe || '1Y').toUpperCase();
+  const logoStageFile = String(props.logoStageFile || '');
+  const logoUrl = logoStageFile ? staticFile(logoStageFile) : String(props.logoUrl || '');
+
+  const rawPoints: number[] =
+    Array.isArray(props.pricePoints) && props.pricePoints.length >= 6
+      ? props.pricePoints.map((v: any) => Number(v) || 100)
+      : [100, 108, 104, 118, 125, 121, 134, 142, 138, 152, 165, 158, 174, 184];
+  const dateLabels: string[] =
+    Array.isArray(props.dateLabels) && props.dateLabels.length >= 2
+      ? props.dateLabels.map((s: any) => String(s))
+      : ['Start', 'Mid', 'Latest'];
+
+  const startPrice = rawPoints[0];
+  const endPrice = rawPoints[rawPoints.length - 1];
+  const minP = Math.min(...rawPoints);
+  const maxP = Math.max(...rawPoints);
+  const pad = Math.max((maxP - minP) * 0.14, maxP * 0.03, 1);
+  const yMin = Math.max(0, minP - pad);
+  const yMax = maxP + pad;
+
+  const isPositive = endPrice >= startPrice;
+  const accentColor = isPositive ? BRAND.bullish : BRAND.bearish;
+
+  const enter = spring({ frame, fps, config: { damping: 16, stiffness: 120 } });
+  const traceStart = toF(0.35, fps);
+  const traceEnd = Math.min(durationInFrames - toF(1.3, fps), toF(3.4, fps));
+  const traceP = interpolate(frame, [traceStart, Math.max(traceStart + 15, traceEnd)], [0, 1], {
+    extrapolateLeft: 'clamp',
+    extrapolateRight: 'clamp',
+    easing: Easing.inOut(Easing.cubic),
+  });
+
+  // Chart geometry inside SVG
+  const svgW = 1560;
+  const svgH = 445;
+  const leftAxisW = 104;
+  const plotW = svgW - leftAxisW - 24;
+  const plotTop = 26;
+  const plotBot = svgH - 22;
+  const plotH = plotBot - plotTop;
+
+  const coords = rawPoints.map((val, idx) => {
+    const x = leftAxisW + (idx / (rawPoints.length - 1)) * plotW;
+    const y = plotTop + (1 - (val - yMin) / Math.max(0.001, yMax - yMin)) * plotH;
+    return { x, y, val };
+  });
+
+  // Interpolate exact live tracer head along the curve
+  const exactIdx = traceP * (coords.length - 1);
+  const i0 = Math.min(coords.length - 2, Math.floor(exactIdx));
+  const frac = exactIdx - i0;
+  const curX = coords[i0].x + (coords[i0 + 1].x - coords[i0].x) * frac;
+  const curY = coords[i0].y + (coords[i0 + 1].y - coords[i0].y) * frac;
+  const curPrice = coords[i0].val + (coords[i0 + 1].val - coords[i0].val) * frac;
+  const curDiff = curPrice - startPrice;
+  const curPct = startPrice > 0 ? (curDiff / startPrice) * 100 : 0;
+  const curPos = curDiff >= 0;
+  const liveColor = curPos ? BRAND.bullish : BRAND.bearish;
+
+  // Build smooth polyline path
+  const linePath = coords.map((pt, i) => `${i === 0 ? 'M' : 'L'} ${pt.x.toFixed(1)} ${pt.y.toFixed(1)}`).join(' ');
+  const areaPath = `${linePath} L ${coords[coords.length - 1].x.toFixed(1)} ${plotBot.toFixed(1)} L ${coords[0].x.toFixed(1)} ${plotBot.toFixed(1)} Z`;
+
+  // Find peak index for high-watermark pin
+  let peakIdx = 0;
+  for (let i = 1; i < coords.length; i++) {
+    if (coords[i].val > coords[peakIdx].val) peakIdx = i;
+  }
+  const peakPt = coords[peakIdx];
+  const peakProgress = peakIdx / Math.max(1, coords.length - 1);
+  const peakShow = spring({
+    frame: frame - Math.round(traceStart + peakProgress * Math.max(15, traceEnd - traceStart)),
+    fps,
+    config: { damping: 14, stiffness: 160 },
+  });
+
+  // 4 clean Y-axis dollar ticks
+  const yTicks = [0, 0.33, 0.66, 1.0].map((r) => {
+    const v = yMin + (1 - r) * (yMax - yMin);
+    const y = plotTop + r * plotH;
+    return { y, label: v >= 100 ? `$${Math.round(v)}` : `$${v.toFixed(2)}` };
+  });
+
+  const tfOptions = ['1M', '3M', '6M', 'YTD', '1Y', '5Y'];
+  const tfLabels: Record<string, string> = {
+    '1M': '1-MONTH PERFORMANCE',
+    '3M': '3-MONTH PERFORMANCE',
+    '6M': '6-MONTH PERFORMANCE',
+    YTD: 'YEAR-TO-DATE PERFORMANCE',
+    '1Y': '1-YEAR PERFORMANCE',
+    '5Y': '5-YEAR PERFORMANCE',
+  };
+
+  const endPulse = interpolate(frame, [traceEnd, traceEnd + toF(0.6, fps)], [0, 1], {
+    extrapolateLeft: 'clamp',
+    extrapolateRight: 'clamp',
+  });
+
+  return (
+    <div style={{ position: 'relative', width: 1920, height: 1080, overflow: 'hidden' }}>
+      <StageBackdrop />
+
+      {/* Subtle directional ambient aura behind chart */}
+      <div
+        style={{
+          position: 'absolute',
+          right: 120,
+          bottom: 80,
+          width: 900,
+          height: 520,
+          borderRadius: '50%',
+          background: `radial-gradient(circle, ${accentColor}1c 0%, transparent 68%)`,
+          filter: 'blur(36px)',
+          pointerEvents: 'none',
+        }}
+      />
+
+      {/* Elevated Royal Navy & Gold Institutional Stock Card */}
+      <div
+        style={{
+          position: 'absolute',
+          top: 74,
+          left: 96,
+          width: 1728,
+          height: 932,
+          borderRadius: 28,
+          background: 'linear-gradient(155deg, rgba(16, 22, 58, 0.95) 0%, rgba(6, 11, 40, 0.98) 100%)',
+          border: '2px solid rgba(227, 173, 91, 0.52)',
+          boxShadow: '0 36px 96px rgba(2, 4, 18, 0.88), 0 0 54px rgba(227, 173, 91, 0.14)',
+          padding: '44px 56px 38px',
+          display: 'flex',
+          flexDirection: 'column',
+          justifyContent: 'space-between',
+          transform: `translateY(${interpolate(enter, [0, 1], [32, 0])}px) scale(${interpolate(enter, [0, 1], [0.97, 1])})`,
+          opacity: interpolate(enter, [0, 0.35, 1], [0, 0.95, 1]),
+        }}
+      >
+        {/* Row 1: Logo + Company Name + Ticker + Timeframe Pill Bar */}
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 24 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 24 }}>
+            {/* Company Logo Tile (with crisp Royal Gold monogram fallback) */}
+            <div
+              style={{
+                width: 84,
+                height: 84,
+                borderRadius: 20,
+                background: logoUrl ? 'rgba(255, 255, 255, 0.96)' : 'linear-gradient(135deg, rgba(227,173,91,0.22), rgba(18,23,59,0.95))',
+                border: `2px solid ${BRAND.gold}`,
+                boxShadow: '0 10px 30px rgba(2,4,18,0.6), 0 0 22px rgba(227,173,91,0.22)',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                overflow: 'hidden',
+                padding: logoUrl ? 12 : 0,
+                flexShrink: 0,
+              }}
+            >
+              {logoUrl ? (
+                <Img src={logoUrl} style={{ width: '100%', height: '100%', objectFit: 'contain' }} />
+              ) : (
+                <span style={{ fontFamily: BRAND.fontSans, fontSize: 26, fontWeight: 900, color: BRAND.goldBright, letterSpacing: '-0.02em' }}>
+                  {ticker.slice(0, 4)}
+                </span>
+              )}
+            </div>
+
+            <div style={{ fontFamily: BRAND.fontSans }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
+                <span style={{ fontSize: 44, fontWeight: 800, color: '#FFFFFF', letterSpacing: '-0.025em' }}>
+                  {companyName}
+                </span>
+                <span
+                  style={{
+                    padding: '6px 16px',
+                    borderRadius: 999,
+                    background: 'rgba(227, 173, 91, 0.16)',
+                    border: '1.5px solid rgba(227, 173, 91, 0.55)',
+                    fontFamily: 'SF Mono, Menlo, Monaco, monospace',
+                    fontSize: 22,
+                    fontWeight: 800,
+                    color: BRAND.goldBright,
+                    letterSpacing: '0.05em',
+                  }}
+                >
+                  ${ticker}
+                </span>
+              </div>
+              <div style={{ fontSize: 18, fontWeight: 600, color: BRAND.textMuted, letterSpacing: '0.09em', marginTop: 4 }}>
+                {exchange} &middot; {tfLabels[timeframe] || `${timeframe} PERFORMANCE`}
+              </div>
+            </div>
+          </div>
+
+          {/* Timeframe Selector Strip */}
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: 6,
+              padding: 6,
+              borderRadius: 14,
+              background: 'rgba(5, 11, 47, 0.85)',
+              border: '1.5px solid rgba(227, 173, 91, 0.30)',
+            }}
+          >
+            {tfOptions.map((tf) => {
+              const active = tf === timeframe;
+              return (
+                <div
+                  key={tf}
+                  style={{
+                    padding: '9px 18px',
+                    borderRadius: 10,
+                    background: active ? `linear-gradient(135deg, ${BRAND.goldMid}, ${BRAND.goldBright})` : 'transparent',
+                    color: active ? '#050B2F' : BRAND.textMuted,
+                    fontFamily: 'SF Mono, Menlo, Monaco, monospace',
+                    fontSize: 18,
+                    fontWeight: active ? 800 : 600,
+                    boxShadow: active ? '0 4px 16px rgba(227,173,91,0.38)' : 'none',
+                  }}
+                >
+                  {tf}
+                </div>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Row 2: Live Rolling Price + Performance Return + Period High/Low */}
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'baseline',
+            justifyContent: 'space-between',
+            paddingTop: 10,
+            paddingBottom: 14,
+            borderBottom: '1px solid rgba(227, 173, 91, 0.18)',
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'baseline', gap: 24, fontFamily: BRAND.fontSans, fontVariantNumeric: 'tabular-nums' }}>
+            <span style={{ fontSize: 82, fontWeight: 800, color: '#FFFFFF', letterSpacing: '-0.035em', lineHeight: 1 }}>
+              ${curPrice.toFixed(2)}
+            </span>
+            <div
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 10,
+                padding: '10px 22px',
+                borderRadius: 14,
+                background: `${liveColor}20`,
+                border: `1.5px solid ${liveColor}75`,
+                color: liveColor,
+                fontSize: 32,
+                fontWeight: 800,
+                letterSpacing: '-0.015em',
+              }}
+            >
+              <span>{curPos ? '▲' : '▼'}</span>
+              <span>
+                {curPos ? '+' : '-'}${Math.abs(curDiff).toFixed(2)} ({curPos ? '+' : ''}
+                {curPct.toFixed(1)}%)
+              </span>
+            </div>
+          </div>
+
+          <div style={{ display: 'flex', alignItems: 'center', gap: 18, fontFamily: 'SF Mono, Menlo, Monaco, monospace' }}>
+            <div style={{ padding: '10px 18px', borderRadius: 12, background: 'rgba(255,255,255,0.04)', border: '1px solid rgba(255,255,255,0.1)' }}>
+              <span style={{ fontSize: 14, color: BRAND.textMuted, marginRight: 10 }}>LOW</span>
+              <span style={{ fontSize: 21, fontWeight: 700, color: '#E2E8F0' }}>${minP.toFixed(2)}</span>
+            </div>
+            <div style={{ padding: '10px 18px', borderRadius: 12, background: 'rgba(227,173,91,0.08)', border: '1px solid rgba(227,173,91,0.34)' }}>
+              <span style={{ fontSize: 14, color: BRAND.goldBright, marginRight: 10 }}>HIGH</span>
+              <span style={{ fontSize: 21, fontWeight: 700, color: '#FFFFFF' }}>${maxP.toFixed(2)}</span>
+            </div>
+          </div>
+        </div>
+
+        {/* Row 3: Animated Live Price Trace SVG */}
+        <div style={{ position: 'relative', flex: 1, display: 'flex', flexDirection: 'column', justifyContent: 'center', marginTop: 8 }}>
+          <svg width={svgW} height={svgH} viewBox={`0 0 ${svgW} ${svgH}`} style={{ overflow: 'visible' }}>
+            <defs>
+              <linearGradient id="sptAreaGrad" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stopColor={accentColor} stopOpacity="0.34" />
+                <stop offset="100%" stopColor={accentColor} stopOpacity="0.0" />
+              </linearGradient>
+              <clipPath id="sptRevealClip">
+                <rect x={leftAxisW - 4} y={0} width={Math.max(0, curX - leftAxisW + 6)} height={svgH} />
+              </clipPath>
+            </defs>
+
+            {/* Horizontal Dollar Gridlines */}
+            {yTicks.map((tk, i) => (
+              <g key={i}>
+                <line x1={leftAxisW} y1={tk.y} x2={svgW - 24} y2={tk.y} stroke="rgba(227,173,91,0.14)" strokeWidth="1.2" strokeDasharray="6 8" />
+                <text
+                  x={leftAxisW - 18}
+                  y={tk.y + 6}
+                  textAnchor="end"
+                  fill="#8B9BC0"
+                  fontFamily="SF Mono, Menlo, Monaco, monospace"
+                  fontSize="18"
+                  fontWeight="600"
+                >
+                  {tk.label}
+                </text>
+              </g>
+            ))}
+
+            {/* Starting Price Reference Baseline */}
+            <line
+              x1={leftAxisW}
+              y1={coords[0].y}
+              x2={svgW - 24}
+              y2={coords[0].y}
+              stroke={BRAND.gold}
+              strokeWidth="1.6"
+              strokeDasharray="10 7"
+              opacity={0.55}
+            />
+
+            {/* Area Fill + Glowing Price Line revealed cleanly left-to-right */}
+            <g clipPath="url(#sptRevealClip)">
+              <path d={areaPath} fill="url(#sptAreaGrad)" />
+              <path
+                d={linePath}
+                fill="none"
+                stroke={accentColor}
+                strokeWidth="5.5"
+                strokeLinejoin="round"
+                strokeLinecap="round"
+                style={{ filter: `drop-shadow(0 0 14px ${accentColor}90)` }}
+              />
+            </g>
+
+            {/* Vertical Hairline + Luminous Live Tracer Head */}
+            {traceP > 0.01 ? (
+              <g>
+                <line x1={curX} y1={curY} x2={curX} y2={plotBot} stroke={BRAND.goldBright} strokeWidth="1.5" strokeDasharray="5 5" opacity={0.55} />
+                <circle cx={curX} cy={curY} r={18 + endPulse * 8} fill={`${accentColor}26`} opacity={1 - endPulse * 0.45} />
+                <circle cx={curX} cy={curY} r="10" fill="#FFFFFF" stroke={accentColor} strokeWidth="4" />
+              </g>
+            ) : null}
+
+            {/* Period High Callout Pin (pops as trace crosses peak) */}
+            {peakIdx > 2 && peakIdx < coords.length - 2 ? (
+              <g
+                transform={`translate(${peakPt.x}, ${Math.max(38, peakPt.y - 26)})`}
+                opacity={interpolate(peakShow, [0, 0.4, 1], [0, 0.9, 1])}
+              >
+                <rect
+                  x="-110"
+                  y="-30"
+                  width="220"
+                  height="38"
+                  rx="10"
+                  fill="rgba(5, 11, 47, 0.94)"
+                  stroke={BRAND.gold}
+                  strokeWidth="1.6"
+                />
+                <text
+                  x="0"
+                  y="-6"
+                  textAnchor="middle"
+                  fill={BRAND.goldBright}
+                  fontFamily="SF Mono, Menlo, Monaco, monospace"
+                  fontSize="16"
+                  fontWeight="800"
+                >
+                  HIGH &middot; ${peakPt.val.toFixed(2)}
+                </text>
+              </g>
+            ) : null}
+          </svg>
+
+          {/* X-Axis Real Date Labels */}
+          <div
+            style={{
+              display: 'flex',
+              justifyContent: 'space-between',
+              paddingLeft: leftAxisW,
+              paddingRight: 24,
+              marginTop: 6,
+              fontFamily: 'SF Mono, Menlo, Monaco, monospace',
+              fontSize: 18,
+              fontWeight: 600,
+              color: '#8B9BC0',
+            }}
+          >
+            {dateLabels.map((lbl, idx) => (
+              <span key={idx} style={{ color: idx === dateLabels.length - 1 ? '#FFFFFF' : '#8B9BC0' }}>
+                {lbl}
+              </span>
+            ))}
+          </div>
+        </div>
+
+        {/* Row 4: Subtle Footer Source Attribution */}
+        <div
+          style={{
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            paddingTop: 12,
+            borderTop: '1px solid rgba(255,255,255,0.07)',
+            fontFamily: 'SF Mono, Menlo, Monaco, monospace',
+            fontSize: 14,
+            color: '#6E7FA5',
+            letterSpacing: '0.06em',
+          }}
+        >
+          <span>MARKET DATA: YAHOO FINANCE ({timeframe})</span>
+          <span style={{ color: BRAND.gold, fontWeight: 700 }}>FUNDAMENTALS OF INVESTING</span>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+/* ── 13. LOWER THIRD STAT (Transparent Alpha Overlay Ribbon over Talking Head) ── */
+export const LowerThirdStatTemplate: React.FC<{ props: Record<string, any> }> = ({ props }) => {
+  const frame = useCurrentFrame();
+  const { fps } = useVideoConfig();
+
+  const kicker = String(props.kicker || props.pill || 'KEY METRIC').toUpperCase();
+  const ticker = String(props.ticker || '').replace(/^\$/, '').toUpperCase();
+  const headline = String(props.headline || '$35.1B Quarterly Revenue');
+  const badge = String(props.badge || '');
+  const subline = String(props.subline || '');
+  const sentiment = String(props.sentiment || 'gold'); // 'gold' | 'bullish' | 'bearish'
+
+  const accent = sentiment === 'bullish' ? BRAND.bullish : sentiment === 'bearish' ? BRAND.bearish : BRAND.goldBright;
+  const enter = spring({ frame, fps, config: { damping: 16, stiffness: 150 } });
+  const sweepX = interpolate(frame, [toF(0.25, fps), toF(1.1, fps)], [-180, 1180], {
+    extrapolateLeft: 'clamp',
+    extrapolateRight: 'clamp',
+    easing: Easing.inOut(Easing.cubic),
+  });
+
+  return (
+    <div style={{ position: 'relative', width: 1920, height: 1080, background: 'transparent', overflow: 'hidden' }}>
+      <div
+        style={{
+          position: 'absolute',
+          right: 76,
+          bottom: 72,
+          maxWidth: 1020,
+          minWidth: 580,
+          borderRadius: 20,
+          background: 'linear-gradient(100deg, rgba(5, 11, 47, 0.94) 0%, rgba(18, 23, 59, 0.90) 100%)',
+          border: `1.8px solid rgba(227, 173, 91, 0.58)`,
+          boxShadow: '0 22px 58px rgba(2, 4, 18, 0.78), 0 0 32px rgba(227, 173, 91, 0.16)',
+          padding: '22px 34px 22px 26px',
+          display: 'flex',
+          alignItems: 'center',
+          gap: 22,
+          overflow: 'hidden',
+          transform: `translateY(${interpolate(enter, [0, 1], [68, 0])}px)`,
+          opacity: interpolate(enter, [0, 0.35, 1], [0, 0.96, 1]),
+        }}
+      >
+        {/* Left Brushed-Gold Accent Bar */}
+        <div
+          style={{
+            width: 6,
+            alignSelf: 'stretch',
+            borderRadius: 6,
+            background: `linear-gradient(180deg, ${BRAND.goldBright}, ${accent})`,
+            boxShadow: `0 0 14px ${accent}77`,
+            flexShrink: 0,
+          }}
+        />
+
+        <div style={{ flex: 1, minWidth: 0, fontFamily: BRAND.fontSans }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 6 }}>
+            <span style={{ fontFamily: 'SF Mono, Menlo, Monaco, monospace', fontSize: 15, fontWeight: 800, color: BRAND.goldBright, letterSpacing: '0.10em' }}>
+              {kicker}
+            </span>
+            {ticker ? (
+              <span
+                style={{
+                  padding: '2px 10px',
+                  borderRadius: 999,
+                  background: 'rgba(227,173,91,0.16)',
+                  border: '1px solid rgba(227,173,91,0.45)',
+                  fontFamily: 'SF Mono, Menlo, Monaco, monospace',
+                  fontSize: 14,
+                  fontWeight: 800,
+                  color: BRAND.goldBright,
+                }}
+              >
+                ${ticker}
+              </span>
+            ) : null}
+          </div>
+
+          <div style={{ display: 'flex', alignItems: 'center', gap: 16, flexWrap: 'wrap' }}>
+            <span style={{ fontSize: 38, fontWeight: 800, color: '#FFFFFF', letterSpacing: '-0.02em', lineHeight: 1.1 }}>
+              {headline}
+            </span>
+            {badge ? (
+              <span
+                style={{
+                  padding: '6px 14px',
+                  borderRadius: 10,
+                  background: `${accent}22`,
+                  border: `1.5px solid ${accent}80`,
+                  fontFamily: 'SF Mono, Menlo, Monaco, monospace',
+                  fontSize: 22,
+                  fontWeight: 800,
+                  color: accent,
+                }}
+              >
+                {badge}
+              </span>
+            ) : null}
+          </div>
+
+          {subline ? (
+            <div style={{ fontSize: 20, color: '#CBD5E1', marginTop: 6, lineHeight: 1.3 }}>
+              {subline}
+            </div>
+          ) : null}
+        </div>
+
+        {/* Subtle sheen */}
+        <div
+          style={{
+            position: 'absolute',
+            top: 0,
+            bottom: 0,
+            left: sweepX,
+            width: 180,
+            background: 'linear-gradient(105deg, transparent 0%, rgba(243,204,126,0.14) 50%, transparent 100%)',
+            pointerEvents: 'none',
+          }}
+        />
+      </div>
+    </div>
+  );
+};
+
+/* ── 14. REVENUE BARS (Animated Quarterly/Annual Bar Chart) ── */
+export const RevenueBarsTemplate: React.FC<{ props: Record<string, any> }> = ({ props }) => {
+  const frame = useCurrentFrame();
+  const { fps } = useVideoConfig();
+
+  const pill = String(props.pill || 'FINANCIAL GROWTH');
+  const title = String(props.title || 'Quarterly Revenue Ramp');
+  const subtitle = String(props.subtitle || '');
+  const badgeText = String(props.badgeText || '');
+  const positive = props.positive !== false;
+  const rawBars: { label: string; value: number; display: string; highlight?: boolean }[] =
+    Array.isArray(props.bars) && props.bars.length >= 2
+      ? props.bars.slice(0, 6).map((b: any, i: number, arr: any[]) => ({
+          label: String(b.label || `P${i + 1}`),
+          value: Math.max(0.01, Number(b.value) || 10),
+          display: String(b.display || b.value || ''),
+          highlight: b.highlight !== undefined ? Boolean(b.highlight) : i === arr.length - 1,
+        }))
+      : [
+          { label: "Q1 '25", value: 18.1, display: '$18.1B' },
+          { label: "Q2 '25", value: 22.1, display: '$22.1B' },
+          { label: "Q3 '25", value: 26.0, display: '$26.0B' },
+          { label: "Q4 '25", value: 30.0, display: '$30.0B' },
+          { label: "Q1 '26", value: 35.1, display: '$35.1B', highlight: true },
+        ];
+
+  const maxVal = Math.max(...rawBars.map((b) => b.value), 1);
+  const enter = spring({ frame, fps, config: { damping: 16, stiffness: 120 } });
+  const badgeCol = positive ? BRAND.bullish : BRAND.bearish;
+
+  return (
+    <div style={{ position: 'relative', width: 1920, height: 1080, overflow: 'hidden' }}>
+      <StageBackdrop />
+
+      <div
+        style={{
+          position: 'absolute',
+          top: 76,
+          left: 96,
+          width: 1728,
+          height: 928,
+          borderRadius: 28,
+          background: 'linear-gradient(155deg, rgba(16, 22, 58, 0.95) 0%, rgba(6, 11, 40, 0.98) 100%)',
+          border: '2px solid rgba(227, 173, 91, 0.48)',
+          boxShadow: '0 36px 96px rgba(2, 4, 18, 0.86), 0 0 46px rgba(227, 173, 91, 0.14)',
+          padding: '48px 60px 44px',
+          display: 'flex',
+          flexDirection: 'column',
+          justifyContent: 'space-between',
+          transform: `translateY(${interpolate(enter, [0, 1], [30, 0])}px)`,
+          opacity: interpolate(enter, [0, 0.35, 1], [0, 0.95, 1]),
+        }}
+      >
+        {/* Header */}
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 24 }}>
+          <div style={{ fontFamily: BRAND.fontSans }}>
+            <GlassPill label={pill} icon="doc" />
+            <div style={{ fontSize: 50, fontWeight: 800, color: '#FFFFFF', letterSpacing: '-0.025em', marginTop: 18 }}>
+              {title}
+            </div>
+            {subtitle ? <div style={{ fontSize: 22, color: BRAND.textMuted, marginTop: 6 }}>{subtitle}</div> : null}
+          </div>
+          {badgeText ? (
+            <div
+              style={{
+                padding: '14px 26px',
+                borderRadius: 16,
+                background: `${badgeCol}1e`,
+                border: `2px solid ${badgeCol}80`,
+                fontFamily: 'SF Mono, Menlo, Monaco, monospace',
+                fontSize: 30,
+                fontWeight: 800,
+                color: badgeCol,
+                boxShadow: `0 0 28px ${badgeCol}24`,
+              }}
+            >
+              {badgeText}
+            </div>
+          ) : null}
+        </div>
+
+        {/* Animated Bar Plot Area */}
+        <div
+          style={{
+            position: 'relative',
+            flex: 1,
+            marginTop: 34,
+            marginBottom: 14,
+            display: 'flex',
+            alignItems: 'flex-end',
+            justifyContent: 'space-around',
+            gap: 36,
+            padding: '64px 44px 20px',
+            borderBottom: '2px solid rgba(227, 173, 91, 0.45)',
+          }}
+        >
+          {/* Subtle Horizontal Gridlines */}
+          {[0.25, 0.5, 0.75, 1.0].map((lvl) => (
+            <div
+              key={lvl}
+              style={{
+                position: 'absolute',
+                left: 0,
+                right: 0,
+                bottom: `${lvl * 78 + 4}%`,
+                borderTop: '1px dashed rgba(227, 173, 91, 0.14)',
+                pointerEvents: 'none',
+              }}
+            />
+          ))}
+
+          {rawBars.map((bar, idx) => {
+            const grow = spring({
+              frame: frame - toF(0.28 + idx * 0.16, fps),
+              fps,
+              config: { damping: 14, stiffness: 110 },
+            });
+            const hPct = (bar.value / maxVal) * 410 * Math.max(0, grow);
+            const isHi = !!bar.highlight;
+            return (
+              <div
+                key={idx}
+                style={{
+                  flex: 1,
+                  maxWidth: 210,
+                  display: 'flex',
+                  flexDirection: 'column',
+                  alignItems: 'center',
+                  justifyContent: 'flex-end',
+                  height: '100%',
+                  position: 'relative',
+                  zIndex: 2,
+                }}
+              >
+                <div
+                  style={{
+                    fontFamily: 'SF Mono, Menlo, Monaco, monospace',
+                    fontSize: isHi ? 32 : 26,
+                    fontWeight: 800,
+                    color: isHi ? BRAND.goldBright : '#E2E8F0',
+                    marginBottom: 14,
+                    opacity: interpolate(grow, [0.4, 1], [0, 1], { extrapolateLeft: 'clamp', extrapolateRight: 'clamp' }),
+                    transform: `translateY(${interpolate(grow, [0, 1], [16, 0])}px)`,
+                  }}
+                >
+                  {bar.display}
+                </div>
+                <div
+                  style={{
+                    width: '100%',
+                    height: Math.max(8, hPct),
+                    borderRadius: '16px 16px 4px 4px',
+                    background: isHi
+                      ? (positive
+                          ? `linear-gradient(180deg, ${BRAND.goldBright} 0%, ${BRAND.gold} 55%, rgba(205,157,79,0.55) 100%)`
+                          : `linear-gradient(180deg, ${BRAND.bearish} 0%, rgba(244,91,105,0.55) 100%)`)
+                      : 'linear-gradient(180deg, rgba(124, 148, 212, 0.52) 0%, rgba(30, 42, 92, 0.72) 100%)',
+                    border: isHi ? `2px solid ${positive ? BRAND.goldBright : BRAND.bearish}` : '1.5px solid rgba(227,173,91,0.32)',
+                    borderBottom: 'none',
+                    boxShadow: isHi ? `0 0 38px ${positive ? 'rgba(227,173,91,0.36)' : 'rgba(244,91,105,0.36)'}` : '0 10px 26px rgba(2,4,18,0.5)',
+                  }}
+                />
+              </div>
+            );
+          })}
+        </div>
+
+        {/* X-Axis Period Labels */}
+        <div style={{ display: 'flex', justifyContent: 'space-around', gap: 36, padding: '0 44px' }}>
+          {rawBars.map((bar, idx) => (
+            <div
+              key={idx}
+              style={{
+                flex: 1,
+                maxWidth: 210,
+                textAlign: 'center',
+                fontFamily: 'SF Mono, Menlo, Monaco, monospace',
+                fontSize: 22,
+                fontWeight: bar.highlight ? 800 : 600,
+                color: bar.highlight ? BRAND.goldBright : '#94A3B8',
+              }}
+            >
+              {bar.label}
+            </div>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+};
+
+/* ── 15. TIMELINE MILESTONES (Animated Horizontal Catalyst Timeline) ── */
+export const TimelineMilestonesTemplate: React.FC<{ props: Record<string, any> }> = ({ props }) => {
+  const frame = useCurrentFrame();
+  const { fps } = useVideoConfig();
+
+  const pill = String(props.pill || 'KEY TIMELINE');
+  const title = String(props.title || 'Catalyst Sequence');
+  const events: { date: string; title: string; subtitle?: string; sentiment?: string }[] =
+    Array.isArray(props.events) && props.events.length >= 2
+      ? props.events.slice(0, 4).map((ev: any) => ({
+          date: String(ev.date || ''),
+          title: String(ev.title || ''),
+          subtitle: String(ev.subtitle || ''),
+          sentiment: String(ev.sentiment || 'gold'),
+        }))
+      : [
+          { date: 'Q3 2025', title: '10-Q Filing Delayed', subtitle: 'Internal control review begins', sentiment: 'bearish' },
+          { date: 'NOV 2025', title: 'Board Inquiry Expanded', subtitle: 'Independent committee formed', sentiment: 'gold' },
+          { date: 'DEC 4', title: 'WSJ Report Breaks', subtitle: 'Headline volatility hits stock', sentiment: 'bearish' },
+          { date: 'DEC 9', title: 'Compliance Update', subtitle: 'Zero restatement confirmed', sentiment: 'bullish' },
+        ];
+
+  const enter = spring({ frame, fps, config: { damping: 16, stiffness: 120 } });
+  const lineP = interpolate(frame, [toF(0.25, fps), toF(0.55 + events.length * 0.42, fps)], [0, 1], {
+    extrapolateLeft: 'clamp',
+    extrapolateRight: 'clamp',
+    easing: Easing.out(Easing.cubic),
+  });
+
+  return (
+    <div style={{ position: 'relative', width: 1920, height: 1080, overflow: 'hidden' }}>
+      <StageBackdrop />
+
+      <div
+        style={{
+          position: 'absolute',
+          top: 84,
+          left: 96,
+          width: 1728,
+          height: 912,
+          borderRadius: 28,
+          background: 'linear-gradient(155deg, rgba(16, 22, 58, 0.95) 0%, rgba(6, 11, 40, 0.98) 100%)',
+          border: '2px solid rgba(227, 173, 91, 0.48)',
+          boxShadow: '0 36px 96px rgba(2, 4, 18, 0.86), 0 0 46px rgba(227, 173, 91, 0.14)',
+          padding: '50px 58px 54px',
+          display: 'flex',
+          flexDirection: 'column',
+          justifyContent: 'space-between',
+          transform: `translateY(${interpolate(enter, [0, 1], [30, 0])}px)`,
+          opacity: interpolate(enter, [0, 0.35, 1], [0, 0.95, 1]),
+        }}
+      >
+        <div style={{ fontFamily: BRAND.fontSans }}>
+          <GlassPill label={pill} icon="clock" />
+          <div style={{ fontSize: 52, fontWeight: 800, color: '#FFFFFF', letterSpacing: '-0.025em', marginTop: 18 }}>
+            {title}
+          </div>
+        </div>
+
+        {/* Horizontal Glowing Timeline Track + Cards */}
+        <div style={{ position: 'relative', flex: 1, display: 'flex', flexDirection: 'column', justifyContent: 'center', marginTop: 18 }}>
+          {/* Track Rail */}
+          <div style={{ position: 'relative', height: 6, margin: '0 60px', borderRadius: 6, background: 'rgba(255,255,255,0.1)' }}>
+            <div
+              style={{
+                width: `${lineP * 100}%`,
+                height: '100%',
+                borderRadius: 6,
+                background: `linear-gradient(90deg, ${BRAND.goldMid}, ${BRAND.goldBright})`,
+                boxShadow: '0 0 18px rgba(227,173,91,0.65)',
+              }}
+            />
+          </div>
+
+          {/* Milestone Nodes & Cards */}
+          <div style={{ display: 'grid', gridTemplateColumns: `repeat(${events.length}, 1fr)`, gap: 26, marginTop: -17, padding: '0 10px' }}>
+            {events.map((ev, idx) => {
+              const p = spring({
+                frame: frame - toF(0.45 + idx * 0.45, fps),
+                fps,
+                config: { damping: 14, stiffness: 145 },
+              });
+              const dotCol = ev.sentiment === 'bullish' ? BRAND.bullish : ev.sentiment === 'bearish' ? BRAND.bearish : BRAND.goldBright;
+              return (
+                <div
+                  key={idx}
+                  style={{
+                    display: 'flex',
+                    flexDirection: 'column',
+                    alignItems: 'center',
+                    opacity: interpolate(p, [0, 0.3, 1], [0, 0.92, 1]),
+                    transform: `translateY(${interpolate(p, [0, 1], [34, 0])}px)`,
+                  }}
+                >
+                  {/* Node Circle */}
+                  <div
+                    style={{
+                      width: 28,
+                      height: 28,
+                      borderRadius: '50%',
+                      background: '#050B2F',
+                      border: `4px solid ${dotCol}`,
+                      boxShadow: `0 0 22px ${dotCol}99`,
+                      marginBottom: 24,
+                    }}
+                  />
+
+                  {/* Event Card */}
+                  <div
+                    style={{
+                      width: '100%',
+                      minHeight: 248,
+                      borderRadius: 22,
+                      background: 'linear-gradient(160deg, rgba(22, 29, 74, 0.92) 0%, rgba(9, 14, 48, 0.96) 100%)',
+                      border: `1.8px solid ${dotCol}66`,
+                      boxShadow: '0 18px 44px rgba(2, 4, 18, 0.65)',
+                      padding: '28px 26px',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: 16,
+                      fontFamily: BRAND.fontSans,
+                    }}
+                  >
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                      <div
+                        style={{
+                          padding: '6px 14px',
+                          borderRadius: 999,
+                          background: `${dotCol}20`,
+                          border: `1px solid ${dotCol}70`,
+                          fontFamily: 'SF Mono, Menlo, Monaco, monospace',
+                          fontSize: 16,
+                          fontWeight: 800,
+                          color: dotCol,
+                          letterSpacing: '0.06em',
+                        }}
+                      >
+                        {ev.date}
+                      </div>
+                      <span
+                        style={{
+                          fontFamily: 'SF Mono, Menlo, Monaco, monospace',
+                          fontSize: 18,
+                          fontWeight: 800,
+                          color: 'rgba(227, 173, 91, 0.42)',
+                        }}
+                      >
+                        0{idx + 1}
+                      </span>
+                    </div>
+                    <div style={{ fontSize: 28, fontWeight: 800, color: '#FFFFFF', lineHeight: 1.2, letterSpacing: '-0.015em' }}>
+                      {ev.title}
+                    </div>
+                    {ev.subtitle ? (
+                      <div style={{ fontSize: 20, color: '#B4C2DC', lineHeight: 1.45 }}>{ev.subtitle}</div>
+                    ) : null}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+/* ── 16. VERDICT GAUGE (Animated Conviction / Valuation Semicircle Meter) ── */
+export const VerdictGaugeTemplate: React.FC<{ props: Record<string, any> }> = ({ props }) => {
+  const frame = useCurrentFrame();
+  const { fps } = useVideoConfig();
+
+  const pill = String(props.pill || 'CONVICTION CHECK');
+  const ticker = String(props.ticker || '').replace(/^\$/, '').toUpperCase();
+  const title = String(props.title || 'Risk / Reward Assessment');
+  const score = Math.max(0, Math.min(100, Number(props.score ?? 75)));
+  const verdict = String(props.verdict || (score >= 68 ? 'HIGH CONVICTION' : score <= 34 ? 'HIGH RISK' : 'NEUTRAL / WAIT'));
+  const leftLabel = String(props.leftLabel || 'BEARISH');
+  const midLabel = String(props.midLabel || 'NEUTRAL');
+  const rightLabel = String(props.rightLabel || 'BULLISH');
+  const reasons: string[] = Array.isArray(props.reasons) ? props.reasons.slice(0, 3).map(String) : [];
+
+  const verdictCol = score >= 65 ? BRAND.bullish : score <= 35 ? BRAND.bearish : BRAND.goldBright;
+  const enter = spring({ frame, fps, config: { damping: 16, stiffness: 120 } });
+  const needleP = spring({ frame: frame - toF(0.32, fps), fps, config: { damping: 12, stiffness: 85 } });
+  const curScore = score * Math.min(1.06, Math.max(0, needleP));
+  // Semicircle: 0 -> -90deg (left), 50 -> 0deg (top), 100 -> +90deg (right)
+  const angleDeg = -90 + (curScore / 100) * 180;
+  const labelP = spring({ frame: frame - toF(0.95, fps), fps, config: { damping: 14, stiffness: 140 } });
+
+  return (
+    <div style={{ position: 'relative', width: 1920, height: 1080, overflow: 'hidden' }}>
+      <StageBackdrop />
+
+      <div
+        style={{
+          position: 'absolute',
+          top: 76,
+          left: 96,
+          width: 1728,
+          height: 928,
+          borderRadius: 28,
+          background: 'linear-gradient(155deg, rgba(16, 22, 58, 0.95) 0%, rgba(6, 11, 40, 0.98) 100%)',
+          border: '2px solid rgba(227, 173, 91, 0.50)',
+          boxShadow: '0 36px 96px rgba(2, 4, 18, 0.88), 0 0 50px rgba(227, 173, 91, 0.14)',
+          padding: '44px 60px 44px',
+          display: 'flex',
+          flexDirection: 'column',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          transform: `translateY(${interpolate(enter, [0, 1], [30, 0])}px)`,
+          opacity: interpolate(enter, [0, 0.35, 1], [0, 0.95, 1]),
+        }}
+      >
+        {/* Top Row */}
+        <div style={{ width: '100%', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+          <GlassPill label={pill} icon="check" />
+          {ticker ? (
+            <div
+              style={{
+                padding: '9px 22px',
+                borderRadius: 999,
+                background: 'rgba(227,173,91,0.16)',
+                border: '1.5px solid rgba(227,173,91,0.55)',
+                fontFamily: 'SF Mono, Menlo, Monaco, monospace',
+                fontSize: 22,
+                fontWeight: 800,
+                color: BRAND.goldBright,
+              }}
+            >
+              ${ticker}
+            </div>
+          ) : null}
+        </div>
+
+        <div style={{ fontFamily: BRAND.fontSans, fontSize: 48, fontWeight: 800, color: '#FFFFFF', letterSpacing: '-0.025em', textAlign: 'center', marginTop: 4 }}>
+          {title}
+        </div>
+
+        {/* Semicircle SVG Gauge */}
+        <div style={{ position: 'relative', width: 760, height: 404, display: 'flex', alignItems: 'flex-end', justifyContent: 'center' }}>
+          <svg width="760" height="404" viewBox="0 -26 760 416" style={{ overflow: 'visible' }}>
+            <defs>
+              <linearGradient id="vgArcGrad" x1="0%" y1="0%" x2="100%" y2="0%">
+                <stop offset="0%" stopColor={BRAND.bearish} />
+                <stop offset="50%" stopColor={BRAND.gold} />
+                <stop offset="100%" stopColor={BRAND.bullish} />
+              </linearGradient>
+            </defs>
+            {/* Background Track Arc */}
+            <path d="M 80 340 A 300 300 0 0 1 680 340" fill="none" stroke="rgba(255,255,255,0.09)" strokeWidth="38" strokeLinecap="round" />
+            {/* Colored Gradient Arc */}
+            <path
+              d="M 80 340 A 300 300 0 0 1 680 340"
+              fill="none"
+              stroke="url(#vgArcGrad)"
+              strokeWidth="34"
+              strokeLinecap="round"
+              style={{ filter: `drop-shadow(0 0 16px ${verdictCol}44)` }}
+            />
+            {/* Inner Gold Hairline Ring */}
+            <path d="M 122 340 A 258 258 0 0 1 638 340" fill="none" stroke="rgba(227,173,91,0.28)" strokeWidth="2" strokeDasharray="6 10" />
+
+            {/* Labels around Arc */}
+            <text x="80" y="388" textAnchor="middle" fill={BRAND.bearish} fontFamily="SF Mono, Menlo, Monaco, monospace" fontSize="18" fontWeight="800">
+              {leftLabel}
+            </text>
+            <text x="380" y="-4" textAnchor="middle" fill={BRAND.goldBright} fontFamily="SF Mono, Menlo, Monaco, monospace" fontSize="18" fontWeight="800">
+              {midLabel}
+            </text>
+            <text x="680" y="388" textAnchor="middle" fill={BRAND.bullish} fontFamily="SF Mono, Menlo, Monaco, monospace" fontSize="18" fontWeight="800">
+              {rightLabel}
+            </text>
+
+            {/* Animated Metallic Gold Needle */}
+            <g transform={`translate(380, 340) rotate(${angleDeg})`}>
+              <polygon points="-10,0 10,0 3,-256 -3,-256" fill={BRAND.goldBright} style={{ filter: 'drop-shadow(0 0 14px rgba(243,204,126,0.75))' }} />
+              <circle cx="0" cy="0" r="24" fill="#050B2F" stroke={BRAND.goldBright} strokeWidth="5" />
+              <circle cx="0" cy="0" r="8" fill={verdictCol} />
+            </g>
+          </svg>
+        </div>
+
+        {/* Verdict Readout + Rationale Pills */}
+        <div
+          style={{
+            display: 'flex',
+            flexDirection: 'column',
+            alignItems: 'center',
+            gap: 18,
+            opacity: interpolate(labelP, [0, 0.35, 1], [0, 0.94, 1]),
+            transform: `translateY(${interpolate(labelP, [0, 1], [20, 0])}px)`,
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: 18 }}>
+            <span
+              style={{
+                padding: '12px 32px',
+                borderRadius: 16,
+                background: `${verdictCol}20`,
+                border: `2px solid ${verdictCol}85`,
+                fontFamily: BRAND.fontSans,
+                fontSize: 38,
+                fontWeight: 900,
+                color: verdictCol,
+                letterSpacing: '0.04em',
+                boxShadow: `0 0 32px ${verdictCol}28`,
+              }}
+            >
+              {verdict}
+            </span>
+            <span style={{ fontFamily: 'SF Mono, Menlo, Monaco, monospace', fontSize: 32, fontWeight: 800, color: '#FFFFFF' }}>
+              {Math.round(Math.min(100, curScore))}/100
+            </span>
+          </div>
+
+          {reasons.length ? (
+            <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap', justifyContent: 'center' }}>
+              {reasons.map((r, i) => (
+                <div
+                  key={i}
+                  style={{
+                    padding: '10px 20px',
+                    borderRadius: 12,
+                    background: 'rgba(255,255,255,0.05)',
+                    border: '1px solid rgba(227,173,91,0.32)',
+                    fontFamily: BRAND.fontSans,
+                    fontSize: 21,
+                    fontWeight: 600,
+                    color: '#E2E8F0',
+                  }}
+                >
+                  <span style={{ color: BRAND.goldBright, marginRight: 8 }}>&bull;</span>
+                  {r}
+                </div>
+              ))}
+            </div>
+          ) : null}
+        </div>
+      </div>
+    </div>
+  );
+};

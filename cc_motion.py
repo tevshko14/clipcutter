@@ -11,6 +11,7 @@ and Yahoo Finance real historical price curves.
 
 from __future__ import annotations
 
+import datetime
 import hashlib
 import json
 import math
@@ -35,7 +36,7 @@ MOTION_AUDIO_DIR = APP_DIR / "motion_audio"
 MOTION_MUSIC_DIR = MOTION_AUDIO_DIR / "music"
 MOTION_ASSETS_DIR = APP_DIR / "motion_assets"
 
-OVERLAY_TEMPLATES = {"checklist_overlay", "drawdown_overlay"}
+OVERLAY_TEMPLATES = {"checklist_overlay", "drawdown_overlay", "lower_third_stat"}
 
 VALID_TEMPLATES = {
     "stat_hero",
@@ -49,6 +50,11 @@ VALID_TEMPLATES = {
     "agenda_roadmap",
     "metric_compare",
     "media_showcase",
+    "stock_price_trace",
+    "lower_third_stat",
+    "revenue_bars",
+    "timeline_milestones",
+    "verdict_gauge",
 }
 
 TEMPLATE_LABELS = {
@@ -63,6 +69,11 @@ TEMPLATE_LABELS = {
     "agenda_roadmap": "3-Part Video Roadmap",
     "metric_compare": "Side-by-Side Comparison",
     "media_showcase": "Royal Gold Exhibit (Phase 3 Screenshot)",
+    "stock_price_trace": "Live Stock Price Trace (Yahoo Finance)",
+    "lower_third_stat": "Lower-Third Metric Ribbon (Overlay)",
+    "revenue_bars": "Animated Financial Bar Chart",
+    "timeline_milestones": "Catalyst & Event Timeline",
+    "verdict_gauge": "Conviction / Risk-Reward Gauge",
 }
 
 PHASE3_VALID_MODES = ("frame_gold", "upgrade_motion", "keep_raw", "skip")
@@ -483,11 +494,165 @@ def list_music_tracks() -> list[dict]:
     return tracks
 
 
-def fetch_ticker_history(ticker: str, range_str: str = "1y", interval: str = "1wk") -> Optional[dict]:
-    """Fetch real historical closing prices from Yahoo Finance chart API (free, stdlib urllib)."""
+_EXCHANGE_DISPLAY_MAP = {
+    "NMS": "NASDAQ",
+    "NGM": "NASDAQ",
+    "NCM": "NASDAQ",
+    "NAS": "NASDAQ",
+    "NASDAQGS": "NASDAQ",
+    "NASDAQGM": "NASDAQ",
+    "NYQ": "NYSE",
+    "NYS": "NYSE",
+    "PCX": "NYSE ARCA",
+    "ASE": "NYSE AMERICAN",
+    "ARCX": "NYSE ARCA",
+    "BTS": "CBOE",
+    "TOR": "TSX",
+    "LSE": "LSE",
+}
+
+_TIMEFRAME_TO_YF = {
+    "1M": ("1mo", "1d", "%b %d"),
+    "3M": ("3mo", "1d", "%b %d"),
+    "6M": ("6mo", "1wk", "%b '%y"),
+    "YTD": ("ytd", "1wk", "%b '%y"),
+    "1Y": ("1y", "1wk", "%b '%y"),
+    "5Y": ("5y", "1mo", "%Y"),
+}
+
+_COMPANY_TO_TICKER = {
+    "nvidia": "NVDA",
+    "nebius": "NBIS",
+    "micron": "MU",
+    "super micro": "SMCI",
+    "supermicro": "SMCI",
+    "palantir": "PLTR",
+    "sofi": "SOFI",
+    "tesla": "TSLA",
+    "apple": "AAPL",
+    "microsoft": "MSFT",
+    "alphabet": "GOOGL",
+    "google": "GOOGL",
+    "amazon": "AMZN",
+    "meta platforms": "META",
+    "broadcom": "AVGO",
+    "advanced micro": "AMD",
+    "intel": "INTC",
+    "coreweave": "CRWV",
+    "robinhood": "HOOD",
+    "coinbase": "COIN",
+    "crowdstrike": "CRWD",
+    "tsmc": "TSM",
+    "taiwan semiconductor": "TSM",
+    "netflix": "NFLX",
+    "spotify": "SPOT",
+    "oracle": "ORCL",
+    "salesforce": "CRM",
+    "asml": "ASML",
+    "qualcomm": "QCOM",
+    "shopify": "SHOP",
+    "snowflake": "SNOW",
+    "datadog": "DDOG",
+    "cloudflare": "NET",
+    "duolingo": "DUOL",
+    "hims": "HIMS",
+    "uber": "UBER",
+    "airbnb": "ABNB",
+    "berkshire": "BRK-B",
+    "jpmorgan": "JPM",
+    "costco": "COST",
+    "walmart": "WMT",
+    "eli lilly": "LLY",
+    "novo nordisk": "NVO",
+    "vertiv": "VRT",
+    "iren": "IREN",
+    "celestica": "CLS",
+    "ast spacemobile": "ASTS",
+    "rocket lab": "RKLB",
+}
+
+_NON_TICKER_WORDS = {
+    "AI", "CEO", "CFO", "COO", "CTO", "SEC", "IPO", "EPS", "GDP", "CPI", "FED",
+    "ETF", "USA", "USD", "YOY", "QOQ", "FCF", "ROI", "ROE", "PE", "EV", "PS",
+    "PB", "GAAP", "WSJ", "CNBC", "GPU", "CPU", "LLM", "API", "AWS", "GCP",
+    "ARR", "MRR", "TAM", "SAM", "SOM", "YTD", "ATH", "IMO", "FYI", "TV", "PC",
+    "THE", "AND", "FOR", "ARE", "BUT", "NOT", "YOU", "ALL", "CAN", "HER", "WAS",
+    "ONE", "OUR", "OUT", "DAY", "GET", "HAS", "HIM", "HIS", "HOW", "MAN", "NEW",
+    "NOW", "OLD", "SEE", "TWO", "WAY", "WHO", "BOY", "DID", "ITS", "LET", "PUT",
+    "SAY", "SHE", "TOO", "USE", "BIG", "TOP", "LOW", "HIGH", "BUY", "SELL",
+    "HOLD", "LONG", "SHORT", "CALL", "PUTS", "BULL", "BEAR", "CASH", "DEBT",
+    "NEWS", "DATA", "TECH", "RATE", "BOND", "GOLD", "RISK", "YEAR", "TIME",
+    "NEXT", "LAST", "BEST", "MORE", "LESS", "VERY", "JUST", "EVEN", "ONLY",
+    "THIS", "THAT", "WITH", "FROM", "HAVE", "BEEN", "WILL", "WHAT", "WHEN",
+    "YOUR", "THEY", "THEM", "THAN", "THEN", "INTO", "OVER", "ALSO", "BACK",
+    "HERE", "GOOD", "WELL", "MUCH", "SOME", "MAKE", "LIKE", "LOOK", "TAKE",
+    "KNOW", "WANT", "NEED", "REAL", "FREE", "LIVE", "FULL", "PART", "STEP",
+    "V1", "V2", "V3", "A1", "A2", "A3", "Q1", "Q2", "Q3", "Q4", "FY", "MP4",
+    "MOV", "PDF", "PNG", "JPG", "SRT", "EDL", "XML", "OBS", "YOUTUBE", "YT",
+}
+
+
+def normalize_exchange_name(raw: str) -> str:
+    code = (raw or "").strip().upper()
+    if not code:
+        return "NASDAQ"
+    return _EXCHANGE_DISPLAY_MAP.get(code, code)
+
+
+def normalize_timeframe(raw: str) -> str:
+    tf = (raw or "").strip().upper()
+    aliases = {
+        "1MO": "1M", "1 MONTH": "1M", "MONTH": "1M", "MONTHLY": "1M",
+        "3MO": "3M", "3 MONTH": "3M", "3 MONTHS": "3M", "QUARTER": "3M",
+        "6MO": "6M", "6 MONTH": "6M", "6 MONTHS": "6M",
+        "YTD": "YTD", "YEAR TO DATE": "YTD",
+        "1YR": "1Y", "1 YEAR": "1Y", "YEAR": "1Y", "YEARLY": "1Y", "12M": "1Y",
+        "5YR": "5Y", "5 YEAR": "5Y", "5 YEARS": "5Y",
+    }
+    tf = aliases.get(tf, tf)
+    return tf if tf in _TIMEFRAME_TO_YF else "1Y"
+
+
+def fetch_ticker_logo(ticker: str) -> str:
+    """Download & locally cache a clean PNG ticker logo (Parqet free endpoint); returns '' on miss."""
+    sym = re.sub(r"[^A-Za-z0-9.\-]", "", (ticker or "").strip().upper())
+    if not sym or len(sym) > 10:
+        return ""
+    logos_dir = MOTION_ASSETS_DIR / "logos"
+    logos_dir.mkdir(parents=True, exist_ok=True)
+    cached = logos_dir / f"{sym}.png"
+    if cached.is_file() and cached.stat().st_size > 200:
+        return str(cached)
+    url = f"https://assets.parqet.com/logos/symbol/{sym}?format=png"
+    req = urllib.request.Request(
+        url,
+        headers={"User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36"},
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=5) as resp:
+            raw = resp.read()
+        if raw[:8] == b"\x89PNG\r\n\x1a\n" and len(raw) > 200:
+            cached.write_bytes(raw)
+            return str(cached)
+    except Exception as e:
+        log.info("Logo fetch skipped for %s (will use brushed-gold monogram): %s", sym, str(e)[:80])
+    return ""
+
+
+def fetch_ticker_history(
+    ticker: str,
+    range_str: str = "1y",
+    interval: str = "1wk",
+    timeframe: str = "",
+) -> Optional[dict]:
+    """Fetch real historical closing prices + date labels from Yahoo Finance chart API (free, stdlib urllib)."""
     sym = re.sub(r"[^A-Za-z0-9.\-^]", "", (ticker or "").strip().upper())
     if not sym or len(sym) > 10:
         return None
+    tf_label = normalize_timeframe(timeframe) if timeframe else "1Y"
+    date_fmt = "%b '%y"
+    if timeframe:
+        range_str, interval, date_fmt = _TIMEFRAME_TO_YF[tf_label]
     url = f"https://query1.finance.yahoo.com/v8/finance/chart/{sym}?range={range_str}&interval={interval}"
     req = urllib.request.Request(
         url,
@@ -501,18 +666,34 @@ def fetch_ticker_history(ticker: str, range_str: str = "1y", interval: str = "1w
             return None
         r0 = res[0]
         meta = r0.get("meta") or {}
+        timestamps = r0.get("timestamp") or []
         closes = (((r0.get("indicators") or {}).get("quote") or [{}])[0]).get("close") or []
-        pts = [round(float(v), 2) for v in closes if v is not None and not math.isnan(float(v))]
-        if len(pts) < 6:
+        pairs: list[tuple[Optional[int], float]] = []
+        for idx, v in enumerate(closes):
+            if v is not None and not math.isnan(float(v)):
+                ts = int(timestamps[idx]) if idx < len(timestamps) and timestamps[idx] is not None else None
+                pairs.append((ts, round(float(v), 2)))
+        if len(pairs) < 6:
             return None
-        # Downsample cleanly to <= 32 smooth points for crisp Remotion SVG rendering
-        if len(pts) > 32:
-            step = (len(pts) - 1) / 31.0
-            pts = [pts[int(round(i * step))] for i in range(32)]
+        # Downsample cleanly to <= 36 smooth points for crisp Remotion SVG rendering
+        if len(pairs) > 36:
+            step = (len(pairs) - 1) / 35.0
+            pairs = [pairs[int(round(i * step))] for i in range(36)]
+        pts = [p[1] for p in pairs]
+        date_labels: list[str] = []
+        if all(p[0] is not None for p in pairs):
+            label_idxs = [int(round(i * (len(pairs) - 1) / 5.0)) for i in range(6)]
+            date_labels = [
+                datetime.datetime.fromtimestamp(pairs[i][0], tz=datetime.timezone.utc).strftime(date_fmt)
+                for i in label_idxs
+            ]
         return {
             "ticker": sym,
-            "companyName": meta.get("shortName") or meta.get("longName") or sym,
+            "companyName": meta.get("longName") or meta.get("shortName") or sym,
+            "exchange": normalize_exchange_name(meta.get("exchangeName") or ""),
+            "timeframe": tf_label,
             "pricePoints": pts,
+            "dateLabels": date_labels,
             "latestPrice": round(float(meta.get("regularMarketPrice") or pts[-1]), 2),
         }
     except Exception as e:
@@ -537,30 +718,31 @@ def build_director_prompt(
         kept_for_prompt = [u for u in kept if float(u["start"]) <= float(kept[0]["start"]) + 75.0]
     elif is_body_chunk:
         if density == "balanced":
-            est = max(3, min(6, int(round(total_dur / 42.0))))
+            est = max(4, min(7, int(round(total_dur / 34.0))))
             target_desc = (
                 f"This is a BODY chapter ({total_dur:.0f}s). Output {est} crisp, high-value animated beats "
-                f"(~1 graphic every 35-45s). Do NOT use `agenda_roadmap` in body chapters."
+                f"(~1 graphic every 30-38s). Mix full-screen cards with transparent `lower_third_stat` overlays. Do NOT use `agenda_roadmap` in body chapters."
             )
         else:
-            est = max(5, min(9, int(round(total_dur / 26.0))))
+            est = max(7, min(13, int(round(total_dur / 18.0))))
             target_desc = (
                 f"This is a BODY chapter ({total_dur:.0f}s). Output {est} high-impact animated beats "
-                f"(~1 graphic every 20-30s, never overlapping). Do NOT use `agenda_roadmap` in body chapters."
+                f"(~1 graphic every 14-22s, never overlapping). Actively alternate full-screen cards (`revenue_bars`, `stock_price_trace`, `timeline_milestones`, `verdict_gauge`, `stat_hero`, `metric_compare`, `news_callout`) "
+                f"with lightweight transparent `lower_third_stat` / `checklist_overlay` / `drawdown_overlay` ribbons over Tevis's talking head so the video feels visually alive! Do NOT use `agenda_roadmap` in body chapters."
             )
         kept_for_prompt = kept
     elif density == "balanced":
-        est = max(5, min(10, int(round(total_dur / 38.0)) + 2))
+        est = max(6, min(11, int(round(total_dur / 32.0)) + 2))
         target_desc = (
-            f"Opening 60s Hook: 4-5 high-density beats. Rest of this section: 1 graphic every ~35-45s "
+            f"Opening 60s Hook: 4-5 high-density beats. Rest of this section: 1 graphic every ~28-36s "
             f"(target ~{est} cues in this section)."
         )
         kept_for_prompt = kept
     else:  # "high" (default per user preference)
-        est = max(7, min(12, int(round(total_dur / 24.0)) + 3))
+        est = max(9, min(15, int(round(total_dur / 17.0)) + 3))
         target_desc = (
-            f"Opening 60s Hook: 4-6 high-density beats. Rest of this section: 1 graphic every ~20-30s "
-            f"(target ~{est} cues in this section — keep viewers visually engaged without overlapping cues)."
+            f"Opening 60s Hook: 5-6 high-density beats. Rest of this section: 1 graphic every ~14-20s "
+            f"(target ~{est} cues in this section — alternate full-screen visuals with transparent `lower_third_stat` / `checklist_overlay` ribbons so there are no long visual dry spells)."
         )
         kept_for_prompt = kept
 
@@ -610,31 +792,42 @@ PACING TARGET:
 {reserved_block}{upgrade_block}
 STRICT CREATIVE RULES:
 1. Pull EVERY graphic directly from what Tevis actually says — exact tickers, exact dollar amounts, percentages, dates, quotes, and business catalysts. Never invent fake numbers.
-2. NEVER use the same template twice in a row. Mix full-screen graphics with transparent floating overlays (`checklist_overlay`, `drawdown_overlay`) so Tevis stays connected on camera.
-3. Keep durations crisp (3.5s to 8.5s each) and NEVER overlap two cues (leave at least 1.5s gap between `end_sec` of one cue and `start_sec` of the next).
-4. Do NOT place a graphic over the "without further ado / let's get into the news" transition (Tevis's animated Title Card automatically sits there).
-5. Use exact `start_sec` and `end_sec` matching the timestamps in brackets `[start - end]` below.
+2. MANDATORY STOCK PRICE CHART RULE: Whenever this video discusses a publicly traded stock/company (e.g. NVDA, NBIS, MU, SMCI, SOFI, PLTR, GOOGL, TSLA, AAPL, MSFT, META, AMZN, AMD, etc.), you MUST include at least ONE `"stock_price_trace"` cue for the primary stock ticker! Choose `"timeframe"` (`"1M"`, `"3M"`, `"6M"`, `"YTD"`, `"1Y"`, or `"5Y"`) matching the discussion context (default `"1Y"`). ClipCutter automatically fetches real Yahoo Finance price history + the company logo.
+3. NEVER use the same template twice in a row. Actively mix full-screen graphics with transparent overlays (`lower_third_stat`, `checklist_overlay`, `drawdown_overlay`) so Tevis stays connected on camera while keeping high visual momentum.
+4. Keep durations crisp (3.5s to 8.0s each) and NEVER overlap two cues (leave at least 1.0s gap between `end_sec` of one cue and `start_sec` of the next).
+5. Do NOT place a graphic over the "without further ado / let's get into the news" transition (Tevis's animated Title Card automatically sits there).
+6. Use exact `start_sec` and `end_sec` matching the timestamps in brackets `[start - end]` below.
 
 AVAILABLE TEMPLATES & EXACT `props` SCHEMA:
-1. "catalyst_chart" (Full-screen real Yahoo Finance stock chart + 2-4 stacked catalyst cards — BEST whenever discussing a stock's price + multiple catalysts/deals):
+1. "stock_price_trace" (MANDATORY >=1x on every stock video! Full-screen live Yahoo Finance animated price curve + company logo + rolling price & % performance counter — BEST when introducing the stock or discussing its 1M/3M/6M/YTD/1Y/5Y chart & performance):
+   props: {{"ticker": "NVDA", "companyName": "NVIDIA Corporation", "timeframe": "1Y"}}
+2. "lower_third_stat" (TRANSPARENT bottom-right Royal Navy & Gold metric ribbon over Tevis's talking head — BEST high-frequency graphic whenever Tevis drops a quick stat, guidance figure, margin, valuation multiple, or key fact without cutting away from camera):
+   props: {{"kicker": "DATA CENTER GROWTH", "ticker": "NVDA", "headline": "$35.1B Quarterly Revenue", "badge": "+94% YoY", "subline": "Beat consensus by $2.1B", "sentiment": "gold|bullish|bearish"}}
+3. "revenue_bars" (Full-screen animated 3-6 bar financial chart — BEST whenever Tevis cites multi-quarter or multi-year revenue, EPS, CapEx, margins, or growth progression):
+   props: {{"pill": "FINANCIAL GROWTH", "title": "Quarterly Revenue Ramp", "subtitle": "5 consecutive quarters of expansion", "badgeText": "+94% YoY", "positive": true, "bars": [{{"label": "Q1 '25", "value": 26.0, "display": "$26.0B"}}, {{"label": "Q2 '25", "value": 30.0, "display": "$30.0B"}}, {{"label": "Q3 '25", "value": 35.1, "display": "$35.1B", "highlight": true}}]}}
+4. "timeline_milestones" (Full-screen 3-4 node glowing horizontal catalyst timeline — BEST when explaining chronological events, earnings/audit sequences, product roadmaps, or regulatory dates):
+   props: {{"pill": "CATALYST TIMELINE", "title": "Key Milestones Sequence", "events": [{{"date": "Q3 2025", "title": "Short event title", "subtitle": "Brief 4-6 word context", "sentiment": "bearish|gold|bullish"}}]}}
+5. "verdict_gauge" (Full-screen animated 180-degree semicircle conviction/risk-reward needle meter — BEST for Tevis's final verdict, valuation judgment, or risk/reward takeaway):
+   props: {{"pill": "CONVICTION CHECK", "ticker": "NVDA", "title": "Risk / Reward Assessment", "score": 78, "verdict": "HIGH CONVICTION", "leftLabel": "BEARISH", "midLabel": "NEUTRAL", "rightLabel": "BULLISH", "reasons": ["Reason 1", "Reason 2", "Reason 3"]}}
+6. "catalyst_chart" (Full-screen real Yahoo Finance stock chart + 2-4 stacked catalyst cards — BEST whenever discussing a stock's price + multiple catalysts/deals):
    props: {{"ticker": "NBIS", "companyName": "Nebius Group", "headline": "Short 5-7 word headline", "priceBadge": "$80 / sh", "pinLabel": "Sept 2025 Level", "rightKicker": "KEY CATALYSTS", "rightTitle": "Same Price. Bigger Business.", "catalysts": [{{"title": "Meta Agreement", "subtitle": "Hyperscaler cloud deal", "tag": "NEW DEAL", "delaySec": 0.9}}]}}
-2. "time_rewind" (Full-screen animated calendar rewind + stock entry ticket — BEST for "go back in time / remember when X traded at $Y"):
+7. "time_rewind" (Full-screen animated calendar rewind + stock entry ticket — BEST for "go back in time / remember when X traded at $Y"):
    props: {{"pill": "Rewind · Sept 2025", "targetDate": "SEP 2025", "ticker": "NBIS", "companyName": "Nebius Group", "priceText": "$80", "subLabel": "per share"}}
-3. "stat_hero" (Full-screen 3D fanned report deck + big rolling number — BEST for a big number: pages, $ millions/billions, %, years):
+8. "stat_hero" (Full-screen 3D fanned report deck + big rolling number — BEST for a dramatic headline number: pages, $ millions/billions, %, years):
    props: {{"pill": "Short top pill", "docHeader": "Report / Company", "docTitle": "SHORT TITLE", "docSub": "Date / Context", "prefix": "$", "statNumber": 550, "suffix": "M", "statUnit": "Potential Selling", "sentiment": "gold|bullish|bearish"}}
-4. "checklist_overlay" (TRANSPARENT floating glass card beside Tevis's face — BEST for 2-4 pros/cons, bull/bear points, or quick takeaways):
+9. "checklist_overlay" (TRANSPARENT floating glass card beside Tevis's face — BEST for 2-4 pros/cons, bull/bear points, or quick takeaways):
    props: {{"pill": "KEY TAKEAWAYS", "items": [{{"text": "Short crisp point (<=6 words)", "positive": true, "delaySec": 0.35}}, {{"text": "Risk or counterpoint", "positive": false, "delaySec": 1.6}}]}}
-5. "drawdown_overlay" (TRANSPARENT floating red drawdown or green breakout mini-chart beside Tevis's face — BEST for volatility/pullback/rally commentary):
-   props: {{"pill": "MARKET DRAWDOWN", "leftLabel": "Short label", "badgeText": "Short takeaway", "bullish": false}}
-6. "news_callout" (Full-screen news/research headline with magnified glowing highlight strip — BEST when citing a specific news event, headline, or percentage move):
-   props: {{"sourcePill": "Market News · Date", "sectionLabel": "MARKETS", "headline": "Full punchy headline", "highlight": "exact 3-5 word phrase to magnify", "snippet": "1-sentence context", "sentiment": "gold|bullish|bearish"}}
-7. "quote_highlight" (Full-screen crisp white document card with animated gold highlighter sweep — BEST for a notable thesis statement, letter excerpt, or CEO quote):
-   props: {{"pill": "KEY INSIGHT", "source": "Source / Context", "beforeText": "Short lead-in context", "highlightText": "Exact punchy sentence to highlight", "afterText": ""}}
-8. "price_vs_fundamentals" (Full-screen divergence chart showing flat/down price vs rising fundamentals — BEST when contrasting valuation disconnect / margin of safety / mispricing):
-   props: {{"pill": "Conviction Check", "title": "Why Drawdowns Create Mispricing", "subtitle": "Business growth vs. stock price", "topSeries": "Business Fundamentals", "bottomSeries": "Stock Price", "gapTitle": "THE DISCOUNT GAP", "gapSub": "Bigger business, same price"}}
-9. "agenda_roadmap" (Full-screen 3-part "In this video" roadmap — BEST once in the intro hook when Tevis previews 3 things he'll cover):
-   props: {{"heading": "In this video", "items": [{{"title": "Point 1", "subtitle": "Short sub", "delaySec": 0.2}}, {{"title": "Point 2", "subtitle": "Short sub", "delaySec": 1.2}}, {{"title": "Point 3", "subtitle": "Short sub", "delaySec": 2.2}}]}}
-10. "metric_compare" (Full-screen 2-column institutional comparison card — BEST for Then vs Now, Bull vs Bear, Company A vs Company B):
+10. "drawdown_overlay" (TRANSPARENT floating red drawdown or green breakout mini-chart beside Tevis's face — BEST for volatility/pullback/rally commentary):
+    props: {{"pill": "MARKET DRAWDOWN", "leftLabel": "Short label", "badgeText": "Short takeaway", "bullish": false}}
+11. "news_callout" (Full-screen news/research headline with magnified glowing highlight strip — BEST when citing a specific news event, headline, or percentage move):
+    props: {{"sourcePill": "Market News · Date", "sectionLabel": "MARKETS", "headline": "Full punchy headline", "highlight": "exact 3-5 word phrase to magnify", "snippet": "1-sentence context", "sentiment": "gold|bullish|bearish"}}
+12. "quote_highlight" (Full-screen crisp white document card with animated gold highlighter sweep — BEST for a notable thesis statement, letter excerpt, or CEO quote):
+    props: {{"pill": "KEY INSIGHT", "source": "Source / Context", "beforeText": "Short lead-in context", "highlightText": "Exact punchy sentence to highlight", "afterText": ""}}
+13. "price_vs_fundamentals" (Full-screen divergence chart showing flat/down price vs rising fundamentals — BEST when contrasting valuation disconnect / margin of safety / mispricing):
+    props: {{"pill": "Conviction Check", "title": "Why Drawdowns Create Mispricing", "subtitle": "Business growth vs. stock price", "topSeries": "Business Fundamentals", "bottomSeries": "Stock Price", "gapTitle": "THE DISCOUNT GAP", "gapSub": "Bigger business, same price"}}
+14. "agenda_roadmap" (Full-screen 3-part "In this video" roadmap — BEST once in the intro hook when Tevis previews 3 things he'll cover):
+    props: {{"heading": "In this video", "items": [{{"title": "Point 1", "subtitle": "Short sub", "delaySec": 0.2}}, {{"title": "Point 2", "subtitle": "Short sub", "delaySec": 1.2}}, {{"title": "Point 3", "subtitle": "Short sub", "delaySec": 2.2}}]}}
+15. "metric_compare" (Full-screen 2-column institutional comparison card — BEST for Then vs Now, Bull vs Bear, Company A vs Company B):
     props: {{"pill": "COMPARISON", "leftTitle": "Then", "leftValue": "$10B", "leftBullets": ["Point 1", "Point 2"], "rightTitle": "Today", "rightValue": "$45B", "rightBullets": ["Upgrade 1", "Upgrade 2"]}}
 
 OUTPUT FORMAT:
@@ -866,20 +1059,36 @@ def normalize_and_enrich_cues(
             continue
 
         props = item.get("props") if isinstance(item.get("props"), dict) else {}
-        # Enrich catalyst_chart with real Yahoo Finance 1-year price points!
+        # Enrich stock_price_trace & catalyst_chart with real Yahoo Finance price curves + logos!
         has_real = False
-        if tpl == "catalyst_chart" and props.get("ticker"):
-            tk = str(props["ticker"]).strip().upper()
-            if tk not in ticker_cache:
-                ticker_cache[tk] = fetch_ticker_history(tk)
-            yf = ticker_cache[tk]
+        if tpl in ("catalyst_chart", "stock_price_trace") and props.get("ticker"):
+            tk = re.sub(r"[^A-Za-z0-9.\-^]", "", str(props["ticker"]).strip().upper())
+            props["ticker"] = tk
+            tf = normalize_timeframe(str(props.get("timeframe") or "1Y"))
+            cache_key = f"{tk}:{tf}"
+            if cache_key not in ticker_cache:
+                ticker_cache[cache_key] = fetch_ticker_history(tk, timeframe=tf)
+            yf = ticker_cache[cache_key]
             if yf:
                 props["pricePoints"] = yf["pricePoints"]
                 has_real = True
-                if not props.get("companyName") or props["companyName"] == tk:
+                if not props.get("companyName") or str(props["companyName"]).strip().upper() == tk:
                     props["companyName"] = yf["companyName"]
-                if not props.get("priceBadge"):
-                    props["priceBadge"] = f"${yf['latestPrice']:.2f}"
+                if tpl == "catalyst_chart":
+                    if not props.get("priceBadge"):
+                        props["priceBadge"] = f"${yf['latestPrice']:.2f}"
+                else:
+                    props["timeframe"] = yf.get("timeframe") or tf
+                    props["exchange"] = normalize_exchange_name(str(props.get("exchange") or yf.get("exchange") or ""))
+                    if yf.get("dateLabels"):
+                        props["dateLabels"] = yf["dateLabels"]
+                    if not props.get("logoPath"):
+                        logo_p = fetch_ticker_logo(tk)
+                        if logo_p:
+                            props["logoPath"] = logo_p
+            elif tpl == "stock_price_trace":
+                props["timeframe"] = tf
+                props["exchange"] = normalize_exchange_name(str(props.get("exchange") or ""))
 
         is_overlay = tpl in OVERLAY_TEMPLATES
         lbl = str(item.get("label") or props.get("headline") or props.get("pill") or TEMPLATE_LABELS.get(tpl, tpl))[:72]
@@ -904,11 +1113,11 @@ def normalize_and_enrich_cues(
     cleaned.sort(key=lambda x: x["start_sec"])
     non_overlapping: list[dict] = []
     for c in cleaned:
-        if non_overlapping and c["start_sec"] < non_overlapping[-1]["end_sec"] + 0.5:
+        if non_overlapping and c["start_sec"] < non_overlapping[-1]["end_sec"] + 0.4:
             prev = non_overlapping[-1]
             # Trim previous slightly if possible, otherwise skip colliding cue
-            if c["start_sec"] - prev["start_sec"] >= 3.0:
-                prev["end_sec"] = round(c["start_sec"] - 0.5, 2)
+            if c["start_sec"] - prev["start_sec"] >= 2.8:
+                prev["end_sec"] = round(c["start_sec"] - 0.4, 2)
                 prev["duration_sec"] = round(prev["end_sec"] - prev["start_sec"], 2)
                 non_overlapping.append(c)
             else:
@@ -1004,6 +1213,174 @@ def _chunk_kept_units(units: list[dict], chunk_sec: float = 240.0, max_units: in
     return chunks
 
 
+def detect_primary_stock_ticker(
+    cues: list[dict],
+    units: list[dict],
+    video_filename: str = "",
+) -> tuple[str, float]:
+    """Detect the primary publicly traded stock ticker covered by a video and its earliest mention timestamp."""
+    kept = [u for u in (units or []) if u.get("keep")]
+    scores: dict[str, int] = {}
+    first_seen: dict[str, float] = {}
+
+    def _bump(sym: str, weight: int, ts: Optional[float] = None) -> None:
+        s = re.sub(r"[^A-Za-z0-9.\-]", "", (sym or "").strip().upper())
+        if not s or len(s) > 6 or s in _NON_TICKER_WORDS:
+            return
+        scores[s] = scores.get(s, 0) + weight
+        if ts is not None and (s not in first_seen or ts < first_seen[s]):
+            first_seen[s] = ts
+
+    # 1. Tickers already identified by the AI Director in other cues (high confidence)
+    for c in (cues or []):
+        p = c.get("props") or {}
+        if p.get("ticker"):
+            _bump(str(p["ticker"]), 5, float(c.get("start_sec") or 0.0))
+
+    # 2. Company names & explicit $TICKER / (TICKER) mentions in spoken transcript
+    for u in kept:
+        txt = (u.get("text") or "").strip()
+        if not txt:
+            continue
+        low = txt.lower()
+        t_u = float(u.get("start") or 0.0)
+        for cname, sym in _COMPANY_TO_TICKER.items():
+            if re.search(rf"\b{re.escape(cname)}\b", low):
+                _bump(sym, 3, t_u)
+        for m in re.finditer(r"(?:\$([A-Z]{2,5})\b|\(([A-Z]{2,5})\))", txt):
+            tok = m.group(1) or m.group(2) or ""
+            _bump(tok, 4, t_u)
+
+    # 3. Video filename hint (e.g. "768 - nvda.mp4", "746 - nbis.mp4")
+    if video_filename:
+        stem = Path(video_filename).stem
+        low_stem = stem.lower()
+        for cname, sym in _COMPANY_TO_TICKER.items():
+            if re.search(rf"\b{re.escape(cname)}\b", low_stem):
+                _bump(sym, 6)
+        for tok in re.findall(r"[A-Za-z]{2,5}", stem):
+            up = tok.upper()
+            if up in _COMPANY_TO_TICKER.values():
+                _bump(up, 6)
+
+    if not scores:
+        return "", 0.0
+    best_sym = max(scores.items(), key=lambda kv: (kv[1], -first_seen.get(kv[0], 99999.0)))[0]
+    return best_sym, first_seen.get(best_sym, float(kept[0]["start"]) if kept else 12.0)
+
+
+def infer_context_timeframe(units: list[dict]) -> str:
+    """Infer whether the discussion focuses on 1M, 3M, 6M, YTD, 1Y, or 5Y performance (defaults to 1Y)."""
+    text = " ".join((u.get("text") or "").lower() for u in (units or []) if u.get("keep"))
+    if re.search(r"\b(?:5[\s\-]?year|five[\s\-]?year|past 5 years|over 5 years)\b", text):
+        return "5Y"
+    if re.search(r"\b(?:year[\s\-]?to[\s\-]?date|ytd)\b", text):
+        return "YTD"
+    if re.search(r"\b(?:6[\s\-]?month|six[\s\-]?month|past 6 months)\b", text):
+        return "6M"
+    if re.search(r"\b(?:3[\s\-]?month|three[\s\-]?month|past quarter|last 90 days)\b", text):
+        return "3M"
+    if re.search(r"\b(?:past month|this month|last month|30 days|one month|1[\s\-]?month)\b", text):
+        return "1M"
+    return "1Y"
+
+
+def ensure_mandatory_stock_price_trace(
+    cues: list[dict],
+    units: list[dict],
+    max_duration: float = 0.0,
+    reserved_windows: Optional[list[dict]] = None,
+    video_filename: str = "",
+) -> list[dict]:
+    """Guarantee at least ONE live-data `stock_price_trace` cue on every video covering a tradable stock."""
+    if any(c.get("template") == "stock_price_trace" for c in (cues or [])):
+        return cues
+
+    ticker, mention_ts = detect_primary_stock_ticker(cues, units, video_filename=video_filename)
+    if not ticker:
+        return cues
+
+    tf = infer_context_timeframe(units)
+    yf = fetch_ticker_history(ticker, timeframe=tf)
+    if not yf or not yf.get("pricePoints"):
+        return cues
+
+    kept = [u for u in (units or []) if u.get("keep")]
+    vid_start = float(kept[0]["start"]) if kept else 0.0
+    vid_end = max_duration or (float(kept[-1]["end"]) if kept else 180.0)
+    if vid_end - vid_start < 6.0:
+        return cues
+
+    # Build occupied intervals from existing cues + reserved Phase 3/Title Card windows
+    occupied: list[tuple[float, float]] = []
+    for c in (cues or []):
+        occupied.append((float(c.get("start_sec") or 0.0) - 0.5, float(c.get("end_sec") or 0.0) + 0.5))
+    for w in (reserved_windows or []):
+        occupied.append((float(w.get("start_sec") or 0.0) - 0.5, float(w.get("end_sec") or 0.0) + 0.5))
+    occupied.sort()
+
+    # Merge occupied intervals and locate the best free 5.5s slot near the earliest stock mention
+    merged: list[list[float]] = []
+    for os_t, oe_t in occupied:
+        if merged and os_t <= merged[-1][1]:
+            merged[-1][1] = max(merged[-1][1], oe_t)
+        else:
+            merged.append([os_t, oe_t])
+
+    free_gaps: list[tuple[float, float]] = []
+    cursor = max(vid_start + 4.0, 4.0)
+    for os_t, oe_t in merged:
+        if os_t - cursor >= 5.0:
+            free_gaps.append((cursor, os_t))
+        cursor = max(cursor, oe_t)
+    if vid_end - cursor >= 5.0:
+        free_gaps.append((cursor, vid_end))
+
+    if not free_gaps:
+        return cues
+
+    target_t = max(vid_start + 8.0, mention_ts)
+    best_gap = min(free_gaps, key=lambda g: abs(g[0] - target_t))
+    slot_start = round(max(best_gap[0], min(target_t, best_gap[1] - 5.5)), 2)
+    slot_dur = round(min(5.5, best_gap[1] - slot_start), 2)
+    if slot_dur < 4.0:
+        slot_start = round(best_gap[0], 2)
+        slot_dur = round(min(5.5, best_gap[1] - slot_start), 2)
+    slot_end = round(slot_start + slot_dur, 2)
+
+    logo_p = fetch_ticker_logo(ticker)
+    props: dict = {
+        "ticker": ticker,
+        "companyName": yf["companyName"],
+        "exchange": yf.get("exchange") or "NASDAQ",
+        "timeframe": yf.get("timeframe") or tf,
+        "pricePoints": yf["pricePoints"],
+        "dateLabels": yf.get("dateLabels") or [],
+    }
+    if logo_p:
+        props["logoPath"] = logo_p
+
+    injected = {
+        "id": f"m_{uuid.uuid4().hex[:8]}",
+        "enabled": True,
+        "template": "stock_price_trace",
+        "template_label": TEMPLATE_LABELS["stock_price_trace"],
+        "transparent": False,
+        "has_real_prices": True,
+        "label": f"${ticker} · {props['timeframe']} Stock Price Trace",
+        "start_sec": slot_start,
+        "end_sec": slot_end,
+        "duration_sec": slot_dur,
+        "props": props,
+        "rendered_path": "",
+        "render_hash": "",
+        "status": "planned",
+    }
+    out = list(cues or []) + [injected]
+    out.sort(key=lambda x: float(x.get("start_sec") or 0.0))
+    return out
+
+
 def generate_motion_cues(
     units: list[dict],
     provider: str = "gemini",
@@ -1013,6 +1390,7 @@ def generate_motion_cues(
     max_duration: float = 0.0,
     reserved_windows: Optional[list[dict]] = None,
     upgrade_briefs: Optional[list[dict]] = None,
+    video_filename: str = "",
 ) -> tuple[list[dict], str]:
     """Run the AI Visual Director in parallel ~4-minute chapter chunks for fast (~10s) zero-timeout cue planning."""
     kept = [u for u in (units or []) if u.get("keep")]
@@ -1082,6 +1460,13 @@ def generate_motion_cues(
     cues = normalize_and_enrich_cues(
         all_raw_cues, units, max_duration=max_duration, reserved_windows=reserved_windows
     )
+    cues = ensure_mandatory_stock_price_trace(
+        cues,
+        units,
+        max_duration=max_duration,
+        reserved_windows=reserved_windows,
+        video_filename=video_filename,
+    )
     used_label = used_models[0] if used_models else (model or "gemini-3.5-flash")
     return cues, f"{prov}:{used_label}"
 
@@ -1091,11 +1476,19 @@ def parse_pasted_cue_plan(
     units: list[dict],
     max_duration: float = 0.0,
     reserved_windows: Optional[list[dict]] = None,
+    video_filename: str = "",
 ) -> list[dict]:
     """Parse a JSON cue plan pasted from ChatGPT/Claude (zero-API setup workflow)."""
     raw_cues = _extract_json_array(raw_json_text)
-    return normalize_and_enrich_cues(
+    cues = normalize_and_enrich_cues(
         raw_cues, units, max_duration=max_duration, reserved_windows=reserved_windows
+    )
+    return ensure_mandatory_stock_price_trace(
+        cues,
+        units,
+        max_duration=max_duration,
+        reserved_windows=reserved_windows,
+        video_filename=video_filename,
     )
 
 
@@ -1364,6 +1757,19 @@ def render_motion_cues_batch(
                 staged_file = stage_root / stage_name
                 shutil.copy2(img_path, staged_file)
                 render_props["stageFile"] = f"stage/{stage_name}"
+            elif cue["template"] == "stock_price_trace":
+                logo_path = (render_props.get("logoPath") or "").strip()
+                if not logo_path and render_props.get("ticker"):
+                    logo_path = fetch_ticker_logo(str(render_props["ticker"]))
+                if logo_path and os.path.isfile(logo_path):
+                    stage_root = (bundle_dir / "public" / "stage") if (bundle_dir and (bundle_dir / "public").is_dir()) else (
+                        (bundle_dir / "stage") if bundle_dir else (engine_dir / "public" / "stage")
+                    )
+                    stage_root.mkdir(parents=True, exist_ok=True)
+                    stage_name = f"logo_{cue['id']}_{h}.png"
+                    staged_file = stage_root / stage_name
+                    shutil.copy2(logo_path, staged_file)
+                    render_props["logoStageFile"] = f"stage/{stage_name}"
 
             input_props = {
                 "template": cue["template"],
