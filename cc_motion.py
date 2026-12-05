@@ -1013,18 +1013,60 @@ def _cue_hash(cue: dict) -> str:
     return hashlib.sha1(payload.encode("utf-8")).hexdigest()[:12]
 
 
+def _build_remotion_runtime(engine_dir: Path) -> tuple[list[str], dict]:
+    """Locate native Apple Silicon ARM64 Node + Remotion CLI and pin ESBUILD_BINARY_PATH."""
+    env = os.environ.copy()
+    path_dirs: list[str] = []
+
+    # 1. Prefer nvm Node installations (pure arm64 on Apple Silicon), newest version first
+    nvm_root = Path.home() / ".nvm" / "versions" / "node"
+    node_bin: Optional[Path] = None
+    if nvm_root.is_dir():
+        vers = sorted(nvm_root.iterdir(), key=lambda p: p.name, reverse=True)
+        for v in vers:
+            cand = v / "bin" / "node"
+            if cand.is_file():
+                path_dirs.append(str(v / "bin"))
+                if node_bin is None:
+                    node_bin = cand
+
+    for d in ("/opt/homebrew/bin", "/usr/local/bin", "/usr/bin"):
+        if os.path.isdir(d) and d not in path_dirs:
+            path_dirs.append(d)
+        if node_bin is None and os.path.isfile(os.path.join(d, "node")):
+            node_bin = Path(d) / "node"
+
+    cur_path = env.get("PATH", "")
+    env["PATH"] = ":".join(path_dirs + ([cur_path] if cur_path else []))
+
+    # Pin esbuild binary explicitly to darwin-arm64 so Rosetta/universal Node never looks for darwin-x64
+    arm_esbuild = engine_dir / "node_modules" / "@esbuild" / "darwin-arm64" / "bin" / "esbuild"
+    if arm_esbuild.is_file():
+        env["ESBUILD_BINARY_PATH"] = str(arm_esbuild)
+
+    remotion_bin = engine_dir / "node_modules" / ".bin" / "remotion"
+    base_cmd: list[str]
+    if os.uname().sysname == "Darwin" and arm_esbuild.is_file() and node_bin is not None:
+        base_cmd = ["/usr/bin/arch", "-arm64", str(node_bin), str(remotion_bin)]
+    elif node_bin is not None:
+        base_cmd = [str(node_bin), str(remotion_bin)]
+    else:
+        base_cmd = [str(remotion_bin)]
+    return base_cmd, env
+
+
 def render_motion_cues_batch(
     cues: list[dict],
     out_dir: Path,
     progress_cb: Optional[Callable[[int, int, str], None]] = None,
+    save_cb: Optional[Callable[[list[dict]], None]] = None,
 ) -> list[dict]:
-    """Render all enabled motion cues locally via Remotion (skipping cached unchanged clips)."""
+    """Render all enabled motion cues locally via Remotion (1-time bundle + skip cached unchanged clips)."""
     engine_dir = find_motion_engine_dir()
     if not engine_dir:
         raise RuntimeError(
             "Local Remotion motion_engine not found — ensure motion_engine/node_modules is installed."
         )
-    remotion_bin = str(engine_dir / "node_modules" / ".bin" / "remotion")
     out_dir.mkdir(parents=True, exist_ok=True)
 
     enabled_cues = [c for c in cues if c.get("enabled")]
@@ -1032,99 +1074,136 @@ def render_motion_cues_batch(
     if total == 0:
         return cues
 
-    env = os.environ.copy()
-    for p in ("/opt/homebrew/bin", "/usr/local/bin"):
-        if p not in env.get("PATH", ""):
-            env["PATH"] = p + ":" + env.get("PATH", "")
+    base_cmd, env = _build_remotion_runtime(engine_dir)
 
-    for idx, cue in enumerate(enabled_cues, start=1):
-        h = _cue_hash(cue)
-        is_overlay = bool(cue.get("transparent") or cue.get("template") in OVERLAY_TEMPLATES)
-        ext = ".mov" if is_overlay else ".mp4"
-        out_file = out_dir / f"{cue['id']}_{cue['template']}_{h}{ext}"
+    # Check if any cue actually needs rendering before bundling
+    needs_render = any(
+        not (
+            (out_dir / f"{c['id']}_{c['template']}_{_cue_hash(c)}{'.mov' if (c.get('transparent') or c.get('template') in OVERLAY_TEMPLATES) else '.mp4'}").exists()
+            and c.get("render_hash") == _cue_hash(c)
+        )
+        for c in enabled_cues
+    )
 
-        if out_file.exists() and out_file.stat().st_size > 10_000 and cue.get("render_hash") == h:
-            cue["rendered_path"] = str(out_file)
-            cue["status"] = "rendered"
-            if progress_cb:
-                progress_cb(idx, total, f"Cached {idx}/{total}: {cue.get('label', '')}")
-            continue
-
+    bundle_dir: Optional[Path] = None
+    entry_target = "src/index.ts"
+    if needs_render:
         if progress_cb:
-            progress_cb(idx, total, f"Rendering {idx}/{total}: {cue.get('label', cue['template'])}")
-        cue["status"] = "rendering"
+            progress_cb(0, total, "Preparing local Royal Navy & Gold motion engine (1-time bundle)…")
+        tmp_b = Path(tempfile.mkdtemp(prefix="cc_remotion_bundle_"))
+        bres = subprocess.run(
+            base_cmd + ["bundle", "src/index.ts", f"--out-dir={tmp_b}"],
+            cwd=str(engine_dir),
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=120,
+        )
+        if bres.returncode == 0 and (tmp_b / "index.html").exists():
+            bundle_dir = tmp_b
+            entry_target = str(tmp_b)
+        else:
+            log.warning("Remotion pre-bundle fallback to src/index.ts: %s", (bres.stderr or bres.stdout or "")[-220:])
+            shutil.rmtree(tmp_b, ignore_errors=True)
 
-        render_props = dict(cue.get("props") or {})
-        staged_file: Optional[Path] = None
-        if cue["template"] == "media_showcase":
-            img_path = (render_props.get("imagePath") or "").strip()
-            if not img_path or not os.path.isfile(img_path):
-                cue["status"] = "error"
-                cue["error"] = f"Source screenshot missing on disk: {img_path}"
-                continue
-            stage_dir = engine_dir / "public" / "stage"
-            stage_dir.mkdir(parents=True, exist_ok=True)
-            img_ext = Path(img_path).suffix.lower() or ".png"
-            stage_name = f"{cue['id']}_{h}{img_ext}"
-            staged_file = stage_dir / stage_name
-            shutil.copy2(img_path, staged_file)
-            render_props["stageFile"] = f"stage/{stage_name}"
+    try:
+        for idx, cue in enumerate(enabled_cues, start=1):
+            h = _cue_hash(cue)
+            is_overlay = bool(cue.get("transparent") or cue.get("template") in OVERLAY_TEMPLATES)
+            ext = ".mov" if is_overlay else ".mp4"
+            out_file = out_dir / f"{cue['id']}_{cue['template']}_{h}{ext}"
 
-        input_props = {
-            "template": cue["template"],
-            "durationSec": float(cue.get("duration_sec") or 5.0),
-            "transparent": is_overlay,
-            "props": render_props,
-        }
-        with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as tf:
-            json.dump(input_props, tf)
-            props_path = tf.name
-
-        try:
-            cmd = [
-                remotion_bin,
-                "render",
-                "src/index.ts",
-                "DynamicMotionClip",
-                str(out_file),
-                f"--props={props_path}",
-                "--concurrency=6",
-            ]
-            if is_overlay:
-                # ProRes 4444 with alpha transparency so DaVinci Resolve composites directly over V1!
-                cmd += [
-                    "--codec=prores",
-                    "--prores-profile=4444",
-                    "--pixel-format=yuva444p10le",
-                    "--image-format=png",
-                ]
-            else:
-                cmd += [
-                    "--codec=h264",
-                    "--crf=16",
-                    "--pixel-format=yuv420p",
-                ]
-            res = subprocess.run(cmd, cwd=str(engine_dir), env=env, capture_output=True, text=True, timeout=180)
-            if res.returncode != 0 or not out_file.exists():
-                err = (res.stderr or res.stdout or "Remotion render failed")[-300:]
-                log.error("Motion cue %s failed: %s", cue["id"], err)
-                cue["status"] = "error"
-                cue["error"] = err
-            else:
+            if out_file.exists() and out_file.stat().st_size > 10_000 and cue.get("render_hash") == h:
                 cue["rendered_path"] = str(out_file)
-                cue["render_hash"] = h
                 cue["status"] = "rendered"
                 cue.pop("error", None)
-        finally:
+                if progress_cb:
+                    progress_cb(idx, total, f"Cached {idx}/{total}: {cue.get('label', '')}")
+                continue
+
+            if progress_cb:
+                progress_cb(idx - 1, total, f"Rendering {idx}/{total}: {cue.get('label', cue['template'])}")
+            cue["status"] = "rendering"
+
+            render_props = dict(cue.get("props") or {})
+            staged_file: Optional[Path] = None
+            if cue["template"] == "media_showcase":
+                img_path = (render_props.get("imagePath") or "").strip()
+                if not img_path or not os.path.isfile(img_path):
+                    cue["status"] = "error"
+                    cue["error"] = f"Source screenshot missing on disk: {img_path}"
+                    continue
+                stage_root = (bundle_dir / "public" / "stage") if (bundle_dir and (bundle_dir / "public").is_dir()) else (
+                    (bundle_dir / "stage") if bundle_dir else (engine_dir / "public" / "stage")
+                )
+                stage_root.mkdir(parents=True, exist_ok=True)
+                img_ext = Path(img_path).suffix.lower() or ".png"
+                stage_name = f"{cue['id']}_{h}{img_ext}"
+                staged_file = stage_root / stage_name
+                shutil.copy2(img_path, staged_file)
+                render_props["stageFile"] = f"stage/{stage_name}"
+
+            input_props = {
+                "template": cue["template"],
+                "durationSec": float(cue.get("duration_sec") or 5.0),
+                "transparent": is_overlay,
+                "props": render_props,
+            }
+            with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as tf:
+                json.dump(input_props, tf)
+                props_path = tf.name
+
             try:
-                os.unlink(props_path)
-            except OSError:
-                pass
-            if staged_file and staged_file.exists():
+                cmd = base_cmd + [
+                    "render",
+                    entry_target,
+                    "DynamicMotionClip",
+                    str(out_file),
+                    f"--props={props_path}",
+                    "--concurrency=6",
+                ]
+                if is_overlay:
+                    # ProRes 4444 with alpha transparency so DaVinci Resolve composites directly over V1!
+                    cmd += [
+                        "--codec=prores",
+                        "--prores-profile=4444",
+                        "--pixel-format=yuva444p10le",
+                        "--image-format=png",
+                    ]
+                else:
+                    cmd += [
+                        "--codec=h264",
+                        "--crf=16",
+                        "--pixel-format=yuv420p",
+                    ]
+                res = subprocess.run(cmd, cwd=str(engine_dir), env=env, capture_output=True, text=True, timeout=180)
+                if res.returncode != 0 or not out_file.exists():
+                    err = (res.stderr or res.stdout or "Remotion render failed")[-300:]
+                    log.error("Motion cue %s failed: %s", cue["id"], err)
+                    cue["status"] = "error"
+                    cue["error"] = err
+                else:
+                    cue["rendered_path"] = str(out_file)
+                    cue["render_hash"] = h
+                    cue["status"] = "rendered"
+                    cue.pop("error", None)
+                if progress_cb:
+                    progress_cb(idx, total, f"Done {idx}/{total}: {cue.get('label', cue['template'])}")
+                if save_cb:
+                    save_cb(cues)
+            finally:
                 try:
-                    staged_file.unlink()
+                    os.unlink(props_path)
                 except OSError:
                     pass
+                if staged_file and staged_file.exists():
+                    try:
+                        staged_file.unlink()
+                    except OSError:
+                        pass
+    finally:
+        if bundle_dir and bundle_dir.exists():
+            shutil.rmtree(bundle_dir, ignore_errors=True)
 
     return cues
 

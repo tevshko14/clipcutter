@@ -2839,7 +2839,11 @@ def _motion_render_worker(job_id: str):
                 "error": "",
             })
 
-        rendered = mot.render_motion_cues_batch(cues, out_dir, progress_cb=_cb)
+        def _save_progress(updated_cues: list[dict]):
+            motion["cues"] = updated_cues
+            _save_job_motion(job_id, motion)
+
+        rendered = mot.render_motion_cues_batch(cues, out_dir, progress_cb=_cb, save_cb=_save_progress)
         motion["cues"] = rendered
         _save_job_motion(job_id, motion)
         rendered_ok = sum(1 for c in rendered if c.get("enabled") and c.get("status") == "rendered")
