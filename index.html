@@ -7863,7 +7863,7 @@ function pvRenderStep3Motion() {
 
           <div style="display:flex;flex-direction:column;gap:6px;">
             <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
-              <div style="font-size:10.5px;font-weight:700;text-transform:uppercase;letter-spacing:0.06em;color:#E3AD5B;">Background Music Bed (A3 &middot; -26 dB)</div>
+              <div style="font-size:10.5px;font-weight:700;text-transform:uppercase;letter-spacing:0.06em;color:#E3AD5B;">Background Music Bed (A4 &middot; -26 dB)</div>
               <button class="btn-ghost btn-sm" onclick="pvMotionOpenMusicFolder()" style="flex:0 0 auto;padding:2px 8px;font-size:10.5px;" title="Drop any royalty-free .mp3 or .wav tracks here">Open Music Folder</button>
             </div>
             <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
@@ -7878,7 +7878,7 @@ function pvRenderStep3Motion() {
                 ${tracks.length ? tracks.map(t => `<option value="${esc(t.filename)}" ${t.filename === mTrack ? 'selected' : ''}>${esc(t.name)}</option>`).join('') : `<option value="01_Royal_Ambient_Piano.wav">01 Royal Ambient Piano</option>`}
               </select>
             </div>
-            <div style="font-size:11px;color:var(--text-dim);">Placed on dedicated <strong style="color:var(--text);">Track A3</strong> — mute or delete in DaVinci Resolve anytime if you prefer no music.</div>
+            <div style="font-size:11px;color:var(--text-dim);">Placed on dedicated <strong style="color:var(--text);">Track A4</strong> — mute or delete in DaVinci Resolve anytime if you prefer no music.</div>
           </div>
         </div>
 
@@ -8515,11 +8515,11 @@ function pvRenderStep4Export() {
             : (v2Spots === 0 ? 'Empty — single-track rippled timeline' : `${v2Spots} deferred take cluster(s) sent to V2`)}</span>
         </div>
         <div style="display:flex;justify-content:space-between;gap:12px;padding-bottom:6px;border-bottom:1px solid var(--border);">
-          <span style="font-family:var(--mono);color:#F3CC7E;font-weight:600;">${(isMT || v2Spots > 0) ? 'V3' : 'V2'}</span>
+          <span style="font-family:var(--mono);color:#F3CC7E;font-weight:600;">${(isMT || v2Spots > 0) ? 'V3 / A3' : 'V2 / A2'}</span>
           <span style="color:var(--text-dim);">${esc(v3Summary)}</span>
         </div>
         <div style="display:flex;justify-content:space-between;gap:12px;">
-          <span style="font-family:var(--mono);color:#2DD4A8;font-weight:600;">A3</span>
+          <span style="font-family:var(--mono);color:#2DD4A8;font-weight:600;">${(isMT || v2Spots > 0) ? 'A4' : 'A3'}</span>
           <span style="color:var(--text-dim);">${esc(a3Summary)}</span>
         </div>
         <div style="display:flex;gap:18px;flex-wrap:wrap;padding-top:8px;border-top:1px solid var(--border);color:var(--text-dim);font-size:11.5px;">

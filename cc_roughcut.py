@@ -1806,10 +1806,39 @@ def export_fcpxml(
     asset = ET.SubElement(resources, "asset", **asset_attrs)
     ET.SubElement(asset, "media-rep", kind="original-media", src=file_url)
 
-    # Register still-image / video-clip <format> and <asset> resources for enabled visual aids
+    # Split video-only (r2v) & audio-only (r2a) aliases for V2/A2 outtakes so DaVinci Resolve
+    # strictly locks V1/A1=Kept, V2/A2=Outtakes (lane 1 / -1), V3/A3=Motion (lane 2 / -2), A4=Music (lane -3)!
+    src_has_audio = bool(video_info.get("has_audio", True))
+    r2v_asset = ET.SubElement(
+        resources, "asset",
+        id="r2v",
+        name=Path(abs_video).name,
+        start="0s",
+        duration=_fcpx_time(src_frames, fps_num, fps_den),
+        hasVideo="1",
+        format="r1",
+    )
+    ET.SubElement(r2v_asset, "media-rep", kind="original-media", src=file_url)
+    if src_has_audio:
+        r2a_asset = ET.SubElement(
+            resources, "asset",
+            id="r2a",
+            name=Path(abs_video).name,
+            start="0s",
+            duration=_fcpx_time(src_frames, fps_num, fps_den),
+            hasAudio="1",
+            audioSources="1",
+            audioChannels=str(audio_ch),
+            audioRate=str(audio_rate),
+        )
+        ET.SubElement(r2a_asset, "media-rep", kind="original-media", src=file_url)
+
+    # Register still-image / video-clip <format> and <asset> resources for enabled visual aids.
+    # For video clips with audio (motion graphics & animated Title Card), split video-only (V3 lane="2")
+    # and audio-only (A3 lane="-2") assets so Resolve NEVER mixes motion SFX onto A2!
     _VIDEO_VIS_EXTS = (".mp4", ".mov", ".mkv", ".webm", ".m4v")
     img_fmt_ids: dict[tuple, str] = {}
-    img_asset_ids: dict[str, tuple[str, bool]] = {}  # abs_path -> (asset_id, is_video)
+    img_asset_ids: dict[str, tuple[str, bool, Optional[str]]] = {}  # abs_path -> (vid_asset_id, is_video, aud_asset_id)
     res_counter = 3
     for v in active_visuals:
         abs_img = os.path.abspath(v["file_path"])
@@ -1843,26 +1872,39 @@ def export_fcpxml(
 
         aid = f"r{res_counter}"
         res_counter += 1
+        aud_aid: Optional[str] = None
         img_url = "file://" + urllib.parse.quote(abs_img)
         if is_vid:
             nat_dur = float(v.get("native_duration_sec") or v.get("duration_sec") or (v["end_sec"] - v["start_sec"]))
             v_frames = max(1, _quantize_frame(nat_dur, v_fps_num, v_fps_den))
-            va_attrs = {
-                "id": aid,
-                "name": Path(abs_img).name,
-                "start": "0s",
-                "duration": _fcpx_time(v_frames, v_fps_num, v_fps_den),
-                "hasVideo": "1",
-                "format": fmt_id,
-            }
+            v_dur_str = _fcpx_time(v_frames, v_fps_num, v_fps_den)
+            # Video-only asset for V3 (lane="2")
+            v_asset = ET.SubElement(
+                resources, "asset",
+                id=aid,
+                name=Path(abs_img).name,
+                start="0s",
+                duration=v_dur_str,
+                hasVideo="1",
+                format=fmt_id,
+            )
+            ET.SubElement(v_asset, "media-rep", kind="original-media", src=img_url)
+            # Separate audio-only asset for A3 (lane="-2") when clip has SFX/audio
             if v.get("has_audio"):
-                va_attrs.update({
-                    "hasAudio": "1",
-                    "audioSources": "1",
-                    "audioChannels": str(int(v.get("audio_channels") or 2)),
-                    "audioRate": str(int(v.get("audio_rate") or 48000)),
-                })
-            v_asset = ET.SubElement(resources, "asset", **va_attrs)
+                aud_aid = f"r{res_counter}"
+                res_counter += 1
+                a_asset = ET.SubElement(
+                    resources, "asset",
+                    id=aud_aid,
+                    name=Path(abs_img).name,
+                    start="0s",
+                    duration=v_dur_str,
+                    hasAudio="1",
+                    audioSources="1",
+                    audioChannels=str(int(v.get("audio_channels") or 2)),
+                    audioRate=str(int(v.get("audio_rate") or 48000)),
+                )
+                ET.SubElement(a_asset, "media-rep", kind="original-media", src=img_url)
         else:
             v_asset = ET.SubElement(
                 resources, "asset",
@@ -1873,8 +1915,8 @@ def export_fcpxml(
                 hasVideo="1",
                 format=fmt_id,
             )
-        ET.SubElement(v_asset, "media-rep", kind="original-media", src=img_url)
-        img_asset_ids[abs_img] = (aid, is_vid)
+            ET.SubElement(v_asset, "media-rep", kind="original-media", src=img_url)
+        img_asset_ids[abs_img] = (aid, is_vid, aud_aid)
 
     library = ET.SubElement(fcpxml, "library")
     event = ET.SubElement(library, "event", name="ClipCutter Rough Cuts")
@@ -1923,12 +1965,23 @@ def export_fcpxml(
                 gap_el, "asset-clip",
                 lane="1",
                 name=f"{stem} [{label}]",
-                ref="r2",
+                ref="r2v",
                 offset="0s",
                 start=_fcpx_time(g_start, fps_num, fps_den),
                 duration=_fcpx_time(g_dur, fps_num, fps_den),
                 tcFormat="NDF",
             )
+            if src_has_audio:
+                ET.SubElement(
+                    gap_el, "asset-clip",
+                    lane="-1",
+                    name=f"{stem} [{label}]",
+                    ref="r2a",
+                    offset="0s",
+                    start=_fcpx_time(g_start, fps_num, fps_den),
+                    duration=_fcpx_time(g_dur, fps_num, fps_den),
+                    tcFormat="NDF",
+                )
             mk_attrs = {
                 "start": _fcpx_time(g_start, fps_num, fps_den),
                 "duration": frame_dur,
@@ -1989,7 +2042,7 @@ def export_fcpxml(
             if vf_e <= vf_s:
                 continue
             abs_img = os.path.abspath(v["file_path"])
-            aid, is_vid = img_asset_ids[abs_img]
+            aid, is_vid, aud_aid = img_asset_ids[abs_img]
             placed_any = False
             for p_el, p_tl_s, p_tl_e, p_int_s, _ in kept_spine:
                 ov_s = max(vf_s, p_tl_s)
@@ -2009,6 +2062,17 @@ def export_fcpxml(
                 if is_vid:
                     vis_attrs["tcFormat"] = "NDF"
                 ET.SubElement(p_el, "asset-clip" if is_vid else "video", **vis_attrs)
+                if aud_aid:
+                    ET.SubElement(
+                        p_el, "asset-clip",
+                        name=Path(abs_img).stem,
+                        ref=aud_aid,
+                        lane="-2",
+                        offset=_fcpx_time(child_off_f, fps_num, fps_den),
+                        start=_fcpx_time(src_in_f, fps_num, fps_den),
+                        duration=_fcpx_time(ov_e - ov_s, fps_num, fps_den),
+                        tcFormat="NDF",
+                    )
                 placed_any = True
             # Fallback if visual fell entirely inside a gap (e.g. manual placement)
             if not placed_any:
@@ -2016,17 +2080,29 @@ def export_fcpxml(
                 if parent:
                     p_el, p_tl_s, p_tl_e, p_int_s, _ = parent
                     child_off_f = p_int_s + (vf_s - p_tl_s)
+                    fb_dur = _fcpx_time(min(vf_e, p_tl_e) - vf_s, fps_num, fps_den)
                     vis_attrs = {
                         "name": Path(abs_img).stem,
                         "ref": aid,
                         "lane": vis_lane,
                         "offset": _fcpx_time(child_off_f, fps_num, fps_den),
                         "start": "0s",
-                        "duration": _fcpx_time(min(vf_e, p_tl_e) - vf_s, fps_num, fps_den),
+                        "duration": fb_dur,
                     }
                     if is_vid:
                         vis_attrs["tcFormat"] = "NDF"
                     ET.SubElement(p_el, "asset-clip" if is_vid else "video", **vis_attrs)
+                    if aud_aid:
+                        ET.SubElement(
+                            p_el, "asset-clip",
+                            name=Path(abs_img).stem,
+                            ref=aud_aid,
+                            lane="-2",
+                            offset=_fcpx_time(child_off_f, fps_num, fps_den),
+                            start="0s",
+                            duration=fb_dur,
+                            tcFormat="NDF",
+                        )
     else:
         markers_by_clip: dict[int, list[dict]] = {}
         for m in timeline.get("markers", []):
@@ -2082,12 +2158,23 @@ def export_fcpxml(
                 gap_el, "asset-clip",
                 lane="1",
                 name=f"{stem} [{vlbl[:24]}]",
-                ref="r2",
+                ref="r2v",
                 offset="0s",
                 start=_fcpx_time(vs, fps_num, fps_den),
                 duration=_fcpx_time(vdur, fps_num, fps_den),
                 tcFormat="NDF",
             )
+            if src_has_audio:
+                ET.SubElement(
+                    gap_el, "asset-clip",
+                    lane="-1",
+                    name=f"{stem} [{vlbl[:24]}]",
+                    ref="r2a",
+                    offset="0s",
+                    start=_fcpx_time(vs, fps_num, fps_den),
+                    duration=_fcpx_time(vdur, fps_num, fps_den),
+                    tcFormat="NDF",
+                )
             ET.SubElement(
                 alt_clip, "marker",
                 start=_fcpx_time(vs, fps_num, fps_den),
@@ -2134,7 +2221,7 @@ def export_fcpxml(
                     duration=_fcpx_time(tc_gap_frames, fps_num, fps_den),
                 )
                 abs_tc = os.path.abspath(tc_visual["file_path"])
-                aid_tc, is_vid_tc = img_asset_ids[abs_tc]
+                aid_tc, is_vid_tc, aud_aid_tc = img_asset_ids[abs_tc]
                 lead_in_f = min(
                     int(round(1.35 * fps)),
                     max(0, tc_dur_f - tc_gap_frames),
@@ -2146,17 +2233,30 @@ def export_fcpxml(
                 else:
                     tc_anchor_el = gap_el
                     tc_child_off = 0
+                tc_dur_str = _fcpx_time(max(tc_gap_frames, tc_dur_f), fps_num, fps_den)
+                tc_aud_lane = "-2" if vis_lane == "2" else "-1"
                 tc_attrs = {
                     "name": Path(abs_tc).stem,
                     "ref": aid_tc,
                     "lane": vis_lane,
                     "offset": _fcpx_time(tc_child_off, fps_num, fps_den),
                     "start": "0s",
-                    "duration": _fcpx_time(max(tc_gap_frames, tc_dur_f), fps_num, fps_den),
+                    "duration": tc_dur_str,
                 }
                 if is_vid_tc:
                     tc_attrs["tcFormat"] = "NDF"
                 ET.SubElement(tc_anchor_el, "asset-clip" if is_vid_tc else "video", **tc_attrs)
+                if aud_aid_tc:
+                    ET.SubElement(
+                        tc_anchor_el, "asset-clip",
+                        name=Path(abs_tc).stem,
+                        ref=aud_aid_tc,
+                        lane=tc_aud_lane,
+                        offset=_fcpx_time(tc_child_off, fps_num, fps_den),
+                        start="0s",
+                        duration=tc_dur_str,
+                        tcFormat="NDF",
+                    )
                 tl_cursor += tc_gap_frames
                 tc_placed_via_break = True
 
@@ -2198,22 +2298,37 @@ def export_fcpxml(
             if gap_f > 0 and mapped_vis[i]["dur_f"] > gap_f - 2:
                 mapped_vis[i]["dur_f"] = max(1, gap_f - 2)
 
+        vis_aud_lane = "-2" if vis_lane == "2" else "-1"
         for item in mapped_vis:
             abs_img = os.path.abspath(item["v"]["file_path"])
-            aid, is_vid = img_asset_ids[abs_img]
+            aid, is_vid, aud_aid = img_asset_ids[abs_img]
+            vis_off_str = _fcpx_time(item["child_off_f"], fps_num, fps_den)
+            vis_dur_str = _fcpx_time(item["dur_f"], fps_num, fps_den)
             vis_attrs = {
                 "name": Path(abs_img).stem,
                 "ref": aid,
                 "lane": vis_lane,
-                "offset": _fcpx_time(item["child_off_f"], fps_num, fps_den),
+                "offset": vis_off_str,
                 "start": "0s",
-                "duration": _fcpx_time(item["dur_f"], fps_num, fps_den),
+                "duration": vis_dur_str,
             }
             if is_vid:
                 vis_attrs["tcFormat"] = "NDF"
             ET.SubElement(item["h_el"], "asset-clip" if is_vid else "video", **vis_attrs)
+            if aud_aid:
+                ET.SubElement(
+                    item["h_el"], "asset-clip",
+                    name=Path(abs_img).stem,
+                    ref=aud_aid,
+                    lane=vis_aud_lane,
+                    offset=vis_off_str,
+                    start="0s",
+                    duration=vis_dur_str,
+                    tcFormat="NDF",
+                )
 
-        # Optional Background Music Bed on dedicated audio lane (-2 -> A3 in Resolve, 1-click removable!)
+        # Optional Background Music Bed on dedicated audio lane (-3 -> A4 in Multi-Track Resolve, 1-click removable!)
+        music_lane = "-3" if vis_lane == "2" else "-2"
         m_cfg = music_cfg or {}
         m_mode = (m_cfg.get("mode") or "off").strip().lower()
         m_path = (m_cfg.get("path") or "").strip()
@@ -2265,7 +2380,7 @@ def export_fcpxml(
                     first_el, "asset-clip",
                     name=f"Music: {Path(abs_music).stem}",
                     ref=m_aid,
-                    lane="-2",
+                    lane=music_lane,
                     offset=_fcpx_time(first_c["start_frame"] + placed_m, fps_num, fps_den),
                     start="0s",
                     duration=_fcpx_time(seg_f, fps_num, fps_den),
