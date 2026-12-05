@@ -282,12 +282,12 @@ export function WeeklyCalendarView({
       >
         {/* Row 1: Company Logo + Brand-Colored Ticker + Delete (hover) */}
         <div className="flex items-center justify-between gap-1 min-w-0">
-          <TickerBadge ticker={p.ticker || 'VID'} size="sm" className="max-w-[calc(100%-20px)]" />
+          <TickerBadge ticker={p.ticker || 'VID'} size="sm" className="max-w-full" />
           <button
             type="button"
             onClick={(e) => { e.stopPropagation(); onDeleteProject?.(p.id) }}
             title="Remove card"
-            className="opacity-0 group-hover:opacity-100 h-4 w-4 inline-flex items-center justify-center rounded hover:bg-[var(--surface-hover)] text-[var(--ink-muted)] hover:text-rose-500 cursor-pointer transition-opacity shrink-0"
+            className="hidden group-hover:inline-flex h-4 w-4 items-center justify-center rounded hover:bg-[var(--surface-hover)] text-[var(--ink-muted)] hover:text-rose-500 cursor-pointer shrink-0"
           >
             <Trash2 className="h-2.5 w-2.5" />
           </button>

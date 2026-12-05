@@ -38,7 +38,7 @@ export function StagePillSelect({
     }
     const rect = triggerRef.current?.getBoundingClientRect()
     if (rect) {
-      const menuW = Math.max(176, Math.round(rect.width))
+      const menuW = Math.max(204, Math.round(rect.width))
       const estH = ALL_STAGE_OPTIONS.length * 32 + 12
       const spaceBelow = window.innerHeight - rect.bottom
       const openUp = spaceBelow < estH + 12 && rect.top > estH + 12
