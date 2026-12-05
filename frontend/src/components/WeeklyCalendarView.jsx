@@ -18,10 +18,13 @@ import { Button, Input, Select, StatusDot } from '@/components/ui/primitives'
 import { StagePillSelect } from '@/components/ui/StagePillSelect'
 import {
   ALL_STAGE_OPTIONS,
+  KANBAN_ACTIVE_STAGES,
+  STAGE_META,
   formatPrettyDate,
   getPreprodProgress,
   getStageMeta,
   isPostRecordStage,
+  stagePillStyle,
   stageShortLabel,
 } from '@/lib/stages'
 
@@ -58,6 +61,41 @@ function buildWeekDays(weekOffset = 0) {
   return { days, label, todayIso }
 }
 
+function buildMonthGrid(monthOffset = 0) {
+  const now = new Date()
+  const todayIso = isoFromDate(now)
+  const firstOfMonth = new Date(now.getFullYear(), now.getMonth() + monthOffset, 1)
+  const targetYear = firstOfMonth.getFullYear()
+  const targetMonth = firstOfMonth.getMonth()
+  const lastOfMonth = new Date(targetYear, targetMonth + 1, 0)
+
+  // Start on Monday on or before the 1st
+  const firstDow = firstOfMonth.getDay() // 0=Sun..6=Sat
+  const startDiff = firstDow === 0 ? -6 : 1 - firstDow
+  const gridStart = new Date(targetYear, targetMonth, 1 + startDiff)
+
+  // End on Sunday on or after the last day of month (35 or 42 cells)
+  const lastDow = lastOfMonth.getDay()
+  const endDiff = lastDow === 0 ? 0 : 7 - lastDow
+  const gridEnd = new Date(targetYear, targetMonth, lastOfMonth.getDate() + endDiff)
+
+  const days = []
+  for (let dt = new Date(gridStart); dt <= gridEnd; dt = new Date(dt.getFullYear(), dt.getMonth(), dt.getDate() + 1)) {
+    const iso = isoFromDate(dt)
+    days.push({
+      iso,
+      dayName: DAY_NAMES[(dt.getDay() + 6) % 7],
+      dayNum: dt.getDate(),
+      monthShort: dt.toLocaleString('en-US', { month: 'short' }),
+      isCurrentMonth: dt.getMonth() === targetMonth && dt.getFullYear() === targetYear,
+      isToday: iso === todayIso,
+      isPrime: PRIME_WEEKDAYS.has(dt.getDay()),
+    })
+  }
+  const label = firstOfMonth.toLocaleString('en-US', { month: 'long', year: 'numeric' })
+  return { days, label, todayIso }
+}
+
 function fmtNum(n) {
   if (!n) return '—'
   if (n >= 1000) return `${(n / 1000).toFixed(1)}k`
@@ -77,7 +115,9 @@ export function WeeklyCalendarView({
   onRoughcutStage,
   onPickCsv,
 }) {
+  const [calMode, setCalMode] = useState(() => localStorage.getItem('cc_cal_mode') || 'week') // 'week' | 'month'
   const [weekOffset, setWeekOffset] = useState(0)
+  const [monthOffset, setMonthOffset] = useState(0)
   const [query, setQuery] = useState('')
   const [stageFilter, setStageFilter] = useState('')
   const [tagFilter, setTagFilter] = useState('')
@@ -92,8 +132,16 @@ export function WeeklyCalendarView({
   const activeRef = useRef(null)
   const justDraggedRef = useRef(false)
 
-  const { days, label: weekLabel } = useMemo(() => buildWeekDays(weekOffset), [weekOffset])
-  const weekIsoSet = useMemo(() => new Set(days.map((d) => d.iso)), [days])
+  const weekData = useMemo(() => buildWeekDays(weekOffset), [weekOffset])
+  const monthData = useMemo(() => buildMonthGrid(monthOffset), [monthOffset])
+  const days = calMode === 'month' ? monthData.days : weekData.days
+  const periodLabel = calMode === 'month' ? monthData.label : weekData.label
+
+  function switchCalMode(next) {
+    setCalMode(next)
+    setAddingDay('')
+    try { localStorage.setItem('cc_cal_mode', next) } catch {}
+  }
 
   const allTags = useMemo(() => {
     const s = new Set()
@@ -115,7 +163,7 @@ export function WeeklyCalendarView({
     })
   }, [projects, query, stageFilter, tagFilter])
 
-  // Cards scheduled inside the currently displayed week
+  // Cards scheduled inside the currently displayed week or month
   const cardsByDay = useMemo(() => {
     const map = {}
     days.forEach((d) => { map[d.iso] = [] })
@@ -126,7 +174,7 @@ export function WeeklyCalendarView({
     return map
   }, [filteredProjects, days])
 
-  // Active cards not scheduled in this week (either unscheduled or another week) so nothing is hidden!
+  // Active cards not scheduled on any day
   const unscheduledActive = useMemo(() => {
     return filteredProjects.filter((p) => {
       if (p.stage === 'published' || p.stage === 'archived') return false
@@ -135,8 +183,9 @@ export function WeeklyCalendarView({
     })
   }, [filteredProjects])
 
-  const weekCardsTotal = days.reduce((acc, d) => acc + (cardsByDay[d.iso]?.length || 0), 0)
-  const weekPublishedTotal = days.reduce(
+  const periodDays = calMode === 'month' ? days.filter((d) => d.isCurrentMonth) : days
+  const periodCardsTotal = periodDays.reduce((acc, d) => acc + (cardsByDay[d.iso]?.length || 0), 0)
+  const periodPublishedTotal = periodDays.reduce(
     (acc, d) => acc + (cardsByDay[d.iso] || []).filter((p) => p.stage === 'published').length,
     0
   )
@@ -309,6 +358,42 @@ export function WeeklyCalendarView({
     )
   }
 
+  function renderMonthChip(p) {
+    const st = p.stage || 'idea'
+    const meta = getStageMeta(st)
+    return (
+      <div
+        key={p.id}
+        onPointerDown={(e) => startPointerDrag(e, p)}
+        onClick={() => { if (!justDraggedRef.current) onOpenCard?.(p.id) }}
+        title={`${p.ticker || 'VID'} · ${meta.label} — ${p.title || ''}`}
+        className={cn(
+          'group/chip min-w-0 w-full overflow-hidden rounded-[6px] border px-1.5 py-1 space-y-0.5 cursor-pointer select-none transition-all hover:brightness-110',
+          stagePillStyle(st),
+          st === 'published' && 'opacity-85',
+          dragState?.proj?.id === p.id && 'opacity-35'
+        )}
+      >
+        <div className="flex items-center justify-between gap-1 min-w-0">
+          <span className="flex items-center gap-1 min-w-0">
+            <span className={cn('h-1.5 w-1.5 rounded-full shrink-0', meta.dot)} />
+            <span className="font-mono-ui text-[10px] font-bold truncate leading-none">
+              {p.ticker || 'VID'}
+            </span>
+          </span>
+          <span className="text-[9px] font-medium opacity-85 shrink-0 leading-none">
+            {st === 'published' ? 'Pub' : meta.shortLabel}
+          </span>
+        </div>
+        {p.title && p.title.toUpperCase() !== (p.ticker || '').toUpperCase() && (
+          <div className="text-[10px] leading-tight truncate text-[var(--ink)]/90 font-normal">
+            {p.title}
+          </div>
+        )}
+      </div>
+    )
+  }
+
   return (
     <div className="flex-1 min-w-0 overflow-y-auto bg-[var(--bg)]">
       {/* 4-Column Channel Health & Weekly Quota KPI Strip */}
@@ -365,26 +450,59 @@ export function WeeklyCalendarView({
         </section>
       )}
 
-      {/* Week Navigation & Filter Toolbar */}
+      {/* Week / Month Navigation & Filter Toolbar */}
       <div className="flex items-center justify-between gap-2.5 px-3.5 xl:px-5 py-2 border-b border-[var(--border)] bg-[var(--surface)]/70 flex-wrap">
         <div className="flex items-center gap-2 min-w-0 flex-wrap">
+          {/* Week | Month Switcher */}
+          <div className="inline-flex items-center rounded-[7px] border border-[var(--border)] bg-[var(--surface-subtle)] p-[2px] shrink-0">
+            {[
+              { id: 'week', label: 'Week' },
+              { id: 'month', label: 'Month' },
+            ].map((m) => (
+              <button
+                key={m.id}
+                type="button"
+                onClick={() => switchCalMode(m.id)}
+                className={cn(
+                  'h-6 px-2.5 rounded-[5px] text-[11.5px] leading-none inline-flex items-center justify-center cursor-pointer transition-colors whitespace-nowrap',
+                  calMode === m.id
+                    ? 'bg-[var(--surface)] text-[var(--ink)] font-semibold shadow-2xs'
+                    : 'text-[var(--ink-secondary)] hover:text-[var(--ink)]'
+                )}
+              >
+                {m.label}
+              </button>
+            ))}
+          </div>
+
           <div className="inline-flex items-center gap-0.5 rounded-[7px] border border-[var(--border)] bg-[var(--surface)] p-0.5 shrink-0">
-            <Button variant="ghost" size="icon-xs" onClick={() => setWeekOffset((w) => w - 1)} title="Previous week">
+            <Button
+              variant="ghost"
+              size="icon-xs"
+              onClick={() => (calMode === 'month' ? setMonthOffset((m) => m - 1) : setWeekOffset((w) => w - 1))}
+              title={calMode === 'month' ? 'Previous month' : 'Previous week'}
+            >
               <ChevronLeft className="h-3.5 w-3.5" />
             </Button>
-            <Button variant="ghost" size="xs" onClick={() => setWeekOffset(0)}>
-              This Week
+            <Button
+              variant="ghost"
+              size="xs"
+              onClick={() => (calMode === 'month' ? setMonthOffset(0) : setWeekOffset(0))}
+            >
+              Today
             </Button>
-            <Button variant="ghost" size="icon-xs" onClick={() => setWeekOffset((w) => w + 1)} title="Next week">
+            <Button
+              variant="ghost"
+              size="icon-xs"
+              onClick={() => (calMode === 'month' ? setMonthOffset((m) => m + 1) : setWeekOffset((w) => w + 1))}
+              title={calMode === 'month' ? 'Next month' : 'Next week'}
+            >
               <ChevronRight className="h-3.5 w-3.5" />
             </Button>
           </div>
-          <span className="text-[12.5px] font-semibold text-[var(--ink)] tabular-nums whitespace-nowrap">{weekLabel}</span>
+          <span className="text-[12.5px] font-semibold text-[var(--ink)] tabular-nums whitespace-nowrap">{periodLabel}</span>
           <span className="text-[11px] text-[var(--ink-muted)] tabular-nums whitespace-nowrap">
-            · {weekCardsTotal} scheduled ({weekPublishedTotal} pub)
-          </span>
-          <span className="hidden 2xl:inline text-[11px] text-[var(--ink-muted)] whitespace-nowrap">
-            · ★ Prime Days (+106% lift)
+            · {periodCardsTotal} scheduled ({periodPublishedTotal} pub)
           </span>
         </div>
 
@@ -395,7 +513,7 @@ export function WeeklyCalendarView({
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               placeholder="Search…"
-              className="h-7 pl-7 text-[11.5px] w-[124px] xl:w-[150px]"
+              className="h-7 pl-7 text-[11.5px] w-[116px] xl:w-[144px]"
             />
           </div>
           <Select value={stageFilter} onChange={(e) => setStageFilter(e.target.value)} className="h-7 text-[11.5px]">
@@ -416,92 +534,209 @@ export function WeeklyCalendarView({
         </div>
       </div>
 
-      {/* 7-Day Mon–Sun Weekly Planning Grid (Clean 7-column strip at all desktop widths; scrolls cleanly on half-screen) */}
+      {/* Main Calendar Canvas: Weekly 7-Day Strip OR Full Monthly Matrix */}
       <div className="p-3 xl:p-4 space-y-4">
-        <div className="overflow-x-auto pb-1">
-          <div className="grid grid-cols-7 gap-2 min-w-[810px]">
-          {days.map((d) => {
-            const dayCards = cardsByDay[d.iso] || []
-            const isOver = dropDay === d.iso
-            const isAdding = addingDay === d.iso
-            return (
-              <div
-                key={d.iso}
-                data-cal-day={d.iso}
-                className={cn(
-                  'min-w-0 overflow-hidden rounded-[11px] border flex flex-col min-h-[250px] xl:min-h-[300px] transition-colors',
-                  isOver
-                    ? 'border-[var(--ink)] bg-[var(--surface-active)]/50 ring-1 ring-[var(--ink)]/30'
-                    : d.isToday
-                      ? 'border-amber-500/45 bg-[var(--surface-subtle)]/90'
-                      : 'border-[var(--border)] bg-[var(--surface-subtle)]/55'
-                )}
-              >
-                {/* Day Header */}
-                <div className="px-2 py-2 border-b border-[var(--border)] flex items-center justify-between gap-1 min-w-0">
-                  <div className="flex items-center gap-1 min-w-0">
-                    <span className={cn('text-[11.5px] font-semibold', d.isToday ? 'text-amber-500' : 'text-[var(--ink)]')}>
-                      {d.dayName}
-                    </span>
-                    <span className="text-[10.5px] text-[var(--ink-muted)] whitespace-nowrap">
-                      <span className="hidden xl:inline">{d.monthShort} </span>{d.dayNum}
-                    </span>
-                    {d.isPrime && (
-                      <span className="text-[10px] text-amber-500 shrink-0" title="Prime Tentpole Release Day (+106% lift)">★</span>
+        {calMode === 'week' ? (
+          <div className="overflow-x-auto pb-1">
+            <div className="grid grid-cols-7 gap-2 min-w-[810px]">
+              {days.map((d) => {
+                const dayCards = cardsByDay[d.iso] || []
+                const isOver = dropDay === d.iso
+                const isAdding = addingDay === d.iso
+                return (
+                  <div
+                    key={d.iso}
+                    data-cal-day={d.iso}
+                    className={cn(
+                      'min-w-0 overflow-hidden rounded-[11px] border flex flex-col min-h-[250px] xl:min-h-[300px] transition-colors',
+                      isOver
+                        ? 'border-[var(--ink)] bg-[var(--surface-active)]/50 ring-1 ring-[var(--ink)]/30'
+                        : d.isToday
+                          ? 'border-amber-500/45 bg-[var(--surface-subtle)]/90'
+                          : 'border-[var(--border)] bg-[var(--surface-subtle)]/55'
                     )}
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => { setAddingDay(isAdding ? '' : d.iso); setAddTicker(''); setAddTitle('') }}
-                    title={`Schedule video on ${d.dayName} ${d.dayNum}`}
-                    className="h-5 w-5 shrink-0 inline-flex items-center justify-center rounded hover:bg-[var(--surface-hover)] text-[var(--ink-muted)] hover:text-[var(--ink)] cursor-pointer"
                   >
-                    <Plus className="h-3.5 w-3.5" />
-                  </button>
-                </div>
+                    {/* Day Header */}
+                    <div className="px-2 py-2 border-b border-[var(--border)] flex items-center justify-between gap-1 min-w-0">
+                      <div className="flex items-center gap-1 min-w-0">
+                        <span className={cn('text-[11.5px] font-semibold', d.isToday ? 'text-amber-500' : 'text-[var(--ink)]')}>
+                          {d.dayName}
+                        </span>
+                        <span className="text-[10.5px] text-[var(--ink-muted)] whitespace-nowrap">
+                          <span className="hidden xl:inline">{d.monthShort} </span>{d.dayNum}
+                        </span>
+                        {d.isPrime && (
+                          <span className="text-[10px] text-amber-500 shrink-0" title="Prime Tentpole Release Day (+106% lift)">★</span>
+                        )}
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => { setAddingDay(isAdding ? '' : d.iso); setAddTicker(''); setAddTitle('') }}
+                        title={`Schedule video on ${d.dayName} ${d.dayNum}`}
+                        className="h-5 w-5 shrink-0 inline-flex items-center justify-center rounded hover:bg-[var(--surface-hover)] text-[var(--ink-muted)] hover:text-[var(--ink)] cursor-pointer"
+                      >
+                        <Plus className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
 
-                {/* Inline Quick-Add Card Form */}
-                {isAdding && (
-                  <div className="p-2 border-b border-[var(--border)] bg-[var(--surface)] space-y-1.5">
-                    <Input
-                      value={addTicker}
-                      onChange={(e) => setAddTicker(e.target.value.toUpperCase())}
-                      placeholder="Ticker (NBIS)"
-                      className="h-6 px-2 text-[11px] font-mono-ui uppercase"
-                      autoFocus
-                    />
-                    <Input
-                      value={addTitle}
-                      onChange={(e) => setAddTitle(e.target.value)}
-                      placeholder="Idea / angle…"
-                      className="h-6 px-2 text-[11px]"
-                      onKeyDown={(e) => { if (e.key === 'Enter') submitQuickAdd(d.iso) }}
-                    />
-                    <div className="flex items-center justify-end gap-1">
-                      <Button variant="ghost" size="xs" onClick={() => setAddingDay('')}>Cancel</Button>
-                      <Button variant="primary" size="xs" onClick={() => submitQuickAdd(d.iso)}>Add</Button>
+                    {/* Inline Quick-Add Card Form */}
+                    {isAdding && (
+                      <div className="p-2 border-b border-[var(--border)] bg-[var(--surface)] space-y-1.5">
+                        <Input
+                          value={addTicker}
+                          onChange={(e) => setAddTicker(e.target.value.toUpperCase())}
+                          placeholder="Ticker (NBIS)"
+                          className="h-6 px-2 text-[11px] font-mono-ui uppercase"
+                          autoFocus
+                        />
+                        <Input
+                          value={addTitle}
+                          onChange={(e) => setAddTitle(e.target.value)}
+                          placeholder="Idea / angle…"
+                          className="h-6 px-2 text-[11px]"
+                          onKeyDown={(e) => { if (e.key === 'Enter') submitQuickAdd(d.iso) }}
+                        />
+                        <div className="flex items-center justify-end gap-1">
+                          <Button variant="ghost" size="xs" onClick={() => setAddingDay('')}>Cancel</Button>
+                          <Button variant="primary" size="xs" onClick={() => submitQuickAdd(d.iso)}>Add</Button>
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Day Cards */}
+                    <div className="p-1.5 space-y-1.5 flex-1 min-w-0">
+                      {dayCards.map((p) => renderCalendarCard(p))}
+                      {dayCards.length === 0 && !isAdding && (
+                        <button
+                          type="button"
+                          onClick={() => { setAddingDay(d.iso); setAddTicker(''); setAddTitle('') }}
+                          className="w-full py-5 px-1 text-center text-[10.5px] leading-snug text-[var(--ink-muted)] hover:text-[var(--ink-secondary)] cursor-pointer whitespace-nowrap"
+                        >
+                          {d.isPrime ? '★ Prime · +' : '+ Add'}
+                        </button>
+                      )}
                     </div>
                   </div>
-                )}
+                )
+              })}
+            </div>
+          </div>
+        ) : (
+          <div className="space-y-2">
+            {/* Compact Stage Color Legend */}
+            <div className="flex items-center justify-between gap-2 flex-wrap px-0.5 text-[10.5px] text-[var(--ink-muted)]">
+              <div className="flex items-center gap-3 flex-wrap">
+                {[...KANBAN_ACTIVE_STAGES, STAGE_META.published].map((st) => (
+                  <span key={st.id} className="inline-flex items-center gap-1.5">
+                    <span className={cn('h-2 w-2 rounded-full', st.dot)} />
+                    <span>{st.shortLabel}</span>
+                  </span>
+                ))}
+              </div>
+              <span className="hidden sm:inline">Drag chips between days · Click + on any day to add · ★ Prime Tentpole</span>
+            </div>
 
-                {/* Day Cards */}
-                <div className="p-1.5 space-y-1.5 flex-1 min-w-0">
-                  {dayCards.map((p) => renderCalendarCard(p))}
-                  {dayCards.length === 0 && !isAdding && (
-                    <button
-                      type="button"
-                      onClick={() => { setAddingDay(d.iso); setAddTicker(''); setAddTitle('') }}
-                      className="w-full py-5 px-1 text-center text-[10.5px] leading-snug text-[var(--ink-muted)] hover:text-[var(--ink-secondary)] cursor-pointer whitespace-nowrap"
-                    >
-                      {d.isPrime ? '★ Prime · +' : '+ Add'}
-                    </button>
-                  )}
+            {/* Full Monthly 7-Column Calendar Matrix */}
+            <div className="overflow-x-auto pb-1">
+              <div className="min-w-[760px] rounded-[11px] border border-[var(--border)] bg-[var(--surface-subtle)]/40 overflow-hidden">
+                {/* Weekday Header Strip */}
+                <div className="grid grid-cols-7 border-b border-[var(--border)] bg-[var(--surface)]">
+                  {DAY_NAMES.map((dn, idx) => {
+                    const isPrimeDow = idx === 1 || idx === 3 || idx === 5 || idx === 6
+                    return (
+                      <div
+                        key={dn}
+                        className="px-2.5 py-2 text-[11px] font-semibold text-[var(--ink-secondary)] flex items-center gap-1 border-r last:border-r-0 border-[var(--border)]"
+                      >
+                        <span>{dn}</span>
+                        {isPrimeDow && <span className="text-[9.5px] text-amber-500" title="Prime Tentpole Day">★</span>}
+                      </div>
+                    )
+                  })}
+                </div>
+
+                {/* Month Day Cells */}
+                <div className="grid grid-cols-7">
+                  {days.map((d, idx) => {
+                    const dayCards = cardsByDay[d.iso] || []
+                    const isOver = dropDay === d.iso
+                    const isAdding = addingDay === d.iso
+                    const isLastCol = (idx + 1) % 7 === 0
+                    const isFirstRow = idx < 7
+                    return (
+                      <div
+                        key={d.iso}
+                        data-cal-day={d.iso}
+                        className={cn(
+                          'group/cell min-w-0 overflow-hidden min-h-[108px] xl:min-h-[122px] p-1.5 flex flex-col gap-1 transition-colors',
+                          !isLastCol && 'border-r border-[var(--border)]',
+                          !isFirstRow && 'border-t border-[var(--border)]',
+                          !d.isCurrentMonth && 'bg-[var(--bg)]/65 opacity-55',
+                          d.isCurrentMonth && !d.isToday && 'bg-[var(--surface-subtle)]/45 hover:bg-[var(--surface-hover)]/40',
+                          d.isToday && 'bg-amber-500/[0.06] ring-1 ring-inset ring-amber-500/45',
+                          isOver && 'bg-[var(--surface-active)]/70 ring-1 ring-inset ring-[var(--ink)]'
+                        )}
+                      >
+                        {/* Cell Top Row: Date number + hover '+' quick-add */}
+                        <div className="flex items-center justify-between gap-1 px-0.5">
+                          <span
+                            className={cn(
+                              'inline-flex items-center justify-center text-[11px] font-medium tabular-nums leading-none',
+                              d.isToday
+                                ? 'h-5 min-w-5 px-1.5 rounded-full bg-amber-500 text-black font-bold'
+                                : d.isCurrentMonth
+                                  ? 'text-[var(--ink)]'
+                                  : 'text-[var(--ink-muted)]'
+                            )}
+                          >
+                            {d.dayNum === 1 || !d.isCurrentMonth ? `${d.monthShort} ${d.dayNum}` : d.dayNum}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => { setAddingDay(isAdding ? '' : d.iso); setAddTicker(''); setAddTitle('') }}
+                            title={`Schedule video on ${d.monthShort} ${d.dayNum}`}
+                            className="opacity-0 group-hover/cell:opacity-100 focus:opacity-100 h-5 w-5 shrink-0 inline-flex items-center justify-center rounded hover:bg-[var(--surface-hover)] text-[var(--ink-muted)] hover:text-[var(--ink)] cursor-pointer transition-opacity"
+                          >
+                            <Plus className="h-3 w-3" />
+                          </button>
+                        </div>
+
+                        {/* Inline Quick-Add Form */}
+                        {isAdding && (
+                          <div className="p-1.5 rounded-[7px] border border-[var(--border-strong)] bg-[var(--surface)] space-y-1">
+                            <Input
+                              value={addTicker}
+                              onChange={(e) => setAddTicker(e.target.value.toUpperCase())}
+                              placeholder="Ticker"
+                              className="h-6 px-1.5 text-[10.5px] font-mono-ui uppercase"
+                              autoFocus
+                            />
+                            <Input
+                              value={addTitle}
+                              onChange={(e) => setAddTitle(e.target.value)}
+                              placeholder="Idea…"
+                              className="h-6 px-1.5 text-[10.5px]"
+                              onKeyDown={(e) => { if (e.key === 'Enter') submitQuickAdd(d.iso) }}
+                            />
+                            <div className="flex items-center justify-end gap-1">
+                              <Button variant="ghost" size="xs" onClick={() => setAddingDay('')}>✕</Button>
+                              <Button variant="primary" size="xs" onClick={() => submitQuickAdd(d.iso)}>Add</Button>
+                            </div>
+                          </div>
+                        )}
+
+                        {/* Month Card Chips */}
+                        <div className="space-y-1 flex-1 min-w-0">
+                          {dayCards.map((p) => renderMonthChip(p))}
+                        </div>
+                      </div>
+                    )
+                  })}
                 </div>
               </div>
-            )
-          })}
+            </div>
           </div>
-        </div>
+        )}
 
         {/* Unscheduled Active Cards + Standalone Rough Cut Recordings Tray */}
         <div
