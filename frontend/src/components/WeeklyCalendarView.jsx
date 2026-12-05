@@ -15,13 +15,13 @@ import {
 } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { Button, Input, Select, StatusDot } from '@/components/ui/primitives'
+import { StagePillSelect } from '@/components/ui/StagePillSelect'
 import {
   ALL_STAGE_OPTIONS,
   formatPrettyDate,
   getPreprodProgress,
   getStageMeta,
   isPostRecordStage,
-  stagePillStyle,
   stageShortLabel,
 } from '@/lib/stages'
 
@@ -245,24 +245,14 @@ export function WeeklyCalendarView({
           </button>
         </div>
 
-        {/* Row 2: Dedicated Stage Tag Pill (6 distinct semantic colors) */}
-        <div className="relative w-full min-w-0">
-          <select
-            value={st}
-            onChange={(e) => { e.stopPropagation(); onChangeStage?.(p.id, e.target.value) }}
-            onClick={(e) => e.stopPropagation()}
-            className={cn(
-              'appearance-none w-full h-[21px] rounded-full border pl-2 pr-5 text-[10px] font-semibold cursor-pointer focus:outline-none truncate',
-              stagePillStyle(st)
-            )}
-            title="Stage tag (click to change)"
-          >
-            {ALL_STAGE_OPTIONS.map((o) => (
-              <option key={o.id} value={o.id}>{stageShortLabel(o.id)}</option>
-            ))}
-          </select>
-          <ChevronDown className="pointer-events-none absolute right-1.5 top-1/2 -translate-y-1/2 h-2.5 w-2.5 opacity-75" />
-        </div>
+        {/* Row 2: Dedicated Stage Tag Pill (6 distinct semantic colors, dead-center text) */}
+        <StagePillSelect
+          value={st}
+          onChange={(nextStage) => onChangeStage?.(p.id, nextStage)}
+          variant="compact"
+          fullWidth
+          title="Stage tag (click to change)"
+        />
 
         {/* Row 3: Video Title */}
         <div className="text-[11.5px] font-medium text-[var(--ink)] leading-snug line-clamp-2 break-words">

@@ -362,27 +362,28 @@ export function StageChecklistBar({
           </p>
         </div>
 
-        <div className="p-3.5 grid grid-cols-1 md:grid-cols-3 gap-3">
+        <div className="p-3.5 grid grid-cols-1 lg:grid-cols-3 gap-3">
           {/* Step 4: Editing — Rough Cut Studio */}
           <div className={cn(
-            'rounded-[10px] border p-3.5 flex flex-col justify-between gap-3',
+            'min-w-0 overflow-hidden rounded-[10px] border p-3.5 flex flex-col justify-between gap-3',
             st === 'editing' ? 'border-violet-500/50 bg-violet-500/[0.06]' : 'border-[var(--border)] bg-[var(--surface-subtle)]/50'
           )}>
-            <div className="space-y-1">
-              <div className="flex items-center gap-1.5">
+            <div className="space-y-1 min-w-0">
+              <div className="flex items-center gap-1.5 min-w-0">
                 <span className="h-2 w-2 rounded-full bg-violet-500 shrink-0" />
-                <span className="text-[12.5px] font-semibold text-[var(--ink)]">4. Editing · Rough Cut</span>
+                <span className="text-[12.5px] font-semibold text-[var(--ink)] truncate">4. Editing · Rough Cut</span>
               </div>
-              <p className="text-[11.5px] text-[var(--ink-secondary)] leading-snug">
+              <p className="text-[11.5px] text-[var(--ink-secondary)] leading-relaxed">
                 {hasRoughcut
-                  ? 'Recording linked to Rough Cut Studio — jump right back into your cut & Resolve export.'
-                  : 'Open Rough Cut Studio to auto-cut, layer Phase 3 slides + motion graphics, and export to Resolve.'}
+                  ? 'Linked to Rough Cut Studio — reopen your cut & Resolve export.'
+                  : 'Auto-cut footage, layer Phase 3 slides + motion graphics, and export to Resolve.'}
               </p>
             </div>
-            <div className="flex items-center gap-1.5 flex-wrap">
+            <div className="flex items-center gap-1.5 pt-1 min-w-0">
               <Button
                 variant={st === 'ready_to_record' || st === 'editing' ? 'primary' : 'secondary'}
                 size="xs"
+                className="w-full min-w-0"
                 onClick={() => {
                   if (hasRoughcut && onOpenRoughcutJob) {
                     onOpenRoughcutJob(project.roughcut_job_id)
@@ -393,40 +394,41 @@ export function StageChecklistBar({
                   }
                 }}
               >
-                <Scissors className="h-3 w-3" />
-                {hasRoughcut ? 'Open Linked Rough Cut' : 'Open Rough Cut Studio'}
-                <ArrowRight className="h-3 w-3" />
+                <Scissors className="h-3 w-3 shrink-0" />
+                <span className="truncate">{hasRoughcut ? 'Open Rough Cut' : 'Rough Cut Studio'}</span>
+                <ArrowRight className="h-3 w-3 shrink-0" />
               </Button>
             </div>
           </div>
 
           {/* Step 5: Packaging — Title Lab & Publish Kit */}
           <div className={cn(
-            'rounded-[10px] border p-3.5 flex flex-col justify-between gap-3',
+            'min-w-0 overflow-hidden rounded-[10px] border p-3.5 flex flex-col justify-between gap-3',
             st === 'packaging' ? 'border-rose-500/50 bg-rose-500/[0.06]' : 'border-[var(--border)] bg-[var(--surface-subtle)]/50'
           )}>
-            <div className="space-y-1">
-              <div className="flex items-center gap-1.5">
+            <div className="space-y-1 min-w-0">
+              <div className="flex items-center gap-1.5 min-w-0">
                 <span className="h-2 w-2 rounded-full bg-rose-500 shrink-0" />
-                <span className="text-[12.5px] font-semibold text-[var(--ink)]">5. Packaging · Title Lab</span>
+                <span className="text-[12.5px] font-semibold text-[var(--ink)] truncate">5. Packaging · Title Lab</span>
               </div>
-              <p className="text-[11.5px] text-[var(--ink-secondary)] leading-snug">
+              <p className="text-[11.5px] text-[var(--ink-secondary)] leading-relaxed">
                 {hasTitles
-                  ? 'Titles & description generated — compare LLMs or finalize thumbnail in Publish Kit.'
-                  : 'After your rough cut, race Claude vs Gemini vs ChatGPT in Title Lab using your channel analytics.'}
+                  ? 'Titles & description ready — compare LLMs or tweak thumbnail in Publish Kit.'
+                  : 'After your rough cut, race Claude vs Gemini vs ChatGPT using your channel analytics.'}
               </p>
             </div>
-            <div className="flex items-center gap-1.5 flex-wrap">
+            <div className="grid grid-cols-[1fr_auto] items-center gap-1.5 pt-1 min-w-0">
               <Button
                 variant={st === 'packaging' ? 'primary' : 'secondary'}
                 size="xs"
+                className="w-full min-w-0"
                 onClick={() => (onOpenTitleLab ? onOpenTitleLab() : onJumpStep?.(4))}
               >
-                <Sparkles className="h-3 w-3" />
-                Open Title Lab
-                <ArrowRight className="h-3 w-3" />
+                <Sparkles className="h-3 w-3 shrink-0" />
+                <span className="truncate">Title Lab</span>
+                <ArrowRight className="h-3 w-3 shrink-0" />
               </Button>
-              <Button variant="ghost" size="xs" onClick={() => onJumpStep?.(4)}>
+              <Button variant="ghost" size="xs" className="shrink-0" onClick={() => onJumpStep?.(4)}>
                 Publish Kit
               </Button>
             </div>
@@ -434,29 +436,30 @@ export function StageChecklistBar({
 
           {/* Step 6: Published */}
           <div className={cn(
-            'rounded-[10px] border p-3.5 flex flex-col justify-between gap-3',
+            'min-w-0 overflow-hidden rounded-[10px] border p-3.5 flex flex-col justify-between gap-3',
             isPublished ? 'border-emerald-500/50 bg-emerald-500/[0.08]' : 'border-[var(--border)] bg-[var(--surface-subtle)]/50'
           )}>
-            <div className="space-y-1">
-              <div className="flex items-center gap-1.5">
+            <div className="space-y-1 min-w-0">
+              <div className="flex items-center gap-1.5 min-w-0">
                 <span className="h-2 w-2 rounded-full bg-emerald-500 shrink-0" />
-                <span className="text-[12.5px] font-semibold text-[var(--ink)]">6. Published</span>
+                <span className="text-[12.5px] font-semibold text-[var(--ink)] truncate">6. Published</span>
               </div>
-              <p className="text-[11.5px] text-[var(--ink-secondary)] leading-snug">
+              <p className="text-[11.5px] text-[var(--ink-secondary)] leading-relaxed">
                 {isPublished
                   ? 'Shipped! Hidden from active queues and Title Lab automatically.'
-                  : 'Once uploaded to YouTube, mark Published to clear it from active queues & Title Lab.'}
+                  : 'Once uploaded to YouTube, mark Published to clear it from active queues.'}
               </p>
             </div>
-            <div className="flex items-center gap-1.5 flex-wrap">
+            <div className="flex items-center gap-1.5 pt-1 min-w-0">
               {isPublished ? (
-                <span className="inline-flex items-center gap-1.5 text-[11.5px] font-semibold text-emerald-400">
-                  <CheckCircle2 className="h-3.5 w-3.5" /> Live on YouTube
-                </span>
+                <div className="h-7 w-full rounded-[6px] border border-emerald-500/30 bg-emerald-500/10 inline-flex items-center justify-center gap-1.5 text-[11.5px] font-semibold text-emerald-400">
+                  <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+                  <span className="truncate">Live on YouTube</span>
+                </div>
               ) : (
-                <Button variant="secondary" size="xs" onClick={() => onMarkPublished?.()}>
-                  <Check className="h-3 w-3" />
-                  Mark Published
+                <Button variant="secondary" size="xs" className="w-full min-w-0" onClick={() => onMarkPublished?.()}>
+                  <Check className="h-3 w-3 shrink-0" />
+                  <span className="truncate">Mark Published</span>
                 </Button>
               )}
             </div>

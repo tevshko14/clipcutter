@@ -28,10 +28,11 @@ import { toast } from 'sonner'
 import { api } from '@/lib/api'
 import { cn } from '@/lib/utils'
 import { Button, Input, Select, StatusDot, Tag, Textarea, ToggleSwitch } from '@/components/ui/primitives'
+import { StagePillSelect } from '@/components/ui/StagePillSelect'
 import { ThumbnailLab } from '@/components/ThumbnailLab'
 import { TitleLabView } from '@/components/TitleLabView'
 import { ALL_STAGE_OPTIONS, KanbanBoard, stageDisplayLabel } from '@/components/KanbanBoard'
-import { formatPrettyDate, stageSelectStyle } from '@/lib/stages'
+import { formatPrettyDate } from '@/lib/stages'
 import { WeeklyCalendarView } from '@/components/WeeklyCalendarView'
 import { PlannerView } from '@/components/PlannerView'
 import { StageChecklistBar } from '@/components/StageChecklistBar'
@@ -973,28 +974,18 @@ export function ProducerView({
                   {current.ticker || 'VIDEO'}
                 </span>
                 <span className="text-[13.5px] font-medium text-[var(--ink)] truncate max-w-[300px]">{current.title || 'Untitled Video'}</span>
-                <div className="relative inline-flex items-center">
-                  <select
-                    value={current.stage || 'idea'}
-                    onChange={(e) => handleChangeStage(current.id, e.target.value)}
-                    className={cn(
-                      'appearance-none h-7 rounded-full border pl-2.5 pr-6 text-[11.5px] font-semibold cursor-pointer focus:outline-none',
-                      stageSelectStyle(current.stage)
-                    )}
-                    title="Change video stage"
-                  >
-                    {ALL_STAGE_OPTIONS.map((o) => (
-                      <option key={o.id} value={o.id}>{o.label}</option>
-                    ))}
-                  </select>
-                  <ChevronDown className="pointer-events-none absolute right-2 h-3 w-3 opacity-75" />
-                </div>
+                <StagePillSelect
+                  value={current.stage || 'idea'}
+                  onChange={(nextStage) => handleChangeStage(current.id, nextStage)}
+                  variant="header"
+                  title="Change video stage"
+                />
                 <label
                   title="Scheduled publish date on Studio Calendar (click to change)"
                   className="relative inline-flex items-center gap-1.5 h-7 rounded-full border border-[var(--border)] bg-[var(--surface-subtle)] px-2.5 text-[11.5px] font-medium text-[var(--ink-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--ink)] cursor-pointer transition-colors"
                 >
                   <Calendar className="h-3 w-3 shrink-0 opacity-75" />
-                  <span className="whitespace-nowrap">
+                  <span className="whitespace-nowrap leading-none">
                     {formatPrettyDate(current.target_date) || 'Set Date'}
                   </span>
                   <input

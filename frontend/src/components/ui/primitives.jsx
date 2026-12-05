@@ -170,20 +170,43 @@ export function Textarea({ className, ...props }) {
   )
 }
 
-export function Select({ className, children, ...props }) {
+export function Select({ className, children, value, defaultValue, onChange, disabled, title, ...props }) {
+  // Resolve the currently selected option label so the visible control uses real CSS flex centering
+  // (macOS WebKit/Chromium native <select> shifts text upward when appearance:none + fixed height are set).
+  const flatOptions = []
+  React.Children.forEach(children, (child) => {
+    if (React.isValidElement(child) && child.type === 'option') {
+      flatOptions.push({
+        val: child.props.value !== undefined ? String(child.props.value) : String(child.props.children ?? ''),
+        label: child.props.children,
+      })
+    }
+  })
+  const curVal = value !== undefined ? String(value) : (defaultValue !== undefined ? String(defaultValue) : '')
+  const matched = flatOptions.find((o) => o.val === curVal) || flatOptions[0]
+
   return (
-    <div className="relative inline-flex items-center">
+    <div
+      title={title}
+      className={cn(
+        'relative inline-flex items-center justify-between gap-2 h-8 rounded-[7px] border border-[var(--border-strong)] bg-[var(--surface)] pl-3 pr-2.5 text-[12px] text-[var(--ink)]',
+        'hover:bg-[var(--surface-hover)] transition-colors duration-150 focus-within:border-[var(--ink-secondary)] select-none',
+        disabled && 'opacity-50 pointer-events-none',
+        className
+      )}
+    >
+      <span className="truncate leading-none">{matched ? matched.label : ''}</span>
+      <ChevronDown className="pointer-events-none h-3.5 w-3.5 shrink-0 text-[var(--ink-muted)]" />
       <select
-        className={cn(
-          'appearance-none h-8 rounded-[7px] border border-[var(--border-strong)] bg-[var(--surface)] pl-3 pr-8 text-[12px] text-[var(--ink)]',
-          'hover:bg-[var(--surface-hover)] transition-colors duration-150 cursor-pointer focus:border-[var(--ink-secondary)]',
-          className
-        )}
+        value={value}
+        defaultValue={defaultValue}
+        onChange={onChange}
+        disabled={disabled}
+        className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
         {...props}
       >
         {children}
       </select>
-      <ChevronDown className="pointer-events-none absolute right-2.5 h-3.5 w-3.5 text-[var(--ink-muted)]" />
     </div>
   )
 }
