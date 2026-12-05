@@ -4006,6 +4006,33 @@
         </div>
         <div class="hint" style="margin-top:-6px;">Reads your full transcript like a human editor to nail 3–4x off-script retakes while protecting novel points. Click <b>Re-analyze Cuts</b> inside any Rough Cut to test instantly without re-transcribing.</div>
       </div>
+      <div style="margin-top:14px;padding-top:14px;border-top:1px solid var(--border);">
+        <div style="font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:0.06em;color:#E3AD5B;margin-bottom:10px;">AI Motion Graphics Studio (Step 3 &middot; V3 / A3)</div>
+        <div class="field" style="display:grid;grid-template-columns:1fr 1.35fr;gap:10px;">
+          <div>
+            <label>AI Director provider</label>
+            <select id="settingsMotionProvider" onchange="syncMotionModelOptions()">
+              <option value="gemini">Google Gemini (Recommended)</option>
+              <option value="openai">OpenAI</option>
+              <option value="anthropic">Anthropic Claude</option>
+            </select>
+          </div>
+          <div>
+            <label>Model</label>
+            <select id="settingsMotionModel">
+              <option value="gemini-2.5-pro">Gemini 2.5 Pro (Best Direction · Auto-fallback to Flash)</option>
+              <option value="gemini-2.5-flash">Gemini 2.5 Flash (Fastest · ~$0.01/vid)</option>
+              <option value="gpt-4.1">OpenAI GPT-4.1</option>
+              <option value="claude-sonnet-4-5">Claude Sonnet 4.5</option>
+            </select>
+          </div>
+        </div>
+        <div class="field">
+          <label>AI Director API key</label>
+          <input type="password" id="settingsMotionApiKey" placeholder="Paste Gemini key from aistudio.google.com (blank = reuse Cut Engine key)">
+        </div>
+        <div class="hint" style="margin-top:-6px;">Plans brand-matched Royal Navy &amp; Gold charts, overlays, and callouts directly from your transcript (rendered 100% locally on your Mac for $0). Get a free Gemini key at <b>aistudio.google.com</b>, or use Copy Prompt / Paste JSON inside Step 3 with zero API key.</div>
+      </div>
       <div class="modal-actions">
         <button class="btn-ghost btn-sm" onclick="closeSettings()">Cancel</button>
         <button class="btn-primary btn-sm" onclick="saveSettings()">Save</button>
@@ -5884,8 +5911,20 @@ async function openSettings() {
     if ($('settingsTitleCardPhrases')) $('settingsTitleCardPhrases').value = config.title_card_phrases || '';
     if ($('settingsLlmProvider')) $('settingsLlmProvider').value = config.llm_editor_provider || 'off';
     if ($('settingsLlmApiKey')) $('settingsLlmApiKey').value = config.llm_editor_api_key || '';
+    if ($('settingsMotionProvider')) $('settingsMotionProvider').value = config.motion_director_provider || 'gemini';
+    if ($('settingsMotionModel')) $('settingsMotionModel').value = config.motion_director_model || 'gemini-2.5-pro';
+    if ($('settingsMotionApiKey')) $('settingsMotionApiKey').value = config.motion_director_api_key || '';
   } catch(e) {}
   $('settingsModal').classList.add('show');
+}
+
+function syncMotionModelOptions() {
+  const prov = $('settingsMotionProvider')?.value || 'gemini';
+  const sel = $('settingsMotionModel');
+  if (!sel) return;
+  if (prov === 'gemini' && !sel.value.startsWith('gemini')) sel.value = 'gemini-2.5-pro';
+  if (prov === 'openai' && !sel.value.startsWith('gpt')) sel.value = 'gpt-4.1';
+  if (prov === 'anthropic' && !sel.value.startsWith('claude')) sel.value = 'claude-sonnet-4-5';
 }
 
 function closeSettings() {
@@ -5905,6 +5944,9 @@ async function saveSettings() {
       title_card_phrases: ($('settingsTitleCardPhrases')?.value || '').trim(),
       llm_editor_provider: $('settingsLlmProvider')?.value || 'off',
       llm_editor_api_key: ($('settingsLlmApiKey')?.value || '').trim(),
+      motion_director_provider: $('settingsMotionProvider')?.value || 'gemini',
+      motion_director_model: $('settingsMotionModel')?.value || 'gemini-2.5-pro',
+      motion_director_api_key: ($('settingsMotionApiKey')?.value || '').trim(),
     });
     if (d.config) rcApplyTitleCardBadge(d.config);
     closeSettings();
@@ -6112,6 +6154,11 @@ function rcOpenJob(jobId) {
   pvActiveSilId = null;
   pvSilFilter = 'all';
   pvStopAtSec = null;
+  if (typeof pvMotionPollTimer !== 'undefined' && pvMotionPollTimer) { clearTimeout(pvMotionPollTimer); pvMotionPollTimer = null; }
+  pvMotionPreviewCueId = null;
+  pvMotionGenerating = false;
+  pvMotionShowPaste = false;
+  pvMotionRenderState = { running: false, done: 0, total: 0, message: '', error: '' };
   rcFilter = 'all';
   rcPlayMode = 'cut';
   rcActiveClipIdx = 0;
@@ -6268,9 +6315,12 @@ function rcRenderStudio(job) {
   const delSilCnt = sils.filter(s => s.action === 'delete').length;
   const leftTakeCnt = clusters.filter(c => !c.decided).length;
 
-  // If Pre-Vet mode is active, render the exact 3-step guided Pre-Vet Studio
+  // If Pre-Vet mode is active, render the exact 4-step guided Pre-Vet Studio
   if (rcStudioMode === 'prevet') {
     const tl = job.timeline || {};
+    const mCues = (job.motion && job.motion.cues) || [];
+    const mEnCnt = mCues.filter(c => c.enabled).length;
+    const mRenCnt = mCues.filter(c => c.enabled && c.status === 'rendered').length;
     container.innerHTML = `
       <div class="rc-studio-wrap">
         <div class="rc-topbar">
@@ -6296,8 +6346,14 @@ function rcRenderStudio(job) {
               <span style="font-family:var(--mono);font-size:10.5px;opacity:0.75;">(${leftTakeCnt === 0 ? 'done' : leftTakeCnt + ' left'})</span>
             </button>
             <span style="color:var(--text-dimmer);">&rsaquo;</span>
-            <button class="pv-step-pill ${pvStep === 3 ? 'active' : ''}" onclick="pvGoStep(3)">
-              <span class="pv-step-num">3</span>
+            <button class="pv-step-pill ${pvStep === 3 ? 'active' : (mRenCnt > 0 ? 'done' : '')}" onclick="pvGoStep(3)">
+              <span class="pv-step-num">${mRenCnt > 0 && pvStep !== 3 ? '&#10003;' : '3'}</span>
+              <span>Motion Graphics</span>
+              <span style="font-family:var(--mono);font-size:10.5px;opacity:0.75;">(${mRenCnt > 0 ? mRenCnt + ' ready' : (mEnCnt ? mEnCnt + ' cues' : 'V3')})</span>
+            </button>
+            <span style="color:var(--text-dimmer);">&rsaquo;</span>
+            <button class="pv-step-pill ${pvStep === 4 ? 'active' : ''}" onclick="pvGoStep(4)">
+              <span class="pv-step-num">4</span>
               <span>Export</span>
             </button>
           </div>
@@ -7094,8 +7150,10 @@ function pvRenderStage() {
     pvUpdateStep2UI();
     pvWireBoundedVideo('pvTakeVideo');
     pvSeekActiveTake(false);
+  } else if (pvStep === 3) {
+    root.innerHTML = pvRenderStep3Motion();
   } else {
-    root.innerHTML = pvRenderStep3();
+    root.innerHTML = pvRenderStep4Export();
   }
 }
 
@@ -7157,7 +7215,7 @@ function pvRenderStep1() {
         <div style="font-size:16px;font-weight:600;color:var(--text);">No Dead Space Gaps Found</div>
         <div style="font-size:12.5px;color:var(--text-dim);margin-top:6px;">Your pacing had zero long pauses (&ge;0.72s) between kept speech clips.</div>
         <button class="btn-primary" style="margin-top:16px;" onclick="pvGoStep(${clusters.length ? 2 : 3})">
-          Continue to ${clusters.length ? 'Multi-Takes (' + clusters.length + ')' : 'Export'} &rarr;
+          Continue to ${clusters.length ? 'Multi-Takes (' + clusters.length + ')' : 'Motion Graphics'} &rarr;
         </button>
       </div>`;
   }
@@ -7205,7 +7263,7 @@ function pvRenderStep1() {
             <button class="btn-ghost btn-sm" onclick="pvBulkSilence('keep_all')" style="flex:0 0 auto;">Keep All</button>
           </div>
           <button class="btn-primary btn-sm" onclick="pvGoStep(${clusters.length ? 2 : 3})" style="flex:0 0 auto;padding:8px 16px;">
-            Delete ${delSils.length} Gaps (${delSec.toFixed(1)}s) &amp; Next: ${clusters.length ? 'Multi-Takes (' + clusters.length + ')' : 'Export'} &rarr;
+            Delete ${delSils.length} Gaps (${delSec.toFixed(1)}s) &amp; Next: ${clusters.length ? 'Multi-Takes (' + clusters.length + ')' : 'Motion Graphics'} &rarr;
           </button>
         </div>
       </div>
@@ -7365,8 +7423,8 @@ function pvRenderStep2() {
     return `
       <div class="pv-panel" style="max-width:680px;margin:28px auto;text-align:center;padding:36px 24px;">
         <div style="font-size:16px;font-weight:600;color:var(--text);">No Multi-Take Clusters Detected</div>
-        <div style="font-size:12.5px;color:var(--text-dim);margin-top:6px;">Clean single-take recording — ready to export!</div>
-        <button class="btn-primary" style="margin-top:16px;" onclick="pvGoStep(3)">Continue to Export &rarr;</button>
+        <div style="font-size:12.5px;color:var(--text-dim);margin-top:6px;">Clean single-take recording — ready for Motion Graphics!</div>
+        <button class="btn-primary" style="margin-top:16px;" onclick="pvGoStep(3)">Continue to Motion Graphics &rarr;</button>
       </div>`;
   }
 
@@ -7678,14 +7736,386 @@ function pvBackStack() {
   }
 }
 
-// ── Step 3: Completion & Clean Export Summary ──
+// ── Step 3: Motion Graphics Studio (Royal Navy & Gold Local Remotion + A3 Music) ──
+
+let pvMotionGenerating = false;
+let pvMotionShowPaste = false;
+let pvMotionPromptCache = '';
+let pvMotionRenderState = { running: false, done: 0, total: 0, message: '', error: '' };
+let pvMotionPollTimer = null;
+let pvMotionPreviewCueId = null;
+
+function _pvMotionSummaryText(c) {
+  const p = c.props || {};
+  if (p.ticker && p.priceChange) return `${p.ticker} ${p.priceChange}`;
+  if (p.ticker && p.drawdownText) return `${p.ticker} ${p.drawdownText}`;
+  if (p.bigStat) return `${p.bigStat}${p.subline ? ' · ' + p.subline : ''}`;
+  if (p.headline) return p.headline;
+  if (p.quote) return `"${String(p.quote).slice(0, 72)}"`;
+  if (p.entryPrice) return `${p.ticker || ''} ${p.entryPrice} (${p.yearBadge || ''})`;
+  if (Array.isArray(p.items) && p.items.length) return p.items.slice(0, 3).join(' · ');
+  if (Array.isArray(p.steps) && p.steps.length) return p.steps.map(s => s.title).join(' · ');
+  return c.template_label || c.template || '';
+}
+
+function pvRenderStep3Motion() {
+  const pv = rcCurrentJob.prevet || {};
+  const clusters = pv.take_clusters || [];
+  const motion = rcCurrentJob.motion || { cues: [], density: 'high', music_mode: 'hook_only', music_track: '01_Royal_Ambient_Piano.wav', director_used: '' };
+  const cues = motion.cues || [];
+  const tracks = rcCurrentJob.music_tracks || [];
+  const enCues = cues.filter(c => c.enabled);
+  const renCues = enCues.filter(c => c.status === 'rendered');
+  const density = motion.density || 'high';
+  const mMode = motion.music_mode || 'hook_only';
+  const mTrack = motion.music_track || (tracks[0] ? tracks[0].filename : '01_Royal_Ambient_Piano.wav');
+  const rs = pvMotionRenderState || {};
+  const pct = (rs.total > 0) ? Math.min(100, Math.round((rs.done / rs.total) * 100)) : 0;
+  const previewCue = pvMotionPreviewCueId ? cues.find(c => c.id === pvMotionPreviewCueId && c.status === 'rendered') : null;
+
+  return `
+    <div style="max-width:960px;width:100%;margin:12px auto 24px;display:flex;flex-direction:column;gap:14px;">
+      <!-- Header & Brand Identity Bar -->
+      <div class="pv-panel" style="display:flex;flex-direction:column;gap:12px;border-color:rgba(227,173,91,0.28);background:linear-gradient(135deg, rgba(5,11,47,0.72), rgba(18,23,59,0.55));">
+        <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap;">
+          <div>
+            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+              <span style="font-size:15.5px;font-weight:700;color:var(--text);">AI Motion Graphics Studio</span>
+              <span style="font-size:10.5px;font-weight:700;letter-spacing:0.06em;padding:2px 8px;border-radius:999px;background:rgba(227,173,91,0.16);border:1px solid rgba(227,173,91,0.45);color:#F3CC7E;">ROYAL NAVY &amp; GOLD</span>
+              ${motion.director_used ? `<span style="font-family:var(--mono);font-size:10.5px;color:var(--text-dim);padding:2px 7px;border-radius:6px;background:rgba(255,255,255,0.05);">${esc(motion.director_used)}</span>` : ''}
+            </div>
+            <div style="font-size:12px;color:var(--text-dim);margin-top:4px;line-height:1.45;">
+              Every graphic is rendered 100% locally on your Mac and placed strictly on <strong style="color:#F3CC7E;">Track V3</strong> above your untouched talking head — delete or trim any graphic in 1 click inside DaVinci Resolve.
+            </div>
+          </div>
+          <button class="btn-ghost btn-sm" onclick="openSettings()" style="flex:0 0 auto;font-size:11.5px;">&#9881; API Key / Model</button>
+        </div>
+
+        <!-- Density + Music Controls -->
+        <div style="display:grid;grid-template-columns:1fr 1.25fr;gap:12px;padding-top:10px;border-top:1px solid rgba(227,173,91,0.16);">
+          <div style="display:flex;flex-direction:column;gap:6px;">
+            <div style="font-size:10.5px;font-weight:700;text-transform:uppercase;letter-spacing:0.06em;color:#E3AD5B;">Graphics Density (V3)</div>
+            <div class="rc-seg" style="width:fit-content;">
+              <button class="${density === 'high' ? 'active' : ''}" onclick="pvMotionSetOption({density:'high'})" title="4-6 beats in 60s hook + every 15-25s in body">High Impact</button>
+              <button class="${density === 'balanced' ? 'active' : ''}" onclick="pvMotionSetOption({density:'balanced'})" title="3-4 beats in hook + every 35-45s in body">Balanced</button>
+              <button class="${density === 'hook_only' ? 'active' : ''}" onclick="pvMotionSetOption({density:'hook_only'})" title="First 60s intro hook only">Hook Only</button>
+            </div>
+            <div style="font-size:11px;color:var(--text-dim);">
+              ${density === 'high' ? '4–6 hook beats + 1 graphic every ~15–25s in the body (real Yahoo Finance charts + overlays).' : density === 'balanced' ? '3–4 hook beats + 1 graphic every ~35–45s in the body.' : 'First 60 seconds intro hook only (fastest render).'}
+            </div>
+          </div>
+
+          <div style="display:flex;flex-direction:column;gap:6px;">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
+              <div style="font-size:10.5px;font-weight:700;text-transform:uppercase;letter-spacing:0.06em;color:#E3AD5B;">Background Music Bed (A3 &middot; -26 dB)</div>
+              <button class="btn-ghost btn-sm" onclick="pvMotionOpenMusicFolder()" style="flex:0 0 auto;padding:2px 8px;font-size:10.5px;" title="Drop any royalty-free .mp3 or .wav tracks here">Open Music Folder</button>
+            </div>
+            <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+              <div class="rc-seg">
+                <button class="${mMode === 'hook_only' ? 'active' : ''}" onclick="pvMotionSetOption({music_mode:'hook_only'})">Intro Hook</button>
+                <button class="${mMode === 'full' ? 'active' : ''}" onclick="pvMotionSetOption({music_mode:'full'})">Full Video</button>
+                <button class="${mMode === 'off' ? 'active' : ''}" onclick="pvMotionSetOption({music_mode:'off'})">Off</button>
+              </div>
+              <select style="flex:1;min-width:170px;font-size:11.5px;padding:5px 8px;background:rgba(8,10,20,0.7);border:1px solid var(--border);border-radius:7px;color:var(--text);"
+                      ${mMode === 'off' ? 'disabled' : ''}
+                      onchange="pvMotionSetOption({music_track:this.value})">
+                ${tracks.length ? tracks.map(t => `<option value="${esc(t.filename)}" ${t.filename === mTrack ? 'selected' : ''}>${esc(t.name)}</option>`).join('') : `<option value="01_Royal_Ambient_Piano.wav">01 Royal Ambient Piano</option>`}
+              </select>
+            </div>
+            <div style="font-size:11px;color:var(--text-dim);">Placed on dedicated <strong style="color:var(--text);">Track A3</strong> — mute or delete in DaVinci Resolve anytime if you prefer no music.</div>
+          </div>
+        </div>
+
+        <!-- Primary Action Buttons -->
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;padding-top:10px;border-top:1px solid rgba(227,173,91,0.16);">
+          <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+            <button class="btn-primary btn-sm" id="pvMotionGenBtn" onclick="pvMotionGenerateAI()" ${pvMotionGenerating || rs.running ? 'disabled' : ''} style="flex:0 0 auto;padding:8px 16px;background:linear-gradient(135deg,#CD9D4F,#E3AD5B);color:#050B2F;font-weight:700;border:none;">
+              ${pvMotionGenerating ? 'AI Director Planning Cues…' : (cues.length ? '&#10024; Regenerate Motion Cues' : '&#10024; Generate Motion Cues (AI Director)')}
+            </button>
+            <button class="btn-ghost btn-sm" onclick="pvMotionTogglePasteDrawer()" style="flex:0 0 auto;padding:8px 12px;">
+              ${pvMotionShowPaste ? 'Hide Zero-API Drawer' : 'Copy Prompt / Paste JSON ($0 / No API)'}
+            </button>
+          </div>
+          <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+            ${cues.length ? `
+              <button class="btn-primary btn-sm" id="pvMotionRenderBtn" onclick="pvMotionStartRender()" ${rs.running || enCues.length === 0 ? 'disabled' : ''} style="flex:0 0 auto;padding:8px 16px;">
+                ${rs.running ? `Rendering (${rs.done}/${rs.total})…` : (renCues.length === enCues.length && enCues.length > 0 ? `&#10003; Re-Verify / Render (${enCues.length})` : `Render ${enCues.length} Graphic(s) Locally`)}
+              </button>
+            ` : ''}
+          </div>
+        </div>
+
+        ${rs.running || rs.message ? `
+          <div style="display:flex;flex-direction:column;gap:6px;padding:10px 12px;border-radius:8px;background:rgba(5,11,47,0.65);border:1px solid ${rs.error ? 'rgba(244,91,105,0.45)' : 'rgba(227,173,91,0.28)'};">
+            <div style="display:flex;justify-content:space-between;align-items:center;font-size:12px;">
+              <span style="color:${rs.error ? '#F45B69' : '#F3CC7E'};font-weight:600;">${esc(rs.message || '')}</span>
+              ${rs.total > 0 ? `<span style="font-family:var(--mono);font-size:11px;color:var(--text-dim);">${rs.done}/${rs.total} (${pct}%)</span>` : ''}
+            </div>
+            ${rs.running ? `<div style="height:6px;border-radius:999px;background:rgba(255,255,255,0.08);overflow:hidden;"><div style="height:100%;width:${Math.max(6, pct)}%;background:linear-gradient(90deg,#CD9D4F,#F3CC7E);transition:width 0.3s ease;"></div></div>` : ''}
+          </div>
+        ` : ''}
+
+        <!-- Collapsible Zero-API Copy Prompt / Paste JSON Drawer -->
+        ${pvMotionShowPaste ? `
+          <div style="padding:12px;border-radius:8px;background:rgba(5,11,47,0.65);border:1px solid var(--border);display:flex;flex-direction:column;gap:8px;">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
+              <div style="font-size:12px;font-weight:600;color:var(--text);">Zero-API Mode: Copy Director Prompt &rarr; Paste into ChatGPT / Claude / Gemini Web &rarr; Paste JSON Below</div>
+              <button class="btn-ghost btn-sm" onclick="pvMotionCopyPrompt()" style="flex:0 0 auto;">Copy Full Director Prompt</button>
+            </div>
+            <textarea id="pvMotionPasteBox" rows="5" placeholder='Paste the JSON array returned by ChatGPT/Claude/Gemini here (e.g. [{"template":"stat_hero", "start_sec":8.2, ...}])'
+                      style="width:100%;font-family:var(--mono);font-size:11px;padding:8px 10px;border-radius:7px;background:rgba(0,0,0,0.35);border:1px solid var(--border);color:var(--text);resize:vertical;"></textarea>
+            <div style="display:flex;justify-content:flex-end;gap:8px;">
+              <button class="btn-primary btn-sm" onclick="pvMotionApplyPastedJson()" style="flex:0 0 auto;">Load Cue Plan from JSON</button>
+            </div>
+          </div>
+        ` : ''}
+      </div>
+
+      <!-- Optional Rendered Clip Preview -->
+      ${previewCue ? `
+        <div class="pv-panel" style="display:flex;flex-direction:column;gap:8px;border-color:rgba(227,173,91,0.45);">
+          <div style="display:flex;justify-content:space-between;align-items:center;">
+            <div style="font-size:12.5px;font-weight:600;color:#F3CC7E;">Preview: ${esc(previewCue.label)} <span style="font-family:var(--mono);font-size:11px;color:var(--text-dim);">(${rcFmtTime(previewCue.start_sec)} · ${previewCue.duration_sec}s · ${previewCue.transparent ? 'Alpha Overlay' : 'Full Card'})</span></div>
+            <button class="btn-ghost btn-sm" onclick="pvMotionPreviewCueId=null;pvRenderStage();" style="flex:0 0 auto;">Close Preview</button>
+          </div>
+          <video controls autoplay loop playsinline style="width:100%;max-height:300px;border-radius:8px;background:#03061C;"
+                 src="/api/roughcut/jobs/${rcCurrentJob.id}/motion/clip/${previewCue.id}?t=${Date.now()}"></video>
+        </div>
+      ` : ''}
+
+      <!-- Cue List -->
+      <div class="pv-panel" style="display:flex;flex-direction:column;gap:10px;">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
+          <div style="font-size:13.5px;font-weight:600;color:var(--text);">
+            Planned V3 Motion Graphics <span style="font-family:var(--mono);font-size:11.5px;color:var(--text-dim);font-weight:400;">(${enCues.length} enabled &middot; ${renCues.length} rendered)</span>
+          </div>
+          ${cues.length ? `
+            <div style="display:flex;gap:6px;">
+              <button class="btn-ghost btn-sm" onclick="pvMotionBulkAction('toggle_all', true)" style="flex:0 0 auto;font-size:11px;">Enable All</button>
+              <button class="btn-ghost btn-sm" onclick="pvMotionBulkAction('toggle_all', false)" style="flex:0 0 auto;font-size:11px;">Disable All</button>
+              <button class="btn-ghost btn-sm" onclick="pvMotionBulkAction('clear')" style="flex:0 0 auto;font-size:11px;color:var(--accent-bright);">Clear</button>
+            </div>
+          ` : ''}
+        </div>
+
+        ${!cues.length ? `
+          <div style="text-align:center;padding:30px 16px;border:1px dashed var(--border);border-radius:10px;color:var(--text-dim);font-size:12.5px;line-height:1.6;">
+            No motion graphics planned for this video yet.<br>
+            Click <strong style="color:#F3CC7E;">Generate Motion Cues (AI Director)</strong> above — or use <strong>Copy Prompt / Paste JSON</strong> for $0 with zero API setup.<br>
+            <span style="font-size:11.5px;opacity:0.8;">(You can also skip straight to Step 4 Export if you just want your clean cuts &amp; title card.)</span>
+          </div>
+        ` : `
+          <div style="display:flex;flex-direction:column;gap:7px;max-height:380px;overflow-y:auto;padding-right:4px;">
+            ${cues.map(c => {
+              const isOv = !!c.transparent;
+              const st = c.status || 'planned';
+              const stBg = st === 'rendered' ? 'rgba(45,212,168,0.16)' : st === 'error' ? 'rgba(244,91,105,0.18)' : st === 'rendering' ? 'rgba(227,173,91,0.2)' : 'rgba(255,255,255,0.06)';
+              const stCol = st === 'rendered' ? '#2DD4A8' : st === 'error' ? '#F45B69' : st === 'rendering' ? '#F3CC7E' : 'var(--text-dim)';
+              const stTxt = st === 'rendered' ? '&#10003; Rendered' : st === 'error' ? 'Error' : st === 'rendering' ? 'Rendering…' : 'Planned';
+              return `
+                <div style="display:grid;grid-template-columns:22px 104px 1fr auto;gap:10px;align-items:center;padding:9px 11px;border-radius:8px;background:rgba(255,255,255,${c.enabled ? '0.035' : '0.015'});border:1px solid ${c.enabled ? 'rgba(227,173,91,0.22)' : 'var(--border)'};opacity:${c.enabled ? '1' : '0.52'};">
+                  <input type="checkbox" ${c.enabled ? 'checked' : ''} onchange="pvMotionUpdateCue('${c.id}', {enabled:this.checked})" style="cursor:pointer;">
+                  <div style="font-family:var(--mono);font-size:11px;color:var(--text);">
+                    <div>${rcFmtTime(c.start_sec)} &ndash; ${rcFmtTime(c.end_sec)}</div>
+                    <div style="font-size:10px;color:var(--text-dim);">${Number(c.duration_sec || 5).toFixed(1)}s</div>
+                  </div>
+                  <div style="min-width:0;display:flex;flex-direction:column;gap:3px;">
+                    <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                      <span style="font-size:9.5px;font-weight:700;padding:1.5px 6px;border-radius:4px;background:${isOv ? 'rgba(45,212,168,0.15)' : 'rgba(227,173,91,0.15)'};color:${isOv ? '#2DD4A8' : '#F3CC7E'};border:1px solid ${isOv ? 'rgba(45,212,168,0.35)' : 'rgba(227,173,91,0.35)'};">
+                        ${isOv ? 'OVERLAY (ALPHA)' : 'FULL CARD'}
+                      </span>
+                      <span style="font-size:10.5px;color:var(--text-dim);">${esc(c.template_label || c.template)}</span>
+                      ${c.has_real_prices ? '<span style="font-size:9.5px;font-weight:700;padding:1px 5px;border-radius:4px;background:rgba(59,130,246,0.18);color:#60a5fa;">LIVE CHART</span>' : ''}
+                    </div>
+                    <input type="text" value="${esc(c.label || '')}"
+                           onchange="pvMotionUpdateCue('${c.id}', {label:this.value})"
+                           style="width:100%;background:transparent;border:none;border-bottom:1px solid transparent;padding:1px 0;font-size:12.5px;font-weight:600;color:var(--text);"
+                           onfocus="this.style.borderBottomColor='#E3AD5B'" onblur="this.style.borderBottomColor='transparent'">
+                    <div style="font-size:11px;color:var(--text-dim);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${esc(_pvMotionSummaryText(c))}">
+                      ${esc(_pvMotionSummaryText(c))}
+                    </div>
+                  </div>
+                  <div style="display:flex;align-items:center;gap:6px;">
+                    <span title="${esc(c.error || '')}" style="font-size:10.5px;font-weight:600;padding:3px 8px;border-radius:999px;background:${stBg};color:${stCol};white-space:nowrap;">${stTxt}</span>
+                    ${st === 'rendered' ? `<button class="btn-ghost btn-sm" onclick="pvMotionPreviewCueId='${c.id}';pvRenderStage();" style="flex:0 0 auto;padding:3px 8px;font-size:11px;">&#9654;</button>` : ''}
+                    <button class="btn-ghost btn-sm" onclick="pvMotionDeleteCue('${c.id}')" title="Remove cue" style="flex:0 0 auto;padding:3px 7px;font-size:11px;color:var(--text-dim);">&times;</button>
+                  </div>
+                </div>`;
+            }).join('')}
+          </div>
+        `}
+      </div>
+
+      <!-- Footer Navigation -->
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
+        <div style="display:flex;gap:8px;">
+          <button class="btn-ghost btn-sm" onclick="pvGoStep(1)" style="flex:0 0 auto;">&larr; Dead Space</button>
+          ${clusters.length ? `<button class="btn-ghost btn-sm" onclick="pvStackIdx=${clusters.length - 1};pvGoStep(2)" style="flex:0 0 auto;">&larr; Back to Takes</button>` : ''}
+        </div>
+        <button class="btn-primary" onclick="pvGoStep(4)" style="flex:0 0 auto;padding:9px 20px;">
+          ${renCues.length > 0 ? `Continue to Export (${renCues.length} V3 Graphics Ready) &rarr;` : 'Continue to Export &rarr;'}
+        </button>
+      </div>
+    </div>`;
+}
+
+async function pvMotionSetOption(patch) {
+  if (!rcCurrentJobId) return;
+  const d = await api('PUT', `/api/roughcut/jobs/${rcCurrentJobId}/motion`, patch);
+  if (d.error) { toast(d.error); return; }
+  rcCurrentJob.motion = d.motion;
+  pvRenderStage();
+}
+
+async function pvMotionOpenMusicFolder() {
+  const d = await api('POST', '/api/roughcut/motion/open-music-folder', {});
+  if (d.error) { toast(d.error); return; }
+  toast('Opened music folder — drop any royalty-free .mp3 or .wav tracks inside!');
+  setTimeout(async () => {
+    try {
+      const m = await api('GET', '/api/roughcut/motion/music');
+      if (m.tracks && rcCurrentJob) {
+        rcCurrentJob.music_tracks = m.tracks;
+        if (pvStep === 3) pvRenderStage();
+      }
+    } catch (e) {}
+  }, 1500);
+}
+
+async function pvMotionTogglePasteDrawer() {
+  pvMotionShowPaste = !pvMotionShowPaste;
+  pvRenderStage();
+}
+
+async function pvMotionCopyPrompt() {
+  if (!rcCurrentJobId) return;
+  const density = (rcCurrentJob.motion && rcCurrentJob.motion.density) || 'high';
+  const d = await api('POST', `/api/roughcut/jobs/${rcCurrentJobId}/motion/prompt`, { density });
+  if (d.error) { toast(d.error); return; }
+  pvMotionPromptCache = d.prompt || '';
+  try {
+    await navigator.clipboard.writeText(pvMotionPromptCache);
+    toast('Copied AI Director prompt — paste into ChatGPT, Claude, or Gemini web!');
+  } catch (e) {
+    toast('Prompt ready — clipboard permission blocked; check console');
+  }
+}
+
+async function pvMotionApplyPastedJson() {
+  if (!rcCurrentJobId) return;
+  const box = $('pvMotionPasteBox');
+  const raw = (box ? box.value : '').trim();
+  if (!raw) { toast('Paste the JSON array first'); return; }
+  const density = (rcCurrentJob.motion && rcCurrentJob.motion.density) || 'high';
+  const d = await api('POST', `/api/roughcut/jobs/${rcCurrentJobId}/motion/generate`, {
+    pasted_json: raw,
+    density,
+  });
+  if (d.error) { toast(d.error); return; }
+  rcCurrentJob.motion = d.motion;
+  pvMotionShowPaste = false;
+  toast(`Loaded ${d.count} motion graphic cues!`);
+  rcRenderStudio(rcCurrentJob);
+}
+
+async function pvMotionGenerateAI() {
+  if (!rcCurrentJobId || pvMotionGenerating) return;
+  pvMotionGenerating = true;
+  pvRenderStage();
+  try {
+    const motion = rcCurrentJob.motion || {};
+    const d = await api('POST', `/api/roughcut/jobs/${rcCurrentJobId}/motion/generate`, {
+      density: motion.density || 'high',
+      music_mode: motion.music_mode || 'hook_only',
+      music_track: motion.music_track || '01_Royal_Ambient_Piano.wav',
+    });
+    if (d.error) {
+      toast(d.error);
+    } else {
+      rcCurrentJob.motion = d.motion;
+      toast(`AI Director planned ${d.count} Royal Navy & Gold motion graphics (${d.motion.director_used})!`);
+    }
+  } catch (e) {
+    toast(`Motion generation failed: ${e.message || e}`);
+  } finally {
+    pvMotionGenerating = false;
+    if (rcCurrentJob) rcRenderStudio(rcCurrentJob);
+  }
+}
+
+async function pvMotionUpdateCue(cueId, patch) {
+  if (!rcCurrentJobId) return;
+  const d = await api('PUT', `/api/roughcut/jobs/${rcCurrentJobId}/motion`, { cue_id: cueId, ...patch });
+  if (d.error) { toast(d.error); return; }
+  rcCurrentJob.motion = d.motion;
+  rcRenderStudio(rcCurrentJob);
+}
+
+async function pvMotionDeleteCue(cueId) {
+  if (!rcCurrentJobId) return;
+  const d = await api('PUT', `/api/roughcut/jobs/${rcCurrentJobId}/motion`, { action: 'delete', cue_id: cueId });
+  if (d.error) { toast(d.error); return; }
+  rcCurrentJob.motion = d.motion;
+  if (pvMotionPreviewCueId === cueId) pvMotionPreviewCueId = null;
+  rcRenderStudio(rcCurrentJob);
+}
+
+async function pvMotionBulkAction(action, enabled) {
+  if (!rcCurrentJobId) return;
+  const payload = { action };
+  if (enabled !== undefined) payload.enabled = enabled;
+  const d = await api('PUT', `/api/roughcut/jobs/${rcCurrentJobId}/motion`, payload);
+  if (d.error) { toast(d.error); return; }
+  rcCurrentJob.motion = d.motion;
+  rcRenderStudio(rcCurrentJob);
+}
+
+async function pvMotionStartRender() {
+  if (!rcCurrentJobId) return;
+  const d = await api('POST', `/api/roughcut/jobs/${rcCurrentJobId}/motion/render`, {});
+  if (d.error) { toast(d.error); return; }
+  pvMotionRenderState = d.state || { running: true, done: 0, total: 1, message: 'Rendering…' };
+  pvRenderStage();
+  pvMotionPollRender();
+}
+
+function pvMotionPollRender() {
+  if (pvMotionPollTimer) { clearTimeout(pvMotionPollTimer); pvMotionPollTimer = null; }
+  const jid = rcCurrentJobId;
+  if (!jid) return;
+  pvMotionPollTimer = setTimeout(async () => {
+    try {
+      const d = await api('GET', `/api/roughcut/jobs/${jid}/motion/render-status`);
+      if (d && d.state) {
+        pvMotionRenderState = d.state;
+        if (d.motion && rcCurrentJob && rcCurrentJob.id === jid) {
+          rcCurrentJob.motion = d.motion;
+        }
+        if (rcCurrentJob && rcCurrentJob.id === jid) {
+          if (!d.state.running) {
+            rcRenderStudio(rcCurrentJob);
+            if (d.state.error) toast(d.state.error);
+            else if (d.state.message) toast(d.state.message);
+            return;
+          }
+          if (pvStep === 3) pvRenderStage();
+        }
+        if (d.state.running) pvMotionPollRender();
+      }
+    } catch (e) {
+      pvMotionRenderState = { running: false, done: 0, total: 0, message: '', error: String(e) };
+    }
+  }, 1200);
+}
+
+// ── Step 4: Completion & Clean Export Summary ──
 
 let pvExportMode = 'prevet_multitrack';
 let pvAutoOpenResolve = true;
 let pvExportMarkersEdl = false;
 let pvLastResolveMsg = '';
 
-function pvRenderStep3() {
+function pvRenderStep4Export() {
   const pv = rcCurrentJob.prevet || {};
   const tl = rcCurrentJob.timeline || {};
   const sils = pv.dead_spaces || [];
@@ -7710,9 +8140,26 @@ function pvRenderStep3() {
   const visList = (rcCurrentJob.visuals && rcCurrentJob.visuals.placements) || [];
   const enVisCnt = visList.filter(v => v.enabled).length;
   const hasTitleCard = visList.some(v => v.enabled && v.kind === 'title_card');
+  const motion = rcCurrentJob.motion || {};
+  const mCues = motion.cues || [];
+  const renMotionCnt = mCues.filter(c => c.enabled && c.status === 'rendered').length;
+  const unrenMotionCnt = mCues.filter(c => c.enabled && c.status !== 'rendered').length;
+  const mMode = motion.music_mode || 'off';
+  const mTrack = motion.music_track || '';
   const hasExport = !!rcCurrentJob.fcpxml_path;
   const expFname = hasExport ? rcCurrentJob.fcpxml_path.split('/').pop() : '';
   const safePath = hasExport ? rcCurrentJob.fcpxml_path.replace(/'/g, "\\'") : '';
+
+  const v3Parts = [];
+  if (renMotionCnt) v3Parts.push(`${renMotionCnt} Royal Navy & Gold AI Motion Graphic(s)`);
+  if (enVisCnt) v3Parts.push(`${enVisCnt} timed visual aid(s)${hasTitleCard ? ' + Auto Title Card' : ''}`);
+  const v3Summary = v3Parts.length ? v3Parts.join(' + ') + ' (non-destructive above V1)' : 'No visual aids or motion graphics attached';
+
+  const a3Summary = (mMode === 'hook_only' && mTrack)
+    ? `${mTrack} — Intro Hook Only (-26 dB · 1-click removable in Resolve)`
+    : (mMode === 'full' && mTrack)
+      ? `${mTrack} — Full Video (-26 dB · 1-click removable in Resolve)`
+      : 'Off — no background music bed';
 
   return `
     <div style="max-width:780px;width:100%;margin:16px auto;display:flex;flex-direction:column;gap:16px;">
@@ -7723,6 +8170,12 @@ function pvRenderStep3() {
           Rejected dead space and unused takes are stripped before export.${hasTitleCard ? ' Auto Title Card includes a silent audio break between intro &amp; body.' : ''}
         </div>
       </div>
+
+      ${unrenMotionCnt > 0 ? `
+        <div style="padding:10px 14px;border-radius:9px;background:rgba(227,173,91,0.12);border:1px solid rgba(227,173,91,0.4);display:flex;justify-content:space-between;align-items:center;gap:10px;font-size:12px;">
+          <span style="color:#F3CC7E;">You have <strong>${unrenMotionCnt}</strong> enabled motion graphic(s) in Step 3 that haven't been rendered locally yet.</span>
+          <button class="btn-ghost btn-sm" onclick="pvGoStep(3)" style="flex:0 0 auto;border-color:rgba(227,173,91,0.5);color:#F3CC7E;">Render in Step 3 &rarr;</button>
+        </div>` : ''}
 
       <div class="pv-stats-grid">
         <div class="pv-stat-card">
@@ -7736,9 +8189,9 @@ function pvRenderStep3() {
           <div style="font-size:10.5px;color:var(--text-dim);margin-top:2px;">${rejectedTakeSec.toFixed(1)}s dropped before Resolve</div>
         </div>
         <div class="pv-stat-card">
-          <div style="font-family:var(--mono);font-size:22px;font-weight:700;color:var(--green);">${keptTakes}</div>
-          <div style="font-size:11.5px;font-weight:600;color:var(--text);margin-top:4px;">Winning Takes Kept</div>
-          <div style="font-size:10.5px;color:var(--text-dim);margin-top:2px;">${v2Spots === 0 ? (isMT ? 'Unreviewed cuts safe on V2' : 'Single-track clean V1') : `${v2Spots} deferred to V2`}</div>
+          <div style="font-family:var(--mono);font-size:22px;font-weight:700;color:#F3CC7E;">${renMotionCnt}</div>
+          <div style="font-size:11.5px;font-weight:600;color:var(--text);margin-top:4px;">V3 Motion Graphics</div>
+          <div style="font-size:10.5px;color:var(--text-dim);margin-top:2px;">${keptTakes} winning take(s) kept</div>
         </div>
         <div class="pv-stat-card">
           <div style="font-family:var(--mono);font-size:22px;font-weight:700;color:var(--blue);">${rcFmtTime(tl.kept_duration)}</div>
@@ -7765,9 +8218,13 @@ function pvRenderStep3() {
             ? `Unreviewed auto-cut safety net${v2Spots ? ` + ${v2Spots} deferred take(s)` : ''} (rejected Pre-Vet items stripped!)`
             : (v2Spots === 0 ? 'Empty — single-track rippled timeline' : `${v2Spots} deferred take cluster(s) sent to V2`)}</span>
         </div>
+        <div style="display:flex;justify-content:space-between;gap:12px;padding-bottom:6px;border-bottom:1px solid var(--border);">
+          <span style="font-family:var(--mono);color:#F3CC7E;font-weight:600;">${(isMT || v2Spots > 0) ? 'V3' : 'V2'}</span>
+          <span style="color:var(--text-dim);">${esc(v3Summary)}</span>
+        </div>
         <div style="display:flex;justify-content:space-between;gap:12px;">
-          <span style="font-family:var(--mono);color:var(--blue);font-weight:600;">${(isMT || v2Spots > 0) ? 'V3' : 'V2'}</span>
-          <span style="color:var(--text-dim);">${enVisCnt ? `${enVisCnt} timed visual aid(s)${hasTitleCard ? ' + Auto Title Card' : ''} (0 bridged gaps)` : 'No visual aids attached'}</span>
+          <span style="font-family:var(--mono);color:#2DD4A8;font-weight:600;">A3</span>
+          <span style="color:var(--text-dim);">${esc(a3Summary)}</span>
         </div>
         <div style="display:flex;gap:18px;flex-wrap:wrap;padding-top:8px;border-top:1px solid var(--border);color:var(--text-dim);font-size:11.5px;">
           <label style="display:inline-flex;align-items:center;gap:6px;cursor:pointer;">
@@ -7795,8 +8252,9 @@ function pvRenderStep3() {
 
       <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;padding-top:6px;">
         <div style="display:flex;gap:8px;flex-wrap:wrap;">
-          <button class="btn-ghost btn-sm" onclick="pvGoStep(1)" style="flex:0 0 auto;">&larr; Re-check Dead Space</button>
-          ${clusters.length ? `<button class="btn-ghost btn-sm" onclick="pvStackIdx=${clusters.length - 1};pvGoStep(2)" style="flex:0 0 auto;">&larr; Back to Takes</button>` : ''}
+          <button class="btn-ghost btn-sm" onclick="pvGoStep(1)" style="flex:0 0 auto;">&larr; Dead Space</button>
+          ${clusters.length ? `<button class="btn-ghost btn-sm" onclick="pvStackIdx=${clusters.length - 1};pvGoStep(2)" style="flex:0 0 auto;">&larr; Takes</button>` : ''}
+          <button class="btn-ghost btn-sm" onclick="pvGoStep(3)" style="flex:0 0 auto;">&larr; Motion Graphics (${renMotionCnt})</button>
           <button class="btn-ghost btn-sm" onclick="rcSetStudioMode('studio', 'visuals')" style="flex:0 0 auto;">Edit Visuals (${enVisCnt})</button>
         </div>
         <button class="btn-primary" id="pvExportBtn" onclick="pvExportPrevet()" style="flex:0 0 auto;padding:10px 22px;font-size:13.5px;">

@@ -55,6 +55,13 @@ DEFAULT_CONFIG = {
     "llm_editor_provider": "off",
     "llm_editor_api_key": "",
     "llm_editor_model": "",
+    # AI Motion Graphics Studio (Step 3 in Pre-Vet -> V3 Royal Navy & Gold clips + A3 music bed)
+    "motion_director_provider": "gemini",
+    "motion_director_api_key": "",
+    "motion_director_model": "gemini-2.5-pro",
+    "motion_density": "high",
+    "motion_music_mode": "hook_only",
+    "motion_music_track": "01_Royal_Ambient_Piano.wav",
     # Producer Studio (Antigravity CLI bridge + NeonProject brand_engine)
     "neon_project_dir": "/Users/Tevis_1/Claude Projects/NeonProject",
     "agy_bin": "/Users/Tevis_1/.local/bin/agy",

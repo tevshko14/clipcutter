@@ -125,6 +125,7 @@ from cc_log import log
 import cc_roughcut as rc
 import cc_visuals as vis
 import cc_llm_editor as llm_ed
+import cc_motion as mot
 import cc_producer as prod
 import cc_planner as plan
 import base64
@@ -837,6 +838,24 @@ def api_update_config():
         config["llm_editor_api_key"] = (data["llm_editor_api_key"] or "").strip()
     if "llm_editor_model" in data:
         config["llm_editor_model"] = (data["llm_editor_model"] or "").strip()
+    if "motion_director_provider" in data:
+        mp = (data["motion_director_provider"] or "gemini").strip().lower()
+        if mp in ("gemini", "openai", "anthropic"):
+            config["motion_director_provider"] = mp
+    if "motion_director_api_key" in data:
+        config["motion_director_api_key"] = (data["motion_director_api_key"] or "").strip()
+    if "motion_director_model" in data:
+        config["motion_director_model"] = (data["motion_director_model"] or "").strip()
+    if "motion_density" in data:
+        md = (data["motion_density"] or "high").strip().lower()
+        if md in ("high", "balanced", "hook_only"):
+            config["motion_density"] = md
+    if "motion_music_mode" in data:
+        mm = (data["motion_music_mode"] or "hook_only").strip().lower()
+        if mm in ("off", "hook_only", "full"):
+            config["motion_music_mode"] = mm
+    if "motion_music_track" in data:
+        config["motion_music_track"] = (data["motion_music_track"] or "").strip()
     save_config(config)
     return jsonify({"ok": True, "config": config})
 
@@ -2236,6 +2255,15 @@ def api_roughcut_get(job_id):
     video_info = _loads(job.pop("video_info_json", ""), {})
     visuals_data = _loads(job.pop("visuals_json", ""), {"package_dir": "", "map_source": "", "placements": [], "extra_assets": []})
     prevet_data = _loads(job.pop("prevet_json", ""), None)
+    cfg = load_config()
+    default_motion = {
+        "cues": [],
+        "density": cfg.get("motion_density") or "high",
+        "music_mode": cfg.get("motion_music_mode") or "hook_only",
+        "music_track": cfg.get("motion_music_track") or "01_Royal_Ambient_Piano.wav",
+        "director_used": "",
+    }
+    motion_data = {**default_motion, **_loads(job.pop("motion_json", ""), {})}
     settings = {**rc.DEFAULT_SETTINGS, **_loads(job.pop("settings_json", ""), {})}
     # Lazily generate prevet waveform/cluster data for existing jobs created before Pre-Vet Studio
     if job.get("status") == "ready" and not prevet_data and analysis.get("units"):
@@ -2259,6 +2287,8 @@ def api_roughcut_get(job_id):
     job["timeline"] = timeline
     job["visuals"] = visuals_data
     job["prevet"] = prevet_data or {"dead_spaces": [], "take_clusters": [], "preroll_sec": 0.0, "auto_stumble_count": 0, "auto_stumble_sec": 0.0}
+    job["motion"] = motion_data
+    job["music_tracks"] = mot.list_music_tracks()
     return jsonify(job)
 
 
@@ -2533,6 +2563,277 @@ def api_roughcut_prevet_update(job_id):
     return jsonify({"ok": True, "prevet": prevet, "timeline": timeline, "units": units})
 
 
+# ---------- Motion Graphics Studio (Step 3: Royal Navy & Gold Local Remotion + A3 Music) ----------
+
+_motion_render_state: dict[str, dict] = {}
+
+
+def _load_job_motion(job: dict) -> dict:
+    cfg = load_config()
+    default_motion = {
+        "cues": [],
+        "density": cfg.get("motion_density") or "high",
+        "music_mode": cfg.get("motion_music_mode") or "hook_only",
+        "music_track": cfg.get("motion_music_track") or "01_Royal_Ambient_Piano.wav",
+        "director_used": "",
+    }
+    try:
+        raw = json.loads(job.get("motion_json") or "{}")
+        if isinstance(raw, dict):
+            return {**default_motion, **raw}
+    except Exception:
+        pass
+    return default_motion
+
+
+@app.route("/api/roughcut/motion/music", methods=["GET"])
+def api_motion_music_list():
+    tracks = mot.list_music_tracks()
+    return jsonify({
+        "tracks": tracks,
+        "music_dir": str(mot.MOTION_MUSIC_DIR),
+        "engine_ready": mot.find_motion_engine_dir() is not None,
+    })
+
+
+@app.route("/api/roughcut/motion/open-music-folder", methods=["POST"])
+def api_motion_open_music_folder():
+    mot.ensure_motion_audio_library()
+    try:
+        if sys.platform == "darwin":
+            subprocess.Popen(["open", str(mot.MOTION_MUSIC_DIR)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        return jsonify({"ok": True, "path": str(mot.MOTION_MUSIC_DIR)})
+    except Exception as e:
+        return jsonify({"error": str(e)}), 500
+
+
+@app.route("/api/roughcut/jobs/<job_id>/motion/prompt", methods=["POST"])
+def api_motion_prompt(job_id):
+    """Return the exact copy-paste AI Visual Director prompt for Zero-API workflow (ChatGPT/Claude)."""
+    data = request.json or {}
+    with with_db() as conn:
+        job = row_to_dict(conn.execute("SELECT * FROM roughcut_jobs WHERE id = ?", (job_id,)).fetchone())
+    if not job:
+        return jsonify({"error": "Job not found"}), 404
+    analysis = json.loads(job.get("analysis_json") or "{}")
+    motion = _load_job_motion(job)
+    density = (data.get("density") or motion.get("density") or "high").strip().lower()
+    prompt = mot.build_director_prompt(analysis.get("units", []), density=density)
+    if not prompt:
+        return jsonify({"error": "No kept speech found in transcript yet."}), 400
+    return jsonify({"ok": True, "prompt": prompt, "density": density})
+
+
+@app.route("/api/roughcut/jobs/<job_id>/motion/generate", methods=["POST"])
+def api_motion_generate(job_id):
+    """Generate motion graphic cue plan via Gemini/OpenAI/Anthropic API OR parse pasted JSON."""
+    data = request.json or {}
+    with with_db() as conn:
+        job = row_to_dict(conn.execute("SELECT * FROM roughcut_jobs WHERE id = ?", (job_id,)).fetchone())
+    if not job:
+        return jsonify({"error": "Job not found"}), 404
+    if job["status"] != "ready":
+        return jsonify({"error": "Job is not ready yet"}), 400
+
+    analysis = json.loads(job.get("analysis_json") or "{}")
+    video_info = json.loads(job.get("video_info_json") or "{}")
+    units = analysis.get("units", [])
+    max_dur = float(video_info.get("duration") or 0.0)
+    motion = _load_job_motion(job)
+    density = (data.get("density") or motion.get("density") or "high").strip().lower()
+    if density not in ("high", "balanced", "hook_only"):
+        density = "high"
+
+    pasted_json = (data.get("pasted_json") or "").strip()
+    try:
+        if pasted_json:
+            cues = mot.parse_pasted_cue_plan(pasted_json, units, max_duration=max_dur)
+            director_used = "pasted-json"
+        else:
+            cfg = load_config()
+            provider = (data.get("provider") or cfg.get("motion_director_provider") or "gemini").strip().lower()
+            model = (data.get("model") or cfg.get("motion_director_model") or "gemini-2.5-pro").strip()
+            api_key = (
+                (data.get("api_key") or "").strip()
+                or (cfg.get("motion_director_api_key") or "").strip()
+                or (cfg.get("llm_editor_api_key") or "").strip()
+            )
+            if not api_key:
+                return jsonify({
+                    "error": f"No {provider.title()} API key configured. Add one in Settings → AI Motion Graphics Studio (free Gemini keys at aistudio.google.com), or use Copy Prompt / Paste JSON below."
+                }), 400
+            cues, director_used = mot.generate_motion_cues(
+                units,
+                provider=provider,
+                api_key=api_key,
+                model=model,
+                density=density,
+                max_duration=max_dur,
+            )
+    except Exception as e:
+        log.error("Motion cue generation failed for %s: %s", job_id, e)
+        return jsonify({"error": str(e)}), 400
+
+    motion["cues"] = cues
+    motion["density"] = density
+    motion["director_used"] = director_used
+    if "music_mode" in data:
+        motion["music_mode"] = data["music_mode"]
+    if "music_track" in data:
+        motion["music_track"] = data["music_track"]
+    _roughcut_update(job_id, motion_json=json.dumps(motion))
+    return jsonify({"ok": True, "motion": motion, "count": len(cues)})
+
+
+@app.route("/api/roughcut/jobs/<job_id>/motion", methods=["PUT"])
+def api_motion_update(job_id):
+    """Update motion settings (density, music_mode, music_track) or toggle/edit/delete cues."""
+    data = request.json or {}
+    with with_db() as conn:
+        job = row_to_dict(conn.execute("SELECT * FROM roughcut_jobs WHERE id = ?", (job_id,)).fetchone())
+    if not job:
+        return jsonify({"error": "Job not found"}), 404
+
+    motion = _load_job_motion(job)
+    cues = list(motion.get("cues") or [])
+
+    if "density" in data and data["density"] in ("high", "balanced", "hook_only"):
+        motion["density"] = data["density"]
+    if "music_mode" in data and data["music_mode"] in ("off", "hook_only", "full"):
+        motion["music_mode"] = data["music_mode"]
+    if "music_track" in data and isinstance(data["music_track"], str):
+        motion["music_track"] = data["music_track"].strip()
+
+    action = (data.get("action") or "").strip().lower()
+    cue_id = (data.get("cue_id") or "").strip()
+
+    if action == "delete" and cue_id:
+        cues = [c for c in cues if c.get("id") != cue_id]
+    elif action == "clear":
+        cues = []
+    elif action == "toggle_all":
+        en = bool(data.get("enabled", True))
+        for c in cues:
+            c["enabled"] = en
+    elif cue_id:
+        for c in cues:
+            if c.get("id") == cue_id:
+                if "enabled" in data:
+                    c["enabled"] = bool(data["enabled"])
+                if "label" in data and isinstance(data["label"], str):
+                    c["label"] = data["label"].strip()[:120]
+                if "start_sec" in data:
+                    try:
+                        c["start_sec"] = max(0.0, round(float(data["start_sec"]), 2))
+                    except (ValueError, TypeError):
+                        pass
+                if "end_sec" in data:
+                    try:
+                        c["end_sec"] = max(c["start_sec"] + 2.5, round(float(data["end_sec"]), 2))
+                        c["duration_sec"] = round(c["end_sec"] - c["start_sec"], 2)
+                    except (ValueError, TypeError):
+                        pass
+                if "props" in data and isinstance(data["props"], dict):
+                    c["props"] = data["props"]
+                    c["status"] = "planned"
+                break
+
+    motion["cues"] = cues
+    _roughcut_update(job_id, motion_json=json.dumps(motion))
+    return jsonify({"ok": True, "motion": motion})
+
+
+def _motion_render_worker(job_id: str):
+    state = _motion_render_state.setdefault(job_id, {})
+    try:
+        with with_db() as conn:
+            job = row_to_dict(conn.execute("SELECT * FROM roughcut_jobs WHERE id = ?", (job_id,)).fetchone())
+        if not job:
+            state.update({"running": False, "error": "Job not found"})
+            return
+        motion = _load_job_motion(job)
+        cues = list(motion.get("cues") or [])
+        out_dir = ROUGHCUT_CACHE_DIR / job_id / "motion"
+
+        def _cb(done_n: int, total_n: int, msg: str):
+            state.update({
+                "running": True,
+                "done": done_n,
+                "total": total_n,
+                "message": msg,
+                "error": "",
+            })
+
+        rendered = mot.render_motion_cues_batch(cues, out_dir, progress_cb=_cb)
+        motion["cues"] = rendered
+        _roughcut_update(job_id, motion_json=json.dumps(motion))
+        rendered_ok = sum(1 for c in rendered if c.get("enabled") and c.get("status") == "rendered")
+        errors = sum(1 for c in rendered if c.get("enabled") and c.get("status") == "error")
+        state.update({
+            "running": False,
+            "done": len([c for c in rendered if c.get("enabled")]),
+            "total": len([c for c in rendered if c.get("enabled")]),
+            "message": f"Rendered {rendered_ok} graphic(s)" + (f" ({errors} error)" if errors else " — ready for V3!"),
+            "error": "",
+        })
+    except Exception as e:
+        log.error("Motion render batch failed for %s: %s", job_id, e)
+        state.update({"running": False, "error": str(e), "message": f"Render failed: {e}"})
+
+
+@app.route("/api/roughcut/jobs/<job_id>/motion/render", methods=["POST"])
+def api_motion_render(job_id):
+    """Start local background Remotion rendering for all enabled motion cues."""
+    with with_db() as conn:
+        job = row_to_dict(conn.execute("SELECT * FROM roughcut_jobs WHERE id = ?", (job_id,)).fetchone())
+    if not job:
+        return jsonify({"error": "Job not found"}), 404
+    cur = _motion_render_state.get(job_id) or {}
+    if cur.get("running"):
+        return jsonify({"ok": True, "already_running": True, "state": cur})
+    motion = _load_job_motion(job)
+    enabled = [c for c in (motion.get("cues") or []) if c.get("enabled")]
+    if not enabled:
+        return jsonify({"error": "No enabled motion cues to render."}), 400
+    if not mot.find_motion_engine_dir():
+        return jsonify({"error": "Local Remotion motion_engine not found."}), 500
+    _motion_render_state[job_id] = {
+        "running": True,
+        "done": 0,
+        "total": len(enabled),
+        "message": f"Starting local render of {len(enabled)} graphic(s)…",
+        "error": "",
+    }
+    threading.Thread(target=_motion_render_worker, args=(job_id,), daemon=True).start()
+    return jsonify({"ok": True, "state": _motion_render_state[job_id]})
+
+
+@app.route("/api/roughcut/jobs/<job_id>/motion/render-status", methods=["GET"])
+def api_motion_render_status(job_id):
+    with with_db() as conn:
+        job = row_to_dict(conn.execute("SELECT * FROM roughcut_jobs WHERE id = ?", (job_id,)).fetchone())
+    if not job:
+        return jsonify({"error": "Job not found"}), 404
+    st = _motion_render_state.get(job_id) or {"running": False, "done": 0, "total": 0, "message": "", "error": ""}
+    return jsonify({"ok": True, "state": st, "motion": _load_job_motion(job)})
+
+
+@app.route("/api/roughcut/jobs/<job_id>/motion/clip/<cue_id>", methods=["GET"])
+def api_motion_clip_serve(job_id, cue_id):
+    """Stream a locally rendered motion graphic clip for quick preview in the UI."""
+    with with_db() as conn:
+        job = row_to_dict(conn.execute("SELECT * FROM roughcut_jobs WHERE id = ?", (job_id,)).fetchone())
+    if not job:
+        return jsonify({"error": "Job not found"}), 404
+    motion = _load_job_motion(job)
+    for c in (motion.get("cues") or []):
+        if c.get("id") == cue_id:
+            rp = (c.get("rendered_path") or "").strip()
+            if rp and os.path.isfile(rp):
+                return send_file(rp, conditional=True)
+    return jsonify({"error": "Rendered clip not found"}), 404
+
+
 def _open_in_davinci_resolve(fcpxml_path: str, srt_path: str = "", reveal_finder: bool = True) -> dict:
     """Launch/focus DaVinci Resolve on macOS and attempt 0-click API timeline import (Resolve Studio).
 
@@ -2715,7 +3016,21 @@ def api_roughcut_export(job_id):
     video_info = json.loads(job["video_info_json"] or "{}")
     visuals_data = json.loads(job.get("visuals_json") or "{}")
     prevet_data = json.loads(job.get("prevet_json") or "{}")
-    placements = visuals_data.get("placements", [])
+    motion_data = _load_job_motion(job)
+    placements = list(visuals_data.get("placements", []))
+    motion_placements = mot.motion_cues_to_visual_placements(motion_data.get("cues") or [])
+    if motion_placements:
+        placements.extend(motion_placements)
+
+    music_cfg = None
+    m_mode = (motion_data.get("music_mode") or "off").strip().lower()
+    m_track = (motion_data.get("music_track") or "").strip()
+    if m_mode in ("hook_only", "full") and m_track:
+        mot.ensure_motion_audio_library()
+        m_path = Path(m_track) if os.path.isabs(m_track) else (mot.MOTION_MUSIC_DIR / m_track)
+        if m_path.is_file():
+            music_cfg = {"mode": m_mode, "path": str(m_path), "gain_db": -26.0}
+
     cfr_p = (job.get("cfr_path") or "").strip()
     vid_p = (job.get("video_path") or "").strip()
     src_video = cfr_p if (cfr_p and os.path.exists(cfr_p)) else vid_p
@@ -2740,6 +3055,7 @@ def api_roughcut_export(job_id):
     rc.export_fcpxml(
         src_video, video_info, timeline, fcpxml_path,
         mode=mode, units=analysis.get("units", []), visuals=placements, prevet_data=prevet_data,
+        music_cfg=music_cfg,
     )
     rc.export_srt(analysis.get("units", []), timeline, srt_path)
     if include_markers_edl:
@@ -4178,6 +4494,9 @@ def main():
     # Initialize config
     if not CONFIG_PATH.exists():
         save_config(DEFAULT_CONFIG)
+
+    # Ensure royalty-free background music beds exist in ~/.clipcutter/motion_audio/music/
+    threading.Thread(target=mot.ensure_motion_audio_library, daemon=True).start()
 
     # Check for file passed via sys.argv (right-click "Open With")
     if len(sys.argv) > 1:

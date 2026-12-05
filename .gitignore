@@ -34,5 +34,7 @@ sessions/
 *.swp
 *.swo
 
-# Frontend build dependencies (compiled ui_dist/ IS tracked so ClipCutter.app needs zero Node at runtime)
+# Frontend & Motion Engine build dependencies
 frontend/node_modules/
+motion_engine/node_modules/
+motion_engine/out/

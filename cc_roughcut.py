@@ -1657,6 +1657,7 @@ def export_fcpxml(
     units: Optional[list[dict]] = None,
     visuals: Optional[list[dict]] = None,
     prevet_data: Optional[dict] = None,
+    music_cfg: Optional[dict] = None,
 ) -> str:
     """Export a non-destructive DaVinci Resolve FCPXML v1.9 timeline.
 
@@ -2211,6 +2212,67 @@ def export_fcpxml(
             if is_vid:
                 vis_attrs["tcFormat"] = "NDF"
             ET.SubElement(item["h_el"], "asset-clip" if is_vid else "video", **vis_attrs)
+
+        # Optional Background Music Bed on dedicated audio lane (-2 -> A3 in Resolve, 1-click removable!)
+        m_cfg = music_cfg or {}
+        m_mode = (m_cfg.get("mode") or "off").strip().lower()
+        m_path = (m_cfg.get("path") or "").strip()
+        if m_mode in ("hook_only", "full") and m_path and os.path.isfile(m_path) and clip_els:
+            abs_music = os.path.abspath(m_path)
+            m_dur_sec = 75.0
+            try:
+                mp = subprocess.run(
+                    ["ffprobe", "-v", "quiet", "-show_entries", "format=duration", "-of", "default=nw=1:nk=1", abs_music],
+                    capture_output=True, text=True, timeout=5,
+                )
+                if mp.returncode == 0 and mp.stdout.strip():
+                    m_dur_sec = max(5.0, float(mp.stdout.strip()))
+            except Exception:
+                pass
+            m_dur_f = _quantize_frame(m_dur_sec, fps_num, fps_den)
+            m_aid = f"r{res_counter}"
+            res_counter += 1
+            m_asset = ET.SubElement(
+                resources, "asset",
+                id=m_aid,
+                name=Path(abs_music).name,
+                start="0s",
+                duration=_fcpx_time(m_dur_f, fps_num, fps_den),
+                hasAudio="1",
+                audioSources="1",
+                audioChannels="2",
+                audioRate="48000",
+            )
+            ET.SubElement(m_asset, "media-rep", kind="original-media", src="file://" + urllib.parse.quote(abs_music))
+            # Determine target music coverage on timeline
+            if m_mode == "hook_only":
+                hook_cap = _quantize_frame(62.0, fps_num, fps_den)
+                if tc_insert_after_idx is not None and tc_insert_after_idx < len(clip_els):
+                    tc_c, _, tc_tl_off = clip_els[tc_insert_after_idx]
+                    hook_cap = min(hook_cap, tc_tl_off + tc_c["duration_frames"])
+                target_f = min(tl_cursor, max(_quantize_frame(15.0, fps_num, fps_den), hook_cap))
+            else:
+                target_f = tl_cursor
+
+            gain_db = float(m_cfg.get("gain_db", -26.0))
+            first_c, first_el, first_tl_off = clip_els[0]
+            placed_m = 0
+            while placed_m < target_f:
+                seg_f = min(m_dur_f, target_f - placed_m)
+                if seg_f < int(fps):
+                    break
+                m_clip = ET.SubElement(
+                    first_el, "asset-clip",
+                    name=f"Music: {Path(abs_music).stem}",
+                    ref=m_aid,
+                    lane="-2",
+                    offset=_fcpx_time(first_c["start_frame"] + placed_m, fps_num, fps_den),
+                    start="0s",
+                    duration=_fcpx_time(seg_f, fps_num, fps_den),
+                    tcFormat="NDF",
+                )
+                ET.SubElement(m_clip, "adjust-volume", amount=f"{gain_db:.1f}dB")
+                placed_m += seg_f
 
     ET.indent(fcpxml, space="  ")
     xml_bytes = b'<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE fcpxml>\n' + ET.tostring(fcpxml, encoding="utf-8")
