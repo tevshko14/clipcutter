@@ -295,6 +295,37 @@ def backfill_and_sync_stages() -> Dict[str, int]:
                 updated_rc += 1
 
         conn.commit()
+
+        # 3. Unify planner_slots with producer_projects so every scheduled slot IS a real Video Card
+        slots = rows_to_list(conn.execute("SELECT * FROM planner_slots ORDER BY day_iso DESC").fetchall())
+        for sl in slots:
+            day_iso = (sl.get("day_iso") or "").strip()
+            pid = (sl.get("producer_project_id") or "").strip()
+            if pid:
+                p_row = row_to_dict(conn.execute("SELECT id, target_date FROM producer_projects WHERE id = ?", (pid,)).fetchone())
+                if p_row and not (p_row.get("target_date") or "").strip() and day_iso:
+                    conn.execute("UPDATE producer_projects SET target_date = ? WHERE id = ?", (day_iso, pid))
+                    updated_proj += 1
+            elif day_iso:
+                # Promote unlinked planner slot into a real unified Video Card (preserving tier tag & schedule!)
+                import uuid
+                new_pid = uuid.uuid4().hex[:12]
+                tk = (sl.get("ticker") or "VIDEO").strip().upper()[:18]
+                ttl = (sl.get("title") or tk).strip()
+                st_raw = (sl.get("status") or "planned").strip().lower()
+                card_stage = "published" if st_raw == "done" else ("scripting" if st_raw == "in_progress" else "idea")
+                legacy_st = stage_to_legacy_status(card_stage)
+                tier_tag = (sl.get("tier") or "").strip()
+                tags = [tier_tag] if tier_tag else []
+                conn.execute(
+                    "INSERT INTO producer_projects (id, ticker, title, status, stage, tags_json, target_date, busy, status_message) "
+                    "VALUES (?, ?, ?, ?, ?, ?, ?, 0, 'Scheduled on Weekly Calendar')",
+                    (new_pid, tk, ttl, legacy_st, card_stage, json.dumps(tags), day_iso),
+                )
+                conn.execute("UPDATE planner_slots SET producer_project_id = ? WHERE id = ?", (new_pid, sl["id"]))
+                updated_proj += 1
+
+        conn.commit()
     return {"updated_projects": updated_proj, "updated_roughcuts": updated_rc}
 
 

@@ -2,14 +2,17 @@ import React, { useState, useEffect, useCallback, useRef } from 'react'
 import {
   ArrowLeft,
   ArrowRight,
+  Calendar,
   Check,
   Copy,
   FileText,
   FolderOpen,
   HardDrive,
+  Kanban,
   LayoutGrid,
   Loader2,
   Mic,
+  Newspaper,
   Plus,
   RefreshCw,
   RotateCcw,
@@ -27,6 +30,8 @@ import { Button, Input, Select, StatusDot, Tag, Textarea, ToggleSwitch } from '@
 import { ThumbnailLab } from '@/components/ThumbnailLab'
 import { TitleLabView } from '@/components/TitleLabView'
 import { ALL_STAGE_OPTIONS, KanbanBoard, stageDisplayLabel } from '@/components/KanbanBoard'
+import { WeeklyCalendarView } from '@/components/WeeklyCalendarView'
+import { PlannerView } from '@/components/PlannerView'
 import { StageChecklistBar } from '@/components/StageChecklistBar'
 
 function inferBestStep(p) {
@@ -50,19 +55,27 @@ function statusTone(p) {
 export function ProducerView({
   selectedProjectId,
   initialStepHint,
+  studioSubView = 'calendar',
+  openCardNonce = 0,
+  returnHomeNonce = 0,
+  onStudioSubViewChange,
   onSelectProjectId,
   onOpenNewVideo,
   onOpenRoughcutJob,
   onProjectsChange,
   externalDropEvent,
+  externalCsvDrop,
+  externalBriefDrop,
 }) {
   const [projects, setProjects] = useState([])
   const [unlinkedRoughcuts, setUnlinkedRoughcuts] = useState([])
+  const [dash, setDash] = useState(null)
   const [prodRoot, setProdRoot] = useState('')
   const [current, setCurrent] = useState(null)
   const [step, setStep] = useState(1)
   const [loadingList, setLoadingList] = useState(true)
-  const [viewMode, setViewMode] = useState(() => (initialStepHint ? 'detail' : 'board')) // 'board' | 'detail' | 'split'
+  const [viewMode, setViewMode] = useState(() => (initialStepHint ? 'detail' : studioSubView || 'calendar')) // 'calendar' | 'board' | 'market_desk' | 'detail' | 'split'
+  const [returnView, setReturnView] = useState('calendar')
   const [newTagText, setNewTagText] = useState('')
 
   // Pointer-based drag-and-drop between In Progress / Published (WKWebView-safe)
@@ -177,9 +190,48 @@ export function ProducerView({
     }
   }, [initialStepHint, scriptDirty, scriptDraft, lockTitle, descIntro, checkedRules])
 
+  const loadDash = useCallback(async () => {
+    try {
+      const d = await api('GET', '/api/planner/dashboard')
+      if (d?.dashboard) setDash(d.dashboard)
+    } catch {}
+  }, [])
+
   useEffect(() => {
     loadList(true)
+    loadDash()
   }, [])
+
+  // Sync external studioSubView changes (e.g. from Command Palette or sidebar)
+  useEffect(() => {
+    if (studioSubView && ['calendar', 'board', 'market_desk'].includes(studioSubView)) {
+      setViewMode(studioSubView)
+      if (studioSubView === 'calendar' || studioSubView === 'board') {
+        setReturnView(studioSubView)
+      }
+    }
+  }, [studioSubView, returnHomeNonce])
+
+  // Open Card Detail explicitly when jumping to a card from Command Palette, New Video Modal, or Rough Cut handoff
+  useEffect(() => {
+    if (openCardNonce > 0 && selectedProjectId) {
+      setViewMode('detail')
+    }
+  }, [openCardNonce, selectedProjectId])
+
+  // Refresh KPIs when a CSV is dropped on Studio Calendar/Board
+  useEffect(() => {
+    if (!externalCsvDrop || viewMode === 'market_desk') return
+    const path = String(externalCsvDrop).split('::')[0]
+    ;(async () => {
+      const d = await api('POST', '/api/planner/analytics/import-csv', { path })
+      if (d.error) toast.error(d.error)
+      else if (d.dashboard) {
+        setDash(d.dashboard)
+        toast.success('YouTube Analytics CSV refreshed')
+      }
+    })()
+  }, [externalCsvDrop])
 
   useEffect(() => {
     if (selectedProjectId) loadProject(selectedProjectId, true)
@@ -599,7 +651,50 @@ export function ProducerView({
       setProjects((prev) => prev.map((x) => (x.id === pid ? { ...x, ...d.project } : x)))
       if (current?.id === pid) setCurrent(d.project)
     }
+    loadDash()
     toast.success(`Moved to ${stageDisplayLabel(nextStage)}`)
+  }
+
+  async function handleChangeDate(pid, targetDate) {
+    const d = await api('PUT', `/api/pipeline/projects/${pid}`, { target_date: targetDate || '' })
+    if (d.error) { toast.error(d.error); return }
+    if (d.project) {
+      setProjects((prev) => prev.map((x) => (x.id === pid ? { ...x, ...d.project } : x)))
+      if (current?.id === pid) setCurrent(d.project)
+    }
+    loadDash()
+    toast.success(targetDate ? `Scheduled for ${targetDate}` : 'Moved to Unscheduled')
+  }
+
+  async function handleQuickCreateCard({ ticker, title, target_date, stage = 'idea' }) {
+    const d = await api('POST', '/api/pipeline/cards', { ticker, title, target_date, stage })
+    if (d.error) { toast.error(d.error); return }
+    if (d.project) {
+      setProjects((prev) => {
+        const next = [d.project, ...prev]
+        onProjectsChange?.(next)
+        return next
+      })
+      loadDash()
+      toast.success(`Scheduled ${d.project.ticker} on ${target_date || 'Unscheduled'}`)
+    }
+  }
+
+  async function handlePickCsv() {
+    const d = await api('POST', '/api/planner/analytics/pick-csv', {})
+    if (d.error) { toast.error(d.error); return }
+    if (d.dashboard) {
+      setDash(d.dashboard)
+      toast.success('YouTube analytics CSV refreshed')
+    }
+  }
+
+  function switchStudioView(nextView) {
+    setViewMode(nextView)
+    if (nextView === 'calendar' || nextView === 'board') {
+      setReturnView(nextView)
+    }
+    onStudioSubViewChange?.(nextView)
   }
 
   async function handleSaveTags(pid, nextTags) {
@@ -639,25 +734,122 @@ export function ProducerView({
     if (current?.id) loadProject(current.id, false)
   }
 
-  if (viewMode === 'board') {
+  if (viewMode === 'calendar' || viewMode === 'board' || viewMode === 'market_desk') {
+    const activeCount = projects.filter((p) => p.stage !== 'published' && p.stage !== 'archived').length
     return (
-      <KanbanBoard
-        projects={projects}
-        unlinkedRoughcuts={unlinkedRoughcuts}
-        onOpenCard={(pid) => {
-          onSelectProjectId?.(pid)
-          setViewMode('detail')
-        }}
-        onChangeStage={handleChangeStage}
-        onDeleteProject={handleDeleteProject}
-        onOpenNewVideo={onOpenNewVideo}
-        onSyncDisk={() => loadList(true).then(() => toast.success('Synced Production folder'))}
-        onOpenFolder={handleOpenFolder}
-        onPromoteRoughcut={handlePromoteRoughcut}
-        onRoughcutStage={handleRoughcutStage}
-        onFreeCache={handleFreeProjectCache}
-        onSwitchToSplit={() => setViewMode('split')}
-      />
+      <div className="flex h-full flex-col overflow-hidden bg-[var(--bg)]">
+        {/* Unified Studio Top Bar: Calendar (Default) | Board (Kanban) | Market Desk */}
+        <header className="flex h-[52px] shrink-0 items-center justify-between gap-3 border-b border-[var(--border)] bg-[var(--surface)] px-5">
+          <div className="flex items-center gap-3 min-w-0">
+            <h1 className="text-[14.5px] font-semibold tracking-[-0.015em] text-[var(--ink)]">Studio</h1>
+            <nav className="inline-flex items-center gap-0.5 rounded-[8px] border border-[var(--border)] bg-[var(--surface-subtle)] p-[3px]">
+              {[
+                { id: 'calendar', label: 'Calendar', icon: Calendar },
+                { id: 'board', label: 'Board', icon: Kanban },
+                { id: 'market_desk', label: 'Market Desk', icon: Newspaper },
+              ].map((tab) => {
+                const Icon = tab.icon
+                const active = viewMode === tab.id
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() => switchStudioView(tab.id)}
+                    className={cn(
+                      'inline-flex items-center gap-1.5 rounded-[5px] px-2.5 py-1 text-[12px] cursor-pointer transition-colors whitespace-nowrap',
+                      active
+                        ? 'bg-[var(--surface)] text-[var(--ink)] font-medium shadow-xs'
+                        : 'text-[var(--ink-secondary)] hover:text-[var(--ink)]'
+                    )}
+                  >
+                    <Icon className="h-3.5 w-3.5" />
+                    <span>{tab.label}</span>
+                  </button>
+                )
+              })}
+            </nav>
+            <span className="hidden lg:inline font-mono-ui text-[11px] text-[var(--ink-muted)]">
+              {activeCount} active
+            </span>
+          </div>
+
+          <div className="flex items-center gap-1.5 shrink-0">
+            <Button variant="ghost" size="icon-xs" onClick={() => handleOpenFolder('')} title="Open Production Folder">
+              <FolderOpen className="h-3.5 w-3.5" />
+            </Button>
+            <Button
+              variant="ghost"
+              size="icon-xs"
+              onClick={() => Promise.all([loadList(true), loadDash()]).then(() => toast.success('Synced Studio & Production folder'))}
+              title="Sync Production Folder"
+            >
+              <RefreshCw className="h-3.5 w-3.5" />
+            </Button>
+            <Button variant="primary" size="xs" onClick={() => onOpenNewVideo('pitch')}>
+              <Plus className="h-3.5 w-3.5" /> New Video
+            </Button>
+          </div>
+        </header>
+
+        {/* Active Studio Sub-View */}
+        {viewMode === 'calendar' && (
+          <WeeklyCalendarView
+            projects={projects}
+            unlinkedRoughcuts={unlinkedRoughcuts}
+            dash={dash}
+            onOpenCard={(pid) => {
+              setReturnView('calendar')
+              onSelectProjectId?.(pid)
+              setViewMode('detail')
+            }}
+            onChangeStage={handleChangeStage}
+            onChangeDate={handleChangeDate}
+            onQuickCreateCard={handleQuickCreateCard}
+            onDeleteProject={handleDeleteProject}
+            onPromoteRoughcut={handlePromoteRoughcut}
+            onRoughcutStage={handleRoughcutStage}
+            onPickCsv={handlePickCsv}
+          />
+        )}
+
+        {viewMode === 'board' && (
+          <KanbanBoard
+            embeddedInStudio
+            projects={projects}
+            unlinkedRoughcuts={unlinkedRoughcuts}
+            onOpenCard={(pid) => {
+              setReturnView('board')
+              onSelectProjectId?.(pid)
+              setViewMode('detail')
+            }}
+            onChangeStage={handleChangeStage}
+            onDeleteProject={handleDeleteProject}
+            onOpenNewVideo={onOpenNewVideo}
+            onSyncDisk={() => loadList(true).then(() => toast.success('Synced Production folder'))}
+            onOpenFolder={handleOpenFolder}
+            onPromoteRoughcut={handlePromoteRoughcut}
+            onRoughcutStage={handleRoughcutStage}
+            onFreeCache={handleFreeProjectCache}
+            onSwitchToSplit={() => setViewMode('split')}
+          />
+        )}
+
+        {viewMode === 'market_desk' && (
+          <PlannerView
+            marketDeskOnly
+            onOpenNewVideo={onOpenNewVideo}
+            onJumpToProducer={(pid, initStep) => {
+              setReturnView('calendar')
+              onSelectProjectId?.(pid)
+              if (initStep) setStep(initStep)
+              setViewMode('detail')
+            }}
+            onCardsChanged={() => { loadList(false); loadDash() }}
+            externalCsvDrop={externalCsvDrop}
+            externalBriefDrop={externalBriefDrop}
+          />
+        )}
+      </div>
     )
   }
 
@@ -740,16 +932,16 @@ export function ProducerView({
           </div>
         ) : (
           <>
-            {/* Detail Top Bar (Linear-style Card Header w/ Back to Kanban Board + Stage Pill + Mark Published) */}
+            {/* Detail Top Bar (Back to Calendar/Board + Stage Tag + Target Date + Mark Published) */}
             <header className="flex min-h-[52px] shrink-0 items-center justify-between gap-3 border-b border-[var(--border)] px-5 py-2 bg-[var(--surface)] flex-wrap">
               <div className="flex items-center gap-2.5 min-w-0">
-                <Button variant="secondary" size="xs" onClick={() => setViewMode('board')}>
-                  <ArrowLeft className="h-3.5 w-3.5" /> Board
+                <Button variant="secondary" size="xs" onClick={() => setViewMode(returnView || 'calendar')}>
+                  <ArrowLeft className="h-3.5 w-3.5" /> {returnView === 'board' ? 'Board' : 'Calendar'}
                 </Button>
                 <span className="font-mono-ui text-[11.5px] font-semibold text-[var(--ink)] bg-[var(--surface-subtle)] border border-[var(--border)] rounded-[5px] px-1.5 py-0.5 shrink-0">
                   {current.ticker || 'VIDEO'}
                 </span>
-                <span className="text-[13.5px] font-medium text-[var(--ink)] truncate max-w-[340px]">{current.title || 'Untitled Video'}</span>
+                <span className="text-[13.5px] font-medium text-[var(--ink)] truncate max-w-[300px]">{current.title || 'Untitled Video'}</span>
                 <select
                   value={current.stage || 'idea'}
                   onChange={(e) => handleChangeStage(current.id, e.target.value)}
@@ -760,6 +952,13 @@ export function ProducerView({
                     <option key={o.id} value={o.id}>{o.label}</option>
                   ))}
                 </select>
+                <input
+                  type="date"
+                  value={(current.target_date || '').slice(0, 10)}
+                  onChange={(e) => handleChangeDate(current.id, e.target.value)}
+                  title="Scheduled publish date on Studio Calendar"
+                  className="h-7 rounded-[6px] border border-[var(--border)] bg-[var(--surface-subtle)] px-2 font-mono-ui text-[11px] text-[var(--ink-secondary)] cursor-pointer"
+                />
               </div>
 
               <div className="flex items-center gap-2 shrink-0 flex-wrap">

@@ -1,7 +1,6 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react'
 import { Toaster, toast } from 'sonner'
 import {
-  Calendar,
   Clapperboard,
   Film,
   History,
@@ -15,7 +14,6 @@ import {
 } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { api } from '@/lib/api'
-import { PlannerView } from '@/components/PlannerView'
 import { ProducerView } from '@/components/ProducerView'
 import { TitleLabView } from '@/components/TitleLabView'
 import { NewVideoModal } from '@/components/NewVideoModal'
@@ -24,7 +22,10 @@ import { CommandPalette } from '@/components/CommandPalette'
 const LEGACY_VIEWS = new Set(['live', 'clips', 'history', 'roughcut', 'snipcut', 'settings'])
 
 export default function App() {
-  const [view, setView] = useState('planner')
+  const [view, setView] = useState('studio')
+  const [studioSubView, setStudioSubView] = useState('calendar') // 'calendar' | 'board' | 'market_desk'
+  const [openCardNonce, setOpenCardNonce] = useState(0)
+  const [returnHomeNonce, setReturnHomeNonce] = useState(0)
   const [theme, setTheme] = useState(() => localStorage.getItem('cc_theme') || 'dark')
   const [cmdOpen, setCmdOpen] = useState(false)
 
@@ -67,6 +68,20 @@ export default function App() {
   }, [])
 
   const navigate = useCallback((nextView, extraMsg = null) => {
+    if (nextView === 'studio' || nextView === 'planner' || nextView === 'producer') {
+      setView('studio')
+      if (nextView === 'planner') setStudioSubView('calendar')
+      else if (nextView === 'producer') setStudioSubView('board')
+      setReturnHomeNonce((n) => n + 1)
+      return
+    }
+    if (nextView.startsWith('studio:')) {
+      const sub = nextView.split(':')[1] || 'calendar'
+      setStudioSubView(sub)
+      setView('studio')
+      setReturnHomeNonce((n) => n + 1)
+      return
+    }
     setView(nextView)
     if (LEGACY_VIEWS.has(nextView)) {
       if (!legacyInitSrc.current) {
@@ -87,7 +102,8 @@ export default function App() {
   const jumpToProducer = useCallback((pid, step = null) => {
     setSelectedProjectId(pid)
     setStepHint(step)
-    setView('producer')
+    setView('studio')
+    setOpenCardNonce((n) => n + 1)
   }, [])
 
   const openRoughcutJob = useCallback((jobId) => {
@@ -135,19 +151,15 @@ export default function App() {
         const docExts = ['.pdf', '.txt', '.md', '.srt']
         const imgExts = ['.png', '.jpg', '.jpeg', '.webp']
 
-        if (view === 'planner') {
+        if (view === 'studio') {
           const csvIt = items.find((it) => !it.is_dir && it.path.toLowerCase().endsWith('.csv'))
           if (csvIt) { setPlannerCsvDrop(`${csvIt.path}::${Date.now()}`); return }
-          const briefIt = items.find((it) => !it.is_dir && docExts.some((e) => it.path.toLowerCase().endsWith(e)))
-          if (briefIt) { setPlannerBriefDrop(`${briefIt.path}::${Date.now()}`); return }
-          toast('Drop a YouTube .csv or Market Briefing (.pdf / .txt / .md)')
-          return
-        }
 
-        if (view === 'producer') {
           const docIt = items.find((it) => !it.is_dir && docExts.some((e) => it.path.toLowerCase().endsWith(e)))
           if (docIt) {
-            if (selectedProjectId) {
+            if (studioSubView === 'market_desk') {
+              setPlannerBriefDrop(`${docIt.path}::${Date.now()}`)
+            } else if (selectedProjectId) {
               setProducerDropEvt({ kind: 'doc', path: docIt.path, ts: Date.now() })
             } else {
               const d = await api('POST', '/api/producer/extract-doc', { path: docIt.path })
@@ -165,7 +177,7 @@ export default function App() {
             setProducerDropEvt({ kind: 'video', path: vidIt.path, ts: Date.now() })
             return
           }
-          toast('Drop a script/research (.txt/.md/.pdf), thumbnail (.png/.jpg), or video (.mp4/.mov)')
+          toast('Drop a YouTube .csv, Market Brief/script (.pdf/.txt/.md), thumbnail (.png/.jpg), or video (.mp4/.mov)')
           return
         }
 
@@ -180,7 +192,7 @@ export default function App() {
       window.removeEventListener('drop', onDrop)
       delete window.ccHandleNativeDrop
     }
-  }, [view, selectedProjectId, openNewVideo, sendLegacy])
+  }, [view, studioSubView, selectedProjectId, openNewVideo, sendLegacy])
 
   // Check pending Open-With file on launch
   useEffect(() => {
@@ -192,7 +204,7 @@ export default function App() {
     })()
   }, [navigate])
 
-  const activeProjectsCount = projects.filter((p) => p.status !== 'published').length
+  const activeProjectsCount = projects.filter((p) => p.stage !== 'published' && p.stage !== 'archived' && p.status !== 'published').length
 
   return (
     <>
@@ -219,13 +231,12 @@ export default function App() {
           </div>
 
           <NavGroup label="Video Studio">
-            <NavBtn icon={Calendar} label="Planner" active={view === 'planner'} onClick={() => navigate('planner')} />
             <NavBtn
               icon={Clapperboard}
-              label="Producer"
+              label="Studio"
               badge={activeProjectsCount > 0 ? String(activeProjectsCount) : null}
-              active={view === 'producer'}
-              onClick={() => navigate('producer')}
+              active={view === 'studio'}
+              onClick={() => navigate('studio')}
             />
             <NavBtn icon={Sparkles} label="Title Lab" active={view === 'titlelab'} onClick={() => navigate('titlelab')} />
             <NavBtn icon={Scissors} label="Rough Cut" active={view === 'roughcut'} onClick={() => navigate('roughcut')} />
@@ -257,24 +268,21 @@ export default function App() {
 
         {/* Main Content Canvas */}
         <div className="relative h-full w-full min-h-0 overflow-hidden">
-          {view === 'planner' && (
-            <PlannerView
-              onOpenNewVideo={openNewVideo}
-              onJumpToProducer={jumpToProducer}
-              externalCsvDrop={plannerCsvDrop}
-              externalBriefDrop={plannerBriefDrop}
-            />
-          )}
-
-          {view === 'producer' && (
+          {view === 'studio' && (
             <ProducerView
               selectedProjectId={selectedProjectId}
               initialStepHint={stepHint}
+              studioSubView={studioSubView}
+              openCardNonce={openCardNonce}
+              returnHomeNonce={returnHomeNonce}
+              onStudioSubViewChange={setStudioSubView}
               onSelectProjectId={(pid) => { setSelectedProjectId(pid); setStepHint(null) }}
               onOpenNewVideo={openNewVideo}
               onOpenRoughcutJob={openRoughcutJob}
               onProjectsChange={setProjects}
               externalDropEvent={producerDropEvt}
+              externalCsvDrop={plannerCsvDrop}
+              externalBriefDrop={plannerBriefDrop}
             />
           )}
 
@@ -320,7 +328,7 @@ export default function App() {
         onOpenNewVideo={openNewVideo}
         onSelectProject={(pid) => jumpToProducer(pid)}
         onGenerateBrief={async () => {
-          navigate('planner')
+          navigate('studio:market_desk')
           const d = await api('POST', '/api/planner/brief/generate', {})
           if (d.error) toast.error(d.error)
           else toast.success("Scanning today's market news…")

@@ -580,6 +580,43 @@ class TestTitleLabArena(unittest.TestCase):
             self.assertIn(proj.get("stage"), pipe.VALID_STAGES)
             self.assertEqual(proj.get("checklist_total"), 7)
 
+    def test_studio_unified_cards_and_calendar_date_sync(self):
+        """Verify unified Studio Calendar/Board cards can be created on a day, rescheduled, and cleaned up."""
+        import clipcutter as cc
+
+        cc.init_db()
+        client = cc.app.test_client()
+        created = client.post(
+            "/api/pipeline/cards",
+            json={
+                "ticker": "QATEST",
+                "title": "QA Unified Studio Card",
+                "target_date": "2026-12-10",
+                "stage": "idea",
+                "tags": ["Tier 1 Core"],
+            },
+        )
+        self.assertEqual(created.status_code, 200, created.get_data(as_text=True))
+        proj = created.get_json()["project"]
+        pid = proj["id"]
+        try:
+            self.assertEqual(proj["ticker"], "QATEST")
+            self.assertEqual(proj["target_date"], "2026-12-10")
+            self.assertEqual(proj["stage"], "idea")
+            self.assertIn("Tier 1 Core", proj["tags"])
+
+            # Reschedule to another day & advance stage (as Calendar drag + Stage Tag pill do)
+            upd = client.put(
+                f"/api/pipeline/projects/{pid}",
+                json={"target_date": "2026-12-12", "stage": "scripting"},
+            )
+            self.assertEqual(upd.status_code, 200, upd.get_data(as_text=True))
+            up_proj = upd.get_json()["project"]
+            self.assertEqual(up_proj["target_date"], "2026-12-12")
+            self.assertEqual(up_proj["stage"], "scripting")
+        finally:
+            client.delete(f"/api/producer/projects/{pid}")
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

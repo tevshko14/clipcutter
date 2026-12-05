@@ -5161,6 +5161,40 @@ def api_pipeline_meta():
     })
 
 
+@app.route("/api/pipeline/cards", methods=["POST"])
+def api_pipeline_create_card():
+    """Quick-create a unified Video Card directly onto a Weekly Calendar day or Kanban stage."""
+    data = request.json or {}
+    ticker = (data.get("ticker") or "VIDEO").strip().upper()[:18]
+    title = (data.get("title") or ticker).strip()
+    stage = (data.get("stage") or "idea").strip().lower()
+    if stage not in pipe.VALID_STAGES:
+        stage = "idea"
+    target_date = (data.get("target_date") or "").strip()[:20]
+    raw_tags = data.get("tags") if isinstance(data.get("tags"), list) else []
+    clean_tags = [str(t).strip()[:32] for t in raw_tags if str(t or "").strip()]
+    pitch_text = (data.get("pitch_text") or "").strip()
+
+    cfg = load_config()
+    pdf_dark = 1 if cfg.get("producer_pdf_dark", False) else 0
+    sponsors = {
+        "fiscal": bool(cfg.get("producer_default_fiscal", True)),
+        "kalshi": bool(cfg.get("producer_default_kalshi", False)),
+        "custom": "",
+    }
+    pid = uuid.uuid4().hex[:12]
+    legacy_st = pipe.stage_to_legacy_status(stage)
+    with with_db() as conn:
+        conn.execute(
+            "INSERT INTO producer_projects (id, ticker, title, status, stage, tags_json, target_date, "
+            "pitch_text, busy, status_message, pdf_dark, sponsors_json) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, 'Created in Studio', ?, ?)",
+            (pid, ticker, title, legacy_st, stage, json.dumps(clean_tags), target_date, pitch_text, pdf_dark, json.dumps(sponsors)),
+        )
+        conn.commit()
+    return jsonify({"ok": True, "project": prod.get_project(pid)})
+
+
 @app.route("/api/pipeline/projects/<project_id>", methods=["PUT"])
 def api_pipeline_update_project(project_id):
     """Update Kanban stage, tags, target_date, or title on a Producer project (syncing Rough Cut & Planner)."""
@@ -5194,6 +5228,13 @@ def api_pipeline_update_project(project_id):
         _producer_update(project_id, **fields)
         if "tags_json" in fields and proj.get("roughcut_job_id"):
             _roughcut_update(proj["roughcut_job_id"], tags_json=fields["tags_json"])
+        if "target_date" in fields:
+            with with_db() as conn:
+                if fields["target_date"]:
+                    conn.execute("UPDATE planner_slots SET day_iso = ? WHERE producer_project_id = ?", (fields["target_date"], project_id))
+                else:
+                    conn.execute("DELETE FROM planner_slots WHERE producer_project_id = ?", (project_id,))
+                conn.commit()
 
     return jsonify({"ok": True, "project": prod.get_project(project_id)})
 

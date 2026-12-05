@@ -19,7 +19,14 @@ import { api } from '@/lib/api'
 import { cn, fmtNum } from '@/lib/utils'
 import { Button, Input, Modal, SegmentedControl, Select, StatusDot, Tag, Textarea } from '@/components/ui/primitives'
 
-export function PlannerView({ onOpenNewVideo, onJumpToProducer, externalCsvDrop, externalBriefDrop }) {
+export function PlannerView({
+  onOpenNewVideo,
+  onJumpToProducer,
+  externalCsvDrop,
+  externalBriefDrop,
+  marketDeskOnly = false,
+  onCardsChanged = null,
+}) {
   const [dash, setDash] = useState(null)
   const [brief, setBrief] = useState(null)
   const [briefs, setBriefs] = useState([])
@@ -303,16 +310,18 @@ export function PlannerView({ onOpenNewVideo, onJumpToProducer, externalCsvDrop,
 
   async function handlePinIdea(idea) {
     const dayIso = resolveRecDayIso(idea.recommended_day)
-    const d = await api('POST', '/api/planner/slots', {
-      day_iso: dayIso,
+    const d = await api('POST', '/api/pipeline/cards', {
       ticker: idea.ticker,
-      tier: idea.tier,
       title: idea.title,
-      notes: idea.pitch_seed,
+      target_date: dayIso,
+      stage: 'idea',
+      tags: idea.tier ? [idea.tier] : [],
+      pitch_text: idea.pitch_seed || '',
     })
     if (d.error) { toast.error(d.error); return }
     load(brief?.id || '', true)
-    toast.success(`Pinned ${idea.ticker} to ${d.slot.day_iso}`)
+    onCardsChanged?.()
+    toast.success(`Pinned ${idea.ticker} to Calendar (${dayIso})`)
   }
 
   async function handleStartIdea(idea) {
@@ -325,7 +334,8 @@ export function PlannerView({ onOpenNewVideo, onJumpToProducer, externalCsvDrop,
       day_iso: dayIso,
     })
     if (d.error) { toast.error(d.error); return }
-    toast.success(`Started ${idea.ticker} in Producer Studio`)
+    onCardsChanged?.()
+    toast.success(`Started ${idea.ticker} in Studio`)
     onJumpToProducer(d.project_id, 1)
   }
 
@@ -379,32 +389,57 @@ export function PlannerView({ onOpenNewVideo, onJumpToProducer, externalCsvDrop,
 
   return (
     <div className="flex h-full flex-col overflow-hidden bg-[var(--bg)]">
-      {/* Top Bar (52px Hairline) */}
-      <header className="flex h-[52px] shrink-0 items-center justify-between gap-4 border-b border-[var(--border)] px-6 bg-[var(--surface)]">
-        <div className="flex items-center gap-2 min-w-0">
-          <h1 className="text-[14px] font-semibold tracking-[-0.015em] text-[var(--ink)]">Channel Planner</h1>
-          <span className="text-[var(--ink-muted)] text-[13px]">/</span>
-          <span className="text-[13px] text-[var(--ink-secondary)] tabular-nums truncate">{dash.week_label}</span>
+      {/* Top Bar (Full header in standalone mode, compact Market Desk bar when embedded in Studio) */}
+      {marketDeskOnly ? (
+        <div className="flex shrink-0 items-center justify-between gap-3 border-b border-[var(--border)] px-5 py-2.5 bg-[var(--surface)]/80 flex-wrap">
+          <div className="flex items-center gap-2 min-w-0">
+            <span className="text-[12.5px] font-semibold text-[var(--ink)]">Market Desk &amp; Channel Scorecard</span>
+            <span className="text-[11.5px] text-[var(--ink-muted)] hidden sm:inline">
+              · Pin any scored idea straight onto your Studio Calendar &amp; Board
+            </span>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            <Button variant="ghost" size="xs" onClick={handlePickCsv} title="Import YouTube Studio CSV">
+              <RefreshCw className="h-3 w-3" />
+              Update CSV
+            </Button>
+            <Button variant="secondary" size="xs" onClick={() => setImportOpen(true)}>
+              <Upload className="h-3 w-3" />
+              Import Brief
+            </Button>
+            <Button variant="primary" size="xs" onClick={handleGenerateBrief} disabled={isGen}>
+              {isGen ? <Loader2 className="h-3 w-3 animate-spin" /> : <Sparkles className="h-3 w-3" />}
+              {isGen ? 'Scanning…' : "Today's Brief"}
+            </Button>
+          </div>
         </div>
-        <div className="flex items-center gap-2 shrink-0">
-          <Button variant="ghost" size="sm" onClick={handlePickCsv} title="Import YouTube Studio CSV">
-            <RefreshCw className="h-3.5 w-3.5" />
-            Update CSV
-          </Button>
-          <Button variant="secondary" size="sm" onClick={() => setImportOpen(true)}>
-            <Upload className="h-3.5 w-3.5" />
-            Import Brief
-          </Button>
-          <Button variant="secondary" size="sm" onClick={handleGenerateBrief} disabled={isGen}>
-            {isGen ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Sparkles className="h-3.5 w-3.5" />}
-            {isGen ? 'Scanning…' : "Today's Brief"}
-          </Button>
-          <Button variant="primary" size="sm" onClick={() => onOpenNewVideo('pitch')}>
-            <Plus className="h-3.5 w-3.5" />
-            New Video
-          </Button>
-        </div>
-      </header>
+      ) : (
+        <header className="flex h-[52px] shrink-0 items-center justify-between gap-4 border-b border-[var(--border)] px-6 bg-[var(--surface)]">
+          <div className="flex items-center gap-2 min-w-0">
+            <h1 className="text-[14px] font-semibold tracking-[-0.015em] text-[var(--ink)]">Channel Planner</h1>
+            <span className="text-[var(--ink-muted)] text-[13px]">/</span>
+            <span className="text-[13px] text-[var(--ink-secondary)] tabular-nums truncate">{dash.week_label}</span>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            <Button variant="ghost" size="sm" onClick={handlePickCsv} title="Import YouTube Studio CSV">
+              <RefreshCw className="h-3.5 w-3.5" />
+              Update CSV
+            </Button>
+            <Button variant="secondary" size="sm" onClick={() => setImportOpen(true)}>
+              <Upload className="h-3.5 w-3.5" />
+              Import Brief
+            </Button>
+            <Button variant="secondary" size="sm" onClick={handleGenerateBrief} disabled={isGen}>
+              {isGen ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Sparkles className="h-3.5 w-3.5" />}
+              {isGen ? 'Scanning…' : "Today's Brief"}
+            </Button>
+            <Button variant="primary" size="sm" onClick={() => onOpenNewVideo('pitch')}>
+              <Plus className="h-3.5 w-3.5" />
+              New Video
+            </Button>
+          </div>
+        </header>
+      )}
 
       {/* Live Status Strip when Generating or Error */}
       {(isGen || brief?.status === 'error') && (
@@ -459,7 +494,8 @@ export function PlannerView({ onOpenNewVideo, onJumpToProducer, externalCsvDrop,
           />
         </section>
 
-        {/* Compact Week Navigation + 7-Day Full-Bleed Calendar */}
+        {/* Compact Week Navigation + 7-Day Full-Bleed Calendar (Hidden in Studio Market Desk mode) */}
+        {!marketDeskOnly && (
         <section className="border-b border-[var(--border)] bg-[var(--bg)]">
           <div className="flex items-center justify-between px-6 py-2.5 border-b border-[var(--border)]">
             <div className="flex items-center gap-3 text-[12px]">
@@ -605,6 +641,7 @@ export function PlannerView({ onOpenNewVideo, onJumpToProducer, externalCsvDrop,
             })}
           </div>
         </section>
+        )}
 
         {/* Bottom Workspace: Clean Underline Tabs */}
         <section className="bg-[var(--surface)] min-h-[380px]">

@@ -49,6 +49,7 @@ export function stageDisplayLabel(stage) {
 export function KanbanBoard({
   projects = [],
   unlinkedRoughcuts = [],
+  embeddedInStudio = false,
   onOpenCard,
   onChangeStage,
   onDeleteProject,
@@ -247,18 +248,33 @@ export function KanbanBoard({
   return (
     <div className="flex h-full flex-col overflow-hidden bg-[var(--bg)]">
       {/* Top Board Toolbar */}
-      <header className="flex shrink-0 items-center justify-between gap-3 border-b border-[var(--border)] bg-[var(--surface)] px-5 py-3 flex-wrap">
-        <div className="flex items-center gap-3 flex-wrap">
-          <div>
-            <div className="flex items-center gap-2">
-              <h1 className="text-[15px] font-semibold tracking-[-0.015em] text-[var(--ink)]">Video Production Board</h1>
+      <header
+        className={cn(
+          'flex shrink-0 items-center justify-between gap-3 border-b border-[var(--border)] px-5 flex-wrap',
+          embeddedInStudio ? 'bg-[var(--surface)]/75 py-2.5' : 'bg-[var(--surface)] py-3'
+        )}
+      >
+        <div className="flex items-center gap-2.5 flex-wrap">
+          {embeddedInStudio ? (
+            <>
               <Tag tone="ok">{activeCount} Active</Tag>
               <Tag tone="default">{closedProjects.length} Published / Archived</Tag>
+              <span className="hidden md:inline text-[11.5px] text-[var(--ink-muted)]">
+                Drag cards between stages or click any card to upload ChatGPT docs/folders or generate inside ClipCutter
+              </span>
+            </>
+          ) : (
+            <div>
+              <div className="flex items-center gap-2">
+                <h1 className="text-[15px] font-semibold tracking-[-0.015em] text-[var(--ink)]">Video Production Board</h1>
+                <Tag tone="ok">{activeCount} Active</Tag>
+                <Tag tone="default">{closedProjects.length} Published / Archived</Tag>
+              </div>
+              <p className="text-[11.5px] text-[var(--ink-secondary)]">
+                Drag cards across stages or open any card to upload ChatGPT docs/folders or generate inside ClipCutter.
+              </p>
             </div>
-            <p className="text-[11.5px] text-[var(--ink-secondary)]">
-              Drag cards across stages or open any card to upload ChatGPT docs/folders or generate inside ClipCutter.
-            </p>
-          </div>
+          )}
         </div>
 
         <div className="flex items-center gap-2 flex-wrap">
@@ -288,15 +304,19 @@ export function KanbanBoard({
           <Button variant="ghost" size="xs" onClick={onSwitchToSplit} title="Switch to classic Split List view">
             Split View
           </Button>
-          <Button variant="ghost" size="icon-xs" onClick={() => onOpenFolder?.('')} title="Open Production Folder">
-            <FolderOpen className="h-3.5 w-3.5" />
-          </Button>
-          <Button variant="ghost" size="icon-xs" onClick={() => onSyncDisk?.()} title="Sync Production Folder">
-            <RefreshCw className="h-3.5 w-3.5" />
-          </Button>
-          <Button variant="primary" size="xs" onClick={() => onOpenNewVideo?.('pitch')}>
-            <Plus className="h-3.5 w-3.5" /> New Video
-          </Button>
+          {!embeddedInStudio && (
+            <>
+              <Button variant="ghost" size="icon-xs" onClick={() => onOpenFolder?.('')} title="Open Production Folder">
+                <FolderOpen className="h-3.5 w-3.5" />
+              </Button>
+              <Button variant="ghost" size="icon-xs" onClick={() => onSyncDisk?.()} title="Sync Production Folder">
+                <RefreshCw className="h-3.5 w-3.5" />
+              </Button>
+              <Button variant="primary" size="xs" onClick={() => onOpenNewVideo?.('pitch')}>
+                <Plus className="h-3.5 w-3.5" /> New Video
+              </Button>
+            </>
+          )}
         </div>
       </header>
 
