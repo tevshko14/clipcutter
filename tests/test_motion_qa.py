@@ -320,6 +320,23 @@ class TestStorageAndHevcAlpha(unittest.TestCase):
             self.assertEqual(tl_alpha, 0, f"Top-left corner should be transparent (alpha=0), got {tl_alpha}")
             self.assertGreater(max_alpha, 200, f"Overlay card should have opaque pixels (>200), got {max_alpha}")
 
+    def test_option1_sfx_assets_and_no_whoosh_regression(self):
+        """Verify Option 1 Tactile Micro-Tick & Whisper Pop SFX are wired with zero whoosh regression."""
+        import re
+        tsx = (ROOT / "motion_engine/src/DynamicMotionClip.tsx").read_text(encoding="utf-8")
+        self.assertNotIn("whoosh_soft.wav", tsx, "Disruptive whoosh_soft.wav must not be re-introduced")
+        self.assertIn("sfx/tactile_tick.wav", tsx)
+        self.assertIn("sfx/whisper_pop.wav", tsx)
+        refs = sorted(set(re.findall(r"sfx/[a-zA-Z0-9_\-]+\.wav", tsx)))
+        self.assertGreaterEqual(len(refs), 3)
+        for ref in refs:
+            p = ROOT / "motion_engine/public" / ref
+            self.assertTrue(p.is_file() and p.stat().st_size > 1000, f"Missing SFX asset: {p}")
+        # Ensure all SFX volumes stay subtle (<= 0.30) so dialogue is never masked
+        vols = [float(v) for v in re.findall(r"(?:vol:\s*|volume=\{)([0-9.]+)", tsx)]
+        self.assertTrue(vols, "Expected SFX volume declarations")
+        self.assertLessEqual(max(vols), 0.30, f"SFX volume too loud (>0.30): {vols}")
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
