@@ -213,6 +213,8 @@ def init_db():
         "ALTER TABLE roughcut_jobs ADD COLUMN visuals_json TEXT DEFAULT ''",
         "ALTER TABLE roughcut_jobs ADD COLUMN prevet_json TEXT DEFAULT ''",
         "ALTER TABLE roughcut_jobs ADD COLUMN motion_json TEXT DEFAULT ''",
+        "ALTER TABLE roughcut_jobs ADD COLUMN stage TEXT DEFAULT ''",
+        "ALTER TABLE roughcut_jobs ADD COLUMN tags_json TEXT DEFAULT '[]'",
     ]:
         try:
             conn.execute(rc_mig)
@@ -308,11 +310,15 @@ def init_db():
     """)
     conn.commit()
 
-    # Migrations for Producer Studio (Thumbnail Lab & Voice Calibration)
+    # Migrations for Producer Studio (Thumbnail Lab, Voice Calibration & Unified Kanban Pipeline)
     for prod_mig in [
         "ALTER TABLE producer_projects ADD COLUMN thumbnail_path TEXT DEFAULT ''",
         "ALTER TABLE producer_projects ADD COLUMN thumbnail_audit_json TEXT DEFAULT '{}'",
         "ALTER TABLE producer_projects ADD COLUMN voice_calibration_json TEXT DEFAULT '{}'",
+        "ALTER TABLE producer_projects ADD COLUMN stage TEXT DEFAULT ''",
+        "ALTER TABLE producer_projects ADD COLUMN tags_json TEXT DEFAULT '[]'",
+        "ALTER TABLE producer_projects ADD COLUMN checklist_json TEXT DEFAULT '{}'",
+        "ALTER TABLE producer_projects ADD COLUMN target_date TEXT DEFAULT ''",
     ]:
         try:
             conn.execute(prod_mig)

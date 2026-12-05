@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useCallback } from 'react'
 import {
+  Archive,
   Award,
   Check,
   ChevronDown,
@@ -60,6 +61,7 @@ export function TitleLabView({
   const [sourceLabel, setSourceLabel] = useState('')
   const [showScript, setShowScript] = useState(false)
   const [pickerTab, setPickerTab] = useState('roughcut') // 'roughcut' | 'producer'
+  const [stageFilter, setStageFilter] = useState('active') // 'active' (default hides Published/Archived) | 'published' | 'archived' | 'all'
   const [activeRoughcutId, setActiveRoughcutId] = useState('')
   const [loadingSourceId, setLoadingSourceId] = useState('')
   const [promptPreview, setPromptPreview] = useState('')
@@ -175,6 +177,18 @@ export function TitleLabView({
     }, 200)
     return () => clearTimeout(t)
   }, [customTitle, ticker])
+
+  async function handleUpdateVideoStage(kind, id, nextStage) {
+    try {
+      const url = kind === 'roughcut' ? `/api/roughcut/jobs/${id}/stage` : `/api/pipeline/projects/${id}`
+      const d = await api('PUT', url, { stage: nextStage })
+      if (d.error) { toast.error(d.error); return }
+      toast.success(`Marked as ${nextStage.replace(/_/g, ' ')}`)
+      loadStatus()
+    } catch (e) {
+      toast.error(String(e))
+    }
+  }
 
   async function handleLoadSource(kind, id) {
     if (!id) return
@@ -631,15 +645,46 @@ export function TitleLabView({
           </div>
         )}
 
-        {/* Recent Videos Card Selector (Standalone Mode — Defaults to Rough Cut Videos!) */}
-        {!embedded && (roughcutJobs.length > 0 || projects.length > 0) && (
+        {/* Recent Videos Card Selector (Standalone Mode — Auto-Hides Published/Archived by Default!) */}
+        {!embedded && (roughcutJobs.length > 0 || projects.length > 0) && (() => {
+          const matchesStage = (st) => {
+            const s = (st || 'editing').toLowerCase()
+            if (stageFilter === 'all') return true
+            if (stageFilter === 'published') return s === 'published'
+            if (stageFilter === 'archived') return s === 'archived'
+            return s !== 'published' && s !== 'archived'
+          }
+          const visRoughcuts = roughcutJobs.filter((j) => matchesStage(j.stage))
+          const visProjects = projects.filter((p) => matchesStage(p.stage || p.status))
+          const activeRcCount = roughcutJobs.filter((j) => j.stage !== 'published' && j.stage !== 'archived').length
+          const pubRcCount = roughcutJobs.filter((j) => j.stage === 'published').length
+          const archRcCount = roughcutJobs.filter((j) => j.stage === 'archived').length
+          return (
           <div className="rounded-[12px] border border-[var(--border)] bg-[var(--surface)] p-4 space-y-3">
             <div className="flex items-center justify-between gap-3 flex-wrap">
-              <div className="flex items-center gap-2">
-                <span className="text-[12.5px] font-semibold text-[var(--ink)]">Select a Recent Video</span>
-                <span className="text-[11.5px] text-[var(--ink-muted)]">
-                  Click any video to auto-load its ticker, spoken hook, edited script &amp; channel analytics
-                </span>
+              <div className="flex items-center gap-2 flex-wrap">
+                <span className="text-[12.5px] font-semibold text-[var(--ink)]">Select a Video</span>
+                {/* Stage Filter Pills */}
+                <div className="inline-flex rounded-[7px] border border-[var(--border)] bg-[var(--surface-subtle)] p-0.5 text-[11px]">
+                  {[
+                    ['active', `Active (${activeRcCount})`],
+                    ['published', `Published (${pubRcCount})`],
+                    ['archived', `Archived (${archRcCount})`],
+                    ['all', 'All'],
+                  ].map(([k, lbl]) => (
+                    <button
+                      key={k}
+                      type="button"
+                      onClick={() => setStageFilter(k)}
+                      className={cn(
+                        'px-2 py-0.5 rounded-[5px] cursor-pointer transition-colors',
+                        stageFilter === k ? 'bg-[var(--surface)] text-[var(--ink)] font-medium shadow-2xs' : 'text-[var(--ink-muted)] hover:text-[var(--ink)]'
+                      )}
+                    >
+                      {lbl}
+                    </button>
+                  ))}
+                </div>
               </div>
               <div className="inline-flex rounded-[8px] border border-[var(--border)] bg-[var(--surface-subtle)] p-0.5 text-[11.5px]">
                 <button
@@ -651,7 +696,7 @@ export function TitleLabView({
                   )}
                 >
                   <Scissors className="h-3 w-3" />
-                  Rough Cut ({roughcutJobs.length})
+                  Rough Cut ({visRoughcuts.length})
                 </button>
                 <button
                   type="button"
@@ -662,47 +707,66 @@ export function TitleLabView({
                   )}
                 >
                   <Clapperboard className="h-3 w-3" />
-                  Producer ({projects.length})
+                  Producer ({visProjects.length})
                 </button>
               </div>
             </div>
 
             {pickerTab === 'roughcut' ? (
-              roughcutJobs.length > 0 ? (
+              visRoughcuts.length > 0 ? (
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-2.5">
-                  {roughcutJobs.map((j) => {
+                  {visRoughcuts.map((j) => {
                     const isSelected = activeRoughcutId === j.id
                     const isLoading = loadingSourceId === j.id
                     return (
-                      <button
+                      <div
                         key={j.id}
-                        type="button"
+                        role="button"
+                        tabIndex={0}
                         onClick={() => handleLoadSource('roughcut', j.id)}
+                        onKeyDown={(e) => { if (e.key === 'Enter') handleLoadSource('roughcut', j.id) }}
                         className={cn(
-                          'text-left rounded-[9px] border p-3 space-y-1.5 cursor-pointer transition-all',
+                          'group text-left rounded-[9px] border p-3 space-y-1.5 cursor-pointer transition-all',
                           isSelected
                             ? 'border-[var(--ink)] bg-[var(--surface-active)] ring-1 ring-[var(--ink)]/25'
                             : 'border-[var(--border)] bg-[var(--surface-subtle)] hover:bg-[var(--surface-hover)] hover:border-[var(--border-strong)]'
                         )}
                       >
-                        <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center justify-between gap-1.5">
                           <div className="flex items-center gap-1.5 min-w-0">
                             <Tag tone={j.strategy_code === 'hide_ticker_wrapper' ? 'danger' : j.strategy_code === 'solo_ticker' ? 'ok' : 'warn'}>
                               {j.ticker || 'MACRO'}
                             </Tag>
+                            <span className="font-mono-ui text-[10px] uppercase px-1 py-0.5 rounded bg-[var(--surface)] border border-[var(--border)] text-[var(--ink-muted)]">
+                              {(j.stage || 'editing').replace(/_/g, ' ')}
+                            </span>
                             {j.runtime_min > 0 && (
                               <span className="font-mono-ui text-[10.5px] text-[var(--ink-muted)]">{j.runtime_min}m</span>
                             )}
                           </div>
-                          {isLoading ? (
-                            <Loader2 className="h-3.5 w-3.5 animate-spin text-[var(--ink-muted)] shrink-0" />
-                          ) : isSelected ? (
-                            <Check className="h-3.5 w-3.5 text-emerald-500 shrink-0" />
-                          ) : (
-                            <span className="font-mono-ui text-[10px] text-[var(--ink-muted)] shrink-0">
-                              {(j.created_at || '').slice(5, 10)}
-                            </span>
-                          )}
+                          <div className="flex items-center gap-1 shrink-0" onClick={(e) => e.stopPropagation()}>
+                            {j.stage !== 'published' && (
+                              <button
+                                type="button"
+                                onClick={() => handleUpdateVideoStage('roughcut', j.id, 'published')}
+                                title="Mark Published (hide from active Title Lab)"
+                                className="h-5 w-5 inline-flex items-center justify-center rounded hover:bg-emerald-500/15 text-[var(--ink-muted)] hover:text-emerald-500 cursor-pointer"
+                              >
+                                <Check className="h-3 w-3" />
+                              </button>
+                            )}
+                            {j.stage !== 'archived' && (
+                              <button
+                                type="button"
+                                onClick={() => handleUpdateVideoStage('roughcut', j.id, 'archived')}
+                                title="Archive (hide old/test recording)"
+                                className="h-5 w-5 inline-flex items-center justify-center rounded hover:bg-[var(--surface-hover)] text-[var(--ink-muted)] hover:text-amber-500 cursor-pointer"
+                              >
+                                <Archive className="h-3 w-3" />
+                              </button>
+                            )}
+                            {isLoading && <Loader2 className="h-3.5 w-3.5 animate-spin text-[var(--ink-muted)]" />}
+                          </div>
                         </div>
                         <div className="text-[12.5px] font-medium text-[var(--ink)] truncate" title={j.filename}>
                           {j.filename}
@@ -712,50 +776,79 @@ export function TitleLabView({
                             “{j.hook_preview}”
                           </div>
                         )}
-                      </button>
+                      </div>
                     )
                   })}
                 </div>
               ) : (
-                <div className="text-[12px] text-[var(--ink-muted)] py-2">No edited Rough Cut videos yet—run a video through Rough Cut or type a topic below.</div>
+                <div className="text-[12px] text-[var(--ink-muted)] py-2 flex items-center justify-between gap-2 flex-wrap">
+                  <span>
+                    {stageFilter === 'active'
+                      ? 'All Rough Cut videos are Published or Archived! Type a fresh video topic below or switch filter to Published.'
+                      : `No ${stageFilter} Rough Cut videos found.`}
+                  </span>
+                  {stageFilter === 'active' && pubRcCount > 0 && (
+                    <Button variant="ghost" size="xs" onClick={() => setStageFilter('published')}>View Published ({pubRcCount})</Button>
+                  )}
+                </div>
               )
             ) : (
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-2.5">
-                {projects.map((p) => {
-                  const isSelected = activeProjectId === p.id && !activeRoughcutId
-                  const isLoading = loadingSourceId === p.id
-                  return (
-                    <button
-                      key={p.id}
-                      type="button"
-                      onClick={() => handleLoadSource('project', p.id)}
-                      className={cn(
-                        'text-left rounded-[9px] border p-3 space-y-1.5 cursor-pointer transition-all',
-                        isSelected
-                          ? 'border-[var(--ink)] bg-[var(--surface-active)] ring-1 ring-[var(--ink)]/25'
-                          : 'border-[var(--border)] bg-[var(--surface-subtle)] hover:bg-[var(--surface-hover)] hover:border-[var(--border-strong)]'
-                      )}
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <Tag tone="info">{p.ticker || 'VIDEO'}</Tag>
-                        {isLoading ? (
-                          <Loader2 className="h-3.5 w-3.5 animate-spin text-[var(--ink-muted)]" />
-                        ) : isSelected ? (
-                          <Check className="h-3.5 w-3.5 text-emerald-500" />
-                        ) : (
-                          <span className="font-mono-ui text-[10px] text-[var(--ink-muted)]">{p.status}</span>
+              visProjects.length > 0 ? (
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-2.5">
+                  {visProjects.map((p) => {
+                    const isSelected = activeProjectId === p.id && !activeRoughcutId
+                    const isLoading = loadingSourceId === p.id
+                    return (
+                      <div
+                        key={p.id}
+                        role="button"
+                        tabIndex={0}
+                        onClick={() => handleLoadSource('project', p.id)}
+                        onKeyDown={(e) => { if (e.key === 'Enter') handleLoadSource('project', p.id) }}
+                        className={cn(
+                          'text-left rounded-[9px] border p-3 space-y-1.5 cursor-pointer transition-all',
+                          isSelected
+                            ? 'border-[var(--ink)] bg-[var(--surface-active)] ring-1 ring-[var(--ink)]/25'
+                            : 'border-[var(--border)] bg-[var(--surface-subtle)] hover:bg-[var(--surface-hover)] hover:border-[var(--border-strong)]'
                         )}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="flex items-center gap-1.5">
+                            <Tag tone="info">{p.ticker || 'VIDEO'}</Tag>
+                            <span className="font-mono-ui text-[10px] uppercase text-[var(--ink-muted)]">
+                              {(p.stage || p.status || 'idea').replace(/_/g, ' ')}
+                            </span>
+                          </div>
+                          <div className="flex items-center gap-1" onClick={(e) => e.stopPropagation()}>
+                            {p.stage !== 'published' && (
+                              <button
+                                type="button"
+                                onClick={() => handleUpdateVideoStage('project', p.id, 'published')}
+                                title="Mark Published"
+                                className="h-5 w-5 inline-flex items-center justify-center rounded hover:bg-emerald-500/15 text-[var(--ink-muted)] hover:text-emerald-500 cursor-pointer"
+                              >
+                                <Check className="h-3 w-3" />
+                              </button>
+                            )}
+                            {isLoading && <Loader2 className="h-3.5 w-3.5 animate-spin text-[var(--ink-muted)]" />}
+                          </div>
+                        </div>
+                        <div className="text-[12.5px] font-medium text-[var(--ink)] line-clamp-2 leading-snug">
+                          {p.title || p.ticker || 'Untitled Video'}
+                        </div>
                       </div>
-                      <div className="text-[12.5px] font-medium text-[var(--ink)] line-clamp-2 leading-snug">
-                        {p.title || p.ticker || 'Untitled Video'}
-                      </div>
-                    </button>
-                  )
-                })}
-              </div>
+                    )
+                  })}
+                </div>
+              ) : (
+                <div className="text-[12px] text-[var(--ink-muted)] py-2">
+                  No {stageFilter === 'active' ? 'active' : stageFilter} Producer cards right now.
+                </div>
+              )
             )}
           </div>
-        )}
+          )
+        })()}
 
         {/* Video Input & Live Channel Analytics Triage Panel */}
         <div className="rounded-[12px] border border-[var(--border)] bg-[var(--surface)] p-4 space-y-3.5">

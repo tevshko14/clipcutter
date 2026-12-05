@@ -1,0 +1,421 @@
+import React, { useState, useRef, useMemo } from 'react'
+import {
+  Archive,
+  Check,
+  CheckCircle2,
+  FolderOpen,
+  HardDrive,
+  Plus,
+  RefreshCw,
+  Scissors,
+  Search,
+  Sparkles,
+  Tag as TagIcon,
+  Trash2,
+} from 'lucide-react'
+import { cn } from '@/lib/utils'
+import { Button, Input, Select, Tag } from '@/components/ui/primitives'
+
+export const KANBAN_ACTIVE_STAGES = [
+  { id: 'idea', label: '1. Idea', accent: 'bg-amber-500' },
+  { id: 'scripting', label: '2. Scripting', accent: 'bg-sky-500' },
+  { id: 'ready_to_record', label: '3. Ready to Record', accent: 'bg-emerald-500' },
+  { id: 'editing', label: '4. Editing', accent: 'bg-violet-500' },
+  { id: 'packaging', label: '5. Packaging', accent: 'bg-amber-400' },
+]
+
+export const ALL_STAGE_OPTIONS = [
+  { id: 'idea', label: '1. Idea' },
+  { id: 'scripting', label: '2. Scripting' },
+  { id: 'ready_to_record', label: '3. Ready to Record' },
+  { id: 'editing', label: '4. Editing' },
+  { id: 'packaging', label: '5. Packaging' },
+  { id: 'published', label: '6. Published' },
+  { id: 'archived', label: 'Archived' },
+]
+
+export function stageBadgeTone(stage) {
+  if (stage === 'published' || stage === 'ready_to_record') return 'ok'
+  if (stage === 'editing' || stage === 'scripting') return 'info'
+  if (stage === 'packaging' || stage === 'idea') return 'warn'
+  return 'default'
+}
+
+export function stageDisplayLabel(stage) {
+  const f = ALL_STAGE_OPTIONS.find((s) => s.id === stage)
+  return f ? f.label : stage || 'Idea'
+}
+
+export function KanbanBoard({
+  projects = [],
+  unlinkedRoughcuts = [],
+  onOpenCard,
+  onChangeStage,
+  onDeleteProject,
+  onOpenNewVideo,
+  onSyncDisk,
+  onOpenFolder,
+  onPromoteRoughcut,
+  onRoughcutStage,
+  onFreeCache,
+  onSwitchToSplit,
+}) {
+  const [query, setQuery] = useState('')
+  const [tagFilter, setTagFilter] = useState('')
+  const [showClosed, setShowClosed] = useState(false)
+
+  // WKWebView-safe pointer drag-and-drop between Kanban columns
+  const [dragState, setDragState] = useState(null) // { proj, x, y }
+  const [dropStage, setDropStage] = useState('')
+  const pendingRef = useRef(null)
+  const activeRef = useRef(null)
+  const justDraggedRef = useRef(false)
+
+  const allTags = useMemo(() => {
+    const s = new Set()
+    projects.forEach((p) => (p.tags || []).forEach((t) => s.add(t)))
+    return Array.from(s).sort()
+  }, [projects])
+
+  const filteredProjects = useMemo(() => {
+    const q = query.trim().toLowerCase()
+    return projects.filter((p) => {
+      if (tagFilter && !(p.tags || []).includes(tagFilter)) return false
+      if (q) {
+        const hay = `${p.ticker || ''} ${p.title || ''} ${(p.tags || []).join(' ')}`.toLowerCase()
+        if (!hay.includes(q)) return false
+      }
+      return true
+    })
+  }, [projects, query, tagFilter])
+
+  const closedProjects = useMemo(
+    () => filteredProjects.filter((p) => p.stage === 'published' || p.stage === 'archived'),
+    [filteredProjects]
+  )
+  const activeCount = filteredProjects.length - closedProjects.length
+
+  function startPointerDrag(e, proj) {
+    if (e.button !== 0) return
+    if (e.target.closest('button, select, input, a')) return
+    pendingRef.current = { proj, startX: e.clientX, startY: e.clientY }
+
+    const onMove = (mv) => {
+      if (!activeRef.current && pendingRef.current) {
+        const dx = mv.clientX - pendingRef.current.startX
+        const dy = mv.clientY - pendingRef.current.startY
+        if (Math.hypot(dx, dy) < 6) return
+        activeRef.current = pendingRef.current.proj
+        justDraggedRef.current = true
+      }
+      if (activeRef.current) {
+        setDragState({ proj: activeRef.current, x: mv.clientX, y: mv.clientY })
+        const el = document.elementFromPoint(mv.clientX, mv.clientY)
+        const col = el?.closest?.('[data-kanban-stage]')
+        setDropStage(col ? col.getAttribute('data-kanban-stage') : '')
+      }
+    }
+
+    const onUp = (up) => {
+      window.removeEventListener('pointermove', onMove)
+      window.removeEventListener('pointerup', onUp)
+      window.removeEventListener('pointercancel', onUp)
+      const dragged = activeRef.current
+      pendingRef.current = null
+      activeRef.current = null
+      setDragState(null)
+      if (dragged) {
+        const el = document.elementFromPoint(up.clientX, up.clientY)
+        const col = el?.closest?.('[data-kanban-stage]')
+        const target = col ? col.getAttribute('data-kanban-stage') : ''
+        setDropStage('')
+        if (target && target !== dragged.stage) {
+          onChangeStage?.(dragged.id, target)
+        }
+        setTimeout(() => { justDraggedRef.current = false }, 80)
+      }
+    }
+
+    window.addEventListener('pointermove', onMove)
+    window.addEventListener('pointerup', onUp)
+    window.addEventListener('pointercancel', onUp)
+  }
+
+  function renderCard(p) {
+    const done = p.checklist_done || 0
+    const tot = p.checklist_total || 7
+    const pct = Math.round((done / Math.max(1, tot)) * 100)
+    const isClosed = p.stage === 'published' || p.stage === 'archived'
+    const hasBigCache = isClosed && (p.cache_bytes || 0) > 250 * 1024 * 1024
+
+    return (
+      <div
+        key={p.id}
+        onPointerDown={(e) => startPointerDrag(e, p)}
+        onClick={() => { if (!justDraggedRef.current) onOpenCard?.(p.id) }}
+        className={cn(
+          'group rounded-[10px] border border-[var(--border)] bg-[var(--surface)] p-3 space-y-2.5 cursor-pointer select-none transition-all hover:border-[var(--border-strong)] hover:shadow-xs',
+          dragState?.proj?.id === p.id && 'opacity-45'
+        )}
+      >
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-1.5 min-w-0">
+            <span className="font-mono-ui text-[10.5px] font-semibold px-1.5 py-0.5 rounded bg-[var(--surface-subtle)] border border-[var(--border)] text-[var(--ink)]">
+              {p.ticker || 'VIDEO'}
+            </span>
+            {p.target_date && (
+              <span className="font-mono-ui text-[10px] text-[var(--ink-muted)]">{p.target_date.slice(5)}</span>
+            )}
+          </div>
+          <div className="flex items-center gap-1">
+            <select
+              value={p.stage || 'idea'}
+              onChange={(e) => { e.stopPropagation(); onChangeStage?.(p.id, e.target.value) }}
+              onClick={(e) => e.stopPropagation()}
+              className="h-5 rounded border border-[var(--border)] bg-[var(--surface-subtle)] px-1 text-[10px] text-[var(--ink-secondary)] cursor-pointer focus:outline-none"
+              title="Move stage"
+            >
+              {ALL_STAGE_OPTIONS.map((o) => (
+                <option key={o.id} value={o.id}>{o.label}</option>
+              ))}
+            </select>
+            <button
+              type="button"
+              onClick={(e) => { e.stopPropagation(); onDeleteProject?.(p.id) }}
+              title="Remove card"
+              className="opacity-0 group-hover:opacity-100 h-5 w-5 inline-flex items-center justify-center rounded hover:bg-[var(--surface-hover)] text-[var(--ink-muted)] hover:text-rose-500 cursor-pointer transition-opacity"
+            >
+              <Trash2 className="h-3 w-3" />
+            </button>
+          </div>
+        </div>
+
+        <div className="text-[12.5px] font-medium text-[var(--ink)] leading-snug line-clamp-2">
+          {p.title || p.ticker || 'Untitled Video'}
+        </div>
+
+        {/* Checklist Progress Bar */}
+        <div className="space-y-1">
+          <div className="flex items-center justify-between text-[10px] font-mono-ui text-[var(--ink-muted)]">
+            <span>Checklist {done}/{tot}</span>
+            <span>{pct}%</span>
+          </div>
+          <div className="h-1.5 w-full rounded-full bg-[var(--surface-subtle)] overflow-hidden">
+            <div
+              className={cn('h-full rounded-full transition-all', pct >= 100 ? 'bg-emerald-500' : 'bg-amber-500')}
+              style={{ width: `${pct}%` }}
+            />
+          </div>
+        </div>
+
+        {/* Tags & Quick Metadata */}
+        {((p.tags || []).length > 0 || p.script_stats?.word_count || p.visuals_summary?.rendered_count) && (
+          <div className="flex flex-wrap gap-1 pt-0.5">
+            {(p.tags || []).slice(0, 3).map((t) => (
+              <span key={t} className="text-[10px] px-1.5 py-0.5 rounded bg-[var(--surface-subtle)] border border-[var(--border)] text-[var(--ink-secondary)]">
+                {t}
+              </span>
+            ))}
+            {p.script_stats?.word_count ? (
+              <span className="font-mono-ui text-[10px] text-[var(--ink-muted)] px-1 py-0.5">{p.script_stats.word_count}w</span>
+            ) : null}
+            {p.visuals_summary?.rendered_count ? (
+              <span className="font-mono-ui text-[10px] text-[var(--ink-muted)] px-1 py-0.5">{p.visuals_summary.rendered_count} slides</span>
+            ) : null}
+          </div>
+        )}
+
+        {/* Post-Publish Manual Disk Space Cleanup Hint */}
+        {hasBigCache && p.roughcut_job_id && (
+          <div className="pt-1.5 border-t border-[var(--border)] flex items-center justify-between gap-2">
+            <span className="font-mono-ui text-[10px] text-[var(--ink-muted)] flex items-center gap-1">
+              <HardDrive className="h-3 w-3" /> {p.cache_label} cache
+            </span>
+            <Button
+              variant="secondary"
+              size="xs"
+              onClick={(e) => { e.stopPropagation(); onFreeCache?.(p.roughcut_job_id, p.cache_label) }}
+            >
+              Free {p.cache_label}
+            </Button>
+          </div>
+        )}
+      </div>
+    )
+  }
+
+  return (
+    <div className="flex h-full flex-col overflow-hidden bg-[var(--bg)]">
+      {/* Top Board Toolbar */}
+      <header className="flex shrink-0 items-center justify-between gap-3 border-b border-[var(--border)] bg-[var(--surface)] px-5 py-3 flex-wrap">
+        <div className="flex items-center gap-3 flex-wrap">
+          <div>
+            <div className="flex items-center gap-2">
+              <h1 className="text-[15px] font-semibold tracking-[-0.015em] text-[var(--ink)]">Video Production Board</h1>
+              <Tag tone="ok">{activeCount} Active</Tag>
+              <Tag tone="default">{closedProjects.length} Published / Archived</Tag>
+            </div>
+            <p className="text-[11.5px] text-[var(--ink-secondary)]">
+              Drag cards across stages or open any card to upload ChatGPT docs/folders or generate inside ClipCutter.
+            </p>
+          </div>
+        </div>
+
+        <div className="flex items-center gap-2 flex-wrap">
+          <div className="relative">
+            <Search className="h-3.5 w-3.5 text-[var(--ink-muted)] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <Input
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="Filter ticker, title, tag…"
+              className="h-7 pl-8 text-[12px] w-[180px]"
+            />
+          </div>
+          {allTags.length > 0 && (
+            <Select
+              value={tagFilter}
+              onChange={(e) => setTagFilter(e.target.value)}
+              className="h-7 text-[11.5px]"
+            >
+              <option value="">All Tags</option>
+              {allTags.map((t) => <option key={t} value={t}>#{t}</option>)}
+            </Select>
+          )}
+          <Button variant={showClosed ? 'primary' : 'secondary'} size="xs" onClick={() => setShowClosed((v) => !v)}>
+            <CheckCircle2 className="h-3.5 w-3.5" />
+            Published ({closedProjects.length})
+          </Button>
+          <Button variant="ghost" size="xs" onClick={onSwitchToSplit} title="Switch to classic Split List view">
+            Split View
+          </Button>
+          <Button variant="ghost" size="icon-xs" onClick={() => onOpenFolder?.('')} title="Open Production Folder">
+            <FolderOpen className="h-3.5 w-3.5" />
+          </Button>
+          <Button variant="ghost" size="icon-xs" onClick={() => onSyncDisk?.()} title="Sync Production Folder">
+            <RefreshCw className="h-3.5 w-3.5" />
+          </Button>
+          <Button variant="primary" size="xs" onClick={() => onOpenNewVideo?.('pitch')}>
+            <Plus className="h-3.5 w-3.5" /> New Video
+          </Button>
+        </div>
+      </header>
+
+      {/* Main Kanban Columns */}
+      <div className="flex-1 overflow-auto p-5 space-y-5">
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 gap-3.5 min-h-[420px]">
+          {KANBAN_ACTIVE_STAGES.map((col) => {
+            const colProjects = filteredProjects.filter((p) => (p.stage || 'idea') === col.id)
+            const colRoughcuts = unlinkedRoughcuts.filter((r) => (r.stage || 'editing') === col.id)
+            const isOver = dropStage === col.id
+            return (
+              <div
+                key={col.id}
+                data-kanban-stage={col.id}
+                className={cn(
+                  'rounded-[12px] border bg-[var(--surface-subtle)]/70 flex flex-col min-h-[340px] transition-colors',
+                  isOver ? 'border-[var(--ink)] bg-[var(--surface-active)]/40 ring-1 ring-[var(--ink)]/30' : 'border-[var(--border)]'
+                )}
+              >
+                <div className="px-3 py-2.5 border-b border-[var(--border)] flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <span className={cn('h-2 w-2 rounded-full shrink-0', col.accent)} />
+                    <span className="text-[12px] font-semibold text-[var(--ink)] truncate">{col.label}</span>
+                  </div>
+                  <span className="font-mono-ui text-[11px] text-[var(--ink-muted)]">
+                    {colProjects.length + colRoughcuts.length}
+                  </span>
+                </div>
+
+                <div className="p-2.5 space-y-2.5 flex-1">
+                  {colProjects.map((p) => renderCard(p))}
+
+                  {/* Standalone Rough Cut Recordings (can be promoted to full card or marked Published/Archived) */}
+                  {colRoughcuts.map((rc) => (
+                    <div
+                      key={`rc_${rc.id}`}
+                      className="rounded-[10px] border border-dashed border-[var(--border-strong)] bg-[var(--surface)] p-3 space-y-2"
+                    >
+                      <div className="flex items-center justify-between gap-1.5">
+                        <span className="flex items-center gap-1 font-mono-ui text-[10px] font-semibold text-[var(--ink-secondary)]">
+                          <Scissors className="h-3 w-3" /> {rc.ticker || 'RAW'} · {rc.runtime_min || 0}m
+                        </span>
+                        <div className="flex items-center gap-1">
+                          <button
+                            type="button"
+                            onClick={() => onRoughcutStage?.(rc.id, 'published')}
+                            title="Mark Published"
+                            className="h-5 w-5 inline-flex items-center justify-center rounded hover:bg-emerald-500/15 text-[var(--ink-muted)] hover:text-emerald-500 cursor-pointer"
+                          >
+                            <Check className="h-3 w-3" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => onRoughcutStage?.(rc.id, 'archived')}
+                            title="Archive recording"
+                            className="h-5 w-5 inline-flex items-center justify-center rounded hover:bg-[var(--surface-hover)] text-[var(--ink-muted)] hover:text-amber-500 cursor-pointer"
+                          >
+                            <Archive className="h-3 w-3" />
+                          </button>
+                        </div>
+                      </div>
+                      <div className="text-[12px] font-medium text-[var(--ink)] truncate" title={rc.filename}>{rc.filename}</div>
+                      {rc.hook_preview && (
+                        <div className="text-[10.5px] text-[var(--ink-secondary)] line-clamp-2">“{rc.hook_preview}”</div>
+                      )}
+                      <Button variant="secondary" size="xs" className="w-full" onClick={() => onPromoteRoughcut?.(rc.id)}>
+                        <Sparkles className="h-3 w-3" /> Open as Video Card
+                      </Button>
+                    </div>
+                  ))}
+
+                  {colProjects.length === 0 && colRoughcuts.length === 0 && (
+                    <div className="py-8 text-center text-[11px] text-[var(--ink-muted)]">
+                      Drop card here
+                    </div>
+                  )}
+                </div>
+              </div>
+            )
+          })}
+        </div>
+
+        {/* Published & Archived Drawer */}
+        {showClosed && (
+          <div
+            data-kanban-stage="published"
+            className={cn(
+              'rounded-[12px] border p-4 space-y-3',
+              dropStage === 'published' ? 'border-emerald-500 bg-emerald-500/10' : 'border-[var(--border)] bg-[var(--surface-subtle)]/60'
+            )}
+          >
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <CheckCircle2 className="h-4 w-4 text-emerald-500" />
+                <span className="text-[13px] font-semibold text-[var(--ink)]">Published &amp; Archived ({closedProjects.length})</span>
+                <span className="text-[11.5px] text-[var(--ink-muted)]">Hidden from Title Lab &amp; active queues automatically</span>
+              </div>
+            </div>
+            {closedProjects.length === 0 ? (
+              <div className="text-[12px] text-[var(--ink-muted)] py-3">No published or archived cards match your filter.</div>
+            ) : (
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3">
+                {closedProjects.map((p) => renderCard(p))}
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+
+      {/* Floating Drag Ghost */}
+      {dragState && (
+        <div
+          className="fixed z-50 pointer-events-none rounded-[9px] border border-[var(--ink)] bg-[var(--surface)] px-3 py-2 text-[12px] max-w-[240px] shadow-lg"
+          style={{ left: dragState.x + 12, top: dragState.y + 12 }}
+        >
+          <div className="font-mono-ui text-[10px] font-semibold text-[var(--ink)]">{dragState.proj.ticker || 'VIDEO'}</div>
+          <div className="text-[11.5px] text-[var(--ink-secondary)] truncate">{dragState.proj.title || ''}</div>
+        </div>
+      )}
+    </div>
+  )
+}

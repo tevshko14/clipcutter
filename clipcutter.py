@@ -129,6 +129,7 @@ import cc_motion as mot
 import cc_producer as prod
 import cc_planner as plan
 import cc_title_lab as tlab
+import cc_pipeline as pipe
 import base64
 import zipfile
 
@@ -2208,8 +2209,8 @@ def api_roughcut_create():
 
     with with_db() as conn:
         conn.execute(
-            "INSERT INTO roughcut_jobs (id, video_path, video_filename, package_dir, script_path, script_text, status, settings_json) "
-            "VALUES (?, ?, ?, ?, ?, ?, 'queued', ?)",
+            "INSERT INTO roughcut_jobs (id, video_path, video_filename, package_dir, script_path, script_text, status, stage, settings_json) "
+            "VALUES (?, ?, ?, ?, ?, ?, 'queued', 'editing', ?)",
             (job_id, video_path, resolved_video.name, package_dir, script_path, script_text, json.dumps(settings)),
         )
         conn.commit()
@@ -2222,9 +2223,9 @@ def api_roughcut_create():
 def api_roughcut_list():
     with with_db() as conn:
         rows = rows_to_list(conn.execute(
-            "SELECT id, video_filename, script_path, status, progress, status_message, error_text, "
+            "SELECT id, video_filename, script_path, status, stage, tags_json, progress, status_message, error_text, "
             "backend_used, fcpxml_path, srt_path, video_info_json, timeline_json, created_at "
-            "FROM roughcut_jobs ORDER BY created_at DESC LIMIT 20"
+            "FROM roughcut_jobs ORDER BY created_at DESC LIMIT 30"
         ).fetchall())
     jobs = []
     for r in rows:
@@ -2238,6 +2239,12 @@ def api_roughcut_list():
             vi = json.loads(r.pop("video_info_json") or "{}")
         except Exception:
             pass
+        try:
+            r["tags"] = json.loads(r.pop("tags_json") or "[]")
+        except Exception:
+            r["tags"] = []
+        if not (r.get("stage") or "").strip():
+            r["stage"] = "packaging" if (r.get("fcpxml_path") or "").strip() else "editing"
         r["raw_duration"] = tl.get("raw_duration") or vi.get("duration") or 0
         r["kept_duration"] = tl.get("kept_duration") or 0
         r["cut_pct"] = tl.get("cut_pct") or 0
@@ -3234,6 +3241,15 @@ def api_roughcut_export(job_id):
             mode=("dual_track" if mode == "dual_track" else "rippled"), title=stem[:32],
         )
     _roughcut_update(job_id, fcpxml_path=fcpxml_path, srt_path=srt_path)
+    # Automation Rule: Exporting to Resolve advances Editing -> Packaging (surfacing video in Title Lab!)
+    try:
+        cur_rc_st = (job.get("stage") or "editing").strip().lower()
+        if cur_rc_st not in ("published", "archived"):
+            res_sync = pipe.sync_stage_everywhere("packaging", roughcut_id=job_id)
+            if res_sync.get("project_id"):
+                pipe.update_checklist_item(res_sync["project_id"], "roughcut_export", done=True, source="generated", auto_advance=True)
+    except Exception as e:
+        log.warning("Stage auto-advance on Resolve export skipped: %s", e)
 
     resolve_info = {"opened": False, "auto_imported": False, "timeline_name": "", "message": ""}
     if auto_open_resolve:
@@ -4164,8 +4180,8 @@ def api_producer_attach_video(project_id):
     job_id = uuid.uuid4().hex[:12]
     with with_db() as conn:
         conn.execute(
-            "INSERT INTO roughcut_jobs (id, video_path, video_filename, package_dir, script_path, script_text, status, settings_json) "
-            "VALUES (?, ?, ?, ?, ?, ?, 'queued', ?)",
+            "INSERT INTO roughcut_jobs (id, video_path, video_filename, package_dir, script_path, script_text, status, stage, settings_json) "
+            "VALUES (?, ?, ?, ?, ?, ?, 'queued', 'editing', ?)",
             (job_id, video_path, resolved_video.name, package_dir, script_path, script_text, json.dumps(settings)),
         )
         conn.commit()
@@ -4247,6 +4263,7 @@ def api_producer_finalize(project_id):
             desc_intro_override=data.get("desc_intro"),
             hashtags_override=data.get("hashtags"),
         )
+        pipe.sync_stage_everywhere("published", project_id=project_id)
         res["project"] = prod.get_project(project_id)
         return jsonify(res)
     except Exception as e:
@@ -4678,7 +4695,8 @@ def _title_lab_recent_races(conn, limit: int = 12) -> list:
 
 @app.route("/api/title-lab/status", methods=["GET"])
 def api_title_lab_status():
-    """Return contender readiness, channel benchmarks, win-rate leaderboard, recent races, and importable videos."""
+    """Return contender readiness, channel benchmarks, win-rate leaderboard, recent races, and stage-tagged videos."""
+    pipe.backfill_and_sync_stages()
     ctx = tlab.load_title_analytics_context()
     ui_ctx = {k: v for k, v in ctx.items() if k not in ("playbook_excerpt", "voice_excerpt")}
     with with_db() as conn:
@@ -4686,25 +4704,39 @@ def api_title_lab_status():
         recent = _title_lab_recent_races(conn, limit=14)
         proj_rows = rows_to_list(
             conn.execute(
-                "SELECT id, ticker, title, status, updated_at FROM producer_projects "
-                "ORDER BY updated_at DESC LIMIT 20"
+                "SELECT id, ticker, title, status, stage, tags_json, updated_at FROM producer_projects "
+                "ORDER BY updated_at DESC LIMIT 30"
             ).fetchall()
         )
         rc_full_rows = rows_to_list(
             conn.execute(
-                "SELECT id, video_filename, video_path, script_text, analysis_json, timeline_json, status, created_at "
+                "SELECT id, video_filename, video_path, script_text, analysis_json, timeline_json, status, stage, tags_json, created_at "
                 "FROM roughcut_jobs "
                 "WHERE status IN ('ready', 'prevet', 'exported', 'done') "
-                "ORDER BY created_at DESC LIMIT 16"
+                "ORDER BY created_at DESC LIMIT 24"
             ).fetchall()
         )
         linked_proj_rows = rows_to_list(
-            conn.execute("SELECT id, roughcut_job_id FROM producer_projects WHERE roughcut_job_id != ''").fetchall()
+            conn.execute("SELECT id, roughcut_job_id, stage FROM producer_projects WHERE roughcut_job_id != ''").fetchall()
         )
-    linked_by_rc = {r["roughcut_job_id"]: r["id"] for r in linked_proj_rows if r.get("roughcut_job_id")}
+    for pr in proj_rows:
+        try:
+            pr["tags"] = json.loads(pr.pop("tags_json") or "[]")
+        except Exception:
+            pr["tags"] = []
+        if not (pr.get("stage") or "").strip():
+            pr["stage"] = pipe.map_legacy_status_to_stage(pr.get("status") or "")
+
+    linked_by_rc = {r["roughcut_job_id"]: r for r in linked_proj_rows if r.get("roughcut_job_id")}
     rc_rows = []
     for jr in rc_full_rows:
         b = tlab.extract_roughcut_video_brief(jr)
+        lp = linked_by_rc.get(b["id"]) or {}
+        stage_val = (jr.get("stage") or lp.get("stage") or "editing").strip().lower()
+        try:
+            rc_tags = json.loads(jr.get("tags_json") or "[]")
+        except Exception:
+            rc_tags = []
         rc_rows.append({
             "id": b["id"],
             "filename": b["filename"],
@@ -4717,8 +4749,10 @@ def api_title_lab_status():
             "kept_units": b["kept_units"],
             "has_script": b["has_script"],
             "status": b["status"],
+            "stage": stage_val,
+            "tags": rc_tags,
             "created_at": b["created_at"],
-            "linked_project_id": linked_by_rc.get(b["id"], ""),
+            "linked_project_id": lp.get("id", ""),
         })
     cfg = load_config()
     return jsonify({
@@ -5035,6 +5069,10 @@ def api_title_lab_pick_winner():
                 pkg["titles"] = titles_list
                 pkg["selected_title_idx"] = 0
             _producer_update(project_id, packaging_json=json.dumps(pkg), title=title)
+            try:
+                pipe.update_checklist_item(project_id, "title", done=True, source="generated", label=title[:60], auto_advance=False)
+            except Exception:
+                pass
             updated_project = prod.get_project(project_id)
 
     return jsonify({
@@ -5109,6 +5147,230 @@ def api_title_lab_open_cli_login():
         return jsonify({"error": str(e)}), 500
 
 
+# ---------- Unified Video Pipeline (Kanban Stages, Tags & Dual Upload/Generate Checklist) ----------
+
+
+@app.route("/api/pipeline/meta", methods=["GET"])
+def api_pipeline_meta():
+    """Return canonical Kanban stages & 7-item deliverable checklist specification."""
+    pipe.backfill_and_sync_stages()
+    return jsonify({
+        "ok": True,
+        "stages": pipe.STAGES,
+        "checklist_spec": pipe.CHECKLIST_SPEC,
+    })
+
+
+@app.route("/api/pipeline/projects/<project_id>", methods=["PUT"])
+def api_pipeline_update_project(project_id):
+    """Update Kanban stage, tags, target_date, or title on a Producer project (syncing Rough Cut & Planner)."""
+    data = request.json or {}
+    proj = prod.get_project(project_id)
+    if not proj:
+        return jsonify({"error": "Project not found"}), 404
+
+    if "stage" in data and (data.get("stage") or "").strip():
+        try:
+            pipe.sync_stage_everywhere(str(data["stage"]), project_id=project_id)
+        except ValueError as e:
+            return jsonify({"error": str(e)}), 400
+
+    fields = {}
+    if "tags" in data and isinstance(data["tags"], list):
+        clean_tags = []
+        for t in data["tags"]:
+            s = str(t or "").strip()[:32]
+            if s and s not in clean_tags:
+                clean_tags.append(s)
+        fields["tags_json"] = json.dumps(clean_tags)
+    if "target_date" in data:
+        fields["target_date"] = str(data.get("target_date") or "").strip()[:20]
+    if "title" in data and (data.get("title") or "").strip():
+        fields["title"] = str(data["title"]).strip()
+    if "ticker" in data and (data.get("ticker") or "").strip():
+        fields["ticker"] = str(data["ticker"]).strip().upper()[:18]
+
+    if fields:
+        _producer_update(project_id, **fields)
+        if "tags_json" in fields and proj.get("roughcut_job_id"):
+            _roughcut_update(proj["roughcut_job_id"], tags_json=fields["tags_json"])
+
+    return jsonify({"ok": True, "project": prod.get_project(project_id)})
+
+
+@app.route("/api/pipeline/projects/<project_id>/checklist", methods=["POST"])
+def api_pipeline_update_checklist(project_id):
+    """Toggle/update a checklist deliverable and automatically advance Kanban stage when completed."""
+    data = request.json or {}
+    key = (data.get("key") or "").strip()
+    done = data.get("done")
+    source = (data.get("source") or "manual").strip()
+    path_or_url = (data.get("path_or_url") or "").strip()
+    label = (data.get("label") or "").strip()
+    auto_advance = bool(data.get("auto_advance", True))
+    try:
+        res = pipe.update_checklist_item(
+            project_id,
+            key,
+            done=bool(done) if done is not None else None,
+            source=source,
+            path_or_url=path_or_url,
+            label=label,
+            auto_advance=auto_advance,
+        )
+    except ValueError as e:
+        return jsonify({"error": str(e)}), 400
+    return jsonify({"ok": True, **res, "project": prod.get_project(project_id)})
+
+
+@app.route("/api/pipeline/projects/<project_id>/attach", methods=["POST"])
+def api_pipeline_attach_deliverable(project_id):
+    """Upload/link an external file, Phase 3 folder, or URL to any stage deliverable (with auto-advance)."""
+    data = request.json or {}
+    key = (data.get("key") or "").strip()
+    if key not in pipe.CHECKLIST_BY_KEY:
+        return jsonify({"error": f"Unknown deliverable: {key}"}), 400
+
+    proj = prod.get_project(project_id)
+    if not proj:
+        return jsonify({"error": "Project not found"}), 404
+
+    path_or_url = (data.get("path_or_url") or "").strip()
+    pick_native = bool(data.get("pick", False))
+    spec = pipe.CHECKLIST_BY_KEY[key]
+
+    if pick_native and not path_or_url:
+        win = webview.windows[0] if webview.windows else None
+        if not win:
+            return jsonify({"error": "Native file picker unavailable"}), 400
+        try:
+            if spec["accept"] == "folder":
+                chosen = win.create_file_dialog(webview.FOLDER_DIALOG, allow_multiple=False)
+            elif spec["accept"] == "video":
+                chosen = win.create_file_dialog(
+                    webview.OPEN_DIALOG, allow_multiple=False,
+                    file_types=("Video files (*.mp4;*.mov;*.mkv;*.m4v)", "All files (*.*)"),
+                )
+            elif spec["accept"] == "image":
+                chosen = win.create_file_dialog(
+                    webview.OPEN_DIALOG, allow_multiple=False,
+                    file_types=("Images (*.png;*.jpg;*.jpeg;*.webp)", "All files (*.*)"),
+                )
+            else:
+                chosen = win.create_file_dialog(
+                    webview.OPEN_DIALOG, allow_multiple=False,
+                    file_types=("Documents (*.txt;*.md;*.pdf;*.docx;*.srt)", "All files (*.*)"),
+                )
+        except Exception as e:
+            return jsonify({"error": f"File picker failed: {e}"}), 500
+        if not chosen:
+            return jsonify({"ok": True, "cancelled": True})
+        path_or_url = str(chosen[0])
+
+    if not path_or_url:
+        return jsonify({"error": "Provide a file path, folder path, or URL"}), 400
+
+    is_url = path_or_url.lower().startswith(("http://", "https://"))
+    label = path_or_url if is_url else Path(path_or_url).name
+    extra_msg = ""
+
+    # Smart artifact ingestion depending on deliverable type!
+    if not is_url:
+        if key == "script" and os.path.isfile(path_or_url):
+            extracted = pipe.extract_text_from_uploaded_doc(path_or_url)
+            if extracted:
+                stats = prod.compute_script_stats(extracted)
+                _producer_update(project_id, script_text=extracted, script_stats_json=json.dumps(stats))
+                extra_msg = f"Imported {stats.get('word_count', 0)} words from {label}"
+        elif key == "research" and os.path.isfile(path_or_url):
+            extracted = pipe.extract_text_from_uploaded_doc(path_or_url)
+            if extracted and not (proj.get("pitch_text") or "").strip():
+                _producer_update(project_id, pitch_text=extracted[:8000])
+                extra_msg = f"Attached notes from {label}"
+        elif key == "visuals" and os.path.isdir(path_or_url):
+            summary = pipe.scan_phase3_folder_summary(path_or_url)
+            _producer_update(
+                project_id,
+                folder_path=path_or_url,
+                visuals_status="ready",
+                visuals_summary_json=json.dumps({
+                    "rendered_count": summary.get("asset_count", 0),
+                    "external_folder": path_or_url,
+                    "has_visual_map": summary.get("has_visual_map", False),
+                }),
+            )
+            label = f"{summary.get('folder_name', label)} ({summary.get('asset_count', 0)} assets)"
+            extra_msg = f"Linked Phase 3 folder with {summary.get('asset_count', 0)} visual assets"
+        elif key == "thumbnail_desc" and os.path.isfile(path_or_url):
+            _producer_update(project_id, thumbnail_path=path_or_url)
+            extra_msg = f"Linked thumbnail {label}"
+
+    res = pipe.update_checklist_item(
+        project_id,
+        key,
+        done=True,
+        source="link" if is_url else "upload",
+        path_or_url=path_or_url,
+        label=label,
+        auto_advance=True,
+    )
+    return jsonify({
+        "ok": True,
+        "path_or_url": path_or_url,
+        "label": label,
+        "message": extra_msg or f"Attached {label}",
+        **res,
+        "project": prod.get_project(project_id),
+    })
+
+
+@app.route("/api/roughcut/jobs/<job_id>/stage", methods=["PUT"])
+def api_roughcut_update_stage(job_id):
+    """Update editorial stage (editing / packaging / published / archived) on a Rough Cut job & synced project."""
+    data = request.json or {}
+    stage = (data.get("stage") or "").strip().lower()
+    if stage not in pipe.VALID_STAGES:
+        return jsonify({"error": f"Invalid stage: {stage}"}), 400
+    res = pipe.sync_stage_everywhere(stage, roughcut_id=job_id)
+    return jsonify({"ok": True, **res})
+
+
+@app.route("/api/pipeline/promote-roughcut/<job_id>", methods=["POST"])
+def api_pipeline_promote_roughcut(job_id):
+    """Promote a standalone Rough Cut recording into a full Producer Kanban card (or return existing linked card)."""
+    with with_db() as conn:
+        existing = row_to_dict(
+            conn.execute("SELECT id FROM producer_projects WHERE roughcut_job_id = ? LIMIT 1", (job_id,)).fetchone()
+        )
+        if existing:
+            return jsonify({"ok": True, "project": prod.get_project(existing["id"]), "existing": True})
+        job = row_to_dict(conn.execute("SELECT * FROM roughcut_jobs WHERE id = ?", (job_id,)).fetchone())
+    if not job:
+        return jsonify({"error": "Rough Cut job not found"}), 404
+
+    brief = tlab.extract_roughcut_video_brief(job)
+    pid = uuid.uuid4().hex[:12]
+    rc_stage = (job.get("stage") or "").strip().lower()
+    if rc_stage not in pipe.VALID_STAGES:
+        rc_stage = "packaging" if (job.get("fcpxml_path") or "").strip() else "editing"
+    legacy_status = pipe.stage_to_legacy_status(rc_stage)
+    script_txt = (job.get("script_text") or "").strip()
+    stats = prod.compute_script_stats(script_txt) if script_txt else {}
+    with with_db() as conn:
+        conn.execute(
+            "INSERT INTO producer_projects (id, ticker, title, status, stage, busy, status_message, "
+            "script_text, script_stats_json, roughcut_job_id, folder_path) "
+            "VALUES (?, ?, ?, ?, ?, 0, 'Linked from Rough Cut', ?, ?, ?, ?)",
+            (
+                pid, brief["ticker"][:18], brief["topic"][:140] or brief["filename"],
+                legacy_status, rc_stage, script_txt, json.dumps(stats), job_id,
+                (job.get("package_dir") or "").strip(),
+            ),
+        )
+        conn.commit()
+    return jsonify({"ok": True, "project": prod.get_project(pid), "existing": False})
+
+
 # ---------- Entry Point ----------
 
 
@@ -5122,8 +5384,12 @@ def start_server():
 
 
 def main():
-    # Initialize database
+    # Initialize database & sync unified Kanban stages across Producer + Rough Cut
     init_db()
+    try:
+        pipe.backfill_and_sync_stages()
+    except Exception as e:
+        log.warning("Stage backfill skipped: %s", e)
 
     # Initialize config
     if not CONFIG_PATH.exists():

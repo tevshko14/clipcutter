@@ -6332,6 +6332,18 @@ function rcOpenJob(jobId) {
   rcLoadJobDetail(jobId);
 }
 
+let rcStageFilter = 'active'; // 'active' | 'published' | 'all'
+
+async function rcSetJobStage(jobId, stage) {
+  try {
+    const d = await api('PUT', `/api/roughcut/jobs/${jobId}/stage`, { stage });
+    if (d && d.ok) {
+      toast(`Marked as ${stage.replace(/_/g, ' ')}`);
+      rcLoadJobsList();
+    }
+  } catch(e) { toast('Could not update stage'); }
+}
+
 async function rcLoadJobsList() {
   try {
     const d = await api('GET', '/api/roughcut/jobs');
@@ -6342,8 +6354,26 @@ async function rcLoadJobsList() {
       list.innerHTML = '<div class="empty" style="padding:28px 0;"><div class="empty-sub">No rough cuts yet — drop a raw video + script above to get started.</div></div>';
       return;
     }
-    let html = '<div class="section-label" style="margin-bottom:10px;">Recent Rough Cuts</div>';
-    jobs.forEach(j => {
+    const activeCnt = jobs.filter(j => j.stage !== 'published' && j.stage !== 'archived').length;
+    const pubCnt = jobs.filter(j => j.stage === 'published' || j.stage === 'archived').length;
+    const visible = jobs.filter(j => {
+      if (rcStageFilter === 'all') return true;
+      if (rcStageFilter === 'published') return j.stage === 'published' || j.stage === 'archived';
+      return j.stage !== 'published' && j.stage !== 'archived';
+    });
+    let html = `
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:10px;flex-wrap:wrap;">
+        <div class="section-label" style="margin:0;">Recent Rough Cuts</div>
+        <div style="display:inline-flex;gap:4px;">
+          ${[['active', `Active (${activeCnt})`], ['published', `Published / Archived (${pubCnt})`], ['all', `All (${jobs.length})`]].map(([k, lbl]) => `
+            <button class="btn-ghost btn-sm" onclick="rcStageFilter='${k}';rcLoadJobsList()" style="padding:3px 9px;font-size:11px;${rcStageFilter === k ? 'background:rgba(227,173,91,0.16);border-color:rgba(227,173,91,0.55);color:#F3CC7E;' : ''}">${lbl}</button>
+          `).join('')}
+        </div>
+      </div>`;
+    if (!visible.length) {
+      html += `<div class="empty" style="padding:18px 0;"><div class="empty-sub">No ${rcStageFilter} rough cuts. Switch filter above to view Published / Archived jobs.</div></div>`;
+    }
+    visible.forEach(j => {
       const durInfo = j.raw_duration ? `${rcFmtTime(j.raw_duration)} &rarr; ${j.kept_duration ? rcFmtTime(j.kept_duration) : '…'}` : 'Queued';
       const cutInfo = j.cut_pct ? ` &middot; -${j.cut_pct}% &middot; ${j.clip_count} clips` : '';
       const badge = j.status === 'ready'
@@ -6351,6 +6381,7 @@ async function rcLoadJobsList() {
         : j.status === 'error'
           ? '<span class="clip-badge error">Error</span>'
           : `<span class="clip-badge transcribing">${esc(j.status)} ${Math.round(j.progress || 0)}%</span>`;
+      const st = (j.stage || 'editing').toLowerCase();
       html += `
         <div class="snipcut-job-card ${j.status === 'ready' ? 'done' : esc(j.status)}" style="cursor:pointer;" onclick="rcOpenJob('${j.id}')">
           <div class="snipcut-job-header">
@@ -6359,6 +6390,12 @@ async function rcLoadJobsList() {
               <div class="snipcut-job-meta">${durInfo}${cutInfo}${j.has_script ? ' &middot; Script' : ''}${j.backend_used ? ' &middot; ' + esc(j.backend_used) : ''}</div>
             </div>
             <div style="display:flex;gap:8px;align-items:center;flex-shrink:0;" onclick="event.stopPropagation()">
+              <select onchange="rcSetJobStage('${j.id}', this.value)" style="font-size:10.5px;padding:3px 6px;border-radius:6px;background:var(--surface2);color:var(--text);border:1px solid var(--border);cursor:pointer;">
+                <option value="editing" ${st === 'editing' ? 'selected' : ''}>Editing</option>
+                <option value="packaging" ${st === 'packaging' ? 'selected' : ''}>Packaging</option>
+                <option value="published" ${st === 'published' ? 'selected' : ''}>Published</option>
+                <option value="archived" ${st === 'archived' ? 'selected' : ''}>Archived</option>
+              </select>
               ${j.cache_bytes >= 5 * 1024 * 1024 ? `<button class="btn-ghost btn-sm" onclick="rcFreeJobSpace('${j.id}', '${esc(j.video_filename || '').replace(/'/g, "\\'")}', '${esc(j.cache_size_label || '')}')" title="Manually clear temporary render cache after exporting your final YouTube video from DaVinci Resolve" style="flex:0 0 auto;font-size:10.5px;padding:3px 8px;color:#F3CC7E;border-color:rgba(227,173,91,0.38);">Free ${esc(j.cache_size_label || '')}</button>` : ''}
               ${j.fcpxml_path ? '<span class="rc-pill green">FCPXML</span>' : ''}
               ${badge}

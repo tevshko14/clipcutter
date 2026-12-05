@@ -661,7 +661,18 @@ def render_visual_map_slides(
 def _serialize_project(row: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
     if not row:
         return None
+    import cc_pipeline as pipe
+    import cc_motion as mot
     p = dict(row)
+    checklist = pipe.normalize_checklist(row)
+    cur_stage = (p.get("stage") or "").strip().lower()
+    if cur_stage not in pipe.VALID_STAGES:
+        cur_stage = pipe.map_legacy_status_to_stage(
+            p.get("status") or "",
+            has_script=bool((p.get("script_text") or "").strip()),
+            has_roughcut=bool((p.get("roughcut_job_id") or "").strip()),
+            has_packaging=bool(p.get("packaging_json") and '"titles"' in str(p.get("packaging_json"))),
+        )
     for key, default in (
         ("continuity_json", {}),
         ("angles_json", []),
@@ -671,6 +682,7 @@ def _serialize_project(row: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]
         ("sponsors_json", {"fiscal": True, "kalshi": False, "custom": ""}),
         ("thumbnail_audit_json", {}),
         ("voice_calibration_json", {}),
+        ("tags_json", []),
     ):
         raw = p.pop(key, "")
         short = key[:-5]  # strip _json
@@ -678,8 +690,24 @@ def _serialize_project(row: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]
             p[short] = json.loads(raw) if raw else default
         except Exception:
             p[short] = default
+    p.pop("checklist_json", None)
+    p["stage"] = cur_stage
+    p["checklist"] = checklist
+    p["checklist_done"] = sum(1 for v in checklist.values() if v.get("done"))
+    p["checklist_total"] = len(pipe.CHECKLIST_SPEC)
+    p["target_date"] = (p.get("target_date") or "").strip()
     p["busy"] = bool(p.get("busy"))
     p["pdf_dark"] = bool(p.get("pdf_dark"))
+    # Expose Rough Cut disk cache size for post-publish manual cleanup hint
+    rc_id = (p.get("roughcut_job_id") or "").strip()
+    if rc_id:
+        cdir = APP_DIR / "roughcut" / rc_id
+        cbytes = mot.compute_job_cache_bytes(cdir) if cdir.is_dir() else 0
+        p["cache_bytes"] = cbytes
+        p["cache_label"] = mot.format_bytes(cbytes) if cbytes > 0 else ""
+    else:
+        p["cache_bytes"] = 0
+        p["cache_label"] = ""
     return p
 
 

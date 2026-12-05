@@ -537,6 +537,51 @@ class TestTitleLabArena(unittest.TestCase):
         for token in ("settingsTlClaudeKey", "settingsTlOpenaiKey", "settingsTlGeminiKey", "settingsTestTitleLabLLMs"):
             self.assertIn(token, html, f"Settings page missing {token}")
 
+    def test_pipeline_stage_automation_and_dual_upload_checklist(self):
+        """Verify Kanban checklist auto-advances stages, ingests uploaded ChatGPT script/Phase 3 folder, and syncs Published."""
+        import cc_pipeline as pipe
+        import clipcutter as cc
+
+        cc.init_db()
+        # Test forward-only automation rules
+        cl = {k["key"]: {"done": False} for k in pipe.CHECKLIST_SPEC}
+        cl["research"]["done"] = True
+        self.assertEqual(pipe.compute_auto_stage("idea", cl, "research"), "scripting")
+        cl["script"]["done"] = True
+        self.assertEqual(pipe.compute_auto_stage("scripting", cl, "script"), "ready_to_record")
+        cl["raw_video"]["done"] = True
+        self.assertEqual(pipe.compute_auto_stage("ready_to_record", cl, "raw_video"), "editing")
+        cl["roughcut_export"]["done"] = True
+        self.assertEqual(pipe.compute_auto_stage("editing", cl, "roughcut_export"), "packaging")
+        # Published stays published
+        self.assertEqual(pipe.compute_auto_stage("published", cl, "script"), "published")
+
+        # Verify uploaded doc text extraction & Phase 3 folder asset scan
+        with tempfile.TemporaryDirectory() as td:
+            tdp = Path(td)
+            doc = tdp / "chatgpt_script.txt"
+            doc.write_text("Nvidia Q4 breakdown. Without further ado, let's get into the news.", encoding="utf-8")
+            self.assertIn("Nvidia Q4 breakdown", pipe.extract_text_from_uploaded_doc(str(doc)))
+            p3 = tdp / "Phase3_Folder"
+            p3.mkdir()
+            (p3 / "01_slide.png").write_bytes(b"png")
+            (p3 / "02_chart.png").write_bytes(b"png")
+            (p3 / "Visual_Map.json").write_text("{}", encoding="utf-8")
+            scan = pipe.scan_phase3_folder_summary(str(p3))
+            self.assertTrue(scan["exists"])
+            self.assertEqual(scan["asset_count"], 2)
+            self.assertTrue(scan["has_visual_map"])
+
+        # Verify /api/pipeline/meta & /api/title-lab/status expose canonical stages
+        client = cc.app.test_client()
+        rm = client.get("/api/pipeline/meta")
+        self.assertEqual(rm.status_code, 200)
+        self.assertEqual(len(rm.get_json()["checklist_spec"]), 7)
+        rs = client.get("/api/title-lab/status")
+        self.assertEqual(rs.status_code, 200)
+        for rc_item in rs.get_json().get("roughcut_jobs", []):
+            self.assertIn(rc_item.get("stage"), pipe.VALID_STAGES)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

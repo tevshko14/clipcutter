@@ -1,0 +1,475 @@
+"""ClipCutter Unified Video Pipeline — Stages, Tags, Dual Upload/Generate Checklist & Automation Rules.
+
+Single source of truth for video lifecycle across Planner, Producer, Rough Cut, and Title Lab:
+  1. idea            -> Idea & Research
+  2. scripting       -> Scripting
+  3. ready_to_record -> Ready to Record
+  4. editing         -> Editing (Rough Cut + Motion + Resolve)
+  5. packaging       -> Packaging (Title Lab + Thumbnail + Description)
+  6. published       -> Published (Live on YouTube — hidden from active queues by default)
+  7. archived        -> Archived / Scrapped (Hidden from active queues)
+
+Every deliverable on a card supports BOTH:
+  - Upload / Link (e.g. ChatGPT script .txt/.md/.pdf, ChatGPT Phase 3 folder, raw video .mp4, thumbnail .png)
+  - Generate inside ClipCutter (Producer AI Script/PDF, Rough Cut Studio, Title Lab Race, Thumbnail Lab)
+
+Crossing off or uploading a deliverable automatically advances the card's Kanban stage and syncs
+across `producer_projects`, `roughcut_jobs`, and `planner_slots`.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+from datetime import datetime
+from pathlib import Path
+from typing import Any, Dict, List, Optional
+
+from cc_db import row_to_dict, rows_to_list, with_db
+from cc_log import log
+
+STAGES: List[Dict[str, str]] = [
+    {"id": "idea", "label": "Idea", "short": "Idea", "tone": "warn"},
+    {"id": "scripting", "label": "Scripting", "short": "Script", "tone": "info"},
+    {"id": "ready_to_record", "label": "Ready to Record", "short": "Record", "tone": "ok"},
+    {"id": "editing", "label": "Editing", "short": "Editing", "tone": "info"},
+    {"id": "packaging", "label": "Packaging", "short": "Packaging", "tone": "warn"},
+    {"id": "published", "label": "Published", "short": "Published", "tone": "ok"},
+    {"id": "archived", "label": "Archived", "short": "Archived", "tone": "muted"},
+]
+
+VALID_STAGES = {s["id"] for s in STAGES}
+ACTIVE_STAGES = {"idea", "scripting", "ready_to_record", "editing", "packaging"}
+STAGE_ORDER = {s["id"]: i for i, s in enumerate(STAGES)}
+
+CHECKLIST_SPEC: List[Dict[str, Any]] = [
+    {
+        "key": "research",
+        "label": "Brief / Angle",
+        "stage": "idea",
+        "next_stage": "scripting",
+        "accept": "doc",
+        "upload_label": "Upload / Link Notes",
+        "gen_label": "Generate Angles",
+        "step_tab": 1,
+    },
+    {
+        "key": "script",
+        "label": "Script Doc",
+        "stage": "scripting",
+        "next_stage": "ready_to_record",
+        "accept": "script",
+        "upload_label": "Upload ChatGPT Script",
+        "gen_label": "Generate in CC",
+        "step_tab": 2,
+    },
+    {
+        "key": "visuals",
+        "label": "Phase 3 Slides / Assets",
+        "stage": "ready_to_record",
+        "next_stage": "ready_to_record",
+        "accept": "folder",
+        "upload_label": "Link Phase 3 Folder",
+        "gen_label": "Build Slides in CC",
+        "step_tab": 2,
+    },
+    {
+        "key": "raw_video",
+        "label": "Raw Video Recording",
+        "stage": "editing",
+        "next_stage": "editing",
+        "accept": "video",
+        "upload_label": "Attach Raw Video",
+        "gen_label": "Open Rough Cut",
+        "step_tab": 3,
+    },
+    {
+        "key": "roughcut_export",
+        "label": "Rough Cut & Motion Export",
+        "stage": "editing",
+        "next_stage": "packaging",
+        "accept": "manual",
+        "upload_label": "Mark Cut Done",
+        "gen_label": "Open Rough Cut",
+        "step_tab": 3,
+    },
+    {
+        "key": "title",
+        "label": "Winning Title",
+        "stage": "packaging",
+        "next_stage": "packaging",
+        "accept": "manual",
+        "upload_label": "Mark Title Done",
+        "gen_label": "Race in Title Lab",
+        "step_tab": 4,
+    },
+    {
+        "key": "thumbnail_desc",
+        "label": "Thumbnail & Description",
+        "stage": "packaging",
+        "next_stage": "published",
+        "accept": "image",
+        "upload_label": "Upload Thumbnail",
+        "gen_label": "Open Publish Kit",
+        "step_tab": 4,
+    },
+]
+
+CHECKLIST_BY_KEY = {item["key"]: item for item in CHECKLIST_SPEC}
+
+_LEGACY_STATUS_TO_STAGE = {
+    "pitching": "idea",
+    "idea": "idea",
+    "scripting": "scripting",
+    "ready_to_record": "ready_to_record",
+    "visuals_building": "ready_to_record",
+    "cutting": "editing",
+    "editing": "editing",
+    "packaging": "packaging",
+    "published": "published",
+    "archived": "archived",
+}
+
+
+def map_legacy_status_to_stage(status: str, has_script: bool = False, has_roughcut: bool = False, has_packaging: bool = False) -> str:
+    st = (status or "").strip().lower()
+    if st in _LEGACY_STATUS_TO_STAGE:
+        return _LEGACY_STATUS_TO_STAGE[st]
+    if has_packaging:
+        return "packaging"
+    if has_roughcut:
+        return "editing"
+    if has_script:
+        return "scripting"
+    return "idea"
+
+
+def stage_to_legacy_status(stage: str) -> str:
+    mapping = {
+        "idea": "pitching",
+        "scripting": "scripting",
+        "ready_to_record": "ready_to_record",
+        "editing": "cutting",
+        "packaging": "packaging",
+        "published": "published",
+        "archived": "published",
+    }
+    return mapping.get(stage, "pitching")
+
+
+def _safe_json(raw: Any, fallback: Any) -> Any:
+    if isinstance(raw, (dict, list)):
+        return raw
+    if not raw:
+        return fallback
+    try:
+        return json.loads(raw)
+    except Exception:
+        return fallback
+
+
+def normalize_checklist(project_row: Dict[str, Any]) -> Dict[str, Dict[str, Any]]:
+    """Merge saved checklist_json with live project artifacts (script, slides, roughcut, title, thumbnail)."""
+    saved = _safe_json(project_row.get("checklist_json"), {})
+    if not isinstance(saved, dict):
+        saved = {}
+
+    pkg = _safe_json(project_row.get("packaging_json"), {})
+    vis = _safe_json(project_row.get("visuals_summary_json"), {})
+    has_script = bool((project_row.get("script_text") or "").strip())
+    has_pdf = bool((project_row.get("recording_pdf_path") or "").strip())
+    has_folder = bool((project_row.get("folder_path") or "").strip())
+    has_visuals = (project_row.get("visuals_status") == "ready") or bool(vis.get("rendered_count"))
+    has_rc = bool((project_row.get("roughcut_job_id") or "").strip())
+    has_titles = bool((pkg.get("titles") or []))
+    has_thumb = bool((project_row.get("thumbnail_path") or "").strip())
+    has_desc = bool((pkg.get("desc_intro") or "").strip())
+    stage = (project_row.get("stage") or "").strip().lower()
+    is_pub = stage == "published" or (project_row.get("status") == "published")
+
+    inferred_done = {
+        "research": bool((project_row.get("pitch_text") or "").strip() or (project_row.get("selected_angle_idx") is not None) or has_script or is_pub),
+        "script": has_script or has_pdf or is_pub,
+        "visuals": has_visuals or is_pub,
+        "raw_video": has_rc or is_pub,
+        "roughcut_export": stage in ("packaging", "published") or is_pub,
+        "title": has_titles or is_pub,
+        "thumbnail_desc": (has_thumb and has_desc) or is_pub,
+    }
+    inferred_paths = {
+        "script": project_row.get("recording_pdf_path") or "",
+        "visuals": project_row.get("folder_path") or "",
+        "thumbnail_desc": project_row.get("thumbnail_path") or "",
+    }
+
+    out: Dict[str, Dict[str, Any]] = {}
+    for spec in CHECKLIST_SPEC:
+        k = spec["key"]
+        cur = saved.get(k) if isinstance(saved.get(k), dict) else {}
+        # Respect explicit user override if present; otherwise infer from real artifacts
+        done = bool(cur["done"]) if "done" in cur else bool(inferred_done.get(k, False))
+        path_or_url = str(cur.get("path_or_url") or inferred_paths.get(k) or "").strip()
+        source = str(cur.get("source") or ("generated" if (done and not cur) else "")).strip()
+        label = str(cur.get("label") or (Path(path_or_url).name if path_or_url and not path_or_url.startswith("http") else path_or_url)).strip()
+        out[k] = {
+            "key": k,
+            "done": done,
+            "source": source,
+            "path_or_url": path_or_url,
+            "label": label,
+            "updated_at": str(cur.get("updated_at") or ""),
+        }
+    return out
+
+
+def compute_auto_stage(current_stage: str, checklist: Dict[str, Dict[str, Any]], just_completed_key: str = "") -> str:
+    """Apply clean forward-only automation rules when a deliverable is completed or attached."""
+    cur = current_stage if current_stage in VALID_STAGES else "idea"
+    if cur in ("published", "archived"):
+        return cur
+
+    # Direct trigger from the item just checked/uploaded
+    if just_completed_key and just_completed_key in CHECKLIST_BY_KEY:
+        spec = CHECKLIST_BY_KEY[just_completed_key]
+        target = spec["next_stage"]
+        if just_completed_key == "thumbnail_desc":
+            # Only auto-jump to published if title is ALSO done; otherwise stay in packaging
+            if checklist.get("title", {}).get("done"):
+                target = "packaging"  # Let user click final Publish explicitly rather than disappearing mid-edit
+            else:
+                target = "packaging"
+        if STAGE_ORDER.get(target, 0) > STAGE_ORDER.get(cur, 0):
+            return target
+
+    # General forward checks
+    if checklist.get("roughcut_export", {}).get("done") and STAGE_ORDER[cur] < STAGE_ORDER["packaging"]:
+        return "packaging"
+    if checklist.get("raw_video", {}).get("done") and STAGE_ORDER[cur] < STAGE_ORDER["editing"]:
+        return "editing"
+    if checklist.get("script", {}).get("done") and STAGE_ORDER[cur] < STAGE_ORDER["ready_to_record"]:
+        return "ready_to_record"
+    if checklist.get("research", {}).get("done") and STAGE_ORDER[cur] < STAGE_ORDER["scripting"]:
+        return "scripting"
+    return cur
+
+
+def backfill_and_sync_stages() -> Dict[str, int]:
+    """Idempotently populate `stage` on existing producer_projects & roughcut_jobs and sync linked statuses."""
+    updated_proj = 0
+    updated_rc = 0
+    with with_db() as conn:
+        # 1. Ensure every producer_project has a canonical stage
+        prows = rows_to_list(conn.execute("SELECT * FROM producer_projects").fetchall())
+        rc_stage_from_proj: Dict[str, str] = {}
+        for p in prows:
+            cur_stage = (p.get("stage") or "").strip().lower()
+            if cur_stage not in VALID_STAGES:
+                pkg = _safe_json(p.get("packaging_json"), {})
+                derived = map_legacy_status_to_stage(
+                    p.get("status") or "",
+                    has_script=bool((p.get("script_text") or "").strip()),
+                    has_roughcut=bool((p.get("roughcut_job_id") or "").strip()),
+                    has_packaging=bool(pkg.get("titles")),
+                )
+                conn.execute("UPDATE producer_projects SET stage = ? WHERE id = ?", (derived, p["id"]))
+                cur_stage = derived
+                updated_proj += 1
+            rc_id = (p.get("roughcut_job_id") or "").strip()
+            if rc_id:
+                rc_stage_from_proj[rc_id] = cur_stage
+
+        # 2. Ensure every roughcut_job has a canonical stage (inheriting linked project stage!)
+        rrows = rows_to_list(conn.execute("SELECT id, stage, fcpxml_path, status FROM roughcut_jobs").fetchall())
+        for r in rrows:
+            cur_r_stage = (r.get("stage") or "").strip().lower()
+            linked_stage = rc_stage_from_proj.get(r["id"])
+            if linked_stage in VALID_STAGES and cur_r_stage != linked_stage:
+                conn.execute("UPDATE roughcut_jobs SET stage = ? WHERE id = ?", (linked_stage, r["id"]))
+                updated_rc += 1
+            elif cur_r_stage not in VALID_STAGES:
+                # Standalone Rough Cut: if already exported to Resolve, it's waiting on Packaging (Title/Thumb); else Editing
+                has_export = bool((r.get("fcpxml_path") or "").strip())
+                default_st = "packaging" if has_export else "editing"
+                conn.execute("UPDATE roughcut_jobs SET stage = ? WHERE id = ?", (default_st, r["id"]))
+                updated_rc += 1
+
+        conn.commit()
+    return {"updated_projects": updated_proj, "updated_roughcuts": updated_rc}
+
+
+def sync_stage_everywhere(
+    stage: str,
+    project_id: str = "",
+    roughcut_id: str = "",
+) -> Dict[str, Any]:
+    """Atomically update stage across Producer project, linked Rough Cut job, and linked Planner slot."""
+    st = (stage or "").strip().lower()
+    if st not in VALID_STAGES:
+        raise ValueError(f"Invalid stage: {stage}")
+
+    with with_db() as conn:
+        # Resolve cross-links if only one ID was passed
+        if project_id and not roughcut_id:
+            row = row_to_dict(conn.execute("SELECT roughcut_job_id FROM producer_projects WHERE id = ?", (project_id,)).fetchone())
+            if row and row.get("roughcut_job_id"):
+                roughcut_id = row["roughcut_job_id"]
+        elif roughcut_id and not project_id:
+            row = row_to_dict(conn.execute("SELECT id FROM producer_projects WHERE roughcut_job_id = ? LIMIT 1", (roughcut_id,)).fetchone())
+            if row and row.get("id"):
+                project_id = row["id"]
+
+        if project_id:
+            legacy = stage_to_legacy_status(st)
+            if st == "published":
+                conn.execute(
+                    "UPDATE producer_projects SET stage = ?, status = 'published', "
+                    "published_at = CASE WHEN published_at = '' THEN ? ELSE published_at END, "
+                    "updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+                    (st, datetime.now().isoformat(timespec="seconds"), project_id),
+                )
+            else:
+                conn.execute(
+                    "UPDATE producer_projects SET stage = ?, status = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+                    (st, legacy, project_id),
+                )
+            # Sync linked Planner slot
+            planner_status = "done" if st == "published" else ("in_progress" if st in ACTIVE_STAGES else "planned")
+            conn.execute(
+                "UPDATE planner_slots SET status = ? WHERE producer_project_id = ?",
+                (planner_status, project_id),
+            )
+
+        if roughcut_id:
+            conn.execute(
+                "UPDATE roughcut_jobs SET stage = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+                (st, roughcut_id),
+            )
+
+        conn.commit()
+    return {"stage": st, "project_id": project_id, "roughcut_id": roughcut_id}
+
+
+def update_checklist_item(
+    project_id: str,
+    item_key: str,
+    done: Optional[bool] = None,
+    source: str = "",
+    path_or_url: str = "",
+    label: str = "",
+    auto_advance: bool = True,
+) -> Dict[str, Any]:
+    """Update a single deliverable checklist item on a Producer project and optionally auto-advance its Kanban stage."""
+    if item_key not in CHECKLIST_BY_KEY:
+        raise ValueError(f"Unknown checklist item: {item_key}")
+
+    with with_db() as conn:
+        proj = row_to_dict(conn.execute("SELECT * FROM producer_projects WHERE id = ?", (project_id,)).fetchone())
+        if not proj:
+            raise ValueError("Project not found")
+
+        checklist = normalize_checklist(proj)
+        cur_item = dict(checklist[item_key])
+        if done is not None:
+            cur_item["done"] = bool(done)
+        if source:
+            cur_item["source"] = source
+        if path_or_url:
+            cur_item["path_or_url"] = path_or_url
+            if not label:
+                cur_item["label"] = path_or_url if path_or_url.startswith("http") else Path(path_or_url).name
+        if label:
+            cur_item["label"] = label
+        cur_item["updated_at"] = datetime.now().isoformat(timespec="seconds")
+        checklist[item_key] = cur_item
+
+        cur_stage = (proj.get("stage") or "").strip().lower()
+        if cur_stage not in VALID_STAGES:
+            cur_stage = map_legacy_status_to_stage(proj.get("status") or "")
+
+        next_stage = cur_stage
+        advanced = False
+        if auto_advance and cur_item["done"]:
+            candidate = compute_auto_stage(cur_stage, checklist, just_completed_key=item_key)
+            if candidate != cur_stage:
+                next_stage = candidate
+                advanced = True
+
+        conn.execute(
+            "UPDATE producer_projects SET checklist_json = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+            (json.dumps(checklist), project_id),
+        )
+        conn.commit()
+
+    if advanced:
+        sync_stage_everywhere(next_stage, project_id=project_id)
+
+    return {
+        "checklist": checklist,
+        "stage": next_stage,
+        "previous_stage": cur_stage,
+        "advanced": advanced,
+    }
+
+
+def extract_text_from_uploaded_doc(file_path: str) -> str:
+    """Extract clean text from an uploaded ChatGPT script/research doc (.txt, .md, .srt, .pdf, .docx)."""
+    p = Path(file_path)
+    if not p.is_file():
+        return ""
+    ext = p.suffix.lower()
+    if ext in (".txt", ".md", ".srt"):
+        try:
+            return p.read_text(encoding="utf-8", errors="replace").strip()
+        except Exception:
+            return ""
+    if ext == ".pdf":
+        try:
+            import pypdf
+            reader = pypdf.PdfReader(str(p))
+            return "\n\n".join((pg.extract_text() or "").strip() for pg in reader.pages).strip()
+        except Exception:
+            pass
+        try:
+            import subprocess
+            res = subprocess.run(["pdftotext", str(p), "-"], capture_output=True, text=True, timeout=15)
+            if res.returncode == 0 and res.stdout.strip():
+                return res.stdout.strip()
+        except Exception:
+            pass
+    if ext == ".docx":
+        try:
+            import zipfile
+            import xml.etree.ElementTree as ET
+            with zipfile.ZipFile(str(p)) as zf:
+                xml_bytes = zf.read("word/document.xml")
+            root = ET.fromstring(xml_bytes)
+            paras = []
+            for para in root.iter():
+                if para.tag.endswith("}p"):
+                    texts = [t.text for t in para.iter() if t.tag.endswith("}t") and t.text]
+                    if texts:
+                        paras.append("".join(texts))
+            return "\n\n".join(paras).strip()
+        except Exception:
+            pass
+    return ""
+
+
+def scan_phase3_folder_summary(folder_path: str) -> Dict[str, Any]:
+    """Count visual assets / PNG slides / Visual_Map.json inside an uploaded/linked ChatGPT Phase 3 folder."""
+    fp = Path(folder_path)
+    if not fp.is_dir():
+        return {"exists": False, "asset_count": 0, "has_visual_map": False}
+    img_exts = {".png", ".jpg", ".jpeg", ".webp", ".mp4", ".mov"}
+    assets = [
+        x for x in fp.rglob("*")
+        if x.is_file() and x.suffix.lower() in img_exts and not x.name.startswith(".") and "contact_sheet" not in x.name.lower()
+    ]
+    has_vmap = (fp / "Visual_Map.json").is_file() or any(fp.glob("*Visual_Map*.json"))
+    return {
+        "exists": True,
+        "folder_name": fp.name,
+        "asset_count": len(assets),
+        "has_visual_map": has_vmap,
+    }

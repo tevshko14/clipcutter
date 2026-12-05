@@ -1,10 +1,13 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react'
 import {
+  ArrowLeft,
   ArrowRight,
   Check,
   Copy,
   FileText,
   FolderOpen,
+  HardDrive,
+  LayoutGrid,
   Loader2,
   Mic,
   Plus,
@@ -23,6 +26,8 @@ import { cn } from '@/lib/utils'
 import { Button, Input, Select, StatusDot, Tag, Textarea, ToggleSwitch } from '@/components/ui/primitives'
 import { ThumbnailLab } from '@/components/ThumbnailLab'
 import { TitleLabView } from '@/components/TitleLabView'
+import { ALL_STAGE_OPTIONS, KanbanBoard, stageDisplayLabel } from '@/components/KanbanBoard'
+import { StageChecklistBar } from '@/components/StageChecklistBar'
 
 function inferBestStep(p) {
   if (!p) return 1
@@ -52,10 +57,13 @@ export function ProducerView({
   externalDropEvent,
 }) {
   const [projects, setProjects] = useState([])
+  const [unlinkedRoughcuts, setUnlinkedRoughcuts] = useState([])
   const [prodRoot, setProdRoot] = useState('')
   const [current, setCurrent] = useState(null)
   const [step, setStep] = useState(1)
   const [loadingList, setLoadingList] = useState(true)
+  const [viewMode, setViewMode] = useState(() => (initialStepHint ? 'detail' : 'board')) // 'board' | 'detail' | 'split'
+  const [newTagText, setNewTagText] = useState('')
 
   // Pointer-based drag-and-drop between In Progress / Published (WKWebView-safe)
   const [railDrag, setRailDrag] = useState(null) // { proj, x, y }
@@ -97,8 +105,16 @@ export function ProducerView({
     setProjects(list)
     setProdRoot(d.production_root || '')
     onProjectsChange?.(list)
+    // Also fetch unlinked Rough Cut jobs so standalone recordings appear on the Kanban board
+    try {
+      const tl = await api('GET', '/api/title-lab/status')
+      if (tl?.ok) {
+        const unlinked = (tl.roughcut_jobs || []).filter((r) => !r.linked_project_id && r.stage !== 'published' && r.stage !== 'archived')
+        setUnlinkedRoughcuts(unlinked)
+      }
+    } catch {}
     if (!selectedProjectId && list.length > 0) {
-      const firstActive = list.find((x) => x.status !== 'published') || list[0]
+      const firstActive = list.find((x) => x.stage !== 'published' && x.stage !== 'archived' && x.status !== 'published') || list[0]
       onSelectProjectId?.(firstActive.id)
     }
     return list
@@ -569,13 +585,93 @@ export function ProducerView({
     )
   }
 
+  // Jump into detail when an explicit stepHint is passed (e.g. Rough Cut -> Publish Kit handoff)
+  useEffect(() => {
+    if (initialStepHint && selectedProjectId) {
+      setViewMode('detail')
+    }
+  }, [initialStepHint, selectedProjectId])
+
+  async function handleChangeStage(pid, nextStage) {
+    const d = await api('PUT', `/api/pipeline/projects/${pid}`, { stage: nextStage })
+    if (d.error) { toast.error(d.error); return }
+    if (d.project) {
+      setProjects((prev) => prev.map((x) => (x.id === pid ? { ...x, ...d.project } : x)))
+      if (current?.id === pid) setCurrent(d.project)
+    }
+    toast.success(`Moved to ${stageDisplayLabel(nextStage)}`)
+  }
+
+  async function handleSaveTags(pid, nextTags) {
+    const d = await api('PUT', `/api/pipeline/projects/${pid}`, { tags: nextTags })
+    if (d.error) { toast.error(d.error); return }
+    if (d.project) {
+      setProjects((prev) => prev.map((x) => (x.id === pid ? { ...x, ...d.project } : x)))
+      if (current?.id === pid) setCurrent(d.project)
+    }
+  }
+
+  async function handlePromoteRoughcut(rcId) {
+    const d = await api('POST', `/api/pipeline/promote-roughcut/${rcId}`, {})
+    if (d.error) { toast.error(d.error); return }
+    if (d.project) {
+      await loadList(false)
+      onSelectProjectId?.(d.project.id)
+      setCurrent(d.project)
+      setViewMode('detail')
+      toast.success(`Opened ${d.project.ticker || 'Video'} as a Kanban card`)
+    }
+  }
+
+  async function handleRoughcutStage(rcId, stage) {
+    const d = await api('PUT', `/api/roughcut/jobs/${rcId}/stage`, { stage })
+    if (d.error) { toast.error(d.error); return }
+    setUnlinkedRoughcuts((prev) => prev.filter((x) => x.id !== rcId))
+    toast.success(`Marked recording as ${stageDisplayLabel(stage)}`)
+  }
+
+  async function handleFreeProjectCache(rcId, label) {
+    if (!window.confirm(`Free ${label} of ClipCutter render cache? Your raw video, Phase 3 folder, and exported Resolve XML stay 100% untouched.`)) return
+    const d = await api('POST', `/api/roughcut/jobs/${rcId}/free-space`, {})
+    if (d.error) { toast.error(d.error); return }
+    toast.success(`Freed ${d.freed_label || label} of disk space!`)
+    loadList(false)
+    if (current?.id) loadProject(current.id, false)
+  }
+
+  if (viewMode === 'board') {
+    return (
+      <KanbanBoard
+        projects={projects}
+        unlinkedRoughcuts={unlinkedRoughcuts}
+        onOpenCard={(pid) => {
+          onSelectProjectId?.(pid)
+          setViewMode('detail')
+        }}
+        onChangeStage={handleChangeStage}
+        onDeleteProject={handleDeleteProject}
+        onOpenNewVideo={onOpenNewVideo}
+        onSyncDisk={() => loadList(true).then(() => toast.success('Synced Production folder'))}
+        onOpenFolder={handleOpenFolder}
+        onPromoteRoughcut={handlePromoteRoughcut}
+        onRoughcutStage={handleRoughcutStage}
+        onFreeCache={handleFreeProjectCache}
+        onSwitchToSplit={() => setViewMode('split')}
+      />
+    )
+  }
+
   return (
-    <div className="grid h-full grid-cols-[268px_1fr] overflow-hidden bg-[var(--bg)]">
-      {/* LEFT MASTER RAIL (Persistent Video List — Drag between In Progress & Published) */}
+    <div className={cn('grid h-full overflow-hidden bg-[var(--bg)]', viewMode === 'split' ? 'grid-cols-[268px_1fr]' : 'grid-cols-1')}>
+      {/* LEFT MASTER RAIL (Shown in Split View) */}
+      {viewMode === 'split' && (
       <aside className="flex flex-col border-r border-[var(--border)] bg-[var(--surface)] overflow-hidden">
         <div className="flex h-[52px] shrink-0 items-center justify-between px-3.5 border-b border-[var(--border)]">
           <span className="text-[13.5px] font-semibold tracking-[-0.015em] text-[var(--ink)]">Producer</span>
           <div className="flex items-center gap-1">
+            <Button variant="ghost" size="icon-xs" onClick={() => setViewMode('board')} title="Kanban Board View">
+              <LayoutGrid className="h-3.5 w-3.5" />
+            </Button>
             <Button variant="ghost" size="icon-xs" onClick={() => handleOpenFolder('')} title="Open Production Folder">
               <FolderOpen className="h-3.5 w-3.5" />
             </Button>
@@ -625,6 +721,7 @@ export function ProducerView({
           </div>
         </div>
       </aside>
+      )}
 
       {/* RIGHT FOCUSED DETAIL STUDIO */}
       <main className="flex flex-col overflow-hidden bg-[var(--bg)]">
@@ -643,16 +740,29 @@ export function ProducerView({
           </div>
         ) : (
           <>
-            {/* Detail Top Bar (52px Hairline) */}
-            <header className="flex h-[52px] shrink-0 items-center justify-between gap-4 border-b border-[var(--border)] px-6 bg-[var(--surface)]">
-              <div className="flex items-center gap-3 min-w-0">
+            {/* Detail Top Bar (Linear-style Card Header w/ Back to Kanban Board + Stage Pill + Mark Published) */}
+            <header className="flex min-h-[52px] shrink-0 items-center justify-between gap-3 border-b border-[var(--border)] px-5 py-2 bg-[var(--surface)] flex-wrap">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <Button variant="secondary" size="xs" onClick={() => setViewMode('board')}>
+                  <ArrowLeft className="h-3.5 w-3.5" /> Board
+                </Button>
                 <span className="font-mono-ui text-[11.5px] font-semibold text-[var(--ink)] bg-[var(--surface-subtle)] border border-[var(--border)] rounded-[5px] px-1.5 py-0.5 shrink-0">
                   {current.ticker || 'VIDEO'}
                 </span>
-                <span className="text-[13.5px] font-medium text-[var(--ink)] truncate">{current.title || 'Untitled Video'}</span>
+                <span className="text-[13.5px] font-medium text-[var(--ink)] truncate max-w-[340px]">{current.title || 'Untitled Video'}</span>
+                <select
+                  value={current.stage || 'idea'}
+                  onChange={(e) => handleChangeStage(current.id, e.target.value)}
+                  className="h-7 rounded-[6px] border border-[var(--border-strong)] bg-[var(--surface-subtle)] px-2 text-[11.5px] font-medium text-[var(--ink)] cursor-pointer"
+                  title="Change video stage"
+                >
+                  {ALL_STAGE_OPTIONS.map((o) => (
+                    <option key={o.id} value={o.id}>{o.label}</option>
+                  ))}
+                </select>
               </div>
 
-              <div className="flex items-center gap-2 shrink-0">
+              <div className="flex items-center gap-2 shrink-0 flex-wrap">
                 <nav className="hidden md:flex items-center gap-1 rounded-[8px] bg-[var(--surface-subtle)] p-[3px] border border-[var(--border)]">
                   {[
                     [1, '1. Angles'],
@@ -675,6 +785,16 @@ export function ProducerView({
                     </button>
                   ))}
                 </nav>
+                {current.stage !== 'published' && (
+                  <Button variant="primary" size="xs" onClick={() => handleChangeStage(current.id, 'published')}>
+                    <Check className="h-3 w-3" /> Mark Published
+                  </Button>
+                )}
+                {current.stage === 'published' && (current.cache_bytes || 0) > 100 * 1024 * 1024 && current.roughcut_job_id && (
+                  <Button variant="secondary" size="xs" onClick={() => handleFreeProjectCache(current.roughcut_job_id, current.cache_label)}>
+                    <HardDrive className="h-3 w-3" /> Free {current.cache_label}
+                  </Button>
+                )}
                 {current.folder_path && (
                   <Button variant="ghost" size="icon-xs" onClick={() => handleOpenFolder(current.folder_path)} title="Open folder in Finder">
                     <FolderOpen className="h-3.5 w-3.5" />
@@ -688,6 +808,45 @@ export function ProducerView({
                 )}
               </div>
             </header>
+
+            {/* Tags Strip */}
+            <div className="flex items-center gap-1.5 flex-wrap px-5 py-1.5 border-b border-[var(--border)] bg-[var(--surface-subtle)]/50 text-[11px]">
+              <span className="text-[10.5px] uppercase tracking-[0.06em] text-[var(--ink-muted)] mr-1">Tags:</span>
+              {(current.tags || []).map((tag) => (
+                <span key={tag} className="inline-flex items-center gap-1 rounded-full border border-[var(--border)] bg-[var(--surface)] px-2 py-0.5 text-[11px] text-[var(--ink-secondary)]">
+                  #{tag}
+                  <button
+                    type="button"
+                    onClick={() => handleSaveTags(current.id, (current.tags || []).filter((x) => x !== tag))}
+                    className="hover:text-rose-500 cursor-pointer"
+                  >
+                    ×
+                  </button>
+                </span>
+              ))}
+              {['ChatGPT Script', 'Fiscal Sponsor', 'Urgent'].filter((pr) => !(current.tags || []).includes(pr)).map((pr) => (
+                <button
+                  key={pr}
+                  type="button"
+                  onClick={() => handleSaveTags(current.id, [...(current.tags || []), pr])}
+                  className="rounded-full border border-dashed border-[var(--border-strong)] px-2 py-0.5 text-[10.5px] text-[var(--ink-muted)] hover:text-[var(--ink)] cursor-pointer"
+                >
+                  + {pr}
+                </button>
+              ))}
+              <input
+                value={newTagText}
+                onChange={(e) => setNewTagText(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && newTagText.trim()) {
+                    handleSaveTags(current.id, [...(current.tags || []), newTagText.trim()])
+                    setNewTagText('')
+                  }
+                }}
+                placeholder="+ Custom tag (Enter)"
+                className="h-6 bg-transparent border-0 text-[11px] text-[var(--ink)] placeholder:text-[var(--ink-muted)] focus:outline-none w-[130px]"
+              />
+            </div>
 
             {/* Actionable Live Banner (Error or Running only — zero clutter when idle!) */}
             {current.error_text ? (
@@ -719,6 +878,19 @@ export function ProducerView({
 
             {/* STEP CONTENT */}
             <div className="flex-1 overflow-y-auto">
+              {/* Dual Upload / Generate Stage Checklist (Crossing off deliverables auto-advances Kanban stage!) */}
+              <div className="max-w-[1040px] mx-auto px-6 pt-5">
+                <StageChecklistBar
+                  project={current}
+                  onProjectUpdated={(nextProj) => {
+                    setCurrent(nextProj)
+                    setProjects((prev) => prev.map((x) => (x.id === nextProj.id ? { ...x, ...nextProj } : x)))
+                    if (nextProj.script_text && !scriptDirty) setScriptDraft(nextProj.script_text)
+                  }}
+                  onJumpStep={(targetStep) => setStep(targetStep)}
+                />
+              </div>
+
               {/* ═══ STEP 1: ANGLES & PACKAGING NORTH STAR ═══ */}
               {step === 1 && (
                 <div className="max-w-[1040px] mx-auto px-6 py-6 space-y-6">
