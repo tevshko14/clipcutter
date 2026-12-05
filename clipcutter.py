@@ -2561,7 +2561,7 @@ def api_roughcut_prevet_update(job_id):
 _motion_render_state: dict[str, dict] = {}
 
 
-def _load_job_motion(job: dict, visuals_data: Optional[dict] = None) -> dict:
+def _load_job_motion(job: dict, visuals_data=None) -> dict:
     cfg = load_config()
     default_motion = {
         "cues": [],
