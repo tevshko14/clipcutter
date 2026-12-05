@@ -2266,7 +2266,9 @@ def export_fcpxml(
         # Keep exact sequence duration matching the built spine
         sequence.set("duration", _fcpx_time(max(1, tl_cursor), fps_num, fps_den))
 
-        # Map remaining visual aids onto V3 (or V2 if single-track) in post-cut coordinates
+        # Map remaining visual aids onto V3 (or V2 if single-track) in post-cut coordinates.
+        # Match by MAXIMUM frame overlap across [vf_s, vf_e] so cues starting 1-2 frames before
+        # a trimmed clip's start_frame snap cleanly into that clip instead of dropping or flashing 0.03s!
         mapped_vis = []
         for v in sorted(active_visuals, key=lambda x: x["start_sec"]):
             if tc_placed_via_break and v is tc_visual:
@@ -2274,12 +2276,39 @@ def export_fcpxml(
             vf_s = _quantize_frame(float(v["start_sec"]), fps_num, fps_den)
             vf_e = _quantize_frame(float(v["end_sec"]), fps_num, fps_den)
             dur_f = max(int(round(1.5 * fps)), vf_e - vf_s)
-            host = next((trio for trio in clip_els if trio[0]["start_frame"] <= vf_s < trio[0]["end_frame"]), None)
-            if not host:
-                host = next((trio for trio in clip_els if abs(trio[0]["end_frame"] - vf_s) <= int(1.5 * fps)), None)
-            if not host:
+            vf_e_eff = max(vf_e, vf_s + dur_f)
+
+            # 1. Best positive overlap between [vf_s, vf_e_eff] and any kept spine clip
+            best_host = None
+            best_ov = 0
+            for trio in clip_els:
+                hc = trio[0]
+                ov = min(vf_e_eff, hc["end_frame"]) - max(vf_s, hc["start_frame"])
+                if ov > best_ov:
+                    best_ov = ov
+                    best_host = trio
+
+            # 2. Fallback: if anchored inside a tiny cut pause just before a kept clip, snap forward
+            if best_host is None:
+                fwd = [
+                    trio for trio in clip_els
+                    if 0 <= (trio[0]["start_frame"] - vf_s) <= int(2.5 * fps)
+                ]
+                if fwd:
+                    best_host = min(fwd, key=lambda t: t[0]["start_frame"] - vf_s)
+            # 3. Last-resort fallback: nearest clip with >= 1.0s remaining before its end
+            if best_host is None:
+                near = [
+                    trio for trio in clip_els
+                    if abs(trio[0]["end_frame"] - vf_s) <= int(1.5 * fps)
+                    and (trio[0]["end_frame"] - max(trio[0]["start_frame"], vf_s)) >= int(1.0 * fps)
+                ]
+                if near:
+                    best_host = min(near, key=lambda t: abs(t[0]["end_frame"] - vf_s))
+            if best_host is None:
                 continue
-            hc, h_el, h_tl_off = host
+
+            hc, h_el, h_tl_off = best_host
             clamped_src = max(hc["start_frame"], min(hc["end_frame"] - 1, vf_s))
             tl_pos = h_tl_off + (clamped_src - hc["start_frame"])
             # When V2 gaps exist, clamp visual duration strictly within its host clip so gaps never bridge!

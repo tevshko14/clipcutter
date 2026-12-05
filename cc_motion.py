@@ -77,13 +77,43 @@ _SCREENSHOT_HINTS = (
 )
 
 
+_EDITOR_NOTE_HINTS = (
+    "user-supplied", "user supplied", "sourcebook", "scribd", "replace with",
+    "newswire capture", "wsj capture", "linked in", "distinguish ",
+    "optional reference", "visual aid", "insert ", "screenshot of",
+)
+
+_GENERIC_FILENAME_RE = re.compile(
+    r"^(?:img|image|screenshot|screen[\s_]?shot|cleanshot|capture|clip|photo|pic|untitled|slide|asset)[\s_\-\d]*$",
+    re.I,
+)
+
+
+def _smart_truncate(text: str, max_len: int = 64) -> str:
+    """Truncate text cleanly on a word boundary (never mid-word)."""
+    s = re.sub(r"\s+", " ", (text or "").strip())
+    if len(s) <= max_len:
+        return s
+    cut = s[: max_len - 1].rsplit(" ", 1)[0].rstrip(" ,;:-")
+    return (cut + "…") if cut else s[: max_len - 1] + "…"
+
+
+def _is_editor_note(note: str) -> bool:
+    low = (note or "").strip().lower()
+    if not low or low in ("optional reference", "visual aid", "slide"):
+        return True
+    return any(h in low for h in _EDITOR_NOTE_HINTS)
+
+
 def _infer_source_pill(filename: str, note: str) -> str:
     blob = f"{filename} {note}".lower()
     if "fiscal" in blob:
         return "FISCAL.AI DATA"
     if any(k in blob for k in ("10-k", "10-q", "10k", "10q", "sec", "filing", "earnings", "balance", "income", "cashflow")):
         return "FILING EXHIBIT"
-    if any(k in blob for k in ("tweet", "twitter", "reddit", "x.com", "cnbc", "bloomberg", "reuters", "news", "press")):
+    if any(k in blob for k in ("transcript", "hearing", "testimony")):
+        return "TRANSCRIPT EXHIBIT"
+    if any(k in blob for k in ("wsj", "bloomberg", "reuters", "cnbc", "newswire", "tweet", "twitter", "reddit", "x.com", "news", "press", "headline")):
         return "MARKET REPORT"
     if any(k in blob for k in ("chart", "graph", "tradingview", "finviz", "yahoo", "valuation", "multiple", "revenue", "margin")):
         return "DATA EXHIBIT"
@@ -91,19 +121,27 @@ def _infer_source_pill(filename: str, note: str) -> str:
 
 
 def _clean_exhibit_caption(filename: str, note: str, cue_text: str) -> str:
-    n = (note or "").strip()
-    if n and n.lower() not in ("optional reference", "visual aid", "slide"):
-        # Trim verbose instructions like "Replace with Fiscal chart..."
-        n = re.sub(r"^(?:replace\s+with|use|show)\s+", "", n, flags=re.I).strip()
-        if len(n) >= 6:
-            return n[:78]
+    """Derive a clean viewer-facing headline (never printing internal editor instructions on screen)."""
     stem = Path(filename or "").stem
     stem = re.sub(r"^\d+[\s_\-]+", "", stem)
     stem = re.sub(r"[_\-]+", " ", stem).strip()
-    if stem and len(stem) >= 4:
-        return stem[:78]
+    is_meaningful_stem = bool(stem and len(stem) >= 4 and not _GENERIC_FILENAME_RE.match(stem))
+
+    n = (note or "").strip()
+    # If filename is a clean descriptive name (e.g. "01_WSJ_Headline.png" -> "WSJ Headline"), prefer it
+    # whenever `note` is an internal production instruction (e.g. "User-supplied WSJ capture; SEC linked in sourcebook")
+    if is_meaningful_stem and (not n or _is_editor_note(n)):
+        return _smart_truncate(stem, 64)
+    if n and not _is_editor_note(n):
+        n_clean = re.sub(r"^(?:replace\s+with|use|show)\s+", "", n, flags=re.I).strip()
+        if len(n_clean) >= 5:
+            return _smart_truncate(n_clean, 64)
+    if is_meaningful_stem:
+        return _smart_truncate(stem, 64)
     ct = (cue_text or "").strip()
-    return (ct[:75] + "…") if len(ct) > 76 else (ct or "Key Visual Exhibit")
+    if ct:
+        return _smart_truncate(ct, 64)
+    return "Key Visual Exhibit"
 
 
 def classify_phase3_placements(
@@ -250,7 +288,7 @@ def build_hybrid_context(
                     "sourcePill": it["source_pill"],
                     "ticker": it["ticker"],
                     "headline": it["caption"],
-                    "subline": (it["note"][:96] if it["note"] and it["note"] != it["caption"] else ""),
+                    "subline": "",
                 },
                 "rendered_path": "",
                 "render_hash": "",
@@ -683,45 +721,54 @@ def _call_gemini_director(prompt: str, api_key: str, model: str = "gemini-3.5-fl
     last_err = None
     for mdl in models_to_try:
         url = f"https://generativelanguage.googleapis.com/v1beta/models/{mdl}:generateContent?key={key}"
-        gen_cfg: dict = {
-            "temperature": 0.4,
-            "responseMimeType": "application/json",
-            "maxOutputTokens": 16384,
-        }
-        # Disable runaway thinking on Flash (blistering 5-8s speed); cap Pro thinking so it never times out
-        if "pro" in mdl:
-            gen_cfg["thinkingConfig"] = {"thinkingBudget": 1024}
-        else:
-            gen_cfg["thinkingConfig"] = {"thinkingBudget": 0}
-        body = {
-            "contents": [{"parts": [{"text": prompt}]}],
-            "generationConfig": gen_cfg,
-        }
-        req = urllib.request.Request(
-            url,
-            data=json.dumps(body).encode("utf-8"),
-            headers={"Content-Type": "application/json"},
-            method="POST",
-        )
-        try:
-            with urllib.request.urlopen(req, timeout=55) as resp:
-                data = json.loads(resp.read().decode("utf-8"))
-            cands = data.get("candidates") or []
-            if not cands:
-                raise RuntimeError("Empty Gemini response")
-            parts = ((cands[0].get("content") or {}).get("parts")) or []
-            text = "".join(p.get("text", "") for p in parts if not p.get("thought"))
-            if text.strip():
-                return text, mdl
-        except urllib.error.HTTPError as e:
-            err_body = e.read().decode("utf-8", errors="replace")[:260]
-            last_err = f"Gemini ({mdl}) HTTP {e.code}: {err_body}"
-            log.warning("%s — trying fallback if available", last_err)
-            if e.code in (401, 403):
-                raise RuntimeError(f"Invalid Gemini API key (HTTP {e.code}): check your key in Settings")
-        except Exception as e:
-            last_err = f"Gemini ({mdl}) error: {e}"
-            log.warning("%s", last_err)
+        is_lite = "lite" in mdl.lower()
+        # Try with thinkingConfig on models that support it; omit on flash-lite and retry without on HTTP 400
+        attempts = [False] if is_lite else [True, False]
+        for use_thinking in attempts:
+            gen_cfg: dict = {
+                "temperature": 0.4,
+                "responseMimeType": "application/json",
+                "maxOutputTokens": 16384,
+            }
+            if use_thinking:
+                if "pro" in mdl.lower():
+                    gen_cfg["thinkingConfig"] = {"thinkingBudget": 1024}
+                else:
+                    gen_cfg["thinkingConfig"] = {"thinkingBudget": 0}
+            body = {
+                "contents": [{"parts": [{"text": prompt}]}],
+                "generationConfig": gen_cfg,
+            }
+            req = urllib.request.Request(
+                url,
+                data=json.dumps(body).encode("utf-8"),
+                headers={"Content-Type": "application/json"},
+                method="POST",
+            )
+            try:
+                with urllib.request.urlopen(req, timeout=55) as resp:
+                    data = json.loads(resp.read().decode("utf-8"))
+                cands = data.get("candidates") or []
+                if not cands:
+                    raise RuntimeError("Empty Gemini response")
+                parts = ((cands[0].get("content") or {}).get("parts")) or []
+                text = "".join(p.get("text", "") for p in parts if not p.get("thought"))
+                if text.strip():
+                    return text, mdl
+            except urllib.error.HTTPError as e:
+                err_body = e.read().decode("utf-8", errors="replace")[:260]
+                last_err = f"Gemini ({mdl}) HTTP {e.code}: {err_body}"
+                if e.code in (401, 403):
+                    raise RuntimeError(f"Invalid Gemini API key (HTTP {e.code}): check your key in Settings")
+                if e.code == 400 and use_thinking:
+                    log.info("Gemini (%s) rejected thinkingConfig — retrying without it", mdl)
+                    continue
+                log.warning("%s — trying fallback if available", last_err)
+                break
+            except Exception as e:
+                last_err = f"Gemini ({mdl}) error: {e}"
+                log.warning("%s", last_err)
+                break
     raise RuntimeError(last_err or "Gemini API request failed")
 
 
@@ -868,7 +915,66 @@ def normalize_and_enrich_cues(
                 continue
         else:
             non_overlapping.append(c)
+    # Prevent consecutive identical templates across chunk boundaries when safely convertible
+    for i in range(1, len(non_overlapping)):
+        prev_c = non_overlapping[i - 1]
+        cur_c = non_overlapping[i]
+        if prev_c["template"] == cur_c["template"] and cur_c["template"] == "stat_hero":
+            p = cur_c.get("props") or {}
+            num_str = f"{p.get('prefix', '')}{p.get('statNumber', '')}{p.get('suffix', '')}".strip()
+            unit_str = str(p.get("statUnit") or p.get("docTitle") or cur_c.get("label") or "").strip()
+            if num_str and unit_str:
+                cur_c["template"] = "news_callout"
+                cur_c["template_label"] = TEMPLATE_LABELS["news_callout"]
+                cur_c["props"] = {
+                    "sourcePill": str(p.get("pill") or p.get("docHeader") or "KEY FIGURE"),
+                    "sectionLabel": "MARKETS",
+                    "headline": f"{num_str} {unit_str}".strip()[:88],
+                    "highlight": num_str,
+                    "snippet": str(p.get("docSub") or p.get("docTitle") or ""),
+                    "sentiment": str(p.get("sentiment") or "gold"),
+                }
     return non_overlapping
+
+
+def should_suppress_raw_phase3_placement(
+    placement: dict,
+    pmode: Optional[str],
+    motion_cues: list[dict],
+) -> bool:
+    """Per-placement decision on whether a raw Phase 3 static visual should be suppressed on export.
+
+    - 'skip': always suppress.
+    - 'frame_gold': suppress ONLY if its specific rendered media_showcase clip exists on disk.
+    - 'upgrade_motion': suppress ONLY if an enabled, rendered AI cue overlaps this slide's timestamp window.
+    - 'keep_raw' / other: never suppress.
+    """
+    if pmode == "skip":
+        return True
+    pid = str(placement.get("id") or "")
+    if pmode == "frame_gold":
+        return any(
+            c.get("enabled")
+            and c.get("source_placement_id") == pid
+            and c.get("status") == "rendered"
+            and c.get("rendered_path")
+            and os.path.exists(c["rendered_path"])
+            for c in (motion_cues or [])
+        )
+    if pmode == "upgrade_motion":
+        ps = float(placement.get("start_sec") or 0.0)
+        pe = float(placement.get("end_sec") or 0.0)
+        for c in (motion_cues or []):
+            if not c.get("enabled") or c.get("source_placement_id"):
+                continue
+            if c.get("status") != "rendered" or not c.get("rendered_path") or not os.path.exists(c["rendered_path"]):
+                continue
+            cs = float(c.get("start_sec") or 0.0)
+            ce = float(c.get("end_sec") or 0.0)
+            if (min(ce, pe) - max(cs, ps)) >= 1.0 or abs(cs - ps) <= 2.5:
+                return True
+        return False
+    return False
 
 
 def _chunk_kept_units(units: list[dict], chunk_sec: float = 240.0, max_units: int = 55) -> list[list[dict]]:
@@ -1011,6 +1117,121 @@ def _cue_hash(cue: dict) -> str:
         sort_keys=True,
     )
     return hashlib.sha1(payload.encode("utf-8")).hexdigest()[:12]
+
+
+def format_bytes(num_bytes: int) -> str:
+    """Format byte size cleanly for UI buttons (e.g. '1.64 GB', '84 MB')."""
+    n = max(0, int(num_bytes or 0))
+    if n >= 1024 ** 3:
+        return f"{n / (1024 ** 3):.2f} GB"
+    if n >= 1024 ** 2:
+        return f"{n / (1024 ** 2):.0f} MB"
+    if n >= 1024:
+        return f"{n / 1024:.0f} KB"
+    return f"{n} B"
+
+
+def compute_job_cache_bytes(cache_dir: Path) -> int:
+    """Compute exact bytes used by ClipCutter's internal cache for a single Rough Cut job."""
+    if not cache_dir or not cache_dir.is_dir():
+        return 0
+    total = 0
+    try:
+        for p in cache_dir.rglob("*"):
+            if p.is_file() and not p.is_symlink():
+                try:
+                    total += p.stat().st_size
+                except OSError:
+                    pass
+    except OSError:
+        pass
+    return total
+
+
+def free_job_cache_space(cache_dir: Path, cfr_path: str = "") -> dict:
+    """Manually delete ONLY ClipCutter's internal render/temp cache strictly inside cache_dir.
+
+    NEVER touches original raw videos, Phase 3 folders, or exported Resolve .fcpxml/.srt files.
+    """
+    if not cache_dir or not cache_dir.is_dir():
+        return {"freed_bytes": 0, "freed_label": "0 B", "remaining_bytes": 0, "cleared_cfr": False}
+
+    root_resolved = cache_dir.resolve()
+    before_bytes = compute_job_cache_bytes(root_resolved)
+    cleared_cfr = False
+
+    # 1. Remove rendered motion graphics folder (motion/)
+    mot_dir = root_resolved / "motion"
+    if mot_dir.is_dir() and mot_dir.resolve().parent == root_resolved:
+        shutil.rmtree(mot_dir, ignore_errors=True)
+
+    # 2. Remove temporary 16kHz Whisper audio WAV
+    wav_f = root_resolved / "audio_16k.wav"
+    if wav_f.is_file():
+        try:
+            wav_f.unlink()
+        except OSError:
+            pass
+
+    # 3. Remove temporary CFR copy ONLY if it lives strictly inside cache_dir
+    if cfr_path:
+        try:
+            cp = Path(cfr_path).resolve()
+            if cp.is_file() and (cp.parent == root_resolved or root_resolved in cp.parents):
+                cp.unlink()
+                cleared_cfr = True
+        except OSError:
+            pass
+
+    # Also remove any stray temp .mp4/.mov/.wav directly inside cache_dir
+    for p in list(root_resolved.iterdir()):
+        if p.is_file() and p.suffix.lower() in (".wav", ".mp4", ".mov") and p.resolve().parent == root_resolved:
+            try:
+                p.unlink()
+                if cfr_path and Path(cfr_path).name == p.name:
+                    cleared_cfr = True
+            except OSError:
+                pass
+
+    after_bytes = compute_job_cache_bytes(root_resolved)
+    freed = max(0, before_bytes - after_bytes)
+    return {
+        "freed_bytes": freed,
+        "freed_label": format_bytes(freed),
+        "remaining_bytes": after_bytes,
+        "cleared_cfr": cleared_cfr,
+    }
+
+
+def compress_alpha_overlay_hevc(mov_path: Path, env: Optional[dict] = None) -> bool:
+    """Compress a ProRes 4444 alpha .mov into Apple Silicon HEVC-with-Alpha (~50-90x smaller, native macOS/Resolve).
+
+    Atomically replaces mov_path ONLY if transcoding succeeds cleanly; falls back safely to ProRes on any error.
+    """
+    if not mov_path.is_file() or os.uname().sysname != "Darwin":
+        return False
+    tmp_out = mov_path.with_suffix(".hevc_tmp.mov")
+    cmd = [
+        "ffmpeg", "-y", "-i", str(mov_path),
+        "-c:v", "hevc_videotoolbox", "-pix_fmt", "bgra",
+        "-alpha_quality", "0.85", "-b:v", "6M", "-tag:v", "hvc1",
+        "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart",
+        str(tmp_out),
+    ]
+    try:
+        res = subprocess.run(cmd, env=env, capture_output=True, text=True, timeout=60)
+        if res.returncode == 0 and tmp_out.is_file() and tmp_out.stat().st_size > 10_000:
+            os.replace(tmp_out, mov_path)
+            return True
+    except Exception as e:
+        log.warning("HEVC-with-Alpha transcode skipped for %s (keeping ProRes 4444): %s", mov_path.name, e)
+    finally:
+        if tmp_out.exists():
+            try:
+                tmp_out.unlink()
+            except OSError:
+                pass
+    return False
 
 
 def _build_remotion_runtime(engine_dir: Path) -> tuple[list[str], dict]:
@@ -1183,6 +1404,8 @@ def render_motion_cues_batch(
                     cue["status"] = "error"
                     cue["error"] = err
                 else:
+                    if is_overlay:
+                        compress_alpha_overlay_hevc(out_file, env=env)
                     cue["rendered_path"] = str(out_file)
                     cue["render_hash"] = h
                     cue["status"] = "rendered"
@@ -1206,6 +1429,32 @@ def render_motion_cues_batch(
             shutil.rmtree(bundle_dir, ignore_errors=True)
 
     return cues
+
+
+def merge_render_results_into_motion(fresh_motion: dict, rendered_cues: list[dict]) -> dict:
+    """Safely merge render output fields by cue ID into fresh DB motion state without clobbering user edits."""
+    by_id = {c["id"]: c for c in (rendered_cues or []) if isinstance(c, dict) and c.get("id")}
+    merged_cues = []
+    for cur in (fresh_motion.get("cues") or []):
+        cid = cur.get("id")
+        ren = by_id.get(cid)
+        if ren:
+            updated = dict(cur)
+            # Only apply render output if the cue's content hash wasn't edited mid-render
+            if ren.get("status") == "rendered" and ren.get("render_hash") == _cue_hash(cur):
+                updated["rendered_path"] = ren.get("rendered_path", "")
+                updated["render_hash"] = ren.get("render_hash", "")
+                updated["status"] = "rendered"
+                updated.pop("error", None)
+            elif ren.get("status") == "error":
+                updated["status"] = "error"
+                updated["error"] = ren.get("error", "Render failed")
+            elif ren.get("status") == "rendering":
+                updated["status"] = "rendering"
+            merged_cues.append(updated)
+        else:
+            merged_cues.append(cur)
+    return {**fresh_motion, "cues": merged_cues}
 
 
 def motion_cues_to_visual_placements(cues: list[dict]) -> list[dict]:

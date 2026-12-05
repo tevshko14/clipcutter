@@ -832,7 +832,7 @@ def api_update_config():
         config["title_card_phrases"] = phrases
     if "llm_editor_provider" in data:
         prov = (data["llm_editor_provider"] or "off").strip().lower()
-        if prov in ("off", "gemini", "openai", "anthropic", "mlx"):
+        if prov in ("off", "agy", "gemini", "openai", "anthropic", "mlx"):
             config["llm_editor_provider"] = prov
     if "llm_editor_api_key" in data:
         config["llm_editor_api_key"] = (data["llm_editor_api_key"] or "").strip()
@@ -2233,6 +2233,9 @@ def api_roughcut_list():
         r["clip_count"] = tl.get("clip_count") or 0
         r["is_vfr"] = vi.get("is_vfr", False)
         r["has_script"] = bool(r.get("script_path"))
+        cb = mot.compute_job_cache_bytes(ROUGHCUT_CACHE_DIR / r["id"])
+        r["cache_bytes"] = cb
+        r["cache_size_label"] = mot.format_bytes(cb)
         jobs.append(r)
     return jsonify({"jobs": jobs})
 
@@ -2281,6 +2284,10 @@ def api_roughcut_get(job_id):
     job["visuals"] = visuals_data
     job["prevet"] = prevet_data or {"dead_spaces": [], "take_clusters": [], "preroll_sec": 0.0, "auto_stumble_count": 0, "auto_stumble_sec": 0.0}
     job["motion"] = motion_data
+    job["motion_render_state"] = _motion_render_state.get(job_id) or {"running": False, "done": 0, "total": 0, "message": "", "error": ""}
+    cb = mot.compute_job_cache_bytes(ROUGHCUT_CACHE_DIR / job_id)
+    job["cache_bytes"] = cb
+    job["cache_size_label"] = mot.format_bytes(cb)
     job["music_tracks"] = mot.list_music_tracks()
     return jsonify(job)
 
@@ -2587,6 +2594,12 @@ def _load_job_motion(job: dict, visuals_data=None) -> dict:
     p3_items, p3_modes = mot.classify_phase3_placements(placements, motion.get("phase3_modes"))
     motion["phase3_modes"] = p3_modes
     motion["phase3_items"] = p3_items
+    # Clear stale "rendering" cue badges if no background render worker is active (e.g. after app restart)
+    jid = job.get("id") or ""
+    if not (_motion_render_state.get(jid) or {}).get("running"):
+        for c in (motion.get("cues") or []):
+            if c.get("status") == "rendering":
+                c["status"] = "rendered" if (c.get("rendered_path") and os.path.isfile(c["rendered_path"])) else "planned"
     return motion
 
 
@@ -2770,6 +2783,9 @@ def api_motion_update(job_id):
     elif action == "delete" and cue_id:
         cues = [c for c in cues if c.get("id") != cue_id]
     elif action == "clear":
+        # Clear AI-generated cues while preserving framed Phase 3 Gold Exhibits
+        cues = [c for c in cues if c.get("source_placement_id")]
+    elif action == "clear_all":
         cues = []
     elif action == "toggle_all":
         en = bool(data.get("enabled", True))
@@ -2778,6 +2794,7 @@ def api_motion_update(job_id):
     elif cue_id:
         for c in cues:
             if c.get("id") == cue_id:
+                old_dur = float(c.get("duration_sec") or 0.0)
                 if "enabled" in data:
                     c["enabled"] = bool(data["enabled"])
                 if "label" in data and isinstance(data["label"], str):
@@ -2788,14 +2805,19 @@ def api_motion_update(job_id):
                 if "start_sec" in data:
                     try:
                         c["start_sec"] = max(0.0, round(float(data["start_sec"]), 2))
+                        if float(c.get("end_sec") or 0.0) < c["start_sec"] + 2.5:
+                            c["end_sec"] = round(c["start_sec"] + 2.5, 2)
+                        c["duration_sec"] = round(float(c["end_sec"]) - c["start_sec"], 2)
                     except (ValueError, TypeError):
                         pass
                 if "end_sec" in data:
                     try:
-                        c["end_sec"] = max(c["start_sec"] + 2.5, round(float(data["end_sec"]), 2))
-                        c["duration_sec"] = round(c["end_sec"] - c["start_sec"], 2)
+                        c["end_sec"] = max(float(c["start_sec"]) + 2.5, round(float(data["end_sec"]), 2))
+                        c["duration_sec"] = round(c["end_sec"] - float(c["start_sec"]), 2)
                     except (ValueError, TypeError):
                         pass
+                if abs(float(c.get("duration_sec") or 0.0) - old_dur) > 0.05:
+                    c["status"] = "planned"
                 if "props" in data and isinstance(data["props"], dict):
                     c["props"] = data["props"]
                     c["status"] = "planned"
@@ -2840,12 +2862,17 @@ def _motion_render_worker(job_id: str):
             })
 
         def _save_progress(updated_cues: list[dict]):
-            motion["cues"] = updated_cues
-            _save_job_motion(job_id, motion)
+            # Re-read fresh DB motion_json and merge render results by cue ID so concurrent user edits are never clobbered
+            with with_db() as c2:
+                fresh_job = row_to_dict(c2.execute("SELECT * FROM roughcut_jobs WHERE id = ?", (job_id,)).fetchone())
+            if not fresh_job:
+                return
+            fresh_motion = _load_job_motion(fresh_job)
+            merged = mot.merge_render_results_into_motion(fresh_motion, updated_cues)
+            _save_job_motion(job_id, merged)
 
         rendered = mot.render_motion_cues_batch(cues, out_dir, progress_cb=_cb, save_cb=_save_progress)
-        motion["cues"] = rendered
-        _save_job_motion(job_id, motion)
+        _save_progress(rendered)
         rendered_ok = sum(1 for c in rendered if c.get("enabled") and c.get("status") == "rendered")
         errors = sum(1 for c in rendered if c.get("enabled") and c.get("status") == "error")
         state.update({
@@ -2894,7 +2921,44 @@ def api_motion_render_status(job_id):
     if not job:
         return jsonify({"error": "Job not found"}), 404
     st = _motion_render_state.get(job_id) or {"running": False, "done": 0, "total": 0, "message": "", "error": ""}
-    return jsonify({"ok": True, "state": st, "motion": _load_job_motion(job)})
+    cb = mot.compute_job_cache_bytes(ROUGHCUT_CACHE_DIR / job_id)
+    return jsonify({
+        "ok": True,
+        "state": st,
+        "motion": _load_job_motion(job),
+        "cache_bytes": cb,
+        "cache_size_label": mot.format_bytes(cb),
+    })
+
+
+@app.route("/api/roughcut/jobs/<job_id>/free-space", methods=["POST"])
+def api_roughcut_free_space(job_id):
+    """Manually clear ClipCutter's internal render/temp cache for a finished job (never touches raw video/Phase 3)."""
+    with with_db() as conn:
+        job = row_to_dict(conn.execute("SELECT * FROM roughcut_jobs WHERE id = ?", (job_id,)).fetchone())
+    if not job:
+        return jsonify({"error": "Job not found"}), 404
+    if (_motion_render_state.get(job_id) or {}).get("running"):
+        return jsonify({"error": "Cannot clear cache while motion graphics are actively rendering."}), 409
+
+    res = mot.free_job_cache_space(ROUGHCUT_CACHE_DIR / job_id, cfr_path=job.get("cfr_path") or "")
+    motion = _load_job_motion(job)
+    for c in (motion.get("cues") or []):
+        c["rendered_path"] = ""
+        c["render_hash"] = ""
+        if c.get("status") in ("rendered", "rendering", "error"):
+            c["status"] = "planned"
+        c.pop("error", None)
+    _save_job_motion(job_id, motion)
+    if res.get("cleared_cfr"):
+        _roughcut_update(job_id, cfr_path="")
+    return jsonify({
+        "ok": True,
+        **res,
+        "cache_bytes": res["remaining_bytes"],
+        "cache_size_label": mot.format_bytes(res["remaining_bytes"]),
+        "motion": motion,
+    })
 
 
 @app.route("/api/roughcut/jobs/<job_id>/motion/clip/<cue_id>", methods=["GET"])
@@ -3098,15 +3162,6 @@ def api_roughcut_export(job_id):
     motion_data = _load_job_motion(job, visuals_data)
     motion_cues = motion_data.get("cues") or []
     p3_modes = motion_data.get("phase3_modes") or {}
-    rendered_framed_pids = {
-        c.get("source_placement_id")
-        for c in motion_cues
-        if c.get("enabled") and c.get("source_placement_id") and c.get("status") == "rendered" and c.get("rendered_path") and os.path.exists(c["rendered_path"])
-    }
-    has_rendered_ai_motion = any(
-        c.get("enabled") and not c.get("source_placement_id") and c.get("status") == "rendered" and c.get("rendered_path") and os.path.exists(c["rendered_path"])
-        for c in motion_cues
-    )
 
     placements = []
     for pl in (visuals_data.get("placements") or []):
@@ -3115,14 +3170,7 @@ def api_roughcut_export(job_id):
         if kind in ("title_card", "title_slide"):
             placements.append(pl)
             continue
-        pmode = p3_modes.get(pid)
-        if pmode == "skip":
-            continue
-        if pmode == "frame_gold" and pid in rendered_framed_pids:
-            # Replaced cleanly by its Royal Navy & Gold animated media_showcase .mp4 on V3!
-            continue
-        if pmode == "upgrade_motion" and has_rendered_ai_motion:
-            # Replaced cleanly by upgraded Royal Navy & Gold AI motion graphics on V3!
+        if mot.should_suppress_raw_phase3_placement(pl, p3_modes.get(pid), motion_cues):
             continue
         placements.append(pl)
 

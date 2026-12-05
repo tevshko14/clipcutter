@@ -6236,6 +6236,7 @@ async function rcLoadJobsList() {
               <div class="snipcut-job-meta">${durInfo}${cutInfo}${j.has_script ? ' &middot; Script' : ''}${j.backend_used ? ' &middot; ' + esc(j.backend_used) : ''}</div>
             </div>
             <div style="display:flex;gap:8px;align-items:center;flex-shrink:0;" onclick="event.stopPropagation()">
+              ${j.cache_bytes >= 5 * 1024 * 1024 ? `<button class="btn-ghost btn-sm" onclick="rcFreeJobSpace('${j.id}', '${esc(j.video_filename || '').replace(/'/g, "\\'")}', '${esc(j.cache_size_label || '')}')" title="Manually clear temporary render cache after exporting your final YouTube video from DaVinci Resolve" style="flex:0 0 auto;font-size:10.5px;padding:3px 8px;color:#F3CC7E;border-color:rgba(227,173,91,0.38);">Free ${esc(j.cache_size_label || '')}</button>` : ''}
               ${j.fcpxml_path ? '<span class="rc-pill green">FCPXML</span>' : ''}
               ${badge}
               <button class="show-row-x" onclick="rcDeleteJob('${j.id}')" title="Delete">&#10005;</button>
@@ -6268,6 +6269,10 @@ async function rcLoadJobDetail(jobId) {
       }
     } else {
       rcStopPolling();
+      if (job.motion_render_state && job.motion_render_state.running) {
+        pvMotionRenderState = job.motion_render_state;
+        pvMotionPollRender();
+      }
       if (prevStatus !== 'ready' || !$('rcVideoPlayer')) {
         rcRenderStudio(job);
       } else {
@@ -8290,10 +8295,17 @@ async function pvMotionCopyPrompt() {
   if (d.error) { toast(d.error); return; }
   pvMotionPromptCache = d.prompt || '';
   try {
+    const cb = await api('POST', '/api/clipboard', { text: pvMotionPromptCache });
+    if (cb && cb.ok) {
+      toast('Copied AI Director prompt — paste into ChatGPT, Claude, or Gemini web!');
+      return;
+    }
+  } catch (e) {}
+  try {
     await navigator.clipboard.writeText(pvMotionPromptCache);
     toast('Copied AI Director prompt — paste into ChatGPT, Claude, or Gemini web!');
   } catch (e) {
-    toast('Prompt ready — clipboard permission blocked; check console');
+    toast('Prompt ready — could not access clipboard');
   }
 }
 
@@ -8386,6 +8398,8 @@ function pvMotionPollRender() {
         pvMotionRenderState = d.state;
         if (d.motion && rcCurrentJob && rcCurrentJob.id === jid) {
           rcCurrentJob.motion = d.motion;
+          if (d.cache_bytes !== undefined) rcCurrentJob.cache_bytes = d.cache_bytes;
+          if (d.cache_size_label) rcCurrentJob.cache_size_label = d.cache_size_label;
         }
         if (rcCurrentJob && rcCurrentJob.id === jid) {
           if (!d.state.running) {
@@ -8433,6 +8447,8 @@ function pvRenderStep4Export() {
   });
 
   const isMT = (pvExportMode === 'prevet_multitrack');
+  const hasAutoCuts = Number(pv.auto_stumble_count || 0) > 0;
+  const hasV2Track = (isMT && (hasAutoCuts || v2Spots > 0)) || (!isMT && v2Spots > 0);
   const visList = (rcCurrentJob.visuals && rcCurrentJob.visuals.placements) || [];
   const enVisCnt = visList.filter(v => v.enabled).length;
   const hasTitleCard = visList.some(v => v.enabled && v.kind === 'title_card');
@@ -8515,11 +8531,11 @@ function pvRenderStep4Export() {
             : (v2Spots === 0 ? 'Empty — single-track rippled timeline' : `${v2Spots} deferred take cluster(s) sent to V2`)}</span>
         </div>
         <div style="display:flex;justify-content:space-between;gap:12px;padding-bottom:6px;border-bottom:1px solid var(--border);">
-          <span style="font-family:var(--mono);color:#F3CC7E;font-weight:600;">${(isMT || v2Spots > 0) ? 'V3 / A3' : 'V2 / A2'}</span>
+          <span style="font-family:var(--mono);color:#F3CC7E;font-weight:600;">${hasV2Track ? 'V3 / A3' : 'V2 / A2'}</span>
           <span style="color:var(--text-dim);">${esc(v3Summary)}</span>
         </div>
         <div style="display:flex;justify-content:space-between;gap:12px;">
-          <span style="font-family:var(--mono);color:#2DD4A8;font-weight:600;">${(isMT || v2Spots > 0) ? 'A4' : 'A3'}</span>
+          <span style="font-family:var(--mono);color:#2DD4A8;font-weight:600;">${hasV2Track ? 'A4' : 'A3'}</span>
           <span style="color:var(--text-dim);">${esc(a3Summary)}</span>
         </div>
         <div style="display:flex;gap:18px;flex-wrap:wrap;padding-top:8px;border-top:1px solid var(--border);color:var(--text-dim);font-size:11.5px;">
@@ -8552,6 +8568,7 @@ function pvRenderStep4Export() {
           ${clusters.length ? `<button class="btn-ghost btn-sm" onclick="pvStackIdx=${clusters.length - 1};pvGoStep(2)" style="flex:0 0 auto;">&larr; Takes</button>` : ''}
           <button class="btn-ghost btn-sm" onclick="pvGoStep(3)" style="flex:0 0 auto;">&larr; Motion Graphics (${renMotionCnt})</button>
           <button class="btn-ghost btn-sm" onclick="rcSetStudioMode('studio', 'visuals')" style="flex:0 0 auto;">Edit Visuals (${enVisCnt})</button>
+          ${(rcCurrentJob.cache_bytes || 0) >= 5 * 1024 * 1024 ? `<button class="btn-ghost btn-sm" onclick="rcFreeJobSpace('${rcCurrentJob.id}', '${esc(rcCurrentJob.video_filename || '').replace(/'/g, "\\'")}', '${esc(rcCurrentJob.cache_size_label || '')}')" title="Only clear after your final YouTube video has been exported from DaVinci Resolve" style="flex:0 0 auto;color:#F3CC7E;border-color:rgba(227,173,91,0.4);">Free Cache (${esc(rcCurrentJob.cache_size_label || '')})</button>` : ''}
         </div>
         <button class="btn-primary" id="pvExportBtn" onclick="pvExportPrevet()" style="flex:0 0 auto;padding:10px 22px;font-size:13.5px;">
           ${isMT ? 'Export Multi-Track Timeline to Resolve' : 'Export Clean Timeline to Resolve'} (.fcpxml + .srt)
@@ -8663,6 +8680,29 @@ async function rcDeleteJob(jobId) {
   await api('DELETE', `/api/roughcut/jobs/${jobId}`);
   if (rcCurrentJobId === jobId) rcShowHome();
   else rcLoadJobsList();
+}
+
+async function rcFreeJobSpace(jobId, filename, sizeLabel) {
+  const msg =
+    `Free ${sizeLabel || 'cached files'} of temporary ClipCutter render cache for "${filename || 'this video'}"?\n\n` +
+    `IMPORTANT: Only do this AFTER exporting your final video from DaVinci Resolve (an open Resolve timeline links to these rendered motion clips).\n\n` +
+    `Your original raw video, Phase 3 folder, transcript, and motion cue plan will NOT be deleted.`;
+  if (!confirm(msg)) return;
+  try {
+    const d = await api('POST', `/api/roughcut/jobs/${jobId}/free-space`, {});
+    if (d.error) { toast(d.error); return; }
+    toast(`Freed ${d.freed_label || sizeLabel} of temporary cache!`);
+    if (rcCurrentJob && rcCurrentJob.id === jobId) {
+      rcCurrentJob.cache_bytes = d.cache_bytes || 0;
+      rcCurrentJob.cache_size_label = d.cache_size_label || '0 B';
+      if (d.motion) rcCurrentJob.motion = d.motion;
+      rcRenderStudio(rcCurrentJob);
+    } else {
+      rcLoadJobsList();
+    }
+  } catch (e) {
+    toast('Could not free disk space');
+  }
 }
 
 // Clipboard Cmd+V image paste handler for Rough Cut Studio (Fiscal AI / X screenshots)

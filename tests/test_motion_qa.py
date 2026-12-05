@@ -1,0 +1,325 @@
+"""Automated QA regression test suite for ClipCutter Motion Graphics Studio (P0 -> P3)."""
+
+from __future__ import annotations
+
+import json
+import sqlite3
+import sys
+import tempfile
+import unittest
+import xml.etree.ElementTree as ET
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+
+import cc_motion as mot
+import cc_roughcut as rc
+
+
+def _fcpx_dur_sec(dur_str: str) -> float:
+    s = dur_str.rstrip("s")
+    if "/" in s:
+        a, b = s.split("/")
+        return float(a) / float(b)
+    return float(s)
+
+
+class TestP0Fixes(unittest.TestCase):
+    """P0 #1 (FCPXML V3 overlap matching) & P0 #2 (clean viewer-facing exhibit captions)."""
+
+    def test_p0_1_visual_starting_2_frames_before_kept_clip_is_not_dropped_or_crushed(self):
+        """A cue starting 0.04s before a kept clip's start_frame must snap forward at full duration,
+        NEVER drop and NEVER snap backward onto the previous clip's last frame (0.03s flash)."""
+        with tempfile.TemporaryDirectory() as td:
+            td_p = Path(td)
+            src = td_p / "src.mp4"
+            src.write_bytes(b"0" * 512)
+            v1 = td_p / "m1.mp4"
+            v2 = td_p / "m2.mp4"
+            v1.write_bytes(b"0" * 512)
+            v2.write_bytes(b"0" * 512)
+
+            vinfo = {
+                "width": 1920, "height": 1080, "fps": 30.0, "fps_num": 30, "fps_den": 1,
+                "duration": 120.0, "has_audio": True, "audio_rate": 48000, "audio_channels": 2,
+            }
+            # Clip 0 ends at 830.13s; Clip 1 starts at 831.67s (1.54s gap) -> cue starts at 831.63s (0.04s early!)
+            # Clip 2 starts at 842.23s -> cue starts at 842.20s (0.03s early!)
+            tl = {
+                "fps": 30.0, "fps_num": 30, "fps_den": 1, "total_frames": 900,
+                "kept_duration": 30.0, "raw_duration": 120.0, "cut_pct": 75.0, "clip_count": 3,
+                "clips": [
+                    {"index": 0, "start": 828.23, "end": 830.13, "raw_start": 828.23, "raw_end": 830.13,
+                     "start_frame": 24847, "end_frame": 24904, "duration_frames": 57, "label": "Prev"},
+                    {"index": 1, "start": 831.67, "end": 841.27, "raw_start": 831.67, "raw_end": 841.27,
+                     "start_frame": 24950, "end_frame": 25238, "duration_frames": 288, "label": "Main1"},
+                    {"index": 2, "start": 842.23, "end": 855.00, "raw_start": 842.23, "raw_end": 855.00,
+                     "start_frame": 25267, "end_frame": 25650, "duration_frames": 383, "label": "Main2"},
+                ],
+            }
+            visuals = [
+                {
+                    "id": "m1", "kind": "motion_graphic", "media_type": "video",
+                    "file_path": str(v1), "filename": "m1.mp4", "width": 1920, "height": 1080,
+                    "enabled": True, "start_sec": 831.63, "end_sec": 841.25, "duration_sec": 9.62,
+                    "native_duration_sec": 9.62, "fps_num": 30, "fps_den": 1, "has_audio": True,
+                },
+                {
+                    "id": "m2", "kind": "motion_graphic", "media_type": "video",
+                    "file_path": str(v2), "filename": "m2.mp4", "width": 1920, "height": 1080,
+                    "enabled": True, "start_sec": 842.20, "end_sec": 849.78, "duration_sec": 7.58,
+                    "native_duration_sec": 7.58, "fps_num": 30, "fps_den": 1, "has_audio": True,
+                },
+            ]
+            out_xml = td_p / "out.fcpxml"
+            rc.export_fcpxml(str(src), vinfo, tl, str(out_xml), mode="prevet_multitrack", units=[], visuals=visuals, prevet_data={})
+
+            root = ET.parse(out_xml).getroot()
+            v3 = [el for el in root.iter("asset-clip") if el.attrib.get("lane") == "2"]
+            self.assertEqual(len(v3), 2, f"Expected both visuals exported on V3, got {len(v3)}")
+            durs = sorted(_fcpx_dur_sec(el.attrib["duration"]) for el in v3)
+            self.assertGreater(durs[0], 7.0, f"Visual crushed to flash duration: {durs}")
+            self.assertGreater(durs[1], 9.0, f"Visual crushed to flash duration: {durs}")
+
+    def test_p0_1_real_job_zero_dropped_and_zero_flash_clips(self):
+        """Regression test against Tevis's real 18-min 768 - nvda job if present on disk."""
+        db_path = Path.home() / ".clipcutter" / "clipcutter.db"
+        if not db_path.exists():
+            self.skipTest("Live ClipCutter DB not present")
+        conn = sqlite3.connect(str(db_path))
+        conn.row_factory = sqlite3.Row
+        row = conn.execute("SELECT * FROM roughcut_jobs WHERE id = ?", ("3ec35eb51866",)).fetchone()
+        if not row:
+            self.skipTest("Job 3ec35eb51866 not present")
+        job = dict(row)
+        analysis = json.loads(job["analysis_json"] or "{}")
+        timeline = json.loads(job["timeline_json"] or "{}")
+        vinfo = json.loads(job["video_info_json"] or "{}")
+        vis = json.loads(job["visuals_json"] or "{}")
+        pv = json.loads(job["prevet_json"] or "{}")
+        m = json.loads(job["motion_json"] or "{}")
+        cues = m.get("cues") or []
+        pls = [p for p in vis["placements"] if p.get("kind") in ("title_card", "title_slide")] + mot.motion_cues_to_visual_placements(cues)
+
+        with tempfile.TemporaryDirectory() as td:
+            out_xml = Path(td) / "real_job.fcpxml"
+            rc.export_fcpxml(
+                job["video_path"], vinfo, timeline, str(out_xml),
+                mode="prevet_multitrack", units=analysis["units"], visuals=pls, prevet_data=pv,
+            )
+            root = ET.parse(out_xml).getroot()
+            v3 = [el for el in root.iter("asset-clip") if el.attrib.get("lane") == "2"]
+            self.assertEqual(len(v3), len(pls), f"Dropped {len(pls) - len(v3)} visuals on real job!")
+            too_short = [
+                (el.attrib["name"], _fcpx_dur_sec(el.attrib["duration"]))
+                for el in v3 if _fcpx_dur_sec(el.attrib["duration"]) < 1.5
+            ]
+            self.assertEqual(too_short, [], f"Found flash V3 clips <1.5s: {too_short}")
+
+    def test_p0_2_exhibit_captions_never_leak_internal_editor_notes_or_cut_mid_word(self):
+        """Framed Phase 3 exhibits must use clean viewer headlines, proper source pills,
+        empty non-duplicated sublines, and word-boundary truncation."""
+        cap1 = mot._clean_exhibit_caption(
+            "01_WSJ_Headline.png",
+            "User-supplied WSJ capture, Dec 4; distinguish controls from financial statements.",
+            "WSJ headline dropped today",
+        )
+        self.assertEqual(cap1, "WSJ Headline")
+        self.assertEqual(mot._infer_source_pill("01_WSJ_Headline.png", "User-supplied WSJ capture"), "MARKET REPORT")
+
+        cap2 = mot._clean_exhibit_caption(
+            "04_Alibaba_Transcript.png",
+            "User-supplied transcript excerpt; Scribd full transcript.",
+            "",
+        )
+        self.assertEqual(cap2, "Alibaba Transcript")
+        self.assertEqual(mot._infer_source_pill("04_Alibaba_Transcript.png", "transcript excerpt"), "TRANSCRIPT EXHIBIT")
+
+        cap3 = mot._clean_exhibit_caption(
+            "09_Filing_Headlines.png",
+            "User-supplied newswire capture; SEC original linked in sourcebook.",
+            "",
+        )
+        self.assertEqual(cap3, "Filing Headlines")
+        self.assertEqual(mot._infer_source_pill("09_Filing_Headlines.png", "SEC filing"), "FILING EXHIBIT")
+
+        # Generic screenshot filename should cleanly use non-editor note, word-boundary truncated
+        cap4 = mot._clean_exhibit_caption(
+            "Screenshot 2026-12-04.png",
+            "Nvidia Data Center Revenue Growth Outpaces Consensus Estimates Through Fiscal Year Twenty Twenty Six",
+            "",
+        )
+        self.assertLessEqual(len(cap4), 64)
+        self.assertTrue(cap4.endswith("…"))
+        self.assertNotIn("Estimat…", cap4)  # word-boundary only, never mid-word
+
+        # build_hybrid_context must NOT duplicate headline into subline
+        with tempfile.NamedTemporaryFile(suffix=".png") as tf:
+            pls = [{
+                "id": "p1", "kind": "slide", "enabled": True,
+                "start_sec": 10.0, "end_sec": 16.0, "width": 1440, "height": 900,
+                "filename": "01_WSJ_Headline.png", "file_path": tf.name,
+                "note": "User-supplied WSJ capture, Dec 4; distinguish controls from financial statements.",
+                "tickers": ["NVDA"],
+            }]
+            hyb = mot.build_hybrid_context(pls, {"p1": "frame_gold"}, [])
+            self.assertEqual(len(hyb["framed_cues"]), 1)
+            props = hyb["framed_cues"][0]["props"]
+            self.assertEqual(props["headline"], "WSJ Headline")
+            self.assertEqual(props["subline"], "")
+            self.assertEqual(props["sourcePill"], "MARKET REPORT")
+
+
+class TestP1Fixes(unittest.TestCase):
+    """P1 #4 (Gemini Flash-Lite HTTP 400 fix) & P1 #5 (render merge safety & stale state cleanup)."""
+
+    def test_p1_4_flash_lite_omits_thinking_config_and_succeeds_live(self):
+        """gemini-3.5-flash-lite must NOT send thinkingConfig and must succeed live with saved key."""
+        cfg_path = Path.home() / ".clipcutter" / "config.json"
+        if not cfg_path.exists():
+            self.skipTest("No live config.json")
+        cfg = json.loads(cfg_path.read_text())
+        key = (cfg.get("motion_director_api_key") or cfg.get("llm_editor_api_key") or "").strip()
+        if not key:
+            self.skipTest("No Gemini API key configured")
+        txt, used = mot._call_gemini_director('Return JSON array: [{"template":"stat_hero","start_sec":1,"end_sec":5,"label":"Test","props":{"statNumber":10}}]', key, model="gemini-3.5-flash-lite")
+        self.assertEqual(used, "gemini-3.5-flash-lite", f"Expected flash-lite directly, fell back to {used}")
+        arr = mot._extract_json_array(txt)
+        self.assertGreaterEqual(len(arr), 1)
+
+    def test_p1_5_render_merge_preserves_concurrent_user_edits_and_deletions(self):
+        """Concurrent cue renames, toggles, deletions, and music changes must survive worker saves."""
+        c1 = {"id": "c1", "enabled": True, "template": "stat_hero", "duration_sec": 5.0, "label": "Orig 1", "props": {"statNumber": 10}, "status": "planned"}
+        c2 = {"id": "c2", "enabled": True, "template": "stat_hero", "duration_sec": 5.0, "label": "Orig 2", "props": {"statNumber": 20}, "status": "planned"}
+        c1_hash = mot._cue_hash(c1)
+
+        # Simulate user editing c1.enabled=False, renaming c1, changing music_mode='off', and DELETING c2 mid-render!
+        fresh_motion = {
+            "music_mode": "off",
+            "cues": [{**c1, "enabled": False, "label": "User Renamed 1"}],
+        }
+        # Worker finishes rendering BOTH c1 and c2 from its stale snapshot
+        worker_rendered = [
+            {**c1, "status": "rendered", "rendered_path": "/tmp/c1.mp4", "render_hash": c1_hash},
+            {**c2, "status": "rendered", "rendered_path": "/tmp/c2.mp4", "render_hash": mot._cue_hash(c2)},
+        ]
+        merged = mot.merge_render_results_into_motion(fresh_motion, worker_rendered)
+        self.assertEqual(merged["music_mode"], "off")
+        self.assertEqual(len(merged["cues"]), 1, "Deleted cue c2 must NOT be resurrected!")
+        self.assertEqual(merged["cues"][0]["enabled"], False, "User toggle must NOT be overwritten!")
+        self.assertEqual(merged["cues"][0]["label"], "User Renamed 1", "User label edit must NOT be overwritten!")
+        self.assertEqual(merged["cues"][0]["status"], "rendered")
+        self.assertEqual(merged["cues"][0]["rendered_path"], "/tmp/c1.mp4")
+
+
+class TestP2AndP3Fixes(unittest.TestCase):
+    """P2 #6 (clipboard), #7 (agy whitelist), #8 (per-slide suppress), #9 (clear/timing), #10 (0-outtake UI), P3 #12 (dedup)."""
+
+    def test_p2_6_and_10_index_html_clipboard_and_zero_outtake_layout(self):
+        html = (ROOT / "index.html").read_text(encoding="utf-8")
+        self.assertIn("api('POST', '/api/clipboard'", html)
+        self.assertIn("const hasV2Track =", html)
+
+    def test_p2_7_agy_whitelisted_in_config_route(self):
+        py = (ROOT / "clipcutter.py").read_text(encoding="utf-8")
+        self.assertIn('("off", "agy", "gemini", "openai", "anthropic", "mlx")', py)
+
+    def test_p2_8_per_slide_upgrade_suppression_does_not_drop_uncovered_slides(self):
+        with tempfile.NamedTemporaryFile(suffix=".mp4") as tf:
+            pl_covered = {"id": "p1", "start_sec": 20.0, "end_sec": 28.0}
+            pl_uncovered = {"id": "p2", "start_sec": 120.0, "end_sec": 128.0}
+            cues = [{
+                "id": "m1", "enabled": True, "status": "rendered",
+                "rendered_path": tf.name, "start_sec": 21.0, "end_sec": 27.0,
+            }]
+            self.assertTrue(mot.should_suppress_raw_phase3_placement(pl_covered, "upgrade_motion", cues))
+            self.assertFalse(mot.should_suppress_raw_phase3_placement(pl_uncovered, "upgrade_motion", cues))
+            self.assertTrue(mot.should_suppress_raw_phase3_placement(pl_uncovered, "skip", cues))
+            self.assertFalse(mot.should_suppress_raw_phase3_placement(pl_covered, "keep_raw", cues))
+
+    def test_p2_9_clear_preserves_phase3_and_duration_change_invalidates_render(self):
+        py = (ROOT / "clipcutter.py").read_text(encoding="utf-8")
+        self.assertIn('cues = [c for c in cues if c.get("source_placement_id")]', py)
+        self.assertIn('abs(float(c.get("duration_sec") or 0.0) - old_dur) > 0.05', py)
+
+    def test_p3_12_consecutive_stat_hero_across_chunk_boundary_deduped(self):
+        raw = [
+            {"template": "stat_hero", "start_sec": 10.0, "end_sec": 15.0, "label": "First Stat",
+             "props": {"pill": "REVENUE", "prefix": "$", "statNumber": 10, "suffix": "B", "statUnit": "ARR"}},
+            {"template": "stat_hero", "start_sec": 25.0, "end_sec": 30.0, "label": "Second Stat",
+             "props": {"pill": "CAPEX", "prefix": "$", "statNumber": 50, "suffix": "B", "statUnit": "AI Capex"}},
+        ]
+        units = [{"uid": 0, "start": 0.0, "end": 60.0, "keep": True, "text": "test"}]
+        cues = mot.normalize_and_enrich_cues(raw, units, max_duration=60.0)
+        self.assertEqual(len(cues), 2)
+        self.assertEqual(cues[0]["template"], "stat_hero")
+        self.assertEqual(cues[1]["template"], "news_callout")
+        self.assertEqual(cues[1]["props"]["highlight"], "$50B")
+
+
+class TestStorageAndHevcAlpha(unittest.TestCase):
+    """P1 #3 + P3 #11: HEVC-with-Alpha compression & strict-containment manual Free Disk Space."""
+
+    def test_free_job_cache_space_only_deletes_internal_cache_never_raw_video(self):
+        with tempfile.TemporaryDirectory() as td:
+            td_p = Path(td)
+            raw_vid = td_p / "original_raw_video.mp4"
+            raw_vid.write_bytes(b"R" * 4096)
+            p3_img = td_p / "phase3_fiscal.png"
+            p3_img.write_bytes(b"P" * 2048)
+
+            cache_dir = td_p / "cache_job1"
+            (cache_dir / "motion").mkdir(parents=True)
+            (cache_dir / "motion" / "c1.mp4").write_bytes(b"M" * (2 * 1024 * 1024))
+            (cache_dir / "audio_16k.wav").write_bytes(b"W" * (1024 * 1024))
+            cfr_inside = cache_dir / "cfr.mp4"
+            cfr_inside.write_bytes(b"C" * (1024 * 1024))
+
+            before = mot.compute_job_cache_bytes(cache_dir)
+            self.assertGreaterEqual(before, 4 * 1024 * 1024)
+            self.assertEqual(mot.format_bytes(1637 * 1024 * 1024), "1.60 GB")
+
+            # Passing an external path as cfr_path must NEVER delete that external file!
+            res_ext = mot.free_job_cache_space(cache_dir, cfr_path=str(raw_vid))
+            self.assertTrue(raw_vid.exists(), "Original raw video must NEVER be deleted!")
+            self.assertTrue(p3_img.exists(), "Phase 3 image must NEVER be deleted!")
+            self.assertFalse((cache_dir / "motion").exists(), "motion/ cache should be deleted")
+            self.assertFalse((cache_dir / "audio_16k.wav").exists(), "audio_16k.wav cache should be deleted")
+            self.assertFalse(cfr_inside.exists(), "internal cfr.mp4 cache should be deleted")
+            self.assertGreaterEqual(res_ext["freed_bytes"], 4 * 1024 * 1024)
+            self.assertEqual(res_ext["remaining_bytes"], 0)
+
+    def test_hevc_alpha_overlay_shrink_preserves_real_alpha_channel(self):
+        """Render 1 transparent checklist_overlay via Remotion and verify HEVC-Alpha shrink & transparency."""
+        import shutil, subprocess
+        if not mot.find_motion_engine_dir():
+            self.skipTest("Remotion engine not installed")
+        with tempfile.TemporaryDirectory() as td:
+            cue = {
+                "id": "qa_ov", "enabled": True, "template": "checklist_overlay",
+                "transparent": True, "duration_sec": 3.0, "label": "QA Alpha Test",
+                "props": {"pill": "ALPHA CHECK", "items": [{"text": "Transparent BG", "positive": True, "delaySec": 0.2}]},
+                "status": "planned",
+            }
+            out = mot.render_motion_cues_batch([cue], Path(td))
+            self.assertEqual(out[0]["status"], "rendered", out[0])
+            mov = Path(out[0]["rendered_path"])
+            self.assertTrue(mov.exists())
+            size_mb = mov.stat().st_size / (1024 * 1024)
+            self.assertLess(size_mb, 8.0, f"Expected HEVC-Alpha <8 MB (not ~40+ MB ProRes), got {size_mb:.1f} MB")
+            # Decode frame at t=1.5s as RGBA and verify top-left corner is 100% transparent (alpha == 0)
+            raw_rgba = Path(td) / "f.rgba"
+            subprocess.run(
+                ["ffmpeg", "-y", "-ss", "1.5", "-i", str(mov), "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "rgba", str(raw_rgba)],
+                check=True, capture_output=True,
+            )
+            buf = raw_rgba.read_bytes()
+            tl_alpha = buf[(10 * 1920 + 10) * 4 + 3]
+            max_alpha = max(buf[i + 3] for i in range(0, len(buf), 800))
+            self.assertEqual(tl_alpha, 0, f"Top-left corner should be transparent (alpha=0), got {tl_alpha}")
+            self.assertGreater(max_alpha, 200, f"Overlay card should have opaque pixels (>200), got {max_alpha}")
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)
