@@ -701,7 +701,7 @@ def _serialize_project(row: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]
     # Expose Rough Cut disk cache size for post-publish manual cleanup hint
     rc_id = (p.get("roughcut_job_id") or "").strip()
     if rc_id:
-        cdir = APP_DIR / "roughcut" / rc_id
+        cdir = mot.APP_DIR / "roughcut" / rc_id
         cbytes = mot.compute_job_cache_bytes(cdir) if cdir.is_dir() else 0
         p["cache_bytes"] = cbytes
         p["cache_label"] = mot.format_bytes(cbytes) if cbytes > 0 else ""

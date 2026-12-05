@@ -581,6 +581,11 @@ class TestTitleLabArena(unittest.TestCase):
         self.assertEqual(rs.status_code, 200)
         for rc_item in rs.get_json().get("roughcut_jobs", []):
             self.assertIn(rc_item.get("stage"), pipe.VALID_STAGES)
+        rp = client.get("/api/producer/projects")
+        self.assertEqual(rp.status_code, 200, rp.get_data(as_text=True))
+        for proj in rp.get_json().get("projects", []):
+            self.assertIn(proj.get("stage"), pipe.VALID_STAGES)
+            self.assertEqual(proj.get("checklist_total"), 7)
 
 
 if __name__ == "__main__":
