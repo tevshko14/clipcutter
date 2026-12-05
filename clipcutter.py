@@ -857,6 +857,16 @@ def api_update_config():
             config["motion_music_mode"] = mm
     if "motion_music_track" in data:
         config["motion_music_track"] = (data["motion_music_track"] or "").strip()
+    for tl_field in (
+        "title_lab_gemini_api_key",
+        "title_lab_anthropic_api_key",
+        "title_lab_openai_api_key",
+        "title_lab_gemini_model",
+        "title_lab_claude_model",
+        "title_lab_openai_model",
+    ):
+        if tl_field in data:
+            config[tl_field] = (data[tl_field] or "").strip()
     save_config(config)
     return jsonify({"ok": True, "config": config})
 
@@ -5056,6 +5066,25 @@ def api_title_lab_save_keys():
             "claude": bool(tlab._get_provider_keys(cfg)["claude"]),
             "openai": bool(tlab._get_provider_keys(cfg)["openai"]),
         },
+    })
+
+
+@app.route("/api/title-lab/test-connection", methods=["POST"])
+def api_title_lab_test_connection():
+    """Live-test 1 or all 3 LLMs (Claude, Gemini/Neon, ChatGPT/OpenAI) in parallel so Tevis can confirm all 3 work."""
+    from concurrent.futures import ThreadPoolExecutor
+    data = request.json or {}
+    cids = data.get("contenders") or ([data["contender"]] if data.get("contender") else ["claude", "gemini", "openai"])
+    cids = [c for c in cids if c in ("claude", "gemini", "openai")]
+    results = {}
+    with ThreadPoolExecutor(max_workers=max(1, len(cids))) as ex:
+        futs = {c: ex.submit(tlab.test_contender_connection, c) for c in cids}
+        for c, f in futs.items():
+            results[c] = f.result()
+    return jsonify({
+        "ok": True,
+        "results": [results[c] for c in cids],
+        "contenders": tlab.get_contender_statuses(),
     })
 
 

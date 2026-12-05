@@ -519,6 +519,24 @@ class TestTitleLabArena(unittest.TestCase):
         self.assertIn("[OPENING & THESIS]", brief["script_excerpt"])
         self.assertIn("[CLOSING VERDICT & TAKEAWAY]", brief["script_excerpt"])
 
+    def test_recommended_pick_pinned_first_and_settings_llm_inputs_present(self):
+        """Verify each LLM's #1 recommended title pins first and Settings page exposes Claude/OpenAI/Gemini linking."""
+        import cc_title_lab as tlab
+
+        ti = tlab.classify_ticker_strategy("SOFI")
+        raw = [
+            {"title": "SoFi Stock Just DROPPED 20%... Here's What I'm BUYING", "thumbnail_hook": "20% DROP", "angle_type": "personal_stake", "mechanism": "Skin-in-Game", "why_tevis": "Strong CTR", "recommended": False},
+            {"title": "SoFi Earnings SURPRISE Coming... (Watch Before Tuesday)", "thumbnail_hook": "WATCH TUESDAY", "angle_type": "urgency_tension", "mechanism": "Urgency", "why_tevis": "LLM top pick", "recommended": True},
+        ]
+        norm = tlab._normalize_contender_titles(raw, "SOFI", ti, "claude")
+        self.assertTrue(norm[0]["recommended"], "LLM #1 recommended title must stay pinned first")
+        self.assertIn("Watch Before Tuesday", norm[0]["title"])
+        self.assertEqual(sum(1 for x in norm if x["recommended"]), 1)
+
+        html = (ROOT / "index.html").read_text(encoding="utf-8")
+        for token in ("settingsTlClaudeKey", "settingsTlOpenaiKey", "settingsTlGeminiKey", "settingsTestTitleLabLLMs"):
+            self.assertIn(token, html, f"Settings page missing {token}")
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

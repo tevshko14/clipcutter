@@ -131,8 +131,9 @@ TITLE_GEN_SCHEMA: Dict[str, Any] = {
                     "angle_type": {"type": "string"},
                     "mechanism": {"type": "string"},
                     "why_tevis": {"type": "string"},
+                    "recommended": {"type": "boolean"},
                 },
-                "required": ["title", "thumbnail_hook", "angle_type", "mechanism", "why_tevis"],
+                "required": ["title", "thumbnail_hook", "angle_type", "mechanism", "why_tevis", "recommended"],
             },
         },
     },
@@ -765,7 +766,7 @@ TEVIS'S REAL TOP-PERFORMING TITLES (MATCH THIS VOICE, RHYTHM & PUNCTUATION):
 TEVIS'S UNDERPERFORMING TITLES (AVOID THESE EXACT PATTERNS):
 {flops_lines}
 
-IMPORTANT: Return ONLY valid JSON matching this exact structure (no markdown fences, no commentary outside JSON):
+IMPORTANT: Mark `"recommended": true` on ONLY your single strongest #1 lead pick (and `"recommended": false` on the other options), and place your #1 recommended title first in the array. Return ONLY valid JSON matching this exact structure (no markdown fences, no commentary outside JSON):
 {{
   "strategy_note": "1-sentence explanation of why you chose ticker-forward vs macro wrapper based on Tevis's analytics and this video's hook",
   "titles": [
@@ -774,7 +775,8 @@ IMPORTANT: Return ONLY valid JSON matching this exact structure (no markdown fen
       "thumbnail_hook": "2-4 WORD HOOK",
       "angle_type": "ticker_direct | macro_wrapper | personal_stake | urgency_tension | contrarian",
       "mechanism": "Short tag e.g. Declarative Tension + Parenthetical",
-      "why_tevis": "1-sentence rationale connecting this video's hook to Tevis's historical winners"
+      "why_tevis": "1-sentence rationale connecting this video's hook to Tevis's historical winners",
+      "recommended": true
     }}
   ]
 }}"""
@@ -821,39 +823,117 @@ def _get_provider_keys(cfg: Dict[str, Any]) -> Dict[str, str]:
     return {"gemini": gemini_key, "claude": anthropic_key, "openai": openai_key}
 
 
+def _is_claude_cli_logged_in(claude_bin: str) -> bool:
+    """Fast local auth check via `claude auth status` (returns False if not logged in)."""
+    try:
+        res = subprocess.run([claude_bin, "auth", "status"], capture_output=True, text=True, timeout=4)
+        obj = _extract_json_obj(res.stdout or "")
+        if isinstance(obj, dict):
+            return bool(obj.get("loggedIn"))
+    except Exception:
+        pass
+    return False
+
+
+def _is_codex_cli_logged_in(codex_bin: str) -> bool:
+    """Check if OpenAI Codex CLI has saved auth credentials."""
+    if (Path.home() / ".codex" / "auth.json").is_file():
+        return True
+    try:
+        res = subprocess.run([codex_bin, "login", "status"], capture_output=True, text=True, timeout=4)
+        out = f"{res.stdout} {res.stderr}".lower()
+        return res.returncode == 0 and ("logged in" in out or "authenticated" in out)
+    except Exception:
+        return False
+
+
 def get_contender_statuses() -> List[Dict[str, Any]]:
-    """Inspect live readiness for all 3 Title Lab contenders without blocking on slow network calls."""
+    """Inspect live readiness for all 3 Title Lab contenders (Claude, Gemini/Neon, ChatGPT/OpenAI)."""
     cfg = load_config()
     keys = _get_provider_keys(cfg)
     agy_bin = _find_cli_bin("agy", [cfg.get("agy_bin") or ""])
     claude_bin = _find_cli_bin("claude")
     codex_bin = _find_cli_bin("codex")
 
-    # 1. Gemini / Neon
-    if keys["gemini"]:
-        gem_status = {"id": "gemini", "name": "Gemini / Neon", "ready": True, "mode": "api", "detail": "Gemini 3.5 Flash API", "badge": "Ready · API"}
-    elif agy_bin:
-        gem_status = {"id": "gemini", "name": "Gemini / Neon", "ready": True, "mode": "cli", "detail": "Antigravity CLI ($0 API)", "badge": "Ready · Neon CLI"}
-    else:
-        gem_status = {"id": "gemini", "name": "Gemini / Neon", "ready": False, "mode": "none", "detail": "Add Gemini key or agy CLI", "badge": "Setup Needed"}
-
-    # 2. Claude
+    # 1. Claude
     if keys["claude"]:
-        cla_status = {"id": "claude", "name": "Claude", "ready": True, "mode": "api", "detail": "Claude Sonnet 4.5 API", "badge": "Ready · API"}
+        cla_status = {"id": "claude", "name": "Claude", "ready": True, "mode": "api", "detail": f"Anthropic API ({cfg.get('title_lab_claude_model') or 'claude-sonnet-4-5'})", "badge": "Connected · API", "auth_action": ""}
     elif claude_bin:
-        cla_status = {"id": "claude", "name": "Claude", "ready": True, "mode": "cli", "detail": "Claude Code CLI (Paid Sub · $0 API)", "badge": "CLI Installed"}
+        if _is_claude_cli_logged_in(claude_bin):
+            cla_status = {"id": "claude", "name": "Claude", "ready": True, "mode": "cli", "detail": "Paid Claude CLI ($0 extra API)", "badge": "Connected · Claude CLI", "auth_action": ""}
+        else:
+            cla_status = {"id": "claude", "name": "Claude", "ready": False, "mode": "cli_needs_login", "detail": "Claude CLI installed — sign in once w/ paid Claude or add API key", "badge": "Sign-In Needed", "auth_action": "claude_login"}
     else:
-        cla_status = {"id": "claude", "name": "Claude", "ready": False, "mode": "none", "detail": "Install Claude CLI or add Anthropic key", "badge": "Setup Needed"}
+        cla_status = {"id": "claude", "name": "Claude", "ready": False, "mode": "none", "detail": "Install Claude CLI or add Anthropic API key", "badge": "Not Connected", "auth_action": "claude_login"}
+
+    # 2. Gemini / Neon
+    if keys["gemini"]:
+        gem_status = {"id": "gemini", "name": "Gemini / Neon", "ready": True, "mode": "api", "detail": f"Gemini API ({cfg.get('title_lab_gemini_model') or 'gemini-3.5-flash'})", "badge": "Connected · API", "auth_action": ""}
+    elif agy_bin:
+        gem_status = {"id": "gemini", "name": "Gemini / Neon", "ready": True, "mode": "cli", "detail": "Antigravity Neon CLI ($0 extra API)", "badge": "Connected · Neon CLI", "auth_action": ""}
+    else:
+        gem_status = {"id": "gemini", "name": "Gemini / Neon", "ready": False, "mode": "none", "detail": "Add Gemini API key or install agy CLI", "badge": "Not Connected", "auth_action": ""}
 
     # 3. ChatGPT / OpenAI
     if keys["openai"]:
-        oai_status = {"id": "openai", "name": "ChatGPT / OpenAI", "ready": True, "mode": "api", "detail": "OpenAI GPT-4.1 API", "badge": "Ready · API"}
+        oai_status = {"id": "openai", "name": "ChatGPT / OpenAI", "ready": True, "mode": "api", "detail": f"OpenAI API ({cfg.get('title_lab_openai_model') or 'gpt-4.1'})", "badge": "Connected · API", "auth_action": ""}
     elif codex_bin:
-        oai_status = {"id": "openai", "name": "ChatGPT / OpenAI", "ready": True, "mode": "cli", "detail": "Codex CLI (Paid ChatGPT · $0 API)", "badge": "Ready · Codex CLI"}
+        if _is_codex_cli_logged_in(codex_bin):
+            oai_status = {"id": "openai", "name": "ChatGPT / OpenAI", "ready": True, "mode": "cli", "detail": "Paid ChatGPT Codex CLI ($0 extra API)", "badge": "Connected · Codex CLI", "auth_action": ""}
+        else:
+            oai_status = {"id": "openai", "name": "ChatGPT / OpenAI", "ready": False, "mode": "cli_needs_login", "detail": "Codex CLI installed — run `codex login` or add OpenAI API key", "badge": "Sign-In Needed", "auth_action": "codex_login"}
     else:
-        oai_status = {"id": "openai", "name": "ChatGPT / OpenAI", "ready": False, "mode": "none", "detail": "Add OpenAI key, install Codex CLI, or paste from ChatGPT.app", "badge": "Connect / Paste"}
+        oai_status = {"id": "openai", "name": "ChatGPT / OpenAI", "ready": False, "mode": "none", "detail": "Install Codex CLI (paid ChatGPT) or add OpenAI API key", "badge": "Not Connected", "auth_action": "openai_setup"}
 
-    return [gem_status, cla_status, oai_status]
+    return [cla_status, gem_status, oai_status]
+
+
+def test_contender_connection(cid: str) -> Dict[str, Any]:
+    """Run a fast live ping against a single contender ('claude', 'gemini', or 'openai') to verify it actually works."""
+    t0 = time.monotonic()
+    cfg = load_config()
+    keys = _get_provider_keys(cfg)
+    ping_prompt = 'Return ONLY valid JSON: {"ok": true, "ping": "ready"}'
+    ping_schema = {"type": "object", "properties": {"ok": {"type": "boolean"}, "ping": {"type": "string"}}, "required": ["ok"]}
+
+    try:
+        if cid == "gemini":
+            if keys["gemini"]:
+                _, lbl = _call_gemini_json(ping_prompt, keys["gemini"], cfg.get("title_lab_gemini_model") or "gemini-3.5-flash")
+            else:
+                agy_bin = _find_cli_bin("agy", [cfg.get("agy_bin") or ""])
+                if not agy_bin:
+                    return {"id": cid, "ok": False, "message": "No Gemini API key or agy CLI found", "elapsed_sec": 0.0}
+                _, lbl = _call_agy_json(ping_prompt, ping_schema, agy_bin)
+            return {"id": cid, "ok": True, "model_label": lbl, "message": f"Verified live ({lbl})", "elapsed_sec": round(time.monotonic() - t0, 2)}
+
+        if cid == "claude":
+            if keys["claude"]:
+                _, lbl = _call_anthropic_api_json(ping_prompt, keys["claude"], cfg.get("title_lab_claude_model") or "claude-sonnet-4-5")
+                return {"id": cid, "ok": True, "model_label": lbl, "message": f"Verified live ({lbl})", "elapsed_sec": round(time.monotonic() - t0, 2)}
+            claude_bin = _find_cli_bin("claude")
+            if not claude_bin:
+                return {"id": cid, "ok": False, "message": "Claude CLI not found & no Anthropic API key saved", "auth_action": "claude_login", "elapsed_sec": 0.0}
+            if not _is_claude_cli_logged_in(claude_bin):
+                return {"id": cid, "ok": False, "message": "Claude CLI needs sign-in — click 'Sign In w/ Paid Claude' once", "auth_action": "claude_login", "elapsed_sec": round(time.monotonic() - t0, 2)}
+            _, lbl = _call_claude_cli_json(ping_prompt, ping_schema, claude_bin)
+            return {"id": cid, "ok": True, "model_label": lbl, "message": f"Verified live ({lbl})", "elapsed_sec": round(time.monotonic() - t0, 2)}
+
+        if cid == "openai":
+            if keys["openai"]:
+                _, lbl = _call_openai_api_json(ping_prompt, keys["openai"], cfg.get("title_lab_openai_model") or "gpt-4.1")
+                return {"id": cid, "ok": True, "model_label": lbl, "message": f"Verified live ({lbl})", "elapsed_sec": round(time.monotonic() - t0, 2)}
+            codex_bin = _find_cli_bin("codex")
+            if not codex_bin:
+                return {"id": cid, "ok": False, "message": "No OpenAI API key & Codex CLI not installed — click 'Install & Sign In Paid ChatGPT' or paste an OpenAI key", "auth_action": "openai_setup", "elapsed_sec": 0.0}
+            if not _is_codex_cli_logged_in(codex_bin):
+                return {"id": cid, "ok": False, "message": "Codex CLI needs login — run `codex login` with your paid ChatGPT account", "auth_action": "codex_login", "elapsed_sec": round(time.monotonic() - t0, 2)}
+            _, lbl = _call_codex_cli_json(ping_prompt, codex_bin)
+            return {"id": cid, "ok": True, "model_label": lbl, "message": f"Verified live ({lbl})", "elapsed_sec": round(time.monotonic() - t0, 2)}
+
+        return {"id": cid, "ok": False, "message": f"Unknown contender: {cid}", "elapsed_sec": 0.0}
+    except Exception as e:
+        return {"id": cid, "ok": False, "message": str(e)[:220], "elapsed_sec": round(time.monotonic() - t0, 2)}
 
 
 def _extract_json_obj(raw: str) -> Optional[Dict[str, Any]]:
@@ -1082,6 +1162,7 @@ def _normalize_contender_titles(
             angle_type = str(item.get("angle_type") or "ticker_direct").strip()
             mechanism = str(item.get("mechanism") or "").strip()
             why = str(item.get("why_tevis") or item.get("why_winner") or "").strip()
+            rec = bool(item.get("recommended", False))
         else:
             continue
         if not title_txt or title_txt.lower() in seen:
@@ -1094,10 +1175,21 @@ def _normalize_contender_titles(
             "angle_type": angle_type,
             "mechanism": mechanism,
             "why_tevis": why,
+            "recommended": rec if isinstance(item, dict) else False,
             "contender": contender_id,
             **scored,
         })
-    out.sort(key=lambda x: x["score"], reverse=True)
+    # Ensure exactly 1 recommended title per LLM (preserve LLM's own #1 pick; fallback to highest Playbook score)
+    rec_idxs = [i for i, x in enumerate(out) if x.get("recommended")]
+    if len(rec_idxs) == 0 and out:
+        best_i = max(range(len(out)), key=lambda i: out[i]["score"])
+        out[best_i]["recommended"] = True
+    elif len(rec_idxs) > 1:
+        keep_i = max(rec_idxs, key=lambda i: out[i]["score"])
+        for i in rec_idxs:
+            out[i]["recommended"] = (i == keep_i)
+    # Pin each LLM's #1 Recommended title first, then sort remaining by Playbook score descending
+    out.sort(key=lambda x: (not x.get("recommended"), -x["score"]))
     return out
 
 
@@ -1177,14 +1269,16 @@ def _run_single_contender(
         if not titles:
             return {"id": cid, "name": cname, "status": "error", "model_label": model_lbl, "error": "Model returned 0 valid titles", "titles": [], "elapsed_sec": round(time.monotonic() - t0, 2)}
 
-        top_score = titles[0]["score"]
+        top_score = max(x["score"] for x in titles)
         avg_score = int(round(mean([x["score"] for x in titles])))
+        rec_item = next((x for x in titles if x.get("recommended")), titles[0])
         return {
             "id": cid,
             "name": cname,
             "status": "ok",
             "model_label": model_lbl,
             "strategy_note": str(data.get("strategy_note") or "").strip(),
+            "recommended_title": rec_item,
             "titles": titles,
             "top_score": top_score,
             "avg_score": avg_score,
@@ -1277,14 +1371,16 @@ def parse_manual_contender_reply(
     titles = _normalize_contender_titles(raw_titles[:10], ctx["ticker"], ctx["tier_info"], contender_id)
     if not titles:
         raise ValueError("Could not find any titles in pasted text — paste JSON or one title per line.")
+    rec_item = next((x for x in titles if x.get("recommended")), titles[0])
     return {
         "id": contender_id,
         "name": cname,
         "status": "ok",
         "model_label": f"{cname} (Pasted)",
         "strategy_note": strategy_note or "Imported manually & scored against Channel Playbook",
+        "recommended_title": rec_item,
         "titles": titles,
-        "top_score": titles[0]["score"],
+        "top_score": max(x["score"] for x in titles),
         "avg_score": int(round(mean([x["score"] for x in titles]))),
         "elapsed_sec": 0.0,
     }

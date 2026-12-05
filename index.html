@@ -4058,6 +4058,62 @@
         </div>
         <div class="hint" style="margin-top:-6px;">Plans brand-matched Royal Navy &amp; Gold charts, overlays, and callouts directly from your transcript (rendered 100% locally on your Mac for $0). Get a free Gemini key at <b>aistudio.google.com</b>, or use Copy Prompt / Paste JSON inside Step 3 with zero API key.</div>
       </div>
+      <div style="margin-top:14px;padding-top:14px;border-top:1px solid var(--border);">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:10px;flex-wrap:wrap;">
+          <div style="font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:0.06em;color:#E3AD5B;">Title Lab &middot; Linked LLMs (Claude &middot; Gemini / Neon &middot; ChatGPT)</div>
+          <button type="button" class="btn-ghost btn-sm" id="settingsTlTestBtn" onclick="settingsTestTitleLabLLMs()" style="padding:4px 10px;font-size:11.5px;">Test All 3 LLMs</button>
+        </div>
+        <div id="settingsTlStatusRow" style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px;font-size:11.5px;color:var(--text-dim);"></div>
+        <div class="field" style="display:grid;grid-template-columns:1.35fr 1fr;gap:10px;">
+          <div>
+            <label>Claude (Anthropic API Key or Paid Claude CLI)</label>
+            <input type="password" id="settingsTlClaudeKey" placeholder="sk-ant-... (or click Sign In Paid Claude below)">
+          </div>
+          <div>
+            <label>Claude Model</label>
+            <select id="settingsTlClaudeModel">
+              <option value="claude-sonnet-4-5">Claude Sonnet 4.5 (Recommended)</option>
+              <option value="claude-opus-4-1">Claude Opus 4.1</option>
+              <option value="claude-haiku-4-5-20251001">Claude Haiku 4.5 (Fast)</option>
+            </select>
+          </div>
+        </div>
+        <div style="margin:-4px 0 10px;">
+          <button type="button" class="btn-ghost btn-sm" onclick="settingsOpenCliLogin('claude_login')" style="padding:4px 10px;font-size:11.5px;">Sign In w/ Paid Claude CLI ($0 extra API)</button>
+        </div>
+        <div class="field" style="display:grid;grid-template-columns:1.35fr 1fr;gap:10px;">
+          <div>
+            <label>ChatGPT / OpenAI (API Key or Paid ChatGPT Codex CLI)</label>
+            <input type="password" id="settingsTlOpenaiKey" placeholder="sk-... (or click Install &amp; Sign In Paid ChatGPT below)">
+          </div>
+          <div>
+            <label>OpenAI Model</label>
+            <select id="settingsTlOpenaiModel">
+              <option value="gpt-4.1">GPT-4.1 (Recommended)</option>
+              <option value="gpt-5">GPT-5</option>
+              <option value="gpt-4o">GPT-4o</option>
+            </select>
+          </div>
+        </div>
+        <div style="margin:-4px 0 10px;">
+          <button type="button" class="btn-ghost btn-sm" onclick="settingsOpenCliLogin('openai_setup')" style="padding:4px 10px;font-size:11.5px;">Install &amp; Sign In Paid ChatGPT CLI ($0 extra API)</button>
+        </div>
+        <div class="field" style="display:grid;grid-template-columns:1.35fr 1fr;gap:10px;">
+          <div>
+            <label>Gemini / Neon (Auto-reuses AI Director Key / Antigravity CLI)</label>
+            <input type="password" id="settingsTlGeminiKey" placeholder="Optional override (blank = uses Gemini key above)">
+          </div>
+          <div>
+            <label>Gemini Model</label>
+            <select id="settingsTlGeminiModel">
+              <option value="gemini-3.5-flash">Gemini 3.5 Flash (Recommended)</option>
+              <option value="gemini-pro-latest">Gemini Pro Latest</option>
+              <option value="gemini-flash-latest">Gemini Flash Latest</option>
+            </select>
+          </div>
+        </div>
+        <div class="hint" style="margin-top:-6px;">Race Claude, Gemini / Neon, and ChatGPT simultaneously on your channel analytics in <b>Title Lab</b> and <b>Producer Step 4</b>. Click <b>Save Settings</b> after pasting keys, then <b>Test All 3 LLMs</b> to verify.</div>
+      </div>
       <div class="modal-actions">
         <button class="btn-ghost btn-sm settings-cancel-btn" onclick="closeSettings()">Cancel</button>
         <button class="btn-primary btn-sm" onclick="saveSettings()">Save Settings</button>
@@ -5950,8 +6006,68 @@ async function openSettings() {
     const normMotionModel = rawMotionModel === 'gemini-2.5-pro' ? 'gemini-pro-latest' : (rawMotionModel === 'gemini-2.5-flash' ? 'gemini-3.5-flash' : rawMotionModel);
     if ($('settingsMotionModel')) $('settingsMotionModel').value = normMotionModel;
     if ($('settingsMotionApiKey')) $('settingsMotionApiKey').value = config.motion_director_api_key || '';
+    if ($('settingsTlClaudeKey')) $('settingsTlClaudeKey').value = config.title_lab_anthropic_api_key || '';
+    if ($('settingsTlClaudeModel')) $('settingsTlClaudeModel').value = config.title_lab_claude_model || 'claude-sonnet-4-5';
+    if ($('settingsTlOpenaiKey')) $('settingsTlOpenaiKey').value = config.title_lab_openai_api_key || '';
+    if ($('settingsTlOpenaiModel')) $('settingsTlOpenaiModel').value = config.title_lab_openai_model || 'gpt-4.1';
+    if ($('settingsTlGeminiKey')) $('settingsTlGeminiKey').value = config.title_lab_gemini_api_key || '';
+    if ($('settingsTlGeminiModel')) $('settingsTlGeminiModel').value = config.title_lab_gemini_model || 'gemini-3.5-flash';
+    settingsRefreshTitleLabStatus();
   } catch(e) {}
   $('settingsModal').classList.add('show');
+}
+
+async function settingsRefreshTitleLabStatus() {
+  const box = $('settingsTlStatusRow');
+  if (!box) return;
+  try {
+    const d = await api('GET', '/api/title-lab/status');
+    if (d && d.contenders) {
+      box.innerHTML = d.contenders.map(c => {
+        const col = c.ready ? '#2DD4A8' : '#E3AD5B';
+        return `<span style="padding:3px 9px;border-radius:999px;border:1px solid ${col}55;background:${col}14;color:${col};font-weight:600;">${esc(c.name)}: ${esc(c.badge)}</span>`;
+      }).join('');
+    }
+  } catch(e) {}
+}
+
+async function settingsOpenCliLogin(action) {
+  try {
+    const d = await api('POST', '/api/title-lab/open-cli-login', { action });
+    if (d && d.error) { toast(d.error); return; }
+    toast('Opened Terminal — complete sign-in, then click Test All 3 LLMs');
+  } catch(e) { toast('Could not open Terminal'); }
+}
+
+async function settingsTestTitleLabLLMs() {
+  const btn = $('settingsTlTestBtn');
+  const box = $('settingsTlStatusRow');
+  if (btn) { btn.disabled = true; btn.textContent = 'Testing…'; }
+  try {
+    // Save any newly typed keys first so the test uses them
+    await api('POST', '/api/title-lab/keys', {
+      title_lab_anthropic_api_key: ($('settingsTlClaudeKey')?.value || '').trim(),
+      title_lab_openai_api_key: ($('settingsTlOpenaiKey')?.value || '').trim(),
+      title_lab_gemini_api_key: ($('settingsTlGeminiKey')?.value || '').trim(),
+      title_lab_claude_model: $('settingsTlClaudeModel')?.value || 'claude-sonnet-4-5',
+      title_lab_openai_model: $('settingsTlOpenaiModel')?.value || 'gpt-4.1',
+      title_lab_gemini_model: $('settingsTlGeminiModel')?.value || 'gemini-3.5-flash',
+    });
+    const d = await api('POST', '/api/title-lab/test-connection', { contenders: ['claude', 'gemini', 'openai'] });
+    if (box && d && d.results) {
+      box.innerHTML = d.results.map(r => {
+        const col = r.ok ? '#2DD4A8' : '#F45B69';
+        const lbl = r.id === 'claude' ? 'Claude' : (r.id === 'gemini' ? 'Gemini / Neon' : 'ChatGPT');
+        return `<span style="padding:3px 9px;border-radius:999px;border:1px solid ${col}55;background:${col}14;color:${col};font-weight:600;" title="${esc(r.message || '')}">${esc(lbl)}: ${r.ok ? '✓ Ready (' + r.elapsed_sec + 's)' : '✗ ' + esc((r.message || 'Not linked').slice(0, 42))}</span>`;
+      }).join('');
+    }
+    const okCnt = (d?.results || []).filter(r => r.ok).length;
+    toast(`${okCnt}/3 LLMs verified live`);
+  } catch(e) {
+    toast('Connection test failed');
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = 'Test All 3 LLMs'; }
+  }
 }
 
 function syncMotionModelOptions() {
@@ -5984,8 +6100,15 @@ async function saveSettings() {
       motion_director_provider: $('settingsMotionProvider')?.value || 'gemini',
       motion_director_model: $('settingsMotionModel')?.value || 'gemini-2.5-pro',
       motion_director_api_key: ($('settingsMotionApiKey')?.value || '').trim(),
+      title_lab_anthropic_api_key: ($('settingsTlClaudeKey')?.value || '').trim(),
+      title_lab_claude_model: $('settingsTlClaudeModel')?.value || 'claude-sonnet-4-5',
+      title_lab_openai_api_key: ($('settingsTlOpenaiKey')?.value || '').trim(),
+      title_lab_openai_model: $('settingsTlOpenaiModel')?.value || 'gpt-4.1',
+      title_lab_gemini_api_key: ($('settingsTlGeminiKey')?.value || '').trim(),
+      title_lab_gemini_model: $('settingsTlGeminiModel')?.value || 'gemini-3.5-flash',
     });
     if (d.config) rcApplyTitleCardBadge(d.config);
+    settingsRefreshTitleLabStatus();
     closeSettings();
     toast('Settings saved');
   } catch(e) { toast('Failed to save settings'); }
