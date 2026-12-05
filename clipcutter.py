@@ -5223,6 +5223,8 @@ def api_pipeline_update_project(project_id):
         fields["title"] = str(data["title"]).strip()
     if "ticker" in data and (data.get("ticker") or "").strip():
         fields["ticker"] = str(data["ticker"]).strip().upper()[:18]
+    if "pitch_text" in data:
+        fields["pitch_text"] = str(data.get("pitch_text") or "").strip()
 
     if fields:
         _producer_update(project_id, **fields)

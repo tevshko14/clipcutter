@@ -312,8 +312,8 @@ export function KanbanBoard({
               <Button variant="ghost" size="icon-xs" onClick={() => onSyncDisk?.()} title="Sync Production Folder">
                 <RefreshCw className="h-3.5 w-3.5" />
               </Button>
-              <Button variant="primary" size="xs" onClick={() => onOpenNewVideo?.('pitch')}>
-                <Plus className="h-3.5 w-3.5" /> New Video
+              <Button variant="primary" size="xs" onClick={() => onOpenNewVideo?.('card')}>
+                <Plus className="h-3.5 w-3.5" /> New Card
               </Button>
             </>
           )}

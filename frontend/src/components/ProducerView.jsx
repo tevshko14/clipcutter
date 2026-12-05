@@ -35,11 +35,8 @@ import { PlannerView } from '@/components/PlannerView'
 import { StageChecklistBar } from '@/components/StageChecklistBar'
 
 function inferBestStep(p) {
-  if (!p) return 1
-  if (p.status === 'published' || p.status === 'packaging' || (p.packaging?.titles || []).length) return 4
-  if (p.status === 'cutting' || p.roughcut_job_id) return 3
-  if (p.script_text) return 2
-  return 1
+  // Always open cards on Step 0 (Checklist Home) so Tevis can Upload/Link OR Generate any stage!
+  return 0
 }
 
 function statusTone(p) {
@@ -72,11 +69,14 @@ export function ProducerView({
   const [dash, setDash] = useState(null)
   const [prodRoot, setProdRoot] = useState('')
   const [current, setCurrent] = useState(null)
-  const [step, setStep] = useState(1)
+  const [step, setStep] = useState(0)
   const [loadingList, setLoadingList] = useState(true)
-  const [viewMode, setViewMode] = useState(() => (initialStepHint ? 'detail' : studioSubView || 'calendar')) // 'calendar' | 'board' | 'market_desk' | 'detail' | 'split'
+  const [viewMode, setViewMode] = useState(() => (initialStepHint !== null && initialStepHint !== undefined ? 'detail' : studioSubView || 'calendar')) // 'calendar' | 'board' | 'market_desk' | 'detail' | 'split'
   const [returnView, setReturnView] = useState('calendar')
   const [newTagText, setNewTagText] = useState('')
+  const [cardTitleDraft, setCardTitleDraft] = useState('')
+  const [cardNotesDraft, setCardNotesDraft] = useState('')
+  const [savingMeta, setSavingMeta] = useState(false)
 
   // Pointer-based drag-and-drop between In Progress / Published (WKWebView-safe)
   const [railDrag, setRailDrag] = useState(null) // { proj, x, y }
@@ -139,10 +139,18 @@ export function ProducerView({
     if (d.error) { toast.error(d.error); return }
     const p = d.project
     setCurrent(p)
-    setProjects((prev) => prev.map((x) => (x.id === p.id ? { ...x, ...p } : x)))
+    setProjects((prev) => {
+      const exists = prev.some((x) => x.id === p.id)
+      const next = exists ? prev.map((x) => (x.id === p.id ? { ...x, ...p } : x)) : [p, ...prev]
+      onProjectsChange?.(next)
+      return next
+    })
 
     if (resetDrafts) {
-      setStep(initialStepHint || inferBestStep(p))
+      const nextStep = initialStepHint !== null && initialStepHint !== undefined ? initialStepHint : inferBestStep(p)
+      setStep(nextStep)
+      setCardTitleDraft(p.title || '')
+      setCardNotesDraft(p.pitch_text || '')
       const angles = p.angles || []
       const aIdx = p.selected_angle_idx >= 0 ? p.selected_angle_idx : (p.continuity?.recommended_idx || 0)
       setSelAngle(aIdx)
@@ -238,7 +246,7 @@ export function ProducerView({
   }, [selectedProjectId])
 
   useEffect(() => {
-    if (initialStepHint) {
+    if (initialStepHint !== null && initialStepHint !== undefined) {
       setStep(initialStepHint)
       if (selectedProjectId) loadProject(selectedProjectId, false)
     }
@@ -637,9 +645,9 @@ export function ProducerView({
     )
   }
 
-  // Jump into detail when an explicit stepHint is passed (e.g. Rough Cut -> Publish Kit handoff)
+  // Jump into detail when an explicit stepHint is passed (e.g. Rough Cut -> Publish Kit handoff or New Card)
   useEffect(() => {
-    if (initialStepHint && selectedProjectId) {
+    if (initialStepHint !== null && initialStepHint !== undefined && selectedProjectId) {
       setViewMode('detail')
     }
   }, [initialStepHint, selectedProjectId])
@@ -703,6 +711,25 @@ export function ProducerView({
     if (d.project) {
       setProjects((prev) => prev.map((x) => (x.id === pid ? { ...x, ...d.project } : x)))
       if (current?.id === pid) setCurrent(d.project)
+    }
+  }
+
+  async function handleSaveCardOverview() {
+    if (!current) return
+    setSavingMeta(true)
+    try {
+      const d = await api('PUT', `/api/pipeline/projects/${current.id}`, {
+        title: cardTitleDraft.trim() || current.ticker || 'Untitled Video',
+        pitch_text: cardNotesDraft.trim(),
+      })
+      if (d.error) { toast.error(d.error); return }
+      if (d.project) {
+        setCurrent(d.project)
+        setProjects((prev) => prev.map((x) => (x.id === current.id ? { ...x, ...d.project } : x)))
+        toast.success('Card details saved')
+      }
+    } finally {
+      setSavingMeta(false)
     }
   }
 
@@ -785,8 +812,8 @@ export function ProducerView({
             >
               <RefreshCw className="h-3.5 w-3.5" />
             </Button>
-            <Button variant="primary" size="xs" onClick={() => onOpenNewVideo('pitch')}>
-              <Plus className="h-3.5 w-3.5" /> New Video
+            <Button variant="primary" size="xs" onClick={() => onOpenNewVideo('card')}>
+              <Plus className="h-3.5 w-3.5" /> New Card
             </Button>
           </div>
         </header>
@@ -870,7 +897,7 @@ export function ProducerView({
             <Button variant="ghost" size="icon-xs" onClick={() => loadList(true).then(() => toast.success('Synced Production folder'))} title="Sync Production Folder">
               <RefreshCw className="h-3.5 w-3.5" />
             </Button>
-            <Button variant="primary" size="xs" onClick={() => onOpenNewVideo('pitch')}>
+            <Button variant="primary" size="xs" onClick={() => onOpenNewVideo('card')}>
               <Plus className="h-3 w-3" />
               New
             </Button>
@@ -962,8 +989,9 @@ export function ProducerView({
               </div>
 
               <div className="flex items-center gap-2 shrink-0 flex-wrap">
-                <nav className="hidden md:flex items-center gap-1 rounded-[8px] bg-[var(--surface-subtle)] p-[3px] border border-[var(--border)]">
+                <nav className="flex items-center gap-0.5 rounded-[8px] bg-[var(--surface-subtle)] p-[3px] border border-[var(--border)] overflow-x-auto">
                   {[
+                    [0, 'Checklist'],
                     [1, '1. Angles'],
                     [2, '2. Script & Slides'],
                     [3, '3. Cut'],
@@ -1077,9 +1105,10 @@ export function ProducerView({
 
             {/* STEP CONTENT */}
             <div className="flex-1 overflow-y-auto">
-              {/* Dual Upload / Generate Stage Checklist (Crossing off deliverables auto-advances Kanban stage!) */}
-              <div className="max-w-[1040px] mx-auto px-6 pt-5">
+              {/* Compact 1-line Checklist Progress Strip when inside Steps 1–4 */}
+              {step !== 0 && (
                 <StageChecklistBar
+                  compact
                   project={current}
                   onProjectUpdated={(nextProj) => {
                     setCurrent(nextProj)
@@ -1088,7 +1117,58 @@ export function ProducerView({
                   }}
                   onJumpStep={(targetStep) => setStep(targetStep)}
                 />
-              </div>
+              )}
+
+              {/* ═══ STEP 0: CARD HOME — OVERVIEW & 7-STAGE DELIVERABLES CHECKLIST ═══ */}
+              {step === 0 && (
+                <div className="max-w-[980px] mx-auto px-5 py-5 space-y-4">
+                  {/* Editable Card Title & Brief / Notes (zero LLM required) */}
+                  <div className="rounded-[12px] border border-[var(--border)] bg-[var(--surface)] p-4 space-y-3">
+                    <div className="flex items-center justify-between gap-2 flex-wrap">
+                      <span className="text-[12px] font-semibold text-[var(--ink)]">Card Overview &amp; Notes</span>
+                      <div className="flex items-center gap-2">
+                        {(cardTitleDraft !== (current.title || '') || cardNotesDraft !== (current.pitch_text || '')) && (
+                          <Button variant="primary" size="xs" disabled={savingMeta} onClick={handleSaveCardOverview}>
+                            {savingMeta ? 'Saving…' : 'Save Details'}
+                          </Button>
+                        )}
+                      </div>
+                    </div>
+                    <div className="space-y-2">
+                      <Input
+                        value={cardTitleDraft}
+                        onChange={(e) => setCardTitleDraft(e.target.value)}
+                        onBlur={() => {
+                          if (cardTitleDraft.trim() && cardTitleDraft !== (current.title || '')) handleSaveCardOverview()
+                        }}
+                        placeholder="Working title or video topic…"
+                        className="h-8 text-[13px] font-medium"
+                      />
+                      <Textarea
+                        rows={2}
+                        value={cardNotesDraft}
+                        onChange={(e) => setCardNotesDraft(e.target.value)}
+                        onBlur={() => {
+                          if (cardNotesDraft !== (current.pitch_text || '')) handleSaveCardOverview()
+                        }}
+                        placeholder="Working angle, talking points, or ChatGPT brief notes (saved locally — never auto-runs an LLM)…"
+                        className="text-[12.5px]"
+                      />
+                    </div>
+                  </div>
+
+                  {/* Full 7-Stage Deliverable Checklist (Upload/Link OR Generate in ClipCutter) */}
+                  <StageChecklistBar
+                    project={current}
+                    onProjectUpdated={(nextProj) => {
+                      setCurrent(nextProj)
+                      setProjects((prev) => prev.map((x) => (x.id === nextProj.id ? { ...x, ...nextProj } : x)))
+                      if (nextProj.script_text && !scriptDirty) setScriptDraft(nextProj.script_text)
+                    }}
+                    onJumpStep={(targetStep) => setStep(targetStep)}
+                  />
+                </div>
+              )}
 
               {/* ═══ STEP 1: ANGLES & PACKAGING NORTH STAR ═══ */}
               {step === 1 && (
@@ -1220,8 +1300,19 @@ export function ProducerView({
                       </div>
                     </>
                   ) : !current.busy ? (
-                    <div className="py-12 text-center text-[13px] text-[var(--ink-secondary)]">
-                      This project started directly at Step {inferBestStep(current)}. Use the top stepper to jump to Script &amp; Slides or Publish.
+                    <div className="rounded-[12px] border border-[var(--border)] bg-[var(--surface)] p-6 text-center space-y-3">
+                      <h3 className="text-[14px] font-semibold text-[var(--ink)]">No AI angles generated yet for {current.ticker || 'this card'}</h3>
+                      <p className="text-[12.5px] text-[var(--ink-secondary)] max-w-lg mx-auto">
+                        You can skip AI angles and upload/link your ChatGPT script or Phase 3 folder from the Checklist — or run ClipCutter AI research &amp; 3 packaging-first angles right now.
+                      </p>
+                      <div className="flex items-center justify-center gap-2 pt-1 flex-wrap">
+                        <Button variant="secondary" size="sm" onClick={() => setStep(0)}>
+                          <ArrowLeft className="h-3.5 w-3.5" /> Back to Checklist (Upload / Link)
+                        </Button>
+                        <Button variant="primary" size="sm" onClick={handleRetryPitch}>
+                          <Sparkles className="h-3.5 w-3.5" /> Generate 3 Angles with ClipCutter AI
+                        </Button>
+                      </div>
                     </div>
                   ) : null}
                 </div>

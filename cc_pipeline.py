@@ -188,8 +188,10 @@ def normalize_checklist(project_row: Dict[str, Any]) -> Dict[str, Dict[str, Any]
     stage = (project_row.get("stage") or "").strip().lower()
     is_pub = stage == "published" or (project_row.get("status") == "published")
 
+    angles = _safe_json(project_row.get("angles_json"), [])
+    has_angles = isinstance(angles, list) and len(angles) > 0
     inferred_done = {
-        "research": bool((project_row.get("pitch_text") or "").strip() or (project_row.get("selected_angle_idx") is not None) or has_script or is_pub),
+        "research": bool(has_angles or (project_row.get("selected_angle_idx") is not None and int(project_row.get("selected_angle_idx") or -1) >= 0) or has_script or is_pub),
         "script": has_script or has_pdf or is_pub,
         "visuals": has_visuals or is_pub,
         "raw_video": has_rc or is_pub,

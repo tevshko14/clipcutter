@@ -73,8 +73,11 @@ export function CommandPalette({
               </Command.Empty>
 
               <Command.Group heading="Create" className="[&_[cmdk-group-heading]]:px-2.5 [&_[cmdk-group-heading]]:py-1.5 [&_[cmdk-group-heading]]:text-[11px] [&_[cmdk-group-heading]]:font-medium [&_[cmdk-group-heading]]:text-[var(--ink-muted)]">
-                <CmdItem icon={Plus} onSelect={() => run(() => onOpenNewVideo('pitch'))}>
-                  New Video — Voice Pitch
+                <CmdItem icon={Plus} onSelect={() => run(() => onOpenNewVideo('card'))}>
+                  New Video Card — Placeholder &amp; 7-Stage Checklist
+                </CmdItem>
+                <CmdItem icon={Sparkles} onSelect={() => run(() => onOpenNewVideo('pitch'))}>
+                  AI Workflow — Voice Pitch → Research &amp; 3 Angles
                 </CmdItem>
                 <CmdItem icon={FileText} onSelect={() => run(() => onOpenNewVideo('research'))}>
                   Start From Research / Notes

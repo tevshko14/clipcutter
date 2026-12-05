@@ -604,16 +604,24 @@ class TestTitleLabArena(unittest.TestCase):
             self.assertEqual(proj["target_date"], "2026-12-10")
             self.assertEqual(proj["stage"], "idea")
             self.assertIn("Tier 1 Core", proj["tags"])
+            self.assertEqual(proj["checklist_done"], 0, "Blank placeholder card must start at 0/7 with zero LLM calls")
+            self.assertFalse(proj.get("busy"), "Blank placeholder card must never auto-trigger an LLM run")
 
-            # Reschedule to another day & advance stage (as Calendar drag + Stage Tag pill do)
+            # Reschedule to another day, advance stage, and save plain notes (no LLM run)
             upd = client.put(
                 f"/api/pipeline/projects/{pid}",
-                json={"target_date": "2026-12-12", "stage": "scripting"},
+                json={
+                    "target_date": "2026-12-12",
+                    "stage": "scripting",
+                    "pitch_text": "Plain ChatGPT notes saved directly on card.",
+                },
             )
             self.assertEqual(upd.status_code, 200, upd.get_data(as_text=True))
             up_proj = upd.get_json()["project"]
             self.assertEqual(up_proj["target_date"], "2026-12-12")
             self.assertEqual(up_proj["stage"], "scripting")
+            self.assertIn("Plain ChatGPT notes", up_proj["pitch_text"])
+            self.assertEqual(up_proj["checklist_done"], 0)
         finally:
             client.delete(f"/api/producer/projects/{pid}")
 
