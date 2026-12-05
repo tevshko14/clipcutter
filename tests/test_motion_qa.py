@@ -606,6 +606,8 @@ class TestTitleLabArena(unittest.TestCase):
             self.assertIn("Tier 1 Core", proj["tags"])
             self.assertEqual(proj["checklist_done"], 0, "Blank placeholder card must start at 0/7 with zero LLM calls")
             self.assertFalse(proj.get("busy"), "Blank placeholder card must never auto-trigger an LLM run")
+            self.assertTrue(proj.get("sponsors", {}).get("kalshi"), "Kalshi sponsor must default ON for all new cards")
+            self.assertEqual(client.get("/api/ticker-logo/CRYPTO").status_code, 404)
 
             # Reschedule to another day, advance stage, and save plain notes (no LLM run)
             upd = client.put(

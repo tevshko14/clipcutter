@@ -68,7 +68,7 @@ DEFAULT_CONFIG = {
     "producer_model": "",
     "producer_pdf_dark": False,
     "producer_default_fiscal": True,
-    "producer_default_kalshi": False,
+    "producer_default_kalshi": True,
     # Title Lab (Multi-LLM Arena: Claude + Gemini/Neon + ChatGPT/OpenAI)
     "title_lab_gemini_api_key": "",
     "title_lab_anthropic_api_key": "",

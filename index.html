@@ -9064,7 +9064,7 @@ let prodPollTimer = null;
 let prodSyncedOnce = false;
 let prodNewTier = 'tight';
 let prodNewDarkPdf = false;
-let prodDraftSponsors = { fiscal: true, kalshi: false, custom: '' };
+let prodDraftSponsors = { fiscal: true, kalshi: true, custom: '' };
 let prodDraftTitleIdx = 0;
 let prodDescPreviewText = '';
 
@@ -9520,7 +9520,7 @@ async function prodCreateProject() {
     prodCurrent = d.project;
     prodActiveStep = d.initial_step || 1;
     prodSelectedAngle = 0;
-    prodDraftSponsors = Object.assign({ fiscal: true, kalshi: false, custom: '' }, prodCurrent.sponsors || {});
+    prodDraftSponsors = Object.assign({ fiscal: true, kalshi: true, custom: '' }, prodCurrent.sponsors || {});
     renderProducerDetail();
     if (prodCurrent.busy || prodCurrent.visuals_status === 'building') {
       prodSchedulePoll(2500);
@@ -9569,7 +9569,7 @@ async function prodRefreshCurrent(autoPickStep = false) {
     if (autoPickStep) {
       prodActiveStep = _inferBestStep(prodCurrent);
       prodSelectedAngle = prodCurrent.selected_angle_idx >= 0 ? prodCurrent.selected_angle_idx : (cont.recommended_idx || 0);
-      prodDraftSponsors = Object.assign({ fiscal: true, kalshi: false, custom: '' }, prodCurrent.sponsors || {});
+      prodDraftSponsors = Object.assign({ fiscal: true, kalshi: true, custom: '' }, prodCurrent.sponsors || {});
       prodDraftTitleIdx = (prodCurrent.packaging && typeof prodCurrent.packaging.selected_title_idx === 'number')
         ? prodCurrent.packaging.selected_title_idx : 0;
     } else if (prev && prev.status === 'pitching' && prodCurrent.status === 'angles_ready') {

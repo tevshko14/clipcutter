@@ -279,16 +279,6 @@ export function NewVideoModal({ open, onOpenChange, initialMode = 'card', initia
               </div>
             </div>
 
-            <div>
-              <label className="block text-[11px] font-medium text-[var(--ink-secondary)] mb-1">Notes / Working Brief (optional — no AI run)</label>
-              <Textarea
-                value={text}
-                onChange={(e) => setText(e.target.value)}
-                placeholder={copy.placeholder}
-                rows={3}
-              />
-            </div>
-
             <div className="flex items-center justify-between gap-2 pt-2.5 border-t border-[var(--border)] flex-wrap">
               <span className="text-[11.5px] text-[var(--ink-muted)]">
                 Opens the Pre-Production checklist (Brief, Script, Slides) + Rough Cut &amp; Title Lab handoff.

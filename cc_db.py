@@ -259,7 +259,7 @@ def init_db():
             visuals_summary_json TEXT DEFAULT '{}',
             roughcut_job_id TEXT DEFAULT '',
             packaging_json TEXT DEFAULT '{}',
-            sponsors_json TEXT DEFAULT '{"fiscal":true,"kalshi":false,"custom":""}',
+            sponsors_json TEXT DEFAULT '{"fiscal":true,"kalshi":true,"custom":""}',
             published_at TEXT DEFAULT '',
             created_at TEXT DEFAULT CURRENT_TIMESTAMP,
             updated_at TEXT DEFAULT CURRENT_TIMESTAMP

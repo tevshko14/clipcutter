@@ -3123,7 +3123,7 @@ def _find_or_create_producer_for_roughcut(job: dict, analysis: dict) -> dict:
     cfg = load_config()
     sponsors = {
         "fiscal": bool(cfg.get("producer_default_fiscal", True)),
-        "kalshi": bool(cfg.get("producer_default_kalshi", False)),
+        "kalshi": bool(cfg.get("producer_default_kalshi", True)),
         "custom": "",
     }
     pid = uuid.uuid4().hex[:12]
@@ -3843,7 +3843,7 @@ def api_producer_create():
     pdf_dark = 1 if data.get("pdf_dark", cfg.get("producer_pdf_dark", False)) else 0
     sponsors = {
         "fiscal": bool(cfg.get("producer_default_fiscal", True)),
-        "kalshi": bool(cfg.get("producer_default_kalshi", False)),
+        "kalshi": bool(cfg.get("producer_default_kalshi", True)),
         "custom": "",
     }
 
@@ -4257,7 +4257,7 @@ def api_producer_preview_desc(project_id):
         intro_text=data.get("desc_intro", ""),
         hashtags=data.get("hashtags", ""),
         fiscal=bool(data.get("fiscal", True)),
-        kalshi=bool(data.get("kalshi", False)),
+        kalshi=bool(data.get("kalshi", True)),
         custom_sponsor=str(data.get("custom") or ""),
     )
     return jsonify({"ok": True, "description": full})
@@ -4272,7 +4272,7 @@ def api_producer_finalize(project_id):
         idx = 0
     sponsors = {
         "fiscal": bool(data.get("fiscal", True)),
-        "kalshi": bool(data.get("kalshi", False)),
+        "kalshi": bool(data.get("kalshi", True)),
         "custom": str(data.get("custom") or ""),
     }
     try:
@@ -4650,7 +4650,7 @@ def api_planner_send_to_producer():
     pdf_dark = 1 if cfg.get("producer_pdf_dark", False) else 0
     sponsors = {
         "fiscal": bool(cfg.get("producer_default_fiscal", True)),
-        "kalshi": bool(cfg.get("producer_default_kalshi", False)),
+        "kalshi": bool(cfg.get("producer_default_kalshi", True)),
         "custom": "",
     }
     pid = uuid.uuid4().hex[:12]
@@ -5190,6 +5190,26 @@ def api_title_lab_open_cli_login():
 # ---------- Unified Video Pipeline (Kanban Stages, Tags & Dual Upload/Generate Checklist) ----------
 
 
+_TICKER_LOGO_MISSES: set = set()
+
+
+@app.route("/api/ticker-logo/<ticker>", methods=["GET"])
+def api_ticker_logo(ticker):
+    """Serve locally cached company PNG logo (via Parqet) for Studio cards; 404 fast on non-stock tickers."""
+    sym = re.sub(r"[^A-Za-z0-9.\-]", "", (ticker or "").strip().upper())
+    if not sym or len(sym) > 10 or sym in {"VIDEO", "CRYPTO", "MACRO", "FED", "MARKET", "NEWS", "NEW", "VID"}:
+        return ("", 404)
+    if sym in _TICKER_LOGO_MISSES:
+        return ("", 404)
+    logo_path = mot.fetch_ticker_logo(sym)
+    if not logo_path or not os.path.isfile(logo_path):
+        _TICKER_LOGO_MISSES.add(sym)
+        return ("", 404)
+    resp = send_file(logo_path, mimetype="image/png")
+    resp.headers["Cache-Control"] = "public, max-age=86400"
+    return resp
+
+
 @app.route("/api/pipeline/meta", methods=["GET"])
 def api_pipeline_meta():
     """Return canonical Kanban stages & 7-item deliverable checklist specification."""
@@ -5219,7 +5239,7 @@ def api_pipeline_create_card():
     pdf_dark = 1 if cfg.get("producer_pdf_dark", False) else 0
     sponsors = {
         "fiscal": bool(cfg.get("producer_default_fiscal", True)),
-        "kalshi": bool(cfg.get("producer_default_kalshi", False)),
+        "kalshi": bool(cfg.get("producer_default_kalshi", True)),
         "custom": "",
     }
     pid = uuid.uuid4().hex[:12]

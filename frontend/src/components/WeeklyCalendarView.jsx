@@ -16,6 +16,7 @@ import {
 import { cn } from '@/lib/utils'
 import { Button, Input, Select, StatusDot } from '@/components/ui/primitives'
 import { StagePillSelect } from '@/components/ui/StagePillSelect'
+import { TickerBadge } from '@/components/ui/TickerBadge'
 import {
   ALL_STAGE_OPTIONS,
   KANBAN_ACTIVE_STAGES,
@@ -279,11 +280,9 @@ export function WeeklyCalendarView({
           dragState?.proj?.id === p.id && 'opacity-40'
         )}
       >
-        {/* Row 1: Ticker + Delete (hover) */}
+        {/* Row 1: Company Logo + Brand-Colored Ticker + Delete (hover) */}
         <div className="flex items-center justify-between gap-1 min-w-0">
-          <span className="font-mono-ui text-[10px] font-semibold px-1.5 py-0.5 rounded bg-[var(--surface-subtle)] border border-[var(--border)] text-[var(--ink)] truncate max-w-[calc(100%-20px)]">
-            {p.ticker || 'VID'}
-          </span>
+          <TickerBadge ticker={p.ticker || 'VID'} size="sm" className="max-w-[calc(100%-20px)]" />
           <button
             type="button"
             onClick={(e) => { e.stopPropagation(); onDeleteProject?.(p.id) }}
@@ -375,13 +374,8 @@ export function WeeklyCalendarView({
         )}
       >
         <div className="flex items-center justify-between gap-1 min-w-0">
-          <span className="flex items-center gap-1 min-w-0">
-            <span className={cn('h-1.5 w-1.5 rounded-full shrink-0', meta.dot)} />
-            <span className="font-mono-ui text-[10px] font-bold truncate leading-none">
-              {p.ticker || 'VID'}
-            </span>
-          </span>
-          <span className="text-[9px] font-medium opacity-85 shrink-0 leading-none">
+          <TickerBadge ticker={p.ticker || 'VID'} size="xs" className="max-w-[66%]" />
+          <span className="text-[9px] font-medium opacity-90 shrink-0 leading-none">
             {st === 'published' ? 'Pub' : meta.shortLabel}
           </span>
         </div>

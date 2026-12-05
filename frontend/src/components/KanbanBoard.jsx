@@ -17,6 +17,7 @@ import {
 import { cn } from '@/lib/utils'
 import { Button, Input, Select, Tag } from '@/components/ui/primitives'
 import { StagePillSelect } from '@/components/ui/StagePillSelect'
+import { TickerBadge } from '@/components/ui/TickerBadge'
 import {
   ALL_STAGE_OPTIONS,
   KANBAN_ACTIVE_STAGES,
@@ -151,9 +152,7 @@ export function KanbanBoard({
       >
         <div className="flex items-center justify-between gap-1.5 flex-wrap min-w-0">
           <div className="flex items-center gap-1.5 min-w-0 flex-wrap">
-            <span className="font-mono-ui text-[10.5px] font-semibold px-1.5 py-0.5 rounded bg-[var(--surface-subtle)] border border-[var(--border)] text-[var(--ink)]">
-              {p.ticker || 'VIDEO'}
-            </span>
+            <TickerBadge ticker={p.ticker || 'VIDEO'} size="sm" />
             {prettyDate && (
               <span className="inline-flex items-center gap-1 rounded-full bg-[var(--surface-subtle)] border border-[var(--border)] px-2 py-0.5 text-[10px] font-medium text-[var(--ink-secondary)]">
                 <CalendarIcon className="h-2.5 w-2.5 opacity-75 shrink-0" />

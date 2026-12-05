@@ -420,7 +420,7 @@ def build_full_description(
     intro_text: str,
     hashtags: str,
     fiscal: bool = True,
-    kalshi: bool = False,
+    kalshi: bool = True,
     custom_sponsor: str = "",
 ) -> str:
     parts: List[str] = [intro_text.strip()]
@@ -679,7 +679,7 @@ def _serialize_project(row: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]
         ("script_stats_json", {}),
         ("visuals_summary_json", {}),
         ("packaging_json", {}),
-        ("sponsors_json", {"fiscal": True, "kalshi": False, "custom": ""}),
+        ("sponsors_json", {"fiscal": True, "kalshi": True, "custom": ""}),
         ("thumbnail_audit_json", {}),
         ("voice_calibration_json", {}),
         ("tags_json", []),
@@ -1323,12 +1323,12 @@ def start_publish_kit_worker(project_id: str, phase4_summary: str = "") -> None:
             pdata["selected_title_idx"] = rec_idx
 
             # Save initial description immediately with current sponsor toggles
-            sponsors = proj.get("sponsors") or {"fiscal": True, "kalshi": False, "custom": ""}
+            sponsors = proj.get("sponsors") or {"fiscal": True, "kalshi": True, "custom": ""}
             full_desc = build_full_description(
                 pdata.get("desc_intro", ""),
                 pdata.get("hashtags", ""),
                 fiscal=bool(sponsors.get("fiscal", True)),
-                kalshi=bool(sponsors.get("kalshi", False)),
+                kalshi=bool(sponsors.get("kalshi", True)),
                 custom_sponsor=str(sponsors.get("custom") or ""),
             )
             fp = (proj.get("folder_path") or "").strip()
@@ -1396,7 +1396,7 @@ def finalize_and_archive_memory(
         intro,
         hashtags,
         fiscal=bool(sponsors.get("fiscal", True)),
-        kalshi=bool(sponsors.get("kalshi", False)),
+        kalshi=bool(sponsors.get("kalshi", True)),
         custom_sponsor=str(sponsors.get("custom") or ""),
     )
 

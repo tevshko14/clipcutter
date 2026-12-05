@@ -29,6 +29,7 @@ import { api } from '@/lib/api'
 import { cn } from '@/lib/utils'
 import { Button, Input, Select, StatusDot, Tag, Textarea, ToggleSwitch } from '@/components/ui/primitives'
 import { StagePillSelect } from '@/components/ui/StagePillSelect'
+import { TickerBadge } from '@/components/ui/TickerBadge'
 import { ThumbnailLab } from '@/components/ThumbnailLab'
 import { TitleLabView } from '@/components/TitleLabView'
 import { ALL_STAGE_OPTIONS, KanbanBoard, stageDisplayLabel } from '@/components/KanbanBoard'
@@ -81,6 +82,7 @@ export function ProducerView({
   const [newTagText, setNewTagText] = useState('')
   const [cardTitleDraft, setCardTitleDraft] = useState('')
   const [cardNotesDraft, setCardNotesDraft] = useState('')
+  const [showCardNotes, setShowCardNotes] = useState(false)
   const [savingMeta, setSavingMeta] = useState(false)
 
   // Pointer-based drag-and-drop between In Progress / Published (WKWebView-safe)
@@ -112,7 +114,7 @@ export function ProducerView({
   const [selTitleIdx, setSelTitleIdx] = useState(0)
   const [descIntro, setDescIntro] = useState('')
   const [hashtags, setHashtags] = useState('')
-  const [sponsors, setSponsors] = useState({ fiscal: true, kalshi: false, custom: '' })
+  const [sponsors, setSponsors] = useState({ fiscal: true, kalshi: true, custom: '' })
   const [fullDescPreview, setFullDescPreview] = useState('')
 
   const loadList = useCallback(async (syncDisk = false) => {
@@ -156,6 +158,7 @@ export function ProducerView({
       setStep(nextStep)
       setCardTitleDraft(p.title || '')
       setCardNotesDraft(p.pitch_text || '')
+      setShowCardNotes(false)
       const angles = p.angles || []
       const aIdx = p.selected_angle_idx >= 0 ? p.selected_angle_idx : (p.continuity?.recommended_idx || 0)
       setSelAngle(aIdx)
@@ -171,7 +174,7 @@ export function ProducerView({
       setTweakNote('')
       setScriptDraft(p.script_text || '')
       setScriptDirty(false)
-      setSponsors({ fiscal: true, kalshi: false, custom: '', ...(p.sponsors || {}) })
+      setSponsors({ fiscal: true, kalshi: true, custom: '', ...(p.sponsors || {}) })
       setSelTitleIdx(typeof p.packaging?.selected_title_idx === 'number' ? p.packaging.selected_title_idx : 0)
       setDescIntro(p.packaging?.desc_intro || '')
       setHashtags(p.packaging?.hashtags || '')
@@ -970,9 +973,7 @@ export function ProducerView({
                 <Button variant="secondary" size="xs" onClick={() => setViewMode(returnView || 'calendar')}>
                   <ArrowLeft className="h-3.5 w-3.5" /> {returnView === 'board' ? 'Board' : 'Calendar'}
                 </Button>
-                <span className="font-mono-ui text-[11.5px] font-semibold text-[var(--ink)] bg-[var(--surface-subtle)] border border-[var(--border)] rounded-[5px] px-1.5 py-0.5 shrink-0">
-                  {current.ticker || 'VIDEO'}
-                </span>
+                <TickerBadge ticker={current.ticker || 'VIDEO'} size="md" className="shrink-0" />
                 <span className="text-[13.5px] font-medium text-[var(--ink)] truncate max-w-[300px]">{current.title || 'Untitled Video'}</span>
                 <StagePillSelect
                   value={current.stage || 'idea'}
@@ -1128,31 +1129,38 @@ export function ProducerView({
                 />
               )}
 
-              {/* ═══ STEP 0: CARD HOME — OVERVIEW & 7-STAGE DELIVERABLES CHECKLIST ═══ */}
+              {/* ═══ STEP 0: CARD HOME — COMPACT TITLE BAR + PRE-PROD CHECKLIST + POST-RECORD PIPELINE ═══ */}
               {step === 0 && (
-                <div className="max-w-[980px] mx-auto px-5 py-5 space-y-4">
-                  {/* Editable Card Title & Brief / Notes (zero LLM required) */}
-                  <div className="rounded-[12px] border border-[var(--border)] bg-[var(--surface)] p-4 space-y-3">
-                    <div className="flex items-center justify-between gap-2 flex-wrap">
-                      <span className="text-[12px] font-semibold text-[var(--ink)]">Card Overview &amp; Notes</span>
-                      <div className="flex items-center gap-2">
-                        {(cardTitleDraft !== (current.title || '') || cardNotesDraft !== (current.pitch_text || '')) && (
-                          <Button variant="primary" size="xs" disabled={savingMeta} onClick={handleSaveCardOverview}>
-                            {savingMeta ? 'Saving…' : 'Save Details'}
-                          </Button>
-                        )}
-                      </div>
-                    </div>
-                    <div className="space-y-2">
-                      <Input
-                        value={cardTitleDraft}
-                        onChange={(e) => setCardTitleDraft(e.target.value)}
-                        onBlur={() => {
-                          if (cardTitleDraft.trim() && cardTitleDraft !== (current.title || '')) handleSaveCardOverview()
-                        }}
-                        placeholder="Working title or video topic…"
-                        className="h-8 text-[13px] font-medium"
-                      />
+                <div className="max-w-[980px] mx-auto px-5 py-4 space-y-3.5">
+                  {/* Compact single-line editable Title bar (notes stay tucked away unless requested!) */}
+                  <div className="flex items-center gap-2.5 flex-wrap">
+                    <Input
+                      value={cardTitleDraft}
+                      onChange={(e) => setCardTitleDraft(e.target.value)}
+                      onKeyDown={(e) => { if (e.key === 'Enter') handleSaveCardOverview() }}
+                      onBlur={() => {
+                        if (cardTitleDraft.trim() && cardTitleDraft !== (current.title || '')) handleSaveCardOverview()
+                      }}
+                      placeholder="Working title or video topic…"
+                      className="h-8 flex-1 min-w-[220px] text-[13.5px] font-semibold bg-[var(--surface)]"
+                    />
+                    {(cardTitleDraft !== (current.title || '') || cardNotesDraft !== (current.pitch_text || '')) && (
+                      <Button variant="primary" size="xs" disabled={savingMeta} onClick={handleSaveCardOverview}>
+                        {savingMeta ? 'Saving…' : 'Save'}
+                      </Button>
+                    )}
+                    <Button
+                      variant="ghost"
+                      size="xs"
+                      onClick={() => setShowCardNotes((v) => !v)}
+                      title="Toggle optional brief notes"
+                    >
+                      {showCardNotes ? 'Hide Notes' : (cardNotesDraft.trim() ? 'View Notes' : '+ Note')}
+                    </Button>
+                  </div>
+
+                  {showCardNotes && (
+                    <div className="rounded-[10px] border border-[var(--border)] bg-[var(--surface)] p-3 space-y-2">
                       <Textarea
                         rows={2}
                         value={cardNotesDraft}
@@ -1160,11 +1168,11 @@ export function ProducerView({
                         onBlur={() => {
                           if (cardNotesDraft !== (current.pitch_text || '')) handleSaveCardOverview()
                         }}
-                        placeholder="Working angle, talking points, or ChatGPT brief notes (saved locally — never auto-runs an LLM)…"
+                        placeholder="Optional working notes (saved locally — never triggers an LLM)…"
                         className="text-[12.5px]"
                       />
                     </div>
-                  </div>
+                  )}
 
                   {/* Pre-Production Checklist (Idea -> Ready to Record) + Post-Record Studio Pipeline */}
                   <StageChecklistBar

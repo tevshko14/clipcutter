@@ -1,7 +1,8 @@
-import React from 'react'
+import React, { useState, useRef, useEffect } from 'react'
+import { createPortal } from 'react-dom'
 import * as Dialog from '@radix-ui/react-dialog'
 import * as SwitchPrimitive from '@radix-ui/react-switch'
-import { ChevronDown, X } from 'lucide-react'
+import { Check, ChevronDown, X } from 'lucide-react'
 import { cn } from '@/lib/utils'
 
 export function Button({
@@ -171,43 +172,140 @@ export function Textarea({ className, ...props }) {
 }
 
 export function Select({ className, children, value, defaultValue, onChange, disabled, title, ...props }) {
-  // Resolve the currently selected option label so the visible control uses real CSS flex centering
-  // (macOS WebKit/Chromium native <select> shifts text upward when appearance:none + fixed height are set).
+  // Custom React Portal dropdown — replaces macOS native NSMenu popup (which falls back to Times New Roman)
+  // while keeping the exact same <Select value=... onChange={(e) => ...}><option>...</option></Select> API.
   const flatOptions = []
   React.Children.forEach(children, (child) => {
     if (React.isValidElement(child) && child.type === 'option') {
       flatOptions.push({
         val: child.props.value !== undefined ? String(child.props.value) : String(child.props.children ?? ''),
         label: child.props.children,
+        disabled: !!child.props.disabled,
       })
     }
   })
   const curVal = value !== undefined ? String(value) : (defaultValue !== undefined ? String(defaultValue) : '')
   const matched = flatOptions.find((o) => o.val === curVal) || flatOptions[0]
 
+  const [open, setOpen] = useState(false)
+  const [pos, setPos] = useState({ top: 0, left: 0, width: 160, openUp: false })
+  const triggerRef = useRef(null)
+  const menuRef = useRef(null)
+
+  function toggleMenu(e) {
+    e.stopPropagation()
+    if (disabled) return
+    if (open) {
+      setOpen(false)
+      return
+    }
+    const rect = triggerRef.current?.getBoundingClientRect()
+    if (rect) {
+      const menuW = Math.max(150, Math.round(rect.width))
+      const estH = Math.min(280, flatOptions.length * 30 + 10)
+      const spaceBelow = window.innerHeight - rect.bottom
+      const openUp = spaceBelow < estH + 12 && rect.top > estH + 12
+      const left = Math.max(8, Math.min(rect.left, window.innerWidth - menuW - 8))
+      const top = openUp ? rect.top - 5 : rect.bottom + 5
+      setPos({ top, left, width: menuW, openUp })
+    }
+    setOpen(true)
+  }
+
+  useEffect(() => {
+    if (!open) return
+    const onDown = (e) => {
+      if (triggerRef.current?.contains(e.target) || menuRef.current?.contains(e.target)) return
+      setOpen(false)
+    }
+    const onKey = (e) => {
+      if (e.key === 'Escape') setOpen(false)
+    }
+    const onScroll = () => setOpen(false)
+    window.addEventListener('pointerdown', onDown, true)
+    window.addEventListener('keydown', onKey)
+    window.addEventListener('scroll', onScroll, true)
+    window.addEventListener('resize', onScroll)
+    return () => {
+      window.removeEventListener('pointerdown', onDown, true)
+      window.removeEventListener('keydown', onKey)
+      window.removeEventListener('scroll', onScroll, true)
+      window.removeEventListener('resize', onScroll)
+    }
+  }, [open])
+
   return (
-    <div
-      title={title}
-      className={cn(
-        'relative inline-flex items-center justify-between gap-2 h-8 rounded-[7px] border border-[var(--border-strong)] bg-[var(--surface)] pl-3 pr-2.5 text-[12px] text-[var(--ink)]',
-        'hover:bg-[var(--surface-hover)] transition-colors duration-150 focus-within:border-[var(--ink-secondary)] select-none',
-        disabled && 'opacity-50 pointer-events-none',
-        className
-      )}
-    >
-      <span className="truncate leading-none">{matched ? matched.label : ''}</span>
-      <ChevronDown className="pointer-events-none h-3.5 w-3.5 shrink-0 text-[var(--ink-muted)]" />
-      <select
-        value={value}
-        defaultValue={defaultValue}
-        onChange={onChange}
+    <>
+      <button
+        ref={triggerRef}
+        type="button"
+        title={title}
         disabled={disabled}
-        className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
-        {...props}
+        aria-haspopup="listbox"
+        aria-expanded={open}
+        onClick={toggleMenu}
+        className={cn(
+          'relative inline-flex items-center justify-between gap-2 h-8 rounded-[7px] border border-[var(--border-strong)] bg-[var(--surface)] pl-3 pr-2.5 text-[12px] text-[var(--ink)]',
+          'hover:bg-[var(--surface-hover)] transition-colors duration-150 focus-visible:border-[var(--ink-secondary)] select-none cursor-pointer',
+          disabled && 'opacity-50 pointer-events-none',
+          className
+        )}
       >
-        {children}
-      </select>
-    </div>
+        <span className="truncate leading-none">{matched ? matched.label : ''}</span>
+        <ChevronDown className={cn('pointer-events-none h-3.5 w-3.5 shrink-0 text-[var(--ink-muted)] transition-transform duration-150', open && 'rotate-180')} />
+      </button>
+
+      {open &&
+        createPortal(
+          <div
+            ref={menuRef}
+            role="listbox"
+            onClick={(e) => e.stopPropagation()}
+            onPointerDown={(e) => e.stopPropagation()}
+            style={{
+              position: 'fixed',
+              left: pos.left,
+              top: pos.top,
+              minWidth: pos.width,
+              maxHeight: 280,
+              transform: pos.openUp ? 'translateY(-100%)' : undefined,
+              boxShadow: 'var(--shadow-popover)',
+            }}
+            className="z-[9999] overflow-y-auto rounded-[10px] border border-[var(--border-strong)] bg-[var(--surface)] p-1 text-[12px] font-sans text-[var(--ink)] anim-fade"
+          >
+            {flatOptions.map((opt) => {
+              const selected = opt.val === curVal
+              return (
+                <button
+                  key={opt.val}
+                  type="button"
+                  role="option"
+                  disabled={opt.disabled}
+                  aria-selected={selected}
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    setOpen(false)
+                    if (onChange) {
+                      onChange({ target: { value: opt.val }, currentTarget: { value: opt.val } })
+                    }
+                  }}
+                  className={cn(
+                    'flex w-full items-center justify-between gap-2 rounded-[6px] px-2.5 py-1.5 text-left text-[12px] leading-none cursor-pointer transition-colors',
+                    selected
+                      ? 'bg-[var(--surface-active)] text-[var(--ink)] font-medium'
+                      : 'text-[var(--ink-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--ink)]',
+                    opt.disabled && 'opacity-45 pointer-events-none'
+                  )}
+                >
+                  <span className="truncate">{opt.label}</span>
+                  {selected && <Check className="h-3.5 w-3.5 shrink-0 text-[var(--ink)]" />}
+                </button>
+              )
+            })}
+          </div>,
+          document.body
+        )}
+    </>
   )
 }
 
