@@ -251,7 +251,7 @@ export function Select({ className, children, value, defaultValue, onChange, dis
           className
         )}
       >
-        <span className="truncate leading-none">{matched ? matched.label : ''}</span>
+        <span className="truncate leading-normal py-[1px]">{matched ? matched.label : ''}</span>
         <ChevronDown className={cn('pointer-events-none h-3.5 w-3.5 shrink-0 text-[var(--ink-muted)] transition-transform duration-150', open && 'rotate-180')} />
       </button>
 
@@ -290,7 +290,7 @@ export function Select({ className, children, value, defaultValue, onChange, dis
                     }
                   }}
                   className={cn(
-                    'flex w-full items-center justify-between gap-2 rounded-[6px] px-2.5 py-1.5 text-left text-[12px] leading-none cursor-pointer transition-colors',
+                    'flex w-full items-center justify-between gap-2 rounded-[6px] px-2.5 py-1.5 text-left text-[12px] leading-snug cursor-pointer transition-colors',
                     selected
                       ? 'bg-[var(--surface-active)] text-[var(--ink)] font-medium'
                       : 'text-[var(--ink-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--ink)]',

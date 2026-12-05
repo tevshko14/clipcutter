@@ -116,7 +116,7 @@ export function WeeklyCalendarView({
   onRoughcutStage,
   onPickCsv,
 }) {
-  const [calMode, setCalMode] = useState(() => localStorage.getItem('cc_cal_mode') || 'week') // 'week' | 'month'
+  const [calMode, setCalMode] = useState(() => localStorage.getItem('cc_cal_mode_v2') || 'month') // 'month' | 'week'
   const [weekOffset, setWeekOffset] = useState(0)
   const [monthOffset, setMonthOffset] = useState(0)
   const [query, setQuery] = useState('')
@@ -141,7 +141,7 @@ export function WeeklyCalendarView({
   function switchCalMode(next) {
     setCalMode(next)
     setAddingDay('')
-    try { localStorage.setItem('cc_cal_mode', next) } catch {}
+    try { localStorage.setItem('cc_cal_mode_v2', next) } catch {}
   }
 
   const allTags = useMemo(() => {
@@ -322,12 +322,14 @@ export function WeeklyCalendarView({
               <span className={cn('h-1.5 w-1.5 rounded-full shrink-0', meta.dot)} />
               <span className="text-[10px] text-[var(--ink-muted)] truncate">
                 {st === 'editing'
-                  ? 'Rough Cut flow'
+                  ? 'Editing & Animations'
                   : st === 'packaging'
-                    ? 'Title Lab & Publish'
-                    : st === 'published'
-                      ? 'Published ✓'
-                      : 'Archived'}
+                    ? 'Titles & Thumbnails'
+                    : st === 'scheduled'
+                      ? 'Scheduled ✓'
+                      : st === 'published'
+                        ? 'Published ✓'
+                        : 'Archived'}
               </span>
             </div>
           ) : (
@@ -375,8 +377,8 @@ export function WeeklyCalendarView({
       >
         <div className="flex items-center justify-between gap-1 min-w-0">
           <TickerBadge ticker={p.ticker || 'VID'} size="xs" className="max-w-[66%]" />
-          <span className="text-[9px] font-medium opacity-90 shrink-0 leading-none">
-            {st === 'published' ? 'Pub' : meta.shortLabel}
+          <span className="text-[9px] font-medium opacity-90 shrink-0 leading-normal">
+            {st === 'published' ? 'Pub' : st === 'scheduled' ? 'Sched' : meta.shortLabel}
           </span>
         </div>
         {p.title && p.title.toUpperCase() !== (p.ticker || '').toUpperCase() && (
@@ -447,18 +449,18 @@ export function WeeklyCalendarView({
       {/* Week / Month Navigation & Filter Toolbar */}
       <div className="flex items-center justify-between gap-2.5 px-3.5 xl:px-5 py-2 border-b border-[var(--border)] bg-[var(--surface)]/70 flex-wrap">
         <div className="flex items-center gap-2 min-w-0 flex-wrap">
-          {/* Week | Month Switcher */}
+          {/* Month | Week Switcher (Month default) */}
           <div className="inline-flex items-center rounded-[7px] border border-[var(--border)] bg-[var(--surface-subtle)] p-[2px] shrink-0">
             {[
-              { id: 'week', label: 'Week' },
               { id: 'month', label: 'Month' },
+              { id: 'week', label: 'Week' },
             ].map((m) => (
               <button
                 key={m.id}
                 type="button"
                 onClick={() => switchCalMode(m.id)}
                 className={cn(
-                  'h-6 px-2.5 rounded-[5px] text-[11.5px] leading-none inline-flex items-center justify-center cursor-pointer transition-colors whitespace-nowrap',
+                  'h-6 px-2.5 rounded-[5px] text-[11.5px] leading-normal inline-flex items-center justify-center cursor-pointer transition-colors whitespace-nowrap',
                   calMode === m.id
                     ? 'bg-[var(--surface)] text-[var(--ink)] font-semibold shadow-2xs'
                     : 'text-[var(--ink-secondary)] hover:text-[var(--ink)]'
@@ -627,7 +629,7 @@ export function WeeklyCalendarView({
                   </span>
                 ))}
               </div>
-              <span className="hidden sm:inline">Drag chips between days · Click + on any day to add · ★ Prime Tentpole</span>
+              <span className="hidden xl:inline">Drag chips between days · Click + on any day to add · ★ Prime Tentpole</span>
             </div>
 
             {/* Full Monthly 7-Column Calendar Matrix */}

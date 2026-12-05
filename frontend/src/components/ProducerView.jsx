@@ -1183,6 +1183,7 @@ export function ProducerView({
                       if (nextProj.script_text && !scriptDirty) setScriptDraft(nextProj.script_text)
                     }}
                     onJumpStep={(targetStep) => setStep(targetStep)}
+                    onMarkScheduled={() => handleChangeStage(current.id, 'scheduled')}
                     onMarkPublished={() => handleChangeStage(current.id, 'published')}
                     onOpenRoughcutStudio={onOpenRoughcutStudio}
                     onOpenRoughcutJob={onOpenRoughcutJob}

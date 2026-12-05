@@ -651,14 +651,14 @@ export function TitleLabView({
           const matchesStage = (st) => {
             const s = (st || 'editing').toLowerCase()
             if (stageFilter === 'all') return true
-            if (stageFilter === 'published') return s === 'published'
+            if (stageFilter === 'published') return s === 'published' || s === 'scheduled'
             if (stageFilter === 'archived') return s === 'archived'
-            return s !== 'published' && s !== 'archived'
+            return s !== 'published' && s !== 'scheduled' && s !== 'archived'
           }
           const visRoughcuts = roughcutJobs.filter((j) => matchesStage(j.stage))
           const visProjects = projects.filter((p) => matchesStage(p.stage || p.status))
-          const activeRcCount = roughcutJobs.filter((j) => j.stage !== 'published' && j.stage !== 'archived').length
-          const pubRcCount = roughcutJobs.filter((j) => j.stage === 'published').length
+          const activeRcCount = roughcutJobs.filter((j) => j.stage !== 'published' && j.stage !== 'scheduled' && j.stage !== 'archived').length
+          const pubRcCount = roughcutJobs.filter((j) => j.stage === 'published' || j.stage === 'scheduled').length
           const archRcCount = roughcutJobs.filter((j) => j.stage === 'archived').length
           return (
           <div className="rounded-[12px] border border-[var(--border)] bg-[var(--surface)] p-4 space-y-3">

@@ -1,6 +1,7 @@
 import React, { useState } from 'react'
 import {
   ArrowRight,
+  CalendarCheck,
   Check,
   CheckCircle2,
   CheckSquare,
@@ -59,6 +60,7 @@ export function StageChecklistBar({
   compact = false,
   onProjectUpdated,
   onJumpStep,
+  onMarkScheduled,
   onMarkPublished,
   onOpenRoughcutStudio,
   onOpenRoughcutJob,
@@ -74,6 +76,7 @@ export function StageChecklistBar({
   const totalCount = PREPROD_ITEMS.length
   const pct = Math.round((doneCount / totalCount) * 100)
   const st = project.stage || 'idea'
+  const isScheduled = st === 'scheduled'
   const isPublished = st === 'published'
   const hasRoughcut = !!project.roughcut_job_id
   const hasTitles = (project.packaging?.titles || []).length > 0
@@ -218,7 +221,7 @@ export function StageChecklistBar({
               </Tag>
             </div>
             <p className="text-[11.5px] text-[var(--ink-secondary)] mt-0.5">
-              Prep your video from <strong>Idea → Ready to Record</strong>. Upload/link ChatGPT docs &amp; Phase 3 folders or generate inside ClipCutter — completing a step auto-checks earlier steps.
+              Drop your ChatGPT deliverables up to <strong>Phase 3</strong> (or generate in ClipCutter) — uploading a later step auto-completes earlier steps.
             </p>
           </div>
           <div className="flex items-center gap-2 shrink-0 w-[132px]">
@@ -353,17 +356,17 @@ export function StageChecklistBar({
         </div>
       </div>
 
-      {/* SECTION 2: POST-RECORD PIPELINE HANDOFF (Rough Cut Studio -> Title Lab -> Published) */}
+      {/* SECTION 2: POST-RECORD PIPELINE HANDOFF (Editing & Animations -> Packaging -> Scheduled -> Published) */}
       <div className="rounded-[12px] border border-[var(--border)] bg-[var(--surface)] overflow-hidden">
         <div className="px-4 py-3 border-b border-[var(--border)] bg-[var(--surface-subtle)]/60">
-          <h2 className="text-[13px] font-semibold text-[var(--ink)]">After Recording · Studio Pipeline</h2>
+          <h2 className="text-[13px] font-semibold text-[var(--ink)]">After Recording · ClipCutter Pipeline</h2>
           <p className="text-[11.5px] text-[var(--ink-secondary)] mt-0.5">
-            Once recorded, run your footage straight through <strong>Rough Cut Studio</strong> and finish packaging in <strong>Title Lab</strong> — no manual file uploads needed here.
+            Continue in ClipCutter after recording: <strong>Editing &amp; Animations</strong> → <strong>Packaging</strong> (Titles &amp; Thumbnails) → <strong>Scheduled</strong> → <strong>Published</strong>.
           </p>
         </div>
 
-        <div className="p-3.5 grid grid-cols-1 lg:grid-cols-3 gap-3">
-          {/* Step 4: Editing — Rough Cut Studio */}
+        <div className="p-3.5 grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3">
+          {/* Step 4: Editing & Animations — Rough Cut Studio */}
           <div className={cn(
             'min-w-0 overflow-hidden rounded-[10px] border p-3.5 flex flex-col justify-between gap-3',
             st === 'editing' ? 'border-violet-500/50 bg-violet-500/[0.06]' : 'border-[var(--border)] bg-[var(--surface-subtle)]/50'
@@ -371,12 +374,12 @@ export function StageChecklistBar({
             <div className="space-y-1 min-w-0">
               <div className="flex items-center gap-1.5 min-w-0">
                 <span className="h-2 w-2 rounded-full bg-violet-500 shrink-0" />
-                <span className="text-[12.5px] font-semibold text-[var(--ink)] truncate">4. Editing · Rough Cut</span>
+                <span className="text-[12.5px] font-semibold text-[var(--ink)] truncate">4. Editing &amp; Animations</span>
               </div>
               <p className="text-[11.5px] text-[var(--ink-secondary)] leading-relaxed">
                 {hasRoughcut
-                  ? 'Linked to Rough Cut Studio — reopen your cut & Resolve export.'
-                  : 'Auto-cut footage, layer Phase 3 slides + motion graphics, and export to Resolve.'}
+                  ? 'Linked to Rough Cut Studio — reopen your cut, animations & Resolve export.'
+                  : 'Rough Cut auto-cut, Phase 3 slides, Remotion motion animations & Resolve export.'}
               </p>
             </div>
             <div className="flex items-center gap-1.5 pt-1 min-w-0">
@@ -401,7 +404,7 @@ export function StageChecklistBar({
             </div>
           </div>
 
-          {/* Step 5: Packaging — Title Lab & Publish Kit */}
+          {/* Step 5: Packaging — Titles & Thumbnails */}
           <div className={cn(
             'min-w-0 overflow-hidden rounded-[10px] border p-3.5 flex flex-col justify-between gap-3',
             st === 'packaging' ? 'border-rose-500/50 bg-rose-500/[0.06]' : 'border-[var(--border)] bg-[var(--surface-subtle)]/50'
@@ -409,12 +412,12 @@ export function StageChecklistBar({
             <div className="space-y-1 min-w-0">
               <div className="flex items-center gap-1.5 min-w-0">
                 <span className="h-2 w-2 rounded-full bg-rose-500 shrink-0" />
-                <span className="text-[12.5px] font-semibold text-[var(--ink)] truncate">5. Packaging · Title Lab</span>
+                <span className="text-[12.5px] font-semibold text-[var(--ink)] truncate">5. Packaging</span>
               </div>
               <p className="text-[11.5px] text-[var(--ink-secondary)] leading-relaxed">
                 {hasTitles
-                  ? 'Titles & description ready — compare LLMs or tweak thumbnail in Publish Kit.'
-                  : 'After your rough cut, race Claude vs Gemini vs ChatGPT using your channel analytics.'}
+                  ? 'Titles & description ready — compare LLMs or polish your thumbnail.'
+                  : 'Titles, thumbnails & YouTube description — race Claude, Gemini & ChatGPT.'}
               </p>
             </div>
             <div className="grid grid-cols-[1fr_auto] items-center gap-1.5 pt-1 min-w-0">
@@ -434,7 +437,44 @@ export function StageChecklistBar({
             </div>
           </div>
 
-          {/* Step 6: Published */}
+          {/* Step 6: Scheduled for Launch on YouTube */}
+          <div className={cn(
+            'min-w-0 overflow-hidden rounded-[10px] border p-3.5 flex flex-col justify-between gap-3',
+            isScheduled ? 'border-teal-400/50 bg-teal-400/[0.08]' : 'border-[var(--border)] bg-[var(--surface-subtle)]/50'
+          )}>
+            <div className="space-y-1 min-w-0">
+              <div className="flex items-center gap-1.5 min-w-0">
+                <span className="h-2 w-2 rounded-full bg-teal-400 shrink-0" />
+                <span className="text-[12.5px] font-semibold text-[var(--ink)] truncate">6. Scheduled</span>
+              </div>
+              <p className="text-[11.5px] text-[var(--ink-secondary)] leading-relaxed">
+                {isScheduled
+                  ? 'All done & scheduled on YouTube — waiting for launch day!'
+                  : 'Everything finished & uploaded — scheduled for launch on YouTube.'}
+              </p>
+            </div>
+            <div className="flex items-center gap-1.5 pt-1 min-w-0">
+              {isScheduled ? (
+                <div className="h-7 w-full rounded-[6px] border border-teal-400/35 bg-teal-400/12 inline-flex items-center justify-center gap-1.5 text-[11.5px] font-semibold text-teal-300">
+                  <CalendarCheck className="h-3.5 w-3.5 shrink-0" />
+                  <span className="truncate">Scheduled on YT</span>
+                </div>
+              ) : (
+                <Button
+                  variant={st === 'packaging' ? 'primary' : 'secondary'}
+                  size="xs"
+                  className="w-full min-w-0"
+                  disabled={isPublished}
+                  onClick={() => onMarkScheduled?.()}
+                >
+                  <CalendarCheck className="h-3 w-3 shrink-0" />
+                  <span className="truncate">{isPublished ? 'Already Live' : 'Mark Scheduled'}</span>
+                </Button>
+              )}
+            </div>
+          </div>
+
+          {/* Step 7: Published */}
           <div className={cn(
             'min-w-0 overflow-hidden rounded-[10px] border p-3.5 flex flex-col justify-between gap-3',
             isPublished ? 'border-emerald-500/50 bg-emerald-500/[0.08]' : 'border-[var(--border)] bg-[var(--surface-subtle)]/50'
@@ -442,12 +482,12 @@ export function StageChecklistBar({
             <div className="space-y-1 min-w-0">
               <div className="flex items-center gap-1.5 min-w-0">
                 <span className="h-2 w-2 rounded-full bg-emerald-500 shrink-0" />
-                <span className="text-[12.5px] font-semibold text-[var(--ink)] truncate">6. Published</span>
+                <span className="text-[12.5px] font-semibold text-[var(--ink)] truncate">7. Published</span>
               </div>
               <p className="text-[11.5px] text-[var(--ink-secondary)] leading-relaxed">
                 {isPublished
                   ? 'Shipped! Hidden from active queues and Title Lab automatically.'
-                  : 'Once uploaded to YouTube, mark Published to clear it from active queues.'}
+                  : 'Once live on YouTube, mark Published to clear active queues.'}
               </p>
             </div>
             <div className="flex items-center gap-1.5 pt-1 min-w-0">
@@ -457,7 +497,7 @@ export function StageChecklistBar({
                   <span className="truncate">Live on YouTube</span>
                 </div>
               ) : (
-                <Button variant="secondary" size="xs" className="w-full min-w-0" onClick={() => onMarkPublished?.()}>
+                <Button variant={isScheduled ? 'primary' : 'secondary'} size="xs" className="w-full min-w-0" onClick={() => onMarkPublished?.()}>
                   <Check className="h-3 w-3 shrink-0" />
                   <span className="truncate">Mark Published</span>
                 </Button>

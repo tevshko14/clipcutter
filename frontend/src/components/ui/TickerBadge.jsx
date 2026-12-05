@@ -82,7 +82,7 @@ export function TickerBadge({
         color: brand.text,
       }}
       className={cn(
-        'inline-flex items-center gap-1 rounded-[5px] border font-mono-ui font-semibold leading-none select-none min-w-0 max-w-full',
+        'inline-flex items-center gap-1 rounded-[5px] border font-mono-ui font-semibold leading-normal select-none min-w-0 max-w-full',
         size === 'md'
           ? 'h-6 px-1.5 text-[11px]'
           : size === 'xs'

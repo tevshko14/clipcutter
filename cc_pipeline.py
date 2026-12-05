@@ -33,14 +33,15 @@ STAGES: List[Dict[str, str]] = [
     {"id": "idea", "label": "Idea", "short": "Idea", "tone": "warn"},
     {"id": "scripting", "label": "Scripting", "short": "Script", "tone": "info"},
     {"id": "ready_to_record", "label": "Ready to Record", "short": "Record", "tone": "ok"},
-    {"id": "editing", "label": "Editing", "short": "Editing", "tone": "info"},
+    {"id": "editing", "label": "Editing & Animations", "short": "Editing", "tone": "info"},
     {"id": "packaging", "label": "Packaging", "short": "Packaging", "tone": "warn"},
+    {"id": "scheduled", "label": "Scheduled", "short": "Scheduled", "tone": "ok"},
     {"id": "published", "label": "Published", "short": "Published", "tone": "ok"},
     {"id": "archived", "label": "Archived", "short": "Archived", "tone": "muted"},
 ]
 
 VALID_STAGES = {s["id"] for s in STAGES}
-ACTIVE_STAGES = {"idea", "scripting", "ready_to_record", "editing", "packaging"}
+ACTIVE_STAGES = {"idea", "scripting", "ready_to_record", "editing", "packaging", "scheduled"}
 STAGE_ORDER = {s["id"]: i for i, s in enumerate(STAGES)}
 
 CHECKLIST_SPEC: List[Dict[str, Any]] = [
@@ -126,6 +127,7 @@ STAGE_COMPLETED_UP_TO_KEY = {
     "ready_to_record": "script",    # 2/7
     "editing": "raw_video",         # 4/7
     "packaging": "roughcut_export", # 5/7
+    "scheduled": "thumbnail_desc",  # 7/7 (all done, queued on YouTube)
     "published": "thumbnail_desc",  # 7/7
 }
 
@@ -170,6 +172,7 @@ _LEGACY_STATUS_TO_STAGE = {
     "cutting": "editing",
     "editing": "editing",
     "packaging": "packaging",
+    "scheduled": "scheduled",
     "published": "published",
     "archived": "archived",
 }
@@ -195,6 +198,7 @@ def stage_to_legacy_status(stage: str) -> str:
         "ready_to_record": "ready_to_record",
         "editing": "cutting",
         "packaging": "packaging",
+        "scheduled": "packaging",
         "published": "published",
         "archived": "published",
     }

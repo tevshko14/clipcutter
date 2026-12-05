@@ -188,12 +188,14 @@ export function KanbanBoard({
             <span className="inline-flex items-center gap-1.5">
               <span className={cn('h-1.5 w-1.5 rounded-full', meta.dot)} />
               {st === 'editing'
-                ? 'In Rough Cut Studio'
+                ? 'Editing & Animations'
                 : st === 'packaging'
-                  ? 'Title Lab & Packaging'
-                  : st === 'published'
-                    ? 'Published on YouTube'
-                    : 'Archived'}
+                  ? 'Titles & Thumbnails'
+                  : st === 'scheduled'
+                    ? 'Scheduled on YouTube'
+                    : st === 'published'
+                      ? 'Published on YouTube'
+                      : 'Archived'}
             </span>
           </div>
         ) : (
@@ -324,7 +326,7 @@ export function KanbanBoard({
 
       {/* Main Kanban Columns */}
       <div className="flex-1 overflow-auto p-5 space-y-5">
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 gap-3.5 min-h-[420px]">
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-3 min-h-[420px]">
           {KANBAN_ACTIVE_STAGES.map((col) => {
             const colProjects = filteredProjects.filter((p) => (p.stage || 'idea') === col.id)
             const colRoughcuts = unlinkedRoughcuts.filter((r) => (r.stage || 'editing') === col.id)

@@ -1,4 +1,4 @@
-// Canonical Stage visual identity (6 unmistakable, non-overlapping semantic colors) & pretty date formatting
+// Canonical Stage visual identity (7 unmistakable, non-overlapping semantic colors) & pretty date formatting
 
 export const STAGE_META = {
   idea: {
@@ -33,7 +33,7 @@ export const STAGE_META = {
   },
   editing: {
     id: 'editing',
-    label: '4. Editing',
+    label: '4. Editing & Animations',
     shortLabel: 'Editing',
     dot: 'bg-violet-500',
     bar: 'bg-violet-500',
@@ -51,9 +51,19 @@ export const STAGE_META = {
     select: 'border-rose-500/45 bg-rose-500/15 text-rose-700 dark:text-rose-200',
     tone: 'danger',
   },
+  scheduled: {
+    id: 'scheduled',
+    label: '6. Scheduled',
+    shortLabel: 'Scheduled',
+    dot: 'bg-teal-400',
+    bar: 'bg-teal-400',
+    pill: 'border-teal-400/45 bg-teal-400/15 text-teal-700 dark:text-teal-300',
+    select: 'border-teal-400/45 bg-teal-400/15 text-teal-700 dark:text-teal-200',
+    tone: 'info',
+  },
   published: {
     id: 'published',
-    label: '6. Published',
+    label: '7. Published',
     shortLabel: 'Published',
     dot: 'bg-emerald-500',
     bar: 'bg-emerald-500',
@@ -79,6 +89,7 @@ export const KANBAN_ACTIVE_STAGES = [
   STAGE_META.ready_to_record,
   STAGE_META.editing,
   STAGE_META.packaging,
+  STAGE_META.scheduled,
 ]
 
 export const ALL_STAGE_OPTIONS = [
@@ -87,6 +98,7 @@ export const ALL_STAGE_OPTIONS = [
   STAGE_META.ready_to_record,
   STAGE_META.editing,
   STAGE_META.packaging,
+  STAGE_META.scheduled,
   STAGE_META.published,
   STAGE_META.archived,
 ]
@@ -112,7 +124,7 @@ export function stageDisplayLabel(stage) {
 }
 
 export function isPostRecordStage(stage) {
-  return stage === 'editing' || stage === 'packaging' || stage === 'published' || stage === 'archived'
+  return stage === 'editing' || stage === 'packaging' || stage === 'scheduled' || stage === 'published' || stage === 'archived'
 }
 
 export function getPreprodProgress(proj) {

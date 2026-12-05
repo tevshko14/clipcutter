@@ -38,7 +38,7 @@ export function StagePillSelect({
     }
     const rect = triggerRef.current?.getBoundingClientRect()
     if (rect) {
-      const menuW = Math.max(204, Math.round(rect.width))
+      const menuW = Math.max(222, Math.round(rect.width))
       const estH = ALL_STAGE_OPTIONS.length * 32 + 12
       const spaceBelow = window.innerHeight - rect.bottom
       const openUp = spaceBelow < estH + 12 && rect.top > estH + 12
@@ -90,7 +90,7 @@ export function StagePillSelect({
           className
         )}
       >
-        <span className="truncate leading-none">{label}</span>
+        <span className="truncate leading-normal">{label}</span>
         <ChevronDown
           className={cn(
             'pointer-events-none shrink-0 opacity-75 transition-transform duration-150',
@@ -131,7 +131,7 @@ export function StagePillSelect({
                     if (opt.id !== st) onChange?.(opt.id)
                   }}
                   className={cn(
-                    'flex w-full items-center justify-between gap-2 rounded-[6px] px-2.5 py-1.5 text-left text-[12px] leading-none cursor-pointer transition-colors',
+                    'flex w-full items-center justify-between gap-2 rounded-[6px] px-2.5 py-1.5 text-left text-[12px] leading-snug cursor-pointer transition-colors',
                     selected
                       ? 'bg-[var(--surface-active)] text-[var(--ink)] font-medium'
                       : 'text-[var(--ink-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--ink)]'

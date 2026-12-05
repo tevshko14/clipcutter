@@ -693,6 +693,13 @@ class TestTitleLabArena(unittest.TestCase):
             self.assertEqual(pp["stage"], "packaging")
             self.assertEqual(pp["checklist_done"], 5)
             self.assertTrue(pp["checklist"]["roughcut_export"]["done"])
+
+            # 5. Move stage to scheduled -> everything finished & queued on YouTube (7/7)
+            rsch = client.put(f"/api/pipeline/projects/{pid}", json={"stage": "scheduled"})
+            self.assertEqual(rsch.status_code, 200)
+            psch = rsch.get_json()["project"]
+            self.assertEqual(psch["stage"], "scheduled")
+            self.assertEqual(psch["checklist_done"], 7)
         finally:
             client.delete(f"/api/producer/projects/{pid}")
 
