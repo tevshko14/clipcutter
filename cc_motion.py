@@ -1113,6 +1113,7 @@ def _cue_hash(cue: dict) -> str:
             "transparent": bool(cue.get("transparent")),
             "props": props,
             "img_sig": img_sig,
+            "sfx_v": 2,
         },
         sort_keys=True,
     )
