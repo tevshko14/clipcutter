@@ -4680,13 +4680,36 @@ def api_title_lab_status():
                 "ORDER BY updated_at DESC LIMIT 20"
             ).fetchall()
         )
-        rc_rows = rows_to_list(
+        rc_full_rows = rows_to_list(
             conn.execute(
-                "SELECT id, video_filename AS filename, status, created_at FROM roughcut_jobs "
+                "SELECT id, video_filename, video_path, script_text, analysis_json, timeline_json, status, created_at "
+                "FROM roughcut_jobs "
                 "WHERE status IN ('ready', 'prevet', 'exported', 'done') "
-                "ORDER BY created_at DESC LIMIT 12"
+                "ORDER BY created_at DESC LIMIT 16"
             ).fetchall()
         )
+        linked_proj_rows = rows_to_list(
+            conn.execute("SELECT id, roughcut_job_id FROM producer_projects WHERE roughcut_job_id != ''").fetchall()
+        )
+    linked_by_rc = {r["roughcut_job_id"]: r["id"] for r in linked_proj_rows if r.get("roughcut_job_id")}
+    rc_rows = []
+    for jr in rc_full_rows:
+        b = tlab.extract_roughcut_video_brief(jr)
+        rc_rows.append({
+            "id": b["id"],
+            "filename": b["filename"],
+            "ticker": b["ticker"],
+            "tier": b["tier"],
+            "strategy_code": b["strategy_code"],
+            "topic": b["topic"],
+            "hook_preview": b["hook_preview"],
+            "runtime_min": b["runtime_min"],
+            "kept_units": b["kept_units"],
+            "has_script": b["has_script"],
+            "status": b["status"],
+            "created_at": b["created_at"],
+            "linked_project_id": linked_by_rc.get(b["id"], ""),
+        })
     cfg = load_config()
     return jsonify({
         "ok": True,
@@ -4719,41 +4742,63 @@ def api_title_lab_load_source():
         pitch = (proj.get("pitch_text") or "").strip()
         ticker = (proj.get("ticker") or "").strip().upper()
         topic = (proj.get("title") or pitch[:180] or ticker).strip()
-        ctx = tlab.load_title_analytics_context(ticker=ticker, topic=topic)
+        hook_excerpt = ""
+        # Pull spoken hook from linked Rough Cut job if one exists, otherwise opening paragraphs of script
+        rc_id = (proj.get("roughcut_job_id") or "").strip()
+        runtime_min = 0.0
+        if rc_id:
+            with with_db() as conn:
+                rjob = row_to_dict(conn.execute("SELECT * FROM roughcut_jobs WHERE id = ?", (rc_id,)).fetchone())
+            if rjob:
+                rb = tlab.extract_roughcut_video_brief(rjob)
+                hook_excerpt = rb["hook_excerpt"]
+                runtime_min = rb["runtime_min"]
+                if not script:
+                    script = rb["script_excerpt"]
+        if not hook_excerpt and (script or pitch):
+            paras = [p.strip() for p in re.split(r"\n\s*\n", script or pitch) if p.strip()]
+            hook_excerpt = " ".join(paras[:2])[:900]
+        ctx = tlab.load_title_analytics_context(ticker=ticker, topic=f"{topic} {hook_excerpt[:300]}")
         ui_ctx = {k: v for k, v in ctx.items() if k not in ("playbook_excerpt", "voice_excerpt")}
         return jsonify({
             "ok": True,
             "project_id": project_id,
+            "roughcut_id": rc_id,
+            "source_label": f"Producer · {proj.get('ticker') or 'Video'}",
             "ticker": ctx["ticker"],
             "topic": topic,
-            "script_excerpt": (script or pitch)[:4500],
+            "hook_excerpt": hook_excerpt,
+            "script_excerpt": (script or pitch)[:4600],
+            "runtime_min": runtime_min,
             "analytics": ui_ctx,
         })
 
     if roughcut_id:
         with with_db() as conn:
             job = row_to_dict(conn.execute("SELECT * FROM roughcut_jobs WHERE id = ?", (roughcut_id,)).fetchone())
+            linked = row_to_dict(
+                conn.execute("SELECT id FROM producer_projects WHERE roughcut_job_id = ? LIMIT 1", (roughcut_id,)).fetchone()
+            )
         if not job:
             return jsonify({"error": "Rough Cut job not found"}), 404
-        units = []
-        try:
-            analysis = json.loads(job.get("analysis_json") or "{}")
-            units = analysis.get("units") or []
-        except Exception:
-            units = []
-        kept_text = " ".join((u.get("text") or "").strip() for u in units if u.get("keep"))
-        if not kept_text:
-            kept_text = (job.get("script_text") or "").strip()
-        fname = (job.get("video_filename") or Path(job.get("video_path") or "").name).strip()
-        topic = Path(fname).stem if fname else "Rough Cut Video"
-        ctx = tlab.load_title_analytics_context(ticker="", topic=f"{topic} {kept_text[:500]}")
+        brief = tlab.extract_roughcut_video_brief(job)
+        ctx = tlab.load_title_analytics_context(
+            ticker=brief["ticker"],
+            topic=f"{brief['topic']} {brief['hook_excerpt'][:300]}",
+        )
         ui_ctx = {k: v for k, v in ctx.items() if k not in ("playbook_excerpt", "voice_excerpt")}
         return jsonify({
             "ok": True,
             "roughcut_id": roughcut_id,
+            "project_id": (linked or {}).get("id", ""),
+            "source_label": f"Rough Cut · {brief['filename']}",
             "ticker": ctx["ticker"],
-            "topic": topic,
-            "script_excerpt": kept_text[:4500],
+            "topic": brief["topic"],
+            "hook_excerpt": brief["hook_excerpt"],
+            "script_excerpt": brief["script_excerpt"],
+            "runtime_min": brief["runtime_min"],
+            "kept_units": brief["kept_units"],
+            "has_script": brief["has_script"],
             "analytics": ui_ctx,
         })
 
@@ -4781,20 +4826,43 @@ def api_title_lab_score():
     return jsonify({"ok": True, "score": scored})
 
 
+@app.route("/api/title-lab/preview-prompt", methods=["POST"])
+def api_title_lab_preview_prompt():
+    """Return the exact assembled analytics + hook + script prompt sent to all LLM contenders."""
+    data = request.json or {}
+    topic = (data.get("topic") or "").strip()
+    ticker = (data.get("ticker") or "").strip()
+    hook_excerpt = (data.get("hook_excerpt") or "").strip()
+    script_excerpt = (data.get("script_excerpt") or "").strip()
+    angle_hint = (data.get("angle_hint") or "").strip()
+    runtime_min = float(data.get("runtime_min") or 0.0)
+    prompt = tlab.build_title_race_prompt(
+        topic=topic or ticker,
+        ticker=ticker,
+        script_excerpt=script_excerpt,
+        angle_hint=angle_hint,
+        hook_excerpt=hook_excerpt,
+        runtime_min=runtime_min,
+    )
+    return jsonify({"ok": True, "prompt": prompt})
+
+
 @app.route("/api/title-lab/race", methods=["POST"])
 def api_title_lab_race():
     """Race Claude, Gemini/Neon, and ChatGPT/OpenAI in parallel on the exact same analytics-backed brief."""
     data = request.json or {}
     topic = (data.get("topic") or "").strip()
     ticker = (data.get("ticker") or "").strip()
+    hook_excerpt = (data.get("hook_excerpt") or "").strip()
     script_excerpt = (data.get("script_excerpt") or "").strip()
     angle_hint = (data.get("angle_hint") or "").strip()
     project_id = (data.get("project_id") or "").strip()
+    runtime_min = float(data.get("runtime_min") or 0.0)
     contenders = data.get("contenders") or ["claude", "gemini", "openai"]
     count = int(data.get("count") or 5)
 
-    if not topic and not ticker and not script_excerpt:
-        return jsonify({"error": "Enter a video topic, ticker, or paste a script excerpt to start a Title Race."}), 400
+    if not topic and not ticker and not script_excerpt and not hook_excerpt:
+        return jsonify({"error": "Select a recent video or enter a topic/ticker to start a Title Race."}), 400
 
     try:
         res = tlab.run_title_race(
@@ -4804,6 +4872,8 @@ def api_title_lab_race():
             angle_hint=angle_hint,
             contenders=contenders,
             count=count,
+            hook_excerpt=hook_excerpt,
+            runtime_min=runtime_min,
         )
     except Exception as e:
         log.error("Title Lab race failed: %s", e)

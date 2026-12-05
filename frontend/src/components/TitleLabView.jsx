@@ -4,11 +4,14 @@ import {
   Check,
   ChevronDown,
   ChevronUp,
+  Clapperboard,
   ClipboardPaste,
   Copy,
+  Eye,
   KeyRound,
   Loader2,
   RefreshCw,
+  Scissors,
   Sparkles,
   Terminal,
   Trophy,
@@ -18,7 +21,7 @@ import {
 import { toast } from 'sonner'
 import { api } from '@/lib/api'
 import { cn } from '@/lib/utils'
-import { Button, Input, Select, Tag, Textarea } from '@/components/ui/primitives'
+import { Button, Input, Tag, Textarea } from '@/components/ui/primitives'
 
 function scoreTone(score) {
   if (score >= 86) return 'ok'
@@ -48,8 +51,16 @@ export function TitleLabView({
   const [ticker, setTicker] = useState('')
   const [topic, setTopic] = useState('')
   const [angleHint, setAngleHint] = useState('')
+  const [hookExcerpt, setHookExcerpt] = useState('')
   const [scriptExcerpt, setScriptExcerpt] = useState('')
+  const [runtimeMin, setRuntimeMin] = useState(0)
+  const [sourceLabel, setSourceLabel] = useState('')
   const [showScript, setShowScript] = useState(false)
+  const [pickerTab, setPickerTab] = useState('roughcut') // 'roughcut' | 'producer'
+  const [activeRoughcutId, setActiveRoughcutId] = useState('')
+  const [loadingSourceId, setLoadingSourceId] = useState('')
+  const [promptPreview, setPromptPreview] = useState('')
+  const [showPromptPreview, setShowPromptPreview] = useState(false)
   const [selectedContenders, setSelectedContenders] = useState({ claude: true, gemini: true, openai: true })
 
   // Status & Analytics
@@ -106,13 +117,24 @@ export function TitleLabView({
     loadStatus()
   }, []) // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Sync from embedded Producer Step 4 project
+  // Sync from embedded Producer Step 4 project (and auto-pull spoken hook if linked to Rough Cut!)
   useEffect(() => {
-    if (!embedded || !project) return
+    if (!embedded || !project?.id) return
     setActiveProjectId(project.id || '')
     setTicker(project.ticker || '')
     setTopic(project.title || project.pitch_text?.slice(0, 160) || project.ticker || '')
     setScriptExcerpt((project.script_text || project.pitch_text || '').slice(0, 4500))
+    ;(async () => {
+      try {
+        const d = await api('POST', '/api/title-lab/load-source', { project_id: project.id })
+        if (d.ok) {
+          if (d.hook_excerpt) setHookExcerpt(d.hook_excerpt)
+          if (d.script_excerpt) setScriptExcerpt(d.script_excerpt)
+          if (d.runtime_min) setRuntimeMin(d.runtime_min)
+          if (d.analytics) setAnalytics(d.analytics)
+        }
+      } catch {}
+    })()
   }, [embedded, project?.id]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // Live ticker triage lookup (debounced)
@@ -144,16 +166,46 @@ export function TitleLabView({
 
   async function handleLoadSource(kind, id) {
     if (!id) return
+    setLoadingSourceId(id)
     try {
       const payload = kind === 'project' ? { project_id: id } : { roughcut_id: id }
       const d = await api('POST', '/api/title-lab/load-source', payload)
       if (d.error) { toast.error(d.error); return }
       setActiveProjectId(d.project_id || '')
+      setActiveRoughcutId(d.roughcut_id || (kind === 'roughcut' ? id : ''))
+      setSourceLabel(d.source_label || '')
       setTicker(d.ticker || '')
       setTopic(d.topic || '')
+      setHookExcerpt(d.hook_excerpt || '')
       setScriptExcerpt(d.script_excerpt || '')
+      setRuntimeMin(d.runtime_min || 0)
+      setShowPromptPreview(false)
       if (d.analytics) setAnalytics(d.analytics)
-      toast.success(`Loaded ${d.ticker || d.topic} into Title Lab`)
+      toast.success(`Loaded ${d.ticker || d.source_label} — ticker, hook & edited script ready to race!`)
+    } catch (e) {
+      toast.error(String(e))
+    } finally {
+      setLoadingSourceId('')
+    }
+  }
+
+  async function handlePreviewPrompt() {
+    if (showPromptPreview) {
+      setShowPromptPreview(false)
+      return
+    }
+    try {
+      const d = await api('POST', '/api/title-lab/preview-prompt', {
+        topic: topic.trim() || ticker.trim(),
+        ticker: ticker.trim(),
+        hook_excerpt: hookExcerpt.trim(),
+        script_excerpt: scriptExcerpt.trim(),
+        angle_hint: angleHint.trim(),
+        runtime_min: runtimeMin || 0,
+      })
+      if (d.error) { toast.error(d.error); return }
+      setPromptPreview(d.prompt || '')
+      setShowPromptPreview(true)
     } catch (e) {
       toast.error(String(e))
     }
@@ -162,8 +214,8 @@ export function TitleLabView({
   async function handleRace() {
     const activeIds = Object.entries(selectedContenders).filter(([, v]) => v).map(([k]) => k)
     if (!activeIds.length) { toast.error('Select at least 1 LLM contender'); return }
-    if (!topic.trim() && !ticker.trim() && !scriptExcerpt.trim()) {
-      toast.error('Enter a ticker, topic, or script excerpt first')
+    if (!topic.trim() && !ticker.trim() && !scriptExcerpt.trim() && !hookExcerpt.trim()) {
+      toast.error('Select a Rough Cut video or enter a ticker/topic first')
       return
     }
     setRacing(true)
@@ -172,8 +224,10 @@ export function TitleLabView({
       const d = await api('POST', '/api/title-lab/race', {
         topic: topic.trim() || ticker.trim(),
         ticker: ticker.trim(),
+        hook_excerpt: hookExcerpt.trim(),
         script_excerpt: scriptExcerpt.trim(),
         angle_hint: angleHint.trim(),
+        runtime_min: runtimeMin || 0,
         project_id: activeProjectId || project?.id || '',
         contenders: activeIds,
         count: 5,
@@ -477,38 +531,149 @@ export function TitleLabView({
           </div>
         )}
 
+        {/* Recent Videos Card Selector (Standalone Mode — Defaults to Rough Cut Videos!) */}
+        {!embedded && (roughcutJobs.length > 0 || projects.length > 0) && (
+          <div className="rounded-[12px] border border-[var(--border)] bg-[var(--surface)] p-4 space-y-3">
+            <div className="flex items-center justify-between gap-3 flex-wrap">
+              <div className="flex items-center gap-2">
+                <span className="text-[12.5px] font-semibold text-[var(--ink)]">Select a Recent Video</span>
+                <span className="text-[11.5px] text-[var(--ink-muted)]">
+                  Click any video to auto-load its ticker, spoken hook, edited script &amp; channel analytics
+                </span>
+              </div>
+              <div className="inline-flex rounded-[8px] border border-[var(--border)] bg-[var(--surface-subtle)] p-0.5 text-[11.5px]">
+                <button
+                  type="button"
+                  onClick={() => setPickerTab('roughcut')}
+                  className={cn(
+                    'flex items-center gap-1.5 px-2.5 py-1 rounded-[6px] cursor-pointer transition-colors',
+                    pickerTab === 'roughcut' ? 'bg-[var(--surface)] text-[var(--ink)] font-medium shadow-2xs' : 'text-[var(--ink-secondary)] hover:text-[var(--ink)]'
+                  )}
+                >
+                  <Scissors className="h-3 w-3" />
+                  Rough Cut ({roughcutJobs.length})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPickerTab('producer')}
+                  className={cn(
+                    'flex items-center gap-1.5 px-2.5 py-1 rounded-[6px] cursor-pointer transition-colors',
+                    pickerTab === 'producer' ? 'bg-[var(--surface)] text-[var(--ink)] font-medium shadow-2xs' : 'text-[var(--ink-secondary)] hover:text-[var(--ink)]'
+                  )}
+                >
+                  <Clapperboard className="h-3 w-3" />
+                  Producer ({projects.length})
+                </button>
+              </div>
+            </div>
+
+            {pickerTab === 'roughcut' ? (
+              roughcutJobs.length > 0 ? (
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-2.5">
+                  {roughcutJobs.map((j) => {
+                    const isSelected = activeRoughcutId === j.id
+                    const isLoading = loadingSourceId === j.id
+                    return (
+                      <button
+                        key={j.id}
+                        type="button"
+                        onClick={() => handleLoadSource('roughcut', j.id)}
+                        className={cn(
+                          'text-left rounded-[9px] border p-3 space-y-1.5 cursor-pointer transition-all',
+                          isSelected
+                            ? 'border-[var(--ink)] bg-[var(--surface-active)] ring-1 ring-[var(--ink)]/25'
+                            : 'border-[var(--border)] bg-[var(--surface-subtle)] hover:bg-[var(--surface-hover)] hover:border-[var(--border-strong)]'
+                        )}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="flex items-center gap-1.5 min-w-0">
+                            <Tag tone={j.strategy_code === 'hide_ticker_wrapper' ? 'danger' : j.strategy_code === 'solo_ticker' ? 'ok' : 'warn'}>
+                              {j.ticker || 'MACRO'}
+                            </Tag>
+                            {j.runtime_min > 0 && (
+                              <span className="font-mono-ui text-[10.5px] text-[var(--ink-muted)]">{j.runtime_min}m</span>
+                            )}
+                          </div>
+                          {isLoading ? (
+                            <Loader2 className="h-3.5 w-3.5 animate-spin text-[var(--ink-muted)] shrink-0" />
+                          ) : isSelected ? (
+                            <Check className="h-3.5 w-3.5 text-emerald-500 shrink-0" />
+                          ) : (
+                            <span className="font-mono-ui text-[10px] text-[var(--ink-muted)] shrink-0">
+                              {(j.created_at || '').slice(5, 10)}
+                            </span>
+                          )}
+                        </div>
+                        <div className="text-[12.5px] font-medium text-[var(--ink)] truncate" title={j.filename}>
+                          {j.filename}
+                        </div>
+                        {j.hook_preview && (
+                          <div className="text-[11px] text-[var(--ink-secondary)] line-clamp-2 leading-snug">
+                            “{j.hook_preview}”
+                          </div>
+                        )}
+                      </button>
+                    )
+                  })}
+                </div>
+              ) : (
+                <div className="text-[12px] text-[var(--ink-muted)] py-2">No edited Rough Cut videos yet—run a video through Rough Cut or type a topic below.</div>
+              )
+            ) : (
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-2.5">
+                {projects.map((p) => {
+                  const isSelected = activeProjectId === p.id && !activeRoughcutId
+                  const isLoading = loadingSourceId === p.id
+                  return (
+                    <button
+                      key={p.id}
+                      type="button"
+                      onClick={() => handleLoadSource('project', p.id)}
+                      className={cn(
+                        'text-left rounded-[9px] border p-3 space-y-1.5 cursor-pointer transition-all',
+                        isSelected
+                          ? 'border-[var(--ink)] bg-[var(--surface-active)] ring-1 ring-[var(--ink)]/25'
+                          : 'border-[var(--border)] bg-[var(--surface-subtle)] hover:bg-[var(--surface-hover)] hover:border-[var(--border-strong)]'
+                      )}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <Tag tone="info">{p.ticker || 'VIDEO'}</Tag>
+                        {isLoading ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin text-[var(--ink-muted)]" />
+                        ) : isSelected ? (
+                          <Check className="h-3.5 w-3.5 text-emerald-500" />
+                        ) : (
+                          <span className="font-mono-ui text-[10px] text-[var(--ink-muted)]">{p.status}</span>
+                        )}
+                      </div>
+                      <div className="text-[12.5px] font-medium text-[var(--ink)] line-clamp-2 leading-snug">
+                        {p.title || p.ticker || 'Untitled Video'}
+                      </div>
+                    </button>
+                  )
+                })}
+              </div>
+            )}
+          </div>
+        )}
+
         {/* Video Input & Live Channel Analytics Triage Panel */}
         <div className="rounded-[12px] border border-[var(--border)] bg-[var(--surface)] p-4 space-y-3.5">
-          {/* Quick Source Loaders (Standalone mode) */}
-          {!embedded && (projects.length > 0 || roughcutJobs.length > 0) && (
-            <div className="flex items-center gap-2.5 flex-wrap pb-2.5 border-b border-[var(--border)]">
-              <span className="text-[11px] font-medium uppercase tracking-[0.06em] text-[var(--ink-muted)]">Pre-Fill From:</span>
-              {projects.length > 0 && (
-                <Select
-                  value={activeProjectId}
-                  onChange={(e) => handleLoadSource('project', e.target.value)}
-                  className="h-7 text-[11.5px] max-w-[260px]"
-                >
-                  <option value="">Producer Project…</option>
-                  {projects.map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.ticker || 'VID'} · {(p.title || 'Untitled').slice(0, 42)}
-                    </option>
-                  ))}
-                </Select>
-              )}
-              {roughcutJobs.length > 0 && (
-                <Select
-                  value=""
-                  onChange={(e) => handleLoadSource('roughcut', e.target.value)}
-                  className="h-7 text-[11.5px] max-w-[260px]"
-                >
-                  <option value="">Rough Cut Transcript…</option>
-                  {roughcutJobs.map((j) => (
-                    <option key={j.id} value={j.id}>{j.filename}</option>
-                  ))}
-                </Select>
-              )}
+          {sourceLabel && !embedded && (
+            <div className="flex items-center justify-between gap-2 pb-2 border-b border-[var(--border)] text-[11.5px]">
+              <div className="flex items-center gap-2 flex-wrap">
+                <Tag tone="ok">Loaded: {sourceLabel}</Tag>
+                {runtimeMin > 0 && <span className="font-mono-ui text-[var(--ink-muted)]">{runtimeMin}m edited cut</span>}
+                {hookExcerpt && <span className="text-emerald-600 dark:text-emerald-400">✓ Spoken Hook</span>}
+                {scriptExcerpt && <span className="text-emerald-600 dark:text-emerald-400">✓ Full Cut Arc ({scriptExcerpt.length.toLocaleString()} ch)</span>}
+              </div>
+              <button
+                type="button"
+                onClick={() => { setActiveRoughcutId(''); setActiveProjectId(''); setSourceLabel(''); setHookExcerpt(''); setScriptExcerpt(''); setRuntimeMin(0) }}
+                className="text-[11px] text-[var(--ink-muted)] hover:text-[var(--ink)] cursor-pointer"
+              >
+                Clear Video
+              </button>
             </div>
           )}
 
@@ -524,11 +689,11 @@ export function TitleLabView({
               />
             </div>
             <div>
-              <label className="block text-[11px] text-[var(--ink-muted)] mb-1">Video Topic / Core Hook</label>
+              <label className="block text-[11px] text-[var(--ink-muted)] mb-1">Video Topic / Core Thesis</label>
               <Input
                 value={topic}
                 onChange={(e) => setTopic(e.target.value)}
-                placeholder="e.g. Micron $10B buyback unlocks Dec 9 while stock is down 25%..."
+                placeholder="Auto-filled from Rough Cut or type your core angle…"
                 className="text-[12.5px]"
               />
             </div>
@@ -543,7 +708,23 @@ export function TitleLabView({
             </div>
           </div>
 
-          {/* Collapsible Script Excerpt */}
+          {/* Spoken Opening Hook (Auto-pulled from Rough Cut / Script) */}
+          {(hookExcerpt || !embedded) && (
+            <div>
+              <label className="block text-[11px] text-[var(--ink-muted)] mb-1">
+                Opening Hook (First ~60s Spoken — Fed Directly Into Every LLM)
+              </label>
+              <Textarea
+                rows={2}
+                value={hookExcerpt}
+                onChange={(e) => setHookExcerpt(e.target.value)}
+                placeholder="Select a Rough Cut video above to auto-extract your exact spoken opening hook, or paste it here…"
+                className="text-[12px]"
+              />
+            </div>
+          )}
+
+          {/* Collapsible Full Edited Script / Narrative Arc */}
           <div>
             <button
               type="button"
@@ -552,15 +733,17 @@ export function TitleLabView({
             >
               {showScript ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
               <span>
-                {scriptExcerpt ? `Script / Transcript Excerpt Attached (${scriptExcerpt.length.toLocaleString()} chars)` : 'Add Script or Transcript Excerpt (Optional)'}
+                {scriptExcerpt
+                  ? `Full Video Script & Edited Cut Context Attached (${scriptExcerpt.length.toLocaleString()} chars · Opening + Middle + Closing)`
+                  : 'Add Full Script or Transcript Context (Optional)'}
               </span>
             </button>
             {showScript && (
               <Textarea
-                rows={4}
+                rows={5}
                 value={scriptExcerpt}
                 onChange={(e) => setScriptExcerpt(e.target.value)}
-                placeholder="Paste your hook, script, or transcript so every LLM pulls exact numbers and stakes from what you actually say…"
+                placeholder="Opening, middle numbers, and closing verdict fed into all LLM contenders…"
                 className="mt-2 text-[12px]"
               />
             )}
@@ -636,6 +819,10 @@ export function TitleLabView({
             </div>
 
             <div className="flex items-center gap-2">
+              <Button variant="ghost" size="xs" onClick={handlePreviewPrompt} title="Inspect full analytics + hook + script prompt sent to LLMs">
+                <Eye className="h-3.5 w-3.5" />
+                {showPromptPreview ? 'Hide Prompt' : 'Preview Prompt'}
+              </Button>
               {anyOkLane && (
                 <Button variant="secondary" size="sm" disabled={synthesizing || racing} onClick={handleSynthesize}>
                   {synthesizing ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Wand2 className="h-3.5 w-3.5" />}
@@ -648,6 +835,22 @@ export function TitleLabView({
               </Button>
             </div>
           </div>
+
+          {showPromptPreview && promptPreview && (
+            <div className="rounded-[9px] border border-[var(--border)] bg-[var(--surface-subtle)] p-3 space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] font-semibold uppercase tracking-[0.06em] text-[var(--ink-muted)]">
+                  Exact Analytics + Video Prompt Sent to Every LLM ({promptPreview.length.toLocaleString()} chars)
+                </span>
+                <Button variant="secondary" size="xs" onClick={() => handleCopyText(promptPreview, 'Full analytics prompt copied!')}>
+                  <Copy className="h-3 w-3" /> Copy Full Prompt
+                </Button>
+              </div>
+              <pre className="max-h-[260px] overflow-auto whitespace-pre-wrap font-mono-ui text-[10.5px] leading-relaxed text-[var(--ink-secondary)]">
+                {promptPreview}
+              </pre>
+            </div>
+          )}
         </div>
 
         {/* Synthesized Top 3 Ultimate Hybrid Winners Panel */}

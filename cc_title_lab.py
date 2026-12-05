@@ -566,6 +566,119 @@ def score_title_against_playbook(
     }
 
 
+_HOOK_END_RE = re.compile(
+    r"\b(?:without further ado|let'?s get into|let'?s jump right in|let'?s dive right in|let'?s break down)\b",
+    re.I,
+)
+
+
+def _detect_ticker_from_texts(filename: str = "", hook: str = "", full_text: str = "") -> str:
+    """Detect primary stock ticker from video filename, spoken hook, and transcript/script."""
+    scores: Dict[str, int] = {}
+
+    def _scan(txt: str, weight: int) -> None:
+        low = (txt or "").lower()
+        if not low:
+            return
+        for sym, aliases in TICKER_ALIASES.items():
+            for a in aliases:
+                if re.search(rf"\b{re.escape(a)}\b", low):
+                    scores[sym] = scores.get(sym, 0) + weight
+                    break
+
+    _scan(Path(filename or "").stem.replace("_", " ").replace("-", " "), 8)
+    _scan(hook, 5)
+    _scan((full_text or "")[:2500], 2)
+    if not scores:
+        return "MACRO"
+    return max(scores.items(), key=lambda kv: kv[1])[0]
+
+
+def extract_roughcut_video_brief(job: Dict[str, Any]) -> Dict[str, Any]:
+    """Extract ticker, clean topic, spoken Opening Hook, full-video narrative arc, and runtime from a Rough Cut job."""
+    fname = (job.get("video_filename") or Path(job.get("video_path") or "").name or "Rough Cut Video").strip()
+    script_text = (job.get("script_text") or "").strip()
+
+    units: List[Dict[str, Any]] = []
+    try:
+        analysis = json.loads(job.get("analysis_json") or "{}")
+        units = analysis.get("units") or []
+    except Exception:
+        units = []
+
+    kept_dur = 0.0
+    try:
+        tl = json.loads(job.get("timeline_json") or "{}")
+        kept_dur = float(tl.get("kept_duration") or 0.0)
+    except Exception:
+        kept_dur = 0.0
+
+    kept = [u for u in units if u.get("keep") and (u.get("text") or "").strip()]
+    if kept and kept_dur <= 0.0:
+        kept_dur = sum(max(0.0, float(u.get("end", 0)) - float(u.get("start", 0))) for u in kept)
+
+    # 1. Extract spoken Opening Hook (up to signature transition phrase OR ~55s / ~140 words of kept speech)
+    hook_parts: List[str] = []
+    hook_dur = 0.0
+    for u in kept:
+        txt = (u.get("text") or "").strip()
+        hook_parts.append(txt)
+        hook_dur += max(0.0, float(u.get("end", 0)) - float(u.get("start", 0)))
+        if _HOOK_END_RE.search(txt) and len(" ".join(hook_parts).split()) >= 8:
+            break
+        if hook_dur >= 55.0 or len(" ".join(hook_parts).split()) >= 145:
+            break
+    hook_spoken = re.sub(r"\s+", " ", " ".join(hook_parts)).strip()
+
+    # Fallback hook from clean script if Rough Cut transcript is empty
+    if not hook_spoken and script_text:
+        paras = [p.strip() for p in re.split(r"\n\s*\n", script_text) if p.strip()]
+        hook_spoken = " ".join(paras[:2])[:750]
+
+    # 2. Build full-video narrative arc (Opening Hook + Middle Core Analysis + Closing Verdict)
+    full_spoken = re.sub(r"\s+", " ", " ".join((u.get("text") or "").strip() for u in kept)).strip()
+    base_body = script_text if len(script_text) >= 400 else full_spoken
+    body_clean = re.sub(r"\s+", " ", base_body).strip()
+    if len(body_clean) > 4200:
+        # Preserve opening, middle core math/catalysts, AND closing conclusion so LLMs see the full payoff!
+        mid_start = max(0, (len(body_clean) // 2) - 900)
+        script_arc = (
+            "[OPENING & THESIS]\n" + body_clean[:1400]
+            + "\n\n[MIDDLE CORE ANALYSIS & NUMBERS]\n" + body_clean[mid_start : mid_start + 1600]
+            + "\n\n[CLOSING VERDICT & TAKEAWAY]\n" + body_clean[-1200:]
+        )
+    else:
+        script_arc = body_clean
+
+    # 3. Auto-detect Ticker & build clean readable topic headline from the opening hook
+    ticker = _detect_ticker_from_texts(fname, hook_spoken, base_body)
+    first_sentences = re.split(r"(?<=[.!?])\s+", hook_spoken)
+    topic_from_hook = " ".join(first_sentences[:2]).strip()
+    if len(topic_from_hook) > 150:
+        topic_from_hook = topic_from_hook[:147].rsplit(" ", 1)[0] + "…"
+    topic = topic_from_hook or Path(fname).stem
+
+    hook_preview = (hook_spoken[:118].rsplit(" ", 1)[0] + "…") if len(hook_spoken) > 120 else hook_spoken
+    tier_info = classify_ticker_strategy(ticker)
+
+    return {
+        "id": job.get("id") or "",
+        "filename": fname,
+        "ticker": ticker,
+        "tier": tier_info["tier"],
+        "strategy_code": tier_info["strategy_code"],
+        "topic": topic,
+        "hook_excerpt": hook_spoken[:1100],
+        "hook_preview": hook_preview,
+        "script_excerpt": script_arc,
+        "runtime_min": round(kept_dur / 60.0, 1) if kept_dur > 0 else 0.0,
+        "kept_units": len(kept),
+        "has_script": bool(script_text),
+        "status": job.get("status") or "ready",
+        "created_at": job.get("created_at") or "",
+    }
+
+
 # ---------- Analytics-Fed Prompt Builder ----------
 
 def build_title_race_prompt(
@@ -575,81 +688,93 @@ def build_title_race_prompt(
     angle_hint: str = "",
     analytics_ctx: Optional[Dict[str, Any]] = None,
     count: int = 5,
+    hook_excerpt: str = "",
+    runtime_min: float = 0.0,
 ) -> str:
     """Build the unified analytics-fed prompt sent identically to every LLM contender."""
-    ctx = analytics_ctx or load_title_analytics_context(ticker=ticker, topic=topic)
+    ctx = analytics_ctx or load_title_analytics_context(ticker=ticker, topic=f"{topic} {hook_excerpt[:300]}")
     ti = ctx["tier_info"]
     bm = ctx["benchmarks"]
     th = ctx["ticker_history"]
 
     winners_lines = "\n".join(
         f"  - \"{r['title']}\" ({r['ticker']} · {r['views']:,} views · {r['ctr']:.2f}% CTR)"
-        for r in (ctx.get("top_winners") or [])[:10]
+        for r in (ctx.get("top_winners") or [])[:12]
     )
     flops_lines = "\n".join(
         f"  - \"{r['title']}\" ({r['ticker']} · {r['views']:,} views · {r['ctr']:.2f}% CTR)"
-        for r in (ctx.get("bottom_flops") or [])[:5]
+        for r in (ctx.get("bottom_flops") or [])[:6]
     )
     tk_lines = ""
     if th.get("top_titles"):
         tk_lines = (
-            f"\nPAST CHANNEL PERFORMANCE FOR {th['ticker']} ({th['all_time_count']} videos, "
+            f"\nEXACT PAST CHANNEL PERFORMANCE FOR {th['ticker']} ({th['all_time_count']} historical videos, "
             f"avg {th['avg_views']:,} views, {th['avg_ctr']:.2f}% CTR, {th['avg_subs_per_1k']:.2f} subs/1k):\n"
             + "\n".join(
                 f"  - \"{r['title']}\" ({r['views']:,} views · {r['ctr']:.2f}% CTR)"
-                for r in th["top_titles"][:5]
+                for r in th["top_titles"][:6]
             )
         )
+    else:
+        tk_lines = f"\nPAST CHANNEL PERFORMANCE FOR {ti['ticker']}: New/untested standalone ticker on channel — lean heavily on proven winning structures & macro curiosity framing."
+
+    hook_block = ""
+    if (hook_excerpt or "").strip():
+        hook_block = f"\nEXACT SPOKEN OPENING HOOK (FIRST ~60s FROM TEVIS'S EDITED VIDEO — YOUR TITLE MUST PAY OFF THIS EXACT HOOK):\n\"{hook_excerpt.strip()[:1200]}\"\n"
 
     script_block = ""
     if (script_excerpt or "").strip():
-        script_block = f"\nVIDEO SCRIPT / TRANSCRIPT EXCERPT:\n{script_excerpt.strip()[:3200]}\n"
+        script_block = f"\nFULL VIDEO SCRIPT / EDITED CUT CONTEXT (OPENING · MIDDLE ANALYSIS · CLOSING VERDICT):\n{script_excerpt.strip()[:4400]}\n"
 
     angle_block = f"\nEXTRA CREATIVE DIRECTION FROM TEVIS:\n{angle_hint.strip()}\n" if (angle_hint or "").strip() else ""
+    runtime_line = f"- Edited Video Runtime: {runtime_min:.1f} min\n" if runtime_min and runtime_min > 0 else ""
 
     return f"""You are the Head YouTube Packaging Strategist for "Fundamentals of Investing" (hosted by Tevis, @FunOfInvesting — a grounded, institutional-yet-conversational stock & AI investing channel).
 
-Generate {count} distinct, high-CTR YouTube titles that sound 100% like TEVIS (never generic bro-clickbait, never stiff AI essays) and strictly obey our real YouTube Analytics Playbook below.
+Generate {count} distinct, high-CTR YouTube titles that sound 100% like TEVIS (never generic bro-clickbait, never stiff AI essays), match the EXACT hook & payoff of this edited video, and strictly obey our comprehensive YouTube Analytics Playbook below.
 
-VIDEO BRIEF:
+VIDEO BRIEF (PULLED FROM TEVIS'S EDITED VIDEO):
 - Primary Ticker / Category: {ti['ticker']}
-- Topic / Working Idea: {(topic or '').strip() or ti['ticker']}
-{angle_block}{script_block}
-CHANNEL ANALYTICS TRIAGE (CRITICAL — TICKER vs. MACRO WRAPPER RULE):
-- Detected Tier: {ti['tier']}
-- Mandatory Title Framing Rule: {ti['headline_rule']}
-- Why: {ti['guidance']}
-- Channel Post-Aug-27 Benchmarks: Median {bm['median_views']:,} views · P75 {bm['p75_views']:,} views · Median CTR {bm['median_ctr']}%
+- Topic / Core Thesis: {(topic or '').strip() or ti['ticker']}
+{runtime_line}{angle_block}{hook_block}{script_block}
+COMPREHENSIVE CHANNEL ANALYTICS INTELLIGENCE ({bm['total_videos_analyzed']:,} LONG-FORM UPLOADS ANALYZED):
+- Detected Growth Tier: {ti['tier']}
+- MANDATORY TICKER vs. MACRO WRAPPER RULE: {ti['headline_rule']}
+- Strategic Rationale: {ti['guidance']}
+- Post-Aug-27 Comparable Benchmarks: Median {bm['median_views']:,} views · P75 {bm['p75_views']:,} views · Median CTR {bm['median_ctr']}%
+- Empirical Channel A/B Lift Findings (What Actually Worked vs. Flopped on Tevis's Channel):
+  • Declarative Open Loop vs. Question (?): +59.6% median views lift (12,868 vs 8,061)
+  • 2–3 Punchy ALL-CAPS Words vs. 0–1 or 4+: +25.6% to +52% median lift (13,010 vs 10,361)
+  • Urgency / Calendar Trigger ("Watch Before Tuesday", "Watch For THIS Date"): +47% lift (7.13% CTR)
+  • Personal Skin-in-the-Game ("I Just Bought $XXK...", "What I SOLD & BOUGHT"): 7.94%–8.65% CTR
+  • Cold Ticker (Tier 5: META, RDDT, AVGO, UBER, etc.) wrapped in Broad Macro/Portfolio frame vs. Solo Ticker: ~3.0x views & CTR lift (e.g. META 4.6k solo -> 13.8k & 15.6% CTR wrapped)
+  • Passive "Should You Buy / Time To Buy?" Questions: -41% median drag (4.94% CTR) — BANNED
+  • Pure Bullish Cheerleading ("IS BACK", "Fires BACK", "Price Target"): -27.5% median drag — BANNED
 {tk_lines}
 
-PROVEN PACKAGING RULES (BACKED BY 1,164+ CHANNEL UPLOADS):
-1. DECLARATIVE OPEN LOOP (+59.6% lift): Prefer declarative tension with an open loop ("...", "Here's WHY", "But There's a CATCH", "(Watch For THIS Date)") over passive questions. NEVER write "Should You Buy?", "Time To Buy?", or "Worth Buying?" (-41% drag).
-2. 2–3 PUNCHY ALL-CAPS WORDS (+37% lift vs 0-1, +52% vs 4+): Excluding ticker symbols/acronyms (AI, CEO, NVDA), capitalize exactly 2–3 high-impact emotional/tension words per title. Never 4+.
-3. USE >=1 WINNING MECHANISM:
-   - Urgency / Calendar Trigger (+47% lift): "(Watch Before Tuesday)", "(Watch For THIS Date)", "Before [Catalyst]"
-   - Personal Skin-in-the-Game (8%+ CTR): "I Just Bought $XXK...", "What I SOLD (& BOUGHT)", "I'm DOUBLING DOWN..."
-   - Declarative Tension / Asymmetric Threat: "COLLAPSED (-40%)", "Something is NOT Adding Up", "Growing FAST… But There's a CATCH", "MASSIVE DEBT Problem"
-   - Parenthetical Clarifiers (+5% lift): "(-40%)", "(Watch For THIS Date)", "(ONDS Stock)"
-4. BAN PURE BULLISH CHEERLEADING (-27.5% drag): Never write "X IS BACK", "CEO Fires BACK", or "Why X Got a $399 Price Target". Flip bullish theses into contrarian mispricing, hidden risk/reward asymmetry, or personal capital deployment.
-5. MOBILE LENGTH: Target 42–66 characters so the core hook never truncates on phones.
-6. DIVERSE MIX: Give {count} genuinely different angles (including at least 1 Macro/Portfolio wrapper variant when Tier 4/5 or Exploratory, and 1 crisp Ticker-forward variant when Tier 1/2/4). Pair each title with a 2–4 word complementary thumbnail hook that NEVER repeats the exact words of the title.
+STRICT PACKAGING REQUIREMENTS:
+1. ANCHOR TO THE ACTUAL VIDEO: Pull exact stakes, dates, dollar figures, executive quotes, or plot twists directly from Tevis's Opening Hook & Edited Cut above so click-to-watch retention stays high.
+2. OBEY THE TIER RULE: Respect the Ticker-in-Title vs. Macro Wrapper rule above (Tier 1/2 lead with ticker; Tier 5 hide ticker into curiosity/macro wrapper; Tier 4 require personal $XXK stake or systemic threat + give Macro wrapper options).
+3. DECLARATIVE OPEN LOOP + 2–3 ALL-CAPS WORDS: Capitalize exactly 2–3 high-impact emphasis words (excluding ticker symbols/acronyms). Never 4+. Zero passive "Should You Buy?" questions.
+4. MOBILE LENGTH: Target 42–66 characters so the hook never truncates on mobile YouTube.
+5. DIVERSE A/B TEST SET: Deliver {count} genuinely distinct angles (mixing direct ticker tension, urgency/date trigger, contrarian mispricing, and broad macro/portfolio wrapper where appropriate). Pair each title with a 2–4 word complementary thumbnail hook that NEVER repeats the title words.
 
-TEVIS'S REAL TOP-PERFORMING TITLES (MATCH THIS VOICE & CADENCE):
+TEVIS'S REAL TOP-PERFORMING TITLES (MATCH THIS VOICE, RHYTHM & PUNCTUATION):
 {winners_lines}
 
-TEVIS'S UNDERPERFORMING TITLES (AVOID THESE PATTERNS):
+TEVIS'S UNDERPERFORMING TITLES (AVOID THESE EXACT PATTERNS):
 {flops_lines}
 
 IMPORTANT: Return ONLY valid JSON matching this exact structure (no markdown fences, no commentary outside JSON):
 {{
-  "strategy_note": "1-sentence explanation of why you chose ticker-forward vs macro wrapper for this video",
+  "strategy_note": "1-sentence explanation of why you chose ticker-forward vs macro wrapper based on Tevis's analytics and this video's hook",
   "titles": [
     {{
       "title": "Exact YouTube title (42-66 chars, 2-3 ALL-CAPS words)",
       "thumbnail_hook": "2-4 WORD HOOK",
       "angle_type": "ticker_direct | macro_wrapper | personal_stake | urgency_tension | contrarian",
       "mechanism": "Short tag e.g. Declarative Tension + Parenthetical",
-      "why_tevis": "1-sentence analytics rationale"
+      "why_tevis": "1-sentence rationale connecting this video's hook to Tevis's historical winners"
     }}
   ]
 }}"""
@@ -1084,6 +1209,8 @@ def run_title_race(
     angle_hint: str = "",
     contenders: Optional[List[str]] = None,
     count: int = 5,
+    hook_excerpt: str = "",
+    runtime_min: float = 0.0,
 ) -> Dict[str, Any]:
     """Race Claude, Gemini/Neon, and ChatGPT/OpenAI in parallel on the exact same analytics brief."""
     cfg = load_config()
@@ -1091,7 +1218,7 @@ def run_title_race(
     if not selected:
         selected = ["claude", "gemini", "openai"]
 
-    analytics_ctx = load_title_analytics_context(ticker=ticker, topic=topic)
+    analytics_ctx = load_title_analytics_context(ticker=ticker, topic=f"{topic} {hook_excerpt[:300]}")
     prompt = build_title_race_prompt(
         topic=topic,
         ticker=analytics_ctx["ticker"],
@@ -1099,6 +1226,8 @@ def run_title_race(
         angle_hint=angle_hint,
         analytics_ctx=analytics_ctx,
         count=max(3, min(8, int(count or 5))),
+        hook_excerpt=hook_excerpt,
+        runtime_min=runtime_min,
     )
 
     results_by_id: Dict[str, Dict[str, Any]] = {}

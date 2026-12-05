@@ -477,6 +477,48 @@ class TestTitleLabArena(unittest.TestCase):
         self.assertEqual(r3.status_code, 200)
         self.assertGreaterEqual(r3.get_json()["score"]["score"], 80)
 
+        r4 = client.post("/api/title-lab/preview-prompt", json={
+            "ticker": "NVDA",
+            "topic": "Nvidia closed-door testimony",
+            "hook_excerpt": "Nvidia scandal has just taken another major turn after 12 hours of testimony.",
+            "script_excerpt": "Full body breakdown of Nvidia data center risk.",
+            "runtime_min": 17.2,
+        })
+        self.assertEqual(r4.status_code, 200)
+        prompt_txt = r4.get_json()["prompt"]
+        self.assertIn("EXACT SPOKEN OPENING HOOK", prompt_txt)
+        self.assertIn("Empirical Channel A/B Lift Findings", prompt_txt)
+        self.assertIn("17.2 min", prompt_txt)
+
+    def test_extract_roughcut_video_brief_hook_ticker_and_arc(self):
+        """Verify Rough Cut video brief extracts ticker, opening hook before transition, and full narrative arc."""
+        import json
+        import cc_title_lab as tlab
+
+        fake_job = {
+            "id": "rc_test_1",
+            "video_filename": "768 - nvda.mp4",
+            "status": "ready",
+            "script_text": ("Intro paragraph about Nvidia testimony. " * 60) + ("Middle valuation math. " * 100) + ("Closing verdict on NVDA. " * 60),
+            "timeline_json": json.dumps({"kept_duration": 1032.0}),
+            "analysis_json": json.dumps({
+                "units": [
+                    {"start": 5.0, "end": 10.0, "keep": True, "text": "Nvidia just dropped a bombshell in Senate testimony."},
+                    {"start": 10.5, "end": 15.0, "keep": False, "text": "Stumbled retake that was cut out."},
+                    {"start": 15.5, "end": 22.0, "keep": True, "text": "Without further ado, let's get into the news."},
+                    {"start": 23.0, "end": 35.0, "keep": True, "text": "Body section starts here after the hook."},
+                ]
+            }),
+        }
+        brief = tlab.extract_roughcut_video_brief(fake_job)
+        self.assertEqual(brief["ticker"], "NVDA")
+        self.assertEqual(brief["runtime_min"], 17.2)
+        self.assertIn("bombshell in Senate testimony", brief["hook_excerpt"])
+        self.assertNotIn("Stumbled retake", brief["hook_excerpt"])
+        self.assertNotIn("Body section starts here", brief["hook_excerpt"])
+        self.assertIn("[OPENING & THESIS]", brief["script_excerpt"])
+        self.assertIn("[CLOSING VERDICT & TAKEAWAY]", brief["script_excerpt"])
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
