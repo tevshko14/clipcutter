@@ -117,6 +117,49 @@ CHECKLIST_SPEC: List[Dict[str, Any]] = [
 ]
 
 CHECKLIST_BY_KEY = {item["key"]: item for item in CHECKLIST_SPEC}
+CHECKLIST_ORDER = [item["key"] for item in CHECKLIST_SPEC]
+
+# When a card's stage is manually moved forward (e.g. Kanban drag or Calendar Stage Tag),
+# auto-complete checklist deliverables up through this milestone key (without overwriting existing attachments).
+STAGE_COMPLETED_UP_TO_KEY = {
+    "scripting": "research",        # 1/7
+    "ready_to_record": "script",    # 2/7
+    "editing": "raw_video",         # 4/7
+    "packaging": "roughcut_export", # 5/7
+    "published": "thumbnail_desc",  # 7/7
+}
+
+
+def cascade_prior_steps(checklist: Dict[str, Dict[str, Any]], completed_key: str, now_iso: str = "") -> List[str]:
+    """Mark every checklist step prior to `completed_key` as done by default (preserving existing attachments)."""
+    if completed_key not in CHECKLIST_ORDER:
+        return []
+    idx = CHECKLIST_ORDER.index(completed_key)
+    ts = now_iso or datetime.now().isoformat(timespec="seconds")
+    auto_completed: List[str] = []
+    for prior_key in CHECKLIST_ORDER[:idx]:
+        cur = dict(checklist.get(prior_key) or {"key": prior_key, "done": False})
+        if not cur.get("done"):
+            cur["done"] = True
+            if not cur.get("source"):
+                cur["source"] = "auto"
+            cur["updated_at"] = ts
+            checklist[prior_key] = cur
+            auto_completed.append(prior_key)
+    return auto_completed
+
+
+def compute_stage_from_checklist(checklist: Dict[str, Dict[str, Any]]) -> str:
+    """Derive the canonical active stage strictly from the highest completed checklist deliverable."""
+    if checklist.get("roughcut_export", {}).get("done") or checklist.get("title", {}).get("done") or checklist.get("thumbnail_desc", {}).get("done"):
+        return "packaging"
+    if checklist.get("raw_video", {}).get("done"):
+        return "editing"
+    if checklist.get("script", {}).get("done") or checklist.get("visuals", {}).get("done"):
+        return "ready_to_record"
+    if checklist.get("research", {}).get("done"):
+        return "scripting"
+    return "idea"
 
 _LEGACY_STATUS_TO_STAGE = {
     "pitching": "idea",
@@ -191,7 +234,7 @@ def normalize_checklist(project_row: Dict[str, Any]) -> Dict[str, Dict[str, Any]
     angles = _safe_json(project_row.get("angles_json"), [])
     has_angles = isinstance(angles, list) and len(angles) > 0
     inferred_done = {
-        "research": bool(has_angles or (project_row.get("selected_angle_idx") is not None and int(project_row.get("selected_angle_idx") or -1) >= 0) or has_script or is_pub),
+        "research": bool(has_angles or (project_row.get("selected_angle_idx") is not None and int(project_row.get("selected_angle_idx") or -1) >= 0) or is_pub),
         "script": has_script or has_pdf or is_pub,
         "visuals": has_visuals or is_pub,
         "raw_video": has_rc or is_pub,
@@ -245,14 +288,9 @@ def compute_auto_stage(current_stage: str, checklist: Dict[str, Dict[str, Any]],
             return target
 
     # General forward checks
-    if checklist.get("roughcut_export", {}).get("done") and STAGE_ORDER[cur] < STAGE_ORDER["packaging"]:
-        return "packaging"
-    if checklist.get("raw_video", {}).get("done") and STAGE_ORDER[cur] < STAGE_ORDER["editing"]:
-        return "editing"
-    if checklist.get("script", {}).get("done") and STAGE_ORDER[cur] < STAGE_ORDER["ready_to_record"]:
-        return "ready_to_record"
-    if checklist.get("research", {}).get("done") and STAGE_ORDER[cur] < STAGE_ORDER["scripting"]:
-        return "scripting"
+    derived = compute_stage_from_checklist(checklist)
+    if STAGE_ORDER.get(derived, 0) > STAGE_ORDER.get(cur, 0):
+        return derived
     return cur
 
 
@@ -335,8 +373,11 @@ def sync_stage_everywhere(
     stage: str,
     project_id: str = "",
     roughcut_id: str = "",
+    cascade_checklist: bool = True,
 ) -> Dict[str, Any]:
-    """Atomically update stage across Producer project, linked Rough Cut job, and linked Planner slot."""
+    """Atomically update stage across Producer project, linked Rough Cut job, and linked Planner slot.
+    When advancing forward, also cascades prior checklist steps so progress stays in sync with stage.
+    """
     st = (stage or "").strip().lower()
     if st not in VALID_STAGES:
         raise ValueError(f"Invalid stage: {stage}")
@@ -353,6 +394,24 @@ def sync_stage_everywhere(
                 project_id = row["id"]
 
         if project_id:
+            proj_row = row_to_dict(conn.execute("SELECT * FROM producer_projects WHERE id = ?", (project_id,)).fetchone())
+            prev_stage = (proj_row.get("stage") or "").strip().lower() if proj_row else ""
+            checklist_json_update = None
+            if cascade_checklist and proj_row and st in STAGE_COMPLETED_UP_TO_KEY:
+                if STAGE_ORDER.get(st, 0) > STAGE_ORDER.get(prev_stage, -1):
+                    cl = normalize_checklist(proj_row)
+                    milestone_key = STAGE_COMPLETED_UP_TO_KEY[st]
+                    now_iso = datetime.now().isoformat(timespec="seconds")
+                    m_item = dict(cl.get(milestone_key) or {"key": milestone_key})
+                    if not m_item.get("done"):
+                        m_item["done"] = True
+                        if not m_item.get("source"):
+                            m_item["source"] = "auto"
+                        m_item["updated_at"] = now_iso
+                        cl[milestone_key] = m_item
+                    cascade_prior_steps(cl, milestone_key, now_iso)
+                    checklist_json_update = json.dumps(cl)
+
             legacy = stage_to_legacy_status(st)
             if st == "published":
                 conn.execute(
@@ -365,6 +424,11 @@ def sync_stage_everywhere(
                 conn.execute(
                     "UPDATE producer_projects SET stage = ?, status = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
                     (st, legacy, project_id),
+                )
+            if checklist_json_update is not None:
+                conn.execute(
+                    "UPDATE producer_projects SET checklist_json = ? WHERE id = ?",
+                    (checklist_json_update, project_id),
                 )
             # Sync linked Planner slot
             planner_status = "done" if st == "published" else ("in_progress" if st in ACTIVE_STAGES else "planned")
@@ -391,8 +455,9 @@ def update_checklist_item(
     path_or_url: str = "",
     label: str = "",
     auto_advance: bool = True,
+    cascade_prior: bool = True,
 ) -> Dict[str, Any]:
-    """Update a single deliverable checklist item on a Producer project and optionally auto-advance its Kanban stage."""
+    """Update a checklist deliverable, cascade-complete all prior steps when marked done, and sync Kanban stage."""
     if item_key not in CHECKLIST_BY_KEY:
         raise ValueError(f"Unknown checklist item: {item_key}")
 
@@ -401,6 +466,7 @@ def update_checklist_item(
         if not proj:
             raise ValueError("Project not found")
 
+        now_iso = datetime.now().isoformat(timespec="seconds")
         checklist = normalize_checklist(proj)
         cur_item = dict(checklist[item_key])
         if done is not None:
@@ -413,8 +479,12 @@ def update_checklist_item(
                 cur_item["label"] = path_or_url if path_or_url.startswith("http") else Path(path_or_url).name
         if label:
             cur_item["label"] = label
-        cur_item["updated_at"] = datetime.now().isoformat(timespec="seconds")
+        cur_item["updated_at"] = now_iso
         checklist[item_key] = cur_item
+
+        auto_completed: List[str] = []
+        if cur_item["done"] and cascade_prior:
+            auto_completed = cascade_prior_steps(checklist, item_key, now_iso)
 
         cur_stage = (proj.get("stage") or "").strip().lower()
         if cur_stage not in VALID_STAGES:
@@ -422,11 +492,18 @@ def update_checklist_item(
 
         next_stage = cur_stage
         advanced = False
-        if auto_advance and cur_item["done"]:
-            candidate = compute_auto_stage(cur_stage, checklist, just_completed_key=item_key)
-            if candidate != cur_stage:
-                next_stage = candidate
-                advanced = True
+        if auto_advance and cur_stage not in ("published", "archived"):
+            if cur_item["done"]:
+                candidate = compute_auto_stage(cur_stage, checklist, just_completed_key=item_key)
+                if candidate != cur_stage:
+                    next_stage = candidate
+                    advanced = True
+            elif done is False:
+                # If the user unchecks a deliverable, keep stage aligned with the highest remaining done step
+                candidate = compute_stage_from_checklist(checklist)
+                if candidate != cur_stage:
+                    next_stage = candidate
+                    advanced = True
 
         conn.execute(
             "UPDATE producer_projects SET checklist_json = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
@@ -435,13 +512,14 @@ def update_checklist_item(
         conn.commit()
 
     if advanced:
-        sync_stage_everywhere(next_stage, project_id=project_id)
+        sync_stage_everywhere(next_stage, project_id=project_id, cascade_checklist=False)
 
     return {
         "checklist": checklist,
         "stage": next_stage,
         "previous_stage": cur_stage,
         "advanced": advanced,
+        "auto_completed_keys": auto_completed,
     }
 
 

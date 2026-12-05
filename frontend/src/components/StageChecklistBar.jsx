@@ -99,6 +99,7 @@ export function StageChecklistBar({
   compact = false,
   onProjectUpdated,
   onJumpStep,
+  onMarkPublished,
 }) {
   const [busyKey, setBusyKey] = useState('')
   const [linkKey, setLinkKey] = useState('')
@@ -109,6 +110,18 @@ export function StageChecklistBar({
   const doneCount = project.checklist_done ?? Object.values(checklist).filter((x) => x?.done).length
   const totalCount = CHECKLIST_ITEMS.length
   const pct = Math.round((doneCount / totalCount) * 100)
+
+  function formatAutomationSuffix(d) {
+    const parts = []
+    const autoN = Array.isArray(d?.auto_completed_keys) ? d.auto_completed_keys.length : 0
+    if (autoN > 0) {
+      parts.push(`auto-completed ${autoN} prior step${autoN === 1 ? '' : 's'}`)
+    }
+    if (d?.advanced && d?.stage) {
+      parts.push(`stage → ${d.stage.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase())}`)
+    }
+    return parts.length ? ` · ${parts.join(' · ')}` : ''
+  }
 
   async function toggleItem(key, nextDone) {
     setBusyKey(key)
@@ -121,8 +134,9 @@ export function StageChecklistBar({
       })
       if (d.error) { toast.error(d.error); return }
       if (d.project) onProjectUpdated?.(d.project)
-      if (d.advanced) {
-        toast.success(`Checklist updated → Auto-moved stage to ${d.stage.replace(/_/g, ' ').toUpperCase()}`)
+      const suffix = formatAutomationSuffix(d)
+      if (suffix) {
+        toast.success(`${nextDone ? 'Step completed' : 'Step unchecked'}${suffix}`)
       }
     } catch (e) {
       toast.error(String(e))
@@ -141,8 +155,7 @@ export function StageChecklistBar({
       if (d.cancelled) return
       if (d.error) { toast.error(d.error); return }
       if (d.project) onProjectUpdated?.(d.project)
-      const adv = d.advanced ? ` · Moved to ${d.stage.replace(/_/g, ' ')}` : ''
-      toast.success(`${d.message || 'Attached'}${adv}`)
+      toast.success(`${d.message || 'Attached'}${formatAutomationSuffix(d)}`)
     } catch (e) {
       toast.error(String(e))
     } finally {
@@ -163,8 +176,7 @@ export function StageChecklistBar({
       if (d.project) onProjectUpdated?.(d.project)
       setLinkKey('')
       setLinkVal('')
-      const adv = d.advanced ? ` · Moved to ${d.stage.replace(/_/g, ' ')}` : ''
-      toast.success(`${d.message || 'Linked'}${adv}`)
+      toast.success(`${d.message || 'Linked'}${formatAutomationSuffix(d)}`)
     } catch (e) {
       toast.error(String(e))
     } finally {
@@ -233,7 +245,7 @@ export function StageChecklistBar({
             <Tag tone={doneCount === totalCount ? 'ok' : 'warn'}>{doneCount}/{totalCount} Complete</Tag>
           </div>
           <p className="text-[11.5px] text-[var(--ink-secondary)] mt-0.5">
-            Every stage is optional &amp; flexible — <strong>Upload / Link</strong> your ChatGPT docs, folders, or videos, <strong>Generate in ClipCutter</strong>, or simply check it off to auto-advance the card.
+            <strong>Upload / Link</strong> or <strong>Generate in ClipCutter</strong> at any step — completing a later stage automatically checks off all prior steps and updates the card&apos;s stage.
           </p>
         </div>
         <div className="flex items-center gap-2 shrink-0 w-[140px]">
@@ -291,14 +303,16 @@ export function StageChecklistBar({
                         <span
                           className={cn(
                             'font-mono-ui text-[9.5px] uppercase px-1.5 py-0.5 rounded border',
-                            item.source === 'uploaded' || item.source === 'linked'
+                            item.source === 'upload' || item.source === 'uploaded' || item.source === 'link' || item.source === 'linked'
                               ? 'border-sky-500/35 bg-sky-500/10 text-sky-400'
                               : item.source === 'generated'
                                 ? 'border-amber-500/35 bg-amber-500/10 text-amber-400'
-                                : 'border-[var(--border)] bg-[var(--surface-subtle)] text-[var(--ink-muted)]'
+                                : item.source === 'auto'
+                                  ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-400'
+                                  : 'border-[var(--border)] bg-[var(--surface-subtle)] text-[var(--ink-muted)]'
                           )}
                         >
-                          {item.source}
+                          {item.source === 'auto' ? 'auto-done' : item.source}
                         </span>
                       )}
                     </div>
@@ -375,6 +389,19 @@ export function StageChecklistBar({
           )
         })}
       </div>
+
+      {/* Ready to Publish Prompt when all 7/7 deliverables are complete */}
+      {doneCount >= totalCount && project.stage !== 'published' && onMarkPublished && (
+        <div className="flex items-center justify-between gap-3 px-4 py-3 border-t border-emerald-500/30 bg-emerald-500/10 flex-wrap">
+          <div className="flex items-center gap-2 text-[12.5px] font-medium text-emerald-400">
+            <Check className="h-4 w-4" />
+            <span>All 7 deliverables complete — ready to mark Published when live on YouTube!</span>
+          </div>
+          <Button variant="primary" size="xs" onClick={onMarkPublished}>
+            <Check className="h-3.5 w-3.5" /> Mark Published
+          </Button>
+        </div>
+      )}
     </div>
   )
 }

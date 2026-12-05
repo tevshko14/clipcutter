@@ -621,7 +621,76 @@ class TestTitleLabArena(unittest.TestCase):
             self.assertEqual(up_proj["target_date"], "2026-12-12")
             self.assertEqual(up_proj["stage"], "scripting")
             self.assertIn("Plain ChatGPT notes", up_proj["pitch_text"])
-            self.assertEqual(up_proj["checklist_done"], 0)
+            # Moving stage forward from idea -> scripting cascades step 1 (research) as auto-done
+            self.assertEqual(up_proj["checklist_done"], 1)
+            self.assertTrue(up_proj["checklist"]["research"]["done"])
+            self.assertEqual(up_proj["checklist"]["research"]["source"], "auto")
+        finally:
+            client.delete(f"/api/producer/projects/{pid}")
+
+    def test_cascading_prior_step_completion_and_stage_sync(self):
+        """Verify completing/uploading a later step cascades all prior steps & syncs stage cleanly."""
+        import clipcutter as cc
+
+        cc.init_db()
+        client = cc.app.test_client()
+        created = client.post(
+            "/api/pipeline/cards",
+            json={"ticker": "CASCQA", "title": "Cascade Automation QA", "stage": "idea"},
+        )
+        self.assertEqual(created.status_code, 200)
+        pid = created.get_json()["project"]["id"]
+        try:
+            # 1. Upload/attach step 2 (script) -> should auto-complete step 1 (research) & move to ready_to_record
+            with tempfile.TemporaryDirectory() as td:
+                sfile = Path(td) / "chatgpt_script.txt"
+                sfile.write_text("Intro hook and full script text here.", encoding="utf-8")
+                r2 = client.post(
+                    f"/api/pipeline/projects/{pid}/attach",
+                    json={"key": "script", "path_or_url": str(sfile)},
+                )
+                self.assertEqual(r2.status_code, 200, r2.get_data(as_text=True))
+                d2 = r2.get_json()
+                self.assertEqual(d2["auto_completed_keys"], ["research"])
+                self.assertEqual(d2["stage"], "ready_to_record")
+                p2 = d2["project"]
+                self.assertEqual(p2["checklist_done"], 2)
+                self.assertEqual(p2["checklist"]["research"]["source"], "auto")
+                self.assertEqual(p2["checklist"]["script"]["source"], "upload")
+                self.assertEqual(p2["checklist"]["script"]["label"], "chatgpt_script.txt")
+
+            # 2. Complete step 4 (raw_video) -> should auto-complete step 3 (visuals), PRESERVE step 2's upload label, & move to editing
+            r4 = client.post(
+                f"/api/pipeline/projects/{pid}/attach",
+                json={"key": "raw_video", "path_or_url": "https://drive.google.com/file/raw-recording"},
+            )
+            self.assertEqual(r4.status_code, 200, r4.get_data(as_text=True))
+            d4 = r4.get_json()
+            self.assertEqual(d4["auto_completed_keys"], ["visuals"])
+            self.assertEqual(d4["stage"], "editing")
+            p4 = d4["project"]
+            self.assertEqual(p4["checklist_done"], 4)
+            self.assertTrue(p4["checklist"]["visuals"]["done"])
+            self.assertEqual(p4["checklist"]["visuals"]["source"], "auto")
+            self.assertEqual(p4["checklist"]["script"]["source"], "upload")
+            self.assertEqual(p4["checklist"]["script"]["label"], "chatgpt_script.txt")
+
+            # 3. Uncheck step 4 -> stage should cleanly step back to ready_to_record (since steps 1-3 remain done)
+            ru = client.post(
+                f"/api/pipeline/projects/{pid}/checklist",
+                json={"key": "raw_video", "done": False, "auto_advance": True},
+            )
+            self.assertEqual(ru.status_code, 200)
+            self.assertEqual(ru.get_json()["stage"], "ready_to_record")
+            self.assertEqual(ru.get_json()["project"]["checklist_done"], 3)
+
+            # 4. Move stage directly to packaging -> should auto-complete steps 4 & 5 (5/7)
+            rp = client.put(f"/api/pipeline/projects/{pid}", json={"stage": "packaging"})
+            self.assertEqual(rp.status_code, 200)
+            pp = rp.get_json()["project"]
+            self.assertEqual(pp["stage"], "packaging")
+            self.assertEqual(pp["checklist_done"], 5)
+            self.assertTrue(pp["checklist"]["roughcut_export"]["done"])
         finally:
             client.delete(f"/api/producer/projects/{pid}")
 

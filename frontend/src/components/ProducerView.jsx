@@ -969,16 +969,16 @@ export function ProducerView({
                   {current.ticker || 'VIDEO'}
                 </span>
                 <span className="text-[13.5px] font-medium text-[var(--ink)] truncate max-w-[300px]">{current.title || 'Untitled Video'}</span>
-                <select
+                <Select
                   value={current.stage || 'idea'}
                   onChange={(e) => handleChangeStage(current.id, e.target.value)}
-                  className="h-7 rounded-[6px] border border-[var(--border-strong)] bg-[var(--surface-subtle)] px-2 text-[11.5px] font-medium text-[var(--ink)] cursor-pointer"
+                  className="h-7 text-[11.5px] font-medium"
                   title="Change video stage"
                 >
                   {ALL_STAGE_OPTIONS.map((o) => (
                     <option key={o.id} value={o.id}>{o.label}</option>
                   ))}
-                </select>
+                </Select>
                 <input
                   type="date"
                   value={(current.target_date || '').slice(0, 10)}
@@ -1166,6 +1166,7 @@ export function ProducerView({
                       if (nextProj.script_text && !scriptDirty) setScriptDraft(nextProj.script_text)
                     }}
                     onJumpStep={(targetStep) => setStep(targetStep)}
+                    onMarkPublished={() => handleChangeStage(current.id, 'published')}
                   />
                 </div>
               )}

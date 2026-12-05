@@ -4083,6 +4083,16 @@ def api_producer_save_script(project_id):
         pdf_path=str(pdf_path),
         status_message="Script saved & Recording PDF refreshed",
     )
+    pipe.update_checklist_item(
+        project_id,
+        "script",
+        done=True,
+        source="upload",
+        path_or_url=str(script_txt),
+        label=script_txt.name,
+        auto_advance=True,
+        cascade_prior=True,
+    )
     if data.get("rebuild_visuals"):
         prod.start_rebuild_visuals_worker(project_id)
     return jsonify({"ok": True, "project": prod.get_project(project_id)})
@@ -4191,6 +4201,16 @@ def api_producer_attach_video(project_id):
         roughcut_job_id=job_id,
         status="cutting",
         status_message=f"Attached {resolved_video.name} → Rough Cut Studio analyzing with script & slides…",
+    )
+    pipe.update_checklist_item(
+        project_id,
+        "raw_video",
+        done=True,
+        source="upload",
+        path_or_url=video_path,
+        label=resolved_video.name,
+        auto_advance=True,
+        cascade_prior=True,
     )
     threading.Thread(target=roughcut_process, args=(job_id,), daemon=True).start()
     return jsonify({"ok": True, "job_id": job_id, "project": prod.get_project(project_id)})
@@ -4313,7 +4333,17 @@ def api_producer_upload_thumbnail(project_id):
                     os.unlink(tmp_path)
                 except OSError:
                     pass
-            return jsonify({"ok": True, "project": updated})
+            pipe.update_checklist_item(
+                project_id,
+                "thumbnail_desc",
+                done=True,
+                source="upload",
+                path_or_url=updated.get("thumbnail_path") or "",
+                label=f.filename,
+                auto_advance=True,
+                cascade_prior=True,
+            )
+            return jsonify({"ok": True, "project": prod.get_project(project_id)})
 
         data = request.json or {}
         raw_path = (data.get("path") or "").strip()
@@ -4321,7 +4351,17 @@ def api_producer_upload_thumbnail(project_id):
             return jsonify({"error": "Image path is required"}), 400
         resolved = resolve_user_path(raw_path)
         updated = prod.save_thumbnail_draft(project_id, str(resolved))
-        return jsonify({"ok": True, "project": updated})
+        pipe.update_checklist_item(
+            project_id,
+            "thumbnail_desc",
+            done=True,
+            source="upload",
+            path_or_url=updated.get("thumbnail_path") or str(resolved),
+            label=resolved.name,
+            auto_advance=True,
+            cascade_prior=True,
+        )
+        return jsonify({"ok": True, "project": prod.get_project(project_id)})
     except Exception as e:
         return jsonify({"error": str(e)}), 400
 
