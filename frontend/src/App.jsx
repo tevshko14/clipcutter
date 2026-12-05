@@ -208,9 +208,9 @@ export default function App() {
 
   return (
     <>
-      <div className="fixed inset-0 grid grid-cols-[216px_1fr] grid-rows-[minmax(0,1fr)] overflow-hidden bg-[var(--bg)] text-[var(--ink)]">
+      <div className="fixed inset-0 grid grid-cols-[180px_1fr] xl:grid-cols-[216px_1fr] grid-rows-[minmax(0,1fr)] overflow-hidden bg-[var(--bg)] text-[var(--ink)]">
         {/* Unified Left Sidebar */}
-        <aside className="flex h-full min-h-0 flex-col justify-between overflow-y-auto border-r border-[var(--border)] bg-[var(--sidebar)] px-3 py-3.5 select-none">
+        <aside className="flex h-full min-h-0 min-w-0 flex-col justify-between overflow-y-auto border-r border-[var(--border)] bg-[var(--sidebar)] px-2.5 xl:px-3 py-3.5 select-none">
         <div className="space-y-5">
           {/* Brand + Command Palette trigger */}
           <div className="flex items-center justify-between px-2">
@@ -267,7 +267,7 @@ export default function App() {
       </aside>
 
         {/* Main Content Canvas */}
-        <div className="relative h-full w-full min-h-0 overflow-hidden">
+        <div className="relative h-full w-full min-h-0 min-w-0 overflow-hidden">
           {view === 'studio' && (
             <ProducerView
               selectedProjectId={selectedProjectId}

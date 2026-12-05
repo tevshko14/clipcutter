@@ -739,10 +739,10 @@ export function ProducerView({
     return (
       <div className="flex h-full flex-col overflow-hidden bg-[var(--bg)]">
         {/* Unified Studio Top Bar: Calendar (Default) | Board (Kanban) | Market Desk */}
-        <header className="flex h-[52px] shrink-0 items-center justify-between gap-3 border-b border-[var(--border)] bg-[var(--surface)] px-5">
-          <div className="flex items-center gap-3 min-w-0">
-            <h1 className="text-[14.5px] font-semibold tracking-[-0.015em] text-[var(--ink)]">Studio</h1>
-            <nav className="inline-flex items-center gap-0.5 rounded-[8px] border border-[var(--border)] bg-[var(--surface-subtle)] p-[3px]">
+        <header className="flex h-[52px] shrink-0 items-center justify-between gap-2 border-b border-[var(--border)] bg-[var(--surface)] px-3.5 xl:px-5 min-w-0">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <h1 className="hidden sm:block text-[14.5px] font-semibold tracking-[-0.015em] text-[var(--ink)] shrink-0">Studio</h1>
+            <nav className="inline-flex items-center gap-0.5 rounded-[8px] border border-[var(--border)] bg-[var(--surface-subtle)] p-[3px] shrink-0">
               {[
                 { id: 'calendar', label: 'Calendar', icon: Calendar },
                 { id: 'board', label: 'Board', icon: Kanban },

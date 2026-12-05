@@ -2,6 +2,7 @@ import React, { useState, useRef, useMemo } from 'react'
 import {
   Archive,
   Check,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
   Plus,
@@ -245,51 +246,54 @@ export function WeeklyCalendarView({
         onPointerDown={(e) => startPointerDrag(e, p)}
         onClick={() => { if (!justDraggedRef.current) onOpenCard?.(p.id) }}
         className={cn(
-          'group rounded-[9px] border border-[var(--border)] bg-[var(--surface)] p-2.5 space-y-2 cursor-pointer select-none transition-all hover:border-[var(--border-strong)] hover:shadow-xs',
-          st === 'published' && 'opacity-80',
+          'group min-w-0 w-full overflow-hidden rounded-[9px] border border-[var(--border)] bg-[var(--surface)] p-2 space-y-1.5 cursor-pointer select-none transition-all hover:border-[var(--border-strong)] hover:shadow-xs',
+          st === 'published' && 'opacity-85',
           dragState?.proj?.id === p.id && 'opacity-40'
         )}
       >
-        {/* Row 1: Ticker + Prominent Stage Tag Dropdown */}
-        <div className="flex items-center justify-between gap-1.5">
-          <span className="font-mono-ui text-[10.5px] font-semibold px-1.5 py-0.5 rounded bg-[var(--surface-subtle)] border border-[var(--border)] text-[var(--ink)] shrink-0">
+        {/* Row 1: Ticker + Delete (hover) */}
+        <div className="flex items-center justify-between gap-1 min-w-0">
+          <span className="font-mono-ui text-[10px] font-semibold px-1.5 py-0.5 rounded bg-[var(--surface-subtle)] border border-[var(--border)] text-[var(--ink)] truncate max-w-[calc(100%-20px)]">
             {p.ticker || 'VID'}
           </span>
-          <div className="flex items-center gap-1 min-w-0">
-            <select
-              value={st}
-              onChange={(e) => { e.stopPropagation(); onChangeStage?.(p.id, e.target.value) }}
-              onClick={(e) => e.stopPropagation()}
-              className={cn(
-                'h-5 rounded-full border px-1.5 text-[10px] font-semibold cursor-pointer focus:outline-none max-w-[92px]',
-                stagePillStyle(st)
-              )}
-              title="Stage tag (click to change)"
-            >
-              {ALL_STAGE_OPTIONS.map((o) => (
-                <option key={o.id} value={o.id}>{stageShortLabel(o.id)}</option>
-              ))}
-            </select>
-            <button
-              type="button"
-              onClick={(e) => { e.stopPropagation(); onDeleteProject?.(p.id) }}
-              title="Remove card"
-              className="opacity-0 group-hover:opacity-100 h-4 w-4 inline-flex items-center justify-center rounded hover:bg-[var(--surface-hover)] text-[var(--ink-muted)] hover:text-rose-500 cursor-pointer transition-opacity shrink-0"
-            >
-              <Trash2 className="h-2.5 w-2.5" />
-            </button>
-          </div>
+          <button
+            type="button"
+            onClick={(e) => { e.stopPropagation(); onDeleteProject?.(p.id) }}
+            title="Remove card"
+            className="opacity-0 group-hover:opacity-100 h-4 w-4 inline-flex items-center justify-center rounded hover:bg-[var(--surface-hover)] text-[var(--ink-muted)] hover:text-rose-500 cursor-pointer transition-opacity shrink-0"
+          >
+            <Trash2 className="h-2.5 w-2.5" />
+          </button>
         </div>
 
-        {/* Row 2: Video Title */}
-        <div className="text-[12px] font-medium text-[var(--ink)] leading-snug line-clamp-2">
+        {/* Row 2: Dedicated Stage Tag Pill (never overflows or collides with ticker!) */}
+        <div className="relative w-full min-w-0">
+          <select
+            value={st}
+            onChange={(e) => { e.stopPropagation(); onChangeStage?.(p.id, e.target.value) }}
+            onClick={(e) => e.stopPropagation()}
+            className={cn(
+              'appearance-none w-full h-[21px] rounded-full border pl-2 pr-5 text-[10px] font-semibold cursor-pointer focus:outline-none truncate',
+              stagePillStyle(st)
+            )}
+            title="Stage tag (click to change)"
+          >
+            {ALL_STAGE_OPTIONS.map((o) => (
+              <option key={o.id} value={o.id}>{stageShortLabel(o.id)}</option>
+            ))}
+          </select>
+          <ChevronDown className="pointer-events-none absolute right-1.5 top-1/2 -translate-y-1/2 h-2.5 w-2.5 opacity-75" />
+        </div>
+
+        {/* Row 3: Video Title */}
+        <div className="text-[11.5px] font-medium text-[var(--ink)] leading-snug line-clamp-2 break-words">
           {p.title || p.ticker || 'Untitled Video'}
         </div>
 
-        {/* Row 3: Checklist progress bar + Tags */}
-        <div className="space-y-1">
-          <div className="flex items-center gap-1.5">
-            <div className="h-1 flex-1 rounded-full bg-[var(--surface-subtle)] overflow-hidden">
+        {/* Row 4: Checklist progress bar + Tags */}
+        <div className="space-y-1 min-w-0">
+          <div className="flex items-center gap-1.5 min-w-0">
+            <div className="h-1 flex-1 min-w-0 rounded-full bg-[var(--surface-subtle)] overflow-hidden">
               <div
                 className={cn('h-full rounded-full', pct >= 100 ? 'bg-emerald-500' : 'bg-amber-500')}
                 style={{ width: `${pct}%` }}
@@ -298,9 +302,9 @@ export function WeeklyCalendarView({
             <span className="font-mono-ui text-[9.5px] text-[var(--ink-muted)] shrink-0">{done}/{tot}</span>
           </div>
           {(p.tags || []).length > 0 && (
-            <div className="flex flex-wrap gap-1">
+            <div className="flex flex-wrap gap-1 min-w-0">
               {(p.tags || []).slice(0, 2).map((t) => (
-                <span key={t} className="text-[9.5px] px-1.5 py-0.2 rounded bg-[var(--surface-subtle)] border border-[var(--border)] text-[var(--ink-muted)] truncate max-w-[110px]">
+                <span key={t} className="text-[9.5px] px-1.5 py-0.2 rounded bg-[var(--surface-subtle)] border border-[var(--border)] text-[var(--ink-muted)] truncate max-w-full">
                   #{t}
                 </span>
               ))}
@@ -312,70 +316,65 @@ export function WeeklyCalendarView({
   }
 
   return (
-    <div className="flex-1 overflow-y-auto bg-[var(--bg)]">
+    <div className="flex-1 min-w-0 overflow-y-auto bg-[var(--bg)]">
       {/* 4-Column Channel Health & Weekly Quota KPI Strip */}
       {dash && (
         <section className="grid grid-cols-2 lg:grid-cols-4 border-b border-[var(--border)] bg-[var(--surface)]">
-          <div className="px-5 py-3 border-r border-[var(--border)]">
-            <div className="flex items-center gap-1.5 text-[10.5px] font-medium uppercase tracking-[0.06em] text-[var(--ink-muted)]">
+          <div className="min-w-0 px-3.5 xl:px-5 py-2.5 border-r border-b lg:border-b-0 border-[var(--border)]">
+            <div className="flex items-center gap-1.5 text-[10px] font-medium uppercase tracking-[0.06em] text-[var(--ink-muted)] whitespace-nowrap">
               <StatusDot tone={urgentCore ? 'danger' : 'ok'} />
-              <span>Tier 1 Core</span>
+              <span className="truncate">Tier 1 Core</span>
             </div>
-            <div className="text-[18px] font-semibold tracking-[-0.02em] text-[var(--ink)] mt-0.5 tabular-nums">
+            <div className="text-[17px] font-semibold tracking-[-0.02em] text-[var(--ink)] mt-0.5 tabular-nums">
               {tier1.done}{tier1.planned ? `+${tier1.planned}` : ''} / {tier1.max}
             </div>
             <div className="text-[11px] text-[var(--ink-secondary)] truncate">
               {urgentCore ? `${urgentCore.ticker} ${urgentCore.uploads_30d}/3 · ${urgentCore.days_since}d` : 'All 3 pillars on pace'}
             </div>
           </div>
-          <div className="px-5 py-3 border-r border-[var(--border)]">
-            <div className="flex items-center gap-1.5 text-[10.5px] font-medium uppercase tracking-[0.06em] text-[var(--ink-muted)]">
+          <div className="min-w-0 px-3.5 xl:px-5 py-2.5 lg:border-r border-b lg:border-b-0 border-[var(--border)]">
+            <div className="flex items-center gap-1.5 text-[10px] font-medium uppercase tracking-[0.06em] text-[var(--ink-muted)] whitespace-nowrap">
               <StatusDot tone={topVal?.ready ? 'info' : 'ok'} />
-              <span>Tier 2 Validation</span>
+              <span className="truncate">Tier 2 Validation</span>
             </div>
-            <div className="text-[18px] font-semibold tracking-[-0.02em] text-[var(--ink)] mt-0.5 tabular-nums">
+            <div className="text-[17px] font-semibold tracking-[-0.02em] text-[var(--ink)] mt-0.5 tabular-nums">
               {tier2.done}{tier2.planned ? `+${tier2.planned}` : ''} / {tier2.max}
             </div>
             <div className="text-[11px] text-[var(--ink-secondary)] truncate">
               {topVal ? `${topVal.ticker} ${topVal.tests_done}/4 · ${topVal.subs_1k}s/1k` : 'Cohort on track'}
             </div>
           </div>
-          <div className="px-5 py-3 border-r border-[var(--border)]">
-            <div className="flex items-center gap-1.5 text-[10.5px] font-medium uppercase tracking-[0.06em] text-[var(--ink-muted)]">
+          <div className="min-w-0 px-3.5 xl:px-5 py-2.5 border-r border-[var(--border)]">
+            <div className="flex items-center gap-1.5 text-[10px] font-medium uppercase tracking-[0.06em] text-[var(--ink-muted)] whitespace-nowrap">
               <StatusDot tone={medDelta >= 0 ? 'ok' : 'warn'} />
-              <span>14d Median Views</span>
+              <span className="truncate">14d Median Views</span>
             </div>
-            <div className="text-[18px] font-semibold tracking-[-0.02em] text-[var(--ink)] mt-0.5 tabular-nums">
+            <div className="text-[17px] font-semibold tracking-[-0.02em] text-[var(--ink)] mt-0.5 tabular-nums">
               {fmtNum(pm.recent_median_views)}
             </div>
             <div className="text-[11px] text-[var(--ink-secondary)] truncate">
               {medDelta >= 0 ? '+' : ''}{medDelta}% vs {fmtNum(pm.channel_median_views)} 90d
             </div>
           </div>
-          <div className="px-5 py-3 flex items-start justify-between gap-2">
-            <div className="min-w-0">
-              <div className="flex items-center gap-1.5 text-[10.5px] font-medium uppercase tracking-[0.06em] text-[var(--ink-muted)]">
-                <StatusDot tone={(pm.recent_avg_ctr || 0) >= 6.0 ? 'ok' : 'warn'} />
-                <span>Recent Avg CTR</span>
-              </div>
-              <div className="text-[18px] font-semibold tracking-[-0.02em] text-[var(--ink)] mt-0.5 tabular-nums">
-                {pm.recent_avg_ctr ? `${pm.recent_avg_ctr.toFixed(2)}%` : '—'}
-              </div>
-              <div className="text-[11px] text-[var(--ink-secondary)] truncate">
-                Target ≥6.0% · 90d {pm.channel_avg_ctr ? `${pm.channel_avg_ctr.toFixed(2)}%` : '—'}
-              </div>
+          <div className="min-w-0 px-3.5 xl:px-5 py-2.5">
+            <div className="flex items-center gap-1.5 text-[10px] font-medium uppercase tracking-[0.06em] text-[var(--ink-muted)] whitespace-nowrap">
+              <StatusDot tone={(pm.recent_avg_ctr || 0) >= 6.0 ? 'ok' : 'warn'} />
+              <span className="truncate">Recent Avg CTR</span>
             </div>
-            <Button variant="ghost" size="xs" onClick={onPickCsv} title="Update YouTube Analytics CSV">
-              <RefreshCw className="h-3 w-3" /> CSV
-            </Button>
+            <div className="text-[17px] font-semibold tracking-[-0.02em] text-[var(--ink)] mt-0.5 tabular-nums">
+              {pm.recent_avg_ctr ? `${pm.recent_avg_ctr.toFixed(2)}%` : '—'}
+            </div>
+            <div className="text-[11px] text-[var(--ink-secondary)] truncate">
+              Target ≥6.0% · 90d {pm.channel_avg_ctr ? `${pm.channel_avg_ctr.toFixed(2)}%` : '—'}
+            </div>
           </div>
         </section>
       )}
 
       {/* Week Navigation & Filter Toolbar */}
-      <div className="flex items-center justify-between gap-3 px-5 py-2.5 border-b border-[var(--border)] bg-[var(--surface)]/70 flex-wrap">
-        <div className="flex items-center gap-2.5 flex-wrap">
-          <div className="inline-flex items-center gap-1 rounded-[7px] border border-[var(--border)] bg-[var(--surface)] p-0.5">
+      <div className="flex items-center justify-between gap-2.5 px-3.5 xl:px-5 py-2 border-b border-[var(--border)] bg-[var(--surface)]/70 flex-wrap">
+        <div className="flex items-center gap-2 min-w-0 flex-wrap">
+          <div className="inline-flex items-center gap-0.5 rounded-[7px] border border-[var(--border)] bg-[var(--surface)] p-0.5 shrink-0">
             <Button variant="ghost" size="icon-xs" onClick={() => setWeekOffset((w) => w - 1)} title="Previous week">
               <ChevronLeft className="h-3.5 w-3.5" />
             </Button>
@@ -386,20 +385,23 @@ export function WeeklyCalendarView({
               <ChevronRight className="h-3.5 w-3.5" />
             </Button>
           </div>
-          <span className="text-[13px] font-semibold text-[var(--ink)] tabular-nums">{weekLabel}</span>
-          <span className="text-[11.5px] text-[var(--ink-muted)] tabular-nums">
-            · {weekCardsTotal} scheduled ({weekPublishedTotal} published) · ★ Prime Days (+106% lift)
+          <span className="text-[12.5px] font-semibold text-[var(--ink)] tabular-nums whitespace-nowrap">{weekLabel}</span>
+          <span className="text-[11px] text-[var(--ink-muted)] tabular-nums whitespace-nowrap">
+            · {weekCardsTotal} scheduled ({weekPublishedTotal} pub)
+          </span>
+          <span className="hidden 2xl:inline text-[11px] text-[var(--ink-muted)] whitespace-nowrap">
+            · ★ Prime Days (+106% lift)
           </span>
         </div>
 
-        <div className="flex items-center gap-2 flex-wrap">
+        <div className="flex items-center gap-1.5 flex-wrap">
           <div className="relative">
             <Search className="h-3 w-3 text-[var(--ink-muted)] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
             <Input
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder="Search cards…"
-              className="h-7 pl-7 text-[11.5px] w-[150px]"
+              placeholder="Search…"
+              className="h-7 pl-7 text-[11.5px] w-[124px] xl:w-[150px]"
             />
           </div>
           <Select value={stageFilter} onChange={(e) => setStageFilter(e.target.value)} className="h-7 text-[11.5px]">
@@ -414,12 +416,16 @@ export function WeeklyCalendarView({
               {allTags.map((t) => <option key={t} value={t}>#{t}</option>)}
             </Select>
           )}
+          <Button variant="ghost" size="xs" onClick={onPickCsv} title="Update YouTube Analytics CSV">
+            <RefreshCw className="h-3 w-3" /> CSV
+          </Button>
         </div>
       </div>
 
-      {/* 7-Day Full-Width Weekly Planning Grid */}
-      <div className="p-4 space-y-5">
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-7 gap-2.5 min-h-[380px]">
+      {/* 7-Day Mon–Sun Weekly Planning Grid (Clean 7-column strip at all desktop widths; scrolls cleanly on half-screen) */}
+      <div className="p-3 xl:p-4 space-y-4">
+        <div className="overflow-x-auto pb-1">
+          <div className="grid grid-cols-7 gap-2 min-w-[810px]">
           {days.map((d) => {
             const dayCards = cardsByDay[d.iso] || []
             const isOver = dropDay === d.iso
@@ -429,7 +435,7 @@ export function WeeklyCalendarView({
                 key={d.iso}
                 data-cal-day={d.iso}
                 className={cn(
-                  'rounded-[11px] border flex flex-col min-h-[320px] transition-colors',
+                  'min-w-0 overflow-hidden rounded-[11px] border flex flex-col min-h-[250px] xl:min-h-[300px] transition-colors',
                   isOver
                     ? 'border-[var(--ink)] bg-[var(--surface-active)]/50 ring-1 ring-[var(--ink)]/30'
                     : d.isToday
@@ -438,21 +444,21 @@ export function WeeklyCalendarView({
                 )}
               >
                 {/* Day Header */}
-                <div className="px-2.5 py-2 border-b border-[var(--border)] flex items-center justify-between gap-1">
-                  <div className="flex items-center gap-1.5 min-w-0">
-                    <span className={cn('text-[12px] font-semibold', d.isToday ? 'text-amber-500' : 'text-[var(--ink)]')}>
+                <div className="px-2 py-2 border-b border-[var(--border)] flex items-center justify-between gap-1 min-w-0">
+                  <div className="flex items-center gap-1 min-w-0">
+                    <span className={cn('text-[11.5px] font-semibold', d.isToday ? 'text-amber-500' : 'text-[var(--ink)]')}>
                       {d.dayName}
                     </span>
-                    <span className="font-mono-ui text-[11px] text-[var(--ink-muted)]">{d.dayNum}</span>
+                    <span className="font-mono-ui text-[10.5px] text-[var(--ink-muted)]">{d.dayNum}</span>
                     {d.isPrime && (
-                      <span className="text-[10px] text-amber-500" title="Prime Tentpole Release Day (+106% lift)">★</span>
+                      <span className="text-[10px] text-amber-500 shrink-0" title="Prime Tentpole Release Day (+106% lift)">★</span>
                     )}
                   </div>
                   <button
                     type="button"
                     onClick={() => { setAddingDay(isAdding ? '' : d.iso); setAddTicker(''); setAddTitle('') }}
                     title={`Schedule video on ${d.dayName} ${d.dayNum}`}
-                    className="h-5 w-5 inline-flex items-center justify-center rounded hover:bg-[var(--surface-hover)] text-[var(--ink-muted)] hover:text-[var(--ink)] cursor-pointer"
+                    className="h-5 w-5 shrink-0 inline-flex items-center justify-center rounded hover:bg-[var(--surface-hover)] text-[var(--ink-muted)] hover:text-[var(--ink)] cursor-pointer"
                   >
                     <Plus className="h-3.5 w-3.5" />
                   </button>
@@ -464,15 +470,15 @@ export function WeeklyCalendarView({
                     <Input
                       value={addTicker}
                       onChange={(e) => setAddTicker(e.target.value.toUpperCase())}
-                      placeholder="Ticker (e.g. NBIS)"
-                      className="h-6 text-[11px] font-mono-ui uppercase"
+                      placeholder="Ticker (NBIS)"
+                      className="h-6 px-2 text-[11px] font-mono-ui uppercase"
                       autoFocus
                     />
                     <Input
                       value={addTitle}
                       onChange={(e) => setAddTitle(e.target.value)}
-                      placeholder="Video idea / angle…"
-                      className="h-6 text-[11px]"
+                      placeholder="Idea / angle…"
+                      className="h-6 px-2 text-[11px]"
                       onKeyDown={(e) => { if (e.key === 'Enter') submitQuickAdd(d.iso) }}
                     />
                     <div className="flex items-center justify-end gap-1">
@@ -483,21 +489,22 @@ export function WeeklyCalendarView({
                 )}
 
                 {/* Day Cards */}
-                <div className="p-2 space-y-2 flex-1">
+                <div className="p-1.5 space-y-1.5 flex-1 min-w-0">
                   {dayCards.map((p) => renderCalendarCard(p))}
                   {dayCards.length === 0 && !isAdding && (
                     <button
                       type="button"
                       onClick={() => { setAddingDay(d.iso); setAddTicker(''); setAddTitle('') }}
-                      className="w-full py-6 text-center text-[10.5px] text-[var(--ink-muted)] hover:text-[var(--ink-secondary)] cursor-pointer"
+                      className="w-full py-5 px-1 text-center text-[10.5px] leading-snug text-[var(--ink-muted)] hover:text-[var(--ink-secondary)] cursor-pointer whitespace-nowrap"
                     >
-                      {d.isPrime ? '★ Prime slot · + Add' : '+ Add video'}
+                      {d.isPrime ? '★ Prime · +' : '+ Add'}
                     </button>
                   )}
                 </div>
               </div>
             )
           })}
+          </div>
         </div>
 
         {/* Unscheduled Active Cards + Standalone Rough Cut Recordings Tray */}

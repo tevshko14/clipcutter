@@ -511,7 +511,7 @@ export function TitleLabView({
               </div>
             </div>
 
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-[12px]">
+            <div className="grid grid-cols-1 xl:grid-cols-3 gap-3 text-[12px]">
               {/* Claude */}
               {(() => {
                 const st = contenderStatuses.find((c) => c.id === 'claude') || {}
@@ -592,7 +592,8 @@ export function TitleLabView({
                     </div>
                     <div className="text-[11px] text-[var(--ink-secondary)]">{st.detail || 'Install Codex CLI (paid ChatGPT) or paste OpenAI API key.'}</div>
                     <Button variant={st.ready ? 'secondary' : 'primary'} size="xs" className="w-full" onClick={() => handleOpenCliLogin(st.auth_action || 'openai_setup')}>
-                      <Terminal className="h-3.5 w-3.5" /> {st.ready ? 'Re-Sign In Codex CLI' : 'Install & Sign In Paid ChatGPT ($0 API)'}
+                      <Terminal className="h-3.5 w-3.5 shrink-0" />
+                      <span className="truncate">{st.ready ? 'Re-Sign In Codex CLI' : 'Sign In Paid ChatGPT ($0 API)'}</span>
                     </Button>
                     <Input
                       type="password"

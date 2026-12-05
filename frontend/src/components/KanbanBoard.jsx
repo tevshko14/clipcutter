@@ -155,11 +155,11 @@ export function KanbanBoard({
         onPointerDown={(e) => startPointerDrag(e, p)}
         onClick={() => { if (!justDraggedRef.current) onOpenCard?.(p.id) }}
         className={cn(
-          'group rounded-[10px] border border-[var(--border)] bg-[var(--surface)] p-3 space-y-2.5 cursor-pointer select-none transition-all hover:border-[var(--border-strong)] hover:shadow-xs',
+          'group min-w-0 overflow-hidden rounded-[10px] border border-[var(--border)] bg-[var(--surface)] p-3 space-y-2.5 cursor-pointer select-none transition-all hover:border-[var(--border-strong)] hover:shadow-xs',
           dragState?.proj?.id === p.id && 'opacity-45'
         )}
       >
-        <div className="flex items-center justify-between gap-2">
+        <div className="flex items-center justify-between gap-1.5 flex-wrap min-w-0">
           <div className="flex items-center gap-1.5 min-w-0">
             <span className="font-mono-ui text-[10.5px] font-semibold px-1.5 py-0.5 rounded bg-[var(--surface-subtle)] border border-[var(--border)] text-[var(--ink)]">
               {p.ticker || 'VIDEO'}

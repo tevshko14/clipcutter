@@ -730,8 +730,9 @@ export function PlannerView({
                   </div>
                 </div>
               ) : (
-                <div className="divide-y divide-[var(--border)]">
-                  <div className="grid grid-cols-[88px_1fr_115px_85px_150px] gap-4 px-6 py-2 text-[11px] font-medium uppercase tracking-[0.05em] text-[var(--ink-muted)] bg-[var(--surface-subtle)]">
+                <div className="overflow-x-auto">
+                <div className="divide-y divide-[var(--border)] min-w-[660px]">
+                  <div className="grid grid-cols-[74px_minmax(220px,1fr)_118px_76px_132px] gap-3 px-4 xl:px-6 py-2 text-[11px] font-medium uppercase tracking-[0.05em] text-[var(--ink-muted)] bg-[var(--surface-subtle)]">
                     <div>Ticker</div>
                     <div>Video Opportunity</div>
                     <div>Tier</div>
@@ -745,7 +746,7 @@ export function PlannerView({
                       <div
                         key={idea.id || idx}
                         onPointerDown={(e) => startPointerDrag(e, { type: 'idea', id: idea.id || String(idx), fromDay: null, item: idea })}
-                        className="grid grid-cols-[88px_1fr_115px_85px_150px] items-center gap-4 px-6 py-3.5 hover:bg-[var(--surface-hover)] transition-colors cursor-grab active:cursor-grabbing select-none"
+                        className="grid grid-cols-[74px_minmax(220px,1fr)_118px_76px_132px] items-center gap-3 px-4 xl:px-6 py-3 hover:bg-[var(--surface-hover)] transition-colors cursor-grab active:cursor-grabbing select-none"
                       >
                         <div className="flex items-center gap-2 font-mono-ui text-[12px] font-semibold text-[var(--ink)]">
                           <StatusDot tone={tone} />
@@ -776,6 +777,7 @@ export function PlannerView({
                       </div>
                     )
                   })}
+                </div>
                 </div>
               )}
             </div>
