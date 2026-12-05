@@ -620,14 +620,23 @@ def _extract_json_array(raw_text: str) -> list[dict]:
     return parsed
 
 
-def _call_gemini_director(prompt: str, api_key: str, model: str = "gemini-2.5-pro") -> tuple[str, str]:
-    """Call Gemini REST API with automatic fallback from 2.5-pro -> 2.5-flash if quota/model error."""
+_LEGACY_GEMINI_MAP = {
+    "gemini-2.5-pro": "gemini-pro-latest",
+    "gemini-2.5-flash": "gemini-3.5-flash",
+    "gemini-2.5-flash-lite": "gemini-3.5-flash-lite",
+}
+
+
+def _call_gemini_director(prompt: str, api_key: str, model: str = "gemini-pro-latest") -> tuple[str, str]:
+    """Call Gemini REST API with automatic upgrade from deprecated 2.5 IDs + resilient fallback chain."""
     key = (api_key or "").strip()
     if not key:
         raise ValueError("Gemini API key is required — add it in ClipCutter Settings (free at aistudio.google.com)")
-    models_to_try = [model] if model else ["gemini-2.5-pro"]
-    if "gemini-2.5-flash" not in models_to_try:
-        models_to_try.append("gemini-2.5-flash")
+    req_mdl = _LEGACY_GEMINI_MAP.get((model or "").strip(), (model or "gemini-pro-latest").strip())
+    models_to_try: list[str] = []
+    for cand in (req_mdl, "gemini-pro-latest", "gemini-3.5-flash", "gemini-flash-latest", "gemini-3.5-flash-lite"):
+        if cand and cand not in models_to_try:
+            models_to_try.append(cand)
 
     last_err = None
     for mdl in models_to_try:
@@ -817,7 +826,7 @@ def generate_motion_cues(
     units: list[dict],
     provider: str = "gemini",
     api_key: str = "",
-    model: str = "gemini-2.5-pro",
+    model: str = "gemini-pro-latest",
     density: str = "high",
     max_duration: float = 0.0,
     reserved_windows: Optional[list[dict]] = None,
@@ -835,7 +844,7 @@ def generate_motion_cues(
 
     prov = (provider or "gemini").strip().lower()
     if prov == "gemini":
-        raw, used_model = _call_gemini_director(prompt, api_key, model or "gemini-2.5-pro")
+        raw, used_model = _call_gemini_director(prompt, api_key, model or "gemini-pro-latest")
     elif prov == "openai":
         raw, used_model = _call_openai_director(prompt, api_key, model or "gpt-4.1")
     elif prov == "anthropic":

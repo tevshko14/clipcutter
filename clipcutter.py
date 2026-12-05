@@ -2684,7 +2684,7 @@ def api_motion_generate(job_id):
         else:
             cfg = load_config()
             provider = (data.get("provider") or cfg.get("motion_director_provider") or "gemini").strip().lower()
-            model = (data.get("model") or cfg.get("motion_director_model") or "gemini-2.5-pro").strip()
+            model = (data.get("model") or cfg.get("motion_director_model") or "gemini-pro-latest").strip()
             api_key = (
                 (data.get("api_key") or "").strip()
                 or (cfg.get("motion_director_api_key") or "").strip()

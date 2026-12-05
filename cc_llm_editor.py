@@ -27,7 +27,7 @@ from typing import Callable, Optional
 
 DEFAULT_MODELS = {
     "agy": "default",
-    "gemini": "gemini-2.5-flash",
+    "gemini": "gemini-3.5-flash",
     "openai": "gpt-4.1-mini",
     "anthropic": "claude-haiku-4-5-20251001",
     "mlx": "mlx-community/Qwen2.5-7B-Instruct-4bit",
@@ -193,21 +193,38 @@ def _call_openai(user_msg: str, api_key: str, model: str) -> str:
 
 
 def _call_gemini(user_msg: str, api_key: str, model: str) -> str:
-    url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={api_key}"
-    data = _http_post_json(
-        url,
-        {
-            "systemInstruction": {"parts": [{"text": SYSTEM_PROMPT}]},
-            "contents": [{"role": "user", "parts": [{"text": user_msg}]}],
-            "generationConfig": {
-                "temperature": 0.0,
-                "responseMimeType": "application/json",
-            },
-        },
-        headers={},
-    )
-    parts = data["candidates"][0]["content"]["parts"]
-    return "".join(p.get("text", "") for p in parts)
+    legacy_map = {
+        "gemini-2.5-flash": "gemini-3.5-flash",
+        "gemini-2.5-pro": "gemini-pro-latest",
+        "gemini-2.5-flash-lite": "gemini-3.5-flash-lite",
+    }
+    first = legacy_map.get((model or "").strip(), (model or "gemini-3.5-flash").strip())
+    chain = []
+    for m in (first, "gemini-3.5-flash", "gemini-flash-latest", "gemini-3.5-flash-lite"):
+        if m and m not in chain:
+            chain.append(m)
+    last_exc = None
+    for mdl in chain:
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{mdl}:generateContent?key={api_key}"
+        try:
+            data = _http_post_json(
+                url,
+                {
+                    "systemInstruction": {"parts": [{"text": SYSTEM_PROMPT}]},
+                    "contents": [{"role": "user", "parts": [{"text": user_msg}]}],
+                    "generationConfig": {
+                        "temperature": 0.0,
+                        "responseMimeType": "application/json",
+                    },
+                },
+                headers={},
+            )
+            parts = data["candidates"][0]["content"]["parts"]
+            return "".join(p.get("text", "") for p in parts)
+        except Exception as e:
+            last_exc = e
+            continue
+    raise last_exc or RuntimeError("Gemini editorial request failed")
 
 
 def _call_anthropic(user_msg: str, api_key: str, model: str) -> str:
