@@ -2693,7 +2693,7 @@ def api_motion_generate(job_id):
                 units,
                 max_duration=max_dur,
                 reserved_windows=hybrid["reserved_windows"],
-                video_filename=job.get("filename") or "",
+                video_filename=job.get("video_filename") or "",
             )
             director_used = "pasted-json"
         else:
@@ -2718,7 +2718,7 @@ def api_motion_generate(job_id):
                 max_duration=max_dur,
                 reserved_windows=hybrid["reserved_windows"],
                 upgrade_briefs=hybrid["upgrade_briefs"],
-                video_filename=job.get("filename") or "",
+                video_filename=job.get("video_filename") or "",
             )
     except Exception as e:
         log.error("Motion cue generation failed for %s: %s", job_id, e)
@@ -4682,7 +4682,7 @@ def api_title_lab_status():
         )
         rc_rows = rows_to_list(
             conn.execute(
-                "SELECT id, filename, status, created_at FROM roughcut_jobs "
+                "SELECT id, video_filename AS filename, status, created_at FROM roughcut_jobs "
                 "WHERE status IN ('ready', 'prevet', 'exported', 'done') "
                 "ORDER BY created_at DESC LIMIT 12"
             ).fetchall()
@@ -4737,11 +4737,14 @@ def api_title_lab_load_source():
             return jsonify({"error": "Rough Cut job not found"}), 404
         units = []
         try:
-            units = json.loads(job.get("units_json") or "[]")
+            analysis = json.loads(job.get("analysis_json") or "{}")
+            units = analysis.get("units") or []
         except Exception:
             units = []
         kept_text = " ".join((u.get("text") or "").strip() for u in units if u.get("keep"))
-        fname = (job.get("filename") or "").strip()
+        if not kept_text:
+            kept_text = (job.get("script_text") or "").strip()
+        fname = (job.get("video_filename") or Path(job.get("video_path") or "").name).strip()
         topic = Path(fname).stem if fname else "Rough Cut Video"
         ctx = tlab.load_title_analytics_context(ticker="", topic=f"{topic} {kept_text[:500]}")
         ui_ctx = {k: v for k, v in ctx.items() if k not in ("playbook_excerpt", "voice_excerpt")}

@@ -457,6 +457,26 @@ class TestTitleLabArena(unittest.TestCase):
         # Highest-scored title should NOT be the passive "Should You Buy?" question
         self.assertNotIn("Should You Buy", lane["titles"][0]["title"])
 
+    def test_title_lab_flask_endpoints_status_and_score(self):
+        """Verify live Flask /api/title-lab/status, /analytics, and /score endpoints return HTTP 200."""
+        import clipcutter as cc
+
+        cc.init_db()
+        client = cc.app.test_client()
+        r1 = client.get("/api/title-lab/status")
+        self.assertEqual(r1.status_code, 200, r1.get_data(as_text=True))
+        d1 = r1.get_json()
+        self.assertTrue(d1["ok"])
+        self.assertEqual(len(d1["contenders"]), 3)
+
+        r2 = client.post("/api/title-lab/analytics", json={"ticker": "META"})
+        self.assertEqual(r2.status_code, 200)
+        self.assertEqual(r2.get_json()["analytics"]["tier_info"]["strategy_code"], "hide_ticker_wrapper")
+
+        r3 = client.post("/api/title-lab/score", json={"ticker": "SOFI", "title": "SoFi Stock Just COLLAPSED... Here's What I'm BUYING"})
+        self.assertEqual(r3.status_code, 200)
+        self.assertGreaterEqual(r3.get_json()["score"]["score"], 80)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
