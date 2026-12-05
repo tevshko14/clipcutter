@@ -128,6 +128,7 @@ import cc_llm_editor as llm_ed
 import cc_motion as mot
 import cc_producer as prod
 import cc_planner as plan
+import cc_title_lab as tlab
 import base64
 import zipfile
 
@@ -4629,6 +4630,379 @@ def api_planner_pick_csv():
     try:
         dash = plan.refresh_analytics_csv(result[0])
         return jsonify({"ok": True, "dashboard": dash})
+    except Exception as e:
+        return jsonify({"error": str(e)}), 500
+
+
+# ---------- Title Lab (Analytics-Fed Multi-LLM YouTube Title Arena) ----------
+
+
+def _title_lab_leaderboard(conn) -> dict:
+    rows = conn.execute(
+        "SELECT winner_contender, COUNT(*) AS cnt FROM title_races "
+        "WHERE winner_contender != '' GROUP BY winner_contender"
+    ).fetchall()
+    counts = {"claude": 0, "gemini": 0, "openai": 0, "hybrid": 0}
+    total = 0
+    for r in rows:
+        k = (r["winner_contender"] or "").strip().lower()
+        c = int(r["cnt"] or 0)
+        if k in counts:
+            counts[k] = c
+        else:
+            counts[k] = c
+        total += c
+    return {"counts": counts, "total_picked": total}
+
+
+def _title_lab_recent_races(conn, limit: int = 12) -> list:
+    rows = rows_to_list(
+        conn.execute(
+            "SELECT id, project_id, ticker, topic, winner_contender, winner_title, winner_hook, created_at "
+            "FROM title_races ORDER BY created_at DESC LIMIT ?",
+            (limit,),
+        ).fetchall()
+    )
+    return rows
+
+
+@app.route("/api/title-lab/status", methods=["GET"])
+def api_title_lab_status():
+    """Return contender readiness, channel benchmarks, win-rate leaderboard, recent races, and importable videos."""
+    ctx = tlab.load_title_analytics_context()
+    ui_ctx = {k: v for k, v in ctx.items() if k not in ("playbook_excerpt", "voice_excerpt")}
+    with with_db() as conn:
+        leaderboard = _title_lab_leaderboard(conn)
+        recent = _title_lab_recent_races(conn, limit=14)
+        proj_rows = rows_to_list(
+            conn.execute(
+                "SELECT id, ticker, title, status, updated_at FROM producer_projects "
+                "ORDER BY updated_at DESC LIMIT 20"
+            ).fetchall()
+        )
+        rc_rows = rows_to_list(
+            conn.execute(
+                "SELECT id, filename, status, created_at FROM roughcut_jobs "
+                "WHERE status IN ('ready', 'prevet', 'exported', 'done') "
+                "ORDER BY created_at DESC LIMIT 12"
+            ).fetchall()
+        )
+    cfg = load_config()
+    return jsonify({
+        "ok": True,
+        "contenders": tlab.get_contender_statuses(),
+        "analytics": ui_ctx,
+        "leaderboard": leaderboard,
+        "recent_races": recent,
+        "projects": proj_rows,
+        "roughcut_jobs": rc_rows,
+        "keys_set": {
+            "gemini": bool(tlab._get_provider_keys(cfg)["gemini"]),
+            "claude": bool(tlab._get_provider_keys(cfg)["claude"]),
+            "openai": bool(tlab._get_provider_keys(cfg)["openai"]),
+        },
+    })
+
+
+@app.route("/api/title-lab/load-source", methods=["POST"])
+def api_title_lab_load_source():
+    """Pre-fill Title Lab from a Producer project (script + ticker + angle) or a Rough Cut transcript."""
+    data = request.json or {}
+    project_id = (data.get("project_id") or "").strip()
+    roughcut_id = (data.get("roughcut_id") or "").strip()
+
+    if project_id:
+        proj = prod.get_project(project_id)
+        if not proj:
+            return jsonify({"error": "Producer project not found"}), 404
+        script = (proj.get("script_text") or "").strip()
+        pitch = (proj.get("pitch_text") or "").strip()
+        ticker = (proj.get("ticker") or "").strip().upper()
+        topic = (proj.get("title") or pitch[:180] or ticker).strip()
+        ctx = tlab.load_title_analytics_context(ticker=ticker, topic=topic)
+        ui_ctx = {k: v for k, v in ctx.items() if k not in ("playbook_excerpt", "voice_excerpt")}
+        return jsonify({
+            "ok": True,
+            "project_id": project_id,
+            "ticker": ctx["ticker"],
+            "topic": topic,
+            "script_excerpt": (script or pitch)[:4500],
+            "analytics": ui_ctx,
+        })
+
+    if roughcut_id:
+        with with_db() as conn:
+            job = row_to_dict(conn.execute("SELECT * FROM roughcut_jobs WHERE id = ?", (roughcut_id,)).fetchone())
+        if not job:
+            return jsonify({"error": "Rough Cut job not found"}), 404
+        units = []
+        try:
+            units = json.loads(job.get("units_json") or "[]")
+        except Exception:
+            units = []
+        kept_text = " ".join((u.get("text") or "").strip() for u in units if u.get("keep"))
+        fname = (job.get("filename") or "").strip()
+        topic = Path(fname).stem if fname else "Rough Cut Video"
+        ctx = tlab.load_title_analytics_context(ticker="", topic=f"{topic} {kept_text[:500]}")
+        ui_ctx = {k: v for k, v in ctx.items() if k not in ("playbook_excerpt", "voice_excerpt")}
+        return jsonify({
+            "ok": True,
+            "roughcut_id": roughcut_id,
+            "ticker": ctx["ticker"],
+            "topic": topic,
+            "script_excerpt": kept_text[:4500],
+            "analytics": ui_ctx,
+        })
+
+    return jsonify({"error": "Provide project_id or roughcut_id"}), 400
+
+
+@app.route("/api/title-lab/analytics", methods=["POST"])
+def api_title_lab_analytics():
+    """Instant ticker triage & real channel history lookup for a ticker/topic."""
+    data = request.json or {}
+    ticker = (data.get("ticker") or "").strip()
+    topic = (data.get("topic") or "").strip()
+    ctx = tlab.load_title_analytics_context(ticker=ticker, topic=topic)
+    ui_ctx = {k: v for k, v in ctx.items() if k not in ("playbook_excerpt", "voice_excerpt")}
+    return jsonify({"ok": True, "analytics": ui_ctx})
+
+
+@app.route("/api/title-lab/score", methods=["POST"])
+def api_title_lab_score():
+    """Score any user-typed or edited title live against Tevis's Channel Analytics Playbook (0-100)."""
+    data = request.json or {}
+    title = (data.get("title") or "").strip()
+    ticker = (data.get("ticker") or "").strip()
+    scored = tlab.score_title_against_playbook(title, ticker=ticker)
+    return jsonify({"ok": True, "score": scored})
+
+
+@app.route("/api/title-lab/race", methods=["POST"])
+def api_title_lab_race():
+    """Race Claude, Gemini/Neon, and ChatGPT/OpenAI in parallel on the exact same analytics-backed brief."""
+    data = request.json or {}
+    topic = (data.get("topic") or "").strip()
+    ticker = (data.get("ticker") or "").strip()
+    script_excerpt = (data.get("script_excerpt") or "").strip()
+    angle_hint = (data.get("angle_hint") or "").strip()
+    project_id = (data.get("project_id") or "").strip()
+    contenders = data.get("contenders") or ["claude", "gemini", "openai"]
+    count = int(data.get("count") or 5)
+
+    if not topic and not ticker and not script_excerpt:
+        return jsonify({"error": "Enter a video topic, ticker, or paste a script excerpt to start a Title Race."}), 400
+
+    try:
+        res = tlab.run_title_race(
+            topic=topic or ticker,
+            ticker=ticker,
+            script_excerpt=script_excerpt,
+            angle_hint=angle_hint,
+            contenders=contenders,
+            count=count,
+        )
+    except Exception as e:
+        log.error("Title Lab race failed: %s", e)
+        return jsonify({"error": str(e)}), 500
+
+    race_id = f"tr_{uuid.uuid4().hex[:10]}"
+    with with_db() as conn:
+        conn.execute(
+            "INSERT INTO title_races (id, project_id, ticker, topic, result_json) VALUES (?, ?, ?, ?, ?)",
+            (race_id, project_id, res["ticker"], res["topic"], json.dumps(res)),
+        )
+        conn.commit()
+        leaderboard = _title_lab_leaderboard(conn)
+        recent = _title_lab_recent_races(conn, limit=14)
+
+    return jsonify({
+        "ok": True,
+        "race_id": race_id,
+        "race": res,
+        "leaderboard": leaderboard,
+        "recent_races": recent,
+    })
+
+
+@app.route("/api/title-lab/races/<race_id>", methods=["GET"])
+def api_title_lab_get_race(race_id):
+    with with_db() as conn:
+        row = row_to_dict(conn.execute("SELECT * FROM title_races WHERE id = ?", (race_id,)).fetchone())
+    if not row:
+        return jsonify({"error": "Race not found"}), 404
+    res = json.loads(row.get("result_json") or "{}")
+    syn = json.loads(row.get("synthesis_json") or "{}")
+    return jsonify({
+        "ok": True,
+        "race_id": row["id"],
+        "project_id": row.get("project_id") or "",
+        "race": res,
+        "synthesis": syn if syn.get("winners") else None,
+        "winner_contender": row.get("winner_contender") or "",
+        "winner_title": row.get("winner_title") or "",
+        "winner_hook": row.get("winner_hook") or "",
+    })
+
+
+@app.route("/api/title-lab/paste", methods=["POST"])
+def api_title_lab_paste():
+    """Import & Playbook-score titles pasted manually from Claude.app or ChatGPT.app into a contender lane."""
+    data = request.json or {}
+    race_id = (data.get("race_id") or "").strip()
+    contender_id = (data.get("contender_id") or "openai").strip().lower()
+    raw_text = (data.get("raw_text") or "").strip()
+    ticker = (data.get("ticker") or "").strip()
+    topic = (data.get("topic") or "").strip()
+
+    try:
+        parsed_lane = tlab.parse_manual_contender_reply(raw_text, contender_id, ticker=ticker, topic=topic)
+    except Exception as e:
+        return jsonify({"error": str(e)}), 400
+
+    if race_id:
+        with with_db() as conn:
+            row = row_to_dict(conn.execute("SELECT result_json FROM title_races WHERE id = ?", (race_id,)).fetchone())
+            if row:
+                race = json.loads(row.get("result_json") or "{}")
+                lanes = race.get("contenders") or []
+                replaced = False
+                for i, ln in enumerate(lanes):
+                    if ln.get("id") == contender_id:
+                        lanes[i] = parsed_lane
+                        replaced = True
+                        break
+                if not replaced:
+                    lanes.append(parsed_lane)
+                race["contenders"] = lanes
+                conn.execute("UPDATE title_races SET result_json = ? WHERE id = ?", (json.dumps(race), race_id))
+                conn.commit()
+
+    return jsonify({"ok": True, "contender": parsed_lane})
+
+
+@app.route("/api/title-lab/synthesize", methods=["POST"])
+def api_title_lab_synthesize():
+    """1-click Hybrid Synthesis combining the best hooks across all raced LLMs."""
+    data = request.json or {}
+    race_id = (data.get("race_id") or "").strip()
+    topic = (data.get("topic") or "").strip()
+    ticker = (data.get("ticker") or "").strip()
+    contenders = data.get("contenders") or []
+
+    try:
+        syn = tlab.synthesize_best_hybrid_titles(topic=topic, ticker=ticker, contenders=contenders)
+    except Exception as e:
+        return jsonify({"error": str(e)}), 400
+
+    if race_id:
+        with with_db() as conn:
+            conn.execute("UPDATE title_races SET synthesis_json = ? WHERE id = ?", (json.dumps(syn), race_id))
+            conn.commit()
+
+    return jsonify({"ok": True, "synthesis": syn})
+
+
+@app.route("/api/title-lab/pick-winner", methods=["POST"])
+def api_title_lab_pick_winner():
+    """Record winning contender/title (updating Win-Rate Scoreboard) + optionally apply straight into Producer Step 4."""
+    data = request.json or {}
+    race_id = (data.get("race_id") or "").strip()
+    contender = (data.get("contender") or "hybrid").strip().lower()
+    title = (data.get("title") or "").strip()
+    thumbnail_hook = (data.get("thumbnail_hook") or "").strip()
+    mechanism = (data.get("mechanism") or "Title Lab Winner").strip()
+    project_id = (data.get("project_id") or "").strip()
+    copy_clip = bool(data.get("copy", False))
+
+    if not title:
+        return jsonify({"error": "No title selected"}), 400
+
+    if copy_clip:
+        prod.copy_to_clipboard(title)
+
+    with with_db() as conn:
+        if race_id:
+            conn.execute(
+                "UPDATE title_races SET winner_contender = ?, winner_title = ?, winner_hook = ? WHERE id = ?",
+                (contender, title, thumbnail_hook, race_id),
+            )
+            conn.commit()
+        leaderboard = _title_lab_leaderboard(conn)
+        recent = _title_lab_recent_races(conn, limit=14)
+
+    updated_project = None
+    if project_id:
+        proj = prod.get_project(project_id)
+        if proj:
+            pkg = dict(proj.get("packaging") or {})
+            titles_list = list(pkg.get("titles") or [])
+            # Put winner at top (or select existing match) and mark recommended
+            existing_idx = next((i for i, t in enumerate(titles_list) if (t.get("title") or "").strip().lower() == title.lower()), -1)
+            if existing_idx >= 0:
+                pkg["selected_title_idx"] = existing_idx
+            else:
+                new_entry = {
+                    "title": title,
+                    "thumbnail_hook": thumbnail_hook or (titles_list[0].get("thumbnail_hook", "") if titles_list else ""),
+                    "mechanism": f"{mechanism} · via {contender.upper()}",
+                    "recommended": True,
+                }
+                titles_list.insert(0, new_entry)
+                pkg["titles"] = titles_list
+                pkg["selected_title_idx"] = 0
+            _producer_update(project_id, packaging_json=json.dumps(pkg), title=title)
+            updated_project = prod.get_project(project_id)
+
+    return jsonify({
+        "ok": True,
+        "leaderboard": leaderboard,
+        "recent_races": recent,
+        "project": updated_project,
+    })
+
+
+@app.route("/api/title-lab/keys", methods=["POST"])
+def api_title_lab_save_keys():
+    """Save optional OpenAI / Anthropic / Gemini API keys for Title Lab contenders."""
+    data = request.json or {}
+    cfg = load_config()
+    for field in ("title_lab_gemini_api_key", "title_lab_anthropic_api_key", "title_lab_openai_api_key"):
+        if field in data:
+            val = (data.get(field) or "").strip()
+            cfg[field] = val
+    for field in ("title_lab_gemini_model", "title_lab_claude_model", "title_lab_openai_model"):
+        if field in data and (data.get(field) or "").strip():
+            cfg[field] = (data.get(field) or "").strip()
+    save_config(cfg)
+    return jsonify({
+        "ok": True,
+        "contenders": tlab.get_contender_statuses(),
+        "keys_set": {
+            "gemini": bool(tlab._get_provider_keys(cfg)["gemini"]),
+            "claude": bool(tlab._get_provider_keys(cfg)["claude"]),
+            "openai": bool(tlab._get_provider_keys(cfg)["openai"]),
+        },
+    })
+
+
+@app.route("/api/title-lab/open-cli-login", methods=["POST"])
+def api_title_lab_open_cli_login():
+    """Launch macOS Terminal directly into `claude login` or Codex install+login so paid subscriptions work at $0 API."""
+    data = request.json or {}
+    action = (data.get("action") or "").strip()
+    if action == "claude_login":
+        shell_cmd = "/Users/Tevis_1/.local/bin/claude login"
+    elif action == "codex_login":
+        shell_cmd = "codex login"
+    elif action == "openai_setup":
+        shell_cmd = "npm install -g @openai/codex && codex login"
+    else:
+        return jsonify({"error": "Unknown CLI action"}), 400
+    try:
+        osa = f'tell application "Terminal"\nactivate\ndo script "{shell_cmd}"\nend tell'
+        subprocess.Popen(["osascript", "-e", osa])
+        return jsonify({"ok": True, "command": shell_cmd})
     except Exception as e:
         return jsonify({"error": str(e)}), 500
 

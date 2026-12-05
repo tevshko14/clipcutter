@@ -102,6 +102,7 @@ export function CommandPalette({
               <Command.Group heading="Navigation" className="mt-1 [&_[cmdk-group-heading]]:px-2.5 [&_[cmdk-group-heading]]:py-1.5 [&_[cmdk-group-heading]]:text-[11px] [&_[cmdk-group-heading]]:font-medium [&_[cmdk-group-heading]]:text-[var(--ink-muted)]">
                 <CmdItem icon={Calendar} onSelect={() => run(() => onNavigate('planner'))}>Channel Planner</CmdItem>
                 <CmdItem icon={Clapperboard} onSelect={() => run(() => onNavigate('producer'))}>Producer Studio</CmdItem>
+                <CmdItem icon={Sparkles} onSelect={() => run(() => onNavigate('titlelab'))}>Title Lab (Multi-LLM Arena)</CmdItem>
                 <CmdItem icon={Scissors} onSelect={() => run(() => onNavigate('roughcut'))}>Rough Cut Studio</CmdItem>
                 <CmdItem icon={Radio} onSelect={() => run(() => onNavigate('live'))}>Live Show</CmdItem>
                 <CmdItem icon={Film} onSelect={() => run(() => onNavigate('clips'))}>Clips</CmdItem>

@@ -1,0 +1,1253 @@
+"""ClipCutter Title Lab — Analytics-Backed Multi-LLM YouTube Title Generator & Arena.
+
+Feeds Tevis's real YouTube channel analytics (`youtube_analytics_latest.csv`,
+`Channel_Analytics_Playbook_2026Q4.md`, `Monthly_Scorecard_LATEST.md`, and
+`Tevis_Voice_Style.md`) into parallel LLM contenders:
+  1. Gemini / Neon  — Gemini REST API (`gemini-3.5-flash` / `gemini-pro-latest`) or `agy` CLI ($0 extra API)
+  2. Claude         — Anthropic API (`claude-sonnet-4-5`) or local `claude` CLI ($0 extra API w/ paid Claude)
+  3. ChatGPT/OpenAI — OpenAI API (`gpt-4.1`) or local `codex` CLI ($0 extra API w/ paid ChatGPT)
+
+Every title (generated, synthesized, or pasted/edited) is scored 0-100 against the
+channel's proven Playbook rules (5-Tier Ticker vs. Macro Wrapper strategy, declarative
+open-loop vs. passive questions, 2-3 ALL-CAPS emphasis words, winning mechanisms,
+anti-cheerleading filter, and mobile truncation length).
+"""
+
+from __future__ import annotations
+
+import csv
+import json
+import os
+import re
+import shutil
+import subprocess
+import tempfile
+import time
+import urllib.error
+import urllib.request
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime
+from pathlib import Path
+from statistics import mean, median
+from typing import Any, Dict, List, Optional, Tuple
+
+from cc_config import load_config
+from cc_log import log
+
+# ---------- Channel Analytics Taxonomy (Synced with Channel_Analytics_Playbook_2026Q4.md) ----------
+
+VIEW_SHIFT_DATE = datetime(2026, 8, 27)
+
+TIER1_CORE = {"SOFI", "BMNR", "NBIS"}
+TIER2_VALIDATION = {"MU", "ONDS", "RKLB", "NOW", "TTWO"}
+TIER3_WRAPPERS = {"5 STOCKS", "MY BUYS", "MACRO NEWS", "MACRO", "PORTFOLIO", "OTHER"}
+TIER4_CONDITIONAL = {"NVDA", "AMZN", "MSFT", "SPCX", "CRWV", "TSLA", "AAPL", "GOOGL", "GOOG"}
+TIER5_COLD = {"META", "RDDT", "AEHR", "AVGO", "VST", "UBER", "APP", "ANT", "10K CHALLENGE"}
+
+TICKER_ALIASES: Dict[str, List[str]] = {
+    "SOFI": ["sofi", "sofi technologies"],
+    "BMNR": ["bmnr", "bitmine", "bitmine immersion", "tom lee"],
+    "NBIS": ["nbis", "nebius"],
+    "MU": ["mu", "micron"],
+    "ONDS": ["onds", "ondas"],
+    "RKLB": ["rklb", "rocket lab", "rocketlab"],
+    "NOW": ["now", "servicenow"],
+    "TTWO": ["ttwo", "take-two", "take two", "gta 6", "gta"],
+    "NVDA": ["nvda", "nvidia", "jensen"],
+    "AMZN": ["amzn", "amazon"],
+    "MSFT": ["msft", "microsoft"],
+    "SPCX": ["spcx", "spacex"],
+    "CRWV": ["crwv", "coreweave"],
+    "TSLA": ["tsla", "tesla"],
+    "META": ["meta", "facebook", "zuckerberg"],
+    "RDDT": ["rddt", "reddit"],
+    "AVGO": ["avgo", "broadcom"],
+    "AEHR": ["aehr"],
+    "VST": ["vst", "vistra"],
+    "UBER": ["uber"],
+    "APP": ["app", "applovin"],
+    "ANT": ["ant", "anthropic"],
+    "PLTR": ["pltr", "palantir"],
+    "HOOD": ["hood", "robinhood"],
+    "IREN": ["iren"],
+    "GOOGL": ["googl", "google", "alphabet"],
+    "AAPL": ["aapl", "apple"],
+    "AMD": ["amd"],
+    "SMCI": ["smci", "super micro", "supermicro"],
+}
+
+# Words that look uppercase in titles but are tickers / finance acronyms rather than CAPS emphasis words
+_ACRONYM_SKIP = {
+    "AI", "CEO", "CFO", "COO", "CTO", "SEC", "IPO", "EPS", "GDP", "CPI", "FED",
+    "ETF", "USA", "USD", "YOY", "QOQ", "FCF", "ROI", "ROE", "GAAP", "WSJ", "CNBC",
+    "GPU", "CPU", "LLM", "API", "AWS", "GCP", "ARR", "YTD", "ATH", "GTA", "US", "UK",
+    "Q1", "Q2", "Q3", "Q4", "FY", "FY25", "FY26", "FY27", "10K", "10Q", "8K",
+    "NVDA", "NBIS", "SOFI", "BMNR", "ONDS", "RKLB", "TTWO", "AMZN", "MSFT", "TSLA",
+    "META", "RDDT", "AVGO", "AEHR", "UBER", "SPCX", "CRWV", "PLTR", "HOOD", "IREN",
+    "GOOGL", "AAPL", "AMD", "SMCI", "MU", "VST", "APP", "ANT", "NOW", "BTC", "ETH",
+}
+
+_PASSIVE_QUESTION_RE = re.compile(
+    r"\b(?:should you buy|time to buy|is it time to buy|worth buying|buy or sell|buy or wait|is .+ a buy)\b",
+    re.I,
+)
+_CHEERLEADING_RE = re.compile(
+    r"\b(?:is back|fires back|to the moon|easy \d+x|price target|must buy now|guaranteed|going parabolic|crushing bears)\b",
+    re.I,
+)
+_URGENCY_RE = re.compile(
+    r"\b(?:watch before|watch for this|before (?:monday|tuesday|wednesday|thursday|friday|earnings|dec|jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|\d)|deadline|countdown|this week|this date|in \d+ days|urgent|right now)\b",
+    re.I,
+)
+_SKIN_RE = re.compile(
+    r"(?:\$\d+[kKmMbB]|\b(?:i bought|i just bought|i sold|what i bought|what i sold|i'm buying|i'm doubling down|my portfolio|my biggest|i'm selling|all in)\b)",
+    re.I,
+)
+_TENSION_RE = re.compile(
+    r"\b(?:collapsed|crash|crashed|warning|catch|not adding up|complicated|problem|debt|cancels|delayed|blew up|pivots|short|trap|mispriced|overlooked|risk|hidden|real reason|insane discounts|wrong|pain|selling|danger|red flag|brutal)\b",
+    re.I,
+)
+_EXCLUSIVE_RE = re.compile(
+    r"\b(?:exclusive|i asked|told me|ceo reveals|interview)\b",
+    re.I,
+)
+_MACRO_WRAPPER_RE = re.compile(
+    r"\b(?:these stocks|this stock|my buys|what i sold|what i bought|insane discounts|5 stocks|3 stocks|ai stocks|the market|wall street|billionaire|selling end|big ai trade|my portfolio|biggest opportunity)\b",
+    re.I,
+)
+
+
+TITLE_GEN_SCHEMA: Dict[str, Any] = {
+    "type": "object",
+    "properties": {
+        "strategy_note": {"type": "string"},
+        "titles": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "title": {"type": "string"},
+                    "thumbnail_hook": {"type": "string"},
+                    "angle_type": {"type": "string"},
+                    "mechanism": {"type": "string"},
+                    "why_tevis": {"type": "string"},
+                },
+                "required": ["title", "thumbnail_hook", "angle_type", "mechanism", "why_tevis"],
+            },
+        },
+    },
+    "required": ["strategy_note", "titles"],
+}
+
+SYNTHESIS_SCHEMA: Dict[str, Any] = {
+    "type": "object",
+    "properties": {
+        "verdict_summary": {"type": "string"},
+        "winners": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "title": {"type": "string"},
+                    "thumbnail_hook": {"type": "string"},
+                    "angle_type": {"type": "string"},
+                    "mechanism": {"type": "string"},
+                    "inspired_by": {"type": "string"},
+                    "why_winner": {"type": "string"},
+                },
+                "required": ["title", "thumbnail_hook", "angle_type", "mechanism", "inspired_by", "why_winner"],
+            },
+        },
+    },
+    "required": ["verdict_summary", "winners"],
+}
+
+
+# ---------- File & Analytics Helpers ----------
+
+def _neon_dir() -> Path:
+    cfg = load_config()
+    p = Path(cfg.get("neon_project_dir") or "/Users/Tevis_1/Claude Projects/NeonProject")
+    return p
+
+
+def _parse_int(s: str) -> int:
+    clean = re.sub(r"[^0-9.\-]", "", str(s or ""))
+    try:
+        return int(round(float(clean)))
+    except ValueError:
+        return 0
+
+
+def _parse_float(s: str) -> float:
+    clean = re.sub(r"[^0-9.\-]", "", str(s or ""))
+    try:
+        return float(clean)
+    except ValueError:
+        return 0.0
+
+
+def _parse_yt_date(s: str) -> Optional[datetime]:
+    raw = (s or "").strip().strip('"')
+    for fmt in ("%b %d, %Y", "%Y-%m-%d", "%m/%d/%Y"):
+        try:
+            return datetime.strptime(raw, fmt)
+        except ValueError:
+            continue
+    return None
+
+
+def classify_ticker_strategy(ticker: str) -> Dict[str, Any]:
+    """Return the exact 5-Tier Playbook strategy (Ticker-in-Title vs. Macro/Portfolio Wrapper)."""
+    tk = re.sub(r"[^A-Za-z0-9 \-]", "", (ticker or "").strip().upper())
+    if not tk or tk in TIER3_WRAPPERS:
+        return {
+            "ticker": tk or "MACRO",
+            "tier": "Tier 3 · Macro / Portfolio Wrapper",
+            "strategy_code": "macro_wrapper",
+            "headline_rule": "Broad Macro / Portfolio Frame (No Solo Ticker Required)",
+            "guidance": (
+                "Lead with broad investor stakes, calendar urgency, or personal buys/sells "
+                "(e.g. 'WHEN WILL THE SELLING END... (Watch For THIS Date)' or "
+                "'These Stocks Are Trading at INSANE Discounts')."
+            ),
+            "include_ticker_recommended": False,
+        }
+    if tk in TIER1_CORE:
+        return {
+            "ticker": tk,
+            "tier": "Tier 1 · Core Anchor",
+            "strategy_code": "solo_ticker",
+            "headline_rule": f"PUT {tk} / Company Name Front-and-Center",
+            "guidance": (
+                f"{tk} is a Tier-1 Core Anchor (18k–31k avg views, ~7% CTR). Your subscribers click "
+                f"immediately when {tk} or its company name is clearly visible in the title—pair it with "
+                "declarative tension, an open loop, or a date trigger."
+            ),
+            "include_ticker_recommended": True,
+        }
+    if tk in TIER2_VALIDATION:
+        return {
+            "ticker": tk,
+            "tier": "Tier 2 · Validation Cohort",
+            "strategy_code": "solo_ticker_catalyst",
+            "headline_rule": f"Include {tk} + Strong Catalyst / Tension Hook",
+            "guidance": (
+                f"{tk} is in Tier-2 Validation (~13k–17k avg views, high sub conversion). Include the "
+                f"company name or ({tk} Stock) parenthetical paired with a sharp catalyst, deadline, "
+                "or asymmetric tension—never a passive 'Should You Buy?' question."
+            ),
+            "include_ticker_recommended": True,
+        }
+    if tk in TIER4_CONDITIONAL:
+        return {
+            "ticker": tk,
+            "tier": "Tier 4 · Conditional Mega-Cap",
+            "strategy_code": "conditional_megacap",
+            "headline_rule": f"Only Solo {tk} w/ Personal $XXK Stake or Systemic Threat — Else Wrap Macro",
+            "guidance": (
+                f"{tk} is a crowded Mega-Cap/AI-Adjacent name. Solo titles work ONLY with (a) personal "
+                "skin-in-the-game ($XXK buy/sell) OR (b) systemic threat / debt / deal risk / warning sign. "
+                "Include BOTH a high-tension ticker title AND 1–2 broader Macro/AI-market wrapper titles!"
+            ),
+            "include_ticker_recommended": "conditional",
+        }
+    if tk in TIER5_COLD:
+        return {
+            "ticker": tk,
+            "tier": "Tier 5 · Cold / Wrapper-Only",
+            "strategy_code": "hide_ticker_wrapper",
+            "headline_rule": f"HIDE {tk} → Use Broad Macro / Portfolio / Blind Curiosity Wrapper (~3× CTR Lift)",
+            "guidance": (
+                f"Channel analytics prove {tk} flops solo (<5k–7k avg views, <4.5% CTR), while blind "
+                "Portfolio / 'Insane Discounts' / 'What I Bought' / Macro wrappers lift CTR & views ~3× "
+                "(e.g. META jumped from 4.6k solo to 13.8k & 15.6% CTR wrapped). Default 4 of 5 titles "
+                "to Macro/Portfolio wrappers (keeping the ticker for the thumbnail or 1 optional fallback)."
+            ),
+            "include_ticker_recommended": False,
+        }
+    return {
+        "ticker": tk,
+        "tier": "Exploratory Lab · New / Untested Ticker",
+        "strategy_code": "exploratory_hybrid",
+        "headline_rule": f"Test {tk} w/ High-Tension Hook + Provide Macro/Curiosity Wrapper Option",
+        "guidance": (
+            f"{tk} is an Exploratory Lab ticker. Give Tevis a mix of strong declarative tension titles "
+            f"naming {tk} AND 2 broader curiosity/macro-wrapper titles so weak ticker awareness doesn't "
+            "drag CTR."
+        ),
+        "include_ticker_recommended": "conditional",
+    }
+
+
+def load_title_analytics_context(ticker: str = "", topic: str = "") -> Dict[str, Any]:
+    """Load real channel CSV benchmarks, ticker history, top winners, flops, and Playbook strategy."""
+    nd = _neon_dir()
+    csv_path = nd / "Production" / "_Analytics" / "youtube_analytics_latest.csv"
+    playbook_path = nd / "brand_engine" / "Channel_Analytics_Playbook_2026Q4.md"
+    scorecard_path = nd / "Production" / "_Analytics" / "Monthly_Scorecard_LATEST.md"
+    voice_path = nd / "brand_engine" / "Tevis_Voice_Style.md"
+
+    tk_clean = re.sub(r"[^A-Za-z0-9 \-]", "", (ticker or "").strip().upper())
+    # Auto-detect ticker from topic if ticker box was left empty
+    if not tk_clean and topic:
+        low_t = topic.lower()
+        for sym, aliases in TICKER_ALIASES.items():
+            if any(re.search(rf"\b{re.escape(a)}\b", low_t) for a in aliases):
+                tk_clean = sym
+                break
+
+    tier_info = classify_ticker_strategy(tk_clean)
+
+    rows_post: List[Dict[str, Any]] = []
+    rows_all: List[Dict[str, Any]] = []
+    csv_found = csv_path.is_file()
+    if csv_found:
+        try:
+            with open(csv_path, "r", encoding="utf-8-sig", newline="") as f:
+                for r in csv.DictReader(f):
+                    if (r.get("Type") or "").strip().lower() != "video":
+                        continue
+                    title = (r.get("Video title") or "").strip()
+                    if not title:
+                        continue
+                    dt = _parse_yt_date(r.get("Video publish date") or "")
+                    views = _parse_int(r.get("Views") or "0")
+                    ctr = _parse_float(r.get("Impressions CTR (%)") or "0")
+                    subs = _parse_int(r.get("Subscribers") or "0")
+                    dur_m = _parse_float(r.get("Duration (mins)") or "0")
+                    r_tk = (r.get("Ticker") or "").strip().upper()
+                    rec = {
+                        "title": title,
+                        "ticker": r_tk,
+                        "date": (r.get("Video publish date") or "").strip(),
+                        "dt": dt,
+                        "views": views,
+                        "ctr": round(ctr, 2),
+                        "subs": subs,
+                        "subs_per_1k": round((subs * 1000.0 / views), 2) if views > 0 else 0.0,
+                        "duration_min": round(dur_m, 1),
+                    }
+                    rows_all.append(rec)
+                    if dt and dt >= VIEW_SHIFT_DATE:
+                        rows_post.append(rec)
+        except Exception as e:
+            log.warning("Title Lab CSV read error: %s", e)
+
+    # Benchmarks (post-Aug-27 comparable era)
+    post_views = sorted(r["views"] for r in rows_post if r["views"] > 0)
+    post_ctrs = sorted(r["ctr"] for r in rows_post if r["ctr"] > 0)
+    benchmarks = {
+        "total_videos_analyzed": len(rows_all),
+        "post_shift_videos": len(rows_post),
+        "median_views": int(median(post_views)) if post_views else 12500,
+        "p75_views": int(post_views[int(len(post_views) * 0.75)]) if post_views else 18300,
+        "median_ctr": round(median(post_ctrs), 2) if post_ctrs else 6.36,
+        "csv_loaded": csv_found,
+        "csv_path": str(csv_path),
+    }
+
+    # Top post-Aug-27 winning titles (exclude tiny <500 view outliers)
+    winners_sorted = sorted(rows_post, key=lambda r: r["views"], reverse=True)
+    top_winners = [
+        {k: v for k, v in r.items() if k != "dt"}
+        for r in winners_sorted[:14]
+    ]
+    flops_sorted = sorted([r for r in rows_post if r["views"] > 500], key=lambda r: r["views"])
+    bottom_flops = [
+        {k: v for k, v in r.items() if k != "dt"}
+        for r in flops_sorted[:7]
+    ]
+
+    # Exact historical stats & past titles for this specific ticker
+    ticker_rows_post = [r for r in rows_post if tk_clean and (r["ticker"] == tk_clean or tk_clean in r["title"].upper())]
+    ticker_rows_all = [r for r in rows_all if tk_clean and (r["ticker"] == tk_clean or tk_clean in r["title"].upper())]
+    use_tk_rows = ticker_rows_post if ticker_rows_post else ticker_rows_all[:10]
+    ticker_history: Dict[str, Any] = {
+        "ticker": tk_clean,
+        "post_shift_count": len(ticker_rows_post),
+        "all_time_count": len(ticker_rows_all),
+        "avg_views": int(round(mean([r["views"] for r in use_tk_rows]))) if use_tk_rows else 0,
+        "avg_ctr": round(mean([r["ctr"] for r in use_tk_rows if r["ctr"] > 0]), 2) if any(r["ctr"] > 0 for r in use_tk_rows) else 0.0,
+        "avg_subs_per_1k": round(mean([r["subs_per_1k"] for r in use_tk_rows]), 2) if use_tk_rows else 0.0,
+        "top_titles": [
+            {k: v for k, v in r.items() if k != "dt"}
+            for r in sorted(use_tk_rows, key=lambda r: r["views"], reverse=True)[:6]
+        ],
+    }
+
+    playbook_excerpt = ""
+    if playbook_path.is_file():
+        try:
+            playbook_excerpt = playbook_path.read_text(encoding="utf-8")[:4200]
+        except Exception:
+            pass
+
+    voice_excerpt = ""
+    if voice_path.is_file():
+        try:
+            voice_excerpt = voice_path.read_text(encoding="utf-8")[:1600]
+        except Exception:
+            pass
+
+    return {
+        "ticker": tk_clean,
+        "tier_info": tier_info,
+        "benchmarks": benchmarks,
+        "ticker_history": ticker_history,
+        "top_winners": top_winners,
+        "bottom_flops": bottom_flops,
+        "playbook_loaded": bool(playbook_excerpt),
+        "scorecard_loaded": scorecard_path.is_file(),
+        "voice_loaded": bool(voice_excerpt),
+        "playbook_excerpt": playbook_excerpt,
+        "voice_excerpt": voice_excerpt,
+    }
+
+
+# ---------- Deterministic Playbook Rule Scorer (0-100) ----------
+
+def _title_mentions_ticker(title: str, ticker: str) -> bool:
+    tk = (ticker or "").strip().upper()
+    if not tk or tk in TIER3_WRAPPERS:
+        return False
+    low = (title or "").lower()
+    if re.search(rf"\b{re.escape(tk.lower())}\b", low):
+        return True
+    for alias in TICKER_ALIASES.get(tk, []):
+        if re.search(rf"\b{re.escape(alias)}\b", low):
+            return True
+    return False
+
+
+def _count_emphasis_caps(title: str, ticker: str = "") -> List[str]:
+    tk = (ticker or "").strip().upper()
+    words = re.findall(r"\b[A-Z]{2,}\b", title or "")
+    out = []
+    for w in words:
+        if w == tk or w in _ACRONYM_SKIP:
+            continue
+        if len(w) >= 3 or w in ("NO", "UP"):
+            out.append(w)
+    return out
+
+
+def score_title_against_playbook(
+    title: str,
+    ticker: str = "",
+    tier_info: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
+    """Score any candidate YouTube title 0-100 against Tevis's real channel analytics playbook."""
+    t = (title or "").strip()
+    if not t:
+        return {"score": 0, "grade": "D", "caps_words": [], "char_len": 0, "checks": []}
+
+    ti = tier_info or classify_ticker_strategy(ticker)
+    tk = ti.get("ticker") or (ticker or "").strip().upper()
+    code = ti.get("strategy_code", "exploratory_hybrid")
+
+    score = 68
+    checks: List[Dict[str, str]] = []
+
+    # 1. Ticker vs. Macro Strategy Alignment
+    has_tk = _title_mentions_ticker(t, tk)
+    has_macro = bool(_MACRO_WRAPPER_RE.search(t))
+    has_skin = bool(_SKIN_RE.search(t))
+    has_tension = bool(_TENSION_RE.search(t))
+
+    if code in ("solo_ticker", "solo_ticker_catalyst"):
+        if has_tk:
+            score += 10
+            checks.append({"label": f"Ticker Visible ({tk})", "status": "pass", "detail": f"Core/Validation ticker {tk} named cleanly"})
+        else:
+            score -= 10
+            checks.append({"label": f"Missing {tk} Name", "status": "warn", "detail": f"{ti['tier']} performs stronger with {tk} visible"})
+    elif code == "hide_ticker_wrapper":
+        if not has_tk:
+            score += 12
+            checks.append({"label": "Wrapper Strategy (~3× Lift)", "status": "pass", "detail": f"Smartly wraps cold ticker {tk} into broader curiosity/macro frame"})
+        else:
+            score -= 18
+            checks.append({"label": f"Cold Ticker Exposed ({tk})", "status": "fail", "detail": f"Analytics show {tk} drags CTR solo — wrap into Portfolio/Macro"})
+    elif code == "conditional_megacap":
+        if not has_tk and has_macro:
+            score += 10
+            checks.append({"label": "Macro Wrapper Fit", "status": "pass", "detail": f"Wraps mega-cap {tk} into broad market curiosity"})
+        elif has_tk and (has_skin or has_tension):
+            score += 10
+            checks.append({"label": "Mega-Cap Gate Passed", "status": "pass", "detail": f"Solo {tk} backed by personal stake or systemic threat"})
+        elif has_tk:
+            score -= 8
+            checks.append({"label": "Mega-Cap Gate Weak", "status": "warn", "detail": f"Solo {tk} needs personal $XXK stake or systemic threat to beat crowded feed"})
+    else:  # macro_wrapper or exploratory
+        if has_macro or has_tk:
+            score += 6
+            checks.append({"label": "Clear Frame", "status": "pass", "detail": "Matches channel topic positioning"})
+
+    # 2. Declarative Open-Loop vs. Passive Question
+    if _PASSIVE_QUESTION_RE.search(t):
+        score -= 22
+        checks.append({"label": "Passive 'Buy?' Question (-41%)", "status": "fail", "detail": "Playbook bans 'Should You Buy / Time To Buy?' questions"})
+    elif "?" in t:
+        # Hybrid declarative-lead + ?! (like Tevis's 22.6k NBIS hit: "Nebius Stock Just COLLAPSED... Did We MISS Something?!")
+        has_decl_lead = ("..." in t or "…" in t or ":" in t or "!" in t) and has_tension
+        if has_decl_lead:
+            score += 2
+            checks.append({"label": "Tension Hybrid Loop", "status": "pass", "detail": "Declarative tension lead softens '?' drag"})
+        else:
+            score -= 12
+            checks.append({"label": "Question Drag (-35%)", "status": "warn", "detail": "Pure '?' titles trail declarative open loops by 35.5%"})
+    else:
+        score += 10
+        checks.append({"label": "Declarative Loop (+60%)", "status": "pass", "detail": "Declarative framing outperforms '?' titles +59.6%"})
+
+    # 3. 2–3 Punchy ALL-CAPS Words (+37% lift vs 0-1, +52% vs 4+)
+    caps = _count_emphasis_caps(t, tk)
+    n_caps = len(caps)
+    if 2 <= n_caps <= 3:
+        score += 10
+        checks.append({"label": f"{n_caps} CAPS Words (+37%)", "status": "pass", "detail": f"Emphasis: {', '.join(caps)}"})
+    elif n_caps == 1:
+        score += 2
+        checks.append({"label": "1 CAPS Word", "status": "warn", "detail": f"Sweet spot is 2–3 ALL-CAPS words (currently: {caps[0]})"})
+    elif n_caps == 0:
+        score -= 6
+        checks.append({"label": "0 CAPS Emphasis", "status": "warn", "detail": "Add 2–3 strategic ALL-CAPS words for feed pop (+37%)"})
+    else:
+        score -= 12
+        checks.append({"label": f"{n_caps} CAPS Words (Too Many)", "status": "fail", "detail": "4+ ALL-CAPS words underperform by -52% — trim to 2–3"})
+
+    # 4. Winning Mechanisms
+    mechs: List[str] = []
+    if _EXCLUSIVE_RE.search(t):
+        mechs.append("Exclusive (+215%)")
+    if _URGENCY_RE.search(t):
+        mechs.append("Urgency/Date (+47%)")
+    if has_skin:
+        mechs.append("Skin-in-Game (8%+ CTR)")
+    if has_tension:
+        mechs.append("Tension/Threat")
+    if re.search(r"\([^)]{2,28}\)", t):
+        mechs.append("Parenthetical (+5%)")
+
+    if mechs:
+        score += min(12, 5 + 3 * len(mechs))
+        checks.append({"label": " + ".join(mechs[:2]), "status": "pass", "detail": "Uses proven high-CTR channel mechanisms"})
+    else:
+        score -= 6
+        checks.append({"label": "Low Hook Mechanism", "status": "warn", "detail": "Add urgency date, personal stake, or asymmetric tension"})
+
+    # 5. Anti-Cheerleading Filter
+    if _CHEERLEADING_RE.search(t):
+        score -= 18
+        checks.append({"label": "Bull Hype Drag (-27.5%)", "status": "fail", "detail": "Flip pure cheerleading into mispricing or personal capital"})
+
+    # 6. Mobile Feed Length (38–68 chars sweet spot)
+    clen = len(t)
+    if 36 <= clen <= 68:
+        score += 4
+        checks.append({"label": f"{clen} chars (Mobile OK)", "status": "pass", "detail": "Zero truncation on YouTube mobile feed"})
+    elif 69 <= clen <= 82:
+        score -= 3
+        checks.append({"label": f"{clen} chars (Slightly Long)", "status": "warn", "detail": "Aim <=68 chars so tail isn't cut off on mobile"})
+    else:
+        score -= 10
+        checks.append({"label": f"{clen} chars (Length Risk)", "status": "fail", "detail": "Ideal title length is 38–68 characters"})
+
+    score = max(15, min(100, int(round(score))))
+    grade = "S" if score >= 90 else "A" if score >= 82 else "B" if score >= 72 else "C" if score >= 60 else "D"
+    return {
+        "score": score,
+        "grade": grade,
+        "caps_words": caps,
+        "char_len": clen,
+        "mechanisms": mechs,
+        "checks": checks,
+    }
+
+
+# ---------- Analytics-Fed Prompt Builder ----------
+
+def build_title_race_prompt(
+    topic: str,
+    ticker: str = "",
+    script_excerpt: str = "",
+    angle_hint: str = "",
+    analytics_ctx: Optional[Dict[str, Any]] = None,
+    count: int = 5,
+) -> str:
+    """Build the unified analytics-fed prompt sent identically to every LLM contender."""
+    ctx = analytics_ctx or load_title_analytics_context(ticker=ticker, topic=topic)
+    ti = ctx["tier_info"]
+    bm = ctx["benchmarks"]
+    th = ctx["ticker_history"]
+
+    winners_lines = "\n".join(
+        f"  - \"{r['title']}\" ({r['ticker']} · {r['views']:,} views · {r['ctr']:.2f}% CTR)"
+        for r in (ctx.get("top_winners") or [])[:10]
+    )
+    flops_lines = "\n".join(
+        f"  - \"{r['title']}\" ({r['ticker']} · {r['views']:,} views · {r['ctr']:.2f}% CTR)"
+        for r in (ctx.get("bottom_flops") or [])[:5]
+    )
+    tk_lines = ""
+    if th.get("top_titles"):
+        tk_lines = (
+            f"\nPAST CHANNEL PERFORMANCE FOR {th['ticker']} ({th['all_time_count']} videos, "
+            f"avg {th['avg_views']:,} views, {th['avg_ctr']:.2f}% CTR, {th['avg_subs_per_1k']:.2f} subs/1k):\n"
+            + "\n".join(
+                f"  - \"{r['title']}\" ({r['views']:,} views · {r['ctr']:.2f}% CTR)"
+                for r in th["top_titles"][:5]
+            )
+        )
+
+    script_block = ""
+    if (script_excerpt or "").strip():
+        script_block = f"\nVIDEO SCRIPT / TRANSCRIPT EXCERPT:\n{script_excerpt.strip()[:3200]}\n"
+
+    angle_block = f"\nEXTRA CREATIVE DIRECTION FROM TEVIS:\n{angle_hint.strip()}\n" if (angle_hint or "").strip() else ""
+
+    return f"""You are the Head YouTube Packaging Strategist for "Fundamentals of Investing" (hosted by Tevis, @FunOfInvesting — a grounded, institutional-yet-conversational stock & AI investing channel).
+
+Generate {count} distinct, high-CTR YouTube titles that sound 100% like TEVIS (never generic bro-clickbait, never stiff AI essays) and strictly obey our real YouTube Analytics Playbook below.
+
+VIDEO BRIEF:
+- Primary Ticker / Category: {ti['ticker']}
+- Topic / Working Idea: {(topic or '').strip() or ti['ticker']}
+{angle_block}{script_block}
+CHANNEL ANALYTICS TRIAGE (CRITICAL — TICKER vs. MACRO WRAPPER RULE):
+- Detected Tier: {ti['tier']}
+- Mandatory Title Framing Rule: {ti['headline_rule']}
+- Why: {ti['guidance']}
+- Channel Post-Aug-27 Benchmarks: Median {bm['median_views']:,} views · P75 {bm['p75_views']:,} views · Median CTR {bm['median_ctr']}%
+{tk_lines}
+
+PROVEN PACKAGING RULES (BACKED BY 1,164+ CHANNEL UPLOADS):
+1. DECLARATIVE OPEN LOOP (+59.6% lift): Prefer declarative tension with an open loop ("...", "Here's WHY", "But There's a CATCH", "(Watch For THIS Date)") over passive questions. NEVER write "Should You Buy?", "Time To Buy?", or "Worth Buying?" (-41% drag).
+2. 2–3 PUNCHY ALL-CAPS WORDS (+37% lift vs 0-1, +52% vs 4+): Excluding ticker symbols/acronyms (AI, CEO, NVDA), capitalize exactly 2–3 high-impact emotional/tension words per title. Never 4+.
+3. USE >=1 WINNING MECHANISM:
+   - Urgency / Calendar Trigger (+47% lift): "(Watch Before Tuesday)", "(Watch For THIS Date)", "Before [Catalyst]"
+   - Personal Skin-in-the-Game (8%+ CTR): "I Just Bought $XXK...", "What I SOLD (& BOUGHT)", "I'm DOUBLING DOWN..."
+   - Declarative Tension / Asymmetric Threat: "COLLAPSED (-40%)", "Something is NOT Adding Up", "Growing FAST… But There's a CATCH", "MASSIVE DEBT Problem"
+   - Parenthetical Clarifiers (+5% lift): "(-40%)", "(Watch For THIS Date)", "(ONDS Stock)"
+4. BAN PURE BULLISH CHEERLEADING (-27.5% drag): Never write "X IS BACK", "CEO Fires BACK", or "Why X Got a $399 Price Target". Flip bullish theses into contrarian mispricing, hidden risk/reward asymmetry, or personal capital deployment.
+5. MOBILE LENGTH: Target 42–66 characters so the core hook never truncates on phones.
+6. DIVERSE MIX: Give {count} genuinely different angles (including at least 1 Macro/Portfolio wrapper variant when Tier 4/5 or Exploratory, and 1 crisp Ticker-forward variant when Tier 1/2/4). Pair each title with a 2–4 word complementary thumbnail hook that NEVER repeats the exact words of the title.
+
+TEVIS'S REAL TOP-PERFORMING TITLES (MATCH THIS VOICE & CADENCE):
+{winners_lines}
+
+TEVIS'S UNDERPERFORMING TITLES (AVOID THESE PATTERNS):
+{flops_lines}
+
+IMPORTANT: Return ONLY valid JSON matching this exact structure (no markdown fences, no commentary outside JSON):
+{{
+  "strategy_note": "1-sentence explanation of why you chose ticker-forward vs macro wrapper for this video",
+  "titles": [
+    {{
+      "title": "Exact YouTube title (42-66 chars, 2-3 ALL-CAPS words)",
+      "thumbnail_hook": "2-4 WORD HOOK",
+      "angle_type": "ticker_direct | macro_wrapper | personal_stake | urgency_tension | contrarian",
+      "mechanism": "Short tag e.g. Declarative Tension + Parenthetical",
+      "why_tevis": "1-sentence analytics rationale"
+    }}
+  ]
+}}"""
+
+
+# ---------- Contender Detection & Execution (Gemini/Neon, Claude, ChatGPT/OpenAI) ----------
+
+def _find_cli_bin(name: str, extra_candidates: Optional[List[str]] = None) -> Optional[str]:
+    cands = list(extra_candidates or [])
+    cands.extend([
+        str(Path.home() / ".local" / "bin" / name),
+        f"/opt/homebrew/bin/{name}",
+        f"/usr/local/bin/{name}",
+    ])
+    nvm_root = Path.home() / ".nvm" / "versions" / "node"
+    if nvm_root.is_dir():
+        for v in sorted(nvm_root.iterdir(), key=lambda p: p.name, reverse=True):
+            cands.append(str(v / "bin" / name))
+    found = shutil.which(name)
+    if found:
+        cands.insert(0, found)
+    for c in cands:
+        if c and os.path.isfile(c) and os.access(c, os.X_OK):
+            return c
+    return None
+
+
+def _get_provider_keys(cfg: Dict[str, Any]) -> Dict[str, str]:
+    gemini_key = (
+        (cfg.get("title_lab_gemini_api_key") or "").strip()
+        or (cfg.get("motion_director_api_key") or "").strip()
+        or ((cfg.get("llm_editor_api_key") or "").strip() if (cfg.get("llm_editor_provider") or "").lower() == "gemini" else "")
+    )
+    anthropic_key = (
+        (cfg.get("title_lab_anthropic_api_key") or "").strip()
+        or ((cfg.get("motion_director_api_key") or "").strip() if (cfg.get("motion_director_provider") or "").lower() == "anthropic" else "")
+        or ((cfg.get("llm_editor_api_key") or "").strip() if (cfg.get("llm_editor_provider") or "").lower() == "anthropic" else "")
+    )
+    openai_key = (
+        (cfg.get("title_lab_openai_api_key") or "").strip()
+        or ((cfg.get("motion_director_api_key") or "").strip() if (cfg.get("motion_director_provider") or "").lower() == "openai" else "")
+        or ((cfg.get("llm_editor_api_key") or "").strip() if (cfg.get("llm_editor_provider") or "").lower() == "openai" else "")
+    )
+    return {"gemini": gemini_key, "claude": anthropic_key, "openai": openai_key}
+
+
+def get_contender_statuses() -> List[Dict[str, Any]]:
+    """Inspect live readiness for all 3 Title Lab contenders without blocking on slow network calls."""
+    cfg = load_config()
+    keys = _get_provider_keys(cfg)
+    agy_bin = _find_cli_bin("agy", [cfg.get("agy_bin") or ""])
+    claude_bin = _find_cli_bin("claude")
+    codex_bin = _find_cli_bin("codex")
+
+    # 1. Gemini / Neon
+    if keys["gemini"]:
+        gem_status = {"id": "gemini", "name": "Gemini / Neon", "ready": True, "mode": "api", "detail": "Gemini 3.5 Flash API", "badge": "Ready · API"}
+    elif agy_bin:
+        gem_status = {"id": "gemini", "name": "Gemini / Neon", "ready": True, "mode": "cli", "detail": "Antigravity CLI ($0 API)", "badge": "Ready · Neon CLI"}
+    else:
+        gem_status = {"id": "gemini", "name": "Gemini / Neon", "ready": False, "mode": "none", "detail": "Add Gemini key or agy CLI", "badge": "Setup Needed"}
+
+    # 2. Claude
+    if keys["claude"]:
+        cla_status = {"id": "claude", "name": "Claude", "ready": True, "mode": "api", "detail": "Claude Sonnet 4.5 API", "badge": "Ready · API"}
+    elif claude_bin:
+        cla_status = {"id": "claude", "name": "Claude", "ready": True, "mode": "cli", "detail": "Claude Code CLI (Paid Sub · $0 API)", "badge": "CLI Installed"}
+    else:
+        cla_status = {"id": "claude", "name": "Claude", "ready": False, "mode": "none", "detail": "Install Claude CLI or add Anthropic key", "badge": "Setup Needed"}
+
+    # 3. ChatGPT / OpenAI
+    if keys["openai"]:
+        oai_status = {"id": "openai", "name": "ChatGPT / OpenAI", "ready": True, "mode": "api", "detail": "OpenAI GPT-4.1 API", "badge": "Ready · API"}
+    elif codex_bin:
+        oai_status = {"id": "openai", "name": "ChatGPT / OpenAI", "ready": True, "mode": "cli", "detail": "Codex CLI (Paid ChatGPT · $0 API)", "badge": "Ready · Codex CLI"}
+    else:
+        oai_status = {"id": "openai", "name": "ChatGPT / OpenAI", "ready": False, "mode": "none", "detail": "Add OpenAI key, install Codex CLI, or paste from ChatGPT.app", "badge": "Connect / Paste"}
+
+    return [gem_status, cla_status, oai_status]
+
+
+def _extract_json_obj(raw: str) -> Optional[Dict[str, Any]]:
+    txt = (raw or "").strip()
+    if not txt:
+        return None
+    if "```" in txt:
+        m = re.search(r"```(?:json)?\s*(\{[\s\S]*?\})\s*```", txt)
+        if m:
+            txt = m.group(1)
+    try:
+        obj = json.loads(txt)
+        if isinstance(obj, dict):
+            return obj
+    except Exception:
+        pass
+    lo = txt.find("{")
+    hi = txt.rfind("}")
+    if lo >= 0 and hi > lo:
+        try:
+            obj = json.loads(txt[lo : hi + 1])
+            if isinstance(obj, dict):
+                return obj
+        except Exception:
+            pass
+    return None
+
+
+def _call_gemini_json(prompt: str, api_key: str, model: str = "gemini-3.5-flash") -> Tuple[Dict[str, Any], str]:
+    models = [model, "gemini-3.5-flash", "gemini-flash-latest", "gemini-pro-latest"]
+    seen: List[str] = []
+    last_err = "Gemini request failed"
+    for mdl in models:
+        if not mdl or mdl in seen:
+            continue
+        seen.append(mdl)
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{mdl}:generateContent?key={api_key}"
+        gen_cfg: Dict[str, Any] = {
+            "temperature": 0.75,
+            "responseMimeType": "application/json",
+            "maxOutputTokens": 4096,
+        }
+        if "lite" not in mdl.lower():
+            gen_cfg["thinkingConfig"] = {"thinkingBudget": 512 if "pro" in mdl.lower() else 0}
+        body = {"contents": [{"parts": [{"text": prompt}]}], "generationConfig": gen_cfg}
+        req = urllib.request.Request(
+            url, data=json.dumps(body).encode("utf-8"),
+            headers={"Content-Type": "application/json"}, method="POST",
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=45) as resp:
+                data = json.loads(resp.read().decode("utf-8"))
+            parts = (((data.get("candidates") or [{}])[0].get("content") or {}).get("parts")) or []
+            text = "".join(p.get("text", "") for p in parts if not p.get("thought"))
+            parsed = _extract_json_obj(text)
+            if parsed:
+                return parsed, f"Gemini ({mdl})"
+        except urllib.error.HTTPError as e:
+            err_body = e.read().decode("utf-8", errors="replace")[:200]
+            last_err = f"Gemini HTTP {e.code}: {err_body}"
+            if e.code in (401, 403):
+                raise RuntimeError(last_err)
+        except Exception as e:
+            last_err = str(e)
+    raise RuntimeError(last_err)
+
+
+def _call_agy_json(prompt: str, schema: Dict[str, Any], agy_bin: str) -> Tuple[Dict[str, Any], str]:
+    schema_fd, schema_path = tempfile.mkstemp(prefix="cc_tlab_agy_", suffix=".json")
+    try:
+        with os.fdopen(schema_fd, "w", encoding="utf-8") as f:
+            json.dump(schema, f)
+        cmd = [
+            agy_bin,
+            "--output-format", "json",
+            "--json-schema", schema_path,
+            "--mode", "auto",
+            "--dangerously-skip-permissions",
+            f"-p={prompt}",
+        ]
+        res = subprocess.run(cmd, capture_output=True, text=True, timeout=120)
+        if res.returncode != 0:
+            raise RuntimeError((res.stderr or res.stdout or "agy failed")[-240:])
+        parsed = _extract_json_obj(res.stdout)
+        if isinstance(parsed, dict):
+            if "structured_output" in parsed and isinstance(parsed["structured_output"], dict):
+                return parsed["structured_output"], "Antigravity (Neon CLI)"
+            if "result" in parsed and isinstance(parsed["result"], str):
+                inner = _extract_json_obj(parsed["result"])
+                if inner:
+                    return inner, "Antigravity (Neon CLI)"
+            if "titles" in parsed or "winners" in parsed:
+                return parsed, "Antigravity (Neon CLI)"
+        raise RuntimeError("Antigravity CLI did not return valid title JSON")
+    finally:
+        try:
+            os.unlink(schema_path)
+        except OSError:
+            pass
+
+
+def _call_anthropic_api_json(prompt: str, api_key: str, model: str = "claude-sonnet-4-5") -> Tuple[Dict[str, Any], str]:
+    req = urllib.request.Request(
+        "https://api.anthropic.com/v1/messages",
+        data=json.dumps({
+            "model": model,
+            "max_tokens": 4096,
+            "temperature": 0.75,
+            "messages": [{"role": "user", "content": prompt}],
+        }).encode("utf-8"),
+        headers={
+            "Content-Type": "application/json",
+            "x-api-key": api_key,
+            "anthropic-version": "2023-06-01",
+        },
+        method="POST",
+    )
+    with urllib.request.urlopen(req, timeout=60) as resp:
+        data = json.loads(resp.read().decode("utf-8"))
+    text = "".join(b.get("text", "") for b in (data.get("content") or []))
+    parsed = _extract_json_obj(text)
+    if not parsed:
+        raise RuntimeError("Claude API returned non-JSON output")
+    return parsed, f"Claude ({model})"
+
+
+def _call_claude_cli_json(prompt: str, schema: Dict[str, Any], claude_bin: str) -> Tuple[Dict[str, Any], str]:
+    cmd = [
+        claude_bin,
+        "-p", prompt,
+        "--output-format", "json",
+        "--json-schema", json.dumps(schema),
+        "--no-session-persistence",
+        "--model", "sonnet",
+        "--disallowedTools", "Bash", "Read", "Write", "Edit", "Glob", "Grep", "WebFetch", "WebSearch",
+    ]
+    res = subprocess.run(cmd, capture_output=True, text=True, timeout=90)
+    raw = (res.stdout or "").strip()
+    outer = _extract_json_obj(raw)
+    if outer and outer.get("is_error"):
+        msg = str(outer.get("result") or "Claude CLI error")
+        if "not logged in" in msg.lower() or "/login" in msg.lower():
+            raise PermissionError("NEEDS_CLAUDE_LOGIN")
+        raise RuntimeError(msg)
+    if res.returncode != 0:
+        err = (res.stderr or raw or "Claude CLI failed")[-240:]
+        if "not logged in" in err.lower() or "/login" in err.lower():
+            raise PermissionError("NEEDS_CLAUDE_LOGIN")
+        raise RuntimeError(err)
+    if outer:
+        if isinstance(outer.get("structured_output"), dict):
+            return outer["structured_output"], "Claude Sonnet (Paid Sub CLI)"
+        if isinstance(outer.get("result"), str):
+            inner = _extract_json_obj(outer["result"])
+            if inner:
+                return inner, "Claude Sonnet (Paid Sub CLI)"
+        if "titles" in outer or "winners" in outer:
+            return outer, "Claude Sonnet (Paid Sub CLI)"
+    raise RuntimeError("Claude CLI did not return valid JSON")
+
+
+def _call_openai_api_json(prompt: str, api_key: str, model: str = "gpt-4.1") -> Tuple[Dict[str, Any], str]:
+    req = urllib.request.Request(
+        "https://api.openai.com/v1/chat/completions",
+        data=json.dumps({
+            "model": model,
+            "temperature": 0.75,
+            "response_format": {"type": "json_object"},
+            "messages": [{"role": "user", "content": prompt}],
+        }).encode("utf-8"),
+        headers={"Content-Type": "application/json", "Authorization": f"Bearer {api_key}"},
+        method="POST",
+    )
+    with urllib.request.urlopen(req, timeout=60) as resp:
+        data = json.loads(resp.read().decode("utf-8"))
+    text = data["choices"][0]["message"]["content"]
+    parsed = _extract_json_obj(text)
+    if not parsed:
+        raise RuntimeError("OpenAI API returned non-JSON output")
+    return parsed, f"ChatGPT ({model})"
+
+
+def _call_codex_cli_json(prompt: str, codex_bin: str) -> Tuple[Dict[str, Any], str]:
+    out_fd, out_path = tempfile.mkstemp(prefix="cc_tlab_codex_", suffix=".txt")
+    os.close(out_fd)
+    try:
+        cmd = [codex_bin, "exec", "--skip-git-repo-check", "-o", out_path, prompt]
+        res = subprocess.run(cmd, capture_output=True, text=True, timeout=90)
+        raw = Path(out_path).read_text(encoding="utf-8") if os.path.isfile(out_path) else ""
+        if not raw.strip():
+            raw = res.stdout or ""
+        if res.returncode != 0 and not raw.strip():
+            err = (res.stderr or res.stdout or "Codex CLI failed")[-240:]
+            if "login" in err.lower() or "auth" in err.lower():
+                raise PermissionError("NEEDS_CODEX_LOGIN")
+            raise RuntimeError(err)
+        parsed = _extract_json_obj(raw)
+        if parsed:
+            return parsed, "ChatGPT Codex (Paid Sub CLI)"
+        raise RuntimeError("Codex CLI did not return valid JSON")
+    finally:
+        try:
+            os.unlink(out_path)
+        except OSError:
+            pass
+
+
+def _normalize_contender_titles(
+    raw_titles: List[Any],
+    ticker: str,
+    tier_info: Dict[str, Any],
+    contender_id: str,
+) -> List[Dict[str, Any]]:
+    out: List[Dict[str, Any]] = []
+    seen = set()
+    for item in (raw_titles or []):
+        if isinstance(item, str):
+            title_txt = item.strip().strip('"').strip("'")
+            hook = ""
+            angle_type = "custom"
+            mechanism = "Manual Entry"
+            why = ""
+        elif isinstance(item, dict):
+            title_txt = str(item.get("title") or "").strip().strip('"')
+            hook = str(item.get("thumbnail_hook") or "").strip().upper()[:36]
+            angle_type = str(item.get("angle_type") or "ticker_direct").strip()
+            mechanism = str(item.get("mechanism") or "").strip()
+            why = str(item.get("why_tevis") or item.get("why_winner") or "").strip()
+        else:
+            continue
+        if not title_txt or title_txt.lower() in seen:
+            continue
+        seen.add(title_txt.lower())
+        scored = score_title_against_playbook(title_txt, ticker=ticker, tier_info=tier_info)
+        out.append({
+            "title": title_txt,
+            "thumbnail_hook": hook,
+            "angle_type": angle_type,
+            "mechanism": mechanism,
+            "why_tevis": why,
+            "contender": contender_id,
+            **scored,
+        })
+    out.sort(key=lambda x: x["score"], reverse=True)
+    return out
+
+
+def _run_single_contender(
+    cid: str,
+    prompt: str,
+    ticker: str,
+    tier_info: Dict[str, Any],
+    cfg: Dict[str, Any],
+) -> Dict[str, Any]:
+    t0 = time.monotonic()
+    keys = _get_provider_keys(cfg)
+    names = {"gemini": "Gemini / Neon", "claude": "Claude", "openai": "ChatGPT / OpenAI"}
+    cname = names.get(cid, cid)
+
+    try:
+        if cid == "gemini":
+            if keys["gemini"]:
+                data, model_lbl = _call_gemini_json(prompt, keys["gemini"], cfg.get("title_lab_gemini_model") or "gemini-3.5-flash")
+            else:
+                agy_bin = _find_cli_bin("agy", [cfg.get("agy_bin") or ""])
+                if not agy_bin:
+                    return {"id": cid, "name": cname, "status": "needs_setup", "error": "Add a Gemini API key or install agy CLI.", "titles": [], "elapsed_sec": 0.0}
+                data, model_lbl = _call_agy_json(prompt, TITLE_GEN_SCHEMA, agy_bin)
+
+        elif cid == "claude":
+            if keys["claude"]:
+                data, model_lbl = _call_anthropic_api_json(prompt, keys["claude"], cfg.get("title_lab_claude_model") or "claude-sonnet-4-5")
+            else:
+                claude_bin = _find_cli_bin("claude")
+                if not claude_bin:
+                    return {"id": cid, "name": cname, "status": "needs_setup", "error": "Install Claude CLI or add an Anthropic API key.", "titles": [], "elapsed_sec": 0.0}
+                try:
+                    data, model_lbl = _call_claude_cli_json(prompt, TITLE_GEN_SCHEMA, claude_bin)
+                except PermissionError:
+                    return {
+                        "id": cid,
+                        "name": cname,
+                        "status": "needs_auth",
+                        "auth_action": "claude_login",
+                        "error": "Claude CLI is installed — click 'Sign In with Paid Claude' once to race using your Claude subscription ($0 extra API), or paste an Anthropic API key / Claude.app reply.",
+                        "titles": [],
+                        "elapsed_sec": round(time.monotonic() - t0, 2),
+                    }
+
+        elif cid == "openai":
+            if keys["openai"]:
+                data, model_lbl = _call_openai_api_json(prompt, keys["openai"], cfg.get("title_lab_openai_model") or "gpt-4.1")
+            else:
+                codex_bin = _find_cli_bin("codex")
+                if not codex_bin:
+                    return {
+                        "id": cid,
+                        "name": cname,
+                        "status": "needs_setup",
+                        "auth_action": "openai_setup",
+                        "error": "Add an OpenAI API key, install Codex CLI (paid ChatGPT sub), or copy the prompt into ChatGPT.app & paste the reply here.",
+                        "titles": [],
+                        "elapsed_sec": 0.0,
+                    }
+                try:
+                    data, model_lbl = _call_codex_cli_json(prompt, codex_bin)
+                except PermissionError:
+                    return {
+                        "id": cid,
+                        "name": cname,
+                        "status": "needs_auth",
+                        "auth_action": "codex_login",
+                        "error": "Codex CLI needs login — run `codex login` with your paid ChatGPT account or add an OpenAI API key.",
+                        "titles": [],
+                        "elapsed_sec": round(time.monotonic() - t0, 2),
+                    }
+        else:
+            return {"id": cid, "name": cname, "status": "error", "error": f"Unknown contender: {cid}", "titles": [], "elapsed_sec": 0.0}
+
+        titles = _normalize_contender_titles(data.get("titles") or [], ticker, tier_info, cid)
+        if not titles:
+            return {"id": cid, "name": cname, "status": "error", "model_label": model_lbl, "error": "Model returned 0 valid titles", "titles": [], "elapsed_sec": round(time.monotonic() - t0, 2)}
+
+        top_score = titles[0]["score"]
+        avg_score = int(round(mean([x["score"] for x in titles])))
+        return {
+            "id": cid,
+            "name": cname,
+            "status": "ok",
+            "model_label": model_lbl,
+            "strategy_note": str(data.get("strategy_note") or "").strip(),
+            "titles": titles,
+            "top_score": top_score,
+            "avg_score": avg_score,
+            "elapsed_sec": round(time.monotonic() - t0, 2),
+        }
+    except Exception as e:
+        log.warning("Title Lab contender %s failed: %s", cid, e)
+        return {
+            "id": cid,
+            "name": cname,
+            "status": "error",
+            "error": str(e)[:260],
+            "titles": [],
+            "elapsed_sec": round(time.monotonic() - t0, 2),
+        }
+
+
+def run_title_race(
+    topic: str,
+    ticker: str = "",
+    script_excerpt: str = "",
+    angle_hint: str = "",
+    contenders: Optional[List[str]] = None,
+    count: int = 5,
+) -> Dict[str, Any]:
+    """Race Claude, Gemini/Neon, and ChatGPT/OpenAI in parallel on the exact same analytics brief."""
+    cfg = load_config()
+    selected = [c for c in (contenders or ["claude", "gemini", "openai"]) if c in ("claude", "gemini", "openai")]
+    if not selected:
+        selected = ["claude", "gemini", "openai"]
+
+    analytics_ctx = load_title_analytics_context(ticker=ticker, topic=topic)
+    prompt = build_title_race_prompt(
+        topic=topic,
+        ticker=analytics_ctx["ticker"],
+        script_excerpt=script_excerpt,
+        angle_hint=angle_hint,
+        analytics_ctx=analytics_ctx,
+        count=max(3, min(8, int(count or 5))),
+    )
+
+    results_by_id: Dict[str, Dict[str, Any]] = {}
+    with ThreadPoolExecutor(max_workers=len(selected)) as ex:
+        futs = {
+            cid: ex.submit(_run_single_contender, cid, prompt, analytics_ctx["ticker"], analytics_ctx["tier_info"], cfg)
+            for cid in selected
+        }
+        for cid, fut in futs.items():
+            results_by_id[cid] = fut.result()
+
+    ordered_results = [results_by_id[cid] for cid in selected]
+    # Compact analytics payload for frontend (omit large raw markdown excerpts)
+    ui_analytics = {k: v for k, v in analytics_ctx.items() if k not in ("playbook_excerpt", "voice_excerpt")}
+    return {
+        "ticker": analytics_ctx["ticker"],
+        "topic": topic,
+        "analytics": ui_analytics,
+        "prompt": prompt,
+        "contenders": ordered_results,
+    }
+
+
+def parse_manual_contender_reply(
+    raw_text: str,
+    contender_id: str,
+    ticker: str = "",
+    topic: str = "",
+) -> Dict[str, Any]:
+    """Parse pasted JSON or numbered/bulleted titles from Claude.app / ChatGPT.app & score them."""
+    ctx = load_title_analytics_context(ticker=ticker, topic=topic)
+    names = {"gemini": "Gemini / Neon", "claude": "Claude", "openai": "ChatGPT / OpenAI"}
+    cname = names.get(contender_id, contender_id)
+    parsed = _extract_json_obj(raw_text)
+    raw_titles: List[Any] = []
+    strategy_note = ""
+    if parsed and isinstance(parsed.get("titles"), list):
+        raw_titles = parsed["titles"]
+        strategy_note = str(parsed.get("strategy_note") or "").strip()
+    else:
+        for line in (raw_text or "").splitlines():
+            clean = re.sub(r"^\s*(?:\d+[\.\)\-:]|\-|\*|•)\s*", "", line).strip()
+            clean = re.sub(r"^\*\*(.+?)\*\*$", r"\1", clean).strip().strip('"')
+            if len(clean) >= 18 and not clean.lower().startswith(("here are", "strategy", "option", "thumbnail")):
+                raw_titles.append(clean)
+
+    titles = _normalize_contender_titles(raw_titles[:10], ctx["ticker"], ctx["tier_info"], contender_id)
+    if not titles:
+        raise ValueError("Could not find any titles in pasted text — paste JSON or one title per line.")
+    return {
+        "id": contender_id,
+        "name": cname,
+        "status": "ok",
+        "model_label": f"{cname} (Pasted)",
+        "strategy_note": strategy_note or "Imported manually & scored against Channel Playbook",
+        "titles": titles,
+        "top_score": titles[0]["score"],
+        "avg_score": int(round(mean([x["score"] for x in titles]))),
+        "elapsed_sec": 0.0,
+    }
+
+
+def synthesize_best_hybrid_titles(
+    topic: str,
+    ticker: str,
+    contenders: List[Dict[str, Any]],
+) -> Dict[str, Any]:
+    """Fuse the strongest ideas across all contenders into Top 3 Ultimate Hybrid Titles."""
+    cfg = load_config()
+    keys = _get_provider_keys(cfg)
+    ctx = load_title_analytics_context(ticker=ticker, topic=topic)
+    ti = ctx["tier_info"]
+
+    entries: List[str] = []
+    for c in (contenders or []):
+        if c.get("status") != "ok":
+            continue
+        cname = c.get("name") or c.get("id")
+        for t in (c.get("titles") or []):
+            entries.append(
+                f"- [{cname} | Playbook {t.get('score', 0)}/100] \"{t.get('title', '')}\" "
+                f"(Thumb: {t.get('thumbnail_hook', '')} · {t.get('mechanism', '')})"
+            )
+    if not entries:
+        raise ValueError("Run at least one LLM contender before synthesizing hybrids.")
+
+    prompt = f"""You are Tevis's Chief YouTube Packaging Editor for "Fundamentals of Investing".
+
+Multiple LLMs just raced to write titles for this video:
+- Ticker / Category: {ti['ticker']} ({ti['tier']})
+- Mandatory Framing Rule: {ti['headline_rule']}
+- Topic: {topic}
+
+CONTENDER SUBMISSIONS (with Playbook Scores):
+{chr(10).join(entries)}
+
+TASK:
+Synthesize the **Top 3 Ultimate Titles** for Tevis to A/B test on YouTube:
+- #1: The single highest-CTR **Lead Title** (fusing the best hook/tension/clarity across contenders)
+- #2: The best **Alternative Angle** (e.g. if #1 leads with ticker, make #2 a high-curiosity Macro/Portfolio wrapper or personal-stake angle)
+- #3: A sharp **Urgency / Contrarian Wildcard**
+
+STRICT RULES:
+- 42–66 characters, declarative open loop (NO passive "Should You Buy?" questions), exactly 2–3 ALL-CAPS emphasis words (excluding ticker), zero cheerleading, authentic Tevis voice.
+- Return ONLY valid JSON:
+{{
+  "verdict_summary": "2-sentence comparison of which LLM nailed Tevis's voice best and why these 3 win",
+  "winners": [
+    {{
+      "title": "...",
+      "thumbnail_hook": "2-4 WORDS",
+      "angle_type": "lead | wrapper | wildcard",
+      "mechanism": "Short mechanism tag",
+      "inspired_by": "e.g. Claude + Gemini",
+      "why_winner": "1-sentence rationale"
+    }}
+  ]
+}}"""
+
+    if keys["gemini"]:
+        data, model_lbl = _call_gemini_json(prompt, keys["gemini"], "gemini-3.5-flash")
+    elif keys["claude"]:
+        data, model_lbl = _call_anthropic_api_json(prompt, keys["claude"])
+    elif keys["openai"]:
+        data, model_lbl = _call_openai_api_json(prompt, keys["openai"])
+    else:
+        agy_bin = _find_cli_bin("agy", [cfg.get("agy_bin") or ""])
+        if not agy_bin:
+            raise RuntimeError("No active LLM configured to synthesize hybrids.")
+        data, model_lbl = _call_agy_json(prompt, SYNTHESIS_SCHEMA, agy_bin)
+
+    winners_raw = data.get("winners") or []
+    winners = []
+    for w in winners_raw[:3]:
+        if not isinstance(w, dict) or not w.get("title"):
+            continue
+        title_txt = str(w["title"]).strip().strip('"')
+        scored = score_title_against_playbook(title_txt, ticker=ctx["ticker"], tier_info=ti)
+        winners.append({
+            "title": title_txt,
+            "thumbnail_hook": str(w.get("thumbnail_hook") or "").strip().upper()[:36],
+            "angle_type": str(w.get("angle_type") or "hybrid"),
+            "mechanism": str(w.get("mechanism") or ""),
+            "inspired_by": str(w.get("inspired_by") or "Multi-LLM Hybrid"),
+            "why_winner": str(w.get("why_winner") or ""),
+            **scored,
+        })
+    return {
+        "synthesized_by": model_lbl,
+        "verdict_summary": str(data.get("verdict_summary") or "").strip(),
+        "winners": winners,
+    }

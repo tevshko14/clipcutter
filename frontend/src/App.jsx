@@ -10,12 +10,14 @@ import {
   RefreshCw,
   Scissors,
   Settings,
+  Sparkles,
   Sun,
 } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { api } from '@/lib/api'
 import { PlannerView } from '@/components/PlannerView'
 import { ProducerView } from '@/components/ProducerView'
+import { TitleLabView } from '@/components/TitleLabView'
 import { NewVideoModal } from '@/components/NewVideoModal'
 import { CommandPalette } from '@/components/CommandPalette'
 
@@ -225,6 +227,7 @@ export default function App() {
               active={view === 'producer'}
               onClick={() => navigate('producer')}
             />
+            <NavBtn icon={Sparkles} label="Title Lab" active={view === 'titlelab'} onClick={() => navigate('titlelab')} />
             <NavBtn icon={Scissors} label="Rough Cut" active={view === 'roughcut'} onClick={() => navigate('roughcut')} />
           </NavGroup>
 
@@ -274,6 +277,8 @@ export default function App() {
               externalDropEvent={producerDropEvt}
             />
           )}
+
+          {view === 'titlelab' && <TitleLabView />}
 
           {legacyMounted && (
             <iframe

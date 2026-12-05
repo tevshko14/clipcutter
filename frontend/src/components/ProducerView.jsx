@@ -22,6 +22,7 @@ import { api } from '@/lib/api'
 import { cn } from '@/lib/utils'
 import { Button, Input, Select, StatusDot, Tag, Textarea, ToggleSwitch } from '@/components/ui/primitives'
 import { ThumbnailLab } from '@/components/ThumbnailLab'
+import { TitleLabView } from '@/components/TitleLabView'
 
 function inferBestStep(p) {
   if (!p) return 1
@@ -1266,6 +1267,19 @@ export function ProducerView({
                         Click <strong>Generate Titles &amp; Description</strong> once ready to build your packaging kit.
                       </div>
                     )}
+                  </div>
+
+                  {/* Multi-LLM Title Race (Claude · Gemini/Neon · ChatGPT) */}
+                  <div className="rounded-[12px] border border-[var(--border)] bg-[var(--surface)] p-5">
+                    <TitleLabView
+                      embedded
+                      project={current}
+                      onApplyToProject={(nextProj) => {
+                        setCurrent(nextProj)
+                        setSelTitleIdx(nextProj.packaging?.selected_title_idx ?? 0)
+                        setProjects((prev) => prev.map((x) => (x.id === nextProj.id ? { ...x, ...nextProj } : x)))
+                      }}
+                    />
                   </div>
 
                   {/* Thumbnail Lab */}

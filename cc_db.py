@@ -292,6 +292,19 @@ def init_db():
             notes TEXT DEFAULT '',
             created_at TEXT DEFAULT CURRENT_TIMESTAMP
         );
+
+        CREATE TABLE IF NOT EXISTS title_races (
+            id TEXT PRIMARY KEY,
+            project_id TEXT DEFAULT '',
+            ticker TEXT DEFAULT '',
+            topic TEXT DEFAULT '',
+            result_json TEXT DEFAULT '{}',
+            synthesis_json TEXT DEFAULT '{}',
+            winner_contender TEXT DEFAULT '',
+            winner_title TEXT DEFAULT '',
+            winner_hook TEXT DEFAULT '',
+            created_at TEXT DEFAULT CURRENT_TIMESTAMP
+        );
     """)
     conn.commit()
 

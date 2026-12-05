@@ -1,0 +1,900 @@
+import React, { useState, useEffect, useCallback } from 'react'
+import {
+  Award,
+  Check,
+  ChevronDown,
+  ChevronUp,
+  ClipboardPaste,
+  Copy,
+  KeyRound,
+  Loader2,
+  RefreshCw,
+  Sparkles,
+  Terminal,
+  Trophy,
+  Wand2,
+  Zap,
+} from 'lucide-react'
+import { toast } from 'sonner'
+import { api } from '@/lib/api'
+import { cn } from '@/lib/utils'
+import { Button, Input, Select, Tag, Textarea } from '@/components/ui/primitives'
+
+function scoreTone(score) {
+  if (score >= 86) return 'ok'
+  if (score >= 74) return 'warn'
+  return 'danger'
+}
+
+function checkPillClass(status) {
+  if (status === 'pass') return 'border-emerald-500/35 bg-emerald-500/10 text-emerald-600 dark:text-emerald-300'
+  if (status === 'warn') return 'border-amber-500/35 bg-amber-500/10 text-amber-700 dark:text-amber-300'
+  return 'border-rose-500/35 bg-rose-500/10 text-rose-700 dark:text-rose-300'
+}
+
+function contenderAccent(cid) {
+  if (cid === 'claude') return { label: 'Claude', dot: 'bg-amber-500', ring: 'border-amber-500/30' }
+  if (cid === 'gemini') return { label: 'Gemini / Neon', dot: 'bg-sky-500', ring: 'border-sky-500/30' }
+  if (cid === 'openai') return { label: 'ChatGPT / OpenAI', dot: 'bg-emerald-500', ring: 'border-emerald-500/30' }
+  return { label: 'Hybrid', dot: 'bg-violet-500', ring: 'border-violet-500/30' }
+}
+
+export function TitleLabView({
+  embedded = false,
+  project = null,
+  onApplyToProject = null,
+}) {
+  // Inputs
+  const [ticker, setTicker] = useState('')
+  const [topic, setTopic] = useState('')
+  const [angleHint, setAngleHint] = useState('')
+  const [scriptExcerpt, setScriptExcerpt] = useState('')
+  const [showScript, setShowScript] = useState(false)
+  const [selectedContenders, setSelectedContenders] = useState({ claude: true, gemini: true, openai: true })
+
+  // Status & Analytics
+  const [contenderStatuses, setContenderStatuses] = useState([])
+  const [analytics, setAnalytics] = useState(null)
+  const [leaderboard, setLeaderboard] = useState({ counts: { claude: 0, gemini: 0, openai: 0, hybrid: 0 }, total_picked: 0 })
+  const [recentRaces, setRecentRaces] = useState([])
+  const [projects, setProjects] = useState([])
+  const [roughcutJobs, setRoughcutJobs] = useState([])
+  const [keysSet, setKeysSet] = useState({ gemini: false, claude: false, openai: false })
+  const [activeProjectId, setActiveProjectId] = useState('')
+
+  // Active Race State
+  const [raceId, setRaceId] = useState('')
+  const [race, setRace] = useState(null)
+  const [synthesis, setSynthesis] = useState(null)
+  const [winnerTitle, setWinnerTitle] = useState('')
+  const [racing, setRacing] = useState(false)
+  const [synthesizing, setSynthesizing] = useState(false)
+
+  // Manual Paste & Keys UI
+  const [pasteOpen, setPasteOpen] = useState({})
+  const [pasteText, setPasteText] = useState({})
+  const [showKeys, setShowKeys] = useState(false)
+  const [keyDrafts, setKeyDrafts] = useState({
+    title_lab_openai_api_key: '',
+    title_lab_anthropic_api_key: '',
+    title_lab_gemini_api_key: '',
+  })
+  const [savingKeys, setSavingKeys] = useState(false)
+  const [showHistory, setShowHistory] = useState(false)
+  const [showPastTitles, setShowPastTitles] = useState(false)
+
+  // Live Custom Title Scratchpad Scorer
+  const [customTitle, setCustomTitle] = useState('')
+  const [customScore, setCustomScore] = useState(null)
+
+  const loadStatus = useCallback(async () => {
+    try {
+      const d = await api('GET', '/api/title-lab/status')
+      if (d.ok) {
+        setContenderStatuses(d.contenders || [])
+        setLeaderboard(d.leaderboard || { counts: {}, total_picked: 0 })
+        setRecentRaces(d.recent_races || [])
+        setProjects(d.projects || [])
+        setRoughcutJobs(d.roughcut_jobs || [])
+        setKeysSet(d.keys_set || {})
+        if (!analytics && d.analytics) setAnalytics(d.analytics)
+      }
+    } catch {}
+  }, [analytics])
+
+  useEffect(() => {
+    loadStatus()
+  }, []) // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Sync from embedded Producer Step 4 project
+  useEffect(() => {
+    if (!embedded || !project) return
+    setActiveProjectId(project.id || '')
+    setTicker(project.ticker || '')
+    setTopic(project.title || project.pitch_text?.slice(0, 160) || project.ticker || '')
+    setScriptExcerpt((project.script_text || project.pitch_text || '').slice(0, 4500))
+  }, [embedded, project?.id]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Live ticker triage lookup (debounced)
+  useEffect(() => {
+    if (!ticker && !topic) return
+    const t = setTimeout(async () => {
+      try {
+        const d = await api('POST', '/api/title-lab/analytics', { ticker, topic })
+        if (d.ok && d.analytics) setAnalytics(d.analytics)
+      } catch {}
+    }, 320)
+    return () => clearTimeout(t)
+  }, [ticker, topic])
+
+  // Live scratchpad scorer (debounced)
+  useEffect(() => {
+    if (!customTitle.trim()) {
+      setCustomScore(null)
+      return
+    }
+    const t = setTimeout(async () => {
+      try {
+        const d = await api('POST', '/api/title-lab/score', { title: customTitle, ticker })
+        if (d.ok) setCustomScore(d.score)
+      } catch {}
+    }, 200)
+    return () => clearTimeout(t)
+  }, [customTitle, ticker])
+
+  async function handleLoadSource(kind, id) {
+    if (!id) return
+    try {
+      const payload = kind === 'project' ? { project_id: id } : { roughcut_id: id }
+      const d = await api('POST', '/api/title-lab/load-source', payload)
+      if (d.error) { toast.error(d.error); return }
+      setActiveProjectId(d.project_id || '')
+      setTicker(d.ticker || '')
+      setTopic(d.topic || '')
+      setScriptExcerpt(d.script_excerpt || '')
+      if (d.analytics) setAnalytics(d.analytics)
+      toast.success(`Loaded ${d.ticker || d.topic} into Title Lab`)
+    } catch (e) {
+      toast.error(String(e))
+    }
+  }
+
+  async function handleRace() {
+    const activeIds = Object.entries(selectedContenders).filter(([, v]) => v).map(([k]) => k)
+    if (!activeIds.length) { toast.error('Select at least 1 LLM contender'); return }
+    if (!topic.trim() && !ticker.trim() && !scriptExcerpt.trim()) {
+      toast.error('Enter a ticker, topic, or script excerpt first')
+      return
+    }
+    setRacing(true)
+    setSynthesis(null)
+    try {
+      const d = await api('POST', '/api/title-lab/race', {
+        topic: topic.trim() || ticker.trim(),
+        ticker: ticker.trim(),
+        script_excerpt: scriptExcerpt.trim(),
+        angle_hint: angleHint.trim(),
+        project_id: activeProjectId || project?.id || '',
+        contenders: activeIds,
+        count: 5,
+      })
+      if (d.error) { toast.error(d.error); return }
+      setRaceId(d.race_id || '')
+      setRace(d.race || null)
+      setWinnerTitle('')
+      if (d.race?.analytics) setAnalytics(d.race.analytics)
+      if (d.leaderboard) setLeaderboard(d.leaderboard)
+      if (d.recent_races) setRecentRaces(d.recent_races)
+      const okCount = (d.race?.contenders || []).filter((c) => c.status === 'ok').length
+      toast.success(`Race finished! ${okCount}/${activeIds.length} LLM${okCount === 1 ? '' : 's'} returned scored titles`)
+    } catch (e) {
+      toast.error(`Title race failed: ${e}`)
+    } finally {
+      setRacing(false)
+    }
+  }
+
+  async function handleSynthesize() {
+    if (!race) return
+    setSynthesizing(true)
+    try {
+      const d = await api('POST', '/api/title-lab/synthesize', {
+        race_id: raceId,
+        topic: race.topic || topic,
+        ticker: race.ticker || ticker,
+        contenders: race.contenders || [],
+      })
+      if (d.error) { toast.error(d.error); return }
+      setSynthesis(d.synthesis)
+      toast.success('Synthesized Top 3 Ultimate Hybrid Titles!')
+    } catch (e) {
+      toast.error(`Synthesis failed: ${e}`)
+    } finally {
+      setSynthesizing(false)
+    }
+  }
+
+  async function handlePasteImport(cid) {
+    const raw = (pasteText[cid] || '').trim()
+    if (!raw) { toast.error('Paste the LLM output first'); return }
+    try {
+      const d = await api('POST', '/api/title-lab/paste', {
+        race_id: raceId,
+        contender_id: cid,
+        raw_text: raw,
+        ticker: race?.ticker || ticker,
+        topic: race?.topic || topic,
+      })
+      if (d.error) { toast.error(d.error); return }
+      setRace((prev) => {
+        if (!prev) return prev
+        const lanes = (prev.contenders || []).map((ln) => (ln.id === cid ? d.contender : ln))
+        return { ...prev, contenders: lanes }
+      })
+      setPasteOpen((p) => ({ ...p, [cid]: false }))
+      setPasteText((p) => ({ ...p, [cid]: '' }))
+      toast.success(`Imported & scored ${d.contender.titles.length} titles for ${d.contender.name}`)
+    } catch (e) {
+      toast.error(String(e))
+    }
+  }
+
+  async function handlePickWinner(item, contenderId, applyToPublish = false) {
+    const pid = applyToPublish ? (project?.id || activeProjectId) : ''
+    try {
+      const d = await api('POST', '/api/title-lab/pick-winner', {
+        race_id: raceId,
+        contender: contenderId,
+        title: item.title,
+        thumbnail_hook: item.thumbnail_hook || '',
+        mechanism: item.mechanism || '',
+        project_id: pid,
+        copy: true,
+      })
+      if (d.error) { toast.error(d.error); return }
+      setWinnerTitle(item.title)
+      if (d.leaderboard) setLeaderboard(d.leaderboard)
+      if (d.recent_races) setRecentRaces(d.recent_races)
+      if (d.project && onApplyToProject) {
+        onApplyToProject(d.project)
+        toast.success('Applied winning title to Publish Kit & copied to clipboard!')
+      } else {
+        toast.success(`Winner saved (${contenderAccent(contenderId).label}) & copied to clipboard!`)
+      }
+    } catch (e) {
+      toast.error(String(e))
+    }
+  }
+
+  async function handleCopyText(txt, msg = 'Copied to clipboard') {
+    try {
+      const d = await api('POST', '/api/clipboard', { text: txt })
+      if (!d.ok && navigator.clipboard) await navigator.clipboard.writeText(txt)
+      toast.success(msg)
+    } catch {
+      try {
+        await navigator.clipboard.writeText(txt)
+        toast.success(msg)
+      } catch {
+        toast.error('Clipboard copy failed')
+      }
+    }
+  }
+
+  async function handleOpenCliLogin(action) {
+    try {
+      const d = await api('POST', '/api/title-lab/open-cli-login', { action })
+      if (d.error) { toast.error(d.error); return }
+      toast.success(`Opened Terminal → complete sign-in, then click Refresh Status`)
+    } catch (e) {
+      toast.error(String(e))
+    }
+  }
+
+  async function handleSaveKeys() {
+    setSavingKeys(true)
+    try {
+      const payload = {}
+      Object.entries(keyDrafts).forEach(([k, v]) => {
+        if (v.trim()) payload[k] = v.trim()
+      })
+      const d = await api('POST', '/api/title-lab/keys', payload)
+      if (d.error) { toast.error(d.error); return }
+      setContenderStatuses(d.contenders || [])
+      setKeysSet(d.keys_set || {})
+      setKeyDrafts({ title_lab_openai_api_key: '', title_lab_anthropic_api_key: '', title_lab_gemini_api_key: '' })
+      setShowKeys(false)
+      toast.success('Saved Title Lab API keys!')
+    } catch (e) {
+      toast.error(String(e))
+    } finally {
+      setSavingKeys(false)
+    }
+  }
+
+  async function handleLoadPastRace(rid) {
+    try {
+      const d = await api('GET', `/api/title-lab/races/${rid}`)
+      if (d.error) { toast.error(d.error); return }
+      setRaceId(d.race_id)
+      setRace(d.race)
+      setSynthesis(d.synthesis || null)
+      setWinnerTitle(d.winner_title || '')
+      setTicker(d.race?.ticker || '')
+      setTopic(d.race?.topic || '')
+      if (d.race?.analytics) setAnalytics(d.race.analytics)
+      setShowHistory(false)
+    } catch (e) {
+      toast.error(String(e))
+    }
+  }
+
+  const ti = analytics?.tier_info
+  const bm = analytics?.benchmarks
+  const th = analytics?.ticker_history
+  const anyOkLane = (race?.contenders || []).some((c) => c.status === 'ok')
+
+  return (
+    <div className={cn(embedded ? 'space-y-4' : 'h-full overflow-y-auto px-6 py-5')}>
+      <div className={cn(embedded ? 'space-y-4' : 'max-w-[1320px] mx-auto space-y-5')}>
+        {/* Header Bar */}
+        <div className="flex items-start justify-between gap-4 flex-wrap">
+          <div>
+            <div className="flex items-center gap-2.5">
+              <h1 className={cn('font-semibold tracking-[-0.02em] text-[var(--ink)]', embedded ? 'text-[14.5px]' : 'text-[19px]')}>
+                {embedded ? 'Multi-LLM Title Race (Claude · Gemini · ChatGPT)' : 'Title Lab · Multi-LLM Arena'}
+              </h1>
+              {bm?.csv_loaded && (
+                <Tag tone="ok">{bm.total_videos_analyzed.toLocaleString()} uploads · P50 {Math.round(bm.median_views / 100) / 10}k</Tag>
+              )}
+            </div>
+            <p className="text-[12px] text-[var(--ink-secondary)] mt-0.5">
+              Fed with your Channel Analytics Playbook, 5-Tier Ticker vs. Macro Wrapper rules, and top-performing titles.
+            </p>
+          </div>
+
+          <div className="flex items-center gap-2 flex-wrap">
+            {/* Win-Rate Scoreboard Pill */}
+            {leaderboard.total_picked > 0 && (
+              <div className="flex items-center gap-2 rounded-[8px] border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1 text-[11px] font-mono-ui text-[var(--ink-secondary)]">
+                <Trophy className="h-3.5 w-3.5 text-amber-500" />
+                <span>Claude {leaderboard.counts?.claude || 0}</span>
+                <span>·</span>
+                <span>Gemini {leaderboard.counts?.gemini || 0}</span>
+                <span>·</span>
+                <span>ChatGPT {leaderboard.counts?.openai || 0}</span>
+                {(leaderboard.counts?.hybrid || 0) > 0 && (
+                  <>
+                    <span>·</span>
+                    <span>Hybrid {leaderboard.counts.hybrid}</span>
+                  </>
+                )}
+              </div>
+            )}
+            {!embedded && recentRaces.length > 0 && (
+              <Button variant="secondary" size="xs" onClick={() => setShowHistory((v) => !v)}>
+                History ({recentRaces.length})
+              </Button>
+            )}
+            <Button variant="secondary" size="xs" onClick={() => setShowKeys((v) => !v)}>
+              <KeyRound className="h-3.5 w-3.5" />
+              LLM Connections
+            </Button>
+            <Button variant="ghost" size="icon-xs" onClick={loadStatus} title="Refresh LLM Status">
+              <RefreshCw className="h-3.5 w-3.5" />
+            </Button>
+          </div>
+        </div>
+
+        {/* Collapsible Connections / API Keys & Subscription CLI Drawer */}
+        {showKeys && (
+          <div className="rounded-[11px] border border-[var(--border-strong)] bg-[var(--surface)] p-4 space-y-3">
+            <div className="flex items-center justify-between">
+              <div className="text-[12.5px] font-semibold text-[var(--ink)]">Connect Your Paid Subscriptions ($0 API) or API Keys</div>
+              <Button variant="ghost" size="xs" onClick={() => setShowKeys(false)}>Close</Button>
+            </div>
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-[12px]">
+              {/* Claude */}
+              <div className="rounded-[9px] border border-[var(--border)] bg-[var(--surface-subtle)] p-3 space-y-2">
+                <div className="flex items-center justify-between">
+                  <span className="font-medium text-[var(--ink)]">Claude</span>
+                  <Tag tone={keysSet.claude ? 'ok' : 'warn'}>{keysSet.claude ? 'API Key Set' : 'CLI / Key'}</Tag>
+                </div>
+                <Button variant="secondary" size="xs" className="w-full" onClick={() => handleOpenCliLogin('claude_login')}>
+                  <Terminal className="h-3.5 w-3.5" /> Sign In w/ Paid Claude ($0 API)
+                </Button>
+                <Input
+                  type="password"
+                  value={keyDrafts.title_lab_anthropic_api_key}
+                  onChange={(e) => setKeyDrafts({ ...keyDrafts, title_lab_anthropic_api_key: e.target.value })}
+                  placeholder={keysSet.claude ? 'Anthropic key saved (enter to replace)' : 'Or paste sk-ant-... API key'}
+                  className="h-7 text-[11.5px] font-mono-ui"
+                />
+              </div>
+              {/* Gemini / Neon */}
+              <div className="rounded-[9px] border border-[var(--border)] bg-[var(--surface-subtle)] p-3 space-y-2">
+                <div className="flex items-center justify-between">
+                  <span className="font-medium text-[var(--ink)]">Gemini / Neon</span>
+                  <Tag tone="ok">{keysSet.gemini ? 'Gemini API Ready' : 'Antigravity CLI'}</Tag>
+                </div>
+                <div className="text-[11px] text-[var(--ink-secondary)]">
+                  Automatically uses your existing ClipCutter Gemini key (or Antigravity `agy` CLI at $0).
+                </div>
+                <Input
+                  type="password"
+                  value={keyDrafts.title_lab_gemini_api_key}
+                  onChange={(e) => setKeyDrafts({ ...keyDrafts, title_lab_gemini_api_key: e.target.value })}
+                  placeholder={keysSet.gemini ? 'Gemini key active (override optional)' : 'Optional AIza... Gemini key'}
+                  className="h-7 text-[11.5px] font-mono-ui"
+                />
+              </div>
+              {/* ChatGPT / OpenAI */}
+              <div className="rounded-[9px] border border-[var(--border)] bg-[var(--surface-subtle)] p-3 space-y-2">
+                <div className="flex items-center justify-between">
+                  <span className="font-medium text-[var(--ink)]">ChatGPT / OpenAI</span>
+                  <Tag tone={keysSet.openai ? 'ok' : 'warn'}>{keysSet.openai ? 'API Key Set' : 'CLI / Key / Paste'}</Tag>
+                </div>
+                <Button variant="secondary" size="xs" className="w-full" onClick={() => handleOpenCliLogin('openai_setup')}>
+                  <Terminal className="h-3.5 w-3.5" /> Install &amp; Sign In Codex ($0 API)
+                </Button>
+                <Input
+                  type="password"
+                  value={keyDrafts.title_lab_openai_api_key}
+                  onChange={(e) => setKeyDrafts({ ...keyDrafts, title_lab_openai_api_key: e.target.value })}
+                  placeholder={keysSet.openai ? 'OpenAI key saved (enter to replace)' : 'Or paste sk-... OpenAI API key'}
+                  className="h-7 text-[11.5px] font-mono-ui"
+                />
+              </div>
+            </div>
+            <div className="flex justify-end">
+              <Button variant="primary" size="xs" disabled={savingKeys} onClick={handleSaveKeys}>
+                {savingKeys ? 'Saving…' : 'Save API Keys'}
+              </Button>
+            </div>
+          </div>
+        )}
+
+        {/* Recent Races Drawer */}
+        {showHistory && recentRaces.length > 0 && (
+          <div className="rounded-[10px] border border-[var(--border)] bg-[var(--surface)] p-3 space-y-1.5">
+            <div className="text-[11px] font-semibold uppercase tracking-[0.06em] text-[var(--ink-muted)] px-1">Recent Title Races</div>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-1.5 max-h-[200px] overflow-y-auto">
+              {recentRaces.map((r) => (
+                <button
+                  key={r.id}
+                  type="button"
+                  onClick={() => handleLoadPastRace(r.id)}
+                  className="text-left rounded-[7px] border border-[var(--border)] px-3 py-2 hover:bg-[var(--surface-hover)] transition-colors cursor-pointer"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-mono-ui text-[11px] font-semibold text-[var(--ink)]">{r.ticker || 'MACRO'}</span>
+                    {r.winner_contender && <Tag tone="ok">Won: {r.winner_contender}</Tag>}
+                  </div>
+                  <div className="text-[12px] text-[var(--ink-secondary)] truncate mt-0.5">{r.winner_title || r.topic}</div>
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {/* Video Input & Live Channel Analytics Triage Panel */}
+        <div className="rounded-[12px] border border-[var(--border)] bg-[var(--surface)] p-4 space-y-3.5">
+          {/* Quick Source Loaders (Standalone mode) */}
+          {!embedded && (projects.length > 0 || roughcutJobs.length > 0) && (
+            <div className="flex items-center gap-2.5 flex-wrap pb-2.5 border-b border-[var(--border)]">
+              <span className="text-[11px] font-medium uppercase tracking-[0.06em] text-[var(--ink-muted)]">Pre-Fill From:</span>
+              {projects.length > 0 && (
+                <Select
+                  value={activeProjectId}
+                  onChange={(e) => handleLoadSource('project', e.target.value)}
+                  className="h-7 text-[11.5px] max-w-[260px]"
+                >
+                  <option value="">Producer Project…</option>
+                  {projects.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.ticker || 'VID'} · {(p.title || 'Untitled').slice(0, 42)}
+                    </option>
+                  ))}
+                </Select>
+              )}
+              {roughcutJobs.length > 0 && (
+                <Select
+                  value=""
+                  onChange={(e) => handleLoadSource('roughcut', e.target.value)}
+                  className="h-7 text-[11.5px] max-w-[260px]"
+                >
+                  <option value="">Rough Cut Transcript…</option>
+                  {roughcutJobs.map((j) => (
+                    <option key={j.id} value={j.id}>{j.filename}</option>
+                  ))}
+                </Select>
+              )}
+            </div>
+          )}
+
+          {/* Core Brief Inputs */}
+          <div className="grid grid-cols-1 md:grid-cols-[140px_1fr_240px] gap-2.5">
+            <div>
+              <label className="block text-[11px] text-[var(--ink-muted)] mb-1">Ticker / Bucket</label>
+              <Input
+                value={ticker}
+                onChange={(e) => setTicker(e.target.value.toUpperCase())}
+                placeholder="SOFI, NVDA, META…"
+                className="font-mono-ui text-[12.5px] uppercase"
+              />
+            </div>
+            <div>
+              <label className="block text-[11px] text-[var(--ink-muted)] mb-1">Video Topic / Core Hook</label>
+              <Input
+                value={topic}
+                onChange={(e) => setTopic(e.target.value)}
+                placeholder="e.g. Micron $10B buyback unlocks Dec 9 while stock is down 25%..."
+                className="text-[12.5px]"
+              />
+            </div>
+            <div>
+              <label className="block text-[11px] text-[var(--ink-muted)] mb-1">Optional Angle Hint</label>
+              <Input
+                value={angleHint}
+                onChange={(e) => setAngleHint(e.target.value)}
+                placeholder="e.g. Mention I bought $50K"
+                className="text-[12.5px]"
+              />
+            </div>
+          </div>
+
+          {/* Collapsible Script Excerpt */}
+          <div>
+            <button
+              type="button"
+              onClick={() => setShowScript((v) => !v)}
+              className="flex items-center gap-1.5 text-[11.5px] text-[var(--ink-secondary)] hover:text-[var(--ink)] cursor-pointer"
+            >
+              {showScript ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
+              <span>
+                {scriptExcerpt ? `Script / Transcript Excerpt Attached (${scriptExcerpt.length.toLocaleString()} chars)` : 'Add Script or Transcript Excerpt (Optional)'}
+              </span>
+            </button>
+            {showScript && (
+              <Textarea
+                rows={4}
+                value={scriptExcerpt}
+                onChange={(e) => setScriptExcerpt(e.target.value)}
+                placeholder="Paste your hook, script, or transcript so every LLM pulls exact numbers and stakes from what you actually say…"
+                className="mt-2 text-[12px]"
+              />
+            )}
+          </div>
+
+          {/* Live Analytics Ticker Strategy Banner */}
+          {ti && (
+            <div className="rounded-[9px] border border-[var(--border)] bg-[var(--surface-subtle)] px-3.5 py-2.5 space-y-1.5">
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <Tag tone={ti.strategy_code === 'hide_ticker_wrapper' ? 'danger' : ti.strategy_code === 'solo_ticker' ? 'ok' : 'warn'}>
+                    {ti.tier}
+                  </Tag>
+                  <span className="text-[12.5px] font-semibold text-[var(--ink)]">{ti.headline_rule}</span>
+                </div>
+                {th && th.all_time_count > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setShowPastTitles((v) => !v)}
+                    className="font-mono-ui text-[11px] text-[var(--ink-secondary)] hover:text-[var(--ink)] cursor-pointer"
+                  >
+                    {th.ticker} History: {th.avg_views.toLocaleString()} avg views · {th.avg_ctr}% CTR ({th.all_time_count} vids) {showPastTitles ? '▲' : '▼'}
+                  </button>
+                )}
+              </div>
+              <p className="text-[11.5px] text-[var(--ink-secondary)] leading-relaxed">{ti.guidance}</p>
+              {showPastTitles && (th?.top_titles || []).length > 0 && (
+                <div className="pt-1.5 mt-1 border-t border-[var(--border)] space-y-1">
+                  <div className="text-[10.5px] font-semibold uppercase tracking-[0.06em] text-[var(--ink-muted)]">
+                    Your Past Top Titles for {th.ticker}
+                  </div>
+                  {th.top_titles.map((pt, idx) => (
+                    <div key={idx} className="flex items-center justify-between gap-2 text-[11.5px]">
+                      <span className="text-[var(--ink)] truncate">{pt.title}</span>
+                      <span className="font-mono-ui text-[10.5px] text-[var(--ink-muted)] shrink-0">
+                        {pt.views.toLocaleString()} views · {pt.ctr}% CTR
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Contender Toggles + Race CTA */}
+          <div className="flex items-center justify-between gap-3 flex-wrap pt-1">
+            <div className="flex items-center gap-2 flex-wrap">
+              {(contenderStatuses.length ? contenderStatuses : [
+                { id: 'claude', name: 'Claude', ready: true, badge: 'CLI / Key' },
+                { id: 'gemini', name: 'Gemini / Neon', ready: true, badge: 'API Ready' },
+                { id: 'openai', name: 'ChatGPT / OpenAI', ready: false, badge: 'Connect / Paste' },
+              ]).map((cs) => {
+                const active = !!selectedContenders[cs.id]
+                const acc = contenderAccent(cs.id)
+                return (
+                  <button
+                    key={cs.id}
+                    type="button"
+                    onClick={() => setSelectedContenders((p) => ({ ...p, [cs.id]: !p[cs.id] }))}
+                    className={cn(
+                      'flex items-center gap-2 rounded-[8px] border px-2.5 py-1.5 text-[12px] cursor-pointer transition-all',
+                      active
+                        ? 'border-[var(--ink)] bg-[var(--surface-active)] text-[var(--ink)] font-medium'
+                        : 'border-[var(--border)] bg-[var(--surface-subtle)] text-[var(--ink-muted)] opacity-70'
+                    )}
+                  >
+                    <span className={cn('h-2 w-2 rounded-full', acc.dot)} />
+                    <span>{cs.name}</span>
+                    <span className="font-mono-ui text-[10px] text-[var(--ink-muted)]">{cs.badge}</span>
+                  </button>
+                )
+              })}
+            </div>
+
+            <div className="flex items-center gap-2">
+              {anyOkLane && (
+                <Button variant="secondary" size="sm" disabled={synthesizing || racing} onClick={handleSynthesize}>
+                  {synthesizing ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Wand2 className="h-3.5 w-3.5" />}
+                  {synthesizing ? 'Synthesizing…' : 'Synthesize Best Hybrid'}
+                </Button>
+              )}
+              <Button variant="primary" size="sm" disabled={racing} onClick={handleRace}>
+                {racing ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Zap className="h-3.5 w-3.5" />}
+                {racing ? 'Racing LLMs…' : 'Race LLMs'}
+              </Button>
+            </div>
+          </div>
+        </div>
+
+        {/* Synthesized Top 3 Ultimate Hybrid Winners Panel */}
+        {synthesis && (synthesis.winners || []).length > 0 && (
+          <div className="rounded-[12px] border border-amber-500/45 bg-gradient-to-br from-amber-500/10 via-[var(--surface)] to-[var(--surface)] p-4 space-y-3">
+            <div className="flex items-center justify-between gap-3 flex-wrap">
+              <div className="flex items-center gap-2">
+                <Award className="h-4 w-4 text-amber-500" />
+                <h2 className="text-[14px] font-semibold text-[var(--ink)]">Synthesized Top 3 Hybrid Winners</h2>
+                <Tag tone="ok">{synthesis.synthesized_by}</Tag>
+              </div>
+              {synthesis.verdict_summary && (
+                <p className="text-[12px] text-[var(--ink-secondary)] w-full">{synthesis.verdict_summary}</p>
+              )}
+            </div>
+
+            <div className="grid grid-cols-1 lg:grid-cols-3 gap-3">
+              {synthesis.winners.map((w, idx) => {
+                const isWinner = winnerTitle === w.title
+                return (
+                  <div
+                    key={idx}
+                    className={cn(
+                      'rounded-[10px] border bg-[var(--surface)] p-3.5 flex flex-col justify-between gap-2.5',
+                      isWinner ? 'border-emerald-500 ring-1 ring-emerald-500/40' : 'border-[var(--border-strong)]'
+                    )}
+                  >
+                    <div className="space-y-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-mono-ui text-[10.5px] uppercase text-amber-600 dark:text-amber-400 font-semibold">
+                          #{idx + 1} · {w.angle_type || 'Hybrid'} · {w.inspired_by}
+                        </span>
+                        <Tag tone={scoreTone(w.score)}>{w.score}/100 ({w.grade})</Tag>
+                      </div>
+                      <div className="text-[13.5px] font-semibold text-[var(--ink)] leading-snug">{w.title}</div>
+                      {w.thumbnail_hook && (
+                        <div className="text-[11px] font-mono-ui text-[var(--ink-muted)]">Thumb: {w.thumbnail_hook}</div>
+                      )}
+                      {w.why_winner && <div className="text-[11.5px] text-[var(--ink-secondary)]">{w.why_winner}</div>}
+                      <div className="flex flex-wrap gap-1 pt-0.5">
+                        {(w.checks || []).slice(0, 4).map((ck, ci) => (
+                          <span key={ci} className={cn('text-[10px] px-1.5 py-0.5 rounded border', checkPillClass(ck.status))} title={ck.detail}>
+                            {ck.label}
+                          </span>
+                        ))}
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-1.5 pt-2 border-t border-[var(--border)]">
+                      <Button variant="secondary" size="xs" onClick={() => handleCopyText(w.title, 'Title copied!')}>
+                        <Copy className="h-3 w-3" /> Copy
+                      </Button>
+                      <Button
+                        variant={isWinner ? 'secondary' : 'primary'}
+                        size="xs"
+                        className="flex-1"
+                        onClick={() => handlePickWinner(w, 'hybrid', !!(embedded && project))}
+                      >
+                        {isWinner ? <Check className="h-3 w-3" /> : <Trophy className="h-3 w-3" />}
+                        {embedded && project ? (isWinner ? 'Applied to Publish Kit' : 'Use in Publish Kit') : (isWinner ? 'Picked Winner' : 'Pick Winner')}
+                      </Button>
+                    </div>
+                  </div>
+                )
+              })}
+            </div>
+          </div>
+        )}
+
+        {/* Side-by-Side Multi-LLM Contender Cards */}
+        {race && (race.contenders || []).length > 0 && (
+          <div className={cn('grid gap-4', race.contenders.length === 1 ? 'grid-cols-1' : race.contenders.length === 2 ? 'grid-cols-1 lg:grid-cols-2' : 'grid-cols-1 xl:grid-cols-3')}>
+            {race.contenders.map((lane) => {
+              const acc = contenderAccent(lane.id)
+              return (
+                <div key={lane.id} className={cn('rounded-[12px] border bg-[var(--surface)] flex flex-col overflow-hidden', acc.ring)}>
+                  {/* Contender Header */}
+                  <div className="px-4 py-3 border-b border-[var(--border)] bg-[var(--surface-subtle)] flex items-center justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2">
+                        <span className={cn('h-2.5 w-2.5 rounded-full shrink-0', acc.dot)} />
+                        <span className="text-[13.5px] font-semibold text-[var(--ink)]">{lane.name}</span>
+                        {lane.elapsed_sec > 0 && (
+                          <span className="font-mono-ui text-[10.5px] text-[var(--ink-muted)]">{lane.elapsed_sec}s</span>
+                        )}
+                      </div>
+                      {lane.model_label && (
+                        <div className="text-[10.5px] font-mono-ui text-[var(--ink-muted)] truncate mt-0.5">{lane.model_label}</div>
+                      )}
+                    </div>
+                    {lane.status === 'ok' ? (
+                      <div className="text-right shrink-0">
+                        <Tag tone={scoreTone(lane.top_score)}>Top {lane.top_score}/100</Tag>
+                        <div className="font-mono-ui text-[10px] text-[var(--ink-muted)] mt-0.5">Avg {lane.avg_score}</div>
+                      </div>
+                    ) : (
+                      <Tag tone="warn">{lane.status === 'needs_auth' ? 'Sign In' : lane.status === 'needs_setup' ? 'Connect / Paste' : 'Error'}</Tag>
+                    )}
+                  </div>
+
+                  {/* Contender Body */}
+                  {lane.status === 'ok' ? (
+                    <div className="divide-y divide-[var(--border)] flex-1">
+                      {lane.strategy_note && (
+                        <div className="px-4 py-2 text-[11.5px] text-[var(--ink-secondary)] bg-[var(--surface-subtle)]/50 italic">
+                          “{lane.strategy_note}”
+                        </div>
+                      )}
+                      {(lane.titles || []).map((t, idx) => {
+                        const isWinner = winnerTitle === t.title
+                        return (
+                          <div
+                            key={idx}
+                            className={cn(
+                              'px-4 py-3 space-y-2 transition-colors',
+                              isWinner ? 'bg-emerald-500/10' : 'hover:bg-[var(--surface-hover)]/60'
+                            )}
+                          >
+                            <div className="flex items-start justify-between gap-2">
+                              <div className="text-[13px] font-medium text-[var(--ink)] leading-snug">{t.title}</div>
+                              <Tag tone={scoreTone(t.score)} className="shrink-0">{t.score}</Tag>
+                            </div>
+                            <div className="flex items-center gap-2 flex-wrap text-[10.5px] font-mono-ui text-[var(--ink-muted)]">
+                              {t.thumbnail_hook && <span className="px-1.5 py-0.5 rounded bg-[var(--surface-subtle)] border border-[var(--border)]">Thumb: {t.thumbnail_hook}</span>}
+                              <span>{t.char_len}ch</span>
+                              {t.mechanism && <span className="truncate max-w-[200px]">{t.mechanism}</span>}
+                            </div>
+                            <div className="flex flex-wrap gap-1">
+                              {(t.checks || []).map((ck, ci) => (
+                                <span key={ci} className={cn('text-[10px] px-1.5 py-0.5 rounded border', checkPillClass(ck.status))} title={ck.detail}>
+                                  {ck.label}
+                                </span>
+                              ))}
+                            </div>
+                            <div className="flex items-center gap-1.5 pt-1">
+                              <Button variant="ghost" size="xs" onClick={() => handleCopyText(t.title, 'Copied title!')}>
+                                <Copy className="h-3 w-3" /> Copy
+                              </Button>
+                              <Button variant="ghost" size="xs" onClick={() => setCustomTitle(t.title)}>
+                                Tweak
+                              </Button>
+                              <Button
+                                variant={isWinner ? 'secondary' : 'primary'}
+                                size="xs"
+                                className="ml-auto"
+                                onClick={() => handlePickWinner(t, lane.id, !!(embedded && project))}
+                              >
+                                {isWinner ? <Check className="h-3 w-3" /> : <Trophy className="h-3 w-3" />}
+                                {embedded && project ? (isWinner ? 'Applied' : 'Use Title') : (isWinner ? 'Winner' : 'Pick Winner')}
+                              </Button>
+                            </div>
+                          </div>
+                        )
+                      })}
+                    </div>
+                  ) : (
+                    <div className="p-4 space-y-3 text-[12px] text-[var(--ink-secondary)]">
+                      <p className="leading-relaxed">{lane.error}</p>
+                      <div className="flex flex-wrap gap-2">
+                        {lane.auth_action && (
+                          <Button variant="primary" size="xs" onClick={() => handleOpenCliLogin(lane.auth_action)}>
+                            <Terminal className="h-3.5 w-3.5" />
+                            {lane.auth_action === 'claude_login' ? 'Sign In w/ Paid Claude' : 'Install / Sign In Codex'}
+                          </Button>
+                        )}
+                        <Button variant="secondary" size="xs" onClick={() => setShowKeys(true)}>
+                          <KeyRound className="h-3.5 w-3.5" /> Add API Key
+                        </Button>
+                        <Button
+                          variant="secondary"
+                          size="xs"
+                          onClick={() => handleCopyText(race.prompt || '', `Copied analytics prompt — paste into ${lane.name} app!`)}
+                        >
+                          <Copy className="h-3.5 w-3.5" /> Copy Prompt
+                        </Button>
+                        <Button
+                          variant="secondary"
+                          size="xs"
+                          onClick={() => setPasteOpen((p) => ({ ...p, [lane.id]: !p[lane.id] }))}
+                        >
+                          <ClipboardPaste className="h-3.5 w-3.5" /> Paste Reply
+                        </Button>
+                      </div>
+                      {pasteOpen[lane.id] && (
+                        <div className="space-y-2 pt-2 border-t border-[var(--border)]">
+                          <Textarea
+                            rows={4}
+                            value={pasteText[lane.id] || ''}
+                            onChange={(e) => setPasteText((p) => ({ ...p, [lane.id]: e.target.value }))}
+                            placeholder={`Paste JSON or bullet list from ${lane.name} here to score against your Playbook & join the race…`}
+                            className="text-[11.5px]"
+                          />
+                          <Button variant="primary" size="xs" onClick={() => handlePasteImport(lane.id)}>
+                            Score &amp; Join Race
+                          </Button>
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+              )
+            })}
+          </div>
+        )}
+
+        {/* Live Scratchpad Title Scorer */}
+        <div className="rounded-[12px] border border-[var(--border)] bg-[var(--surface)] p-4 space-y-2.5">
+          <div className="flex items-center justify-between gap-2 flex-wrap">
+            <div className="flex items-center gap-2">
+              <Sparkles className="h-3.5 w-3.5 text-[var(--ink-secondary)]" />
+              <span className="text-[12.5px] font-semibold text-[var(--ink)]">Live Playbook Title Tester</span>
+              <span className="text-[11.5px] text-[var(--ink-muted)]">Edit or write your own title to score it in real time</span>
+            </div>
+            {customScore && (
+              <div className="flex items-center gap-2">
+                <Tag tone={scoreTone(customScore.score)}>{customScore.score}/100 ({customScore.grade})</Tag>
+                <Button variant="secondary" size="xs" onClick={() => handleCopyText(customTitle, 'Copied custom title!')}>
+                  <Copy className="h-3 w-3" /> Copy
+                </Button>
+                {embedded && project && (
+                  <Button
+                    variant="primary"
+                    size="xs"
+                    onClick={() => handlePickWinner({ title: customTitle, thumbnail_hook: '', mechanism: 'Custom Edited' }, 'hybrid', true)}
+                  >
+                    Use in Publish Kit
+                  </Button>
+                )}
+              </div>
+            )}
+          </div>
+          <Input
+            value={customTitle}
+            onChange={(e) => setCustomTitle(e.target.value)}
+            placeholder="Type or click 'Tweak' on any generated title to fine-tune CAPS, tension, and mobile length…"
+            className="text-[13px]"
+          />
+          {customScore && (
+            <div className="flex flex-wrap gap-1.5">
+              {(customScore.checks || []).map((ck, ci) => (
+                <span key={ci} className={cn('text-[10.5px] px-2 py-0.5 rounded border', checkPillClass(ck.status))} title={ck.detail}>
+                  {ck.label}
+                </span>
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  )
+}

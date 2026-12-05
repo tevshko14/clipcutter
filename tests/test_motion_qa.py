@@ -415,5 +415,48 @@ class TestStorageAndHevcAlpha(unittest.TestCase):
             self.assertEqual(out3, [])
 
 
+class TestTitleLabArena(unittest.TestCase):
+    def test_ticker_vs_macro_strategy_and_playbook_scoring(self):
+        """Verify 5-Tier Ticker vs Macro Wrapper triage & 0-100 Playbook rule scoring."""
+        import cc_title_lab as tlab
+
+        # Tier 1 Core (SOFI) -> solo ticker recommended
+        sofi = tlab.classify_ticker_strategy("SOFI")
+        self.assertEqual(sofi["strategy_code"], "solo_ticker")
+        s_good = tlab.score_title_against_playbook("SoFi Stock Just COLLAPSED... Here's What I'm BUYING (-30%)", "SOFI")
+        s_bad = tlab.score_title_against_playbook("Should You Buy SoFi Stock Right Now?", "SOFI")
+        self.assertGreater(s_good["score"], s_bad["score"] + 25, f"Good={s_good} vs Bad={s_bad}")
+        self.assertGreaterEqual(s_good["score"], 85)
+
+        # Tier 5 Cold (META) -> hide ticker into Macro/Portfolio wrapper (~3x CTR lift)
+        meta = tlab.classify_ticker_strategy("META")
+        self.assertEqual(meta["strategy_code"], "hide_ticker_wrapper")
+        m_wrap = tlab.score_title_against_playbook("These 3 Stocks Are Trading at INSANE Discounts (Watch THIS)", "META")
+        m_solo = tlab.score_title_against_playbook("Meta Stock IS BACK After Huge Quarter", "META")
+        self.assertGreater(m_wrap["score"], m_solo["score"] + 30, f"Wrapped={m_wrap} vs Solo={m_solo}")
+
+    def test_title_lab_loads_real_analytics_and_parses_manual_paste(self):
+        """Verify Title Lab reads Tevis's real YouTube CSV & parses pasted Claude/ChatGPT lists."""
+        import cc_title_lab as tlab
+
+        ctx = tlab.load_title_analytics_context(ticker="NBIS", topic="Nebius earnings breakdown")
+        self.assertEqual(ctx["ticker"], "NBIS")
+        self.assertEqual(ctx["tier_info"]["strategy_code"], "solo_ticker")
+        if ctx["benchmarks"]["csv_loaded"]:
+            self.assertGreater(ctx["benchmarks"]["total_videos_analyzed"], 100)
+            self.assertTrue(ctx["top_winners"], "Expected real top winners from CSV")
+
+        pasted = """
+        1. Nebius Stock Just DROPPED 25%... Here's What Wall Street MISSED
+        2. I Just Bought $50K of NBIS Stock (Watch Before Earnings)
+        3. Should You Buy Nebius Stock Today?
+        """
+        lane = tlab.parse_manual_contender_reply(pasted, "openai", ticker="NBIS", topic="Nebius pullback")
+        self.assertEqual(lane["status"], "ok")
+        self.assertEqual(len(lane["titles"]), 3)
+        # Highest-scored title should NOT be the passive "Should You Buy?" question
+        self.assertNotIn("Should You Buy", lane["titles"][0]["title"])
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
