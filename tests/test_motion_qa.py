@@ -326,22 +326,15 @@ class TestStorageAndHevcAlpha(unittest.TestCase):
             )
             self.assertIn("avg_frame_rate=30/1", fps_out, f"Expected exact 30/1 fps, got: {fps_out}")
 
-    def test_option1_sfx_assets_and_no_whoosh_regression(self):
-        """Verify Option 1 Tactile Micro-Tick & Whisper Pop SFX are wired with zero whoosh regression."""
-        import re
+    def test_silent_motion_graphics_zero_sfx(self):
+        """Verify Option 4 (Silent): motion graphics render with zero SFX audio tags & cache version bumped."""
         tsx = (ROOT / "motion_engine/src/DynamicMotionClip.tsx").read_text(encoding="utf-8")
-        self.assertNotIn("whoosh_soft.wav", tsx, "Disruptive whoosh_soft.wav must not be re-introduced")
-        self.assertIn("sfx/tactile_tick.wav", tsx)
-        self.assertIn("sfx/whisper_pop.wav", tsx)
-        refs = sorted(set(re.findall(r"sfx/[a-zA-Z0-9_\-]+\.wav", tsx)))
-        self.assertGreaterEqual(len(refs), 3)
-        for ref in refs:
-            p = ROOT / "motion_engine/public" / ref
-            self.assertTrue(p.is_file() and p.stat().st_size > 1000, f"Missing SFX asset: {p}")
-        # Ensure all SFX volumes stay subtle (<= 0.30) so dialogue is never masked
-        vols = [float(v) for v in re.findall(r"(?:vol:\s*|volume=\{)([0-9.]+)", tsx)]
-        self.assertTrue(vols, "Expected SFX volume declarations")
-        self.assertLessEqual(max(vols), 0.30, f"SFX volume too loud (>0.30): {vols}")
+        self.assertNotIn("<Audio", tsx, "Motion graphics must be 100% silent (Option 4) with zero <Audio> tags")
+        self.assertNotIn("whoosh_soft.wav", tsx)
+        self.assertNotIn("tactile_tick.wav", tsx)
+        self.assertNotIn("whisper_pop.wav", tsx)
+        cm = (ROOT / "cc_motion.py").read_text(encoding="utf-8")
+        self.assertIn('"sfx_v": 3', cm, "Cache hash sfx_v must be bumped to 3 so old SFX clips re-render silent")
 
     def test_new_5_templates_registered_and_prompt_documented(self):
         """Verify all 5 new templates (16 total) are registered in Python, TSX, and the AI Director prompt."""

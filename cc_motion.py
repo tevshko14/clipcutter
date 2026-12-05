@@ -1506,7 +1506,7 @@ def _cue_hash(cue: dict) -> str:
             "transparent": bool(cue.get("transparent")),
             "props": props,
             "img_sig": img_sig,
-            "sfx_v": 2,
+            "sfx_v": 3,
         },
         sort_keys=True,
     )
@@ -1609,7 +1609,7 @@ def compress_alpha_overlay_hevc(mov_path: Path, env: Optional[dict] = None) -> b
         "ffmpeg", "-y", "-i", str(mov_path),
         "-c:v", "hevc_videotoolbox", "-pix_fmt", "bgra",
         "-alpha_quality", "0.85", "-b:v", "6M", "-tag:v", "hvc1",
-        "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart",
+        "-an", "-movflags", "+faststart",
         str(tmp_out),
     ]
     try:
@@ -1889,7 +1889,7 @@ def motion_cues_to_visual_placements(cues: list[dict]) -> list[dict]:
             "native_duration_sec": dur,
             "fps_num": 30,
             "fps_den": 1,
-            "has_audio": True,
+            "has_audio": False,
             "audio_rate": 48000,
             "audio_channels": 2,
             "note": f"AI Motion: {c.get('label', '')}",
