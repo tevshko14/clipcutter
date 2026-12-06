@@ -372,7 +372,7 @@ export function WeeklyCalendarView({
               )}
             >
               {openingPdfId === p.id ? <Loader2 className="h-2.5 w-2.5 animate-spin shrink-0" /> : <FileText className="h-2.5 w-2.5 shrink-0" />}
-              <span className="truncate">Script PDF</span>
+              <span className="truncate">Script</span>
             </button>
           )}
         </div>
@@ -405,7 +405,7 @@ export function WeeklyCalendarView({
                 disabled={openingPdfId === p.id}
                 onClick={(e) => { e.stopPropagation(); onOpenScriptPdf(p.id) }}
                 title="Open Recording Script PDF"
-                className="opacity-0 group-hover/chip:opacity-100 focus:opacity-100 h-4 w-4 inline-flex items-center justify-center rounded bg-[var(--surface)]/90 text-[var(--ink)] hover:scale-105 cursor-pointer transition-opacity"
+                className="hidden group-hover/chip:inline-flex focus:inline-flex h-4 w-4 items-center justify-center rounded bg-[var(--surface)]/90 text-[var(--ink)] hover:scale-105 cursor-pointer"
               >
                 {openingPdfId === p.id ? <Loader2 className="h-2.5 w-2.5 animate-spin" /> : <FileText className="h-2.5 w-2.5" />}
               </button>
