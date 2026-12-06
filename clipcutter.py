@@ -4486,6 +4486,8 @@ def api_producer_finalize(project_id):
         "kalshi": bool(data.get("kalshi", True)),
         "custom": str(data.get("custom") or ""),
     }
+    target_stage = (data.get("target_stage") or "").strip().lower()
+    mark_pub = (target_stage == "published") or bool(data.get("mark_published", False))
     try:
         res = prod.finalize_and_archive_memory(
             project_id,
@@ -4493,8 +4495,17 @@ def api_producer_finalize(project_id):
             sponsors=sponsors,
             desc_intro_override=data.get("desc_intro"),
             hashtags_override=data.get("hashtags"),
+            mark_published=mark_pub,
         )
-        pipe.sync_stage_everywhere("published", project_id=project_id)
+        if target_stage in ("packaging", "scheduled", "published"):
+            pipe.sync_stage_everywhere(target_stage, project_id=project_id)
+        elif mark_pub:
+            pipe.sync_stage_everywhere("published", project_id=project_id)
+        else:
+            # Stay in Packaging (or preserve Scheduled/Published if already there — NEVER auto-jump to Published!)
+            cur_p = prod.get_project(project_id) or {}
+            if (cur_p.get("stage") or "idea") not in ("packaging", "scheduled", "published", "archived"):
+                pipe.sync_stage_everywhere("packaging", project_id=project_id)
         res["project"] = prod.get_project(project_id)
         return jsonify(res)
     except Exception as e:

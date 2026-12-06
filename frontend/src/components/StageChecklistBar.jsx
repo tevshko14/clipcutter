@@ -578,19 +578,16 @@ export function StageChecklistBar({
                   : 'Titles, thumbnails & YouTube description — race Claude, Gemini & ChatGPT.'}
               </p>
             </div>
-            <div className="grid grid-cols-[1fr_auto] items-center gap-1.5 pt-1 min-w-0">
+            <div className="flex items-center gap-1.5 pt-1 min-w-0">
               <Button
                 variant={st === 'packaging' ? 'primary' : 'secondary'}
                 size="xs"
                 className="w-full min-w-0"
-                onClick={() => (onOpenTitleLab ? onOpenTitleLab() : onJumpStep?.(4))}
+                onClick={() => onJumpStep?.(4)}
               >
                 <Sparkles className="h-3 w-3 shrink-0" />
-                <span className="truncate">Title Lab</span>
+                <span className="truncate">Open Packaging Studio</span>
                 <ArrowRight className="h-3 w-3 shrink-0" />
-              </Button>
-              <Button variant="ghost" size="xs" className="shrink-0" onClick={() => onJumpStep?.(4)}>
-                Publish Kit
               </Button>
             </div>
           </div>

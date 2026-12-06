@@ -3,6 +3,7 @@ import {
   ArrowLeft,
   ArrowRight,
   Calendar,
+  CalendarCheck,
   Check,
   ChevronDown,
   Copy,
@@ -559,10 +560,10 @@ export function ProducerView({
     const d = await api('POST', `/api/producer/projects/${current.id}/publish-kit`, {})
     if (d.error) { toast.error(d.error); return }
     setCurrent(d.project)
-    toast.success('Generating Title Test Set & YouTube Description…')
+    toast.success('Generating YouTube Description & Hashtags (keeping stage in Packaging)…')
   }
 
-  async function handleFinalizePublish() {
+  async function handleSavePackaging(targetStage = '') {
     if (!current) return
     const d = await api('POST', `/api/producer/projects/${current.id}/finalize`, {
       selected_title_idx: selTitleIdx,
@@ -571,11 +572,18 @@ export function ProducerView({
       fiscal: !!sponsors.fiscal,
       kalshi: !!sponsors.kalshi,
       custom: sponsors.custom || '',
+      target_stage: targetStage,
     })
     if (d.error) { toast.error(d.error); return }
     setCurrent(d.project)
     setProjects((prev) => prev.map((x) => (x.id === d.project.id ? { ...x, ...d.project } : x)))
-    toast.success('Published! Description copied to clipboard & continuity saved')
+    if (targetStage === 'scheduled') {
+      toast.success('Scheduled on YouTube! Description copied & stage → 6. Scheduled')
+    } else if (targetStage === 'published') {
+      toast.success('Published! Description copied to clipboard & stage → 7. Published')
+    } else {
+      toast.success('Description copied & packaging saved (stage stays in Packaging)')
+    }
   }
 
   const inProgress = projects.filter((p) => p.status !== 'published')
@@ -1033,13 +1041,16 @@ export function ProducerView({
                   <ArrowLeft className="h-3.5 w-3.5" /> {returnView === 'board' ? 'Board' : 'Calendar'}
                 </Button>
                 <TickerBadge ticker={current.ticker || 'VIDEO'} size="md" className="shrink-0" />
-                <span className="text-[13.5px] font-medium text-[var(--ink)] truncate max-w-[300px]">{current.title || 'Untitled Video'}</span>
-                <StagePillSelect
-                  value={current.stage || 'idea'}
-                  onChange={(nextStage) => handleChangeStage(current.id, nextStage)}
-                  variant="header"
-                  title="Change video stage"
-                />
+                <span className="text-[13.5px] font-medium text-[var(--ink)] truncate max-w-[260px]">{current.title || 'Untitled Video'}</span>
+                <div className="inline-flex items-center gap-1.5 rounded-full border border-[var(--border)] bg-[var(--surface-subtle)] pl-2.5 pr-1 py-0.5 shrink-0">
+                  <span className="text-[10px] font-semibold uppercase tracking-[0.06em] text-[var(--ink-muted)] select-none">Status</span>
+                  <StagePillSelect
+                    value={current.stage || 'idea'}
+                    onChange={(nextStage) => handleChangeStage(current.id, nextStage)}
+                    variant="header"
+                    title="Manually change card status / stage"
+                  />
+                </div>
                 <label
                   title="Scheduled publish date on Studio Calendar (click to change)"
                   className="relative inline-flex items-center gap-1.5 h-7 rounded-full border border-[var(--border)] bg-[var(--surface-subtle)] px-2.5 text-[11.5px] font-medium text-[var(--ink-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--ink)] cursor-pointer transition-colors"
@@ -1064,7 +1075,7 @@ export function ProducerView({
                     [1, '1. Angles'],
                     [2, '2. Script & Slides'],
                     [3, '3. Cut'],
-                    [4, '4. Publish'],
+                    [4, '4. Packaging'],
                   ].map(([n, lbl]) => (
                     <button
                       key={n}
@@ -1081,7 +1092,7 @@ export function ProducerView({
                     </button>
                   ))}
                 </nav>
-                {current.stage !== 'published' && (
+                {current.stage === 'scheduled' && (
                   <Button variant="primary" size="xs" onClick={() => handleChangeStage(current.id, 'published')}>
                     <Check className="h-3 w-3" /> Mark Published
                   </Button>
@@ -1606,7 +1617,7 @@ export function ProducerView({
                             Open Rough Cut Studio
                           </Button>
                           <Button variant="secondary" size="sm" onClick={() => setStep(4)}>
-                            Publish Kit
+                            Packaging Studio
                             <ArrowRight className="h-3.5 w-3.5" />
                           </Button>
                         </div>
@@ -1722,109 +1733,50 @@ export function ProducerView({
                 </div>
               )}
 
-              {/* ═══ STEP 4: PUBLISH KIT + THUMBNAIL LAB ═══ */}
+              {/* ═══ STEP 4: UNIFIED PACKAGING STUDIO (1. TITLE LAB · 2. DESCRIPTION · 3. THUMBNAIL CTR · 4. MANUAL SCHEDULE HANDOFF) ═══ */}
               {step === 4 && (
-                <div className="max-w-[1040px] mx-auto px-6 py-6 space-y-6">
-                  {/* Publish Kit */}
-                  <div className="rounded-[12px] border border-[var(--border)] bg-[var(--surface)] p-5 space-y-5">
-                    <div className="flex items-center justify-between gap-3 flex-wrap">
-                      <div>
-                        <h2 className="text-[14.5px] font-semibold text-[var(--ink)]">Publish Kit</h2>
-                        <p className="text-[12px] text-[var(--ink-secondary)] mt-0.5">
-                          Declarative open-loop titles + sponsor-toggled YouTube description.
-                        </p>
+                <div className="max-w-[1040px] mx-auto px-5 py-5 space-y-5">
+                  {/* Unified Packaging Stage Banner */}
+                  <div className="flex items-center justify-between gap-3 rounded-[12px] border border-rose-500/35 bg-rose-500/[0.05] px-4 py-3 flex-wrap">
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className="h-2 w-2 rounded-full bg-rose-500 shrink-0" />
+                        <h2 className="text-[14px] font-semibold text-[var(--ink)]">5. Packaging Studio</h2>
+                        <span className="font-mono-ui text-[10.5px] text-[var(--ink-muted)]">
+                          Title Lab · YouTube Description · Thumbnail CTR Review
+                        </span>
                       </div>
-                      <Button variant="primary" size="sm" disabled={current.busy} onClick={handleGeneratePublishKit}>
-                        <Sparkles className="h-3.5 w-3.5" />
-                        {(current.packaging?.titles || []).length ? 'Regenerate' : 'Generate'} Titles &amp; Description
+                      {activeTitle && (
+                        <div className="mt-1 flex items-center gap-2 text-[12px] text-[var(--ink-secondary)] flex-wrap">
+                          <span className="text-[10.5px] uppercase tracking-[0.06em] text-[var(--ink-muted)]">Active Title:</span>
+                          <span className="font-medium text-[var(--ink)]">{activeTitle}</span>
+                          {activeHook && (
+                            <span className="font-mono-ui text-[10.5px] px-1.5 py-0.5 rounded bg-[var(--surface)] border border-[var(--border)] text-amber-400">
+                              {activeHook}
+                            </span>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <Button variant="secondary" size="xs" onClick={() => handleSavePackaging('')}>
+                        <Copy className="h-3 w-3" /> Save &amp; Copy Desc
+                      </Button>
+                      <Button variant="primary" size="xs" onClick={() => handleSavePackaging('scheduled')}>
+                        <CalendarCheck className="h-3 w-3" /> Continue → Scheduled
                       </Button>
                     </div>
-
-                    {(current.packaging?.titles || []).length > 0 ? (
-                      <>
-                        <div className="divide-y divide-[var(--border)] rounded-[9px] border border-[var(--border)] overflow-hidden">
-                          {current.packaging.titles.map((t, idx) => {
-                            const selected = selTitleIdx === idx
-                            return (
-                              <button
-                                key={idx}
-                                type="button"
-                                onClick={() => setSelTitleIdx(idx)}
-                                className={cn(
-                                  'w-full text-left px-4 py-3 flex items-center justify-between gap-4 cursor-pointer transition-colors',
-                                  selected ? 'bg-[var(--surface-active)]' : 'bg-[var(--surface)] hover:bg-[var(--surface-hover)]'
-                                )}
-                              >
-                                <div className="min-w-0">
-                                  <div className="text-[13.5px] font-medium text-[var(--ink)]">{t.title}</div>
-                                  <div className="text-[11.5px] text-[var(--ink-secondary)] mt-0.5">{t.mechanism}</div>
-                                </div>
-                                <div className="flex items-center gap-2 shrink-0">
-                                  <span className="font-mono-ui text-[11px] text-[var(--ink-muted)]">{t.thumbnail_hook}</span>
-                                  {t.recommended && <Tag tone="ok">Rec</Tag>}
-                                </div>
-                              </button>
-                            )
-                          })}
-                        </div>
-
-                        {/* Sponsor Toggles */}
-                        <div className="flex items-center gap-5 flex-wrap pt-2 border-t border-[var(--border)]">
-                          <ToggleSwitch
-                            id="sp-fiscal"
-                            checked={sponsors.fiscal}
-                            onCheckedChange={(v) => setSponsors({ ...sponsors, fiscal: v })}
-                            label="Fiscal AI (15% Off)"
-                          />
-                          <ToggleSwitch
-                            id="sp-kalshi"
-                            checked={sponsors.kalshi}
-                            onCheckedChange={(v) => setSponsors({ ...sponsors, kalshi: v })}
-                            label="Kalshi ($50 Bonus)"
-                          />
-                          <Input
-                            value={sponsors.custom || ''}
-                            onChange={(e) => setSponsors({ ...sponsors, custom: e.target.value })}
-                            placeholder="Optional custom sponsor line…"
-                            className="flex-1 min-w-[220px] h-8 text-[12px]"
-                          />
-                        </div>
-
-                        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-                          <div className="space-y-3">
-                            <div>
-                              <label className="block text-[11.5px] text-[var(--ink-secondary)] mb-1">2-Paragraph Intro</label>
-                              <Textarea rows={7} value={descIntro} onChange={(e) => setDescIntro(e.target.value)} />
-                            </div>
-                            <div>
-                              <label className="block text-[11.5px] text-[var(--ink-secondary)] mb-1">Hashtags (2–4)</label>
-                              <Input value={hashtags} onChange={(e) => setHashtags(e.target.value)} className="font-mono-ui text-[12px]" />
-                            </div>
-                          </div>
-                          <div>
-                            <label className="block text-[11.5px] text-[var(--ink-secondary)] mb-1">Ready-to-Paste YouTube Description</label>
-                            <pre className="h-[238px] overflow-auto whitespace-pre-wrap rounded-[8px] border border-[var(--border)] bg-[var(--surface-subtle)] p-3 font-mono-ui text-[11px] leading-relaxed text-[var(--ink-secondary)]">
-                              {fullDescPreview}
-                            </pre>
-                          </div>
-                        </div>
-
-                        <div className="flex justify-end">
-                          <Button variant="primary" size="md" onClick={handleFinalizePublish}>
-                            <Copy className="h-3.5 w-3.5" />
-                            Copy Description &amp; Save Continuity Memory
-                          </Button>
-                        </div>
-                      </>
-                    ) : (
-                      <div className="py-6 text-center text-[12.5px] text-[var(--ink-secondary)]">
-                        Click <strong>Generate Titles &amp; Description</strong> once ready to build your packaging kit.
-                      </div>
-                    )}
                   </div>
 
-                  {/* Multi-LLM Title Race (Claude · Gemini/Neon · ChatGPT) */}
-                  <div className="rounded-[12px] border border-[var(--border)] bg-[var(--surface)] p-5">
+                  {/* 1. Title Lab (Replaces old Publish Kit title picker — Race Claude, Gemini & ChatGPT!) */}
+                  <div className="rounded-[12px] border border-[var(--border)] bg-[var(--surface)] p-5 space-y-3">
+                    <div className="flex items-center justify-between gap-2 pb-2 border-b border-[var(--border)]">
+                      <div className="flex items-center gap-2">
+                        <span className="font-mono-ui text-[11px] font-bold px-1.5 py-0.5 rounded bg-rose-500/15 text-rose-400">01</span>
+                        <h3 className="text-[14px] font-semibold text-[var(--ink)]">Title Lab · Multi-LLM Title Race</h3>
+                      </div>
+                      <span className="text-[11.5px] text-[var(--ink-muted)]">Pick a winning title to lock it into Description &amp; Thumbnail Lab below</span>
+                    </div>
                     <TitleLabView
                       embedded
                       project={current}
@@ -1836,12 +1788,92 @@ export function ProducerView({
                     />
                   </div>
 
-                  {/* Thumbnail Lab */}
+                  {/* 2. YouTube Description Builder (Always visible — never marks Published!) */}
+                  <div className="rounded-[12px] border border-[var(--border)] bg-[var(--surface)] p-5 space-y-4">
+                    <div className="flex items-center justify-between gap-3 flex-wrap pb-2 border-b border-[var(--border)]">
+                      <div>
+                        <div className="flex items-center gap-2">
+                          <span className="font-mono-ui text-[11px] font-bold px-1.5 py-0.5 rounded bg-rose-500/15 text-rose-400">02</span>
+                          <h3 className="text-[14px] font-semibold text-[var(--ink)]">YouTube Description Builder</h3>
+                        </div>
+                        <p className="text-[12px] text-[var(--ink-secondary)] mt-0.5">
+                          2-paragraph intro + sponsor links (Kalshi &amp; Fiscal.ai) + live clipboard preview. Saving keeps your card in <strong>Packaging</strong>.
+                        </p>
+                      </div>
+                      <Button variant="secondary" size="xs" disabled={current.busy} onClick={handleGeneratePublishKit}>
+                        <Sparkles className="h-3.5 w-3.5" />
+                        {descIntro.trim() ? 'Regenerate Description' : 'Generate Description'}
+                      </Button>
+                    </div>
+
+                    {/* Sponsor Toggles */}
+                    <div className="flex items-center gap-5 flex-wrap">
+                      <ToggleSwitch
+                        id="sp-fiscal"
+                        checked={sponsors.fiscal}
+                        onCheckedChange={(v) => setSponsors({ ...sponsors, fiscal: v })}
+                        label="Fiscal AI (15% Off)"
+                      />
+                      <ToggleSwitch
+                        id="sp-kalshi"
+                        checked={sponsors.kalshi}
+                        onCheckedChange={(v) => setSponsors({ ...sponsors, kalshi: v })}
+                        label="Kalshi ($50 Bonus)"
+                      />
+                      <Input
+                        value={sponsors.custom || ''}
+                        onChange={(e) => setSponsors({ ...sponsors, custom: e.target.value })}
+                        placeholder="Optional custom sponsor line…"
+                        className="flex-1 min-w-[220px] h-8 text-[12px]"
+                      />
+                    </div>
+
+                    <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                      <div className="space-y-3">
+                        <div>
+                          <label className="block text-[11.5px] text-[var(--ink-secondary)] mb-1">2-Paragraph Intro</label>
+                          <Textarea
+                            rows={7}
+                            value={descIntro}
+                            onChange={(e) => setDescIntro(e.target.value)}
+                            placeholder="Click Generate Description above or write your 2-paragraph YouTube intro here…"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[11.5px] text-[var(--ink-secondary)] mb-1">Hashtags (2–4)</label>
+                          <Input
+                            value={hashtags}
+                            onChange={(e) => setHashtags(e.target.value)}
+                            placeholder="#NVDA #AIStocks #Investing"
+                            className="font-mono-ui text-[12px]"
+                          />
+                        </div>
+                      </div>
+                      <div>
+                        <label className="block text-[11.5px] text-[var(--ink-secondary)] mb-1">Ready-to-Paste YouTube Description</label>
+                        <pre className="h-[238px] overflow-auto whitespace-pre-wrap rounded-[8px] border border-[var(--border)] bg-[var(--surface-subtle)] p-3 font-mono-ui text-[11px] leading-relaxed text-[var(--ink-secondary)]">
+                          {fullDescPreview}
+                        </pre>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center justify-end gap-2">
+                      <Button variant="secondary" size="sm" onClick={() => handleSavePackaging('')}>
+                        <Copy className="h-3.5 w-3.5" />
+                        Copy Description &amp; Save Packaging
+                      </Button>
+                    </div>
+                  </div>
+
+                  {/* 3. Thumbnail Lab & CTR Review */}
                   <div className="rounded-[12px] border border-[var(--border)] bg-[var(--surface)] p-5 space-y-3">
-                    <div>
-                      <h2 className="text-[14.5px] font-semibold text-[var(--ink)]">Thumbnail Lab &amp; Mobile Feed Simulator</h2>
+                    <div className="pb-2 border-b border-[var(--border)]">
+                      <div className="flex items-center gap-2">
+                        <span className="font-mono-ui text-[11px] font-bold px-1.5 py-0.5 rounded bg-rose-500/15 text-rose-400">03</span>
+                        <h3 className="text-[14px] font-semibold text-[var(--ink)]">Thumbnail Lab &amp; CTR Review</h3>
+                      </div>
                       <p className="text-[12px] text-[var(--ink-secondary)] mt-0.5">
-                        Paired live with your selected title above. Test at 168px phone width and run an AI CTR audit.
+                        Paired live with your Title Lab pick above. Test at 168px mobile feed width and run an AI CTR audit.
                       </p>
                     </div>
                     <ThumbnailLab
@@ -1853,6 +1885,32 @@ export function ProducerView({
                         setProjects((prev) => prev.map((x) => (x.id === nextProj.id ? { ...x, ...nextProj } : x)))
                       }}
                     />
+                  </div>
+
+                  {/* 4. Explicit Manual Stage Transition Footer (Packaging -> Scheduled -> Published) */}
+                  <div className="rounded-[12px] border border-teal-400/35 bg-teal-400/[0.06] p-4 flex items-center justify-between gap-4 flex-wrap">
+                    <div className="min-w-0">
+                      <div className="text-[13.5px] font-semibold text-[var(--ink)]">Ready to Schedule on YouTube?</div>
+                      <div className="text-[12px] text-[var(--ink-secondary)] mt-0.5">
+                        Packaging stays in <strong>5. Packaging</strong> until you manually click below to advance to <strong>6. Scheduled</strong> (or <strong>7. Published</strong>).
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-2 shrink-0 flex-wrap">
+                      <Button variant="secondary" size="sm" onClick={() => handleSavePackaging('')}>
+                        Save Packaging
+                      </Button>
+                      <Button variant="primary" size="sm" onClick={() => handleSavePackaging('scheduled')}>
+                        <CalendarCheck className="h-3.5 w-3.5" />
+                        Continue → Mark Scheduled
+                        <ArrowRight className="h-3.5 w-3.5" />
+                      </Button>
+                      {current.stage !== 'published' && (
+                        <Button variant="ghost" size="sm" onClick={() => handleSavePackaging('published')}>
+                          <Check className="h-3.5 w-3.5" />
+                          Mark Live (Published)
+                        </Button>
+                      )}
+                    </div>
                   </div>
                 </div>
               )}

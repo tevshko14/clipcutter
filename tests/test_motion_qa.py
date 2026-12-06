@@ -985,6 +985,41 @@ class TestTitleLabArena(unittest.TestCase):
         self.assertEqual(len(poss), 1)
         self.assertTrue(all(t["checked"] for t in poss[0]["takes"]))
 
+    def test_packaging_save_never_auto_publishes_and_manual_schedule_works(self):
+        """Verify saving/copying Packaging description keeps stage in packaging (never auto-published) until manually scheduled."""
+        import clipcutter as cc
+
+        cc.init_db()
+        client = cc.app.test_client()
+        created = client.post("/api/pipeline/cards", json={"ticker": "PKGQA", "title": "Packaging Stage QA", "stage": "packaging"})
+        pid = created.get_json()["project"]["id"]
+        try:
+            # 1. Default save/copy in Packaging Studio MUST stay in packaging (NEVER jump to published!)
+            r1 = client.post(
+                f"/api/producer/projects/{pid}/finalize",
+                json={"selected_title_idx": 0, "desc_intro": "Test intro paragraph.", "hashtags": "#NVDA", "fiscal": True, "kalshi": True},
+            )
+            self.assertEqual(r1.status_code, 200, r1.get_data(as_text=True))
+            p1 = r1.get_json()["project"]
+            self.assertEqual(p1["stage"], "packaging", "Saving/copying description in Packaging must NEVER auto-mark Published!")
+            self.assertNotEqual(p1["status"], "published")
+
+            # 2. Explicit manual Continue -> Scheduled advances stage cleanly to scheduled
+            r2 = client.post(
+                f"/api/producer/projects/{pid}/finalize",
+                json={"selected_title_idx": 0, "desc_intro": "Test intro paragraph.", "hashtags": "#NVDA", "target_stage": "scheduled"},
+            )
+            self.assertEqual(r2.status_code, 200, r2.get_data(as_text=True))
+            p2 = r2.get_json()["project"]
+            self.assertEqual(p2["stage"], "scheduled")
+
+            # 3. Manual status dropdown can always switch back to packaging or editing
+            r3 = client.put(f"/api/pipeline/projects/{pid}", json={"stage": "packaging"})
+            self.assertEqual(r3.status_code, 200)
+            self.assertEqual(r3.get_json()["project"]["stage"], "packaging")
+        finally:
+            client.delete(f"/api/producer/projects/{pid}")
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

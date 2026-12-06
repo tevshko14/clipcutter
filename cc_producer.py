@@ -1352,13 +1352,20 @@ def start_publish_kit_worker(project_id: str, phase4_summary: str = "") -> None:
             (pkg_dir / "YouTube_Description_APPROVED.txt").write_text(full_desc, encoding="utf-8")
             (pkg_dir / "YouTube_Description_APPROVED.md").write_text(full_desc, encoding="utf-8")
 
+            # Preserve any winning title already picked in Title Lab when generating the YouTube description
+            existing_pkg = proj.get("packaging") if isinstance(proj.get("packaging"), dict) else {}
+            if existing_pkg.get("titles"):
+                pdata["titles"] = existing_pkg["titles"]
+                if "selected_title_idx" in existing_pkg:
+                    pdata["selected_title_idx"] = existing_pkg["selected_title_idx"]
+
             producer_update(
                 project_id,
                 busy=0,
                 agy_conversation_id=cid,
                 status="packaging",
                 packaging_json=json.dumps(pdata),
-                status_message="Publish Kit ready — pick title, toggle sponsors & copy to YouTube Studio",
+                status_message="YouTube description ready — review sponsors & thumbnail CTR, then Schedule when done",
             )
         except Exception as e:
             log.exception("Producer publish kit failed: %s", e)
@@ -1379,9 +1386,11 @@ def finalize_and_archive_memory(
     sponsors: Dict[str, Any],
     desc_intro_override: Optional[str] = None,
     hashtags_override: Optional[str] = None,
+    mark_published: bool = False,
 ) -> Dict[str, Any]:
-    """Assemble final sponsor-toggled description, copy to macOS clipboard, and append
-    permanent memory to `_Tickers/<TICKER>.md` + `_Analytics/Experiment_Tracker.md`.
+    """Assemble final sponsor-toggled description, copy to macOS clipboard, and save packaging memory.
+
+    Never auto-marks a project as `published` unless `mark_published=True` is explicitly requested.
     """
     proj = get_project(project_id)
     if not proj:
@@ -1469,15 +1478,22 @@ def finalize_and_archive_memory(
             tracker.write_text(t_content.rstrip() + "\n" + row_line, encoding="utf-8")
             tracker_logged = True
 
-    producer_update(
-        project_id,
-        title=chosen_title,
-        status="published",
-        packaging_json=json.dumps(pkg),
-        sponsors_json=json.dumps(sponsors),
-        published_at=datetime.now().isoformat(timespec="seconds"),
-        status_message="Published! Description copied to clipboard & continuity memory saved",
-    )
+    cur_stage = (proj.get("stage") or "").strip().lower()
+    next_status = "published" if mark_published else ("published" if cur_stage == "published" else "packaging")
+    upd_kwargs: Dict[str, Any] = {
+        "title": chosen_title,
+        "status": next_status,
+        "packaging_json": json.dumps(pkg),
+        "sponsors_json": json.dumps(sponsors),
+        "status_message": (
+            "Published! Description copied to clipboard & continuity memory saved"
+            if mark_published
+            else "Packaging saved & YouTube description copied to clipboard"
+        ),
+    }
+    if mark_published:
+        upd_kwargs["published_at"] = datetime.now().isoformat(timespec="seconds")
+    producer_update(project_id, **upd_kwargs)
 
     return {
         "ok": True,
