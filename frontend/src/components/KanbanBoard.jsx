@@ -5,8 +5,10 @@ import {
   Check,
   CheckCircle2,
   ChevronDown,
+  FileText,
   FolderOpen,
   HardDrive,
+  Loader2,
   Plus,
   RefreshCw,
   Scissors,
@@ -46,6 +48,8 @@ export function KanbanBoard({
   onOpenFolder,
   onPromoteRoughcut,
   onRoughcutStage,
+  onOpenScriptPdf,
+  openingPdfId = '',
   onFreeCache,
   onSwitchToSplit,
 }) {
@@ -228,6 +232,21 @@ export function KanbanBoard({
               <span className="font-mono-ui text-[10px] text-[var(--ink-muted)] px-1 py-0.5">{p.visuals_summary.rendered_count} slides</span>
             ) : null}
           </div>
+        )}
+
+        {/* 1-Click Open Script PDF when ready to record or script/Phase 3 attached */}
+        {(p.has_script_source || p.pdf_path || p.script_text || p.folder_path) && onOpenScriptPdf && !isClosed && (
+          <Button
+            variant={st === 'ready_to_record' ? 'primary' : 'secondary'}
+            size="xs"
+            className="w-full"
+            disabled={openingPdfId === p.id}
+            onClick={(e) => { e.stopPropagation(); onOpenScriptPdf(p.id) }}
+            title="Open Recording Script PDF (pulls from Phase 3 folder automatically if needed)"
+          >
+            {openingPdfId === p.id ? <Loader2 className="h-3 w-3 animate-spin" /> : <FileText className="h-3 w-3" />}
+            Open Script PDF
+          </Button>
         )}
 
         {/* Post-Publish Manual Disk Space Cleanup Hint */}

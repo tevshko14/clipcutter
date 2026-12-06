@@ -6,6 +6,8 @@ import {
   ChevronDown,
   ChevronLeft,
   ChevronRight,
+  FileText,
+  Loader2,
   Plus,
   RefreshCw,
   Scissors,
@@ -114,6 +116,8 @@ export function WeeklyCalendarView({
   onDeleteProject,
   onPromoteRoughcut,
   onRoughcutStage,
+  onOpenScriptPdf,
+  openingPdfId = '',
   onPickCsv,
 }) {
   const [calMode, setCalMode] = useState(() => localStorage.getItem('cc_cal_mode_v2') || 'month') // 'month' | 'week'
@@ -354,6 +358,23 @@ export function WeeklyCalendarView({
               ))}
             </div>
           )}
+          {(p.has_script_source || p.pdf_path || p.script_text || p.folder_path) && onOpenScriptPdf && st !== 'published' && st !== 'archived' && (
+            <button
+              type="button"
+              disabled={openingPdfId === p.id}
+              onClick={(e) => { e.stopPropagation(); onOpenScriptPdf(p.id) }}
+              title="Open Recording Script PDF"
+              className={cn(
+                'mt-0.5 w-full h-6 rounded-[6px] border px-1.5 inline-flex items-center justify-center gap-1 text-[10px] font-medium leading-normal cursor-pointer transition-colors',
+                st === 'ready_to_record'
+                  ? 'border-amber-500/45 bg-amber-500/15 text-amber-300 hover:bg-amber-500/25'
+                  : 'border-[var(--border)] bg-[var(--surface-subtle)] text-[var(--ink-secondary)] hover:text-[var(--ink)] hover:border-[var(--border-strong)]'
+              )}
+            >
+              {openingPdfId === p.id ? <Loader2 className="h-2.5 w-2.5 animate-spin shrink-0" /> : <FileText className="h-2.5 w-2.5 shrink-0" />}
+              <span className="truncate">Script PDF</span>
+            </button>
+          )}
         </div>
       </div>
     )
@@ -377,9 +398,22 @@ export function WeeklyCalendarView({
       >
         <div className="flex items-center justify-between gap-1 min-w-0">
           <TickerBadge ticker={p.ticker || 'VID'} size="xs" className="max-w-[66%]" />
-          <span className="text-[9px] font-medium opacity-90 shrink-0 leading-normal">
-            {st === 'published' ? 'Pub' : st === 'scheduled' ? 'Sched' : meta.shortLabel}
-          </span>
+          <div className="flex items-center gap-1 shrink-0">
+            {(p.has_script_source || p.pdf_path || p.script_text || p.folder_path) && onOpenScriptPdf && st !== 'published' && st !== 'archived' && (
+              <button
+                type="button"
+                disabled={openingPdfId === p.id}
+                onClick={(e) => { e.stopPropagation(); onOpenScriptPdf(p.id) }}
+                title="Open Recording Script PDF"
+                className="opacity-0 group-hover/chip:opacity-100 focus:opacity-100 h-4 w-4 inline-flex items-center justify-center rounded bg-[var(--surface)]/90 text-[var(--ink)] hover:scale-105 cursor-pointer transition-opacity"
+              >
+                {openingPdfId === p.id ? <Loader2 className="h-2.5 w-2.5 animate-spin" /> : <FileText className="h-2.5 w-2.5" />}
+              </button>
+            )}
+            <span className="text-[9px] font-medium opacity-90 leading-normal">
+              {st === 'published' ? 'Pub' : st === 'scheduled' ? 'Sched' : meta.shortLabel}
+            </span>
+          </div>
         </div>
         {p.title && p.title.toUpperCase() !== (p.ticker || '').toUpperCase() && (
           <div className="text-[10px] leading-tight truncate text-[var(--ink)]/90 font-normal">

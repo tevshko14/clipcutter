@@ -6,6 +6,7 @@ import {
   CheckCircle2,
   CheckSquare,
   ExternalLink,
+  FileText,
   FolderOpen,
   Link2,
   Loader2,
@@ -62,6 +63,8 @@ export function StageChecklistBar({
   onJumpStep,
   onMarkScheduled,
   onMarkPublished,
+  onOpenScriptPdf,
+  openingPdf = false,
   onOpenRoughcutStudio,
   onOpenRoughcutJob,
   onOpenTitleLab,
@@ -80,6 +83,9 @@ export function StageChecklistBar({
   const isPublished = st === 'published'
   const hasRoughcut = !!project.roughcut_job_id
   const hasTitles = (project.packaging?.titles || []).length > 0
+  const hasScriptSource = Boolean(
+    project.has_script_source || project.pdf_path || project.script_text || project.folder_path || checklist.script?.path_or_url
+  )
 
   function formatAutomationSuffix(d) {
     const parts = []
@@ -224,14 +230,28 @@ export function StageChecklistBar({
               Drop your ChatGPT deliverables up to <strong>Phase 3</strong> (or generate in ClipCutter) — uploading a later step auto-completes earlier steps.
             </p>
           </div>
-          <div className="flex items-center gap-2 shrink-0 w-[132px]">
-            <div className="h-1.5 flex-1 rounded-full bg-[var(--border)] overflow-hidden">
-              <div
-                className={cn('h-full rounded-full transition-all', pct >= 100 ? 'bg-amber-500' : 'bg-sky-500')}
-                style={{ width: `${pct}%` }}
-              />
+          <div className="flex items-center gap-2.5 shrink-0 flex-wrap">
+            {hasScriptSource && onOpenScriptPdf && (
+              <Button
+                variant={st === 'ready_to_record' ? 'primary' : 'secondary'}
+                size="xs"
+                disabled={openingPdf}
+                onClick={() => onOpenScriptPdf()}
+                title="Open Recording Script PDF (auto-pulls from Phase 3 folder if no script was uploaded separately)"
+              >
+                {openingPdf ? <Loader2 className="h-3 w-3 animate-spin" /> : <FileText className="h-3 w-3" />}
+                Open Script PDF
+              </Button>
+            )}
+            <div className="flex items-center gap-2 w-[112px]">
+              <div className="h-1.5 flex-1 rounded-full bg-[var(--border)] overflow-hidden">
+                <div
+                  className={cn('h-full rounded-full transition-all', pct >= 100 ? 'bg-amber-500' : 'bg-sky-500')}
+                  style={{ width: `${pct}%` }}
+                />
+              </div>
+              <span className="font-mono-ui text-[11px] text-[var(--ink-muted)] tabular-nums">{doneCount}/{totalCount}</span>
             </div>
-            <span className="font-mono-ui text-[11px] text-[var(--ink-muted)] tabular-nums">{doneCount}/{totalCount}</span>
           </div>
         </div>
 

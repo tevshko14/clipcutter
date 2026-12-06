@@ -582,9 +582,85 @@ def scan_phase3_folder_summary(folder_path: str) -> Dict[str, Any]:
         if x.is_file() and x.suffix.lower() in img_exts and not x.name.startswith(".") and "contact_sheet" not in x.name.lower()
     ]
     has_vmap = (fp / "Visual_Map.json").is_file() or any(fp.glob("*Visual_Map*.json"))
+    found_script = find_script_in_phase3_folder(folder_path)
     return {
         "exists": True,
         "folder_name": fp.name,
         "asset_count": len(assets),
         "has_visual_map": has_vmap,
+        "script_pdf_path": found_script.get("pdf_path", ""),
+        "script_doc_path": found_script.get("doc_path", ""),
     }
+
+
+def find_script_in_phase3_folder(folder_path: str) -> Dict[str, str]:
+    """Discover a Script PDF or Script text/doc (.txt/.md/.docx) inside a Phase 3 or Production folder.
+
+    Returns {"pdf_path": "...", "doc_path": "..."} — either or both may be populated.
+    Ignores non-script artifacts like Visual_Map.json, CONTACT_SHEET, YouTube_Description, Sources, README.
+    """
+    fp = Path(folder_path or "")
+    if not folder_path or not fp.is_dir():
+        return {"pdf_path": "", "doc_path": ""}
+
+    ignore_tokens = (
+        "contact_sheet", "visual_map", "youtube_description", "desc_intro",
+        "source_notes", "sources", "readme", "manifest", "packaging", "prompt",
+        "thumbnail", "briefing", "market_brief", "checklist",
+    )
+    script_tokens = (
+        "script", "recording", "teleprompter", "approved", "spoken",
+        "phase2", "phase_2", "phase 2", "narration", "read_aloud", "screen2", "screen_2",
+    )
+
+    pdf_candidates: List[tuple[int, str]] = []
+    doc_candidates: List[tuple[int, str]] = []
+
+    try:
+        all_files = list(fp.rglob("*"))
+    except Exception:
+        return {"pdf_path": "", "doc_path": ""}
+
+    for f in all_files:
+        if not f.is_file():
+            continue
+        if f.name.startswith(".") or "__MACOSX" in f.parts:
+            continue
+        ext = f.suffix.lower()
+        if ext not in (".pdf", ".txt", ".md", ".docx"):
+            continue
+        rel_low = str(f.relative_to(fp)).lower()
+        name_low = f.name.lower()
+        if any(tok in name_low for tok in ignore_tokens):
+            continue
+
+        score = 0
+        if any(tok in name_low for tok in script_tokens):
+            score += 50
+        if "02_script" in rel_low or "/script" in rel_low or rel_low.startswith("script"):
+            score += 40
+        if "approved" in name_low or "final" in name_low:
+            score += 15
+        if ext == ".pdf":
+            # Prefer script-named PDFs; still allow a single general PDF if not a contact sheet/slide deck
+            if "slide" in name_low or "deck" in name_low:
+                score -= 20
+            pdf_candidates.append((score, str(f)))
+        else:
+            # Prefer larger text/md/docx docs when script keywords aren't explicit
+            try:
+                sz = f.stat().st_size
+            except OSError:
+                sz = 0
+            if sz >= 800:
+                score += 10
+            elif sz < 120:
+                score -= 30
+            doc_candidates.append((score, str(f)))
+
+    pdf_candidates.sort(key=lambda x: (-x[0], x[1]))
+    doc_candidates.sort(key=lambda x: (-x[0], x[1]))
+
+    best_pdf = pdf_candidates[0][1] if (pdf_candidates and pdf_candidates[0][0] >= 0) else ""
+    best_doc = doc_candidates[0][1] if (doc_candidates and doc_candidates[0][0] > 0) else ""
+    return {"pdf_path": best_pdf, "doc_path": best_doc}

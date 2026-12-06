@@ -4106,23 +4106,103 @@ def api_producer_open_pdf(project_id):
     data = request.json or {}
     dark = bool(data.get("dark", p.get("pdf_dark", False)))
     force_rebuild = bool(data.get("rebuild", False)) or (dark != bool(p.get("pdf_dark", False)))
-    pdf_path = p.get("pdf_path") or ""
-    if (force_rebuild or not pdf_path or not Path(pdf_path).exists()) and p.get("script_path"):
+    pdf_path = (p.get("pdf_path") or "").strip()
+    script_path = (p.get("script_path") or "").strip()
+    script_text = (p.get("script_text") or "").strip()
+    folder_path = (p.get("folder_path") or "").strip()
+    cl_script = (p.get("checklist") or {}).get("script") or {}
+    cl_script_ref = (cl_script.get("path_or_url") or "").strip()
+
+    # 1. If a linked script URL (e.g. Google Doc / ChatGPT link) was attached and no local file exists, return URL
+    if cl_script_ref.lower().startswith(("http://", "https://")) and not (pdf_path and Path(pdf_path).exists()) and not script_text:
+        return jsonify({"ok": True, "url": cl_script_ref, "pdf_dark": dark})
+
+    # 2. If user uploaded a PDF directly as the script attachment, open it right away
+    if not force_rebuild and not (pdf_path and Path(pdf_path).exists()) and cl_script_ref.lower().endswith(".pdf") and Path(cl_script_ref).is_file():
+        pdf_path = cl_script_ref
+        _producer_update(project_id, pdf_path=pdf_path)
+
+    # 3. If no PDF/script is directly attached yet, auto-discover inside the linked Phase 3 folder!
+    discovered_doc = ""
+    if folder_path and Path(folder_path).is_dir() and (not (pdf_path and Path(pdf_path).exists()) or (force_rebuild and not script_path)):
+        found = pipe.find_script_in_phase3_folder(folder_path)
+        if not force_rebuild and not (pdf_path and Path(pdf_path).exists()) and found.get("pdf_path"):
+            pdf_path = found["pdf_path"]
+            _producer_update(project_id, pdf_path=pdf_path)
+            if not cl_script_ref:
+                pipe.update_checklist_item(
+                    project_id, "script", done=True, source="upload",
+                    path_or_url=pdf_path, label=Path(pdf_path).name,
+                    auto_advance=False, cascade_prior=True,
+                )
+        if not script_path and found.get("doc_path"):
+            discovered_doc = found["doc_path"]
+            extracted = pipe.extract_text_from_uploaded_doc(discovered_doc)
+            if extracted:
+                script_path = discovered_doc
+                script_text = extracted
+                stats = prod.compute_script_stats(extracted)
+                _producer_update(
+                    project_id,
+                    script_path=script_path,
+                    script_text=script_text,
+                    script_stats_json=json.dumps(stats),
+                )
+                if not cl_script_ref:
+                    pipe.update_checklist_item(
+                        project_id, "script", done=True, source="upload",
+                        path_or_url=script_path, label=Path(script_path).name,
+                        auto_advance=False, cascade_prior=True,
+                    )
+
+    # 4. Fast path: open existing local PDF directly (unless user explicitly asked to toggle Dark/Light rebuild)
+    if pdf_path and Path(pdf_path).exists() and not force_rebuild:
+        prod.open_file_macos(pdf_path)
+        return jsonify({"ok": True, "pdf_path": pdf_path, "pdf_dark": dark, "project": prod.get_project(project_id)})
+
+    # 5. Build Screen-2 Recording PDF from attached script file (.txt/.md/.docx) or saved script_text
+    if not script_text and cl_script_ref and Path(cl_script_ref).is_file() and not cl_script_ref.lower().endswith(".pdf"):
+        script_text = pipe.extract_text_from_uploaded_doc(cl_script_ref)
+        script_path = cl_script_ref
+
+    if script_path and Path(script_path).is_file() and Path(script_path).suffix.lower() == ".txt" and folder_path and (Path(folder_path) / "02_Script").is_dir():
         try:
             pdf_out = prod.build_recording_pdf(
-                Path(p["script_path"]),
-                Path(p["folder_path"]),
+                Path(script_path),
+                Path(folder_path),
                 dark_mode=dark,
                 auto_open=True,
             )
             _producer_update(project_id, pdf_path=str(pdf_out), pdf_dark=1 if dark else 0)
-            return jsonify({"ok": True, "pdf_path": str(pdf_out), "pdf_dark": dark})
+            return jsonify({"ok": True, "pdf_path": str(pdf_out), "pdf_dark": dark, "project": prod.get_project(project_id)})
         except Exception as e:
             return jsonify({"error": str(e)}), 500
+
+    if script_text:
+        try:
+            out_folder = prod.ensure_project_folder(project_id, ticker=p.get("ticker") or "VIDEO")
+            slug = prod.sanitize_slug(p.get("ticker") or "VIDEO", "VIDEO")
+            txt_dest = out_folder / "02_Script" / f"{slug}_Recording_Script_APPROVED.txt"
+            txt_dest.parent.mkdir(parents=True, exist_ok=True)
+            txt_dest.write_text(script_text + "\n", encoding="utf-8")
+            pdf_out = prod.build_recording_pdf(
+                txt_dest,
+                out_folder,
+                dark_mode=dark,
+                auto_open=True,
+            )
+            _producer_update(project_id, pdf_path=str(pdf_out), script_path=str(txt_dest), pdf_dark=1 if dark else 0)
+            return jsonify({"ok": True, "pdf_path": str(pdf_out), "pdf_dark": dark, "project": prod.get_project(project_id)})
+        except Exception as e:
+            return jsonify({"error": str(e)}), 500
+
     if pdf_path and Path(pdf_path).exists():
         prod.open_file_macos(pdf_path)
-        return jsonify({"ok": True, "pdf_path": pdf_path, "pdf_dark": dark})
-    return jsonify({"error": "Recording PDF not generated yet."}), 404
+        return jsonify({"ok": True, "pdf_path": pdf_path, "pdf_dark": dark, "project": prod.get_project(project_id)})
+
+    return jsonify({
+        "error": "No script or PDF found yet (checked card & Phase 3 folder). Click Upload Script to attach a .pdf/.txt/.md/.docx."
+    }), 404
 
 
 @app.route("/api/producer/projects/<project_id>/rebuild-visuals", methods=["POST"])
@@ -5381,10 +5461,17 @@ def api_pipeline_attach_deliverable(project_id):
     if not is_url:
         if key == "script" and os.path.isfile(path_or_url):
             extracted = pipe.extract_text_from_uploaded_doc(path_or_url)
+            upd_fields = {"script_path": path_or_url}
+            if path_or_url.lower().endswith(".pdf"):
+                upd_fields["pdf_path"] = path_or_url
             if extracted:
                 stats = prod.compute_script_stats(extracted)
-                _producer_update(project_id, script_text=extracted, script_stats_json=json.dumps(stats))
+                upd_fields["script_text"] = extracted
+                upd_fields["script_stats_json"] = json.dumps(stats)
                 extra_msg = f"Imported {stats.get('word_count', 0)} words from {label}"
+            else:
+                extra_msg = f"Attached script {label}"
+            _producer_update(project_id, **upd_fields)
         elif key == "research" and os.path.isfile(path_or_url):
             extracted = pipe.extract_text_from_uploaded_doc(path_or_url)
             if extracted and not (proj.get("pitch_text") or "").strip():
@@ -5392,18 +5479,47 @@ def api_pipeline_attach_deliverable(project_id):
                 extra_msg = f"Attached notes from {label}"
         elif key == "visuals" and os.path.isdir(path_or_url):
             summary = pipe.scan_phase3_folder_summary(path_or_url)
-            _producer_update(
-                project_id,
-                folder_path=path_or_url,
-                visuals_status="ready",
-                visuals_summary_json=json.dumps({
+            upd_fields = {
+                "folder_path": path_or_url,
+                "visuals_status": "ready",
+                "visuals_summary_json": json.dumps({
                     "rendered_count": summary.get("asset_count", 0),
                     "external_folder": path_or_url,
                     "has_visual_map": summary.get("has_visual_map", False),
                 }),
-            )
+            }
+            # Auto-pull Script PDF or Script doc from Phase 3 folder if user didn't upload one separately!
+            found_pdf = summary.get("script_pdf_path") or ""
+            found_doc = summary.get("script_doc_path") or ""
+            pulled_note = ""
+            if found_pdf and not (proj.get("pdf_path") or "").strip():
+                upd_fields["pdf_path"] = found_pdf
+                pulled_note = f" + pulled {Path(found_pdf).name}"
+            if found_doc and not (proj.get("script_text") or "").strip():
+                extracted = pipe.extract_text_from_uploaded_doc(found_doc)
+                if extracted:
+                    stats = prod.compute_script_stats(extracted)
+                    upd_fields["script_path"] = found_doc
+                    upd_fields["script_text"] = extracted
+                    upd_fields["script_stats_json"] = json.dumps(stats)
+                    if not pulled_note:
+                        pulled_note = f" + pulled {Path(found_doc).name}"
+            _producer_update(project_id, **upd_fields)
+            # Also populate checklist['script'] label if we discovered a script file inside the Phase 3 folder
+            disc_ref = found_pdf or found_doc
+            if disc_ref and not ((proj.get("checklist") or {}).get("script") or {}).get("path_or_url"):
+                pipe.update_checklist_item(
+                    project_id,
+                    "script",
+                    done=True,
+                    source="upload",
+                    path_or_url=disc_ref,
+                    label=Path(disc_ref).name,
+                    auto_advance=False,
+                    cascade_prior=True,
+                )
             label = f"{summary.get('folder_name', label)} ({summary.get('asset_count', 0)} assets)"
-            extra_msg = f"Linked Phase 3 folder with {summary.get('asset_count', 0)} visual assets"
+            extra_msg = f"Linked Phase 3 folder ({summary.get('asset_count', 0)} assets){pulled_note}"
         elif key == "thumbnail_desc" and os.path.isfile(path_or_url):
             _producer_update(project_id, thumbnail_path=path_or_url)
             extra_msg = f"Linked thumbnail {label}"

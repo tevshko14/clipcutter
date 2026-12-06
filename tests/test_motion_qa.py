@@ -703,6 +703,52 @@ class TestTitleLabArena(unittest.TestCase):
         finally:
             client.delete(f"/api/producer/projects/{pid}")
 
+    def test_phase3_folder_script_auto_discovery_and_open_pdf(self):
+        """Verify linking a Phase 3 folder auto-discovers Script PDF or Script text/md and populates has_script_source."""
+        import cc_pipeline as pipe
+        import clipcutter as cc
+
+        cc.init_db()
+        client = cc.app.test_client()
+
+        with tempfile.TemporaryDirectory() as td:
+            # Case A: Phase 3 folder containing a Script PDF + CONTACT_SHEET.pdf + slides
+            f_pdf = Path(td) / "NBIS_Phase3_With_PDF"
+            (f_pdf / "02_Script").mkdir(parents=True)
+            (f_pdf / "02_Script" / "NBIS_Recording_Script.pdf").write_bytes(b"%PDF-1.4 dummy script pdf")
+            (f_pdf / "CONTACT_SHEET.pdf").write_bytes(b"%PDF-1.4 contact sheet")
+            (f_pdf / "01_slide.png").write_bytes(b"png")
+            found_a = pipe.find_script_in_phase3_folder(str(f_pdf))
+            self.assertTrue(found_a["pdf_path"].endswith("NBIS_Recording_Script.pdf"))
+
+            # Case B: Phase 3 folder containing only a script .md + YouTube_Description.txt + Visual_Map.json
+            f_doc = Path(td) / "SOFI_Phase3_With_MD"
+            f_doc.mkdir(parents=True)
+            (f_doc / "YouTube_Description.txt").write_text("Sponsor links and description text only.", encoding="utf-8")
+            (f_doc / "SOFI_Recording_Script.md").write_text("Full spoken script for SoFi video. " * 40, encoding="utf-8")
+            (f_doc / "Visual_Map.json").write_text("{}", encoding="utf-8")
+            (f_doc / "01_slide.png").write_bytes(b"png")
+            found_b = pipe.find_script_in_phase3_folder(str(f_doc))
+            self.assertEqual(found_b["pdf_path"], "")
+            self.assertTrue(found_b["doc_path"].endswith("SOFI_Recording_Script.md"))
+
+            # Linking Case A folder to a fresh card auto-pulls the script PDF & marks has_script_source=True
+            created = client.post("/api/pipeline/cards", json={"ticker": "PDFQA", "title": "PDF Auto Pull QA", "stage": "idea"})
+            pid = created.get_json()["project"]["id"]
+            try:
+                att = client.post(
+                    f"/api/pipeline/projects/{pid}/attach",
+                    json={"key": "visuals", "path_or_url": str(f_pdf)},
+                )
+                self.assertEqual(att.status_code, 200, att.get_data(as_text=True))
+                proj = att.get_json()["project"]
+                self.assertTrue(proj["has_script_source"])
+                self.assertTrue(proj["pdf_path"].endswith("NBIS_Recording_Script.pdf"))
+                self.assertEqual(proj["checklist"]["script"]["label"], "NBIS_Recording_Script.pdf")
+                self.assertEqual(proj["stage"], "ready_to_record")
+            finally:
+                client.delete(f"/api/producer/projects/{pid}")
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

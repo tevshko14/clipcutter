@@ -698,6 +698,13 @@ def _serialize_project(row: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]
     preprod_keys = ("research", "script", "visuals")
     p["preprod_done"] = sum(1 for k in preprod_keys if checklist.get(k, {}).get("done"))
     p["preprod_total"] = len(preprod_keys)
+    p["has_script_source"] = bool(
+        (p.get("pdf_path") or "").strip()
+        or (p.get("script_path") or "").strip()
+        or (p.get("script_text") or "").strip()
+        or (p.get("folder_path") or "").strip()
+        or (checklist.get("script", {}).get("path_or_url") or "").strip()
+    )
     p["target_date"] = (p.get("target_date") or "").strip()
     p["busy"] = bool(p.get("busy"))
     p["pdf_dark"] = bool(p.get("pdf_dark"))

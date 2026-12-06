@@ -84,6 +84,7 @@ export function ProducerView({
   const [cardNotesDraft, setCardNotesDraft] = useState('')
   const [showCardNotes, setShowCardNotes] = useState(false)
   const [savingMeta, setSavingMeta] = useState(false)
+  const [openingPdfId, setOpeningPdfId] = useState('')
 
   // Pointer-based drag-and-drop between In Progress / Published (WKWebView-safe)
   const [railDrag, setRailDrag] = useState(null) // { proj, x, y }
@@ -427,13 +428,37 @@ export function ProducerView({
     }
   }
 
+  async function handleOpenProjectPdf(pid, toggleDark = false) {
+    if (!pid) return
+    setOpeningPdfId(pid)
+    try {
+      const targetProj = projects.find((x) => x.id === pid) || (current?.id === pid ? current : null)
+      const nextDark = toggleDark ? !targetProj?.pdf_dark : !!targetProj?.pdf_dark
+      const d = await api('POST', `/api/producer/projects/${pid}/open-pdf`, { dark: nextDark, rebuild: toggleDark })
+      if (d.error) { toast.error(d.error); return }
+      if (d.url) {
+        window.open(d.url, '_blank', 'noopener,noreferrer')
+        toast.success('Opened linked script')
+        return
+      }
+      if (d.project) {
+        setProjects((prev) => prev.map((x) => (x.id === pid ? { ...x, ...d.project } : x)))
+        if (current?.id === pid) {
+          setCurrent(d.project)
+          if (d.project.script_text && !scriptDirty) setScriptDraft(d.project.script_text)
+        }
+      } else if (current?.id === pid) {
+        setCurrent({ ...current, pdf_dark: d.pdf_dark, pdf_path: d.pdf_path })
+      }
+      toast.success(toggleDark ? `Switched to ${nextDark ? 'Dark' : 'Light'} Script PDF` : 'Opened Script PDF in Preview')
+    } finally {
+      setOpeningPdfId('')
+    }
+  }
+
   async function handleOpenPdf(toggleDark = false) {
     if (!current) return
-    const nextDark = toggleDark ? !current.pdf_dark : !!current.pdf_dark
-    const d = await api('POST', `/api/producer/projects/${current.id}/open-pdf`, { dark: nextDark, rebuild: toggleDark })
-    if (d.error) { toast.error(d.error); return }
-    setCurrent({ ...current, pdf_dark: d.pdf_dark, pdf_path: d.pdf_path })
-    toast.success(toggleDark ? `Switched to ${nextDark ? 'Dark' : 'Light'} PDF` : 'Opened Screen-2 PDF')
+    return handleOpenProjectPdf(current.id, toggleDark)
   }
 
   async function handleRewrite(mode, customNote = '') {
@@ -843,6 +868,8 @@ export function ProducerView({
             onDeleteProject={handleDeleteProject}
             onPromoteRoughcut={handlePromoteRoughcut}
             onRoughcutStage={handleRoughcutStage}
+            onOpenScriptPdf={(pid) => handleOpenProjectPdf(pid, false)}
+            openingPdfId={openingPdfId}
             onPickCsv={handlePickCsv}
           />
         )}
@@ -864,6 +891,8 @@ export function ProducerView({
             onOpenFolder={handleOpenFolder}
             onPromoteRoughcut={handlePromoteRoughcut}
             onRoughcutStage={handleRoughcutStage}
+            onOpenScriptPdf={(pid) => handleOpenProjectPdf(pid, false)}
+            openingPdfId={openingPdfId}
             onFreeCache={handleFreeProjectCache}
             onSwitchToSplit={() => setViewMode('split')}
           />
@@ -1037,10 +1066,16 @@ export function ProducerView({
                     <FolderOpen className="h-3.5 w-3.5" />
                   </Button>
                 )}
-                {current.pdf_path && (
-                  <Button variant="secondary" size="xs" onClick={() => handleOpenPdf(false)}>
-                    <FileText className="h-3.5 w-3.5" />
-                    PDF
+                {(current.has_script_source || current.pdf_path || current.script_text || current.folder_path) && (
+                  <Button
+                    variant={current.stage === 'ready_to_record' ? 'primary' : 'secondary'}
+                    size="xs"
+                    disabled={openingPdfId === current.id}
+                    onClick={() => handleOpenPdf(false)}
+                    title="Open Recording Script PDF (auto-pulls from Phase 3 folder if needed)"
+                  >
+                    {openingPdfId === current.id ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <FileText className="h-3.5 w-3.5" />}
+                    Open Script PDF
                   </Button>
                 )}
               </div>
@@ -1185,6 +1220,8 @@ export function ProducerView({
                     onJumpStep={(targetStep) => setStep(targetStep)}
                     onMarkScheduled={() => handleChangeStage(current.id, 'scheduled')}
                     onMarkPublished={() => handleChangeStage(current.id, 'published')}
+                    onOpenScriptPdf={() => handleOpenPdf(false)}
+                    openingPdf={openingPdfId === current.id}
                     onOpenRoughcutStudio={onOpenRoughcutStudio}
                     onOpenRoughcutJob={onOpenRoughcutJob}
                     onOpenTitleLab={onOpenTitleLab}
