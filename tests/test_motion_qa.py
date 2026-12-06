@@ -335,6 +335,10 @@ class TestStorageAndHevcAlpha(unittest.TestCase):
         self.assertNotIn("whisper_pop.wav", tsx)
         cm = (ROOT / "cc_motion.py").read_text(encoding="utf-8")
         self.assertIn('"sfx_v": 3', cm, "Cache hash sfx_v must be bumped to 3 so old SFX clips re-render silent")
+        cv = (ROOT / "cc_visuals.py").read_text(encoding="utf-8")
+        self.assertIn('pl["has_audio"] = False', cv, "Title card placements must be forced silent (has_audio=False)")
+        crc = (ROOT / "cc_roughcut.py").read_text(encoding="utf-8")
+        self.assertIn('v.get("kind") != "title_card"', crc, "FCPXML export must never emit A3 audio for title_card clips")
 
     def test_new_5_templates_registered_and_prompt_documented(self):
         """Verify all 5 new templates (16 total) are registered in Python, TSX, and the AI Director prompt."""

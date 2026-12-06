@@ -676,7 +676,7 @@ def align_visuals_to_roughcut(
                 pl["native_duration_sec"] = title_asset.get("native_duration_sec", dur_s)
                 pl["fps_num"] = title_asset.get("fps_num", 30)
                 pl["fps_den"] = title_asset.get("fps_den", 1)
-                pl["has_audio"] = bool(title_asset.get("has_audio", False))
+                pl["has_audio"] = False
                 pl["audio_rate"] = int(title_asset.get("audio_rate", 48000))
                 pl["audio_channels"] = int(title_asset.get("audio_channels", 2))
             placements.append(pl)

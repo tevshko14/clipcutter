@@ -1949,8 +1949,8 @@ def export_fcpxml(
                 format=fmt_id,
             )
             ET.SubElement(v_asset, "media-rep", kind="original-media", src=img_url)
-            # Separate audio-only asset for A3 (lane="-2") when clip has SFX/audio
-            if v.get("has_audio"):
+            # Separate audio-only asset for A3 (lane="-2") when clip has SFX/audio (never for silent title cards)
+            if v.get("has_audio") and v.get("kind") != "title_card":
                 aud_aid = f"r{res_counter}"
                 res_counter += 1
                 a_asset = ET.SubElement(
