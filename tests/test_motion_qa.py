@@ -528,6 +528,12 @@ class TestTitleLabArena(unittest.TestCase):
         self.assertIn("Empirical Channel A/B Lift Findings", prompt_txt)
         self.assertIn("17.2 min", prompt_txt)
 
+        # Verify GUI-safe CLI env puts Node-based CLI dir (e.g. nvm Node v24) ahead of /usr/local/bin
+        import cc_title_lab as tlab
+        env = tlab._cli_env("/Users/test/.nvm/versions/node/v24.21.0/bin/codex")
+        path_parts = env["PATH"].split(":")
+        self.assertEqual(path_parts[0], "/Users/test/.nvm/versions/node/v24.21.0/bin")
+
     def test_extract_roughcut_video_brief_hook_ticker_and_arc(self):
         """Verify Rough Cut video brief extracts ticker, opening hook before transition, and full narrative arc."""
         import json

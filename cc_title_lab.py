@@ -823,10 +823,29 @@ def _get_provider_keys(cfg: Dict[str, Any]) -> Dict[str, str]:
     return {"gemini": gemini_key, "claude": anthropic_key, "openai": openai_key}
 
 
+def _cli_env(bin_path: str = "") -> Dict[str, str]:
+    """Build a GUI-safe PATH so Node-based CLIs (Codex) and user CLIs (Claude/agy) always use their own runtime."""
+    env = os.environ.copy()
+    front: List[str] = []
+    if bin_path:
+        parent = str(Path(bin_path).resolve().parent)
+        if parent:
+            front.append(parent)
+        raw_parent = str(Path(bin_path).parent)
+        if raw_parent and raw_parent not in front:
+            front.append(raw_parent)
+    for d in (str(Path.home() / ".local" / "bin"), "/opt/homebrew/bin", "/usr/local/bin"):
+        if os.path.isdir(d) and d not in front:
+            front.append(d)
+    cur = env.get("PATH", "")
+    env["PATH"] = ":".join(front + ([cur] if cur else []))
+    return env
+
+
 def _is_claude_cli_logged_in(claude_bin: str) -> bool:
     """Fast local auth check via `claude auth status` (returns False if not logged in)."""
     try:
-        res = subprocess.run([claude_bin, "auth", "status"], capture_output=True, text=True, timeout=4)
+        res = subprocess.run([claude_bin, "auth", "status"], env=_cli_env(claude_bin), stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=5)
         obj = _extract_json_obj(res.stdout or "")
         if isinstance(obj, dict):
             return bool(obj.get("loggedIn"))
@@ -840,7 +859,7 @@ def _is_codex_cli_logged_in(codex_bin: str) -> bool:
     if (Path.home() / ".codex" / "auth.json").is_file():
         return True
     try:
-        res = subprocess.run([codex_bin, "login", "status"], capture_output=True, text=True, timeout=4)
+        res = subprocess.run([codex_bin, "login", "status"], env=_cli_env(codex_bin), stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=5)
         out = f"{res.stdout} {res.stderr}".lower()
         return res.returncode == 0 and ("logged in" in out or "authenticated" in out)
     except Exception:
@@ -1063,21 +1082,32 @@ def _call_anthropic_api_json(prompt: str, api_key: str, model: str = "claude-son
 def _call_claude_cli_json(prompt: str, schema: Dict[str, Any], claude_bin: str) -> Tuple[Dict[str, Any], str]:
     cmd = [
         claude_bin,
-        "-p", prompt,
+        "-p",
         "--output-format", "json",
-        "--json-schema", json.dumps(schema),
         "--no-session-persistence",
-        "--model", "sonnet",
-        "--disallowedTools", "Bash", "Read", "Write", "Edit", "Glob", "Grep", "WebFetch", "WebSearch",
+        "--tools", "",
+        "--strict-mcp-config",
+        "--mcp-config", '{"mcpServers":{}}',
     ]
-    res = subprocess.run(cmd, capture_output=True, text=True, timeout=90)
+    try:
+        res = subprocess.run(
+            cmd,
+            input=prompt,
+            env=_cli_env(claude_bin),
+            cwd=tempfile.gettempdir(),
+            capture_output=True,
+            text=True,
+            timeout=90,
+        )
+    except subprocess.TimeoutExpired:
+        raise RuntimeError("Claude CLI timed out after 90s")
     raw = (res.stdout or "").strip()
     outer = _extract_json_obj(raw)
     if outer and outer.get("is_error"):
         msg = str(outer.get("result") or "Claude CLI error")
         if "not logged in" in msg.lower() or "/login" in msg.lower():
             raise PermissionError("NEEDS_CLAUDE_LOGIN")
-        raise RuntimeError(msg)
+        raise RuntimeError(msg[:240])
     if res.returncode != 0:
         err = (res.stderr or raw or "Claude CLI failed")[-240:]
         if "not logged in" in err.lower() or "/login" in err.lower():
@@ -1085,13 +1115,13 @@ def _call_claude_cli_json(prompt: str, schema: Dict[str, Any], claude_bin: str) 
         raise RuntimeError(err)
     if outer:
         if isinstance(outer.get("structured_output"), dict):
-            return outer["structured_output"], "Claude Sonnet (Paid Sub CLI)"
+            return outer["structured_output"], "Claude (Paid Sub CLI)"
         if isinstance(outer.get("result"), str):
             inner = _extract_json_obj(outer["result"])
             if inner:
-                return inner, "Claude Sonnet (Paid Sub CLI)"
-        if "titles" in outer or "winners" in outer:
-            return outer, "Claude Sonnet (Paid Sub CLI)"
+                return inner, "Claude (Paid Sub CLI)"
+        if "titles" in outer or "winners" in outer or "ok" in outer:
+            return outer, "Claude (Paid Sub CLI)"
     raise RuntimeError("Claude CLI did not return valid JSON")
 
 
@@ -1121,7 +1151,18 @@ def _call_codex_cli_json(prompt: str, codex_bin: str) -> Tuple[Dict[str, Any], s
     os.close(out_fd)
     try:
         cmd = [codex_bin, "exec", "--skip-git-repo-check", "-o", out_path, prompt]
-        res = subprocess.run(cmd, capture_output=True, text=True, timeout=90)
+        try:
+            res = subprocess.run(
+                cmd,
+                env=_cli_env(codex_bin),
+                cwd=tempfile.gettempdir(),
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
+                text=True,
+                timeout=120,
+            )
+        except subprocess.TimeoutExpired:
+            raise RuntimeError("Codex CLI timed out after 120s")
         raw = Path(out_path).read_text(encoding="utf-8") if os.path.isfile(out_path) else ""
         if not raw.strip():
             raw = res.stdout or ""
