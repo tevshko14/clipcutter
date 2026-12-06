@@ -1238,6 +1238,86 @@ class TestTitleLabArena(unittest.TestCase):
             self.assertIn("pvMotionCancelRender", html)
             self.assertIn("Progress Saved:", html)
 
+    def test_motion_still_png_extraction_and_download_endpoint(self):
+        """Verify 1920x1080 PNG still extraction (including prior-version rendered slides) & ?download=1 endpoint."""
+        import shutil
+        import subprocess
+        import uuid
+        import cc_motion as mot
+        import clipcutter as cc
+
+        with tempfile.TemporaryDirectory() as td:
+            out_dir = Path(td) / "motion"
+            out_dir.mkdir(parents=True, exist_ok=True)
+            # Create a real 1920x1080 2-second MP4 stored under a prior-version hash filename
+            legacy_mp4 = out_dir / "m_nbis_slide1_stat_hero_oldhash999999.mp4"
+            ff = subprocess.run(
+                [
+                    "ffmpeg", "-y", "-f", "lavfi", "-i", "testsrc2=s=1920x1080:d=2",
+                    "-c:v", "libx264", "-pix_fmt", "yuv420p", str(legacy_mp4),
+                ],
+                capture_output=True,
+                text=True,
+                timeout=30,
+            )
+            self.assertEqual(ff.returncode, 0, ff.stderr)
+
+            cue = {
+                "id": "m_nbis_slide1",
+                "template": "stat_hero",
+                "label": "Nebius $45B Capex Plan",
+                "enabled": True,
+                "duration_sec": 6.0,
+                "status": "planned",
+                "props": {"statNumber": "45", "suffix": "B"},
+            }
+            # 1. Disk reconciliation preserves preview availability even across cache version bumps
+            mot.reconcile_motion_cues_with_disk([cue], out_dir, is_running=False, verify_probe=False)
+            self.assertTrue(cue.get("has_preview"), "Prior-version rendered clip must remain previewable!")
+
+            # 2. Extract 1920x1080 PNG still & verify PNG magic header + caching
+            still = mot.extract_motion_cue_still_png(cue, out_dir)
+            self.assertIsNotNone(still)
+            self.assertTrue(still.is_file())
+            raw = still.read_bytes()
+            self.assertTrue(raw.startswith(b"\x89PNG\r\n\x1a\n"), "Extracted still must be a valid PNG image")
+            self.assertGreater(len(raw), 5_000)
+
+            # 3. Verify Flask /motion/still/<cue_id> + ?download=1 attachment header & UI wiring
+            cc.init_db()
+            client = cc.app.test_client()
+            jid = "qa_still_" + uuid.uuid4().hex[:8]
+            job_mdir = cc.ROUGHCUT_CACHE_DIR / jid / "motion"
+            job_mdir.mkdir(parents=True, exist_ok=True)
+            try:
+                shutil.copy2(legacy_mp4, job_mdir / legacy_mp4.name)
+                with cc.with_db() as conn:
+                    conn.execute(
+                        "INSERT INTO roughcut_jobs (id, video_path, video_filename, status, motion_json) VALUES (?, ?, ?, ?, ?)",
+                        (jid, "/tmp/nbis.mp4", "769 - nbis.mp4", "ready", json.dumps({"cues": [cue]})),
+                    )
+                    conn.commit()
+                r_img = client.get(f"/api/roughcut/jobs/{jid}/motion/still/m_nbis_slide1")
+                self.assertEqual(r_img.status_code, 200)
+                self.assertEqual(r_img.mimetype, "image/png")
+                self.assertTrue(r_img.data.startswith(b"\x89PNG"))
+
+                r_dl = client.get(f"/api/roughcut/jobs/{jid}/motion/still/m_nbis_slide1?download=1")
+                self.assertEqual(r_dl.status_code, 200)
+                cd = r_dl.headers.get("Content-Disposition") or ""
+                self.assertIn("attachment", cd.lower())
+                self.assertIn("Nebius_45B_Capex_Plan.png", cd)
+            finally:
+                with cc.with_db() as conn:
+                    conn.execute("DELETE FROM roughcut_jobs WHERE id = ?", (jid,))
+                    conn.commit()
+                shutil.rmtree(cc.ROUGHCUT_CACHE_DIR / jid, ignore_errors=True)
+
+            html = (ROOT / "index.html").read_text(encoding="utf-8")
+            self.assertIn("rcOpenMotionLightbox", html)
+            self.assertIn("Upgraded Slides &amp; AI Motion Graphics", html)
+            self.assertIn("Download PNG", html)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

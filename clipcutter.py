@@ -3201,12 +3201,43 @@ def api_motion_clip_serve(job_id, cue_id):
     if not job:
         return jsonify({"error": "Job not found"}), 404
     motion = _load_job_motion(job)
+    out_dir = ROUGHCUT_CACHE_DIR / job_id / "motion"
     for c in (motion.get("cues") or []):
         if c.get("id") == cue_id:
-            rp = (c.get("rendered_path") or "").strip()
-            if rp and os.path.isfile(rp):
-                return send_file(rp, conditional=True)
+            media = mot.find_existing_cue_media(c, out_dir)
+            if media and media.is_file():
+                return send_file(str(media), conditional=True)
     return jsonify({"error": "Rendered clip not found"}), 404
+
+
+@app.route("/api/roughcut/jobs/<job_id>/motion/still/<cue_id>", methods=["GET"])
+def api_motion_still_serve(job_id, cue_id):
+    """Serve or download a crisp 1920x1080 PNG still frame of a rendered motion graphic / upgraded slide."""
+    with with_db() as conn:
+        job = row_to_dict(conn.execute("SELECT * FROM roughcut_jobs WHERE id = ?", (job_id,)).fetchone())
+    if not job:
+        return jsonify({"error": "Job not found"}), 404
+    motion = _load_job_motion(job)
+    out_dir = ROUGHCUT_CACHE_DIR / job_id / "motion"
+    download = (request.args.get("download") or "").strip().lower() in ("1", "true", "yes")
+    navy_bg = (request.args.get("bg") or "").strip().lower() in ("navy", "1", "true")
+    for c in (motion.get("cues") or []):
+        if c.get("id") == cue_id:
+            still_path = mot.extract_motion_cue_still_png(c, out_dir, navy_bg=navy_bg)
+            if still_path and still_path.is_file():
+                if download:
+                    raw_lbl = (c.get("label") or c.get("template_label") or c.get("template") or cue_id).strip()
+                    slug = re.sub(r"[^A-Za-z0-9]+", "_", raw_lbl).strip("_")[:60] or cue_id
+                    dl_name = f"{slug}.png"
+                    return send_file(
+                        str(still_path),
+                        mimetype="image/png",
+                        as_attachment=True,
+                        download_name=dl_name,
+                    )
+                return send_file(str(still_path), mimetype="image/png", conditional=True)
+            return jsonify({"error": "Render this motion graphic first to preview or download its PNG still."}), 404
+    return jsonify({"error": "Motion cue not found"}), 404
 
 
 def _open_in_davinci_resolve(fcpxml_path: str, srt_path: str = "", reveal_finder: bool = True) -> dict:
@@ -3789,6 +3820,9 @@ def api_roughcut_asset(job_id):
         return jsonify({"error": "Access denied outside job folder"}), 403
     if not target.exists() or not target.is_file():
         return jsonify({"error": "Asset not found"}), 404
+    download = (request.args.get("download") or "").strip().lower() in ("1", "true", "yes")
+    if download:
+        return send_file(str(target), as_attachment=True, download_name=target.name)
     return send_file(str(target), conditional=True)
 
 

@@ -6644,7 +6644,7 @@ function rcRenderStudio(job) {
           <div style="display:flex;gap:8px;align-items:center;">
             <div class="rc-seg">
               <button class="active" onclick="rcSetStudioMode('prevet')">Pre-Vet</button>
-              <button onclick="rcSetStudioMode('studio', 'visuals')">Visuals (${enVisCnt})</button>
+              <button onclick="rcSetStudioMode('studio', 'visuals')">Visuals (${enVisCnt + mCues.filter(c => c.status === 'rendered' || c.has_preview).length})</button>
               <button onclick="rcSetStudioMode('studio', 'transcript')">Transcript</button>
             </div>
           </div>
@@ -7205,6 +7205,104 @@ function rcRenderExportBanner() {
     </div>`;
 }
 
+let rcVisSubFilter = 'all'; // 'all' | 'upgraded' | 'ai' | 'phase3'
+
+function rcSetVisSubFilter(f) {
+  rcVisSubFilter = f;
+  rcUpdateStudioStatsAndList();
+}
+
+function _rcClassifyMotionCuesForJob(job) {
+  const motion = (job && job.motion) || {};
+  const cues = motion.cues || [];
+  const p3Items = motion.phase3_items || [];
+  const p3ById = {};
+  p3Items.forEach(it => { p3ById[it.placement_id] = it; });
+  const upgradeP3 = p3Items.filter(it => it.mode === 'upgrade_motion' && it.end_sec > it.start_sec);
+
+  return cues.map(c => {
+    let origin = 'clipcutter_ai';
+    let matchedP3 = null;
+    if (c.source_placement_id || c.template === 'media_showcase') {
+      origin = 'phase3_exhibit';
+      matchedP3 = c.source_placement_id ? p3ById[c.source_placement_id] : null;
+    } else {
+      const cs = Number(c.start_sec || 0), ce = Number(c.end_sec || 0);
+      matchedP3 = upgradeP3.find(it => {
+        const ov = Math.min(ce, it.end_sec) - Math.max(cs, it.start_sec);
+        return ov >= 1.5 || Math.abs(cs - it.start_sec) <= 2.0;
+      }) || null;
+      if (matchedP3) origin = 'upgraded_phase3';
+    }
+    const hasMedia = (c.status === 'rendered' || !!c.has_preview);
+    return { cue: c, origin, matchedP3, hasMedia };
+  }).sort((a, b) => Number(a.cue.start_sec || 0) - Number(b.cue.start_sec || 0));
+}
+
+function rcMotionStillUrl(cueId, opts = {}) {
+  if (!rcCurrentJob) return '';
+  const qs = [];
+  if (opts.download) qs.push('download=1');
+  if (opts.navyBg) qs.push('bg=navy');
+  return `/api/roughcut/jobs/${rcCurrentJob.id}/motion/still/${encodeURIComponent(cueId)}${qs.length ? '?' + qs.join('&') : ''}`;
+}
+
+function rcCloseMotionLightbox() {
+  const el = $('rcSlideLightbox');
+  if (el) el.remove();
+}
+
+function rcOpenMotionLightbox(cueId, mode = 'image') {
+  if (!rcCurrentJob) return;
+  const cues = (rcCurrentJob.motion && rcCurrentJob.motion.cues) || [];
+  const c = cues.find(x => x.id === cueId);
+  if (!c) return;
+  rcCloseMotionLightbox();
+
+  const isOv = !!c.transparent;
+  const stillViewUrl = rcMotionStillUrl(c.id, { navyBg: isOv });
+  const pngDlUrl = rcMotionStillUrl(c.id, { download: true, navyBg: isOv });
+  const alphaDlUrl = isOv ? rcMotionStillUrl(c.id, { download: true, navyBg: false }) : '';
+  const clipUrl = `/api/roughcut/jobs/${rcCurrentJob.id}/motion/clip/${encodeURIComponent(c.id)}?t=${Date.now()}`;
+
+  const wrap = document.createElement('div');
+  wrap.id = 'rcSlideLightbox';
+  wrap.style.cssText = 'position:fixed;inset:0;z-index:9999;background:rgba(3,6,22,0.88);backdrop-filter:blur(6px);display:flex;align-items:center;justify-content:center;padding:20px;';
+  wrap.onclick = (e) => { if (e.target === wrap) rcCloseMotionLightbox(); };
+  wrap.innerHTML = `
+    <div style="width:min(960px,96vw);max-height:92vh;overflow:auto;background:var(--surface);border:1px solid rgba(227,173,91,0.45);border-radius:12px;padding:14px 16px;display:flex;flex-direction:column;gap:10px;box-shadow:0 24px 64px rgba(0,0,0,0.65);">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
+        <div style="min-width:0;">
+          <div style="font-size:14px;font-weight:700;color:#F3CC7E;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(c.label || c.template_label || c.template)}</div>
+          <div style="font-family:var(--mono);font-size:11px;color:var(--text-dim);margin-top:2px;">
+            ${rcFmtTime(c.start_sec)} &ndash; ${rcFmtTime(c.end_sec)} &middot; ${esc(c.template_label || c.template)} &middot; 1920&times;1080
+          </div>
+        </div>
+        <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
+          <button class="btn-ghost btn-sm" onclick="rcOpenMotionLightbox('${c.id}', '${mode === 'video' ? 'image' : 'video'}')" style="flex:0 0 auto;">
+            ${mode === 'video' ? '&#128444; View Still PNG' : '&#9654; Play Animated Clip'}
+          </button>
+          <a href="${pngDlUrl}" download class="btn-primary btn-sm" style="flex:0 0 auto;text-decoration:none;background:linear-gradient(135deg,#CD9D4F,#E3AD5B);color:#050B2F;font-weight:700;border:none;padding:6px 12px;border-radius:7px;">
+            &#11015; Download PNG
+          </a>
+          ${alphaDlUrl ? `<a href="${alphaDlUrl}" download class="btn-ghost btn-sm" style="flex:0 0 auto;text-decoration:none;padding:6px 10px;">Transparent PNG</a>` : ''}
+          <button class="btn-ghost btn-sm" onclick="rcCloseMotionLightbox()" style="flex:0 0 auto;">Close</button>
+        </div>
+      </div>
+      <div style="width:100%;aspect-ratio:16/9;background:#050B2F;border-radius:8px;overflow:hidden;border:1px solid rgba(227,173,91,0.28);display:flex;align-items:center;justify-content:center;">
+        ${mode === 'video'
+          ? `<video controls autoplay loop playsinline src="${clipUrl}" style="width:100%;height:100%;object-fit:contain;background:#050B2F;"></video>`
+          : `<img src="${stillViewUrl}" alt="${esc(c.label || '')}" style="width:100%;height:100%;object-fit:contain;display:block;">`
+        }
+      </div>
+    </div>`;
+  document.body.appendChild(wrap);
+}
+
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && $('rcSlideLightbox')) rcCloseMotionLightbox();
+});
+
 function rcSetFilter(f) {
   rcFilter = f;
   rcUpdateStudioStatsAndList();
@@ -7217,11 +7315,17 @@ function rcUpdateStudioStatsAndList() {
   const visuals = (rcCurrentJob.visuals && rcCurrentJob.visuals.placements) || [];
   const extraAssets = (rcCurrentJob.visuals && rcCurrentJob.visuals.extra_assets) || [];
   const enabledVis = visuals.filter(v => v.enabled);
+  const motionItems = _rcClassifyMotionCuesForJob(rcCurrentJob);
+  const previewMotionCnt = motionItems.filter(m => m.hasMedia).length;
   const syncMs = (rcCurrentJob.settings && rcCurrentJob.settings.audio_sync_ms) || 0;
   rcRenderExportBanner();
 
   const visTabBtn = $('rcVisTabBtn');
-  if (visTabBtn) visTabBtn.textContent = `Visuals (${enabledVis.length}/${visuals.length})`;
+  if (visTabBtn) {
+    visTabBtn.textContent = previewMotionCnt > 0
+      ? `Visuals (${enabledVis.length} + ${previewMotionCnt} AI)`
+      : `Visuals (${enabledVis.length}/${visuals.length})`;
+  }
 
   // Compact header stats
   const sr = $('rcStatsRow');
@@ -7282,10 +7386,102 @@ function rcUpdateStudioStatsAndList() {
   if (!list) return;
 
   if (rcLeftTab === 'visuals') {
+    const upgradedItems = motionItems.filter(m => m.origin === 'upgraded_phase3' || m.origin === 'phase3_exhibit');
+    const shownMotion = rcVisSubFilter === 'upgraded'
+      ? upgradedItems
+      : rcVisSubFilter === 'ai'
+        ? motionItems
+        : rcVisSubFilter === 'phase3'
+          ? []
+          : motionItems;
+    const showPhase3 = (rcVisSubFilter === 'all' || rcVisSubFilter === 'phase3');
+
     let vHtml = '';
-    if (!visuals.length && !extraAssets.length) {
-      vHtml = '<div class="empty" style="padding:36px 0;"><div class="empty-title">No Phase 3 package attached</div><div class="empty-sub">Press Cmd+V anytime while a transcript line is selected to paste a screenshot onto V3.</div></div>';
-    } else {
+    if (motionItems.length > 0 || visuals.length > 0) {
+      vHtml += `
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:12px;">
+          <div class="rc-seg">
+            <button class="${rcVisSubFilter === 'all' ? 'active' : ''}" onclick="rcSetVisSubFilter('all')" style="font-size:11px;">All (${motionItems.length + visuals.length})</button>
+            ${motionItems.length ? `<button class="${rcVisSubFilter === 'ai' ? 'active' : ''}" onclick="rcSetVisSubFilter('ai')" style="font-size:11px;">Upgraded &amp; AI Slides (${motionItems.length})</button>` : ''}
+            ${upgradedItems.length ? `<button class="${rcVisSubFilter === 'upgraded' ? 'active' : ''}" onclick="rcSetVisSubFilter('upgraded')" style="font-size:11px;">Upgraded Phase 3 (${upgradedItems.length})</button>` : ''}
+            ${visuals.length ? `<button class="${rcVisSubFilter === 'phase3' ? 'active' : ''}" onclick="rcSetVisSubFilter('phase3')" style="font-size:11px;">Imported Phase 3 (${visuals.length})</button>` : ''}
+          </div>
+          ${previewMotionCnt > 0 ? `<span style="font-size:11px;color:var(--text-dim);">Click any slide to view 1920&times;1080 or download PNG</span>` : ''}
+        </div>`;
+    }
+
+    if (!motionItems.length && !visuals.length && !extraAssets.length) {
+      vHtml += '<div class="empty" style="padding:36px 0;"><div class="empty-title">No Phase 3 package or AI slides attached</div><div class="empty-sub">Generate motion graphics in Pre-Vet Step 3 or press Cmd+V while a transcript line is selected to paste a screenshot onto V3.</div></div>';
+    }
+
+    if (shownMotion.length > 0) {
+      vHtml += `
+        <div style="margin-bottom:${showPhase3 && (visuals.length || extraAssets.length) ? '18px' : '4px'};">
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;gap:8px;flex-wrap:wrap;">
+            <div style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.06em;color:#F3CC7E;">
+              Upgraded Slides &amp; AI Motion Graphics (${shownMotion.length} &middot; ${shownMotion.filter(m => m.hasMedia).length} ready to view/download)
+            </div>
+          </div>
+          <div style="display:grid;grid-template-columns:repeat(auto-fill, minmax(220px, 1fr));gap:10px;">
+            ${shownMotion.map(item => {
+              const c = item.cue;
+              const isOv = !!c.transparent;
+              const origBadge = item.origin === 'phase3_exhibit'
+                ? { txt: 'GOLD EXHIBIT', bg: 'rgba(45,212,168,0.16)', col: '#2DD4A8' }
+                : item.origin === 'upgraded_phase3'
+                  ? { txt: 'UPGRADED SLIDE', bg: 'rgba(96,165,250,0.18)', col: '#93c5fd' }
+                  : { txt: 'AI MOTION', bg: 'rgba(227,173,91,0.18)', col: '#F3CC7E' };
+              const stillUrl = item.hasMedia ? rcMotionStillUrl(c.id, { navyBg: isOv }) : '';
+              const dlUrl = item.hasMedia ? rcMotionStillUrl(c.id, { download: true, navyBg: isOv }) : '';
+              return `
+                <div style="border-radius:9px;border:1px solid ${item.origin === 'upgraded_phase3' ? 'rgba(96,165,250,0.35)' : 'rgba(227,173,91,0.24)'};background:rgba(255,255,255,0.025);overflow:hidden;display:flex;flex-direction:column;">
+                  <div style="position:relative;aspect-ratio:16/9;background:#050B2F;overflow:hidden;cursor:${item.hasMedia ? 'pointer' : 'default'};"
+                       ${item.hasMedia ? `onclick="rcOpenMotionLightbox('${c.id}', 'image')"` : ''}
+                       title="${item.hasMedia ? 'Click to view full 1920x1080 image' : 'Render this graphic in Step 3 to preview & download PNG'}">
+                    ${item.hasMedia
+                      ? `<img src="${stillUrl}" alt="${esc(c.label || '')}" loading="lazy" style="width:100%;height:100%;object-fit:cover;display:block;">`
+                      : `<div style="width:100%;height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;padding:10px;text-align:center;color:var(--text-dim);font-size:11px;">
+                           <span style="color:#F3CC7E;font-weight:600;">${esc(c.template_label || c.template)}</span>
+                           <span>Not rendered yet</span>
+                         </div>`
+                    }
+                    <span style="position:absolute;top:6px;left:6px;font-size:9px;font-weight:700;padding:2px 6px;border-radius:4px;background:${origBadge.bg};color:${origBadge.col};backdrop-filter:blur(4px);">
+                      ${origBadge.txt}
+                    </span>
+                    <span style="position:absolute;bottom:6px;right:6px;font-family:var(--mono);font-size:9.5px;padding:1.5px 5px;border-radius:4px;background:rgba(3,6,22,0.78);color:#fff;">
+                      ${rcFmtTime(c.start_sec)}
+                    </span>
+                  </div>
+                  <div style="padding:8px 9px;display:flex;flex-direction:column;gap:6px;flex:1;justify-content:space-between;">
+                    <div style="min-width:0;">
+                      <div style="font-size:12px;font-weight:600;color:var(--text);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${esc(c.label || '')}">
+                        ${esc(c.label || c.template_label || c.template)}
+                      </div>
+                      <div style="font-size:10px;color:var(--text-dim);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin-top:1px;">
+                        ${esc(c.template_label || c.template)}${item.matchedP3 && item.origin === 'upgraded_phase3' ? ' &middot; from ' + esc(item.matchedP3.filename) : ''}
+                      </div>
+                    </div>
+                    <div style="display:flex;gap:4px;align-items:center;flex-wrap:wrap;">
+                      ${item.hasMedia ? `
+                        <a href="${dlUrl}" download class="rc-mini-btn restore" style="text-decoration:none;flex:1;justify-content:center;text-align:center;color:#F3CC7E;border-color:rgba(227,173,91,0.45);">&#11015; PNG</a>
+                        <button class="rc-mini-btn" onclick="rcOpenMotionLightbox('${c.id}', 'image')" title="View full 1920x1080 image">View</button>
+                        <button class="rc-mini-btn" onclick="rcOpenMotionLightbox('${c.id}', 'video')" title="Play animated clip">&#9654;</button>
+                      ` : `
+                        <button class="rc-mini-btn" onclick="pvMotionStartRender('${c.id}')" style="flex:1;justify-content:center;">Render Clip</button>
+                      `}
+                      <button class="rc-mini-btn" onclick="if($('rcVideoPlayer')){$('rcVideoPlayer').currentTime=${Number(c.start_sec || 0)};}" title="Jump video player to ${rcFmtTime(c.start_sec)}">Jump</button>
+                    </div>
+                  </div>
+                </div>`;
+            }).join('')}
+          </div>
+        </div>`;
+    }
+
+    if (showPhase3 && (visuals.length || extraAssets.length)) {
+      if (motionItems.length > 0 && rcVisSubFilter === 'all') {
+        vHtml += `<div style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.06em;color:var(--text-dimmer);margin:14px 0 8px;padding-top:12px;border-top:1px solid var(--border);">Imported Phase 3 / ChatGPT Slides (${visuals.length})</div>`;
+      }
       visuals.forEach(v => {
         const isArmed = rcPasteTargetVisId === v.id;
         const safeId = v.id;
@@ -7323,6 +7519,7 @@ function rcUpdateStudioStatsAndList() {
               <div style="display:flex;gap:5px;align-items:center;flex-wrap:wrap;margin-top:6px;">
                 ${swapsHtml}
                 ${extraOpts}
+                ${!isVid ? `<a href="${rcAssetUrl(v.file_path)}&download=1" download class="rc-mini-btn" style="text-decoration:none;">&#11015; Download</a>` : ''}
                 <button class="rc-mini-btn" onclick="rcArmPaste('${safeId}')">${isArmed ? 'Waiting for Cmd+V…' : 'Paste ⌘V'}</button>
                 ${v.start_uid !== null ? `<button class="rc-mini-btn" onclick="rcUpdateVisual({action:'update',id:'${safeId}',duration_sec:${Math.max(1.5, (v.duration_sec||8)-2)}})">-2s</button><button class="rc-mini-btn" onclick="rcUpdateVisual({action:'update',id:'${safeId}',duration_sec:${Math.min(45, (v.duration_sec||8)+2)}})">+2s</button>` : ''}
               </div>
@@ -7341,7 +7538,10 @@ function rcUpdateStudioStatsAndList() {
               return `<div class="rc-extra-card">
                 <img src="${rcAssetUrl(ex.path)}" alt="${esc(ex.filename)}" loading="lazy">
                 <div style="font-size:11px;color:var(--text-dim);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${esc(ex.filename)}">${esc(ex.filename)}</div>
-                <button class="rc-mini-btn restore" style="justify-content:center;" onclick="rcPlaceExtraAtPlayhead('${escP}')">+ Place at Playhead</button>
+                <div style="display:flex;gap:4px;">
+                  <button class="rc-mini-btn restore" style="flex:1;justify-content:center;" onclick="rcPlaceExtraAtPlayhead('${escP}')">+ Place</button>
+                  <a href="${rcAssetUrl(ex.path)}&download=1" download class="rc-mini-btn" style="text-decoration:none;">&#11015;</a>
+                </div>
               </div>`;
             }).join('')}
           </div>
@@ -8142,7 +8342,7 @@ function pvRenderStep3Motion() {
         : (renCues.length === enCues.length && enCues.length > 0)
           ? `&#10003; All ${enCues.length} Rendered (Re-Verify)`
           : `Render ${enCues.length} Graphic(s) Locally`;
-  const previewCue = pvMotionPreviewCueId ? cues.find(c => c.id === pvMotionPreviewCueId && c.status === 'rendered') : null;
+  const previewCue = pvMotionPreviewCueId ? cues.find(c => c.id === pvMotionPreviewCueId && (c.status === 'rendered' || c.has_preview)) : null;
 
   return `
     <div style="max-width:960px;width:100%;margin:12px auto 24px;display:flex;flex-direction:column;gap:14px;">
@@ -8262,9 +8462,12 @@ function pvRenderStep3Motion() {
       <!-- Optional Rendered Clip Preview -->
       ${previewCue ? `
         <div class="pv-panel" style="display:flex;flex-direction:column;gap:8px;border-color:rgba(227,173,91,0.45);">
-          <div style="display:flex;justify-content:space-between;align-items:center;">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
             <div style="font-size:12.5px;font-weight:600;color:#F3CC7E;">Preview: ${esc(previewCue.label)} <span style="font-family:var(--mono);font-size:11px;color:var(--text-dim);">(${rcFmtTime(previewCue.start_sec)} · ${previewCue.duration_sec}s · ${previewCue.transparent ? 'Alpha Overlay' : (previewCue.template === 'media_showcase' ? 'Royal Gold Exhibit' : 'Full Card')})</span></div>
-            <button class="btn-ghost btn-sm" onclick="pvMotionPreviewCueId=null;pvRenderStage();" style="flex:0 0 auto;">Close Preview</button>
+            <div style="display:flex;gap:6px;align-items:center;">
+              <a href="${rcMotionStillUrl(previewCue.id, { download: true, navyBg: !!previewCue.transparent })}" download class="btn-ghost btn-sm" style="flex:0 0 auto;text-decoration:none;border-color:rgba(227,173,91,0.45);color:#F3CC7E;">&#11015; Download PNG</a>
+              <button class="btn-ghost btn-sm" onclick="pvMotionPreviewCueId=null;pvRenderStage();" style="flex:0 0 auto;">Close Preview</button>
+            </div>
           </div>
           <video controls autoplay loop playsinline style="width:100%;max-height:300px;border-radius:8px;background:#03061C;"
                  src="/api/roughcut/jobs/${rcCurrentJob.id}/motion/clip/${previewCue.id}?t=${Date.now()}"></video>
@@ -8490,9 +8693,13 @@ function pvRenderStep3Motion() {
                 : row.origin === 'upgraded_phase3'
                   ? { txt: 'UPGRADED PHASE 3', bg: 'rgba(96,165,250,0.16)', col: '#93c5fd', bd: 'rgba(96,165,250,0.4)' }
                   : { txt: 'CLIPCUTTER AI', bg: 'rgba(227,173,91,0.16)', col: '#F3CC7E', bd: 'rgba(227,173,91,0.42)' };
-              const p3Thumb = (row.origin === 'phase3_exhibit' && c.props && c.props.imagePath)
-                ? `/api/roughcut/jobs/${rcCurrentJob.id}/asset?path=${encodeURIComponent(c.props.imagePath)}`
-                : '';
+              const hasPrev = (st === 'rendered' || !!c.has_preview);
+              const rowThumb = hasPrev
+                ? rcMotionStillUrl(c.id, { navyBg: isOv })
+                : ((row.origin === 'phase3_exhibit' && c.props && c.props.imagePath)
+                  ? `/api/roughcut/jobs/${rcCurrentJob.id}/asset?path=${encodeURIComponent(c.props.imagePath)}`
+                  : '');
+              const rowPngDl = hasPrev ? rcMotionStillUrl(c.id, { download: true, navyBg: isOv }) : '';
               return `
                 <div style="display:grid;grid-template-columns:22px 104px 1fr auto;gap:10px;align-items:center;padding:9px 11px;border-radius:8px;background:rgba(255,255,255,${c.enabled ? '0.035' : '0.015'});border:1px solid ${c.enabled ? (row.origin === 'phase3_exhibit' ? 'rgba(45,212,168,0.28)' : 'rgba(227,173,91,0.22)') : 'var(--border)'};opacity:${c.enabled ? '1' : '0.52'};">
                   <input type="checkbox" ${c.enabled ? 'checked' : ''} onchange="pvMotionUpdateCue('${c.id}', {enabled:this.checked})" style="cursor:pointer;">
@@ -8501,7 +8708,7 @@ function pvRenderStep3Motion() {
                     <div style="font-size:10px;color:var(--text-dim);">${Number(c.duration_sec || 5).toFixed(1)}s</div>
                   </div>
                   <div style="min-width:0;display:flex;align-items:center;gap:10px;">
-                    ${p3Thumb ? `<img src="${p3Thumb}" alt="" style="width:56px;height:34px;object-fit:cover;border-radius:5px;border:1px solid rgba(227,173,91,0.45);flex-shrink:0;background:#050B2F;">` : ''}
+                    ${rowThumb ? `<img src="${rowThumb}" alt="" loading="lazy" ${hasPrev ? `onclick="rcOpenMotionLightbox('${c.id}', 'image')"` : ''} title="${hasPrev ? 'Click to view 1920x1080 slide' : ''}" style="width:64px;height:36px;object-fit:cover;border-radius:5px;border:1px solid rgba(227,173,91,0.45);flex-shrink:0;background:#050B2F;cursor:${hasPrev ? 'pointer' : 'default'};">` : ''}
                     <div style="min-width:0;flex:1;display:flex;flex-direction:column;gap:3px;">
                       <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
                         <span style="font-size:9.5px;font-weight:700;padding:1.5px 6px;border-radius:4px;background:${origBadge.bg};color:${origBadge.col};border:1px solid ${origBadge.bd};">
@@ -8525,7 +8732,8 @@ function pvRenderStep3Motion() {
                   <div style="display:flex;align-items:center;gap:6px;">
                     <span title="${esc(c.error || '')}" style="font-size:10.5px;font-weight:600;padding:3px 8px;border-radius:999px;background:${stBg};color:${stCol};white-space:nowrap;">${stTxt}</span>
                     ${st === 'error' && !rs.running ? `<button class="btn-ghost btn-sm" onclick="pvMotionStartRender('${c.id}')" title="Retry rendering just this graphic" style="flex:0 0 auto;padding:3px 8px;font-size:10.5px;border-color:rgba(244,91,105,0.45);color:#F45B69;">Retry</button>` : ''}
-                    ${st === 'rendered' ? `<button class="btn-ghost btn-sm" onclick="pvMotionPreviewCueId='${c.id}';pvRenderStage();" style="flex:0 0 auto;padding:3px 8px;font-size:11px;">&#9654;</button>` : ''}
+                    ${hasPrev ? `<a href="${rowPngDl}" download class="btn-ghost btn-sm" title="Download 1920x1080 PNG slide" style="flex:0 0 auto;padding:3px 7px;font-size:10.5px;text-decoration:none;border-color:rgba(227,173,91,0.4);color:#F3CC7E;">&#11015; PNG</a>` : ''}
+                    ${hasPrev ? `<button class="btn-ghost btn-sm" onclick="pvMotionPreviewCueId='${c.id}';pvRenderStage();" title="Play animated clip" style="flex:0 0 auto;padding:3px 8px;font-size:11px;">&#9654;</button>` : ''}
                     <button class="btn-ghost btn-sm" onclick="pvMotionDeleteCue('${c.id}')" title="Remove cue" style="flex:0 0 auto;padding:3px 7px;font-size:11px;color:var(--text-dim);">&times;</button>
                   </div>
                 </div>`;

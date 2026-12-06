@@ -1768,6 +1768,103 @@ def expected_cue_output_path(cue: dict, out_dir: Path) -> tuple[Path, str, bool]
     return out_file, h, is_overlay
 
 
+def find_existing_cue_media(cue: dict, out_dir: Path) -> Optional[Path]:
+    """Locate the best existing rendered media file for a cue (current hash, saved path, or prior version on disk)."""
+    if not isinstance(cue, dict) or not cue.get("id") or not cue.get("template"):
+        return None
+    out_file, _, is_overlay = expected_cue_output_path(cue, out_dir)
+    if out_file.is_file() and out_file.stat().st_size > 10_000:
+        return out_file
+    saved = (cue.get("rendered_path") or "").strip()
+    if saved:
+        sp = Path(saved)
+        if sp.is_file() and sp.stat().st_size > 10_000 and ".rendering." not in sp.name:
+            return sp
+    if out_dir.is_dir():
+        ext = ".mov" if is_overlay else ".mp4"
+        prefix = f"{cue['id']}_{cue['template']}_"
+        cands = [
+            p for p in out_dir.iterdir()
+            if p.is_file()
+            and p.name.startswith(prefix)
+            and p.suffix.lower() == ext
+            and ".rendering." not in p.name
+            and not p.name.endswith(".hevc_tmp.mov")
+            and not p.name.endswith(".handle_tmp.mp4")
+            and p.stat().st_size > 10_000
+        ]
+        if cands:
+            cands.sort(key=lambda p: p.stat().st_mtime, reverse=True)
+            return cands[0]
+    return None
+
+
+def extract_motion_cue_still_png(
+    cue: dict,
+    out_dir: Path,
+    navy_bg: bool = False,
+) -> Optional[Path]:
+    """Extract & cache a crisp 1920x1080 peak-settled PNG still frame from a rendered motion cue clip."""
+    media = find_existing_cue_media(cue, out_dir)
+    if not media:
+        return None
+    stills_dir = out_dir / "stills"
+    stills_dir.mkdir(parents=True, exist_ok=True)
+    suffix = "_navy.png" if navy_bg else ".png"
+    still_path = stills_dir / f"{media.stem}{suffix}"
+    if still_path.is_file() and still_path.stat().st_size > 2_000:
+        if still_path.stat().st_mtime >= media.stat().st_mtime:
+            return still_path
+
+    # Pick a settled frame (~62% into the authored cue duration, after entrance animations finish)
+    dur = _probe_video_duration_sec(str(media))
+    authored_dur = float(cue.get("duration_sec") or 5.0)
+    if dur > 0.5:
+        seek_sec = min(max(1.8, authored_dur * 0.62), max(0.3, dur - 0.4))
+    else:
+        seek_sec = max(1.0, authored_dur * 0.55)
+
+    tmp_png = still_path.with_name(f"{still_path.stem}.tmp_{uuid.uuid4().hex[:6]}.png")
+    try:
+        is_overlay = bool(cue.get("transparent") or cue.get("template") in OVERLAY_TEMPLATES)
+        if navy_bg and is_overlay:
+            cmd = [
+                "ffmpeg", "-y",
+                "-f", "lavfi", "-i", "color=c=0x050B2F:s=1920x1080:d=1",
+                "-ss", f"{seek_sec:.2f}", "-i", str(media),
+                "-filter_complex", "[0:v][1:v]overlay=0:0:shortest=1",
+                "-frames:v", "1",
+                str(tmp_png),
+            ]
+        else:
+            cmd = [
+                "ffmpeg", "-y",
+                "-ss", f"{seek_sec:.2f}",
+                "-i", str(media),
+                "-frames:v", "1",
+                str(tmp_png),
+            ]
+        res = subprocess.run(cmd, capture_output=True, text=True, timeout=20)
+        if res.returncode == 0 and tmp_png.is_file() and tmp_png.stat().st_size > 2_000:
+            os.replace(tmp_png, still_path)
+            return still_path
+        # Fallback: try frame at 0.5s in case clip was shorter than expected
+        cmd_fb = ["ffmpeg", "-y", "-ss", "0.50", "-i", str(media), "-frames:v", "1", str(tmp_png)]
+        res2 = subprocess.run(cmd_fb, capture_output=True, text=True, timeout=20)
+        if res2.returncode == 0 and tmp_png.is_file() and tmp_png.stat().st_size > 2_000:
+            os.replace(tmp_png, still_path)
+            return still_path
+    except Exception as e:
+        log.warning("Still PNG extraction failed for %s: %s", media.name, e)
+    finally:
+        if tmp_png.exists():
+            try:
+                tmp_png.unlink()
+            except OSError:
+                pass
+    return None
+
+
 def _terminate_proc_group(proc: subprocess.Popen) -> None:
     """Cleanly terminate a Remotion child process and any Chromium helpers in its session."""
     if proc.poll() is not None:
@@ -1844,17 +1941,27 @@ def reconcile_motion_cues_with_disk(
             cue["rendered_path"] = str(out_file)
             cue["render_hash"] = h
             cue["status"] = "rendered"
+            cue["has_preview"] = True
             cue.pop("error", None)
             if not was_rendered:
                 recovered += 1
         else:
-            if cue.get("status") == "rendered":
-                cue["status"] = "planned"
-                cue["rendered_path"] = ""
-                cue["render_hash"] = ""
-                invalidated += 1
-            elif not is_running and cue.get("status") == "rendering":
-                cue["status"] = "planned"
+            legacy_media = find_existing_cue_media(cue, out_dir) if not verify_probe else None
+            if legacy_media:
+                # Preserve visual preview & PNG download for slides rendered under a prior cache version
+                cue["has_preview"] = True
+                cue["rendered_path"] = str(legacy_media)
+                if not is_running and cue.get("status") == "rendering":
+                    cue["status"] = "planned"
+            else:
+                cue["has_preview"] = False
+                if cue.get("status") == "rendered":
+                    cue["status"] = "planned"
+                    cue["rendered_path"] = ""
+                    cue["render_hash"] = ""
+                    invalidated += 1
+                elif not is_running and cue.get("status") == "rendering":
+                    cue["status"] = "planned"
 
     enabled = [c for c in (cues or []) if isinstance(c, dict) and c.get("enabled")]
     rendered_cnt = sum(1 for c in enabled if c.get("status") == "rendered")
