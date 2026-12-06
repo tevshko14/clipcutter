@@ -2715,6 +2715,8 @@ def api_roughcut_prevet_update(job_id):
 # ---------- Motion Graphics Studio (Step 3: Royal Navy & Gold Local Remotion + A3 Music) ----------
 
 _motion_render_state: dict[str, dict] = {}
+_motion_render_cancels: dict[str, threading.Event] = {}
+_motion_render_procs: dict = {}
 
 
 def _load_job_motion(job: dict, visuals_data=None) -> dict:
@@ -2743,12 +2745,13 @@ def _load_job_motion(job: dict, visuals_data=None) -> dict:
     p3_items, p3_modes = mot.classify_phase3_placements(placements, motion.get("phase3_modes"))
     motion["phase3_modes"] = p3_modes
     motion["phase3_items"] = p3_items
-    # Clear stale "rendering" cue badges if no background render worker is active (e.g. after app restart)
+    # Reconcile cue statuses with completed files on disk whenever no worker is actively rendering
+    # (recovers clips finished right before an app close/crash, cleans *.rendering.* temp files, clears stuck badges).
     jid = job.get("id") or ""
-    if not (_motion_render_state.get(jid) or {}).get("running"):
-        for c in (motion.get("cues") or []):
-            if c.get("status") == "rendering":
-                c["status"] = "rendered" if (c.get("rendered_path") and os.path.isfile(c["rendered_path"])) else "planned"
+    is_running = bool((_motion_render_state.get(jid) or {}).get("running"))
+    if jid and not is_running and (motion.get("cues") or []):
+        out_dir = ROUGHCUT_CACHE_DIR / jid / "motion"
+        mot.reconcile_motion_cues_with_disk(motion["cues"], out_dir, is_running=False, verify_probe=False)
     return motion
 
 
@@ -2991,26 +2994,36 @@ def api_motion_update(job_id):
     return jsonify({"ok": True, "motion": motion})
 
 
-def _motion_render_worker(job_id: str):
+def _motion_render_worker(job_id: str, only_cue_ids=None):
     state = _motion_render_state.setdefault(job_id, {})
+    cancel_ev = _motion_render_cancels.get(job_id)
     try:
         with with_db() as conn:
             job = row_to_dict(conn.execute("SELECT * FROM roughcut_jobs WHERE id = ?", (job_id,)).fetchone())
         if not job:
-            state.update({"running": False, "error": "Job not found"})
+            state.update({"running": False, "paused": False, "error": "Job not found"})
             return
         motion = _load_job_motion(job)
         cues = list(motion.get("cues") or [])
         out_dir = ROUGHCUT_CACHE_DIR / job_id / "motion"
 
         def _cb(done_n: int, total_n: int, msg: str):
+            if cancel_ev and cancel_ev.is_set():
+                return
             state.update({
                 "running": True,
+                "paused": False,
                 "done": done_n,
                 "total": total_n,
                 "message": msg,
                 "error": "",
             })
+
+        def _set_active_proc(proc):
+            if proc is None:
+                _motion_render_procs.pop(job_id, None)
+            else:
+                _motion_render_procs[job_id] = proc
 
         def _save_progress(updated_cues: list[dict]):
             # Re-read fresh DB motion_json and merge render results by cue ID so concurrent user edits are never clobbered
@@ -3022,25 +3035,54 @@ def _motion_render_worker(job_id: str):
             merged = mot.merge_render_results_into_motion(fresh_motion, updated_cues)
             _save_job_motion(job_id, merged)
 
-        rendered = mot.render_motion_cues_batch(cues, out_dir, progress_cb=_cb, save_cb=_save_progress)
+        rendered = mot.render_motion_cues_batch(
+            cues,
+            out_dir,
+            progress_cb=_cb,
+            save_cb=_save_progress,
+            cancel_event=cancel_ev,
+            active_proc_cb=_set_active_proc,
+            only_cue_ids=only_cue_ids,
+        )
         _save_progress(rendered)
-        rendered_ok = sum(1 for c in rendered if c.get("enabled") and c.get("status") == "rendered")
-        errors = sum(1 for c in rendered if c.get("enabled") and c.get("status") == "error")
-        state.update({
-            "running": False,
-            "done": len([c for c in rendered if c.get("enabled")]),
-            "total": len([c for c in rendered if c.get("enabled")]),
-            "message": f"Rendered {rendered_ok} graphic(s)" + (f" ({errors} error)" if errors else " — ready for V3!"),
-            "error": "",
-        })
+        enabled_all = [c for c in rendered if c.get("enabled")]
+        total_en = len(enabled_all)
+        rendered_ok = sum(1 for c in enabled_all if c.get("status") == "rendered")
+        errors = sum(1 for c in enabled_all if c.get("status") == "error")
+        remaining = max(0, total_en - rendered_ok)
+
+        if cancel_ev and cancel_ev.is_set():
+            state.update({
+                "running": False,
+                "paused": True,
+                "done": rendered_ok,
+                "total": total_en,
+                "message": f"Paused at {rendered_ok}/{total_en} graphics — {rendered_ok} saved, {remaining} remaining. Click Resume Render anytime.",
+                "error": "",
+            })
+        else:
+            state.update({
+                "running": False,
+                "paused": False,
+                "done": rendered_ok,
+                "total": total_en,
+                "message": (
+                    f"Rendered {rendered_ok}/{total_en} graphic(s) ({errors} failed — click Retry to finish)"
+                    if errors
+                    else f"Rendered {rendered_ok}/{total_en} graphic(s) — ready for V3!"
+                ),
+                "error": "",
+            })
     except Exception as e:
         log.error("Motion render batch failed for %s: %s", job_id, e)
-        state.update({"running": False, "error": str(e), "message": f"Render failed: {e}"})
+        state.update({"running": False, "paused": False, "error": str(e), "message": f"Render failed: {e}"})
+    finally:
+        _motion_render_procs.pop(job_id, None)
 
 
 @app.route("/api/roughcut/jobs/<job_id>/motion/render", methods=["POST"])
 def api_motion_render(job_id):
-    """Start local background Remotion rendering for all enabled motion cues."""
+    """Start or resume local background Remotion rendering for enabled motion cues (or retry 1 cue_id)."""
     with with_db() as conn:
         job = row_to_dict(conn.execute("SELECT * FROM roughcut_jobs WHERE id = ?", (job_id,)).fetchone())
     if not job:
@@ -3048,21 +3090,60 @@ def api_motion_render(job_id):
     cur = _motion_render_state.get(job_id) or {}
     if cur.get("running"):
         return jsonify({"ok": True, "already_running": True, "state": cur})
+
+    data = request.json or {}
+    single_cue_id = (data.get("cue_id") or "").strip()
+    only_cue_ids = {single_cue_id} if single_cue_id else None
+
     motion = _load_job_motion(job)
     enabled = [c for c in (motion.get("cues") or []) if c.get("enabled")]
     if not enabled:
         return jsonify({"error": "No enabled motion cues to render."}), 400
+    if only_cue_ids and not any(c.get("id") in only_cue_ids for c in enabled):
+        return jsonify({"error": "Selected motion cue is not enabled or not found."}), 404
     if not mot.find_motion_engine_dir():
         return jsonify({"error": "Local Remotion motion_engine not found."}), 500
+
+    already_done = sum(1 for c in enabled if c.get("status") == "rendered" and (not only_cue_ids or c.get("id") not in only_cue_ids))
+    remaining = max(0, len(enabled) - already_done)
+    if single_cue_id:
+        start_msg = f"Retrying 1 motion graphic ({already_done}/{len(enabled)} already saved)…"
+    elif already_done > 0 and remaining > 0:
+        start_msg = f"Resuming render: {already_done}/{len(enabled)} already saved · {remaining} remaining…"
+    elif remaining == 0:
+        start_msg = f"Verifying {len(enabled)} rendered graphic(s) on disk…"
+    else:
+        start_msg = f"Starting local render of {len(enabled)} graphic(s)…"
+
+    _motion_render_cancels[job_id] = threading.Event()
     _motion_render_state[job_id] = {
         "running": True,
-        "done": 0,
+        "paused": False,
+        "done": already_done,
         "total": len(enabled),
-        "message": f"Starting local render of {len(enabled)} graphic(s)…",
+        "message": start_msg,
         "error": "",
     }
-    threading.Thread(target=_motion_render_worker, args=(job_id,), daemon=True).start()
+    threading.Thread(target=_motion_render_worker, args=(job_id, only_cue_ids), daemon=True).start()
     return jsonify({"ok": True, "state": _motion_render_state[job_id]})
+
+
+@app.route("/api/roughcut/jobs/<job_id>/motion/cancel", methods=["POST"])
+def api_motion_render_cancel(job_id):
+    """Safely pause/stop an active motion graphics render while preserving every completed clip on disk."""
+    cur = _motion_render_state.get(job_id) or {}
+    ev = _motion_render_cancels.get(job_id)
+    if ev:
+        ev.set()
+    proc = _motion_render_procs.get(job_id)
+    if proc is not None:
+        try:
+            mot._terminate_proc_group(proc)
+        except Exception:
+            pass
+    if cur.get("running"):
+        cur["message"] = "Pausing safely & preserving completed clips…"
+    return jsonify({"ok": True, "state": cur})
 
 
 @app.route("/api/roughcut/jobs/<job_id>/motion/render-status", methods=["GET"])

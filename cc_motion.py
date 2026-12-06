@@ -18,9 +18,12 @@ import math
 import os
 import re
 import shutil
+import signal
 import struct
 import subprocess
 import tempfile
+import threading
+import time
 import urllib.error
 import urllib.request
 import uuid
@@ -1756,13 +1759,128 @@ def _build_remotion_runtime(engine_dir: Path) -> tuple[list[str], dict]:
     return base_cmd, env
 
 
+def expected_cue_output_path(cue: dict, out_dir: Path) -> tuple[Path, str, bool]:
+    """Return canonical (output_file, content_hash, is_overlay) for a motion cue."""
+    h = _cue_hash(cue)
+    is_overlay = bool(cue.get("transparent") or cue.get("template") in OVERLAY_TEMPLATES)
+    ext = ".mov" if is_overlay else ".mp4"
+    out_file = out_dir / f"{cue['id']}_{cue['template']}_{h}{ext}"
+    return out_file, h, is_overlay
+
+
+def _terminate_proc_group(proc: subprocess.Popen) -> None:
+    """Cleanly terminate a Remotion child process and any Chromium helpers in its session."""
+    if proc.poll() is not None:
+        return
+    try:
+        os.killpg(os.getpgid(proc.pid), signal.SIGTERM)
+    except Exception:
+        try:
+            proc.terminate()
+        except Exception:
+            pass
+    try:
+        proc.wait(timeout=3.0)
+    except Exception:
+        try:
+            os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
+        except Exception:
+            try:
+                proc.kill()
+            except Exception:
+                pass
+
+
+def reconcile_motion_cues_with_disk(
+    cues: list[dict],
+    out_dir: Path,
+    is_running: bool = False,
+    verify_probe: bool = False,
+) -> dict:
+    """Reconcile motion cue statuses with completed files on disk for crash-safe Resume.
+
+    - Cleans stale `*.rendering.*`, `*.hevc_tmp.mov`, and `*.handle_tmp.mp4` temp files when idle.
+    - Auto-recovers any valid hash-matched clip already on disk (even if the app crashed before DB save).
+    - Removes corrupt/truncated clips when `verify_probe=True` so they re-render cleanly.
+    - Clears stuck `rendering` badges when no render worker is active.
+    """
+    cleaned_tmp = 0
+    recovered = 0
+    invalidated = 0
+
+    if not is_running and out_dir.is_dir():
+        for p in out_dir.iterdir():
+            if not p.is_file():
+                continue
+            name = p.name
+            if ".rendering." in name or name.endswith(".hevc_tmp.mov") or name.endswith(".handle_tmp.mp4"):
+                try:
+                    p.unlink()
+                    cleaned_tmp += 1
+                except OSError:
+                    pass
+
+    for cue in (cues or []):
+        if not isinstance(cue, dict) or not cue.get("id") or not cue.get("template"):
+            continue
+        out_file, h, _ = expected_cue_output_path(cue, out_dir)
+        has_file = out_file.is_file() and out_file.stat().st_size > 10_000
+        if has_file and (verify_probe or cue.get("status") != "rendered" or cue.get("render_hash") != h):
+            # Verify integrity with ffprobe before trusting a recovered or unconfirmed clip
+            dur = _probe_video_duration_sec(str(out_file))
+            if dur < 0.5:
+                try:
+                    out_file.unlink()
+                except OSError:
+                    pass
+                has_file = False
+                invalidated += 1
+            else:
+                if not cue.get("native_duration_sec"):
+                    cue["native_duration_sec"] = dur
+
+        if has_file:
+            was_rendered = (cue.get("status") == "rendered" and cue.get("render_hash") == h and cue.get("rendered_path") == str(out_file))
+            cue["rendered_path"] = str(out_file)
+            cue["render_hash"] = h
+            cue["status"] = "rendered"
+            cue.pop("error", None)
+            if not was_rendered:
+                recovered += 1
+        else:
+            if cue.get("status") == "rendered":
+                cue["status"] = "planned"
+                cue["rendered_path"] = ""
+                cue["render_hash"] = ""
+                invalidated += 1
+            elif not is_running and cue.get("status") == "rendering":
+                cue["status"] = "planned"
+
+    enabled = [c for c in (cues or []) if isinstance(c, dict) and c.get("enabled")]
+    rendered_cnt = sum(1 for c in enabled if c.get("status") == "rendered")
+    error_cnt = sum(1 for c in enabled if c.get("status") == "error")
+    remaining_cnt = len(enabled) - rendered_cnt
+    return {
+        "total_enabled": len(enabled),
+        "rendered_count": rendered_cnt,
+        "error_count": error_cnt,
+        "remaining_count": remaining_cnt,
+        "recovered_count": recovered,
+        "invalidated_count": invalidated,
+        "cleaned_tmp_count": cleaned_tmp,
+    }
+
+
 def render_motion_cues_batch(
     cues: list[dict],
     out_dir: Path,
     progress_cb: Optional[Callable[[int, int, str], None]] = None,
     save_cb: Optional[Callable[[list[dict]], None]] = None,
+    cancel_event: Optional[threading.Event] = None,
+    active_proc_cb: Optional[Callable[[Optional[subprocess.Popen]], None]] = None,
+    only_cue_ids: Optional[set[str]] = None,
 ) -> list[dict]:
-    """Render all enabled motion cues locally via Remotion (1-time bundle + skip cached unchanged clips)."""
+    """Render enabled motion cues locally via Remotion with atomic crash-safe writes & automatic Resume."""
     engine_dir = find_motion_engine_dir()
     if not engine_dir:
         raise RuntimeError(
@@ -1770,27 +1888,54 @@ def render_motion_cues_batch(
         )
     out_dir.mkdir(parents=True, exist_ok=True)
 
+    # First reconcile with disk: recover any valid finished clips, clean crashed .rendering temp files,
+    # and remove any truncated/corrupt legacy clips before deciding what needs rendering.
+    summary = reconcile_motion_cues_with_disk(cues, out_dir, is_running=False, verify_probe=True)
+    if (summary["recovered_count"] or summary["invalidated_count"]) and save_cb:
+        save_cb(cues)
+
     enabled_cues = [c for c in cues if c.get("enabled")]
+    if only_cue_ids:
+        target_cues = [c for c in enabled_cues if c.get("id") in only_cue_ids]
+    else:
+        target_cues = enabled_cues
+
     total = len(enabled_cues)
-    if total == 0:
+    if total == 0 or not target_cues:
         return cues
 
     base_cmd, env = _build_remotion_runtime(engine_dir)
 
-    # Check if any cue actually needs rendering before bundling
-    needs_render = any(
-        not (
-            (out_dir / f"{c['id']}_{c['template']}_{_cue_hash(c)}{'.mov' if (c.get('transparent') or c.get('template') in OVERLAY_TEMPLATES) else '.mp4'}").exists()
-            and c.get("render_hash") == _cue_hash(c)
+    # Check which target cues actually still need rendering
+    pending_cues = []
+    for c in target_cues:
+        out_file, h, _ = expected_cue_output_path(c, out_dir)
+        is_cached = (
+            not only_cue_ids
+            and out_file.is_file()
+            and out_file.stat().st_size > 10_000
+            and c.get("render_hash") == h
+            and c.get("status") == "rendered"
         )
-        for c in enabled_cues
-    )
+        if not is_cached:
+            pending_cues.append(c)
+
+    already_done = sum(1 for c in enabled_cues if c.get("status") == "rendered" and c not in pending_cues)
+    needs_render = len(pending_cues) > 0
+
+    if not needs_render:
+        if progress_cb:
+            progress_cb(total, total, f"All {total} graphic(s) already rendered & verified on disk!")
+        return cues
 
     bundle_dir: Optional[Path] = None
     entry_target = "src/index.ts"
     if needs_render:
+        if cancel_event and cancel_event.is_set():
+            return cues
         if progress_cb:
-            progress_cb(0, total, "Preparing local Royal Navy & Gold motion engine (1-time bundle)…")
+            resume_prefix = f"Resuming ({already_done}/{total} cached) — " if already_done > 0 else ""
+            progress_cb(already_done, total, f"{resume_prefix}Preparing local Royal Navy & Gold motion engine…")
         tmp_b = Path(tempfile.mkdtemp(prefix="cc_remotion_bundle_"))
         bres = subprocess.run(
             base_cmd + ["bundle", "src/index.ts", f"--out-dir={tmp_b}"],
@@ -1807,24 +1952,34 @@ def render_motion_cues_batch(
             log.warning("Remotion pre-bundle fallback to src/index.ts: %s", (bres.stderr or bres.stdout or "")[-220:])
             shutil.rmtree(tmp_b, ignore_errors=True)
 
+    done_count = already_done
     try:
-        for idx, cue in enumerate(enabled_cues, start=1):
-            h = _cue_hash(cue)
-            is_overlay = bool(cue.get("transparent") or cue.get("template") in OVERLAY_TEMPLATES)
-            ext = ".mov" if is_overlay else ".mp4"
-            out_file = out_dir / f"{cue['id']}_{cue['template']}_{h}{ext}"
+        for cue in target_cues:
+            if cancel_event and cancel_event.is_set():
+                break
 
-            if out_file.exists() and out_file.stat().st_size > 10_000 and cue.get("render_hash") == h:
+            out_file, h, is_overlay = expected_cue_output_path(cue, out_dir)
+            ext = out_file.suffix
+
+            if (
+                not only_cue_ids
+                and out_file.is_file()
+                and out_file.stat().st_size > 10_000
+                and cue.get("render_hash") == h
+                and cue.get("status") == "rendered"
+            ):
                 cue["rendered_path"] = str(out_file)
                 cue["status"] = "rendered"
                 cue.pop("error", None)
-                if progress_cb:
-                    progress_cb(idx, total, f"Cached {idx}/{total}: {cue.get('label', '')}")
                 continue
 
+            step_num = min(total, done_count + 1)
             if progress_cb:
-                progress_cb(idx - 1, total, f"Rendering {idx}/{total}: {cue.get('label', cue['template'])}")
+                progress_cb(done_count, total, f"Rendering {step_num}/{total}: {cue.get('label', cue['template'])}")
             cue["status"] = "rendering"
+            cue.pop("error", None)
+            if save_cb:
+                save_cb(cues)
 
             render_props = dict(cue.get("props") or {})
             staged_file: Optional[Path] = None
@@ -1833,6 +1988,8 @@ def render_motion_cues_batch(
                 if not img_path or not os.path.isfile(img_path):
                     cue["status"] = "error"
                     cue["error"] = f"Source screenshot missing on disk: {img_path}"
+                    if save_cb:
+                        save_cb(cues)
                     continue
                 stage_root = (bundle_dir / "public" / "stage") if (bundle_dir and (bundle_dir / "public").is_dir()) else (
                     (bundle_dir / "stage") if bundle_dir else (engine_dir / "public" / "stage")
@@ -1867,12 +2024,21 @@ def render_motion_cues_batch(
                 json.dump(input_props, tf)
                 props_path = tf.name
 
+            # Atomic render target: render into .rendering.<ext> and only os.replace() to out_file once 100% done!
+            tmp_out = out_file.with_name(f"{out_file.stem}.rendering{ext}")
+            if tmp_out.exists():
+                try:
+                    tmp_out.unlink()
+                except OSError:
+                    pass
+
+            proc: Optional[subprocess.Popen] = None
             try:
                 cmd = base_cmd + [
                     "render",
                     entry_target,
                     "DynamicMotionClip",
-                    str(out_file),
+                    str(tmp_out),
                     f"--props={props_path}",
                     "--concurrency=6",
                 ]
@@ -1890,28 +2056,81 @@ def render_motion_cues_batch(
                         "--crf=16",
                         "--pixel-format=yuv420p",
                     ]
-                res = subprocess.run(cmd, cwd=str(engine_dir), env=env, capture_output=True, text=True, timeout=180)
-                if res.returncode != 0 or not out_file.exists():
-                    err = (res.stderr or res.stdout or "Remotion render failed")[-300:]
+
+                proc = subprocess.Popen(
+                    cmd,
+                    cwd=str(engine_dir),
+                    env=env,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                    text=True,
+                    start_new_session=True,
+                )
+                if active_proc_cb:
+                    active_proc_cb(proc)
+
+                cancelled_mid_clip = False
+                deadline = time.monotonic() + 180.0
+                while proc.poll() is None:
+                    if cancel_event and cancel_event.is_set():
+                        cancelled_mid_clip = True
+                        _terminate_proc_group(proc)
+                        break
+                    if time.monotonic() > deadline:
+                        _terminate_proc_group(proc)
+                        break
+                    time.sleep(0.2)
+
+                stdout_txt, stderr_txt = "", ""
+                try:
+                    stdout_txt, stderr_txt = proc.communicate(timeout=5)
+                except Exception:
+                    pass
+
+                if active_proc_cb:
+                    active_proc_cb(None)
+
+                if cancelled_mid_clip:
+                    cue["status"] = "planned"
+                    cue.pop("error", None)
+                    if save_cb:
+                        save_cb(cues)
+                    break
+
+                if proc.returncode != 0 or not tmp_out.is_file() or tmp_out.stat().st_size <= 10_000:
+                    err = (stderr_txt or stdout_txt or "Remotion render failed")[-300:]
                     log.error("Motion cue %s failed: %s", cue["id"], err)
                     cue["status"] = "error"
                     cue["error"] = err
                 else:
                     if is_overlay:
-                        compress_alpha_overlay_hevc(out_file, env=env, extend_handle_sec=MOTION_EXTEND_HANDLE_SEC)
+                        compress_alpha_overlay_hevc(tmp_out, env=env, extend_handle_sec=MOTION_EXTEND_HANDLE_SEC)
                     else:
-                        append_opaque_tail_handle(out_file, extend_handle_sec=MOTION_EXTEND_HANDLE_SEC, env=env)
-                    nat_d = _probe_video_duration_sec(str(out_file))
-                    cue["rendered_path"] = str(out_file)
-                    cue["native_duration_sec"] = nat_d or round(float(cue.get("duration_sec") or 5.5) + MOTION_EXTEND_HANDLE_SEC, 2)
-                    cue["render_hash"] = h
-                    cue["status"] = "rendered"
-                    cue.pop("error", None)
+                        append_opaque_tail_handle(tmp_out, extend_handle_sec=MOTION_EXTEND_HANDLE_SEC, env=env)
+                    nat_d = _probe_video_duration_sec(str(tmp_out))
+                    if nat_d < 0.5:
+                        cue["status"] = "error"
+                        cue["error"] = "Rendered video file failed duration verification — retry clip."
+                    else:
+                        os.replace(tmp_out, out_file)
+                        cue["rendered_path"] = str(out_file)
+                        cue["native_duration_sec"] = nat_d or round(float(cue.get("duration_sec") or 5.5) + MOTION_EXTEND_HANDLE_SEC, 2)
+                        cue["render_hash"] = h
+                        cue["status"] = "rendered"
+                        cue.pop("error", None)
+                        done_count = sum(1 for c in enabled_cues if c.get("status") == "rendered")
                 if progress_cb:
-                    progress_cb(idx, total, f"Done {idx}/{total}: {cue.get('label', cue['template'])}")
+                    progress_cb(done_count, total, f"Done {done_count}/{total}: {cue.get('label', cue['template'])}")
                 if save_cb:
                     save_cb(cues)
             finally:
+                if active_proc_cb:
+                    active_proc_cb(None)
+                if tmp_out.exists():
+                    try:
+                        tmp_out.unlink()
+                    except OSError:
+                        pass
                 try:
                     os.unlink(props_path)
                 except OSError:
@@ -1950,6 +2169,9 @@ def merge_render_results_into_motion(fresh_motion: dict, rendered_cues: list[dic
                 updated["error"] = ren.get("error", "Render failed")
             elif ren.get("status") == "rendering":
                 updated["status"] = "rendering"
+            elif ren.get("status") == "planned" and cur.get("status") in ("rendering", "error"):
+                updated["status"] = "planned"
+                updated.pop("error", None)
             merged_cues.append(updated)
         else:
             merged_cues.append(cur)

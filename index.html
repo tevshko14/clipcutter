@@ -8123,11 +8123,25 @@ function pvRenderStep3Motion() {
   const tracks = rcCurrentJob.music_tracks || [];
   const enCues = cues.filter(c => c.enabled);
   const renCues = enCues.filter(c => c.status === 'rendered');
+  const errCues = enCues.filter(c => c.status === 'error');
+  const remCues = enCues.filter(c => c.status !== 'rendered');
   const density = motion.density || 'high';
   const mMode = motion.music_mode || 'off';
   const mTrack = motion.music_track || (tracks[0] ? tracks[0].filename : '01_Royal_Ambient_Piano.wav');
   const rs = pvMotionRenderState || {};
   const pct = (rs.total > 0) ? Math.min(100, Math.round((rs.done / rs.total) * 100)) : 0;
+  const savedPct = (enCues.length > 0) ? Math.min(100, Math.round((renCues.length / enCues.length) * 100)) : 0;
+  const hasPartial = !rs.running && renCues.length > 0 && remCues.length > 0;
+  const onlyErrorsLeft = !rs.running && remCues.length > 0 && errCues.length === remCues.length;
+  const renderBtnLabel = rs.running
+    ? `Rendering (${rs.done}/${rs.total})…`
+    : onlyErrorsLeft
+      ? `Retry ${errCues.length} Failed Graphic(s)`
+      : hasPartial
+        ? `Resume Render (${remCues.length} Left · ${renCues.length} Saved)`
+        : (renCues.length === enCues.length && enCues.length > 0)
+          ? `&#10003; All ${enCues.length} Rendered (Re-Verify)`
+          : `Render ${enCues.length} Graphic(s) Locally`;
   const previewCue = pvMotionPreviewCueId ? cues.find(c => c.id === pvMotionPreviewCueId && c.status === 'rendered') : null;
 
   return `
@@ -8195,8 +8209,13 @@ function pvRenderStep3Motion() {
           </div>
           <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
             ${cues.length ? `
+              ${rs.running ? `
+                <button class="btn-ghost btn-sm" id="pvMotionPauseBtn" onclick="pvMotionCancelRender()" style="flex:0 0 auto;padding:8px 13px;border-color:rgba(244,91,105,0.5);color:#F45B69;">
+                  &#9646;&#9646; Pause / Stop
+                </button>
+              ` : ''}
               <button class="btn-primary btn-sm" id="pvMotionRenderBtn" onclick="pvMotionStartRender()" ${rs.running || enCues.length === 0 ? 'disabled' : ''} style="flex:0 0 auto;padding:8px 16px;">
-                ${rs.running ? `Rendering (${rs.done}/${rs.total})…` : (renCues.length === enCues.length && enCues.length > 0 ? `&#10003; Re-Verify / Render (${enCues.length})` : `Render ${enCues.length} Graphic(s) Locally`)}
+                ${renderBtnLabel}
               </button>
             ` : ''}
           </div>
@@ -8210,7 +8229,19 @@ function pvRenderStep3Motion() {
             </div>
             ${rs.running ? `<div style="height:6px;border-radius:999px;background:rgba(255,255,255,0.08);overflow:hidden;"><div style="height:100%;width:${Math.max(6, pct)}%;background:linear-gradient(90deg,#CD9D4F,#F3CC7E);transition:width 0.3s ease;"></div></div>` : ''}
           </div>
-        ` : ''}
+        ` : (hasPartial || errCues.length > 0 ? `
+          <div style="display:flex;flex-direction:column;gap:7px;padding:10px 12px;border-radius:8px;background:rgba(227,173,91,0.09);border:1px solid ${errCues.length ? 'rgba(244,91,105,0.45)' : 'rgba(227,173,91,0.42)'};">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;font-size:12px;">
+              <span style="color:#F3CC7E;font-weight:600;">
+                Progress Saved: ${renCues.length}/${enCues.length} graphic(s) already rendered on disk${errCues.length ? ` · ${errCues.length} failed` : ''} — completed clips are skipped automatically.
+              </span>
+              <span style="font-family:var(--mono);font-size:11px;color:var(--text-dim);">${renCues.length}/${enCues.length} (${savedPct}%)</span>
+            </div>
+            <div style="height:6px;border-radius:999px;background:rgba(255,255,255,0.08);overflow:hidden;">
+              <div style="height:100%;width:${Math.max(4, savedPct)}%;background:linear-gradient(90deg,#2DD4A8,#E3AD5B);"></div>
+            </div>
+          </div>
+        ` : '')}
 
         <!-- Collapsible Zero-API Copy Prompt / Paste JSON Drawer -->
         ${pvMotionShowPaste ? `
@@ -8493,6 +8524,7 @@ function pvRenderStep3Motion() {
                   </div>
                   <div style="display:flex;align-items:center;gap:6px;">
                     <span title="${esc(c.error || '')}" style="font-size:10.5px;font-weight:600;padding:3px 8px;border-radius:999px;background:${stBg};color:${stCol};white-space:nowrap;">${stTxt}</span>
+                    ${st === 'error' && !rs.running ? `<button class="btn-ghost btn-sm" onclick="pvMotionStartRender('${c.id}')" title="Retry rendering just this graphic" style="flex:0 0 auto;padding:3px 8px;font-size:10.5px;border-color:rgba(244,91,105,0.45);color:#F45B69;">Retry</button>` : ''}
                     ${st === 'rendered' ? `<button class="btn-ghost btn-sm" onclick="pvMotionPreviewCueId='${c.id}';pvRenderStage();" style="flex:0 0 auto;padding:3px 8px;font-size:11px;">&#9654;</button>` : ''}
                     <button class="btn-ghost btn-sm" onclick="pvMotionDeleteCue('${c.id}')" title="Remove cue" style="flex:0 0 auto;padding:3px 7px;font-size:11px;color:var(--text-dim);">&times;</button>
                   </div>
@@ -8511,8 +8543,13 @@ function pvRenderStep3Motion() {
         </div>
         <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
           ${cues.length ? `
+            ${rs.running ? `
+              <button class="btn-ghost btn-sm" onclick="pvMotionCancelRender()" style="flex:0 0 auto;padding:8px 12px;border-color:rgba(244,91,105,0.5);color:#F45B69;">
+                &#9646;&#9646; Pause
+              </button>
+            ` : ''}
             <button class="btn-ghost btn-sm" onclick="pvMotionStartRender()" ${rs.running || enCues.length === 0 ? 'disabled' : ''} style="flex:0 0 auto;padding:8px 14px;border-color:rgba(227,173,91,0.5);color:#F3CC7E;">
-              ${rs.running ? `Rendering (${rs.done}/${rs.total})…` : `Render ${enCues.length} Graphic(s)`}
+              ${renderBtnLabel}
             </button>
           ` : ''}
           <button class="btn-primary" onclick="pvGoStep(4)" style="flex:0 0 auto;padding:9px 20px;">
@@ -8674,11 +8711,22 @@ async function pvMotionBulkAction(action, enabled) {
   rcRenderStudio(rcCurrentJob);
 }
 
-async function pvMotionStartRender() {
+async function pvMotionStartRender(singleCueId = '') {
   if (!rcCurrentJobId) return;
-  const d = await api('POST', `/api/roughcut/jobs/${rcCurrentJobId}/motion/render`, {});
+  const body = singleCueId ? { cue_id: singleCueId } : {};
+  const d = await api('POST', `/api/roughcut/jobs/${rcCurrentJobId}/motion/render`, body);
   if (d.error) { toast(d.error); return; }
   pvMotionRenderState = d.state || { running: true, done: 0, total: 1, message: 'Rendering…' };
+  pvRenderStage();
+  pvMotionPollRender();
+}
+
+async function pvMotionCancelRender() {
+  if (!rcCurrentJobId) return;
+  const d = await api('POST', `/api/roughcut/jobs/${rcCurrentJobId}/motion/cancel`, {});
+  if (d.error) { toast(d.error); return; }
+  if (d.state) pvMotionRenderState = d.state;
+  toast('Pausing render safely — completed graphics are preserved on disk.');
   pvRenderStage();
   pvMotionPollRender();
 }

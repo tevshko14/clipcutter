@@ -1111,6 +1111,133 @@ class TestTitleLabArena(unittest.TestCase):
         finally:
             client.delete(f"/api/producer/projects/{pid}")
 
+    def test_motion_crash_safe_atomic_resume_and_pause(self):
+        """Verify atomic .rendering writes, disk recovery after crash/restart, Resume skipping cached clips, and Pause/Cancel."""
+        import shutil
+        import subprocess
+        import threading
+        from unittest.mock import patch
+        import cc_motion as mot
+        import clipcutter as cc
+
+        with tempfile.TemporaryDirectory() as td:
+            out_dir = Path(td) / "motion"
+            out_dir.mkdir(parents=True, exist_ok=True)
+
+            # Generate a tiny valid 2-second MP4 fixture (>20KB) via ffmpeg testsrc2
+            fixture_mp4 = Path(td) / "valid_2s.mp4"
+            ff = subprocess.run(
+                [
+                    "ffmpeg", "-y", "-f", "lavfi", "-i", "testsrc2=s=640x360:d=2",
+                    "-c:v", "libx264", "-pix_fmt", "yuv420p", str(fixture_mp4),
+                ],
+                capture_output=True,
+                text=True,
+                timeout=30,
+            )
+            self.assertEqual(ff.returncode, 0, ff.stderr)
+            self.assertGreater(fixture_mp4.stat().st_size, 15_000)
+
+            c1 = {"id": "c1", "template": "stat_hero", "label": "Cue 1", "enabled": True, "duration_sec": 5.5, "status": "rendering", "props": {"statNumber": "45", "suffix": "B"}}
+            c2 = {"id": "c2", "template": "stat_hero", "label": "Cue 2", "enabled": True, "duration_sec": 5.5, "status": "rendered", "props": {"statNumber": "19", "suffix": "mo"}}
+            c3 = {"id": "c3", "template": "stat_hero", "label": "Cue 3", "enabled": True, "duration_sec": 5.5, "status": "rendering", "props": {"statNumber": "4", "suffix": "x"}}
+
+            p1, h1, _ = mot.expected_cue_output_path(c1, out_dir)
+            p2, h2, _ = mot.expected_cue_output_path(c2, out_dir)
+            p3, h3, _ = mot.expected_cue_output_path(c3, out_dir)
+
+            # Simulate crash artifacts:
+            # - c1 finished on disk before DB saved render_hash (should auto-recover!)
+            shutil.copy2(fixture_mp4, p1)
+            # - c2 has a corrupt/truncated file (>10KB garbage) marked rendered (should auto-invalidate!)
+            p2.write_bytes(b"\x00" * 25_000)
+            c2["rendered_path"] = str(p2)
+            c2["render_hash"] = h2
+            # - c3 was mid-render with a leftover .rendering.mp4 temp file (should clean temp & reset to planned!)
+            stale_tmp1 = p3.with_name(f"{p3.stem}.rendering.mp4")
+            stale_tmp1.write_bytes(b"partial")
+            stale_tmp2 = out_dir / "leftover.hevc_tmp.mov"
+            stale_tmp2.write_bytes(b"partial")
+
+            summary = mot.reconcile_motion_cues_with_disk([c1, c2, c3], out_dir, is_running=False, verify_probe=True)
+            self.assertEqual(summary["cleaned_tmp_count"], 2)
+            self.assertFalse(stale_tmp1.exists())
+            self.assertFalse(stale_tmp2.exists())
+            self.assertEqual(c1["status"], "rendered")
+            self.assertEqual(c1["render_hash"], h1)
+            self.assertEqual(c2["status"], "planned")
+            self.assertFalse(p2.exists(), "Corrupt truncated clip must be removed so it re-renders cleanly")
+            self.assertEqual(c3["status"], "planned")
+            self.assertEqual(summary["rendered_count"], 1)
+            self.assertEqual(summary["remaining_count"], 2)
+
+            # Now test Resume + atomic .rendering target + Pause after c2 (skipping c1, pausing before c3)
+            rendered_targets = []
+            progress_events = []
+            cancel_ev = threading.Event()
+
+            real_popen = subprocess.Popen
+            real_run = subprocess.run
+
+            class _FakePopen:
+                def __init__(self, cmd, **kwargs):
+                    target = Path(cmd[cmd.index("DynamicMotionClip") + 1])
+                    rendered_targets.append(target)
+                    shutil.copy2(fixture_mp4, target)
+                    self.returncode = 0
+                    self.pid = 999999
+                    # Trigger pause right after c2 finishes so c3 is skipped cleanly
+                    cancel_ev.set()
+
+                def poll(self):
+                    return 0
+
+                def communicate(self, timeout=None):
+                    return ("", "")
+
+            def _selective_popen(cmd, *args, **kwargs):
+                if cmd and "DynamicMotionClip" in cmd:
+                    return _FakePopen(cmd, **kwargs)
+                return real_popen(cmd, *args, **kwargs)
+
+            def _selective_run(cmd, *args, **kwargs):
+                if cmd and cmd[0] == "ffprobe":
+                    return real_run(cmd, *args, **kwargs)
+                return subprocess.CompletedProcess(cmd, 1, "", "")
+
+            with patch.object(mot, "find_motion_engine_dir", return_value=Path(td)), \
+                 patch.object(mot, "_build_remotion_runtime", return_value=(["echo"], {})), \
+                 patch.object(mot.subprocess, "run", side_effect=_selective_run), \
+                 patch.object(mot.subprocess, "Popen", side_effect=_selective_popen), \
+                 patch.object(mot, "append_opaque_tail_handle", return_value=True):
+                res = mot.render_motion_cues_batch(
+                    [c1, c2, c3],
+                    out_dir,
+                    progress_cb=lambda d, t, m: progress_events.append((d, t, m)),
+                    cancel_event=cancel_ev,
+                )
+
+            # c1 was cached -> skipped; c2 rendered atomically via .rendering.mp4 -> promoted to p2; c3 paused!
+            self.assertEqual(len(rendered_targets), 1, f"Expected only c2 to render, got {rendered_targets}")
+            self.assertIn(".rendering.", rendered_targets[0].name, "Must render to atomic .rendering temp file first!")
+            self.assertTrue(p2.is_file(), "c2 must be atomically promoted to canonical output file")
+            self.assertFalse(rendered_targets[0].exists(), "Temp .rendering file must not remain after promotion")
+            self.assertEqual(res[0]["status"], "rendered")
+            self.assertEqual(res[1]["status"], "rendered")
+            self.assertEqual(res[2]["status"], "planned")
+            # Progress MUST resume at done=1 (not 0!)
+            self.assertTrue(progress_events and progress_events[0][0] == 1, f"Expected resume to start at done=1, got {progress_events}")
+
+            # Verify Flask cancel endpoint + index.html UI wiring
+            cc.init_db()
+            client = cc.app.test_client()
+            resp = client.post("/api/roughcut/jobs/nonexistent_qa/motion/cancel")
+            self.assertEqual(resp.status_code, 200)
+            html = (ROOT / "index.html").read_text(encoding="utf-8")
+            self.assertIn("Resume Render (", html)
+            self.assertIn("pvMotionCancelRender", html)
+            self.assertIn("Progress Saved:", html)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
