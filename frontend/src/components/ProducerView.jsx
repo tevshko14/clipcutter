@@ -59,6 +59,7 @@ export function ProducerView({
   studioSubView = 'calendar',
   openCardNonce = 0,
   returnHomeNonce = 0,
+  refreshNonce = 0,
   onStudioSubViewChange,
   onSelectProjectId,
   onOpenNewVideo,
@@ -85,6 +86,7 @@ export function ProducerView({
   const [showCardNotes, setShowCardNotes] = useState(false)
   const [savingMeta, setSavingMeta] = useState(false)
   const [openingPdfId, setOpeningPdfId] = useState('')
+  const [startingRoughcut, setStartingRoughcut] = useState(false)
 
   // Pointer-based drag-and-drop between In Progress / Published (WKWebView-safe)
   const [railDrag, setRailDrag] = useState(null) // { proj, x, y }
@@ -175,6 +177,7 @@ export function ProducerView({
       setTweakNote('')
       setScriptDraft(p.script_text || '')
       setScriptDirty(false)
+      setVideoPath(p.checklist?.raw_video?.path_or_url || '')
       setSponsors({ fiscal: true, kalshi: true, custom: '', ...(p.sponsors || {}) })
       setSelTitleIdx(typeof p.packaging?.selected_title_idx === 'number' ? p.packaging.selected_title_idx : 0)
       setDescIntro(p.packaging?.desc_intro || '')
@@ -251,6 +254,12 @@ export function ProducerView({
   }, [externalCsvDrop])
 
   useEffect(() => {
+    if (!refreshNonce) return
+    loadList(false)
+    if (selectedProjectId) loadProject(selectedProjectId, false)
+  }, [refreshNonce])
+
+  useEffect(() => {
     if (selectedProjectId) loadProject(selectedProjectId, true)
   }, [selectedProjectId])
 
@@ -300,8 +309,20 @@ export function ProducerView({
         else { setCurrent(d.project); setStep(4); toast.success('Thumbnail loaded into Thumbnail Lab') }
       })()
     } else if (kind === 'video') {
-      setVideoPath(path)
-      handleAttachVideo(path)
+      ;(async () => {
+        setVideoPath(path)
+        const d = await api('POST', `/api/pipeline/projects/${current.id}/attach`, {
+          key: 'raw_video',
+          path_or_url: path,
+          stage_only: true,
+        })
+        if (d.error) { toast.error(d.error); return }
+        if (d.project) {
+          setCurrent(d.project)
+          setProjects((prev) => prev.map((x) => (x.id === d.project.id ? { ...x, ...d.project } : x)))
+        }
+        toast.success(d.message || 'Attached raw video — click Analyze & Build Rough Cut when ready')
+      })()
     } else if (kind === 'doc') {
       ;(async () => {
         const d = await api('POST', '/api/producer/extract-doc', { path })
@@ -492,18 +513,27 @@ export function ProducerView({
     if (d.path) setVideoPath(d.path)
   }
 
-  async function handleAttachVideo(pathOverride) {
+  async function handleAttachVideo(pathOverride, syncOverride) {
     if (!current) return
-    const target = (pathOverride || videoPath || '').trim()
+    const target = (pathOverride || videoPath || current.checklist?.raw_video?.path_or_url || '').trim()
     if (!target) { toast.error('Browse or drop your recorded video file first'); return }
-    const d = await api('POST', `/api/producer/projects/${current.id}/attach-video`, {
-      video_path: target,
-      audio_sync_ms: parseInt(audioSyncMs, 10) || 300,
-    })
-    if (d.error) { toast.error(d.error); return }
-    setCurrent(d.project)
-    toast.success('Attached script & slides → opening Rough Cut Studio')
-    onOpenRoughcutJob?.(d.job_id)
+    const syncVal = syncOverride !== undefined ? parseInt(syncOverride, 10) : (parseInt(audioSyncMs, 10) || 300)
+    setStartingRoughcut(true)
+    try {
+      const d = await api('POST', `/api/producer/projects/${current.id}/attach-video`, {
+        video_path: target,
+        audio_sync_ms: Number.isFinite(syncVal) ? syncVal : 300,
+      })
+      if (d.error) { toast.error(d.error); return }
+      if (d.project) {
+        setCurrent(d.project)
+        setProjects((prev) => prev.map((x) => (x.id === d.project.id ? { ...x, ...d.project } : x)))
+      }
+      toast.success('Started Rough Cut with card Phase 3 folder · Stage → 4. Editing & Animations')
+      onOpenRoughcutJob?.(d.job_id)
+    } finally {
+      setStartingRoughcut(false)
+    }
   }
 
   async function handleVoiceCalibrate() {
@@ -1222,8 +1252,10 @@ export function ProducerView({
                     onMarkPublished={() => handleChangeStage(current.id, 'published')}
                     onOpenScriptPdf={() => handleOpenPdf(false)}
                     openingPdf={openingPdfId === current.id}
-                    onOpenRoughcutStudio={onOpenRoughcutStudio}
+                    onOpenRoughcutStudio={(proj) => onOpenRoughcutStudio?.(proj || current)}
                     onOpenRoughcutJob={onOpenRoughcutJob}
+                    onStartRoughcut={(vidPath, syncMs) => handleAttachVideo(vidPath, syncMs)}
+                    startingRoughcut={startingRoughcut}
                     onOpenTitleLab={onOpenTitleLab}
                   />
                 </div>
@@ -1603,8 +1635,9 @@ export function ProducerView({
                           <option value="267">Audio Sync: +267ms (+8f)</option>
                           <option value="0">Audio Sync: 0ms (No shift)</option>
                         </Select>
-                        <Button variant="primary" size="sm" onClick={() => handleAttachVideo()}>
-                          Attach &amp; Start Rough Cut
+                        <Button variant="primary" size="sm" disabled={startingRoughcut} onClick={() => handleAttachVideo()}>
+                          {startingRoughcut ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
+                          {startingRoughcut ? 'Starting Rough Cut…' : 'Analyze & Build Rough Cut'}
                           <ArrowRight className="h-3.5 w-3.5" />
                         </Button>
                       </div>

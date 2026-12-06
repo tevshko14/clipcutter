@@ -26,6 +26,7 @@ export default function App() {
   const [studioSubView, setStudioSubView] = useState('calendar') // 'calendar' | 'board' | 'market_desk'
   const [openCardNonce, setOpenCardNonce] = useState(0)
   const [returnHomeNonce, setReturnHomeNonce] = useState(0)
+  const [studioRefreshNonce, setStudioRefreshNonce] = useState(0)
   const [theme, setTheme] = useState(() => localStorage.getItem('cc_theme') || 'dark')
   const [cmdOpen, setCmdOpen] = useState(false)
 
@@ -48,6 +49,7 @@ export default function App() {
   const [legacyMounted, setLegacyMounted] = useState(false)
   const legacyInitSrc = useRef(null)
   const legacyRef = useRef(null)
+  const legacyReadyRef = useRef(false)
   const pendingLegacyMsg = useRef(null)
 
   useEffect(() => {
@@ -60,7 +62,7 @@ export default function App() {
 
   const sendLegacy = useCallback((msg) => {
     const win = legacyRef.current?.contentWindow
-    if (win) {
+    if (win && legacyReadyRef.current) {
       win.postMessage({ source: 'cc-shell', ...msg }, '*')
     } else {
       pendingLegacyMsg.current = msg
@@ -110,18 +112,46 @@ export default function App() {
     navigate('roughcut', { action: 'openRoughcutJob', jobId })
   }, [navigate])
 
-  // Listen for Rough Cut -> Producer Step 4 handoff messages from legacy iframe
+  const openRoughcutForCard = useCallback((proj) => {
+    if (!proj || !proj.id) {
+      navigate('roughcut')
+      return
+    }
+    const visRef = proj.checklist?.visuals?.path_or_url || ''
+    const packageDir = proj.folder_path || (/^https?:\/\//i.test(visRef) ? '' : visRef)
+    const scriptRef = proj.checklist?.script?.path_or_url || ''
+    const scriptPath = proj.script_path || (/^https?:\/\//i.test(scriptRef) ? '' : scriptRef)
+    const videoPath = proj.checklist?.raw_video?.path_or_url || ''
+    navigate('roughcut', {
+      action: 'prefillRoughcutFromCard',
+      projectId: proj.id,
+      ticker: proj.ticker || '',
+      title: proj.title || '',
+      packageDir,
+      scriptPath,
+      videoPath,
+    })
+  }, [navigate])
+
+  // Listen for Rough Cut -> Studio card handoff & live status sync messages from legacy iframe
   useEffect(() => {
     const onMsg = (ev) => {
       const m = ev.data || {}
       if (m.source !== 'cc-legacy') return
       if (m.action === 'openProducerPublish' && m.projectId) {
+        setStudioRefreshNonce((n) => n + 1)
         jumpToProducer(m.projectId, 4)
         toast.success(m.resolveMsg || 'Exported timeline to DaVinci Resolve', {
           description: m.publishKitStarted
             ? 'Generating titles & YouTube description in Producer Step 4…'
             : 'Opened Producer Step 4 (Publish Kit)',
         })
+      } else if (m.action === 'openStudioCard' && m.projectId) {
+        setStudioRefreshNonce((n) => n + 1)
+        jumpToProducer(m.projectId, 0)
+      } else if (m.action === 'cardUpdated') {
+        setStudioRefreshNonce((n) => n + 1)
+        if (m.message) toast.success(m.message)
       }
     }
     window.addEventListener('message', onMsg)
@@ -275,11 +305,12 @@ export default function App() {
               studioSubView={studioSubView}
               openCardNonce={openCardNonce}
               returnHomeNonce={returnHomeNonce}
+              refreshNonce={studioRefreshNonce}
               onStudioSubViewChange={setStudioSubView}
               onSelectProjectId={(pid) => { setSelectedProjectId(pid); setStepHint(null) }}
               onOpenNewVideo={openNewVideo}
               onOpenRoughcutJob={openRoughcutJob}
-              onOpenRoughcutStudio={() => navigate('roughcut')}
+              onOpenRoughcutStudio={openRoughcutForCard}
               onOpenTitleLab={() => navigate('titlelab')}
               onProjectsChange={setProjects}
               externalDropEvent={producerDropEvt}
@@ -296,6 +327,7 @@ export default function App() {
               src={legacyInitSrc.current || `/legacy?embed=1&theme=${theme}&view=roughcut`}
               title="ClipCutter Workspace"
               onLoad={() => {
+                legacyReadyRef.current = true
                 sendLegacy({ action: 'setTheme', theme })
                 if (pendingLegacyMsg.current) {
                   sendLegacy(pendingLegacyMsg.current)

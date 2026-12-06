@@ -7,6 +7,7 @@ import {
   CheckSquare,
   ExternalLink,
   FileText,
+  Film,
   FolderOpen,
   Link2,
   Loader2,
@@ -17,7 +18,7 @@ import {
 import { toast } from 'sonner'
 import { api } from '@/lib/api'
 import { cn } from '@/lib/utils'
-import { Button, Input, Tag } from '@/components/ui/primitives'
+import { Button, Input, Select, Tag } from '@/components/ui/primitives'
 import { getStageMeta } from '@/lib/stages'
 
 const PREPROD_ITEMS = [
@@ -67,11 +68,15 @@ export function StageChecklistBar({
   openingPdf = false,
   onOpenRoughcutStudio,
   onOpenRoughcutJob,
+  onStartRoughcut,
+  startingRoughcut = false,
   onOpenTitleLab,
 }) {
   const [busyKey, setBusyKey] = useState('')
   const [linkKey, setLinkKey] = useState('')
   const [linkVal, setLinkVal] = useState('')
+  const [rcSyncMs, setRcSyncMs] = useState('300')
+  const [showNewCutForm, setShowNewCutForm] = useState(false)
 
   if (!project) return null
   const checklist = project.checklist || {}
@@ -82,10 +87,34 @@ export function StageChecklistBar({
   const isScheduled = st === 'scheduled'
   const isPublished = st === 'published'
   const hasRoughcut = !!project.roughcut_job_id
+  const rcJob = project.roughcut_job || null
+  const stagedVideoPath = (checklist.raw_video?.path_or_url || '').trim()
+  const stagedVideoLabel = checklist.raw_video?.label || (stagedVideoPath ? stagedVideoPath.split('/').pop() : '')
+  const phase3Path = (project.folder_path || checklist.visuals?.path_or_url || '').trim()
+  const phase3Label = checklist.visuals?.label || (phase3Path ? phase3Path.split('/').pop() : '')
   const hasTitles = (project.packaging?.titles || []).length > 0
   const hasScriptSource = Boolean(
     project.has_script_source || project.pdf_path || project.script_text || project.folder_path || checklist.script?.path_or_url
   )
+
+  async function stageRawVideoNative() {
+    setBusyKey('raw_video')
+    try {
+      const d = await api('POST', `/api/pipeline/projects/${project.id}/attach`, {
+        key: 'raw_video',
+        pick: true,
+        stage_only: true,
+      })
+      if (d.cancelled) return
+      if (d.error) { toast.error(d.error); return }
+      if (d.project) onProjectUpdated?.(d.project)
+      toast.success(d.message || 'Attached raw video — click Analyze & Build Rough Cut when ready')
+    } catch (e) {
+      toast.error(String(e))
+    } finally {
+      setBusyKey('')
+    }
+  }
 
   function formatAutomationSuffix(d) {
     const parts = []
@@ -385,44 +414,153 @@ export function StageChecklistBar({
           </p>
         </div>
 
-        <div className="p-3.5 grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3">
-          {/* Step 4: Editing & Animations — Rough Cut Studio */}
+        <div className="p-3.5 space-y-3">
+          {/* Step 4 (Featured Full-Width Row): Editing & Animations — Inline Raw Video + Rough Cut Launcher */}
           <div className={cn(
-            'min-w-0 overflow-hidden rounded-[10px] border p-3.5 flex flex-col justify-between gap-3',
-            st === 'editing' ? 'border-violet-500/50 bg-violet-500/[0.06]' : 'border-[var(--border)] bg-[var(--surface-subtle)]/50'
+            'min-w-0 overflow-hidden rounded-[10px] border p-3.5 space-y-3',
+            st === 'editing' || st === 'ready_to_record'
+              ? 'border-violet-500/45 bg-violet-500/[0.05]'
+              : 'border-[var(--border)] bg-[var(--surface-subtle)]/50'
           )}>
-            <div className="space-y-1 min-w-0">
-              <div className="flex items-center gap-1.5 min-w-0">
-                <span className="h-2 w-2 rounded-full bg-violet-500 shrink-0" />
-                <span className="text-[12.5px] font-semibold text-[var(--ink)] truncate">4. Editing &amp; Animations</span>
+            <div className="flex items-start justify-between gap-2.5 flex-wrap">
+              <div className="space-y-0.5 min-w-0">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <span className="h-2 w-2 rounded-full bg-violet-500 shrink-0" />
+                  <span className="text-[13px] font-semibold text-[var(--ink)]">4. Editing &amp; Animations</span>
+                  {phase3Path ? (
+                    <span
+                      title={phase3Path}
+                      className="inline-flex items-center gap-1 rounded-full border border-emerald-500/35 bg-emerald-500/10 px-2 py-0.5 text-[10.5px] font-medium text-emerald-400 max-w-[260px]"
+                    >
+                      <Check className="h-2.5 w-2.5 shrink-0" />
+                      <span className="truncate">Phase 3: {phase3Label}</span>
+                    </span>
+                  ) : (
+                    <span className="inline-flex items-center rounded-full border border-[var(--border)] bg-[var(--surface)] px-2 py-0.5 text-[10.5px] text-[var(--ink-muted)]">
+                      No Phase 3 folder linked yet
+                    </span>
+                  )}
+                </div>
+                <p className="text-[11.5px] text-[var(--ink-secondary)]">
+                  {hasRoughcut && !showNewCutForm
+                    ? 'Connected to Rough Cut Studio — reopen your timeline, Remotion animations & DaVinci Resolve export.'
+                    : 'Upload your raw recording here — your linked Phase 3 folder & script attach automatically when you start Rough Cut.'}
+                </p>
               </div>
-              <p className="text-[11.5px] text-[var(--ink-secondary)] leading-relaxed">
-                {hasRoughcut
-                  ? 'Linked to Rough Cut Studio — reopen your cut, animations & Resolve export.'
-                  : 'Rough Cut auto-cut, Phase 3 slides, Remotion motion animations & Resolve export.'}
-              </p>
+              <div className="flex items-center gap-1.5 shrink-0">
+                {hasRoughcut && (
+                  <Button
+                    variant="ghost"
+                    size="xs"
+                    onClick={() => setShowNewCutForm((v) => !v)}
+                    title="Attach a new recording to re-run Rough Cut for this card"
+                  >
+                    {showNewCutForm ? 'Back to Active Cut' : 'New Recording'}
+                  </Button>
+                )}
+                {onOpenRoughcutStudio && (
+                  <Button
+                    variant="ghost"
+                    size="xs"
+                    onClick={() => onOpenRoughcutStudio(project)}
+                    title="Open Rough Cut tab pre-filled with this card's Phase 3 folder"
+                  >
+                    Rough Cut Tab
+                    <ArrowRight className="h-3 w-3 shrink-0" />
+                  </Button>
+                )}
+              </div>
             </div>
-            <div className="flex items-center gap-1.5 pt-1 min-w-0">
-              <Button
-                variant={st === 'ready_to_record' || st === 'editing' ? 'primary' : 'secondary'}
-                size="xs"
-                className="w-full min-w-0"
-                onClick={() => {
-                  if (hasRoughcut && onOpenRoughcutJob) {
-                    onOpenRoughcutJob(project.roughcut_job_id)
-                  } else if (onOpenRoughcutStudio) {
-                    onOpenRoughcutStudio()
-                  } else {
-                    onJumpStep?.(3)
-                  }
-                }}
-              >
-                <Scissors className="h-3 w-3 shrink-0" />
-                <span className="truncate">{hasRoughcut ? 'Open Rough Cut' : 'Rough Cut Studio'}</span>
-                <ArrowRight className="h-3 w-3 shrink-0" />
-              </Button>
-            </div>
+
+            {hasRoughcut && !showNewCutForm ? (
+              <div className="flex items-center justify-between gap-3 rounded-[8px] border border-[var(--border)] bg-[var(--surface)] px-3 py-2.5 flex-wrap">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <Film className="h-4 w-4 text-violet-400 shrink-0" />
+                  <div className="min-w-0">
+                    <div className="text-[12.5px] font-medium text-[var(--ink)] truncate">
+                      {rcJob?.video_filename || stagedVideoLabel || `Rough Cut #${project.roughcut_job_id}`}
+                    </div>
+                    <div className="text-[11px] text-[var(--ink-muted)] truncate">
+                      {rcJob?.status === 'ready'
+                        ? (rcJob.fcpxml_path ? 'Exported to DaVinci Resolve ✓' : 'Ready to review & animate')
+                        : rcJob?.status === 'error'
+                          ? 'Rough Cut error — open to retry'
+                          : rcJob?.status
+                            ? `${rcJob.status_message || rcJob.status}${rcJob.progress ? ` (${Math.round(rcJob.progress)}%)` : ''}`
+                            : 'Linked Rough Cut job'}
+                    </div>
+                  </div>
+                </div>
+                <Button
+                  variant="primary"
+                  size="xs"
+                  onClick={() => onOpenRoughcutJob?.(project.roughcut_job_id)}
+                >
+                  <Scissors className="h-3 w-3 shrink-0" />
+                  Open Rough Cut Studio
+                  <ArrowRight className="h-3 w-3 shrink-0" />
+                </Button>
+              </div>
+            ) : (
+              <div className="flex items-center justify-between gap-2.5 rounded-[8px] border border-[var(--border)] bg-[var(--surface)] p-2.5 flex-wrap">
+                <div className="flex items-center gap-2 min-w-0 flex-1 flex-wrap">
+                  {stagedVideoPath ? (
+                    <div className="inline-flex items-center gap-1.5 min-w-0 max-w-[300px] rounded-[6px] border border-violet-500/35 bg-violet-500/10 px-2.5 py-1 text-[11.5px] font-mono-ui text-[var(--ink)]" title={stagedVideoPath}>
+                      <Film className="h-3.5 w-3.5 text-violet-400 shrink-0" />
+                      <span className="truncate">{stagedVideoLabel}</span>
+                    </div>
+                  ) : (
+                    <span className="text-[11.5px] text-[var(--ink-muted)] pl-1">
+                      Drop a raw video on this card or click Upload Raw Video
+                    </span>
+                  )}
+                  <Button
+                    variant="secondary"
+                    size="xs"
+                    disabled={busyKey === 'raw_video' || startingRoughcut}
+                    onClick={stageRawVideoNative}
+                  >
+                    {busyKey === 'raw_video' ? <Loader2 className="h-3 w-3 animate-spin shrink-0" /> : <Upload className="h-3 w-3 shrink-0" />}
+                    {stagedVideoPath ? 'Change Video' : 'Upload Raw Video'}
+                  </Button>
+                </div>
+
+                <div className="flex items-center gap-2 shrink-0 flex-wrap">
+                  <Select
+                    value={rcSyncMs}
+                    onChange={(e) => setRcSyncMs(e.target.value)}
+                    className="h-7 text-[11px] font-mono-ui"
+                  >
+                    <option value="300">+300ms (StreamYard)</option>
+                    <option value="333">+333ms (+10f)</option>
+                    <option value="267">+267ms (+8f)</option>
+                    <option value="0">0ms (No shift)</option>
+                  </Select>
+                  <Button
+                    variant="primary"
+                    size="xs"
+                    disabled={startingRoughcut || busyKey === 'raw_video'}
+                    onClick={() => {
+                      if (!stagedVideoPath) {
+                        stageRawVideoNative()
+                        return
+                      }
+                      setShowNewCutForm(false)
+                      onStartRoughcut?.(stagedVideoPath, parseInt(rcSyncMs, 10) || 300)
+                    }}
+                    title={stagedVideoPath ? 'Start Rough Cut with this raw video + card Phase 3 folder' : 'Select your raw recording first'}
+                  >
+                    {startingRoughcut ? <Loader2 className="h-3 w-3 animate-spin shrink-0" /> : <Scissors className="h-3 w-3 shrink-0" />}
+                    <span>{startingRoughcut ? 'Starting…' : 'Analyze & Build Rough Cut'}</span>
+                    <ArrowRight className="h-3 w-3 shrink-0" />
+                  </Button>
+                </div>
+              </div>
+            )}
           </div>
+
+          {/* Steps 5–7 (Clean 3-Column Row): Packaging -> Scheduled -> Published */}
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
 
           {/* Step 5: Packaging — Titles & Thumbnails */}
           <div className={cn(
@@ -523,6 +661,7 @@ export function StageChecklistBar({
                 </Button>
               )}
             </div>
+          </div>
           </div>
         </div>
       </div>

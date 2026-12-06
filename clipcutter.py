@@ -2167,6 +2167,85 @@ def roughcut_process(job_id: str):
         _roughcut_update(job_id, status="error", error_text=str(e)[:400], status_message="Failed")
 
 
+def _resolve_project_roughcut_inputs(p: dict) -> tuple:
+    """Resolve (package_dir, script_path, script_text) from a Producer card, auto-discovering scripts in Phase 3 folders."""
+    checklist = p.get("checklist") or {}
+    raw_pkg = (p.get("folder_path") or "").strip()
+    if not raw_pkg:
+        vis_ref = (checklist.get("visuals", {}).get("path_or_url") or "").strip()
+        if vis_ref and not vis_ref.lower().startswith(("http://", "https://")):
+            raw_pkg = vis_ref
+    package_dir = ""
+    if raw_pkg:
+        pkg_p = Path(raw_pkg).expanduser()
+        if pkg_p.exists():
+            package_dir = str(pkg_p.resolve())
+
+    script_path = ""
+    for cand in (
+        p.get("script_path"),
+        checklist.get("script", {}).get("path_or_url"),
+        p.get("pdf_path"),
+    ):
+        c_str = (cand or "").strip()
+        if c_str and not c_str.lower().startswith(("http://", "https://")):
+            cp = Path(c_str).expanduser()
+            if cp.is_file():
+                script_path = str(cp.resolve())
+                break
+
+    script_text = (p.get("script_text") or "").strip()
+    if package_dir and os.path.isdir(package_dir) and (not script_path or not script_text):
+        found = pipe.find_script_in_phase3_folder(package_dir)
+        found_doc = found.get("doc_path") or ""
+        found_pdf = found.get("pdf_path") or ""
+        if not script_path:
+            script_path = found_doc or found_pdf or ""
+        if not script_text and (found_doc or found_pdf):
+            script_text = pipe.extract_text_from_uploaded_doc(found_doc or found_pdf) or ""
+
+    return package_dir, script_path, script_text
+
+
+def _hydrate_project_roughcut(p):
+    if not p:
+        return p
+    rc_job = None
+    if p.get("roughcut_job_id"):
+        with with_db() as conn:
+            row = conn.execute(
+                "SELECT id, status, progress, status_message, video_filename, fcpxml_path FROM roughcut_jobs WHERE id = ?",
+                (p["roughcut_job_id"],),
+            ).fetchone()
+            rc_job = dict(row) if row else None
+    p["roughcut_job"] = rc_job
+    return p
+
+
+def _link_roughcut_job_to_project(project_id: str, job_id: str, video_path: str, video_name: str):
+    """Link a newly started Rough Cut job to its Studio Card and advance stage to Editing & Animations."""
+    _producer_update(
+        project_id,
+        roughcut_job_id=job_id,
+        status="cutting",
+        status_message=f"Attached {video_name} → Rough Cut Studio analyzing with script & slides…",
+    )
+    pipe.update_checklist_item(
+        project_id,
+        "raw_video",
+        done=True,
+        source="upload",
+        path_or_url=video_path,
+        label=video_name,
+        auto_advance=True,
+        cascade_prior=True,
+    )
+    # Guarantee card stage reflects Editing & Animations when starting Rough Cut from pre-prod
+    proj = prod.get_project(project_id)
+    if proj and (proj.get("stage") or "idea") in ("idea", "scripting", "ready_to_record"):
+        pipe.sync_stage_everywhere("editing", project_id=project_id, cascade_checklist=False)
+
+
 @app.route("/api/roughcut/jobs", methods=["POST"])
 def api_roughcut_create():
     data = request.json or {}
@@ -2182,6 +2261,10 @@ def api_roughcut_create():
     if not video_path.lower().endswith(SUPPORTED_VIDEO_EXTS):
         return jsonify({"error": f"Unsupported video format. Accepted: {', '.join(SUPPORTED_VIDEO_EXTS)}"}), 400
 
+    producer_project_id = (data.get("producer_project_id") or "").strip()
+    linked_proj = prod.get_project(producer_project_id) if producer_project_id else None
+    card_pkg, card_script_path, card_script_text = _resolve_project_roughcut_inputs(linked_proj) if linked_proj else ("", "", "")
+
     raw_package = (data.get("package_dir") or "").strip()
     package_dir = ""
     if raw_package:
@@ -2189,6 +2272,8 @@ def api_roughcut_create():
         if not p_exp.exists():
             return jsonify({"error": f"Package folder/ZIP not found: {raw_package}"}), 400
         package_dir = str(p_exp.resolve())
+    elif card_pkg:
+        package_dir = card_pkg
 
     raw_script_path = (data.get("script_path") or "").strip()
     script_path = ""
@@ -2197,8 +2282,10 @@ def api_roughcut_create():
             script_path = str(resolve_user_path(raw_script_path))
         except FileNotFoundError as e:
             return jsonify({"error": f"Script file not found: {e}"}), 400
+    elif card_script_path:
+        script_path = card_script_path
 
-    script_text = (data.get("script_text") or "").strip()
+    script_text = (data.get("script_text") or "").strip() or card_script_text
     settings = dict(rc.DEFAULT_SETTINGS)
     if "audio_sync_ms" in data:
         try:
@@ -2215,8 +2302,18 @@ def api_roughcut_create():
         )
         conn.commit()
 
-    threading.Thread(target=roughcut_process, args=(job_id,), daemon=True).start()
-    return jsonify({"ok": True, "job_id": job_id})
+    updated_project = None
+    if linked_proj:
+        _link_roughcut_job_to_project(linked_proj["id"], job_id, video_path, resolved_video.name)
+        updated_project = _hydrate_project_roughcut(prod.get_project(linked_proj["id"]))
+
+    if not data.get("skip_worker"):
+        threading.Thread(target=roughcut_process, args=(job_id,), daemon=True).start()
+    resp = {"ok": True, "job_id": job_id}
+    if updated_project:
+        resp["producer_project_id"] = linked_proj["id"]
+        resp["project"] = updated_project
+    return jsonify(resp)
 
 
 @app.route("/api/roughcut/jobs", methods=["GET"])
@@ -2227,6 +2324,19 @@ def api_roughcut_list():
             "backend_used, fcpxml_path, srt_path, video_info_json, timeline_json, created_at "
             "FROM roughcut_jobs ORDER BY created_at DESC LIMIT 30"
         ).fetchall())
+        linked_rows = rows_to_list(conn.execute(
+            "SELECT id, ticker, title, stage, roughcut_job_id FROM producer_projects "
+            "WHERE roughcut_job_id IS NOT NULL AND TRIM(roughcut_job_id) != ''"
+        ).fetchall())
+    linked_by_rc = {
+        (lr.get("roughcut_job_id") or "").strip(): {
+            "id": lr["id"],
+            "ticker": lr.get("ticker") or "",
+            "title": lr.get("title") or "",
+            "stage": lr.get("stage") or "editing",
+        }
+        for lr in linked_rows
+    }
     jobs = []
     for r in rows:
         tl = {}
@@ -2254,6 +2364,7 @@ def api_roughcut_list():
         cb = mot.compute_job_cache_bytes(ROUGHCUT_CACHE_DIR / r["id"])
         r["cache_bytes"] = cb
         r["cache_size_label"] = mot.format_bytes(cb)
+        r["linked_project"] = linked_by_rc.get(r["id"])
         jobs.append(r)
     return jsonify({"jobs": jobs})
 
@@ -2262,6 +2373,10 @@ def api_roughcut_list():
 def api_roughcut_get(job_id):
     with with_db() as conn:
         job = row_to_dict(conn.execute("SELECT * FROM roughcut_jobs WHERE id = ?", (job_id,)).fetchone())
+        linked_proj = row_to_dict(conn.execute(
+            "SELECT id, ticker, title, stage, folder_path FROM producer_projects WHERE roughcut_job_id = ? LIMIT 1",
+            (job_id,),
+        ).fetchone()) if job else None
     if not job:
         return jsonify({"error": "Rough cut job not found"}), 404
 
@@ -2307,6 +2422,7 @@ def api_roughcut_get(job_id):
     job["cache_bytes"] = cb
     job["cache_size_label"] = mot.format_bytes(cb)
     job["music_tracks"] = mot.list_music_tracks()
+    job["linked_project"] = linked_proj
     return jsonify(job)
 
 
@@ -4238,7 +4354,7 @@ def api_producer_contact_sheet(project_id):
 @app.route("/api/producer/projects/<project_id>/attach-video", methods=["POST"])
 def api_producer_attach_video(project_id):
     """Zero-upload handoff: attach raw recording directly to this Producer project's
-    script + Visual_Map.json + rendered slides and launch Rough Cut Studio immediately.
+    Phase 3 folder + script + rendered slides and launch Rough Cut Studio immediately.
     """
     p = prod.get_project(project_id)
     if not p:
@@ -4246,7 +4362,9 @@ def api_producer_attach_video(project_id):
     data = request.json or {}
     raw_video = (data.get("video_path") or "").strip()
     if not raw_video:
-        return jsonify({"error": "video_path is required"}), 400
+        raw_video = ((p.get("checklist") or {}).get("raw_video", {}).get("path_or_url") or "").strip()
+    if not raw_video:
+        return jsonify({"error": "Upload or select a raw video file first"}), 400
     try:
         resolved_video = resolve_user_path(raw_video)
     except FileNotFoundError as e:
@@ -4256,9 +4374,7 @@ def api_producer_attach_video(project_id):
     if not video_path.lower().endswith(SUPPORTED_VIDEO_EXTS):
         return jsonify({"error": f"Unsupported video format. Accepted: {', '.join(SUPPORTED_VIDEO_EXTS)}"}), 400
 
-    package_dir = str(Path(p["folder_path"]).resolve()) if p.get("folder_path") and Path(p["folder_path"]).exists() else ""
-    script_path = str(Path(p["script_path"]).resolve()) if p.get("script_path") and Path(p["script_path"]).exists() else ""
-    script_text = p.get("script_text") or ""
+    package_dir, script_path, script_text = _resolve_project_roughcut_inputs(p)
 
     settings = dict(rc.DEFAULT_SETTINGS)
     if "audio_sync_ms" in data:
@@ -4276,24 +4392,10 @@ def api_producer_attach_video(project_id):
         )
         conn.commit()
 
-    _producer_update(
-        project_id,
-        roughcut_job_id=job_id,
-        status="cutting",
-        status_message=f"Attached {resolved_video.name} → Rough Cut Studio analyzing with script & slides…",
-    )
-    pipe.update_checklist_item(
-        project_id,
-        "raw_video",
-        done=True,
-        source="upload",
-        path_or_url=video_path,
-        label=resolved_video.name,
-        auto_advance=True,
-        cascade_prior=True,
-    )
-    threading.Thread(target=roughcut_process, args=(job_id,), daemon=True).start()
-    return jsonify({"ok": True, "job_id": job_id, "project": prod.get_project(project_id)})
+    _link_roughcut_job_to_project(project_id, job_id, video_path, resolved_video.name)
+    if not data.get("skip_worker"):
+        threading.Thread(target=roughcut_process, args=(job_id,), daemon=True).start()
+    return jsonify({"ok": True, "job_id": job_id, "project": _hydrate_project_roughcut(prod.get_project(project_id))})
 
 
 @app.route("/api/producer/projects/<project_id>/publish-kit", methods=["POST"])
@@ -5524,22 +5626,24 @@ def api_pipeline_attach_deliverable(project_id):
             _producer_update(project_id, thumbnail_path=path_or_url)
             extra_msg = f"Linked thumbnail {label}"
 
+    stage_only = bool(data.get("stage_only", False)) and key == "raw_video"
     res = pipe.update_checklist_item(
         project_id,
         key,
-        done=True,
-        source="link" if is_url else "upload",
+        done=(False if stage_only else True),
+        source=("staged" if stage_only else ("link" if is_url else "upload")),
         path_or_url=path_or_url,
         label=label,
-        auto_advance=True,
+        auto_advance=(False if stage_only else True),
+        cascade_prior=(False if stage_only else True),
     )
     return jsonify({
         "ok": True,
         "path_or_url": path_or_url,
         "label": label,
-        "message": extra_msg or f"Attached {label}",
+        "message": extra_msg or (f"Staged {label} — click Analyze & Build Rough Cut when ready" if stage_only else f"Attached {label}"),
         **res,
-        "project": prod.get_project(project_id),
+        "project": _hydrate_project_roughcut(prod.get_project(project_id)),
     })
 
 

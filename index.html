@@ -3846,6 +3846,7 @@
           <div class="rc-page-sub">Script-guided rough cuts exported non-destructively to DaVinci Resolve &middot; 100% local</div>
         </div>
       </div>
+      <div id="rcLinkedCardBanner" style="display:none;margin-bottom:12px;"></div>
       <div class="rc-setup-card">
         <div class="rc-field-grid">
           <div class="rc-field-box" id="rcVideoDropBox">
@@ -6257,23 +6258,96 @@ async function rcClearTitleCard(inModal) {
   } catch(e) { toast('Failed to clear title card'); }
 }
 
+let rcLinkedCard = null;
+
+function rcOpenStudioCard(projectId) {
+  if (!projectId) return;
+  try {
+    if (window.parent && window.parent !== window) {
+      window.parent.postMessage({ source: 'cc-legacy', action: 'openStudioCard', projectId }, '*');
+      return;
+    }
+  } catch (e) {}
+}
+
+function rcNotifyCardUpdated(projectId, message) {
+  try {
+    if (window.parent && window.parent !== window) {
+      window.parent.postMessage({ source: 'cc-legacy', action: 'cardUpdated', projectId: projectId || '', message: message || '' }, '*');
+    }
+  } catch (e) {}
+}
+
+function rcRenderLinkedCardBanner() {
+  const el = $('rcLinkedCardBanner');
+  if (!el) return;
+  if (!rcLinkedCard || !rcLinkedCard.projectId) {
+    el.style.display = 'none';
+    el.innerHTML = '';
+    return;
+  }
+  const hasPkg = !!($('rcPackageDir')?.value || '').trim();
+  el.style.display = 'flex';
+  el.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:12px;padding:10px 14px;border-radius:10px;border:1px solid rgba(139,92,246,0.45);background:rgba(139,92,246,0.10);';
+  el.innerHTML = `
+    <div style="display:flex;align-items:center;gap:10px;min-width:0;flex-wrap:wrap;">
+      <span style="display:inline-flex;align-items:center;gap:5px;padding:2px 8px;border-radius:6px;background:rgba(139,92,246,0.22);color:#ddd6fe;font-family:var(--mono);font-size:11px;font-weight:700;">${esc(rcLinkedCard.ticker || 'CARD')}</span>
+      <span style="font-size:12.5px;font-weight:600;color:var(--text);">${esc(rcLinkedCard.title || 'Studio Card')}</span>
+      <span style="font-size:11.5px;color:var(--text-dim);">${hasPkg ? '&middot; Phase 3 folder auto-loaded &middot; Drop raw video &amp; click Analyze' : '&middot; Linked to card &middot; Starting Rough Cut updates stage to Editing'}</span>
+    </div>
+    <div style="display:flex;align-items:center;gap:6px;flex-shrink:0;">
+      <button class="btn-ghost btn-sm" onclick="rcOpenStudioCard('${esc(rcLinkedCard.projectId)}')" style="padding:4px 9px;font-size:11px;flex:0 0 auto;">&larr; Back to Card</button>
+      <button class="btn-ghost btn-sm" onclick="rcClearLinkedCard()" style="padding:4px 8px;font-size:11px;flex:0 0 auto;" title="Unlink card">&times;</button>
+    </div>`;
+}
+
+function rcClearLinkedCard() {
+  rcLinkedCard = null;
+  rcRenderLinkedCardBanner();
+}
+
+function rcPrefillFromCard(payload) {
+  rcShowHome();
+  rcLinkedCard = payload && payload.projectId
+    ? { projectId: payload.projectId, ticker: payload.ticker || '', title: payload.title || '' }
+    : null;
+  if ($('rcPackageDir')) $('rcPackageDir').value = (payload && payload.packageDir) ? payload.packageDir : '';
+  if ($('rcScriptPath')) $('rcScriptPath').value = (payload && payload.scriptPath) ? payload.scriptPath : '';
+  if ($('rcVideoPath')) $('rcVideoPath').value = (payload && payload.videoPath) ? payload.videoPath : '';
+  rcRefreshFieldStyles();
+  rcRenderLinkedCardBanner();
+}
+
+function rcLinkedCardPillHtml(job) {
+  const lp = job && job.linked_project;
+  if (!lp || !lp.id) return '';
+  return `<button class="btn-ghost btn-sm" onclick="event.stopPropagation();rcOpenStudioCard('${esc(lp.id)}')" title="Open linked Studio Card: ${esc(lp.title || lp.ticker || '')}" style="flex:0 0 auto;padding:3px 9px;font-size:11px;display:inline-flex;align-items:center;gap:5px;border-color:rgba(139,92,246,0.45);background:rgba(139,92,246,0.12);color:#ddd6fe;">&larr; <span style="font-family:var(--mono);font-weight:700;">${esc(lp.ticker || 'CARD')}</span><span style="max-width:130px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(lp.title || 'Card')}</span></button>`;
+}
+
 async function rcCreateJob() {
   const video_path = ($('rcVideoPath')?.value || '').trim();
   const package_dir = ($('rcPackageDir')?.value || '').trim();
   const script_path = ($('rcScriptPath')?.value || '').trim();
   const script_text = ($('rcScriptText')?.value || '').trim();
   const audio_sync_ms = Number($('rcAudioSyncMs')?.value ?? 300);
+  const producer_project_id = (rcLinkedCard && rcLinkedCard.projectId) ? rcLinkedCard.projectId : '';
   if (!video_path) { toast('Select or paste a raw video path first'); return; }
 
   const btn = $('rcStartBtn');
   if (btn) btn.disabled = true;
   try {
-    const d = await api('POST', '/api/roughcut/jobs', { video_path, package_dir, script_path, script_text, audio_sync_ms });
+    const d = await api('POST', '/api/roughcut/jobs', {
+      video_path, package_dir, script_path, script_text, audio_sync_ms, producer_project_id,
+    });
     if (d.error) { toast(d.error); return; }
     $('rcVideoPath').value = '';
     if ($('rcPackageDir')) $('rcPackageDir').value = '';
     $('rcScriptPath').value = '';
     $('rcScriptText').value = '';
+    if (producer_project_id) {
+      rcNotifyCardUpdated(producer_project_id, `Linked Rough Cut to ${rcLinkedCard?.ticker || 'Card'} · Stage → 4. Editing & Animations`);
+      rcClearLinkedCard();
+    }
     rcRefreshFieldStyles();
     rcOpenJob(d.job_id);
   } catch(e) {
@@ -6386,7 +6460,10 @@ async function rcLoadJobsList() {
         <div class="snipcut-job-card ${j.status === 'ready' ? 'done' : esc(j.status)}" style="cursor:pointer;" onclick="rcOpenJob('${j.id}')">
           <div class="snipcut-job-header">
             <div style="flex:1;min-width:0;">
-              <div class="snipcut-job-title">${esc(j.video_filename || 'Untitled')}</div>
+              <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                <div class="snipcut-job-title">${esc(j.video_filename || 'Untitled')}</div>
+                ${rcLinkedCardPillHtml(j)}
+              </div>
               <div class="snipcut-job-meta">${durInfo}${cutInfo}${j.has_script ? ' &middot; Script' : ''}${j.backend_used ? ' &middot; ' + esc(j.backend_used) : ''}</div>
             </div>
             <div style="display:flex;gap:8px;align-items:center;flex-shrink:0;" onclick="event.stopPropagation()">
@@ -6476,6 +6553,7 @@ function rcRenderProcessing(job) {
     <div class="rc-studio-bar">
       <div class="rc-studio-bar-left">
         <button class="btn-ghost btn-sm" onclick="rcShowHome()" style="flex:0 0 auto;display:inline-flex;align-items:center;gap:5px;">&larr; All Rough Cuts</button>
+        ${rcLinkedCardPillHtml(job)}
         <div class="rc-studio-bar-title" title="${esc(job.video_filename || '')}">${esc(job.video_filename || '')}</div>
       </div>
       <span class="rc-pill ${job.status === 'error' ? '' : 'yellow'}">${job.status === 'error' ? 'Error' : esc(activeStage) + ' · ' + Math.round(pct) + '%'}</span>
@@ -6533,6 +6611,7 @@ function rcRenderStudio(job) {
               <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg>
               Back
             </button>
+            ${rcLinkedCardPillHtml(job)}
             <div class="rc-topbar-title" title="${esc(job.video_filename || '')}">${esc(job.video_filename || '')}</div>
             <span class="rc-pill green" id="pvTopRuntime">${rcFmtTime(tl.raw_duration)} &rarr; ${rcFmtTime(tl.kept_duration)} (-${tl.cut_pct || 0}%)</span>
           </div>
@@ -6598,6 +6677,7 @@ function rcRenderStudio(job) {
             <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg>
             Back
           </button>
+          ${rcLinkedCardPillHtml(job)}
           <div class="rc-topbar-title" title="${esc(job.video_filename || '')}">${esc(job.video_filename || '')}</div>
           <div id="rcStatsRow" style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;"></div>
         </div>
@@ -11305,6 +11385,10 @@ async function planSyncExperimentTracker() {
     if (m.action === 'openRoughcutJob' && m.jobId) {
       switchView('roughcut');
       setTimeout(() => typeof rcOpenJob === 'function' && rcOpenJob(m.jobId), 80);
+    }
+    if (m.action === 'prefillRoughcutFromCard') {
+      switchView('roughcut');
+      setTimeout(() => typeof rcPrefillFromCard === 'function' && rcPrefillFromCard(m), 80);
     }
     if (m.action === 'nativeDrop' && typeof window.ccHandleNativeDrop === 'function') {
       window.ccHandleNativeDrop(m.items, m.clientX, m.clientY);

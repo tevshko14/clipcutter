@@ -749,6 +749,83 @@ class TestTitleLabArena(unittest.TestCase):
             finally:
                 client.delete(f"/api/producer/projects/{pid}")
 
+    def test_card_roughcut_connection_inline_and_prefill(self):
+        """Verify staging raw video inside a card + starting Rough Cut (inline or via prefill) links Phase 3 & advances stage."""
+        import clipcutter as cc
+
+        cc.init_db()
+        client = cc.app.test_client()
+
+        with tempfile.TemporaryDirectory() as td:
+            p3 = Path(td) / "NBIS_Phase3_QA"
+            p3.mkdir(parents=True)
+            (p3 / "01_slide.png").write_bytes(b"png")
+            (p3 / "NBIS_Recording_Script.md").write_text("Full recording script for NBIS. " * 30, encoding="utf-8")
+            raw_vid = Path(td) / "NBIS_Raw_Take.mp4"
+            raw_vid.write_bytes(b"ftypisom")
+
+            # Flow A: Stage raw video inside card -> start Rough Cut inline (auto-inherits Phase 3 + staged video)
+            c1 = client.post("/api/pipeline/cards", json={"ticker": "RCQA", "title": "Inline RC Test", "stage": "idea"})
+            pid1 = c1.get_json()["project"]["id"]
+            job1 = ""
+            try:
+                client.post(f"/api/pipeline/projects/{pid1}/attach", json={"key": "visuals", "path_or_url": str(p3)})
+                staged = client.post(
+                    f"/api/pipeline/projects/{pid1}/attach",
+                    json={"key": "raw_video", "path_or_url": str(raw_vid), "stage_only": True},
+                )
+                self.assertEqual(staged.status_code, 200)
+                st_proj = staged.get_json()["project"]
+                # Staging video saves path without jumping out of ready_to_record prematurely
+                self.assertEqual(st_proj["stage"], "ready_to_record")
+                self.assertEqual(st_proj["checklist"]["raw_video"]["path_or_url"], str(raw_vid))
+
+                started = client.post(
+                    f"/api/producer/projects/{pid1}/attach-video",
+                    json={"audio_sync_ms": 300, "skip_worker": True},
+                )
+                self.assertEqual(started.status_code, 200, started.get_data(as_text=True))
+                sdata = started.get_json()
+                job1 = sdata["job_id"]
+                self.assertEqual(sdata["project"]["stage"], "editing")
+                self.assertEqual(sdata["project"]["roughcut_job_id"], job1)
+                self.assertTrue(sdata["project"]["checklist"]["raw_video"]["done"])
+
+                # Verify Rough Cut job inherited Phase 3 folder + exposes linked_project back to card
+                jres = client.get(f"/api/roughcut/jobs/{job1}")
+                self.assertEqual(jres.status_code, 200)
+                jdata = jres.get_json()
+                self.assertTrue(jdata["package_dir"].endswith("NBIS_Phase3_QA"))
+                self.assertEqual(jdata["linked_project"]["id"], pid1)
+                self.assertEqual(jdata["linked_project"]["ticker"], "RCQA")
+            finally:
+                if job1:
+                    client.delete(f"/api/roughcut/jobs/{job1}")
+                client.delete(f"/api/producer/projects/{pid1}")
+
+            # Flow B: Start Rough Cut from Rough Cut tab pre-filled with producer_project_id
+            c2 = client.post("/api/pipeline/cards", json={"ticker": "RCQA2", "title": "Prefill RC Test", "stage": "idea"})
+            pid2 = c2.get_json()["project"]["id"]
+            job2 = ""
+            try:
+                client.post(f"/api/pipeline/projects/{pid2}/attach", json={"key": "visuals", "path_or_url": str(p3)})
+                r2 = client.post(
+                    "/api/roughcut/jobs",
+                    json={"video_path": str(raw_vid), "producer_project_id": pid2, "skip_worker": True},
+                )
+                self.assertEqual(r2.status_code, 200, r2.get_data(as_text=True))
+                d2 = r2.get_json()
+                job2 = d2["job_id"]
+                self.assertEqual(d2["project"]["stage"], "editing")
+                self.assertEqual(d2["project"]["roughcut_job_id"], job2)
+                j2 = client.get(f"/api/roughcut/jobs/{job2}").get_json()
+                self.assertTrue(j2["package_dir"].endswith("NBIS_Phase3_QA"))
+                self.assertEqual(j2["linked_project"]["id"], pid2)
+            finally:
+                if job2:
+                    client.delete(f"/api/roughcut/jobs/{job2}")
+                client.delete(f"/api/producer/projects/{pid2}")
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
