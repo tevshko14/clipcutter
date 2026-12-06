@@ -341,19 +341,60 @@ class TestStorageAndHevcAlpha(unittest.TestCase):
         self.assertIn('v.get("kind") != "title_card"', crc, "FCPXML export must never emit A3 audio for title_card clips")
 
     def test_new_5_templates_registered_and_prompt_documented(self):
-        """Verify all 5 new templates (16 total) are registered in Python, TSX, and the AI Director prompt."""
+        """Verify all 5 new templates + 3 PiP Talking-Head Window templates (19 total) are registered in Python, TSX, and the AI Director prompt."""
         new_5 = ("stock_price_trace", "lower_third_stat", "revenue_bars", "timeline_milestones", "verdict_gauge")
-        self.assertEqual(len(mot.VALID_TEMPLATES), 16)
+        pip_3 = ("pip_stat_frame", "pip_chart_frame", "pip_bullets_frame")
+        self.assertEqual(len(mot.VALID_TEMPLATES), 19)
         self.assertIn("lower_third_stat", mot.OVERLAY_TEMPLATES)
+        for p_tpl in pip_3:
+            self.assertIn(p_tpl, mot.OVERLAY_TEMPLATES)
+            self.assertIn(p_tpl, mot.VALID_TEMPLATES)
+            self.assertIn(p_tpl, mot.TEMPLATE_LABELS)
         tsx = (ROOT / "motion_engine/src/DynamicMotionClip.tsx").read_text(encoding="utf-8")
         units = [{"start": 0.0, "end": 120.0, "keep": True, "text": "Nvidia revenue grew 94 percent year over year."}]
         prompt = mot.build_director_prompt(units, density="high")
         self.assertIn("MANDATORY STOCK PRICE CHART RULE", prompt)
-        for tpl in new_5:
+        for tpl in new_5 + pip_3:
             self.assertIn(tpl, mot.VALID_TEMPLATES)
             self.assertIn(tpl, mot.TEMPLATE_LABELS)
             self.assertIn(f"'{tpl}'", tsx)
             self.assertIn(f'"{tpl}"', prompt)
+
+    def test_music_default_off_and_draggable_motion_handles(self):
+        """Verify background music defaults to off, SceneTransition has no forced fade-out, and motion clips carry +10s Resolve handles."""
+        import cc_config
+        self.assertEqual(cc_config.DEFAULT_CONFIG["motion_music_mode"], "off")
+        self.assertGreaterEqual(mot.MOTION_EXTEND_HANDLE_SEC, 8.0)
+
+        theme_tsx = (ROOT / "motion_engine/src/theme.tsx").read_text(encoding="utf-8")
+        self.assertNotIn("fadeOut", theme_tsx, "SceneTransition must not bake a fade-out so Resolve clips extend cleanly")
+
+        # Short AI cue gets comfortable longer default duration (>=5.0s)
+        units = [{"start": 0.0, "end": 60.0, "keep": True, "text": "Nvidia gross margins hit 75 percent."}]
+        cues = mot.normalize_and_enrich_cues(
+            [{"template": "pip_stat_frame", "start_sec": 5.0, "end_sec": 8.0, "props": {"ticker": "NVDA", "heroValue": "75%"}}],
+            units,
+            max_duration=60.0,
+        )
+        self.assertEqual(len(cues), 1)
+        self.assertGreaterEqual(cues[0]["duration_sec"], 5.0)
+        self.assertTrue(cues[0]["transparent"])
+
+        # Placements preserve extended native_duration_sec for Resolve right-edge dragging
+        with tempfile.NamedTemporaryFile(suffix=".mov") as tf:
+            pls = mot.motion_cues_to_visual_placements([{
+                "id": "m_handle",
+                "enabled": True,
+                "rendered_path": tf.name,
+                "start_sec": 5.0,
+                "end_sec": 11.0,
+                "duration_sec": 6.0,
+                "native_duration_sec": 16.0,
+                "label": "Handle Test",
+            }])
+            self.assertEqual(len(pls), 1)
+            self.assertEqual(pls[0]["duration_sec"], 6.0)
+            self.assertEqual(pls[0]["native_duration_sec"], 16.0)
 
     def test_exchange_and_timeframe_normalization(self):
         """Verify Yahoo Finance exchange codes & natural-language timeframes normalize cleanly."""

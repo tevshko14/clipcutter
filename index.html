@@ -8077,6 +8077,19 @@ function _pvMotionSummaryText(c) {
     const sc = (p.score !== undefined && p.score !== null) ? `${p.score}/100` : '';
     return [tk, p.verdict || p.title, sc].filter(Boolean).join(' · ');
   }
+  if (c.template === 'pip_stat_frame') {
+    const tk = p.ticker ? `$${String(p.ticker).replace(/^\$/, '')}` : '';
+    return ['PiP Window', tk, p.heroValue, p.title].filter(Boolean).join(' · ');
+  }
+  if (c.template === 'pip_chart_frame') {
+    const tk = p.ticker ? `$${String(p.ticker).replace(/^\$/, '')}` : '';
+    return ['PiP Chart', tk, p.timeframe || '1Y', p.headline].filter(Boolean).join(' · ');
+  }
+  if (c.template === 'pip_bullets_frame') {
+    const tk = p.ticker ? `$${String(p.ticker).replace(/^\$/, '')}` : '';
+    const n = Array.isArray(p.items) ? p.items.length : 0;
+    return ['PiP Thesis', tk, p.title, n ? `${n} pts` : ''].filter(Boolean).join(' · ');
+  }
   if (p.ticker && p.priceBadge) return `$${String(p.ticker).replace(/^\$/, '')} · ${p.priceBadge}${p.headline ? ' · ' + p.headline : ''}`;
   if (p.ticker && p.priceText) return `$${String(p.ticker).replace(/^\$/, '')} ${p.priceText}${p.targetDate ? ' (' + p.targetDate + ')' : ''}`;
   if (p.statNumber !== undefined && p.statNumber !== null && p.statNumber !== '') {
@@ -8101,7 +8114,7 @@ function _pvMotionSummaryText(c) {
 function pvRenderStep3Motion() {
   const pv = rcCurrentJob.prevet || {};
   const clusters = pv.take_clusters || [];
-  const motion = rcCurrentJob.motion || { cues: [], phase3_items: [], phase3_modes: {}, density: 'high', music_mode: 'hook_only', music_track: '01_Royal_Ambient_Piano.wav', director_used: '' };
+  const motion = rcCurrentJob.motion || { cues: [], phase3_items: [], phase3_modes: {}, density: 'high', music_mode: 'off', music_track: '01_Royal_Ambient_Piano.wav', director_used: '' };
   const cues = motion.cues || [];
   const p3Items = motion.phase3_items || [];
   const p3FrameCnt = p3Items.filter(it => it.mode === 'frame_gold').length;
@@ -8111,7 +8124,7 @@ function pvRenderStep3Motion() {
   const enCues = cues.filter(c => c.enabled);
   const renCues = enCues.filter(c => c.status === 'rendered');
   const density = motion.density || 'high';
-  const mMode = motion.music_mode || 'hook_only';
+  const mMode = motion.music_mode || 'off';
   const mTrack = motion.music_track || (tracks[0] ? tracks[0].filename : '01_Royal_Ambient_Piano.wav');
   const rs = pvMotionRenderState || {};
   const pct = (rs.total > 0) ? Math.min(100, Math.round((rs.done / rs.total) * 100)) : 0;
@@ -8617,7 +8630,7 @@ async function pvMotionGenerateAI() {
     const motion = rcCurrentJob.motion || {};
     const d = await api('POST', `/api/roughcut/jobs/${rcCurrentJobId}/motion/generate`, {
       density: motion.density || 'high',
-      music_mode: motion.music_mode || 'hook_only',
+      music_mode: motion.music_mode || 'off',
       music_track: motion.music_track || '01_Royal_Ambient_Piano.wav',
     });
     if (d.error) {

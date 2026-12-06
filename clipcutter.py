@@ -853,7 +853,7 @@ def api_update_config():
         if md in ("high", "balanced", "hook_only"):
             config["motion_density"] = md
     if "motion_music_mode" in data:
-        mm = (data["motion_music_mode"] or "hook_only").strip().lower()
+        mm = (data["motion_music_mode"] or "off").strip().lower()
         if mm in ("off", "hook_only", "full"):
             config["motion_music_mode"] = mm
     if "motion_music_track" in data:
@@ -2722,7 +2722,7 @@ def _load_job_motion(job: dict, visuals_data=None) -> dict:
     default_motion = {
         "cues": [],
         "density": cfg.get("motion_density") or "high",
-        "music_mode": cfg.get("motion_music_mode") or "hook_only",
+        "music_mode": cfg.get("motion_music_mode") or "off",
         "music_track": cfg.get("motion_music_track") or "01_Royal_Ambient_Piano.wav",
         "director_used": "",
         "phase3_modes": {},

@@ -2346,3 +2346,632 @@ export const VerdictGaugeTemplate: React.FC<{ props: Record<string, any> }> = ({
     </div>
   );
 };
+
+/* ============================================================================
+ * SHARED SHELL FOR TALKING-HEAD WINDOW (PiP CUTOUT SURROUND) TEMPLATES
+ * Renders Royal Navy & Brushed Gold animated surround with a REAL alpha-0
+ * rounded cutout window (x:820..1860, y:148..932) so Tevis on V1 shines live
+ * inside the studio frame with zero repositioning in DaVinci Resolve!
+ * ============================================================================ */
+const PIP_WIN = { x: 820, y: 148, w: 1040, h: 784, r: 28 };
+
+const PipCutoutShell: React.FC<{
+  maskId: string;
+  ticker?: string;
+  kicker?: string;
+  footerNote?: string;
+  accentColor?: string;
+  children: React.ReactNode;
+}> = ({ maskId, ticker = '', kicker = 'ANALYSIS', footerNote = 'Fundamentals of Investing', accentColor = BRAND.gold, children }) => {
+  const frame = useCurrentFrame();
+  const { fps } = useVideoConfig();
+  const headerP = spring({ frame, fps, config: { damping: 18, stiffness: 150, mass: 0.9 } });
+  const frameP = spring({ frame: Math.max(0, frame - 3), fps, config: { damping: 16, stiffness: 140, mass: 0.9 } });
+  const drift = Math.sin(frame / 28) * 18;
+  const cleanTicker = String(ticker || '').replace(/^\$/, '').trim().toUpperCase();
+
+  return (
+    <div style={{ position: 'relative', width: 1920, height: 1080, overflow: 'hidden', background: 'transparent' }}>
+      {/* Masked Royal Navy & Brushed Gold Surround with 100% alpha-transparent cutout window */}
+      <svg
+        width="1920"
+        height="1080"
+        viewBox="0 0 1920 1080"
+        style={{ position: 'absolute', inset: 0, width: 1920, height: 1080 }}
+      >
+        <defs>
+          <mask id={maskId}>
+            <rect x="0" y="0" width="1920" height="1080" fill="white" />
+            <rect x={PIP_WIN.x} y={PIP_WIN.y} width={PIP_WIN.w} height={PIP_WIN.h} rx={PIP_WIN.r} ry={PIP_WIN.r} fill="black" />
+          </mask>
+          <linearGradient id={`${maskId}_bg`} x1="0%" y1="0%" x2="100%" y2="100%">
+            <stop offset="0%" stopColor="#07103F" />
+            <stop offset="48%" stopColor="#050B2F" />
+            <stop offset="100%" stopColor="#03061B" />
+          </linearGradient>
+          <radialGradient id={`${maskId}_glow`} cx="22%" cy="85%" r="55%">
+            <stop offset="0%" stopColor={accentColor} stopOpacity="0.24" />
+            <stop offset="55%" stopColor={BRAND.goldMuted} stopOpacity="0.08" />
+            <stop offset="100%" stopColor="#050B2F" stopOpacity="0" />
+          </radialGradient>
+          <linearGradient id={`${maskId}_bezel`} x1="0%" y1="0%" x2="100%" y2="100%">
+            <stop offset="0%" stopColor={BRAND.goldBright} stopOpacity="0.95" />
+            <stop offset="50%" stopColor={accentColor} stopOpacity="0.72" />
+            <stop offset="100%" stopColor={BRAND.goldBright} stopOpacity="0.95" />
+          </linearGradient>
+        </defs>
+
+        {/* Surround background with punched-out transparent window */}
+        <g mask={`url(#${maskId})`}>
+          <rect x="0" y="0" width="1920" height="1080" fill={`url(#${maskId}_bg)`} />
+          <rect x="0" y="0" width="1920" height="1080" fill={`url(#${maskId}_glow)`} />
+          {/* Architectural brushed-gold hairlines */}
+          <line x1={-60 + drift} y1="900" x2={680 + drift} y2="-60" stroke={BRAND.gold} strokeWidth="1.5" opacity="0.16" />
+          <line x1={40 + drift} y1="980" x2={780 + drift} y2="20" stroke={BRAND.goldMuted} strokeWidth="1" opacity="0.12" />
+          {/* Subtle grid dots in left stage */}
+          <rect x="44" y="148" width="740" height="784" rx="24" fill="rgba(11, 17, 50, 0.72)" stroke="rgba(227,173,91,0.22)" strokeWidth="1.5" />
+        </g>
+
+        {/* Glowing metallic bezel around Tevis's live talking-head window */}
+        <rect
+          x={PIP_WIN.x}
+          y={PIP_WIN.y}
+          width={PIP_WIN.w}
+          height={PIP_WIN.h}
+          rx={PIP_WIN.r}
+          ry={PIP_WIN.r}
+          fill="none"
+          stroke={`url(#${maskId}_bezel)`}
+          strokeWidth="3"
+          opacity={interpolate(frameP, [0, 1], [0.2, 1])}
+          style={{ filter: `drop-shadow(0 0 14px ${accentColor}44)` }}
+        />
+        {/* Sleek corner accents on window frame */}
+        <path
+          d={`M ${PIP_WIN.x + 28} ${PIP_WIN.y - 6} L ${PIP_WIN.x + 96} ${PIP_WIN.y - 6}`}
+          stroke={BRAND.goldBright}
+          strokeWidth="4"
+          strokeLinecap="round"
+        />
+        <path
+          d={`M ${PIP_WIN.x + PIP_WIN.w - 96} ${PIP_WIN.y + PIP_WIN.h + 6} L ${PIP_WIN.x + PIP_WIN.w - 28} ${PIP_WIN.y + PIP_WIN.h + 6}`}
+          stroke={accentColor}
+          strokeWidth="4"
+          strokeLinecap="round"
+        />
+      </svg>
+
+      {/* Top Editorial Header Bar */}
+      <div
+        style={{
+          position: 'absolute',
+          top: 38,
+          left: 52,
+          right: 60,
+          height: 80,
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          opacity: interpolate(headerP, [0, 0.35, 1], [0, 0.9, 1]),
+          transform: `translateY(${interpolate(headerP, [0, 1], [-18, 0])}px)`,
+        }}
+      >
+        <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
+          {cleanTicker ? (
+            <div
+              style={{
+                padding: '9px 20px',
+                borderRadius: 12,
+                background: `${accentColor}24`,
+                border: `1.5px solid ${accentColor}88`,
+                fontFamily: 'SF Mono, Menlo, Monaco, monospace',
+                fontSize: 22,
+                fontWeight: 800,
+                color: '#FFFFFF',
+                letterSpacing: '0.06em',
+              }}
+            >
+              ${cleanTicker}
+            </div>
+          ) : null}
+          <div
+            style={{
+              padding: '9px 20px',
+              borderRadius: 999,
+              background: 'rgba(227,173,91,0.14)',
+              border: '1px solid rgba(227,173,91,0.42)',
+              fontFamily: BRAND.fontSans,
+              fontSize: 18,
+              fontWeight: 800,
+              color: BRAND.goldBright,
+              letterSpacing: '0.1em',
+              textTransform: 'uppercase',
+            }}
+          >
+            {kicker}
+          </div>
+        </div>
+
+        <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+          <div style={{ width: 10, height: 10, borderRadius: '50%', background: accentColor, boxShadow: `0 0 12px ${accentColor}` }} />
+          <span
+            style={{
+              fontFamily: 'SF Mono, Menlo, Monaco, monospace',
+              fontSize: 17,
+              fontWeight: 700,
+              color: BRAND.textMuted,
+              letterSpacing: '0.12em',
+              textTransform: 'uppercase',
+            }}
+          >
+            FUNDAMENTALS OF INVESTING
+          </span>
+        </div>
+      </div>
+
+      {/* Left Animated Data Stage (x: 56..772, y: 160..920) */}
+      <div
+        style={{
+          position: 'absolute',
+          left: 68,
+          top: 172,
+          width: 692,
+          height: 736,
+          display: 'flex',
+          flexDirection: 'column',
+          justifyContent: 'center',
+          gap: 24,
+          overflow: 'hidden',
+        }}
+      >
+        {children}
+      </div>
+
+      {/* Bottom Editorial Footer Strip */}
+      <div
+        style={{
+          position: 'absolute',
+          left: 52,
+          right: 60,
+          bottom: 34,
+          height: 72,
+          borderTop: '1px solid rgba(227,173,91,0.24)',
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          opacity: interpolate(headerP, [0, 0.4, 1], [0, 0.9, 1]),
+        }}
+      >
+        <span style={{ fontFamily: BRAND.fontSans, fontSize: 19, fontWeight: 600, color: BRAND.textMuted }}>
+          {footerNote}
+        </span>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+          <div style={{ width: 92, height: 4, borderRadius: 999, background: `linear-gradient(90deg, ${BRAND.gold}, ${accentColor})` }} />
+        </div>
+      </div>
+    </div>
+  );
+};
+
+/* ============================================================================
+ * TEMPLATE 17: Talking-Head Window + Hero Stat & Sub-Metrics (`pip_stat_frame`)
+ * ============================================================================ */
+export const PipStatFrameTemplate: React.FC<{ props: any }> = ({ props }) => {
+  const frame = useCurrentFrame();
+  const { fps } = useVideoConfig();
+
+  const ticker = String(props?.ticker || '');
+  const kicker = String(props?.kicker || 'KEY METRIC');
+  const title = String(props?.title || 'Core Financial Driver');
+  const heroValue = String(props?.heroValue || props?.statValue || '$35.1B');
+  const heroLabel = String(props?.heroLabel || 'Quarterly Metric');
+  const badge = String(props?.badge || '');
+  const footerNote = String(props?.footerNote || 'Fundamentals of Investing · Studio Breakdown');
+  const sentiment = String(props?.sentiment || 'gold').toLowerCase();
+  const accent = sentiment === 'bullish' ? BRAND.bullish : sentiment === 'bearish' ? BRAND.bearish : BRAND.goldBright;
+
+  const metrics: Array<{ label: string; value: string; highlight?: boolean }> =
+    Array.isArray(props?.metrics) && props.metrics.length
+      ? props.metrics.slice(0, 4).map((m: any) => ({
+          label: String(m?.label || 'Metric'),
+          value: String(m?.value || '—'),
+          highlight: Boolean(m?.highlight),
+        }))
+      : [
+          { label: 'Operating Leverage', value: 'Expanding', highlight: true },
+          { label: 'Balance Sheet', value: 'Fortress' },
+        ];
+
+  const heroP = spring({ frame: Math.max(0, frame - 4), fps, config: { damping: 14, stiffness: 150, mass: 0.9 } });
+
+  return (
+    <PipCutoutShell maskId="pip_stat_mask" ticker={ticker} kicker={kicker} footerNote={footerNote} accentColor={accent}>
+      {/* Top Title + Hero Stat Card */}
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
+        <div
+          style={{
+            fontFamily: BRAND.fontSans,
+            fontSize: 36,
+            fontWeight: 800,
+            color: '#FFFFFF',
+            lineHeight: 1.15,
+            letterSpacing: '-0.02em',
+          }}
+        >
+          {title}
+        </div>
+
+        <div
+          style={{
+            padding: '28px 30px',
+            borderRadius: 20,
+            background: 'linear-gradient(145deg, rgba(18,26,68,0.92), rgba(8,13,38,0.95))',
+            border: `1.5px solid ${accent}66`,
+            boxShadow: `0 18px 40px rgba(0,0,0,0.45), inset 0 1px 0 rgba(255,255,255,0.08)`,
+            transform: `scale(${interpolate(heroP, [0, 1], [0.92, 1])})`,
+            opacity: interpolate(heroP, [0, 0.3, 1], [0, 0.9, 1]),
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, marginBottom: 8 }}>
+            <span style={{ fontFamily: BRAND.fontSans, fontSize: 19, fontWeight: 700, color: BRAND.textMuted, textTransform: 'uppercase', letterSpacing: '0.07em' }}>
+              {heroLabel}
+            </span>
+            {badge ? (
+              <span
+                style={{
+                  padding: '6px 14px',
+                  borderRadius: 999,
+                  background: `${accent}24`,
+                  border: `1px solid ${accent}80`,
+                  fontFamily: 'SF Mono, Menlo, Monaco, monospace',
+                  fontSize: 18,
+                  fontWeight: 800,
+                  color: accent,
+                }}
+              >
+                {badge}
+              </span>
+            ) : null}
+          </div>
+          <div
+            style={{
+              fontFamily: BRAND.fontSans,
+              fontSize: heroValue.length > 7 ? 74 : 92,
+              fontWeight: 900,
+              color: accent,
+              letterSpacing: '-0.03em',
+              lineHeight: 1.02,
+              textShadow: `0 0 32px ${accent}38`,
+            }}
+          >
+            {heroValue}
+          </div>
+        </div>
+      </div>
+
+      {/* Supporting Sub-Metrics Stack */}
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+        <div style={{ fontFamily: 'SF Mono, Menlo, Monaco, monospace', fontSize: 15, fontWeight: 700, color: BRAND.gold, letterSpacing: '0.12em', textTransform: 'uppercase', paddingLeft: 4 }}>
+          SUPPORTING METRICS
+        </div>
+        {metrics.map((m, idx) => {
+          const mp = spring({ frame: Math.max(0, frame - (12 + idx * 8)), fps, config: { damping: 16, stiffness: 160, mass: 0.85 } });
+          return (
+            <div
+              key={idx}
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                padding: '18px 24px',
+                borderRadius: 14,
+                background: m.highlight ? `${accent}16` : 'rgba(255,255,255,0.045)',
+                border: m.highlight ? `1.5px solid ${accent}66` : '1px solid rgba(255,255,255,0.1)',
+                opacity: interpolate(mp, [0, 0.35, 1], [0, 0.9, 1]),
+                transform: `translateX(${interpolate(mp, [0, 1], [-28, 0])}px)`,
+              }}
+            >
+              <span style={{ fontFamily: BRAND.fontSans, fontSize: 22, fontWeight: 600, color: '#DCE4F2' }}>{m.label}</span>
+              <span style={{ fontFamily: 'SF Mono, Menlo, Monaco, monospace', fontSize: 26, fontWeight: 800, color: m.highlight ? accent : '#FFFFFF' }}>
+                {m.value}
+              </span>
+            </div>
+          );
+        })}
+      </div>
+    </PipCutoutShell>
+  );
+};
+
+/* ============================================================================
+ * TEMPLATE 18: Talking-Head Window + Live Stock Chart (`pip_chart_frame`)
+ * ============================================================================ */
+export const PipChartFrameTemplate: React.FC<{ props: any }> = ({ props }) => {
+  const frame = useCurrentFrame();
+  const { fps } = useVideoConfig();
+
+  const ticker = String(props?.ticker || 'NVDA').replace(/^\$/, '').toUpperCase();
+  const companyName = String(props?.companyName || ticker);
+  const timeframe = String(props?.timeframe || '1Y').toUpperCase();
+  const headline = String(props?.headline || `${ticker} Price Action`);
+  const badge = String(props?.badge || `${timeframe} CHART`);
+  const callout = String(props?.callout || '');
+  const logoStageFile = String(props?.logoStageFile || '');
+
+  const rawPts: number[] =
+    Array.isArray(props?.pricePoints) && props.pricePoints.length >= 4
+      ? props.pricePoints.map((n: any) => Number(n)).filter((n: number) => Number.isFinite(n))
+      : [100, 108, 104, 118, 126, 122, 138, 152, 147, 168, 184];
+
+  const firstP = rawPts[0] || 1;
+  const lastP = rawPts[rawPts.length - 1] || firstP;
+  const pctChange = ((lastP - firstP) / Math.max(0.0001, Math.abs(firstP))) * 100;
+  const bullish = pctChange >= 0;
+  const lineCol = bullish ? BRAND.bullish : BRAND.bearish;
+
+  const drawProg = interpolate(frame, [4, Math.min(54, Math.round(fps * 1.8))], [0, 1], {
+    extrapolateLeft: 'clamp',
+    extrapolateRight: 'clamp',
+    easing: Easing.out(Easing.cubic),
+  });
+
+  const cw = 640;
+  const ch = 310;
+  const padX = 16;
+  const padY = 24;
+  const lo = Math.min(...rawPts);
+  const hi = Math.max(...rawPts);
+  const span = Math.max(0.01, hi - lo);
+  const coords = rawPts.map((v, i) => ({
+    x: padX + (i / Math.max(1, rawPts.length - 1)) * (cw - padX * 2),
+    y: ch - padY - ((v - lo) / span) * (ch - padY * 2),
+    v,
+  }));
+
+  const floatIdx = drawProg * (coords.length - 1);
+  const fullCnt = Math.max(1, Math.floor(floatIdx) + 1);
+  const frac = floatIdx - Math.floor(floatIdx);
+  const visCoords = coords.slice(0, fullCnt);
+  if (fullCnt < coords.length && frac > 0) {
+    const a = coords[fullCnt - 1];
+    const b = coords[fullCnt];
+    visCoords.push({
+      x: a.x + (b.x - a.x) * frac,
+      y: a.y + (b.y - a.y) * frac,
+      v: a.v + (b.v - a.v) * frac,
+    });
+  }
+  const tip = visCoords[visCoords.length - 1] || coords[0];
+  const pathD = visCoords.map((p, i) => `${i === 0 ? 'M' : 'L'} ${p.x.toFixed(1)} ${p.y.toFixed(1)}`).join(' ');
+  const areaD = `${pathD} L ${tip.x.toFixed(1)} ${ch - padY + 10} L ${visCoords[0].x.toFixed(1)} ${ch - padY + 10} Z`;
+  const curPct = ((tip.v - firstP) / Math.max(0.0001, Math.abs(firstP))) * 100;
+  const dateLabels: string[] = Array.isArray(props?.dateLabels) ? props.dateLabels.slice(0, 4) : [];
+
+  const callP = spring({ frame: Math.max(0, frame - 18), fps, config: { damping: 16, stiffness: 150 } });
+
+  return (
+    <PipCutoutShell
+      maskId="pip_chart_mask"
+      ticker={ticker}
+      kicker={badge}
+      footerNote={`Source: Yahoo Finance (${timeframe}) · ${companyName}`}
+      accentColor={lineCol}
+    >
+      {/* Header: Logo + Price + Change */}
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 16 }}>
+          {logoStageFile ? (
+            <div style={{ width: 56, height: 56, borderRadius: 14, overflow: 'hidden', background: '#FFFFFF', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 6, flexShrink: 0 }}>
+              <Img src={staticFile(logoStageFile)} style={{ width: '100%', height: '100%', objectFit: 'contain' }} />
+            </div>
+          ) : null}
+          <div style={{ minWidth: 0 }}>
+            <div style={{ fontFamily: BRAND.fontSans, fontSize: 30, fontWeight: 800, color: '#FFFFFF', lineHeight: 1.12 }}>{headline}</div>
+            <div style={{ fontFamily: BRAND.fontSans, fontSize: 18, fontWeight: 600, color: BRAND.textMuted, marginTop: 3 }}>{companyName}</div>
+          </div>
+        </div>
+
+        <div style={{ display: 'flex', alignItems: 'baseline', gap: 16 }}>
+          <span style={{ fontFamily: 'SF Mono, Menlo, Monaco, monospace', fontSize: 56, fontWeight: 900, color: '#FFFFFF', letterSpacing: '-0.03em' }}>
+            ${tip.v.toFixed(2)}
+          </span>
+          <span
+            style={{
+              padding: '6px 14px',
+              borderRadius: 10,
+              background: `${lineCol}22`,
+              border: `1.5px solid ${lineCol}75`,
+              fontFamily: 'SF Mono, Menlo, Monaco, monospace',
+              fontSize: 22,
+              fontWeight: 800,
+              color: lineCol,
+            }}
+          >
+            {curPct >= 0 ? '+' : ''}{curPct.toFixed(1)}% ({timeframe})
+          </span>
+        </div>
+      </div>
+
+      {/* Live Animated SVG Price Trace */}
+      <div
+        style={{
+          padding: '18px 20px 14px',
+          borderRadius: 18,
+          background: 'rgba(4, 8, 28, 0.85)',
+          border: `1px solid ${lineCol}44`,
+        }}
+      >
+        <svg width={cw} height={ch} viewBox={`0 0 ${cw} ${ch}`} style={{ width: '100%', height: 'auto', display: 'block' }}>
+          <defs>
+            <linearGradient id="pipChartFill" x1="0%" y1="0%" x2="0%" y2="100%">
+              <stop offset="0%" stopColor={lineCol} stopOpacity="0.34" />
+              <stop offset="100%" stopColor={lineCol} stopOpacity="0.01" />
+            </linearGradient>
+          </defs>
+          {[0.25, 0.5, 0.75].map((r, i) => (
+            <line key={i} x1={padX} y1={ch * r} x2={cw - padX} y2={ch * r} stroke="rgba(255,255,255,0.08)" strokeDasharray="5 7" />
+          ))}
+          <path d={areaD} fill="url(#pipChartFill)" />
+          <path d={pathD} fill="none" stroke={lineCol} strokeWidth="5" strokeLinecap="round" strokeLinejoin="round" style={{ filter: `drop-shadow(0 0 10px ${lineCol}88)` }} />
+          <circle cx={tip.x} cy={tip.y} r="10" fill={lineCol} opacity="0.32" />
+          <circle cx={tip.x} cy={tip.y} r="5.5" fill="#FFFFFF" stroke={lineCol} strokeWidth="3" />
+        </svg>
+        {dateLabels.length >= 2 ? (
+          <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: 8, padding: '0 8px', fontFamily: 'SF Mono, Menlo, Monaco, monospace', fontSize: 14, color: BRAND.textMuted }}>
+            {dateLabels.map((dl, i) => <span key={i}>{dl}</span>)}
+          </div>
+        ) : null}
+      </div>
+
+      {/* Key Callout Footer */}
+      {callout ? (
+        <div
+          style={{
+            padding: '16px 22px',
+            borderRadius: 14,
+            background: 'rgba(227,173,91,0.12)',
+            border: '1px solid rgba(227,173,91,0.42)',
+            fontFamily: BRAND.fontSans,
+            fontSize: 21,
+            fontWeight: 600,
+            color: '#F8FAFC',
+            lineHeight: 1.32,
+            opacity: interpolate(callP, [0, 0.4, 1], [0, 0.9, 1]),
+            transform: `translateY(${interpolate(callP, [0, 1], [14, 0])}px)`,
+          }}
+        >
+          <span style={{ color: BRAND.goldBright, marginRight: 8 }}>&#9670;</span>
+          {callout}
+        </div>
+      ) : null}
+    </PipCutoutShell>
+  );
+};
+
+/* ============================================================================
+ * TEMPLATE 19: Talking-Head Window + Thesis Takeaways (`pip_bullets_frame`)
+ * ============================================================================ */
+export const PipBulletsFrameTemplate: React.FC<{ props: any }> = ({ props }) => {
+  const frame = useCurrentFrame();
+  const { fps } = useVideoConfig();
+
+  const ticker = String(props?.ticker || '');
+  const kicker = String(props?.kicker || 'KEY TAKEAWAYS');
+  const title = String(props?.title || 'Core Investment Thesis');
+  const verdictBadge = String(props?.verdictBadge || '');
+  const footerNote = String(props?.footerNote || 'Fundamentals of Investing');
+
+  const rawItems = Array.isArray(props?.items) && props.items.length
+    ? props.items.slice(0, 4)
+    : [
+        { title: 'Structural Growth', subtitle: 'Multi-year demand inflection', tag: 'MOAT' },
+        { title: 'Margin Expansion', subtitle: 'Operating leverage kicking in', tag: 'SCALE' },
+        { title: 'Valuation Disconnect', subtitle: 'Asymmetric risk / reward', tag: 'VALUE' },
+      ];
+  const items = rawItems.map((it: any) =>
+    typeof it === 'string'
+      ? { title: it, subtitle: '', tag: '' }
+      : { title: String(it?.title || it?.text || 'Point'), subtitle: String(it?.subtitle || ''), tag: String(it?.tag || '') }
+  );
+
+  return (
+    <PipCutoutShell maskId="pip_bullets_mask" ticker={ticker} kicker={kicker} footerNote={footerNote} accentColor={BRAND.goldBright}>
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}>
+          <div style={{ fontFamily: BRAND.fontSans, fontSize: 36, fontWeight: 800, color: '#FFFFFF', lineHeight: 1.15, letterSpacing: '-0.02em' }}>
+            {title}
+          </div>
+          {verdictBadge ? (
+            <span
+              style={{
+                padding: '6px 14px',
+                borderRadius: 999,
+                background: 'rgba(45,212,168,0.16)',
+                border: '1px solid rgba(45,212,168,0.55)',
+                fontFamily: 'SF Mono, Menlo, Monaco, monospace',
+                fontSize: 15,
+                fontWeight: 800,
+                color: BRAND.bullish,
+                letterSpacing: '0.06em',
+              }}
+            >
+              {verdictBadge}
+            </span>
+          ) : null}
+        </div>
+      </div>
+
+      {/* Staggered Numbered Thesis Cards */}
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 16, flex: 1, justifyContent: 'center', marginTop: 12 }}>
+        {items.map((item: { title: string; subtitle: string; tag: string }, idx: number) => {
+          const ip = spring({ frame: Math.max(0, frame - (6 + idx * 11)), fps, config: { damping: 15, stiffness: 150, mass: 0.9 } });
+          return (
+            <div
+              key={idx}
+              style={{
+                display: 'flex',
+                alignItems: 'flex-start',
+                gap: 18,
+                padding: '20px 22px',
+                borderRadius: 16,
+                background: 'linear-gradient(135deg, rgba(19,27,68,0.92), rgba(10,15,42,0.92))',
+                border: '1.5px solid rgba(227,173,91,0.34)',
+                boxShadow: '0 12px 28px rgba(0,0,0,0.35)',
+                opacity: interpolate(ip, [0, 0.35, 1], [0, 0.92, 1]),
+                transform: `translateX(${interpolate(ip, [0, 1], [-36, 0])}px)`,
+              }}
+            >
+              <div
+                style={{
+                  width: 44,
+                  height: 44,
+                  borderRadius: 12,
+                  background: 'linear-gradient(135deg, #F3CC7E, #CD9D4F)',
+                  color: '#050B2F',
+                  fontFamily: 'SF Mono, Menlo, Monaco, monospace',
+                  fontSize: 21,
+                  fontWeight: 900,
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  flexShrink: 0,
+                }}
+              >
+                0{idx + 1}
+              </div>
+              <div style={{ flex: 1, minWidth: 0 }}>
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
+                  <span style={{ fontFamily: BRAND.fontSans, fontSize: 24, fontWeight: 800, color: '#FFFFFF', lineHeight: 1.2 }}>
+                    {item.title}
+                  </span>
+                  {item.tag ? (
+                    <span
+                      style={{
+                        padding: '4px 10px',
+                        borderRadius: 6,
+                        background: 'rgba(227,173,91,0.16)',
+                        border: '1px solid rgba(227,173,91,0.42)',
+                        fontFamily: 'SF Mono, Menlo, Monaco, monospace',
+                        fontSize: 13,
+                        fontWeight: 800,
+                        color: BRAND.goldBright,
+                        flexShrink: 0,
+                      }}
+                    >
+                      {item.tag}
+                    </span>
+                  ) : null}
+                </div>
+                {item.subtitle ? (
+                  <div style={{ fontFamily: BRAND.fontSans, fontSize: 18, fontWeight: 500, color: '#B7C4DC', marginTop: 5, lineHeight: 1.32 }}>
+                    {item.subtitle}
+                  </div>
+                ) : null}
+              </div>
+            </div>
+          );
+        })}
+      </div>
+    </PipCutoutShell>
+  );
+};

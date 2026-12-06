@@ -36,7 +36,16 @@ MOTION_AUDIO_DIR = APP_DIR / "motion_audio"
 MOTION_MUSIC_DIR = MOTION_AUDIO_DIR / "music"
 MOTION_ASSETS_DIR = APP_DIR / "motion_assets"
 
-OVERLAY_TEMPLATES = {"checklist_overlay", "drawdown_overlay", "lower_third_stat"}
+MOTION_EXTEND_HANDLE_SEC = 10.0
+
+OVERLAY_TEMPLATES = {
+    "checklist_overlay",
+    "drawdown_overlay",
+    "lower_third_stat",
+    "pip_stat_frame",
+    "pip_chart_frame",
+    "pip_bullets_frame",
+}
 
 VALID_TEMPLATES = {
     "stat_hero",
@@ -55,6 +64,9 @@ VALID_TEMPLATES = {
     "revenue_bars",
     "timeline_milestones",
     "verdict_gauge",
+    "pip_stat_frame",
+    "pip_chart_frame",
+    "pip_bullets_frame",
 }
 
 TEMPLATE_LABELS = {
@@ -74,6 +86,9 @@ TEMPLATE_LABELS = {
     "revenue_bars": "Animated Financial Bar Chart",
     "timeline_milestones": "Catalyst & Event Timeline",
     "verdict_gauge": "Conviction / Risk-Reward Gauge",
+    "pip_stat_frame": "Talking-Head Window + Hero Stat (PiP)",
+    "pip_chart_frame": "Talking-Head Window + Live Chart (PiP)",
+    "pip_bullets_frame": "Talking-Head Window + Thesis Cards (PiP)",
 }
 
 PHASE3_VALID_MODES = ("frame_gold", "upgrade_motion", "keep_raw", "skip")
@@ -793,8 +808,8 @@ PACING TARGET:
 STRICT CREATIVE RULES:
 1. Pull EVERY graphic directly from what Tevis actually says — exact tickers, exact dollar amounts, percentages, dates, quotes, and business catalysts. Never invent fake numbers.
 2. MANDATORY STOCK PRICE CHART RULE: Whenever this video discusses a publicly traded stock/company (e.g. NVDA, NBIS, MU, SMCI, SOFI, PLTR, GOOGL, TSLA, AAPL, MSFT, META, AMZN, AMD, etc.), you MUST include at least ONE `"stock_price_trace"` cue for the primary stock ticker! Choose `"timeframe"` (`"1M"`, `"3M"`, `"6M"`, `"YTD"`, `"1Y"`, or `"5Y"`) matching the discussion context (default `"1Y"`). ClipCutter automatically fetches real Yahoo Finance price history + the company logo.
-3. NEVER use the same template twice in a row. Actively mix full-screen graphics with transparent overlays (`lower_third_stat`, `checklist_overlay`, `drawdown_overlay`) so Tevis stays connected on camera while keeping high visual momentum.
-4. Keep durations crisp (3.5s to 8.0s each) and NEVER overlap two cues (leave at least 1.0s gap between `end_sec` of one cue and `start_sec` of the next).
+3. NEVER use the same template twice in a row. Actively mix full-screen graphics with Talking-Head Window frames (`pip_stat_frame`, `pip_chart_frame`, `pip_bullets_frame` — where Tevis talks live inside a sleek gold-framed window surrounded by animated charts/stats/bullets!) and lightweight transparent overlays (`lower_third_stat`, `checklist_overlay`, `drawdown_overlay`) so Tevis stays connected on camera while keeping high visual momentum.
+4. Keep durations comfortable and readable (5.5s to 9.5s each — give viewers time to absorb charts, stats, and bullet cards!) and NEVER overlap two cues (leave at least 1.0s gap between `end_sec` of one cue and `start_sec` of the next).
 5. Do NOT place a graphic over the "without further ado / let's get into the news" transition (Tevis's animated Title Card automatically sits there).
 6. Use exact `start_sec` and `end_sec` matching the timestamps in brackets `[start - end]` below.
 
@@ -829,6 +844,12 @@ AVAILABLE TEMPLATES & EXACT `props` SCHEMA:
     props: {{"heading": "In this video", "items": [{{"title": "Point 1", "subtitle": "Short sub", "delaySec": 0.2}}, {{"title": "Point 2", "subtitle": "Short sub", "delaySec": 1.2}}, {{"title": "Point 3", "subtitle": "Short sub", "delaySec": 2.2}}]}}
 15. "metric_compare" (Full-screen 2-column institutional comparison card — BEST for Then vs Now, Bull vs Bear, Company A vs Company B):
     props: {{"pill": "COMPARISON", "leftTitle": "Then", "leftValue": "$10B", "leftBullets": ["Point 1", "Point 2"], "rightTitle": "Today", "rightValue": "$45B", "rightBullets": ["Upgrade 1", "Upgrade 2"]}}
+16. "pip_stat_frame" (TALKING-HEAD WINDOW FRAME — Tevis talks live inside a framed cutout window on the right while Royal Navy & Gold animated Hero Stat + 2-3 supporting metric rows animate around him — BEST when Tevis is passionately breaking down a headline metric/valuation while staying on camera!):
+    props: {{"ticker": "NVDA", "kicker": "DATA CENTER MARGIN", "title": "Industry-Leading Profitability", "heroValue": "75.2%", "heroLabel": "Gross Margin (Q3)", "badge": "+410 bps YoY", "sentiment": "bullish|gold|bearish", "metrics": [{{"label": "Operating Margin", "value": "62.4%"}}, {{"label": "Free Cash Flow", "value": "$16.8B", "highlight": true}}, {{"label": "Data Center Share", "value": "88%"}}], "footerNote": "Source: Q3 FY26 Filing"}}
+17. "pip_chart_frame" (TALKING-HEAD WINDOW FRAME — Tevis talks live inside a framed cutout window on the right while a live Yahoo Finance animated stock price trace + logo + % performance animates around him — BEST when discussing a stock's price action without cutting away from Tevis!):
+    props: {{"ticker": "NBIS", "companyName": "Nebius Group", "timeframe": "1Y", "headline": "Repricing on Hyperscaler Deals", "badge": "LIVE CHART", "callout": "Backlog grew 3x while stock pulled back"}}
+18. "pip_bullets_frame" (TALKING-HEAD WINDOW FRAME — Tevis talks live inside a framed cutout window on the right while 3-4 staggered animated thesis/catalyst takeaway cards light up around him — BEST when Tevis explains 3 reasons, bull/bear points, or thesis pillars while staying on camera!):
+    props: {{"ticker": "SOFI", "kicker": "CORE THESIS", "title": "Why The Market Is Mispricing This", "verdictBadge": "3 KEY DRIVERS", "items": [{{"title": "Member Growth", "subtitle": "Up 35% YoY to 10.1M members", "tag": "SCALE"}}, {{"title": "Fee-Based Mix", "subtitle": "Capital-light revenue surging", "tag": "MARGIN"}}, {{"title": "Tech Platform", "subtitle": "Galileo + Technisys moat", "tag": "MOAT"}}], "footerNote": "Fundamentals of Investing"}}
 
 OUTPUT FORMAT:
 Return ONLY valid JSON (no markdown fences, no commentary) as an array of cue objects:
@@ -1035,12 +1056,16 @@ def normalize_and_enrich_cues(
             continue
         try:
             s = max(0.0, float(item.get("start_sec", 0.0)))
-            e = float(item.get("end_sec", s + 5.0))
+            e = float(item.get("end_sec", s + 6.5))
         except (TypeError, ValueError):
             continue
-        dur = max(2.5, min(14.0, e - s))
+        raw_dur = e - s
+        # Give short cues a comfortable breathing floor (~5.5s) while respecting longer planned durations up to 16s
+        if raw_dur < 5.5:
+            raw_dur = min(6.2, max(5.2, raw_dur + 1.8))
+        dur = max(4.2, min(16.0, raw_dur))
         e = min(vid_dur, s + dur)
-        if e - s < 2.0:
+        if e - s < 2.2:
             continue
 
         # Hard collision guard against reserved Phase 3 screenshots & Auto Title Card
@@ -1059,9 +1084,9 @@ def normalize_and_enrich_cues(
             continue
 
         props = item.get("props") if isinstance(item.get("props"), dict) else {}
-        # Enrich stock_price_trace & catalyst_chart with real Yahoo Finance price curves + logos!
+        # Enrich stock_price_trace, pip_chart_frame & catalyst_chart with real Yahoo Finance price curves + logos!
         has_real = False
-        if tpl in ("catalyst_chart", "stock_price_trace") and props.get("ticker"):
+        if tpl in ("catalyst_chart", "stock_price_trace", "pip_chart_frame") and props.get("ticker"):
             tk = re.sub(r"[^A-Za-z0-9.\-^]", "", str(props["ticker"]).strip().upper())
             props["ticker"] = tk
             tf = normalize_timeframe(str(props.get("timeframe") or "1Y"))
@@ -1086,7 +1111,7 @@ def normalize_and_enrich_cues(
                         logo_p = fetch_ticker_logo(tk)
                         if logo_p:
                             props["logoPath"] = logo_p
-            elif tpl == "stock_price_trace":
+            elif tpl in ("stock_price_trace", "pip_chart_frame"):
                 props["timeframe"] = tf
                 props["exchange"] = normalize_exchange_name(str(props.get("exchange") or ""))
 
@@ -1507,6 +1532,7 @@ def _cue_hash(cue: dict) -> str:
             "props": props,
             "img_sig": img_sig,
             "sfx_v": 3,
+            "handle_v": 2,
         },
         sort_keys=True,
     )
@@ -1597,23 +1623,45 @@ def free_job_cache_space(cache_dir: Path, cfr_path: str = "") -> dict:
     }
 
 
-def compress_alpha_overlay_hevc(mov_path: Path, env: Optional[dict] = None) -> bool:
-    """Compress a ProRes 4444 alpha .mov into Apple Silicon HEVC-with-Alpha (~50-90x smaller, native macOS/Resolve).
+def _probe_video_duration_sec(file_path: str) -> float:
+    try:
+        res = subprocess.run(
+            ["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "default=noprint_wrappers=1:nokey=1", str(file_path)],
+            capture_output=True, text=True, timeout=10,
+        )
+        if res.returncode == 0 and res.stdout.strip():
+            return round(float(res.stdout.strip()), 3)
+    except Exception:
+        pass
+    return 0.0
+
+
+def compress_alpha_overlay_hevc(
+    mov_path: Path,
+    env: Optional[dict] = None,
+    extend_handle_sec: float = MOTION_EXTEND_HANDLE_SEC,
+) -> bool:
+    """Compress a ProRes 4444 alpha .mov into Apple Silicon HEVC-with-Alpha (~50-90x smaller, native macOS/Resolve)
+    and append a seamless hold-tail handle (+10s) so clips can be dragged longer or shorter in DaVinci Resolve.
 
     Atomically replaces mov_path ONLY if transcoding succeeds cleanly; falls back safely to ProRes on any error.
     """
     if not mov_path.is_file() or os.uname().sysname != "Darwin":
         return False
     tmp_out = mov_path.with_suffix(".hevc_tmp.mov")
+    vf_args = []
+    if extend_handle_sec and extend_handle_sec > 0.1:
+        vf_args = ["-vf", f"format=bgra,tpad=stop_mode=clone:stop_duration={extend_handle_sec:.2f}"]
     cmd = [
         "ffmpeg", "-y", "-i", str(mov_path),
+        *vf_args,
         "-c:v", "hevc_videotoolbox", "-pix_fmt", "bgra",
         "-alpha_quality", "0.85", "-b:v", "6M", "-tag:v", "hvc1",
         "-an", "-movflags", "+faststart",
         str(tmp_out),
     ]
     try:
-        res = subprocess.run(cmd, env=env, capture_output=True, text=True, timeout=60)
+        res = subprocess.run(cmd, env=env, capture_output=True, text=True, timeout=75)
         if res.returncode == 0 and tmp_out.is_file() and tmp_out.stat().st_size > 10_000:
             os.replace(tmp_out, mov_path)
             return True
@@ -1625,6 +1673,44 @@ def compress_alpha_overlay_hevc(mov_path: Path, env: Optional[dict] = None) -> b
                 tmp_out.unlink()
             except OSError:
                 pass
+    return False
+
+
+def append_opaque_tail_handle(
+    mp4_path: Path,
+    extend_handle_sec: float = MOTION_EXTEND_HANDLE_SEC,
+    env: Optional[dict] = None,
+) -> bool:
+    """Append a seamless hold-tail handle (+10s) to an opaque H.264 .mp4 so DaVinci Resolve clips drag longer cleanly."""
+    if not mp4_path.is_file() or not extend_handle_sec or extend_handle_sec <= 0.1:
+        return False
+    tmp_out = mp4_path.with_suffix(".handle_tmp.mp4")
+    encoders = (
+        ["-c:v", "h264_videotoolbox", "-b:v", "8M"]
+        if os.uname().sysname == "Darwin"
+        else ["-c:v", "libx264", "-crf", "16", "-preset", "fast"]
+    )
+    fallback_enc = ["-c:v", "libx264", "-crf", "16", "-preset", "fast"]
+    for enc in (encoders, fallback_enc):
+        cmd = [
+            "ffmpeg", "-y", "-i", str(mp4_path),
+            "-vf", f"tpad=stop_mode=clone:stop_duration={extend_handle_sec:.2f}",
+            *enc, "-pix_fmt", "yuv420p", "-an", "-movflags", "+faststart",
+            str(tmp_out),
+        ]
+        try:
+            res = subprocess.run(cmd, env=env, capture_output=True, text=True, timeout=60)
+            if res.returncode == 0 and tmp_out.is_file() and tmp_out.stat().st_size > 10_000:
+                os.replace(tmp_out, mp4_path)
+                return True
+        except Exception as e:
+            log.warning("Opaque tail handle skipped for %s: %s", mp4_path.name, e)
+        finally:
+            if tmp_out.exists():
+                try:
+                    tmp_out.unlink()
+                except OSError:
+                    pass
     return False
 
 
@@ -1757,7 +1843,7 @@ def render_motion_cues_batch(
                 staged_file = stage_root / stage_name
                 shutil.copy2(img_path, staged_file)
                 render_props["stageFile"] = f"stage/{stage_name}"
-            elif cue["template"] == "stock_price_trace":
+            elif cue["template"] in ("stock_price_trace", "pip_chart_frame"):
                 logo_path = (render_props.get("logoPath") or "").strip()
                 if not logo_path and render_props.get("ticker"):
                     logo_path = fetch_ticker_logo(str(render_props["ticker"]))
@@ -1812,8 +1898,12 @@ def render_motion_cues_batch(
                     cue["error"] = err
                 else:
                     if is_overlay:
-                        compress_alpha_overlay_hevc(out_file, env=env)
+                        compress_alpha_overlay_hevc(out_file, env=env, extend_handle_sec=MOTION_EXTEND_HANDLE_SEC)
+                    else:
+                        append_opaque_tail_handle(out_file, extend_handle_sec=MOTION_EXTEND_HANDLE_SEC, env=env)
+                    nat_d = _probe_video_duration_sec(str(out_file))
                     cue["rendered_path"] = str(out_file)
+                    cue["native_duration_sec"] = nat_d or round(float(cue.get("duration_sec") or 5.5) + MOTION_EXTEND_HANDLE_SEC, 2)
                     cue["render_hash"] = h
                     cue["status"] = "rendered"
                     cue.pop("error", None)
@@ -1850,6 +1940,8 @@ def merge_render_results_into_motion(fresh_motion: dict, rendered_cues: list[dic
             # Only apply render output if the cue's content hash wasn't edited mid-render
             if ren.get("status") == "rendered" and ren.get("render_hash") == _cue_hash(cur):
                 updated["rendered_path"] = ren.get("rendered_path", "")
+                if ren.get("native_duration_sec"):
+                    updated["native_duration_sec"] = ren["native_duration_sec"]
                 updated["render_hash"] = ren.get("render_hash", "")
                 updated["status"] = "rendered"
                 updated.pop("error", None)
@@ -1874,6 +1966,10 @@ def motion_cues_to_visual_placements(cues: list[dict]) -> list[dict]:
         if not rp or not os.path.exists(rp):
             continue
         dur = float(c.get("duration_sec") or (float(c["end_sec"]) - float(c["start_sec"])))
+        nat_dur = float(c.get("native_duration_sec") or 0.0)
+        if nat_dur < dur:
+            probed = _probe_video_duration_sec(rp)
+            nat_dur = max(dur, probed)
         placements.append({
             "id": c["id"],
             "kind": "motion_graphic",
@@ -1886,7 +1982,7 @@ def motion_cues_to_visual_placements(cues: list[dict]) -> list[dict]:
             "start_sec": float(c["start_sec"]),
             "end_sec": float(c["end_sec"]),
             "duration_sec": dur,
-            "native_duration_sec": dur,
+            "native_duration_sec": nat_dur,
             "fps_num": 30,
             "fps_den": 1,
             "has_audio": False,

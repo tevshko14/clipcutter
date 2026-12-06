@@ -26,22 +26,16 @@ export const BRAND = {
   fontSerif: 'Georgia, "Times New Roman", serif',
 };
 
-/** Smooth 6-frame agency entrance & exit transition wrapper */
+/** Smooth 7-frame agency entrance wrapper (no forced exit fade so DaVinci Resolve clips drag cleanly longer or shorter) */
 export const SceneTransition: React.FC<{
   transparent?: boolean;
   children: React.ReactNode;
 }> = ({ transparent = false, children }) => {
   const frame = useCurrentFrame();
-  const { durationInFrames } = useVideoConfig();
   const fadeIn = interpolate(frame, [0, 7], [0, 1], {
     extrapolateLeft: 'clamp',
     extrapolateRight: 'clamp',
     easing: Easing.out(Easing.cubic),
-  });
-  const fadeOut = interpolate(frame, [Math.max(8, durationInFrames - 8), durationInFrames], [1, 0], {
-    extrapolateLeft: 'clamp',
-    extrapolateRight: 'clamp',
-    easing: Easing.in(Easing.cubic),
   });
   const scaleIn = transparent
     ? 1
@@ -56,7 +50,7 @@ export const SceneTransition: React.FC<{
       style={{
         position: 'absolute',
         inset: 0,
-        opacity: fadeIn * fadeOut,
+        opacity: fadeIn,
         transform: scaleIn !== 1 ? `scale(${scaleIn})` : undefined,
       }}
     >

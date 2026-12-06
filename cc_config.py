@@ -60,7 +60,7 @@ DEFAULT_CONFIG = {
     "motion_director_api_key": "",
     "motion_director_model": "gemini-3.5-flash",
     "motion_density": "high",
-    "motion_music_mode": "hook_only",
+    "motion_music_mode": "off",
     "motion_music_track": "01_Royal_Ambient_Piano.wav",
     # Producer Studio (Antigravity CLI bridge + NeonProject brand_engine)
     "neon_project_dir": "/Users/Tevis_1/Claude Projects/NeonProject",

@@ -8,6 +8,9 @@ import {
   MediaShowcaseTemplate,
   MetricCompareTemplate,
   NewsCalloutTemplate,
+  PipBulletsFrameTemplate,
+  PipChartFrameTemplate,
+  PipStatFrameTemplate,
   PriceVsFundamentalsTemplate,
   QuoteHighlightTemplate,
   RevenueBarsTemplate,
@@ -35,7 +38,10 @@ export const DynamicMotionClip: React.FC<MotionClipInputProps> = ({
     transparent ||
     template === 'checklist_overlay' ||
     template === 'drawdown_overlay' ||
-    template === 'lower_third_stat';
+    template === 'lower_third_stat' ||
+    template === 'pip_stat_frame' ||
+    template === 'pip_chart_frame' ||
+    template === 'pip_bullets_frame';
 
   let body: React.ReactNode = null;
   switch (template) {
@@ -86,6 +92,15 @@ export const DynamicMotionClip: React.FC<MotionClipInputProps> = ({
       break;
     case 'verdict_gauge':
       body = <VerdictGaugeTemplate props={props} />;
+      break;
+    case 'pip_stat_frame':
+      body = <PipStatFrameTemplate props={props} />;
+      break;
+    case 'pip_chart_frame':
+      body = <PipChartFrameTemplate props={props} />;
+      break;
+    case 'pip_bullets_frame':
+      body = <PipBulletsFrameTemplate props={props} />;
       break;
     default:
       body = <StatHeroTemplate props={props} />;
