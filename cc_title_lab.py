@@ -1150,7 +1150,13 @@ def _call_codex_cli_json(prompt: str, codex_bin: str) -> Tuple[Dict[str, Any], s
     out_fd, out_path = tempfile.mkstemp(prefix="cc_tlab_codex_", suffix=".txt")
     os.close(out_fd)
     try:
-        cmd = [codex_bin, "exec", "--skip-git-repo-check", "-o", out_path, prompt]
+        cmd = [
+            codex_bin, "exec",
+            "--skip-git-repo-check",
+            "-c", 'model_reasoning_effort="low"',
+            "-o", out_path,
+            prompt,
+        ]
         try:
             res = subprocess.run(
                 cmd,
@@ -1337,7 +1343,7 @@ def _run_single_contender(
         }
 
 
-def run_title_race(
+def prepare_title_race(
     topic: str,
     ticker: str = "",
     script_excerpt: str = "",
@@ -1347,7 +1353,7 @@ def run_title_race(
     hook_excerpt: str = "",
     runtime_min: float = 0.0,
 ) -> Dict[str, Any]:
-    """Race Claude, Gemini/Neon, and ChatGPT/OpenAI in parallel on the exact same analytics brief."""
+    """Prepare prompt, analytics, and initial running-state race snapshot for instant async UI response."""
     cfg = load_config()
     selected = [c for c in (contenders or ["claude", "gemini", "openai"]) if c in ("claude", "gemini", "openai")]
     if not selected:
@@ -1364,26 +1370,107 @@ def run_title_race(
         hook_excerpt=hook_excerpt,
         runtime_min=runtime_min,
     )
-
-    results_by_id: Dict[str, Dict[str, Any]] = {}
-    with ThreadPoolExecutor(max_workers=len(selected)) as ex:
-        futs = {
-            cid: ex.submit(_run_single_contender, cid, prompt, analytics_ctx["ticker"], analytics_ctx["tier_info"], cfg)
-            for cid in selected
-        }
-        for cid, fut in futs.items():
-            results_by_id[cid] = fut.result()
-
-    ordered_results = [results_by_id[cid] for cid in selected]
-    # Compact analytics payload for frontend (omit large raw markdown excerpts)
+    names = {"gemini": "Gemini / Neon", "claude": "Claude", "openai": "ChatGPT / OpenAI"}
     ui_analytics = {k: v for k, v in analytics_ctx.items() if k not in ("playbook_excerpt", "voice_excerpt")}
-    return {
+    initial_race = {
         "ticker": analytics_ctx["ticker"],
         "topic": topic,
         "analytics": ui_analytics,
         "prompt": prompt,
-        "contenders": ordered_results,
+        "running": True,
+        "contenders": [
+            {"id": cid, "name": names.get(cid, cid), "status": "running", "titles": [], "elapsed_sec": 0.0}
+            for cid in selected
+        ],
     }
+    return {
+        "cfg": cfg,
+        "selected": selected,
+        "analytics_ctx": analytics_ctx,
+        "prompt": prompt,
+        "initial_race": initial_race,
+    }
+
+
+def execute_title_race_prepared(
+    prep: Dict[str, Any],
+    on_update: Optional[Any] = None,
+) -> Dict[str, Any]:
+    """Execute prepared contenders in parallel, invoking on_update(snapshot) as each LLM finishes."""
+    from concurrent.futures import as_completed
+
+    cfg = prep["cfg"]
+    selected = prep["selected"]
+    analytics_ctx = prep["analytics_ctx"]
+    prompt = prep["prompt"]
+    race_state = dict(prep["initial_race"])
+    results_by_id: Dict[str, Dict[str, Any]] = {c["id"]: dict(c) for c in race_state["contenders"]}
+
+    with ThreadPoolExecutor(max_workers=len(selected)) as ex:
+        fut_to_cid = {
+            ex.submit(_run_single_contender, cid, prompt, analytics_ctx["ticker"], analytics_ctx["tier_info"], cfg): cid
+            for cid in selected
+        }
+        for fut in as_completed(fut_to_cid):
+            cid = fut_to_cid[fut]
+            try:
+                results_by_id[cid] = fut.result()
+            except Exception as e:
+                results_by_id[cid] = {
+                    "id": cid,
+                    "name": results_by_id[cid].get("name", cid),
+                    "status": "error",
+                    "error": str(e)[:240],
+                    "titles": [],
+                    "elapsed_sec": 0.0,
+                }
+            still_running = any(results_by_id[c].get("status") == "running" for c in selected)
+            snapshot = {
+                **race_state,
+                "running": still_running,
+                "contenders": [results_by_id[c] for c in selected],
+            }
+            if on_update:
+                try:
+                    on_update(snapshot)
+                except Exception as cb_e:
+                    log.warning("Title Lab race progress save failed: %s", cb_e)
+
+    final_race = {
+        **race_state,
+        "running": False,
+        "contenders": [results_by_id[c] for c in selected],
+    }
+    if on_update:
+        try:
+            on_update(final_race)
+        except Exception:
+            pass
+    return final_race
+
+
+def run_title_race(
+    topic: str,
+    ticker: str = "",
+    script_excerpt: str = "",
+    angle_hint: str = "",
+    contenders: Optional[List[str]] = None,
+    count: int = 5,
+    hook_excerpt: str = "",
+    runtime_min: float = 0.0,
+) -> Dict[str, Any]:
+    """Race Claude, Gemini/Neon, and ChatGPT/OpenAI in parallel on the exact same analytics brief."""
+    prep = prepare_title_race(
+        topic=topic,
+        ticker=ticker,
+        script_excerpt=script_excerpt,
+        angle_hint=angle_hint,
+        contenders=contenders,
+        count=count,
+        hook_excerpt=hook_excerpt,
+        runtime_min=runtime_min,
+    )
+    return execute_title_race_prepared(prep)
 
 
 def parse_manual_contender_reply(

@@ -146,10 +146,41 @@ export function TitleLabView({
           if (d.script_excerpt) setScriptExcerpt(d.script_excerpt)
           if (d.runtime_min) setRuntimeMin(d.runtime_min)
           if (d.analytics) setAnalytics(d.analytics)
+          if (d.latest_race?.race) {
+            setRaceId(d.latest_race.race_id || '')
+            setRace(d.latest_race.race)
+            setWinnerTitle(d.latest_race.winner_title || '')
+            setRacing(!!d.latest_race.running)
+          }
         }
       } catch {}
     })()
   }, [embedded, project?.id]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Live poll active async Title Race so each LLM's titles pop in the instant it finishes (zero WKWebView 60s timeout!)
+  useEffect(() => {
+    if (!racing || !raceId) return
+    let cancelled = false
+    const timer = setInterval(async () => {
+      try {
+        const d = await api('GET', `/api/title-lab/races/${raceId}`)
+        if (cancelled || !d?.ok) return
+        if (d.race) setRace(d.race)
+        if (d.leaderboard) setLeaderboard(d.leaderboard)
+        if (d.recent_races) setRecentRaces(d.recent_races)
+        if (!d.running) {
+          setRacing(false)
+          const conts = d.race?.contenders || []
+          const okCount = conts.filter((c) => c.status === 'ok').length
+          toast.success(`Race finished! ${okCount}/${conts.length} LLM${okCount === 1 ? '' : 's'} returned scored titles`)
+        }
+      } catch {}
+    }, 1200)
+    return () => {
+      cancelled = true
+      clearInterval(timer)
+    }
+  }, [racing, raceId])
 
   // Live ticker triage lookup (debounced)
   useEffect(() => {
@@ -258,18 +289,22 @@ export function TitleLabView({
         contenders: activeIds,
         count: 5,
       })
-      if (d.error) { toast.error(d.error); return }
+      if (d.error) { toast.error(d.error); setRacing(false); return }
       setRaceId(d.race_id || '')
       setRace(d.race || null)
       setWinnerTitle('')
       if (d.race?.analytics) setAnalytics(d.race.analytics)
       if (d.leaderboard) setLeaderboard(d.leaderboard)
       if (d.recent_races) setRecentRaces(d.recent_races)
-      const okCount = (d.race?.contenders || []).filter((c) => c.status === 'ok').length
-      toast.success(`Race finished! ${okCount}/${activeIds.length} LLM${okCount === 1 ? '' : 's'} returned scored titles`)
+      if (d.running) {
+        toast.info(`Racing ${activeIds.length} LLMs live — titles appear as each finishes…`)
+      } else {
+        setRacing(false)
+        const okCount = (d.race?.contenders || []).filter((c) => c.status === 'ok').length
+        toast.success(`Race finished! ${okCount}/${activeIds.length} LLM${okCount === 1 ? '' : 's'} returned scored titles`)
+      }
     } catch (e) {
       toast.error(`Title race failed: ${e}`)
-    } finally {
       setRacing(false)
     }
   }
@@ -1216,13 +1251,22 @@ export function TitleLabView({
                           <span className="font-mono-ui text-[10.5px] text-[var(--ink-muted)]">Avg {lane.avg_score}</span>
                           <Tag tone={scoreTone(lane.top_score)}>Top {lane.top_score}/100</Tag>
                         </div>
+                      ) : lane.status === 'running' ? (
+                        <span className="inline-flex items-center gap-1.5 font-mono-ui text-[11px] text-amber-400">
+                          <Loader2 className="h-3 w-3 animate-spin" /> Racing…
+                        </span>
                       ) : (
                         <Tag tone="warn">{lane.status === 'needs_auth' ? 'Sign In Needed' : lane.status === 'needs_setup' ? 'Not Linked Yet' : 'Error'}</Tag>
                       )}
                     </div>
 
                     {/* Contender Body */}
-                    {lane.status === 'ok' ? (
+                    {lane.status === 'running' ? (
+                      <div className="p-5 flex items-center gap-2.5 text-[12px] text-[var(--ink-muted)]">
+                        <Loader2 className="h-4 w-4 animate-spin text-amber-400 shrink-0" />
+                        <span>{lane.name} is drafting 5 Playbook-scored titles from your video hook…</span>
+                      </div>
+                    ) : lane.status === 'ok' ? (
                       <div className="divide-y divide-[var(--border)] flex-1">
                         {lane.strategy_note && (
                           <div className="px-4 py-2 text-[11.5px] text-[var(--ink-secondary)] bg-[var(--surface-subtle)]/50 italic">

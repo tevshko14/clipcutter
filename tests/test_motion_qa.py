@@ -534,6 +534,12 @@ class TestTitleLabArena(unittest.TestCase):
         path_parts = env["PATH"].split(":")
         self.assertEqual(path_parts[0], "/Users/test/.nvm/versions/node/v24.21.0/bin")
 
+        # Verify async race preparation returns running placeholders immediately
+        prep = tlab.prepare_title_race(topic="NBIS Fireside Chat", ticker="NBIS", contenders=["claude", "gemini", "openai"])
+        self.assertTrue(prep["initial_race"]["running"])
+        self.assertEqual(len(prep["initial_race"]["contenders"]), 3)
+        self.assertTrue(all(c["status"] == "running" for c in prep["initial_race"]["contenders"]))
+
     def test_extract_roughcut_video_brief_hook_ticker_and_arc(self):
         """Verify Rough Cut video brief extracts ticker, opening hook before transition, and full narrative arc."""
         import json

@@ -5066,6 +5066,29 @@ def api_title_lab_load_source():
             hook_excerpt = " ".join(paras[:2])[:900]
         ctx = tlab.load_title_analytics_context(ticker=ticker, topic=f"{topic} {hook_excerpt[:300]}")
         ui_ctx = {k: v for k, v in ctx.items() if k not in ("playbook_excerpt", "voice_excerpt")}
+        latest_race = None
+        with with_db() as conn:
+            rrow = row_to_dict(conn.execute(
+                "SELECT id, result_json, winner_title FROM title_races WHERE project_id = ? ORDER BY created_at DESC LIMIT 1",
+                (project_id,),
+            ).fetchone())
+            if not rrow and ctx["ticker"]:
+                rrow = row_to_dict(conn.execute(
+                    "SELECT id, result_json, winner_title FROM title_races WHERE UPPER(ticker) = ? ORDER BY created_at DESC LIMIT 1",
+                    (ctx["ticker"].upper(),),
+                ).fetchone())
+        if rrow:
+            try:
+                rjson = json.loads(rrow.get("result_json") or "{}")
+                if rjson.get("contenders"):
+                    latest_race = {
+                        "race_id": rrow["id"],
+                        "race": rjson,
+                        "running": bool(rjson.get("running")) or any(c.get("status") == "running" for c in (rjson.get("contenders") or [])),
+                        "winner_title": rrow.get("winner_title") or "",
+                    }
+            except Exception:
+                pass
         return jsonify({
             "ok": True,
             "project_id": project_id,
@@ -5077,6 +5100,7 @@ def api_title_lab_load_source():
             "script_excerpt": (script or pitch)[:4600],
             "runtime_min": runtime_min,
             "analytics": ui_ctx,
+            "latest_race": latest_race,
         })
 
     if roughcut_id:
@@ -5155,7 +5179,7 @@ def api_title_lab_preview_prompt():
 
 @app.route("/api/title-lab/race", methods=["POST"])
 def api_title_lab_race():
-    """Race Claude, Gemini/Neon, and ChatGPT/OpenAI in parallel on the exact same analytics-backed brief."""
+    """Race Claude, Gemini/Neon, and ChatGPT/OpenAI in parallel (async streaming by default so WKWebView never times out)."""
     data = request.json or {}
     topic = (data.get("topic") or "").strip()
     ticker = (data.get("ticker") or "").strip()
@@ -5166,12 +5190,13 @@ def api_title_lab_race():
     runtime_min = float(data.get("runtime_min") or 0.0)
     contenders = data.get("contenders") or ["claude", "gemini", "openai"]
     count = int(data.get("count") or 5)
+    run_sync = bool(data.get("sync", False))
 
     if not topic and not ticker and not script_excerpt and not hook_excerpt:
         return jsonify({"error": "Select a recent video or enter a topic/ticker to start a Title Race."}), 400
 
     try:
-        res = tlab.run_title_race(
+        prep = tlab.prepare_title_race(
             topic=topic or ticker,
             ticker=ticker,
             script_excerpt=script_excerpt,
@@ -5182,23 +5207,54 @@ def api_title_lab_race():
             runtime_min=runtime_min,
         )
     except Exception as e:
-        log.error("Title Lab race failed: %s", e)
+        log.error("Title Lab race init failed: %s", e)
         return jsonify({"error": str(e)}), 500
 
     race_id = f"tr_{uuid.uuid4().hex[:10]}"
+    init_race = prep["initial_race"]
+
     with with_db() as conn:
         conn.execute(
             "INSERT INTO title_races (id, project_id, ticker, topic, result_json) VALUES (?, ?, ?, ?, ?)",
-            (race_id, project_id, res["ticker"], res["topic"], json.dumps(res)),
+            (race_id, project_id, init_race["ticker"], init_race["topic"], json.dumps(init_race)),
         )
         conn.commit()
         leaderboard = _title_lab_leaderboard(conn)
         recent = _title_lab_recent_races(conn, limit=14)
 
+    def _save_snapshot(snapshot):
+        with with_db() as conn:
+            conn.execute(
+                "UPDATE title_races SET result_json = ? WHERE id = ?",
+                (json.dumps(snapshot), race_id),
+            )
+            conn.commit()
+
+    if run_sync:
+        res = tlab.execute_title_race_prepared(prep, on_update=_save_snapshot)
+        return jsonify({
+            "ok": True,
+            "race_id": race_id,
+            "race": res,
+            "running": False,
+            "leaderboard": leaderboard,
+            "recent_races": recent,
+        })
+
+    def _worker():
+        try:
+            tlab.execute_title_race_prepared(prep, on_update=_save_snapshot)
+        except Exception as e:
+            log.error("Title Lab background race %s failed: %s", race_id, e)
+            failed = {**init_race, "running": False, "error": str(e)[:240]}
+            _save_snapshot(failed)
+
+    threading.Thread(target=_worker, daemon=True).start()
     return jsonify({
         "ok": True,
         "race_id": race_id,
-        "race": res,
+        "race": init_race,
+        "running": True,
         "leaderboard": leaderboard,
         "recent_races": recent,
     })
@@ -5208,19 +5264,25 @@ def api_title_lab_race():
 def api_title_lab_get_race(race_id):
     with with_db() as conn:
         row = row_to_dict(conn.execute("SELECT * FROM title_races WHERE id = ?", (race_id,)).fetchone())
+        leaderboard = _title_lab_leaderboard(conn)
+        recent = _title_lab_recent_races(conn, limit=14)
     if not row:
         return jsonify({"error": "Race not found"}), 404
     res = json.loads(row.get("result_json") or "{}")
     syn = json.loads(row.get("synthesis_json") or "{}")
+    running = bool(res.get("running")) or any(c.get("status") == "running" for c in (res.get("contenders") or []))
     return jsonify({
         "ok": True,
         "race_id": row["id"],
         "project_id": row.get("project_id") or "",
         "race": res,
+        "running": running,
         "synthesis": syn if syn.get("winners") else None,
         "winner_contender": row.get("winner_contender") or "",
         "winner_title": row.get("winner_title") or "",
         "winner_hook": row.get("winner_hook") or "",
+        "leaderboard": leaderboard,
+        "recent_races": recent,
     })
 
 
