@@ -104,6 +104,57 @@ _AGY_CUT_SCHEMA = {
     "required": ["cuts", "review"],
 }
 
+_SURVIVING_REPEAT_AUDIT_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "findings": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "earlier_uids": {"type": "array", "items": {"type": "integer"}},
+                    "kept_uids": {"type": "array", "items": {"type": "integer"}},
+                    "confidence": {"type": "string", "enum": ["high", "possible"]},
+                    "kind": {"type": "string"},
+                    "reason": {"type": "string"},
+                },
+                "required": ["earlier_uids", "kept_uids", "confidence", "reason"],
+            },
+        }
+    },
+    "required": ["findings"],
+}
+
+_SURVIVING_REPEAT_AUDIT_PROMPT = """You are a senior YouTube rough-cut editor doing a FINAL REPETITION AUDIT on the surviving kept lines of a talking-head finance/investing video before export to DaVinci Resolve.
+
+Every line below is CURRENTLY KEPT in the timeline:
+[UID] (mm:ss | dur | gap_before) Spoken text
+
+Your SINGLE mission: find EVERY leftover repetition, retake, or redo that slipped past the first rough-cut pass so the creator doesn't have to hunt for them manually in DaVinci Resolve.
+
+SPECIFIC PATTERNS TO CATCH (even across multiple lines or longer pauses!):
+1. MULTI-SENTENCE / PARAGRAPH REDOS: The speaker delivers 2-4 consecutive lines, pauses or resets, and re-delivers the same multi-sentence thought more cleanly (e.g. earlier_uids=[41,42,43], kept_uids=[45,46,47]).
+2. BRIDGED RETAKES: The speaker says a point, utters a short meta-comment or false transition ("Wait, hold on.", "Let me rephrase that.", "Sorry.", "Actually no..."), and redoes the point. Include BOTH the earlier attempt AND the bridge/meta-comment in earlier_uids!
+3. LONG-PAUSE RETAKES: The speaker pauses 10-45 seconds to check slides/notes, then repeats the same point cleanly.
+4. UNEQUAL-LENGTH / PARAPHRASED RETAKES: Take 1 is a rough/shorter or differently worded version of Take 2 (or Take 1 trails off weakly and Take 2 nails the exact same point).
+5. REDUNDANT RESTATED POINTS (within ~90 seconds): The speaker accidentally says the exact same takeaway twice in nearby lines so a viewer would think "didn't he just say that?"
+
+STRICT PROTECTIONS (DO NOT FLAG!):
+- NEVER flag numbered lists or multi-part enumerations ("Number one is earnings..." followed by "And number two is the multiple...").
+- NEVER flag contrasts ("On one hand..." / "On the other hand...") or rhetorical progressions ("Not in 5 years. Probably not in 10 years.").
+- NEVER flag a valid intro hook/preview just because the topic is covered deeply 2+ minutes later in the body, or a genuine outro recap at the very end.
+- NEVER flag a follow-up sentence that adds meaningful NEW numbers, proof, or a new angle.
+
+CONFIDENCE TIERS:
+- "high": Clearly an accidental retake, stumble redo, bridged retake, or multi-sentence restart — definitely should be cut from the final video.
+- "possible": Borderline paraphrased repetition where the two takes make a very similar point nearby and the creator might want to cut the weaker/earlier one in 1 click (safe review item — kept by default unless the creator clicks Cut).
+
+RULES FOR UIDs:
+- `earlier_uids` MUST all appear chronologically before `kept_uids` and MUST NOT overlap.
+- Use ONLY exact integer UIDs from the transcript below.
+- Return JSON ONLY: {"findings": [{"earlier_uids": [...], "kept_uids": [...], "confidence": "high"|"possible", "kind": "retake"|"multi_sentence_redo"|"bridged_retake"|"paraphrased_repeat", "reason": "brief explanation"}]}
+- If the cut is already 100% repetition-free, return {"findings": []}."""
+
 _TAKE_VERIFY_SCHEMA = {
     "type": "object",
     "properties": {
@@ -168,7 +219,7 @@ def _parse_json(text: str) -> dict:
             return {"cuts": [], "review": []}
 
 
-def _http_post_json(url: str, payload: dict, headers: dict, timeout: int = 60) -> dict:
+def _http_post_json(url: str, payload: dict, headers: dict, timeout: int = 95) -> dict:
     body = json.dumps(payload).encode("utf-8")
     req = urllib.request.Request(url, data=body, headers={"Content-Type": "application/json", **headers}, method="POST")
     with urllib.request.urlopen(req, timeout=timeout) as resp:
@@ -232,7 +283,7 @@ def _call_anthropic(user_msg: str, api_key: str, model: str) -> str:
         "https://api.anthropic.com/v1/messages",
         {
             "model": model,
-            "max_tokens": 2048,
+            "max_tokens": 4096,
             "temperature": 0.0,
             "system": SYSTEM_PROMPT,
             "messages": [{"role": "user", "content": user_msg}],
@@ -307,24 +358,41 @@ def _call_provider_custom(
         )
         return data["choices"][0]["message"]["content"]
     if prov == "gemini":
-        url = f"https://generativelanguage.googleapis.com/v1beta/models/{mdl}:generateContent?key={api_key.strip()}"
-        data = _http_post_json(
-            url,
-            {
-                "systemInstruction": {"parts": [{"text": system_prompt}]},
-                "contents": [{"role": "user", "parts": [{"text": user_msg}]}],
-                "generationConfig": {"temperature": 0.0, "responseMimeType": "application/json"},
-            },
-            headers={},
-        )
-        parts = data["candidates"][0]["content"]["parts"]
-        return "".join(p.get("text", "") for p in parts)
+        legacy_map = {
+            "gemini-2.5-flash": "gemini-3.5-flash",
+            "gemini-2.5-pro": "gemini-pro-latest",
+            "gemini-2.5-flash-lite": "gemini-3.5-flash-lite",
+        }
+        first = legacy_map.get(mdl, mdl or "gemini-3.5-flash")
+        chain = []
+        for m in (first, "gemini-3.5-flash", "gemini-flash-latest", "gemini-3.5-flash-lite"):
+            if m and m not in chain:
+                chain.append(m)
+        last_exc = None
+        for g_mdl in chain:
+            url = f"https://generativelanguage.googleapis.com/v1beta/models/{g_mdl}:generateContent?key={api_key.strip()}"
+            try:
+                data = _http_post_json(
+                    url,
+                    {
+                        "systemInstruction": {"parts": [{"text": system_prompt}]},
+                        "contents": [{"role": "user", "parts": [{"text": user_msg}]}],
+                        "generationConfig": {"temperature": 0.0, "responseMimeType": "application/json"},
+                    },
+                    headers={},
+                )
+                parts = data["candidates"][0]["content"]["parts"]
+                return "".join(p.get("text", "") for p in parts)
+            except Exception as e:
+                last_exc = e
+                continue
+        raise last_exc or RuntimeError("Gemini custom request failed")
     if prov == "anthropic":
         data = _http_post_json(
             "https://api.anthropic.com/v1/messages",
             {
                 "model": mdl,
-                "max_tokens": 2048,
+                "max_tokens": 4096,
                 "temperature": 0.0,
                 "system": system_prompt,
                 "messages": [{"role": "user", "content": user_msg}],
@@ -518,14 +586,194 @@ def verify_take_clusters_with_ai(
         return False, f"take-verify fallback ({str(e)[:60]})"
 
 
+def _fmt_mmss(sec: float) -> str:
+    s = max(0, int(round(sec)))
+    return f"{s // 60:02d}:{s % 60:02d}"
+
+
+def audit_surviving_repetitions_with_ai(
+    units: list[dict],
+    script_text: str = "",
+    provider: str = "",
+    api_key: str = "",
+    model: str = "",
+    progress_cb: Optional[Callable[[float, str], None]] = None,
+) -> tuple[bool, list[dict], str]:
+    """Pass 2 — Whole-Video Surviving-Cut Repetition Hunter.
+
+    Reads ONLY the surviving kept transcript from top to bottom (1 single call for videos up to 260 kept lines)
+    alongside the attached script, catching multi-sentence redos, bridged retakes, long-pause retakes, and
+    paraphrased duplicates that slipped past Pass 1.
+
+    - `high` confidence findings -> auto-cut earlier_uids AND return cluster spec for Take Selector.
+    - `possible` confidence findings -> keep earlier_uids=True (zero false cuts!) AND return a
+      `Possible Repeat` review cluster spec so the creator can nuke real repeats in 1 click before Resolve.
+
+    Returns (units_changed, ai_repeat_clusters, note).
+    """
+    import cc_roughcut as rc
+
+    prov = (provider or "").strip().lower()
+    if prov in ("", "off"):
+        if _agy_available():
+            prov = "agy"
+        else:
+            return False, [], "repeat-audit skipped (no AI provider)"
+    if prov in ("gemini", "openai", "anthropic") and not (api_key or "").strip():
+        if _agy_available():
+            prov = "agy"
+        else:
+            return False, [], "repeat-audit skipped (no API key)"
+    if prov not in ("agy", "gemini", "openai", "anthropic", "mlx"):
+        return False, [], "repeat-audit skipped"
+
+    kept = [u for u in units if u.get("keep")]
+    if len(kept) < 4:
+        return False, [], "repeat-audit skipped (too short)"
+
+    uid_map = {int(u["uid"]): u for u in units}
+    kept_idx_by_uid = {int(u["uid"]): idx for idx, u in enumerate(kept)}
+
+    # Build clean whole-video windows (260 kept units = ~25-35 min video in 1 single call!)
+    win_size = 90 if prov == "mlx" else 260
+    overlap = 20
+    windows: list[tuple[int, int]] = []
+    if len(kept) <= win_size:
+        windows.append((0, len(kept)))
+    else:
+        cur = 0
+        while cur < len(kept):
+            nxt = min(len(kept), cur + win_size)
+            windows.append((cur, nxt))
+            if nxt >= len(kept):
+                break
+            cur = max(cur + 1, nxt - overlap)
+
+    script_snippet = (script_text or "").strip()
+    if len(script_snippet) > 12000:
+        script_snippet = script_snippet[:12000] + "\n... [script truncated]"
+
+    raw_findings: list[dict] = []
+    try:
+        for wi, (s_i, e_i) in enumerate(windows):
+            if progress_cb:
+                progress_cb(
+                    round(96.5 + (wi / max(1, len(windows))) * 2.5, 1),
+                    f"Hunting surviving repetitions ({wi + 1}/{len(windows)} · {prov})…",
+                )
+            lines = []
+            for k in range(s_i, e_i):
+                u = kept[k]
+                dur = max(0.0, float(u["end"]) - float(u["start"]))
+                gap_before = max(0.0, float(u["start"]) - float(kept[k - 1]["end"])) if k > 0 else 0.0
+                lines.append(
+                    f"[{u['uid']}] ({_fmt_mmss(float(u['start']))} | {dur:.1f}s | gap_before={gap_before:.1f}s) {u['text']}"
+                )
+            parts = []
+            if script_snippet:
+                parts.append(f"REFERENCE SCRIPT (intended structure — if two nearby blocks cover the same script point, the earlier one is likely a retake):\n{script_snippet}\n")
+            parts.append(f"SURVIVING KEPT TRANSCRIPT ({e_i - s_i} lines):\n" + "\n".join(lines))
+            user_msg = "\n".join(parts)
+
+            raw = _call_provider_custom(
+                prov,
+                _SURVIVING_REPEAT_AUDIT_PROMPT,
+                user_msg,
+                api_key=api_key,
+                model=model,
+                schema=_SURVIVING_REPEAT_AUDIT_SCHEMA,
+            )
+            parsed = _parse_json(raw)
+            for f in (parsed.get("findings") or []):
+                if isinstance(f, dict):
+                    raw_findings.append(f)
+    except Exception as e:
+        return False, [], f"repeat-audit fallback ({str(e)[:60]})"
+
+    # Validate, deduplicate, and enforce safety rails
+    seen_earlier: set[int] = set()
+    validated: list[dict] = []
+    max_high_cut_units = max(4, int(len(kept) * 0.35))
+    high_cut_count = 0
+
+    for f in raw_findings:
+        try:
+            e_uids = sorted({int(x) for x in (f.get("earlier_uids") or []) if int(x) in kept_idx_by_uid})
+            k_uids = sorted({int(x) for x in (f.get("kept_uids") or []) if int(x) in kept_idx_by_uid})
+        except Exception:
+            continue
+        if not e_uids or not k_uids:
+            continue
+        if set(e_uids) & set(k_uids):
+            continue
+        if max(e_uids) >= min(k_uids):
+            continue
+        if any(uid in seen_earlier for uid in e_uids):
+            continue
+
+        e_units = [uid_map[u] for u in e_uids]
+        k_units = [uid_map[u] for u in k_uids]
+        span_gap = max(0.0, float(k_units[0]["start"]) - float(e_units[-1]["end"]))
+        # Guard against flagging a legitimate intro preview vs deep-dive body >120s apart
+        if span_gap > 120.0:
+            continue
+
+        e_txt = " ".join(u["text"] for u in e_units).strip()
+        k_txt = " ".join(u["text"] for u in k_units).strip()
+        if rc._is_sequential_continuation(e_txt, k_txt, span_gap):
+            continue
+
+        conf = str(f.get("confidence") or "possible").strip().lower()
+        if conf not in ("high", "possible"):
+            conf = "possible"
+        kind = str(f.get("kind") or "retake").strip().lower()
+        reason = str(f.get("reason") or "Repeated point detected").strip()[:140]
+
+        if conf == "high":
+            if high_cut_count + len(e_uids) > max_high_cut_units:
+                conf = "possible"
+            else:
+                high_cut_count += len(e_uids)
+
+        for uid in e_uids:
+            seen_earlier.add(uid)
+        validated.append({
+            "earlier_uids": e_uids,
+            "kept_uids": k_uids,
+            "confidence": conf,
+            "kind": kind,
+            "reason": reason,
+        })
+
+    changed = False
+    n_high = 0
+    n_possible = 0
+    for item in validated:
+        if item["confidence"] == "high":
+            n_high += 1
+            for uid in item["earlier_uids"]:
+                u = uid_map.get(uid)
+                if u and u.get("keep"):
+                    u["keep"] = False
+                    u["auto_keep"] = False
+                    u["cut_category"] = "retake"
+                    u["cut_reason"] = f"AI repeat audit ({item['reason']})"
+                    changed = True
+        else:
+            n_possible += 1
+
+    return changed, validated, f"repeat-audit:{prov} (high_cut={n_high}, possible={n_possible})"
+
+
 def refine_cuts_with_llm(
     units: list[dict],
     provider: str,
     api_key: str = "",
     model: str = "",
     progress_cb: Optional[Callable[[float, str], None]] = None,
+    script_text: str = "",
 ) -> tuple[list[dict], str]:
-    """Run an LLM Editorial Cut Pass over all transcript units in overlapping windows.
+    """Run an LLM Editorial Cut Pass over all transcript units (whole-video for cloud models + script context).
 
     Returns (updated_units, engine_label). Raises only if caller wants strict mode;
     on error, gracefully leaves units untouched and returns heuristic fallback label.
@@ -541,17 +789,32 @@ def refine_cuts_with_llm(
     if n == 0:
         return units, f"llm:{prov}"
 
-    # Window 0 is wider (70 units) so 2-3 pass intros stay inside one window!
+    # Cloud models (Gemini/Claude/OpenAI/AGY) handle entire 20-25 min videos in 1 single pass (up to 240 units),
+    # eliminating 52-unit boundary blind spots! Local 7B MLX keeps tighter 52-unit windows.
     windows: list[tuple[int, int]] = []
-    if n <= 75:
-        windows.append((0, n))
+    if prov == "mlx":
+        if n <= 75:
+            windows.append((0, n))
+        else:
+            windows.append((0, 70))
+            cur = 70
+            while cur < n:
+                nxt = min(n, cur + 52)
+                windows.append((cur, nxt))
+                cur = nxt
     else:
-        windows.append((0, 70))
-        cur = 70
-        while cur < n:
-            nxt = min(n, cur + 52)
-            windows.append((cur, nxt))
-            cur = nxt
+        if n <= 240:
+            windows.append((0, n))
+        else:
+            cur = 0
+            while cur < n:
+                nxt = min(n, cur + 180)
+                windows.append((cur, nxt))
+                cur = nxt
+
+    script_snippet = (script_text or "").strip()
+    if len(script_snippet) > 14000:
+        script_snippet = script_snippet[:14000] + "\n... [script truncated]"
 
     all_cuts: dict[int, dict] = {}
     all_reviews: dict[int, str] = {}
@@ -564,10 +827,17 @@ def refine_cuts_with_llm(
                 progress_cb(pct, f"AI editorial review ({wi + 1}/{len(windows)} · {prov})…")
             s_uid = units[s_idx]["uid"]
             e_uid = units[e_idx - 1]["uid"]
-            body = _format_window(units, s_idx, e_idx, ctx_before=10, ctx_after=12)
+            ctx_n = 10 if prov == "mlx" else 22
+            body = _format_window(units, s_idx, e_idx, ctx_before=ctx_n, ctx_after=ctx_n)
+            script_hdr = (
+                f"REFERENCE SCRIPT (use to recognize multi-sentence retakes / repeated passes of the same section; "
+                f"still KEEP good off-script commentary):\n{script_snippet}\n\n"
+                if script_snippet else ""
+            )
             user_msg = (
                 f"TARGET RANGE to evaluate: UIDs [{s_uid}] through [{e_uid}].\n"
                 f"Lines marked [CTX-PREV] or [CTX-NEXT] are surrounding context only — do NOT output cuts for them.\n\n"
+                f"{script_hdr}"
                 f"TRANSCRIPT:\n{body}"
             )
             if prov == "agy":

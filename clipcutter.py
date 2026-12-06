@@ -2059,8 +2059,9 @@ def roughcut_process(job_id: str):
                 provider=llm_prov,
                 api_key=cfg.get("llm_editor_api_key") or "",
                 model=cfg.get("llm_editor_model") or "",
+                script_text=script_text,
                 progress_cb=lambda pct, msg: _roughcut_update(
-                    job_id, progress=round(91.0 + 0.07 * pct, 1), status_message=msg
+                    job_id, progress=round(91.0 + 0.05 * pct, 1), status_message=msg
                 ),
             )
             analysis["cut_engine"] = ed_engine
@@ -2112,8 +2113,9 @@ def roughcut_process(job_id: str):
             min_silence_ms=int(settings["min_silence_ms"]),
         )
 
-        # Fast 1-shot AI Take Verifier: vetoes false-positive continuations ("Number one..." + "Number two...")
-        # and catches missed paraphrased off-script retakes! Runs automatically via agy/configured LLM unless disabled.
+        # Fast 1-shot AI Take Verifier + Pass 2 Whole-Video Surviving-Cut Repetition Hunter:
+        # 1) Vetoes false-positive continuations ("Number one..." + "Number two...")
+        # 2) Audits the entire surviving kept cut (+ script) for missed multi-sentence, bridged, & paraphrased repeats!
         if cfg.get("smart_take_verify", True):
             changed_v, v_note = llm_ed.verify_take_clusters_with_ai(
                 analysis["units"],
@@ -2123,7 +2125,17 @@ def roughcut_process(job_id: str):
                 model=cfg.get("llm_editor_model") or "",
                 progress_cb=lambda pct, msg: _roughcut_update(job_id, progress=pct, status_message=msg),
             )
-            if changed_v:
+            changed_r, ai_repeat_clusters, r_note = llm_ed.audit_surviving_repetitions_with_ai(
+                analysis["units"],
+                script_text=script_text,
+                provider=llm_prov,
+                api_key=cfg.get("llm_editor_api_key") or "",
+                model=cfg.get("llm_editor_model") or "",
+                progress_cb=lambda pct, msg: _roughcut_update(job_id, progress=pct, status_message=msg),
+            )
+            if ai_repeat_clusters:
+                analysis["ai_repeat_clusters"] = ai_repeat_clusters
+            if changed_v or changed_r or ai_repeat_clusters:
                 timeline = rc.build_timeline(
                     analysis["units"],
                     audio_info["db"],
@@ -2143,8 +2155,11 @@ def roughcut_process(job_id: str):
                     analysis,
                     info["duration"],
                     min_silence_ms=int(settings["min_silence_ms"]),
+                    ai_repeat_clusters=ai_repeat_clusters,
                 )
-                analysis["cut_engine"] = f"{analysis.get('cut_engine', 'heuristic-v4')} + {v_note}"
+                notes = [n for n in (v_note if changed_v else "", r_note if (changed_r or ai_repeat_clusters) else "") if n]
+                if notes:
+                    analysis["cut_engine"] = f"{analysis.get('cut_engine', 'heuristic-v4')} + {' + '.join(notes)}"
                 backend_used = f"{backend_used} + take-ai"
 
         _roughcut_update(
@@ -3455,7 +3470,8 @@ def api_roughcut_reanalyze(job_id):
             "text": " ".join(u["text"] for u in us),
         })
 
-    analysis = rc.analyze_roughcut(chunks, audio_info, script_text=job.get("script_text") or "")
+    job_script_text = job.get("script_text") or ""
+    analysis = rc.analyze_roughcut(chunks, audio_info, script_text=job_script_text)
     cfg = load_config()
     llm_prov = (cfg.get("llm_editor_provider") or "off").strip().lower()
     if llm_prov != "off":
@@ -3464,6 +3480,7 @@ def api_roughcut_reanalyze(job_id):
             provider=llm_prov,
             api_key=cfg.get("llm_editor_api_key") or "",
             model=cfg.get("llm_editor_model") or "",
+            script_text=job_script_text,
         )
         analysis["cut_engine"] = ed_engine
     else:
@@ -3515,7 +3532,16 @@ def api_roughcut_reanalyze(job_id):
             api_key=cfg.get("llm_editor_api_key") or "",
             model=cfg.get("llm_editor_model") or "",
         )
-        if changed_v:
+        changed_r, ai_repeat_clusters, r_note = llm_ed.audit_surviving_repetitions_with_ai(
+            analysis["units"],
+            script_text=job_script_text,
+            provider=llm_prov,
+            api_key=cfg.get("llm_editor_api_key") or "",
+            model=cfg.get("llm_editor_model") or "",
+        )
+        if ai_repeat_clusters:
+            analysis["ai_repeat_clusters"] = ai_repeat_clusters
+        if changed_v or changed_r or ai_repeat_clusters:
             timeline = rc.build_timeline(
                 analysis["units"],
                 audio_info["db"],
@@ -3535,8 +3561,11 @@ def api_roughcut_reanalyze(job_id):
                 analysis,
                 float(video_info.get("duration") or 0.0),
                 min_silence_ms=int(settings["min_silence_ms"]),
+                ai_repeat_clusters=ai_repeat_clusters,
             )
-            analysis["cut_engine"] = f"{analysis.get('cut_engine', 'heuristic-v4')} + {v_note}"
+            notes = [n for n in (v_note if changed_v else "", r_note if (changed_r or ai_repeat_clusters) else "") if n]
+            if notes:
+                analysis["cut_engine"] = f"{analysis.get('cut_engine', 'heuristic-v4')} + {' + '.join(notes)}"
 
     _roughcut_update(
         job_id,

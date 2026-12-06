@@ -826,6 +826,114 @@ class TestTitleLabArena(unittest.TestCase):
                     client.delete(f"/api/roughcut/jobs/{job2}")
                 client.delete(f"/api/producer/projects/{pid2}")
 
+    def test_intra_unit_split_and_surviving_repeat_audit(self):
+        """Verify intra-unit restart splitting, Pass 2 Surviving-Cut Repetition Hunter (high + possible), and Take Selector surfacing."""
+        from unittest.mock import patch
+        import numpy as np
+        import cc_llm_editor as llm_ed
+        import cc_roughcut as rc
+
+        # 1. Intra-unit 2-word restart with 0.16s micro-pause MUST split into 2 units
+        words_restart = [
+            {"word": "Nvidia's", "start": 1.00, "end": 1.30},
+            {"word": "margins", "start": 1.32, "end": 1.65},
+            {"word": "were", "start": 1.67, "end": 1.85},
+            {"word": "Nvidia's", "start": 2.02, "end": 2.35},  # 0.17s micro-pause + repeated 2-word content start
+            {"word": "margins", "start": 2.37, "end": 2.70},
+            {"word": "jumped", "start": 2.72, "end": 3.05},
+            {"word": "to", "start": 3.07, "end": 3.20},
+            {"word": "75%", "start": 3.22, "end": 3.60},
+        ]
+        # Legitimate idiom ("year over year") MUST NOT be split
+        words_idiom = [
+            {"word": "Revenue", "start": 5.00, "end": 5.30},
+            {"word": "grew", "start": 5.32, "end": 5.55},
+            {"word": "year", "start": 5.57, "end": 5.80},
+            {"word": "over", "start": 5.82, "end": 6.00},
+            {"word": "year", "start": 6.16, "end": 6.40},
+            {"word": "rapidly.", "start": 6.42, "end": 6.80},
+        ]
+        db = np.full(1000, -20.0, dtype=np.float32)
+        built = rc._build_units(
+            [{"id": 0, "words": words_restart}, {"id": 1, "words": words_idiom}],
+            db,
+            speech_lvl=-18.0,
+        )
+        texts = [u["text"] for u in built]
+        self.assertEqual(len(built), 3, f"Expected 3 units (2 split restart + 1 unsplit idiom), got: {texts}")
+        self.assertEqual(texts[0], "Nvidia's margins were")
+        self.assertTrue(texts[1].startswith("Nvidia's margins jumped"))
+        self.assertIn("year over year", texts[2])
+
+        # 2. Pass 2 Surviving-Cut Repetition Hunter: high-confidence multi-sentence redo + possible repeat + list guard
+        units = [
+            {"uid": 0, "chunk_id": 0, "start": 0.0, "end": 3.0, "text": "Today we are breaking down Nebius Group.", "keep": True, "auto_keep": True, "cut_category": "", "cut_reason": "", "words": []},
+            {"uid": 1, "chunk_id": 1, "start": 4.0, "end": 7.0, "text": "Their GPU cluster capacity is scaling rapidly.", "keep": True, "auto_keep": True, "cut_category": "", "cut_reason": "", "words": []},
+            {"uid": 2, "chunk_id": 2, "start": 7.3, "end": 10.0, "text": "Wait hold on let me say that better.", "keep": True, "auto_keep": True, "cut_category": "", "cut_reason": "", "words": []},
+            {"uid": 3, "chunk_id": 3, "start": 11.2, "end": 15.0, "text": "Nebius is scaling GPU cluster capacity faster than almost anyone.", "keep": True, "auto_keep": True, "cut_category": "", "cut_reason": "", "words": []},
+            {"uid": 4, "chunk_id": 4, "start": 18.0, "end": 21.0, "text": "Valuation still looks cheap relative to forward backlog.", "keep": True, "auto_keep": True, "cut_category": "", "cut_reason": "", "words": []},
+            {"uid": 5, "chunk_id": 5, "start": 25.0, "end": 28.5, "text": "When you compare the stock price to contracted backlog it trades at a discount.", "keep": True, "auto_keep": True, "cut_category": "", "cut_reason": "", "words": []},
+            {"uid": 6, "chunk_id": 6, "start": 32.0, "end": 35.0, "text": "Number one is the earnings growth.", "keep": True, "auto_keep": True, "cut_category": "", "cut_reason": "", "words": []},
+            {"uid": 7, "chunk_id": 7, "start": 35.5, "end": 38.5, "text": "And number two is the multiple investors pay.", "keep": True, "auto_keep": True, "cut_category": "", "cut_reason": "", "words": []},
+        ]
+        mock_json = json.dumps({
+            "findings": [
+                {
+                    "earlier_uids": [1, 2],
+                    "kept_uids": [3],
+                    "confidence": "high",
+                    "kind": "bridged_retake",
+                    "reason": "Redid GPU capacity line after verbal reset 'Wait hold on'",
+                },
+                {
+                    "earlier_uids": [4],
+                    "kept_uids": [5],
+                    "confidence": "possible",
+                    "kind": "paraphrased_repeat",
+                    "reason": "Restates the same cheap-vs-backlog point 4s later",
+                },
+                {
+                    "earlier_uids": [6],
+                    "kept_uids": [7],
+                    "confidence": "high",
+                    "kind": "retake",
+                    "reason": "Should be blocked by sequential continuation guard",
+                },
+            ]
+        })
+        with patch.object(llm_ed, "_call_provider_custom", return_value=mock_json):
+            changed, clusters, note = llm_ed.audit_surviving_repetitions_with_ai(
+                units,
+                script_text="Nebius GPU scaling and backlog valuation.",
+                provider="gemini",
+                api_key="dummy-key",
+            )
+        self.assertTrue(changed)
+        # Bridged retake [1, 2] MUST be cut
+        self.assertFalse(units[1]["keep"])
+        self.assertFalse(units[2]["keep"])
+        self.assertTrue(units[3]["keep"])
+        # Possible repeat [4] MUST remain kept=True (safe review!)
+        self.assertTrue(units[4]["keep"])
+        self.assertTrue(units[5]["keep"])
+        # Numbered list [6] & [7] MUST be protected (both kept=True!)
+        self.assertTrue(units[6]["keep"])
+        self.assertTrue(units[7]["keep"])
+        self.assertEqual(len(clusters), 2)
+
+        # 3. Pre-Vet Take Selector surfaces BOTH high-confidence catch & safe Possible Repeat card
+        pv = rc.extract_prevet_data(
+            units,
+            np.full(4000, -25.0, dtype=np.float32),
+            {"energy_thresh_db": -40.0, "ai_repeat_clusters": clusters},
+            duration=40.0,
+            ai_repeat_clusters=clusters,
+        )
+        self.assertEqual(pv["possible_repeat_count"], 1)
+        poss = [c for c in pv["take_clusters"] if c.get("ai_confidence") == "possible"]
+        self.assertEqual(len(poss), 1)
+        self.assertTrue(all(t["checked"] for t in poss[0]["takes"]))
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

@@ -782,7 +782,83 @@ def _build_units(chunks: list[dict], db: np.ndarray, speech_lvl: float) -> list[
                 "halluc": is_halluc,
             })
 
-    # Split cross-unit tail restarts & intra-unit restarts
+    # Split cross-unit tail restarts & intra-unit false starts (exact, fuzzy 2-word + micro-pause, or restart cues)
+    _IDIOM_BRIDGE = {"over", "by", "after", "and", "or", "to", "for", "versus", "vs", "than", "of"}
+    _RESTART_CUES = {"wait", "sorry", "scratch", "redo"}
+
+    def _find_intra_split(ws_in: list[dict], flat_in: list[tuple[int, str]]) -> int | None:
+        if len(flat_in) < 5:
+            return None
+        # 1. Exact or fuzzy 3-token repeat inside the same Whisper unit
+        for k in range(len(flat_in) - 3):
+            for j in range(k + 2, min(len(flat_in) - 2, k + 18)):
+                if (
+                    _tok_sim(flat_in[k][1], flat_in[j][1]) >= 0.85
+                    and _tok_sim(flat_in[k + 1][1], flat_in[j + 1][1]) >= 0.85
+                    and _tok_sim(flat_in[k + 2][1], flat_in[j + 2][1]) >= 0.85
+                ):
+                    wi = flat_in[j][0]
+                    if wi > 0 and not ws_in[wi - 1]["word"].strip().endswith(","):
+                        return wi
+
+        # 2. 2-token repeat (with >=1 content word) accompanied by a micro-pause (>=0.12s), dash, or restart cue
+        for k in range(len(flat_in) - 2):
+            for j in range(k + 2, min(len(flat_in) - 1, k + 14)):
+                if (
+                    _tok_sim(flat_in[k][1], flat_in[j][1]) >= 0.85
+                    and _tok_sim(flat_in[k + 1][1], flat_in[j + 1][1]) >= 0.85
+                ):
+                    # Guard against idioms ("year over year", "more and more", "quarter to quarter")
+                    if j == k + 2 and flat_in[k + 1][1] in _IDIOM_BRIDGE:
+                        continue
+                    has_content = (
+                        (flat_in[k][1] not in STOPWORDS and len(flat_in[k][1]) >= 3)
+                        or (flat_in[k + 1][1] not in STOPWORDS and len(flat_in[k + 1][1]) >= 3)
+                    )
+                    if not has_content:
+                        continue
+                    wi = flat_in[j][0]
+                    if wi < 2 or wi >= len(ws_in):
+                        continue
+                    prev_w = ws_in[wi - 1]
+                    prev_txt = prev_w["word"].strip()
+                    if prev_txt.endswith(","):
+                        continue
+                    micro_gap = float(ws_in[wi]["start"]) - float(prev_w["end"])
+                    has_dash = prev_txt.endswith(("-", "–", "—", "...", "…"))
+                    between_toks = {t for _, t in flat_in[k + 1:j]}
+                    has_cue = bool(between_toks & _RESTART_CUES)
+                    if micro_gap >= 0.12 or has_dash or has_cue:
+                        return wi
+
+        # 3. Explicit mid-unit self-correction ("... wait, ..." / "... sorry, ..." + micro-pause >=0.15s)
+        for idx_f in range(2, len(flat_in) - 2):
+            wi, tk = flat_in[idx_f]
+            if tk in _RESTART_CUES and 2 <= wi < len(ws_in) - 2:
+                gap_before = float(ws_in[wi]["start"]) - float(ws_in[wi - 1]["end"])
+                gap_after = float(ws_in[wi + 1]["start"]) - float(ws_in[wi]["end"])
+                if gap_before >= 0.14 or gap_after >= 0.14:
+                    return wi + 1
+        return None
+
+    def _make_sub_unit(chunk_id: int, part_ws: list[dict], uid_val: int) -> dict | None:
+        txt = " ".join(w["word"].strip() for w in part_ws).strip()
+        toks = normalize_text(txt)
+        if not toks:
+            return None
+        return {
+            "uid": uid_val,
+            "chunk_id": chunk_id,
+            "start": round(float(part_ws[0]["start"]), 3),
+            "end": round(float(part_ws[-1]["end"]), 3),
+            "text": txt,
+            "tokens": toks,
+            "content": [x for x in toks if x not in STOPWORDS],
+            "words": part_ws,
+            "cutoff": (txt.endswith("-") or txt.endswith(" -")) and not re.search(r"[a-z]{3,}-$", txt.lower()),
+            "halluc": False,
+        }
+
     refined = []
     for idx, u in enumerate(units):
         ws = u["words"]
@@ -809,38 +885,22 @@ def _build_units(chunks: list[dict], db: np.ndarray, speech_lvl: float) -> list[
                     if split_w_idx is not None:
                         break
 
-        if split_w_idx is None and len(flat) >= 5:
-            for k in range(len(flat) - 3):
-                for j in range(k + 2, min(len(flat) - 1, k + 16)):
-                    if (
-                        j + 2 < len(flat)
-                        and flat[k][1] == flat[j][1]
-                        and flat[k + 1][1] == flat[j + 1][1]
-                        and flat[k + 2][1] == flat[j + 2][1]
-                    ):
-                        if flat[j][0] > 0 and not ws[flat[j][0] - 1]["word"].strip().endswith(","):
-                            split_w_idx = flat[j][0]
-                            break
-                if split_w_idx is not None:
-                    break
+        if split_w_idx is None:
+            split_w_idx = _find_intra_split(ws, flat)
 
         if split_w_idx is not None and 0 < split_w_idx < len(ws):
-            for part_ws in (ws[:split_w_idx], ws[split_w_idx:]):
-                txt = " ".join(w["word"].strip() for w in part_ws).strip()
-                toks = normalize_text(txt)
-                if toks:
-                    refined.append({
-                        "uid": len(refined),
-                        "chunk_id": u["chunk_id"],
-                        "start": round(float(part_ws[0]["start"]), 3),
-                        "end": round(float(part_ws[-1]["end"]), 3),
-                        "text": txt,
-                        "tokens": toks,
-                        "content": [x for x in toks if x not in STOPWORDS],
-                        "words": part_ws,
-                        "cutoff": (txt.endswith("-") or txt.endswith(" -")) and not re.search(r"[a-z]{3,}-$", txt.lower()),
-                        "halluc": False,
-                    })
+            pending_parts = [ws[:split_w_idx], ws[split_w_idx:]]
+            # Allow one extra split on the right half for triple quick stumbles
+            right_ws = pending_parts[-1]
+            if len(right_ws) >= 5:
+                r_flat = [(wi, tk) for wi, w in enumerate(right_ws) for tk in normalize_text(w["word"])]
+                sp2 = _find_intra_split(right_ws, r_flat)
+                if sp2 is not None and 0 < sp2 < len(right_ws):
+                    pending_parts = [pending_parts[0], right_ws[:sp2], right_ws[sp2:]]
+            for part_ws in pending_parts:
+                su = _make_sub_unit(u["chunk_id"], part_ws, len(refined))
+                if su:
+                    refined.append(su)
         else:
             u["uid"] = len(refined)
             refined.append(u)
@@ -2501,6 +2561,7 @@ def extract_prevet_data(
     audio_stats: dict,
     duration: float,
     min_silence_ms: int = 720,
+    ai_repeat_clusters: Optional[list[dict]] = None,
 ) -> dict:
     """Build Pre-Vet Studio data from analyzed units + 10ms RMS dB audio envelope.
 
@@ -2585,7 +2646,10 @@ def extract_prevet_data(
     def _shares_take_intent(cand_u_list: list[dict], ref_u_list: list[dict]) -> bool:
         """True if cand is genuinely another take of ref (not a continuation / second half of a statement)."""
         # Verify AI-flagged retake units aren't accidentally mislabeled as opening pre-roll if preceded by kept speech
-        if any((u.get("cut_reason") or "").startswith("AI retake") for u in cand_u_list):
+        if any(
+            (u.get("cut_reason") or "").startswith(("AI retake", "AI repeat audit"))
+            for u in cand_u_list
+        ):
             return True
         cand_txt = " ".join(u["text"] for u in cand_u_list).strip()
         ref_txt = " ".join(u["text"] for u in ref_u_list).strip()
@@ -2913,10 +2977,101 @@ def extract_prevet_data(
             "takes": takes,
         })
 
+    # Merge Pass 2 Surviving-Cut Repetition Hunter findings (high-confidence catches + safe Possible Repeat review cards)
+    ai_specs = ai_repeat_clusters if ai_repeat_clusters is not None else (audio_stats.get("ai_repeat_clusters") or [])
+    if ai_specs:
+        uid_map_pv = {int(u["uid"]): u for u in units}
+        uid_pos_pv = {int(u["uid"]): idx_u for idx_u, u in enumerate(units)}
+        covered_uids: set[int] = set()
+        for cl in take_clusters:
+            for t in (cl.get("takes") or []):
+                for uid in (t.get("unit_ids") or []):
+                    covered_uids.add(int(uid))
+
+        for spec in ai_specs:
+            e_uids = [int(x) for x in (spec.get("earlier_uids") or []) if int(x) in uid_map_pv]
+            k_uids = [int(x) for x in (spec.get("kept_uids") or []) if int(x) in uid_map_pv]
+            if not e_uids or not k_uids:
+                continue
+            if all(uid in covered_uids for uid in e_uids):
+                continue
+            e_units = [uid_map_pv[u] for u in e_uids]
+            k_units = [uid_map_pv[u] for u in k_uids]
+            e_txt = " ".join(u["text"] for u in e_units).strip()
+            k_txt = " ".join(u["text"] for u in k_units).strip()
+            if not e_txt or not k_txt:
+                continue
+            e_start, e_end = float(e_units[0]["start"]), float(e_units[-1]["end"])
+            k_start, k_end = float(k_units[0]["start"]), float(k_units[-1]["end"])
+            conf = str(spec.get("confidence") or "possible").strip().lower()
+            is_possible = (conf == "possible")
+            reason = str(spec.get("reason") or "Repeated point detected").strip()[:140]
+            kind = str(spec.get("kind") or "retake").strip().lower()
+
+            first_pos = min(uid_pos_pv[u] for u in e_uids)
+            last_pos = max(uid_pos_pv[u] for u in k_uids)
+            prev_kept = next((units[k] for k in range(first_pos - 1, -1, -1) if units[k].get("keep")), None)
+            next_kept = next((units[k] for k in range(last_pos + 1, len(units)) if units[k].get("keep")), None)
+
+            topic_src = k_txt
+            topic = topic_src[:58] + ("…" if len(topic_src) > 58 else "")
+            take_clusters.append({
+                "id": f"k_ai_{len(take_clusters) + 1}",
+                "time_sec": round(e_start if is_possible else k_start, 2),
+                "topic": topic,
+                "before_text": prev_kept["text"][-110:] if prev_kept else "",
+                "after_text": next_kept["text"][:110] if next_kept else "",
+                "decided": False,
+                "sent_to_v2": False,
+                "active_tab": 0 if is_possible else 1,
+                "is_preroll": False,
+                "ai_confidence": "possible" if is_possible else "high",
+                "ai_kind": kind,
+                "ai_reason": reason,
+                "takes": [
+                    {
+                        "id": "t1",
+                        "label": "Earlier Repeat" if is_possible else "Take 1",
+                        "unit_ids": e_uids,
+                        "start": round(e_start, 3),
+                        "end": round(e_end, 3),
+                        "dur": round(max(0.1, e_end - e_start), 1),
+                        "text": e_txt[:240],
+                        "is_last": False,
+                        "is_recommended": False,
+                        "checked": True if is_possible else False,
+                    },
+                    {
+                        "id": "t2",
+                        "label": "Later Take" if is_possible else "Take 2",
+                        "unit_ids": k_uids,
+                        "start": round(k_start, 3),
+                        "end": round(k_end, 3),
+                        "dur": round(max(0.1, k_end - k_start), 1),
+                        "text": k_txt[:240],
+                        "is_last": True,
+                        "is_recommended": True,
+                        "checked": True,
+                    },
+                ],
+            })
+            for uid in e_uids:
+                covered_uids.add(uid)
+
+        # Keep preroll first, then all body take clusters in chronological order
+        prerolls = [c for c in take_clusters if c.get("is_preroll")]
+        bodies = [c for c in take_clusters if not c.get("is_preroll")]
+        bodies.sort(key=lambda c: float(c.get("time_sec") or 0.0))
+        for idx_b, b_cl in enumerate(bodies, start=1):
+            b_cl["id"] = f"k{idx_b}"
+        take_clusters = prerolls + bodies
+
     # Keep Step 1 dead_spaces + stumble waveforms sorted chronologically
     dead_spaces.sort(key=lambda x: x["start"])
     for idx_s, ds in enumerate(dead_spaces, start=1):
         ds["id"] = f"s{idx_s}"
+
+    possible_repeat_count = sum(1 for c in take_clusters if c.get("ai_confidence") == "possible")
 
     return {
         "dead_spaces": dead_spaces,
@@ -2924,6 +3079,7 @@ def extract_prevet_data(
         "preroll_sec": preroll_sec,
         "auto_stumble_count": auto_stumble_count,
         "auto_stumble_sec": round(auto_stumble_sec, 1),
+        "possible_repeat_count": possible_repeat_count,
     }
 
 

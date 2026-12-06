@@ -7720,6 +7720,8 @@ function pvRenderStep2() {
   const activeTake = card.takes[activeTab];
   const checkedTakes = card.takes.filter(t => t.checked);
   const isMulti = checkedTakes.length > 1;
+  const isPossibleRepeat = card.ai_confidence === 'possible';
+  const isAiCatch = card.ai_confidence === 'high';
   const primaryLabel = isMulti
     ? `Keep ${checkedTakes.length} Selected Takes &amp; Next &rarr;`
     : `Select ${esc(activeTake.label)} &amp; Next &rarr;`;
@@ -7728,21 +7730,24 @@ function pvRenderStep2() {
     <div class="pv-take-shell">
       <!-- Top Progress Bar & Back Button -->
       <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;">
-        <div style="display:flex;align-items:center;gap:10px;">
+        <div style="display:flex;align-items:center;gap:10px;min-width:0;">
           <button class="btn-ghost btn-sm" onclick="pvBackStack()" style="flex:0 0 auto;">&larr; Back</button>
-          <div>
-            <div style="font-size:13px;font-weight:600;color:var(--text);">
-              Take Selection ${pvStackIdx + 1} of ${clusters.length}
+          <div style="min-width:0;">
+            <div style="display:flex;align-items:center;gap:7px;flex-wrap:wrap;font-size:13px;font-weight:600;color:var(--text);">
+              <span>Take Selection ${pvStackIdx + 1} of ${clusters.length}</span>
+              ${isPossibleRepeat ? '<span style="font-family:var(--mono);font-size:10px;font-weight:700;padding:2px 7px;border-radius:999px;border:1px solid rgba(245,158,11,0.45);background:rgba(245,158,11,0.14);color:#fbbf24;">POSSIBLE REPEAT &middot; BOTH KEPT</span>' : ''}
+              ${isAiCatch ? '<span style="font-family:var(--mono);font-size:10px;font-weight:700;padding:2px 7px;border-radius:999px;border:1px solid rgba(139,92,246,0.45);background:rgba(139,92,246,0.16);color:#ddd6fe;">AI REPEAT CATCH</span>' : ''}
               <span style="color:var(--text-dim);font-weight:400;">&middot; ${remaining === 0 ? 'Last card in stack' : `${remaining} more after this`}</span>
             </div>
-            <div style="font-family:var(--mono);font-size:11px;color:var(--blue);">${rcFmtTime(card.time_sec)} &middot; ${esc(card.topic || '')}</div>
+            <div style="font-family:var(--mono);font-size:11px;color:var(--blue);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${rcFmtTime(card.time_sec)} &middot; ${esc(card.topic || '')}</div>
+            ${card.ai_reason ? `<div style="font-size:11px;color:var(--text-dim);margin-top:2px;">AI note: ${esc(card.ai_reason)}</div>` : ''}
           </div>
         </div>
         <div style="display:flex;align-items:center;gap:4px;flex-wrap:wrap;max-width:340px;">
           ${clusters.map((c, i) => `
-            <button onclick="pvStopPlayback();pvStackIdx=${i};pvRenderStage();" title="#${i + 1}: ${esc(c.topic || '')}"
+            <button onclick="pvStopPlayback();pvStackIdx=${i};pvRenderStage();" title="#${i + 1}${c.ai_confidence === 'possible' ? ' (Possible Repeat)' : ''}: ${esc(c.topic || '')}"
               style="height:7px;border:none;border-radius:999px;cursor:pointer;transition:all 0.14s ease;width:${i === pvStackIdx ? '24px' : '11px'};background:${
-                i === pvStackIdx ? 'var(--accent)' : (c.decided ? (c.sent_to_v2 ? '#f5b942' : 'var(--green)') : '#262c3c')
+                i === pvStackIdx ? 'var(--accent)' : (c.decided ? (c.sent_to_v2 ? '#f5b942' : 'var(--green)') : (c.ai_confidence === 'possible' ? 'rgba(245,158,11,0.55)' : '#262c3c'))
               };"></button>
           `).join('')}
         </div>
@@ -7777,9 +7782,16 @@ function pvRenderStep2() {
           <button class="btn-ghost btn-sm" onclick="pvSendToV2AndNext()" style="flex:0 0 auto;border-color:rgba(245,166,35,0.4);color:var(--yellow);">Not Sure &rarr; Send to Resolve V2</button>
         </div>
         <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+          ${isPossibleRepeat ? `
+            <button class="btn-ghost btn-sm" onclick="pvCutEarlierRepeatAndNext()" style="flex:0 0 auto;border-color:rgba(245,158,11,0.5);background:rgba(245,158,11,0.12);color:#fbbf24;" title="Cut the earlier repeated take and keep only the cleaner later take">
+              Cut Earlier Repeat &rarr;
+            </button>
+          ` : ''}
+          ${!(isPossibleRepeat && isMulti) ? `
           <button class="btn-ghost btn-sm" id="pvKeepAllBtn" onclick="pvKeepAllAndNext()" style="flex:0 0 auto;border-color:var(--green-border);color:var(--green);" title="Not a retake — keep all clips in order and continue (Shortcut: B)">
             ${card.takes.length === 2 ? 'Keep Both (Not a Retake)' : `Keep All ${card.takes.length} (Not a Retake)`}
           </button>
+          ` : ''}
           <button class="btn-primary" id="pvConfirmTakeBtn" onclick="pvConfirmTakeAndNext()" style="flex:0 0 auto;padding:9px 20px;font-size:13px;">
             ${primaryLabel}
           </button>
@@ -7805,6 +7817,8 @@ function pvUpdateStep2UI() {
       <span style="font-family:var(--mono);font-size:11px;font-weight:600;padding:3px 9px;border-radius:6px;background:rgba(8,9,12,0.82);border:1px solid rgba(255,255,255,0.12);color:#fff;">
         Previewing ${esc(activeTake.label)} &middot; ${Number(activeTake.dur).toFixed(1)}s
       </span>
+      ${card.ai_confidence === 'possible' ? '<span style="font-family:var(--mono);font-size:10.5px;font-weight:700;padding:3px 8px;border-radius:6px;background:rgba(245,158,11,0.22);border:1px solid rgba(245,158,11,0.55);color:#fde68a;">POSSIBLE REPEAT</span>' : ''}
+      ${card.ai_confidence === 'high' ? '<span style="font-family:var(--mono);font-size:10.5px;font-weight:700;padding:3px 8px;border-radius:6px;background:rgba(139,92,246,0.28);border:1px solid rgba(139,92,246,0.55);color:#ede9fe;">AI REPEAT CATCH</span>' : ''}
       ${activeTake.is_last ? '<span class="pv-badge-last">&#9733; LAST TAKE</span>' : ''}
       ${activeTake.is_recommended ? '<span class="pv-badge-rec">&#10003; RECOMMENDED</span>' : ''}`;
   }
@@ -7973,6 +7987,14 @@ async function pvSaveCardAndAdvance(checkedIds, sentToV2) {
     pvStep = 3;
   }
   rcRenderStudio(rcCurrentJob);
+}
+
+function pvCutEarlierRepeatAndNext() {
+  const pv = rcCurrentJob && rcCurrentJob.prevet;
+  const card = pv && (pv.take_clusters || [])[pvStackIdx];
+  if (!card || !card.takes || !card.takes.length) return;
+  const keepLast = card.takes[card.takes.length - 1];
+  pvSaveCardAndAdvance([keepLast.id], false);
 }
 
 function pvConfirmTakeAndNext() {
