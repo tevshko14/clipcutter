@@ -8297,6 +8297,26 @@ function _pvMotionSummaryText(c) {
   }
   if (p.highlightText) return `"${String(p.highlightText).slice(0, 82)}"`;
   if (p.leftTitle && p.rightTitle) return `${p.leftTitle} (${p.leftValue || ''}) vs ${p.rightTitle} (${p.rightValue || ''})`.replace(/\(\)\s*/g, '');
+  if (p.speaker && p.quote) return `${p.speaker}: "${String(p.quote).slice(0, 74)}"`;
+  if (p.partNumber && p.title) return `${p.partNumber} · ${p.title}`;
+  if (Array.isArray(p.scenarios) && p.scenarios.length) {
+    return p.scenarios.slice(0, 3).map(s => `${s.tier || ''}: ${s.target || ''}`).join(' · ');
+  }
+  if (Array.isArray(p.bullPoints) && p.bullPoints.length) {
+    return `Bull: ${p.bullPoints[0]} | Bear: ${(p.bearPoints && p.bearPoints[0]) || ''}`;
+  }
+  if (Array.isArray(p.nodes) && p.nodes.length) {
+    return p.nodes.slice(0, 4).map(n => n.title || '').filter(Boolean).join(' → ');
+  }
+  if (Array.isArray(p.slices) && p.slices.length) {
+    return p.slices.slice(0, 3).map(s => `${s.label || ''} (${s.weight || 0}%)`).join(' · ');
+  }
+  if (Array.isArray(p.rows) && p.rows.length) {
+    return p.rows.slice(0, 3).map(r => r.ticker || r.metric || r.name || '').filter(Boolean).join(' vs ');
+  }
+  if (Array.isArray(p.metrics) && p.metrics.length) {
+    return p.metrics.slice(0, 3).map(m => `${m.label || ''}: ${m.actual || m.value || ''}`).join(' · ');
+  }
   if (p.leftLabel || p.badgeText) return [p.leftLabel, p.badgeText].filter(Boolean).join(' · ');
   if (p.title && p.gapTitle) return `${p.title} · ${p.gapTitle}`;
   if (p.headline) return p.headline;
@@ -8305,7 +8325,7 @@ function _pvMotionSummaryText(c) {
     if (parts.length) return parts.join(' · ');
   }
   if (Array.isArray(p.steps) && p.steps.length) {
-    const parts = p.steps.slice(0, 3).map(s => typeof s === 'string' ? s : (s && s.title || '')).filter(Boolean);
+    const parts = p.steps.slice(0, 3).map(s => typeof s === 'string' ? s : (s && (s.label || s.title) || '')).filter(Boolean);
     if (parts.length) return parts.join(' · ');
   }
   return c.template_label || c.template || '';

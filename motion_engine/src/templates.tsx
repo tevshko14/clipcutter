@@ -2355,7 +2355,7 @@ export const VerdictGaugeTemplate: React.FC<{ props: Record<string, any> }> = ({
  * ============================================================================ */
 const PIP_WIN = { x: 820, y: 148, w: 1040, h: 784, r: 28 };
 
-const PipCutoutShell: React.FC<{
+export const PipCutoutShell: React.FC<{
   maskId: string;
   ticker?: string;
   kicker?: string;

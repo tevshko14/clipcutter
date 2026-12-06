@@ -20,6 +20,20 @@ import {
   TimeRewindTemplate,
   VerdictGaugeTemplate,
 } from './templates';
+import {
+  BullBearMatrixTemplate,
+  ChapterBumperTemplate,
+  EarningsScorecardTemplate,
+  EcosystemFlywheelTemplate,
+  ExecQuoteCardTemplate,
+  PipVersusFrameTemplate,
+  PortfolioAllocationTemplate,
+  RiskAlertOverlayTemplate,
+  ScenarioProjectorTemplate,
+  TickerBugOverlayTemplate,
+  ValuationLadderTemplate,
+  WaterfallBridgeTemplate,
+} from './templates_pro';
 import { SceneTransition } from './theme';
 
 export interface MotionClipInputProps {
@@ -41,7 +55,10 @@ export const DynamicMotionClip: React.FC<MotionClipInputProps> = ({
     template === 'lower_third_stat' ||
     template === 'pip_stat_frame' ||
     template === 'pip_chart_frame' ||
-    template === 'pip_bullets_frame';
+    template === 'pip_bullets_frame' ||
+    template === 'pip_versus_frame' ||
+    template === 'risk_alert_overlay' ||
+    template === 'ticker_bug_overlay';
 
   let body: React.ReactNode = null;
   switch (template) {
@@ -101,6 +118,42 @@ export const DynamicMotionClip: React.FC<MotionClipInputProps> = ({
       break;
     case 'pip_bullets_frame':
       body = <PipBulletsFrameTemplate props={props} />;
+      break;
+    case 'bull_bear_matrix':
+      body = <BullBearMatrixTemplate props={props} />;
+      break;
+    case 'valuation_ladder':
+      body = <ValuationLadderTemplate props={props} />;
+      break;
+    case 'waterfall_bridge':
+      body = <WaterfallBridgeTemplate props={props} />;
+      break;
+    case 'scenario_projector':
+      body = <ScenarioProjectorTemplate props={props} />;
+      break;
+    case 'ecosystem_flywheel':
+      body = <EcosystemFlywheelTemplate props={props} />;
+      break;
+    case 'chapter_bumper':
+      body = <ChapterBumperTemplate props={props} />;
+      break;
+    case 'earnings_scorecard':
+      body = <EarningsScorecardTemplate props={props} />;
+      break;
+    case 'portfolio_allocation':
+      body = <PortfolioAllocationTemplate props={props} />;
+      break;
+    case 'exec_quote_card':
+      body = <ExecQuoteCardTemplate props={props} />;
+      break;
+    case 'pip_versus_frame':
+      body = <PipVersusFrameTemplate props={props} />;
+      break;
+    case 'risk_alert_overlay':
+      body = <RiskAlertOverlayTemplate props={props} />;
+      break;
+    case 'ticker_bug_overlay':
+      body = <TickerBugOverlayTemplate props={props} />;
       break;
     default:
       body = <StatHeroTemplate props={props} />;

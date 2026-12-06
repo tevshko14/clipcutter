@@ -341,12 +341,27 @@ class TestStorageAndHevcAlpha(unittest.TestCase):
         self.assertIn('v.get("kind") != "title_card"', crc, "FCPXML export must never emit A3 audio for title_card clips")
 
     def test_new_5_templates_registered_and_prompt_documented(self):
-        """Verify all 5 new templates + 3 PiP Talking-Head Window templates (19 total) are registered in Python, TSX, and the AI Director prompt."""
+        """Verify all 31 motion templates (incl. 12 new Tier 1-3 institutional templates) are registered in Python, TSX, Director prompt, and specialty caps."""
         new_5 = ("stock_price_trace", "lower_third_stat", "revenue_bars", "timeline_milestones", "verdict_gauge")
         pip_3 = ("pip_stat_frame", "pip_chart_frame", "pip_bullets_frame")
-        self.assertEqual(len(mot.VALID_TEMPLATES), 19)
+        pro_12 = (
+            "bull_bear_matrix",
+            "valuation_ladder",
+            "waterfall_bridge",
+            "scenario_projector",
+            "ecosystem_flywheel",
+            "chapter_bumper",
+            "earnings_scorecard",
+            "portfolio_allocation",
+            "exec_quote_card",
+            "pip_versus_frame",
+            "risk_alert_overlay",
+            "ticker_bug_overlay",
+        )
+        pro_overlays = ("pip_versus_frame", "risk_alert_overlay", "ticker_bug_overlay")
+        self.assertEqual(len(mot.VALID_TEMPLATES), 31)
         self.assertIn("lower_third_stat", mot.OVERLAY_TEMPLATES)
-        for p_tpl in pip_3:
+        for p_tpl in pip_3 + pro_overlays:
             self.assertIn(p_tpl, mot.OVERLAY_TEMPLATES)
             self.assertIn(p_tpl, mot.VALID_TEMPLATES)
             self.assertIn(p_tpl, mot.TEMPLATE_LABELS)
@@ -354,11 +369,26 @@ class TestStorageAndHevcAlpha(unittest.TestCase):
         units = [{"start": 0.0, "end": 120.0, "keep": True, "text": "Nvidia revenue grew 94 percent year over year."}]
         prompt = mot.build_director_prompt(units, density="high")
         self.assertIn("MANDATORY STOCK PRICE CHART RULE", prompt)
-        for tpl in new_5 + pip_3:
+        self.assertIn("VISUAL PACING & STRICT TRIGGER RULES", prompt)
+        for tpl in new_5 + pip_3 + pro_12:
             self.assertIn(tpl, mot.VALID_TEMPLATES)
             self.assertIn(tpl, mot.TEMPLATE_LABELS)
             self.assertIn(f"'{tpl}'", tsx)
             self.assertIn(f'"{tpl}"', prompt)
+
+        # Verify specialty per-video cap (max 1 bull_bear_matrix) & crisp chapter_bumper duration
+        raw_cues = [
+            {"template": "chapter_bumper", "start_sec": 10.0, "end_sec": 13.5, "props": {"partNumber": "PART 01", "title": "Intro"}},
+            {"template": "bull_bear_matrix", "start_sec": 30.0, "end_sec": 37.0, "props": {"title": "First Matrix"}},
+            {"template": "bull_bear_matrix", "start_sec": 60.0, "end_sec": 67.0, "props": {"title": "Duplicate Matrix Should Cap"}},
+            {"template": "chapter_bumper", "start_sec": 45.0, "end_sec": 48.5, "props": {"partNumber": "PART 02", "title": "Too Close (<90s)"}},
+        ]
+        sanitized = mot.normalize_and_enrich_cues(raw_cues, units, max_duration=120.0)
+        tpls = [c["template"] for c in sanitized]
+        self.assertEqual(tpls.count("bull_bear_matrix"), 1, f"Expected max 1 bull_bear_matrix, got {tpls}")
+        self.assertEqual(tpls.count("chapter_bumper"), 1, f"Expected chapter_bumper spaced >=90s, got {tpls}")
+        bumper = next(c for c in sanitized if c["template"] == "chapter_bumper")
+        self.assertLessEqual(bumper["duration_sec"], 4.6)
 
     def test_music_default_off_and_draggable_motion_handles(self):
         """Verify background music defaults to off, SceneTransition has no forced fade-out, and motion clips carry +10s Resolve handles."""

@@ -48,6 +48,9 @@ OVERLAY_TEMPLATES = {
     "pip_stat_frame",
     "pip_chart_frame",
     "pip_bullets_frame",
+    "pip_versus_frame",
+    "risk_alert_overlay",
+    "ticker_bug_overlay",
 }
 
 VALID_TEMPLATES = {
@@ -70,6 +73,18 @@ VALID_TEMPLATES = {
     "pip_stat_frame",
     "pip_chart_frame",
     "pip_bullets_frame",
+    "bull_bear_matrix",
+    "valuation_ladder",
+    "waterfall_bridge",
+    "scenario_projector",
+    "ecosystem_flywheel",
+    "chapter_bumper",
+    "earnings_scorecard",
+    "portfolio_allocation",
+    "exec_quote_card",
+    "pip_versus_frame",
+    "risk_alert_overlay",
+    "ticker_bug_overlay",
 }
 
 TEMPLATE_LABELS = {
@@ -92,6 +107,18 @@ TEMPLATE_LABELS = {
     "pip_stat_frame": "Talking-Head Window + Hero Stat (PiP)",
     "pip_chart_frame": "Talking-Head Window + Live Chart (PiP)",
     "pip_bullets_frame": "Talking-Head Window + Thesis Cards (PiP)",
+    "bull_bear_matrix": "Bull vs. Bear Split Scorecard",
+    "valuation_ladder": "Peer Valuation Comps Table",
+    "waterfall_bridge": "Cash / CapEx Waterfall Bridge",
+    "scenario_projector": "Bear / Base / Bull Scenario Cards",
+    "ecosystem_flywheel": "Supply Chain / Business Flywheel",
+    "chapter_bumper": "Kinetic Chapter Divider",
+    "earnings_scorecard": "Beat / Miss Earnings Report Card",
+    "portfolio_allocation": "Portfolio Allocation Ring",
+    "exec_quote_card": "Executive / Analyst Soundbite",
+    "pip_versus_frame": "Talking-Head Window + Versus Panel (PiP)",
+    "risk_alert_overlay": "Risk / Catalyst Alert Banner (Overlay)",
+    "ticker_bug_overlay": "Corner Ticker / Position Pill (Overlay)",
 }
 
 PHASE3_VALID_MODES = ("frame_gold", "upgrade_motion", "keep_raw", "skip")
@@ -853,6 +880,34 @@ AVAILABLE TEMPLATES & EXACT `props` SCHEMA:
     props: {{"ticker": "NBIS", "companyName": "Nebius Group", "timeframe": "1Y", "headline": "Repricing on Hyperscaler Deals", "badge": "LIVE CHART", "callout": "Backlog grew 3x while stock pulled back"}}
 18. "pip_bullets_frame" (TALKING-HEAD WINDOW FRAME — Tevis talks live inside a framed cutout window on the right while 3-4 staggered animated thesis/catalyst takeaway cards light up around him — BEST when Tevis explains 3 reasons, bull/bear points, or thesis pillars while staying on camera!):
     props: {{"ticker": "SOFI", "kicker": "CORE THESIS", "title": "Why The Market Is Mispricing This", "verdictBadge": "3 KEY DRIVERS", "items": [{{"title": "Member Growth", "subtitle": "Up 35% YoY to 10.1M members", "tag": "SCALE"}}, {{"title": "Fee-Based Mix", "subtitle": "Capital-light revenue surging", "tag": "MARGIN"}}, {{"title": "Tech Platform", "subtitle": "Galileo + Technisys moat", "tag": "MOAT"}}], "footerNote": "Fundamentals of Investing"}}
+19. "bull_bear_matrix" (SPECIALTY — USE ONLY WHEN Tevis explicitly weighs both upside Bull arguments and downside Bear risks; max 1 per video! Full-screen 2-column Emerald Bull vs. Crimson Bear scorecard):
+    props: {{"kicker": "THESIS TRADEOFF", "ticker": "NBIS", "title": "Bull Case vs. Bear Case", "bullPoints": ["Point 1", "Point 2", "Point 3"], "bearPoints": ["Risk 1", "Risk 2", "Risk 3"], "verdictNote": "Short 1-line bottom line"}}
+20. "valuation_ladder" (SPECIALTY — USE ONLY WHEN Tevis compares valuation multiples or margins across 3-5 peer companies):
+    props: {{"kicker": "PEER COMPS", "title": "AI Cloud Valuation Comparison", "columns": ["Fwd P/E", "EV/Sales", "Growth", "Margin"], "rows": [{{"ticker": "NBIS", "name": "Nebius", "values": ["18x", "6.2x", "+140%", "58%"], "highlight": true}}, {{"ticker": "CRWV", "name": "CoreWeave", "values": ["24x", "8.9x", "+115%", "54%"], "highlight": false}}], "footerNote": "Forward consensus estimates"}}
+21. "waterfall_bridge" (SPECIALTY — USE ONLY WHEN Tevis breaks down how a big dollar figure splits into components like CapEx funding, cash flow bridge, or revenue-to-FCF math):
+    props: {{"kicker": "FUNDING BRIDGE", "ticker": "NBIS", "title": "How $45B CapEx Gets Funded", "unit": "$B", "steps": [{{"label": "Total CapEx", "value": 45, "display": "$45B", "kind": "start"}}, {{"label": "Prepayments", "value": -14, "display": "-$14B", "kind": "sub"}}, {{"label": "Debt", "value": -18, "display": "-$18B", "kind": "sub"}}, {{"label": "Net Gap", "value": 13, "display": "$13B", "kind": "total"}}], "summaryNote": "Only $13B requires new capital"}}
+22. "scenario_projector" (SPECIALTY — USE ONLY WHEN Tevis lays out Bear / Base / Bull future price targets, market caps, or multi-year CAGR projections; max 1 per video):
+    props: {{"kicker": "VALUATION SCENARIOS", "ticker": "NBIS", "title": "2028 Price & Return Scenarios", "horizon": "2028 TARGET", "currentPrice": "$38", "scenarios": [{{"tier": "BEAR CASE", "target": "$32", "upside": "-16%", "assumption": "Slower buildout"}}, {{"tier": "BASE CASE", "target": "$74", "upside": "+95% (25% CAGR)", "assumption": "Contracted backlog ramps", "highlight": true}}, {{"tier": "BULL CASE", "target": "$118", "upside": "+210% (45% CAGR)", "assumption": "Full capacity + re-rating"}}]}}
+23. "ecosystem_flywheel" (SPECIALTY — USE ONLY WHEN Tevis explains a 3-4 step supply chain, value chain, or compounding business moat):
+    props: {{"kicker": "BUSINESS MOAT", "title": "How The AI Stack Compounds", "nodes": [{{"step": "01", "title": "GPU Clusters", "subtitle": "Next-gen Blackwell racks", "metric": "1GW+"}}, {{"step": "02", "title": "AI Cloud", "subtitle": "Managed inference stack", "metric": "Higher Margin"}}, {{"step": "03", "title": "Enterprise Lock-In", "subtitle": "Multi-year contracts", "metric": "$20B Backlog"}}], "cycleNote": "Scale lowers unit cost and deepens retention"}}
+24. "chapter_bumper" (SPECIALTY — USE ONLY on major topic/chapter transitions in body segments, max 2-3 per video, ~3.5s duration):
+    props: {{"partNumber": "PART 02", "title": "The $45B Funding Catch", "subtitle": "Breaking down debt, prepayments, and dilution risk", "ticker": "NBIS"}}
+25. "earnings_scorecard" (SPECIALTY — USE ONLY WHEN Tevis reads actual quarterly Revenue/EPS/Guidance Beat or Miss numbers):
+    props: {{"kicker": "EARNINGS REPORT", "ticker": "NVDA", "quarter": "Q3 FY26", "metrics": [{{"label": "Revenue", "actual": "$35.1B", "estimate": "$33.2B", "delta": "+5.7%", "status": "beat"}}, {{"label": "EPS", "actual": "$0.81", "estimate": "$0.75", "delta": "+8.0%", "status": "beat"}}, {{"label": "Guidance", "actual": "$37.5B", "estimate": "$37.0B", "delta": "RAISED", "status": "raised"}}], "headlineNote": "Clean beat and raise across every segment"}}
+26. "portfolio_allocation" (SPECIALTY — USE ONLY WHEN Tevis discusses his personal portfolio weights, position sizing, or Buy/Sell/Trim actions):
+    props: {{"kicker": "MY PORTFOLIO", "title": "AI & Fintech Position Sizing", "actionBadge": "BOUGHT $25K", "actionTone": "bullish|bearish|gold", "centerLabel": "CORE BOOK", "centerValue": "4 Themes", "slices": [{{"label": "AI Infra", "weight": 38, "note": "NVDA · NBIS"}}, {{"label": "Fintech", "weight": 26, "note": "SOFI"}}, {{"label": "Cash", "weight": 16, "note": "Dry powder"}}]}}
+27. "exec_quote_card" (SPECIALTY — USE ONLY WHEN quoting a named CEO, CFO, or Wall Street analyst from an interview, fireside chat, or earnings call):
+    props: {{"kicker": "CEO SOUNDBITE", "speaker": "Arkady Volozh", "role": "CEO, Nebius Group", "source": "UBS Fireside Chat", "ticker": "NBIS", "quote": "Exact or faithful concise quote here.", "highlightPhrase": "key 4-7 words to highlight"}}
+28. "pip_versus_frame" (TALKING-HEAD WINDOW FRAME — Tevis stays live on camera in the right cutout window while a crisp Bull-vs-Bear or A-vs-B comparison animates on the left — BEST for keeping Tevis visible while debating two sides):
+    props: {{"kicker": "HEAD-TO-HEAD", "ticker": "NBIS", "title": "Growth vs. Execution Risk", "leftLabel": "STRENGTH", "rightLabel": "RISK", "rows": [{{"metric": "Demand", "leftVal": "Sold Out", "rightVal": "Power Grid", "winner": "left"}}, {{"metric": "Payback", "leftVal": "19 Months", "rightVal": "Upfront CapEx", "winner": "left"}}], "footerNote": "Fundamentals of Investing"}}
+29. "risk_alert_overlay" (TRANSPARENT lower-left alert banner over Tevis's talking head — BEST when dropping a hidden risk, red flag, regulatory threat, or urgent catalyst date without cutting away from camera):
+    props: {{"kicker": "HIDDEN RISK", "ticker": "NBIS", "headline": "2027 Power Delivery Bottleneck", "detail": "Some contracted megawatts won't book revenue until 2028", "severity": "bearish|gold|bullish"}}
+30. "ticker_bug_overlay" (TRANSPARENT top-left broadcast glass ticker pill over Tevis's talking head — BEST for lightweight stock/position callouts while Tevis keeps talking on camera):
+    props: {{"ticker": "NBIS", "price": "$38.40", "change": "+6.2%", "sublabel": "TIER 1 WATCHLIST", "sentiment": "bullish|bearish|gold"}}
+
+VISUAL PACING & STRICT TRIGGER RULES:
+- Actively alternate Full-Screen Data Cards, Talking-Head PiP Windows (`pip_*`), and Lightweight Transparent Overlays (`lower_third_stat`, `risk_alert_overlay`, `ticker_bug_overlay`, `checklist_overlay`) so Tevis stays visually present and never shows 3 heavy full-screen cards back-to-back.
+- NEVER force a specialty template (`earnings_scorecard`, `portfolio_allocation`, `valuation_ladder`, `waterfall_bridge`, `scenario_projector`) unless those exact facts actually appear in the spoken transcript!
 
 OUTPUT FORMAT:
 Return ONLY valid JSON (no markdown fences, no commentary) as an array of cue objects:
@@ -1063,10 +1118,14 @@ def normalize_and_enrich_cues(
         except (TypeError, ValueError):
             continue
         raw_dur = e - s
-        # Give short cues a comfortable breathing floor (~5.5s) while respecting longer planned durations up to 16s
-        if raw_dur < 5.5:
-            raw_dur = min(6.2, max(5.2, raw_dur + 1.8))
-        dur = max(4.2, min(16.0, raw_dur))
+        if tpl == "chapter_bumper":
+            # Chapter dividers stay crisp & punchy (3.2s-4.6s)
+            dur = max(3.2, min(4.6, raw_dur if raw_dur >= 2.8 else 3.6))
+        else:
+            # Give short cues a comfortable breathing floor (~5.5s) while respecting longer planned durations up to 16s
+            if raw_dur < 5.5:
+                raw_dur = min(6.2, max(5.2, raw_dur + 1.8))
+            dur = max(4.2, min(16.0, raw_dur))
         e = min(vid_dur, s + dur)
         if e - s < 2.2:
             continue
@@ -1117,6 +1176,16 @@ def normalize_and_enrich_cues(
             elif tpl in ("stock_price_trace", "pip_chart_frame"):
                 props["timeframe"] = tf
                 props["exchange"] = normalize_exchange_name(str(props.get("exchange") or ""))
+        elif tpl == "ticker_bug_overlay" and props.get("ticker") and not props.get("price"):
+            tk = re.sub(r"[^A-Za-z0-9.\-^]", "", str(props["ticker"]).strip().upper())
+            props["ticker"] = tk
+            cache_key = f"{tk}:1Y"
+            if cache_key not in ticker_cache:
+                ticker_cache[cache_key] = fetch_ticker_history(tk, timeframe="1Y")
+            yf = ticker_cache[cache_key]
+            if yf and yf.get("latestPrice"):
+                props["price"] = f"${yf['latestPrice']:.2f}"
+                has_real = True
 
         is_overlay = tpl in OVERLAY_TEMPLATES
         lbl = str(item.get("label") or props.get("headline") or props.get("pill") or TEMPLATE_LABELS.get(tpl, tpl))[:72]
@@ -1152,6 +1221,32 @@ def normalize_and_enrich_cues(
                 continue
         else:
             non_overlapping.append(c)
+    # Enforce sensible per-video caps on specialty templates so visual variety stays disciplined
+    _SPECIALTY_CAPS = {
+        "agenda_roadmap": 1,
+        "bull_bear_matrix": 1,
+        "verdict_gauge": 1,
+        "scenario_projector": 1,
+        "earnings_scorecard": 2,
+        "portfolio_allocation": 2,
+        "chapter_bumper": 3,
+    }
+    tpl_counts: dict[str, int] = {}
+    last_bumper_sec = -999.0
+    capped: list[dict] = []
+    for c in non_overlapping:
+        t = c["template"]
+        cap = _SPECIALTY_CAPS.get(t)
+        if cap is not None and tpl_counts.get(t, 0) >= cap:
+            continue
+        if t == "chapter_bumper" and (c["start_sec"] - last_bumper_sec) < 90.0:
+            continue
+        tpl_counts[t] = tpl_counts.get(t, 0) + 1
+        if t == "chapter_bumper":
+            last_bumper_sec = c["start_sec"]
+        capped.append(c)
+    non_overlapping = capped
+
     # Prevent consecutive identical templates across chunk boundaries when safely convertible
     for i in range(1, len(non_overlapping)):
         prev_c = non_overlapping[i - 1]
