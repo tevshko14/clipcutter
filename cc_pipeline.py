@@ -22,7 +22,7 @@ from __future__ import annotations
 import json
 import os
 import re
-from datetime import datetime
+from datetime import date, datetime
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
@@ -370,7 +370,64 @@ def backfill_and_sync_stages() -> Dict[str, int]:
                 updated_proj += 1
 
         conn.commit()
-    return {"updated_projects": updated_proj, "updated_roughcuts": updated_rc}
+    auto_pub = auto_publish_due_scheduled()
+    return {"updated_projects": updated_proj + len(auto_pub), "updated_roughcuts": updated_rc, "auto_published": auto_pub}
+
+
+_ISO_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+
+
+def auto_publish_due_scheduled(
+    today_iso: Optional[str] = None,
+    project_ids: Optional[List[str]] = None,
+) -> List[str]:
+    """Automatically flip any card in `scheduled` stage whose `target_date` has arrived (<= today) to `published`.
+
+    Syncs Producer card, linked Rough Cut job, and Planner slot atomically.
+    Respects `auto_publish_paused_on == today` if the user manually moved a due card back to `scheduled` today.
+    """
+    today = (today_iso or date.today().isoformat()).strip()[:10]
+    if not _ISO_DATE_RE.match(today):
+        today = date.today().isoformat()
+
+    scope_ids = {str(x).strip() for x in (project_ids or []) if str(x or "").strip()}
+    due_ids: List[str] = []
+    with with_db() as conn:
+        try:
+            rows = rows_to_list(
+                conn.execute(
+                    "SELECT id, target_date, auto_publish_paused_on FROM producer_projects "
+                    "WHERE LOWER(TRIM(stage)) = 'scheduled' AND target_date != ''"
+                ).fetchall()
+            )
+        except Exception:
+            rows = rows_to_list(
+                conn.execute(
+                    "SELECT id, target_date FROM producer_projects "
+                    "WHERE LOWER(TRIM(stage)) = 'scheduled' AND target_date != ''"
+                ).fetchall()
+            )
+    for r in rows:
+        if scope_ids and r["id"] not in scope_ids:
+            continue
+        td = (r.get("target_date") or "").strip()[:10]
+        if not _ISO_DATE_RE.match(td):
+            continue
+        paused_on = (r.get("auto_publish_paused_on") or "").strip()[:10]
+        if paused_on == today:
+            continue
+        if td <= today:
+            due_ids.append(r["id"])
+
+    flipped: List[str] = []
+    for pid in due_ids:
+        try:
+            sync_stage_everywhere("published", project_id=pid)
+            flipped.append(pid)
+            log.info("Auto-published scheduled card %s (schedule date <= %s)", pid, today)
+        except Exception as e:
+            log.warning("Auto-publish skipped for %s: %s", pid, e)
+    return flipped
 
 
 def sync_stage_everywhere(

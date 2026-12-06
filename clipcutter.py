@@ -4019,6 +4019,10 @@ def api_roughcut_phase4_summary(job_id):
 
 @app.route("/api/producer/projects", methods=["GET"])
 def api_producer_list():
+    try:
+        pipe.auto_publish_due_scheduled()
+    except Exception as e:
+        log.warning("Auto-publish scheduled check warning: %s", e)
     if request.args.get("sync") == "1":
         try:
             prod.sync_existing_production_folders()
@@ -5688,6 +5692,16 @@ def api_pipeline_update_project(project_id):
         fields["tags_json"] = json.dumps(clean_tags)
     if "target_date" in data:
         fields["target_date"] = str(data.get("target_date") or "").strip()[:20]
+        fields["auto_publish_paused_on"] = ""
+    if "stage" in data and (data.get("stage") or "").strip():
+        new_st = str(data["stage"]).strip().lower()
+        eff_td = fields.get("target_date", proj.get("target_date") or "").strip()[:10]
+        today_iso = __import__("datetime").date.today().isoformat()
+        if new_st == "scheduled" and eff_td and eff_td <= today_iso:
+            # Respect explicit manual override to keep a due/past card in Scheduled for today
+            fields["auto_publish_paused_on"] = today_iso
+        else:
+            fields["auto_publish_paused_on"] = ""
     if "title" in data and (data.get("title") or "").strip():
         fields["title"] = str(data["title"]).strip()
     if "ticker" in data and (data.get("ticker") or "").strip():
@@ -5947,6 +5961,18 @@ def main():
 
     # Ensure royalty-free background music beds exist in ~/.clipcutter/motion_audio/music/
     threading.Thread(target=mot.ensure_motion_audio_library, daemon=True).start()
+
+    # Background scheduler: automatically flip due `scheduled` cards to `published` when their target_date arrives
+    def _scheduled_autopublish_loop():
+        import time as _t
+        while True:
+            _t.sleep(600)
+            try:
+                pipe.auto_publish_due_scheduled()
+            except Exception as _e:
+                log.warning("Scheduled auto-publish watcher warning: %s", _e)
+
+    threading.Thread(target=_scheduled_autopublish_loop, daemon=True).start()
 
     # Check for file passed via sys.argv (right-click "Open With")
     if len(sys.argv) > 1:

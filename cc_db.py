@@ -319,6 +319,7 @@ def init_db():
         "ALTER TABLE producer_projects ADD COLUMN tags_json TEXT DEFAULT '[]'",
         "ALTER TABLE producer_projects ADD COLUMN checklist_json TEXT DEFAULT '{}'",
         "ALTER TABLE producer_projects ADD COLUMN target_date TEXT DEFAULT ''",
+        "ALTER TABLE producer_projects ADD COLUMN auto_publish_paused_on TEXT DEFAULT ''",
     ]:
         try:
             conn.execute(prod_mig)

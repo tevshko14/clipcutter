@@ -1369,6 +1369,56 @@ class TestTitleLabArena(unittest.TestCase):
         self.assertTrue(any("batch_render.mjs" in a for a in batch_cmd))
         self.assertIn(f"--concurrency={conc}", batch_cmd)
 
+    def test_scheduled_cards_auto_publish_when_date_arrives(self):
+        """Verify scheduled cards auto-flip to published when target_date <= today while preserving non-scheduled & manual overrides."""
+        from datetime import date, timedelta
+        import cc_pipeline as pipe
+        import clipcutter as cc
+
+        cc.init_db()
+        client = cc.app.test_client()
+        today = date.today()
+        today_iso = today.isoformat()
+        tomorrow_iso = (today + timedelta(days=1)).isoformat()
+        day_after_iso = (today + timedelta(days=2)).isoformat()
+
+        c_sched = client.post("/api/pipeline/cards", json={"ticker": "APQA1", "title": "Scheduled Tomorrow", "stage": "scheduled", "target_date": tomorrow_iso}).get_json()["project"]["id"]
+        c_pkg = client.post("/api/pipeline/cards", json={"ticker": "APQA2", "title": "Still In Packaging", "stage": "packaging", "target_date": today_iso}).get_json()["project"]["id"]
+        c_nodate = client.post("/api/pipeline/cards", json={"ticker": "APQA3", "title": "Scheduled No Date", "stage": "scheduled", "target_date": ""}).get_json()["project"]["id"]
+        test_scope = [c_sched, c_pkg, c_nodate]
+        try:
+            # 1. Today: tomorrow's scheduled card stays scheduled; packaging card due today stays packaging; undated scheduled stays scheduled
+            flipped_today = pipe.auto_publish_due_scheduled(today_iso=today_iso, project_ids=test_scope)
+            self.assertNotIn(c_sched, flipped_today)
+            self.assertNotIn(c_pkg, flipped_today)
+            self.assertNotIn(c_nodate, flipped_today)
+            self.assertEqual(cc.prod.get_project(c_sched)["stage"], "scheduled")
+            self.assertEqual(cc.prod.get_project(c_pkg)["stage"], "packaging")
+
+            # 2. Tomorrow arrives: scheduled card auto-flips to published, while packaging & undated stay untouched!
+            flipped_tmrw = pipe.auto_publish_due_scheduled(today_iso=tomorrow_iso, project_ids=test_scope)
+            self.assertIn(c_sched, flipped_tmrw)
+            self.assertNotIn(c_pkg, flipped_tmrw)
+            self.assertNotIn(c_nodate, flipped_tmrw)
+            self.assertEqual(cc.prod.get_project(c_sched)["stage"], "published")
+            self.assertEqual(cc.prod.get_project(c_sched)["status"], "published")
+            self.assertEqual(cc.prod.get_project(c_pkg)["stage"], "packaging")
+            self.assertEqual(cc.prod.get_project(c_nodate)["stage"], "scheduled")
+
+            # 3. Manual override safety: flipping a due card back to scheduled today pauses auto-publish for today only
+            client.put(f"/api/pipeline/projects/{c_sched}", json={"target_date": today_iso, "stage": "scheduled"})
+            self.assertEqual(cc.prod.get_project(c_sched)["stage"], "scheduled")
+            # Calling GET /api/producer/projects today must NOT fight the manual override
+            client.get("/api/producer/projects")
+            self.assertEqual(cc.prod.get_project(c_sched)["stage"], "scheduled")
+            # Next calendar day, auto-publish resumes cleanly!
+            flipped_next = pipe.auto_publish_due_scheduled(today_iso=day_after_iso, project_ids=test_scope)
+            self.assertIn(c_sched, flipped_next)
+            self.assertEqual(cc.prod.get_project(c_sched)["stage"], "published")
+        finally:
+            for pid in (c_sched, c_pkg, c_nodate):
+                client.delete(f"/api/producer/projects/{pid}")
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
