@@ -5047,7 +5047,7 @@ def api_title_lab_load_source():
         script = (proj.get("script_text") or "").strip()
         pitch = (proj.get("pitch_text") or "").strip()
         ticker = (proj.get("ticker") or "").strip().upper()
-        topic = (proj.get("title") or pitch[:180] or ticker).strip()
+        raw_title = (proj.get("title") or "").strip()
         hook_excerpt = ""
         # Pull spoken hook from linked Rough Cut job if one exists, otherwise opening paragraphs of script
         rc_id = (proj.get("roughcut_job_id") or "").strip()
@@ -5064,6 +5064,15 @@ def api_title_lab_load_source():
         if not hook_excerpt and (script or pitch):
             paras = [p.strip() for p in re.split(r"\n\s*\n", script or pitch) if p.strip()]
             hook_excerpt = " ".join(paras[:2])[:900]
+        # Anti-anchoring: when a real script or spoken hook is loaded, NEVER pre-fill `topic` with
+        # `project.title` (which may already be a clickbait draft title that biases all 3 LLMs).
+        has_context = len(hook_excerpt) >= 80 or len(script) >= 160
+        if has_context:
+            topic = ""
+        elif raw_title and not tlab._looks_like_draft_title(raw_title, ticker):
+            topic = raw_title
+        else:
+            topic = (pitch[:180] or "").strip()
         ctx = tlab.load_title_analytics_context(ticker=ticker, topic=f"{topic} {hook_excerpt[:300]}")
         ui_ctx = {k: v for k, v in ctx.items() if k not in ("playbook_excerpt", "voice_excerpt")}
         latest_race = None
@@ -5117,13 +5126,14 @@ def api_title_lab_load_source():
             topic=f"{brief['topic']} {brief['hook_excerpt'][:300]}",
         )
         ui_ctx = {k: v for k, v in ctx.items() if k not in ("playbook_excerpt", "voice_excerpt")}
+        has_rc_ctx = len((brief.get("hook_excerpt") or "").strip()) >= 80 or len((brief.get("script_excerpt") or "").strip()) >= 160
         return jsonify({
             "ok": True,
             "roughcut_id": roughcut_id,
             "project_id": (linked or {}).get("id", ""),
             "source_label": f"Rough Cut · {brief['filename']}",
             "ticker": ctx["ticker"],
-            "topic": brief["topic"],
+            "topic": "" if has_rc_ctx else brief["topic"],
             "hook_excerpt": brief["hook_excerpt"],
             "script_excerpt": brief["script_excerpt"],
             "runtime_min": brief["runtime_min"],
@@ -5167,7 +5177,7 @@ def api_title_lab_preview_prompt():
     angle_hint = (data.get("angle_hint") or "").strip()
     runtime_min = float(data.get("runtime_min") or 0.0)
     prompt = tlab.build_title_race_prompt(
-        topic=topic or ticker,
+        topic=topic,
         ticker=ticker,
         script_excerpt=script_excerpt,
         angle_hint=angle_hint,
@@ -5197,7 +5207,7 @@ def api_title_lab_race():
 
     try:
         prep = tlab.prepare_title_race(
-            topic=topic or ticker,
+            topic=topic,
             ticker=ticker,
             script_excerpt=script_excerpt,
             angle_hint=angle_hint,

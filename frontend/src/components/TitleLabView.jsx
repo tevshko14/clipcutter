@@ -132,16 +132,27 @@ export function TitleLabView({
   }, []) // eslint-disable-line react-hooks/exhaustive-deps
 
   // Sync from embedded Producer Step 4 project (and auto-pull spoken hook if linked to Rough Cut!)
+  // Anti-anchoring: NEVER pre-fill `topic` with `project.title` when script/hook exists — that
+  // leaks a previously generated clickbait title into the prompt and makes all 3 LLMs converge!
   useEffect(() => {
     if (!embedded || !project?.id) return
     setActiveProjectId(project.id || '')
     setTicker(project.ticker || '')
-    setTopic(project.title || project.pitch_text?.slice(0, 160) || project.ticker || '')
+    setTopic('')
+    setHookExcerpt('')
     setScriptExcerpt((project.script_text || project.pitch_text || '').slice(0, 4500))
+    setShowPromptPreview(false)
+    setPromptPreview('')
+    setRaceId('')
+    setRace(null)
+    setSynthesis(null)
+    setWinnerTitle('')
+    setRacing(false)
     ;(async () => {
       try {
         const d = await api('POST', '/api/title-lab/load-source', { project_id: project.id })
         if (d.ok) {
+          setTopic(d.topic || '')
           if (d.hook_excerpt) setHookExcerpt(d.hook_excerpt)
           if (d.script_excerpt) setScriptExcerpt(d.script_excerpt)
           if (d.runtime_min) setRuntimeMin(d.runtime_min)
@@ -253,7 +264,7 @@ export function TitleLabView({
     }
     try {
       const d = await api('POST', '/api/title-lab/preview-prompt', {
-        topic: topic.trim() || ticker.trim(),
+        topic: topic.trim(),
         ticker: ticker.trim(),
         hook_excerpt: hookExcerpt.trim(),
         script_excerpt: scriptExcerpt.trim(),
@@ -279,7 +290,7 @@ export function TitleLabView({
     setSynthesis(null)
     try {
       const d = await api('POST', '/api/title-lab/race', {
-        topic: topic.trim() || ticker.trim(),
+        topic: topic.trim(),
         ticker: ticker.trim(),
         hook_excerpt: hookExcerpt.trim(),
         script_excerpt: scriptExcerpt.trim(),
@@ -918,11 +929,16 @@ export function TitleLabView({
               />
             </div>
             <div>
-              <label className="block text-[11px] text-[var(--ink-muted)] mb-1">Video Topic / Core Thesis</label>
+              <label className="flex items-center justify-between gap-1 text-[11px] text-[var(--ink-muted)] mb-1">
+                <span>Optional Topic Note</span>
+                {(hookExcerpt || scriptExcerpt) && (
+                  <span className="text-[10px] text-emerald-600 dark:text-emerald-400">Blank = unbiased from script</span>
+                )}
+              </label>
               <Input
                 value={topic}
                 onChange={(e) => setTopic(e.target.value)}
-                placeholder="Auto-filled from Rough Cut or type your core angle…"
+                placeholder={(hookExcerpt || scriptExcerpt) ? 'Leave blank — LLMs read your spoken hook & script directly' : 'Neutral subject note (avoid pre-writing a draft title)…'}
                 className="text-[12.5px]"
               />
             </div>

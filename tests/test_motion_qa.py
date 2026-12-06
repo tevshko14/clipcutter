@@ -1026,6 +1026,91 @@ class TestTitleLabArena(unittest.TestCase):
         finally:
             client.delete(f"/api/producer/projects/{pid}")
 
+    def test_title_lab_anti_anchoring_no_draft_title_leak(self):
+        """Verify Title Lab never leaks pre-written draft YouTube titles into the LLM prompt when script/hook exists."""
+        import cc_title_lab as tlab
+        import clipcutter as cc
+
+        # 1. Draft-title detector catches clickbait titles & allows neutral subjects
+        leaked = "Nebius Just REVEALED Its $45B Plan... But There's a CATCH (NBIS)"
+        self.assertTrue(tlab._looks_like_draft_title(leaked, "NBIS"))
+        self.assertTrue(tlab._looks_like_draft_title("SOFI Stock COLLAPSED — Here's Why!", "SOFI"))
+        self.assertFalse(tlab._looks_like_draft_title("Nebius AI cloud buildout and capital structure breakdown", "NBIS"))
+
+        hook = (
+            "Arkady Volozh sat down and laid out how Nebius plans to scale power and GPU clusters across "
+            "three new regions, while Wall Street is still debating the convertible debt dilution."
+        )
+        script = hook + "\n\n" + ("Detailed unit economics, contracted backlog, power grid bottlenecks, and margin math. " * 10)
+
+        # 2. Prompt builder strips a leaked draft title completely when hook/script context is present
+        p_stripped = tlab.build_title_race_prompt(
+            topic=leaked,
+            ticker="NBIS",
+            hook_excerpt=hook,
+            script_excerpt=script,
+        )
+        self.assertNotIn("Nebius Just REVEALED", p_stripped)
+        self.assertNotIn("But There's a CATCH", p_stripped)
+        self.assertIn("ORIGINAL ANGLES ONLY (ZERO ANCHORING)", p_stripped)
+        self.assertIn("Arkady Volozh", p_stripped)
+
+        # 3. Prompt builder works cleanly when topic is blank (normal unbiased mode)
+        p_blank = tlab.build_title_race_prompt(
+            topic="",
+            ticker="NBIS",
+            hook_excerpt=hook,
+            script_excerpt=script,
+        )
+        self.assertNotIn("Topic / Core Thesis:", p_blank)
+        self.assertNotIn("Subject Note", p_blank)
+        self.assertIn("Primary Ticker / Category: NBIS", p_blank)
+
+        # 4. prepare_title_race keeps a clean display topic for DB history while keeping prompt unbiased
+        prep = tlab.prepare_title_race(
+            topic="",
+            ticker="NBIS",
+            hook_excerpt=hook,
+            script_excerpt=script,
+        )
+        self.assertTrue(prep["initial_race"]["topic"].startswith("NBIS"))
+        self.assertNotIn("Topic / Core Thesis:", prep["prompt"])
+
+        # 5. Flask /api/title-lab/load-source & /api/title-lab/preview-prompt never leak project.title
+        cc.init_db()
+        client = cc.app.test_client()
+        created = client.post(
+            "/api/pipeline/cards",
+            json={"ticker": "NBIS", "title": leaked, "stage": "packaging"},
+        )
+        pid = created.get_json()["project"]["id"]
+        try:
+            with cc.with_db() as conn:
+                conn.execute("UPDATE producer_projects SET script_text = ? WHERE id = ?", (script, pid))
+                conn.commit()
+            loaded = client.post("/api/title-lab/load-source", json={"project_id": pid})
+            self.assertEqual(loaded.status_code, 200, loaded.get_data(as_text=True))
+            ldata = loaded.get_json()
+            self.assertEqual(ldata["topic"], "", "load-source must leave topic blank when script/hook is attached!")
+            self.assertIn("Arkady Volozh", ldata["hook_excerpt"])
+
+            prev = client.post(
+                "/api/title-lab/preview-prompt",
+                json={
+                    "topic": ldata["topic"],
+                    "ticker": ldata["ticker"],
+                    "hook_excerpt": ldata["hook_excerpt"],
+                    "script_excerpt": ldata["script_excerpt"],
+                },
+            )
+            self.assertEqual(prev.status_code, 200)
+            prompt_txt = prev.get_json()["prompt"]
+            self.assertNotIn("Nebius Just REVEALED", prompt_txt)
+            self.assertNotIn("But There's a CATCH", prompt_txt)
+            self.assertIn("ORIGINAL ANGLES ONLY (ZERO ANCHORING)", prompt_txt)
+        finally:
+            client.delete(f"/api/producer/projects/{pid}")
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
