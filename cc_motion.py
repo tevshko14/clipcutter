@@ -1799,6 +1799,92 @@ def find_existing_cue_media(cue: dict, out_dir: Path) -> Optional[Path]:
     return None
 
 
+_AVF_FRAME_SWIFT = r"""
+import Foundation
+import AVFoundation
+import CoreGraphics
+import ImageIO
+import UniformTypeIdentifiers
+
+let args = CommandLine.arguments
+guard args.count >= 4 else { exit(2) }
+let url = URL(fileURLWithPath: args[1])
+let outPath = args[2]
+let sec = Double(args[3]) ?? 2.5
+let navyBg = (args.count >= 5 && args[4] == "navy")
+
+let asset = AVURLAsset(url: url)
+let gen = AVAssetImageGenerator(asset: asset)
+gen.appliesPreferredTrackTransform = true
+gen.requestedTimeToleranceBefore = CMTime(seconds: 0.25, preferredTimescale: 600)
+gen.requestedTimeToleranceAfter = CMTime(seconds: 0.25, preferredTimescale: 600)
+let t = CMTime(seconds: sec, preferredTimescale: 600)
+let cg = try gen.copyCGImage(at: t, actualTime: nil)
+
+var finalImg = cg
+if navyBg {
+    let w = cg.width
+    let h = cg.height
+    let cs = CGColorSpaceCreateDeviceRGB()
+    if let ctx = CGContext(
+        data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0,
+        space: cs, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+    ) {
+        ctx.setFillColor(red: 5.0/255.0, green: 11.0/255.0, blue: 47.0/255.0, alpha: 1.0)
+        ctx.fill(CGRect(x: 0, y: 0, width: w, height: h))
+        ctx.draw(cg, in: CGRect(x: 0, y: 0, width: w, height: h))
+        if let composed = ctx.makeImage() {
+            finalImg = composed
+        }
+    }
+}
+
+guard let dest = CGImageDestinationCreateWithURL(
+    URL(fileURLWithPath: outPath) as CFURL,
+    UTType.png.identifier as CFString, 1, nil
+) else { exit(3) }
+CGImageDestinationAddImage(dest, finalImg, nil)
+guard CGImageDestinationFinalize(dest) else { exit(4) }
+"""
+_AVF_BIN_LOCK = threading.Lock()
+
+
+def _ensure_avf_frame_bin() -> Optional[Path]:
+    """Compile and cache a tiny native macOS AVFoundation frame extractor for HEVC-with-Alpha .mov stills."""
+    if os.uname().sysname != "Darwin":
+        return None
+    bin_dir = APP_DIR / "bin"
+    bin_path = bin_dir / "cc_avf_frame_v1"
+    if bin_path.is_file() and os.access(bin_path, os.X_OK):
+        return bin_path
+    with _AVF_BIN_LOCK:
+        if bin_path.is_file() and os.access(bin_path, os.X_OK):
+            return bin_path
+        swiftc = shutil.which("swiftc")
+        if not swiftc:
+            return None
+        bin_dir.mkdir(parents=True, exist_ok=True)
+        src_tmp = bin_dir / f"cc_avf_frame_{uuid.uuid4().hex[:6]}.swift"
+        out_tmp = bin_dir / f"cc_avf_frame_{uuid.uuid4().hex[:6]}.bin"
+        try:
+            src_tmp.write_text(_AVF_FRAME_SWIFT, encoding="utf-8")
+            res = subprocess.run([swiftc, "-O", str(src_tmp), "-o", str(out_tmp)], capture_output=True, text=True, timeout=45)
+            if res.returncode == 0 and out_tmp.is_file():
+                os.chmod(out_tmp, 0o755)
+                os.replace(out_tmp, bin_path)
+                return bin_path
+        except Exception as e:
+            log.warning("Could not compile AVFoundation frame helper: %s", e)
+        finally:
+            for p in (src_tmp, out_tmp):
+                if p.exists():
+                    try:
+                        p.unlink()
+                    except OSError:
+                        pass
+    return None
+
+
 def extract_motion_cue_still_png(
     cue: dict,
     out_dir: Path,
@@ -1810,29 +1896,42 @@ def extract_motion_cue_still_png(
         return None
     stills_dir = out_dir / "stills"
     stills_dir.mkdir(parents=True, exist_ok=True)
-    suffix = "_navy.png" if navy_bg else ".png"
+    suffix = "_v2_navy.png" if navy_bg else "_v2.png"
     still_path = stills_dir / f"{media.stem}{suffix}"
     if still_path.is_file() and still_path.stat().st_size > 2_000:
         if still_path.stat().st_mtime >= media.stat().st_mtime:
             return still_path
 
-    # Pick a settled frame (~62% into the authored cue duration, after entrance animations finish)
+    # Pick a settled frame (~55% into authored cue duration, after entrance animations finish & before any exit fade)
     dur = _probe_video_duration_sec(str(media))
     authored_dur = float(cue.get("duration_sec") or 5.0)
     if dur > 0.5:
-        seek_sec = min(max(1.8, authored_dur * 0.62), max(0.3, dur - 0.4))
+        seek_sec = min(max(1.8, authored_dur * 0.55), max(0.3, dur - 0.8))
     else:
-        seek_sec = max(1.0, authored_dur * 0.55)
+        seek_sec = max(1.0, authored_dur * 0.5)
 
     tmp_png = still_path.with_name(f"{still_path.stem}.tmp_{uuid.uuid4().hex[:6]}.png")
     try:
-        is_overlay = bool(cue.get("transparent") or cue.get("template") in OVERLAY_TEMPLATES)
+        is_overlay = bool(cue.get("transparent") or cue.get("template") in OVERLAY_TEMPLATES) or media.suffix.lower() == ".mov"
+        # For HEVC-with-Alpha / ProRes 4444 .mov overlays on macOS, use native AVFoundation so real alpha decodes cleanly!
+        if is_overlay and os.uname().sysname == "Darwin":
+            avf_bin = _ensure_avf_frame_bin()
+            if avf_bin:
+                avf_args = [str(avf_bin), str(media), str(tmp_png), f"{seek_sec:.2f}"]
+                if navy_bg:
+                    avf_args.append("navy")
+                res_avf = subprocess.run(avf_args, capture_output=True, text=True, timeout=15)
+                if res_avf.returncode == 0 and tmp_png.is_file() and tmp_png.stat().st_size > 2_000:
+                    os.replace(tmp_png, still_path)
+                    return still_path
+
         if navy_bg and is_overlay:
+            # Reset PTS on seeked input so overlay filter aligns cleanly at t=0
             cmd = [
                 "ffmpeg", "-y",
                 "-f", "lavfi", "-i", "color=c=0x050B2F:s=1920x1080:d=1",
                 "-ss", f"{seek_sec:.2f}", "-i", str(media),
-                "-filter_complex", "[0:v][1:v]overlay=0:0:shortest=1",
+                "-filter_complex", "[1:v]setpts=PTS-STARTPTS[ov];[0:v][ov]overlay=0:0:shortest=1",
                 "-frames:v", "1",
                 str(tmp_png),
             ]
@@ -1848,7 +1947,6 @@ def extract_motion_cue_still_png(
         if res.returncode == 0 and tmp_png.is_file() and tmp_png.stat().st_size > 2_000:
             os.replace(tmp_png, still_path)
             return still_path
-        # Fallback: try frame at 0.5s in case clip was shorter than expected
         cmd_fb = ["ffmpeg", "-y", "-ss", "0.50", "-i", str(media), "-frames:v", "1", str(tmp_png)]
         res2 = subprocess.run(cmd_fb, capture_output=True, text=True, timeout=20)
         if res2.returncode == 0 and tmp_png.is_file() and tmp_png.stat().st_size > 2_000:
