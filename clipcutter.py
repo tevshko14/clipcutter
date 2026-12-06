@@ -16,7 +16,15 @@ import threading
 import uuid
 from pathlib import Path
 
-# ---------- PATH Setup ----------
+# ---------- PATH & Venv Site-Packages Guard ----------
+# Prevent macOS __PYVENV_LAUNCHER__ inherited from another Python framework
+# from hiding ~/.clipcutter/venv/lib/pythonX.Y/site-packages (mlx_whisper / faster_whisper).
+os.environ.pop("__PYVENV_LAUNCHER__", None)
+_CC_DIR = Path(__file__).resolve().parent
+_VENV_SP = _CC_DIR / "venv" / "lib" / f"python{sys.version_info.major}.{sys.version_info.minor}" / "site-packages"
+if _VENV_SP.is_dir() and str(_VENV_SP) not in sys.path:
+    sys.path.insert(0, str(_VENV_SP))
+
 # Ensure Homebrew binaries (ffmpeg, etc.) are findable even when launched from .app
 for _p in ["/opt/homebrew/bin", "/usr/local/bin"]:
     if _p not in os.environ.get("PATH", ""):
@@ -24,7 +32,6 @@ for _p in ["/opt/homebrew/bin", "/usr/local/bin"]:
 
 # Self-sync sibling .py modules + compiled ui_dist/ when launched via an older ClipCutter.app launcher
 # that only copied clipcutter.py + index.html from ~/.clipcutter/repo
-_CC_DIR = Path(__file__).resolve().parent
 _CC_REPO = _CC_DIR / "repo"
 if _CC_REPO.is_dir() and (_CC_REPO / ".git").exists():
     for _mod in _CC_REPO.glob("*.py"):

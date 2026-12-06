@@ -82,6 +82,7 @@ fi
 
 cat > "$APP_PATH/Contents/MacOS/launcher" << 'LAUNCHER'
 #!/bin/bash
+unset __PYVENV_LAUNCHER__ PYTHONHOME PYTHONPATH
 export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
 
 INSTALL_DIR="$HOME/.clipcutter"
