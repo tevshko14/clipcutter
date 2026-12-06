@@ -1348,6 +1348,27 @@ class TestTitleLabArena(unittest.TestCase):
             self.assertIn("Upgraded Slides &amp; AI Motion Graphics", html)
             self.assertIn("Download PNG", html)
 
+    def test_option_a_persistent_batch_worker_syntax_and_wiring(self):
+        """Verify Option A persistent Remotion batch worker (batch_render.mjs) syntax, concurrency tuning, and Node command wiring."""
+        import subprocess
+        import cc_motion as mot
+
+        worker_js = ROOT / "motion_engine" / "batch_render.mjs"
+        self.assertTrue(worker_js.is_file(), "motion_engine/batch_render.mjs must exist")
+        chk = subprocess.run(["node", "--check", str(worker_js)], capture_output=True, text=True, timeout=15)
+        self.assertEqual(chk.returncode, 0, f"batch_render.mjs syntax error: {chk.stderr}")
+
+        conc = mot._optimal_remotion_concurrency()
+        self.assertGreaterEqual(conc, 4)
+        self.assertLessEqual(conc, 12)
+
+        eng = ROOT / "motion_engine"
+        base_cmd, _ = mot._build_remotion_runtime(eng)
+        batch_cmd = mot._build_node_batch_cmd(eng, base_cmd, "/tmp/fake_bundle", conc)
+        self.assertIsNotNone(batch_cmd, "Expected persistent batch_render.mjs command when @remotion/renderer is installed")
+        self.assertTrue(any("batch_render.mjs" in a for a in batch_cmd))
+        self.assertIn(f"--concurrency={conc}", batch_cmd)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

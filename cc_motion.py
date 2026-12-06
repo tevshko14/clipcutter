@@ -16,6 +16,7 @@ import hashlib
 import json
 import math
 import os
+import queue
 import re
 import shutil
 import signal
@@ -2171,6 +2172,189 @@ def reconcile_motion_cues_with_disk(
     }
 
 
+def _optimal_remotion_concurrency() -> int:
+    """Pick optimal Remotion Chromium tab concurrency for the host CPU without starving hardware encoders."""
+    cpus = os.cpu_count() or 8
+    if cpus >= 12:
+        return 8
+    if cpus >= 8:
+        return 6
+    return 4
+
+
+def _build_node_batch_cmd(
+    engine_dir: Path,
+    base_cmd: list[str],
+    serve_url: str,
+    concurrency: int,
+) -> Optional[list[str]]:
+    """Build native ARM64 Node command for persistent batch_render.mjs if installed."""
+    worker_js = engine_dir / "batch_render.mjs"
+    renderer_pkg = engine_dir / "node_modules" / "@remotion" / "renderer"
+    if not worker_js.is_file() or not renderer_pkg.is_dir():
+        return None
+    if len(base_cmd) >= 2 and "remotion" in Path(base_cmd[-1]).name.lower():
+        node_prefix = base_cmd[:-1]
+    else:
+        node_bin = shutil.which("node")
+        if not node_bin:
+            return None
+        node_prefix = [node_bin]
+    return node_prefix + [
+        str(worker_js),
+        f"--serve-url={serve_url}",
+        f"--concurrency={concurrency}",
+    ]
+
+
+class _PersistentRemotionWorker:
+    """Manages one warm Headless Chrome Remotion Node worker across a whole batch of clips."""
+
+    PREFIX = "__CC_BATCH__:"
+
+    def __init__(self, cmd: list[str], cwd: Path, env: dict):
+        self.cmd = cmd
+        self.cwd = cwd
+        self.env = env
+        self.proc: Optional[subprocess.Popen] = None
+        self._events: queue.Queue = queue.Queue()
+        self._stderr_tail: list[str] = []
+        self._reader_thread: Optional[threading.Thread] = None
+        self._stderr_thread: Optional[threading.Thread] = None
+
+    def start(self, cancel_event: Optional[threading.Event] = None, timeout: float = 30.0) -> bool:
+        try:
+            self.proc = subprocess.Popen(
+                self.cmd,
+                cwd=str(self.cwd),
+                env=self.env,
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+                bufsize=1,
+                start_new_session=True,
+            )
+        except Exception as e:
+            log.warning("Could not spawn persistent Remotion worker: %s", e)
+            return False
+
+        def _read_stdout():
+            assert self.proc is not None and self.proc.stdout is not None
+            try:
+                for line in self.proc.stdout:
+                    s = line.strip()
+                    if s.startswith(self.PREFIX):
+                        try:
+                            self._events.put(json.loads(s[len(self.PREFIX):]))
+                        except Exception:
+                            pass
+            except Exception:
+                pass
+            finally:
+                self._events.put({"event": "eof"})
+
+        def _read_stderr():
+            assert self.proc is not None and self.proc.stderr is not None
+            try:
+                for line in self.proc.stderr:
+                    self._stderr_tail.append(line.rstrip())
+                    if len(self._stderr_tail) > 25:
+                        self._stderr_tail.pop(0)
+            except Exception:
+                pass
+
+        self._reader_thread = threading.Thread(target=_read_stdout, daemon=True)
+        self._stderr_thread = threading.Thread(target=_read_stderr, daemon=True)
+        self._reader_thread.start()
+        self._stderr_thread.start()
+
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            if cancel_event and cancel_event.is_set():
+                self.close(force=True)
+                return False
+            try:
+                ev = self._events.get(timeout=0.15)
+            except queue.Empty:
+                if self.proc.poll() is not None:
+                    break
+                continue
+            if ev.get("event") == "ready":
+                return True
+            if ev.get("event") in ("fatal", "eof"):
+                log.warning("Persistent Remotion worker exited during startup: %s", ev.get("error") or "\n".join(self._stderr_tail[-5:]))
+                self.close(force=True)
+                return False
+        self.close(force=True)
+        return False
+
+    def render_clip(
+        self,
+        job_payload: dict,
+        cancel_event: Optional[threading.Event] = None,
+        timeout: float = 180.0,
+    ) -> tuple[str, str]:
+        """Submit one clip to the warm worker. Returns ('ok'|'cancelled'|'error', detail)."""
+        if not self.proc or self.proc.poll() is not None or not self.proc.stdin:
+            return ("error", "Persistent Remotion worker is not running")
+        try:
+            self.proc.stdin.write(json.dumps(job_payload) + "\n")
+            self.proc.stdin.flush()
+        except Exception as e:
+            return ("error", f"Failed sending clip to worker: {e}")
+
+        target_id = str(job_payload.get("id") or "")
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            if cancel_event and cancel_event.is_set():
+                self.close(force=True)
+                return ("cancelled", "")
+            try:
+                ev = self._events.get(timeout=0.15)
+            except queue.Empty:
+                if self.proc.poll() is not None:
+                    return ("error", (" ".join(self._stderr_tail[-4:]) or "Remotion worker exited unexpectedly")[-300:])
+                continue
+            etype = ev.get("event")
+            if etype == "done" and (not target_id or ev.get("id") == target_id):
+                return ("ok", f"{ev.get('elapsed_sec', 0)}s")
+            if etype == "error" and (not target_id or ev.get("id") == target_id):
+                return ("error", str(ev.get("error") or "Remotion render failed")[-300:])
+            if etype in ("fatal", "eof"):
+                return ("error", (str(ev.get("error") or "") or " ".join(self._stderr_tail[-4:]) or "Remotion worker crashed")[-300:])
+        self.close(force=True)
+        return ("error", "Remotion clip render timed out after 180s")
+
+    def close(self, force: bool = False) -> None:
+        if not self.proc:
+            return
+        proc = self.proc
+        self.proc = None
+        if not force and proc.poll() is None:
+            try:
+                if proc.stdin:
+                    proc.stdin.write('{"cmd":"quit"}\n')
+                    proc.stdin.flush()
+                    proc.stdin.close()
+                proc.wait(timeout=4.0)
+            except Exception:
+                _terminate_proc_group(proc)
+        else:
+            _terminate_proc_group(proc)
+        for stream in (proc.stdin, proc.stdout, proc.stderr):
+            if stream:
+                try:
+                    stream.close()
+                except Exception:
+                    pass
+
+
+# Future Performance Path (Option B — Logged per Tevis's request, not active in Option A):
+#   Smart Settle-Frame Hold Rendering: once each template's entrance animations are guaranteed 100% settled
+#   (dynamically computed per template + props with generous safety padding so no item ever freezes mid-entry),
+#   render only the animated window in Chrome and hold the settled frame via hardware ffmpeg `tpad` to
+#   `duration_sec + MOTION_EXTEND_HANDLE_SEC` (~4.5-5.5x speedup vs original CLI; trades only ambient glow drift).
 def render_motion_cues_batch(
     cues: list[dict],
     out_dir: Path,
@@ -2180,7 +2364,7 @@ def render_motion_cues_batch(
     active_proc_cb: Optional[Callable[[Optional[subprocess.Popen]], None]] = None,
     only_cue_ids: Optional[set[str]] = None,
 ) -> list[dict]:
-    """Render enabled motion cues locally via Remotion with atomic crash-safe writes & automatic Resume."""
+    """Render enabled motion cues locally via Remotion (Option A: warm persistent browser + overlapped VideoToolbox ffmpeg + atomic Resume)."""
     engine_dir = find_motion_engine_dir()
     if not engine_dir:
         raise RuntimeError(
@@ -2205,6 +2389,7 @@ def render_motion_cues_batch(
         return cues
 
     base_cmd, env = _build_remotion_runtime(engine_dir)
+    concurrency = _optimal_remotion_concurrency()
 
     # Check which target cues actually still need rendering
     pending_cues = []
@@ -2252,7 +2437,75 @@ def render_motion_cues_batch(
             log.warning("Remotion pre-bundle fallback to src/index.ts: %s", (bres.stderr or bres.stdout or "")[-220:])
             shutil.rmtree(tmp_b, ignore_errors=True)
 
-    done_count = already_done
+    # Start persistent warm Remotion Chrome worker when pre-bundle succeeded (Option A fast path!)
+    worker: Optional[_PersistentRemotionWorker] = None
+    if bundle_dir is not None:
+        batch_cmd = _build_node_batch_cmd(engine_dir, base_cmd, str(bundle_dir), concurrency)
+        if batch_cmd:
+            cand = _PersistentRemotionWorker(batch_cmd, cwd=engine_dir, env=env)
+            if cand.start(cancel_event=cancel_event):
+                worker = cand
+                if active_proc_cb and worker.proc:
+                    active_proc_cb(worker.proc)
+            else:
+                log.info("Persistent Remotion worker unavailable — falling back cleanly to CLI render path")
+
+    state_lock = threading.Lock()
+    post_futures: list = []
+
+    def _finalize_clip(
+        cue_ref: dict,
+        tmp_path: Path,
+        final_path: Path,
+        cue_hash: str,
+        is_ov: bool,
+        staged_p: Optional[Path],
+    ) -> None:
+        try:
+            if is_ov:
+                compress_alpha_overlay_hevc(tmp_path, env=env, extend_handle_sec=MOTION_EXTEND_HANDLE_SEC)
+            else:
+                append_opaque_tail_handle(tmp_path, extend_handle_sec=MOTION_EXTEND_HANDLE_SEC, env=env)
+            nat_d = _probe_video_duration_sec(str(tmp_path))
+            with state_lock:
+                if nat_d < 0.5:
+                    cue_ref["status"] = "error"
+                    cue_ref["error"] = "Rendered video file failed duration verification — retry clip."
+                else:
+                    os.replace(tmp_path, final_path)
+                    cue_ref["rendered_path"] = str(final_path)
+                    cue_ref["native_duration_sec"] = nat_d or round(float(cue_ref.get("duration_sec") or 5.5) + MOTION_EXTEND_HANDLE_SEC, 2)
+                    cue_ref["render_hash"] = cue_hash
+                    cue_ref["status"] = "rendered"
+                    cue_ref["has_preview"] = True
+                    cue_ref.pop("error", None)
+                done_now = sum(1 for c in enabled_cues if c.get("status") == "rendered")
+                if progress_cb:
+                    progress_cb(done_now, total, f"Done {done_now}/{total}: {cue_ref.get('label', cue_ref['template'])}")
+                if save_cb:
+                    save_cb(cues)
+        except Exception as fe:
+            log.error("Post-processing failed for cue %s: %s", cue_ref.get("id"), fe)
+            with state_lock:
+                cue_ref["status"] = "error"
+                cue_ref["error"] = str(fe)[:260]
+                if save_cb:
+                    save_cb(cues)
+        finally:
+            if tmp_path.exists():
+                try:
+                    tmp_path.unlink()
+                except OSError:
+                    pass
+            if staged_p and staged_p.exists():
+                try:
+                    staged_p.unlink()
+                except OSError:
+                    pass
+
+    # Dedicated hardware VideoToolbox post-processing pool (runs in parallel with Remotion on separate Apple media engines!)
+    post_pool = ThreadPoolExecutor(max_workers=2)
+    started_count = already_done
     try:
         for cue in target_cues:
             if cancel_event and cancel_event.is_set():
@@ -2268,28 +2521,38 @@ def render_motion_cues_batch(
                 and cue.get("render_hash") == h
                 and cue.get("status") == "rendered"
             ):
-                cue["rendered_path"] = str(out_file)
-                cue["status"] = "rendered"
-                cue.pop("error", None)
+                with state_lock:
+                    cue["rendered_path"] = str(out_file)
+                    cue["status"] = "rendered"
+                    cue["has_preview"] = True
+                    cue.pop("error", None)
                 continue
 
-            step_num = min(total, done_count + 1)
-            if progress_cb:
-                progress_cb(done_count, total, f"Rendering {step_num}/{total}: {cue.get('label', cue['template'])}")
-            cue["status"] = "rendering"
-            cue.pop("error", None)
-            if save_cb:
-                save_cb(cues)
+            # Gentle backpressure: keep at most 2 clips in hardware ffmpeg post-processing so temp ProRes files don't pile up
+            while len(post_futures) >= 2:
+                oldest = post_futures.pop(0)
+                oldest.result()
+
+            with state_lock:
+                done_now = sum(1 for c in enabled_cues if c.get("status") == "rendered")
+                started_count = min(total, started_count + 1)
+                if progress_cb:
+                    progress_cb(done_now, total, f"Rendering {started_count}/{total}: {cue.get('label', cue['template'])}")
+                cue["status"] = "rendering"
+                cue.pop("error", None)
+                if save_cb:
+                    save_cb(cues)
 
             render_props = dict(cue.get("props") or {})
             staged_file: Optional[Path] = None
             if cue["template"] == "media_showcase":
                 img_path = (render_props.get("imagePath") or "").strip()
                 if not img_path or not os.path.isfile(img_path):
-                    cue["status"] = "error"
-                    cue["error"] = f"Source screenshot missing on disk: {img_path}"
-                    if save_cb:
-                        save_cb(cues)
+                    with state_lock:
+                        cue["status"] = "error"
+                        cue["error"] = f"Source screenshot missing on disk: {img_path}"
+                        if save_cb:
+                            save_cb(cues)
                     continue
                 stage_root = (bundle_dir / "public" / "stage") if (bundle_dir and (bundle_dir / "public").is_dir()) else (
                     (bundle_dir / "stage") if bundle_dir else (engine_dir / "public" / "stage")
@@ -2320,9 +2583,6 @@ def render_motion_cues_batch(
                 "transparent": is_overlay,
                 "props": render_props,
             }
-            with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as tf:
-                json.dump(input_props, tf)
-                props_path = tf.name
 
             # Atomic render target: render into .rendering.<ext> and only os.replace() to out_file once 100% done!
             tmp_out = out_file.with_name(f"{out_file.stem}.rendering{ext}")
@@ -2332,7 +2592,78 @@ def render_motion_cues_batch(
                 except OSError:
                     pass
 
+            # --- Fast Path: Persistent Warm Remotion Browser Worker ---
+            if worker is not None:
+                status, detail = worker.render_clip(
+                    {
+                        "id": cue["id"],
+                        "outputLocation": str(tmp_out),
+                        "inputProps": input_props,
+                        "isOverlay": is_overlay,
+                        "concurrency": concurrency,
+                    },
+                    cancel_event=cancel_event,
+                    timeout=180.0,
+                )
+                if status == "cancelled":
+                    with state_lock:
+                        cue["status"] = "planned"
+                        cue.pop("error", None)
+                        if save_cb:
+                            save_cb(cues)
+                    if tmp_out.exists():
+                        try:
+                            tmp_out.unlink()
+                        except OSError:
+                            pass
+                    if staged_file and staged_file.exists():
+                        try:
+                            staged_file.unlink()
+                        except OSError:
+                            pass
+                    break
+                if status == "ok" and tmp_out.is_file() and tmp_out.stat().st_size > 10_000:
+                    # Hand off VideoToolbox ffmpeg + atomic promote to background thread and IMMEDIATELY render next clip!
+                    fut = post_pool.submit(_finalize_clip, cue, tmp_out, out_file, h, is_overlay, staged_file)
+                    post_futures.append(fut)
+                    continue
+                # Error in persistent worker: record error & try to restart worker cleanly for remaining clips
+                log.error("Motion cue %s failed in persistent worker: %s", cue["id"], detail)
+                with state_lock:
+                    cue["status"] = "error"
+                    cue["error"] = detail or "Remotion render failed"
+                    if save_cb:
+                        save_cb(cues)
+                if tmp_out.exists():
+                    try:
+                        tmp_out.unlink()
+                    except OSError:
+                        pass
+                if staged_file and staged_file.exists():
+                    try:
+                        staged_file.unlink()
+                    except OSError:
+                        pass
+                # If worker process died, restart it fresh for subsequent clips
+                if worker.proc is None or worker.proc.poll() is not None:
+                    worker.close(force=True)
+                    batch_cmd = _build_node_batch_cmd(engine_dir, base_cmd, str(bundle_dir), concurrency) if bundle_dir else None
+                    restarted = _PersistentRemotionWorker(batch_cmd, cwd=engine_dir, env=env) if batch_cmd else None
+                    if restarted and restarted.start(cancel_event=cancel_event):
+                        worker = restarted
+                        if active_proc_cb and worker.proc:
+                            active_proc_cb(worker.proc)
+                    else:
+                        worker = None
+                continue
+
+            # --- Fallback Path: Per-Clip CLI Subprocess (used if batch_render.mjs unavailable) ---
+            with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as tf:
+                json.dump(input_props, tf)
+                props_path = tf.name
+
             proc: Optional[subprocess.Popen] = None
+            handed_off = False
             try:
                 cmd = base_cmd + [
                     "render",
@@ -2340,10 +2671,9 @@ def render_motion_cues_batch(
                     "DynamicMotionClip",
                     str(tmp_out),
                     f"--props={props_path}",
-                    "--concurrency=6",
+                    f"--concurrency={concurrency}",
                 ]
                 if is_overlay:
-                    # ProRes 4444 with alpha transparency so DaVinci Resolve composites directly over V1!
                     cmd += [
                         "--codec=prores",
                         "--prores-profile=4444",
@@ -2391,56 +2721,58 @@ def render_motion_cues_batch(
                     active_proc_cb(None)
 
                 if cancelled_mid_clip:
-                    cue["status"] = "planned"
-                    cue.pop("error", None)
-                    if save_cb:
-                        save_cb(cues)
+                    with state_lock:
+                        cue["status"] = "planned"
+                        cue.pop("error", None)
+                        if save_cb:
+                            save_cb(cues)
                     break
 
                 if proc.returncode != 0 or not tmp_out.is_file() or tmp_out.stat().st_size <= 10_000:
                     err = (stderr_txt or stdout_txt or "Remotion render failed")[-300:]
                     log.error("Motion cue %s failed: %s", cue["id"], err)
-                    cue["status"] = "error"
-                    cue["error"] = err
-                else:
-                    if is_overlay:
-                        compress_alpha_overlay_hevc(tmp_out, env=env, extend_handle_sec=MOTION_EXTEND_HANDLE_SEC)
-                    else:
-                        append_opaque_tail_handle(tmp_out, extend_handle_sec=MOTION_EXTEND_HANDLE_SEC, env=env)
-                    nat_d = _probe_video_duration_sec(str(tmp_out))
-                    if nat_d < 0.5:
+                    with state_lock:
                         cue["status"] = "error"
-                        cue["error"] = "Rendered video file failed duration verification — retry clip."
-                    else:
-                        os.replace(tmp_out, out_file)
-                        cue["rendered_path"] = str(out_file)
-                        cue["native_duration_sec"] = nat_d or round(float(cue.get("duration_sec") or 5.5) + MOTION_EXTEND_HANDLE_SEC, 2)
-                        cue["render_hash"] = h
-                        cue["status"] = "rendered"
-                        cue.pop("error", None)
-                        done_count = sum(1 for c in enabled_cues if c.get("status") == "rendered")
-                if progress_cb:
-                    progress_cb(done_count, total, f"Done {done_count}/{total}: {cue.get('label', cue['template'])}")
-                if save_cb:
-                    save_cb(cues)
+                        cue["error"] = err
+                        done_now = sum(1 for c in enabled_cues if c.get("status") == "rendered")
+                        if progress_cb:
+                            progress_cb(done_now, total, f"Error on {cue.get('label', cue['template'])}")
+                        if save_cb:
+                            save_cb(cues)
+                else:
+                    handed_off = True
+                    fut = post_pool.submit(_finalize_clip, cue, tmp_out, out_file, h, is_overlay, staged_file)
+                    post_futures.append(fut)
             finally:
                 if active_proc_cb:
                     active_proc_cb(None)
-                if tmp_out.exists():
-                    try:
-                        tmp_out.unlink()
-                    except OSError:
-                        pass
                 try:
                     os.unlink(props_path)
                 except OSError:
                     pass
-                if staged_file and staged_file.exists():
-                    try:
-                        staged_file.unlink()
-                    except OSError:
-                        pass
+                if not handed_off:
+                    if tmp_out.exists():
+                        try:
+                            tmp_out.unlink()
+                        except OSError:
+                            pass
+                    if staged_file and staged_file.exists():
+                        try:
+                            staged_file.unlink()
+                        except OSError:
+                            pass
     finally:
+        # Always drain every already-rendered clip in hardware ffmpeg so zero completed work is lost even on Pause!
+        for fut in post_futures:
+            try:
+                fut.result()
+            except Exception as e:
+                log.warning("Post-process future drain error: %s", e)
+        post_pool.shutdown(wait=True)
+        if worker is not None:
+            worker.close(force=bool(cancel_event and cancel_event.is_set()))
+        if active_proc_cb:
+            active_proc_cb(None)
         if bundle_dir and bundle_dir.exists():
             shutil.rmtree(bundle_dir, ignore_errors=True)
 
