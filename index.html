@@ -771,7 +771,7 @@
   }
   body.is-settings-page #settingsModal .modal {
     width: 100%;
-    max-width: 700px;
+    max-width: 780px;
     max-height: none;
     overflow: visible;
     box-shadow: none;
@@ -779,6 +779,176 @@
   }
   body.is-settings-page #settingsModal .settings-cancel-btn {
     display: none;
+  }
+  .settings-tiers-box {
+    margin: 0 0 18px;
+    padding: 14px 16px;
+    border-radius: 10px;
+    border: 1px solid var(--border);
+    background: var(--surface-2);
+  }
+  .settings-tiers-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    flex-wrap: wrap;
+    margin-bottom: 10px;
+  }
+  .settings-tiers-title {
+    font-size: 12px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: var(--text);
+  }
+  .settings-tiers-summary {
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--text-dim);
+    background: var(--surface);
+    border: 1px solid var(--border);
+    padding: 2px 8px;
+    border-radius: 999px;
+    font-variant-numeric: tabular-nums;
+  }
+  .tier-editor-list {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .tier-editor-card {
+    border: 1px solid var(--border);
+    border-radius: 9px;
+    background: var(--surface);
+    padding: 10px 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .tier-card-top {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+  .tier-color-btn {
+    width: 18px;
+    height: 18px;
+    border-radius: 999px;
+    border: 2px solid rgba(255,255,255,0.22);
+    cursor: pointer;
+    flex: 0 0 auto;
+    padding: 0;
+    transition: transform 0.12s;
+  }
+  .tier-color-btn:hover { transform: scale(1.12); }
+  .tier-name-input {
+    flex: 1 1 170px;
+    min-width: 140px;
+    height: 30px;
+    padding: 4px 9px !important;
+    font-size: 12.5px !important;
+    font-weight: 600;
+  }
+  .tier-target-wrap {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    font-size: 11.5px;
+    color: var(--text-dim);
+    white-space: nowrap;
+  }
+  .tier-target-input {
+    width: 54px !important;
+    height: 30px;
+    padding: 4px 6px !important;
+    text-align: center;
+    font-size: 12px !important;
+    font-variant-numeric: tabular-nums;
+  }
+  .tier-mo-pill {
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--text);
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    padding: 3px 7px;
+    border-radius: 6px;
+    font-variant-numeric: tabular-nums;
+  }
+  .tier-catchall-lbl {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    font-size: 11px;
+    color: var(--text-dim);
+    cursor: pointer;
+    user-select: none;
+    margin: 0 !important;
+  }
+  .tier-catchall-lbl input { width: auto !important; margin: 0; cursor: pointer; }
+  .tier-del-btn {
+    width: 26px;
+    height: 26px;
+    border-radius: 6px;
+    border: 1px solid transparent;
+    background: transparent;
+    color: var(--text-dim);
+    cursor: pointer;
+    font-size: 15px;
+    line-height: 1;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .tier-del-btn:hover:not(:disabled) {
+    color: #F45B69;
+    border-color: rgba(244, 91, 105, 0.35);
+    background: rgba(244, 91, 105, 0.08);
+  }
+  .tier-del-btn:disabled { opacity: 0.3; cursor: not-allowed; }
+  .tier-chips-row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+  }
+  .tier-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 2px 8px;
+    border-radius: 999px;
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.02em;
+    border: 1px solid var(--border);
+    background: var(--surface-2);
+    color: var(--text);
+  }
+  .tier-chip button {
+    border: none;
+    background: transparent;
+    color: var(--text-dim);
+    cursor: pointer;
+    padding: 0;
+    font-size: 13px;
+    line-height: 1;
+  }
+  .tier-chip button:hover { color: #F45B69; }
+  .tier-add-tk-wrap {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    flex: 1 1 150px;
+    min-width: 140px;
+    max-width: 240px;
+  }
+  .tier-add-tk-input {
+    height: 26px;
+    padding: 2px 8px !important;
+    font-size: 11.5px !important;
   }
   .sb-session-row {
     display: flex; flex-direction: column; gap: 3px;
@@ -3951,6 +4121,26 @@
   <div class="modal-overlay" id="settingsModal">
     <div class="modal">
       <div class="modal-title">Settings</div>
+
+      <!-- Dedicated Broken-Out Content Tiers & Ticker Quotas Section -->
+      <div class="settings-tiers-box" id="settingsTiersSection">
+        <div class="settings-tiers-head">
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+            <div class="settings-tiers-title">Content Tiers &amp; Ticker Quotas</div>
+            <span class="settings-tiers-summary" id="settingsTiersSummary">7 / wk · 28 / mo (×4)</span>
+          </div>
+          <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+            <button type="button" class="btn-ghost btn-sm" onclick="settingsAddTier()" style="padding:4px 9px;font-size:11.5px;">+ Add Tier</button>
+            <button type="button" class="btn-ghost btn-sm" onclick="settingsResetTiers()" style="padding:4px 9px;font-size:11.5px;">Reset Defaults</button>
+            <button type="button" class="btn-primary btn-sm" onclick="settingsSaveTiersOnly()" style="padding:4px 10px;font-size:11.5px;">Save Tiers</button>
+          </div>
+        </div>
+        <div class="hint" style="margin:0 0 10px;">
+          Video cards on your Studio Calendar automatically increment the tier matching their <b>Ticker</b>. Monthly targets extrapolate directly as <b>Weekly × 4</b>. Enable <b>Catch-all</b> on one tier to auto-bucket breaking news &amp; unlisted tickers.
+        </div>
+        <div class="tier-editor-list" id="settingsTiersList"></div>
+      </div>
+
       <div class="field">
         <label>Default clip window (mins)</label>
         <input type="number" id="settingsClipWindow" value="5" min="1" max="30">
@@ -5989,9 +6179,195 @@ async function deleteSession(sessionId) {
 }
 
 // ── Settings ──
+const TIER_COLOR_HEX = {
+  emerald: '#10B981',
+  amber: '#F59E0B',
+  indigo: '#6366F1',
+  sky: '#0EA5E9',
+  rose: '#F43F5E',
+  violet: '#8B5CF6',
+  slate: '#64748B',
+};
+const TIER_COLOR_ORDER = ['emerald', 'amber', 'indigo', 'sky', 'rose', 'violet', 'slate'];
+let settingsContentTiers = [];
+let settingsDefaultTiers = [];
+
+function _cloneTiers(arr) {
+  return JSON.parse(JSON.stringify(Array.isArray(arr) ? arr : []));
+}
+
+function renderSettingsTiers() {
+  const listEl = $('settingsTiersList');
+  const sumEl = $('settingsTiersSummary');
+  if (!listEl) return;
+  const totalWk = settingsContentTiers.reduce((acc, t) => acc + Math.max(0, parseInt(t.weekly_target, 10) || 0), 0);
+  if (sumEl) {
+    sumEl.textContent = `${totalWk} / wk · ${totalWk * 4} / mo (×4)`;
+  }
+  const canDelete = settingsContentTiers.length > 1;
+  listEl.innerHTML = settingsContentTiers.map((t, idx) => {
+    const colKey = TIER_COLOR_HEX[t.color] ? t.color : TIER_COLOR_ORDER[idx % TIER_COLOR_ORDER.length];
+    const hex = TIER_COLOR_HEX[colKey];
+    const wk = Math.max(0, parseInt(t.weekly_target, 10) || 0);
+    const mo = wk * 4;
+    const tks = Array.isArray(t.tickers) ? t.tickers : [];
+    const chipsHtml = tks.map((tk) => `
+      <span class="tier-chip" style="border-color:${hex}44;">
+        <span>${esc(tk)}</span>
+        <button type="button" title="Remove ${esc(tk)}" onclick="settingsRemoveTierTicker(${idx}, '${esc(tk).replace(/'/g, "\\'")}')">×</button>
+      </span>
+    `).join('');
+    const catchHint = t.is_catchall
+      ? `<span class="tier-chip" style="background:transparent;border-style:dashed;color:var(--text-dim);font-weight:500;">+ Any unlisted news ticker</span>`
+      : '';
+    return `
+      <div class="tier-editor-card" data-tier-idx="${idx}">
+        <div class="tier-card-top">
+          <button type="button" class="tier-color-btn" style="background:${hex};" title="Click to change tier color" onclick="settingsCycleTierColor(${idx})"></button>
+          <input type="text" class="tier-name-input" value="${esc(t.name || '')}" placeholder="Tier name (e.g. Tier 1 · Core)" oninput="settingsUpdateTierField(${idx}, 'name', this.value)">
+          <div class="tier-target-wrap">
+            <input type="number" class="tier-target-input" value="${wk}" min="0" max="30" oninput="settingsUpdateTierField(${idx}, 'weekly_target', this.value)">
+            <span>/ wk</span>
+            <span class="tier-mo-pill" id="tierMoPill_${idx}">= ${mo} / mo</span>
+          </div>
+          <label class="tier-catchall-lbl" title="Auto-assign any unlisted or breaking-news ticker to this tier">
+            <input type="checkbox" ${t.is_catchall ? 'checked' : ''} onchange="settingsSetCatchall(${idx}, this.checked)">
+            Catch-all
+          </label>
+          <button type="button" class="tier-del-btn" ${canDelete ? '' : 'disabled'} title="${canDelete ? 'Delete tier' : 'At least one tier required'}" onclick="settingsDeleteTier(${idx})">×</button>
+        </div>
+        <div class="tier-chips-row">
+          ${chipsHtml}
+          ${catchHint}
+          <div class="tier-add-tk-wrap">
+            <input type="text" class="tier-add-tk-input" id="tierAddTk_${idx}" placeholder="Add ticker + Enter" onkeydown="if(event.key==='Enter'){event.preventDefault();settingsAddTierTickers(${idx});}">
+            <button type="button" class="btn-ghost btn-sm" onclick="settingsAddTierTickers(${idx})" style="padding:3px 7px;font-size:11px;flex:0 0 auto;">Add</button>
+          </div>
+        </div>
+      </div>
+    `;
+  }).join('');
+}
+
+function settingsUpdateTierField(idx, field, val) {
+  if (!settingsContentTiers[idx]) return;
+  if (field === 'weekly_target') {
+    const wk = Math.max(0, Math.min(30, parseInt(val, 10) || 0));
+    settingsContentTiers[idx].weekly_target = wk;
+    const pill = $(`tierMoPill_${idx}`);
+    if (pill) pill.textContent = `= ${wk * 4} / mo`;
+    const totalWk = settingsContentTiers.reduce((acc, t) => acc + Math.max(0, parseInt(t.weekly_target, 10) || 0), 0);
+    const sumEl = $('settingsTiersSummary');
+    if (sumEl) sumEl.textContent = `${totalWk} / wk · ${totalWk * 4} / mo (×4)`;
+  } else {
+    settingsContentTiers[idx][field] = val;
+  }
+}
+
+function settingsCycleTierColor(idx) {
+  if (!settingsContentTiers[idx]) return;
+  const cur = settingsContentTiers[idx].color || 'slate';
+  const pos = TIER_COLOR_ORDER.indexOf(cur);
+  settingsContentTiers[idx].color = TIER_COLOR_ORDER[(pos + 1) % TIER_COLOR_ORDER.length];
+  renderSettingsTiers();
+}
+
+function settingsSetCatchall(idx, checked) {
+  settingsContentTiers.forEach((t, i) => {
+    t.is_catchall = checked ? (i === idx) : (i === idx ? false : !!t.is_catchall);
+  });
+  renderSettingsTiers();
+}
+
+function settingsAddTierTickers(idx) {
+  const inp = $(`tierAddTk_${idx}`);
+  if (!inp || !settingsContentTiers[idx]) return;
+  const raw = (inp.value || '').trim();
+  if (!raw) return;
+  const parts = raw.split(/[,;\n]+/).map(s => s.trim().toUpperCase().replace(/\s+/g, ' ')).filter(Boolean);
+  if (!parts.length) return;
+  const targetTier = settingsContentTiers[idx];
+  if (!Array.isArray(targetTier.tickers)) targetTier.tickers = [];
+  const moved = [];
+  parts.forEach((tk) => {
+    // Move cleanly if ticker already exists in another tier
+    settingsContentTiers.forEach((other, j) => {
+      if (j !== idx && Array.isArray(other.tickers)) {
+        const k = other.tickers.indexOf(tk);
+        if (k !== -1) {
+          other.tickers.splice(k, 1);
+          moved.push(tk);
+        }
+      }
+    });
+    if (!targetTier.tickers.includes(tk)) targetTier.tickers.push(tk);
+  });
+  inp.value = '';
+  renderSettingsTiers();
+  const nextInp = $(`tierAddTk_${idx}`);
+  if (nextInp) nextInp.focus();
+  if (moved.length) toast(`Moved ${moved.join(', ')} → ${targetTier.name}`);
+}
+
+function settingsRemoveTierTicker(idx, tk) {
+  if (!settingsContentTiers[idx] || !Array.isArray(settingsContentTiers[idx].tickers)) return;
+  settingsContentTiers[idx].tickers = settingsContentTiers[idx].tickers.filter(x => x !== tk);
+  renderSettingsTiers();
+}
+
+function settingsAddTier() {
+  const nextNum = settingsContentTiers.length + 1;
+  const color = TIER_COLOR_ORDER[(nextNum - 1) % TIER_COLOR_ORDER.length];
+  settingsContentTiers.push({
+    id: `tier_${Date.now().toString(36)}`,
+    name: `Tier ${nextNum}`,
+    color,
+    weekly_target: 1,
+    tickers: [],
+    is_catchall: false,
+    description: '',
+  });
+  renderSettingsTiers();
+}
+
+function settingsDeleteTier(idx) {
+  if (settingsContentTiers.length <= 1) return;
+  settingsContentTiers.splice(idx, 1);
+  renderSettingsTiers();
+}
+
+function settingsResetTiers() {
+  if (settingsDefaultTiers.length) {
+    settingsContentTiers = _cloneTiers(settingsDefaultTiers);
+    renderSettingsTiers();
+    toast('Loaded analytics defaults — click Save Tiers to apply');
+  }
+}
+
+async function settingsSaveTiersOnly() {
+  try {
+    const d = await api('PUT', '/api/config', { content_tiers: settingsContentTiers });
+    if (d && d.config && Array.isArray(d.config.content_tiers)) {
+      settingsContentTiers = _cloneTiers(d.config.content_tiers);
+      renderSettingsTiers();
+    }
+    try {
+      if (window.parent && window.parent !== window) {
+        window.parent.postMessage({ source: 'cc-legacy', action: 'configUpdated', message: 'Content tiers saved' }, '*');
+      }
+    } catch (_) {}
+    toast('Content tiers saved');
+  } catch (e) {
+    toast('Failed to save content tiers');
+  }
+}
+
 async function openSettings() {
   try {
     const config = await api('GET', '/api/config');
+    settingsContentTiers = _cloneTiers(config.content_tiers || []);
+    settingsDefaultTiers = _cloneTiers(config.default_content_tiers || config.content_tiers || []);
+    renderSettingsTiers();
     $('settingsClipWindow').value = config.default_clip_window || 5;
     $('settingsBatchSize').value = config.download_batch_size || 5;
     $('settingsWhisperModel').value = config.whisper_model || 'small';
@@ -6107,8 +6483,20 @@ async function saveSettings() {
       title_lab_openai_model: $('settingsTlOpenaiModel')?.value || 'gpt-4.1',
       title_lab_gemini_api_key: ($('settingsTlGeminiKey')?.value || '').trim(),
       title_lab_gemini_model: $('settingsTlGeminiModel')?.value || 'gemini-3.5-flash',
+      content_tiers: settingsContentTiers,
     });
-    if (d.config) rcApplyTitleCardBadge(d.config);
+    if (d.config) {
+      rcApplyTitleCardBadge(d.config);
+      if (Array.isArray(d.config.content_tiers)) {
+        settingsContentTiers = _cloneTiers(d.config.content_tiers);
+        renderSettingsTiers();
+      }
+    }
+    try {
+      if (window.parent && window.parent !== window) {
+        window.parent.postMessage({ source: 'cc-legacy', action: 'configUpdated' }, '*');
+      }
+    } catch (_) {}
     settingsRefreshTitleLabStatus();
     closeSettings();
     toast('Settings saved');
@@ -11692,7 +12080,15 @@ async function planSyncExperimentTracker() {
     const m = ev.data || {};
     if (m.source !== 'cc-shell') return;
     if (m.action === 'setTheme' && m.theme) applyEmbedTheme(m.theme);
-    if (m.action === 'switchView' && m.view) switchView(m.view);
+    if (m.action === 'switchView' && m.view) {
+      switchView(m.view);
+      if (m.view === 'settings' && m.focusSection === 'tiers') {
+        setTimeout(() => {
+          const el = $('settingsTiersSection');
+          if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        }, 120);
+      }
+    }
     if (m.action === 'openRoughcutJob' && m.jobId) {
       switchView('roughcut');
       setTimeout(() => typeof rcOpenJob === 'function' && rcOpenJob(m.jobId), 80);

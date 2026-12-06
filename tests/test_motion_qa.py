@@ -1419,6 +1419,64 @@ class TestTitleLabArena(unittest.TestCase):
             for pid in (c_sched, c_pkg, c_nodate):
                 client.delete(f"/api/producer/projects/{pid}")
 
+    def test_dynamic_content_tiers_config_and_quota_extrapolation(self):
+        """Verify customizable Content Tiers, dynamic ticker classification, Title Lab sync, and Weekly -> Monthly (x4) quota extrapolation."""
+        from unittest.mock import patch
+        import cc_config as cfg_mod
+        import cc_planner as plan_mod
+        import cc_title_lab as tl_mod
+        import clipcutter as cc
+
+        defaults = cfg_mod.get_default_content_tiers()
+        self.assertEqual(len(defaults), 4)
+        self.assertEqual([t["id"] for t in defaults], ["tier1", "tier2", "tier3", "news"])
+        self.assertEqual([t["weekly_target"] for t in defaults], [3, 2, 1, 1])
+
+        # Ticker matching against defaults: exact + multi-word + unlisted catch-all
+        self.assertEqual(cfg_mod.classify_ticker_to_tier("nbis", defaults)["id"], "tier1")
+        self.assertEqual(cfg_mod.classify_ticker_to_tier("MU", defaults)["id"], "tier2")
+        self.assertEqual(cfg_mod.classify_ticker_to_tier("CRYPTO", defaults)["id"], "tier3")
+        self.assertEqual(cfg_mod.classify_ticker_to_tier("MACRO NEWS", defaults)["id"], "tier3")
+        self.assertEqual(cfg_mod.classify_ticker_to_tier("PLTR", defaults)["id"], "news")
+
+        # Custom tiers normalization & Title Lab sync (promoting PLTR -> Tier 1)
+        custom_tiers = cfg_mod.normalize_content_tiers([
+            {"id": "tier1", "name": "Tier 1 · Core", "color": "emerald", "weekly_target": 4, "tickers": ["sofi", "pltr", "SOFI"], "is_catchall": False},
+            {"id": "news", "name": "Breaking News", "color": "sky", "weekly_target": 2, "tickers": [], "is_catchall": True},
+        ])
+        self.assertEqual(custom_tiers[0]["tickers"], ["SOFI", "PLTR"])
+        self.assertEqual(cfg_mod.classify_ticker_to_tier("PLTR", custom_tiers)["id"], "tier1")
+        with patch.object(tl_mod, "get_content_tiers", return_value=custom_tiers):
+            strat = tl_mod.classify_ticker_strategy("PLTR")
+            self.assertEqual(strat["strategy_code"], "solo_ticker")
+            self.assertEqual(strat["tier"], "Tier 1 · Core")
+
+        # Planner dashboard exposes content_tiers & exact monthly_target = weekly_target * 4
+        with patch.object(plan_mod, "get_content_tiers", return_value=custom_tiers):
+            dash = plan_mod.compute_channel_dashboard()
+            self.assertEqual(len(dash["quotas"]), 2)
+            self.assertEqual(dash["quotas"][0]["weekly_target"], 4)
+            self.assertEqual(dash["quotas"][0]["monthly_target"], 16)
+            self.assertEqual(dash["quotas"][1]["weekly_target"], 2)
+            self.assertEqual(dash["quotas"][1]["monthly_target"], 8)
+
+        # GET / PUT /api/config round-trip (isolated temp config so live ~/.clipcutter/config.json is never mutated)
+        with tempfile.TemporaryDirectory() as td:
+            tmp_cfg = Path(td) / "config.json"
+            with patch.object(cfg_mod, "CONFIG_PATH", tmp_cfg):
+                client = cc.app.test_client()
+                r_get = client.get("/api/config")
+                self.assertEqual(r_get.status_code, 200)
+                body = r_get.get_json()
+                self.assertEqual(len(body["content_tiers"]), 4)
+                self.assertEqual(len(body["default_content_tiers"]), 4)
+
+                r_put = client.put("/api/config", json={"content_tiers": custom_tiers})
+                self.assertEqual(r_put.status_code, 200)
+                saved = r_put.get_json()["config"]["content_tiers"]
+                self.assertEqual(len(saved), 2)
+                self.assertEqual(saved[0]["tickers"], ["SOFI", "PLTR"])
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

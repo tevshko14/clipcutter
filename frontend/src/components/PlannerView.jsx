@@ -378,8 +378,8 @@ export function PlannerView({
     )
   }
 
-  const tier1 = (dash.quotas || []).find((q) => q.key === 'tier1') || { done: 0, planned: 0, max: 3 }
-  const tier2 = (dash.quotas || []).find((q) => q.key === 'tier2') || { done: 0, planned: 0, max: 2 }
+  const tier1 = (dash.quotas || []).find((q) => q.key === 'tier1') || (dash.quotas || [])[0] || { label: 'Tier 1 · Core', done: 0, planned: 0, max: 3 }
+  const tier2 = (dash.quotas || []).find((q) => q.key === 'tier2') || (dash.quotas || [])[1] || { label: 'Tier 2 · Rising', done: 0, planned: 0, max: 2 }
   const urgentCore = (dash.core_pillars || []).find((c) => c.state === 'urgent' || c.state === 'below_floor')
   const topVal = (dash.validation_cohort || []).find((v) => v.ready) || (dash.validation_cohort || [])[0]
   const medDelta =
@@ -468,13 +468,13 @@ export function PlannerView({
         {/* 4-Column Full-Bleed Hairline KPI Strip */}
         <section className="grid grid-cols-2 lg:grid-cols-4 border-b border-[var(--border)] bg-[var(--surface)]">
           <MetricCell
-            label="Tier 1 Core"
+            label={tier1.label || 'Tier 1 · Core'}
             dotTone={urgentCore ? 'danger' : 'ok'}
             value={`${tier1.done}${tier1.planned ? `+${tier1.planned}` : ''} / ${tier1.max}`}
-            sub={urgentCore ? `${urgentCore.ticker} ${urgentCore.uploads_30d}/3 · ${urgentCore.days_since}d` : 'All 3 pillars on pace'}
+            sub={urgentCore ? `${urgentCore.ticker} ${urgentCore.uploads_30d}/3 · ${urgentCore.days_since}d` : 'All core pillars on pace'}
           />
           <MetricCell
-            label="Tier 2 Validation"
+            label={tier2.label || 'Tier 2 · Rising'}
             dotTone={topVal?.ready ? 'info' : 'ok'}
             value={`${tier2.done}${tier2.planned ? `+${tier2.planned}` : ''} / ${tier2.max}`}
             sub={topVal ? `${topVal.ticker} ${topVal.tests_done}/4 · ${topVal.subs_1k}s/1k` : 'Cohort on track'}

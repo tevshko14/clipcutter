@@ -12,6 +12,7 @@ import {
   RefreshCw,
   Scissors,
   Search,
+  Settings,
   Sparkles,
   Trash2,
 } from 'lucide-react'
@@ -105,10 +106,62 @@ function fmtNum(n) {
   return String(n)
 }
 
+const TIER_COLORS = {
+  emerald: '#10B981',
+  amber: '#F59E0B',
+  indigo: '#6366F1',
+  sky: '#0EA5E9',
+  rose: '#F43F5E',
+  violet: '#8B5CF6',
+  slate: '#64748B',
+}
+
+const FALLBACK_TIERS = [
+  { id: 'tier1', name: 'Tier 1 · Core', color: 'emerald', weekly_target: 3, tickers: ['SOFI', 'BMNR', 'NBIS'], is_catchall: false },
+  { id: 'tier2', name: 'Tier 2 · Rising', color: 'amber', weekly_target: 2, tickers: ['ONDS', 'MU', 'TTWO', 'NOW', 'RKLB'], is_catchall: false },
+  { id: 'tier3', name: 'Tier 3 · Wrappers', color: 'indigo', weekly_target: 1, tickers: ['5 STOCKS', 'MY BUYS', 'MACRO NEWS', 'MACRO', 'PORTFOLIO', 'CRYPTO'], is_catchall: false },
+  { id: 'news', name: 'News & Exploratory', color: 'sky', weekly_target: 1, tickers: ['NVDA', 'AMZN', 'MSFT', 'TSLA', 'IREN'], is_catchall: true },
+]
+
+function matchProjectToTier(project, tiers) {
+  const list = Array.isArray(tiers) && tiers.length ? tiers : FALLBACK_TIERS
+  const tk = String(project?.ticker || '').trim().toUpperCase().replace(/\s+/g, ' ')
+  if (tk && !['VIDEO', 'VID', 'NEW'].includes(tk)) {
+    for (const passCatchall of [false, true]) {
+      for (const t of list) {
+        if (Boolean(t.is_catchall) !== passCatchall) continue
+        if ((t.tickers || []).includes(tk)) return t
+      }
+    }
+    for (const passCatchall of [false, true]) {
+      for (const t of list) {
+        if (Boolean(t.is_catchall) !== passCatchall) continue
+        for (const entry of t.tickers || []) {
+          if (entry.length >= 4 && (tk.includes(entry) || entry.includes(tk))) return t
+        }
+      }
+    }
+  }
+  const tags = Array.isArray(project?.tags) ? project.tags : []
+  if (tags.length) {
+    const tagStr = tags.join(' ').toLowerCase()
+    const tagCompact = tagStr.replace(/\s+/g, '')
+    for (const t of list) {
+      const tid = String(t.id || '').toLowerCase()
+      const shortName = String(t.name || '').toLowerCase().split('·')[0].trim()
+      if (tid && tagCompact.includes(tid)) return t
+      if (shortName && tagStr.includes(shortName)) return t
+    }
+  }
+  return list.find((t) => t.is_catchall) || list[list.length - 1]
+}
+
 export function WeeklyCalendarView({
   projects = [],
   unlinkedRoughcuts = [],
   dash = null,
+  contentTiers = null,
+  onOpenTierSettings,
   onOpenCard,
   onChangeStage,
   onChangeDate,
@@ -253,13 +306,65 @@ export function WeeklyCalendarView({
     setAddTitle('')
   }
 
-  // Channel KPI stats (from Planner dashboard when available)
+  // Channel KPI stats + Dynamic Ticker-Driven Tier Quotas (auto-scales Weekly vs Monthly ×4)
   const pm = dash?.post_mortem || {}
-  const quotas = dash?.quotas || []
-  const tier1 = quotas.find((q) => q.key === 'tier1') || { done: 0, planned: 0, max: 3 }
-  const tier2 = quotas.find((q) => q.key === 'tier2') || { done: 0, planned: 0, max: 2 }
-  const urgentCore = (dash?.core_pillars || []).find((c) => c.state === 'urgent' || c.state === 'below_floor')
-  const topVal = (dash?.validation_cohort || []).find((v) => v.ready) || (dash?.validation_cohort || [])[0]
+  const activeTiers = useMemo(() => {
+    if (Array.isArray(contentTiers) && contentTiers.length) return contentTiers
+    if (Array.isArray(dash?.content_tiers) && dash.content_tiers.length) return dash.content_tiers
+    return FALLBACK_TIERS
+  }, [contentTiers, dash])
+
+  const periodMultiplier = calMode === 'month' ? 4 : 1
+  const periodUnit = calMode === 'month' ? '/ mo' : '/ wk'
+
+  const tierStats = useMemo(() => {
+    const daySet = new Set(periodDays.map((d) => d.iso))
+    const buckets = {}
+    activeTiers.forEach((t) => {
+      buckets[t.id] = {
+        tier: t,
+        done: 0,
+        planned: 0,
+        total: 0,
+        target: Math.max(0, Number(t.weekly_target) || 0) * periodMultiplier,
+        tickerCounts: {},
+      }
+    })
+    projects.forEach((p) => {
+      if (p.stage === 'archived') return
+      const td = (p.target_date || '').slice(0, 10)
+      if (!td || !daySet.has(td)) return
+      const matched = matchProjectToTier(p, activeTiers)
+      const b = buckets[matched?.id]
+      if (!b) return
+      if (p.stage === 'published') b.done += 1
+      else b.planned += 1
+      b.total += 1
+      const tk = String(p.ticker || 'VIDEO').trim().toUpperCase()
+      b.tickerCounts[tk] = (b.tickerCounts[tk] || 0) + 1
+    })
+    return activeTiers.map((t) => {
+      const b = buckets[t.id]
+      const tickerBreakdown = Object.entries(b.tickerCounts)
+        .sort((a, z) => z[1] - a[1] || a[0].localeCompare(z[0]))
+        .map(([tk, cnt]) => (cnt > 1 ? `${tk} ×${cnt}` : tk))
+      return { ...b, tickerBreakdown }
+    })
+  }, [projects, periodDays, activeTiers, periodMultiplier])
+
+  const totalPeriodTarget = tierStats.reduce((acc, s) => acc + s.target, 0)
+  const totalPeriodCount = tierStats.reduce((acc, s) => acc + s.total, 0)
+  const tierGridClass =
+    tierStats.length <= 2
+      ? 'grid-cols-2'
+      : tierStats.length === 3
+        ? 'grid-cols-1 sm:grid-cols-3'
+        : tierStats.length === 4
+          ? 'grid-cols-2 lg:grid-cols-4'
+          : tierStats.length === 5
+            ? 'grid-cols-2 lg:grid-cols-5'
+            : 'grid-cols-2 md:grid-cols-3 lg:grid-cols-6'
+
   const medDelta =
     pm.channel_median_views > 0
       ? Math.round(((pm.recent_median_views - pm.channel_median_views) / pm.channel_median_views) * 100)
@@ -426,59 +531,133 @@ export function WeeklyCalendarView({
 
   return (
     <div className="flex-1 min-w-0 overflow-y-auto bg-[var(--bg)]">
-      {/* 4-Column Channel Health & Weekly Quota KPI Strip */}
-      {dash && (
-        <section className="grid grid-cols-2 lg:grid-cols-4 border-b border-[var(--border)] bg-[var(--surface)]">
-          <div className="min-w-0 px-3.5 xl:px-5 py-2.5 border-r border-b lg:border-b-0 border-[var(--border)]">
-            <div className="flex items-center gap-1.5 text-[10px] font-medium uppercase tracking-[0.06em] text-[var(--ink-muted)] whitespace-nowrap">
-              <StatusDot tone={urgentCore ? 'danger' : 'ok'} />
-              <span className="truncate">Tier 1 Core</span>
-            </div>
-            <div className="text-[17px] font-semibold tracking-[-0.02em] text-[var(--ink)] mt-0.5 tabular-nums">
-              {tier1.done}{tier1.planned ? `+${tier1.planned}` : ''} / {tier1.max}
-            </div>
-            <div className="text-[11px] text-[var(--ink-secondary)] truncate">
-              {urgentCore ? `${urgentCore.ticker} ${urgentCore.uploads_30d}/3 · ${urgentCore.days_since}d` : 'All 3 pillars on pace'}
-            </div>
+      {/* Dynamic Ticker-Driven Content Tier Quotas (Auto-Scales Monthly ×4 vs Weekly) */}
+      <section className="border-b border-[var(--border)] bg-[var(--surface)]">
+        {/* Compact Period + Channel Telemetry Bar */}
+        <div className="flex items-center justify-between gap-2 px-3.5 xl:px-5 py-1.5 border-b border-[var(--border)]/70 bg-[var(--surface-subtle)]/50 flex-wrap">
+          <div className="flex items-center gap-2 text-[11px] min-w-0">
+            <span className="font-semibold uppercase tracking-[0.06em] text-[var(--ink-secondary)] whitespace-nowrap">
+              {calMode === 'month' ? 'Monthly Quotas' : 'Weekly Quotas'}
+            </span>
+            <span className="text-[var(--ink-muted)] truncate">
+              {periodLabel}{calMode === 'month' ? ' · 4× weekly' : ''}
+            </span>
+            <span className="rounded-full bg-[var(--surface)] border border-[var(--border)] px-2 py-0.5 text-[10.5px] font-semibold text-[var(--ink)] tabular-nums whitespace-nowrap">
+              {totalPeriodCount} / {totalPeriodTarget} {calMode === 'month' ? 'mo' : 'wk'}
+            </span>
           </div>
-          <div className="min-w-0 px-3.5 xl:px-5 py-2.5 lg:border-r border-b lg:border-b-0 border-[var(--border)]">
-            <div className="flex items-center gap-1.5 text-[10px] font-medium uppercase tracking-[0.06em] text-[var(--ink-muted)] whitespace-nowrap">
-              <StatusDot tone={topVal?.ready ? 'info' : 'ok'} />
-              <span className="truncate">Tier 2 Validation</span>
-            </div>
-            <div className="text-[17px] font-semibold tracking-[-0.02em] text-[var(--ink)] mt-0.5 tabular-nums">
-              {tier2.done}{tier2.planned ? `+${tier2.planned}` : ''} / {tier2.max}
-            </div>
-            <div className="text-[11px] text-[var(--ink-secondary)] truncate">
-              {topVal ? `${topVal.ticker} ${topVal.tests_done}/4 · ${topVal.subs_1k}s/1k` : 'Cohort on track'}
-            </div>
+          <div className="flex items-center gap-3 text-[11px] text-[var(--ink-secondary)] shrink-0 flex-wrap">
+            {dash && (
+              <>
+                <span className="inline-flex items-center gap-1.5 whitespace-nowrap tabular-nums" title={`90d median ${fmtNum(pm.channel_median_views)}`}>
+                  <StatusDot tone={medDelta >= 0 ? 'ok' : 'warn'} />
+                  <span className="text-[var(--ink-muted)]">14d Med</span>
+                  <span className="font-semibold text-[var(--ink)]">{fmtNum(pm.recent_median_views)}</span>
+                  <span className="text-[10.5px] text-[var(--ink-muted)]">({medDelta >= 0 ? '+' : ''}{medDelta}%)</span>
+                </span>
+                <span className="inline-flex items-center gap-1.5 whitespace-nowrap tabular-nums" title={`Target ≥6.0% · 90d ${pm.channel_avg_ctr ? pm.channel_avg_ctr.toFixed(2) + '%' : '—'}`}>
+                  <StatusDot tone={(pm.recent_avg_ctr || 0) >= 6.0 ? 'ok' : 'warn'} />
+                  <span className="text-[var(--ink-muted)]">CTR</span>
+                  <span className="font-semibold text-[var(--ink)]">{pm.recent_avg_ctr ? `${pm.recent_avg_ctr.toFixed(2)}%` : '—'}</span>
+                </span>
+              </>
+            )}
+            {onOpenTierSettings && (
+              <button
+                type="button"
+                onClick={onOpenTierSettings}
+                className="inline-flex items-center gap-1 rounded-[5px] border border-[var(--border)] bg-[var(--surface)] hover:bg-[var(--surface-hover)] px-2 py-0.5 text-[10.5px] font-medium text-[var(--ink-secondary)] hover:text-[var(--ink)] cursor-pointer transition-colors whitespace-nowrap"
+                title="Customize Content Tiers, tickers, and weekly targets in Settings"
+              >
+                <Settings className="h-3 w-3" />
+                Edit Tiers
+              </button>
+            )}
           </div>
-          <div className="min-w-0 px-3.5 xl:px-5 py-2.5 border-r border-[var(--border)]">
-            <div className="flex items-center gap-1.5 text-[10px] font-medium uppercase tracking-[0.06em] text-[var(--ink-muted)] whitespace-nowrap">
-              <StatusDot tone={medDelta >= 0 ? 'ok' : 'warn'} />
-              <span className="truncate">14d Median Views</span>
-            </div>
-            <div className="text-[17px] font-semibold tracking-[-0.02em] text-[var(--ink)] mt-0.5 tabular-nums">
-              {fmtNum(pm.recent_median_views)}
-            </div>
-            <div className="text-[11px] text-[var(--ink-secondary)] truncate">
-              {medDelta >= 0 ? '+' : ''}{medDelta}% vs {fmtNum(pm.channel_median_views)} 90d
-            </div>
-          </div>
-          <div className="min-w-0 px-3.5 xl:px-5 py-2.5">
-            <div className="flex items-center gap-1.5 text-[10px] font-medium uppercase tracking-[0.06em] text-[var(--ink-muted)] whitespace-nowrap">
-              <StatusDot tone={(pm.recent_avg_ctr || 0) >= 6.0 ? 'ok' : 'warn'} />
-              <span className="truncate">Recent Avg CTR</span>
-            </div>
-            <div className="text-[17px] font-semibold tracking-[-0.02em] text-[var(--ink)] mt-0.5 tabular-nums">
-              {pm.recent_avg_ctr ? `${pm.recent_avg_ctr.toFixed(2)}%` : '—'}
-            </div>
-            <div className="text-[11px] text-[var(--ink-secondary)] truncate">
-              Target ≥6.0% · 90d {pm.channel_avg_ctr ? `${pm.channel_avg_ctr.toFixed(2)}%` : '—'}
-            </div>
-          </div>
-        </section>
-      )}
+        </div>
+
+        {/* Dynamic Tier Cells */}
+        <div className={cn('grid divide-y sm:divide-y-0 sm:divide-x divide-[var(--border)]', tierGridClass)}>
+          {tierStats.map((s) => {
+            const hex = TIER_COLORS[s.tier.color] || TIER_COLORS.slate
+            const donePct = s.target > 0 ? Math.min(100, Math.round((s.done / s.target) * 100)) : 0
+            const totalPct = s.target > 0 ? Math.min(100, Math.round((s.total / s.target) * 100)) : 0
+            const overCap = s.tier.is_catchall && s.target > 0 && s.total > s.target
+            const met = !s.tier.is_catchall && s.target > 0 && s.total >= s.target
+            const remaining = Math.max(0, s.target - s.total)
+            const configHint = (s.tier.tickers || []).length
+              ? s.tier.tickers.slice(0, 5).join(' · ') + (s.tier.tickers.length > 5 ? ` +${s.tier.tickers.length - 5}` : '')
+              : (s.tier.is_catchall ? 'Any unlisted news ticker' : 'No tickers assigned')
+
+            return (
+              <div key={s.tier.id} className="min-w-0 px-3.5 xl:px-4 py-2.5 flex flex-col gap-1">
+                <div className="flex items-center justify-between gap-1.5 min-w-0">
+                  <div className="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-[0.06em] text-[var(--ink-muted)] min-w-0">
+                    <span className="h-2 w-2 rounded-full shrink-0" style={{ backgroundColor: hex }} />
+                    <span className="truncate">{s.tier.name}</span>
+                  </div>
+                  {s.tier.is_catchall && (
+                    <span className="text-[9px] font-medium uppercase tracking-[0.04em] px-1.5 py-0.2 rounded bg-[var(--surface-subtle)] border border-[var(--border)] text-[var(--ink-muted)] shrink-0">
+                      Auto
+                    </span>
+                  )}
+                </div>
+
+                <div className="flex items-baseline justify-between gap-2 min-w-0">
+                  <div className="text-[17px] font-semibold tracking-[-0.02em] text-[var(--ink)] tabular-nums leading-tight">
+                    {s.total}
+                    {s.target > 0 ? (
+                      <span className="text-[12.5px] font-normal text-[var(--ink-muted)]"> / {s.target}</span>
+                    ) : (
+                      <span className="text-[11px] font-normal text-[var(--ink-muted)]"> logged</span>
+                    )}
+                    <span className="ml-1 text-[10.5px] font-normal text-[var(--ink-muted)]">{periodUnit}</span>
+                  </div>
+                  <div className="text-[10.5px] text-[var(--ink-secondary)] tabular-nums shrink-0">
+                    {s.total > 0 ? (
+                      <span>
+                        {s.done > 0 ? `${s.done} pub` : ''}
+                        {s.done > 0 && s.planned > 0 ? ' · ' : ''}
+                        {s.planned > 0 ? `${s.planned} sched` : ''}
+                      </span>
+                    ) : s.target > 0 ? (
+                      <span className="text-[var(--ink-muted)]">{remaining} left</span>
+                    ) : null}
+                  </div>
+                </div>
+
+                {s.target > 0 && (
+                  <div className="relative h-1.5 w-full rounded-full bg-[var(--surface-subtle)] overflow-hidden">
+                    <div
+                      className="absolute inset-y-0 left-0 rounded-full transition-all duration-300"
+                      style={{
+                        width: `${totalPct}%`,
+                        backgroundColor: overCap ? '#F43F5E' : hex,
+                        opacity: 0.35,
+                      }}
+                    />
+                    <div
+                      className="absolute inset-y-0 left-0 rounded-full transition-all duration-300"
+                      style={{
+                        width: `${donePct}%`,
+                        backgroundColor: overCap ? '#F43F5E' : hex,
+                      }}
+                    />
+                  </div>
+                )}
+
+                <div className="flex items-center justify-between gap-1.5 text-[10.5px] text-[var(--ink-secondary)] min-w-0">
+                  <span className="truncate" title={s.tickerBreakdown.length ? s.tickerBreakdown.join(', ') : configHint}>
+                    {s.tickerBreakdown.length ? s.tickerBreakdown.join(' · ') : configHint}
+                  </span>
+                  {met && <span className="text-emerald-500 font-semibold shrink-0">On pace</span>}
+                  {overCap && <span className="text-rose-500 font-semibold shrink-0">Over cap</span>}
+                </div>
+              </div>
+            )
+          })}
+        </div>
+      </section>
 
       {/* Week / Month Navigation & Filter Toolbar */}
       <div className="flex items-center justify-between gap-2.5 px-3.5 xl:px-5 py-2 border-b border-[var(--border)] bg-[var(--surface)]/70 flex-wrap">

@@ -152,6 +152,9 @@ export default function App() {
       } else if (m.action === 'cardUpdated') {
         setStudioRefreshNonce((n) => n + 1)
         if (m.message) toast.success(m.message)
+      } else if (m.action === 'configUpdated') {
+        setStudioRefreshNonce((n) => n + 1)
+        if (m.message) toast.success(m.message)
       }
     }
     window.addEventListener('message', onMsg)
@@ -312,6 +315,7 @@ export default function App() {
               onOpenRoughcutJob={openRoughcutJob}
               onOpenRoughcutStudio={openRoughcutForCard}
               onOpenTitleLab={() => navigate('titlelab')}
+              onOpenTierSettings={() => navigate('settings', { action: 'switchView', view: 'settings', focusSection: 'tiers' })}
               onProjectsChange={setProjects}
               externalDropEvent={producerDropEvt}
               externalCsvDrop={plannerCsvDrop}

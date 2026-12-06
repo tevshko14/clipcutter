@@ -67,6 +67,7 @@ export function ProducerView({
   onOpenRoughcutJob,
   onOpenRoughcutStudio,
   onOpenTitleLab,
+  onOpenTierSettings,
   onProjectsChange,
   externalDropEvent,
   externalCsvDrop,
@@ -75,6 +76,7 @@ export function ProducerView({
   const [projects, setProjects] = useState([])
   const [unlinkedRoughcuts, setUnlinkedRoughcuts] = useState([])
   const [dash, setDash] = useState(null)
+  const [contentTiers, setContentTiers] = useState(null)
   const [prodRoot, setProdRoot] = useState('')
   const [current, setCurrent] = useState(null)
   const [step, setStep] = useState(0)
@@ -213,8 +215,16 @@ export function ProducerView({
 
   const loadDash = useCallback(async () => {
     try {
-      const d = await api('GET', '/api/planner/dashboard')
+      const [d, cfg] = await Promise.all([
+        api('GET', '/api/planner/dashboard'),
+        api('GET', '/api/config'),
+      ])
       if (d?.dashboard) setDash(d.dashboard)
+      if (Array.isArray(cfg?.content_tiers) && cfg.content_tiers.length) {
+        setContentTiers(cfg.content_tiers)
+      } else if (Array.isArray(d?.dashboard?.content_tiers) && d.dashboard.content_tiers.length) {
+        setContentTiers(d.dashboard.content_tiers)
+      }
     } catch {}
   }, [])
 
@@ -257,6 +267,7 @@ export function ProducerView({
   useEffect(() => {
     if (!refreshNonce) return
     loadList(false)
+    loadDash()
     if (selectedProjectId) loadProject(selectedProjectId, false)
   }, [refreshNonce])
 
@@ -895,6 +906,8 @@ export function ProducerView({
             projects={projects}
             unlinkedRoughcuts={unlinkedRoughcuts}
             dash={dash}
+            contentTiers={contentTiers}
+            onOpenTierSettings={onOpenTierSettings}
             onOpenCard={(pid) => {
               setReturnView('calendar')
               onSelectProjectId?.(pid)

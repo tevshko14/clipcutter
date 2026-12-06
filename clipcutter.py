@@ -108,7 +108,7 @@ import webview
 from cc_config import (
     APP_DIR, DB_PATH, CONFIG_PATH, SESSIONS_DIR, OUTPUT_DIR,
     SUPPORTED_VIDEO_EXTS, DEFAULT_CONFIG,
-    load_config, save_config,
+    load_config, save_config, get_default_content_tiers, normalize_content_tiers,
 )
 from cc_db import (
     get_db, with_db, init_db, row_to_dict, rows_to_list,
@@ -792,6 +792,7 @@ def api_check():
 def api_get_config():
     config = load_config()
     config.pop("api_key", None)  # legacy key may linger in old config files
+    config["default_content_tiers"] = get_default_content_tiers()
     return jsonify(config)
 
 @app.route("/api/config", methods=["PUT"])
@@ -868,8 +869,12 @@ def api_update_config():
     ):
         if tl_field in data:
             config[tl_field] = (data[tl_field] or "").strip()
+    if "content_tiers" in data:
+        config["content_tiers"] = normalize_content_tiers(data["content_tiers"])
     save_config(config)
-    return jsonify({"ok": True, "config": config})
+    resp_cfg = dict(config)
+    resp_cfg["default_content_tiers"] = get_default_content_tiers()
+    return jsonify({"ok": True, "config": resp_cfg})
 
 
 @app.route("/api/clipboard", methods=["POST"])

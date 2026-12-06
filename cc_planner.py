@@ -29,6 +29,7 @@ from pathlib import Path
 from statistics import mean, median
 from typing import Any, Dict, List, Optional
 
+from cc_config import classify_ticker_to_tier, get_content_tiers
 from cc_db import planner_brief_update, row_to_dict, rows_to_list, with_db
 from cc_log import log
 import cc_producer as prod
@@ -159,17 +160,8 @@ def _parse_date(s: Optional[str]) -> Optional[datetime]:
         return None
 
 
-def classify_ticker_bucket(ticker: str) -> str:
-    t = (ticker or "").strip().upper()
-    if t in TIER1_CORE:
-        return "tier1"
-    if t in TIER2_VALIDATION:
-        return "tier2"
-    if t in TIER3_WRAPPERS or any(k in t for k in ("5 STOCKS", "MY BUYS", "MACRO", "PORTFOLIO", "DISCOUNT")):
-        return "tier3"
-    if t in TIER4_CONDITIONAL:
-        return "tier4"
-    return "exploratory"
+def classify_ticker_bucket(ticker: str, tiers: Optional[List[Dict[str, Any]]] = None) -> str:
+    return classify_ticker_to_tier(ticker, tiers=tiers)["id"]
 
 
 def _load_analytics_videos() -> List[Dict[str, Any]]:
@@ -373,9 +365,18 @@ def compute_channel_dashboard(week_offset: int = 0) -> Dict[str, Any]:
     cutoff_30 = now - timedelta(days=30)
     cutoff_90 = max(VIEW_SHIFT_DATE, now - timedelta(days=90))
 
+    content_tiers = get_content_tiers()
+    tier1_def = next((t for t in content_tiers if t["id"] == "tier1"), content_tiers[0] if content_tiers else None)
+    tier2_def = next(
+        (t for t in content_tiers if t["id"] == "tier2"),
+        content_tiers[1] if len(content_tiers) > 1 else None,
+    )
+    active_tier1_tickers = (tier1_def.get("tickers") if tier1_def else None) or TIER1_CORE
+    active_tier2_tickers = (tier2_def.get("tickers") if tier2_def else None) or TIER2_VALIDATION
+
     # 1. Tier-1 Core Pillar Monitor
     core_status = []
-    for t in TIER1_CORE:
+    for t in active_tier1_tickers:
         t_all = [v for v in combined_recent if v["ticker"] == t]
         t_30 = [v for v in t_all if v["date"] >= cutoff_30]
         t_90_csv = [v for v in csv_videos if v["ticker"] == t and v["date"] >= cutoff_90]
@@ -413,7 +414,7 @@ def compute_channel_dashboard(week_offset: int = 0) -> Dict[str, Any]:
 
     # 2. Tier-2 Validation Cohort (+ Stage-2 Graduation Progress toward Tier 1 Core)
     val_status = []
-    for t in TIER2_VALIDATION:
+    for t in active_tier2_tickers:
         t_90 = [v for v in csv_videos if v["ticker"] == t and v["date"] >= cutoff_90]
         t_prod = [v for v in combined_recent if v["ticker"] == t and v.get("from_producer") and v["date"] >= cutoff_90]
         tests_done = len(t_90) + len(t_prod)
@@ -480,7 +481,7 @@ def compute_channel_dashboard(week_offset: int = 0) -> Dict[str, Any]:
         # CSV videos published on this day
         for v in csv_videos:
             if v["date_iso"] == iso:
-                b = classify_ticker_bucket(v["ticker"])
+                b = classify_ticker_bucket(v["ticker"], tiers=content_tiers)
                 bucket_done[b] += 1
                 items.append(
                     {
@@ -501,7 +502,7 @@ def compute_channel_dashboard(week_offset: int = 0) -> Dict[str, Any]:
             t = (p.get("ticker") or "VIDEO").upper()
             if any(it["ticker"] == t and it["kind"] == "published_csv" for it in items):
                 continue
-            b = classify_ticker_bucket(t)
+            b = classify_ticker_bucket(t, tiers=content_tiers)
             if p.get("status") == "published":
                 bucket_done[b] += 1
             else:
@@ -522,7 +523,7 @@ def compute_channel_dashboard(week_offset: int = 0) -> Dict[str, Any]:
         for s in slots:
             if s["day_iso"] != iso:
                 continue
-            b = classify_ticker_bucket(s.get("ticker") or s.get("tier") or "")
+            b = classify_ticker_bucket(s.get("ticker") or s.get("tier") or "", tiers=content_tiers)
             if s.get("status") == "done":
                 bucket_done[b] += 1
             else:
@@ -555,19 +556,29 @@ def compute_channel_dashboard(week_offset: int = 0) -> Dict[str, Any]:
     quotas = []
     total_done = 0
     total_planned = 0
-    for q in WEEKLY_QUOTA_TARGETS:
-        k = q["key"]
+    for t_def in content_tiers:
+        k = t_def["id"]
         done_c = bucket_done[k]
         plan_c = bucket_planned[k]
         total_done += done_c
         total_planned += plan_c
+        wt = int(t_def.get("weekly_target") or 0)
         quotas.append(
             {
-                **q,
+                "key": k,
+                "label": t_def["name"],
+                "color": t_def.get("color", "slate"),
+                "tickers": " · ".join(t_def.get("tickers") or []) or ("Any unlisted ticker" if t_def.get("is_catchall") else "—"),
+                "ticker_list": list(t_def.get("tickers") or []),
+                "is_catchall": bool(t_def.get("is_catchall")),
+                "min": max(0, wt - 1) if wt >= 2 else wt,
+                "max": wt,
+                "weekly_target": wt,
+                "monthly_target": wt * 4,
                 "done": done_c,
                 "planned": plan_c,
                 "total": done_c + plan_c,
-                "met": done_c >= q["min"],
+                "met": done_c >= wt if wt > 0 else True,
             }
         )
 
@@ -626,7 +637,8 @@ def compute_channel_dashboard(week_offset: int = 0) -> Dict[str, Any]:
         "csv_latest_date": csv_latest,
         "weekly_total_done": total_done,
         "weekly_total_planned": total_planned,
-        "weekly_target_label": "5–6 videos / week",
+        "weekly_target_label": f"{sum(int(t.get('weekly_target') or 0) for t in content_tiers)} videos / week",
+        "content_tiers": content_tiers,
         "quotas": quotas,
         "core_pillars": core_status,
         "validation_cohort": val_status,

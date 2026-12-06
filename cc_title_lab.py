@@ -32,6 +32,7 @@ from statistics import mean, median
 from typing import Any, Dict, List, Optional, Tuple
 
 from cc_config import load_config
+from cc_config import classify_ticker_to_tier, get_content_tiers
 from cc_log import log
 
 # ---------- Channel Analytics Taxonomy (Synced with Channel_Analytics_Playbook_2026Q4.md) ----------
@@ -199,12 +200,23 @@ def _parse_yt_date(s: str) -> Optional[datetime]:
 
 
 def classify_ticker_strategy(ticker: str) -> Dict[str, Any]:
-    """Return the exact 5-Tier Playbook strategy (Ticker-in-Title vs. Macro/Portfolio Wrapper)."""
+    """Return Title Lab packaging strategy dynamically synced with Settings Content Tiers."""
     tk = re.sub(r"[^A-Za-z0-9 \-]", "", (ticker or "").strip().upper())
-    if not tk or tk in TIER3_WRAPPERS:
+    tiers = get_content_tiers()
+    matched_tier = classify_ticker_to_tier(tk, tiers=tiers) if tk else None
+    matched_explicit = bool(
+        tk and matched_tier and not matched_tier.get("is_catchall")
+        and (
+            tk in (matched_tier.get("tickers") or [])
+            or any(len(e) >= 4 and (e in tk or tk in e) for e in (matched_tier.get("tickers") or []))
+        )
+    )
+
+    if not tk or (matched_explicit and (matched_tier["id"] == "tier3" or "wrapper" in matched_tier["name"].lower() or "macro" in matched_tier["name"].lower())) or tk in TIER3_WRAPPERS:
+        tier_label = matched_tier["name"] if (matched_explicit and matched_tier) else "Tier 3 · Wrappers & Macro"
         return {
             "ticker": tk or "MACRO",
-            "tier": "Tier 3 · Macro / Portfolio Wrapper",
+            "tier": tier_label,
             "strategy_code": "macro_wrapper",
             "headline_rule": "Broad Macro / Portfolio Frame (No Solo Ticker Required)",
             "guidance": (
@@ -214,10 +226,10 @@ def classify_ticker_strategy(ticker: str) -> Dict[str, Any]:
             ),
             "include_ticker_recommended": False,
         }
-    if tk in TIER1_CORE:
+    if matched_explicit and (matched_tier["id"] == "tier1" or (tiers and matched_tier["id"] == tiers[0]["id"])):
         return {
             "ticker": tk,
-            "tier": "Tier 1 · Core Anchor",
+            "tier": matched_tier["name"],
             "strategy_code": "solo_ticker",
             "headline_rule": f"PUT {tk} / Company Name Front-and-Center",
             "guidance": (
@@ -227,14 +239,14 @@ def classify_ticker_strategy(ticker: str) -> Dict[str, Any]:
             ),
             "include_ticker_recommended": True,
         }
-    if tk in TIER2_VALIDATION:
+    if matched_explicit and (matched_tier["id"] == "tier2" or (len(tiers) > 1 and matched_tier["id"] == tiers[1]["id"])):
         return {
             "ticker": tk,
-            "tier": "Tier 2 · Validation Cohort",
+            "tier": matched_tier["name"],
             "strategy_code": "solo_ticker_catalyst",
             "headline_rule": f"Include {tk} + Strong Catalyst / Tension Hook",
             "guidance": (
-                f"{tk} is in Tier-2 Validation (~13k–17k avg views, high sub conversion). Include the "
+                f"{tk} is in {matched_tier['name']} (~13k–17k avg views, high sub conversion). Include the "
                 f"company name or ({tk} Stock) parenthetical paired with a sharp catalyst, deadline, "
                 "or asymmetric tension—never a passive 'Should You Buy?' question."
             ),
