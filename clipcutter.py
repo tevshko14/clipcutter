@@ -13,6 +13,7 @@ import json
 import shutil
 import subprocess
 import threading
+import time
 import uuid
 from pathlib import Path
 
@@ -144,6 +145,7 @@ import cc_align as aligner
 import cc_upscale as upscaler
 import cc_face as face_tracker
 import cc_audio_clean as audio_clean
+import cc_voice_patch as voice_patch
 import cc_title_lab as tlab
 import cc_thumbnail_studio as tstudio
 import cc_pipeline as pipe
@@ -6408,6 +6410,151 @@ def api_media_face_probe():
 @app.route("/api/media/clean-voice/status", methods=["GET"])
 def api_media_clean_voice_status():
     return jsonify({"ok": True, **audio_clean.get_audio_clean_status()})
+
+
+@app.route("/api/media/voice-patch/status", methods=["GET"])
+def api_media_voice_patch_status():
+    return jsonify({"ok": True, **voice_patch.get_voice_patch_status()})
+
+
+_voice_patch_jobs: dict = {}
+
+
+def _voice_patches_dir(job_id: str) -> Path:
+    d = ROUGHCUT_CACHE_DIR / job_id / "voice_patches"
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
+def _load_voice_patches(job_id: str) -> list:
+    idx_p = _voice_patches_dir(job_id) / "index.json"
+    if idx_p.is_file():
+        try:
+            items = json.loads(idx_p.read_text(encoding="utf-8"))
+            if isinstance(items, list):
+                return [it for it in items if it.get("wav_path") and os.path.isfile(str(it["wav_path"]))]
+        except Exception:
+            pass
+    return []
+
+
+def _save_voice_patches(job_id: str, items: list):
+    idx_p = _voice_patches_dir(job_id) / "index.json"
+    idx_p.write_text(json.dumps(items, indent=2), encoding="utf-8")
+
+
+def _run_voice_patch_worker(job_id: str, patch_id: str, text: str, ref_source: str, timecode: str, exaggeration: float, cfg_weight: float):
+    state = _voice_patch_jobs.setdefault(job_id, {})
+    try:
+        state.update({"running": True, "status": "running", "message": "Cloning voice & synthesizing 48 kHz WAV (Chatterbox MPS)…", "error": ""})
+        out_wav = _voice_patches_dir(job_id) / f"patch_{patch_id}.wav"
+        meta = voice_patch.generate_voice_patch(
+            text=text,
+            out_wav=out_wav,
+            ref_source=ref_source,
+            exaggeration=exaggeration,
+            cfg_weight=cfg_weight,
+            match_loudness=True,
+        )
+        entry = {
+            "id": patch_id,
+            "timecode": timecode,
+            "text": meta["text"],
+            "wav_path": str(out_wav),
+            "url": f"/api/roughcut/jobs/{job_id}/voice-patches/{patch_id}.wav",
+            "duration_sec": meta["duration_sec"],
+            "target_speech_dbfs": meta["target_speech_dbfs"],
+            "patch_dbfs_after": meta["patch_dbfs_after"],
+            "elapsed_sec": meta["elapsed_sec"],
+            "device": meta["device"],
+            "created_at": time.strftime("%Y-%m-%d %H:%M:%S"),
+        }
+        items = _load_voice_patches(job_id)
+        items.insert(0, entry)
+        _save_voice_patches(job_id, items)
+        state.update({"running": False, "status": "done", "message": f"48 kHz voice patch ready ({meta['duration_sec']}s in {meta['elapsed_sec']}s)", "latest": entry})
+    except Exception as e:
+        log.warning("Chatterbox voice patch failed for %s: %s", job_id, e)
+        state.update({"running": False, "status": "error", "error": str(e), "message": f"Failed: {e}"})
+
+
+@app.route("/api/roughcut/jobs/<job_id>/voice-patches", methods=["GET", "POST"])
+def api_roughcut_voice_patches(job_id):
+    """List (GET) or synthesize (POST) Chatterbox local B-roll voice patches cloned from this Rough Cut."""
+    with with_db() as conn:
+        job = row_to_dict(conn.execute("SELECT id, wav_path, cfr_path, video_path FROM roughcut_jobs WHERE id = ?", (job_id,)).fetchone())
+    if not job:
+        return jsonify({"error": "Job not found"}), 404
+
+    if request.method == "GET":
+        st = dict(_voice_patch_jobs.get(job_id) or {"running": False, "status": "idle", "message": "", "error": ""})
+        return jsonify({"ok": True, "patches": _load_voice_patches(job_id), "state": st})
+
+    cur = _voice_patch_jobs.get(job_id) or {}
+    if cur.get("running"):
+        return jsonify({"ok": True, "patches": _load_voice_patches(job_id), "state": cur})
+
+    data = request.json or {}
+    text = " ".join(str(data.get("text") or "").strip().split())
+    if not text:
+        return jsonify({"error": "Please enter the corrected spoken line"}), 400
+    if len(text) > 500:
+        return jsonify({"error": "Keep B-roll voice patches under 500 characters"}), 400
+
+    # Prefer this Rough Cut's own extracted studio WAV so voice & room acoustics match automatically
+    ref_candidates = [
+        job.get("wav_path") or "",
+        str(ROUGHCUT_CACHE_DIR / job_id / "audio_16k.wav"),
+        job.get("cfr_path") or "",
+        job.get("video_path") or "",
+        str(voice_patch.DEFAULT_VOICE_REF),
+    ]
+    ref_src = next((p for p in ref_candidates if p and os.path.isfile(p)), "")
+    if not ref_src:
+        return jsonify({"error": "No studio reference audio found for this Rough Cut job"}), 400
+
+    patch_id = uuid.uuid4().hex[:8]
+    timecode = str(data.get("timecode") or "").strip()[:16]
+    exaggeration = float(data.get("exaggeration") or 0.42)
+    cfg_weight = float(data.get("cfg_weight") or 0.50)
+
+    _voice_patch_jobs[job_id] = {
+        "running": True,
+        "status": "running",
+        "message": "Starting Chatterbox local MPS voice clone…",
+        "error": "",
+    }
+    threading.Thread(
+        target=_run_voice_patch_worker,
+        args=(job_id, patch_id, text, ref_src, timecode, exaggeration, cfg_weight),
+        daemon=True,
+    ).start()
+    return jsonify({"ok": True, "patch_id": patch_id, "patches": _load_voice_patches(job_id), "state": _voice_patch_jobs[job_id]})
+
+
+@app.route("/api/roughcut/jobs/<job_id>/voice-patches/<patch_id>.wav", methods=["GET"])
+def api_roughcut_voice_patch_file(job_id, patch_id):
+    safe_id = re.sub(r"[^a-zA-Z0-9_-]", "", patch_id)
+    p = _voice_patches_dir(job_id) / f"patch_{safe_id}.wav"
+    if not p.is_file():
+        return jsonify({"error": "Voice patch WAV not found"}), 404
+    as_dl = str(request.args.get("download") or "").strip() in ("1", "true", "yes")
+    return send_file(str(p), mimetype="audio/wav", as_attachment=as_dl, download_name=f"voice_patch_{safe_id}_48k.wav")
+
+
+@app.route("/api/roughcut/jobs/<job_id>/voice-patches/<patch_id>", methods=["DELETE"])
+def api_roughcut_voice_patch_delete(job_id, patch_id):
+    safe_id = re.sub(r"[^a-zA-Z0-9_-]", "", patch_id)
+    items = _load_voice_patches(job_id)
+    kept = [it for it in items if it.get("id") != safe_id]
+    p = _voice_patches_dir(job_id) / f"patch_{safe_id}.wav"
+    try:
+        if p.is_file():
+            p.unlink()
+    except OSError:
+        pass
+    _save_voice_patches(job_id, kept)
+    return jsonify({"ok": True, "patches": kept})
 
 
 @app.route("/api/media/clean-voice", methods=["POST"])

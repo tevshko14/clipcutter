@@ -1983,6 +1983,37 @@ class TestTitleLabArena(unittest.TestCase):
                 self.assertTrue(res_v["video_lossless_copy"])
                 self.assertTrue(out_mp4.is_file() and out_mp4.stat().st_size > 100_000)
 
+    def test_chatterbox_voice_patch_sidecar_status_and_routes(self):
+        """Verify isolated Chatterbox sidecar venv status, clean 10s voice-ref extractor, and Rough Cut voice-patch routes."""
+        import tempfile
+        import cc_voice_patch as voice_patch
+        import clipcutter as cc
+
+        st = voice_patch.get_voice_patch_status()
+        self.assertTrue(st["available"], f"Chatterbox sidecar unavailable: {st}")
+        self.assertIn("chatterbox_venv", st["sidecar_python"])
+
+        client = cc.app.test_client()
+        r_st = client.get("/api/media/voice-patch/status")
+        self.assertEqual(r_st.status_code, 200)
+        d_st = r_st.get_json()
+        self.assertTrue(d_st["ok"])
+        self.assertTrue(d_st["available"])
+
+        # Verify automatic cleanest 10s speech-reference extraction on real SoFi audio if present
+        sofi_wav = Path.home() / ".clipcutter" / "roughcut" / "87642a0a2e78" / "audio_16k.wav"
+        if sofi_wav.is_file():
+            with tempfile.TemporaryDirectory() as td:
+                ref_out = Path(td) / "ref_10s.wav"
+                info = voice_patch.extract_clean_voice_ref(sofi_wav, ref_out, ref_sec=10.0)
+                self.assertTrue(ref_out.is_file() and ref_out.stat().st_size > 200_000)
+                self.assertAlmostEqual(info["duration_sec"], 10.0, delta=0.5)
+                self.assertGreater(info["target_speech_dbfs"], -40.0)
+
+            r_list = client.get("/api/roughcut/jobs/87642a0a2e78/voice-patches")
+            self.assertEqual(r_list.status_code, 200)
+            self.assertTrue(r_list.get_json()["ok"])
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
