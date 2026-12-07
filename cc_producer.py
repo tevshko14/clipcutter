@@ -708,6 +708,7 @@ def _serialize_project(row: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]
     p["target_date"] = (p.get("target_date") or "").strip()
     p["busy"] = bool(p.get("busy"))
     p["pdf_dark"] = bool(p.get("pdf_dark"))
+    p["kalshi_ad"] = bool(p.get("kalshi_ad"))
     # Expose Rough Cut disk cache size for post-publish manual cleanup hint
     rc_id = (p.get("roughcut_job_id") or "").strip()
     if rc_id:

@@ -6310,12 +6310,13 @@ def api_pipeline_create_card():
     }
     pid = uuid.uuid4().hex[:12]
     legacy_st = pipe.stage_to_legacy_status(stage)
+    kalshi_ad = 1 if data.get("kalshi_ad") else 0
     with with_db() as conn:
         conn.execute(
             "INSERT INTO producer_projects (id, ticker, title, status, stage, tags_json, target_date, "
-            "pitch_text, busy, status_message, pdf_dark, sponsors_json) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, 'Created in Studio', ?, ?)",
-            (pid, ticker, title, legacy_st, stage, json.dumps(clean_tags), target_date, pitch_text, pdf_dark, json.dumps(sponsors)),
+            "pitch_text, busy, status_message, pdf_dark, sponsors_json, kalshi_ad) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, 'Created in Studio', ?, ?, ?)",
+            (pid, ticker, title, legacy_st, stage, json.dumps(clean_tags), target_date, pitch_text, pdf_dark, json.dumps(sponsors), kalshi_ad),
         )
         conn.commit()
     return jsonify({"ok": True, "project": prod.get_project(pid)})
@@ -6361,6 +6362,8 @@ def api_pipeline_update_project(project_id):
         fields["ticker"] = str(data["ticker"]).strip().upper()[:18]
     if "pitch_text" in data:
         fields["pitch_text"] = str(data.get("pitch_text") or "").strip()
+    if "kalshi_ad" in data:
+        fields["kalshi_ad"] = 1 if data.get("kalshi_ad") else 0
 
     if fields:
         _producer_update(project_id, **fields)

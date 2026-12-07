@@ -1685,6 +1685,35 @@ class TestTitleLabArena(unittest.TestCase):
                 self.assertEqual(rr.status_code, 200)
                 self.assertEqual(rr.get_json()["style"]["preset_id"], "royal_navy_gold")
 
+    def test_kalshi_ad_card_toggle_persistence(self):
+        """Verify Studio cards default kalshi_ad=False and toggle cleanly via PUT /api/pipeline/projects/<id>."""
+        import clipcutter as cc
+
+        client = cc.app.test_client()
+        rc = client.post("/api/pipeline/cards", json={"ticker": "SOFI", "title": "SoFi Kalshi Ad Test", "stage": "idea"})
+        self.assertEqual(rc.status_code, 200, rc.get_data(as_text=True))
+        proj = rc.get_json()["project"]
+        pid = proj["id"]
+        try:
+            self.assertFalse(proj["kalshi_ad"])
+
+            # Toggle Kalshi Ad ON
+            r_on = client.put(f"/api/pipeline/projects/{pid}", json={"kalshi_ad": True})
+            self.assertEqual(r_on.status_code, 200)
+            self.assertTrue(r_on.get_json()["project"]["kalshi_ad"])
+
+            # Verify persisted on fresh GET
+            r_get = client.get(f"/api/producer/projects/{pid}")
+            self.assertEqual(r_get.status_code, 200)
+            self.assertTrue(r_get.get_json()["project"]["kalshi_ad"])
+
+            # Toggle Kalshi Ad OFF
+            r_off = client.put(f"/api/pipeline/projects/{pid}", json={"kalshi_ad": False})
+            self.assertEqual(r_off.status_code, 200)
+            self.assertFalse(r_off.get_json()["project"]["kalshi_ad"])
+        finally:
+            client.delete(f"/api/producer/projects/{pid}")
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

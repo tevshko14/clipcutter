@@ -260,6 +260,7 @@ def init_db():
             roughcut_job_id TEXT DEFAULT '',
             packaging_json TEXT DEFAULT '{}',
             sponsors_json TEXT DEFAULT '{"fiscal":true,"kalshi":true,"custom":""}',
+            kalshi_ad INTEGER DEFAULT 0,
             published_at TEXT DEFAULT '',
             created_at TEXT DEFAULT CURRENT_TIMESTAMP,
             updated_at TEXT DEFAULT CURRENT_TIMESTAMP
@@ -393,6 +394,7 @@ def init_db():
         "ALTER TABLE producer_projects ADD COLUMN checklist_json TEXT DEFAULT '{}'",
         "ALTER TABLE producer_projects ADD COLUMN target_date TEXT DEFAULT ''",
         "ALTER TABLE producer_projects ADD COLUMN auto_publish_paused_on TEXT DEFAULT ''",
+        "ALTER TABLE producer_projects ADD COLUMN kalshi_ad INTEGER DEFAULT 0",
         "ALTER TABLE thumb_library ADD COLUMN recipe_json TEXT DEFAULT '{}'",
     ]:
         try:

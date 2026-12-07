@@ -20,6 +20,7 @@ import { cn } from '@/lib/utils'
 import { Button, Input, Select, Tag } from '@/components/ui/primitives'
 import { StagePillSelect } from '@/components/ui/StagePillSelect'
 import { TickerBadge } from '@/components/ui/TickerBadge'
+import { KalshiAdToggle } from '@/components/ui/KalshiAdBadge'
 import {
   ALL_STAGE_OPTIONS,
   KANBAN_ACTIVE_STAGES,
@@ -42,6 +43,7 @@ export function KanbanBoard({
   embeddedInStudio = false,
   onOpenCard,
   onChangeStage,
+  onToggleKalshiAd,
   onDeleteProject,
   onOpenNewVideo,
   onSyncDisk,
@@ -55,6 +57,7 @@ export function KanbanBoard({
 }) {
   const [query, setQuery] = useState('')
   const [tagFilter, setTagFilter] = useState('')
+  const [kalshiOnly, setKalshiOnly] = useState(false)
   const [showClosed, setShowClosed] = useState(false)
 
   // WKWebView-safe pointer drag-and-drop between Kanban columns
@@ -70,17 +73,23 @@ export function KanbanBoard({
     return Array.from(s).sort()
   }, [projects])
 
+  const kalshiTotalCount = useMemo(
+    () => projects.filter((p) => p.stage !== 'archived' && p.kalshi_ad).length,
+    [projects]
+  )
+
   const filteredProjects = useMemo(() => {
     const q = query.trim().toLowerCase()
     return projects.filter((p) => {
       if (tagFilter && !(p.tags || []).includes(tagFilter)) return false
+      if (kalshiOnly && !p.kalshi_ad) return false
       if (q) {
         const hay = `${p.ticker || ''} ${p.title || ''} ${(p.tags || []).join(' ')}`.toLowerCase()
         if (!hay.includes(q)) return false
       }
       return true
     })
-  }, [projects, query, tagFilter])
+  }, [projects, query, tagFilter, kalshiOnly])
 
   const closedProjects = useMemo(
     () => filteredProjects.filter((p) => p.stage === 'published' || p.stage === 'archived'),
@@ -157,6 +166,11 @@ export function KanbanBoard({
         <div className="flex items-center justify-between gap-1.5 flex-wrap min-w-0">
           <div className="flex items-center gap-1.5 min-w-0 flex-wrap">
             <TickerBadge ticker={p.ticker || 'VIDEO'} size="sm" />
+            <KalshiAdToggle
+              variant="card"
+              checked={Boolean(p.kalshi_ad)}
+              onToggle={(v) => onToggleKalshiAd?.(p.id, v)}
+            />
             {prettyDate && (
               <span className="inline-flex items-center gap-1 rounded-full bg-[var(--surface-subtle)] border border-[var(--border)] px-2 py-0.5 text-[10px] font-medium text-[var(--ink-secondary)]">
                 <CalendarIcon className="h-2.5 w-2.5 opacity-75 shrink-0" />
@@ -324,6 +338,27 @@ export function KanbanBoard({
             <CheckCircle2 className="h-3.5 w-3.5" />
             Published ({closedProjects.length})
           </Button>
+          <button
+            type="button"
+            onClick={() => setKalshiOnly((v) => !v)}
+            title={kalshiOnly ? 'Showing Kalshi Ad cards only — click to show all' : 'Filter to cards with Kalshi Ad'}
+            className={cn(
+              'inline-flex items-center gap-1.5 h-7 rounded-[7px] border px-2 text-[11.5px] font-semibold cursor-pointer transition-colors whitespace-nowrap',
+              kalshiOnly
+                ? 'border-[#00D285] bg-[#00D285] text-[#041A11]'
+                : 'border-[#00D285]/45 bg-[#00D285]/12 text-[#00D285] hover:bg-[#00D285]/20'
+            )}
+          >
+            <span
+              className={cn(
+                'inline-flex h-4 w-4 items-center justify-center rounded-[4px] font-black text-[10px] leading-none',
+                kalshiOnly ? 'bg-[#041A11] text-[#00D285]' : 'bg-[#00D285] text-[#041A11]'
+              )}
+            >
+              K
+            </span>
+            <span>Kalshi ({kalshiTotalCount})</span>
+          </button>
           <Button variant="ghost" size="xs" onClick={onSwitchToSplit} title="Switch to classic Split List view">
             Split View
           </Button>

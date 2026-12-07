@@ -31,6 +31,7 @@ import { cn } from '@/lib/utils'
 import { Button, Input, Select, StatusDot, Tag, Textarea, ToggleSwitch } from '@/components/ui/primitives'
 import { StagePillSelect } from '@/components/ui/StagePillSelect'
 import { TickerBadge } from '@/components/ui/TickerBadge'
+import { KalshiAdToggle } from '@/components/ui/KalshiAdBadge'
 import { ThumbnailLab } from '@/components/ThumbnailLab'
 import { TitleLabView } from '@/components/TitleLabView'
 import { ALL_STAGE_OPTIONS, KanbanBoard, stageDisplayLabel } from '@/components/KanbanBoard'
@@ -683,6 +684,13 @@ export function ProducerView({
           <div className="flex items-center gap-1.5 min-w-0">
             <StatusDot tone={st.tone} pulse={st.pulse} />
             <span className="font-mono-ui text-[11px] font-semibold text-[var(--ink)]">{p.ticker || 'NEW'}</span>
+            {p.kalshi_ad && (
+              <KalshiAdToggle
+                variant="chip"
+                checked={true}
+                onToggle={(v) => handleToggleKalshiAd(p.id, v)}
+              />
+            )}
             <span className="text-[10.5px] text-[var(--ink-muted)] truncate">{st.label}</span>
           </div>
           <div className="flex items-center gap-0.5 opacity-0 group-hover:opacity-100 transition-opacity">
@@ -755,6 +763,26 @@ export function ProducerView({
     }
     loadDash()
     toast.success(targetDate ? `Scheduled for ${targetDate}` : 'Moved to Unscheduled')
+  }
+
+  async function handleToggleKalshiAd(pid, nextVal) {
+    const val = Boolean(nextVal)
+    // Optimistic update so clicking K feels instant on every card
+    setProjects((prev) => prev.map((x) => (x.id === pid ? { ...x, kalshi_ad: val } : x)))
+    if (current?.id === pid) setCurrent((cur) => (cur ? { ...cur, kalshi_ad: val } : cur))
+    const d = await api('PUT', `/api/pipeline/projects/${pid}`, { kalshi_ad: val })
+    if (d.error) {
+      // Revert on failure
+      setProjects((prev) => prev.map((x) => (x.id === pid ? { ...x, kalshi_ad: !val } : x)))
+      if (current?.id === pid) setCurrent((cur) => (cur ? { ...cur, kalshi_ad: !val } : cur))
+      toast.error(d.error)
+      return
+    }
+    if (d.project) {
+      setProjects((prev) => prev.map((x) => (x.id === pid ? { ...x, ...d.project } : x)))
+      if (current?.id === pid) setCurrent(d.project)
+    }
+    toast.success(val ? 'Marked Kalshi Ad included' : 'Removed Kalshi Ad mark')
   }
 
   async function handleQuickCreateCard({ ticker, title, target_date, stage = 'idea' }) {
@@ -916,6 +944,7 @@ export function ProducerView({
             }}
             onChangeStage={handleChangeStage}
             onChangeDate={handleChangeDate}
+            onToggleKalshiAd={handleToggleKalshiAd}
             onQuickCreateCard={handleQuickCreateCard}
             onDeleteProject={handleDeleteProject}
             onPromoteRoughcut={handlePromoteRoughcut}
@@ -937,6 +966,7 @@ export function ProducerView({
               setViewMode('detail')
             }}
             onChangeStage={handleChangeStage}
+            onToggleKalshiAd={handleToggleKalshiAd}
             onDeleteProject={handleDeleteProject}
             onOpenNewVideo={onOpenNewVideo}
             onSyncDisk={() => loadList(true).then(() => toast.success('Synced Production folder'))}
@@ -1080,6 +1110,11 @@ export function ProducerView({
                     className="absolute inset-0 opacity-0 cursor-pointer w-full h-full"
                   />
                 </label>
+                <KalshiAdToggle
+                  variant="header"
+                  checked={Boolean(current.kalshi_ad)}
+                  onToggle={(v) => handleToggleKalshiAd(current.id, v)}
+                />
               </div>
 
               <div className="flex items-center gap-2 shrink-0 flex-wrap">

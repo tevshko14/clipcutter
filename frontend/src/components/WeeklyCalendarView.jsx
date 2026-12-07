@@ -20,6 +20,7 @@ import { cn } from '@/lib/utils'
 import { Button, Input, Select, StatusDot } from '@/components/ui/primitives'
 import { StagePillSelect } from '@/components/ui/StagePillSelect'
 import { TickerBadge } from '@/components/ui/TickerBadge'
+import { KalshiAdToggle } from '@/components/ui/KalshiAdBadge'
 import {
   ALL_STAGE_OPTIONS,
   KANBAN_ACTIVE_STAGES,
@@ -165,6 +166,7 @@ export function WeeklyCalendarView({
   onOpenCard,
   onChangeStage,
   onChangeDate,
+  onToggleKalshiAd,
   onQuickCreateCard,
   onDeleteProject,
   onPromoteRoughcut,
@@ -179,6 +181,7 @@ export function WeeklyCalendarView({
   const [query, setQuery] = useState('')
   const [stageFilter, setStageFilter] = useState('')
   const [tagFilter, setTagFilter] = useState('')
+  const [kalshiOnly, setKalshiOnly] = useState(false)
   const [addingDay, setAddingDay] = useState('')
   const [addTicker, setAddTicker] = useState('')
   const [addTitle, setAddTitle] = useState('')
@@ -213,13 +216,14 @@ export function WeeklyCalendarView({
       if (p.stage === 'archived' && stageFilter !== 'archived') return false
       if (stageFilter && (p.stage || 'idea') !== stageFilter) return false
       if (tagFilter && !(p.tags || []).includes(tagFilter)) return false
+      if (kalshiOnly && !p.kalshi_ad) return false
       if (q) {
         const hay = `${p.ticker || ''} ${p.title || ''} ${(p.tags || []).join(' ')}`.toLowerCase()
         if (!hay.includes(q)) return false
       }
       return true
     })
-  }, [projects, query, stageFilter, tagFilter])
+  }, [projects, query, stageFilter, tagFilter, kalshiOnly])
 
   // Cards scheduled inside the currently displayed week or month
   const cardsByDay = useMemo(() => {
@@ -242,10 +246,20 @@ export function WeeklyCalendarView({
   }, [filteredProjects])
 
   const periodDays = calMode === 'month' ? days.filter((d) => d.isCurrentMonth) : days
+  const periodDaySet = useMemo(() => new Set(periodDays.map((d) => d.iso)), [periodDays])
   const periodCardsTotal = periodDays.reduce((acc, d) => acc + (cardsByDay[d.iso]?.length || 0), 0)
   const periodPublishedTotal = periodDays.reduce(
     (acc, d) => acc + (cardsByDay[d.iso] || []).filter((p) => p.stage === 'published').length,
     0
+  )
+  const periodKalshiTotal = useMemo(
+    () =>
+      projects.filter((p) => {
+        if (p.stage === 'archived' || !p.kalshi_ad) return false
+        const td = (p.target_date || '').slice(0, 10)
+        return td && periodDaySet.has(td)
+      }).length,
+    [projects, periodDaySet]
   )
 
   function startPointerDrag(e, proj) {
@@ -389,17 +403,24 @@ export function WeeklyCalendarView({
           dragState?.proj?.id === p.id && 'opacity-40'
         )}
       >
-        {/* Row 1: Company Logo + Brand-Colored Ticker + Delete (hover) */}
+        {/* Row 1: Company Logo + Brand-Colored Ticker + Kalshi Ad Tick + Delete (hover) */}
         <div className="flex items-center justify-between gap-1 min-w-0">
-          <TickerBadge ticker={p.ticker || 'VID'} size="sm" className="max-w-full" />
-          <button
-            type="button"
-            onClick={(e) => { e.stopPropagation(); onDeleteProject?.(p.id) }}
-            title="Remove card"
-            className="hidden group-hover:inline-flex h-4 w-4 items-center justify-center rounded hover:bg-[var(--surface-hover)] text-[var(--ink-muted)] hover:text-rose-500 cursor-pointer shrink-0"
-          >
-            <Trash2 className="h-2.5 w-2.5" />
-          </button>
+          <TickerBadge ticker={p.ticker || 'VID'} size="sm" className="min-w-0 max-w-[74%]" />
+          <div className="flex items-center gap-0.5 shrink-0">
+            <KalshiAdToggle
+              variant="compact"
+              checked={Boolean(p.kalshi_ad)}
+              onToggle={(v) => onToggleKalshiAd?.(p.id, v)}
+            />
+            <button
+              type="button"
+              onClick={(e) => { e.stopPropagation(); onDeleteProject?.(p.id) }}
+              title="Remove card"
+              className="hidden group-hover:inline-flex h-4 w-4 items-center justify-center rounded hover:bg-[var(--surface-hover)] text-[var(--ink-muted)] hover:text-rose-500 cursor-pointer shrink-0"
+            >
+              <Trash2 className="h-2.5 w-2.5" />
+            </button>
+          </div>
         </div>
 
         {/* Row 2: Dedicated Stage Tag Pill (6 distinct semantic colors, dead-center text) */}
@@ -502,8 +523,13 @@ export function WeeklyCalendarView({
         )}
       >
         <div className="flex items-center justify-between gap-1 min-w-0">
-          <TickerBadge ticker={p.ticker || 'VID'} size="xs" className="max-w-[66%]" />
-          <div className="flex items-center gap-1 shrink-0">
+          <TickerBadge ticker={p.ticker || 'VID'} size="xs" className="min-w-0 max-w-[62%]" />
+          <div className="flex items-center gap-0.5 shrink-0">
+            <KalshiAdToggle
+              variant="chip"
+              checked={Boolean(p.kalshi_ad)}
+              onToggle={(v) => onToggleKalshiAd?.(p.id, v)}
+            />
             {(p.has_script_source || p.pdf_path || p.script_text || p.folder_path) && onOpenScriptPdf && st !== 'published' && st !== 'archived' && (
               <button
                 type="button"
@@ -545,6 +571,27 @@ export function WeeklyCalendarView({
             <span className="rounded-full bg-[var(--surface)] border border-[var(--border)] px-2 py-0.5 text-[10.5px] font-semibold text-[var(--ink)] tabular-nums whitespace-nowrap">
               {totalPeriodCount} / {totalPeriodTarget} {calMode === 'month' ? 'mo' : 'wk'}
             </span>
+            <button
+              type="button"
+              onClick={() => setKalshiOnly((v) => !v)}
+              title={kalshiOnly ? 'Showing Kalshi Ad videos only — click to show all' : 'Kalshi sponsored ads in this period — click to filter'}
+              className={cn(
+                'inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10.5px] font-semibold tabular-nums whitespace-nowrap cursor-pointer transition-colors',
+                kalshiOnly
+                  ? 'border-[#00D285] bg-[#00D285] text-[#041A11]'
+                  : 'border-[#00D285]/45 bg-[#00D285]/12 text-[#00D285] hover:bg-[#00D285]/20'
+              )}
+            >
+              <span
+                className={cn(
+                  'inline-flex h-3.5 w-3.5 items-center justify-center rounded-[3px] font-black text-[9px] leading-none',
+                  kalshiOnly ? 'bg-[#041A11] text-[#00D285]' : 'bg-[#00D285] text-[#041A11]'
+                )}
+              >
+                K
+              </span>
+              <span>{periodKalshiTotal} Kalshi</span>
+            </button>
           </div>
           <div className="flex items-center gap-3 text-[11px] text-[var(--ink-secondary)] shrink-0 flex-wrap">
             {dash && (
