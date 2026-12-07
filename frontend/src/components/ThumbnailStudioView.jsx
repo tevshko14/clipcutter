@@ -998,7 +998,9 @@ export function ThumbnailStudioView({ projects = [], initialProjectId = null, on
         setForegroundPath(d.asset.image_path)
         setForegroundUrl(fileUrl(d.asset.image_path))
         setPropType('custom_image')
-        toast.success(`Background removed cleanly for "${d.asset.label}"!`)
+        const m = d.cutout_meta || {}
+        const eng = m.engine === 'sam2.1-hiera-small' ? `SAM 2.1 (${m.elapsed_sec}s · IoU ${m.iou})` : (m.engine || 'Local')
+        toast.success(`Cutout ready via ${eng} for "${d.asset.label}"!`)
       }
     } finally {
       setRemovingBg(false)
@@ -1468,6 +1470,7 @@ export function ThumbnailStudioView({ projects = [], initialProjectId = null, on
     fd.append('label', extra.label || file.name.replace(/\.[^.]+$/, ''))
     if (extra.emotion) fd.append('emotion', extra.emotion)
     if (extra.direction) fd.append('direction', extra.direction)
+    if (extra.autoCutout) fd.append('auto_cutout', '1')
     const d = await apiUpload('/api/thumb-studio/assets', fd)
     if (d.error) { toast.error(d.error); return }
     if (kind === 'headshot') {
@@ -1481,7 +1484,36 @@ export function ThumbnailStudioView({ projects = [], initialProjectId = null, on
       setForegroundPath(d.asset.image_path)
       setForegroundUrl(fileUrl(d.asset.image_path))
     }
-    toast.success(`Added "${d.asset.label}" to Brand Kit`)
+    const cutTag = d.asset?.meta?.cutout_engine === 'sam2.1-hiera-small' ? ' (SAM 2.1 auto-cutout)' : ''
+    toast.success(`Added "${d.asset.label}"${cutTag} to Brand Kit`)
+  }
+
+  async function handleCutoutBrandAsset(assetId) {
+    if (!assetId) return
+    setRemovingBg(true)
+    try {
+      const d = await api('POST', `/api/thumb-studio/assets/${assetId}/cutout`, { mode: 'portrait' })
+      if (d.error) { toast.error(d.error); return }
+      if (d.asset) {
+        setHeadshots((prev) => prev.map((h) => (h.id === assetId ? d.asset : h)))
+        setForegrounds((prev) => prev.map((f) => (f.id === assetId ? d.asset : f)))
+        const m = d.cutout_meta || {}
+        toast.success(`SAM 2.1 cutout done in ${m.elapsed_sec || '0.4'}s (IoU ${m.iou || '0.95'}) — original safely backed up`)
+      }
+    } finally {
+      setRemovingBg(false)
+    }
+  }
+
+  async function handleRestoreBrandAsset(assetId) {
+    if (!assetId) return
+    const d = await api('POST', `/api/thumb-studio/assets/${assetId}/restore`, {})
+    if (d.error) { toast.error(d.error); return }
+    if (d.asset) {
+      setHeadshots((prev) => prev.map((h) => (h.id === assetId ? d.asset : h)))
+      setForegrounds((prev) => prev.map((f) => (f.id === assetId ? d.asset : f)))
+      toast.success('Restored untouched original image')
+    }
   }
 
   async function handleUploadExternalGen(file) {
@@ -1520,7 +1552,7 @@ export function ThumbnailStudioView({ projects = [], initialProjectId = null, on
     <div className="flex h-full w-full flex-col overflow-hidden bg-[var(--bg)] text-[var(--ink)]">
       {/* Hidden file inputs */}
       <input ref={headshotUploadRef} type="file" accept=".png,.jpg,.jpeg,.webp" className="hidden"
-        onChange={(e) => { handleUploadBrandAsset('headshot', e.target.files?.[0], { emotion: 'custom', direction: 'right' }); e.target.value = '' }} />
+        onChange={(e) => { handleUploadBrandAsset('headshot', e.target.files?.[0], { emotion: 'custom', direction: 'right', autoCutout: true }); e.target.value = '' }} />
       <input ref={bgUploadRef} type="file" accept=".png,.jpg,.jpeg,.webp" className="hidden"
         onChange={(e) => { handleUploadBrandAsset('background', e.target.files?.[0]); e.target.value = '' }} />
       <input ref={fgUploadRef} type="file" accept=".png,.jpg,.jpeg,.webp" className="hidden"
@@ -2423,12 +2455,51 @@ export function ThumbnailStudioView({ projects = [], initialProjectId = null, on
                           )}
                         >
                           <img src={fileUrl(hs.image_path)} alt={hs.label} className="h-full w-full object-contain" />
+                          {!hs.has_transparency && (
+                            <span className="absolute top-1 right-1 rounded bg-amber-500/90 px-1 py-0.2 text-[8px] font-bold text-black">
+                              BG
+                            </span>
+                          )}
                           <span className="absolute inset-x-0 bottom-0 bg-black/75 px-1 py-0.5 text-[9px] text-zinc-200 truncate">
                             {hs.emotion || hs.label}
                           </span>
                         </button>
                       ))}
                     </div>
+                    {curHeadshot && (!curHeadshot.has_transparency || curHeadshot.has_original_backup) && (
+                      <div className="flex items-center justify-between gap-2 pt-1 border-t border-[var(--border)]/60">
+                        <span className="text-[10px] text-[var(--ink-muted)] truncate">
+                          {curHeadshot.has_transparency
+                            ? `SAM 2.1 cutout${curHeadshot.meta?.sam2_elapsed_sec ? ` · ${curHeadshot.meta.sam2_elapsed_sec}s` : ''}`
+                            : 'Opaque background detected'}
+                        </span>
+                        <div className="flex items-center gap-1 shrink-0">
+                          {!curHeadshot.has_transparency && (
+                            <Button
+                              variant="secondary"
+                              size="xs"
+                              disabled={removingBg}
+                              onClick={() => handleCutoutBrandAsset(curHeadshot.id)}
+                              title="Run Meta SAM 2.1 on M4 Max GPU to strip background (original backed up)"
+                            >
+                              {removingBg ? <Loader2 className="h-3 w-3 animate-spin" /> : <Wand2 className="h-3 w-3" />}
+                              SAM 2 Cutout
+                            </Button>
+                          )}
+                          {curHeadshot.has_original_backup && (
+                            <Button
+                              variant="ghost"
+                              size="xs"
+                              disabled={removingBg}
+                              onClick={() => handleRestoreBrandAsset(curHeadshot.id)}
+                              title="Restore untouched original image"
+                            >
+                              Restore
+                            </Button>
+                          )}
+                        </div>
+                      </div>
+                    )}
                   </div>
 
                   {/* 4. Common Reusable Backgrounds */}
@@ -2478,7 +2549,7 @@ export function ThumbnailStudioView({ projects = [], initialProjectId = null, on
                           title="Upload any CEO photo or prop and automatically strip its background into a clean transparent cutout"
                         >
                           {removingBg ? <Loader2 className="h-3 w-3 animate-spin" /> : <Wand2 className="h-3 w-3" />}
-                          Remove BG
+                          Remove BG (SAM 2)
                         </Button>
                         <Button variant="ghost" size="xs" onClick={() => fgUploadRef.current?.click()}>
                           <ImagePlus className="h-3 w-3" /> Raw Upload

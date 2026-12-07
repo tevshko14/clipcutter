@@ -139,6 +139,7 @@ import cc_llm_editor as llm_ed
 import cc_motion as mot
 import cc_producer as prod
 import cc_planner as plan
+import cc_cutout as cutout
 import cc_title_lab as tlab
 import cc_thumbnail_studio as tstudio
 import cc_pipeline as pipe
@@ -6104,6 +6105,7 @@ def api_thumb_studio_upload_asset():
     f = request.files.get("file")
     if not f:
         return jsonify({"error": "No file uploaded"}), 400
+    auto_cut = str(request.form.get("auto_cutout", "")).strip().lower() in ("1", "true", "yes")
     res = tstudio.add_brand_asset(
         kind=request.form.get("kind", "headshot"),
         label=request.form.get("label", ""),
@@ -6111,8 +6113,77 @@ def api_thumb_studio_upload_asset():
         filename=f.filename or "asset.png",
         emotion=request.form.get("emotion", ""),
         direction=request.form.get("direction", "right"),
+        auto_cutout=auto_cut,
     )
     return jsonify(res), (400 if res.get("error") else 200)
+
+
+@app.route("/api/thumb-studio/assets/<asset_id>/cutout", methods=["POST"])
+def api_thumb_studio_cutout_asset(asset_id):
+    data = request.json or {}
+    res = tstudio.cutout_brand_asset(
+        asset_id=asset_id,
+        mode=str(data.get("mode") or "auto"),
+        include_points=data.get("include_points"),
+        exclude_points=data.get("exclude_points"),
+    )
+    return jsonify(res), (400 if res.get("error") else 200)
+
+
+@app.route("/api/thumb-studio/assets/<asset_id>/restore", methods=["POST"])
+def api_thumb_studio_restore_asset(asset_id):
+    res = tstudio.restore_brand_asset_original(asset_id)
+    return jsonify(res), (400 if res.get("error") else 200)
+
+
+@app.route("/api/media/cutout/status", methods=["GET"])
+def api_media_cutout_status():
+    return jsonify({"ok": True, **cutout.get_cutout_status()})
+
+
+@app.route("/api/media/cutout", methods=["POST"])
+def api_media_cutout():
+    """Reusable local SAM 2.1 subject cutout API (returns transparent PNG data URL + IoU/timing metadata)."""
+    import base64
+
+    is_mp = bool(request.files)
+    form = request.form if is_mp else (request.json or {})
+    raw_bytes = None
+    if is_mp and "file" in request.files:
+        raw_bytes = request.files["file"].read()
+    else:
+        b64 = str(form.get("image_b64") or "").strip()
+        if b64:
+            if "," in b64 and b64.startswith("data:"):
+                b64 = b64.split(",", 1)[1]
+            raw_bytes = base64.b64decode(b64)
+        elif form.get("image_path"):
+            p = Path(str(form["image_path"])).expanduser().resolve()
+            if p.is_file():
+                raw_bytes = p.read_bytes()
+    if not raw_bytes:
+        return jsonify({"error": "No image provided"}), 400
+    try:
+        inc_pts = form.get("include_points")
+        exc_pts = form.get("exclude_points")
+        if isinstance(inc_pts, str) and inc_pts.strip():
+            inc_pts = json.loads(inc_pts)
+        if isinstance(exc_pts, str) and exc_pts.strip():
+            exc_pts = json.loads(exc_pts)
+        png_bytes, meta = cutout.cutout_image_bytes(
+            raw_bytes,
+            mode=str(form.get("mode") or "auto"),
+            include_points=inc_pts if isinstance(inc_pts, list) else None,
+            exclude_points=exc_pts if isinstance(exc_pts, list) else None,
+            trim=str(form.get("trim", "1")).strip().lower() not in ("0", "false"),
+        )
+        return jsonify({
+            "ok": True,
+            "image_b64": "data:image/png;base64," + base64.b64encode(png_bytes).decode("ascii"),
+            "meta": meta,
+        })
+    except Exception as e:
+        return jsonify({"error": f"SAM 2 cutout failed: {e}"}), 500
 
 
 @app.route("/api/thumb-studio/assets/<asset_id>", methods=["DELETE"])
@@ -6237,6 +6308,8 @@ def api_thumb_studio_remove_bg():
         image_bytes=f.read(),
         filename=f.filename or "cutout.png",
         label=request.form.get("label", ""),
+        kind=request.form.get("kind", "foreground"),
+        mode=request.form.get("mode", "auto"),
     )
     return jsonify(res), (400 if res.get("error") else 200)
 

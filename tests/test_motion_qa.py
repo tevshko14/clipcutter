@@ -1714,6 +1714,59 @@ class TestTitleLabArena(unittest.TestCase):
         finally:
             client.delete(f"/api/producer/projects/{pid}")
 
+    def test_sam2_cutout_engine_and_non_destructive_restore(self):
+        """Verify SAM 2.1 local MPS cutout engine, /api/media/cutout/status, and non-destructive Brand Kit cutout + restore."""
+        import io
+        from PIL import Image
+        import cc_cutout as cutout
+        import clipcutter as cc
+
+        st = cutout.get_cutout_status()
+        self.assertTrue(st["available"], f"SAM 2 unavailable: {st}")
+
+        cc.init_db()
+        client = cc.app.test_client()
+        r_st = client.get("/api/media/cutout/status")
+        self.assertEqual(r_st.status_code, 200)
+        self.assertTrue(r_st.get_json()["available"])
+
+        sample_hs = Path("/Users/Tevis_1/Claude Projects/NeonProject/brand_engine/assets/headshots/tevis_center_neutral.jpg")
+        if not sample_hs.is_file():
+            self.skipTest("Sample headshot not found on disk")
+
+        # 1. Direct SAM 2.1 cutout produces valid transparent RGBA PNG preserving whole torso/blazer (IoU >= 0.85)
+        raw_bytes = sample_hs.read_bytes()
+        png_bytes, meta = cutout.cutout_image_bytes(raw_bytes, mode="portrait", trim=True)
+        self.assertEqual(meta["engine"], "sam2.1-hiera-small")
+        self.assertGreaterEqual(meta["iou"], 0.85)
+        out_im = Image.open(io.BytesIO(png_bytes))
+        self.assertEqual(out_im.mode, "RGBA")
+        self.assertTrue(cutout.image_has_transparency(out_im))
+
+        # 2. Non-destructive Brand Kit upload -> SAM 2 cutout -> Restore Original round-trip
+        r_up = client.post(
+            "/api/thumb-studio/assets",
+            data={"kind": "headshot", "label": "SAM2 QA Pose", "file": (io.BytesIO(raw_bytes), "qa_pose.jpg")},
+            content_type="multipart/form-data",
+        )
+        self.assertEqual(r_up.status_code, 200, r_up.get_data(as_text=True))
+        aid = r_up.get_json()["asset"]["id"]
+        self.assertFalse(r_up.get_json()["asset"]["has_transparency"])
+        try:
+            r_cut = client.post(f"/api/thumb-studio/assets/{aid}/cutout", json={"mode": "portrait"})
+            self.assertEqual(r_cut.status_code, 200, r_cut.get_data(as_text=True))
+            d_cut = r_cut.get_json()
+            self.assertTrue(d_cut["asset"]["has_transparency"])
+            self.assertTrue(d_cut["asset"]["has_original_backup"])
+            self.assertEqual(d_cut["cutout_meta"]["engine"], "sam2.1-hiera-small")
+
+            # Restore untouched original non-destructively
+            r_res = client.post(f"/api/thumb-studio/assets/{aid}/restore", json={})
+            self.assertEqual(r_res.status_code, 200, r_res.get_data(as_text=True))
+            self.assertFalse(r_res.get_json()["asset"]["has_transparency"])
+        finally:
+            client.delete(f"/api/thumb-studio/assets/{aid}")
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

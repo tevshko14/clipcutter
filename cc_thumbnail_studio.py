@@ -43,6 +43,7 @@ from PIL import Image, ImageDraw, ImageFilter
 from cc_config import APP_DIR, load_config, save_config
 from cc_db import row_to_dict, rows_to_list, with_db
 from cc_log import log
+import cc_cutout as cutout
 import cc_title_lab as tlab
 
 # ---------- Storage Paths ----------
@@ -51,6 +52,7 @@ THUMB_ROOT = APP_DIR / "thumbnail_studio"
 WINNERS_DIR = THUMB_ROOT / "winners"
 COMPETITORS_DIR = THUMB_ROOT / "competitors"
 ASSETS_DIR = THUMB_ROOT / "assets"
+ORIGINALS_DIR = ASSETS_DIR / "_originals"
 HEADSHOTS_DIR = ASSETS_DIR / "headshots"
 BACKGROUNDS_DIR = ASSETS_DIR / "backgrounds"
 FOREGROUNDS_DIR = ASSETS_DIR / "foregrounds"
@@ -58,7 +60,7 @@ GENERATIONS_DIR = THUMB_ROOT / "generations"
 BRIDGES_DIR = THUMB_ROOT / "chatgpt_bridges"
 
 for _d in (
-    THUMB_ROOT, WINNERS_DIR, COMPETITORS_DIR, ASSETS_DIR,
+    THUMB_ROOT, WINNERS_DIR, COMPETITORS_DIR, ASSETS_DIR, ORIGINALS_DIR,
     HEADSHOTS_DIR, BACKGROUNDS_DIR, FOREGROUNDS_DIR, GENERATIONS_DIR, BRIDGES_DIR,
 ):
     _d.mkdir(parents=True, exist_ok=True)
@@ -732,7 +734,12 @@ def get_studio_bootstrap(project_id: str = "") -> Dict[str, Any]:
     for c in competitors:
         c["recipe"] = _safe_json(c.get("recipe_json"), {})
     for a in assets:
-        a["meta"] = _safe_json(a.get("meta_json"), {})
+        meta = _safe_json(a.get("meta_json"), {})
+        a["meta"] = meta
+        img_p = a.get("image_path") or ""
+        a["has_transparency"] = cutout.image_has_transparency(img_p) if a.get("kind") in ("headshot", "ceo", "foreground") else False
+        orig_p = meta.get("original_image_path") or ""
+        a["has_original_backup"] = bool(orig_p and os.path.isfile(orig_p))
 
     video_ctx = get_video_assets(project_id) if project_id else None
 
@@ -757,6 +764,7 @@ def get_studio_bootstrap(project_id: str = "") -> Dict[str, Any]:
         "engines": {
             "gemini_image_ready": bool(keys.get("gemini")),
             "openai_image_ready": bool(keys.get("openai", "").startswith("sk-")),
+            "sam2_cutout": cutout.get_cutout_status(),
             "contenders": tlab.get_contender_statuses(),
         },
     }
@@ -970,6 +978,18 @@ def delete_library_item(item_id: str) -> Dict[str, Any]:
     return {"ok": True}
 
 
+def _annotate_asset_row(row: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+    if not row:
+        return row
+    meta = _safe_json(row.get("meta_json"), {})
+    row["meta"] = meta
+    img_p = row.get("image_path") or ""
+    row["has_transparency"] = cutout.image_has_transparency(img_p) if row.get("kind") in ("headshot", "ceo", "foreground") else False
+    orig_p = meta.get("original_image_path") or ""
+    row["has_original_backup"] = bool(orig_p and os.path.isfile(orig_p))
+    return row
+
+
 def add_brand_asset(
     kind: str,
     label: str,
@@ -977,6 +997,7 @@ def add_brand_asset(
     filename: str = "asset.png",
     emotion: str = "",
     direction: str = "right",
+    auto_cutout: bool = False,
 ) -> Dict[str, Any]:
     if kind not in ("headshot", "background", "foreground", "ceo"):
         return {"error": "Invalid asset kind"}
@@ -987,18 +1008,127 @@ def add_brand_asset(
     target_dir = HEADSHOTS_DIR if kind == "headshot" else (BACKGROUNDS_DIR if kind == "background" else FOREGROUNDS_DIR)
     dest = target_dir / f"{aid}{ext}"
     dest.write_bytes(image_bytes)
-    if kind == "headshot":
+    meta: Dict[str, Any] = {}
+
+    if auto_cutout and kind in ("headshot", "ceo", "foreground") and not cutout.image_has_transparency(dest):
+        try:
+            orig_backup = ORIGINALS_DIR / f"{aid}_orig{ext}"
+            shutil.copy2(dest, orig_backup)
+            cut_dest = target_dir / f"{aid}.png"
+            c_mode = "portrait" if kind in ("headshot", "ceo") else "auto"
+            c_meta = cutout.cutout_image_file(dest, cut_dest, mode=c_mode, trim=True)
+            if dest != cut_dest and dest.exists():
+                dest.unlink(missing_ok=True)
+            dest = cut_dest
+            meta.update({
+                "bg_removed": True,
+                "cutout_engine": c_meta.get("engine", "sam2.1-hiera-small"),
+                "sam2_iou": c_meta.get("iou"),
+                "sam2_elapsed_sec": c_meta.get("elapsed_sec"),
+                "original_image_path": str(orig_backup),
+            })
+        except Exception as e:
+            log.warning("Auto SAM 2 cutout skipped for %s (kept original): %s", aid, e)
+
+    if kind == "headshot" and not meta.get("bg_removed"):
         _save_trimmed_headshot(dest, dest)
 
     with with_db() as conn:
         conn.execute(
             "INSERT INTO thumb_assets (id, kind, label, emotion, direction, image_path, meta_json) "
-            "VALUES (?, ?, ?, ?, ?, ?, '{}')",
-            (aid, kind, label.strip() or Path(filename).stem, emotion.strip(), direction.strip() or "right", str(dest)),
+            "VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (aid, kind, label.strip() or Path(filename).stem, emotion.strip(), direction.strip() or "right", str(dest), json.dumps(meta)),
         )
         conn.commit()
-        row = row_to_dict(conn.execute("SELECT * FROM thumb_assets WHERE id = ?", (aid,)).fetchone())
+        row = _annotate_asset_row(row_to_dict(conn.execute("SELECT * FROM thumb_assets WHERE id = ?", (aid,)).fetchone()))
     return {"ok": True, "asset": row}
+
+
+def cutout_brand_asset(
+    asset_id: str,
+    mode: str = "auto",
+    include_points: Optional[List[Any]] = None,
+    exclude_points: Optional[List[Any]] = None,
+) -> Dict[str, Any]:
+    """Non-destructively run SAM 2.1 subject cutout on an existing Brand Kit headshot, CEO, or foreground asset."""
+    with with_db() as conn:
+        row = row_to_dict(conn.execute("SELECT * FROM thumb_assets WHERE id = ?", (asset_id,)).fetchone())
+    if not row:
+        return {"error": "Brand asset not found"}
+    if row.get("kind") == "background":
+        return {"error": "Background assets do not need cutouts"}
+
+    meta = _safe_json(row.get("meta_json"), {})
+    orig_backup_str = meta.get("original_image_path") or ""
+    cur_path = Path(row.get("image_path") or "")
+    # Always run SAM 2 from the untouched original if a backup exists (prevents double-cutout degradation!)
+    src_path = Path(orig_backup_str) if (orig_backup_str and os.path.isfile(orig_backup_str)) else cur_path
+    if not src_path.is_file():
+        return {"error": f"Source image missing on disk: {src_path}"}
+
+    if not orig_backup_str or not os.path.isfile(orig_backup_str):
+        orig_backup = ORIGINALS_DIR / f"{asset_id}_orig{src_path.suffix.lower() or '.png'}"
+        shutil.copy2(src_path, orig_backup)
+        orig_backup_str = str(orig_backup)
+
+    target_dir = HEADSHOTS_DIR if row.get("kind") == "headshot" else FOREGROUNDS_DIR
+    out_png = target_dir / f"{asset_id}_sam2.png"
+    eff_mode = mode if mode != "auto" else ("portrait" if row.get("kind") in ("headshot", "ceo") else "auto")
+    try:
+        c_meta = cutout.cutout_image_file(
+            src_path,
+            out_png,
+            mode=eff_mode,
+            include_points=include_points,
+            exclude_points=exclude_points,
+            trim=True,
+        )
+    except Exception as e:
+        return {"error": f"SAM 2 cutout failed: {e}"}
+
+    meta.update({
+        "bg_removed": True,
+        "cutout_engine": c_meta.get("engine", "sam2.1-hiera-small"),
+        "sam2_iou": c_meta.get("iou"),
+        "sam2_elapsed_sec": c_meta.get("elapsed_sec"),
+        "original_image_path": orig_backup_str,
+    })
+    with with_db() as conn:
+        conn.execute(
+            "UPDATE thumb_assets SET image_path = ?, meta_json = ? WHERE id = ?",
+            (str(out_png), json.dumps(meta), asset_id),
+        )
+        conn.commit()
+        updated = _annotate_asset_row(row_to_dict(conn.execute("SELECT * FROM thumb_assets WHERE id = ?", (asset_id,)).fetchone()))
+    return {"ok": True, "asset": updated, "cutout_meta": c_meta}
+
+
+def restore_brand_asset_original(asset_id: str) -> Dict[str, Any]:
+    """Restore a SAM 2 cut-out Brand Kit asset back to its untouched original file."""
+    with with_db() as conn:
+        row = row_to_dict(conn.execute("SELECT * FROM thumb_assets WHERE id = ?", (asset_id,)).fetchone())
+    if not row:
+        return {"error": "Brand asset not found"}
+    meta = _safe_json(row.get("meta_json"), {})
+    orig_p = meta.get("original_image_path") or ""
+    if not orig_p or not os.path.isfile(orig_p):
+        return {"error": "No original backup found for this asset"}
+
+    target_dir = HEADSHOTS_DIR if row.get("kind") == "headshot" else FOREGROUNDS_DIR
+    restored_path = target_dir / f"{asset_id}_restored{Path(orig_p).suffix.lower() or '.png'}"
+    shutil.copy2(orig_p, restored_path)
+    meta.pop("bg_removed", None)
+    meta.pop("cutout_engine", None)
+    meta.pop("sam2_iou", None)
+    meta.pop("sam2_elapsed_sec", None)
+    with with_db() as conn:
+        conn.execute(
+            "UPDATE thumb_assets SET image_path = ?, meta_json = ? WHERE id = ?",
+            (str(restored_path), json.dumps(meta), asset_id),
+        )
+        conn.commit()
+        updated = _annotate_asset_row(row_to_dict(conn.execute("SELECT * FROM thumb_assets WHERE id = ?", (asset_id,)).fetchone()))
+    return {"ok": True, "asset": updated}
 
 
 def delete_brand_asset(asset_id: str) -> Dict[str, Any]:
@@ -2631,21 +2761,46 @@ def fetch_ticker_sparkline(ticker: str, range_str: str = "6mo") -> Dict[str, Any
     return out
 
 
-def remove_image_background(image_bytes: bytes, filename: str = "cutout.png", label: str = "") -> Dict[str, Any]:
-    """1-click local background removal for CEO photos, products, or props -> saves transparent PNG asset."""
+def remove_image_background(
+    image_bytes: bytes,
+    filename: str = "cutout.png",
+    label: str = "",
+    kind: str = "foreground",
+    mode: str = "auto",
+    include_points: Optional[List[Any]] = None,
+    exclude_points: Optional[List[Any]] = None,
+) -> Dict[str, Any]:
+    """1-click local background removal powered by Meta SAM 2.1 on M4 Max MPS GPU (with safe fallback)."""
     try:
         im_orig = Image.open(io.BytesIO(image_bytes)).convert("RGBA")
     except Exception as e:
         return {"error": f"Could not open image: {e}"}
 
     out_im: Optional[Image.Image] = None
-    # Prefer rembg if installed in venv
+    cutout_meta: Dict[str, Any] = {}
+
+    # 1. Primary engine: Meta SAM 2.1 on Apple Silicon MPS GPU (~0.35-0.5s warm, studio-grade hair & jacket edges!)
     try:
-        import rembg  # type: ignore
-        cut_bytes = rembg.remove(image_bytes)
-        out_im = Image.open(io.BytesIO(cut_bytes)).convert("RGBA")
-    except Exception:
+        out_im, cutout_meta = cutout.sam2_cutout_pil(
+            im_orig,
+            mode=mode,
+            include_points=include_points,
+            exclude_points=exclude_points,
+            trim=True,
+        )
+    except Exception as e:
+        log.warning("SAM 2 remove_image_background fallback triggered: %s", e)
         out_im = None
+
+    # 2. Secondary fallback: rembg if installed
+    if out_im is None:
+        try:
+            import rembg  # type: ignore
+            cut_bytes = rembg.remove(image_bytes)
+            out_im = Image.open(io.BytesIO(cut_bytes)).convert("RGBA")
+            cutout_meta = {"engine": "rembg"}
+        except Exception:
+            out_im = None
 
     if out_im is None:
         # Fast border-connected smart flood-fill matte + soft edge feathering (<0.15s pure PIL)
@@ -2709,6 +2864,7 @@ def remove_image_background(image_bytes: bytes, filename: str = "cutout.png", la
         alpha_im = alpha_im.filter(ImageFilter.GaussianBlur(radius=1.2))
         im_work.putalpha(alpha_im)
         out_im = im_work
+        cutout_meta = {"engine": "border_flood_fill"}
 
     # Auto-trim transparent margin
     a_chan = out_im.getchannel("A").point(lambda a: 255 if a > 12 else 0)
@@ -2716,20 +2872,35 @@ def remove_image_background(image_bytes: bytes, filename: str = "cutout.png", la
     if bbox:
         out_im = out_im.crop(bbox)
 
-    aid = f"fg_{uuid.uuid4().hex[:8]}"
-    dest = FOREGROUNDS_DIR / f"{aid}.png"
+    eff_kind = kind if kind in ("headshot", "foreground", "ceo") else "foreground"
+    aid = f"{eff_kind[:2]}_{uuid.uuid4().hex[:8]}"
+    orig_ext = Path(filename or "cutout.png").suffix.lower()
+    if orig_ext not in (".png", ".jpg", ".jpeg", ".webp"):
+        orig_ext = ".png"
+    orig_backup = ORIGINALS_DIR / f"{aid}_orig{orig_ext}"
+    orig_backup.write_bytes(image_bytes)
+
+    target_dir = HEADSHOTS_DIR if eff_kind == "headshot" else FOREGROUNDS_DIR
+    dest = target_dir / f"{aid}.png"
     out_im.save(dest, "PNG", optimize=True)
     clean_lbl = (label or f"{Path(filename).stem} (Cutout)").strip()
+    meta_out = {
+        "bg_removed": True,
+        "cutout_engine": cutout_meta.get("engine", "border_flood_fill"),
+        "sam2_iou": cutout_meta.get("iou"),
+        "sam2_elapsed_sec": cutout_meta.get("elapsed_sec"),
+        "original_image_path": str(orig_backup),
+    }
 
     with with_db() as conn:
         conn.execute(
             "INSERT INTO thumb_assets (id, kind, label, emotion, direction, image_path, meta_json) "
-            "VALUES (?, 'foreground', ?, 'cutout', 'center', ?, ?)",
-            (aid, clean_lbl, str(dest), json.dumps({"bg_removed": True})),
+            "VALUES (?, ?, ?, 'cutout', 'center', ?, ?)",
+            (aid, eff_kind, clean_lbl, str(dest), json.dumps(meta_out)),
         )
         conn.commit()
-        row = row_to_dict(conn.execute("SELECT * FROM thumb_assets WHERE id=?", (aid,)).fetchone())
-    return {"ok": True, "asset": row}
+        row = _annotate_asset_row(row_to_dict(conn.execute("SELECT * FROM thumb_assets WHERE id=?", (aid,)).fetchone()))
+    return {"ok": True, "asset": row, "cutout_meta": cutout_meta}
 
 
 def save_direct_canvas_generation(payload: Dict[str, Any]) -> Dict[str, Any]:
