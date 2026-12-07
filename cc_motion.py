@@ -396,9 +396,42 @@ def weave_cues_with_framed_phase3(
             }
         merged_framed.append(fc)
 
-    combined = list(ai_cues or []) + merged_framed
+    # Preserve any user-attached custom Fiscal.ai wrappers / custom exec quotes across AI regenerations
+    preserved_custom = [
+        c for c in (previous_cues or [])
+        if not c.get("source_placement_id") and (
+            c.get("user_custom")
+            or (c.get("optional_slot") and c.get("enabled") and (
+                (c.get("props") or {}).get("imagePath")
+                or (c.get("props") or {}).get("quote")
+            ))
+        )
+    ]
+    preserved_ids = {c.get("id") for c in preserved_custom}
+    filtered_ai = [c for c in (ai_cues or []) if c.get("id") not in preserved_ids]
+    combined = filtered_ai + merged_framed + preserved_custom
     combined.sort(key=lambda c: float(c.get("start_sec") or 0.0))
     return combined
+
+
+def disable_overlapping_active_cues(cues: list[dict], target_cue: dict, min_overlap_sec: float = 1.5) -> int:
+    """When the user attaches a Fiscal.ai chart or exec quote wrapper, disable colliding AI cues on V3."""
+    ts = float(target_cue.get("start_sec") or 0.0)
+    te = float(target_cue.get("end_sec") or (ts + 6.0))
+    tid = target_cue.get("id")
+    replaced = 0
+    for c in cues:
+        if c.get("id") == tid or not c.get("enabled"):
+            continue
+        if c.get("source_placement_id") or c.get("user_custom"):
+            continue
+        cs = float(c.get("start_sec") or 0.0)
+        ce = float(c.get("end_sec") or cs)
+        ov = min(te, ce) - max(ts, cs)
+        if ov >= min_overlap_sec:
+            c["enabled"] = False
+            replaced += 1
+    return replaced
 
 
 def find_motion_engine_dir() -> Optional[Path]:
@@ -910,6 +943,12 @@ VISUAL PACING & STRICT TRIGGER RULES:
 - Actively alternate Full-Screen Data Cards, Talking-Head PiP Windows (`pip_*`), and Lightweight Transparent Overlays (`lower_third_stat`, `risk_alert_overlay`, `ticker_bug_overlay`, `checklist_overlay`) so Tevis stays visually present and never shows 3 heavy full-screen cards back-to-back.
 - NEVER force a specialty template (`earnings_scorecard`, `portfolio_allocation`, `valuation_ladder`, `waterfall_bridge`, `scenario_projector`) unless those exact facts actually appear in the spoken transcript!
 
+OPTIONAL USER-SUPPLIED EXHIBIT & QUOTE OPPORTUNITIES (BONUS — OFF BY DEFAULT):
+- In addition to your active motion cues, flag 1-2 high-impact OPTIONAL moments in this segment where Tevis could drop a dark-mode **Fiscal.ai chart screenshot** (stock price/drawdown, EV/Sales, P/E multiple, revenue/margin/FCF chart) OR paste a verbatim **leadership earnings-call quote** to wrap inside our Royal Navy & Brushed Gold frame before exporting to DaVinci Resolve:
+  * Optional Fiscal.ai Chart slot: set `"optional_slot": "fiscal_chart"`, `"template": "media_showcase"`, `"suggestion": "Drop dark Fiscal.ai <exact chart type> chart here"`, and `"props": {{"sourcePill": "FISCAL.AI DATA", "ticker": "NBIS", "headline": "Short viewer headline", "subline": "1-line context"}}`
+  * Optional Leadership Quote slot: set `"optional_slot": "exec_quote"`, `"template": "exec_quote_card"`, `"suggestion": "Paste exact CEO/CFO earnings-call quote here"`, and `"props": {{"kicker": "EARNINGS CALL QUOTE", "speaker": "Name or CEO", "role": "Title, Company", "source": "Earnings Call", "ticker": "NBIS", "quote": "", "highlightPhrase": ""}}`
+- Optional slots start disabled and never replace active cues unless Tevis attaches a chart/quote.
+
 OUTPUT FORMAT:
 Return ONLY valid JSON (no markdown fences, no commentary) as an array of cue objects:
 [
@@ -1101,6 +1140,7 @@ def normalize_and_enrich_cues(
     vid_dur = max_duration or (float(kept[-1]["end"]) if kept else 600.0)
 
     cleaned = []
+    optional_slots: list[dict] = []
     ticker_cache: dict[str, Optional[dict]] = {}
     res_wins = sorted(
         [(float(w["start_sec"]), float(w["end_sec"])) for w in (reserved_windows or []) if float(w["end_sec"]) > float(w["start_sec"])],
@@ -1111,7 +1151,14 @@ def normalize_and_enrich_cues(
         if not isinstance(item, dict):
             continue
         tpl = str(item.get("template") or "").strip().lower()
-        if tpl not in VALID_TEMPLATES or tpl == "media_showcase":
+        opt_slot = str(item.get("optional_slot") or "").strip().lower()
+        if opt_slot not in ("fiscal_chart", "exec_quote"):
+            opt_slot = ""
+        if opt_slot == "fiscal_chart":
+            tpl = "media_showcase"
+        elif opt_slot == "exec_quote":
+            tpl = "exec_quote_card"
+        if tpl not in VALID_TEMPLATES or (tpl == "media_showcase" and not opt_slot):
             continue
         try:
             s = max(0.0, float(item.get("start_sec", 0.0)))
@@ -1131,6 +1178,47 @@ def normalize_and_enrich_cues(
         if e - s < 2.2:
             continue
 
+        props = item.get("props") if isinstance(item.get("props"), dict) else {}
+
+        # Optional user-supplied exhibit/quote slots stay OFF by default and do not block active AI cues
+        if opt_slot:
+            lbl = str(item.get("label") or props.get("headline") or props.get("source") or ("Fiscal.ai Chart Opportunity" if opt_slot == "fiscal_chart" else "Leadership Quote Opportunity"))[:72]
+            if opt_slot == "fiscal_chart":
+                props.setdefault("sourcePill", "FISCAL.AI DATA")
+                props.setdefault("headline", lbl)
+                props.setdefault("subline", "")
+                props.setdefault("imagePath", "")
+            else:
+                props.setdefault("kicker", "EARNINGS CALL QUOTE")
+                props.setdefault("speaker", "Management")
+                props.setdefault("role", "")
+                props.setdefault("source", "Earnings Call")
+                props.setdefault("quote", "")
+                props.setdefault("highlightPhrase", "")
+            optional_slots.append({
+                "id": f"opt_{uuid.uuid4().hex[:8]}",
+                "enabled": False,
+                "optional_slot": opt_slot,
+                "suggestion": str(item.get("suggestion") or (
+                    "Drop or paste a dark Fiscal.ai chart screenshot here to wrap in Royal Navy & Gold"
+                    if opt_slot == "fiscal_chart"
+                    else "Paste the exact CEO/CFO quote here to render as an animated Quote Card"
+                ))[:160],
+                "template": tpl,
+                "template_label": "Fiscal.ai Gold Wrapper (Optional)" if opt_slot == "fiscal_chart" else "Exec Quote Card (Optional)",
+                "transparent": False,
+                "has_real_prices": False,
+                "label": lbl,
+                "start_sec": round(s, 2),
+                "end_sec": round(e, 2),
+                "duration_sec": round(e - s, 2),
+                "props": props,
+                "rendered_path": "",
+                "render_hash": "",
+                "status": "awaiting_asset",
+            })
+            continue
+
         # Hard collision guard against reserved Phase 3 screenshots & Auto Title Card
         collides = False
         for rs, re_t in res_wins:
@@ -1145,8 +1233,6 @@ def normalize_and_enrich_cues(
                 break
         if collides or (e - s) < 2.2:
             continue
-
-        props = item.get("props") if isinstance(item.get("props"), dict) else {}
         # Enrich stock_price_trace, pip_chart_frame & catalyst_chart with real Yahoo Finance price curves + logos!
         has_real = False
         if tpl in ("catalyst_chart", "stock_price_trace", "pip_chart_frame") and props.get("ticker"):
@@ -1267,7 +1353,166 @@ def normalize_and_enrich_cues(
                     "snippet": str(p.get("docSub") or p.get("docTitle") or ""),
                     "sentiment": str(p.get("sentiment") or "gold"),
                 }
-    return non_overlapping
+
+    # Keep up to 6 well-spaced optional Fiscal.ai chart / exec quote slots (OFF by default)
+    optional_slots.sort(key=lambda x: x["start_sec"])
+    kept_opt: list[dict] = []
+    for oc in optional_slots:
+        if len(kept_opt) >= 6:
+            break
+        if kept_opt and (oc["start_sec"] - kept_opt[-1]["start_sec"]) < 18.0:
+            continue
+        kept_opt.append(oc)
+
+    combined_out = non_overlapping + kept_opt
+    combined_out.sort(key=lambda x: x["start_sec"])
+    return combined_out
+
+
+_FISCAL_OPP_PATTERNS = [
+    (re.compile(r"\b(drawdown|down \d+%|off its highs|all[- ]time high|pullback|sell[- ]?off)\b", re.I), "Drawdown & Price History", "Drop a dark Fiscal.ai price / drawdown chart here"),
+    (re.compile(r"\b(ev[ /]to[ /]sales|ev/sales|p/e|price to earnings|forward multiple|valuation multiple|cheap|expensive|trading at \d+x)\b", re.I), "Valuation Multiple Chart", "Drop a dark Fiscal.ai valuation multiple chart (P/E, EV/Sales, EV/EBITDA)"),
+    (re.compile(r"\b(revenue|top line|arr|annual recurring|sales growth|gross margin|operating margin|ebitda|free cash flow|fcf|capex|eps)\b", re.I), "Financials & Margin Chart", "Drop a dark Fiscal.ai revenue, margin, or cash-flow chart here"),
+    (re.compile(r"\b(balance sheet|cash position|debt|backlog|market cap|fiscal\.?ai|chart)\b", re.I), "Key Financial Exhibit", "Drop a dark Fiscal.ai fundamentals chart here"),
+]
+_QUOTE_OPP_RE = re.compile(
+    r"\b(ceo|cfo|chief executive|chief financial|management said|on the earnings call|earnings call|fireside chat|conference call|founder|leadership|told investors|guidance call|transcript)\b",
+    re.I,
+)
+
+
+def suggest_optional_wrapper_slots(
+    units: list[dict],
+    existing_cues: Optional[list[dict]] = None,
+    video_filename: str = "",
+    max_slots: int = 5,
+) -> list[dict]:
+    """Deterministically scan the kept transcript for Optional Fiscal.ai Chart & Exec Quote wrapper moments ($0 / instant)."""
+    kept = [u for u in (units or []) if u.get("keep") and (u.get("text") or "").strip()]
+    if not kept:
+        return []
+    primary_tk, _ = detect_primary_stock_ticker(existing_cues or [], kept, video_filename=video_filename)
+    existing_opt_times = [
+        float(c.get("start_sec") or 0.0)
+        for c in (existing_cues or [])
+        if c.get("optional_slot") or c.get("template") == "media_showcase" or c.get("user_custom")
+    ]
+
+    candidates: list[tuple[int, float, dict]] = []
+    for u in kept:
+        txt = (u.get("text") or "").strip()
+        s = float(u.get("start") or 0.0)
+        e = float(u.get("end") or (s + 6.5))
+        if s < 12.0 or len(txt) < 28:
+            continue
+        if any(abs(s - t) < 22.0 for t in existing_opt_times):
+            continue
+
+        # Check leadership quote opportunity first
+        qm = _QUOTE_OPP_RE.search(txt)
+        if qm:
+            dur = max(5.5, min(9.0, max(e - s, 6.5)))
+            snippet = _smart_truncate(txt, 74)
+            candidates.append((
+                2,
+                s,
+                {
+                    "id": f"opt_{uuid.uuid4().hex[:8]}",
+                    "enabled": False,
+                    "optional_slot": "exec_quote",
+                    "suggestion": f'Leadership / earnings call beat: "{snippet}" — paste exact quote to wrap in Royal Navy & Gold',
+                    "template": "exec_quote_card",
+                    "template_label": "Exec Quote Card (Optional)",
+                    "transparent": False,
+                    "has_real_prices": False,
+                    "label": f"{primary_tk + ' · ' if primary_tk else ''}Leadership Earnings Quote",
+                    "start_sec": round(s, 2),
+                    "end_sec": round(s + dur, 2),
+                    "duration_sec": round(dur, 2),
+                    "props": {
+                        "kicker": "EARNINGS CALL QUOTE",
+                        "speaker": f"{primary_tk} Management" if primary_tk else "Management",
+                        "role": "Leadership Team",
+                        "source": "Earnings Call",
+                        "ticker": primary_tk,
+                        "quote": "",
+                        "highlightPhrase": "",
+                    },
+                    "rendered_path": "",
+                    "render_hash": "",
+                    "status": "awaiting_asset",
+                },
+            ))
+            continue
+
+        # Check Fiscal.ai financial/valuation/drawdown chart opportunities
+        for pat, title_suffix, hint in _FISCAL_OPP_PATTERNS:
+            if pat.search(txt):
+                dur = max(6.0, min(9.0, max(e - s, 7.0)))
+                snippet = _smart_truncate(txt, 74)
+                lbl = f"{primary_tk + ' ' if primary_tk else ''}{title_suffix}"[:72]
+                candidates.append((
+                    1,
+                    s,
+                    {
+                        "id": f"opt_{uuid.uuid4().hex[:8]}",
+                        "enabled": False,
+                        "optional_slot": "fiscal_chart",
+                        "suggestion": f'{hint} — spoken beat: "{snippet}"',
+                        "template": "media_showcase",
+                        "template_label": "Fiscal.ai Gold Wrapper (Optional)",
+                        "transparent": False,
+                        "has_real_prices": False,
+                        "label": lbl,
+                        "start_sec": round(s, 2),
+                        "end_sec": round(s + dur, 2),
+                        "duration_sec": round(dur, 2),
+                        "props": {
+                            "sourcePill": "FISCAL.AI DATA",
+                            "ticker": primary_tk,
+                            "headline": lbl,
+                            "subline": snippet,
+                            "imagePath": "",
+                        },
+                        "rendered_path": "",
+                        "render_hash": "",
+                        "status": "awaiting_asset",
+                    },
+                ))
+                break
+
+    # Pick up to max_slots well-spaced across the video (at least 1 exec_quote if found, rest fiscal_chart)
+    selected: list[dict] = []
+    # Prioritize quote slots first (up to 2), then evenly spaced fiscal chart slots
+    quotes = [c for pri, _, c in candidates if pri == 2]
+    charts = [c for pri, _, c in candidates if pri == 1]
+
+    def _try_add(c_item: dict) -> bool:
+        if any(abs(c_item["start_sec"] - x["start_sec"]) < 28.0 for x in selected):
+            return False
+        selected.append(c_item)
+        return True
+
+    for q in quotes[:2]:
+        if len(selected) >= max_slots:
+            break
+        _try_add(q)
+
+    # Spread fiscal charts across timeline (sample evenly if many)
+    if charts and len(selected) < max_slots:
+        need = max_slots - len(selected)
+        step = max(1, len(charts) // max(1, need))
+        for ch in charts[::step]:
+            if len(selected) >= max_slots:
+                break
+            _try_add(ch)
+        for ch in charts:
+            if len(selected) >= max_slots:
+                break
+            _try_add(ch)
+
+    selected.sort(key=lambda x: x["start_sec"])
+    return selected
 
 
 def should_suppress_raw_phase3_placement(
@@ -1591,6 +1836,16 @@ def generate_motion_cues(
         reserved_windows=reserved_windows,
         video_filename=video_filename,
     )
+    existing_opt_cnt = sum(1 for c in cues if c.get("optional_slot"))
+    if existing_opt_cnt < 2:
+        extra_opts = suggest_optional_wrapper_slots(
+            units,
+            existing_cues=cues,
+            video_filename=video_filename,
+            max_slots=max(0, 5 - existing_opt_cnt),
+        )
+        if extra_opts:
+            cues = sorted(cues + extra_opts, key=lambda x: float(x.get("start_sec") or 0.0))
     used_label = used_models[0] if used_models else (model or "gemini-3.5-flash")
     return cues, f"{prov}:{used_label}"
 

@@ -240,7 +240,7 @@ class TestP2AndP3Fixes(unittest.TestCase):
 
     def test_p2_9_clear_preserves_phase3_and_duration_change_invalidates_render(self):
         py = (ROOT / "clipcutter.py").read_text(encoding="utf-8")
-        self.assertIn('cues = [c for c in cues if c.get("source_placement_id")]', py)
+        self.assertIn('if c.get("source_placement_id")', py)
         self.assertIn('abs(float(c.get("duration_sec") or 0.0) - old_dur) > 0.05', py)
 
     def test_p3_12_consecutive_stat_hero_across_chunk_boundary_deduped(self):
@@ -1476,6 +1476,123 @@ class TestTitleLabArena(unittest.TestCase):
                 saved = r_put.get_json()["config"]["content_tiers"]
                 self.assertEqual(len(saved), 2)
                 self.assertEqual(saved[0]["tickers"], ["SOFI", "PLTR"])
+
+    def test_optional_fiscal_chart_and_exec_quote_wrappers(self):
+        """Verify optional Fiscal.ai chart & exec quote opportunity detection, attach-media/save-quote APIs, overlap replacement, and persistence."""
+        import base64
+        import os
+        import shutil
+        import uuid
+        import cc_motion as mot_mod
+        import clipcutter as cc
+
+        units = [
+            {"uid": 0, "start": 0.0, "end": 10.0, "keep": True, "text": "Today we are breaking down Nebius NBIS stock."},
+            {"uid": 1, "start": 20.0, "end": 28.0, "keep": True, "text": "Nebius stock is in a massive 45% drawdown while EV/Sales compressed to 6x."},
+            {"uid": 2, "start": 60.0, "end": 69.0, "keep": True, "text": "On the earnings call the CEO told investors GPU capacity is completely sold out."},
+            {"uid": 3, "start": 105.0, "end": 114.0, "keep": True, "text": "Quarterly revenue growth accelerated 140% with expanding gross margin."},
+        ]
+
+        # 1. normalize_and_enrich_cues preserves optional slots as OFF / awaiting_asset without knocking out active cues
+        raw = [
+            {"template": "stat_hero", "label": "45% Drawdown", "start_sec": 20.5, "end_sec": 27.0, "props": {"statNumber": 45, "suffix": "%"}},
+            {"template": "media_showcase", "optional_slot": "fiscal_chart", "label": "NBIS Drawdown Chart", "start_sec": 20.0, "end_sec": 27.0, "suggestion": "Drop dark Fiscal.ai drawdown chart", "props": {"ticker": "NBIS", "headline": "NBIS Drawdown"}},
+            {"template": "exec_quote_card", "optional_slot": "exec_quote", "label": "CEO Call Quote", "start_sec": 60.0, "end_sec": 67.5, "suggestion": "Paste CEO quote", "props": {"speaker": "Arkady Volozh", "ticker": "NBIS"}},
+        ]
+        norm = mot_mod.normalize_and_enrich_cues(raw, units, max_duration=140.0)
+        active = [c for c in norm if c.get("status") != "awaiting_asset"]
+        opts = [c for c in norm if c.get("status") == "awaiting_asset"]
+        self.assertEqual(len(active), 1)
+        self.assertEqual(len(opts), 2)
+        self.assertTrue(all(c["enabled"] is False for c in opts))
+
+        # 2. Deterministic scanner detects both Fiscal.ai chart & Exec Quote opportunities
+        det = mot_mod.suggest_optional_wrapper_slots(units, existing_cues=[], video_filename="771 - nbis review.mp4")
+        kinds = {c["optional_slot"] for c in det}
+        self.assertIn("fiscal_chart", kinds)
+        self.assertIn("exec_quote", kinds)
+
+        # 3. End-to-end Flask API test on a temporary roughcut job
+        cc.init_db()
+        jid = f"qa_wrap_{uuid.uuid4().hex[:8]}"
+        job_dir = cc.ROUGHCUT_CACHE_DIR / jid
+        with cc.with_db() as conn:
+            conn.execute(
+                "INSERT INTO roughcut_jobs (id, video_path, video_filename, status, video_info_json, analysis_json, motion_json) VALUES (?, ?, ?, 'ready', ?, ?, ?)",
+                (
+                    jid,
+                    "/tmp/nbis.mp4",
+                    "771 - nbis review.mp4",
+                    json.dumps({"duration": 140.0}),
+                    json.dumps({"units": units}),
+                    json.dumps({"cues": active, "density": "high", "music_mode": "off"}),
+                ),
+            )
+            conn.commit()
+        client = cc.app.test_client()
+        try:
+            # Suggest opportunities ($0)
+            rs = client.post(f"/api/roughcut/jobs/{jid}/motion/suggest-opportunities", json={})
+            self.assertEqual(rs.status_code, 200)
+            d_s = rs.get_json()
+            self.assertGreaterEqual(d_s["added"], 2)
+            cues_now = d_s["motion"]["cues"]
+            chart_slot = next(c for c in cues_now if c.get("optional_slot") == "fiscal_chart")
+            quote_slot = next(c for c in cues_now if c.get("optional_slot") == "exec_quote")
+
+            # toggle_all must NEVER auto-enable awaiting_asset slots
+            rt = client.put(f"/api/roughcut/jobs/{jid}/motion", json={"action": "toggle_all", "enabled": True})
+            self.assertEqual(rt.status_code, 200)
+            for c in rt.get_json()["motion"]["cues"]:
+                if c.get("status") == "awaiting_asset":
+                    self.assertFalse(c["enabled"])
+
+            # Attach dark Fiscal.ai PNG via clipboard base64 onto the overlapping chart slot
+            tiny_png = base64.b64encode(
+                b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x02\x00\x00\x00\x90wS\xde\x00\x00\x00\x0cIDATx\x9cc\x60\x60\x60\x00\x00\x00\x04\x00\x01\xf6\x178U\x00\x00\x00\x00IEND\xaeB`\x82"
+            ).decode("ascii")
+            ra = client.post(
+                f"/api/roughcut/jobs/{jid}/motion/attach-media",
+                json={"cue_id": chart_slot["id"], "image_b64": f"data:image/png;base64,{tiny_png}", "headline": "NBIS 45% Drawdown vs Sales"},
+            )
+            self.assertEqual(ra.status_code, 200, ra.get_data(as_text=True))
+            da = ra.get_json()
+            self.assertTrue(da["cue"]["enabled"])
+            self.assertTrue(da["cue"]["user_custom"])
+            self.assertEqual(da["cue"]["status"], "planned")
+            self.assertTrue(os.path.isfile(da["cue"]["props"]["imagePath"]))
+            # Overlapping active AI cue at 20.5-27.0s should be cleanly disabled
+            self.assertGreaterEqual(da["replaced_count"], 1)
+
+            # Save Exec Quote Card on the optional quote slot
+            rq = client.post(
+                f"/api/roughcut/jobs/{jid}/motion/save-quote",
+                json={
+                    "cue_id": quote_slot["id"],
+                    "speaker": "Arkady Volozh",
+                    "role": "CEO, Nebius Group",
+                    "source": "Q3 Earnings Call",
+                    "ticker": "NBIS",
+                    "quote": "Every megawatt of our 2026 GPU capacity is already contracted.",
+                    "highlightPhrase": "already contracted",
+                },
+            )
+            self.assertEqual(rq.status_code, 200, rq.get_data(as_text=True))
+            dq = rq.get_json()
+            self.assertTrue(dq["cue"]["enabled"])
+            self.assertEqual(dq["cue"]["template"], "exec_quote_card")
+            self.assertEqual(dq["cue"]["props"]["speaker"], "Arkady Volozh")
+
+            # Verify weave_cues_with_framed_phase3 preserves user-attached custom wrappers on AI regenerate
+            woven = mot_mod.weave_cues_with_framed_phase3([], [], previous_cues=dq["motion"]["cues"])
+            woven_ids = {c["id"] for c in woven}
+            self.assertIn(chart_slot["id"], woven_ids)
+            self.assertIn(quote_slot["id"], woven_ids)
+        finally:
+            with cc.with_db() as conn:
+                conn.execute("DELETE FROM roughcut_jobs WHERE id = ?", (jid,))
+                conn.commit()
+            shutil.rmtree(job_dir, ignore_errors=True)
 
 
 if __name__ == "__main__":

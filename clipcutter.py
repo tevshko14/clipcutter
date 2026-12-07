@@ -2949,25 +2949,37 @@ def api_motion_update(job_id):
     elif action == "delete" and cue_id:
         cues = [c for c in cues if c.get("id") != cue_id]
     elif action == "clear":
-        # Clear AI-generated cues while preserving framed Phase 3 Gold Exhibits
-        cues = [c for c in cues if c.get("source_placement_id")]
+        # Clear AI-generated cues while preserving framed Phase 3 Gold Exhibits & user-attached wrappers
+        cues = [
+            c for c in cues
+            if c.get("source_placement_id")
+            or c.get("user_custom")
+            or (c.get("optional_slot") and c.get("enabled"))
+        ]
     elif action == "clear_all":
         cues = []
     elif action == "toggle_all":
         en = bool(data.get("enabled", True))
         for c in cues:
+            # Never auto-enable unattached optional exhibit/quote slots that lack an image/quote yet
+            if en and c.get("status") == "awaiting_asset":
+                continue
             c["enabled"] = en
     elif cue_id:
         for c in cues:
             if c.get("id") == cue_id:
                 old_dur = float(c.get("duration_sec") or 0.0)
                 if "enabled" in data:
-                    c["enabled"] = bool(data["enabled"])
+                    want_en = bool(data["enabled"])
+                    if want_en and c.get("status") == "awaiting_asset":
+                        return jsonify({"error": "Attach a Fiscal.ai screenshot or paste a quote first to enable this wrapper."}), 400
+                    c["enabled"] = want_en
                 if "label" in data and isinstance(data["label"], str):
                     c["label"] = data["label"].strip()[:120]
                     if c.get("template") == "media_showcase" and isinstance(c.get("props"), dict):
                         c["props"]["headline"] = c["label"]
-                        c["status"] = "planned"
+                        if c.get("status") != "awaiting_asset":
+                            c["status"] = "planned"
                 if "start_sec" in data:
                     try:
                         c["start_sec"] = max(0.0, round(float(data["start_sec"]), 2))
@@ -3004,6 +3016,286 @@ def api_motion_update(job_id):
     motion["cues"] = cues
     _save_job_motion(job_id, motion)
     return jsonify({"ok": True, "motion": motion})
+
+
+def _parse_ts_sec(raw_val, default_val: float = 0.0) -> float:
+    """Parse seconds as float or mm:ss / h:mm:ss string."""
+    if raw_val is None or raw_val == "":
+        return float(default_val)
+    if isinstance(raw_val, (int, float)):
+        return max(0.0, float(raw_val))
+    s = str(raw_val).strip()
+    if ":" in s:
+        parts = s.split(":")
+        try:
+            if len(parts) == 2:
+                return max(0.0, int(parts[0]) * 60 + float(parts[1]))
+            if len(parts) == 3:
+                return max(0.0, int(parts[0]) * 3600 + int(parts[1]) * 60 + float(parts[2]))
+        except ValueError:
+            return float(default_val)
+    try:
+        return max(0.0, float(s))
+    except ValueError:
+        return float(default_val)
+
+
+@app.route("/api/roughcut/jobs/<job_id>/motion/suggest-opportunities", methods=["POST"])
+def api_motion_suggest_opportunities(job_id):
+    """Scan the kept transcript ($0 / instant) for Optional Fiscal.ai Chart & Exec Quote wrapper slots."""
+    with with_db() as conn:
+        job = row_to_dict(conn.execute("SELECT * FROM roughcut_jobs WHERE id = ?", (job_id,)).fetchone())
+    if not job:
+        return jsonify({"error": "Job not found"}), 404
+    analysis = json.loads(job.get("analysis_json") or "{}")
+    visuals_data = json.loads(job.get("visuals_json") or "{}")
+    motion = _load_job_motion(job, visuals_data)
+    cues = list(motion.get("cues") or [])
+    extra = mot.suggest_optional_wrapper_slots(
+        analysis.get("units") or [],
+        existing_cues=cues,
+        video_filename=job.get("video_filename") or "",
+        max_slots=5,
+    )
+    if extra:
+        cues = sorted(cues + extra, key=lambda c: float(c.get("start_sec") or 0.0))
+        motion["cues"] = cues
+        _save_job_motion(job_id, motion)
+    return jsonify({"ok": True, "added": len(extra), "motion": motion})
+
+
+@app.route("/api/roughcut/jobs/<job_id>/motion/attach-media", methods=["POST"])
+def api_motion_attach_media(job_id):
+    """Attach a dark-mode Fiscal.ai chart screenshot (multipart upload, clipboard base64, or path) as a Royal Navy & Gold media_showcase wrapper."""
+    import base64
+
+    with with_db() as conn:
+        job = row_to_dict(conn.execute("SELECT * FROM roughcut_jobs WHERE id = ?", (job_id,)).fetchone())
+    if not job:
+        return jsonify({"error": "Job not found"}), 404
+
+    is_multipart = bool(request.files)
+    form = request.form if is_multipart else (request.json or {})
+    cue_id = str(form.get("cue_id") or "").strip()
+    headline = str(form.get("headline") or "").strip()
+    subline = str(form.get("subline") or "").strip()
+    ticker = re.sub(r"[^A-Za-z0-9.\-^]", "", str(form.get("ticker") or "").strip().upper())[:12]
+    source_pill = str(form.get("sourcePill") or form.get("source_pill") or "").strip() or "FISCAL.AI DATA"
+
+    uploads_dir = ROUGHCUT_CACHE_DIR / job_id / "motion" / "uploads"
+    uploads_dir.mkdir(parents=True, exist_ok=True)
+    saved_path: Optional[Path] = None
+
+    if is_multipart and "file" in request.files:
+        fobj = request.files["file"]
+        ext = Path(fobj.filename or "chart.png").suffix.lower()
+        if ext not in (".png", ".jpg", ".jpeg", ".webp"):
+            ext = ".png"
+        saved_path = uploads_dir / f"fiscal_{uuid.uuid4().hex[:8]}{ext}"
+        fobj.save(str(saved_path))
+    else:
+        img_b64 = str(form.get("image_b64") or "").strip()
+        img_path = str(form.get("image_path") or "").strip()
+        if img_b64:
+            ext = ".png"
+            if img_b64.startswith("data:"):
+                hdr, _, b64_body = img_b64.partition(",")
+                if "jpeg" in hdr or "jpg" in hdr:
+                    ext = ".jpg"
+                elif "webp" in hdr:
+                    ext = ".webp"
+                img_b64 = b64_body
+            try:
+                raw_bytes = base64.b64decode(img_b64)
+            except Exception:
+                return jsonify({"error": "Invalid clipboard image data"}), 400
+            if len(raw_bytes) < 64:
+                return jsonify({"error": "Clipboard image is empty"}), 400
+            saved_path = uploads_dir / f"fiscal_{uuid.uuid4().hex[:8]}{ext}"
+            saved_path.write_bytes(raw_bytes)
+        elif img_path:
+            src_p = Path(img_path).expanduser().resolve()
+            if not src_p.is_file():
+                return jsonify({"error": f"Image file not found: {img_path}"}), 400
+            ext = src_p.suffix.lower() if src_p.suffix.lower() in (".png", ".jpg", ".jpeg", ".webp") else ".png"
+            saved_path = uploads_dir / f"fiscal_{uuid.uuid4().hex[:8]}{ext}"
+            shutil.copy2(src_p, saved_path)
+
+    if not saved_path or not saved_path.is_file():
+        return jsonify({"error": "Please drop, paste (⌘V), or choose a chart screenshot image"}), 400
+
+    visuals_data = json.loads(job.get("visuals_json") or "{}")
+    video_info = json.loads(job.get("video_info_json") or "{}")
+    max_dur = float(video_info.get("duration") or 3600.0)
+    motion = _load_job_motion(job, visuals_data)
+    cues = list(motion.get("cues") or [])
+
+    target_cue = None
+    if cue_id:
+        for c in cues:
+            if c.get("id") == cue_id:
+                target_cue = c
+                break
+
+    if target_cue is not None:
+        props = dict(target_cue.get("props") or {})
+        props["imagePath"] = str(saved_path)
+        props["sourcePill"] = source_pill or props.get("sourcePill") or "FISCAL.AI DATA"
+        if headline:
+            props["headline"] = headline[:96]
+            target_cue["label"] = headline[:72]
+        elif not props.get("headline"):
+            props["headline"] = target_cue.get("label") or "Fiscal.ai Data Exhibit"
+        if subline:
+            props["subline"] = subline[:120]
+        if ticker:
+            props["ticker"] = ticker
+        if form.get("start_sec") not in (None, ""):
+            s_val = min(max(0.0, _parse_ts_sec(form.get("start_sec"), target_cue.get("start_sec", 0.0))), max_dur)
+            dur_v = max(3.0, min(16.0, float(form.get("duration_sec") or target_cue.get("duration_sec") or 7.0)))
+            target_cue["start_sec"] = round(s_val, 2)
+            target_cue["end_sec"] = round(min(max_dur, s_val + dur_v), 2)
+            target_cue["duration_sec"] = round(target_cue["end_sec"] - target_cue["start_sec"], 2)
+        target_cue["template"] = "media_showcase"
+        target_cue["template_label"] = "Fiscal.ai Gold Wrapper"
+        target_cue["transparent"] = False
+        target_cue["user_custom"] = True
+        target_cue["enabled"] = True
+        target_cue["props"] = props
+        target_cue["rendered_path"] = ""
+        target_cue["render_hash"] = ""
+        target_cue["status"] = "planned"
+        target_cue.pop("error", None)
+    else:
+        s_val = min(max(0.0, _parse_ts_sec(form.get("start_sec"), 15.0)), max(0.0, max_dur - 3.0))
+        dur_v = max(3.0, min(16.0, float(form.get("duration_sec") or 7.0)))
+        e_val = round(min(max_dur, s_val + dur_v), 2)
+        lbl = (headline or (f"{ticker} Fiscal.ai Exhibit" if ticker else "Fiscal.ai Chart Exhibit"))[:72]
+        target_cue = {
+            "id": f"usr_{uuid.uuid4().hex[:8]}",
+            "enabled": True,
+            "user_custom": True,
+            "optional_slot": "fiscal_chart",
+            "template": "media_showcase",
+            "template_label": "Fiscal.ai Gold Wrapper",
+            "transparent": False,
+            "has_real_prices": False,
+            "label": lbl,
+            "start_sec": round(s_val, 2),
+            "end_sec": e_val,
+            "duration_sec": round(e_val - s_val, 2),
+            "props": {
+                "sourcePill": source_pill,
+                "ticker": ticker,
+                "headline": headline or lbl,
+                "subline": subline,
+                "imagePath": str(saved_path),
+            },
+            "rendered_path": "",
+            "render_hash": "",
+            "status": "planned",
+        }
+        cues.append(target_cue)
+
+    replaced_cnt = mot.disable_overlapping_active_cues(cues, target_cue)
+    cues.sort(key=lambda c: float(c.get("start_sec") or 0.0))
+    motion["cues"] = cues
+    _save_job_motion(job_id, motion)
+    return jsonify({"ok": True, "cue": target_cue, "motion": motion, "replaced_count": replaced_cnt})
+
+
+@app.route("/api/roughcut/jobs/<job_id>/motion/save-quote", methods=["POST"])
+def api_motion_save_quote(job_id):
+    """Attach or create a leadership earnings-call Exec Quote Card wrapper cue in Royal Navy & Gold."""
+    data = request.json or {}
+    with with_db() as conn:
+        job = row_to_dict(conn.execute("SELECT * FROM roughcut_jobs WHERE id = ?", (job_id,)).fetchone())
+    if not job:
+        return jsonify({"error": "Job not found"}), 404
+
+    quote_txt = str(data.get("quote") or "").strip()
+    if not quote_txt:
+        return jsonify({"error": "Quote text cannot be empty"}), 400
+
+    cue_id = str(data.get("cue_id") or "").strip()
+    speaker = str(data.get("speaker") or "Management").strip()[:64]
+    role = str(data.get("role") or "Leadership Team").strip()[:72]
+    source = str(data.get("source") or "Earnings Call").strip()[:64]
+    kicker = str(data.get("kicker") or "EARNINGS CALL QUOTE").strip()[:48]
+    ticker = re.sub(r"[^A-Za-z0-9.\-^]", "", str(data.get("ticker") or "").strip().upper())[:12]
+    highlight = str(data.get("highlightPhrase") or data.get("highlight_phrase") or "").strip()[:80]
+
+    visuals_data = json.loads(job.get("visuals_json") or "{}")
+    video_info = json.loads(job.get("video_info_json") or "{}")
+    max_dur = float(video_info.get("duration") or 3600.0)
+    motion = _load_job_motion(job, visuals_data)
+    cues = list(motion.get("cues") or [])
+
+    target_cue = None
+    if cue_id:
+        for c in cues:
+            if c.get("id") == cue_id:
+                target_cue = c
+                break
+
+    props = {
+        "kicker": kicker,
+        "speaker": speaker,
+        "role": role,
+        "source": source,
+        "ticker": ticker,
+        "quote": quote_txt[:320],
+        "highlightPhrase": highlight,
+    }
+    lbl = f"{speaker}: {mot._smart_truncate(quote_txt, 46)}"[:72]
+
+    if target_cue is not None:
+        if data.get("start_sec") not in (None, ""):
+            s_val = min(max(0.0, _parse_ts_sec(data.get("start_sec"), target_cue.get("start_sec", 0.0))), max_dur)
+            dur_v = max(3.5, min(16.0, float(data.get("duration_sec") or target_cue.get("duration_sec") or 7.5)))
+            target_cue["start_sec"] = round(s_val, 2)
+            target_cue["end_sec"] = round(min(max_dur, s_val + dur_v), 2)
+            target_cue["duration_sec"] = round(target_cue["end_sec"] - target_cue["start_sec"], 2)
+        target_cue["template"] = "exec_quote_card"
+        target_cue["template_label"] = "Executive Quote Card"
+        target_cue["transparent"] = False
+        target_cue["user_custom"] = True
+        target_cue["enabled"] = True
+        target_cue["label"] = lbl
+        target_cue["props"] = props
+        target_cue["rendered_path"] = ""
+        target_cue["render_hash"] = ""
+        target_cue["status"] = "planned"
+        target_cue.pop("error", None)
+    else:
+        s_val = min(max(0.0, _parse_ts_sec(data.get("start_sec"), 30.0)), max(0.0, max_dur - 3.5))
+        dur_v = max(3.5, min(16.0, float(data.get("duration_sec") or 7.5)))
+        e_val = round(min(max_dur, s_val + dur_v), 2)
+        target_cue = {
+            "id": f"usr_{uuid.uuid4().hex[:8]}",
+            "enabled": True,
+            "user_custom": True,
+            "optional_slot": "exec_quote",
+            "template": "exec_quote_card",
+            "template_label": "Executive Quote Card",
+            "transparent": False,
+            "has_real_prices": False,
+            "label": lbl,
+            "start_sec": round(s_val, 2),
+            "end_sec": e_val,
+            "duration_sec": round(e_val - s_val, 2),
+            "props": props,
+            "rendered_path": "",
+            "render_hash": "",
+            "status": "planned",
+        }
+        cues.append(target_cue)
+
+    replaced_cnt = mot.disable_overlapping_active_cues(cues, target_cue)
+    cues.sort(key=lambda c: float(c.get("start_sec") or 0.0))
+    motion["cues"] = cues
+    _save_job_motion(job_id, motion)
+    return jsonify({"ok": True, "cue": target_cue, "motion": motion, "replaced_count": replaced_cnt})
 
 
 def _motion_render_worker(job_id: str, only_cue_ids=None):

@@ -6793,6 +6793,10 @@ function rcOpenJob(jobId) {
   pvMotionPreviewCueId = null;
   pvMotionTimelineFilter = 'all';
   pvMotionP3Expanded = false;
+  pvMotionOptExpanded = true;
+  pvMotionAddMode = '';
+  pvMotionEditingQuoteId = '';
+  pvMotionPasteTargetId = '';
   pvMotionGenerating = false;
   pvMotionShowPaste = false;
   pvMotionRenderState = { running: false, done: 0, total: 0, message: '', error: '' };
@@ -8653,6 +8657,10 @@ let pvMotionPollTimer = null;
 let pvMotionPreviewCueId = null;
 let pvMotionTimelineFilter = 'all';
 let pvMotionP3Expanded = false;
+let pvMotionOptExpanded = true;
+let pvMotionAddMode = '';
+let pvMotionEditingQuoteId = '';
+let pvMotionPasteTargetId = '';
 
 function _pvMotionSummaryText(c) {
   const p = c.props || {};
@@ -8742,7 +8750,10 @@ function pvRenderStep3Motion() {
   const p3UpgradeCnt = p3Items.filter(it => it.mode === 'upgrade_motion').length;
   const p3RawCnt = p3Items.filter(it => it.mode === 'keep_raw').length;
   const tracks = rcCurrentJob.music_tracks || [];
-  const enCues = cues.filter(c => c.enabled);
+  const activeCues = cues.filter(c => c.status !== 'awaiting_asset');
+  const optSlots = cues.filter(c => c.status === 'awaiting_asset');
+  const customWrappedCount = activeCues.filter(c => c.user_custom).length;
+  const enCues = activeCues.filter(c => c.enabled);
   const renCues = enCues.filter(c => c.status === 'rendered');
   const errCues = enCues.filter(c => c.status === 'error');
   const remCues = enCues.filter(c => c.status !== 'rendered');
@@ -8954,6 +8965,181 @@ function pvRenderStep3Motion() {
         </div>
       ` : ''}
 
+      <!-- Optional Fiscal.ai Chart & Exec Quote Wrappers (100% Optional — Attach Before DaVinci Export) -->
+      <div class="pv-panel" id="pvMotionOptPanel" style="display:flex;flex-direction:column;gap:10px;border-color:rgba(227,173,91,0.34);background:linear-gradient(135deg, rgba(10,16,52,0.58), rgba(5,11,47,0.42));">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0;">
+            <span style="font-size:13px;font-weight:700;color:#F3CC7E;">Optional Fiscal.ai Chart &amp; Quote Wrappers</span>
+            <span style="font-family:var(--mono);font-size:10.5px;padding:2px 8px;border-radius:999px;background:rgba(227,173,91,0.14);color:#F3CC7E;border:1px solid rgba(227,173,91,0.36);">
+              ${optSlots.length} suggested${customWrappedCount ? ` · ${customWrappedCount} wrapped` : ''}
+            </span>
+          </div>
+          <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
+            <button class="btn-ghost btn-sm" onclick="pvMotionSuggestOpportunities()" style="flex:0 0 auto;font-size:11px;padding:4px 9px;" title="Instantly scan transcript for Fiscal.ai chart & leadership quote beats ($0)">Scan Beats</button>
+            <button class="btn-ghost btn-sm" onclick="pvMotionToggleAddMode('fiscal_chart')" style="flex:0 0 auto;font-size:11px;padding:4px 9px;border-color:rgba(227,173,91,0.45);color:#F3CC7E;">+ Wrap Fiscal Chart</button>
+            <button class="btn-ghost btn-sm" onclick="pvMotionToggleAddMode('exec_quote')" style="flex:0 0 auto;font-size:11px;padding:4px 9px;border-color:rgba(96,165,250,0.45);color:#93c5fd;">+ Add Exec Quote</button>
+            ${optSlots.length ? `
+              <button class="btn-ghost btn-sm" onclick="pvMotionOptExpanded=!pvMotionOptExpanded;pvRenderStage();" style="flex:0 0 auto;font-size:11px;padding:4px 8px;">
+                ${pvMotionOptExpanded ? 'Hide &#9652;' : `Show (${optSlots.length}) &#9662;`}
+              </button>
+            ` : ''}
+          </div>
+        </div>
+        <div style="font-size:11.5px;color:var(--text-dim);line-height:1.45;margin-top:-4px;">
+          Drop or paste (<span style="font-family:var(--mono);color:#F3CC7E;">&#8984;V</span>) dark-mode <strong>Fiscal.ai</strong> charts or paste <strong>leadership earnings-call quotes</strong> to wrap them in matching Royal Navy &amp; Gold motion graphics before exporting to DaVinci Resolve. Untouched slots stay OFF.
+        </div>
+
+        ${pvMotionAddMode === 'fiscal_chart' ? `
+          <div style="padding:11px 12px;border-radius:9px;background:rgba(3,6,28,0.72);border:1px solid rgba(227,173,91,0.45);display:flex;flex-direction:column;gap:8px;">
+            <div style="display:flex;justify-content:space-between;align-items:center;">
+              <span style="font-size:12px;font-weight:700;color:#F3CC7E;">Wrap Custom Dark Fiscal.ai Chart</span>
+              <button class="btn-ghost btn-sm" onclick="pvMotionAddMode='';pvRenderStage();" style="padding:2px 7px;font-size:11px;">Cancel</button>
+            </div>
+            <div style="display:grid;grid-template-columns:86px 76px 96px 1fr;gap:8px;">
+              <div>
+                <label style="font-size:10px;color:var(--text-dim);display:block;margin-bottom:2px;">Start (mm:ss)</label>
+                <input type="text" id="pvCustomChartStart" value="01:00" placeholder="01:00" style="width:100%;font-size:11.5px;padding:5px 7px;">
+              </div>
+              <div>
+                <label style="font-size:10px;color:var(--text-dim);display:block;margin-bottom:2px;">Dur (sec)</label>
+                <input type="number" id="pvCustomChartDur" value="7" min="3" max="16" step="0.5" style="width:100%;font-size:11.5px;padding:5px 7px;">
+              </div>
+              <div>
+                <label style="font-size:10px;color:var(--text-dim);display:block;margin-bottom:2px;">Ticker</label>
+                <input type="text" id="pvCustomChartTicker" placeholder="NBIS" style="width:100%;font-size:11.5px;padding:5px 7px;text-transform:uppercase;">
+              </div>
+              <div>
+                <label style="font-size:10px;color:var(--text-dim);display:block;margin-bottom:2px;">Headline</label>
+                <input type="text" id="pvCustomChartHeadline" placeholder="e.g. EV / Forward Sales Drawdown" style="width:100%;font-size:11.5px;padding:5px 7px;">
+              </div>
+            </div>
+            <div style="display:grid;grid-template-columns:160px 1fr;gap:8px;">
+              <div>
+                <label style="font-size:10px;color:var(--text-dim);display:block;margin-bottom:2px;">Source Pill</label>
+                <input type="text" id="pvCustomChartPill" value="FISCAL.AI DATA" style="width:100%;font-size:11.5px;padding:5px 7px;">
+              </div>
+              <div>
+                <label style="font-size:10px;color:var(--text-dim);display:block;margin-bottom:2px;">Takeaway Subline (optional)</label>
+                <input type="text" id="pvCustomChartSubline" placeholder="e.g. Multiple compressed 45% while backlog tripled" style="width:100%;font-size:11.5px;padding:5px 7px;">
+              </div>
+            </div>
+            <div tabindex="0"
+                 onclick="pvMotionPasteTargetId='__new__';"
+                 ondragover="event.preventDefault();this.style.borderColor='#F3CC7E';"
+                 ondragleave="this.style.borderColor='rgba(227,173,91,0.45)';"
+                 ondrop="pvMotionHandleDropChart(event, '__new__')"
+                 style="padding:14px;border-radius:8px;border:1.5px dashed rgba(227,173,91,0.45);background:rgba(227,173,91,0.06);display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;cursor:pointer;">
+              <div style="font-size:11.5px;color:var(--text);">
+                <strong>Drop dark Fiscal.ai PNG here</strong> or press <span style="font-family:var(--mono);color:#F3CC7E;">&#8984;V</span> to paste from clipboard
+              </div>
+              <div style="display:flex;gap:6px;align-items:center;">
+                <button type="button" class="btn-ghost btn-sm" onclick="event.stopPropagation();pvMotionPasteFromClipboard('__new__')" style="font-size:11px;padding:4px 9px;border-color:rgba(227,173,91,0.4);color:#F3CC7E;">Paste &#8984;V</button>
+                <label class="btn-primary btn-sm" onclick="event.stopPropagation();" style="font-size:11px;padding:4px 10px;cursor:pointer;margin:0;">
+                  Choose PNG
+                  <input type="file" accept="image/*" style="display:none;" onchange="pvMotionHandleFileChart(this, '__new__')">
+                </label>
+              </div>
+            </div>
+          </div>
+        ` : ''}
+
+        ${pvMotionAddMode === 'exec_quote' ? `
+          <div style="padding:11px 12px;border-radius:9px;background:rgba(3,6,28,0.72);border:1px solid rgba(96,165,250,0.45);display:flex;flex-direction:column;gap:8px;">
+            <div style="display:flex;justify-content:space-between;align-items:center;">
+              <span style="font-size:12px;font-weight:700;color:#93c5fd;">Wrap Leadership Earnings-Call Quote</span>
+              <button class="btn-ghost btn-sm" onclick="pvMotionAddMode='';pvRenderStage();" style="padding:2px 7px;font-size:11px;">Cancel</button>
+            </div>
+            <div style="display:grid;grid-template-columns:86px 74px 90px 1fr 1fr;gap:8px;">
+              <div>
+                <label style="font-size:10px;color:var(--text-dim);display:block;margin-bottom:2px;">Start (mm:ss)</label>
+                <input type="text" id="pvCustomQuoteStart" value="02:00" placeholder="02:00" style="width:100%;font-size:11.5px;padding:5px 7px;">
+              </div>
+              <div>
+                <label style="font-size:10px;color:var(--text-dim);display:block;margin-bottom:2px;">Dur (sec)</label>
+                <input type="number" id="pvCustomQuoteDur" value="7.5" min="3.5" max="16" step="0.5" style="width:100%;font-size:11.5px;padding:5px 7px;">
+              </div>
+              <div>
+                <label style="font-size:10px;color:var(--text-dim);display:block;margin-bottom:2px;">Ticker</label>
+                <input type="text" id="pvCustomQuoteTicker" placeholder="NBIS" style="width:100%;font-size:11.5px;padding:5px 7px;text-transform:uppercase;">
+              </div>
+              <div>
+                <label style="font-size:10px;color:var(--text-dim);display:block;margin-bottom:2px;">Speaker</label>
+                <input type="text" id="pvCustomQuoteSpeaker" placeholder="e.g. Arkady Volozh" style="width:100%;font-size:11.5px;padding:5px 7px;">
+              </div>
+              <div>
+                <label style="font-size:10px;color:var(--text-dim);display:block;margin-bottom:2px;">Role / Source</label>
+                <input type="text" id="pvCustomQuoteRole" placeholder="CEO · Q3 Earnings Call" style="width:100%;font-size:11.5px;padding:5px 7px;">
+              </div>
+            </div>
+            <textarea id="pvCustomQuoteText" rows="2" placeholder="Paste exact CEO / CFO quote here..." style="width:100%;font-size:12px;padding:7px 9px;border-radius:7px;background:rgba(0,0,0,0.35);border:1px solid var(--border);color:var(--text);resize:vertical;"></textarea>
+            <div style="display:flex;gap:8px;align-items:center;justify-content:space-between;flex-wrap:wrap;">
+              <input type="text" id="pvCustomQuoteHighlight" placeholder="Optional 4-6 word phrase to gold-highlight" style="flex:1;min-width:200px;font-size:11.5px;padding:5px 8px;">
+              <button class="btn-primary btn-sm" onclick="pvMotionSubmitQuote('')" style="flex:0 0 auto;padding:6px 14px;">Wrap as Gold Quote Card</button>
+            </div>
+          </div>
+        ` : ''}
+
+        ${optSlots.length && pvMotionOptExpanded ? `
+          <div style="display:flex;flex-direction:column;gap:7px;">
+            ${optSlots.map(s => {
+              const isChart = s.optional_slot === 'fiscal_chart';
+              const isEditQ = pvMotionEditingQuoteId === s.id;
+              const p = s.props || {};
+              return `
+                <div style="padding:9px 11px;border-radius:8px;background:rgba(255,255,255,0.028);border:1px dashed ${isChart ? 'rgba(227,173,91,0.42)' : 'rgba(96,165,250,0.42)'};display:flex;flex-direction:column;gap:8px;"
+                     ${isChart ? `ondragover="event.preventDefault();this.style.background='rgba(227,173,91,0.11)';" ondragleave="this.style.background='rgba(255,255,255,0.028)';" ondrop="pvMotionHandleDropChart(event, '${s.id}')"` : ''}>
+                  <div style="display:grid;grid-template-columns:96px 1fr auto;gap:10px;align-items:center;">
+                    <div style="font-family:var(--mono);font-size:11px;color:${isChart ? '#F3CC7E' : '#93c5fd'};">
+                      <div>${rcFmtTime(s.start_sec)} &ndash; ${rcFmtTime(s.end_sec)}</div>
+                      <div style="font-size:10px;color:var(--text-dim);">${Number(s.duration_sec || 7).toFixed(1)}s</div>
+                    </div>
+                    <div style="min-width:0;">
+                      <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                        <span style="font-size:9.5px;font-weight:700;padding:1.5px 6px;border-radius:4px;background:${isChart ? 'rgba(227,173,91,0.18)' : 'rgba(96,165,250,0.18)'};color:${isChart ? '#F3CC7E' : '#93c5fd'};border:1px solid ${isChart ? 'rgba(227,173,91,0.42)' : 'rgba(96,165,250,0.42)'};">
+                          ${isChart ? 'OPTIONAL · FISCAL.AI CHART' : 'OPTIONAL · EXEC QUOTE'}
+                        </span>
+                        ${p.ticker ? `<span style="font-family:var(--mono);font-size:10px;color:#F3CC7E;">$${esc(p.ticker)}</span>` : ''}
+                        <span style="font-size:12px;font-weight:600;color:var(--text);">${esc(s.label || '')}</span>
+                      </div>
+                      <div style="font-size:11px;color:var(--text-dim);margin-top:2px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${esc(s.suggestion || '')}">
+                        ${esc(s.suggestion || '')}
+                      </div>
+                    </div>
+                    <div style="display:flex;align-items:center;gap:6px;flex-shrink:0;">
+                      ${isChart ? `
+                        <button type="button" class="btn-ghost btn-sm" onclick="pvMotionPasteFromClipboard('${s.id}')" title="Paste Fiscal.ai screenshot from clipboard (⌘V)" style="font-size:10.5px;padding:4px 8px;border-color:rgba(227,173,91,0.42);color:#F3CC7E;">Paste &#8984;V</button>
+                        <label class="btn-ghost btn-sm" style="font-size:10.5px;padding:4px 8px;cursor:pointer;margin:0;border-color:rgba(255,255,255,0.2);">
+                          Drop / Browse
+                          <input type="file" accept="image/*" style="display:none;" onchange="pvMotionHandleFileChart(this, '${s.id}')">
+                        </label>
+                      ` : `
+                        <button type="button" class="btn-ghost btn-sm" onclick="pvMotionEditingQuoteId=(pvMotionEditingQuoteId==='${s.id}'?'':'${s.id}');pvRenderStage();" style="font-size:10.5px;padding:4px 9px;border-color:rgba(96,165,250,0.45);color:#93c5fd;">
+                          ${isEditQ ? 'Close' : 'Paste Quote'}
+                        </button>
+                      `}
+                      <button type="button" class="btn-ghost btn-sm" onclick="pvMotionDeleteCue('${s.id}')" title="Dismiss optional slot" style="padding:3px 7px;font-size:11px;color:var(--text-dim);">&times;</button>
+                    </div>
+                  </div>
+                  ${!isChart && isEditQ ? `
+                    <div style="padding-top:8px;border-top:1px solid var(--border);display:flex;flex-direction:column;gap:7px;">
+                      <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:7px;">
+                        <input type="text" id="pvSlotSpeaker_${s.id}" value="${esc(p.speaker || '')}" placeholder="Speaker (e.g. Anthony Noto)" style="font-size:11.5px;padding:5px 7px;">
+                        <input type="text" id="pvSlotRole_${s.id}" value="${esc(p.role || '')}" placeholder="Role (e.g. CEO, SoFi)" style="font-size:11.5px;padding:5px 7px;">
+                        <input type="text" id="pvSlotSource_${s.id}" value="${esc(p.source || 'Earnings Call')}" placeholder="Source (e.g. Q3 Earnings Call)" style="font-size:11.5px;padding:5px 7px;">
+                      </div>
+                      <textarea id="pvSlotQuote_${s.id}" rows="2" placeholder="Paste the exact CEO / CFO earnings-call quote here..." style="width:100%;font-size:12px;padding:6px 8px;border-radius:7px;background:rgba(0,0,0,0.35);border:1px solid var(--border);color:var(--text);resize:vertical;">${esc(p.quote || '')}</textarea>
+                      <div style="display:flex;gap:8px;align-items:center;justify-content:space-between;">
+                        <input type="text" id="pvSlotHighlight_${s.id}" value="${esc(p.highlightPhrase || '')}" placeholder="Optional 4-6 word phrase to highlight in gold" style="flex:1;font-size:11.5px;padding:5px 7px;">
+                        <button type="button" class="btn-primary btn-sm" onclick="pvMotionSubmitQuote('${s.id}')" style="flex:0 0 auto;padding:5px 12px;">Wrap as Gold Quote Card</button>
+                      </div>
+                    </div>
+                  ` : ''}
+                </div>`;
+            }).join('')}
+          </div>
+        ` : ''}
+      </div>
+
       <!-- Unified V3 Master Timeline (All Visual Aids + Motion Graphics + Phase 3 Exhibits + Title Card in Timestamp Order) -->
       ${(() => {
         const p3ById = {};
@@ -8989,11 +9175,13 @@ function pvRenderStep3Motion() {
             });
           }
         });
-        // 3. All Motion Graphics Cues (tagged as Phase 3 Gold Exhibit, Upgraded Phase 3 Slide, or ClipCutter AI Original)
-        cues.forEach(c => {
+        // 3. All Active Motion Graphics Cues (unattached optional slots stay in the Optional panel above)
+        activeCues.forEach(c => {
           let origin = 'clipcutter_ai';
           let matchedP3 = null;
-          if (c.source_placement_id || c.template === 'media_showcase') {
+          if (c.user_custom) {
+            origin = 'custom_wrapper';
+          } else if (c.source_placement_id || c.template === 'media_showcase') {
             origin = 'phase3_exhibit';
             matchedP3 = c.source_placement_id ? p3ById[c.source_placement_id] : null;
           } else {
@@ -9016,6 +9204,7 @@ function pvRenderStep3Motion() {
         unified.sort((a, b) => a.start_sec - b.start_sec);
 
         const cntAi = unified.filter(u => u.origin === 'clipcutter_ai').length;
+        const cntCustom = unified.filter(u => u.origin === 'custom_wrapper').length;
         const cntUp = unified.filter(u => u.origin === 'upgraded_phase3').length;
         const cntEx = unified.filter(u => u.origin === 'phase3_exhibit').length;
         const cntTr = unified.filter(u => u.origin === 'title_raw').length;
@@ -9047,6 +9236,7 @@ function pvRenderStep3Motion() {
             <div class="rc-seg">
               <button class="${pvMotionTimelineFilter === 'all' ? 'active' : ''}" onclick="pvMotionTimelineFilter='all';pvRenderStage();" style="font-size:11px;">All (${unified.length})</button>
               <button class="${pvMotionTimelineFilter === 'clipcutter_ai' ? 'active' : ''}" onclick="pvMotionTimelineFilter='clipcutter_ai';pvRenderStage();" style="font-size:11px;">ClipCutter AI (${cntAi})</button>
+              ${cntCustom ? `<button class="${pvMotionTimelineFilter === 'custom_wrapper' ? 'active' : ''}" onclick="pvMotionTimelineFilter='custom_wrapper';pvRenderStage();" style="font-size:11px;">My Wrappers (${cntCustom})</button>` : ''}
               ${cntUp ? `<button class="${pvMotionTimelineFilter === 'upgraded_phase3' ? 'active' : ''}" onclick="pvMotionTimelineFilter='upgraded_phase3';pvRenderStage();" style="font-size:11px;">Upgraded Phase 3 (${cntUp})</button>` : ''}
               ${cntEx ? `<button class="${pvMotionTimelineFilter === 'phase3_exhibit' ? 'active' : ''}" onclick="pvMotionTimelineFilter='phase3_exhibit';pvRenderStage();" style="font-size:11px;">Phase 3 Exhibits (${cntEx})</button>` : ''}
               ${cntTr ? `<button class="${pvMotionTimelineFilter === 'title_raw' ? 'active' : ''}" onclick="pvMotionTimelineFilter='title_raw';pvRenderStage();" style="font-size:11px;">Title / Raw (${cntTr})</button>` : ''}
@@ -9109,15 +9299,19 @@ function pvRenderStep3Motion() {
               const stBg = st === 'rendered' ? 'rgba(45,212,168,0.16)' : st === 'error' ? 'rgba(244,91,105,0.18)' : st === 'rendering' ? 'rgba(227,173,91,0.2)' : 'rgba(255,255,255,0.06)';
               const stCol = st === 'rendered' ? '#2DD4A8' : st === 'error' ? '#F45B69' : st === 'rendering' ? '#F3CC7E' : 'var(--text-dim)';
               const stTxt = st === 'rendered' ? '&#10003; Rendered' : st === 'error' ? 'Error' : st === 'rendering' ? 'Rendering…' : 'Planned';
-              const origBadge = row.origin === 'phase3_exhibit'
-                ? { txt: 'PHASE 3 &middot; GOLD EXHIBIT', bg: 'rgba(45,212,168,0.16)', col: '#2DD4A8', bd: 'rgba(45,212,168,0.4)' }
-                : row.origin === 'upgraded_phase3'
-                  ? { txt: 'UPGRADED PHASE 3', bg: 'rgba(96,165,250,0.16)', col: '#93c5fd', bd: 'rgba(96,165,250,0.4)' }
-                  : { txt: 'CLIPCUTTER AI', bg: 'rgba(227,173,91,0.16)', col: '#F3CC7E', bd: 'rgba(227,173,91,0.42)' };
+              const origBadge = row.origin === 'custom_wrapper'
+                ? (c.template === 'exec_quote_card'
+                  ? { txt: 'MY EXEC QUOTE', bg: 'rgba(96,165,250,0.18)', col: '#93c5fd', bd: 'rgba(96,165,250,0.45)' }
+                  : { txt: 'MY FISCAL.AI WRAPPER', bg: 'rgba(45,212,168,0.18)', col: '#2DD4A8', bd: 'rgba(45,212,168,0.45)' })
+                : row.origin === 'phase3_exhibit'
+                  ? { txt: 'PHASE 3 &middot; GOLD EXHIBIT', bg: 'rgba(45,212,168,0.16)', col: '#2DD4A8', bd: 'rgba(45,212,168,0.4)' }
+                  : row.origin === 'upgraded_phase3'
+                    ? { txt: 'UPGRADED PHASE 3', bg: 'rgba(96,165,250,0.16)', col: '#93c5fd', bd: 'rgba(96,165,250,0.4)' }
+                    : { txt: 'CLIPCUTTER AI', bg: 'rgba(227,173,91,0.16)', col: '#F3CC7E', bd: 'rgba(227,173,91,0.42)' };
               const hasPrev = (st === 'rendered' || !!c.has_preview);
               const rowThumb = hasPrev
                 ? rcMotionStillUrl(c.id, { navyBg: isOv })
-                : ((row.origin === 'phase3_exhibit' && c.props && c.props.imagePath)
+                : (((row.origin === 'phase3_exhibit' || row.origin === 'custom_wrapper') && c.props && c.props.imagePath)
                   ? `/api/roughcut/jobs/${rcCurrentJob.id}/asset?path=${encodeURIComponent(c.props.imagePath)}`
                   : '');
               const rowPngDl = hasPrev ? rcMotionStillUrl(c.id, { download: true, navyBg: isOv }) : '';
@@ -9152,6 +9346,7 @@ function pvRenderStep3Motion() {
                   </div>
                   <div style="display:flex;align-items:center;gap:6px;">
                     <span title="${esc(c.error || '')}" style="font-size:10.5px;font-weight:600;padding:3px 8px;border-radius:999px;background:${stBg};color:${stCol};white-space:nowrap;">${stTxt}</span>
+                    ${row.origin === 'custom_wrapper' && st === 'planned' && !rs.running ? `<button class="btn-ghost btn-sm" onclick="pvMotionStartRender('${c.id}')" title="Render just this custom wrapper now (~3s)" style="flex:0 0 auto;padding:3px 8px;font-size:10.5px;border-color:rgba(227,173,91,0.45);color:#F3CC7E;">Render</button>` : ''}
                     ${st === 'error' && !rs.running ? `<button class="btn-ghost btn-sm" onclick="pvMotionStartRender('${c.id}')" title="Retry rendering just this graphic" style="flex:0 0 auto;padding:3px 8px;font-size:10.5px;border-color:rgba(244,91,105,0.45);color:#F45B69;">Retry</button>` : ''}
                     ${hasPrev ? `<a href="${rowPngDl}" download class="btn-ghost btn-sm" title="Download 1920x1080 PNG slide" style="flex:0 0 auto;padding:3px 7px;font-size:10.5px;text-decoration:none;border-color:rgba(227,173,91,0.4);color:#F3CC7E;">&#11015; PNG</a>` : ''}
                     ${hasPrev ? `<button class="btn-ghost btn-sm" onclick="pvMotionPreviewCueId='${c.id}';pvRenderStage();" title="Play animated clip" style="flex:0 0 auto;padding:3px 8px;font-size:11px;">&#9654;</button>` : ''}
@@ -9196,6 +9391,137 @@ async function pvMotionSetOption(patch) {
   rcCurrentJob.motion = d.motion;
   pvRenderStage();
 }
+
+function pvMotionToggleAddMode(mode) {
+  pvMotionAddMode = (pvMotionAddMode === mode) ? '' : mode;
+  pvMotionPasteTargetId = (pvMotionAddMode === 'fiscal_chart') ? '__new__' : '';
+  pvRenderStage();
+}
+
+async function pvMotionSuggestOpportunities() {
+  if (!rcCurrentJobId) return;
+  const d = await api('POST', `/api/roughcut/jobs/${rcCurrentJobId}/motion/suggest-opportunities`, {});
+  if (d.error) { toast(d.error); return; }
+  rcCurrentJob.motion = d.motion;
+  pvMotionOptExpanded = true;
+  toast(d.added > 0 ? `Found ${d.added} optional Fiscal.ai chart & quote beat(s)` : 'All detected Fiscal.ai & quote beats are already listed');
+  pvRenderStage();
+}
+
+async function _pvMotionUploadChartBlob(fileOrBlob, slotId) {
+  if (!rcCurrentJobId || !fileOrBlob) return;
+  const fd = new FormData();
+  const fname = fileOrBlob.name || 'fiscal_chart.png';
+  fd.append('file', fileOrBlob, fname);
+  if (slotId && slotId !== '__new__') {
+    fd.append('cue_id', slotId);
+  } else {
+    fd.append('start_sec', ($('pvCustomChartStart')?.value || '01:00').trim());
+    fd.append('duration_sec', ($('pvCustomChartDur')?.value || '7').trim());
+    fd.append('ticker', ($('pvCustomChartTicker')?.value || '').trim());
+    fd.append('headline', ($('pvCustomChartHeadline')?.value || '').trim());
+    fd.append('subline', ($('pvCustomChartSubline')?.value || '').trim());
+    fd.append('sourcePill', ($('pvCustomChartPill')?.value || 'FISCAL.AI DATA').trim());
+  }
+  toast('Wrapping Fiscal.ai chart in Royal Navy & Gold…');
+  try {
+    const resp = await fetch(`/api/roughcut/jobs/${rcCurrentJobId}/motion/attach-media`, { method: 'POST', body: fd });
+    const d = await resp.json();
+    if (d.error) { toast(d.error); return; }
+    rcCurrentJob.motion = d.motion;
+    if (slotId === '__new__') pvMotionAddMode = '';
+    pvMotionPasteTargetId = '';
+    const rep = d.replaced_count ? ` (replaced ${d.replaced_count} overlapping AI graphic)` : '';
+    toast(`Wrapped Fiscal.ai chart at ${rcFmtTime(d.cue.start_sec)}${rep} — click Render to generate MP4`);
+    rcRenderStudio(rcCurrentJob);
+  } catch (e) {
+    toast('Failed to attach Fiscal.ai chart');
+  }
+}
+
+function pvMotionHandleFileChart(inputEl, slotId) {
+  const f = inputEl && inputEl.files && inputEl.files[0];
+  if (!f) return;
+  _pvMotionUploadChartBlob(f, slotId);
+  inputEl.value = '';
+}
+
+function pvMotionHandleDropChart(ev, slotId) {
+  ev.preventDefault();
+  const files = ev.dataTransfer && ev.dataTransfer.files;
+  if (!files || !files.length) return;
+  const img = Array.from(files).find(f => (f.type || '').startsWith('image/') || /\.(png|jpe?g|webp)$/i.test(f.name || ''));
+  if (!img) { toast('Please drop a PNG, JPG, or WebP chart screenshot'); return; }
+  _pvMotionUploadChartBlob(img, slotId);
+}
+
+async function pvMotionPasteFromClipboard(slotId) {
+  pvMotionPasteTargetId = slotId || '__new__';
+  if (navigator.clipboard && typeof navigator.clipboard.read === 'function') {
+    try {
+      const items = await navigator.clipboard.read();
+      for (const it of items) {
+        const imgType = (it.types || []).find(t => t.startsWith('image/'));
+        if (imgType) {
+          const blob = await it.getType(imgType);
+          await _pvMotionUploadChartBlob(blob, slotId);
+          return;
+        }
+      }
+      toast('No image on clipboard — copy a Fiscal.ai screenshot first, then press ⌘V');
+      return;
+    } catch (e) {
+      // Fall through to ⌘V listener guidance (WKWebView clipboard.read permission fallback)
+    }
+  }
+  toast('Slot armed — press ⌘V now to paste your Fiscal.ai screenshot');
+}
+
+async function pvMotionSubmitQuote(slotId) {
+  if (!rcCurrentJobId) return;
+  const isSlot = !!slotId;
+  const quote = ($(isSlot ? `pvSlotQuote_${slotId}` : 'pvCustomQuoteText')?.value || '').trim();
+  if (!quote) { toast('Paste the leadership quote first'); return; }
+  const payload = isSlot ? {
+    cue_id: slotId,
+    speaker: ($(`pvSlotSpeaker_${slotId}`)?.value || 'Management').trim(),
+    role: ($(`pvSlotRole_${slotId}`)?.value || 'Leadership Team').trim(),
+    source: ($(`pvSlotSource_${slotId}`)?.value || 'Earnings Call').trim(),
+    quote,
+    highlightPhrase: ($(`pvSlotHighlight_${slotId}`)?.value || '').trim(),
+  } : {
+    start_sec: ($('pvCustomQuoteStart')?.value || '02:00').trim(),
+    duration_sec: parseFloat($('pvCustomQuoteDur')?.value || '7.5') || 7.5,
+    ticker: ($('pvCustomQuoteTicker')?.value || '').trim(),
+    speaker: ($('pvCustomQuoteSpeaker')?.value || 'Management').trim(),
+    role: ($('pvCustomQuoteRole')?.value || 'Leadership Team').trim(),
+    source: 'Earnings Call',
+    quote,
+    highlightPhrase: ($('pvCustomQuoteHighlight')?.value || '').trim(),
+  };
+  const d = await api('POST', `/api/roughcut/jobs/${rcCurrentJobId}/motion/save-quote`, payload);
+  if (d.error) { toast(d.error); return; }
+  rcCurrentJob.motion = d.motion;
+  pvMotionEditingQuoteId = '';
+  if (!isSlot) pvMotionAddMode = '';
+  const rep = d.replaced_count ? ` (replaced ${d.replaced_count} overlapping AI graphic)` : '';
+  toast(`Wrapped Exec Quote Card at ${rcFmtTime(d.cue.start_sec)}${rep} — click Render to generate MP4`);
+  rcRenderStudio(rcCurrentJob);
+}
+
+// Global ⌘V clipboard image paste listener when in Step 3 Motion Studio
+window.addEventListener('paste', (ev) => {
+  if (pvStep !== 3 || !rcCurrentJobId) return;
+  const dt = ev.clipboardData;
+  if (!dt || !dt.items) return;
+  const imgItem = Array.from(dt.items).find(it => (it.type || '').startsWith('image/'));
+  if (!imgItem) return;
+  const blob = imgItem.getAsFile();
+  if (!blob) return;
+  ev.preventDefault();
+  const targetSlot = pvMotionPasteTargetId || (pvMotionAddMode === 'fiscal_chart' ? '__new__' : '__new__');
+  _pvMotionUploadChartBlob(blob, targetSlot);
+});
 
 async function pvMotionSetPhase3Mode(placementId, mode) {
   if (!rcCurrentJobId) return;
