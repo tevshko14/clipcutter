@@ -143,6 +143,7 @@ import cc_cutout as cutout
 import cc_align as aligner
 import cc_upscale as upscaler
 import cc_face as face_tracker
+import cc_audio_clean as audio_clean
 import cc_title_lab as tlab
 import cc_thumbnail_studio as tstudio
 import cc_pipeline as pipe
@@ -1295,6 +1296,78 @@ def api_clip_short_916(clip_id):
     }
     threading.Thread(target=_run_short_916_worker, args=(clip_id, str(src_p), str(out_p)), daemon=True).start()
     return jsonify({"ok": True, **_short_916_jobs[clip_id]})
+
+
+_clean_voice_jobs: dict = {}
+
+
+def _run_clean_voice_worker(clip_id: str, src_path: str, out_path: str, atten_lim_db: float = 35.0):
+    state = _clean_voice_jobs.setdefault(clip_id, {})
+    try:
+        state.update({"status": "running", "progress": 8.0, "message": "Polishing voice (DeepFilterNet3)…", "error": ""})
+        res = audio_clean.polish_video_audio(
+            src_path,
+            out_path,
+            atten_lim_db=atten_lim_db,
+            post_filter=True,
+            progress_cb=lambda pct, msg: state.update({"progress": round(float(pct), 1), "message": msg}),
+        )
+        gain = res.get("snr_gain_db", 0.0)
+        gain_txt = f"+{gain:.1f} dB SNR" if gain > 0 else "studio clean"
+        state.update({
+            "status": "done",
+            "progress": 100.0,
+            "message": f"Clean Voice ready ({gain_txt} in {res['elapsed_sec']}s)",
+            "output_path": res["output_path"],
+            "meta": res,
+        })
+    except Exception as e:
+        log.warning("Clean Voice polish failed for clip %s: %s", clip_id, e)
+        state.update({"status": "error", "error": str(e), "message": f"Failed: {e}"})
+
+
+@app.route("/api/clips/<clip_id>/clean-voice", methods=["GET", "POST"])
+def api_clip_clean_voice(clip_id):
+    """Export (POST) or check status (GET) of a DeepFilterNet3 studio-voice polished copy of a clip."""
+    conn = get_db()
+    try:
+        clip = row_to_dict(conn.execute("SELECT id, export_file, raw_file, note FROM clips WHERE id = ?", (clip_id,)).fetchone())
+    finally:
+        conn.close()
+    if not clip:
+        return jsonify({"error": "Clip not found"}), 404
+
+    src = (clip.get("export_file") or clip.get("raw_file") or "").strip()
+    if not src or not os.path.isfile(src):
+        return jsonify({"error": "Export the clip first before cleaning voice"}), 400
+
+    src_p = Path(src)
+    out_p = src_p.with_name(f"{src_p.stem}_clean_voice.mp4")
+
+    if request.method == "GET":
+        st = dict(_clean_voice_jobs.get(clip_id) or {})
+        if not st:
+            if out_p.is_file():
+                st = {"status": "done", "progress": 100.0, "output_path": str(out_p), "message": "Clean Voice ready"}
+            else:
+                st = {"status": "idle", "progress": 0.0, "output_path": ""}
+        return jsonify({"ok": True, **st})
+
+    cur = _clean_voice_jobs.get(clip_id) or {}
+    if cur.get("status") == "running":
+        return jsonify({"ok": True, **cur})
+
+    data = request.json or {}
+    atten = float(data.get("atten_lim_db") or 35.0)
+    _clean_voice_jobs[clip_id] = {
+        "status": "running",
+        "progress": 4.0,
+        "message": "Starting DeepFilterNet3 studio voice polish…",
+        "output_path": str(out_p),
+        "error": "",
+    }
+    threading.Thread(target=_run_clean_voice_worker, args=(clip_id, str(src_p), str(out_p), atten), daemon=True).start()
+    return jsonify({"ok": True, **_clean_voice_jobs[clip_id]})
 
 @app.route("/api/clips/<clip_id>/repull", methods=["POST"])
 def api_repull_clip(clip_id):
@@ -6330,6 +6403,34 @@ def api_media_face_probe():
         return jsonify({"error": "video_path is required"}), 400
     res = face_tracker.probe_video_speaker_face(Path(vpath).expanduser().resolve(), num_samples=int(data.get("samples") or 6))
     return jsonify({"ok": True, **res})
+
+
+@app.route("/api/media/clean-voice/status", methods=["GET"])
+def api_media_clean_voice_status():
+    return jsonify({"ok": True, **audio_clean.get_audio_clean_status()})
+
+
+@app.route("/api/media/clean-voice", methods=["POST"])
+def api_media_clean_voice():
+    """Non-destructively polish any local WAV or MP4 via native DeepFilterNet3 into a _clean_voice sidecar."""
+    data = request.json or {}
+    src_str = str(data.get("path") or "").strip()
+    if not src_str:
+        return jsonify({"error": "path is required"}), 400
+    src_p = Path(src_str).expanduser().resolve()
+    if not src_p.is_file():
+        return jsonify({"error": f"File not found: {src_p}"}), 404
+    atten = float(data.get("atten_lim_db") or 35.0)
+    try:
+        if src_p.suffix.lower() in (".wav", ".flac", ".aiff"):
+            out_p = src_p.with_name(f"{src_p.stem}_clean_voice.wav")
+            res = audio_clean.clean_wav_file(src_p, out_p, atten_lim_db=atten, post_filter=True)
+        else:
+            out_p = src_p.with_name(f"{src_p.stem}_clean_voice.mp4")
+            res = audio_clean.polish_video_audio(src_p, out_p, atten_lim_db=atten, post_filter=True)
+        return jsonify(res)
+    except Exception as e:
+        return jsonify({"error": f"DeepFilterNet3 polish failed: {e}"}), 500
 
 
 @app.route("/api/media/upscale", methods=["POST"])

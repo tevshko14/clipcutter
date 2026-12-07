@@ -4609,6 +4609,7 @@ function renderClips(session) {
             <button class="reject-toggle ${c.rejected ? 'on' : ''}" onclick="event.stopPropagation(); toggleRejected('${c.id}', this)" title="${c.rejected ? 'Rejected — click to unmark' : 'Mark as rejected (decided not to post)'}">&#10007; Reject</button>
             <button class="btn-ghost btn-sm" onclick="event.stopPropagation(); openRepull('${c.id}')" style="flex:0 0 auto;padding:5px 10px;font-size:11px;" title="Re-pull this clip at custom start/end (e.g. if 5 min was too short)">&#8596; Adjust</button>
             <button class="btn-ghost btn-sm" id="short916-${c.id}" onclick="event.stopPropagation(); exportClipShort916('${c.id}', this)" style="flex:0 0 auto;padding:5px 10px;font-size:11px;border-color:rgba(52,211,153,0.45);color:#6ee7b7;" title="Export face-tracked 1080×1920 9:16 vertical Short using MediaPipe (saves alongside original clip)">&#128241; 9:16 Short</button>
+            <button class="btn-ghost btn-sm" id="cleanvoice-${c.id}" onclick="event.stopPropagation(); polishClipVoice('${c.id}', this)" style="flex:0 0 auto;padding:5px 10px;font-size:11px;border-color:rgba(56,189,248,0.45);color:#7dd3fc;" title="Studio voice polish with native DeepFilterNet3 (~30× realtime, lossless video copy, saves _clean_voice.mp4 sidecar)">&#127897;&#65039; Clean Voice</button>
           </div>
         </div>
       </div>` : ''}
@@ -4821,6 +4822,42 @@ async function exportClipShort916(clipId, btn) {
   } catch(e) {
     if (btn) { btn.disabled = false; btn.innerHTML = '&#128241; 9:16 Short'; }
     toast('9:16 Short export failed');
+  }
+}
+
+let cleanVoiceTimers = {};
+async function polishClipVoice(clipId, btn) {
+  if (!clipId) return;
+  if (btn) { btn.disabled = true; btn.textContent = 'Polishing…'; }
+  try {
+    const startRes = await api('POST', `/api/clips/${clipId}/clean-voice`, {});
+    if (startRes.error) {
+      toast(startRes.error);
+      if (btn) { btn.disabled = false; btn.innerHTML = '&#127897;&#65039; Clean Voice'; }
+      return;
+    }
+    toast('Polishing voice with DeepFilterNet3 (lossless video copy)…');
+    if (cleanVoiceTimers[clipId]) clearInterval(cleanVoiceTimers[clipId]);
+    cleanVoiceTimers[clipId] = setInterval(async () => {
+      try {
+        const st = await api('GET', `/api/clips/${clipId}/clean-voice`);
+        const curBtn = $('cleanvoice-' + clipId) || btn;
+        if (st.status === 'running') {
+          if (curBtn) curBtn.textContent = `Cleaning (${Math.round(st.progress || 0)}%)…`;
+        } else if (st.status === 'done') {
+          clearInterval(cleanVoiceTimers[clipId]); delete cleanVoiceTimers[clipId];
+          if (curBtn) { curBtn.disabled = false; curBtn.innerHTML = '&#10003; Voice Clean'; }
+          toast(st.message || 'Clean Voice MP4 saved next to clip!');
+        } else if (st.status === 'error') {
+          clearInterval(cleanVoiceTimers[clipId]); delete cleanVoiceTimers[clipId];
+          if (curBtn) { curBtn.disabled = false; curBtn.innerHTML = '&#127897;&#65039; Clean Voice'; }
+          toast(st.error || 'Clean Voice failed');
+        }
+      } catch(e) {}
+    }, 900);
+  } catch(e) {
+    if (btn) { btn.disabled = false; btn.innerHTML = '&#127897;&#65039; Clean Voice'; }
+    toast('Clean Voice failed');
   }
 }
 

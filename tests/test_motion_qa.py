@@ -1933,6 +1933,56 @@ class TestTitleLabArena(unittest.TestCase):
                 self.assertEqual(res["output_size"], [1080, 1920])
                 self.assertTrue(out_mp4.is_file() and out_mp4.stat().st_size > 100_000)
 
+    def test_deepfilternet_studio_voice_polish_and_api(self):
+        """Verify native DeepFilterNet3 binary status, WAV noise reduction, and lossless video remux."""
+        import tempfile
+        import wave
+        import numpy as np
+        import cc_audio_clean as audio_clean
+        import clipcutter as cc
+
+        st = audio_clean.get_audio_clean_status()
+        self.assertTrue(st["available"], f"DeepFilterNet3 unavailable: {st}")
+        self.assertIn("deep_filter", st["version"])
+
+        client = cc.app.test_client()
+        r_st = client.get("/api/media/clean-voice/status")
+        self.assertEqual(r_st.status_code, 200)
+        self.assertTrue(r_st.get_json()["available"])
+
+        # 1. Synthetic noisy WAV (1s hiss + 1s voice-band harmonics + 1s hiss) -> verify real noise floor drop
+        with tempfile.TemporaryDirectory() as td:
+            td_p = Path(td)
+            in_wav = td_p / "noisy.wav"
+            out_wav = td_p / "clean.wav"
+            sr = 48000
+            t = np.arange(sr * 3, dtype=np.float32) / sr
+            rng = np.random.default_rng(7)
+            sig = rng.normal(0.0, 0.03, len(t)).astype(np.float32)
+            # Voice burst in middle second (220Hz + harmonics)
+            mid = (t >= 1.0) & (t < 2.0)
+            sig[mid] += 0.25 * np.sin(2 * np.pi * 220 * t[mid]) + 0.12 * np.sin(2 * np.pi * 440 * t[mid])
+            pcm = np.clip(sig * 32767.0, -32768, 32767).astype(np.int16)
+            with wave.open(str(in_wav), "wb") as wf:
+                wf.setnchannels(1)
+                wf.setsampwidth(2)
+                wf.setframerate(sr)
+                wf.writeframes(pcm.tobytes())
+
+            res_w = audio_clean.clean_wav_file(in_wav, out_wav, atten_lim_db=35.0, post_filter=True)
+            self.assertTrue(res_w["ok"])
+            self.assertTrue(out_wav.is_file())
+            self.assertGreater(res_w["noise_reduction_db"], 5.0)
+
+            # 2. Lossless video remux smoke test on real livestream clip if present
+            sample_vid = Path("/Users/Tevis_1/ClipCutter_Clips/2026-09-14_Bootleg_Weekly_Sep_14/01_metr_raw.mp4")
+            if sample_vid.is_file():
+                out_mp4 = td_p / "clean_clip.mp4"
+                res_v = audio_clean.polish_video_audio(sample_vid, out_mp4, max_duration_sec=4.0)
+                self.assertTrue(res_v["ok"])
+                self.assertTrue(res_v["video_lossless_copy"])
+                self.assertTrue(out_mp4.is_file() and out_mp4.stat().st_size > 100_000)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
