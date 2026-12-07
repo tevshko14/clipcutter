@@ -194,6 +194,7 @@ export const ChecklistOverlayTemplate: React.FC<{ props: Record<string, any> }> 
   const frame = useCurrentFrame();
   const { fps } = useVideoConfig();
   const pill = String(props.pill || 'KEY TAKEAWAYS');
+  const onLeft = String(props.overlaySide || '').toLowerCase() === 'left';
   const rawItems = Array.isArray(props.items) ? props.items : [];
   const items = rawItems.slice(0, 4).map((it: any, idx: number) => ({
     text: String(it.text || ''),
@@ -208,10 +209,10 @@ export const ChecklistOverlayTemplate: React.FC<{ props: Record<string, any> }> 
       <div
         style={{
           position: 'absolute',
-          right: 78,
+          ...(onLeft ? { left: 78 } : { right: 78 }),
           top: 240,
           width: 580,
-          transform: `translateX(${interpolate(cardIn, [0, 1], [90, 0])}px) scale(${interpolate(cardIn, [0, 1], [0.94, 1])})`,
+          transform: `translateX(${interpolate(cardIn, [0, 1], [onLeft ? -90 : 90, 0])}px) scale(${interpolate(cardIn, [0, 1], [0.94, 1])})`,
           opacity: interpolate(cardIn, [0, 0.35, 1], [0, 0.92, 1]),
         }}
       >
@@ -823,6 +824,7 @@ export const DrawdownOverlayTemplate: React.FC<{ props: Record<string, any> }> =
   const leftLabel = String(props.leftLabel || 'Volatility Pullback');
   const badgeText = String(props.badgeText || 'Revisit Fundamentals');
   const bullish = Boolean(props.bullish);
+  const onLeft = String(props.overlaySide || '').toLowerCase() === 'left';
 
   const cardIn = spring({ frame, fps, config: { damping: 15, stiffness: 155 } });
   const drawP = interpolate(frame, [toF(0.18, fps), toF(0.95, fps)], [0, 1], {
@@ -841,10 +843,10 @@ export const DrawdownOverlayTemplate: React.FC<{ props: Record<string, any> }> =
       <div
         style={{
           position: 'absolute',
-          right: 74,
+          ...(onLeft ? { left: 74 } : { right: 74 }),
           top: 245,
           width: 500,
-          transform: `translateX(${interpolate(cardIn, [0, 1], [80, 0])}px) scale(${interpolate(cardIn, [0, 1], [0.92, 1])})`,
+          transform: `translateX(${interpolate(cardIn, [0, 1], [onLeft ? -80 : 80, 0])}px) scale(${interpolate(cardIn, [0, 1], [0.92, 1])})`,
           opacity: interpolate(cardIn, [0, 0.35, 1], [0, 0.92, 1]),
         }}
       >

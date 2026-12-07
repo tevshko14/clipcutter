@@ -4608,6 +4608,7 @@ function renderClips(session) {
             <button class="posted-toggle ${c.posted ? 'on' : ''}" onclick="event.stopPropagation(); togglePosted('${c.id}', this)" title="${c.posted ? 'Posted to social — click to unmark' : 'Mark as posted to social'}"><span class="posted-star">${c.posted ? '&#9733;' : '&#9734;'}</span> Posted</button>
             <button class="reject-toggle ${c.rejected ? 'on' : ''}" onclick="event.stopPropagation(); toggleRejected('${c.id}', this)" title="${c.rejected ? 'Rejected — click to unmark' : 'Mark as rejected (decided not to post)'}">&#10007; Reject</button>
             <button class="btn-ghost btn-sm" onclick="event.stopPropagation(); openRepull('${c.id}')" style="flex:0 0 auto;padding:5px 10px;font-size:11px;" title="Re-pull this clip at custom start/end (e.g. if 5 min was too short)">&#8596; Adjust</button>
+            <button class="btn-ghost btn-sm" id="short916-${c.id}" onclick="event.stopPropagation(); exportClipShort916('${c.id}', this)" style="flex:0 0 auto;padding:5px 10px;font-size:11px;border-color:rgba(52,211,153,0.45);color:#6ee7b7;" title="Export face-tracked 1080×1920 9:16 vertical Short using MediaPipe (saves alongside original clip)">&#128241; 9:16 Short</button>
           </div>
         </div>
       </div>` : ''}
@@ -4785,6 +4786,42 @@ async function confirmRepull() {
   toast('Re-pulling clip…');
   startPolling(sid);
   loadSession(sid);
+}
+
+let short916Timers = {};
+async function exportClipShort916(clipId, btn) {
+  if (!clipId) return;
+  if (btn) { btn.disabled = true; btn.textContent = 'Tracking face…'; }
+  try {
+    const startRes = await api('POST', `/api/clips/${clipId}/short-916`, {});
+    if (startRes.error) {
+      toast(startRes.error);
+      if (btn) { btn.disabled = false; btn.innerHTML = '&#128241; 9:16 Short'; }
+      return;
+    }
+    toast('Exporting face-tracked 1080×1920 Short (MediaPipe)…');
+    if (short916Timers[clipId]) clearInterval(short916Timers[clipId]);
+    short916Timers[clipId] = setInterval(async () => {
+      try {
+        const st = await api('GET', `/api/clips/${clipId}/short-916`);
+        const curBtn = $('short916-' + clipId) || btn;
+        if (st.status === 'running') {
+          if (curBtn) curBtn.textContent = `9:16 (${Math.round(st.progress || 0)}%)…`;
+        } else if (st.status === 'done') {
+          clearInterval(short916Timers[clipId]); delete short916Timers[clipId];
+          if (curBtn) { curBtn.disabled = false; curBtn.innerHTML = '&#10003; 9:16 Ready'; }
+          toast(st.message || '9:16 Vertical Short saved next to clip!');
+        } else if (st.status === 'error') {
+          clearInterval(short916Timers[clipId]); delete short916Timers[clipId];
+          if (curBtn) { curBtn.disabled = false; curBtn.innerHTML = '&#128241; 9:16 Short'; }
+          toast(st.error || '9:16 export failed');
+        }
+      } catch(e) {}
+    }, 1200);
+  } catch(e) {
+    if (btn) { btn.disabled = false; btn.innerHTML = '&#128241; 9:16 Short'; }
+    toast('9:16 Short export failed');
+  }
 }
 
 // --- Per-clip transcript ("Script"): inline accordion, local faster-whisper ---

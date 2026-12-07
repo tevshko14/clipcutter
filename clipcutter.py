@@ -142,6 +142,7 @@ import cc_planner as plan
 import cc_cutout as cutout
 import cc_align as aligner
 import cc_upscale as upscaler
+import cc_face as face_tracker
 import cc_title_lab as tlab
 import cc_thumbnail_studio as tstudio
 import cc_pipeline as pipe
@@ -1227,6 +1228,74 @@ def api_transcribe_clip(clip_id):
     threading.Thread(target=transcribe_clip, args=(clip_id,), daemon=True).start()
     return jsonify({"ok": True})
 
+
+_short_916_jobs: dict = {}
+
+
+def _run_short_916_worker(clip_id: str, src_path: str, out_path: str):
+    state = _short_916_jobs.setdefault(clip_id, {})
+    try:
+        state.update({"status": "running", "progress": 5.0, "message": "Tracking speaker face (MediaPipe)…", "error": ""})
+        res = face_tracker.reframe_video_to_916(
+            src_path,
+            out_path,
+            sample_fps=2.0,
+            progress_cb=lambda pct, msg: state.update({"progress": round(float(pct), 1), "message": msg}),
+        )
+        state.update({
+            "status": "done",
+            "progress": 100.0,
+            "message": f"9:16 Short ready ({res['file_size_mb']} MB in {res['elapsed_sec']}s)",
+            "output_path": res["output_path"],
+            "meta": res,
+        })
+    except Exception as e:
+        log.warning("Short 9:16 export failed for clip %s: %s", clip_id, e)
+        state.update({"status": "error", "error": str(e), "message": f"Failed: {e}"})
+
+
+@app.route("/api/clips/<clip_id>/short-916", methods=["GET", "POST"])
+def api_clip_short_916(clip_id):
+    """Export (POST) or check status (GET) of a MediaPipe face-tracked 1080x1920 9:16 vertical Short."""
+    conn = get_db()
+    try:
+        clip = row_to_dict(conn.execute("SELECT id, export_file, raw_file, note FROM clips WHERE id = ?", (clip_id,)).fetchone())
+    finally:
+        conn.close()
+    if not clip:
+        return jsonify({"error": "Clip not found"}), 404
+
+    src = (clip.get("export_file") or clip.get("raw_file") or "").strip()
+    if not src or not os.path.isfile(src):
+        return jsonify({"error": "Export the clip first before creating a 9:16 Short"}), 400
+
+    src_p = Path(src)
+    out_p = src_p.with_name(f"{src_p.stem}_916_short.mp4")
+
+    if request.method == "GET":
+        st = dict(_short_916_jobs.get(clip_id) or {})
+        if not st:
+            if out_p.is_file():
+                st = {"status": "done", "progress": 100.0, "output_path": str(out_p), "message": "9:16 Short ready"}
+            else:
+                st = {"status": "idle", "progress": 0.0, "output_path": ""}
+        return jsonify({"ok": True, **st})
+
+    # POST: start background 9:16 render unless already running
+    cur = _short_916_jobs.get(clip_id) or {}
+    if cur.get("status") == "running":
+        return jsonify({"ok": True, **cur})
+
+    _short_916_jobs[clip_id] = {
+        "status": "running",
+        "progress": 2.0,
+        "message": "Starting MediaPipe 9:16 auto-reframe…",
+        "output_path": str(out_p),
+        "error": "",
+    }
+    threading.Thread(target=_run_short_916_worker, args=(clip_id, str(src_p), str(out_p)), daemon=True).start()
+    return jsonify({"ok": True, **_short_916_jobs[clip_id]})
+
 @app.route("/api/clips/<clip_id>/repull", methods=["POST"])
 def api_repull_clip(clip_id):
     """Re-extract one clip at custom bounds (from X to Y) — for when the default
@@ -2110,6 +2179,11 @@ def roughcut_process(job_id: str):
             )
         else:
             cfr_path = video_path
+        # 2b. Fast MediaPipe speaker face probe (~0.2s) for face-safe transparent overlay placement
+        try:
+            info["speaker_face"] = face_tracker.probe_video_speaker_face(cfr_path, num_samples=6)
+        except Exception as _fe:
+            log.debug("Speaker face probe skipped: %s", _fe)
         _roughcut_update(job_id, cfr_path=cfr_path, video_info_json=json.dumps(info))
 
         # 3. Extract script text if file path provided
@@ -3007,6 +3081,16 @@ def api_motion_generate(job_id):
         return jsonify({"error": str(e)}), 400
 
     cues = mot.weave_cues_with_framed_phase3(ai_cues, hybrid["framed_cues"], previous_cues=motion.get("cues"))
+    # Apply MediaPipe face-safe overlay side automatically when speaker sits off-center
+    sp_face = (video_info or {}).get("speaker_face") or {}
+    safe_side = sp_face.get("safe_overlay_side")
+    if sp_face.get("detected") and safe_side in ("left", "right"):
+        for _c in cues:
+            if _c.get("template") in ("checklist_overlay", "drawdown_overlay", "risk_alert_overlay", "ticker_bug_overlay"):
+                _p = dict(_c.get("props") or {})
+                if not _p.get("overlaySide"):
+                    _p["overlaySide"] = safe_side
+                    _c["props"] = _p
     motion["cues"] = cues
     motion["density"] = density
     motion["director_used"] = director_used
@@ -6231,6 +6315,21 @@ def api_thumb_studio_upscale_asset(asset_id):
 @app.route("/api/media/upscale/status", methods=["GET"])
 def api_media_upscale_status():
     return jsonify({"ok": True, **upscaler.get_upscale_status()})
+
+
+@app.route("/api/media/face/status", methods=["GET"])
+def api_media_face_status():
+    return jsonify({"ok": True, **face_tracker.get_face_status()})
+
+
+@app.route("/api/media/face-probe", methods=["POST"])
+def api_media_face_probe():
+    data = request.json or {}
+    vpath = str(data.get("video_path") or "").strip()
+    if not vpath:
+        return jsonify({"error": "video_path is required"}), 400
+    res = face_tracker.probe_video_speaker_face(Path(vpath).expanduser().resolve(), num_samples=int(data.get("samples") or 6))
+    return jsonify({"ok": True, **res})
 
 
 @app.route("/api/media/upscale", methods=["POST"])

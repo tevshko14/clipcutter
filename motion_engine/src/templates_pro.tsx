@@ -1070,6 +1070,7 @@ export const RiskAlertOverlayTemplate: React.FC<{ props: Record<string, any> }> 
   const headline = String(props.headline || '2027 Power Grid Bottleneck');
   const detail = String(props.detail || 'Watch delivery timelines closely before assuming full run-rate revenue.');
   const severity = String(props.severity || 'bearish').toLowerCase();
+  const onRight = String(props.overlaySide || '').toLowerCase() === 'right';
 
   const col = severity === 'bullish' ? BRAND.bullish : severity === 'gold' ? BRAND.goldBright : BRAND.bearish;
   const enter = spring({ frame, fps, config: { damping: 16, stiffness: 155 } });
@@ -1078,13 +1079,13 @@ export const RiskAlertOverlayTemplate: React.FC<{ props: Record<string, any> }> 
   return (
     <div style={{ position: 'relative', width: 1920, height: 1080, background: 'transparent', overflow: 'hidden', fontFamily: BRAND.fontSans }}>
       <div style={{
-        position: 'absolute', left: 72, bottom: 78, width: 760, borderRadius: 20,
+        position: 'absolute', ...(onRight ? { right: 72 } : { left: 72 }), bottom: 78, width: 760, borderRadius: 20,
         background: `linear-gradient(105deg, ${withAlpha(BRAND.bgCard, 0.95)}, rgba(18, 16, 48, 0.92))`,
         border: `2px solid ${col}99`,
         borderLeft: `8px solid ${col}`,
         boxShadow: `0 24px 62px rgba(2,4,18,0.82), 0 0 34px ${col}2a`,
         padding: '24px 30px',
-        transform: `translateX(${interpolate(enter, [0, 1], [-80, 0])}px)`,
+        transform: `translateX(${interpolate(enter, [0, 1], [onRight ? 80 : -80, 0])}px)`,
         opacity: interpolate(enter, [0, 0.35, 1], [0, 0.96, 1]),
       }}>
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 10 }}>
@@ -1121,6 +1122,7 @@ export const TickerBugOverlayTemplate: React.FC<{ props: Record<string, any> }> 
   const change = String(props.change || '');
   const sublabel = String(props.sublabel || 'WATCHLIST SPOTLIGHT').toUpperCase();
   const sentiment = String(props.sentiment || (change.startsWith('-') ? 'bearish' : 'bullish')).toLowerCase();
+  const onRight = String(props.overlaySide || '').toLowerCase() === 'right';
 
   const col = sentiment === 'bearish' ? BRAND.bearish : sentiment === 'gold' ? BRAND.goldBright : BRAND.bullish;
   const enter = spring({ frame, fps, config: { damping: 16, stiffness: 165 } });
@@ -1128,7 +1130,7 @@ export const TickerBugOverlayTemplate: React.FC<{ props: Record<string, any> }> 
   return (
     <div style={{ position: 'relative', width: 1920, height: 1080, background: 'transparent', overflow: 'hidden', fontFamily: BRAND.fontSans }}>
       <div style={{
-        position: 'absolute', left: 64, top: 60, borderRadius: 18,
+        position: 'absolute', ...(onRight ? { right: 64 } : { left: 64 }), top: 60, borderRadius: 18,
         background: `linear-gradient(120deg, ${withAlpha(BRAND.bgCard, 0.94)}, ${withAlpha(BRAND.bgCard, 0.90)})`,
         border: `1.8px solid ${withAlpha(BRAND.gold, 0.58)}`,
         boxShadow: '0 18px 46px rgba(2,4,18,0.75)',

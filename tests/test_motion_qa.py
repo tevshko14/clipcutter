@@ -1891,6 +1891,48 @@ class TestTitleLabArena(unittest.TestCase):
         finally:
             client.delete(f"/api/thumb-studio/assets/{aid}")
 
+    def test_mediapipe_face_probe_and_916_reframe_api(self):
+        """Verify MediaPipe FaceDetector status, smoothing/hold-keyframe math, face-safe probe, and 9:16 Short export."""
+        import tempfile
+        import cc_face as face_tracker
+        import clipcutter as cc
+
+        st = face_tracker.get_face_status()
+        self.assertTrue(st["available"], f"MediaPipe unavailable: {st}")
+        self.assertTrue(st["model_ready"], f"BlazeFace model missing: {st}")
+
+        client = cc.app.test_client()
+        r_st = client.get("/api/media/face/status")
+        self.assertEqual(r_st.status_code, 200)
+        self.assertTrue(r_st.get_json()["available"])
+
+        # 1. Verify EMA deadzone & hold-keyframe preservation (no drift before sudden cut!)
+        raw_pts = [(t * 0.5, 0.75) for t in range(10)] + [(5.0 + t * 0.5, 0.25) for t in range(6)]
+        sm = face_tracker._smooth_crop_track(raw_pts)
+        px = [(t, int(round(cx * 1280 - 202))) for t, cx in sm]
+        kfs = face_tracker._compress_keyframes(px)
+        self.assertGreaterEqual(len(kfs), 3)
+        # Ensure pre-cut hold keyframe preserves steady x=758 up to t=4.5s before snapping to left speaker
+        self.assertTrue(any(abs(t - 4.5) < 0.05 and x > 650 for t, x in kfs), f"Missing hold keyframe: {kfs}")
+        expr = face_tracker._build_ffmpeg_crop_x_expr(kfs, max_x=876)
+        self.assertIn("if(lt(t,", expr)
+
+        # 2. Real livestream clip probe + 3-second 1080x1920 9:16 MP4 smoke test if present on disk
+        sample_vid = Path("/Users/Tevis_1/ClipCutter_Clips/2026-09-14_Bootleg_Weekly_Sep_14/01_metr_raw.mp4")
+        if sample_vid.is_file():
+            r_pr = client.post("/api/media/face-probe", json={"video_path": str(sample_vid), "samples": 4})
+            self.assertEqual(r_pr.status_code, 200, r_pr.get_data(as_text=True))
+            pr = r_pr.get_json()
+            self.assertTrue(pr["detected"])
+            self.assertIn(pr["safe_overlay_side"], ("left", "right"))
+
+            with tempfile.TemporaryDirectory() as td:
+                out_mp4 = Path(td) / "test_916.mp4"
+                res = face_tracker.reframe_video_to_916(sample_vid, out_mp4, sample_fps=2.0, max_duration_sec=3.0)
+                self.assertTrue(res["ok"])
+                self.assertEqual(res["output_size"], [1080, 1920])
+                self.assertTrue(out_mp4.is_file() and out_mp4.stat().st_size > 100_000)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
