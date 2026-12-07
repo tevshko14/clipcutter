@@ -369,7 +369,8 @@ class TestStorageAndHevcAlpha(unittest.TestCase):
             "ticker_bug_overlay",
         )
         pro_overlays = ("pip_versus_frame", "risk_alert_overlay", "ticker_bug_overlay")
-        self.assertEqual(len(mot.VALID_TEMPLATES), 31)
+        editorial_1 = ("geo_map_story",)
+        self.assertEqual(len(mot.VALID_TEMPLATES), 32)
         self.assertIn("lower_third_stat", mot.OVERLAY_TEMPLATES)
         for p_tpl in pip_3 + pro_overlays:
             self.assertIn(p_tpl, mot.OVERLAY_TEMPLATES)
@@ -380,7 +381,7 @@ class TestStorageAndHevcAlpha(unittest.TestCase):
         prompt = mot.build_director_prompt(units, density="high")
         self.assertIn("MANDATORY STOCK PRICE CHART RULE", prompt)
         self.assertIn("VISUAL PACING & STRICT TRIGGER RULES", prompt)
-        for tpl in new_5 + pip_3 + pro_12:
+        for tpl in new_5 + pip_3 + pro_12 + editorial_1:
             self.assertIn(tpl, mot.VALID_TEMPLATES)
             self.assertIn(tpl, mot.TEMPLATE_LABELS)
             self.assertIn(f"'{tpl}'", tsx)
@@ -1603,6 +1604,86 @@ class TestTitleLabArena(unittest.TestCase):
                 conn.execute("DELETE FROM roughcut_jobs WHERE id = ?", (jid,))
                 conn.commit()
             shutil.rmtree(job_dir, ignore_errors=True)
+
+    def test_motion_studio_tokens_registry_and_api(self):
+        """Verify Motion Studio design tokens, presets, template governance rules, cache invalidation, and /api/motion/studio."""
+        from unittest.mock import patch
+        import cc_config as cfg_mod
+        import clipcutter as cc
+
+        # 1. Registry completeness: all 32 templates have sample_props, category, label, trigger copy
+        self.assertEqual(len(mot.TEMPLATE_REGISTRY), 32)
+        self.assertIn("geo_map_story", mot.TEMPLATE_BY_ID)
+        for entry in mot.TEMPLATE_REGISTRY:
+            self.assertIn(entry["id"], mot.VALID_TEMPLATES)
+            self.assertTrue(entry.get("label"))
+            self.assertTrue(entry.get("when_ai_uses"))
+            self.assertIsInstance(entry.get("sample_props"), dict)
+
+        # 2. Style hash backwards compatibility for default Royal Navy & Gold + invalidation on Vox Editorial
+        cue = {"id": "m_geo1", "template": "geo_map_story", "duration_sec": 7.5, "transparent": False, "props": {"ticker": "NBIS"}}
+        base_hash = mot._cue_hash(cue)
+        default_style_hash = mot._cue_hash(cue, motion_style=cfg_mod.get_default_motion_style())
+        self.assertEqual(base_hash, default_style_hash, "Default Royal Navy & Gold style must preserve existing cache hash")
+
+        vox_style = cfg_mod.resolve_motion_style({}, "vox_editorial")
+        self.assertEqual(vox_style["surface_mode"], "editorial_paper")
+        self.assertEqual(vox_style["font_pairing"], "editorial_serif")
+        vox_hash = mot._cue_hash(cue, motion_style=vox_style)
+        self.assertNotEqual(base_hash, vox_hash, "Switching to Vox Editorial must invalidate stale render cache hash")
+
+        # 3. Template governance rules filter AI Director prompt & enforce disabled templates / custom caps
+        units = [{"start": 0.0, "end": 180.0, "keep": True, "text": "Nebius is building AI data centers in Finland and the US."}]
+        rules = {
+            "time_rewind": {"enabled": False, "max_per_video": None},
+            "geo_map_story": {"enabled": True, "max_per_video": 1},
+        }
+        prompt = mot.build_director_prompt(units, density="high", template_rules=rules)
+        self.assertNotIn('"time_rewind"', prompt)
+        self.assertIn('"geo_map_story"', prompt)
+
+        raw = [
+            {"template": "time_rewind", "start_sec": 5.0, "end_sec": 11.0, "props": {"ticker": "NBIS"}},
+            {"template": "geo_map_story", "start_sec": 20.0, "end_sec": 28.0, "props": {"ticker": "NBIS", "title": "Map 1"}},
+            {"template": "geo_map_story", "start_sec": 50.0, "end_sec": 58.0, "props": {"ticker": "NBIS", "title": "Map 2 Capped"}},
+        ]
+        cleaned = mot.normalize_and_enrich_cues(raw, units, max_duration=180.0, template_rules=rules)
+        tpls = [c["template"] for c in cleaned]
+        self.assertNotIn("time_rewind", tpls)
+        self.assertEqual(tpls.count("geo_map_story"), 1)
+
+        # 4. /api/motion/studio GET + PUT + reset round-trip (isolated temp config.json)
+        with tempfile.TemporaryDirectory() as td:
+            tmp_cfg = Path(td) / "config.json"
+            with patch.object(cfg_mod, "CONFIG_PATH", tmp_cfg):
+                client = cc.app.test_client()
+                rg = client.get("/api/motion/studio")
+                self.assertEqual(rg.status_code, 200)
+                dg = rg.get_json()
+                self.assertTrue(dg["ok"])
+                self.assertEqual(len(dg["templates"]), 32)
+                self.assertGreaterEqual(len(dg["presets"]), 4)
+                self.assertEqual(dg["style"]["preset_id"], "royal_navy_gold")
+
+                rp = client.put(
+                    "/api/motion/studio",
+                    json={
+                        "style": vox_style,
+                        "template_rules": rules,
+                        "custom_presets": [{"id": "macro_deck", "name": "Macro Deck", "style": vox_style}],
+                    },
+                )
+                self.assertEqual(rp.status_code, 200)
+                dp = rp.get_json()
+                self.assertEqual(dp["style"]["surface_mode"], "editorial_paper")
+                self.assertFalse(next(t for t in dp["templates"] if t["id"] == "time_rewind")["enabled"])
+                self.assertEqual(next(t for t in dp["templates"] if t["id"] == "geo_map_story")["max_per_video"], 1)
+                self.assertTrue(any(p["id"] == "macro_deck" for p in dp["presets"]))
+
+                # Reset restores Royal Navy & Gold cleanly
+                rr = client.put("/api/motion/studio", json={"reset_defaults": True})
+                self.assertEqual(rr.status_code, 200)
+                self.assertEqual(rr.get_json()["style"]["preset_id"], "royal_navy_gold")
 
 
 if __name__ == "__main__":

@@ -7,6 +7,7 @@ Single source of truth for:
 """
 
 import copy
+import hashlib
 import json
 import re
 from pathlib import Path
@@ -64,6 +65,36 @@ DEFAULT_CONFIG = {
     "motion_density": "high",
     "motion_music_mode": "off",
     "motion_music_track": "01_Royal_Ambient_Piano.wav",
+    # Motion Graphic Studio — Global Design Tokens, Curated Presets & Template Rules
+    "motion_style": {
+        "preset_id": "royal_navy_gold",
+        "font_pairing": "institutional_sans",
+        "surface_mode": "institutional_glass",
+        "spring_preset": "institutional",
+        "glow_intensity": 0.34,
+        "ribbon_enabled": False,
+        "texture_intensity": 0.0,
+        "border_weight": 2.0,
+        "safe_area_padding": 0,
+        "default_duration_sec": 6.5,
+        "colors": {
+            "bgDeep": "#03061C",
+            "bgNavy": "#050B2F",
+            "bgCard": "rgba(13, 18, 52, 0.92)",
+            "bgCardElevated": "rgba(18, 23, 59, 0.94)",
+            "bgCardGlass": "rgba(10, 15, 44, 0.84)",
+            "gold": "#E3AD5B",
+            "goldBright": "#F3CC7E",
+            "goldMid": "#CD9D4F",
+            "goldMuted": "#BC9550",
+            "bullish": "#2DD4A8",
+            "bearish": "#F45B69",
+            "text": "#F8FAFC",
+            "textMuted": "#9AA8C7",
+        },
+    },
+    "motion_template_rules": {},
+    "motion_custom_presets": [],
     # Producer Studio (Antigravity CLI bridge + NeonProject brand_engine)
     "neon_project_dir": "/Users/Tevis_1/Claude Projects/NeonProject",
     "agy_bin": "/Users/Tevis_1/.local/bin/agy",
@@ -121,6 +152,348 @@ DEFAULT_CONFIG = {
 }
 
 TIER_ALLOWED_COLORS = ("emerald", "amber", "indigo", "sky", "rose", "violet", "slate")
+
+# ---------- Motion Graphic Studio Design Tokens & Presets ----------
+
+MOTION_FONT_PAIRINGS = [
+    {
+        "id": "institutional_sans",
+        "name": "Institutional Sans",
+        "subtitle": "SF Pro Display + Georgia Serif · Clean Wall Street authority",
+        "fontSans": '-apple-system, BlinkMacSystemFont, "SF Pro Display", "Inter", "Helvetica Neue", sans-serif',
+        "fontDisplay": '-apple-system, BlinkMacSystemFont, "SF Pro Display", "Inter", "Helvetica Neue", sans-serif',
+        "fontSerif": 'Georgia, "Times New Roman", serif',
+        "fontMono": '"SF Mono", ui-monospace, Menlo, Monaco, monospace',
+        "displayWeight": 800,
+        "displayTracking": "-0.025em",
+    },
+    {
+        "id": "editorial_serif",
+        "name": "Vox Editorial Serif + Sans",
+        "subtitle": "Editorial Serif headlines + crisp geometric sans · Documentary feel",
+        "fontSans": '"Avenir Next", -apple-system, BlinkMacSystemFont, "Helvetica Neue", sans-serif',
+        "fontDisplay": '"New York", "Iowan Old Style", Georgia, "Palatino Linotype", serif',
+        "fontSerif": '"New York", "Iowan Old Style", Georgia, serif',
+        "fontMono": '"SF Mono", ui-monospace, Menlo, monospace',
+        "displayWeight": 700,
+        "displayTracking": "-0.015em",
+    },
+    {
+        "id": "condensed_display",
+        "name": "Condensed Display",
+        "subtitle": "Tight condensed headline punch + clean sans body · High-impact stats",
+        "fontSans": '-apple-system, BlinkMacSystemFont, "SF Pro Display", "Inter", sans-serif',
+        "fontDisplay": '"DIN Condensed", "Avenir Next Condensed", "Arial Narrow", "Helvetica Neue", sans-serif',
+        "fontSerif": 'Georgia, "Times New Roman", serif',
+        "fontMono": '"SF Mono", ui-monospace, Menlo, monospace',
+        "displayWeight": 800,
+        "displayTracking": "0.015em",
+    },
+    {
+        "id": "tabular_mono",
+        "name": "Tabular Financial Mono",
+        "subtitle": "Precision monospace headers & figures · Bloomberg terminal vibe",
+        "fontSans": '-apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", sans-serif',
+        "fontDisplay": '"SF Mono", "JetBrains Mono", ui-monospace, Menlo, monospace',
+        "fontSerif": 'Georgia, "Times New Roman", serif',
+        "fontMono": '"SF Mono", "JetBrains Mono", ui-monospace, Menlo, monospace',
+        "displayWeight": 700,
+        "displayTracking": "-0.02em",
+    },
+]
+
+MOTION_SPRING_PRESETS = [
+    {
+        "id": "institutional",
+        "name": "Institutional Crisp",
+        "subtitle": "Measured executive weight — zero cartoon bounce",
+        "dampingScale": 1.0,
+        "stiffnessScale": 1.0,
+        "speedScale": 1.0,
+    },
+    {
+        "id": "snappy",
+        "name": "Snappy Kinetic",
+        "subtitle": "Fast, punchy entrances for high-retention hooks",
+        "dampingScale": 0.9,
+        "stiffnessScale": 1.38,
+        "speedScale": 1.15,
+    },
+    {
+        "id": "editorial",
+        "name": "Vox Editorial Smooth",
+        "subtitle": "Silky, deliberate documentary motion & camera pans",
+        "dampingScale": 1.22,
+        "stiffnessScale": 0.82,
+        "speedScale": 0.88,
+    },
+]
+
+MOTION_STYLE_PRESETS = [
+    {
+        "id": "royal_navy_gold",
+        "name": "Royal Navy & Brushed Gold",
+        "tagline": "Official Fundamentals of Investing channel identity",
+        "builtin": True,
+        "style": copy.deepcopy(DEFAULT_CONFIG["motion_style"]),
+    },
+    {
+        "id": "vox_editorial",
+        "name": "Vox Editorial Paper & Ink",
+        "tagline": "Warm archival paper, halftone texture, vermilion & ochre editorial ink",
+        "builtin": True,
+        "style": {
+            "preset_id": "vox_editorial",
+            "font_pairing": "editorial_serif",
+            "surface_mode": "editorial_paper",
+            "spring_preset": "editorial",
+            "glow_intensity": 0.14,
+            "ribbon_enabled": False,
+            "texture_intensity": 0.55,
+            "border_weight": 2.0,
+            "safe_area_padding": 12,
+            "default_duration_sec": 7.0,
+            "colors": {
+                "bgDeep": "#E8E0D0",
+                "bgNavy": "#F4EFE4",
+                "bgCard": "rgba(255, 253, 248, 0.95)",
+                "bgCardElevated": "rgba(255, 255, 252, 0.98)",
+                "bgCardGlass": "rgba(247, 242, 232, 0.92)",
+                "gold": "#D94826",
+                "goldBright": "#E5A00D",
+                "goldMid": "#B83B1D",
+                "goldMuted": "#8C6D46",
+                "bullish": "#168A66",
+                "bearish": "#C9353B",
+                "text": "#171923",
+                "textMuted": "#525866",
+            },
+        },
+    },
+    {
+        "id": "obsidian_terminal",
+        "name": "Obsidian Terminal",
+        "tagline": "Bloomberg-dark graphite glass with electric sky & tabular mono",
+        "builtin": True,
+        "style": {
+            "preset_id": "obsidian_terminal",
+            "font_pairing": "tabular_mono",
+            "surface_mode": "institutional_glass",
+            "spring_preset": "snappy",
+            "glow_intensity": 0.24,
+            "ribbon_enabled": False,
+            "texture_intensity": 0.08,
+            "border_weight": 1.5,
+            "safe_area_padding": 0,
+            "default_duration_sec": 6.0,
+            "colors": {
+                "bgDeep": "#06080C",
+                "bgNavy": "#0C1018",
+                "bgCard": "rgba(17, 22, 33, 0.94)",
+                "bgCardElevated": "rgba(23, 30, 44, 0.96)",
+                "bgCardGlass": "rgba(13, 17, 26, 0.88)",
+                "gold": "#38BDF8",
+                "goldBright": "#7DD3FC",
+                "goldMid": "#0EA5E9",
+                "goldMuted": "#64748B",
+                "bullish": "#22C55E",
+                "bearish": "#FB7185",
+                "text": "#F8FAFC",
+                "textMuted": "#94A3B8",
+            },
+        },
+    },
+    {
+        "id": "emerald_private_wealth",
+        "name": "Emerald Private Wealth",
+        "tagline": "Deep forest slate with warm champagne gold & editorial serif",
+        "builtin": True,
+        "style": {
+            "preset_id": "emerald_private_wealth",
+            "font_pairing": "editorial_serif",
+            "surface_mode": "institutional_glass",
+            "spring_preset": "institutional",
+            "glow_intensity": 0.30,
+            "ribbon_enabled": True,
+            "texture_intensity": 0.12,
+            "border_weight": 2.0,
+            "safe_area_padding": 0,
+            "default_duration_sec": 6.5,
+            "colors": {
+                "bgDeep": "#04120F",
+                "bgNavy": "#081E1A",
+                "bgCard": "rgba(11, 35, 30, 0.92)",
+                "bgCardElevated": "rgba(15, 45, 38, 0.94)",
+                "bgCardGlass": "rgba(8, 28, 24, 0.86)",
+                "gold": "#E6C27A",
+                "goldBright": "#F5DCA3",
+                "goldMid": "#C8A055",
+                "goldMuted": "#9B8356",
+                "bullish": "#34D399",
+                "bearish": "#F87171",
+                "text": "#F8FAFC",
+                "textMuted": "#9BB8AF",
+            },
+        },
+    },
+]
+
+_VALID_FONT_PAIRING_IDS = {p["id"] for p in MOTION_FONT_PAIRINGS}
+_VALID_SPRING_PRESET_IDS = {p["id"] for p in MOTION_SPRING_PRESETS}
+_VALID_SURFACE_MODES = ("institutional_glass", "editorial_paper")
+_COLOR_KEYS = (
+    "bgDeep", "bgNavy", "bgCard", "bgCardElevated", "bgCardGlass",
+    "gold", "goldBright", "goldMid", "goldMuted",
+    "bullish", "bearish", "text", "textMuted",
+)
+_COLOR_VAL_RE = re.compile(r"^(?:#[0-9a-fA-F]{3,8}|rgba?\([^)]{3,40}\))$")
+
+
+def get_default_motion_style():
+    """Return a deep copy of the default Royal Navy & Brushed Gold motion style tokens."""
+    return copy.deepcopy(DEFAULT_CONFIG["motion_style"])
+
+
+def normalize_motion_style(raw):
+    """Sanitize and normalize a Motion Graphic Studio style token object."""
+    base = get_default_motion_style()
+    if not isinstance(raw, dict):
+        return base
+
+    preset_id = re.sub(r"[^a-z0-9_-]+", "_", str(raw.get("preset_id") or base["preset_id"]).strip().lower()).strip("_")
+    base["preset_id"] = preset_id or "royal_navy_gold"
+
+    fp = str(raw.get("font_pairing") or base["font_pairing"]).strip().lower()
+    base["font_pairing"] = fp if fp in _VALID_FONT_PAIRING_IDS else base["font_pairing"]
+
+    sm = str(raw.get("surface_mode") or base["surface_mode"]).strip().lower()
+    base["surface_mode"] = sm if sm in _VALID_SURFACE_MODES else base["surface_mode"]
+
+    sp = str(raw.get("spring_preset") or base["spring_preset"]).strip().lower()
+    base["spring_preset"] = sp if sp in _VALID_SPRING_PRESET_IDS else base["spring_preset"]
+
+    def _clamp_f(key, lo, hi, ndigits=2):
+        try:
+            v = float(raw.get(key, base[key]))
+            base[key] = round(max(lo, min(hi, v)), ndigits)
+        except (TypeError, ValueError):
+            pass
+
+    _clamp_f("glow_intensity", 0.0, 0.70, 2)
+    _clamp_f("texture_intensity", 0.0, 1.0, 2)
+    _clamp_f("border_weight", 1.0, 3.5, 2)
+    _clamp_f("default_duration_sec", 3.5, 12.0, 1)
+    try:
+        base["safe_area_padding"] = max(0, min(48, int(round(float(raw.get("safe_area_padding", base["safe_area_padding"]))))))
+    except (TypeError, ValueError):
+        pass
+    base["ribbon_enabled"] = bool(raw.get("ribbon_enabled", base["ribbon_enabled"]))
+
+    raw_colors = raw.get("colors") if isinstance(raw.get("colors"), dict) else {}
+    for ck in _COLOR_KEYS:
+        val = str(raw_colors.get(ck) or "").strip()
+        if val and _COLOR_VAL_RE.match(val):
+            base["colors"][ck] = val
+    return base
+
+
+def normalize_motion_template_rules(raw):
+    """Sanitize per-template governance rules: {template_id: {enabled: bool, max_per_video: int|None}}."""
+    if not isinstance(raw, dict):
+        return {}
+    out = {}
+    for tid, rule in raw.items():
+        clean_tid = re.sub(r"[^a-z0-9_]+", "", str(tid or "").strip().lower())
+        if not clean_tid or not isinstance(rule, dict):
+            continue
+        entry = {"enabled": bool(rule.get("enabled", True))}
+        cap_raw = rule.get("max_per_video")
+        if cap_raw in (None, "", 0, "0"):
+            entry["max_per_video"] = None
+        else:
+            try:
+                entry["max_per_video"] = max(1, min(20, int(cap_raw)))
+            except (TypeError, ValueError):
+                entry["max_per_video"] = None
+        out[clean_tid] = entry
+    return out
+
+
+def normalize_custom_motion_presets(raw):
+    """Sanitize user-saved custom Motion Studio presets."""
+    if not isinstance(raw, list):
+        return []
+    out = []
+    seen = {p["id"] for p in MOTION_STYLE_PRESETS}
+    for idx, item in enumerate(raw[:24]):
+        if not isinstance(item, dict):
+            continue
+        name = str(item.get("name") or f"Custom Preset {idx + 1}").strip()[:48]
+        if not name:
+            continue
+        raw_id = str(item.get("id") or name).strip().lower()
+        slug = re.sub(r"[^a-z0-9_-]+", "_", raw_id).strip("_") or f"custom_{idx + 1}"
+        base_slug = slug
+        n = 2
+        while slug in seen:
+            slug = f"{base_slug}_{n}"
+            n += 1
+        seen.add(slug)
+        style = normalize_motion_style(item.get("style"))
+        style["preset_id"] = slug
+        out.append({
+            "id": slug,
+            "name": name,
+            "tagline": str(item.get("tagline") or "Custom saved style preset").strip()[:96],
+            "builtin": False,
+            "style": style,
+        })
+    return out
+
+
+def list_all_motion_presets(config=None):
+    """Return built-in + custom Motion Studio presets."""
+    cfg = config if isinstance(config, dict) else load_config()
+    builtins = copy.deepcopy(MOTION_STYLE_PRESETS)
+    customs = normalize_custom_motion_presets(cfg.get("motion_custom_presets"))
+    return builtins + customs
+
+
+def resolve_motion_style(config=None, preset_override_id=""):
+    """Resolve the active motion style tokens (channel default or per-video preset override)."""
+    cfg = config if isinstance(config, dict) else load_config()
+    override = str(preset_override_id or "").strip().lower()
+    if override and override != "default":
+        for p in list_all_motion_presets(cfg):
+            if p["id"] == override:
+                return normalize_motion_style(p["style"])
+    return normalize_motion_style(cfg.get("motion_style"))
+
+
+def motion_style_signature(style):
+    """Deterministic short hash of normalized motion style tokens (used for render cache invalidation)."""
+    norm = normalize_motion_style(style)
+    # Exclude non-visual metadata like preset_id & default_duration_sec from pixel hash
+    visual_payload = {
+        "font_pairing": norm["font_pairing"],
+        "surface_mode": norm["surface_mode"],
+        "spring_preset": norm["spring_preset"],
+        "glow_intensity": norm["glow_intensity"],
+        "ribbon_enabled": norm["ribbon_enabled"],
+        "texture_intensity": norm["texture_intensity"],
+        "border_weight": norm["border_weight"],
+        "safe_area_padding": norm["safe_area_padding"],
+        "colors": norm["colors"],
+    }
+    raw = json.dumps(visual_payload, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha1(raw.encode("utf-8")).hexdigest()[:10]
+
+
+def is_default_motion_style(style):
+    """Return True if the visual tokens match the exact default Royal Navy & Brushed Gold brand kit."""
+    if not isinstance(style, dict) or not style:
+        return True
+    return motion_style_signature(style) == motion_style_signature(get_default_motion_style())
 
 
 def get_default_content_tiers():
@@ -241,11 +614,17 @@ def load_config():
                 saved = json.load(f)
             merged = {**DEFAULT_CONFIG, **saved}
             merged["content_tiers"] = normalize_content_tiers(merged.get("content_tiers"))
+            merged["motion_style"] = normalize_motion_style(merged.get("motion_style"))
+            merged["motion_template_rules"] = normalize_motion_template_rules(merged.get("motion_template_rules"))
+            merged["motion_custom_presets"] = normalize_custom_motion_presets(merged.get("motion_custom_presets"))
             return merged
         except (json.JSONDecodeError, IOError):
             pass
     cfg = copy.deepcopy(DEFAULT_CONFIG)
     cfg["content_tiers"] = get_default_content_tiers()
+    cfg["motion_style"] = get_default_motion_style()
+    cfg["motion_template_rules"] = {}
+    cfg["motion_custom_presets"] = []
     return cfg
 
 

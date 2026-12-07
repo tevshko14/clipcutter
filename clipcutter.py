@@ -115,7 +115,11 @@ import webview
 from cc_config import (
     APP_DIR, DB_PATH, CONFIG_PATH, SESSIONS_DIR, OUTPUT_DIR,
     SUPPORTED_VIDEO_EXTS, DEFAULT_CONFIG,
+    MOTION_FONT_PAIRINGS, MOTION_SPRING_PRESETS,
     load_config, save_config, get_default_content_tiers, normalize_content_tiers,
+    get_default_motion_style, normalize_motion_style,
+    normalize_motion_template_rules, normalize_custom_motion_presets,
+    list_all_motion_presets, resolve_motion_style,
 )
 from cc_db import (
     get_db, with_db, init_db, row_to_dict, rows_to_list,
@@ -800,6 +804,8 @@ def api_get_config():
     config = load_config()
     config.pop("api_key", None)  # legacy key may linger in old config files
     config["default_content_tiers"] = get_default_content_tiers()
+    config["default_motion_style"] = get_default_motion_style()
+    config["motion_presets"] = list_all_motion_presets(config)
     return jsonify(config)
 
 @app.route("/api/config", methods=["PUT"])
@@ -878,10 +884,71 @@ def api_update_config():
             config[tl_field] = (data[tl_field] or "").strip()
     if "content_tiers" in data:
         config["content_tiers"] = normalize_content_tiers(data["content_tiers"])
+    if "motion_style" in data:
+        config["motion_style"] = normalize_motion_style(data["motion_style"])
+    if "motion_template_rules" in data:
+        config["motion_template_rules"] = normalize_motion_template_rules(data["motion_template_rules"])
+    if "motion_custom_presets" in data:
+        config["motion_custom_presets"] = normalize_custom_motion_presets(data["motion_custom_presets"])
     save_config(config)
     resp_cfg = dict(config)
     resp_cfg["default_content_tiers"] = get_default_content_tiers()
+    resp_cfg["default_motion_style"] = get_default_motion_style()
+    resp_cfg["motion_presets"] = list_all_motion_presets(config)
     return jsonify({"ok": True, "config": resp_cfg})
+
+
+@app.route("/api/motion/studio", methods=["GET"])
+def api_motion_studio_get():
+    """Return full Motion Graphic Studio catalog, active style tokens, presets, and template governance rules."""
+    cfg = load_config()
+    rules = normalize_motion_template_rules(cfg.get("motion_template_rules"))
+    style = normalize_motion_style(cfg.get("motion_style"))
+    return jsonify({
+        "ok": True,
+        "categories": mot.TEMPLATE_CATEGORIES,
+        "templates": mot.get_template_catalog(rules),
+        "style": style,
+        "default_style": get_default_motion_style(),
+        "template_rules": rules,
+        "presets": list_all_motion_presets(cfg),
+        "custom_presets": normalize_custom_motion_presets(cfg.get("motion_custom_presets")),
+        "font_pairings": MOTION_FONT_PAIRINGS,
+        "spring_presets": MOTION_SPRING_PRESETS,
+        "engine_ready": mot.find_motion_engine_dir() is not None,
+    })
+
+
+@app.route("/api/motion/studio", methods=["PUT"])
+def api_motion_studio_put():
+    """Persist Motion Graphic Studio style tokens, custom presets, and template governance rules."""
+    data = request.json or {}
+    cfg = load_config()
+    if data.get("reset_defaults"):
+        cfg["motion_style"] = get_default_motion_style()
+        if data.get("reset_rules"):
+            cfg["motion_template_rules"] = {}
+    else:
+        if "style" in data:
+            cfg["motion_style"] = normalize_motion_style(data["style"])
+        if "template_rules" in data:
+            cfg["motion_template_rules"] = normalize_motion_template_rules(data["template_rules"])
+        if "custom_presets" in data:
+            cfg["motion_custom_presets"] = normalize_custom_motion_presets(data["custom_presets"])
+    save_config(cfg)
+    rules = cfg["motion_template_rules"]
+    return jsonify({
+        "ok": True,
+        "categories": mot.TEMPLATE_CATEGORIES,
+        "templates": mot.get_template_catalog(rules),
+        "style": cfg["motion_style"],
+        "default_style": get_default_motion_style(),
+        "template_rules": rules,
+        "presets": list_all_motion_presets(cfg),
+        "custom_presets": cfg["motion_custom_presets"],
+        "font_pairings": MOTION_FONT_PAIRINGS,
+        "spring_presets": MOTION_SPRING_PRESETS,
+    })
 
 
 @app.route("/api/clipboard", methods=["POST"])
@@ -2738,6 +2805,7 @@ def _load_job_motion(job: dict, visuals_data=None) -> dict:
         "density": cfg.get("motion_density") or "high",
         "music_mode": cfg.get("motion_music_mode") or "off",
         "music_track": cfg.get("motion_music_track") or "01_Royal_Ambient_Piano.wav",
+        "style_preset": "",
         "director_used": "",
         "phase3_modes": {},
     }
@@ -2757,19 +2825,28 @@ def _load_job_motion(job: dict, visuals_data=None) -> dict:
     p3_items, p3_modes = mot.classify_phase3_placements(placements, motion.get("phase3_modes"))
     motion["phase3_modes"] = p3_modes
     motion["phase3_items"] = p3_items
+    effective_style = resolve_motion_style(cfg, motion.get("style_preset") or "")
+    motion["style_presets"] = [
+        {"id": p["id"], "name": p["name"], "tagline": p.get("tagline", ""), "builtin": bool(p.get("builtin", True))}
+        for p in list_all_motion_presets(cfg)
+    ]
+    motion["channel_default_preset_id"] = (cfg.get("motion_style") or {}).get("preset_id") or "royal_navy_gold"
     # Reconcile cue statuses with completed files on disk whenever no worker is actively rendering
     # (recovers clips finished right before an app close/crash, cleans *.rendering.* temp files, clears stuck badges).
     jid = job.get("id") or ""
     is_running = bool((_motion_render_state.get(jid) or {}).get("running"))
     if jid and not is_running and (motion.get("cues") or []):
         out_dir = ROUGHCUT_CACHE_DIR / jid / "motion"
-        mot.reconcile_motion_cues_with_disk(motion["cues"], out_dir, is_running=False, verify_probe=False)
+        mot.reconcile_motion_cues_with_disk(
+            motion["cues"], out_dir, is_running=False, verify_probe=False, motion_style=effective_style
+        )
     return motion
 
 
 def _save_job_motion(job_id: str, motion: dict) -> None:
-    """Persist motion_json (omitting transient UI-computed phase3_items list)."""
-    to_save = {k: v for k, v in motion.items() if k != "phase3_items"}
+    """Persist motion_json (omitting transient UI-computed fields)."""
+    transient = {"phase3_items", "style_presets", "channel_default_preset_id"}
+    to_save = {k: v for k, v in motion.items() if k not in transient}
     _roughcut_update(job_id, motion_json=json.dumps(to_save))
 
 
@@ -2807,12 +2884,15 @@ def api_motion_prompt(job_id):
     motion = _load_job_motion(job, visuals_data)
     density = (data.get("density") or motion.get("density") or "high").strip().lower()
     units = analysis.get("units", [])
+    cfg = load_config()
     hybrid = mot.build_hybrid_context(visuals_data.get("placements") or [], motion["phase3_modes"], units)
     prompt = mot.build_director_prompt(
         units,
         density=density,
         reserved_windows=hybrid["reserved_windows"],
         upgrade_briefs=hybrid["upgrade_briefs"],
+        template_rules=cfg.get("motion_template_rules"),
+        default_duration_sec=(cfg.get("motion_style") or {}).get("default_duration_sec"),
     )
     if not prompt:
         return jsonify({"error": "No kept speech found in transcript yet."}), 400
@@ -2851,12 +2931,14 @@ def api_motion_generate(job_id):
             ai_cues = existing_ai
             director_used = motion.get("director_used") or "phase3-gold-frame"
         elif pasted_json:
+            cfg = load_config()
             ai_cues = mot.parse_pasted_cue_plan(
                 pasted_json,
                 units,
                 max_duration=max_dur,
                 reserved_windows=hybrid["reserved_windows"],
                 video_filename=job.get("video_filename") or "",
+                template_rules=cfg.get("motion_template_rules"),
             )
             director_used = "pasted-json"
         else:
@@ -2882,6 +2964,8 @@ def api_motion_generate(job_id):
                 reserved_windows=hybrid["reserved_windows"],
                 upgrade_briefs=hybrid["upgrade_briefs"],
                 video_filename=job.get("video_filename") or "",
+                template_rules=cfg.get("motion_template_rules"),
+                default_duration_sec=(cfg.get("motion_style") or {}).get("default_duration_sec"),
             )
     except Exception as e:
         log.error("Motion cue generation failed for %s: %s", job_id, e)
@@ -2927,6 +3011,16 @@ def api_motion_update(job_id):
         motion["music_mode"] = data["music_mode"]
     if "music_track" in data and isinstance(data["music_track"], str):
         motion["music_track"] = data["music_track"].strip()
+    if "style_preset" in data and isinstance(data["style_preset"], str):
+        new_sp = data["style_preset"].strip().lower()
+        if new_sp != (motion.get("style_preset") or ""):
+            motion["style_preset"] = "" if new_sp in ("", "default") else new_sp
+            cfg_now = load_config()
+            eff_style = resolve_motion_style(cfg_now, motion["style_preset"])
+            out_dir_now = ROUGHCUT_CACHE_DIR / job_id / "motion"
+            mot.reconcile_motion_cues_with_disk(
+                cues, out_dir_now, is_running=False, verify_probe=False, motion_style=eff_style
+            )
 
     action = (data.get("action") or "").strip().lower()
     cue_id = (data.get("cue_id") or "").strip()
@@ -3310,6 +3404,7 @@ def _motion_render_worker(job_id: str, only_cue_ids=None):
         motion = _load_job_motion(job)
         cues = list(motion.get("cues") or [])
         out_dir = ROUGHCUT_CACHE_DIR / job_id / "motion"
+        effective_style = resolve_motion_style(load_config(), motion.get("style_preset") or "")
 
         def _cb(done_n: int, total_n: int, msg: str):
             if cancel_ev and cancel_ev.is_set():
@@ -3347,6 +3442,7 @@ def _motion_render_worker(job_id: str, only_cue_ids=None):
             cancel_event=cancel_ev,
             active_proc_cb=_set_active_proc,
             only_cue_ids=only_cue_ids,
+            motion_style=effective_style,
         )
         _save_progress(rendered)
         enabled_all = [c for c in rendered if c.get("enabled")]

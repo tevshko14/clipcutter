@@ -33,94 +33,32 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Callable, Optional
 
-from cc_config import APP_DIR
+from cc_config import (
+    APP_DIR,
+    is_default_motion_style,
+    motion_style_signature,
+    normalize_motion_style,
+)
 from cc_log import log
+from cc_motion_registry import (
+    DEFAULT_SPECIALTY_CAPS,
+    OVERLAY_TEMPLATES,
+    TEMPLATE_BY_ID,
+    TEMPLATE_CATEGORIES,
+    TEMPLATE_LABELS,
+    TEMPLATE_REGISTRY,
+    VALID_TEMPLATES,
+    build_prompt_template_catalog,
+    get_disabled_templates,
+    get_effective_template_caps,
+    get_template_catalog,
+)
 
 MOTION_AUDIO_DIR = APP_DIR / "motion_audio"
 MOTION_MUSIC_DIR = MOTION_AUDIO_DIR / "music"
 MOTION_ASSETS_DIR = APP_DIR / "motion_assets"
 
 MOTION_EXTEND_HANDLE_SEC = 10.0
-
-OVERLAY_TEMPLATES = {
-    "checklist_overlay",
-    "drawdown_overlay",
-    "lower_third_stat",
-    "pip_stat_frame",
-    "pip_chart_frame",
-    "pip_bullets_frame",
-    "pip_versus_frame",
-    "risk_alert_overlay",
-    "ticker_bug_overlay",
-}
-
-VALID_TEMPLATES = {
-    "stat_hero",
-    "checklist_overlay",
-    "news_callout",
-    "quote_highlight",
-    "catalyst_chart",
-    "time_rewind",
-    "drawdown_overlay",
-    "price_vs_fundamentals",
-    "agenda_roadmap",
-    "metric_compare",
-    "media_showcase",
-    "stock_price_trace",
-    "lower_third_stat",
-    "revenue_bars",
-    "timeline_milestones",
-    "verdict_gauge",
-    "pip_stat_frame",
-    "pip_chart_frame",
-    "pip_bullets_frame",
-    "bull_bear_matrix",
-    "valuation_ladder",
-    "waterfall_bridge",
-    "scenario_projector",
-    "ecosystem_flywheel",
-    "chapter_bumper",
-    "earnings_scorecard",
-    "portfolio_allocation",
-    "exec_quote_card",
-    "pip_versus_frame",
-    "risk_alert_overlay",
-    "ticker_bug_overlay",
-}
-
-TEMPLATE_LABELS = {
-    "stat_hero": "Big Stat & Report Stack",
-    "checklist_overlay": "Floating Checklist (Overlay)",
-    "news_callout": "News Headline Pop-Out",
-    "quote_highlight": "Document Quote Highlighter",
-    "catalyst_chart": "Real Stock Chart + Catalysts",
-    "time_rewind": "Time Rewind + Entry Price",
-    "drawdown_overlay": "Drawdown / Trend Mini-Chart (Overlay)",
-    "price_vs_fundamentals": "Price vs. Fundamentals Gap",
-    "agenda_roadmap": "3-Part Video Roadmap",
-    "metric_compare": "Side-by-Side Comparison",
-    "media_showcase": "Royal Gold Exhibit (Phase 3 Screenshot)",
-    "stock_price_trace": "Live Stock Price Trace (Yahoo Finance)",
-    "lower_third_stat": "Lower-Third Metric Ribbon (Overlay)",
-    "revenue_bars": "Animated Financial Bar Chart",
-    "timeline_milestones": "Catalyst & Event Timeline",
-    "verdict_gauge": "Conviction / Risk-Reward Gauge",
-    "pip_stat_frame": "Talking-Head Window + Hero Stat (PiP)",
-    "pip_chart_frame": "Talking-Head Window + Live Chart (PiP)",
-    "pip_bullets_frame": "Talking-Head Window + Thesis Cards (PiP)",
-    "bull_bear_matrix": "Bull vs. Bear Split Scorecard",
-    "valuation_ladder": "Peer Valuation Comps Table",
-    "waterfall_bridge": "Cash / CapEx Waterfall Bridge",
-    "scenario_projector": "Bear / Base / Bull Scenario Cards",
-    "ecosystem_flywheel": "Supply Chain / Business Flywheel",
-    "chapter_bumper": "Kinetic Chapter Divider",
-    "earnings_scorecard": "Beat / Miss Earnings Report Card",
-    "portfolio_allocation": "Portfolio Allocation Ring",
-    "exec_quote_card": "Executive / Analyst Soundbite",
-    "pip_versus_frame": "Talking-Head Window + Versus Panel (PiP)",
-    "risk_alert_overlay": "Risk / Catalyst Alert Banner (Overlay)",
-    "ticker_bug_overlay": "Corner Ticker / Position Pill (Overlay)",
-}
 
 PHASE3_VALID_MODES = ("frame_gold", "upgrade_motion", "keep_raw", "skip")
 
@@ -786,6 +724,8 @@ def build_director_prompt(
     reserved_windows: Optional[list[dict]] = None,
     upgrade_briefs: Optional[list[dict]] = None,
     is_body_chunk: bool = False,
+    template_rules: Optional[dict] = None,
+    default_duration_sec: Optional[float] = None,
 ) -> str:
     """Build the AI Visual Director prompt from final kept units + exact source timestamps."""
     kept = [u for u in (units or []) if u.get("keep")]
@@ -862,9 +802,13 @@ def build_director_prompt(
             + "\n"
         )
 
+    template_catalog_block = build_prompt_template_catalog(template_rules)
+    dur_lo = round(max(3.5, (float(default_duration_sec) - 1.5) if default_duration_sec else 5.5), 1)
+    dur_hi = round(min(13.0, (float(default_duration_sec) + 2.5) if default_duration_sec else 9.5), 1)
+
     return f"""You are the Lead Motion Graphics Director for "Fundamentals of Investing" (an elevated, institutional tech & AI stock investing YouTube channel hosted by Tevis).
 
-Your job: Read the exact kept spoken transcript below (with source timestamps in seconds) and output a JSON array of animated motion graphics cues to be rendered locally in Tevis's Royal Navy (#050B2F) & Brushed Gold (#E3AD5B) brand kit and placed on Track V3 in DaVinci Resolve.
+Your job: Read the exact kept spoken transcript below (with source timestamps in seconds) and output a JSON array of animated motion graphics cues to be rendered locally in Tevis's Motion Studio brand kit and placed on Track V3 in DaVinci Resolve.
 
 PACING TARGET:
 {target_desc}
@@ -873,75 +817,16 @@ STRICT CREATIVE RULES:
 1. Pull EVERY graphic directly from what Tevis actually says — exact tickers, exact dollar amounts, percentages, dates, quotes, and business catalysts. Never invent fake numbers.
 2. MANDATORY STOCK PRICE CHART RULE: Whenever this video discusses a publicly traded stock/company (e.g. NVDA, NBIS, MU, SMCI, SOFI, PLTR, GOOGL, TSLA, AAPL, MSFT, META, AMZN, AMD, etc.), you MUST include at least ONE `"stock_price_trace"` cue for the primary stock ticker! Choose `"timeframe"` (`"1M"`, `"3M"`, `"6M"`, `"YTD"`, `"1Y"`, or `"5Y"`) matching the discussion context (default `"1Y"`). ClipCutter automatically fetches real Yahoo Finance price history + the company logo.
 3. NEVER use the same template twice in a row. Actively mix full-screen graphics with Talking-Head Window frames (`pip_stat_frame`, `pip_chart_frame`, `pip_bullets_frame` — where Tevis talks live inside a sleek gold-framed window surrounded by animated charts/stats/bullets!) and lightweight transparent overlays (`lower_third_stat`, `checklist_overlay`, `drawdown_overlay`) so Tevis stays connected on camera while keeping high visual momentum.
-4. Keep durations comfortable and readable (5.5s to 9.5s each — give viewers time to absorb charts, stats, and bullet cards!) and NEVER overlap two cues (leave at least 1.0s gap between `end_sec` of one cue and `start_sec` of the next).
+4. Keep durations comfortable and readable ({dur_lo}s to {dur_hi}s each — give viewers time to absorb charts, stats, and bullet cards!) and NEVER overlap two cues (leave at least 1.0s gap between `end_sec` of one cue and `start_sec` of the next).
 5. Do NOT place a graphic over the "without further ado / let's get into the news" transition (Tevis's animated Title Card automatically sits there).
 6. Use exact `start_sec` and `end_sec` matching the timestamps in brackets `[start - end]` below.
 
 AVAILABLE TEMPLATES & EXACT `props` SCHEMA:
-1. "stock_price_trace" (MANDATORY >=1x on every stock video! Full-screen live Yahoo Finance animated price curve + company logo + rolling price & % performance counter — BEST when introducing the stock or discussing its 1M/3M/6M/YTD/1Y/5Y chart & performance):
-   props: {{"ticker": "NVDA", "companyName": "NVIDIA Corporation", "timeframe": "1Y"}}
-2. "lower_third_stat" (TRANSPARENT bottom-right Royal Navy & Gold metric ribbon over Tevis's talking head — BEST high-frequency graphic whenever Tevis drops a quick stat, guidance figure, margin, valuation multiple, or key fact without cutting away from camera):
-   props: {{"kicker": "DATA CENTER GROWTH", "ticker": "NVDA", "headline": "$35.1B Quarterly Revenue", "badge": "+94% YoY", "subline": "Beat consensus by $2.1B", "sentiment": "gold|bullish|bearish"}}
-3. "revenue_bars" (Full-screen animated 3-6 bar financial chart — BEST whenever Tevis cites multi-quarter or multi-year revenue, EPS, CapEx, margins, or growth progression):
-   props: {{"pill": "FINANCIAL GROWTH", "title": "Quarterly Revenue Ramp", "subtitle": "5 consecutive quarters of expansion", "badgeText": "+94% YoY", "positive": true, "bars": [{{"label": "Q1 '25", "value": 26.0, "display": "$26.0B"}}, {{"label": "Q2 '25", "value": 30.0, "display": "$30.0B"}}, {{"label": "Q3 '25", "value": 35.1, "display": "$35.1B", "highlight": true}}]}}
-4. "timeline_milestones" (Full-screen 3-4 node glowing horizontal catalyst timeline — BEST when explaining chronological events, earnings/audit sequences, product roadmaps, or regulatory dates):
-   props: {{"pill": "CATALYST TIMELINE", "title": "Key Milestones Sequence", "events": [{{"date": "Q3 2025", "title": "Short event title", "subtitle": "Brief 4-6 word context", "sentiment": "bearish|gold|bullish"}}]}}
-5. "verdict_gauge" (Full-screen animated 180-degree semicircle conviction/risk-reward needle meter — BEST for Tevis's final verdict, valuation judgment, or risk/reward takeaway):
-   props: {{"pill": "CONVICTION CHECK", "ticker": "NVDA", "title": "Risk / Reward Assessment", "score": 78, "verdict": "HIGH CONVICTION", "leftLabel": "BEARISH", "midLabel": "NEUTRAL", "rightLabel": "BULLISH", "reasons": ["Reason 1", "Reason 2", "Reason 3"]}}
-6. "catalyst_chart" (Full-screen real Yahoo Finance stock chart + 2-4 stacked catalyst cards — BEST whenever discussing a stock's price + multiple catalysts/deals):
-   props: {{"ticker": "NBIS", "companyName": "Nebius Group", "headline": "Short 5-7 word headline", "priceBadge": "$80 / sh", "pinLabel": "Sept 2025 Level", "rightKicker": "KEY CATALYSTS", "rightTitle": "Same Price. Bigger Business.", "catalysts": [{{"title": "Meta Agreement", "subtitle": "Hyperscaler cloud deal", "tag": "NEW DEAL", "delaySec": 0.9}}]}}
-7. "time_rewind" (Full-screen animated calendar rewind + stock entry ticket — BEST for "go back in time / remember when X traded at $Y"):
-   props: {{"pill": "Rewind · Sept 2025", "targetDate": "SEP 2025", "ticker": "NBIS", "companyName": "Nebius Group", "priceText": "$80", "subLabel": "per share"}}
-8. "stat_hero" (Full-screen 3D fanned report deck + big rolling number — BEST for a dramatic headline number: pages, $ millions/billions, %, years):
-   props: {{"pill": "Short top pill", "docHeader": "Report / Company", "docTitle": "SHORT TITLE", "docSub": "Date / Context", "prefix": "$", "statNumber": 550, "suffix": "M", "statUnit": "Potential Selling", "sentiment": "gold|bullish|bearish"}}
-9. "checklist_overlay" (TRANSPARENT floating glass card beside Tevis's face — BEST for 2-4 pros/cons, bull/bear points, or quick takeaways):
-   props: {{"pill": "KEY TAKEAWAYS", "items": [{{"text": "Short crisp point (<=6 words)", "positive": true, "delaySec": 0.35}}, {{"text": "Risk or counterpoint", "positive": false, "delaySec": 1.6}}]}}
-10. "drawdown_overlay" (TRANSPARENT floating red drawdown or green breakout mini-chart beside Tevis's face — BEST for volatility/pullback/rally commentary):
-    props: {{"pill": "MARKET DRAWDOWN", "leftLabel": "Short label", "badgeText": "Short takeaway", "bullish": false}}
-11. "news_callout" (Full-screen news/research headline with magnified glowing highlight strip — BEST when citing a specific news event, headline, or percentage move):
-    props: {{"sourcePill": "Market News · Date", "sectionLabel": "MARKETS", "headline": "Full punchy headline", "highlight": "exact 3-5 word phrase to magnify", "snippet": "1-sentence context", "sentiment": "gold|bullish|bearish"}}
-12. "quote_highlight" (Full-screen crisp white document card with animated gold highlighter sweep — BEST for a notable thesis statement, letter excerpt, or CEO quote):
-    props: {{"pill": "KEY INSIGHT", "source": "Source / Context", "beforeText": "Short lead-in context", "highlightText": "Exact punchy sentence to highlight", "afterText": ""}}
-13. "price_vs_fundamentals" (Full-screen divergence chart showing flat/down price vs rising fundamentals — BEST when contrasting valuation disconnect / margin of safety / mispricing):
-    props: {{"pill": "Conviction Check", "title": "Why Drawdowns Create Mispricing", "subtitle": "Business growth vs. stock price", "topSeries": "Business Fundamentals", "bottomSeries": "Stock Price", "gapTitle": "THE DISCOUNT GAP", "gapSub": "Bigger business, same price"}}
-14. "agenda_roadmap" (Full-screen 3-part "In this video" roadmap — BEST once in the intro hook when Tevis previews 3 things he'll cover):
-    props: {{"heading": "In this video", "items": [{{"title": "Point 1", "subtitle": "Short sub", "delaySec": 0.2}}, {{"title": "Point 2", "subtitle": "Short sub", "delaySec": 1.2}}, {{"title": "Point 3", "subtitle": "Short sub", "delaySec": 2.2}}]}}
-15. "metric_compare" (Full-screen 2-column institutional comparison card — BEST for Then vs Now, Bull vs Bear, Company A vs Company B):
-    props: {{"pill": "COMPARISON", "leftTitle": "Then", "leftValue": "$10B", "leftBullets": ["Point 1", "Point 2"], "rightTitle": "Today", "rightValue": "$45B", "rightBullets": ["Upgrade 1", "Upgrade 2"]}}
-16. "pip_stat_frame" (TALKING-HEAD WINDOW FRAME — Tevis talks live inside a framed cutout window on the right while Royal Navy & Gold animated Hero Stat + 2-3 supporting metric rows animate around him — BEST when Tevis is passionately breaking down a headline metric/valuation while staying on camera!):
-    props: {{"ticker": "NVDA", "kicker": "DATA CENTER MARGIN", "title": "Industry-Leading Profitability", "heroValue": "75.2%", "heroLabel": "Gross Margin (Q3)", "badge": "+410 bps YoY", "sentiment": "bullish|gold|bearish", "metrics": [{{"label": "Operating Margin", "value": "62.4%"}}, {{"label": "Free Cash Flow", "value": "$16.8B", "highlight": true}}, {{"label": "Data Center Share", "value": "88%"}}], "footerNote": "Source: Q3 FY26 Filing"}}
-17. "pip_chart_frame" (TALKING-HEAD WINDOW FRAME — Tevis talks live inside a framed cutout window on the right while a live Yahoo Finance animated stock price trace + logo + % performance animates around him — BEST when discussing a stock's price action without cutting away from Tevis!):
-    props: {{"ticker": "NBIS", "companyName": "Nebius Group", "timeframe": "1Y", "headline": "Repricing on Hyperscaler Deals", "badge": "LIVE CHART", "callout": "Backlog grew 3x while stock pulled back"}}
-18. "pip_bullets_frame" (TALKING-HEAD WINDOW FRAME — Tevis talks live inside a framed cutout window on the right while 3-4 staggered animated thesis/catalyst takeaway cards light up around him — BEST when Tevis explains 3 reasons, bull/bear points, or thesis pillars while staying on camera!):
-    props: {{"ticker": "SOFI", "kicker": "CORE THESIS", "title": "Why The Market Is Mispricing This", "verdictBadge": "3 KEY DRIVERS", "items": [{{"title": "Member Growth", "subtitle": "Up 35% YoY to 10.1M members", "tag": "SCALE"}}, {{"title": "Fee-Based Mix", "subtitle": "Capital-light revenue surging", "tag": "MARGIN"}}, {{"title": "Tech Platform", "subtitle": "Galileo + Technisys moat", "tag": "MOAT"}}], "footerNote": "Fundamentals of Investing"}}
-19. "bull_bear_matrix" (SPECIALTY — USE ONLY WHEN Tevis explicitly weighs both upside Bull arguments and downside Bear risks; max 1 per video! Full-screen 2-column Emerald Bull vs. Crimson Bear scorecard):
-    props: {{"kicker": "THESIS TRADEOFF", "ticker": "NBIS", "title": "Bull Case vs. Bear Case", "bullPoints": ["Point 1", "Point 2", "Point 3"], "bearPoints": ["Risk 1", "Risk 2", "Risk 3"], "verdictNote": "Short 1-line bottom line"}}
-20. "valuation_ladder" (SPECIALTY — USE ONLY WHEN Tevis compares valuation multiples or margins across 3-5 peer companies):
-    props: {{"kicker": "PEER COMPS", "title": "AI Cloud Valuation Comparison", "columns": ["Fwd P/E", "EV/Sales", "Growth", "Margin"], "rows": [{{"ticker": "NBIS", "name": "Nebius", "values": ["18x", "6.2x", "+140%", "58%"], "highlight": true}}, {{"ticker": "CRWV", "name": "CoreWeave", "values": ["24x", "8.9x", "+115%", "54%"], "highlight": false}}], "footerNote": "Forward consensus estimates"}}
-21. "waterfall_bridge" (SPECIALTY — USE ONLY WHEN Tevis breaks down how a big dollar figure splits into components like CapEx funding, cash flow bridge, or revenue-to-FCF math):
-    props: {{"kicker": "FUNDING BRIDGE", "ticker": "NBIS", "title": "How $45B CapEx Gets Funded", "unit": "$B", "steps": [{{"label": "Total CapEx", "value": 45, "display": "$45B", "kind": "start"}}, {{"label": "Prepayments", "value": -14, "display": "-$14B", "kind": "sub"}}, {{"label": "Debt", "value": -18, "display": "-$18B", "kind": "sub"}}, {{"label": "Net Gap", "value": 13, "display": "$13B", "kind": "total"}}], "summaryNote": "Only $13B requires new capital"}}
-22. "scenario_projector" (SPECIALTY — USE ONLY WHEN Tevis lays out Bear / Base / Bull future price targets, market caps, or multi-year CAGR projections; max 1 per video):
-    props: {{"kicker": "VALUATION SCENARIOS", "ticker": "NBIS", "title": "2028 Price & Return Scenarios", "horizon": "2028 TARGET", "currentPrice": "$38", "scenarios": [{{"tier": "BEAR CASE", "target": "$32", "upside": "-16%", "assumption": "Slower buildout"}}, {{"tier": "BASE CASE", "target": "$74", "upside": "+95% (25% CAGR)", "assumption": "Contracted backlog ramps", "highlight": true}}, {{"tier": "BULL CASE", "target": "$118", "upside": "+210% (45% CAGR)", "assumption": "Full capacity + re-rating"}}]}}
-23. "ecosystem_flywheel" (SPECIALTY — USE ONLY WHEN Tevis explains a 3-4 step supply chain, value chain, or compounding business moat):
-    props: {{"kicker": "BUSINESS MOAT", "title": "How The AI Stack Compounds", "nodes": [{{"step": "01", "title": "GPU Clusters", "subtitle": "Next-gen Blackwell racks", "metric": "1GW+"}}, {{"step": "02", "title": "AI Cloud", "subtitle": "Managed inference stack", "metric": "Higher Margin"}}, {{"step": "03", "title": "Enterprise Lock-In", "subtitle": "Multi-year contracts", "metric": "$20B Backlog"}}], "cycleNote": "Scale lowers unit cost and deepens retention"}}
-24. "chapter_bumper" (SPECIALTY — USE ONLY on major topic/chapter transitions in body segments, max 2-3 per video, ~3.5s duration):
-    props: {{"partNumber": "PART 02", "title": "The $45B Funding Catch", "subtitle": "Breaking down debt, prepayments, and dilution risk", "ticker": "NBIS"}}
-25. "earnings_scorecard" (SPECIALTY — USE ONLY WHEN Tevis reads actual quarterly Revenue/EPS/Guidance Beat or Miss numbers):
-    props: {{"kicker": "EARNINGS REPORT", "ticker": "NVDA", "quarter": "Q3 FY26", "metrics": [{{"label": "Revenue", "actual": "$35.1B", "estimate": "$33.2B", "delta": "+5.7%", "status": "beat"}}, {{"label": "EPS", "actual": "$0.81", "estimate": "$0.75", "delta": "+8.0%", "status": "beat"}}, {{"label": "Guidance", "actual": "$37.5B", "estimate": "$37.0B", "delta": "RAISED", "status": "raised"}}], "headlineNote": "Clean beat and raise across every segment"}}
-26. "portfolio_allocation" (SPECIALTY — USE ONLY WHEN Tevis discusses his personal portfolio weights, position sizing, or Buy/Sell/Trim actions):
-    props: {{"kicker": "MY PORTFOLIO", "title": "AI & Fintech Position Sizing", "actionBadge": "BOUGHT $25K", "actionTone": "bullish|bearish|gold", "centerLabel": "CORE BOOK", "centerValue": "4 Themes", "slices": [{{"label": "AI Infra", "weight": 38, "note": "NVDA · NBIS"}}, {{"label": "Fintech", "weight": 26, "note": "SOFI"}}, {{"label": "Cash", "weight": 16, "note": "Dry powder"}}]}}
-27. "exec_quote_card" (SPECIALTY — USE ONLY WHEN quoting a named CEO, CFO, or Wall Street analyst from an interview, fireside chat, or earnings call):
-    props: {{"kicker": "CEO SOUNDBITE", "speaker": "Arkady Volozh", "role": "CEO, Nebius Group", "source": "UBS Fireside Chat", "ticker": "NBIS", "quote": "Exact or faithful concise quote here.", "highlightPhrase": "key 4-7 words to highlight"}}
-28. "pip_versus_frame" (TALKING-HEAD WINDOW FRAME — Tevis stays live on camera in the right cutout window while a crisp Bull-vs-Bear or A-vs-B comparison animates on the left — BEST for keeping Tevis visible while debating two sides):
-    props: {{"kicker": "HEAD-TO-HEAD", "ticker": "NBIS", "title": "Growth vs. Execution Risk", "leftLabel": "STRENGTH", "rightLabel": "RISK", "rows": [{{"metric": "Demand", "leftVal": "Sold Out", "rightVal": "Power Grid", "winner": "left"}}, {{"metric": "Payback", "leftVal": "19 Months", "rightVal": "Upfront CapEx", "winner": "left"}}], "footerNote": "Fundamentals of Investing"}}
-29. "risk_alert_overlay" (TRANSPARENT lower-left alert banner over Tevis's talking head — BEST when dropping a hidden risk, red flag, regulatory threat, or urgent catalyst date without cutting away from camera):
-    props: {{"kicker": "HIDDEN RISK", "ticker": "NBIS", "headline": "2027 Power Delivery Bottleneck", "detail": "Some contracted megawatts won't book revenue until 2028", "severity": "bearish|gold|bullish"}}
-30. "ticker_bug_overlay" (TRANSPARENT top-left broadcast glass ticker pill over Tevis's talking head — BEST for lightweight stock/position callouts while Tevis keeps talking on camera):
-    props: {{"ticker": "NBIS", "price": "$38.40", "change": "+6.2%", "sublabel": "TIER 1 WATCHLIST", "sentiment": "bullish|bearish|gold"}}
+{template_catalog_block}
 
 VISUAL PACING & STRICT TRIGGER RULES:
 - Actively alternate Full-Screen Data Cards, Talking-Head PiP Windows (`pip_*`), and Lightweight Transparent Overlays (`lower_third_stat`, `risk_alert_overlay`, `ticker_bug_overlay`, `checklist_overlay`) so Tevis stays visually present and never shows 3 heavy full-screen cards back-to-back.
-- NEVER force a specialty template (`earnings_scorecard`, `portfolio_allocation`, `valuation_ladder`, `waterfall_bridge`, `scenario_projector`) unless those exact facts actually appear in the spoken transcript!
+- NEVER force a specialty template (`earnings_scorecard`, `portfolio_allocation`, `valuation_ladder`, `waterfall_bridge`, `scenario_projector`, `geo_map_story`) unless those exact facts actually appear in the spoken transcript!
 
 OPTIONAL USER-SUPPLIED EXHIBIT & QUOTE OPPORTUNITIES (BONUS — OFF BY DEFAULT):
 - In addition to your active motion cues, flag 1-2 high-impact OPTIONAL moments in this segment where Tevis could drop a dark-mode **Fiscal.ai chart screenshot** (stock price/drawdown, EV/Sales, P/E multiple, revenue/margin/FCF chart) OR paste a verbatim **leadership earnings-call quote** to wrap inside our Royal Navy & Brushed Gold frame before exporting to DaVinci Resolve:
@@ -953,10 +838,10 @@ OUTPUT FORMAT:
 Return ONLY valid JSON (no markdown fences, no commentary) as an array of cue objects:
 [
   {{
-    "template": "time_rewind",
-    "label": "Rewind to Sept 2025 · NBIS $80",
+    "template": "stat_hero",
+    "label": "NBIS $45B AI Infrastructure Backlog",
     "start_sec": 1.24,
-    "end_sec": 5.30,
+    "end_sec": 7.30,
     "props": {{ ... }}
   }}
 ]
@@ -1134,10 +1019,12 @@ def normalize_and_enrich_cues(
     units: list[dict],
     max_duration: float = 0.0,
     reserved_windows: Optional[list[dict]] = None,
+    template_rules: Optional[dict] = None,
 ) -> list[dict]:
     """Validate AI-generated cues, prevent overlaps (including reserved Phase 3/Title Card windows), and fetch Yahoo Finance prices."""
     kept = [u for u in (units or []) if u.get("keep")]
     vid_dur = max_duration or (float(kept[-1]["end"]) if kept else 600.0)
+    disabled_templates = get_disabled_templates(template_rules)
 
     cleaned = []
     optional_slots: list[dict] = []
@@ -1159,6 +1046,8 @@ def normalize_and_enrich_cues(
         elif opt_slot == "exec_quote":
             tpl = "exec_quote_card"
         if tpl not in VALID_TEMPLATES or (tpl == "media_showcase" and not opt_slot):
+            continue
+        if not opt_slot and tpl in disabled_templates:
             continue
         try:
             s = max(0.0, float(item.get("start_sec", 0.0)))
@@ -1308,16 +1197,8 @@ def normalize_and_enrich_cues(
                 continue
         else:
             non_overlapping.append(c)
-    # Enforce sensible per-video caps on specialty templates so visual variety stays disciplined
-    _SPECIALTY_CAPS = {
-        "agenda_roadmap": 1,
-        "bull_bear_matrix": 1,
-        "verdict_gauge": 1,
-        "scenario_projector": 1,
-        "earnings_scorecard": 2,
-        "portfolio_allocation": 2,
-        "chapter_bumper": 3,
-    }
+    # Enforce sensible per-video caps on specialty templates (respecting user overrides from Motion Studio)
+    _SPECIALTY_CAPS = get_effective_template_caps(template_rules)
     tpl_counts: dict[str, int] = {}
     last_bumper_sec = -999.0
     capped: list[dict] = []
@@ -1760,6 +1641,8 @@ def generate_motion_cues(
     reserved_windows: Optional[list[dict]] = None,
     upgrade_briefs: Optional[list[dict]] = None,
     video_filename: str = "",
+    template_rules: Optional[dict] = None,
+    default_duration_sec: Optional[float] = None,
 ) -> tuple[list[dict], str]:
     """Run the AI Visual Director in parallel ~4-minute chapter chunks for fast (~10s) zero-timeout cue planning."""
     kept = [u for u in (units or []) if u.get("keep")]
@@ -1790,6 +1673,8 @@ def generate_motion_cues(
             reserved_windows=ch_reserved,
             upgrade_briefs=ch_upgrades,
             is_body_chunk=(idx > 0),
+            template_rules=template_rules,
+            default_duration_sec=default_duration_sec,
         )
         if not prompt:
             return [], ""
@@ -1827,7 +1712,11 @@ def generate_motion_cues(
         raise last_err
 
     cues = normalize_and_enrich_cues(
-        all_raw_cues, units, max_duration=max_duration, reserved_windows=reserved_windows
+        all_raw_cues,
+        units,
+        max_duration=max_duration,
+        reserved_windows=reserved_windows,
+        template_rules=template_rules,
     )
     cues = ensure_mandatory_stock_price_trace(
         cues,
@@ -1856,11 +1745,16 @@ def parse_pasted_cue_plan(
     max_duration: float = 0.0,
     reserved_windows: Optional[list[dict]] = None,
     video_filename: str = "",
+    template_rules: Optional[dict] = None,
 ) -> list[dict]:
     """Parse a JSON cue plan pasted from ChatGPT/Claude (zero-API setup workflow)."""
     raw_cues = _extract_json_array(raw_json_text)
     cues = normalize_and_enrich_cues(
-        raw_cues, units, max_duration=max_duration, reserved_windows=reserved_windows
+        raw_cues,
+        units,
+        max_duration=max_duration,
+        reserved_windows=reserved_windows,
+        template_rules=template_rules,
     )
     return ensure_mandatory_stock_price_trace(
         cues,
@@ -1871,25 +1765,25 @@ def parse_pasted_cue_plan(
     )
 
 
-def _cue_hash(cue: dict) -> str:
+def _cue_hash(cue: dict, motion_style: Optional[dict] = None) -> str:
     props = dict(cue.get("props") or {})
     img_sig = ""
     img_p = (props.get("imagePath") or "").strip()
     if img_p and os.path.isfile(img_p):
         st = os.stat(img_p)
         img_sig = f"{st.st_size}:{int(st.st_mtime)}"
-    payload = json.dumps(
-        {
-            "template": cue.get("template"),
-            "duration_sec": round(float(cue.get("duration_sec") or 5.0), 2),
-            "transparent": bool(cue.get("transparent")),
-            "props": props,
-            "img_sig": img_sig,
-            "sfx_v": 3,
-            "handle_v": 2,
-        },
-        sort_keys=True,
-    )
+    payload_obj = {
+        "template": cue.get("template"),
+        "duration_sec": round(float(cue.get("duration_sec") or 5.0), 2),
+        "transparent": bool(cue.get("transparent")),
+        "props": props,
+        "img_sig": img_sig,
+        "sfx_v": 3,
+        "handle_v": 2,
+    }
+    if isinstance(motion_style, dict) and not is_default_motion_style(motion_style):
+        payload_obj["style_sig"] = motion_style_signature(motion_style)
+    payload = json.dumps(payload_obj, sort_keys=True)
     return hashlib.sha1(payload.encode("utf-8")).hexdigest()[:12]
 
 
@@ -2110,20 +2004,28 @@ def _build_remotion_runtime(engine_dir: Path) -> tuple[list[str], dict]:
     return base_cmd, env
 
 
-def expected_cue_output_path(cue: dict, out_dir: Path) -> tuple[Path, str, bool]:
+def expected_cue_output_path(
+    cue: dict,
+    out_dir: Path,
+    motion_style: Optional[dict] = None,
+) -> tuple[Path, str, bool]:
     """Return canonical (output_file, content_hash, is_overlay) for a motion cue."""
-    h = _cue_hash(cue)
+    h = _cue_hash(cue, motion_style=motion_style)
     is_overlay = bool(cue.get("transparent") or cue.get("template") in OVERLAY_TEMPLATES)
     ext = ".mov" if is_overlay else ".mp4"
     out_file = out_dir / f"{cue['id']}_{cue['template']}_{h}{ext}"
     return out_file, h, is_overlay
 
 
-def find_existing_cue_media(cue: dict, out_dir: Path) -> Optional[Path]:
+def find_existing_cue_media(
+    cue: dict,
+    out_dir: Path,
+    motion_style: Optional[dict] = None,
+) -> Optional[Path]:
     """Locate the best existing rendered media file for a cue (current hash, saved path, or prior version on disk)."""
     if not isinstance(cue, dict) or not cue.get("id") or not cue.get("template"):
         return None
-    out_file, _, is_overlay = expected_cue_output_path(cue, out_dir)
+    out_file, _, is_overlay = expected_cue_output_path(cue, out_dir, motion_style=motion_style)
     if out_file.is_file() and out_file.stat().st_size > 10_000:
         return out_file
     saved = (cue.get("rendered_path") or "").strip()
@@ -2342,6 +2244,7 @@ def reconcile_motion_cues_with_disk(
     out_dir: Path,
     is_running: bool = False,
     verify_probe: bool = False,
+    motion_style: Optional[dict] = None,
 ) -> dict:
     """Reconcile motion cue statuses with completed files on disk for crash-safe Resume.
 
@@ -2369,7 +2272,7 @@ def reconcile_motion_cues_with_disk(
     for cue in (cues or []):
         if not isinstance(cue, dict) or not cue.get("id") or not cue.get("template"):
             continue
-        out_file, h, _ = expected_cue_output_path(cue, out_dir)
+        out_file, h, _ = expected_cue_output_path(cue, out_dir, motion_style=motion_style)
         has_file = out_file.is_file() and out_file.stat().st_size > 10_000
         if has_file and (verify_probe or cue.get("status") != "rendered" or cue.get("render_hash") != h):
             # Verify integrity with ffprobe before trusting a recovered or unconfirmed clip
@@ -2395,7 +2298,7 @@ def reconcile_motion_cues_with_disk(
             if not was_rendered:
                 recovered += 1
         else:
-            legacy_media = find_existing_cue_media(cue, out_dir) if not verify_probe else None
+            legacy_media = find_existing_cue_media(cue, out_dir, motion_style=motion_style) if not verify_probe else None
             if legacy_media:
                 # Preserve visual preview & PNG download for slides rendered under a prior cache version
                 cue["has_preview"] = True
@@ -2618,6 +2521,7 @@ def render_motion_cues_batch(
     cancel_event: Optional[threading.Event] = None,
     active_proc_cb: Optional[Callable[[Optional[subprocess.Popen]], None]] = None,
     only_cue_ids: Optional[set[str]] = None,
+    motion_style: Optional[dict] = None,
 ) -> list[dict]:
     """Render enabled motion cues locally via Remotion (Option A: warm persistent browser + overlapped VideoToolbox ffmpeg + atomic Resume)."""
     engine_dir = find_motion_engine_dir()
@@ -2626,10 +2530,13 @@ def render_motion_cues_batch(
             "Local Remotion motion_engine not found — ensure motion_engine/node_modules is installed."
         )
     out_dir.mkdir(parents=True, exist_ok=True)
+    effective_style = normalize_motion_style(motion_style) if isinstance(motion_style, dict) and motion_style else None
 
     # First reconcile with disk: recover any valid finished clips, clean crashed .rendering temp files,
     # and remove any truncated/corrupt legacy clips before deciding what needs rendering.
-    summary = reconcile_motion_cues_with_disk(cues, out_dir, is_running=False, verify_probe=True)
+    summary = reconcile_motion_cues_with_disk(
+        cues, out_dir, is_running=False, verify_probe=True, motion_style=effective_style
+    )
     if (summary["recovered_count"] or summary["invalidated_count"]) and save_cb:
         save_cb(cues)
 
@@ -2649,7 +2556,7 @@ def render_motion_cues_batch(
     # Check which target cues actually still need rendering
     pending_cues = []
     for c in target_cues:
-        out_file, h, _ = expected_cue_output_path(c, out_dir)
+        out_file, h, _ = expected_cue_output_path(c, out_dir, motion_style=effective_style)
         is_cached = (
             not only_cue_ids
             and out_file.is_file()
@@ -2766,7 +2673,7 @@ def render_motion_cues_batch(
             if cancel_event and cancel_event.is_set():
                 break
 
-            out_file, h, is_overlay = expected_cue_output_path(cue, out_dir)
+            out_file, h, is_overlay = expected_cue_output_path(cue, out_dir, motion_style=effective_style)
             ext = out_file.suffix
 
             if (
@@ -2838,6 +2745,8 @@ def render_motion_cues_batch(
                 "transparent": is_overlay,
                 "props": render_props,
             }
+            if effective_style is not None:
+                input_props["style"] = effective_style
 
             # Atomic render target: render into .rendering.<ext> and only os.replace() to out_file once 100% done!
             tmp_out = out_file.with_name(f"{out_file.stem}.rendering{ext}")

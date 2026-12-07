@@ -1,6 +1,6 @@
 import React from 'react';
 import { Easing, interpolate, spring, useCurrentFrame, useVideoConfig } from 'remotion';
-import { BRAND, GlassPill, StageBackdrop } from './theme';
+import { BRAND as DEFAULT_BRAND, GlassPill, StageBackdrop, useMotionTheme, withAlpha } from './theme';
 import { PipCutoutShell } from './templates';
 
 const toF = (sec: number, fps: number) => Math.round(sec * fps);
@@ -11,6 +11,8 @@ const toF = (sec: number, fps: number) => Math.round(sec * fps);
 
 /* ── 20. BULL VS. BEAR MATRIX (2-Column Institutional Scorecard) ── */
 export const BullBearMatrixTemplate: React.FC<{ props: Record<string, any> }> = ({ props }) => {
+  const BRAND = useMotionTheme();
+  const spring = BRAND.spring;
   const frame = useCurrentFrame();
   const { fps } = useVideoConfig();
 
@@ -41,16 +43,16 @@ export const BullBearMatrixTemplate: React.FC<{ props: Record<string, any> }> = 
             <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 10 }}>
               <GlassPill label={kicker} icon="doc" />
               {ticker ? (
-                <span style={{ padding: '7px 16px', borderRadius: 999, background: 'rgba(227,173,91,0.16)', border: '1px solid rgba(227,173,91,0.48)', fontFamily: 'SF Mono, Menlo, monospace', fontSize: 17, fontWeight: 800, color: BRAND.goldBright }}>
+                <span style={{ padding: '7px 16px', borderRadius: 999, background: `${withAlpha(BRAND.gold, 0.16)}`, border: `1px solid ${withAlpha(BRAND.gold, 0.48)}`, fontFamily: BRAND.fontMono, fontSize: 17, fontWeight: 800, color: BRAND.goldBright }}>
                   ${ticker}
                 </span>
               ) : null}
             </div>
-            <div style={{ fontSize: 54, fontWeight: 800, color: '#FFFFFF', letterSpacing: '-0.025em', lineHeight: 1.08 }}>
+            <div style={{ fontSize: 54, fontWeight: 800, color: BRAND.text, letterSpacing: '-0.025em', lineHeight: 1.08 }}>
               {title}
             </div>
           </div>
-          <span style={{ fontFamily: 'SF Mono, Menlo, monospace', fontSize: 15, color: BRAND.gold, letterSpacing: '0.12em', fontWeight: 700 }}>
+          <span style={{ fontFamily: BRAND.fontMono, fontSize: 15, color: BRAND.gold, letterSpacing: '0.12em', fontWeight: 700 }}>
             FUNDAMENTALS OF INVESTING
           </span>
         </div>
@@ -59,9 +61,9 @@ export const BullBearMatrixTemplate: React.FC<{ props: Record<string, any> }> = 
         <div style={{ flex: 1, display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 36, minHeight: 0 }}>
           {/* Bull Panel */}
           <div style={{
-            background: 'linear-gradient(160deg, rgba(14, 34, 54, 0.94), rgba(8, 16, 44, 0.94))',
+            background: `linear-gradient(160deg, rgba(14, 34, 54, 0.94), ${withAlpha(BRAND.bgCard, 0.94)})`,
             borderRadius: 24,
-            border: '1.5px solid rgba(45, 212, 168, 0.42)',
+            border: `1.5px solid ${withAlpha(BRAND.bullish, 0.42)}`,
             borderTop: `6px solid ${BRAND.bullish}`,
             boxShadow: '0 24px 60px rgba(2, 4, 18, 0.72)',
             padding: '34px 36px',
@@ -71,14 +73,14 @@ export const BullBearMatrixTemplate: React.FC<{ props: Record<string, any> }> = 
             opacity: leftP,
             transform: `translateX(${interpolate(leftP, [0, 1], [-40, 0])}px)`,
           }}>
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', paddingBottom: 16, borderBottom: '1px solid rgba(45,212,168,0.22)' }}>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', paddingBottom: 16, borderBottom: `1px solid ${withAlpha(BRAND.bullish, 0.22)}` }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
-                <div style={{ width: 42, height: 42, borderRadius: 12, background: 'rgba(45,212,168,0.18)', border: '1.5px solid rgba(45,212,168,0.6)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 24, fontWeight: 900, color: BRAND.bullish }}>
+                <div style={{ width: 42, height: 42, borderRadius: 12, background: `${withAlpha(BRAND.bullish, 0.18)}`, border: `1.5px solid ${withAlpha(BRAND.bullish, 0.6)}`, display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 24, fontWeight: 900, color: BRAND.bullish }}>
                   +
                 </div>
                 <span style={{ fontSize: 28, fontWeight: 800, color: BRAND.bullish, letterSpacing: '0.06em' }}>{bullTitle}</span>
               </div>
-              <span style={{ fontFamily: 'SF Mono, Menlo, monospace', fontSize: 15, color: 'rgba(45,212,168,0.85)', fontWeight: 700 }}>UPSIDE DRIVERS</span>
+              <span style={{ fontFamily: BRAND.fontMono, fontSize: 15, color: `${withAlpha(BRAND.bullish, 0.85)}`, fontWeight: 700 }}>UPSIDE DRIVERS</span>
             </div>
             <div style={{ display: 'flex', flexDirection: 'column', gap: 18, flex: 1, justifyContent: 'center' }}>
               {bullPoints.map((pt, i) => {
@@ -86,11 +88,11 @@ export const BullBearMatrixTemplate: React.FC<{ props: Record<string, any> }> = 
                 return (
                   <div key={i} style={{
                     display: 'flex', alignItems: 'flex-start', gap: 16, padding: '16px 20px', borderRadius: 14,
-                    background: 'rgba(45, 212, 168, 0.08)', border: '1px solid rgba(45, 212, 168, 0.22)',
+                    background: `${withAlpha(BRAND.bullish, 0.08)}`, border: `1px solid ${withAlpha(BRAND.bullish, 0.22)}`,
                     opacity: p, transform: `translateY(${interpolate(p, [0, 1], [18, 0])}px)`,
                   }}>
                     <span style={{ color: BRAND.bullish, fontWeight: 900, fontSize: 22, lineHeight: 1.25 }}>&#10003;</span>
-                    <span style={{ fontSize: 25, fontWeight: 600, color: '#F1F5F9', lineHeight: 1.32 }}>{pt}</span>
+                    <span style={{ fontSize: 25, fontWeight: 600, color: BRAND.text, lineHeight: 1.32 }}>{pt}</span>
                   </div>
                 );
               })}
@@ -99,9 +101,9 @@ export const BullBearMatrixTemplate: React.FC<{ props: Record<string, any> }> = 
 
           {/* Bear Panel */}
           <div style={{
-            background: 'linear-gradient(160deg, rgba(44, 16, 40, 0.92), rgba(8, 16, 44, 0.94))',
+            background: `linear-gradient(160deg, rgba(44, 16, 40, 0.92), ${withAlpha(BRAND.bgCard, 0.94)})`,
             borderRadius: 24,
-            border: '1.5px solid rgba(244, 91, 105, 0.42)',
+            border: `1.5px solid ${withAlpha(BRAND.bearish, 0.42)}`,
             borderTop: `6px solid ${BRAND.bearish}`,
             boxShadow: '0 24px 60px rgba(2, 4, 18, 0.72)',
             padding: '34px 36px',
@@ -111,14 +113,14 @@ export const BullBearMatrixTemplate: React.FC<{ props: Record<string, any> }> = 
             opacity: rightP,
             transform: `translateX(${interpolate(rightP, [0, 1], [40, 0])}px)`,
           }}>
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', paddingBottom: 16, borderBottom: '1px solid rgba(244,91,105,0.22)' }}>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', paddingBottom: 16, borderBottom: `1px solid ${withAlpha(BRAND.bearish, 0.22)}` }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
-                <div style={{ width: 42, height: 42, borderRadius: 12, background: 'rgba(244,91,105,0.18)', border: '1.5px solid rgba(244,91,105,0.6)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 26, fontWeight: 900, color: BRAND.bearish }}>
+                <div style={{ width: 42, height: 42, borderRadius: 12, background: `${withAlpha(BRAND.bearish, 0.18)}`, border: `1.5px solid ${withAlpha(BRAND.bearish, 0.6)}`, display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 26, fontWeight: 900, color: BRAND.bearish }}>
                   &minus;
                 </div>
                 <span style={{ fontSize: 28, fontWeight: 800, color: BRAND.bearish, letterSpacing: '0.06em' }}>{bearTitle}</span>
               </div>
-              <span style={{ fontFamily: 'SF Mono, Menlo, monospace', fontSize: 15, color: 'rgba(244,91,105,0.85)', fontWeight: 700 }}>KEY RISKS</span>
+              <span style={{ fontFamily: BRAND.fontMono, fontSize: 15, color: `${withAlpha(BRAND.bearish, 0.85)}`, fontWeight: 700 }}>KEY RISKS</span>
             </div>
             <div style={{ display: 'flex', flexDirection: 'column', gap: 18, flex: 1, justifyContent: 'center' }}>
               {bearPoints.map((pt, i) => {
@@ -126,11 +128,11 @@ export const BullBearMatrixTemplate: React.FC<{ props: Record<string, any> }> = 
                 return (
                   <div key={i} style={{
                     display: 'flex', alignItems: 'flex-start', gap: 16, padding: '16px 20px', borderRadius: 14,
-                    background: 'rgba(244, 91, 105, 0.08)', border: '1px solid rgba(244, 91, 105, 0.22)',
+                    background: `${withAlpha(BRAND.bearish, 0.08)}`, border: `1px solid ${withAlpha(BRAND.bearish, 0.22)}`,
                     opacity: p, transform: `translateY(${interpolate(p, [0, 1], [18, 0])}px)`,
                   }}>
                     <span style={{ color: BRAND.bearish, fontWeight: 900, fontSize: 22, lineHeight: 1.25 }}>!</span>
-                    <span style={{ fontSize: 25, fontWeight: 600, color: '#F1F5F9', lineHeight: 1.32 }}>{pt}</span>
+                    <span style={{ fontSize: 25, fontWeight: 600, color: BRAND.text, lineHeight: 1.32 }}>{pt}</span>
                   </div>
                 );
               })}
@@ -141,11 +143,11 @@ export const BullBearMatrixTemplate: React.FC<{ props: Record<string, any> }> = 
         {/* Optional Bottom Verdict Bar */}
         {verdictNote ? (
           <div style={{
-            padding: '16px 26px', borderRadius: 14, background: 'rgba(227,173,91,0.12)',
-            border: '1px solid rgba(227,173,91,0.42)', display: 'flex', alignItems: 'center', justifyContent: 'space-between',
+            padding: '16px 26px', borderRadius: 14, background: `${withAlpha(BRAND.gold, 0.12)}`,
+            border: `1px solid ${withAlpha(BRAND.gold, 0.42)}`, display: 'flex', alignItems: 'center', justifyContent: 'space-between',
           }}>
-            <span style={{ fontFamily: 'SF Mono, Menlo, monospace', fontSize: 16, fontWeight: 800, color: BRAND.goldBright, letterSpacing: '0.08em' }}>BOTTOM LINE</span>
-            <span style={{ fontSize: 22, fontWeight: 700, color: '#FFFFFF' }}>{verdictNote}</span>
+            <span style={{ fontFamily: BRAND.fontMono, fontSize: 16, fontWeight: 800, color: BRAND.goldBright, letterSpacing: '0.08em' }}>BOTTOM LINE</span>
+            <span style={{ fontSize: 22, fontWeight: 700, color: BRAND.text }}>{verdictNote}</span>
           </div>
         ) : null}
       </div>
@@ -155,6 +157,8 @@ export const BullBearMatrixTemplate: React.FC<{ props: Record<string, any> }> = 
 
 /* ── 21. VALUATION LADDER (Peer Comps & Multiples Table) ── */
 export const ValuationLadderTemplate: React.FC<{ props: Record<string, any> }> = ({ props }) => {
+  const BRAND = useMotionTheme();
+  const spring = BRAND.spring;
   const frame = useCurrentFrame();
   const { fps } = useVideoConfig();
 
@@ -182,22 +186,22 @@ export const ValuationLadderTemplate: React.FC<{ props: Record<string, any> }> =
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end', opacity: headP, transform: `translateY(${interpolate(headP, [0, 1], [-16, 0])}px)` }}>
           <div>
             <GlassPill label={kicker} icon="doc" style={{ marginBottom: 12 }} />
-            <div style={{ fontSize: 52, fontWeight: 800, color: '#FFFFFF', letterSpacing: '-0.025em' }}>{title}</div>
+            <div style={{ fontSize: 52, fontWeight: 800, color: BRAND.text, letterSpacing: '-0.025em' }}>{title}</div>
           </div>
-          <span style={{ fontFamily: 'SF Mono, Menlo, monospace', fontSize: 15, color: BRAND.gold, fontWeight: 700, letterSpacing: '0.1em' }}>
+          <span style={{ fontFamily: BRAND.fontMono, fontSize: 15, color: BRAND.gold, fontWeight: 700, letterSpacing: '0.1em' }}>
             INSTITUTIONAL COMP SHEET
           </span>
         </div>
 
         {/* Table Shell */}
         <div style={{
-          flex: 1, background: BRAND.bgCard, borderRadius: 24, border: '1.5px solid rgba(227,173,91,0.34)',
+          flex: 1, background: BRAND.bgCard, borderRadius: 24, border: `1.5px solid ${withAlpha(BRAND.gold, 0.34)}`,
           boxShadow: '0 28px 72px rgba(2,4,18,0.75)', padding: '26px 34px', display: 'flex', flexDirection: 'column', gap: 14,
         }}>
           {/* Column Headers */}
           <div style={{
             display: 'grid', gridTemplateColumns: gridCols, alignItems: 'center', padding: '12px 24px',
-            borderBottom: '1.5px solid rgba(227,173,91,0.28)', fontFamily: 'SF Mono, Menlo, monospace',
+            borderBottom: `1.5px solid ${withAlpha(BRAND.gold, 0.28)}`, fontFamily: BRAND.fontMono,
             fontSize: 18, fontWeight: 800, color: BRAND.goldBright, letterSpacing: '0.07em', textTransform: 'uppercase',
           }}>
             <span>COMPANY / TICKER</span>
@@ -217,19 +221,19 @@ export const ValuationLadderTemplate: React.FC<{ props: Record<string, any> }> =
                 <div key={idx} style={{
                   display: 'grid', gridTemplateColumns: gridCols, alignItems: 'center',
                   padding: '22px 24px', borderRadius: 16,
-                  background: hi ? 'linear-gradient(90deg, rgba(227,173,91,0.22), rgba(227,173,91,0.08))' : 'rgba(255,255,255,0.035)',
+                  background: hi ? `linear-gradient(90deg, ${withAlpha(BRAND.gold, 0.22)}, ${withAlpha(BRAND.gold, 0.08)})` : 'rgba(255,255,255,0.035)',
                   border: hi ? `2px solid ${BRAND.goldBright}` : '1px solid rgba(255,255,255,0.08)',
-                  boxShadow: hi ? '0 10px 34px rgba(227,173,91,0.22)' : 'none',
+                  boxShadow: hi ? `0 10px 34px ${withAlpha(BRAND.gold, 0.22)}` : 'none',
                   opacity: p, transform: `translateY(${interpolate(p, [0, 1], [22, 0])}px)`,
                 }}>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 16, minWidth: 0 }}>
                     <span style={{
-                      padding: '6px 14px', borderRadius: 10, fontFamily: 'SF Mono, Menlo, monospace', fontSize: 20, fontWeight: 900,
-                      background: hi ? BRAND.goldBright : 'rgba(255,255,255,0.09)', color: hi ? '#050B2F' : '#FFFFFF', minWidth: 84, textAlign: 'center',
+                      padding: '6px 14px', borderRadius: 10, fontFamily: BRAND.fontMono, fontSize: 20, fontWeight: 900,
+                      background: hi ? BRAND.goldBright : 'rgba(255,255,255,0.09)', color: hi ? BRAND.inkOnBrightAccent : BRAND.text, minWidth: 84, textAlign: 'center',
                     }}>
                       {tk || `P${idx + 1}`}
                     </span>
-                    <span style={{ fontSize: 26, fontWeight: hi ? 800 : 600, color: hi ? '#FFFFFF' : '#CBD5E1', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                    <span style={{ fontSize: 26, fontWeight: hi ? 800 : 600, color: hi ? '#FFFFFF' : BRAND.textMuted, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                       {String(row.name || tk)}
                     </span>
                   </div>
@@ -239,9 +243,9 @@ export const ValuationLadderTemplate: React.FC<{ props: Record<string, any> }> =
                     const isNeg = v.startsWith('-');
                     return (
                       <span key={ci} style={{
-                        textAlign: 'right', fontFamily: 'SF Mono, Menlo, monospace', fontVariantNumeric: 'tabular-nums',
+                        textAlign: 'right', fontFamily: BRAND.fontMono, fontVariantNumeric: 'tabular-nums',
                         fontSize: 27, fontWeight: hi ? 800 : 700,
-                        color: hi ? BRAND.goldBright : (isPos ? BRAND.bullish : isNeg ? BRAND.bearish : '#F1F5F9'),
+                        color: hi ? BRAND.goldBright : (isPos ? BRAND.bullish : isNeg ? BRAND.bearish : BRAND.text),
                       }}>
                         {v}
                       </span>
@@ -256,7 +260,7 @@ export const ValuationLadderTemplate: React.FC<{ props: Record<string, any> }> =
         {footerNote ? (
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 20, color: BRAND.textMuted }}>
             <span>{footerNote}</span>
-            <span style={{ color: BRAND.gold, fontWeight: 700, fontFamily: 'SF Mono, Menlo, monospace', fontSize: 15 }}>FUNDAMENTALS OF INVESTING</span>
+            <span style={{ color: BRAND.gold, fontWeight: 700, fontFamily: BRAND.fontMono, fontSize: 15 }}>FUNDAMENTALS OF INVESTING</span>
           </div>
         ) : null}
       </div>
@@ -266,6 +270,8 @@ export const ValuationLadderTemplate: React.FC<{ props: Record<string, any> }> =
 
 /* ── 22. WATERFALL BRIDGE (CapEx / Cash / Unit Economics Flow) ── */
 export const WaterfallBridgeTemplate: React.FC<{ props: Record<string, any> }> = ({ props }) => {
+  const BRAND = useMotionTheme();
+  const spring = BRAND.spring;
   const frame = useCurrentFrame();
   const { fps } = useVideoConfig();
 
@@ -333,15 +339,15 @@ export const WaterfallBridgeTemplate: React.FC<{ props: Record<string, any> }> =
           <div>
             <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 10 }}>
               <GlassPill label={kicker} icon="doc" />
-              {ticker ? <span style={{ padding: '7px 14px', borderRadius: 999, background: 'rgba(227,173,91,0.16)', border: '1px solid rgba(227,173,91,0.45)', fontFamily: 'SF Mono, Menlo, monospace', fontSize: 17, fontWeight: 800, color: BRAND.goldBright }}>${ticker}</span> : null}
+              {ticker ? <span style={{ padding: '7px 14px', borderRadius: 999, background: `${withAlpha(BRAND.gold, 0.16)}`, border: `1px solid ${withAlpha(BRAND.gold, 0.45)}`, fontFamily: BRAND.fontMono, fontSize: 17, fontWeight: 800, color: BRAND.goldBright }}>${ticker}</span> : null}
             </div>
-            <div style={{ fontSize: 50, fontWeight: 800, color: '#FFFFFF', letterSpacing: '-0.025em' }}>{title}</div>
+            <div style={{ fontSize: 50, fontWeight: 800, color: BRAND.text, letterSpacing: '-0.025em' }}>{title}</div>
           </div>
-          <span style={{ fontFamily: 'SF Mono, Menlo, monospace', fontSize: 15, color: BRAND.gold, fontWeight: 700, letterSpacing: '0.1em' }}>WATERFALL BRIDGE</span>
+          <span style={{ fontFamily: BRAND.fontMono, fontSize: 15, color: BRAND.gold, fontWeight: 700, letterSpacing: '0.1em' }}>WATERFALL BRIDGE</span>
         </div>
 
         <div style={{
-          flex: 1, background: BRAND.bgCard, borderRadius: 24, border: '1.5px solid rgba(227,173,91,0.32)',
+          flex: 1, background: BRAND.bgCard, borderRadius: 24, border: `1.5px solid ${withAlpha(BRAND.gold, 0.32)}`,
           boxShadow: '0 26px 68px rgba(2,4,18,0.75)', padding: '26px 36px', display: 'flex', flexDirection: 'column', justifyContent: 'center',
         }}>
           <svg viewBox={`0 0 ${chartW} ${chartH}`} style={{ width: '100%', height: '100%' }}>
@@ -381,7 +387,7 @@ export const WaterfallBridgeTemplate: React.FC<{ props: Record<string, any> }> =
                       y1={connY}
                       x2={nextX}
                       y2={connY}
-                      stroke="rgba(227,173,91,0.45)"
+                      stroke={withAlpha(BRAND.gold, 0.45)}
                       strokeWidth="2"
                       strokeDasharray="6 6"
                       opacity={p}
@@ -393,7 +399,7 @@ export const WaterfallBridgeTemplate: React.FC<{ props: Record<string, any> }> =
                     y={Math.max(36, pyTop - 16)}
                     textAnchor="middle"
                     fill={fill}
-                    fontFamily="SF Mono, Menlo, monospace"
+                    fontFamily={BRAND.fontMono}
                     fontSize="28"
                     fontWeight="800"
                     opacity={p}
@@ -404,7 +410,7 @@ export const WaterfallBridgeTemplate: React.FC<{ props: Record<string, any> }> =
                     x={cx}
                     y={chartH - 22}
                     textAnchor="middle"
-                    fill="#E2E8F0"
+                    fill={BRAND.text}
                     fontFamily={BRAND.fontSans}
                     fontSize="22"
                     fontWeight="700"
@@ -418,7 +424,7 @@ export const WaterfallBridgeTemplate: React.FC<{ props: Record<string, any> }> =
         </div>
 
         {summaryNote ? (
-          <div style={{ padding: '14px 24px', borderRadius: 14, background: 'rgba(227,173,91,0.11)', border: '1px solid rgba(227,173,91,0.38)', fontSize: 22, fontWeight: 700, color: '#FFFFFF', textAlign: 'center' }}>
+          <div style={{ padding: '14px 24px', borderRadius: 14, background: `${withAlpha(BRAND.gold, 0.11)}`, border: `1px solid ${withAlpha(BRAND.gold, 0.38)}`, fontSize: 22, fontWeight: 700, color: BRAND.text, textAlign: 'center' }}>
             {summaryNote}
           </div>
         ) : null}
@@ -429,6 +435,8 @@ export const WaterfallBridgeTemplate: React.FC<{ props: Record<string, any> }> =
 
 /* ── 23. SCENARIO PROJECTOR (Bear / Base / Bull Target & CAGR Cards) ── */
 export const ScenarioProjectorTemplate: React.FC<{ props: Record<string, any> }> = ({ props }) => {
+  const BRAND = useMotionTheme();
+  const spring = BRAND.spring;
   const frame = useCurrentFrame();
   const { fps } = useVideoConfig();
 
@@ -455,15 +463,15 @@ export const ScenarioProjectorTemplate: React.FC<{ props: Record<string, any> }>
           <div>
             <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 12 }}>
               <GlassPill label={kicker} icon="doc" />
-              {ticker ? <span style={{ padding: '7px 16px', borderRadius: 999, background: 'rgba(227,173,91,0.16)', border: '1px solid rgba(227,173,91,0.45)', fontFamily: 'SF Mono, Menlo, monospace', fontSize: 17, fontWeight: 800, color: BRAND.goldBright }}>${ticker}</span> : null}
-              <span style={{ padding: '7px 14px', borderRadius: 999, background: 'rgba(255,255,255,0.08)', fontFamily: 'SF Mono, Menlo, monospace', fontSize: 15, fontWeight: 700, color: '#CBD5E1' }}>{horizon}</span>
+              {ticker ? <span style={{ padding: '7px 16px', borderRadius: 999, background: `${withAlpha(BRAND.gold, 0.16)}`, border: `1px solid ${withAlpha(BRAND.gold, 0.45)}`, fontFamily: BRAND.fontMono, fontSize: 17, fontWeight: 800, color: BRAND.goldBright }}>${ticker}</span> : null}
+              <span style={{ padding: '7px 14px', borderRadius: 999, background: 'rgba(255,255,255,0.08)', fontFamily: BRAND.fontMono, fontSize: 15, fontWeight: 700, color: BRAND.textMuted }}>{horizon}</span>
             </div>
-            <div style={{ fontSize: 52, fontWeight: 800, color: '#FFFFFF', letterSpacing: '-0.025em' }}>{title}</div>
+            <div style={{ fontSize: 52, fontWeight: 800, color: BRAND.text, letterSpacing: '-0.025em' }}>{title}</div>
           </div>
           {currentPrice ? (
             <div style={{ textAlign: 'right' }}>
-              <div style={{ fontFamily: 'SF Mono, Menlo, monospace', fontSize: 14, color: BRAND.textMuted, letterSpacing: '0.08em' }}>CURRENT PRICE</div>
-              <div style={{ fontFamily: 'SF Mono, Menlo, monospace', fontSize: 34, fontWeight: 800, color: '#FFFFFF' }}>{currentPrice}</div>
+              <div style={{ fontFamily: BRAND.fontMono, fontSize: 14, color: BRAND.textMuted, letterSpacing: '0.08em' }}>CURRENT PRICE</div>
+              <div style={{ fontFamily: BRAND.fontMono, fontSize: 34, fontWeight: 800, color: BRAND.text }}>{currentPrice}</div>
             </div>
           ) : null}
         </div>
@@ -483,11 +491,11 @@ export const ScenarioProjectorTemplate: React.FC<{ props: Record<string, any> }>
                 height: isBase ? 580 : 530,
                 borderRadius: 24,
                 background: isBase
-                  ? 'linear-gradient(165deg, rgba(24, 30, 74, 0.96), rgba(9, 14, 42, 0.96))'
-                  : 'linear-gradient(165deg, rgba(13, 18, 52, 0.94), rgba(6, 10, 34, 0.94))',
+                  ? `linear-gradient(165deg, rgba(24, 30, 74, 0.96), ${withAlpha(BRAND.bgCard, 0.96)})`
+                  : `linear-gradient(165deg, ${withAlpha(BRAND.bgCard, 0.94)}, rgba(6, 10, 34, 0.94))`,
                 border: isBase ? `2.5px solid ${BRAND.goldBright}` : `1.5px solid ${accent}55`,
                 borderTop: `7px solid ${accent}`,
-                boxShadow: isBase ? '0 30px 76px rgba(227,173,91,0.22)' : '0 22px 54px rgba(2,4,18,0.7)',
+                boxShadow: isBase ? `0 30px 76px ${withAlpha(BRAND.gold, 0.22)}` : '0 22px 54px rgba(2,4,18,0.7)',
                 padding: '36px 34px',
                 display: 'flex',
                 flexDirection: 'column',
@@ -497,18 +505,18 @@ export const ScenarioProjectorTemplate: React.FC<{ props: Record<string, any> }>
               }}>
                 <div>
                   <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 24 }}>
-                    <span style={{ fontFamily: 'SF Mono, Menlo, monospace', fontSize: 18, fontWeight: 900, color: accent, letterSpacing: '0.1em' }}>{tier}</span>
-                    {isBase ? <span style={{ padding: '4px 12px', borderRadius: 999, background: BRAND.goldBright, color: '#050B2F', fontSize: 13, fontWeight: 900 }}>PRIMARY</span> : null}
+                    <span style={{ fontFamily: BRAND.fontMono, fontSize: 18, fontWeight: 900, color: accent, letterSpacing: '0.1em' }}>{tier}</span>
+                    {isBase ? <span style={{ padding: '4px 12px', borderRadius: 999, background: BRAND.goldBright, color: BRAND.inkOnBrightAccent, fontSize: 13, fontWeight: 900 }}>PRIMARY</span> : null}
                   </div>
-                  <div style={{ fontSize: isBase ? 88 : 76, fontWeight: 900, color: '#FFFFFF', letterSpacing: '-0.03em', lineHeight: 1.0, fontVariantNumeric: 'tabular-nums' }}>
+                  <div style={{ fontSize: isBase ? 88 : 76, fontWeight: 900, color: BRAND.text, letterSpacing: '-0.03em', lineHeight: 1.0, fontVariantNumeric: 'tabular-nums' }}>
                     {String(sc.target || '$0')}
                   </div>
                   {upside ? (
                     <div style={{
                       display: 'inline-block', marginTop: 18, padding: '8px 18px', borderRadius: 12,
-                      background: isNeg ? 'rgba(244,91,105,0.16)' : 'rgba(45,212,168,0.16)',
-                      border: `1px solid ${isNeg ? 'rgba(244,91,105,0.5)' : 'rgba(45,212,168,0.5)'}`,
-                      fontFamily: 'SF Mono, Menlo, monospace', fontSize: 21, fontWeight: 800,
+                      background: isNeg ? `${withAlpha(BRAND.bearish, 0.16)}` : `${withAlpha(BRAND.bullish, 0.16)}`,
+                      border: `1px solid ${isNeg ? `${withAlpha(BRAND.bearish, 0.5)}` : `${withAlpha(BRAND.bullish, 0.5)}`}`,
+                      fontFamily: BRAND.fontMono, fontSize: 21, fontWeight: 800,
                       color: isNeg ? BRAND.bearish : BRAND.bullish,
                     }}>
                       {upside}
@@ -517,8 +525,8 @@ export const ScenarioProjectorTemplate: React.FC<{ props: Record<string, any> }>
                 </div>
 
                 <div style={{ paddingTop: 22, borderTop: '1px solid rgba(255,255,255,0.12)' }}>
-                  <div style={{ fontFamily: 'SF Mono, Menlo, monospace', fontSize: 13, color: BRAND.textMuted, letterSpacing: '0.08em', marginBottom: 8 }}>KEY ASSUMPTION</div>
-                  <div style={{ fontSize: 23, fontWeight: 600, color: '#E2E8F0', lineHeight: 1.38 }}>
+                  <div style={{ fontFamily: BRAND.fontMono, fontSize: 13, color: BRAND.textMuted, letterSpacing: '0.08em', marginBottom: 8 }}>KEY ASSUMPTION</div>
+                  <div style={{ fontSize: 23, fontWeight: 600, color: BRAND.text, lineHeight: 1.38 }}>
                     {String(sc.assumption || '')}
                   </div>
                 </div>
@@ -533,6 +541,8 @@ export const ScenarioProjectorTemplate: React.FC<{ props: Record<string, any> }>
 
 /* ── 24. ECOSYSTEM FLYWHEEL (Supply Chain / Business Moat Flow) ── */
 export const EcosystemFlywheelTemplate: React.FC<{ props: Record<string, any> }> = ({ props }) => {
+  const BRAND = useMotionTheme();
+  const spring = BRAND.spring;
   const frame = useCurrentFrame();
   const { fps } = useVideoConfig();
 
@@ -556,7 +566,7 @@ export const EcosystemFlywheelTemplate: React.FC<{ props: Record<string, any> }>
       <div style={{ position: 'relative', zIndex: 2, padding: '72px 96px', height: '100%', boxSizing: 'border-box', display: 'flex', flexDirection: 'column', gap: 36 }}>
         <div style={{ opacity: headP, transform: `translateY(${interpolate(headP, [0, 1], [-16, 0])}px)` }}>
           <GlassPill label={kicker} icon="doc" style={{ marginBottom: 12 }} />
-          <div style={{ fontSize: 54, fontWeight: 800, color: '#FFFFFF', letterSpacing: '-0.025em' }}>{title}</div>
+          <div style={{ fontSize: 54, fontWeight: 800, color: BRAND.text, letterSpacing: '-0.025em' }}>{title}</div>
         </div>
 
         {/* Connected Nodes */}
@@ -568,7 +578,7 @@ export const EcosystemFlywheelTemplate: React.FC<{ props: Record<string, any> }>
               <React.Fragment key={i}>
                 <div style={{
                   flex: 1, height: 420, borderRadius: 24,
-                  background: 'linear-gradient(160deg, rgba(15, 22, 62, 0.95), rgba(6, 11, 36, 0.95))',
+                  background: `linear-gradient(160deg, ${withAlpha(BRAND.bgCard, 0.95)}, rgba(6, 11, 36, 0.95))`,
                   border: `1.8px solid ${acc}66`,
                   boxShadow: `0 24px 60px rgba(2,4,18,0.75), 0 0 28px ${acc}18`,
                   padding: '32px 28px', display: 'flex', flexDirection: 'column', justifyContent: 'space-between',
@@ -576,12 +586,12 @@ export const EcosystemFlywheelTemplate: React.FC<{ props: Record<string, any> }>
                 }}>
                   <div>
                     <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 22 }}>
-                      <span style={{ fontFamily: 'SF Mono, Menlo, monospace', fontSize: 20, fontWeight: 900, color: '#050B2F', background: acc, padding: '6px 14px', borderRadius: 10 }}>
+                      <span style={{ fontFamily: BRAND.fontMono, fontSize: 20, fontWeight: 900, color: BRAND.inkOnAccent, background: acc, padding: '6px 14px', borderRadius: 10 }}>
                         {String(nd.step || `0${i + 1}`)}
                       </span>
                       <div style={{ width: 12, height: 12, borderRadius: '50%', background: acc, boxShadow: `0 0 14px ${acc}` }} />
                     </div>
-                    <div style={{ fontSize: 32, fontWeight: 800, color: '#FFFFFF', lineHeight: 1.15, marginBottom: 14 }}>
+                    <div style={{ fontSize: 32, fontWeight: 800, color: BRAND.text, lineHeight: 1.15, marginBottom: 14 }}>
                       {String(nd.title || '')}
                     </div>
                     <div style={{ fontSize: 21, fontWeight: 500, color: '#B5C2DF', lineHeight: 1.4 }}>
@@ -589,7 +599,7 @@ export const EcosystemFlywheelTemplate: React.FC<{ props: Record<string, any> }>
                     </div>
                   </div>
                   {nd.metric ? (
-                    <div style={{ padding: '12px 16px', borderRadius: 12, background: `${acc}18`, border: `1px solid ${acc}55`, fontFamily: 'SF Mono, Menlo, monospace', fontSize: 20, fontWeight: 800, color: acc, textAlign: 'center' }}>
+                    <div style={{ padding: '12px 16px', borderRadius: 12, background: `${acc}18`, border: `1px solid ${acc}55`, fontFamily: BRAND.fontMono, fontSize: 20, fontWeight: 800, color: acc, textAlign: 'center' }}>
                       {String(nd.metric)}
                     </div>
                   ) : null}
@@ -610,11 +620,11 @@ export const EcosystemFlywheelTemplate: React.FC<{ props: Record<string, any> }>
 
         {/* Bottom Compounding Loop Bar */}
         <div style={{
-          padding: '18px 28px', borderRadius: 16, background: 'rgba(227,173,91,0.12)',
-          border: '1px solid rgba(227,173,91,0.42)', display: 'flex', alignItems: 'center', justifyContent: 'space-between',
+          padding: '18px 28px', borderRadius: 16, background: `${withAlpha(BRAND.gold, 0.12)}`,
+          border: `1px solid ${withAlpha(BRAND.gold, 0.42)}`, display: 'flex', alignItems: 'center', justifyContent: 'space-between',
         }}>
-          <span style={{ fontFamily: 'SF Mono, Menlo, monospace', fontSize: 16, fontWeight: 800, color: BRAND.goldBright, letterSpacing: '0.1em' }}>COMPOUNDING MOAT</span>
-          <span style={{ fontSize: 22, fontWeight: 700, color: '#FFFFFF' }}>{cycleNote}</span>
+          <span style={{ fontFamily: BRAND.fontMono, fontSize: 16, fontWeight: 800, color: BRAND.goldBright, letterSpacing: '0.1em' }}>COMPOUNDING MOAT</span>
+          <span style={{ fontSize: 22, fontWeight: 700, color: BRAND.text }}>{cycleNote}</span>
         </div>
       </div>
     </div>
@@ -623,6 +633,8 @@ export const EcosystemFlywheelTemplate: React.FC<{ props: Record<string, any> }>
 
 /* ── 25. CHAPTER BUMPER (2.5s–4s Kinetic Section Divider) ── */
 export const ChapterBumperTemplate: React.FC<{ props: Record<string, any> }> = ({ props }) => {
+  const BRAND = useMotionTheme();
+  const spring = BRAND.spring;
   const frame = useCurrentFrame();
   const { fps } = useVideoConfig();
 
@@ -643,8 +655,8 @@ export const ChapterBumperTemplate: React.FC<{ props: Record<string, any> }> = (
       <StageBackdrop glowX={50} glowY={55} glowIntensity={0.42} ribbon />
       {/* Oversized metallic watermark numeral */}
       <div style={{
-        position: 'absolute', fontFamily: 'SF Mono, Menlo, monospace', fontSize: 460, fontWeight: 900,
-        color: 'rgba(227,173,91,0.075)', letterSpacing: '-0.06em', userSelect: 'none',
+        position: 'absolute', fontFamily: BRAND.fontMono, fontSize: 460, fontWeight: 900,
+        color: `${withAlpha(BRAND.gold, 0.075)}`, letterSpacing: '-0.06em', userSelect: 'none',
         transform: `scale(${interpolate(titleP, [0, 1], [0.92, 1])})`,
       }}>
         {numOnly}
@@ -652,20 +664,20 @@ export const ChapterBumperTemplate: React.FC<{ props: Record<string, any> }> = (
 
       <div style={{ position: 'relative', zIndex: 2, maxWidth: 1440, textAlign: 'center', padding: '0 80px', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 22 }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 14, opacity: titleP }}>
-          <span style={{ padding: '8px 22px', borderRadius: 999, background: 'rgba(227,173,91,0.18)', border: `1.5px solid ${BRAND.goldBright}`, fontFamily: 'SF Mono, Menlo, monospace', fontSize: 20, fontWeight: 900, color: BRAND.goldBright, letterSpacing: '0.14em' }}>
+          <span style={{ padding: '8px 22px', borderRadius: 999, background: `${withAlpha(BRAND.gold, 0.18)}`, border: `1.5px solid ${BRAND.goldBright}`, fontFamily: BRAND.fontMono, fontSize: 20, fontWeight: 900, color: BRAND.goldBright, letterSpacing: '0.14em' }}>
             {partNumber}
           </span>
-          {ticker ? <span style={{ padding: '8px 18px', borderRadius: 999, background: 'rgba(255,255,255,0.08)', fontFamily: 'SF Mono, Menlo, monospace', fontSize: 19, fontWeight: 800, color: '#FFFFFF' }}>${ticker}</span> : null}
+          {ticker ? <span style={{ padding: '8px 18px', borderRadius: 999, background: 'rgba(255,255,255,0.08)', fontFamily: BRAND.fontMono, fontSize: 19, fontWeight: 800, color: BRAND.text }}>${ticker}</span> : null}
         </div>
 
-        <div style={{ fontSize: 78, fontWeight: 900, color: '#FFFFFF', letterSpacing: '-0.03em', lineHeight: 1.08, opacity: titleP, transform: `translateY(${interpolate(titleP, [0, 1], [28, 0])}px)` }}>
+        <div style={{ fontSize: 78, fontWeight: 900, color: BRAND.text, letterSpacing: '-0.03em', lineHeight: 1.08, opacity: titleP, transform: `translateY(${interpolate(titleP, [0, 1], [28, 0])}px)` }}>
           {title}
         </div>
 
         <div style={{ width: lineW, height: 4, borderRadius: 4, background: `linear-gradient(90deg, transparent, ${BRAND.goldBright}, transparent)`, boxShadow: `0 0 22px ${BRAND.gold}` }} />
 
         {subtitle ? (
-          <div style={{ fontSize: 30, fontWeight: 500, color: '#CBD5E1', maxWidth: 1120, lineHeight: 1.35, opacity: subP, transform: `translateY(${interpolate(subP, [0, 1], [16, 0])}px)` }}>
+          <div style={{ fontSize: 30, fontWeight: 500, color: BRAND.textMuted, maxWidth: 1120, lineHeight: 1.35, opacity: subP, transform: `translateY(${interpolate(subP, [0, 1], [16, 0])}px)` }}>
             {subtitle}
           </div>
         ) : null}
@@ -680,6 +692,8 @@ export const ChapterBumperTemplate: React.FC<{ props: Record<string, any> }> = (
 
 /* ── 26. EARNINGS SCORECARD (Beat / Miss Report Card) ── */
 export const EarningsScorecardTemplate: React.FC<{ props: Record<string, any> }> = ({ props }) => {
+  const BRAND = useMotionTheme();
+  const spring = BRAND.spring;
   const frame = useCurrentFrame();
   const { fps } = useVideoConfig();
 
@@ -705,15 +719,15 @@ export const EarningsScorecardTemplate: React.FC<{ props: Record<string, any> }>
       <div style={{ position: 'relative', zIndex: 2, padding: '64px 104px', height: '100%', boxSizing: 'border-box', display: 'flex', flexDirection: 'column', gap: 28 }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', opacity: headP }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 16 }}>
-            <span style={{ padding: '12px 24px', borderRadius: 14, background: BRAND.goldBright, color: '#050B2F', fontFamily: 'SF Mono, Menlo, monospace', fontSize: 30, fontWeight: 900 }}>
+            <span style={{ padding: '12px 24px', borderRadius: 14, background: BRAND.goldBright, color: BRAND.inkOnBrightAccent, fontFamily: BRAND.fontMono, fontSize: 30, fontWeight: 900 }}>
               ${ticker}
             </span>
             <div>
-              <div style={{ fontFamily: 'SF Mono, Menlo, monospace', fontSize: 16, fontWeight: 800, color: BRAND.goldBright, letterSpacing: '0.1em' }}>{kicker}</div>
-              <div style={{ fontSize: 44, fontWeight: 800, color: '#FFFFFF', letterSpacing: '-0.02em' }}>{quarter}</div>
+              <div style={{ fontFamily: BRAND.fontMono, fontSize: 16, fontWeight: 800, color: BRAND.goldBright, letterSpacing: '0.1em' }}>{kicker}</div>
+              <div style={{ fontSize: 44, fontWeight: 800, color: BRAND.text, letterSpacing: '-0.02em' }}>{quarter}</div>
             </div>
           </div>
-          <span style={{ fontFamily: 'SF Mono, Menlo, monospace', fontSize: 15, color: BRAND.textMuted, letterSpacing: '0.1em' }}>FUNDAMENTALS OF INVESTING</span>
+          <span style={{ fontFamily: BRAND.fontMono, fontSize: 15, color: BRAND.textMuted, letterSpacing: '0.1em' }}>FUNDAMENTALS OF INVESTING</span>
         </div>
 
         <div style={{ flex: 1, display: 'grid', gridTemplateColumns: cols, gap: 26, alignContent: 'center' }}>
@@ -732,26 +746,26 @@ export const EarningsScorecardTemplate: React.FC<{ props: Record<string, any> }>
                 opacity: p, transform: `translateY(${interpolate(p, [0, 1], [26, 0])}px)`,
               }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                  <span style={{ fontSize: 24, fontWeight: 700, color: '#CBD5E1' }}>{String(m.label || '')}</span>
+                  <span style={{ fontSize: 24, fontWeight: 700, color: BRAND.textMuted }}>{String(m.label || '')}</span>
                   <span style={{
                     padding: '6px 16px', borderRadius: 10, background: `${col}22`, border: `1.5px solid ${col}`,
-                    fontFamily: 'SF Mono, Menlo, monospace', fontSize: 18, fontWeight: 900, color: col, letterSpacing: '0.1em',
+                    fontFamily: BRAND.fontMono, fontSize: 18, fontWeight: 900, color: col, letterSpacing: '0.1em',
                   }}>
                     {stamp}
                   </span>
                 </div>
                 <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: 16 }}>
-                  <span style={{ fontSize: 64, fontWeight: 900, color: '#FFFFFF', fontVariantNumeric: 'tabular-nums', letterSpacing: '-0.03em' }}>
+                  <span style={{ fontSize: 64, fontWeight: 900, color: BRAND.text, fontVariantNumeric: 'tabular-nums', letterSpacing: '-0.03em' }}>
                     {String(m.actual || '—')}
                   </span>
                   {m.delta ? (
-                    <span style={{ fontFamily: 'SF Mono, Menlo, monospace', fontSize: 26, fontWeight: 800, color: col }}>
+                    <span style={{ fontFamily: BRAND.fontMono, fontSize: 26, fontWeight: 800, color: col }}>
                       {String(m.delta)}
                     </span>
                   ) : null}
                 </div>
                 {m.estimate ? (
-                  <div style={{ fontFamily: 'SF Mono, Menlo, monospace', fontSize: 18, color: BRAND.textMuted }}>
+                  <div style={{ fontFamily: BRAND.fontMono, fontSize: 18, color: BRAND.textMuted }}>
                     Consensus: {String(m.estimate)}
                   </div>
                 ) : null}
@@ -761,7 +775,7 @@ export const EarningsScorecardTemplate: React.FC<{ props: Record<string, any> }>
         </div>
 
         {headlineNote ? (
-          <div style={{ padding: '16px 26px', borderRadius: 14, background: 'rgba(227,173,91,0.12)', border: '1px solid rgba(227,173,91,0.4)', fontSize: 23, fontWeight: 700, color: '#FFFFFF', textAlign: 'center' }}>
+          <div style={{ padding: '16px 26px', borderRadius: 14, background: `${withAlpha(BRAND.gold, 0.12)}`, border: `1px solid ${withAlpha(BRAND.gold, 0.4)}`, fontSize: 23, fontWeight: 700, color: BRAND.text, textAlign: 'center' }}>
             {headlineNote}
           </div>
         ) : null}
@@ -771,9 +785,11 @@ export const EarningsScorecardTemplate: React.FC<{ props: Record<string, any> }>
 };
 
 /* ── 27. PORTFOLIO ALLOCATION (Animated Donut Ring + Action Badge) ── */
-const SLICE_PALETTE = ['#E3AD5B', '#2DD4A8', '#60A5FA', '#A78BFA', '#F472B6', '#94A3B8'];
+
 
 export const PortfolioAllocationTemplate: React.FC<{ props: Record<string, any> }> = ({ props }) => {
+  const BRAND = useMotionTheme();
+  const spring = BRAND.spring;
   const frame = useCurrentFrame();
   const { fps } = useVideoConfig();
 
@@ -809,10 +825,10 @@ export const PortfolioAllocationTemplate: React.FC<{ props: Record<string, any> 
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end' }}>
           <div>
             <GlassPill label={kicker} icon="doc" style={{ marginBottom: 12 }} />
-            <div style={{ fontSize: 52, fontWeight: 800, color: '#FFFFFF', letterSpacing: '-0.025em' }}>{title}</div>
+            <div style={{ fontSize: 52, fontWeight: 800, color: BRAND.text, letterSpacing: '-0.025em' }}>{title}</div>
           </div>
           {actionBadge ? (
-            <div style={{ padding: '12px 24px', borderRadius: 14, background: `${actCol}22`, border: `2px solid ${actCol}`, fontFamily: 'SF Mono, Menlo, monospace', fontSize: 22, fontWeight: 900, color: actCol }}>
+            <div style={{ padding: '12px 24px', borderRadius: 14, background: `${actCol}22`, border: `2px solid ${actCol}`, fontFamily: BRAND.fontMono, fontSize: 22, fontWeight: 900, color: actCol }}>
               {actionBadge}
             </div>
           ) : null}
@@ -828,7 +844,7 @@ export const PortfolioAllocationTemplate: React.FC<{ props: Record<string, any> 
                 const segLen = Math.max(2, frac * circ * sweep - 5);
                 const offset = -accum * circ * sweep;
                 accum += frac;
-                const col = String(sl.color || SLICE_PALETTE[idx % SLICE_PALETTE.length]);
+                const col = String(sl.color || BRAND.slicePalette[idx % BRAND.slicePalette.length]);
                 return (
                   <circle
                     key={idx}
@@ -845,8 +861,8 @@ export const PortfolioAllocationTemplate: React.FC<{ props: Record<string, any> 
               })}
             </svg>
             <div style={{ position: 'absolute', textAlign: 'center' }}>
-              <div style={{ fontFamily: 'SF Mono, Menlo, monospace', fontSize: 16, fontWeight: 800, color: BRAND.goldBright, letterSpacing: '0.12em' }}>{centerLabel}</div>
-              <div style={{ fontSize: 64, fontWeight: 900, color: '#FFFFFF', letterSpacing: '-0.03em', marginTop: 4 }}>{centerValue}</div>
+              <div style={{ fontFamily: BRAND.fontMono, fontSize: 16, fontWeight: 800, color: BRAND.goldBright, letterSpacing: '0.12em' }}>{centerLabel}</div>
+              <div style={{ fontSize: 64, fontWeight: 900, color: BRAND.text, letterSpacing: '-0.03em', marginTop: 4 }}>{centerValue}</div>
             </div>
           </div>
 
@@ -854,7 +870,7 @@ export const PortfolioAllocationTemplate: React.FC<{ props: Record<string, any> 
           <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
             {rawSlices.map((sl, idx) => {
               const p = spring({ frame: frame - toF(0.25 + idx * 0.14, fps), fps, config: { damping: 16, stiffness: 155 } });
-              const col = String(sl.color || SLICE_PALETTE[idx % SLICE_PALETTE.length]);
+              const col = String(sl.color || BRAND.slicePalette[idx % BRAND.slicePalette.length]);
               const pct = Math.round((Number(sl.weight || 0) / totalW) * 100);
               return (
                 <div key={idx} style={{
@@ -863,10 +879,10 @@ export const PortfolioAllocationTemplate: React.FC<{ props: Record<string, any> 
                   opacity: p, transform: `translateX(${interpolate(p, [0, 1], [32, 0])}px)`,
                 }}>
                   <div style={{ minWidth: 0 }}>
-                    <div style={{ fontSize: 27, fontWeight: 800, color: '#FFFFFF' }}>{String(sl.label || '')}</div>
+                    <div style={{ fontSize: 27, fontWeight: 800, color: BRAND.text }}>{String(sl.label || '')}</div>
                     {sl.note ? <div style={{ fontSize: 18, color: BRAND.textMuted, marginTop: 3 }}>{String(sl.note)}</div> : null}
                   </div>
-                  <div style={{ fontFamily: 'SF Mono, Menlo, monospace', fontSize: 34, fontWeight: 900, color: col, fontVariantNumeric: 'tabular-nums' }}>
+                  <div style={{ fontFamily: BRAND.fontMono, fontSize: 34, fontWeight: 900, color: col, fontVariantNumeric: 'tabular-nums' }}>
                     {pct}%
                   </div>
                 </div>
@@ -881,6 +897,8 @@ export const PortfolioAllocationTemplate: React.FC<{ props: Record<string, any> 
 
 /* ── 28. EXECUTIVE / ANALYST SOUNDBITE CARD ── */
 export const ExecQuoteCardTemplate: React.FC<{ props: Record<string, any> }> = ({ props }) => {
+  const BRAND = useMotionTheme();
+  const spring = BRAND.spring;
   const frame = useCurrentFrame();
   const { fps } = useVideoConfig();
 
@@ -913,9 +931,9 @@ export const ExecQuoteCardTemplate: React.FC<{ props: Record<string, any> }> = (
       <StageBackdrop glowX={50} glowY={95} glowIntensity={0.34} />
       <div style={{
         position: 'relative', zIndex: 2, width: 1580, borderRadius: 28,
-        background: 'linear-gradient(155deg, rgba(16, 22, 60, 0.96), rgba(6, 10, 34, 0.96))',
-        border: '2px solid rgba(227,173,91,0.48)',
-        boxShadow: '0 32px 84px rgba(2,4,18,0.82), 0 0 42px rgba(227,173,91,0.14)',
+        background: `linear-gradient(155deg, ${withAlpha(BRAND.bgCard, 0.96)}, rgba(6, 10, 34, 0.96))`,
+        border: `2px solid ${withAlpha(BRAND.gold, 0.48)}`,
+        boxShadow: `0 32px 84px rgba(2,4,18,0.82), 0 0 42px ${withAlpha(BRAND.gold, 0.14)}`,
         padding: '56px 72px', display: 'flex', flexDirection: 'column', gap: 36,
         opacity: cardP, transform: `translateY(${interpolate(cardP, [0, 1], [32, 0])}px)`,
       }}>
@@ -926,23 +944,23 @@ export const ExecQuoteCardTemplate: React.FC<{ props: Record<string, any> }> = (
               width: 84, height: 84, borderRadius: '50%',
               background: `linear-gradient(135deg, ${BRAND.goldBright}, ${BRAND.goldMuted})`,
               color: '#050B2F', fontSize: 32, fontWeight: 900, display: 'flex', alignItems: 'center', justifyContent: 'center',
-              boxShadow: '0 0 26px rgba(227,173,91,0.45)',
+              boxShadow: `0 0 26px ${withAlpha(BRAND.gold, 0.45)}`,
             }}>
               {initials}
             </div>
             <div>
-              <div style={{ fontSize: 34, fontWeight: 800, color: '#FFFFFF' }}>{speaker}</div>
+              <div style={{ fontSize: 34, fontWeight: 800, color: BRAND.text }}>{speaker}</div>
               <div style={{ fontSize: 22, fontWeight: 600, color: BRAND.goldBright, marginTop: 2 }}>{role}</div>
             </div>
           </div>
           <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-            {ticker ? <span style={{ padding: '8px 16px', borderRadius: 999, background: 'rgba(227,173,91,0.16)', border: '1px solid rgba(227,173,91,0.48)', fontFamily: 'SF Mono, Menlo, monospace', fontSize: 18, fontWeight: 800, color: BRAND.goldBright }}>${ticker}</span> : null}
+            {ticker ? <span style={{ padding: '8px 16px', borderRadius: 999, background: `${withAlpha(BRAND.gold, 0.16)}`, border: `1px solid ${withAlpha(BRAND.gold, 0.48)}`, fontFamily: BRAND.fontMono, fontSize: 18, fontWeight: 800, color: BRAND.goldBright }}>${ticker}</span> : null}
             <GlassPill label={source || kicker} icon="doc" />
           </div>
         </div>
 
         {/* Quote Body */}
-        <div style={{ fontFamily: BRAND.fontSerif, fontSize: 48, lineHeight: 1.38, color: '#F8FAFC', fontWeight: 400, position: 'relative' }}>
+        <div style={{ fontFamily: BRAND.fontSerif, fontSize: 48, lineHeight: 1.38, color: BRAND.text, fontWeight: 400, position: 'relative' }}>
           <span style={{ color: BRAND.goldBright, fontSize: 72, lineHeight: 0, verticalAlign: '-18px', marginRight: 10 }}>&ldquo;</span>
           {before}
           {mid ? (
@@ -960,7 +978,7 @@ export const ExecQuoteCardTemplate: React.FC<{ props: Record<string, any> }> = (
           <span style={{ color: BRAND.goldBright, fontSize: 72, lineHeight: 0, verticalAlign: '-18px', marginLeft: 8 }}>&rdquo;</span>
         </div>
 
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', paddingTop: 18, borderTop: '1px solid rgba(255,255,255,0.1)', fontFamily: 'SF Mono, Menlo, monospace', fontSize: 15, color: BRAND.textMuted }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', paddingTop: 18, borderTop: '1px solid rgba(255,255,255,0.1)', fontFamily: BRAND.fontMono, fontSize: 15, color: BRAND.textMuted }}>
           <span>{kicker}</span>
           <span style={{ color: BRAND.gold, fontWeight: 700 }}>FUNDAMENTALS OF INVESTING</span>
         </div>
@@ -975,6 +993,8 @@ export const ExecQuoteCardTemplate: React.FC<{ props: Record<string, any> }> = (
 
 /* ── 29. PIP VERSUS FRAME (Talking-Head Window + Bull/Bear or Versus Scorecard) ── */
 export const PipVersusFrameTemplate: React.FC<{ props: Record<string, any> }> = ({ props }) => {
+  const BRAND = useMotionTheme();
+  const spring = BRAND.spring;
   const frame = useCurrentFrame();
   const { fps } = useVideoConfig();
 
@@ -995,16 +1015,16 @@ export const PipVersusFrameTemplate: React.FC<{ props: Record<string, any> }> = 
   return (
     <PipCutoutShell maskId="pip_versus_mask" kicker={kicker} ticker={ticker} footerNote={footerNote} accentColor={BRAND.goldBright}>
       <div style={{ fontFamily: BRAND.fontSans, display: 'flex', flexDirection: 'column', gap: 20 }}>
-      <div style={{ fontSize: 38, fontWeight: 800, color: '#FFFFFF', letterSpacing: '-0.02em', lineHeight: 1.15 }}>
+      <div style={{ fontSize: 38, fontWeight: 800, color: BRAND.text, letterSpacing: '-0.02em', lineHeight: 1.15 }}>
         {title}
       </div>
 
       {/* Column Headers */}
       <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 14 }}>
-        <div style={{ padding: '12px 16px', borderRadius: 12, background: 'rgba(45,212,168,0.16)', border: '1.5px solid rgba(45,212,168,0.55)', fontFamily: 'SF Mono, Menlo, monospace', fontSize: 18, fontWeight: 900, color: BRAND.bullish, textAlign: 'center' }}>
+        <div style={{ padding: '12px 16px', borderRadius: 12, background: `${withAlpha(BRAND.bullish, 0.16)}`, border: `1.5px solid ${withAlpha(BRAND.bullish, 0.55)}`, fontFamily: BRAND.fontMono, fontSize: 18, fontWeight: 900, color: BRAND.bullish, textAlign: 'center' }}>
           {leftLabel}
         </div>
-        <div style={{ padding: '12px 16px', borderRadius: 12, background: 'rgba(244,91,105,0.16)', border: '1.5px solid rgba(244,91,105,0.55)', fontFamily: 'SF Mono, Menlo, monospace', fontSize: 18, fontWeight: 900, color: BRAND.bearish, textAlign: 'center' }}>
+        <div style={{ padding: '12px 16px', borderRadius: 12, background: `${withAlpha(BRAND.bearish, 0.16)}`, border: `1.5px solid ${withAlpha(BRAND.bearish, 0.55)}`, fontFamily: BRAND.fontMono, fontSize: 18, fontWeight: 900, color: BRAND.bearish, textAlign: 'center' }}>
           {rightLabel}
         </div>
       </div>
@@ -1015,17 +1035,17 @@ export const PipVersusFrameTemplate: React.FC<{ props: Record<string, any> }> = 
           const p = spring({ frame: frame - toF(0.22 + i * 0.2, fps), fps, config: { damping: 16, stiffness: 155 } });
           return (
             <div key={i} style={{
-              borderRadius: 16, background: 'rgba(255,255,255,0.04)', border: '1px solid rgba(227,173,91,0.22)',
+              borderRadius: 16, background: 'rgba(255,255,255,0.04)', border: `1px solid ${withAlpha(BRAND.gold, 0.22)}`,
               padding: '14px 16px', opacity: p, transform: `translateY(${interpolate(p, [0, 1], [18, 0])}px)`,
             }}>
-              <div style={{ fontFamily: 'SF Mono, Menlo, monospace', fontSize: 13, fontWeight: 800, color: BRAND.goldBright, letterSpacing: '0.09em', textTransform: 'uppercase', marginBottom: 8 }}>
+              <div style={{ fontFamily: BRAND.fontMono, fontSize: 13, fontWeight: 800, color: BRAND.goldBright, letterSpacing: '0.09em', textTransform: 'uppercase', marginBottom: 8 }}>
                 {String(r.metric || '')}
               </div>
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
-                <div style={{ fontSize: 22, fontWeight: 800, color: r.winner === 'left' ? BRAND.bullish : '#F1F5F9' }}>
+                <div style={{ fontSize: 22, fontWeight: 800, color: r.winner === 'left' ? BRAND.bullish : BRAND.text }}>
                   {String(r.leftVal || '')}
                 </div>
-                <div style={{ fontSize: 22, fontWeight: 800, color: r.winner === 'right' ? BRAND.bearish : '#CBD5E1', textAlign: 'right' }}>
+                <div style={{ fontSize: 22, fontWeight: 800, color: r.winner === 'right' ? BRAND.bearish : BRAND.textMuted, textAlign: 'right' }}>
                   {String(r.rightVal || '')}
                 </div>
               </div>
@@ -1040,6 +1060,8 @@ export const PipVersusFrameTemplate: React.FC<{ props: Record<string, any> }> = 
 
 /* ── 30. RISK / CATALYST ALERT OVERLAY (Transparent Alpha Banner) ── */
 export const RiskAlertOverlayTemplate: React.FC<{ props: Record<string, any> }> = ({ props }) => {
+  const BRAND = useMotionTheme();
+  const spring = BRAND.spring;
   const frame = useCurrentFrame();
   const { fps } = useVideoConfig();
 
@@ -1057,7 +1079,7 @@ export const RiskAlertOverlayTemplate: React.FC<{ props: Record<string, any> }> 
     <div style={{ position: 'relative', width: 1920, height: 1080, background: 'transparent', overflow: 'hidden', fontFamily: BRAND.fontSans }}>
       <div style={{
         position: 'absolute', left: 72, bottom: 78, width: 760, borderRadius: 20,
-        background: 'linear-gradient(105deg, rgba(6, 11, 40, 0.95), rgba(18, 16, 48, 0.92))',
+        background: `linear-gradient(105deg, ${withAlpha(BRAND.bgCard, 0.95)}, rgba(18, 16, 48, 0.92))`,
         border: `2px solid ${col}99`,
         borderLeft: `8px solid ${col}`,
         boxShadow: `0 24px 62px rgba(2,4,18,0.82), 0 0 34px ${col}2a`,
@@ -1068,17 +1090,17 @@ export const RiskAlertOverlayTemplate: React.FC<{ props: Record<string, any> }> 
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 10 }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
             <div style={{ width: 12, height: 12, borderRadius: '50%', background: col, boxShadow: `0 0 ${8 + pulse * 10}px ${col}` }} />
-            <span style={{ fontFamily: 'SF Mono, Menlo, monospace', fontSize: 16, fontWeight: 900, color: col, letterSpacing: '0.12em' }}>
+            <span style={{ fontFamily: BRAND.fontMono, fontSize: 16, fontWeight: 900, color: col, letterSpacing: '0.12em' }}>
               {kicker}
             </span>
           </div>
-          {ticker ? <span style={{ padding: '3px 10px', borderRadius: 999, background: 'rgba(255,255,255,0.09)', fontFamily: 'SF Mono, Menlo, monospace', fontSize: 14, fontWeight: 800, color: '#FFFFFF' }}>${ticker}</span> : null}
+          {ticker ? <span style={{ padding: '3px 10px', borderRadius: 999, background: 'rgba(255,255,255,0.09)', fontFamily: BRAND.fontMono, fontSize: 14, fontWeight: 800, color: BRAND.text }}>${ticker}</span> : null}
         </div>
-        <div style={{ fontSize: 32, fontWeight: 800, color: '#FFFFFF', lineHeight: 1.18, marginBottom: 8 }}>
+        <div style={{ fontSize: 32, fontWeight: 800, color: BRAND.text, lineHeight: 1.18, marginBottom: 8 }}>
           {headline}
         </div>
         {detail ? (
-          <div style={{ fontSize: 20, fontWeight: 500, color: '#CBD5E1', lineHeight: 1.35 }}>
+          <div style={{ fontSize: 20, fontWeight: 500, color: BRAND.textMuted, lineHeight: 1.35 }}>
             {detail}
           </div>
         ) : null}
@@ -1089,6 +1111,8 @@ export const RiskAlertOverlayTemplate: React.FC<{ props: Record<string, any> }> 
 
 /* ── 31. TICKER BUG OVERLAY (Broadcast Corner Glass Pill) ── */
 export const TickerBugOverlayTemplate: React.FC<{ props: Record<string, any> }> = ({ props }) => {
+  const BRAND = useMotionTheme();
+  const spring = BRAND.spring;
   const frame = useCurrentFrame();
   const { fps } = useVideoConfig();
 
@@ -1105,23 +1129,23 @@ export const TickerBugOverlayTemplate: React.FC<{ props: Record<string, any> }> 
     <div style={{ position: 'relative', width: 1920, height: 1080, background: 'transparent', overflow: 'hidden', fontFamily: BRAND.fontSans }}>
       <div style={{
         position: 'absolute', left: 64, top: 60, borderRadius: 18,
-        background: 'linear-gradient(120deg, rgba(5, 11, 47, 0.94), rgba(16, 22, 58, 0.90))',
-        border: '1.8px solid rgba(227,173,91,0.58)',
+        background: `linear-gradient(120deg, ${withAlpha(BRAND.bgCard, 0.94)}, ${withAlpha(BRAND.bgCard, 0.90)})`,
+        border: `1.8px solid ${withAlpha(BRAND.gold, 0.58)}`,
         boxShadow: '0 18px 46px rgba(2,4,18,0.75)',
         padding: '16px 26px',
         display: 'flex', alignItems: 'center', gap: 18,
         transform: `translateY(${interpolate(enter, [0, 1], [-44, 0])}px)`,
         opacity: interpolate(enter, [0, 0.35, 1], [0, 0.95, 1]),
       }}>
-        <div style={{ padding: '8px 16px', borderRadius: 11, background: BRAND.goldBright, color: '#050B2F', fontFamily: 'SF Mono, Menlo, monospace', fontSize: 24, fontWeight: 900 }}>
+        <div style={{ padding: '8px 16px', borderRadius: 11, background: BRAND.goldBright, color: BRAND.inkOnBrightAccent, fontFamily: BRAND.fontMono, fontSize: 24, fontWeight: 900 }}>
           ${ticker}
         </div>
         <div>
           <div style={{ display: 'flex', alignItems: 'baseline', gap: 12 }}>
-            {price ? <span style={{ fontFamily: 'SF Mono, Menlo, monospace', fontSize: 30, fontWeight: 900, color: '#FFFFFF', fontVariantNumeric: 'tabular-nums' }}>{price}</span> : null}
-            {change ? <span style={{ fontFamily: 'SF Mono, Menlo, monospace', fontSize: 22, fontWeight: 800, color: col }}>{change}</span> : null}
+            {price ? <span style={{ fontFamily: BRAND.fontMono, fontSize: 30, fontWeight: 900, color: BRAND.text, fontVariantNumeric: 'tabular-nums' }}>{price}</span> : null}
+            {change ? <span style={{ fontFamily: BRAND.fontMono, fontSize: 22, fontWeight: 800, color: col }}>{change}</span> : null}
           </div>
-          <div style={{ fontFamily: 'SF Mono, Menlo, monospace', fontSize: 13, fontWeight: 700, color: BRAND.goldBright, letterSpacing: '0.1em', marginTop: 2 }}>
+          <div style={{ fontFamily: BRAND.fontMono, fontSize: 13, fontWeight: 700, color: BRAND.goldBright, letterSpacing: '0.1em', marginTop: 2 }}>
             {sublabel}
           </div>
         </div>

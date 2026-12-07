@@ -4,6 +4,7 @@ import {
   Clapperboard,
   Film,
   History,
+  Layers,
   Moon,
   Radio,
   RefreshCw,
@@ -16,6 +17,7 @@ import { cn } from '@/lib/utils'
 import { api } from '@/lib/api'
 import { ProducerView } from '@/components/ProducerView'
 import { TitleLabView } from '@/components/TitleLabView'
+import { MotionStudioView } from '@/components/MotionStudioView'
 import { NewVideoModal } from '@/components/NewVideoModal'
 import { CommandPalette } from '@/components/CommandPalette'
 
@@ -155,6 +157,8 @@ export default function App() {
       } else if (m.action === 'configUpdated') {
         setStudioRefreshNonce((n) => n + 1)
         if (m.message) toast.success(m.message)
+      } else if (m.action === 'openMotionStudio') {
+        setView('motionstudio')
       }
     }
     window.addEventListener('message', onMsg)
@@ -272,6 +276,7 @@ export default function App() {
               onClick={() => navigate('studio')}
             />
             <NavBtn icon={Sparkles} label="Title Lab" active={view === 'titlelab'} onClick={() => navigate('titlelab')} />
+            <NavBtn icon={Layers} label="Motion Studio" active={view === 'motionstudio'} onClick={() => navigate('motionstudio')} />
             <NavBtn icon={Scissors} label="Rough Cut" active={view === 'roughcut'} onClick={() => navigate('roughcut')} />
           </NavGroup>
 
@@ -324,6 +329,8 @@ export default function App() {
           )}
 
           {view === 'titlelab' && <TitleLabView />}
+
+          {view === 'motionstudio' && <MotionStudioView />}
 
           {legacyMounted && (
             <iframe

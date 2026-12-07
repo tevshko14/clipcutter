@@ -34,20 +34,24 @@ import {
   ValuationLadderTemplate,
   WaterfallBridgeTemplate,
 } from './templates_pro';
-import { SceneTransition } from './theme';
+import { GeoMapStoryTemplate } from './template_geo_map';
+import { MotionStyleConfig, MotionThemeProvider, resolveMotionTheme, SceneTransition } from './theme';
 
 export interface MotionClipInputProps {
   template: string;
   durationSec?: number;
   transparent?: boolean;
   props: Record<string, any>;
+  style?: Partial<MotionStyleConfig> | null;
 }
 
 export const DynamicMotionClip: React.FC<MotionClipInputProps> = ({
   template,
   transparent = false,
   props = {},
+  style,
 }) => {
+  const resolvedTheme = resolveMotionTheme(style);
   const isOverlay =
     transparent ||
     template === 'checklist_overlay' ||
@@ -155,14 +159,26 @@ export const DynamicMotionClip: React.FC<MotionClipInputProps> = ({
     case 'ticker_bug_overlay':
       body = <TickerBugOverlayTemplate props={props} />;
       break;
+    case 'geo_map_story':
+      body = <GeoMapStoryTemplate props={props} />;
+      break;
     default:
       body = <StatHeroTemplate props={props} />;
   }
 
   // Option 4 (Silent): all motion graphics render without SFX so Tevis's spoken dialogue stays 100% clean.
   return (
-    <div style={{ position: 'relative', width: 1920, height: 1080, background: isOverlay ? 'transparent' : '#050B2F' }}>
-      <SceneTransition transparent={isOverlay}>{body}</SceneTransition>
-    </div>
+    <MotionThemeProvider style={style}>
+      <div
+        style={{
+          position: 'relative',
+          width: 1920,
+          height: 1080,
+          background: isOverlay ? 'transparent' : resolvedTheme.bgNavy,
+        }}
+      >
+        <SceneTransition transparent={isOverlay}>{body}</SceneTransition>
+      </div>
+    </MotionThemeProvider>
   );
 };

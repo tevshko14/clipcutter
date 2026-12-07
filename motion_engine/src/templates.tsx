@@ -1,11 +1,13 @@
 import React from 'react';
 import { Easing, Img, interpolate, spring, staticFile, useCurrentFrame, useVideoConfig } from 'remotion';
-import { BRAND, GlassPill, StageBackdrop } from './theme';
+import { BRAND as DEFAULT_BRAND, GlassPill, StageBackdrop, useMotionTheme, withAlpha } from './theme';
 
 const toF = (sec: number, fps: number) => Math.max(0, Math.round(sec * fps));
 
 /* ── 1. STAT HERO (3D Fanned Report Stack OR Big Kinetic Metric Counter) ── */
 export const StatHeroTemplate: React.FC<{ props: Record<string, any> }> = ({ props }) => {
+  const BRAND = useMotionTheme();
+  const spring = BRAND.spring;
   const frame = useCurrentFrame();
   const { fps } = useVideoConfig();
   const pill = String(props.pill || 'KEY FIGURE');
@@ -34,12 +36,17 @@ export const StatHeroTemplate: React.FC<{ props: Record<string, any> }> = ({ pro
   const numPop = spring({ frame: frame - toF(0.7, fps), fps, config: { damping: 15, stiffness: 140 } });
   const unitPop = spring({ frame: frame - toF(1.1, fps), fps, config: { damping: 16, stiffness: 130 } });
 
-  const grad =
-    sentiment === 'bullish'
-      ? 'linear-gradient(180deg, #dcfff5 0%, #2DD4A8 60%, #159976 100%)'
+  const grad = BRAND.isPaper
+    ? sentiment === 'bullish'
+      ? `linear-gradient(180deg, ${BRAND.bullish} 0%, #0E6B4E 100%)`
       : sentiment === 'bearish'
-      ? 'linear-gradient(180deg, #ffe0e4 0%, #F45B69 60%, #b82b3a 100%)'
-      : 'linear-gradient(180deg, #fff6df 0%, #F3CC7E 52%, #CD9D4F 100%)';
+      ? `linear-gradient(180deg, ${BRAND.bearish} 0%, #991B1B 100%)`
+      : `linear-gradient(180deg, ${BRAND.gold} 0%, ${BRAND.goldMid} 100%)`
+    : sentiment === 'bullish'
+    ? `linear-gradient(180deg, #dcfff5 0%, ${BRAND.bullish} 60%, #159976 100%)`
+    : sentiment === 'bearish'
+    ? `linear-gradient(180deg, #ffe0e4 0%, ${BRAND.bearish} 60%, #b82b3a 100%)`
+    : `linear-gradient(180deg, #fff6df 0%, ${BRAND.goldBright} 52%, ${BRAND.goldMid} 100%)`;
 
   return (
     <div style={{ position: 'absolute', inset: 0, overflow: 'hidden' }}>
@@ -76,7 +83,7 @@ export const StatHeroTemplate: React.FC<{ props: Record<string, any> }> = ({ pro
                 height: 495,
                 borderRadius: 14,
                 background: `linear-gradient(155deg, rgba(${225 - d * 18},${228 - d * 16},${238 - d * 14},0.94) 0%, rgba(${175 - d * 18},${182 - d * 16},${202 - d * 14},0.9) 100%)`,
-                border: '1px solid rgba(227,173,91,0.28)',
+                border: `1px solid ${withAlpha(BRAND.gold, 0.28)}`,
                 boxShadow: '-10px 16px 38px rgba(2,4,18,0.52)',
                 transform: `translate3d(${d * 34 * fan}px, ${-d * 9 * fan}px, ${-d * 26}px) rotateY(${15 + d * 1.3}deg) scale(${1 - d * 0.022})`,
                 opacity: interpolate(fan, [0, 0.2, 1], [0, 0.7, 0.94 - d * 0.09]),
@@ -93,7 +100,7 @@ export const StatHeroTemplate: React.FC<{ props: Record<string, any> }> = ({ pro
               borderRadius: 14,
               background: 'linear-gradient(165deg, #ffffff 0%, #f1f4fa 100%)',
               border: `2px solid ${BRAND.gold}`,
-              boxShadow: '0 0 42px rgba(227,173,91,0.32), 0 28px 65px rgba(2,4,18,0.75)',
+              boxShadow: `0 0 42px ${withAlpha(BRAND.gold, 0.32)}, 0 28px 65px rgba(2,4,18,0.75)`,
               transform: `rotateY(${interpolate(fan, [0, 1], [6, 15])}deg)`,
               padding: '58px 42px',
               display: 'flex',
@@ -120,7 +127,7 @@ export const StatHeroTemplate: React.FC<{ props: Record<string, any> }> = ({ pro
           <path
             d="M 0 78 L 60 78 L 102 42 L 160 42"
             fill="none"
-            stroke="rgba(243, 204, 126, 0.72)"
+            stroke={withAlpha(BRAND.goldBright, 0.72)}
             strokeWidth="2.5"
             strokeDasharray="8 7"
             strokeDashoffset={interpolate(lineP, [0, 1], [240, 0])}
@@ -140,15 +147,16 @@ export const StatHeroTemplate: React.FC<{ props: Record<string, any> }> = ({ pro
         >
           <div
             style={{
-              fontFamily: BRAND.fontSans,
+              fontFamily: BRAND.fontDisplay,
               fontSize: 152,
               fontWeight: 800,
               lineHeight: 0.96,
               letterSpacing: '-0.04em',
-              background: grad,
+              backgroundImage: grad,
+              backgroundClip: 'text',
               WebkitBackgroundClip: 'text',
               WebkitTextFillColor: 'transparent',
-              filter: 'drop-shadow(0 0 34px rgba(227,173,91,0.34))',
+              filter: BRAND.isPaper ? `drop-shadow(0 4px 10px ${withAlpha(BRAND.text, 0.14)})` : `drop-shadow(0 0 34px ${withAlpha(BRAND.gold, 0.34)})`,
               fontVariantNumeric: 'tabular-nums',
               whiteSpace: 'nowrap',
             }}
@@ -163,7 +171,7 @@ export const StatHeroTemplate: React.FC<{ props: Record<string, any> }> = ({ pro
                 fontFamily: BRAND.fontSans,
                 fontSize: 36,
                 fontWeight: 600,
-                color: '#E2E8F0',
+                color: BRAND.text,
                 marginTop: 12,
                 opacity: unitPop,
                 transform: `translateY(${interpolate(unitPop, [0, 1], [12, 0])}px)`,
@@ -181,6 +189,8 @@ export const StatHeroTemplate: React.FC<{ props: Record<string, any> }> = ({ pro
 
 /* ── 2. CHECKLIST OVERLAY (Transparent Floating Glass Card over V1 Talking Head!) ── */
 export const ChecklistOverlayTemplate: React.FC<{ props: Record<string, any> }> = ({ props }) => {
+  const BRAND = useMotionTheme();
+  const spring = BRAND.spring;
   const frame = useCurrentFrame();
   const { fps } = useVideoConfig();
   const pill = String(props.pill || 'KEY TAKEAWAYS');
@@ -210,9 +220,9 @@ export const ChecklistOverlayTemplate: React.FC<{ props: Record<string, any> }> 
             position: 'relative',
             padding: '60px 34px 34px 34px',
             borderRadius: 26,
-            background: 'linear-gradient(155deg, rgba(16, 22, 58, 0.90) 0%, rgba(5, 11, 47, 0.94) 100%)',
-            border: '1.8px solid rgba(227, 173, 91, 0.72)',
-            boxShadow: '0 0 36px rgba(227,173,91,0.22), 0 28px 65px rgba(2,4,18,0.72)',
+            background: `linear-gradient(155deg, ${withAlpha(BRAND.bgCard, 0.90)} 0%, ${withAlpha(BRAND.bgCard, 0.94)} 100%)`,
+            border: `1.8px solid ${withAlpha(BRAND.gold, 0.72)}`,
+            boxShadow: `0 0 36px ${withAlpha(BRAND.gold, 0.22)}, 0 28px 65px rgba(2,4,18,0.72)`,
             display: 'flex',
             flexDirection: 'column',
             gap: 20,
@@ -232,8 +242,8 @@ export const ChecklistOverlayTemplate: React.FC<{ props: Record<string, any> }> 
                   gap: 16,
                   padding: '14px 18px',
                   borderRadius: 16,
-                  background: item.positive ? 'rgba(45, 212, 168, 0.11)' : 'rgba(244, 91, 105, 0.12)',
-                  border: item.positive ? '1px solid rgba(45, 212, 168, 0.36)' : '1px solid rgba(244, 91, 105, 0.38)',
+                  background: item.positive ? `${withAlpha(BRAND.bullish, 0.11)}` : `${withAlpha(BRAND.bearish, 0.12)}`,
+                  border: item.positive ? `1px solid ${withAlpha(BRAND.bullish, 0.36)}` : `1px solid ${withAlpha(BRAND.bearish, 0.38)}`,
                   transform: `translateY(${interpolate(p, [0, 1], [16, 0])}px)`,
                   opacity: interpolate(p, [0, 0.35, 1], [0, 0.92, 1]),
                 }}
@@ -243,7 +253,7 @@ export const ChecklistOverlayTemplate: React.FC<{ props: Record<string, any> }> 
                     width: 36,
                     height: 36,
                     borderRadius: 10,
-                    background: item.positive ? 'rgba(45, 212, 168, 0.2)' : 'rgba(244, 91, 105, 0.2)',
+                    background: item.positive ? `${withAlpha(BRAND.bullish, 0.2)}` : `${withAlpha(BRAND.bearish, 0.2)}`,
                     display: 'flex',
                     alignItems: 'center',
                     justifyContent: 'center',
@@ -256,7 +266,7 @@ export const ChecklistOverlayTemplate: React.FC<{ props: Record<string, any> }> 
                 >
                   {item.positive ? '✓' : '✕'}
                 </div>
-                <div style={{ fontFamily: BRAND.fontSans, fontSize: 29, fontWeight: 600, color: '#F8FAFC', letterSpacing: '-0.015em' }}>
+                <div style={{ fontFamily: BRAND.fontSans, fontSize: 29, fontWeight: 600, color: BRAND.text, letterSpacing: '-0.015em' }}>
                   {item.text}
                 </div>
               </div>
@@ -270,6 +280,8 @@ export const ChecklistOverlayTemplate: React.FC<{ props: Record<string, any> }> 
 
 /* ── 3. NEWS HEADLINE CALLOUT (Source Pill + Blurred Article + Magnified Highlight Lens) ── */
 export const NewsCalloutTemplate: React.FC<{ props: Record<string, any> }> = ({ props }) => {
+  const BRAND = useMotionTheme();
+  const spring = BRAND.spring;
   const frame = useCurrentFrame();
   const { fps } = useVideoConfig();
   const sourcePill = String(props.sourcePill || 'Market News');
@@ -279,7 +291,7 @@ export const NewsCalloutTemplate: React.FC<{ props: Record<string, any> }> = ({ 
   const snippet = String(props.snippet || '');
   const sentiment = String(props.sentiment || 'gold'); // 'gold' | 'bullish' | 'bearish'
 
-  const hlColor = sentiment === 'bullish' ? '#2DD4A8' : sentiment === 'bearish' ? '#F45B69' : '#F3CC7E';
+  const hlColor = sentiment === 'bullish' ? BRAND.bullish : sentiment === 'bearish' ? BRAND.bearish : BRAND.goldBright;
   const cardIn = spring({ frame, fps, config: { damping: 16, stiffness: 135 } });
   const lensIn = spring({ frame: frame - toF(0.55, fps), fps, config: { damping: 14, stiffness: 160 } });
   const hlPct = interpolate(frame, [toF(0.75, fps), toF(1.25, fps)], [0, 100], {
@@ -313,7 +325,7 @@ export const NewsCalloutTemplate: React.FC<{ props: Record<string, any> }> = ({ 
               borderRadius: 30,
               background: '#f7f9fc',
               border: `2.2px solid ${BRAND.gold}`,
-              boxShadow: '0 0 46px rgba(227,173,91,0.28), 0 32px 72px rgba(2,4,18,0.8)',
+              boxShadow: `0 0 46px ${withAlpha(BRAND.gold, 0.28)}, 0 32px 72px rgba(2,4,18,0.8)`,
               overflow: 'hidden',
               position: 'relative',
             }}
@@ -321,7 +333,7 @@ export const NewsCalloutTemplate: React.FC<{ props: Record<string, any> }> = ({ 
             <div
               style={{
                 height: 112,
-                background: 'linear-gradient(180deg, #0D1445 0%, #050B2F 100%)',
+                background: `linear-gradient(180deg, ${BRAND.bgCardElevated} 0%, ${BRAND.bgNavy} 100%)`,
                 padding: '34px 70px 0 70px',
                 display: 'flex',
                 alignItems: 'center',
@@ -329,7 +341,7 @@ export const NewsCalloutTemplate: React.FC<{ props: Record<string, any> }> = ({ 
                 filter: `blur(${interpolate(lensIn, [0, 1], [0, 3.2])}px)`,
               }}
             >
-              <div style={{ fontFamily: BRAND.fontSans, fontSize: 40, fontWeight: 800, letterSpacing: '0.07em', color: BRAND.goldBright }}>
+              <div style={{ fontFamily: BRAND.fontDisplay, fontSize: 40, fontWeight: 800, letterSpacing: '0.07em', color: BRAND.goldBright }}>
                 {sectionLabel}
               </div>
               <div style={{ fontFamily: BRAND.fontSans, fontSize: 19, color: 'rgba(255,255,255,0.55)', letterSpacing: '0.08em' }}>
@@ -359,7 +371,7 @@ export const NewsCalloutTemplate: React.FC<{ props: Record<string, any> }> = ({ 
               borderRadius: 999,
               background: 'linear-gradient(180deg, #ffffff 0%, #f4f7fc 100%)',
               border: `3px solid ${BRAND.gold}`,
-              boxShadow: '0 0 56px rgba(227,173,91,0.42), 0 26px 65px rgba(2,4,18,0.82)',
+              boxShadow: `0 0 56px ${withAlpha(BRAND.gold, 0.42)}, 0 26px 65px rgba(2,4,18,0.82)`,
               fontFamily: BRAND.fontSans,
               fontSize: 50,
               fontWeight: 800,
@@ -388,6 +400,8 @@ export const NewsCalloutTemplate: React.FC<{ props: Record<string, any> }> = ({ 
 
 /* ── 4. QUOTE HIGHLIGHT (Clean White Document Card + Animated Gold/Mint Highlighter Sweep) ── */
 export const QuoteHighlightTemplate: React.FC<{ props: Record<string, any> }> = ({ props }) => {
+  const BRAND = useMotionTheme();
+  const spring = BRAND.spring;
   const frame = useCurrentFrame();
   const { fps } = useVideoConfig();
   const pill = String(props.pill || 'KEY QUOTE');
@@ -428,7 +442,7 @@ export const QuoteHighlightTemplate: React.FC<{ props: Record<string, any> }> = 
               borderRadius: 30,
               background: '#ffffff',
               border: `2.5px solid ${BRAND.gold}`,
-              boxShadow: '0 0 48px rgba(227,173,91,0.28), 0 30px 72px rgba(2,4,18,0.8)',
+              boxShadow: `0 0 48px ${withAlpha(BRAND.gold, 0.28)}, 0 30px 72px rgba(2,4,18,0.8)`,
               padding: '96px 108px 72px 108px',
               display: 'flex',
               flexDirection: 'column',
@@ -464,6 +478,8 @@ export const QuoteHighlightTemplate: React.FC<{ props: Record<string, any> }> = 
 
 /* ── 5. CATALYST CHART (Real Yahoo Finance Stock Curve + Stacked Catalyst Cards!) ── */
 export const CatalystChartTemplate: React.FC<{ props: Record<string, any> }> = ({ props }) => {
+  const BRAND = useMotionTheme();
+  const spring = BRAND.spring;
   const frame = useCurrentFrame();
   const { fps } = useVideoConfig();
   const ticker = String(props.ticker || 'STOCK').toUpperCase();
@@ -524,9 +540,9 @@ export const CatalystChartTemplate: React.FC<{ props: Record<string, any> }> = (
               width: '100%',
               height: '100%',
               borderRadius: 28,
-              background: 'linear-gradient(165deg, rgba(16, 22, 58, 0.95) 0%, rgba(5, 11, 47, 0.98) 100%)',
-              border: '2px solid rgba(227, 173, 91, 0.72)',
-              boxShadow: '0 0 42px rgba(227,173,91,0.22), 0 28px 66px rgba(2,4,18,0.8)',
+              background: `linear-gradient(165deg, ${withAlpha(BRAND.bgCard, 0.95)} 0%, ${withAlpha(BRAND.bgCard, 0.98)} 100%)`,
+              border: `2px solid ${withAlpha(BRAND.gold, 0.72)}`,
+              boxShadow: `0 0 42px ${withAlpha(BRAND.gold, 0.22)}, 0 28px 66px rgba(2,4,18,0.8)`,
               padding: '72px 48px 42px 48px',
               display: 'flex',
               flexDirection: 'column',
@@ -538,15 +554,15 @@ export const CatalystChartTemplate: React.FC<{ props: Record<string, any> }> = (
                 <div style={{ fontSize: 20, color: BRAND.textMuted, letterSpacing: '0.06em', textTransform: 'uppercase' }}>
                   {props.dateRange || '1-Year Price Action'}
                 </div>
-                <div style={{ fontSize: 34, fontWeight: 700, color: '#ffffff', marginTop: 4 }}>{headline}</div>
+                <div style={{ fontSize: 34, fontWeight: 700, color: BRAND.text, marginTop: 4 }}>{headline}</div>
               </div>
               {(priceBadge || rawPts.length > 0) && (
                 <div
                   style={{
                     padding: '8px 20px',
                     borderRadius: 12,
-                    background: 'rgba(227, 173, 91, 0.16)',
-                    border: '1.5px solid rgba(227, 173, 91, 0.65)',
+                    background: `${withAlpha(BRAND.gold, 0.16)}`,
+                    border: `1.5px solid ${withAlpha(BRAND.gold, 0.65)}`,
                     fontSize: 27,
                     fontWeight: 800,
                     color: BRAND.goldBright,
@@ -599,7 +615,7 @@ export const CatalystChartTemplate: React.FC<{ props: Record<string, any> }> = (
             <div style={{ display: 'flex', justifyContent: 'space-between', fontFamily: BRAND.fontSans, fontSize: 18, color: '#7f8eb0' }}>
               <span>{props.startLabel || '12M Ago'}</span>
               <span style={{ color: BRAND.goldBright, fontWeight: 700 }}>{pinLabel}</span>
-              <span style={{ color: '#ffffff', fontWeight: 700 }}>{props.endLabel || 'Latest'}</span>
+              <span style={{ color: BRAND.text, fontWeight: 700 }}>{props.endLabel || 'Latest'}</span>
             </div>
           </div>
         </div>
@@ -609,7 +625,7 @@ export const CatalystChartTemplate: React.FC<{ props: Record<string, any> }> = (
             <div style={{ fontSize: 18, fontWeight: 700, color: BRAND.goldBright, letterSpacing: '0.09em', textTransform: 'uppercase' }}>
               {rightKicker}
             </div>
-            <div style={{ fontSize: 36, fontWeight: 800, color: '#ffffff', letterSpacing: '-0.02em', marginTop: 4 }}>{rightTitle}</div>
+            <div style={{ fontSize: 36, fontWeight: 800, color: BRAND.text, letterSpacing: '-0.02em', marginTop: 4 }}>{rightTitle}</div>
           </div>
 
           {catalysts.map((c, idx) => {
@@ -620,9 +636,9 @@ export const CatalystChartTemplate: React.FC<{ props: Record<string, any> }> = (
                 style={{
                   padding: '22px 26px',
                   borderRadius: 20,
-                  background: 'linear-gradient(145deg, rgba(18, 23, 59, 0.94) 0%, rgba(7, 12, 44, 0.97) 100%)',
-                  border: '1.8px solid rgba(227, 173, 91, 0.62)',
-                  boxShadow: '0 0 26px rgba(227,173,91,0.16), 0 18px 42px rgba(2,4,18,0.68)',
+                  background: `linear-gradient(145deg, ${withAlpha(BRAND.bgCard, 0.94)} 0%, ${withAlpha(BRAND.bgCard, 0.97)} 100%)`,
+                  border: `1.8px solid ${withAlpha(BRAND.gold, 0.62)}`,
+                  boxShadow: `0 0 26px ${withAlpha(BRAND.gold, 0.16)}, 0 18px 42px rgba(2,4,18,0.68)`,
                   display: 'flex',
                   alignItems: 'center',
                   justifyContent: 'space-between',
@@ -637,8 +653,8 @@ export const CatalystChartTemplate: React.FC<{ props: Record<string, any> }> = (
                       width: 46,
                       height: 46,
                       borderRadius: 13,
-                      background: 'rgba(45, 212, 168, 0.14)',
-                      border: '1.5px solid rgba(45, 212, 168, 0.55)',
+                      background: `${withAlpha(BRAND.bullish, 0.14)}`,
+                      border: `1.5px solid ${withAlpha(BRAND.bullish, 0.55)}`,
                       display: 'flex',
                       alignItems: 'center',
                       justifyContent: 'center',
@@ -652,7 +668,7 @@ export const CatalystChartTemplate: React.FC<{ props: Record<string, any> }> = (
                     +
                   </div>
                   <div style={{ fontFamily: BRAND.fontSans }}>
-                    <div style={{ fontSize: 27, fontWeight: 700, color: '#ffffff' }}>{c.title}</div>
+                    <div style={{ fontSize: 27, fontWeight: 700, color: BRAND.text }}>{c.title}</div>
                     {c.subtitle && <div style={{ fontSize: 19, color: BRAND.textMuted, marginTop: 3 }}>{c.subtitle}</div>}
                   </div>
                 </div>
@@ -663,8 +679,8 @@ export const CatalystChartTemplate: React.FC<{ props: Record<string, any> }> = (
                     fontWeight: 700,
                     padding: '6px 13px',
                     borderRadius: 999,
-                    background: 'rgba(227, 173, 91, 0.16)',
-                    border: '1px solid rgba(227, 173, 91, 0.42)',
+                    background: `${withAlpha(BRAND.gold, 0.16)}`,
+                    border: `1px solid ${withAlpha(BRAND.gold, 0.42)}`,
                     color: BRAND.goldBright,
                     whiteSpace: 'nowrap',
                   }}
@@ -682,6 +698,8 @@ export const CatalystChartTemplate: React.FC<{ props: Record<string, any> }> = (
 
 /* ── 6. TIME REWIND (Date Reel + Stock Entry Ticket) ── */
 export const TimeRewindTemplate: React.FC<{ props: Record<string, any> }> = ({ props }) => {
+  const BRAND = useMotionTheme();
+  const spring = BRAND.spring;
   const frame = useCurrentFrame();
   const { fps } = useVideoConfig();
   const pillLabel = String(props.pill || 'Rewind');
@@ -711,9 +729,9 @@ export const TimeRewindTemplate: React.FC<{ props: Record<string, any> }> = ({ p
               width: 680,
               height: itemH,
               borderRadius: 24,
-              background: 'linear-gradient(180deg, rgba(18, 24, 62, 0.94) 0%, rgba(5, 11, 47, 0.98) 100%)',
+              background: `linear-gradient(180deg, ${withAlpha(BRAND.bgCard, 0.94)} 0%, ${withAlpha(BRAND.bgCard, 0.98)} 100%)`,
               border: `2px solid ${BRAND.gold}`,
-              boxShadow: '0 0 42px rgba(227,173,91,0.28), 0 24px 60px rgba(2,4,18,0.75)',
+              boxShadow: `0 0 42px ${withAlpha(BRAND.gold, 0.28)}, 0 24px 60px rgba(2,4,18,0.75)`,
               overflow: 'hidden',
             }}
           >
@@ -727,11 +745,11 @@ export const TimeRewindTemplate: React.FC<{ props: Record<string, any> }> = ({ p
                     alignItems: 'center',
                     justifyContent: 'center',
                     gap: 16,
-                    fontFamily: BRAND.fontSans,
+                    fontFamily: BRAND.fontDisplay,
                     fontSize: 50,
                     fontWeight: 800,
                     letterSpacing: '0.05em',
-                    color: i === reelItems.length - 1 ? BRAND.goldBright : '#9AA8C7',
+                    color: i === reelItems.length - 1 ? BRAND.goldBright : BRAND.textMuted,
                   }}
                 >
                   <span style={{ fontSize: 32 }}>&#8634;</span>
@@ -747,9 +765,9 @@ export const TimeRewindTemplate: React.FC<{ props: Record<string, any> }> = ({ p
             width: 820,
             padding: '34px 48px',
             borderRadius: 30,
-            background: 'linear-gradient(155deg, rgba(18, 24, 64, 0.95) 0%, rgba(5, 11, 47, 0.98) 100%)',
+            background: `linear-gradient(155deg, rgba(18, 24, 64, 0.95) 0%, ${withAlpha(BRAND.bgCard, 0.98)} 100%)`,
             border: `2.2px solid ${BRAND.gold}`,
-            boxShadow: '0 0 54px rgba(227,173,91,0.28), 0 30px 70px rgba(2,4,18,0.8)',
+            boxShadow: `0 0 54px ${withAlpha(BRAND.gold, 0.28)}, 0 30px 70px rgba(2,4,18,0.8)`,
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'space-between',
@@ -763,7 +781,7 @@ export const TimeRewindTemplate: React.FC<{ props: Record<string, any> }> = ({ p
                 width: 84,
                 height: 84,
                 borderRadius: 22,
-                background: 'linear-gradient(135deg, #F3CC7E 0%, #CD9D4F 100%)',
+                background: `linear-gradient(135deg, ${BRAND.goldBright} 0%, ${BRAND.goldMid} 100%)`,
                 color: '#050B2F',
                 fontFamily: BRAND.fontSans,
                 fontSize: 34,
@@ -777,8 +795,8 @@ export const TimeRewindTemplate: React.FC<{ props: Record<string, any> }> = ({ p
             </div>
             <div style={{ fontFamily: BRAND.fontSans }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
-                <span style={{ fontSize: 44, fontWeight: 800, color: '#ffffff' }}>{ticker}</span>
-                <span style={{ fontSize: 17, fontWeight: 700, padding: '5px 14px', borderRadius: 999, background: 'rgba(227,173,91,0.16)', border: '1px solid rgba(227,173,91,0.55)', color: BRAND.goldBright }}>
+                <span style={{ fontSize: 44, fontWeight: 800, color: BRAND.text }}>{ticker}</span>
+                <span style={{ fontSize: 17, fontWeight: 700, padding: '5px 14px', borderRadius: 999, background: `${withAlpha(BRAND.gold, 0.16)}`, border: `1px solid ${withAlpha(BRAND.gold, 0.55)}`, color: BRAND.goldBright }}>
                   KEY ENTRY
                 </span>
               </div>
@@ -797,6 +815,8 @@ export const TimeRewindTemplate: React.FC<{ props: Record<string, any> }> = ({ p
 
 /* ── 7. DRAWDOWN / ALERT OVERLAY (Transparent ProRes 4444 Mini-Chart over V1!) ── */
 export const DrawdownOverlayTemplate: React.FC<{ props: Record<string, any> }> = ({ props }) => {
+  const BRAND = useMotionTheme();
+  const spring = BRAND.spring;
   const frame = useCurrentFrame();
   const { fps } = useVideoConfig();
   const pill = String(props.pill || 'MARKET DRAWDOWN');
@@ -833,7 +853,7 @@ export const DrawdownOverlayTemplate: React.FC<{ props: Record<string, any> }> =
             position: 'relative',
             padding: '54px 32px 30px 32px',
             borderRadius: 26,
-            background: 'linear-gradient(155deg, rgba(16, 22, 58, 0.90) 0%, rgba(5, 11, 47, 0.94) 100%)',
+            background: `linear-gradient(155deg, ${withAlpha(BRAND.bgCard, 0.90)} 0%, ${withAlpha(BRAND.bgCard, 0.94)} 100%)`,
             border: `1.8px solid ${accent}88`,
             boxShadow: `0 0 34px ${accent}30, 0 28px 65px rgba(2,4,18,0.72)`,
           }}
@@ -843,13 +863,13 @@ export const DrawdownOverlayTemplate: React.FC<{ props: Record<string, any> }> =
           </div>
           <svg viewBox="0 0 430 185" style={{ width: '100%', height: 185, overflow: 'visible' }}>
             <line x1="0" y1="45" x2="425" y2="45" stroke="rgba(255,255,255,0.08)" strokeDasharray="5 6" />
-            <line x1="0" y1="145" x2="425" y2="145" stroke="rgba(227,173,91,0.35)" strokeDasharray="6 6" />
+            <line x1="0" y1="145" x2="425" y2="145" stroke={withAlpha(BRAND.gold, 0.35)} strokeDasharray="6 6" />
             <path d={lineD} fill="none" stroke={accent} strokeWidth="4.5" strokeLinecap="round" strokeLinejoin="round" strokeDasharray={620} strokeDashoffset={620 * (1 - drawP)} style={{ filter: `drop-shadow(0 0 10px ${accent}88)` }} />
             <circle cx="410" cy={endY} r="8" fill={accent} stroke="#fff" strokeWidth="2.5" opacity={interpolate(drawP, [0.85, 1], [0, 1], { extrapolateLeft: 'clamp', extrapolateRight: 'clamp' })} />
           </svg>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: 12, fontFamily: BRAND.fontSans }}>
             <span style={{ fontSize: 21, color: BRAND.textMuted }}>{leftLabel}</span>
-            <span style={{ fontSize: 19, fontWeight: 700, padding: '5px 14px', borderRadius: 999, background: 'rgba(227,173,91,0.16)', border: '1px solid rgba(227,173,91,0.52)', color: BRAND.goldBright }}>
+            <span style={{ fontSize: 19, fontWeight: 700, padding: '5px 14px', borderRadius: 999, background: `${withAlpha(BRAND.gold, 0.16)}`, border: `1px solid ${withAlpha(BRAND.gold, 0.52)}`, color: BRAND.goldBright }}>
               {badgeText}
             </span>
           </div>
@@ -861,6 +881,8 @@ export const DrawdownOverlayTemplate: React.FC<{ props: Record<string, any> }> =
 
 /* ── 8. PRICE VS FUNDAMENTALS DIVERGENCE CHART ── */
 export const PriceVsFundamentalsTemplate: React.FC<{ props: Record<string, any> }> = ({ props }) => {
+  const BRAND = useMotionTheme();
+  const spring = BRAND.spring;
   const frame = useCurrentFrame();
   const { fps } = useVideoConfig();
   const pill = String(props.pill || 'Conviction Check · Price vs. Fundamentals');
@@ -893,9 +915,9 @@ export const PriceVsFundamentalsTemplate: React.FC<{ props: Record<string, any> 
               width: '100%',
               height: '100%',
               borderRadius: 30,
-              background: 'linear-gradient(165deg, rgba(16, 22, 58, 0.95) 0%, rgba(5, 11, 47, 0.98) 100%)',
-              border: '2.2px solid rgba(227, 173, 91, 0.72)',
-              boxShadow: '0 0 46px rgba(227,173,91,0.22), 0 30px 72px rgba(2,4,18,0.82)',
+              background: `linear-gradient(165deg, ${withAlpha(BRAND.bgCard, 0.95)} 0%, ${withAlpha(BRAND.bgCard, 0.98)} 100%)`,
+              border: `2.2px solid ${withAlpha(BRAND.gold, 0.72)}`,
+              boxShadow: `0 0 46px ${withAlpha(BRAND.gold, 0.22)}, 0 30px 72px rgba(2,4,18,0.82)`,
               padding: '72px 68px 46px 68px',
               display: 'flex',
               flexDirection: 'column',
@@ -904,7 +926,7 @@ export const PriceVsFundamentalsTemplate: React.FC<{ props: Record<string, any> 
           >
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontFamily: BRAND.fontSans }}>
               <div>
-                <div style={{ fontSize: 40, fontWeight: 800, color: '#ffffff' }}>{title}</div>
+                <div style={{ fontSize: 40, fontWeight: 800, color: BRAND.text }}>{title}</div>
                 <div style={{ fontSize: 22, color: BRAND.textMuted, marginTop: 4 }}>{subtitle}</div>
               </div>
               <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
@@ -912,7 +934,7 @@ export const PriceVsFundamentalsTemplate: React.FC<{ props: Record<string, any> 
                   <span style={{ width: 24, height: 4, borderRadius: 2, background: BRAND.bullish }} />
                   <span>{topSeries}</span>
                 </div>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 10, fontSize: 21, color: '#9AA8C7', fontWeight: 600 }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 10, fontSize: 21, color: BRAND.textMuted, fontWeight: 600 }}>
                   <span style={{ width: 24, height: 4, borderRadius: 2, background: '#8a9ec2' }} />
                   <span>{bottomSeries}</span>
                 </div>
@@ -921,26 +943,26 @@ export const PriceVsFundamentalsTemplate: React.FC<{ props: Record<string, any> 
             <svg viewBox="0 0 1320 510" style={{ width: '100%', height: 510, overflow: 'visible' }}>
               <defs>
                 <linearGradient id="divGap" x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="0%" stopColor="#2DD4A8" stopOpacity="0.34" />
-                  <stop offset="100%" stopColor="#E3AD5B" stopOpacity="0.08" />
+                  <stop offset="0%" stopColor={BRAND.bullish} stopOpacity="0.34" />
+                  <stop offset="100%" stopColor={BRAND.gold} stopOpacity="0.08" />
                 </linearGradient>
               </defs>
               {[110, 220, 330, 430].map((y) => (
                 <line key={y} x1="60" y1={y} x2="1260" y2={y} stroke="rgba(255,255,255,0.08)" strokeWidth="1" />
               ))}
-              <line x1="60" y1="430" x2="1260" y2="430" stroke="rgba(227,173,91,0.45)" strokeWidth="2" strokeDasharray="8 8" />
+              <line x1="60" y1="430" x2="1260" y2="430" stroke={withAlpha(BRAND.gold, 0.45)} strokeWidth="2" strokeDasharray="8 8" />
               <path d={pricePath} fill="none" stroke="#8a9ec2" strokeWidth="5.5" strokeLinecap="round" strokeDasharray={len} strokeDashoffset={len * (1 - priceP)} />
-              <path d={fundPath} fill="none" stroke={BRAND.bullish} strokeWidth="6.5" strokeLinecap="round" strokeDasharray={len} strokeDashoffset={len * (1 - fundP)} style={{ filter: 'drop-shadow(0 0 14px rgba(45,212,168,0.58))' }} />
+              <path d={fundPath} fill="none" stroke={BRAND.bullish} strokeWidth="6.5" strokeLinecap="round" strokeDasharray={len} strokeDashoffset={len * (1 - fundP)} style={{ filter: `drop-shadow(0 0 14px ${withAlpha(BRAND.bullish, 0.58)})` }} />
               <circle cx="80" cy="430" r="9" fill="#ffffff" stroke={BRAND.gold} strokeWidth="3" />
-              <text x="120" y="478" textAnchor="middle" fill="#9AA8C7" fontSize="22" fontWeight="600" fontFamily={BRAND.fontSans}>Then</text>
+              <text x="120" y="478" textAnchor="middle" fill={BRAND.textMuted} fontSize="22" fontWeight="600" fontFamily={BRAND.fontSans}>Then</text>
               <g opacity={gapPop}>
-                <rect x="1142" y="92" width="76" height="338" rx="16" fill="url(#divGap)" stroke="rgba(227,173,91,0.55)" strokeWidth="1.6" />
+                <rect x="1142" y="92" width="76" height="338" rx="16" fill="url(#divGap)" stroke={withAlpha(BRAND.gold, 0.55)} strokeWidth="1.6" />
                 <line x1="1180" y1="106" x2="1180" y2="416" stroke={BRAND.gold} strokeWidth="3" strokeDasharray="7 6" />
-                <circle cx="1180" cy="92" r="11" fill={BRAND.bullish} stroke="#050B2F" strokeWidth="3" />
-                <circle cx="1180" cy="430" r="10" fill="#8a9ec2" stroke="#050B2F" strokeWidth="3" />
-                <rect x="850" y="226" width="286" height="76" rx="16" fill="rgba(5,11,47,0.96)" stroke={BRAND.gold} strokeWidth="2" />
+                <circle cx="1180" cy="92" r="11" fill={BRAND.bullish} stroke={BRAND.bgNavy} strokeWidth="3" />
+                <circle cx="1180" cy="430" r="10" fill="#8a9ec2" stroke={BRAND.bgNavy} strokeWidth="3" />
+                <rect x="850" y="226" width="286" height="76" rx="16" fill="${withAlpha(BRAND.bgCard, 0.96)}" stroke={BRAND.gold} strokeWidth="2" />
                 <text x="993" y="260" textAnchor="middle" fill={BRAND.goldBright} fontSize="23" fontWeight="800" fontFamily={BRAND.fontSans}>{gapTitle}</text>
-                <text x="993" y="286" textAnchor="middle" fill="#E2E8F0" fontSize="18" fontWeight="500" fontFamily={BRAND.fontSans}>{gapSub}</text>
+                <text x="993" y="286" textAnchor="middle" fill={BRAND.text} fontSize="18" fontWeight="500" fontFamily={BRAND.fontSans}>{gapSub}</text>
                 <text x="1180" y="478" textAnchor="middle" fill="#ffffff" fontSize="22" fontWeight="700" fontFamily={BRAND.fontSans}>Today</text>
               </g>
             </svg>
@@ -953,6 +975,8 @@ export const PriceVsFundamentalsTemplate: React.FC<{ props: Record<string, any> 
 
 /* ── 9. AGENDA ROADMAP ("In This Video" 3-Part Gold & Navy Cards) ── */
 export const AgendaRoadmapTemplate: React.FC<{ props: Record<string, any> }> = ({ props }) => {
+  const BRAND = useMotionTheme();
+  const spring = BRAND.spring;
   const frame = useCurrentFrame();
   const { fps } = useVideoConfig();
   const heading = String(props.heading || 'In this video');
@@ -969,7 +993,7 @@ export const AgendaRoadmapTemplate: React.FC<{ props: Record<string, any> }> = (
   return (
     <div style={{ position: 'absolute', inset: 0, overflow: 'hidden' }}>
       <StageBackdrop glowX={50} glowY={108} glowIntensity={0.38} ribbon />
-      <div style={{ position: 'absolute', top: 96, left: 0, right: 0, textAlign: 'center', fontFamily: BRAND.fontSans, fontSize: 56, fontWeight: 800, color: '#ffffff', opacity: titleP }}>
+      <div style={{ position: 'absolute', top: 96, left: 0, right: 0, textAlign: 'center', fontFamily: BRAND.fontDisplay, fontSize: 56, fontWeight: 800, color: BRAND.text, opacity: titleP }}>
         {heading}
       </div>
       <div style={{ position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 44, padding: '80px 90px 0 90px' }}>
@@ -983,9 +1007,9 @@ export const AgendaRoadmapTemplate: React.FC<{ props: Record<string, any> }> = (
                 flex: 1,
                 height: 410,
                 borderRadius: 28,
-                background: 'linear-gradient(155deg, rgba(18, 24, 64, 0.94) 0%, rgba(5, 11, 47, 0.98) 100%)',
+                background: `linear-gradient(155deg, rgba(18, 24, 64, 0.94) 0%, ${withAlpha(BRAND.bgCard, 0.98)} 100%)`,
                 border: `2px solid ${BRAND.gold}`,
-                boxShadow: '0 0 38px rgba(227,173,91,0.22), 0 24px 56px rgba(2,4,18,0.78)',
+                boxShadow: `0 0 38px ${withAlpha(BRAND.gold, 0.22)}, 0 24px 56px rgba(2,4,18,0.78)`,
                 padding: '44px 36px',
                 display: 'flex',
                 flexDirection: 'column',
@@ -994,11 +1018,11 @@ export const AgendaRoadmapTemplate: React.FC<{ props: Record<string, any> }> = (
                 opacity: interpolate(p, [0, 0.35, 1], [0, 0.92, 1]),
               }}
             >
-              <div style={{ fontFamily: BRAND.fontSans, fontSize: 108, fontWeight: 900, lineHeight: 0.9, color: BRAND.goldBright, textShadow: '0 0 28px rgba(227,173,91,0.35)' }}>
+              <div style={{ fontFamily: BRAND.fontSans, fontSize: 108, fontWeight: 900, lineHeight: 0.9, color: BRAND.goldBright, textShadow: `0 0 28px ${withAlpha(BRAND.gold, 0.35)}` }}>
                 0{item.num}
               </div>
               <div style={{ fontFamily: BRAND.fontSans }}>
-                <div style={{ fontSize: 36, fontWeight: 700, color: '#ffffff', lineHeight: 1.2 }}>{item.title}</div>
+                <div style={{ fontSize: 36, fontWeight: 700, color: BRAND.text, lineHeight: 1.2 }}>{item.title}</div>
                 {item.sub && <div style={{ fontSize: 22, color: BRAND.textMuted, marginTop: 12, lineHeight: 1.4 }}>{item.sub}</div>}
               </div>
             </div>
@@ -1011,6 +1035,8 @@ export const AgendaRoadmapTemplate: React.FC<{ props: Record<string, any> }> = (
 
 /* ── 10. METRIC COMPARE (Bull vs Bear / Then vs Now / Stock A vs Stock B) ── */
 export const MetricCompareTemplate: React.FC<{ props: Record<string, any> }> = ({ props }) => {
+  const BRAND = useMotionTheme();
+  const spring = BRAND.spring;
   const frame = useCurrentFrame();
   const { fps } = useVideoConfig();
   const pill = String(props.pill || 'SIDE-BY-SIDE');
@@ -1037,7 +1063,7 @@ export const MetricCompareTemplate: React.FC<{ props: Record<string, any> }> = (
             flex: 1,
             height: 680,
             borderRadius: 30,
-            background: 'linear-gradient(165deg, rgba(16, 22, 56, 0.92) 0%, rgba(5, 11, 47, 0.97) 100%)',
+            background: `linear-gradient(165deg, ${withAlpha(BRAND.bgCard, 0.92)} 0%, ${withAlpha(BRAND.bgCard, 0.97)} 100%)`,
             border: '2px solid rgba(154, 168, 199, 0.42)',
             boxShadow: '0 26px 64px rgba(2,4,18,0.75)',
             padding: '54px 48px',
@@ -1050,11 +1076,11 @@ export const MetricCompareTemplate: React.FC<{ props: Record<string, any> }> = (
         >
           <div style={{ fontFamily: BRAND.fontSans }}>
             <div style={{ fontSize: 22, fontWeight: 700, color: BRAND.textMuted, letterSpacing: '0.08em', textTransform: 'uppercase' }}>{leftTitle}</div>
-            {leftValue && <div style={{ fontSize: 82, fontWeight: 800, color: '#E2E8F0', marginTop: 14 }}>{leftValue}</div>}
+            {leftValue && <div style={{ fontSize: 82, fontWeight: 800, color: BRAND.text, marginTop: 14 }}>{leftValue}</div>}
           </div>
           <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
             {leftBullets.map((b, i) => (
-              <div key={i} style={{ fontFamily: BRAND.fontSans, fontSize: 28, color: '#CBD5E1', padding: '14px 20px', borderRadius: 14, background: 'rgba(255,255,255,0.05)' }}>
+              <div key={i} style={{ fontFamily: BRAND.fontSans, fontSize: 28, color: BRAND.textMuted, padding: '14px 20px', borderRadius: 14, background: 'rgba(255,255,255,0.05)' }}>
                 &bull; {b}
               </div>
             ))}
@@ -1067,9 +1093,9 @@ export const MetricCompareTemplate: React.FC<{ props: Record<string, any> }> = (
             flex: 1,
             height: 680,
             borderRadius: 30,
-            background: 'linear-gradient(165deg, rgba(22, 28, 72, 0.95) 0%, rgba(7, 13, 52, 0.98) 100%)',
+            background: `linear-gradient(165deg, rgba(22, 28, 72, 0.95) 0%, ${withAlpha(BRAND.bgCard, 0.98)} 100%)`,
             border: `2.5px solid ${BRAND.gold}`,
-            boxShadow: '0 0 46px rgba(227,173,91,0.28), 0 26px 64px rgba(2,4,18,0.8)',
+            boxShadow: `0 0 46px ${withAlpha(BRAND.gold, 0.28)}, 0 26px 64px rgba(2,4,18,0.8)`,
             padding: '54px 48px',
             display: 'flex',
             flexDirection: 'column',
@@ -1084,7 +1110,7 @@ export const MetricCompareTemplate: React.FC<{ props: Record<string, any> }> = (
           </div>
           <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
             {rightBullets.map((b, i) => (
-              <div key={i} style={{ fontFamily: BRAND.fontSans, fontSize: 28, fontWeight: 600, color: '#F8FAFC', padding: '14px 20px', borderRadius: 14, background: 'rgba(227,173,91,0.12)', border: '1px solid rgba(227,173,91,0.34)' }}>
+              <div key={i} style={{ fontFamily: BRAND.fontSans, fontSize: 28, fontWeight: 600, color: BRAND.text, padding: '14px 20px', borderRadius: 14, background: `${withAlpha(BRAND.gold, 0.12)}`, border: `1px solid ${withAlpha(BRAND.gold, 0.34)}` }}>
                 <span style={{ color: BRAND.bullish, marginRight: 10 }}>✓</span>
                 {b}
               </div>
@@ -1098,6 +1124,8 @@ export const MetricCompareTemplate: React.FC<{ props: Record<string, any> }> = (
 
 /* ── 11. MEDIA SHOWCASE (Elevated Glass Exhibit for Real Fiscal.ai Charts & Screenshots) ── */
 export const MediaShowcaseTemplate: React.FC<{ props: Record<string, any> }> = ({ props }) => {
+  const BRAND = useMotionTheme();
+  const spring = BRAND.spring;
   const frame = useCurrentFrame();
   const { fps, durationInFrames } = useVideoConfig();
 
@@ -1144,9 +1172,9 @@ export const MediaShowcaseTemplate: React.FC<{ props: Record<string, any> }> = (
             style={{
               padding: '10px 22px',
               borderRadius: 999,
-              background: 'rgba(18, 23, 59, 0.86)',
+              background: `${withAlpha(BRAND.bgCard, 0.86)}`,
               border: `1.5px solid rgba(227, 173, 91, 0.55)`,
-              fontFamily: 'SF Mono, Menlo, Monaco, monospace',
+              fontFamily: BRAND.fontMono,
               fontSize: 21,
               fontWeight: 800,
               color: BRAND.goldBright,
@@ -1168,9 +1196,9 @@ export const MediaShowcaseTemplate: React.FC<{ props: Record<string, any> }> = (
           width: 1700,
           height: 804,
           borderRadius: 24,
-          background: 'linear-gradient(155deg, rgba(16, 22, 58, 0.94) 0%, rgba(6, 11, 40, 0.98) 100%)',
+          background: `linear-gradient(155deg, ${withAlpha(BRAND.bgCard, 0.94)} 0%, ${withAlpha(BRAND.bgCard, 0.98)} 100%)`,
           border: `2px solid rgba(227, 173, 91, 0.62)`,
-          boxShadow: '0 34px 90px rgba(2, 4, 18, 0.86), 0 0 46px rgba(227, 173, 91, 0.18)',
+          boxShadow: `0 34px 90px rgba(2, 4, 18, 0.86), 0 0 46px ${withAlpha(BRAND.gold, 0.18)}`,
           padding: 16,
           overflow: 'hidden',
           transform: `translateY(${interpolate(enter, [0, 1], [28, 0])}px) scale(${interpolate(enter, [0, 1], [0.965, 1])})`,
@@ -1213,7 +1241,7 @@ export const MediaShowcaseTemplate: React.FC<{ props: Record<string, any> }> = (
             bottom: 0,
             left: sheenX,
             width: 220,
-            background: 'linear-gradient(105deg, transparent 0%, rgba(243,204,126,0.14) 50%, transparent 100%)',
+            background: `linear-gradient(105deg, transparent 0%, ${withAlpha(BRAND.goldBright, 0.14)} 50%, transparent 100%)`,
             pointerEvents: 'none',
           }}
         />
@@ -1228,7 +1256,7 @@ export const MediaShowcaseTemplate: React.FC<{ props: Record<string, any> }> = (
           right: 110,
           height: 86,
           borderRadius: 18,
-          background: 'linear-gradient(95deg, rgba(16, 22, 58, 0.94) 0%, rgba(8, 13, 46, 0.92) 100%)',
+          background: `linear-gradient(95deg, ${withAlpha(BRAND.bgCard, 0.94)} 0%, rgba(8, 13, 46, 0.92) 100%)`,
           border: `1.5px solid rgba(227, 173, 91, 0.42)`,
           boxShadow: '0 14px 36px rgba(2, 4, 18, 0.72)',
           display: 'flex',
@@ -1243,7 +1271,7 @@ export const MediaShowcaseTemplate: React.FC<{ props: Record<string, any> }> = (
         <div style={{ display: 'flex', alignItems: 'center', gap: 18, minWidth: 0 }}>
           <div style={{ width: 5, height: 44, borderRadius: 4, background: `linear-gradient(180deg, ${BRAND.goldBright}, ${BRAND.gold})`, flexShrink: 0 }} />
           <div style={{ minWidth: 0, fontFamily: BRAND.fontSans }}>
-            <div style={{ fontSize: 28, fontWeight: 700, color: '#F8FAFC', letterSpacing: '-0.015em', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+            <div style={{ fontSize: 28, fontWeight: 700, color: BRAND.text, letterSpacing: '-0.015em', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
               {headline}
             </div>
             {subline ? (
@@ -1253,7 +1281,7 @@ export const MediaShowcaseTemplate: React.FC<{ props: Record<string, any> }> = (
             ) : null}
           </div>
         </div>
-        <div style={{ fontFamily: 'SF Mono, Menlo, Monaco, monospace', fontSize: 15, fontWeight: 700, color: BRAND.gold, letterSpacing: '0.08em', flexShrink: 0, opacity: 0.9 }}>
+        <div style={{ fontFamily: BRAND.fontMono, fontSize: 15, fontWeight: 700, color: BRAND.gold, letterSpacing: '0.08em', flexShrink: 0, opacity: 0.9 }}>
           FUNDAMENTALS OF INVESTING
         </div>
       </div>
@@ -1263,6 +1291,8 @@ export const MediaShowcaseTemplate: React.FC<{ props: Record<string, any> }> = (
 
 /* ── 12. STOCK PRICE TRACE (Signature Live Yahoo Finance Price Trace + Company Logo + Rolling Return) ── */
 export const StockPriceTraceTemplate: React.FC<{ props: Record<string, any> }> = ({ props }) => {
+  const BRAND = useMotionTheme();
+  const spring = BRAND.spring;
   const frame = useCurrentFrame();
   const { fps, durationInFrames } = useVideoConfig();
 
@@ -1396,9 +1426,9 @@ export const StockPriceTraceTemplate: React.FC<{ props: Record<string, any> }> =
           width: 1728,
           height: 932,
           borderRadius: 28,
-          background: 'linear-gradient(155deg, rgba(16, 22, 58, 0.95) 0%, rgba(6, 11, 40, 0.98) 100%)',
-          border: '2px solid rgba(227, 173, 91, 0.52)',
-          boxShadow: '0 36px 96px rgba(2, 4, 18, 0.88), 0 0 54px rgba(227, 173, 91, 0.14)',
+          background: `linear-gradient(155deg, ${withAlpha(BRAND.bgCard, 0.95)} 0%, ${withAlpha(BRAND.bgCard, 0.98)} 100%)`,
+          border: `2px solid ${withAlpha(BRAND.gold, 0.52)}`,
+          boxShadow: `0 36px 96px rgba(2, 4, 18, 0.88), 0 0 54px ${withAlpha(BRAND.gold, 0.14)}`,
           padding: '44px 56px 38px',
           display: 'flex',
           flexDirection: 'column',
@@ -1416,9 +1446,9 @@ export const StockPriceTraceTemplate: React.FC<{ props: Record<string, any> }> =
                 width: 84,
                 height: 84,
                 borderRadius: 20,
-                background: logoUrl ? 'rgba(255, 255, 255, 0.96)' : 'linear-gradient(135deg, rgba(227,173,91,0.22), rgba(18,23,59,0.95))',
+                background: logoUrl ? 'rgba(255, 255, 255, 0.96)' : `linear-gradient(135deg, ${withAlpha(BRAND.gold, 0.22)}, rgba(18,23,59,0.95))`,
                 border: `2px solid ${BRAND.gold}`,
-                boxShadow: '0 10px 30px rgba(2,4,18,0.6), 0 0 22px rgba(227,173,91,0.22)',
+                boxShadow: `0 10px 30px rgba(2,4,18,0.6), 0 0 22px ${withAlpha(BRAND.gold, 0.22)}`,
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'center',
@@ -1438,16 +1468,16 @@ export const StockPriceTraceTemplate: React.FC<{ props: Record<string, any> }> =
 
             <div style={{ fontFamily: BRAND.fontSans }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
-                <span style={{ fontSize: 44, fontWeight: 800, color: '#FFFFFF', letterSpacing: '-0.025em' }}>
+                <span style={{ fontSize: 44, fontWeight: 800, color: BRAND.text, letterSpacing: '-0.025em' }}>
                   {companyName}
                 </span>
                 <span
                   style={{
                     padding: '6px 16px',
                     borderRadius: 999,
-                    background: 'rgba(227, 173, 91, 0.16)',
-                    border: '1.5px solid rgba(227, 173, 91, 0.55)',
-                    fontFamily: 'SF Mono, Menlo, Monaco, monospace',
+                    background: `${withAlpha(BRAND.gold, 0.16)}`,
+                    border: `1.5px solid ${withAlpha(BRAND.gold, 0.55)}`,
+                    fontFamily: BRAND.fontMono,
                     fontSize: 22,
                     fontWeight: 800,
                     color: BRAND.goldBright,
@@ -1471,8 +1501,8 @@ export const StockPriceTraceTemplate: React.FC<{ props: Record<string, any> }> =
               gap: 6,
               padding: 6,
               borderRadius: 14,
-              background: 'rgba(5, 11, 47, 0.85)',
-              border: '1.5px solid rgba(227, 173, 91, 0.30)',
+              background: `${withAlpha(BRAND.bgCard, 0.85)}`,
+              border: `1.5px solid ${withAlpha(BRAND.gold, 0.30)}`,
             }}
           >
             {tfOptions.map((tf) => {
@@ -1484,11 +1514,11 @@ export const StockPriceTraceTemplate: React.FC<{ props: Record<string, any> }> =
                     padding: '9px 18px',
                     borderRadius: 10,
                     background: active ? `linear-gradient(135deg, ${BRAND.goldMid}, ${BRAND.goldBright})` : 'transparent',
-                    color: active ? '#050B2F' : BRAND.textMuted,
-                    fontFamily: 'SF Mono, Menlo, Monaco, monospace',
+                    color: active ? BRAND.inkOnBrightAccent : BRAND.textMuted,
+                    fontFamily: BRAND.fontMono,
                     fontSize: 18,
                     fontWeight: active ? 800 : 600,
-                    boxShadow: active ? '0 4px 16px rgba(227,173,91,0.38)' : 'none',
+                    boxShadow: active ? `0 4px 16px ${withAlpha(BRAND.gold, 0.38)}` : 'none',
                   }}
                 >
                   {tf}
@@ -1506,11 +1536,11 @@ export const StockPriceTraceTemplate: React.FC<{ props: Record<string, any> }> =
             justifyContent: 'space-between',
             paddingTop: 10,
             paddingBottom: 14,
-            borderBottom: '1px solid rgba(227, 173, 91, 0.18)',
+            borderBottom: `1px solid ${withAlpha(BRAND.gold, 0.18)}`,
           }}
         >
           <div style={{ display: 'flex', alignItems: 'baseline', gap: 24, fontFamily: BRAND.fontSans, fontVariantNumeric: 'tabular-nums' }}>
-            <span style={{ fontSize: 82, fontWeight: 800, color: '#FFFFFF', letterSpacing: '-0.035em', lineHeight: 1 }}>
+            <span style={{ fontSize: 82, fontWeight: 800, color: BRAND.text, letterSpacing: '-0.035em', lineHeight: 1 }}>
               ${curPrice.toFixed(2)}
             </span>
             <div
@@ -1536,14 +1566,14 @@ export const StockPriceTraceTemplate: React.FC<{ props: Record<string, any> }> =
             </div>
           </div>
 
-          <div style={{ display: 'flex', alignItems: 'center', gap: 18, fontFamily: 'SF Mono, Menlo, Monaco, monospace' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 18, fontFamily: BRAND.fontMono }}>
             <div style={{ padding: '10px 18px', borderRadius: 12, background: 'rgba(255,255,255,0.04)', border: '1px solid rgba(255,255,255,0.1)' }}>
               <span style={{ fontSize: 14, color: BRAND.textMuted, marginRight: 10 }}>LOW</span>
-              <span style={{ fontSize: 21, fontWeight: 700, color: '#E2E8F0' }}>${minP.toFixed(2)}</span>
+              <span style={{ fontSize: 21, fontWeight: 700, color: BRAND.text }}>${minP.toFixed(2)}</span>
             </div>
-            <div style={{ padding: '10px 18px', borderRadius: 12, background: 'rgba(227,173,91,0.08)', border: '1px solid rgba(227,173,91,0.34)' }}>
+            <div style={{ padding: '10px 18px', borderRadius: 12, background: `${withAlpha(BRAND.gold, 0.08)}`, border: `1px solid ${withAlpha(BRAND.gold, 0.34)}` }}>
               <span style={{ fontSize: 14, color: BRAND.goldBright, marginRight: 10 }}>HIGH</span>
-              <span style={{ fontSize: 21, fontWeight: 700, color: '#FFFFFF' }}>${maxP.toFixed(2)}</span>
+              <span style={{ fontSize: 21, fontWeight: 700, color: BRAND.text }}>${maxP.toFixed(2)}</span>
             </div>
           </div>
         </div>
@@ -1564,13 +1594,13 @@ export const StockPriceTraceTemplate: React.FC<{ props: Record<string, any> }> =
             {/* Horizontal Dollar Gridlines */}
             {yTicks.map((tk, i) => (
               <g key={i}>
-                <line x1={leftAxisW} y1={tk.y} x2={svgW - 24} y2={tk.y} stroke="rgba(227,173,91,0.14)" strokeWidth="1.2" strokeDasharray="6 8" />
+                <line x1={leftAxisW} y1={tk.y} x2={svgW - 24} y2={tk.y} stroke={withAlpha(BRAND.gold, 0.14)} strokeWidth="1.2" strokeDasharray="6 8" />
                 <text
                   x={leftAxisW - 18}
                   y={tk.y + 6}
                   textAnchor="end"
                   fill="#8B9BC0"
-                  fontFamily="SF Mono, Menlo, Monaco, monospace"
+                  fontFamily={BRAND.fontMono}
                   fontSize="18"
                   fontWeight="600"
                 >
@@ -1610,7 +1640,7 @@ export const StockPriceTraceTemplate: React.FC<{ props: Record<string, any> }> =
               <g>
                 <line x1={curX} y1={curY} x2={curX} y2={plotBot} stroke={BRAND.goldBright} strokeWidth="1.5" strokeDasharray="5 5" opacity={0.55} />
                 <circle cx={curX} cy={curY} r={18 + endPulse * 8} fill={`${accentColor}26`} opacity={1 - endPulse * 0.45} />
-                <circle cx={curX} cy={curY} r="10" fill="#FFFFFF" stroke={accentColor} strokeWidth="4" />
+                <circle cx={curX} cy={curY} r="10" fill={BRAND.text} stroke={accentColor} strokeWidth="4" />
               </g>
             ) : null}
 
@@ -1626,7 +1656,7 @@ export const StockPriceTraceTemplate: React.FC<{ props: Record<string, any> }> =
                   width="220"
                   height="38"
                   rx="10"
-                  fill="rgba(5, 11, 47, 0.94)"
+                  fill="${withAlpha(BRAND.bgCard, 0.94)}"
                   stroke={BRAND.gold}
                   strokeWidth="1.6"
                 />
@@ -1635,7 +1665,7 @@ export const StockPriceTraceTemplate: React.FC<{ props: Record<string, any> }> =
                   y="-6"
                   textAnchor="middle"
                   fill={BRAND.goldBright}
-                  fontFamily="SF Mono, Menlo, Monaco, monospace"
+                  fontFamily={BRAND.fontMono}
                   fontSize="16"
                   fontWeight="800"
                 >
@@ -1653,7 +1683,7 @@ export const StockPriceTraceTemplate: React.FC<{ props: Record<string, any> }> =
               paddingLeft: leftAxisW,
               paddingRight: 24,
               marginTop: 6,
-              fontFamily: 'SF Mono, Menlo, Monaco, monospace',
+              fontFamily: BRAND.fontMono,
               fontSize: 18,
               fontWeight: 600,
               color: '#8B9BC0',
@@ -1675,7 +1705,7 @@ export const StockPriceTraceTemplate: React.FC<{ props: Record<string, any> }> =
             alignItems: 'center',
             paddingTop: 12,
             borderTop: '1px solid rgba(255,255,255,0.07)',
-            fontFamily: 'SF Mono, Menlo, Monaco, monospace',
+            fontFamily: BRAND.fontMono,
             fontSize: 14,
             color: '#6E7FA5',
             letterSpacing: '0.06em',
@@ -1691,6 +1721,8 @@ export const StockPriceTraceTemplate: React.FC<{ props: Record<string, any> }> =
 
 /* ── 13. LOWER THIRD STAT (Transparent Alpha Overlay Ribbon over Talking Head) ── */
 export const LowerThirdStatTemplate: React.FC<{ props: Record<string, any> }> = ({ props }) => {
+  const BRAND = useMotionTheme();
+  const spring = BRAND.spring;
   const frame = useCurrentFrame();
   const { fps } = useVideoConfig();
 
@@ -1719,9 +1751,9 @@ export const LowerThirdStatTemplate: React.FC<{ props: Record<string, any> }> = 
           maxWidth: 1020,
           minWidth: 580,
           borderRadius: 20,
-          background: 'linear-gradient(100deg, rgba(5, 11, 47, 0.94) 0%, rgba(18, 23, 59, 0.90) 100%)',
+          background: `linear-gradient(100deg, ${withAlpha(BRAND.bgCard, 0.94)} 0%, ${withAlpha(BRAND.bgCard, 0.90)} 100%)`,
           border: `1.8px solid rgba(227, 173, 91, 0.58)`,
-          boxShadow: '0 22px 58px rgba(2, 4, 18, 0.78), 0 0 32px rgba(227, 173, 91, 0.16)',
+          boxShadow: `0 22px 58px rgba(2, 4, 18, 0.78), 0 0 32px ${withAlpha(BRAND.gold, 0.16)}`,
           padding: '22px 34px 22px 26px',
           display: 'flex',
           alignItems: 'center',
@@ -1745,7 +1777,7 @@ export const LowerThirdStatTemplate: React.FC<{ props: Record<string, any> }> = 
 
         <div style={{ flex: 1, minWidth: 0, fontFamily: BRAND.fontSans }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 6 }}>
-            <span style={{ fontFamily: 'SF Mono, Menlo, Monaco, monospace', fontSize: 15, fontWeight: 800, color: BRAND.goldBright, letterSpacing: '0.10em' }}>
+            <span style={{ fontFamily: BRAND.fontMono, fontSize: 15, fontWeight: 800, color: BRAND.goldBright, letterSpacing: '0.10em' }}>
               {kicker}
             </span>
             {ticker ? (
@@ -1753,9 +1785,9 @@ export const LowerThirdStatTemplate: React.FC<{ props: Record<string, any> }> = 
                 style={{
                   padding: '2px 10px',
                   borderRadius: 999,
-                  background: 'rgba(227,173,91,0.16)',
-                  border: '1px solid rgba(227,173,91,0.45)',
-                  fontFamily: 'SF Mono, Menlo, Monaco, monospace',
+                  background: `${withAlpha(BRAND.gold, 0.16)}`,
+                  border: `1px solid ${withAlpha(BRAND.gold, 0.45)}`,
+                  fontFamily: BRAND.fontMono,
                   fontSize: 14,
                   fontWeight: 800,
                   color: BRAND.goldBright,
@@ -1767,7 +1799,7 @@ export const LowerThirdStatTemplate: React.FC<{ props: Record<string, any> }> = 
           </div>
 
           <div style={{ display: 'flex', alignItems: 'center', gap: 16, flexWrap: 'wrap' }}>
-            <span style={{ fontSize: 38, fontWeight: 800, color: '#FFFFFF', letterSpacing: '-0.02em', lineHeight: 1.1 }}>
+            <span style={{ fontSize: 38, fontWeight: 800, color: BRAND.text, letterSpacing: '-0.02em', lineHeight: 1.1 }}>
               {headline}
             </span>
             {badge ? (
@@ -1777,7 +1809,7 @@ export const LowerThirdStatTemplate: React.FC<{ props: Record<string, any> }> = 
                   borderRadius: 10,
                   background: `${accent}22`,
                   border: `1.5px solid ${accent}80`,
-                  fontFamily: 'SF Mono, Menlo, Monaco, monospace',
+                  fontFamily: BRAND.fontMono,
                   fontSize: 22,
                   fontWeight: 800,
                   color: accent,
@@ -1789,7 +1821,7 @@ export const LowerThirdStatTemplate: React.FC<{ props: Record<string, any> }> = 
           </div>
 
           {subline ? (
-            <div style={{ fontSize: 20, color: '#CBD5E1', marginTop: 6, lineHeight: 1.3 }}>
+            <div style={{ fontSize: 20, color: BRAND.textMuted, marginTop: 6, lineHeight: 1.3 }}>
               {subline}
             </div>
           ) : null}
@@ -1803,7 +1835,7 @@ export const LowerThirdStatTemplate: React.FC<{ props: Record<string, any> }> = 
             bottom: 0,
             left: sweepX,
             width: 180,
-            background: 'linear-gradient(105deg, transparent 0%, rgba(243,204,126,0.14) 50%, transparent 100%)',
+            background: `linear-gradient(105deg, transparent 0%, ${withAlpha(BRAND.goldBright, 0.14)} 50%, transparent 100%)`,
             pointerEvents: 'none',
           }}
         />
@@ -1814,6 +1846,8 @@ export const LowerThirdStatTemplate: React.FC<{ props: Record<string, any> }> = 
 
 /* ── 14. REVENUE BARS (Animated Quarterly/Annual Bar Chart) ── */
 export const RevenueBarsTemplate: React.FC<{ props: Record<string, any> }> = ({ props }) => {
+  const BRAND = useMotionTheme();
+  const spring = BRAND.spring;
   const frame = useCurrentFrame();
   const { fps } = useVideoConfig();
 
@@ -1854,9 +1888,9 @@ export const RevenueBarsTemplate: React.FC<{ props: Record<string, any> }> = ({ 
           width: 1728,
           height: 928,
           borderRadius: 28,
-          background: 'linear-gradient(155deg, rgba(16, 22, 58, 0.95) 0%, rgba(6, 11, 40, 0.98) 100%)',
-          border: '2px solid rgba(227, 173, 91, 0.48)',
-          boxShadow: '0 36px 96px rgba(2, 4, 18, 0.86), 0 0 46px rgba(227, 173, 91, 0.14)',
+          background: `linear-gradient(155deg, ${withAlpha(BRAND.bgCard, 0.95)} 0%, ${withAlpha(BRAND.bgCard, 0.98)} 100%)`,
+          border: `2px solid ${withAlpha(BRAND.gold, 0.48)}`,
+          boxShadow: `0 36px 96px rgba(2, 4, 18, 0.86), 0 0 46px ${withAlpha(BRAND.gold, 0.14)}`,
           padding: '48px 60px 44px',
           display: 'flex',
           flexDirection: 'column',
@@ -1869,7 +1903,7 @@ export const RevenueBarsTemplate: React.FC<{ props: Record<string, any> }> = ({ 
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 24 }}>
           <div style={{ fontFamily: BRAND.fontSans }}>
             <GlassPill label={pill} icon="doc" />
-            <div style={{ fontSize: 50, fontWeight: 800, color: '#FFFFFF', letterSpacing: '-0.025em', marginTop: 18 }}>
+            <div style={{ fontSize: 50, fontWeight: 800, color: BRAND.text, letterSpacing: '-0.025em', marginTop: 18 }}>
               {title}
             </div>
             {subtitle ? <div style={{ fontSize: 22, color: BRAND.textMuted, marginTop: 6 }}>{subtitle}</div> : null}
@@ -1881,7 +1915,7 @@ export const RevenueBarsTemplate: React.FC<{ props: Record<string, any> }> = ({ 
                 borderRadius: 16,
                 background: `${badgeCol}1e`,
                 border: `2px solid ${badgeCol}80`,
-                fontFamily: 'SF Mono, Menlo, Monaco, monospace',
+                fontFamily: BRAND.fontMono,
                 fontSize: 30,
                 fontWeight: 800,
                 color: badgeCol,
@@ -1905,7 +1939,7 @@ export const RevenueBarsTemplate: React.FC<{ props: Record<string, any> }> = ({ 
             justifyContent: 'space-around',
             gap: 36,
             padding: '64px 44px 20px',
-            borderBottom: '2px solid rgba(227, 173, 91, 0.45)',
+            borderBottom: `2px solid ${withAlpha(BRAND.gold, 0.45)}`,
           }}
         >
           {/* Subtle Horizontal Gridlines */}
@@ -1917,7 +1951,7 @@ export const RevenueBarsTemplate: React.FC<{ props: Record<string, any> }> = ({ 
                 left: 0,
                 right: 0,
                 bottom: `${lvl * 78 + 4}%`,
-                borderTop: '1px dashed rgba(227, 173, 91, 0.14)',
+                borderTop: `1px dashed ${withAlpha(BRAND.gold, 0.14)}`,
                 pointerEvents: 'none',
               }}
             />
@@ -1948,10 +1982,10 @@ export const RevenueBarsTemplate: React.FC<{ props: Record<string, any> }> = ({ 
               >
                 <div
                   style={{
-                    fontFamily: 'SF Mono, Menlo, Monaco, monospace',
+                    fontFamily: BRAND.fontMono,
                     fontSize: isHi ? 32 : 26,
                     fontWeight: 800,
-                    color: isHi ? BRAND.goldBright : '#E2E8F0',
+                    color: isHi ? BRAND.goldBright : BRAND.text,
                     marginBottom: 14,
                     opacity: interpolate(grow, [0.4, 1], [0, 1], { extrapolateLeft: 'clamp', extrapolateRight: 'clamp' }),
                     transform: `translateY(${interpolate(grow, [0, 1], [16, 0])}px)`,
@@ -1967,11 +2001,11 @@ export const RevenueBarsTemplate: React.FC<{ props: Record<string, any> }> = ({ 
                     background: isHi
                       ? (positive
                           ? `linear-gradient(180deg, ${BRAND.goldBright} 0%, ${BRAND.gold} 55%, rgba(205,157,79,0.55) 100%)`
-                          : `linear-gradient(180deg, ${BRAND.bearish} 0%, rgba(244,91,105,0.55) 100%)`)
+                          : `linear-gradient(180deg, ${BRAND.bearish} 0%, ${withAlpha(BRAND.bearish, 0.55)} 100%)`)
                       : 'linear-gradient(180deg, rgba(124, 148, 212, 0.52) 0%, rgba(30, 42, 92, 0.72) 100%)',
-                    border: isHi ? `2px solid ${positive ? BRAND.goldBright : BRAND.bearish}` : '1.5px solid rgba(227,173,91,0.32)',
+                    border: isHi ? `2px solid ${positive ? BRAND.goldBright : BRAND.bearish}` : `1.5px solid ${withAlpha(BRAND.gold, 0.32)}`,
                     borderBottom: 'none',
-                    boxShadow: isHi ? `0 0 38px ${positive ? 'rgba(227,173,91,0.36)' : 'rgba(244,91,105,0.36)'}` : '0 10px 26px rgba(2,4,18,0.5)',
+                    boxShadow: isHi ? `0 0 38px ${positive ? `${withAlpha(BRAND.gold, 0.36)}` : `${withAlpha(BRAND.bearish, 0.36)}`}` : '0 10px 26px rgba(2,4,18,0.5)',
                   }}
                 />
               </div>
@@ -1988,7 +2022,7 @@ export const RevenueBarsTemplate: React.FC<{ props: Record<string, any> }> = ({ 
                 flex: 1,
                 maxWidth: 210,
                 textAlign: 'center',
-                fontFamily: 'SF Mono, Menlo, Monaco, monospace',
+                fontFamily: BRAND.fontMono,
                 fontSize: 22,
                 fontWeight: bar.highlight ? 800 : 600,
                 color: bar.highlight ? BRAND.goldBright : '#94A3B8',
@@ -2005,6 +2039,8 @@ export const RevenueBarsTemplate: React.FC<{ props: Record<string, any> }> = ({ 
 
 /* ── 15. TIMELINE MILESTONES (Animated Horizontal Catalyst Timeline) ── */
 export const TimelineMilestonesTemplate: React.FC<{ props: Record<string, any> }> = ({ props }) => {
+  const BRAND = useMotionTheme();
+  const spring = BRAND.spring;
   const frame = useCurrentFrame();
   const { fps } = useVideoConfig();
 
@@ -2044,9 +2080,9 @@ export const TimelineMilestonesTemplate: React.FC<{ props: Record<string, any> }
           width: 1728,
           height: 912,
           borderRadius: 28,
-          background: 'linear-gradient(155deg, rgba(16, 22, 58, 0.95) 0%, rgba(6, 11, 40, 0.98) 100%)',
-          border: '2px solid rgba(227, 173, 91, 0.48)',
-          boxShadow: '0 36px 96px rgba(2, 4, 18, 0.86), 0 0 46px rgba(227, 173, 91, 0.14)',
+          background: `linear-gradient(155deg, ${withAlpha(BRAND.bgCard, 0.95)} 0%, ${withAlpha(BRAND.bgCard, 0.98)} 100%)`,
+          border: `2px solid ${withAlpha(BRAND.gold, 0.48)}`,
+          boxShadow: `0 36px 96px rgba(2, 4, 18, 0.86), 0 0 46px ${withAlpha(BRAND.gold, 0.14)}`,
           padding: '50px 58px 54px',
           display: 'flex',
           flexDirection: 'column',
@@ -2057,7 +2093,7 @@ export const TimelineMilestonesTemplate: React.FC<{ props: Record<string, any> }
       >
         <div style={{ fontFamily: BRAND.fontSans }}>
           <GlassPill label={pill} icon="clock" />
-          <div style={{ fontSize: 52, fontWeight: 800, color: '#FFFFFF', letterSpacing: '-0.025em', marginTop: 18 }}>
+          <div style={{ fontSize: 52, fontWeight: 800, color: BRAND.text, letterSpacing: '-0.025em', marginTop: 18 }}>
             {title}
           </div>
         </div>
@@ -2072,7 +2108,7 @@ export const TimelineMilestonesTemplate: React.FC<{ props: Record<string, any> }
                 height: '100%',
                 borderRadius: 6,
                 background: `linear-gradient(90deg, ${BRAND.goldMid}, ${BRAND.goldBright})`,
-                boxShadow: '0 0 18px rgba(227,173,91,0.65)',
+                boxShadow: `0 0 18px ${withAlpha(BRAND.gold, 0.65)}`,
               }}
             />
           </div>
@@ -2103,7 +2139,7 @@ export const TimelineMilestonesTemplate: React.FC<{ props: Record<string, any> }
                       width: 28,
                       height: 28,
                       borderRadius: '50%',
-                      background: '#050B2F',
+                      background: BRAND.bgNavy,
                       border: `4px solid ${dotCol}`,
                       boxShadow: `0 0 22px ${dotCol}99`,
                       marginBottom: 24,
@@ -2133,7 +2169,7 @@ export const TimelineMilestonesTemplate: React.FC<{ props: Record<string, any> }
                           borderRadius: 999,
                           background: `${dotCol}20`,
                           border: `1px solid ${dotCol}70`,
-                          fontFamily: 'SF Mono, Menlo, Monaco, monospace',
+                          fontFamily: BRAND.fontMono,
                           fontSize: 16,
                           fontWeight: 800,
                           color: dotCol,
@@ -2144,16 +2180,16 @@ export const TimelineMilestonesTemplate: React.FC<{ props: Record<string, any> }
                       </div>
                       <span
                         style={{
-                          fontFamily: 'SF Mono, Menlo, Monaco, monospace',
+                          fontFamily: BRAND.fontMono,
                           fontSize: 18,
                           fontWeight: 800,
-                          color: 'rgba(227, 173, 91, 0.42)',
+                          color: `${withAlpha(BRAND.gold, 0.42)}`,
                         }}
                       >
                         0{idx + 1}
                       </span>
                     </div>
-                    <div style={{ fontSize: 28, fontWeight: 800, color: '#FFFFFF', lineHeight: 1.2, letterSpacing: '-0.015em' }}>
+                    <div style={{ fontSize: 28, fontWeight: 800, color: BRAND.text, lineHeight: 1.2, letterSpacing: '-0.015em' }}>
                       {ev.title}
                     </div>
                     {ev.subtitle ? (
@@ -2172,6 +2208,8 @@ export const TimelineMilestonesTemplate: React.FC<{ props: Record<string, any> }
 
 /* ── 16. VERDICT GAUGE (Animated Conviction / Valuation Semicircle Meter) ── */
 export const VerdictGaugeTemplate: React.FC<{ props: Record<string, any> }> = ({ props }) => {
+  const BRAND = useMotionTheme();
+  const spring = BRAND.spring;
   const frame = useCurrentFrame();
   const { fps } = useVideoConfig();
 
@@ -2205,9 +2243,9 @@ export const VerdictGaugeTemplate: React.FC<{ props: Record<string, any> }> = ({
           width: 1728,
           height: 928,
           borderRadius: 28,
-          background: 'linear-gradient(155deg, rgba(16, 22, 58, 0.95) 0%, rgba(6, 11, 40, 0.98) 100%)',
-          border: '2px solid rgba(227, 173, 91, 0.50)',
-          boxShadow: '0 36px 96px rgba(2, 4, 18, 0.88), 0 0 50px rgba(227, 173, 91, 0.14)',
+          background: `linear-gradient(155deg, ${withAlpha(BRAND.bgCard, 0.95)} 0%, ${withAlpha(BRAND.bgCard, 0.98)} 100%)`,
+          border: `2px solid ${withAlpha(BRAND.gold, 0.50)}`,
+          boxShadow: `0 36px 96px rgba(2, 4, 18, 0.88), 0 0 50px ${withAlpha(BRAND.gold, 0.14)}`,
           padding: '44px 60px 44px',
           display: 'flex',
           flexDirection: 'column',
@@ -2225,9 +2263,9 @@ export const VerdictGaugeTemplate: React.FC<{ props: Record<string, any> }> = ({
               style={{
                 padding: '9px 22px',
                 borderRadius: 999,
-                background: 'rgba(227,173,91,0.16)',
-                border: '1.5px solid rgba(227,173,91,0.55)',
-                fontFamily: 'SF Mono, Menlo, Monaco, monospace',
+                background: `${withAlpha(BRAND.gold, 0.16)}`,
+                border: `1.5px solid ${withAlpha(BRAND.gold, 0.55)}`,
+                fontFamily: BRAND.fontMono,
                 fontSize: 22,
                 fontWeight: 800,
                 color: BRAND.goldBright,
@@ -2238,7 +2276,7 @@ export const VerdictGaugeTemplate: React.FC<{ props: Record<string, any> }> = ({
           ) : null}
         </div>
 
-        <div style={{ fontFamily: BRAND.fontSans, fontSize: 48, fontWeight: 800, color: '#FFFFFF', letterSpacing: '-0.025em', textAlign: 'center', marginTop: 4 }}>
+        <div style={{ fontFamily: BRAND.fontDisplay, fontSize: 48, fontWeight: 800, color: BRAND.text, letterSpacing: '-0.025em', textAlign: 'center', marginTop: 4 }}>
           {title}
         </div>
 
@@ -2264,23 +2302,23 @@ export const VerdictGaugeTemplate: React.FC<{ props: Record<string, any> }> = ({
               style={{ filter: `drop-shadow(0 0 16px ${verdictCol}44)` }}
             />
             {/* Inner Gold Hairline Ring */}
-            <path d="M 122 340 A 258 258 0 0 1 638 340" fill="none" stroke="rgba(227,173,91,0.28)" strokeWidth="2" strokeDasharray="6 10" />
+            <path d="M 122 340 A 258 258 0 0 1 638 340" fill="none" stroke={withAlpha(BRAND.gold, 0.28)} strokeWidth="2" strokeDasharray="6 10" />
 
             {/* Labels around Arc */}
-            <text x="80" y="388" textAnchor="middle" fill={BRAND.bearish} fontFamily="SF Mono, Menlo, Monaco, monospace" fontSize="18" fontWeight="800">
+            <text x="80" y="388" textAnchor="middle" fill={BRAND.bearish} fontFamily={BRAND.fontMono} fontSize="18" fontWeight="800">
               {leftLabel}
             </text>
-            <text x="380" y="-4" textAnchor="middle" fill={BRAND.goldBright} fontFamily="SF Mono, Menlo, Monaco, monospace" fontSize="18" fontWeight="800">
+            <text x="380" y="-4" textAnchor="middle" fill={BRAND.goldBright} fontFamily={BRAND.fontMono} fontSize="18" fontWeight="800">
               {midLabel}
             </text>
-            <text x="680" y="388" textAnchor="middle" fill={BRAND.bullish} fontFamily="SF Mono, Menlo, Monaco, monospace" fontSize="18" fontWeight="800">
+            <text x="680" y="388" textAnchor="middle" fill={BRAND.bullish} fontFamily={BRAND.fontMono} fontSize="18" fontWeight="800">
               {rightLabel}
             </text>
 
             {/* Animated Metallic Gold Needle */}
             <g transform={`translate(380, 340) rotate(${angleDeg})`}>
-              <polygon points="-10,0 10,0 3,-256 -3,-256" fill={BRAND.goldBright} style={{ filter: 'drop-shadow(0 0 14px rgba(243,204,126,0.75))' }} />
-              <circle cx="0" cy="0" r="24" fill="#050B2F" stroke={BRAND.goldBright} strokeWidth="5" />
+              <polygon points="-10,0 10,0 3,-256 -3,-256" fill={BRAND.goldBright} style={{ filter: `drop-shadow(0 0 14px ${withAlpha(BRAND.goldBright, 0.75)})` }} />
+              <circle cx="0" cy="0" r="24" fill={BRAND.bgNavy} stroke={BRAND.goldBright} strokeWidth="5" />
               <circle cx="0" cy="0" r="8" fill={verdictCol} />
             </g>
           </svg>
@@ -2314,7 +2352,7 @@ export const VerdictGaugeTemplate: React.FC<{ props: Record<string, any> }> = ({
             >
               {verdict}
             </span>
-            <span style={{ fontFamily: 'SF Mono, Menlo, Monaco, monospace', fontSize: 32, fontWeight: 800, color: '#FFFFFF' }}>
+            <span style={{ fontFamily: BRAND.fontMono, fontSize: 32, fontWeight: 800, color: BRAND.text }}>
               {Math.round(Math.min(100, curScore))}/100
             </span>
           </div>
@@ -2328,11 +2366,11 @@ export const VerdictGaugeTemplate: React.FC<{ props: Record<string, any> }> = ({
                     padding: '10px 20px',
                     borderRadius: 12,
                     background: 'rgba(255,255,255,0.05)',
-                    border: '1px solid rgba(227,173,91,0.32)',
+                    border: `1px solid ${withAlpha(BRAND.gold, 0.32)}`,
                     fontFamily: BRAND.fontSans,
                     fontSize: 21,
                     fontWeight: 600,
-                    color: '#E2E8F0',
+                    color: BRAND.text,
                   }}
                 >
                   <span style={{ color: BRAND.goldBright, marginRight: 8 }}>&bull;</span>
@@ -2362,7 +2400,10 @@ export const PipCutoutShell: React.FC<{
   footerNote?: string;
   accentColor?: string;
   children: React.ReactNode;
-}> = ({ maskId, ticker = '', kicker = 'ANALYSIS', footerNote = 'Fundamentals of Investing', accentColor = BRAND.gold, children }) => {
+}> = ({ maskId, ticker = '', kicker = 'ANALYSIS', footerNote = 'Fundamentals of Investing', accentColor, children }) => {
+  const BRAND = useMotionTheme();
+  const spring = BRAND.spring;
+  const effAccent = accentColor || BRAND.gold;
   const frame = useCurrentFrame();
   const { fps } = useVideoConfig();
   const headerP = spring({ frame, fps, config: { damping: 18, stiffness: 150, mass: 0.9 } });
@@ -2385,18 +2426,18 @@ export const PipCutoutShell: React.FC<{
             <rect x={PIP_WIN.x} y={PIP_WIN.y} width={PIP_WIN.w} height={PIP_WIN.h} rx={PIP_WIN.r} ry={PIP_WIN.r} fill="black" />
           </mask>
           <linearGradient id={`${maskId}_bg`} x1="0%" y1="0%" x2="100%" y2="100%">
-            <stop offset="0%" stopColor="#07103F" />
-            <stop offset="48%" stopColor="#050B2F" />
-            <stop offset="100%" stopColor="#03061B" />
+            <stop offset="0%" stopColor={BRAND.bgNavy} />
+            <stop offset="48%" stopColor={BRAND.bgNavy} />
+            <stop offset="100%" stopColor={BRAND.bgDeep} />
           </linearGradient>
           <radialGradient id={`${maskId}_glow`} cx="22%" cy="85%" r="55%">
-            <stop offset="0%" stopColor={accentColor} stopOpacity="0.24" />
+            <stop offset="0%" stopColor={effAccent} stopOpacity="0.24" />
             <stop offset="55%" stopColor={BRAND.goldMuted} stopOpacity="0.08" />
-            <stop offset="100%" stopColor="#050B2F" stopOpacity="0" />
+            <stop offset="100%" stopColor={BRAND.bgNavy} stopOpacity="0" />
           </radialGradient>
           <linearGradient id={`${maskId}_bezel`} x1="0%" y1="0%" x2="100%" y2="100%">
             <stop offset="0%" stopColor={BRAND.goldBright} stopOpacity="0.95" />
-            <stop offset="50%" stopColor={accentColor} stopOpacity="0.72" />
+            <stop offset="50%" stopColor={effAccent} stopOpacity="0.72" />
             <stop offset="100%" stopColor={BRAND.goldBright} stopOpacity="0.95" />
           </linearGradient>
         </defs>
@@ -2409,7 +2450,7 @@ export const PipCutoutShell: React.FC<{
           <line x1={-60 + drift} y1="900" x2={680 + drift} y2="-60" stroke={BRAND.gold} strokeWidth="1.5" opacity="0.16" />
           <line x1={40 + drift} y1="980" x2={780 + drift} y2="20" stroke={BRAND.goldMuted} strokeWidth="1" opacity="0.12" />
           {/* Subtle grid dots in left stage */}
-          <rect x="44" y="148" width="740" height="784" rx="24" fill="rgba(11, 17, 50, 0.72)" stroke="rgba(227,173,91,0.22)" strokeWidth="1.5" />
+          <rect x="44" y="148" width="740" height="784" rx="24" fill={BRAND.bgCardGlass} stroke={withAlpha(BRAND.gold, 0.24)} strokeWidth="1.5" />
         </g>
 
         {/* Glowing metallic bezel around Tevis's live talking-head window */}
@@ -2424,7 +2465,7 @@ export const PipCutoutShell: React.FC<{
           stroke={`url(#${maskId}_bezel)`}
           strokeWidth="3"
           opacity={interpolate(frameP, [0, 1], [0.2, 1])}
-          style={{ filter: `drop-shadow(0 0 14px ${accentColor}44)` }}
+          style={{ filter: `drop-shadow(0 0 14px ${effAccent}44)` }}
         />
         {/* Sleek corner accents on window frame */}
         <path
@@ -2435,7 +2476,7 @@ export const PipCutoutShell: React.FC<{
         />
         <path
           d={`M ${PIP_WIN.x + PIP_WIN.w - 96} ${PIP_WIN.y + PIP_WIN.h + 6} L ${PIP_WIN.x + PIP_WIN.w - 28} ${PIP_WIN.y + PIP_WIN.h + 6}`}
-          stroke={accentColor}
+          stroke={effAccent}
           strokeWidth="4"
           strokeLinecap="round"
         />
@@ -2462,12 +2503,12 @@ export const PipCutoutShell: React.FC<{
               style={{
                 padding: '9px 20px',
                 borderRadius: 12,
-                background: `${accentColor}24`,
-                border: `1.5px solid ${accentColor}88`,
-                fontFamily: 'SF Mono, Menlo, Monaco, monospace',
+                background: `${effAccent}24`,
+                border: `1.5px solid ${effAccent}88`,
+                fontFamily: BRAND.fontMono,
                 fontSize: 22,
                 fontWeight: 800,
-                color: '#FFFFFF',
+                color: BRAND.text,
                 letterSpacing: '0.06em',
               }}
             >
@@ -2478,8 +2519,8 @@ export const PipCutoutShell: React.FC<{
             style={{
               padding: '9px 20px',
               borderRadius: 999,
-              background: 'rgba(227,173,91,0.14)',
-              border: '1px solid rgba(227,173,91,0.42)',
+              background: `${withAlpha(BRAND.gold, 0.14)}`,
+              border: `1px solid ${withAlpha(BRAND.gold, 0.42)}`,
               fontFamily: BRAND.fontSans,
               fontSize: 18,
               fontWeight: 800,
@@ -2493,10 +2534,10 @@ export const PipCutoutShell: React.FC<{
         </div>
 
         <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-          <div style={{ width: 10, height: 10, borderRadius: '50%', background: accentColor, boxShadow: `0 0 12px ${accentColor}` }} />
+          <div style={{ width: 10, height: 10, borderRadius: '50%', background: effAccent, boxShadow: `0 0 12px ${effAccent}` }} />
           <span
             style={{
-              fontFamily: 'SF Mono, Menlo, Monaco, monospace',
+              fontFamily: BRAND.fontMono,
               fontSize: 17,
               fontWeight: 700,
               color: BRAND.textMuted,
@@ -2535,7 +2576,7 @@ export const PipCutoutShell: React.FC<{
           right: 60,
           bottom: 34,
           height: 72,
-          borderTop: '1px solid rgba(227,173,91,0.24)',
+          borderTop: `1px solid ${withAlpha(BRAND.gold, 0.24)}`,
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'space-between',
@@ -2546,7 +2587,7 @@ export const PipCutoutShell: React.FC<{
           {footerNote}
         </span>
         <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-          <div style={{ width: 92, height: 4, borderRadius: 999, background: `linear-gradient(90deg, ${BRAND.gold}, ${accentColor})` }} />
+          <div style={{ width: 92, height: 4, borderRadius: 999, background: `linear-gradient(90deg, ${BRAND.gold}, ${effAccent})` }} />
         </div>
       </div>
     </div>
@@ -2557,6 +2598,8 @@ export const PipCutoutShell: React.FC<{
  * TEMPLATE 17: Talking-Head Window + Hero Stat & Sub-Metrics (`pip_stat_frame`)
  * ============================================================================ */
 export const PipStatFrameTemplate: React.FC<{ props: any }> = ({ props }) => {
+  const BRAND = useMotionTheme();
+  const spring = BRAND.spring;
   const frame = useCurrentFrame();
   const { fps } = useVideoConfig();
 
@@ -2593,7 +2636,7 @@ export const PipStatFrameTemplate: React.FC<{ props: any }> = ({ props }) => {
             fontFamily: BRAND.fontSans,
             fontSize: 36,
             fontWeight: 800,
-            color: '#FFFFFF',
+            color: BRAND.text,
             lineHeight: 1.15,
             letterSpacing: '-0.02em',
           }}
@@ -2605,7 +2648,7 @@ export const PipStatFrameTemplate: React.FC<{ props: any }> = ({ props }) => {
           style={{
             padding: '28px 30px',
             borderRadius: 20,
-            background: 'linear-gradient(145deg, rgba(18,26,68,0.92), rgba(8,13,38,0.95))',
+            background: `linear-gradient(145deg, ${withAlpha(BRAND.bgCard, 0.92)}, ${withAlpha(BRAND.bgCard, 0.95)})`,
             border: `1.5px solid ${accent}66`,
             boxShadow: `0 18px 40px rgba(0,0,0,0.45), inset 0 1px 0 rgba(255,255,255,0.08)`,
             transform: `scale(${interpolate(heroP, [0, 1], [0.92, 1])})`,
@@ -2623,7 +2666,7 @@ export const PipStatFrameTemplate: React.FC<{ props: any }> = ({ props }) => {
                   borderRadius: 999,
                   background: `${accent}24`,
                   border: `1px solid ${accent}80`,
-                  fontFamily: 'SF Mono, Menlo, Monaco, monospace',
+                  fontFamily: BRAND.fontMono,
                   fontSize: 18,
                   fontWeight: 800,
                   color: accent,
@@ -2651,7 +2694,7 @@ export const PipStatFrameTemplate: React.FC<{ props: any }> = ({ props }) => {
 
       {/* Supporting Sub-Metrics Stack */}
       <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-        <div style={{ fontFamily: 'SF Mono, Menlo, Monaco, monospace', fontSize: 15, fontWeight: 700, color: BRAND.gold, letterSpacing: '0.12em', textTransform: 'uppercase', paddingLeft: 4 }}>
+        <div style={{ fontFamily: BRAND.fontMono, fontSize: 15, fontWeight: 700, color: BRAND.gold, letterSpacing: '0.12em', textTransform: 'uppercase', paddingLeft: 4 }}>
           SUPPORTING METRICS
         </div>
         {metrics.map((m, idx) => {
@@ -2672,7 +2715,7 @@ export const PipStatFrameTemplate: React.FC<{ props: any }> = ({ props }) => {
               }}
             >
               <span style={{ fontFamily: BRAND.fontSans, fontSize: 22, fontWeight: 600, color: '#DCE4F2' }}>{m.label}</span>
-              <span style={{ fontFamily: 'SF Mono, Menlo, Monaco, monospace', fontSize: 26, fontWeight: 800, color: m.highlight ? accent : '#FFFFFF' }}>
+              <span style={{ fontFamily: BRAND.fontMono, fontSize: 26, fontWeight: 800, color: m.highlight ? accent : '#FFFFFF' }}>
                 {m.value}
               </span>
             </div>
@@ -2687,6 +2730,8 @@ export const PipStatFrameTemplate: React.FC<{ props: any }> = ({ props }) => {
  * TEMPLATE 18: Talking-Head Window + Live Stock Chart (`pip_chart_frame`)
  * ============================================================================ */
 export const PipChartFrameTemplate: React.FC<{ props: any }> = ({ props }) => {
+  const BRAND = useMotionTheme();
+  const spring = BRAND.spring;
   const frame = useCurrentFrame();
   const { fps } = useVideoConfig();
 
@@ -2766,13 +2811,13 @@ export const PipChartFrameTemplate: React.FC<{ props: any }> = ({ props }) => {
             </div>
           ) : null}
           <div style={{ minWidth: 0 }}>
-            <div style={{ fontFamily: BRAND.fontSans, fontSize: 30, fontWeight: 800, color: '#FFFFFF', lineHeight: 1.12 }}>{headline}</div>
+            <div style={{ fontFamily: BRAND.fontSans, fontSize: 30, fontWeight: 800, color: BRAND.text, lineHeight: 1.12 }}>{headline}</div>
             <div style={{ fontFamily: BRAND.fontSans, fontSize: 18, fontWeight: 600, color: BRAND.textMuted, marginTop: 3 }}>{companyName}</div>
           </div>
         </div>
 
         <div style={{ display: 'flex', alignItems: 'baseline', gap: 16 }}>
-          <span style={{ fontFamily: 'SF Mono, Menlo, Monaco, monospace', fontSize: 56, fontWeight: 900, color: '#FFFFFF', letterSpacing: '-0.03em' }}>
+          <span style={{ fontFamily: BRAND.fontMono, fontSize: 56, fontWeight: 900, color: BRAND.text, letterSpacing: '-0.03em' }}>
             ${tip.v.toFixed(2)}
           </span>
           <span
@@ -2781,7 +2826,7 @@ export const PipChartFrameTemplate: React.FC<{ props: any }> = ({ props }) => {
               borderRadius: 10,
               background: `${lineCol}22`,
               border: `1.5px solid ${lineCol}75`,
-              fontFamily: 'SF Mono, Menlo, Monaco, monospace',
+              fontFamily: BRAND.fontMono,
               fontSize: 22,
               fontWeight: 800,
               color: lineCol,
@@ -2814,10 +2859,10 @@ export const PipChartFrameTemplate: React.FC<{ props: any }> = ({ props }) => {
           <path d={areaD} fill="url(#pipChartFill)" />
           <path d={pathD} fill="none" stroke={lineCol} strokeWidth="5" strokeLinecap="round" strokeLinejoin="round" style={{ filter: `drop-shadow(0 0 10px ${lineCol}88)` }} />
           <circle cx={tip.x} cy={tip.y} r="10" fill={lineCol} opacity="0.32" />
-          <circle cx={tip.x} cy={tip.y} r="5.5" fill="#FFFFFF" stroke={lineCol} strokeWidth="3" />
+          <circle cx={tip.x} cy={tip.y} r="5.5" fill={BRAND.text} stroke={lineCol} strokeWidth="3" />
         </svg>
         {dateLabels.length >= 2 ? (
-          <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: 8, padding: '0 8px', fontFamily: 'SF Mono, Menlo, Monaco, monospace', fontSize: 14, color: BRAND.textMuted }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: 8, padding: '0 8px', fontFamily: BRAND.fontMono, fontSize: 14, color: BRAND.textMuted }}>
             {dateLabels.map((dl, i) => <span key={i}>{dl}</span>)}
           </div>
         ) : null}
@@ -2829,12 +2874,12 @@ export const PipChartFrameTemplate: React.FC<{ props: any }> = ({ props }) => {
           style={{
             padding: '16px 22px',
             borderRadius: 14,
-            background: 'rgba(227,173,91,0.12)',
-            border: '1px solid rgba(227,173,91,0.42)',
+            background: `${withAlpha(BRAND.gold, 0.12)}`,
+            border: `1px solid ${withAlpha(BRAND.gold, 0.42)}`,
             fontFamily: BRAND.fontSans,
             fontSize: 21,
             fontWeight: 600,
-            color: '#F8FAFC',
+            color: BRAND.text,
             lineHeight: 1.32,
             opacity: interpolate(callP, [0, 0.4, 1], [0, 0.9, 1]),
             transform: `translateY(${interpolate(callP, [0, 1], [14, 0])}px)`,
@@ -2852,6 +2897,8 @@ export const PipChartFrameTemplate: React.FC<{ props: any }> = ({ props }) => {
  * TEMPLATE 19: Talking-Head Window + Thesis Takeaways (`pip_bullets_frame`)
  * ============================================================================ */
 export const PipBulletsFrameTemplate: React.FC<{ props: any }> = ({ props }) => {
+  const BRAND = useMotionTheme();
+  const spring = BRAND.spring;
   const frame = useCurrentFrame();
   const { fps } = useVideoConfig();
 
@@ -2878,7 +2925,7 @@ export const PipBulletsFrameTemplate: React.FC<{ props: any }> = ({ props }) => 
     <PipCutoutShell maskId="pip_bullets_mask" ticker={ticker} kicker={kicker} footerNote={footerNote} accentColor={BRAND.goldBright}>
       <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}>
-          <div style={{ fontFamily: BRAND.fontSans, fontSize: 36, fontWeight: 800, color: '#FFFFFF', lineHeight: 1.15, letterSpacing: '-0.02em' }}>
+          <div style={{ fontFamily: BRAND.fontSans, fontSize: 36, fontWeight: 800, color: BRAND.text, lineHeight: 1.15, letterSpacing: '-0.02em' }}>
             {title}
           </div>
           {verdictBadge ? (
@@ -2886,9 +2933,9 @@ export const PipBulletsFrameTemplate: React.FC<{ props: any }> = ({ props }) => 
               style={{
                 padding: '6px 14px',
                 borderRadius: 999,
-                background: 'rgba(45,212,168,0.16)',
-                border: '1px solid rgba(45,212,168,0.55)',
-                fontFamily: 'SF Mono, Menlo, Monaco, monospace',
+                background: `${withAlpha(BRAND.bullish, 0.16)}`,
+                border: `1px solid ${withAlpha(BRAND.bullish, 0.55)}`,
+                fontFamily: BRAND.fontMono,
                 fontSize: 15,
                 fontWeight: 800,
                 color: BRAND.bullish,
@@ -2914,8 +2961,8 @@ export const PipBulletsFrameTemplate: React.FC<{ props: any }> = ({ props }) => 
                 gap: 18,
                 padding: '20px 22px',
                 borderRadius: 16,
-                background: 'linear-gradient(135deg, rgba(19,27,68,0.92), rgba(10,15,42,0.92))',
-                border: '1.5px solid rgba(227,173,91,0.34)',
+                background: `linear-gradient(135deg, rgba(19,27,68,0.92), ${withAlpha(BRAND.bgCard, 0.92)})`,
+                border: `1.5px solid ${withAlpha(BRAND.gold, 0.34)}`,
                 boxShadow: '0 12px 28px rgba(0,0,0,0.35)',
                 opacity: interpolate(ip, [0, 0.35, 1], [0, 0.92, 1]),
                 transform: `translateX(${interpolate(ip, [0, 1], [-36, 0])}px)`,
@@ -2926,9 +2973,9 @@ export const PipBulletsFrameTemplate: React.FC<{ props: any }> = ({ props }) => 
                   width: 44,
                   height: 44,
                   borderRadius: 12,
-                  background: 'linear-gradient(135deg, #F3CC7E, #CD9D4F)',
+                  background: `linear-gradient(135deg, ${BRAND.goldBright}, ${BRAND.goldMid})`,
                   color: '#050B2F',
-                  fontFamily: 'SF Mono, Menlo, Monaco, monospace',
+                  fontFamily: BRAND.fontMono,
                   fontSize: 21,
                   fontWeight: 900,
                   display: 'flex',
@@ -2941,7 +2988,7 @@ export const PipBulletsFrameTemplate: React.FC<{ props: any }> = ({ props }) => 
               </div>
               <div style={{ flex: 1, minWidth: 0 }}>
                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
-                  <span style={{ fontFamily: BRAND.fontSans, fontSize: 24, fontWeight: 800, color: '#FFFFFF', lineHeight: 1.2 }}>
+                  <span style={{ fontFamily: BRAND.fontSans, fontSize: 24, fontWeight: 800, color: BRAND.text, lineHeight: 1.2 }}>
                     {item.title}
                   </span>
                   {item.tag ? (
@@ -2949,9 +2996,9 @@ export const PipBulletsFrameTemplate: React.FC<{ props: any }> = ({ props }) => 
                       style={{
                         padding: '4px 10px',
                         borderRadius: 6,
-                        background: 'rgba(227,173,91,0.16)',
-                        border: '1px solid rgba(227,173,91,0.42)',
-                        fontFamily: 'SF Mono, Menlo, Monaco, monospace',
+                        background: `${withAlpha(BRAND.gold, 0.16)}`,
+                        border: `1px solid ${withAlpha(BRAND.gold, 0.42)}`,
+                        fontFamily: BRAND.fontMono,
                         fontSize: 13,
                         fontWeight: 800,
                         color: BRAND.goldBright,

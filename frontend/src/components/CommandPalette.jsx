@@ -8,6 +8,7 @@ import {
   Film,
   History,
   Kanban,
+  Layers,
   Moon,
   Newspaper,
   Plus,
@@ -109,6 +110,7 @@ export function CommandPalette({
                 <CmdItem icon={Kanban} onSelect={() => run(() => onNavigate('studio:board'))}>Studio — Kanban Board</CmdItem>
                 <CmdItem icon={Newspaper} onSelect={() => run(() => onNavigate('studio:market_desk'))}>Studio — Market Desk &amp; Brief</CmdItem>
                 <CmdItem icon={Sparkles} onSelect={() => run(() => onNavigate('titlelab'))}>Title Lab (Multi-LLM Arena)</CmdItem>
+                <CmdItem icon={Layers} onSelect={() => run(() => onNavigate('motionstudio'))}>Motion Studio (Templates &amp; Brand Style)</CmdItem>
                 <CmdItem icon={Scissors} onSelect={() => run(() => onNavigate('roughcut'))}>Rough Cut Studio</CmdItem>
                 <CmdItem icon={Radio} onSelect={() => run(() => onNavigate('live'))}>Live Show</CmdItem>
                 <CmdItem icon={Film} onSelect={() => run(() => onNavigate('clips'))}>Clips</CmdItem>
