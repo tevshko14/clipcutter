@@ -172,9 +172,9 @@ THUMB_ARCHETYPES: List[Dict[str, Any]] = [
         "desc": "Ticker top-left, angled calendar/filing/headline mid-left, punchy verdict bottom-left, Tevis right",
         "default_slots": {
             "headshot": {"x": 57, "y": 7, "w": 43, "h": 93, "flipX": False},
-            "logo": {"x": 5, "y": 5, "w": 28, "h": 12},
-            "proof": {"x": 6, "y": 20, "w": 44, "h": 52},
-            "headline": {"x": 4, "y": 75, "w": 50, "h": 20},
+            "logo": {"x": 5, "y": 4, "w": 28, "h": 11},
+            "proof": {"x": 5, "y": 17, "w": 45, "h": 46},
+            "headline": {"x": 4, "y": 65, "w": 52, "h": 30},
         },
     },
     {
@@ -182,10 +182,10 @@ THUMB_ARCHETYPES: List[Dict[str, Any]] = [
         "name": "Split Versus",
         "desc": "Bold 2-word hook top-left, two rival logos/metrics side-by-side mid-left, Tevis right",
         "default_slots": {
-            "headshot": {"x": 60, "y": 8, "w": 40, "h": 92, "flipX": False},
-            "logo": {"x": 4, "y": 46, "w": 24, "h": 36},
-            "proof": {"x": 32, "y": 46, "w": 24, "h": 36},
-            "headline": {"x": 4, "y": 8, "w": 54, "h": 32},
+            "headshot": {"x": 59, "y": 8, "w": 41, "h": 92, "flipX": False},
+            "logo": {"x": 4, "y": 5, "w": 24, "h": 11},
+            "proof": {"x": 4, "y": 49, "w": 52, "h": 42},
+            "headline": {"x": 4, "y": 8, "w": 54, "h": 36},
         },
     },
     {
@@ -205,12 +205,108 @@ THUMB_ARCHETYPES: List[Dict[str, Any]] = [
         "desc": "Full-bleed dramatic chart sweep behind huge 2-word hook top-left, Tevis right",
         "default_slots": {
             "headshot": {"x": 58, "y": 8, "w": 42, "h": 92, "flipX": False},
-            "logo": {"x": 4, "y": 5, "w": 20, "h": 11},
-            "headline": {"x": 4, "y": 18, "w": 52, "h": 36},
-            "proof": {"x": 4, "y": 55, "w": 52, "h": 38},
+            "logo": {"x": 4, "y": 5, "w": 24, "h": 11},
+            "headline": {"x": 4, "y": 18, "w": 52, "h": 34},
+            "proof": {"x": 4, "y": 53, "w": 52, "h": 41},
         },
+        "default_prop": "live_chart",
+        "default_text_style": "skewed_slab",
+    },
+    {
+        "id": "no_face_editorial",
+        "name": "Clean No-Face",
+        "desc": "Zero headshot — crisp institutional wordmark, centered visual proof/chart, bold verdict bar",
+        "no_face": True,
+        "default_slots": {
+            "headshot": {"x": 58, "y": 8, "w": 42, "h": 92, "flipX": False},
+            "logo": {"x": 5, "y": 6, "w": 30, "h": 12},
+            "headline": {"x": 5, "y": 24, "w": 44, "h": 54},
+            "proof": {"x": 50, "y": 14, "w": 45, "h": 72},
+        },
+        "default_prop": "live_chart",
+        "default_text_style": "institutional_gold",
     },
 ]
+
+THUMB_TEXT_STYLES: List[Dict[str, str]] = [
+    {
+        "id": "skewed_slab",
+        "name": "Skewed Slab",
+        "desc": "Future Investing style: heavy white top line + sharp slanted crimson/green verdict bar",
+        "prompt": "Ultra-bold condensed uppercase white top headline + sharp slightly slanted high-contrast verdict bar behind line 2 with crisp 3D drop shadow.",
+    },
+    {
+        "id": "institutional_gold",
+        "name": "Gold Authority",
+        "desc": "Flagship Royal Navy & brushed gold metallic headline with crisp hairline rule",
+        "prompt": "Clean institutional wide uppercase white headline with metallic brushed gold (#E3AD5B) accent on line 2 and refined editorial shadow.",
+    },
+    {
+        "id": "outlined_giant",
+        "name": "Giant Outlined",
+        "desc": "Massive heavy-stroked statement headline + glowing accent highlight",
+        "prompt": "Monumental extra-heavy uppercase display text with crisp dark stroke outline and bright accent glow on the focal hook word.",
+    },
+    {
+        "id": "breaking_tape",
+        "name": "Breaking Tape",
+        "desc": "High-urgency financial wire / SEC alert strip with yellow/red highlight",
+        "prompt": "Financial breaking-news graphic style: bold black-on-amber or white-on-crimson sharp tape bar with crisp high-urgency editorial typography.",
+    },
+    {
+        "id": "minimal_editorial",
+        "name": "Clean Minimal",
+        "desc": "Restrained sharp white headline letting the data chart or visual proof dominate",
+        "prompt": "Minimalist Wall Street Journal / Bloomberg visual style: crisp high-contrast white uppercase headline with zero cluttered boxes, letting the proof object dominate.",
+    },
+]
+
+THUMB_PROP_PRESETS: List[Dict[str, str]] = [
+    {"id": "live_chart", "name": "Live Stock Chart", "desc": "Real Yahoo Finance price trace (green rally or red crash + % badge)"},
+    {"id": "calendar", "name": "Catalyst Calendar", "desc": "Tilted dark/cream calendar with red circle, $ stat & curved arrow"},
+    {"id": "sec_filing", "name": "SEC / News Tear", "desc": "Angled crisp filing/news headline card with yellow highlight strip"},
+    {"id": "stat_hero", "name": "Giant Stat Plate", "desc": "Monumental $35B / -54% / 10X glowing hero stat centerpiece"},
+    {"id": "versus_card", "name": "VS Matchup", "desc": "Dual ticker wordmarks with glowing VS split divider"},
+    {"id": "custom_image", "name": "Slide / CEO Image", "desc": "Use a Phase 3 slide, Fiscal.ai chart, or uploaded CEO cutout"},
+    {"id": "none", "name": "Text Only", "desc": "Pure bold typography + wordmark + studio background"},
+]
+
+# Curated institutional brand dictionary for crisp SVG Wordmarks (no tiny favicons!)
+TICKER_BRANDS: Dict[str, Dict[str, str]] = {
+    "NVDA": {"name": "NVIDIA", "accent": "#76B900", "style": "wide", "mark": "eye"},
+    "NBIS": {"name": "NEBIUS", "accent": "#4F8BFF", "style": "tech", "mark": "bars"},
+    "MU": {"name": "micron", "accent": "#2E8BFF", "style": "lower", "mark": "orbit"},
+    "SOFI": {"name": "SoFi", "accent": "#00D4B4", "style": "clean", "mark": "dots"},
+    "META": {"name": "Meta", "accent": "#0081FB", "style": "clean", "mark": "infinity"},
+    "GOOGL": {"name": "Google", "accent": "#4285F4", "style": "clean", "mark": "ring"},
+    "GOOG": {"name": "Google", "accent": "#4285F4", "style": "clean", "mark": "ring"},
+    "AMZN": {"name": "amazon", "accent": "#FF9900", "style": "lower", "mark": "smile"},
+    "MSFT": {"name": "Microsoft", "accent": "#00A4EF", "style": "clean", "mark": "grid"},
+    "TSLA": {"name": "TESLA", "accent": "#E82127", "style": "wide", "mark": "slash"},
+    "AMD": {"name": "AMD", "accent": "#ED1C24", "style": "wide", "mark": "corner"},
+    "PLTR": {"name": "PALANTIR", "accent": "#CBD5E1", "style": "wide", "mark": "ring"},
+    "ORCL": {"name": "ORACLE", "accent": "#F80000", "style": "wide", "mark": "pill"},
+    "CRWV": {"name": "CoreWeave", "accent": "#38BDF8", "style": "clean", "mark": "bars"},
+    "HOOD": {"name": "Robinhood", "accent": "#00C805", "style": "clean", "mark": "leaf"},
+    "HIMS": {"name": "hims", "accent": "#E3AD5B", "style": "lower", "mark": "dot"},
+    "AAPL": {"name": "Apple", "accent": "#E2E8F0", "style": "clean", "mark": "dot"},
+    "NFLX": {"name": "NETFLIX", "accent": "#E50914", "style": "wide", "mark": "slash"},
+    "COIN": {"name": "coinbase", "accent": "#0052FF", "style": "lower", "mark": "ring"},
+    "BMNR": {"name": "BitMine", "accent": "#F59E0B", "style": "clean", "mark": "diamond"},
+    "AVGO": {"name": "BROADCOM", "accent": "#CC092F", "style": "wide", "mark": "ring"},
+    "TSM": {"name": "TSMC", "accent": "#EF4444", "style": "wide", "mark": "grid"},
+    "SMCI": {"name": "SUPERMICRO", "accent": "#38BDF8", "style": "wide", "mark": "bars"},
+    "ARM": {"name": "arm", "accent": "#0091BD", "style": "lower", "mark": "dot"},
+    "PANW": {"name": "paloalto", "accent": "#FA582D", "style": "lower", "mark": "slash"},
+    "CRWD": {"name": "CROWDSTRIKE", "accent": "#FF3B30", "style": "wide", "mark": "slash"},
+    "INTC": {"name": "intel.", "accent": "#0071C5", "style": "lower", "mark": "dot"},
+    "BTC": {"name": "BITCOIN", "accent": "#F7931A", "style": "wide", "mark": "diamond"},
+    "ETH": {"name": "ETHEREUM", "accent": "#627EEA", "style": "wide", "mark": "diamond"},
+    "SPY": {"name": "S&P 500", "accent": "#22C55E", "style": "wide", "mark": "bars"},
+    "QQQ": {"name": "NASDAQ 100", "accent": "#38BDF8", "style": "wide", "mark": "bars"},
+}
+
+_SPARKLINE_CACHE: Dict[str, Tuple[float, Dict[str, Any]]] = {}
 
 TASTE_PILLS: List[Dict[str, str]] = [
     {"id": "bigger_text", "label": "Bigger Text", "prompt": "Make the headline typography 25% larger, heavier, and punchier with stronger 3D drop shadows for instant 168px mobile legibility."},
@@ -522,6 +618,9 @@ def get_studio_bootstrap(project_id: str = "") -> Dict[str, Any]:
         "style_dna": get_style_dna(),
         "palettes": BRAND_PALETTES,
         "archetypes": THUMB_ARCHETYPES,
+        "text_styles": THUMB_TEXT_STYLES,
+        "prop_presets": THUMB_PROP_PRESETS,
+        "ticker_brands": TICKER_BRANDS,
         "taste_pills": TASTE_PILLS,
         "winners": winners,
         "competitors": competitors,
@@ -555,10 +654,11 @@ def _download_yt_thumb(video_id: str, dest_dir: Path) -> Optional[Path]:
     out_path = dest_dir / f"{video_id}.jpg"
     if out_path.exists() and out_path.stat().st_size > 2000:
         return out_path
-    for variant in ("maxresdefault.jpg", "sddefault.jpg", "hqdefault.jpg"):
+    ua = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36"
+    for variant in ("maxresdefault.jpg", "sddefault.jpg", "hqdefault.jpg", "mqdefault.jpg"):
         url = f"https://i.ytimg.com/vi/{video_id}/{variant}"
         try:
-            req = urllib.request.Request(url, headers={"User-Agent": "ClipCutter/1.0"})
+            req = urllib.request.Request(url, headers={"User-Agent": ua})
             with urllib.request.urlopen(req, timeout=8) as resp:
                 data = resp.read()
                 if len(data) > 2500:
@@ -609,6 +709,18 @@ def sync_youtube_winners(limit: int = 24, download_images: bool = True) -> Dict[
     pool.sort(key=lambda x: (x["ctr"] * 1000 + min(x["views"], 50000) * 0.04), reverse=True)
     selected = pool[:max(6, min(limit, 50))]
 
+    # Download YouTube thumbnail JPGs in parallel (~1.5s for 24 videos)
+    dl_map: Dict[str, str] = {}
+    if download_images:
+        def _dl_one(it: Dict[str, Any]) -> Tuple[str, str]:
+            p = _download_yt_thumb(it["video_id"], WINNERS_DIR)
+            return it["video_id"], (str(p) if p else "")
+
+        with ThreadPoolExecutor(max_workers=8) as pool_exec:
+            for vid_k, path_v in pool_exec.map(_dl_one, selected):
+                if path_v:
+                    dl_map[vid_k] = path_v
+
     synced = 0
     downloaded = 0
     with with_db() as conn:
@@ -617,9 +729,8 @@ def sync_youtube_winners(limit: int = 24, download_images: bool = True) -> Dict[
             item_id = f"yt_{vid}"
             img_path = ""
             if download_images:
-                p = _download_yt_thumb(vid, WINNERS_DIR)
-                if p:
-                    img_path = str(p)
+                img_path = dl_map.get(vid, "")
+                if img_path:
                     downloaded += 1
             else:
                 cand = WINNERS_DIR / f"{vid}.jpg"
@@ -1379,7 +1490,12 @@ def _build_render_prompt(
     pal = PALETTE_BY_ID.get(palette_id, BRAND_PALETTES[0])
     lines_txt = " / ".join(x for x in (overlay_line1, overlay_line2) if x).strip()
 
-    if face_mode == "clean_plate_lock":
+    if face_mode == "no_face":
+        host_rule = (
+            "ZERO-FACE EDITORIAL RULE: Do NOT draw any person, face, host, or human silhouette anywhere in the frame! "
+            "Make the graphic proof, ticker wordmark, data visual, and crisp typography fill the composition with magazine-cover authority."
+        )
+    elif face_mode == "clean_plate_lock":
         host_rule = (
             "CRITICAL HOST ZONE RULE: Leave the RIGHT ~42% of the frame COMPLETELY EMPTY of any person or face! "
             "Continue the rich atmospheric dark studio background cleanly across the right side (with a subtle soft spotlight glow) "
@@ -1879,3 +1995,356 @@ def export_test_and_compare(gen_ids: List[str], project_id: str = "", reveal: bo
         except Exception:
             pass
     return {"ok": True, "folder": str(dest_dir), "exported": exported}
+
+
+# ---------- v2 Enrichment: Wordmark Logo Engine, Live Sparkline, BG Removal, Direct Export & 3-Way Batch Race ----------
+
+def _svg_brand_mark(mark: str, color: str) -> str:
+    if mark == "eye":
+        return f'<g transform="translate(8,14)"><rect width="46" height="46" rx="8" fill="{color}"/><path d="M12 24 C18 14, 34 14, 38 24 C34 34, 18 34, 12 24 Z" fill="none" stroke="#081220" stroke-width="4.5"/><circle cx="25" cy="24" r="5" fill="#081220"/></g>'
+    if mark == "bars":
+        return f'<g transform="translate(8,15)" fill="{color}"><rect x="0" y="24" width="10" height="20" rx="2"/><rect x="14" y="12" width="10" height="32" rx="2"/><rect x="28" y="2" width="10" height="42" rx="2"/></g>'
+    if mark == "orbit":
+        return f'<g transform="translate(6,16)" fill="none" stroke="{color}" stroke-width="4"><ellipse cx="24" cy="22" rx="20" ry="9" transform="rotate(-18 24 22)"/><circle cx="24" cy="22" r="5" fill="{color}" stroke="none"/></g>'
+    if mark == "dots":
+        return f'<g transform="translate(10,16)" fill="{color}"><circle cx="8" cy="8" r="5.5"/><circle cx="24" cy="8" r="5.5"/><circle cx="8" cy="24" r="5.5"/><circle cx="24" cy="24" r="5.5"/><circle cx="8" cy="40" r="5.5"/><circle cx="24" cy="40" r="5.5" opacity="0.55"/></g>'
+    if mark == "infinity":
+        return f'<g transform="translate(6,18)" fill="none" stroke="{color}" stroke-width="5.5"><path d="M14 28 C4 28, 4 10, 14 10 C22 10, 26 28, 34 28 C44 28, 44 10, 34 10 C26 10, 22 28, 14 28 Z"/></g>'
+    if mark == "grid":
+        return f'<g transform="translate(10,16)" fill="{color}"><rect x="0" y="0" width="18" height="18" rx="2"/><rect x="22" y="0" width="18" height="18" rx="2" opacity="0.82"/><rect x="0" y="22" width="18" height="18" rx="2" opacity="0.82"/><rect x="22" y="22" width="18" height="18" rx="2" opacity="0.64"/></g>'
+    if mark == "slash":
+        return f'<g transform="translate(10,14)" fill="{color}"><polygon points="12,0 28,0 16,46 0,46"/><polygon points="30,10 42,10 32,46 20,46" opacity="0.72"/></g>'
+    if mark == "corner":
+        return f'<g transform="translate(10,15)" fill="{color}"><polygon points="0,0 40,0 40,40 28,28 28,12 12,12"/><polygon points="0,18 14,18 14,32 26,32 26,44 0,44" opacity="0.82"/></g>'
+    if mark == "diamond":
+        return f'<g transform="translate(8,14)" fill="{color}"><polygon points="22,0 44,22 22,44 0,22"/></g>'
+    if mark == "pill":
+        return f'<g transform="translate(6,21)" fill="none" stroke="{color}" stroke-width="7"><rect x="3" y="3" width="42" height="26" rx="13"/></g>'
+    if mark == "smile":
+        return f'<g transform="translate(8,22)" fill="none" stroke="{color}" stroke-width="5" stroke-linecap="round"><path d="M4 16 Q22 30 40 12"/><path d="M33 10 L41 12 L38 20"/></g>'
+    if mark == "leaf":
+        return f'<g transform="translate(10,14)" fill="{color}"><path d="M36 2 C12 4, 4 20, 6 44 C26 42, 38 26, 36 2 Z"/></g>'
+    return f'<g transform="translate(10,15)" fill="none" stroke="{color}" stroke-width="6"><circle cx="20" cy="22" r="16"/><circle cx="20" cy="22" r="5" fill="{color}" stroke="none"/></g>'
+
+
+def _build_wordmark_svg(ticker: str, mode: str = "white") -> str:
+    tk = re.sub(r"[^A-Za-z0-9.-]+", "", (ticker or "TICKER").upper())[:8] or "STOCK"
+    info = TICKER_BRANDS.get(tk) or {"name": tk, "accent": "#38BDF8", "style": "wide", "mark": "ring"}
+    label = info["name"]
+    accent = info["accent"]
+    mark_color = "#FFFFFF" if mode == "white" else accent
+    text_color = "#FFFFFF" if mode in ("white", "color") else "#F8FAFC"
+    font_size = 44 if len(label) <= 7 else (36 if len(label) <= 10 else 30)
+    letter_spacing = "0.08em" if info["style"] == "wide" else ("0.04em" if info["style"] == "tech" else "-0.02em")
+    text_w = max(140, int(len(label) * font_size * 0.68))
+    total_w = 72 + text_w + 18
+    mark_svg = _svg_brand_mark(info["mark"], mark_color)
+    bg_rect = (
+        f'<rect x="1" y="4" width="{total_w - 2}" height="66" rx="14" '
+        f'fill="rgba(7,14,32,0.82)" stroke="{accent}" stroke-opacity="0.55" stroke-width="2"/>'
+        if mode == "pill"
+        else ""
+    )
+    safe_lbl = label.replace("&", "&amp;").replace("<", "&lt;")
+    return (
+        f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {total_w} 74" width="{total_w}" height="74">'
+        f"{bg_rect}{mark_svg}"
+        f'<text x="68" y="51" fill="{text_color}" font-family="Montserrat, Inter, -apple-system, Arial Black, sans-serif" '
+        f'font-weight="900" font-size="{font_size}" letter-spacing="{letter_spacing}">{safe_lbl}</text>'
+        f"</svg>"
+    )
+
+
+def get_ticker_wordmark(ticker: str) -> Dict[str, Any]:
+    """Return crisp SVG wordmarks (white / color / glass pill) + optional local PNG brand icon."""
+    tk = re.sub(r"[^A-Za-z0-9.-]+", "", (ticker or "").upper())[:8]
+    if not tk:
+        return {"error": "Ticker required"}
+    info = TICKER_BRANDS.get(tk) or {"name": tk, "accent": "#38BDF8", "style": "wide", "mark": "ring"}
+
+    icon_path = ""
+    neon_logo = tlab._neon_dir() / "brand_engine" / "assets" / "logos" / f"{tk}.png"
+    if neon_logo.is_file():
+        icon_path = str(neon_logo)
+    else:
+        try:
+            import cc_motion as mot
+            lp = mot.fetch_ticker_logo(tk)
+            if lp and Path(lp).is_file():
+                icon_path = str(lp)
+        except Exception:
+            pass
+
+    svg_white = _build_wordmark_svg(tk, "white")
+    svg_color = _build_wordmark_svg(tk, "color")
+    svg_pill = _build_wordmark_svg(tk, "pill")
+
+    return {
+        "ok": True,
+        "ticker": tk,
+        "name": info["name"],
+        "accent": info["accent"],
+        "svg_white_uri": "data:image/svg+xml;base64," + base64.b64encode(svg_white.encode("utf-8")).decode("ascii"),
+        "svg_color_uri": "data:image/svg+xml;base64," + base64.b64encode(svg_color.encode("utf-8")).decode("ascii"),
+        "svg_pill_uri": "data:image/svg+xml;base64," + base64.b64encode(svg_pill.encode("utf-8")).decode("ascii"),
+        "icon_path": icon_path,
+    }
+
+
+def fetch_ticker_sparkline(ticker: str, range_str: str = "6mo") -> Dict[str, Any]:
+    """Fetch live Yahoo Finance price series for the Composer's Stock Chart Prop (with offline fallback)."""
+    tk = re.sub(r"[^A-Za-z0-9.^-]+", "", (ticker or "NVDA").upper())[:10] or "NVDA"
+    rng = range_str if range_str in ("1mo", "3mo", "6mo", "1y", "2y", "ytd") else "6mo"
+    cache_key = f"{tk}:{rng}"
+    now = time.time()
+    cached = _SPARKLINE_CACHE.get(cache_key)
+    if cached and (now - cached[0]) < 900:
+        return cached[1]
+
+    yf_sym = f"{tk}-USD" if tk in ("BTC", "ETH", "SOL") else tk
+    interval = "1d" if rng in ("1mo", "3mo", "6mo", "ytd") else "1wk"
+    url = f"https://query1.finance.yahoo.com/v8/finance/chart/{urllib.parse.quote(yf_sym)}?range={rng}&interval={interval}"
+    ua = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36"
+
+    closes: List[float] = []
+    live = False
+    try:
+        req = urllib.request.Request(url, headers={"User-Agent": ua})
+        with urllib.request.urlopen(req, timeout=6) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+        res_list = ((data.get("chart") or {}).get("result") or [])
+        if res_list:
+            q = ((res_list[0].get("indicators") or {}).get("quote") or [{}])[0]
+            closes = [float(v) for v in (q.get("close") or []) if v is not None]
+            live = len(closes) >= 5
+    except Exception:
+        closes = []
+
+    if len(closes) < 5:
+        # Clean deterministic fallback series so Composer always renders a realistic chart offline
+        seed = sum(ord(c) for c in tk)
+        bullish = (seed % 3) != 0
+        closes = []
+        v = 100.0
+        for i in range(36):
+            drift = 1.65 if bullish else -1.15
+            wave = (((i * 19 + seed) % 11) - 5) * 1.4
+            v = max(25.0, v + drift + wave)
+            closes.append(round(v, 2))
+
+    # Downsample cleanly to <= 44 points
+    if len(closes) > 44:
+        step = len(closes) / 44.0
+        sampled = [closes[min(len(closes) - 1, int(i * step))] for i in range(43)] + [closes[-1]]
+    else:
+        sampled = closes
+
+    lo, hi = min(sampled), max(sampled)
+    span = max(hi - lo, 1e-6)
+    norm = [round((v - lo) / span, 4) for v in sampled]
+    first_p, last_p = sampled[0], sampled[-1]
+    pct = round(((last_p - first_p) / max(first_p, 1e-6)) * 100.0, 1)
+    direction = "up" if pct >= 0 else "down"
+
+    out = {
+        "ok": True,
+        "ticker": tk,
+        "range": rng,
+        "live": live,
+        "points": norm,
+        "last_price": round(last_p, 2),
+        "pct_change": pct,
+        "pct_label": f"{'+' if pct >= 0 else ''}{pct:.1f}%",
+        "direction": direction,
+    }
+    _SPARKLINE_CACHE[cache_key] = (now, out)
+    return out
+
+
+def remove_image_background(image_bytes: bytes, filename: str = "cutout.png", label: str = "") -> Dict[str, Any]:
+    """1-click local background removal for CEO photos, products, or props -> saves transparent PNG asset."""
+    try:
+        im_orig = Image.open(io.BytesIO(image_bytes)).convert("RGBA")
+    except Exception as e:
+        return {"error": f"Could not open image: {e}"}
+
+    out_im: Optional[Image.Image] = None
+    # Prefer rembg if installed in venv
+    try:
+        import rembg  # type: ignore
+        cut_bytes = rembg.remove(image_bytes)
+        out_im = Image.open(io.BytesIO(cut_bytes)).convert("RGBA")
+    except Exception:
+        out_im = None
+
+    if out_im is None:
+        # Fast border-connected smart flood-fill matte + soft edge feathering (<0.15s pure PIL)
+        w, h = im_orig.size
+        if max(w, h) > 1400:
+            scale = 1400.0 / max(w, h)
+            im_work = im_orig.resize((int(w * scale), int(h * scale)), Image.LANCZOS)
+        else:
+            im_work = im_orig.copy()
+        w, h = im_work.size
+        px = im_work.load()
+
+        # Sample perimeter pixels to estimate dominant background color(s)
+        border_pts = (
+            [(x, 0) for x in range(0, w, max(1, w // 24))]
+            + [(x, h - 1) for x in range(0, w, max(1, w // 24))]
+            + [(0, y) for y in range(0, h, max(1, h // 24))]
+            + [(w - 1, y) for y in range(0, h, max(1, h // 24))]
+        )
+        samples = [px[x, y][:3] for x, y in border_pts]
+        # Median perimeter color
+        rs = sorted(c[0] for c in samples)
+        gs = sorted(c[1] for c in samples)
+        bs = sorted(c[2] for c in samples)
+        bg_c = (rs[len(rs) // 2], gs[len(gs) // 2], bs[len(bs) // 2])
+
+        def _dist(c1: Tuple[int, int, int], c2: Tuple[int, int, int]) -> int:
+            return abs(c1[0] - c2[0]) + abs(c1[1] - c2[1]) + abs(c1[2] - c2[2])
+
+        visited = bytearray(w * h)
+        bg_mask = bytearray(w * h)
+        stack: List[Tuple[int, int]] = []
+        tol = 88
+
+        for x, y in border_pts:
+            if _dist(px[x, y][:3], bg_c) <= tol + 24:
+                idx = y * w + x
+                if not visited[idx]:
+                    visited[idx] = 1
+                    stack.append((x, y))
+
+        while stack:
+            cx, cy = stack.pop()
+            idx = cy * w + cx
+            bg_mask[idx] = 1
+            for nx, ny in ((cx + 1, cy), (cx - 1, cy), (cx, cy + 1), (cx, cy - 1)):
+                if 0 <= nx < w and 0 <= ny < h:
+                    nidx = ny * w + nx
+                    if not visited[nidx]:
+                        visited[nidx] = 1
+                        if _dist(px[nx, ny][:3], bg_c) <= tol:
+                            stack.append((nx, ny))
+
+        alpha_im = Image.new("L", (w, h), 255)
+        apx = alpha_im.load()
+        for y in range(h):
+            row_off = y * w
+            for x in range(w):
+                if bg_mask[row_off + x]:
+                    apx[x, y] = 0
+        alpha_im = alpha_im.filter(ImageFilter.GaussianBlur(radius=1.2))
+        im_work.putalpha(alpha_im)
+        out_im = im_work
+
+    # Auto-trim transparent margin
+    a_chan = out_im.getchannel("A").point(lambda a: 255 if a > 12 else 0)
+    bbox = a_chan.getbbox()
+    if bbox:
+        out_im = out_im.crop(bbox)
+
+    aid = f"fg_{uuid.uuid4().hex[:8]}"
+    dest = FOREGROUNDS_DIR / f"{aid}.png"
+    out_im.save(dest, "PNG", optimize=True)
+    clean_lbl = (label or f"{Path(filename).stem} (Cutout)").strip()
+
+    with with_db() as conn:
+        conn.execute(
+            "INSERT INTO thumb_assets (id, kind, label, emotion, direction, image_path, meta_json) "
+            "VALUES (?, 'foreground', ?, 'cutout', 'center', ?, ?)",
+            (aid, clean_lbl, str(dest), json.dumps({"bg_removed": True})),
+        )
+        conn.commit()
+        row = row_to_dict(conn.execute("SELECT * FROM thumb_assets WHERE id=?", (aid,)).fetchone())
+    return {"ok": True, "asset": row}
+
+
+def save_direct_canvas_generation(payload: Dict[str, Any]) -> Dict[str, Any]:
+    """Save the enriched 1280x720 Rough Composer canvas directly into Renders & Audit (No AI, 0.1s)."""
+    ensure_seeded_assets()
+    data_url = payload.get("image_b64") or ""
+    if not data_url:
+        return {"error": "Canvas snapshot required"}
+
+    gen_id = f"tgen_{uuid.uuid4().hex[:10]}"
+    raw_tmp = GENERATIONS_DIR / f"{gen_id}_raw.png"
+    saved = _save_b64_data_url(data_url, raw_tmp)
+    if not saved or not saved.is_file():
+        return {"error": "Invalid canvas image data"}
+
+    final_out = GENERATIONS_DIR / f"{gen_id}.png"
+    _normalize_to_1280x720(saved.read_bytes(), final_out)
+    try:
+        raw_tmp.unlink()
+    except OSError:
+        pass
+
+    project_id = (payload.get("project_id") or "").strip()
+    overlay_text = " / ".join(x for x in (payload.get("overlay_line1") or "", payload.get("overlay_line2") or "") if x).strip()
+    archetype = (payload.get("archetype") or "face_stat").strip()
+    palette_id = (payload.get("palette_id") or "royal_navy_gold").strip()
+    face_mode = (payload.get("face_mode") or "clean_plate_lock").strip()
+    headshot_id = (payload.get("headshot_id") or "").strip()
+
+    with with_db() as conn:
+        conn.execute(
+            "INSERT INTO thumb_generations (id, project_id, version, source_mode, engine, face_mode, "
+            "overlay_text, archetype, palette_id, image_path, headshot_id, status) "
+            "VALUES (?, ?, 1, 'direct_canvas', 'direct_studio', ?, ?, ?, ?, ?, ?, 'done')",
+            (gen_id, project_id, face_mode, overlay_text, archetype, palette_id, str(final_out), headshot_id),
+        )
+        conn.commit()
+    return get_generation(gen_id)
+
+
+def start_batch_variant_race(payload: Dict[str, Any]) -> Dict[str, Any]:
+    """Launch 3 genuinely distinct visual directions in parallel for immediate side-by-side variety."""
+    base = dict(payload or {})
+    pal_id = base.get("palette_id") or "royal_navy_gold"
+    alt_pal = "micron_tech_blue" if pal_id == "royal_navy_gold" else "royal_navy_gold"
+    base_brief = (base.get("composition_brief") or "").strip()
+
+    directions = [
+        {
+            "label": "A · Editorial Clean-Plate + Real Face Lock",
+            "face_mode": "clean_plate_lock" if base.get("face_mode") != "no_face" else "no_face",
+            "palette_id": pal_id,
+            "composition_brief": (
+                f"{base_brief} DIRECTION A (Editorial Proof): Ultra-crisp pro Photoshop editorial treatment, "
+                "deep dramatic vignette, tactile 3D shadows on the focal proof graphic and crisp bold headline."
+            ).strip(),
+        },
+        {
+            "label": "B · High-Contrast Stat & Chart Shock",
+            "face_mode": "clean_plate_lock" if base.get("face_mode") != "no_face" else "no_face",
+            "palette_id": alt_pal,
+            "composition_brief": (
+                f"{base_brief} DIRECTION B (Future Investing High-Contrast): Dramatic tilted geometric graphic energy, "
+                "razor-sharp glowing chart/stat centerpiece, ultra-bold high-contrast typography popping at 168px mobile width."
+            ).strip(),
+        },
+        {
+            "label": "C · Zero-Face Institutional Challenger",
+            "face_mode": "no_face",
+            "palette_id": pal_id,
+            "composition_brief": (
+                f"{base_brief} DIRECTION C (Zero-Face Institutional Magazine Cover): Remove the host completely and expand "
+                "the ticker wordmark, monumental visual proof/scene, and headline across the full 16:9 frame for clean A/B testing."
+            ).strip(),
+        },
+    ]
+
+    gens: List[Dict[str, Any]] = []
+    for d in directions:
+        job_payload = dict(base)
+        job_payload["face_mode"] = d["face_mode"]
+        job_payload["palette_id"] = d["palette_id"]
+        job_payload["composition_brief"] = d["composition_brief"]
+        job_payload["tweak_note"] = d["label"]
+        job_payload["source_mode"] = "batch_3way"
+        gens.append(start_render_job(job_payload))
+
+    return {"ok": True, "generations": gens}

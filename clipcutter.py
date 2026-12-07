@@ -6212,6 +6212,43 @@ def api_thumb_studio_export_ab():
     return jsonify(res), (400 if res.get("error") else 200)
 
 
+@app.route("/api/thumb-studio/wordmark/<ticker>", methods=["GET"])
+def api_thumb_studio_wordmark(ticker):
+    res = tstudio.get_ticker_wordmark(ticker)
+    return jsonify(res), (400 if res.get("error") else 200)
+
+
+@app.route("/api/thumb-studio/sparkline/<ticker>", methods=["GET"])
+def api_thumb_studio_sparkline(ticker):
+    rng = request.args.get("range", "6mo")
+    return jsonify(tstudio.fetch_ticker_sparkline(ticker, range_str=rng))
+
+
+@app.route("/api/thumb-studio/remove-bg", methods=["POST"])
+def api_thumb_studio_remove_bg():
+    f = request.files.get("file")
+    if not f:
+        return jsonify({"error": "No image uploaded"}), 400
+    res = tstudio.remove_image_background(
+        image_bytes=f.read(),
+        filename=f.filename or "cutout.png",
+        label=request.form.get("label", ""),
+    )
+    return jsonify(res), (400 if res.get("error") else 200)
+
+
+@app.route("/api/thumb-studio/direct-save", methods=["POST"])
+def api_thumb_studio_direct_save():
+    res = tstudio.save_direct_canvas_generation(request.json or {})
+    return jsonify(res), (400 if res.get("error") else 200)
+
+
+@app.route("/api/thumb-studio/render-batch", methods=["POST"])
+def api_thumb_studio_render_batch():
+    res = tstudio.start_batch_variant_race(request.json or {})
+    return jsonify(res), (400 if res.get("error") else 200)
+
+
 # ---------- Unified Video Pipeline (Kanban Stages, Tags & Dual Upload/Generate Checklist) ----------
 
 

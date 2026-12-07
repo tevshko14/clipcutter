@@ -257,6 +257,52 @@ class TestThumbnailStudio(unittest.TestCase):
             r_exp = client.post("/api/thumb-studio/export-ab", json={"gen_ids": [gen_id], "reveal": False})
             self.assertEqual(r_exp.status_code, 200)
             self.assertTrue(r_exp.get_json()["ok"])
+
+            # Verify v2 Wordmark, Sparkline, BG Removal, and Direct Canvas Save HTTP routes
+            r_wm = client.get("/api/thumb-studio/wordmark/NVDA")
+            self.assertEqual(r_wm.status_code, 200)
+            wm = r_wm.get_json()
+            self.assertTrue(wm["ok"])
+            self.assertTrue(wm["svg_white_uri"].startswith("data:image/svg+xml;base64,"))
+            self.assertEqual(wm["name"], "NVIDIA")
+
+            r_sp = client.get("/api/thumb-studio/sparkline/NVDA?range=6mo")
+            self.assertEqual(r_sp.status_code, 200)
+            sp = r_sp.get_json()
+            self.assertTrue(sp["ok"])
+            self.assertGreaterEqual(len(sp["points"]), 5)
+
+            # BG Removal on a synthetic white-background subject image
+            im_bg = Image.new("RGB", (200, 200), (255, 255, 255))
+            for y in range(60, 140):
+                for x in range(60, 140):
+                    im_bg.putpixel((x, y), (30, 80, 190))
+            buf_bg = io.BytesIO()
+            im_bg.save(buf_bg, "PNG")
+            r_rm = client.post(
+                "/api/thumb-studio/remove-bg",
+                data={"file": (io.BytesIO(buf_bg.getvalue()), "ceo.png"), "label": "CEO Cutout"},
+                content_type="multipart/form-data",
+            )
+            self.assertEqual(r_rm.status_code, 200, r_rm.get_data(as_text=True))
+            rm_asset = r_rm.get_json()["asset"]
+            self.assertTrue(Path(rm_asset["image_path"]).is_file())
+            with Image.open(rm_asset["image_path"]) as cut_im:
+                self.assertEqual(cut_im.mode, "RGBA")
+                self.assertLess(cut_im.width, 160)
+
+            # Direct Studio Save (No AI, 0.1s)
+            import base64 as _b64
+            b64_png = "data:image/png;base64," + _b64.b64encode(self._make_png_bytes(1280, 720, (8, 22, 54, 255))).decode("ascii")
+            r_ds = client.post(
+                "/api/thumb-studio/direct-save",
+                json={"image_b64": b64_png, "overlay_line1": "WATCH THIS", "overlay_line2": "DATE", "archetype": "filing_zoom"},
+            )
+            self.assertEqual(r_ds.status_code, 200, r_ds.get_data(as_text=True))
+            ds_gen = r_ds.get_json()
+            self.assertEqual(ds_gen["engine"], "direct_studio")
+            self.assertEqual(ds_gen["status"], "done")
+            self.assertTrue(Path(ds_gen["image_path"]).is_file())
         finally:
             cc.APP_DIR = orig_cc_app_dir
 

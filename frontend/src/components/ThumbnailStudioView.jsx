@@ -31,6 +31,17 @@ import { toast } from 'sonner'
 import { api, apiUpload } from '@/lib/api'
 import { cn } from '@/lib/utils'
 import { Button, Input, SegmentedControl, StatusDot, Tag } from '@/components/ui/primitives'
+import {
+  CanvasHeadline,
+  CanvasPropWidget,
+  CanvasStampAndArrow,
+  SPARKLINE_RANGES,
+  STAMP_OPTIONS,
+  drawHeadlineOnCanvas,
+  drawPropOnCanvas,
+  drawStampAndArrowOnCanvas,
+  resolveVerdictColor,
+} from '@/components/ThumbPropRenderers'
 
 const STUDIO_TABS = [
   { value: 'composer', label: '1. Rough Composer' },
@@ -40,8 +51,17 @@ const STUDIO_TABS = [
 ]
 
 const FACE_MODES = [
-  { value: 'clean_plate_lock', label: 'Clean Plate + Real Face Lock' },
+  { value: 'clean_plate_lock', label: 'Clean Plate + Face Lock' },
   { value: 'full_ai', label: 'Full AI Blend' },
+  { value: 'no_face', label: 'No Face' },
+]
+
+const LOGO_MODES = [
+  { value: 'white', label: 'White Wordmark' },
+  { value: 'color', label: 'Color' },
+  { value: 'pill', label: 'Glass Pill' },
+  { value: 'icon', label: 'Icon' },
+  { value: 'hide', label: 'Hide' },
 ]
 
 const FEED_MODES = [
@@ -89,6 +109,8 @@ export function ThumbnailStudioView({ projects = [], initialProjectId = null, on
   // Bootstrap data
   const [palettes, setPalettes] = useState([])
   const [archetypes, setArchetypes] = useState([])
+  const [textStyles, setTextStyles] = useState([])
+  const [propPresets, setPropPresets] = useState([])
   const [tastePills, setTastePills] = useState([])
   const [styleDna, setStyleDna] = useState({})
   const [winners, setWinners] = useState([])
@@ -115,14 +137,28 @@ export function ThumbnailStudioView({ projects = [], initialProjectId = null, on
   const [faceMode, setFaceMode] = useState('clean_plate_lock')
   const [showSafeZone, setShowSafeZone] = useState(true)
   const [showLogo, setShowLogo] = useState(true)
+  const [logoMode, setLogoMode] = useState('white') // 'white' | 'color' | 'pill' | 'icon' | 'hide'
+  const [ticker2, setTicker2] = useState('AMD')
+  const [wordmark1, setWordmark1] = useState(null)
+  const [wordmark2, setWordmark2] = useState(null)
   const [customLogoPath, setCustomLogoPath] = useState('')
+  const [propType, setPropType] = useState('live_chart') // 'live_chart' | 'calendar' | 'sec_filing' | 'stat_hero' | 'versus_card' | 'custom_image' | 'none'
+  const [textStyle, setTextStyle] = useState('skewed_slab')
+  const [sparkline, setSparkline] = useState(null)
+  const [sparkRange, setSparkRange] = useState('6mo')
+  const [calendarMonth, setCalendarMonth] = useState('DECEMBER')
+  const [stampText, setStampText] = useState('')
+  const [showArrow, setShowArrow] = useState(false)
   const [foregroundUrl, setForegroundUrl] = useState('')
   const [foregroundPath, setForegroundPath] = useState('')
   const [competitorRefId, setCompetitorRefId] = useState('')
+  const [removingBg, setRemovingBg] = useState(false)
+  const [batchRendering, setBatchRendering] = useState(false)
+  const [directSaving, setDirectSaving] = useState(false)
 
   const [line1, setLine1] = useState('WATCH THIS')
   const [line2, setLine2] = useState('DATE')
-  const [verdictColor, setVerdictColor] = useState('red') // 'red' | 'green' | 'gold'
+  const [verdictColor, setVerdictColor] = useState('red') // 'red' | 'green' | 'gold' | 'cyan'
   const [statBadge, setStatBadge] = useState('')
   const [proofIdea, setProofIdea] = useState('')
   const [compositionBrief, setCompositionBrief] = useState('')
@@ -162,6 +198,7 @@ export function ThumbnailStudioView({ projects = [], initialProjectId = null, on
   const headshotUploadRef = useRef(null)
   const bgUploadRef = useRef(null)
   const fgUploadRef = useRef(null)
+  const cutoutUploadRef = useRef(null)
   const compUploadRef = useRef(null)
   const extGenUploadRef = useRef(null)
 
@@ -178,6 +215,8 @@ export function ThumbnailStudioView({ projects = [], initialProjectId = null, on
       if (d.error) { toast.error(d.error); return }
       setPalettes(d.palettes || [])
       setArchetypes(d.archetypes || [])
+      setTextStyles(d.text_styles || [])
+      setPropPresets(d.prop_presets || [])
       setTastePills(d.taste_pills || [])
       setStyleDna(d.style_dna || {})
       setWinners(d.winners || [])
@@ -231,6 +270,41 @@ export function ThumbnailStudioView({ projects = [], initialProjectId = null, on
     loadBootstrap(selectedProjectId)
   }, [selectedProjectId, loadBootstrap])
 
+  // Auto-fetch crisp SVG Wordmark whenever primary or versus ticker changes
+  useEffect(() => {
+    const tk = (ticker || 'NVDA').trim().toUpperCase()
+    if (!tk) return
+    let alive = true
+    const t = setTimeout(async () => {
+      const d = await api('GET', `/api/thumb-studio/wordmark/${encodeURIComponent(tk)}`)
+      if (alive && d && d.ok) setWordmark1(d)
+    }, 180)
+    return () => { alive = false; clearTimeout(t) }
+  }, [ticker])
+
+  useEffect(() => {
+    const tk2 = (ticker2 || 'AMD').trim().toUpperCase()
+    if (!tk2) return
+    let alive = true
+    const t = setTimeout(async () => {
+      const d = await api('GET', `/api/thumb-studio/wordmark/${encodeURIComponent(tk2)}`)
+      if (alive && d && d.ok) setWordmark2(d)
+    }, 220)
+    return () => { alive = false; clearTimeout(t) }
+  }, [ticker2])
+
+  // Auto-fetch live Yahoo Finance price sparkline whenever ticker or timeframe changes
+  useEffect(() => {
+    const tk = (ticker || 'NVDA').trim().toUpperCase()
+    if (!tk) return
+    let alive = true
+    const t = setTimeout(async () => {
+      const d = await api('GET', `/api/thumb-studio/sparkline/${encodeURIComponent(tk)}?range=${encodeURIComponent(sparkRange)}`)
+      if (alive && d && d.ok) setSparkline(d)
+    }, 240)
+    return () => { alive = false; clearTimeout(t) }
+  }, [ticker, sparkRange])
+
   // Poll any active concept race
   const activeRace = useMemo(
     () => races.find((r) => r.id === activeRaceId) || races[0] || null,
@@ -272,12 +346,40 @@ export function ThumbnailStudioView({ projects = [], initialProjectId = null, on
     return () => clearInterval(timer)
   }, [generations])
 
-  // Apply archetype preset cleanly to canvas slots
+  // Apply archetype preset cleanly — updates layout, prop widget, typography look, and face mode for real variety!
   const applyArchetype = useCallback((archId) => {
     setArchetype(archId)
     const found = archetypes.find((a) => a.id === archId)
     if (found?.default_slots) {
       setSlots(JSON.parse(JSON.stringify(found.default_slots)))
+    }
+    if (archId === 'no_face_editorial') {
+      setFaceMode('no_face')
+      setPropType('live_chart')
+      setTextStyle('institutional_gold')
+    } else {
+      setFaceMode((cur) => (cur === 'no_face' ? 'clean_plate_lock' : cur))
+      if (archId === 'filing_zoom') {
+        setPropType('calendar')
+        setTextStyle('skewed_slab')
+        setStatBadge((v) => v || '$35B')
+      } else if (archId === 'big_stat_hero') {
+        setPropType('stat_hero')
+        setTextStyle('outlined_giant')
+        setStatBadge((v) => v || '$35B')
+      } else if (archId === 'split_versus') {
+        setPropType('versus_card')
+        setTextStyle('breaking_tape')
+      } else if (archId === 'chart_shock') {
+        setPropType('live_chart')
+        setTextStyle('skewed_slab')
+      } else if (archId === 'ceo_confrontation') {
+        setPropType('custom_image')
+        setTextStyle('minimal_editorial')
+      } else {
+        setPropType('sec_filing')
+        setTextStyle('skewed_slab')
+      }
     }
   }, [archetypes])
 
@@ -354,18 +456,32 @@ export function ThumbnailStudioView({ projects = [], initialProjectId = null, on
   const curHeadshot = useMemo(() => headshots.find((h) => h.id === headshotId) || headshots[0] || null, [headshots, headshotId])
   const curBg = useMemo(() => backgrounds.find((b) => b.id === bgAssetId) || null, [backgrounds, bgAssetId])
 
-  const verdictHex = verdictColor === 'green'
-    ? (curPalette.verdict_bull || '#14A44D')
-    : verdictColor === 'gold'
-      ? (curPalette.accent || '#E3AD5B')
-      : (curPalette.verdict_box || '#E62020')
+  const verdictHex = resolveVerdictColor(verdictColor, curPalette)
+
+  const activeWordmark1Src = useMemo(() => {
+    if (logoMode === 'hide' || !showLogo) return ''
+    if (logoMode === 'icon') {
+      if (customLogoPath) return fileUrl(customLogoPath)
+      if (wordmark1?.icon_path) return fileUrl(wordmark1.icon_path)
+      return videoCtx?.logo_url || wordmark1?.svg_color_uri || ''
+    }
+    if (logoMode === 'color') return wordmark1?.svg_color_uri || ''
+    if (logoMode === 'pill') return wordmark1?.svg_pill_uri || ''
+    return wordmark1?.svg_white_uri || ''
+  }, [logoMode, showLogo, customLogoPath, wordmark1, videoCtx])
+
+  const activeWordmark2Src = useMemo(() => {
+    if (logoMode === 'color') return wordmark2?.svg_color_uri || ''
+    if (logoMode === 'pill') return wordmark2?.svg_pill_uri || ''
+    return wordmark2?.svg_white_uri || ''
+  }, [logoMode, wordmark2])
 
   const overlapWords = useMemo(
     () => checkTitleOverlap(videoTitle, `${line1} ${line2}`),
     [videoTitle, line1, line2]
   )
 
-  // Export exact 1280x720 rough composition snapshot via offscreen <canvas>
+  // Export exact 1280x720 WYSIWYG composition snapshot via offscreen <canvas>
   const exportRoughCompDataUrl = async (includeFace = false) => {
     const W = 1280
     const H = 720
@@ -386,84 +502,77 @@ export function ThumbnailStudioView({ projects = [], initialProjectId = null, on
       ctx.fillRect(0, 0, W, H)
     }
 
-    // 2. Foreground Proof / Slide
-    if (foregroundUrl) {
-      const fgImg = await loadImgElement(foregroundUrl)
-      if (fgImg && slots.proof) {
-        const px = (slots.proof.x / 100) * W
-        const py = (slots.proof.y / 100) * H
-        const pw = (slots.proof.w / 100) * W
-        const ph = (slots.proof.h / 100) * H
-        ctx.save()
-        ctx.shadowColor = 'rgba(0,0,0,0.65)'
-        ctx.shadowBlur = 24
-        ctx.drawImage(fgImg, px, py, pw, ph)
-        ctx.restore()
-      }
-    } else if (statBadge && slots.proof) {
-      const px = (slots.proof.x / 100) * W
-      const py = (slots.proof.y / 100) * H
+    // 2. Rich Prop / Live Chart / Calendar / SEC Filing / Versus / Custom Slide
+    const [fgImg, wm1Img, wm2Img] = await Promise.all([
+      propType === 'custom_image' && foregroundUrl ? loadImgElement(foregroundUrl) : Promise.resolve(null),
+      activeWordmark1Src ? loadImgElement(activeWordmark1Src) : Promise.resolve(null),
+      propType === 'versus_card' && activeWordmark2Src ? loadImgElement(activeWordmark2Src) : Promise.resolve(null),
+    ])
+
+    await drawPropOnCanvas(ctx, {
+      propType,
+      slot: slots.proof,
+      W,
+      H,
+      sparkline,
+      ticker,
+      ticker2,
+      wordmark1Img: wm1Img,
+      wordmark2Img: wm2Img,
+      foregroundImg: fgImg,
+      statBadge,
+      proofIdea,
+      calendarMonth,
+      palette: curPalette,
+      verdictHex,
+    })
+
+    // 3. Crisp Ticker Wordmark Logo (avoid duplicating when VS Matchup card already shows both wordmarks)
+    if (propType !== 'versus_card' && activeWordmark1Src && wm1Img && slots.logo) {
+      const lx = (slots.logo.x / 100) * W
+      const ly = (slots.logo.y / 100) * H
+      const maxW = (slots.logo.w / 100) * W
+      const maxH = (slots.logo.h / 100) * H
+      const sc = Math.min(maxW / Math.max(1, wm1Img.width), maxH / Math.max(1, wm1Img.height))
       ctx.save()
-      ctx.font = '900 132px Montserrat, Impact, sans-serif'
-      ctx.fillStyle = curPalette.accent || '#2BE36F'
-      ctx.shadowColor = 'rgba(0,0,0,0.75)'
-      ctx.shadowBlur = 22
-      ctx.fillText(statBadge, px, py + 120)
+      ctx.shadowColor = 'rgba(0,0,0,0.72)'
+      ctx.shadowBlur = 16
+      ctx.drawImage(wm1Img, lx, ly, wm1Img.width * sc, wm1Img.height * sc)
       ctx.restore()
     }
 
-    // 3. Ticker Logo
-    if (showLogo && (customLogoPath || videoCtx?.logo_url) && slots.logo) {
-      const lSrc = customLogoPath ? fileUrl(customLogoPath) : videoCtx.logo_url
-      const lImg = await loadImgElement(lSrc)
-      if (lImg) {
-        const lx = (slots.logo.x / 100) * W
-        const ly = (slots.logo.y / 100) * H
-        const lh = (slots.logo.h / 100) * H
-        const lw = lh * (lImg.width / Math.max(1, lImg.height))
-        ctx.drawImage(lImg, lx, ly, Math.min(lw, (slots.logo.w / 100) * W), lh)
-      }
-    }
+    // 4. Headline in selected typography preset
+    drawHeadlineOnCanvas(ctx, {
+      line1,
+      line2,
+      slot: slots.headline,
+      W,
+      H,
+      textStyle,
+      verdictHex,
+      verdictColor,
+      palette: curPalette,
+    })
 
-    // 4. Headline lines (Line 1 white + Line 2 skewed verdict bar)
-    if (slots.headline) {
-      const hx = (slots.headline.x / 100) * W
-      const hy = (slots.headline.y / 100) * H
-      ctx.save()
-      ctx.font = '900 84px Montserrat, Impact, sans-serif'
-      ctx.shadowColor = 'rgba(0,0,0,0.75)'
-      ctx.shadowBlur = 18
-      if (line1) {
-        ctx.fillStyle = '#FFFFFF'
-        ctx.fillText(line1.toUpperCase(), hx, hy + 82)
-      }
-      if (line2) {
-        const txt = line2.toUpperCase()
-        const m = ctx.measureText(txt)
-        const bx = hx - 8
-        const by = hy + (line1 ? 98 : 16)
-        const bw = m.width + 44
-        const bh = 98
-        ctx.save()
-        ctx.transform(1, 0, -0.18, 1, 18, 0)
-        ctx.fillStyle = verdictHex
-        ctx.fillRect(bx, by, bw, bh)
-        ctx.restore()
-        ctx.fillStyle = verdictColor === 'gold' ? '#090B10' : '#FFFFFF'
-        ctx.fillText(txt, hx + 14, by + 78)
-      }
-      ctx.restore()
-    }
+    // 5. Optional Verdict Stamp & Callout Arrow
+    drawStampAndArrowOnCanvas(ctx, { stampText, showArrow, verdictHex, W, H })
 
-    // 5. Headshot ONLY when includeFace=true (omitted in clean_plate_lock so AI keeps host zone empty!)
-    if (includeFace && curHeadshot && slots.headshot) {
+    // 6. Headshot ONLY when includeFace=true & faceMode !== 'no_face'
+    if (includeFace && faceMode !== 'no_face' && curHeadshot && slots.headshot) {
       const hImg = await loadImgElement(fileUrl(curHeadshot.image_path))
       if (hImg) {
-        const hx = (slots.headshot.x / 100) * W
-        const hy = (slots.headshot.y / 100) * H
-        const hh = (slots.headshot.h / 100) * H
-        const hw = hh * (hImg.width / Math.max(1, hImg.height))
+        const boxX = (slots.headshot.x / 100) * W
+        const boxY = (slots.headshot.y / 100) * H
+        const boxW = (slots.headshot.w / 100) * W
+        const boxH = (slots.headshot.h / 100) * H
+        const sc = Math.min(boxW / Math.max(1, hImg.width), boxH / Math.max(1, hImg.height))
+        const hw = hImg.width * sc
+        const hh = hImg.height * sc
+        const hx = boxX + (boxW - hw) / 2
+        const hy = boxY + (boxH - hh)
         ctx.save()
+        ctx.shadowColor = 'rgba(0,0,0,0.78)'
+        ctx.shadowBlur = 28
         if (slots.headshot.flipX) {
           ctx.translate(hx + hw, hy)
           ctx.scale(-1, 1)
@@ -476,6 +585,112 @@ export function ThumbnailStudioView({ projects = [], initialProjectId = null, on
     }
 
     return cv.toDataURL('image/png')
+  }
+
+  // Trigger 3-Way Distinct Variant Batch Render (instant real variety!)
+  async function handleBatch3WayRender(targetEngine = 'gemini') {
+    if (targetEngine === 'gemini' && !engines.gemini_image_ready) {
+      toast.info('Configure Gemini API key in Settings -> Linked LLMs, or use Save Direct / ChatGPT Bridge ($0)')
+      return
+    }
+    setBatchRendering(true)
+    try {
+      const roughDataUrl = await exportRoughCompDataUrl(faceMode === 'full_ai')
+      const d = await api('POST', '/api/thumb-studio/render-batch', {
+        project_id: selectedProjectId,
+        engine: targetEngine,
+        face_mode: faceMode,
+        palette_id: paletteId,
+        archetype,
+        overlay_line1: line1,
+        overlay_line2: line2,
+        stat_badge: statBadge,
+        proof_idea: proofIdea || `${propType} visual proof for ${ticker || 'stock'}`,
+        composition_brief: `${compositionBrief} Typography style: ${textStyle}. Visual prop: ${propType}.`.trim(),
+        headshot_id: headshotId,
+        headshot_placement: slots.headshot,
+        logo_path: showLogo ? (customLogoPath || wordmark1?.icon_path || videoCtx?.logo_path || '') : '',
+        foreground_path: foregroundPath,
+        competitor_id: competitorRefId,
+        rough_comp_b64: roughDataUrl,
+      })
+      if (d.error) {
+        toast.error(d.error)
+      } else if (d.generations?.length) {
+        setGenerations((prev) => [...d.generations, ...prev])
+        setSelectedGenId(d.generations[0].id)
+        setRenderingIds(d.generations.map((x) => x.id))
+        setTab('filmstrip')
+        toast.success('Generating 3 distinct visual directions side-by-side…')
+      }
+    } finally {
+      setBatchRendering(false)
+    }
+  }
+
+  // Instant Direct Canvas Save (No AI — 0.1s!)
+  async function handleDirectStudioSave() {
+    setDirectSaving(true)
+    try {
+      const dataUrl = await exportRoughCompDataUrl(faceMode !== 'no_face')
+      const d = await api('POST', '/api/thumb-studio/direct-save', {
+        project_id: selectedProjectId,
+        image_b64: dataUrl,
+        overlay_line1: line1,
+        overlay_line2: line2,
+        archetype,
+        palette_id: paletteId,
+        face_mode: faceMode,
+        headshot_id: headshotId,
+      })
+      if (d.error) {
+        toast.error(d.error)
+      } else {
+        setGenerations((prev) => [d, ...prev])
+        setSelectedGenId(d.id)
+        setTab('filmstrip')
+        toast.success('Saved crisp 1280×720 Studio Thumbnail straight to Filmstrip!')
+      }
+    } finally {
+      setDirectSaving(false)
+    }
+  }
+
+  // 1-Click Local Background Removal for CEO photos / props
+  async function handleUploadWithRemoveBg(file) {
+    if (!file) return
+    setRemovingBg(true)
+    try {
+      const fd = new FormData()
+      fd.append('file', file)
+      fd.append('label', `${file.name.replace(/\.[^.]+$/, '')} (Cutout)`)
+      const d = await apiUpload('/api/thumb-studio/remove-bg', fd)
+      if (d.error) {
+        toast.error(d.error)
+      } else if (d.asset) {
+        setForegrounds((prev) => [d.asset, ...prev])
+        setForegroundPath(d.asset.image_path)
+        setForegroundUrl(fileUrl(d.asset.image_path))
+        setPropType('custom_image')
+        toast.success(`Background removed cleanly for "${d.asset.label}"!`)
+      }
+    } finally {
+      setRemovingBg(false)
+    }
+  }
+
+  // Copy This Vibe from any YouTube Winner or Competitor Swipe in Tab 4
+  function handleCopyVibe(item, isCompetitor = false) {
+    if (isCompetitor) {
+      setCompetitorRefId(item.id)
+    }
+    if (item.archetype && archetypes.some((a) => a.id === item.archetype)) {
+      applyArchetype(item.archetype)
+    }
+    const hint = item.note || `Match the visual energy & composition rhythm of "${item.title}"`
+    setCompositionBrief(hint)
+    setTab('composer')
+    toast.success(`Loaded vibe from "${(item.title || 'reference').slice(0, 32)}" into Composer!`)
   }
 
   // Trigger image render from Composer
@@ -817,6 +1032,8 @@ export function ThumbnailStudioView({ projects = [], initialProjectId = null, on
         onChange={(e) => { handleUploadBrandAsset('background', e.target.files?.[0]); e.target.value = '' }} />
       <input ref={fgUploadRef} type="file" accept=".png,.jpg,.jpeg,.webp" className="hidden"
         onChange={(e) => { handleUploadBrandAsset('foreground', e.target.files?.[0]); e.target.value = '' }} />
+      <input ref={cutoutUploadRef} type="file" accept=".png,.jpg,.jpeg,.webp" className="hidden"
+        onChange={(e) => { handleUploadWithRemoveBg(e.target.files?.[0]); e.target.value = '' }} />
       <input ref={compUploadRef} type="file" accept=".png,.jpg,.jpeg,.webp" className="hidden"
         onChange={async (e) => {
           const f = e.target.files?.[0]
@@ -946,8 +1163,8 @@ export function ThumbnailStudioView({ projects = [], initialProjectId = null, on
                       />
                     )}
 
-                    {/* Draggable Proof / Video Slide / Big Stat Layer */}
-                    {(foregroundUrl || statBadge) && slots.proof && (
+                    {/* Draggable Proof / Live Chart / Calendar / SEC Tear / VS Card / Slide Layer */}
+                    {propType !== 'none' && slots.proof && (
                       <div
                         onMouseDown={(e) => onLayerMouseDown('proof', e)}
                         style={{
@@ -961,25 +1178,25 @@ export function ThumbnailStudioView({ projects = [], initialProjectId = null, on
                           activeLayer === 'proof' && 'ring-2 ring-sky-400/90 bg-sky-400/5'
                         )}
                       >
-                        {foregroundUrl ? (
-                          <img
-                            src={foregroundUrl}
-                            alt="Proof Ingredient"
-                            className="max-h-full max-w-full object-contain rounded-[6px] shadow-xl pointer-events-none"
-                          />
-                        ) : (
-                          <div
-                            className="font-black tracking-tight leading-none drop-shadow-[0_6px_18px_rgba(0,0,0,0.85)] pointer-events-none"
-                            style={{ fontSize: 'clamp(36px, 6.4vw, 94px)', color: curPalette.accent }}
-                          >
-                            {statBadge}
-                          </div>
-                        )}
+                        <CanvasPropWidget
+                          propType={propType}
+                          sparkline={sparkline}
+                          ticker={ticker}
+                          ticker2={ticker2}
+                          wordmark1Uri={activeWordmark1Src}
+                          wordmark2Uri={activeWordmark2Src}
+                          statBadge={statBadge}
+                          proofIdea={proofIdea}
+                          calendarMonth={calendarMonth}
+                          foregroundUrl={foregroundUrl}
+                          palette={curPalette}
+                          verdictHex={verdictHex}
+                        />
                       </div>
                     )}
 
-                    {/* Draggable Ticker Logo Layer */}
-                    {showLogo && (customLogoPath || videoCtx?.logo_url) && slots.logo && (
+                    {/* Draggable Crisp Ticker Wordmark Logo Layer */}
+                    {propType !== 'versus_card' && activeWordmark1Src && slots.logo && (
                       <div
                         onMouseDown={(e) => onLayerMouseDown('logo', e)}
                         style={{
@@ -994,14 +1211,14 @@ export function ThumbnailStudioView({ projects = [], initialProjectId = null, on
                         )}
                       >
                         <img
-                          src={customLogoPath ? fileUrl(customLogoPath) : videoCtx.logo_url}
+                          src={activeWordmark1Src}
                           alt={ticker || 'Logo'}
-                          className="h-full w-auto max-w-full object-contain rounded-[6px] drop-shadow-lg pointer-events-none"
+                          className="h-full w-auto max-w-full object-contain drop-shadow-[0_4px_14px_rgba(0,0,0,0.85)] pointer-events-none"
                         />
                       </div>
                     )}
 
-                    {/* Draggable Headline Layer */}
+                    {/* Draggable Headline Layer (5 Distinct Typography Styles) */}
                     {(line1 || line2) && slots.headline && (
                       <div
                         onMouseDown={(e) => onLayerMouseDown('headline', e)}
@@ -1011,36 +1228,26 @@ export function ThumbnailStudioView({ projects = [], initialProjectId = null, on
                           width: `${slots.headline.w}%`,
                         }}
                         className={cn(
-                          'absolute cursor-move flex flex-col items-start gap-1 rounded-[6px] p-1',
+                          'absolute cursor-move flex flex-col items-start rounded-[6px] p-1',
                           activeLayer === 'headline' && 'ring-2 ring-sky-400/90 bg-sky-400/5'
                         )}
                       >
-                        {line1 && (
-                          <div
-                            className="font-black uppercase leading-[0.95] tracking-tight text-white drop-shadow-[0_4px_14px_rgba(0,0,0,0.9)] pointer-events-none"
-                            style={{ fontSize: 'clamp(22px, 3.8vw, 54px)' }}
-                          >
-                            {line1}
-                          </div>
-                        )}
-                        {line2 && (
-                          <div
-                            className="inline-block px-3 py-1 font-black uppercase leading-[0.95] tracking-tight shadow-xl pointer-events-none"
-                            style={{
-                              backgroundColor: verdictHex,
-                              color: verdictColor === 'gold' ? '#090B10' : '#FFFFFF',
-                              transform: 'skewX(-10deg) rotate(-1.5deg)',
-                              fontSize: 'clamp(26px, 4.2vw, 60px)',
-                            }}
-                          >
-                            {line2}
-                          </div>
-                        )}
+                        <CanvasHeadline
+                          line1={line1}
+                          line2={line2}
+                          textStyle={textStyle}
+                          verdictHex={verdictHex}
+                          verdictColor={verdictColor}
+                          palette={curPalette}
+                        />
                       </div>
                     )}
 
-                    {/* Draggable Real Studio Headshot Layer */}
-                    {curHeadshot && slots.headshot && (
+                    {/* Optional Verdict Stamp & Curved Callout Arrow */}
+                    <CanvasStampAndArrow stampText={stampText} showArrow={showArrow} verdictHex={verdictHex} />
+
+                    {/* Draggable Real Studio Headshot Layer (Hidden cleanly in No-Face Mode!) */}
+                    {faceMode !== 'no_face' && curHeadshot && slots.headshot && (
                       <div
                         onMouseDown={(e) => onLayerMouseDown('headshot', e)}
                         style={{
@@ -1054,10 +1261,15 @@ export function ThumbnailStudioView({ projects = [], initialProjectId = null, on
                           activeLayer === 'headshot' && 'ring-2 ring-amber-400/90'
                         )}
                       >
+                        {/* Palette-matched soft studio rim glow behind portrait */}
+                        <div
+                          className="pointer-events-none absolute inset-x-4 bottom-0 top-6 rounded-full blur-2xl opacity-35"
+                          style={{ background: curPalette.accent || '#38BDF8' }}
+                        />
                         <img
                           src={fileUrl(curHeadshot.image_path)}
                           alt={curHeadshot.label}
-                          className="max-h-full max-w-full object-contain object-bottom drop-shadow-[0_8px_24px_rgba(0,0,0,0.85)] pointer-events-none"
+                          className="relative max-h-full max-w-full object-contain object-bottom drop-shadow-[0_10px_28px_rgba(0,0,0,0.9)] pointer-events-none"
                           style={{ transform: slots.headshot.flipX ? 'scaleX(-1)' : 'none' }}
                         />
                         {faceMode === 'clean_plate_lock' && (
@@ -1125,9 +1337,11 @@ export function ThumbnailStudioView({ projects = [], initialProjectId = null, on
                     <div className="flex items-center justify-between gap-2 flex-wrap">
                       <SegmentedControl options={FACE_MODES} value={faceMode} onChange={setFaceMode} />
                       <span className="text-[11px] text-[var(--ink-muted)]">
-                        {faceMode === 'clean_plate_lock'
-                          ? 'AI draws graphic with right side empty → your untouched PNG headshot composites cleanly (+ Clean Plate saved for Canva)'
-                          : 'AI blends & lights your real headshot directly inside the generated scene'}
+                        {faceMode === 'no_face'
+                          ? 'Zero headshot — clean institutional graphic/chart fills the full 16:9 frame'
+                          : faceMode === 'clean_plate_lock'
+                            ? 'AI draws graphic with right side empty → your untouched PNG headshot composites cleanly (+ Clean Plate saved)'
+                            : 'AI blends & lights your real headshot directly inside the generated scene'}
                       </span>
                     </div>
 
@@ -1135,60 +1349,73 @@ export function ThumbnailStudioView({ projects = [], initialProjectId = null, on
                       <Button
                         variant="primary"
                         size="sm"
-                        disabled={!engines.gemini_image_ready}
-                        onClick={() => handleRender('gemini')}
+                        disabled={!engines.gemini_image_ready || batchRendering}
+                        onClick={() => handleBatch3WayRender('gemini')}
+                        title="Generate 3 genuinely different styles side-by-side: Editorial Face-Lock, High-Contrast Stat Shock, and Zero-Face Institutional"
                       >
-                        <Sparkles className="h-3.5 w-3.5" />
-                        Polish with Gemini
+                        {batchRendering ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Sparkles className="h-3.5 w-3.5" />}
+                        Generate 3 Distinct Directions
                       </Button>
 
                       <Button
-                        variant={engines.openai_image_ready ? 'brand' : 'secondary'}
+                        variant="secondary"
                         size="sm"
-                        onClick={() => handleRender('openai')}
+                        disabled={directSaving}
+                        onClick={handleDirectStudioSave}
+                        title="Export this exact 1280×720 canvas directly to Filmstrip & Producer with zero AI wait (0.1s)"
                       >
-                        <Wand2 className="h-3.5 w-3.5" />
-                        Polish with OpenAI {engines.openai_image_ready ? '(gpt-image-1)' : '(Needs Key)'}
+                        {directSaving ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Save className="h-3.5 w-3.5" />}
+                        Save Direct (No AI)
                       </Button>
 
-                      {engines.gemini_image_ready && engines.openai_image_ready && (
-                        <Button variant="secondary" size="sm" onClick={() => handleRender('both')}>
-                          Race Both Side-by-Side
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        disabled={!engines.gemini_image_ready}
+                        onClick={() => handleRender('gemini')}
+                      >
+                        Polish 1× Gemini
+                      </Button>
+
+                      {engines.openai_image_ready && (
+                        <Button variant="ghost" size="sm" onClick={() => handleRender('openai')}>
+                          <Wand2 className="h-3.5 w-3.5" /> OpenAI
                         </Button>
                       )}
 
-                      <Button variant="ghost" size="sm" onClick={handleChatGPTBridge} title="Copy prompt & reveal staged rough comp + headshot in Finder for ChatGPT.app ($0 extra API)">
+                      <Button variant="ghost" size="sm" onClick={handleChatGPTBridge} title="Copy prompt & reveal staged blueprint + headshot in Finder for ChatGPT.app ($0 extra API)">
                         <FolderOpen className="h-3.5 w-3.5" />
-                        ChatGPT.app Bridge ($0)
+                        ChatGPT Bridge ($0)
                       </Button>
 
                       <Button variant="ghost" size="sm" onClick={() => extGenUploadRef.current?.click()}>
                         <Upload className="h-3.5 w-3.5" />
-                        Import Result
+                        Import
                       </Button>
                     </div>
                   </div>
                 </div>
 
-                {/* RIGHT: Interchangeable Brand Ingredients (Motion Studio style) */}
+                {/* RIGHT: Enriched Brand Ingredients (Typography · Props · Wordmarks · Palettes · Headshots · BGs) */}
                 <div className="space-y-3 min-w-0">
-                  {/* 1. Headline & Proof Hook */}
+                  {/* 1. Headline, 5 Typography Styles & Verdict Accents */}
                   <div className="rounded-[11px] border border-[var(--border)] bg-[var(--surface)] p-3.5 space-y-2.5">
-                    <div className="flex items-center justify-between">
+                    <div className="flex items-center justify-between gap-2">
                       <span className="text-[11.5px] font-semibold uppercase tracking-[0.06em] text-[var(--ink-muted)]">
-                        Overlay Copy (2–4 Words Max)
+                        Copy &amp; Typography Style
                       </span>
                       <div className="flex items-center gap-1">
                         {[
                           { k: 'red', c: '#E62020' },
                           { k: 'green', c: '#14A44D' },
                           { k: 'gold', c: '#E3AD5B' },
+                          { k: 'cyan', c: '#0EA5E9' },
                         ].map((opt) => (
                           <button
                             key={opt.k}
                             type="button"
                             onClick={() => setVerdictColor(opt.k)}
-                            title={`Verdict bar: ${opt.k}`}
+                            title={`Accent color: ${opt.k}`}
                             className={cn(
                               'h-4 w-4 rounded-full cursor-pointer border',
                               verdictColor === opt.k ? 'ring-2 ring-white border-white' : 'border-white/25'
@@ -1200,8 +1427,34 @@ export function ThumbnailStudioView({ projects = [], initialProjectId = null, on
                     </div>
 
                     <div className="grid grid-cols-2 gap-2">
-                      <Input value={line1} onChange={(e) => setLine1(e.target.value)} placeholder="Line 1 (White)" className="h-8 text-[12px] font-semibold uppercase" />
-                      <Input value={line2} onChange={(e) => setLine2(e.target.value)} placeholder="Line 2 (Verdict Box)" className="h-8 text-[12px] font-semibold uppercase" />
+                      <Input value={line1} onChange={(e) => setLine1(e.target.value)} placeholder="Line 1 (Hook)" className="h-8 text-[12px] font-semibold uppercase" />
+                      <Input value={line2} onChange={(e) => setLine2(e.target.value)} placeholder="Line 2 (Verdict)" className="h-8 text-[12px] font-semibold uppercase" />
+                    </div>
+
+                    {/* 5 1-Click Typography Look Presets */}
+                    <div className="flex flex-wrap gap-1">
+                      {(textStyles.length ? textStyles : [
+                        { id: 'skewed_slab', name: 'Skewed Slab' },
+                        { id: 'institutional_gold', name: 'Gold Authority' },
+                        { id: 'outlined_giant', name: 'Giant Outlined' },
+                        { id: 'breaking_tape', name: 'Breaking Tape' },
+                        { id: 'minimal_editorial', name: 'Clean Minimal' },
+                      ]).map((ts) => (
+                        <button
+                          key={ts.id}
+                          type="button"
+                          onClick={() => setTextStyle(ts.id)}
+                          title={ts.desc || ts.name}
+                          className={cn(
+                            'rounded-[6px] border px-2 py-0.5 text-[10.5px] font-medium cursor-pointer transition-colors',
+                            textStyle === ts.id
+                              ? 'border-amber-400 bg-amber-400/15 text-amber-200'
+                              : 'border-[var(--border)] bg-[var(--bg)] text-[var(--ink-secondary)] hover:text-[var(--ink)]'
+                          )}
+                        >
+                          {ts.name}
+                        </button>
+                      ))}
                     </div>
 
                     {overlapWords.length > 0 && (
@@ -1210,9 +1463,138 @@ export function ThumbnailStudioView({ projects = [], initialProjectId = null, on
                       </div>
                     )}
 
-                    <div className="grid grid-cols-[110px_1fr] gap-2">
-                      <Input value={statBadge} onChange={(e) => setStatBadge(e.target.value)} placeholder="Stat ($35B)" className="h-8 text-[12px] font-mono-ui" />
-                      <Input value={proofIdea} onChange={(e) => setProofIdea(e.target.value)} placeholder="Proof object / scene note for AI (e.g. tilted Dec calendar)…" className="h-8 text-[12px]" />
+                    {/* Stat, Stamp & Arrow Quick Row */}
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      <Input value={statBadge} onChange={(e) => setStatBadge(e.target.value)} placeholder="Stat ($35B)" className="w-[96px] h-7 text-[11.5px] font-mono-ui" />
+                      <select
+                        value={stampText}
+                        onChange={(e) => setStampText(e.target.value)}
+                        className="h-7 rounded-[6px] border border-[var(--border-strong)] bg-[var(--bg)] px-2 text-[11px] text-[var(--ink)]"
+                        title="Optional rotated verdict stamp"
+                      >
+                        {STAMP_OPTIONS.map((st) => (
+                          <option key={st || 'none'} value={st}>{st ? `Stamp: ${st}` : 'No Stamp'}</option>
+                        ))}
+                      </select>
+                      <button
+                        type="button"
+                        onClick={() => setShowArrow((v) => !v)}
+                        className={cn(
+                          'h-7 rounded-[6px] border px-2 text-[11px] font-medium cursor-pointer',
+                          showArrow
+                            ? 'border-[var(--info)] bg-[var(--info)]/15 text-[var(--ink)]'
+                            : 'border-[var(--border)] bg-[var(--bg)] text-[var(--ink-secondary)]'
+                        )}
+                      >
+                        Arrow {showArrow ? 'ON' : 'OFF'}
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* 2. Visual Prop & Data Widget Picker + Wordmark Logos */}
+                  <div className="rounded-[11px] border border-[var(--border)] bg-[var(--surface)] p-3.5 space-y-2.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[11.5px] font-semibold uppercase tracking-[0.06em] text-[var(--ink-muted)]">
+                        Visual Prop &amp; Wordmark Logo
+                      </span>
+                      {propType === 'live_chart' && (
+                        <div className="flex items-center gap-1">
+                          {SPARKLINE_RANGES.map((r) => (
+                            <button
+                              key={r}
+                              type="button"
+                              onClick={() => setSparkRange(r)}
+                              className={cn(
+                                'rounded px-1.5 py-0.5 text-[9.5px] font-mono-ui uppercase cursor-pointer',
+                                sparkRange === r ? 'bg-[var(--info)] text-black font-bold' : 'bg-[var(--bg)] text-[var(--ink-muted)]'
+                              )}
+                            >
+                              {r}
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+
+                    {/* 7 1-Click Prop Widget Pills */}
+                    <div className="flex flex-wrap gap-1">
+                      {(propPresets.length ? propPresets : [
+                        { id: 'live_chart', name: 'Live Stock Chart' },
+                        { id: 'calendar', name: 'Catalyst Calendar' },
+                        { id: 'sec_filing', name: 'SEC / News Tear' },
+                        { id: 'stat_hero', name: 'Giant Stat Plate' },
+                        { id: 'versus_card', name: 'VS Matchup' },
+                        { id: 'custom_image', name: 'Slide / CEO Image' },
+                        { id: 'none', name: 'Text Only' },
+                      ]).map((pp) => (
+                        <button
+                          key={pp.id}
+                          type="button"
+                          onClick={() => setPropType(pp.id)}
+                          title={pp.desc || pp.name}
+                          className={cn(
+                            'rounded-[6px] border px-2 py-0.5 text-[10.5px] font-medium cursor-pointer transition-colors',
+                            propType === pp.id
+                              ? 'border-[var(--info)] bg-[var(--info)]/15 text-[var(--ink)]'
+                              : 'border-[var(--border)] bg-[var(--bg)] text-[var(--ink-secondary)] hover:text-[var(--ink)]'
+                          )}
+                        >
+                          {pp.name}
+                        </button>
+                      ))}
+                    </div>
+
+                    {/* Contextual Prop Inputs */}
+                    {propType === 'calendar' && (
+                      <Input
+                        value={calendarMonth}
+                        onChange={(e) => setCalendarMonth(e.target.value)}
+                        placeholder="Calendar header (e.g. DECEMBER, Q4 EARNINGS)…"
+                        className="h-7 text-[11.5px] uppercase"
+                      />
+                    )}
+                    {propType === 'versus_card' && (
+                      <div className="flex items-center gap-2">
+                        <span className="text-[11px] text-[var(--ink-muted)]">VS Ticker 2:</span>
+                        <Input
+                          value={ticker2}
+                          onChange={(e) => setTicker2(e.target.value.toUpperCase())}
+                          placeholder="AMD"
+                          className="w-[90px] h-7 text-[11.5px] font-mono-ui uppercase"
+                        />
+                      </div>
+                    )}
+                    {(propType === 'sec_filing' || propType === 'stat_hero') && (
+                      <Input
+                        value={proofIdea}
+                        onChange={(e) => setProofIdea(e.target.value)}
+                        placeholder={propType === 'sec_filing' ? 'Highlighted filing phrase (e.g. $35B BUYBACK UNLOCK)…' : 'Sub-caption under stat (e.g. BUYBACK UNLOCK)…'}
+                        className="h-7 text-[11.5px]"
+                      />
+                    )}
+
+                    {/* Crisp Wordmark Logo Style Strip */}
+                    <div className="pt-1 border-t border-[var(--border)] flex items-center justify-between gap-1.5 flex-wrap">
+                      <span className="text-[10.5px] font-medium text-[var(--ink-muted)]">
+                        {ticker || 'NVDA'} Logo:
+                      </span>
+                      <div className="flex items-center gap-1 flex-wrap">
+                        {LOGO_MODES.map((lm) => (
+                          <button
+                            key={lm.value}
+                            type="button"
+                            onClick={() => { setLogoMode(lm.value); setShowLogo(lm.value !== 'hide') }}
+                            className={cn(
+                              'rounded px-1.5 py-0.5 text-[10px] font-medium cursor-pointer border',
+                              logoMode === lm.value
+                                ? 'border-[var(--ok)] bg-[var(--ok)]/15 text-[var(--ink)]'
+                                : 'border-[var(--border)] bg-[var(--bg)] text-[var(--ink-muted)] hover:text-[var(--ink)]'
+                            )}
+                          >
+                            {lm.label}
+                          </button>
+                        ))}
+                      </div>
                     </div>
                   </div>
 
@@ -1315,34 +1697,33 @@ export function ThumbnailStudioView({ projects = [], initialProjectId = null, on
                     </div>
                   </div>
 
-                  {/* 5. Video Ingredients (Ticker Logo + Upgraded Video Slides + Props) */}
+                  {/* 5. Video Slides & CEO Cutouts (with 1-Click Remove BG!) */}
                   <div className="rounded-[11px] border border-[var(--border)] bg-[var(--surface)] p-3.5 space-y-2">
-                    <div className="flex items-center justify-between">
+                    <div className="flex items-center justify-between gap-1.5 flex-wrap">
                       <span className="text-[11.5px] font-semibold uppercase tracking-[0.06em] text-[var(--ink-muted)]">
-                        Foreground Ingredients (Logo · Slides · Props)
+                        Slides &amp; CEO Cutouts
                       </span>
-                      <Button variant="ghost" size="xs" onClick={() => fgUploadRef.current?.click()}>
-                        <ImagePlus className="h-3 w-3" /> Upload Prop/CEO
-                      </Button>
+                      <div className="flex items-center gap-1">
+                        <Button
+                          variant="secondary"
+                          size="xs"
+                          disabled={removingBg}
+                          onClick={() => cutoutUploadRef.current?.click()}
+                          title="Upload any CEO photo or prop and automatically strip its background into a clean transparent cutout"
+                        >
+                          {removingBg ? <Loader2 className="h-3 w-3 animate-spin" /> : <Wand2 className="h-3 w-3" />}
+                          Remove BG
+                        </Button>
+                        <Button variant="ghost" size="xs" onClick={() => fgUploadRef.current?.click()}>
+                          <ImagePlus className="h-3 w-3" /> Raw Upload
+                        </Button>
+                      </div>
                     </div>
 
                     <div className="flex items-center gap-2 flex-wrap">
-                      {(customLogoPath || videoCtx?.logo_url) && (
-                        <button
-                          type="button"
-                          onClick={() => setShowLogo((v) => !v)}
-                          className={cn(
-                            'inline-flex items-center gap-1.5 rounded-[7px] border px-2 py-1 text-[11px] cursor-pointer',
-                            showLogo ? 'border-[var(--ok)] bg-[var(--ok)]/10 text-[var(--ink)]' : 'border-[var(--border)] text-[var(--ink-muted)]'
-                          )}
-                        >
-                          <img src={customLogoPath ? fileUrl(customLogoPath) : videoCtx.logo_url} alt="" className="h-4 w-4 rounded object-contain" />
-                          {ticker || 'Ticker'} Logo {showLogo ? 'ON' : 'OFF'}
-                        </button>
-                      )}
                       {foregroundUrl && (
-                        <Button variant="ghost" size="xs" onClick={() => { setForegroundUrl(''); setForegroundPath('') }}>
-                          <X className="h-3 w-3" /> Clear Foreground
+                        <Button variant="ghost" size="xs" onClick={() => { setForegroundUrl(''); setForegroundPath(''); setPropType('live_chart') }}>
+                          <X className="h-3 w-3" /> Clear Image
                         </Button>
                       )}
                     </div>
@@ -1353,10 +1734,10 @@ export function ThumbnailStudioView({ projects = [], initialProjectId = null, on
                           <button
                             key={sl.id}
                             type="button"
-                            onClick={() => { setForegroundUrl(sl.url); setForegroundPath(sl.path || '') }}
+                            onClick={() => { setForegroundUrl(sl.url); setForegroundPath(sl.path || ''); setPropType('custom_image') }}
                             className={cn(
                               'relative aspect-video rounded-[6px] overflow-hidden border bg-black cursor-pointer',
-                              foregroundUrl === sl.url ? 'border-[var(--info)] ring-2 ring-[var(--info)]/35' : 'border-[var(--border)]'
+                              foregroundUrl === sl.url && propType === 'custom_image' ? 'border-[var(--info)] ring-2 ring-[var(--info)]/35' : 'border-[var(--border)]'
                             )}
                           >
                             <img src={sl.url} alt={sl.label} className="h-full w-full object-cover" />
@@ -1369,10 +1750,10 @@ export function ThumbnailStudioView({ projects = [], initialProjectId = null, on
                             <button
                               key={fg.id}
                               type="button"
-                              onClick={() => { setForegroundUrl(u); setForegroundPath(fg.image_path) }}
+                              onClick={() => { setForegroundUrl(u); setForegroundPath(fg.image_path); setPropType('custom_image') }}
                               className={cn(
                                 'relative aspect-video rounded-[6px] overflow-hidden border bg-[#111] cursor-pointer',
-                                foregroundUrl === u ? 'border-[var(--info)] ring-2 ring-[var(--info)]/35' : 'border-[var(--border)]'
+                                foregroundUrl === u && propType === 'custom_image' ? 'border-[var(--info)] ring-2 ring-[var(--info)]/35' : 'border-[var(--border)]'
                               )}
                             >
                               <img src={u} alt={fg.label} className="h-full w-full object-contain" />
@@ -1383,7 +1764,7 @@ export function ThumbnailStudioView({ projects = [], initialProjectId = null, on
                       </div>
                     ) : (
                       <p className="text-[11px] text-[var(--ink-muted)]">
-                        Link a Video Card to auto-pull its upgraded 1080p slides &amp; ticker logo, or upload any Fiscal.ai chart / CEO cutout.
+                        Click <strong>Remove BG</strong> to drop any CEO photo (Jensen, Musk, etc.) into a clean cutout, or link a Video Card for 1080p slides.
                       </p>
                     )}
 
@@ -1931,12 +2312,19 @@ export function ThumbnailStudioView({ projects = [], initialProjectId = null, on
                               <Star className={cn('h-3.5 w-3.5', w.pinned && 'fill-current')} />
                             </button>
                           </div>
-                          <div className="p-2 space-y-0.5">
+                          <div className="p-2 space-y-1">
                             <div className="text-[11px] font-medium line-clamp-2 leading-snug">{w.title}</div>
                             <div className="flex items-center justify-between text-[10px] text-[var(--ink-muted)] font-mono-ui">
                               <span>{w.ticker}</span>
                               <span>{(w.views || 0).toLocaleString()} views</span>
                             </div>
+                            <button
+                              type="button"
+                              onClick={() => handleCopyVibe(w, false)}
+                              className="w-full mt-1 rounded-[5px] border border-[var(--border)] bg-[var(--surface)] py-0.5 text-[10px] font-medium text-[var(--ink-secondary)] hover:text-[var(--ink)] hover:border-[var(--info)] cursor-pointer transition-colors"
+                            >
+                              Copy This Vibe →
+                            </button>
                           </div>
                         </div>
                       ))}
@@ -2005,9 +2393,16 @@ export function ThumbnailStudioView({ projects = [], initialProjectId = null, on
                               <Trash2 className="h-3 w-3" />
                             </button>
                           </div>
-                          <div className="p-2">
+                          <div className="p-2 space-y-1">
                             <div className="text-[11px] font-medium line-clamp-1">{c.title}</div>
                             {c.note && <div className="text-[10px] text-[var(--ink-muted)] line-clamp-2 mt-0.5">{c.note}</div>}
+                            <button
+                              type="button"
+                              onClick={() => handleCopyVibe(c, true)}
+                              className="w-full mt-1 rounded-[5px] border border-[var(--border)] bg-[var(--surface)] py-0.5 text-[10px] font-medium text-[var(--ink-secondary)] hover:text-[var(--ink)] hover:border-[var(--info)] cursor-pointer transition-colors"
+                            >
+                              Copy This Vibe →
+                            </button>
                           </div>
                         </div>
                       ))}
