@@ -1,0 +1,265 @@
+"""Automated QA unit & Flask API tests for ClipCutter AI Thumbnail Studio."""
+
+from __future__ import annotations
+
+import io
+import json
+import os
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+from PIL import Image
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+
+
+class TestThumbnailStudio(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls._tmp = tempfile.TemporaryDirectory()
+        tmp_home = Path(cls._tmp.name)
+        cls._orig_home = os.environ.get("HOME")
+        os.environ["HOME"] = str(tmp_home)
+
+        import cc_config
+        import cc_db
+        import cc_thumbnail_studio as ts
+
+        cls.cfg = cc_config
+        cls.db = cc_db
+        cls.ts = ts
+
+        # Snapshot original paths so unittest discover never touches ~/.clipcutter
+        cls._orig_paths = {
+            "cfg_app_dir": cc_config.APP_DIR,
+            "cfg_config_path": cc_config.CONFIG_PATH,
+            "db_path": cc_db.DB_PATH,
+            "thumb_root": ts.THUMB_ROOT,
+            "winners_dir": ts.WINNERS_DIR,
+            "competitors_dir": ts.COMPETITORS_DIR,
+            "assets_dir": ts.ASSETS_DIR,
+            "headshots_dir": ts.HEADSHOTS_DIR,
+            "backgrounds_dir": ts.BACKGROUNDS_DIR,
+            "foregrounds_dir": ts.FOREGROUNDS_DIR,
+            "generations_dir": ts.GENERATIONS_DIR,
+            "bridges_dir": ts.BRIDGES_DIR,
+        }
+
+        app_dir = tmp_home / ".clipcutter"
+        app_dir.mkdir(parents=True, exist_ok=True)
+        cc_config.APP_DIR = app_dir
+        cc_config.CONFIG_PATH = app_dir / "config.json"
+        cc_db.DB_PATH = app_dir / "clipcutter.db"
+
+        sdir = app_dir / "thumbnail_studio"
+        ts.THUMB_ROOT = sdir
+        ts.WINNERS_DIR = sdir / "winners"
+        ts.COMPETITORS_DIR = sdir / "competitors"
+        ts.ASSETS_DIR = sdir / "assets"
+        ts.HEADSHOTS_DIR = ts.ASSETS_DIR / "headshots"
+        ts.BACKGROUNDS_DIR = ts.ASSETS_DIR / "backgrounds"
+        ts.FOREGROUNDS_DIR = ts.ASSETS_DIR / "foregrounds"
+        ts.GENERATIONS_DIR = sdir / "generations"
+        ts.BRIDGES_DIR = sdir / "chatgpt_bridges"
+        for d in (
+            ts.THUMB_ROOT, ts.WINNERS_DIR, ts.COMPETITORS_DIR, ts.ASSETS_DIR,
+            ts.HEADSHOTS_DIR, ts.BACKGROUNDS_DIR, ts.FOREGROUNDS_DIR,
+            ts.GENERATIONS_DIR, ts.BRIDGES_DIR,
+        ):
+            d.mkdir(parents=True, exist_ok=True)
+
+        cc_db.init_db()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.cfg.APP_DIR = cls._orig_paths["cfg_app_dir"]
+        cls.cfg.CONFIG_PATH = cls._orig_paths["cfg_config_path"]
+        cls.db.DB_PATH = cls._orig_paths["db_path"]
+        cls.ts.THUMB_ROOT = cls._orig_paths["thumb_root"]
+        cls.ts.WINNERS_DIR = cls._orig_paths["winners_dir"]
+        cls.ts.COMPETITORS_DIR = cls._orig_paths["competitors_dir"]
+        cls.ts.ASSETS_DIR = cls._orig_paths["assets_dir"]
+        cls.ts.HEADSHOTS_DIR = cls._orig_paths["headshots_dir"]
+        cls.ts.BACKGROUNDS_DIR = cls._orig_paths["backgrounds_dir"]
+        cls.ts.FOREGROUNDS_DIR = cls._orig_paths["foregrounds_dir"]
+        cls.ts.GENERATIONS_DIR = cls._orig_paths["generations_dir"]
+        cls.ts.BRIDGES_DIR = cls._orig_paths["bridges_dir"]
+        if cls._orig_home is None:
+            os.environ.pop("HOME", None)
+        else:
+            os.environ["HOME"] = cls._orig_home
+        cls._tmp.cleanup()
+
+    def _make_png_bytes(self, w=200, h=200, color=(40, 120, 220, 255)) -> bytes:
+        im = Image.new("RGBA", (w, h), color)
+        buf = io.BytesIO()
+        im.save(buf, "PNG")
+        return buf.getvalue()
+
+    def test_01_bootstrap_and_seeding(self):
+        data = self.ts.get_studio_bootstrap()
+        self.assertGreaterEqual(len(data["palettes"]), 6)
+        self.assertGreaterEqual(len(data["archetypes"]), 6)
+        self.assertGreaterEqual(len(data["backgrounds"]), 6)
+        self.assertGreaterEqual(len(data["headshots"]), 4)
+        for bg in data["backgrounds"]:
+            self.assertTrue(Path(bg["image_path"]).is_file())
+
+    def test_02_youtube_csv_sync_and_pinning(self):
+        res = self.ts.sync_youtube_winners(limit=12, download_images=False)
+        self.assertTrue(res.get("ok"), res)
+        self.assertGreaterEqual(res["synced"], 6)
+        first = res["winners"][0]
+        self.assertGreater(first["ctr"], 0)
+        pin_res = self.ts.update_library_item(first["id"], pinned=1)
+        self.assertTrue(pin_res["ok"])
+        self.assertEqual(pin_res["item"]["pinned"], 1)
+
+    def test_03_competitor_swipe_upload_and_yt_id(self):
+        self.assertEqual(self.ts._extract_yt_video_id("https://www.youtube.com/watch?v=hFfLn5oM3Ik"), "hFfLn5oM3Ik")
+        self.assertEqual(self.ts._extract_yt_video_id("https://youtu.be/X6r7Lo0EIao?t=42"), "X6r7Lo0EIao")
+        res = self.ts.add_competitor_swipe(
+            image_bytes=self._make_png_bytes(640, 360),
+            filename="sofi_ref.png",
+            title="SoFi BUY THE FEAR?",
+            archetype="big_stat_hero",
+            note="Clean skewed white + red plates",
+        )
+        self.assertTrue(res["ok"])
+        self.assertTrue(Path(res["item"]["image_path"]).is_file())
+
+    def test_04_anti_anchor_concept_normalization(self):
+        raw = {
+            "strategy_note": "Contrast the Dec 9 blackout catch",
+            "concepts": [
+                {
+                    "concept_title": "Calendar Twist",
+                    "archetype": "filing_zoom",
+                    "palette_id": "micron_tech_blue",
+                    "overlay_line1": "NOT",
+                    "overlay_line2": "DEC 9!",
+                    "stat_badge": "$35B",
+                    "headshot_id": "hs_hand_on_chin",
+                    "headshot_emotion": "skeptical",
+                    "proof_idea": "Tilted dark December calendar",
+                    "composition_brief": "Dark chip BG with tilted calendar",
+                    "why_click": "Creates immediate date curiosity",
+                },
+                {
+                    "concept_title": "Repeating Title Test",
+                    "archetype": "invalid_arch",
+                    "palette_id": "invalid_pal",
+                    "overlay_line1": "MICRON",
+                    "overlay_line2": "BUYBACK",
+                    "headshot_emotion": "calm",
+                    "proof_idea": "Chart",
+                    "composition_brief": "Chart",
+                    "why_click": "Test overlap check",
+                },
+            ],
+        }
+        hs = self.ts.get_studio_bootstrap()["headshots"]
+        norm = self.ts._normalize_concepts(raw, "Micron's $35B BUYBACK Unlocks Dec 9", hs, "claude")
+        self.assertEqual(len(norm["concepts"]), 2)
+        self.assertEqual(norm["concepts"][0]["archetype"], "filing_zoom")
+        self.assertEqual(norm["concepts"][1]["archetype"], "face_stat")
+        self.assertIn("BUYBACK", norm["concepts"][1]["title_overlap_words"])
+
+    def test_05_clean_plate_pixel_locked_headshot_compositor(self):
+        with tempfile.TemporaryDirectory() as td:
+            td_p = Path(td)
+            plate = td_p / "clean_plate.png"
+            Image.new("RGB", (1376, 768), (8, 22, 56)).save(plate, "PNG")
+            hs_path = Path(self.ts.get_studio_bootstrap()["headshots"][0]["image_path"])
+            out = td_p / "composited.png"
+            self.ts.composite_clean_plate_with_headshot(
+                plate, hs_path, out,
+                placement={"x": 58, "y": 8, "w": 42, "h": 90, "flipX": True},
+                palette_id="royal_navy_gold",
+            )
+            self.assertTrue(out.is_file())
+            with Image.open(out) as im:
+                self.assertEqual(im.size, (1280, 720))
+
+    def test_06_external_import_star_and_ab_export(self):
+        g = self.ts.upload_external_generation(
+            image_bytes=self._make_png_bytes(1600, 900, (15, 35, 70, 255)),
+            filename="chatgpt_v1.png",
+            overlay_text="WATCH THIS / DATE",
+        )
+        self.assertEqual(g["status"], "done")
+        with Image.open(g["image_path"]) as im:
+            self.assertEqual(im.size, (1280, 720))
+        starred = self.ts.toggle_star_generation(g["id"], True)
+        self.assertEqual(starred["generation"]["starred"], 1)
+        exp = self.ts.export_test_and_compare([g["id"]], reveal=False)
+        self.assertTrue(exp["ok"])
+        self.assertEqual(len(exp["exported"]), 1)
+        self.assertTrue(Path(exp["exported"][0]).is_file())
+        self.assertLess(Path(exp["exported"][0]).stat().st_size, 2 * 1024 * 1024)
+
+    def test_07_style_dna_persistence(self):
+        saved = self.ts.save_style_dna({"max_words": 3, "default_palette": "micron_tech_blue"})
+        self.assertEqual(saved["max_words"], 3)
+        self.assertEqual(self.ts.get_style_dna()["default_palette"], "micron_tech_blue")
+
+    def test_08_flask_api_routes(self):
+        try:
+            import flask  # noqa: F401
+        except ImportError:
+            self.skipTest("Flask not installed in this interpreter")
+
+        import clipcutter as cc
+
+        # Ensure clipcutter uses our isolated APP_DIR / DB_PATH during this test
+        orig_cc_app_dir = cc.APP_DIR
+        cc.APP_DIR = self.cfg.APP_DIR
+        try:
+            client = cc.app.test_client()
+            r = client.get("/api/thumb-studio/bootstrap")
+            self.assertEqual(r.status_code, 200, r.get_data(as_text=True))
+            boot = r.get_json()
+            self.assertTrue(boot["ok"])
+            self.assertGreaterEqual(len(boot["headshots"]), 4)
+            self.assertGreaterEqual(len(boot["backgrounds"]), 6)
+
+            r_dna = client.post("/api/thumb-studio/style-dna", json={"max_words": 4, "default_palette": "royal_navy_gold"})
+            self.assertEqual(r_dna.status_code, 200)
+            self.assertEqual(r_dna.get_json()["style_dna"]["max_words"], 4)
+
+            # Verify /api/thumb-studio/file serves seeded assets safely and blocks /etc/passwd
+            bg_path = boot["backgrounds"][0]["image_path"]
+            r_img = client.get(f"/api/thumb-studio/file?path={bg_path}")
+            self.assertEqual(r_img.status_code, 200)
+            r_img.close()
+            r_block = client.get("/api/thumb-studio/file?path=/etc/passwd")
+            self.assertIn(r_block.status_code, (403, 404))
+
+            # Verify external upload + star + export-ab over HTTP
+            r_up = client.post(
+                "/api/thumb-studio/generations/upload",
+                data={
+                    "file": (io.BytesIO(self._make_png_bytes(1280, 720, (20, 40, 80, 255))), "ext.png"),
+                    "overlay_text": "WATCH THIS / DATE",
+                },
+                content_type="multipart/form-data",
+            )
+            self.assertEqual(r_up.status_code, 200, r_up.get_data(as_text=True))
+            gen_id = r_up.get_json()["id"]
+
+            r_star = client.post(f"/api/thumb-studio/generations/{gen_id}/star", json={"starred": True})
+            self.assertEqual(r_star.status_code, 200)
+            self.assertEqual(r_star.get_json()["generation"]["starred"], 1)
+
+            r_exp = client.post("/api/thumb-studio/export-ab", json={"gen_ids": [gen_id], "reveal": False})
+            self.assertEqual(r_exp.status_code, 200)
+            self.assertTrue(r_exp.get_json()["ok"])
+        finally:
+            cc.APP_DIR = orig_cc_app_dir
+
+
+if __name__ == "__main__":
+    unittest.main()

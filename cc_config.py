@@ -109,6 +109,16 @@ DEFAULT_CONFIG = {
     "title_lab_gemini_model": "gemini-3.5-flash",
     "title_lab_claude_model": "claude-sonnet-4-5",
     "title_lab_openai_model": "gpt-4.1",
+    # Thumbnail Studio — Semi-Locked Channel Style DNA
+    "thumbnail_style_dna": {
+        "default_palette": "royal_navy_gold",
+        "default_face_mode": "clean_plate_lock",
+        "face_position": "right",
+        "max_words": 4,
+        "typography": "Ultra-bold wide geometric sans-serif (Montserrat Black / Impact), crisp 3D cast shadows, sharp skewed verdict plates (never rounded Bootstrap pills)",
+        "lighting": "Bright studio front light on face, deep radial contrast edges (35%+ near-black/navy), zero neon red halo around headshot",
+        "rules": "Never repeat exact title words on thumbnail; keep bottom-right 280x120 timestamp corner clear of text; max 1 proof object (chart, big number, calendar/filing card, or 2 logos)",
+    },
     # Dynamic Content Tiers & Weekly/Monthly Quota Targets (Single Source of Truth)
     # Monthly targets extrapolate directly as weekly_target * 4 in Studio Calendar Month view.
     "content_tiers": [

@@ -4,6 +4,7 @@ import {
   Clapperboard,
   Film,
   History,
+  Image as ImageIcon,
   Layers,
   Moon,
   Radio,
@@ -18,6 +19,7 @@ import { api } from '@/lib/api'
 import { ProducerView } from '@/components/ProducerView'
 import { TitleLabView } from '@/components/TitleLabView'
 import { MotionStudioView } from '@/components/MotionStudioView'
+import { ThumbnailStudioView } from '@/components/ThumbnailStudioView'
 import { NewVideoModal } from '@/components/NewVideoModal'
 import { CommandPalette } from '@/components/CommandPalette'
 
@@ -40,6 +42,7 @@ export default function App() {
   // Shared Producer state for Command Palette + Planner handoffs
   const [projects, setProjects] = useState([])
   const [selectedProjectId, setSelectedProjectId] = useState(null)
+  const [thumbLabProjectId, setThumbLabProjectId] = useState(null)
   const [stepHint, setStepHint] = useState(null)
 
   // Native Finder drag-and-drop bridge events
@@ -276,6 +279,7 @@ export default function App() {
               onClick={() => navigate('studio')}
             />
             <NavBtn icon={Sparkles} label="Title Lab" active={view === 'titlelab'} onClick={() => navigate('titlelab')} />
+            <NavBtn icon={ImageIcon} label="Thumbnail Lab" active={view === 'thumblab'} onClick={() => navigate('thumblab')} />
             <NavBtn icon={Layers} label="Motion Studio" active={view === 'motionstudio'} onClick={() => navigate('motionstudio')} />
             <NavBtn icon={Scissors} label="Rough Cut" active={view === 'roughcut'} onClick={() => navigate('roughcut')} />
           </NavGroup>
@@ -320,6 +324,7 @@ export default function App() {
               onOpenRoughcutJob={openRoughcutJob}
               onOpenRoughcutStudio={openRoughcutForCard}
               onOpenTitleLab={() => navigate('titlelab')}
+              onOpenThumbnailLab={(pid) => { setThumbLabProjectId(pid || selectedProjectId || ''); navigate('thumblab') }}
               onOpenTierSettings={() => navigate('settings', { action: 'switchView', view: 'settings', focusSection: 'tiers' })}
               onProjectsChange={setProjects}
               externalDropEvent={producerDropEvt}
@@ -329,6 +334,14 @@ export default function App() {
           )}
 
           {view === 'titlelab' && <TitleLabView />}
+
+          {view === 'thumblab' && (
+            <ThumbnailStudioView
+              projects={projects}
+              initialProjectId={thumbLabProjectId || selectedProjectId || ''}
+              onProjectUpdated={() => setStudioRefreshNonce((n) => n + 1)}
+            />
+          )}
 
           {view === 'motionstudio' && <MotionStudioView />}
 

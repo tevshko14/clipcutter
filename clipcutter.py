@@ -51,7 +51,7 @@ if _CC_REPO.is_dir() and (_CC_REPO / ".git").exists():
 
 def check_and_install_pip_deps():
     """Auto-install Python dependencies on first run."""
-    required = {"flask": "flask", "webview": "pywebview"}
+    required = {"flask": "flask", "webview": "pywebview", "PIL": "Pillow"}
     missing = []
     for import_name, pip_name in required.items():
         try:
@@ -140,6 +140,7 @@ import cc_motion as mot
 import cc_producer as prod
 import cc_planner as plan
 import cc_title_lab as tlab
+import cc_thumbnail_studio as tstudio
 import cc_pipeline as pipe
 import base64
 import zipfile
@@ -5998,6 +5999,217 @@ def api_title_lab_open_cli_login():
         return jsonify({"ok": True, "command": shell_cmd})
     except Exception as e:
         return jsonify({"error": str(e)}), 500
+
+
+# ---------- AI Thumbnail Studio (Visual Memory, Brand Kit, Rough Composer & Multi-LLM Arena) ----------
+
+
+def _thumb_studio_allowed_path(raw_path: str):
+    """Allow serving only local image assets under ~/.clipcutter, NeonProject, or Desktop."""
+    if not raw_path:
+        return None
+    try:
+        p = Path(raw_path).expanduser().resolve()
+    except Exception:
+        return None
+    if not p.is_file():
+        return None
+    if p.suffix.lower() not in (".png", ".jpg", ".jpeg", ".webp", ".svg"):
+        return None
+    neon_dir = tlab._neon_dir().resolve()
+    allowed_roots = [
+        APP_DIR.resolve(),
+        neon_dir,
+        (Path.home() / "Desktop").resolve(),
+    ]
+    if any(str(p).startswith(str(root)) for root in allowed_roots):
+        return p
+    return None
+
+
+@app.route("/api/thumb-studio/file", methods=["GET"])
+def api_thumb_studio_file():
+    raw_path = request.args.get("path") or ""
+    p = _thumb_studio_allowed_path(raw_path)
+    if not p:
+        return jsonify({"error": "File not found or not allowed"}), 404
+    resp = send_file(str(p))
+    resp.headers["Cache-Control"] = "no-store, max-age=0"
+    return resp
+
+
+@app.route("/api/thumb-studio/bootstrap", methods=["GET"])
+def api_thumb_studio_bootstrap():
+    project_id = (request.args.get("project_id") or "").strip()
+    try:
+        return jsonify(tstudio.get_studio_bootstrap(project_id=project_id))
+    except Exception as e:
+        return jsonify({"error": str(e)}), 500
+
+
+@app.route("/api/thumb-studio/style-dna", methods=["POST"])
+def api_thumb_studio_save_dna():
+    data = request.json or {}
+    return jsonify({"ok": True, "style_dna": tstudio.save_style_dna(data)})
+
+
+@app.route("/api/thumb-studio/video-assets/<project_id>", methods=["GET"])
+def api_thumb_studio_video_assets(project_id):
+    return jsonify(tstudio.get_video_assets(project_id))
+
+
+@app.route("/api/thumb-studio/library/sync-youtube", methods=["POST"])
+def api_thumb_studio_sync_yt():
+    data = request.json or {}
+    limit = int(data.get("limit") or 24)
+    res = tstudio.sync_youtube_winners(limit=limit, download_images=True)
+    return jsonify(res), (400 if res.get("error") else 200)
+
+
+@app.route("/api/thumb-studio/library/competitor", methods=["POST"])
+def api_thumb_studio_add_comp():
+    if request.content_type and "multipart/form-data" in request.content_type:
+        f = request.files.get("file")
+        img_bytes = f.read() if f else None
+        res = tstudio.add_competitor_swipe(
+            youtube_url=request.form.get("youtube_url", ""),
+            image_bytes=img_bytes,
+            filename=f.filename if f else "",
+            title=request.form.get("title", ""),
+            archetype=request.form.get("archetype", "face_stat"),
+            note=request.form.get("note", ""),
+        )
+    else:
+        data = request.json or {}
+        res = tstudio.add_competitor_swipe(
+            youtube_url=data.get("youtube_url", ""),
+            title=data.get("title", ""),
+            archetype=data.get("archetype", "face_stat"),
+            note=data.get("note", ""),
+        )
+    return jsonify(res), (400 if res.get("error") else 200)
+
+
+@app.route("/api/thumb-studio/library/<item_id>", methods=["PATCH", "DELETE"])
+def api_thumb_studio_library_item(item_id):
+    if request.method == "DELETE":
+        return jsonify(tstudio.delete_library_item(item_id))
+    data = request.json or {}
+    res = tstudio.update_library_item(item_id, **data)
+    return jsonify(res), (404 if res.get("error") else 200)
+
+
+@app.route("/api/thumb-studio/assets", methods=["POST"])
+def api_thumb_studio_upload_asset():
+    f = request.files.get("file")
+    if not f:
+        return jsonify({"error": "No file uploaded"}), 400
+    res = tstudio.add_brand_asset(
+        kind=request.form.get("kind", "headshot"),
+        label=request.form.get("label", ""),
+        image_bytes=f.read(),
+        filename=f.filename or "asset.png",
+        emotion=request.form.get("emotion", ""),
+        direction=request.form.get("direction", "right"),
+    )
+    return jsonify(res), (400 if res.get("error") else 200)
+
+
+@app.route("/api/thumb-studio/assets/<asset_id>", methods=["DELETE"])
+def api_thumb_studio_delete_asset(asset_id):
+    return jsonify(tstudio.delete_brand_asset(asset_id))
+
+
+@app.route("/api/thumb-studio/concept-race", methods=["POST"])
+def api_thumb_studio_concept_race():
+    data = request.json or {}
+    res = tstudio.start_concept_race(
+        project_id=data.get("project_id", ""),
+        title=data.get("title", ""),
+        ticker=data.get("ticker", ""),
+        hook=data.get("hook", ""),
+        script_summary=data.get("script_summary", ""),
+        competitor_id=data.get("competitor_id", ""),
+        contenders=data.get("contenders"),
+    )
+    return jsonify(res)
+
+
+@app.route("/api/thumb-studio/concept-races/<race_id>", methods=["GET"])
+def api_thumb_studio_get_race(race_id):
+    res = tstudio.get_concept_race(race_id)
+    return jsonify(res), (404 if res.get("error") else 200)
+
+
+@app.route("/api/thumb-studio/render", methods=["POST"])
+def api_thumb_studio_render():
+    data = request.json or {}
+    res = tstudio.start_render_job(data)
+    return jsonify(res)
+
+
+@app.route("/api/thumb-studio/generations/<gen_id>", methods=["GET", "DELETE"])
+def api_thumb_studio_generation(gen_id):
+    if request.method == "DELETE":
+        return jsonify(tstudio.delete_generation(gen_id))
+    res = tstudio.get_generation(gen_id)
+    return jsonify(res), (404 if res.get("error") else 200)
+
+
+@app.route("/api/thumb-studio/generations/upload", methods=["POST"])
+def api_thumb_studio_upload_gen():
+    f = request.files.get("file")
+    if not f:
+        return jsonify({"error": "No image uploaded"}), 400
+    res = tstudio.upload_external_generation(
+        image_bytes=f.read(),
+        filename=f.filename or "thumb.png",
+        project_id=request.form.get("project_id", ""),
+        overlay_text=request.form.get("overlay_text", ""),
+        archetype=request.form.get("archetype", ""),
+        palette_id=request.form.get("palette_id", "royal_navy_gold"),
+    )
+    return jsonify(res)
+
+
+@app.route("/api/thumb-studio/generations/<gen_id>/star", methods=["POST"])
+def api_thumb_studio_star_gen(gen_id):
+    data = request.json or {}
+    return jsonify(tstudio.toggle_star_generation(gen_id, bool(data.get("starred"))))
+
+
+@app.route("/api/thumb-studio/generations/<gen_id>/audit", methods=["POST"])
+def api_thumb_studio_audit_gen(gen_id):
+    data = request.json or {}
+    res = tstudio.run_vision_ctr_audit(gen_id, title=data.get("title", ""))
+    return jsonify(res), (400 if res.get("error") else 200)
+
+
+@app.route("/api/thumb-studio/generations/<gen_id>/apply", methods=["POST"])
+def api_thumb_studio_apply_gen(gen_id):
+    data = request.json or {}
+    pid = (data.get("project_id") or "").strip()
+    if not pid:
+        return jsonify({"error": "project_id required"}), 400
+    res = tstudio.apply_generation_to_producer(gen_id, pid)
+    return jsonify(res), (400 if res.get("error") else 200)
+
+
+@app.route("/api/thumb-studio/chatgpt-bridge", methods=["POST"])
+def api_thumb_studio_chatgpt_bridge():
+    data = request.json or {}
+    return jsonify(tstudio.stage_chatgpt_bridge(data, reveal=bool(data.get("reveal", True))))
+
+
+@app.route("/api/thumb-studio/export-ab", methods=["POST"])
+def api_thumb_studio_export_ab():
+    data = request.json or {}
+    res = tstudio.export_test_and_compare(
+        gen_ids=data.get("gen_ids") or [],
+        project_id=data.get("project_id", ""),
+        reveal=bool(data.get("reveal", True)),
+    )
+    return jsonify(res), (400 if res.get("error") else 200)
 
 
 # ---------- Unified Video Pipeline (Kanban Stages, Tags & Dual Upload/Generate Checklist) ----------

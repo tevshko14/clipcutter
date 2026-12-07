@@ -307,6 +307,78 @@ def init_db():
             winner_hook TEXT DEFAULT '',
             created_at TEXT DEFAULT CURRENT_TIMESTAMP
         );
+
+        CREATE TABLE IF NOT EXISTS thumb_library (
+            id TEXT PRIMARY KEY,
+            kind TEXT NOT NULL CHECK (kind IN ('mine','competitor')),
+            title TEXT DEFAULT '',
+            ticker TEXT DEFAULT '',
+            video_id TEXT DEFAULT '',
+            youtube_url TEXT DEFAULT '',
+            image_path TEXT DEFAULT '',
+            ctr REAL DEFAULT 0,
+            views INTEGER DEFAULT 0,
+            impressions INTEGER DEFAULT 0,
+            publish_date TEXT DEFAULT '',
+            archetype TEXT DEFAULT '',
+            note TEXT DEFAULT '',
+            pinned INTEGER DEFAULT 0,
+            created_at TEXT DEFAULT CURRENT_TIMESTAMP
+        );
+        CREATE INDEX IF NOT EXISTS idx_thumb_library_kind
+            ON thumb_library(kind, pinned DESC, ctr DESC);
+
+        CREATE TABLE IF NOT EXISTS thumb_assets (
+            id TEXT PRIMARY KEY,
+            kind TEXT NOT NULL CHECK (kind IN ('headshot','background','foreground','ceo')),
+            label TEXT NOT NULL,
+            emotion TEXT DEFAULT '',
+            direction TEXT DEFAULT 'right',
+            image_path TEXT DEFAULT '',
+            meta_json TEXT DEFAULT '{}',
+            created_at TEXT DEFAULT CURRENT_TIMESTAMP
+        );
+
+        CREATE TABLE IF NOT EXISTS thumb_races (
+            id TEXT PRIMARY KEY,
+            project_id TEXT DEFAULT '',
+            ticker TEXT DEFAULT '',
+            title TEXT DEFAULT '',
+            hook TEXT DEFAULT '',
+            script_summary TEXT DEFAULT '',
+            status TEXT DEFAULT 'running',
+            concepts_json TEXT DEFAULT '{}',
+            providers_json TEXT DEFAULT '{}',
+            error_text TEXT DEFAULT '',
+            created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+            updated_at TEXT DEFAULT CURRENT_TIMESTAMP
+        );
+
+        CREATE TABLE IF NOT EXISTS thumb_generations (
+            id TEXT PRIMARY KEY,
+            project_id TEXT DEFAULT '',
+            parent_id TEXT DEFAULT '',
+            version INTEGER DEFAULT 1,
+            source_mode TEXT DEFAULT 'composer',
+            engine TEXT DEFAULT 'gemini',
+            face_mode TEXT DEFAULT 'clean_plate_lock',
+            prompt TEXT DEFAULT '',
+            tweak_note TEXT DEFAULT '',
+            overlay_text TEXT DEFAULT '',
+            archetype TEXT DEFAULT '',
+            palette_id TEXT DEFAULT 'royal_navy_gold',
+            image_path TEXT DEFAULT '',
+            clean_plate_path TEXT DEFAULT '',
+            rough_comp_path TEXT DEFAULT '',
+            headshot_id TEXT DEFAULT '',
+            starred INTEGER DEFAULT 0,
+            audit_json TEXT DEFAULT '{}',
+            status TEXT DEFAULT 'queued',
+            error_text TEXT DEFAULT '',
+            created_at TEXT DEFAULT CURRENT_TIMESTAMP
+        );
+        CREATE INDEX IF NOT EXISTS idx_thumb_gen_proj
+            ON thumb_generations(project_id, created_at DESC);
     """)
     conn.commit()
 
@@ -343,6 +415,16 @@ def init_db():
         "error_text = CASE WHEN error_text = '' THEN 'Brief generation interrupted when ClipCutter closed — click Generate or Import to retry.' ELSE error_text END, "
         "status_message = 'Interrupted on last close' "
         "WHERE status = 'generating'"
+    )
+    conn.execute(
+        "UPDATE thumb_races SET status = 'error', "
+        "error_text = CASE WHEN error_text = '' THEN 'Concept race interrupted on close — retry.' ELSE error_text END "
+        "WHERE status = 'running'"
+    )
+    conn.execute(
+        "UPDATE thumb_generations SET status = 'error', "
+        "error_text = CASE WHEN error_text = '' THEN 'Image render interrupted on close — retry.' ELSE error_text END "
+        "WHERE status IN ('queued', 'rendering')"
     )
     conn.commit()
 

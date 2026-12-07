@@ -1,0 +1,1881 @@
+"""ClipCutter AI Thumbnail Studio — Curated Visual Memory, Hybrid Rough Composer & Multi-LLM Arena.
+
+Combines:
+  1. Curated Visual Memory (anti-drift):
+     - My YT Winners synced from youtube_analytics_latest.csv (with real CTR%, views, impressions & Golden Style pins)
+     - Competitor Swipe File (YouTube URL auto-import or image upload, tagged by archetype)
+     - Brand Kit (real transparent headshots tagged by emotion/direction, reusable studio backgrounds,
+       ticker logos via cc_motion.fetch_ticker_logo, upgraded 1920x1080 video slide PNGs, Semi-Locked Style DNA)
+  2. Hybrid Rough Composition -> AI Polish + Clean-Plate Pixel-Locked Headshot Composite:
+     - Tevis places/drags/swaps ingredients on a 16:9 canvas (seeded from proven archetype skeletons)
+     - Clean-Plate Lock mode: AI elevates the graphic/typography/scene with an empty host zone -> PIL composites
+       Tevis's exact untouched transparent PNG headshot pixel-for-pixel (0% AI face distortion!) + saves clean plate for Canva
+     - Full AI mode: Multimodal AI blends headshot + ingredients together
+  3. Stage A: Anti-Anchored 3-LLM Concept Race (Claude CLI vs Gemini API vs ChatGPT Codex CLI, $0 extra API)
+  4. Stage B & C: Multimodal Image Render (Gemini Image Gen + OpenAI gpt-image-1 + 1-click ChatGPT Bridge),
+     Iterative v1->v2->v3 Taste Refinement Filmstrip, Vision CTR Audit, and Top-3 YouTube Test & Compare Export.
+"""
+
+from __future__ import annotations
+
+import base64
+import csv
+import io
+import json
+import mimetypes
+import os
+import re
+import shutil
+import subprocess
+import threading
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+import uuid
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Tuple
+
+from PIL import Image, ImageDraw, ImageFilter
+
+from cc_config import APP_DIR, load_config, save_config
+from cc_db import row_to_dict, rows_to_list, with_db
+from cc_log import log
+import cc_title_lab as tlab
+
+# ---------- Storage Paths ----------
+
+THUMB_ROOT = APP_DIR / "thumbnail_studio"
+WINNERS_DIR = THUMB_ROOT / "winners"
+COMPETITORS_DIR = THUMB_ROOT / "competitors"
+ASSETS_DIR = THUMB_ROOT / "assets"
+HEADSHOTS_DIR = ASSETS_DIR / "headshots"
+BACKGROUNDS_DIR = ASSETS_DIR / "backgrounds"
+FOREGROUNDS_DIR = ASSETS_DIR / "foregrounds"
+GENERATIONS_DIR = THUMB_ROOT / "generations"
+BRIDGES_DIR = THUMB_ROOT / "chatgpt_bridges"
+
+for _d in (
+    THUMB_ROOT, WINNERS_DIR, COMPETITORS_DIR, ASSETS_DIR,
+    HEADSHOTS_DIR, BACKGROUNDS_DIR, FOREGROUNDS_DIR, GENERATIONS_DIR, BRIDGES_DIR,
+):
+    _d.mkdir(parents=True, exist_ok=True)
+
+
+# ---------- Locked Brand Palettes & Archetypes ----------
+
+BRAND_PALETTES: List[Dict[str, Any]] = [
+    {
+        "id": "royal_navy_gold",
+        "name": "Royal Navy & Gold",
+        "mood": "Institutional authority & flagship channel brand",
+        "bg_deep": "#03061C",
+        "bg_center": "#0D1E4D",
+        "accent": "#E3AD5B",
+        "accent_bright": "#F3CC7E",
+        "verdict_box": "#E62020",
+        "verdict_bull": "#14A44D",
+        "rim_rgb": [120, 175, 255],
+    },
+    {
+        "id": "micron_tech_blue",
+        "name": "Deep Tech Blue",
+        "mood": "Semiconductors, AI hardware, earnings catalysts",
+        "bg_deep": "#050D22",
+        "bg_center": "#0E3570",
+        "accent": "#38BDF8",
+        "accent_bright": "#7DD3FC",
+        "verdict_box": "#E62020",
+        "verdict_bull": "#2BE36F",
+        "rim_rgb": [56, 189, 248],
+    },
+    {
+        "id": "sofi_teal",
+        "name": "Studio Teal",
+        "mood": "Fintech, SoFi, crisp high-contrast editorial",
+        "bg_deep": "#022030",
+        "bg_center": "#0082AD",
+        "accent": "#22D3EE",
+        "accent_bright": "#FFFFFF",
+        "verdict_box": "#E62020",
+        "verdict_bull": "#14A44D",
+        "rim_rgb": [56, 200, 245],
+    },
+    {
+        "id": "bullish_emerald",
+        "name": "Bullish Emerald",
+        "mood": "Breakouts, personal buys, massive upside",
+        "bg_deep": "#03130C",
+        "bg_center": "#0E5A36",
+        "accent": "#2BE36F",
+        "accent_bright": "#CBF43A",
+        "verdict_box": "#14A44D",
+        "verdict_bull": "#2BE36F",
+        "rim_rgb": [43, 227, 111],
+    },
+    {
+        "id": "crash_crimson",
+        "name": "Warning Crimson",
+        "mood": "Sell-offs, short reports, risks, red flags",
+        "bg_deep": "#0D0304",
+        "bg_center": "#5C1216",
+        "accent": "#FF3B30",
+        "accent_bright": "#FCA5A5",
+        "verdict_box": "#E62020",
+        "verdict_bull": "#FF3B30",
+        "rim_rgb": [255, 80, 75],
+    },
+    {
+        "id": "obsidian_minimal",
+        "name": "Obsidian Contrast",
+        "mood": "Minimal dark studio, high-pop yellow/white hook",
+        "bg_deep": "#07090E",
+        "bg_center": "#182030",
+        "accent": "#FACC15",
+        "accent_bright": "#FFFFFF",
+        "verdict_box": "#E62020",
+        "verdict_bull": "#14A44D",
+        "rim_rgb": [180, 195, 220],
+    },
+]
+
+PALETTE_BY_ID = {p["id"]: p for p in BRAND_PALETTES}
+
+THUMB_ARCHETYPES: List[Dict[str, Any]] = [
+    {
+        "id": "face_stat",
+        "name": "Face + Big Proof",
+        "desc": "Tevis right, ticker/hook top-left, chart or proof card bottom-left (zero timestamp clash)",
+        "default_slots": {
+            "headshot": {"x": 58, "y": 7, "w": 42, "h": 93, "flipX": False},
+            "logo": {"x": 4, "y": 5, "w": 22, "h": 14},
+            "headline": {"x": 4, "y": 21, "w": 52, "h": 34},
+            "proof": {"x": 4, "y": 56, "w": 48, "h": 37},
+        },
+    },
+    {
+        "id": "big_stat_hero",
+        "name": "Stat Hero",
+        "desc": "Giant $35B / -54% hero number + slanted verdict bar left, Tevis right",
+        "default_slots": {
+            "headshot": {"x": 59, "y": 6, "w": 41, "h": 94, "flipX": False},
+            "logo": {"x": 5, "y": 6, "w": 26, "h": 15},
+            "proof": {"x": 4, "y": 24, "w": 50, "h": 34},
+            "headline": {"x": 4, "y": 60, "w": 52, "h": 32},
+        },
+    },
+    {
+        "id": "filing_zoom",
+        "name": "Calendar / Filing",
+        "desc": "Ticker top-left, angled calendar/filing/headline mid-left, punchy verdict bottom-left, Tevis right",
+        "default_slots": {
+            "headshot": {"x": 57, "y": 7, "w": 43, "h": 93, "flipX": False},
+            "logo": {"x": 5, "y": 5, "w": 28, "h": 12},
+            "proof": {"x": 6, "y": 20, "w": 44, "h": 52},
+            "headline": {"x": 4, "y": 75, "w": 50, "h": 20},
+        },
+    },
+    {
+        "id": "split_versus",
+        "name": "Split Versus",
+        "desc": "Bold 2-word hook top-left, two rival logos/metrics side-by-side mid-left, Tevis right",
+        "default_slots": {
+            "headshot": {"x": 60, "y": 8, "w": 40, "h": 92, "flipX": False},
+            "logo": {"x": 4, "y": 46, "w": 24, "h": 36},
+            "proof": {"x": 32, "y": 46, "w": 24, "h": 36},
+            "headline": {"x": 4, "y": 8, "w": 54, "h": 32},
+        },
+    },
+    {
+        "id": "ceo_confrontation",
+        "name": "CEO Split",
+        "desc": "Tevis left looking toward CEO/public figure right, crisp centered hook top",
+        "default_slots": {
+            "headshot": {"x": 0, "y": 14, "w": 38, "h": 86, "flipX": False},
+            "proof": {"x": 60, "y": 8, "w": 40, "h": 92},
+            "logo": {"x": 4, "y": 4, "w": 16, "h": 10},
+            "headline": {"x": 24, "y": 8, "w": 52, "h": 32},
+        },
+    },
+    {
+        "id": "chart_shock",
+        "name": "Chart Shock",
+        "desc": "Full-bleed dramatic chart sweep behind huge 2-word hook top-left, Tevis right",
+        "default_slots": {
+            "headshot": {"x": 58, "y": 8, "w": 42, "h": 92, "flipX": False},
+            "logo": {"x": 4, "y": 5, "w": 20, "h": 11},
+            "headline": {"x": 4, "y": 18, "w": 52, "h": 36},
+            "proof": {"x": 4, "y": 55, "w": 52, "h": 38},
+        },
+    },
+]
+
+TASTE_PILLS: List[Dict[str, str]] = [
+    {"id": "bigger_text", "label": "Bigger Text", "prompt": "Make the headline typography 25% larger, heavier, and punchier with stronger 3D drop shadows for instant 168px mobile legibility."},
+    {"id": "higher_contrast", "label": "Higher Contrast", "prompt": "Increase overall contrast: darken the outer background edges toward near-black while brightening the focal graphic and headline."},
+    {"id": "darker_bg", "label": "Darker Left BG", "prompt": "Darken and soften the background behind the left-side text and proof object so every word pops effortlessly."},
+    {"id": "simpler", "label": "Less Clutter", "prompt": "Remove secondary clutter, tiny sub-labels, and busy background artifacts. Keep ONLY the main headline, 1 clean proof object, and strong depth."},
+    {"id": "warmer_gold", "label": "Royal Navy & Gold", "prompt": "Shift the lighting and accents toward Tevis's flagship Royal Navy (#050B2F) and brushed gold (#E3AD5B) institutional finance palette."},
+    {"id": "bullish_green", "label": "Bullish Green", "prompt": "Make the verdict color and key accent bright emerald green (#2BE36F) so the viewer immediately feels massive upside."},
+    {"id": "warning_red", "label": "Warning Red", "prompt": "Shift the verdict highlight bar and ambient tension to rich urgent crimson red (#E62020) for high-stakes warning energy."},
+]
+
+CONCEPT_RACE_SCHEMA: Dict[str, Any] = {
+    "type": "object",
+    "properties": {
+        "strategy_note": {"type": "string"},
+        "concepts": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "concept_title": {"type": "string"},
+                    "archetype": {"type": "string"},
+                    "palette_id": {"type": "string"},
+                    "overlay_line1": {"type": "string"},
+                    "overlay_line2": {"type": "string"},
+                    "stat_badge": {"type": "string"},
+                    "headshot_id": {"type": "string"},
+                    "headshot_emotion": {"type": "string"},
+                    "proof_idea": {"type": "string"},
+                    "composition_brief": {"type": "string"},
+                    "why_click": {"type": "string"},
+                },
+                "required": [
+                    "concept_title", "archetype", "palette_id",
+                    "overlay_line1", "overlay_line2", "headshot_emotion",
+                    "proof_idea", "composition_brief", "why_click",
+                ],
+            },
+        },
+    },
+    "required": ["strategy_note", "concepts"],
+}
+
+CTR_AUDIT_SCHEMA: Dict[str, Any] = {
+    "type": "object",
+    "properties": {
+        "overall_score": {"type": "number"},
+        "verdict": {"type": "string"},
+        "scores": {
+            "type": "object",
+            "properties": {
+                "mobile_legibility": {"type": "number"},
+                "title_synergy": {"type": "number"},
+                "visual_hierarchy": {"type": "number"},
+                "emotional_hook": {"type": "number"},
+            },
+        },
+        "title_synergy_note": {"type": "string"},
+        "suggested_text_swap": {"type": "string"},
+        "fixes": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "fix": {"type": "string"},
+                    "why": {"type": "string"},
+                },
+            },
+        },
+    },
+}
+
+
+# ---------- Asset Seeding (Headshots + Procedural Studio Backgrounds) ----------
+
+def _hex_to_rgb(h: str) -> Tuple[int, int, int]:
+    h = (h or "#050B2F").lstrip("#")
+    if len(h) != 6:
+        return (5, 11, 47)
+    return (int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16))
+
+
+def _generate_studio_bg_png(palette: Dict[str, Any], out_path: Path, style: str = "radial") -> None:
+    """Create a crisp 1280x720 reusable studio background PNG locally with PIL."""
+    W, H = 1280, 720
+    c_deep = _hex_to_rgb(palette["bg_deep"])
+    c_mid = _hex_to_rgb(palette["bg_center"])
+    c_acc = _hex_to_rgb(palette["accent"])
+
+    # Compute smooth radial gradient on smaller grid then upscale cleanly (fast <30ms!)
+    sw, sh = 320, 180
+    img = Image.new("RGB", (sw, sh), c_deep)
+    px = img.load()
+    cx, cy = sw * 0.42, sh * 0.48
+    max_d = (sw * 0.68) ** 2 + (sh * 0.72) ** 2
+    for y in range(sh):
+        dy2 = (y - cy) ** 2
+        for x in range(sw):
+            d = ((x - cx) ** 2 + dy2) / max_d
+            t = max(0.0, 1.0 - min(1.0, d ** 0.85))
+            r = int(c_deep[0] + (c_mid[0] - c_deep[0]) * t)
+            g = int(c_deep[1] + (c_mid[1] - c_deep[1]) * t)
+            b = int(c_deep[2] + (c_mid[2] - c_deep[2]) * t)
+            px[x, y] = (r, g, b)
+
+    canvas = img.resize((W, H), Image.BICUBIC).convert("RGBA")
+    overlay = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(overlay)
+
+    # Subtle studio grid
+    grid_col = (255, 255, 255, 11)
+    for gx in range(0, W, 64):
+        draw.line([(gx, 0), (gx, H)], fill=grid_col, width=1)
+    for gy in range(0, H, 64):
+        draw.line([(0, gy), (W, gy)], fill=grid_col, width=1)
+
+    if style == "chart_up":
+        pts = [(0, 610), (220, 520), (350, 560), (580, 340), (720, 390), (980, 140), (1280, 70)]
+        draw.line(pts, fill=(*c_acc, 95), width=12)
+        overlay = overlay.filter(ImageFilter.GaussianBlur(radius=4))
+        draw2 = ImageDraw.Draw(overlay)
+        draw2.line(pts, fill=(*c_acc, 165), width=5)
+    elif style == "chart_down":
+        pts = [(0, 130), (240, 210), (380, 165), (600, 380), (740, 340), (1020, 590), (1280, 660)]
+        draw.line(pts, fill=(*c_acc, 95), width=12)
+        overlay = overlay.filter(ImageFilter.GaussianBlur(radius=4))
+        draw2 = ImageDraw.Draw(overlay)
+        draw2.line(pts, fill=(*c_acc, 165), width=5)
+    elif style == "rings":
+        draw.ellipse([700, -40, 960, 220], fill=(*c_acc, 28))
+        draw.ellipse([660, 200, 920, 460], outline=(*c_acc, 38), width=26)
+        draw.ellipse([1040, 340, 1320, 620], fill=(*c_acc, 24))
+        overlay = overlay.filter(ImageFilter.GaussianBlur(radius=2))
+    elif style == "beams":
+        draw.polygon([(620, 0), (770, 0), (570, H), (420, H)], fill=(*c_acc, 22))
+        draw.polygon([(900, 0), (1040, 0), (840, H), (700, H)], fill=(*c_acc, 18))
+        overlay = overlay.filter(ImageFilter.GaussianBlur(radius=3))
+
+    out = Image.alpha_composite(canvas, overlay).convert("RGB")
+    out.save(out_path, "PNG")
+
+
+def _save_trimmed_headshot(src: Path, dest: Path) -> None:
+    """Copy a headshot PNG/JPG and auto-trim empty transparent canvas margins so portraits center cleanly."""
+    try:
+        with Image.open(src) as im:
+            if im.mode in ("RGBA", "LA") or ("transparency" in im.info):
+                rgba = im.convert("RGBA")
+                mask = rgba.getchannel("A").point(lambda a: 255 if a > 8 else 0)
+                bbox = mask.getbbox()
+                if bbox:
+                    pad = 6
+                    l = max(0, bbox[0] - pad)
+                    t = max(0, bbox[1] - pad)
+                    r = min(rgba.width, bbox[2] + pad)
+                    b = min(rgba.height, bbox[3])
+                    rgba = rgba.crop((l, t, r, b))
+                rgba.save(dest, "PNG", optimize=True)
+                return
+    except Exception:
+        pass
+    if src.resolve() != dest.resolve():
+        shutil.copy2(src, dest)
+
+
+def _trim_headshot_file_if_needed(path: Path) -> None:
+    if not path.is_file() or path.suffix.lower() != ".png":
+        return
+    try:
+        with Image.open(path) as im:
+            if im.mode in ("RGBA", "LA") and im.width > int(im.height * 1.15):
+                _save_trimmed_headshot(path, path)
+    except Exception:
+        pass
+
+
+def ensure_seeded_assets() -> None:
+    """Idempotently seed Tevis's real headshots from NeonProject and built-in studio backgrounds."""
+    neon_dir = tlab._neon_dir()
+    src_hs_dir = neon_dir / "brand_engine" / "assets" / "headshots"
+
+    headshot_seeds = [
+        ("hs_calm_right", "Calm Direct Stare (Blazer)", "calm", "right", "tevis_calm_right.png"),
+        ("hs_hand_on_chin", "Skeptical Hand-on-Chin", "hand_on_chin", "left", "tevis_hand_on_chin.png"),
+        ("hs_look_left", "Analytical Look-Left", "skeptical", "right", "tevis_look_left.png"),
+        ("hs_center_neutral", "Neutral Close-Up (Center)", "serious", "center", "tevis_center_neutral.jpg"),
+    ]
+
+    with with_db() as conn:
+        existing_ids = {r["id"] for r in conn.execute("SELECT id FROM thumb_assets").fetchall()}
+
+        for aid, label, emotion, direction, fname in headshot_seeds:
+            dest = HEADSHOTS_DIR / fname
+            if aid in existing_ids:
+                _trim_headshot_file_if_needed(dest)
+                continue
+            src = src_hs_dir / fname
+            if not src.exists():
+                continue
+            if not dest.exists():
+                _save_trimmed_headshot(src, dest)
+            else:
+                _trim_headshot_file_if_needed(dest)
+            conn.execute(
+                "INSERT OR IGNORE INTO thumb_assets (id, kind, label, emotion, direction, image_path, meta_json) "
+                "VALUES (?, 'headshot', ?, ?, ?, ?, ?)",
+                (aid, label, emotion, direction, str(dest), json.dumps({"source": "seeded"})),
+            )
+
+        bg_seeds = [
+            ("bg_royal_navy_gold", "Royal Navy & Gold Vignette", "royal_navy_gold", "beams"),
+            ("bg_micron_tech", "Deep Tech Blue Compute", "micron_tech_blue", "rings"),
+            ("bg_sofi_teal", "Studio Teal Geometric", "sofi_teal", "rings"),
+            ("bg_bullish_chart", "Bullish Emerald Chart Sweep", "bullish_emerald", "chart_up"),
+            ("bg_crash_chart", "Market Crash Red Sweep", "crash_crimson", "chart_down"),
+            ("bg_obsidian", "Obsidian Minimal Dark", "obsidian_minimal", "radial"),
+        ]
+        for bid, label, pal_id, style in bg_seeds:
+            dest = BACKGROUNDS_DIR / f"{bid}.png"
+            if not dest.exists():
+                _generate_studio_bg_png(PALETTE_BY_ID[pal_id], dest, style=style)
+            if bid not in existing_ids:
+                conn.execute(
+                    "INSERT OR IGNORE INTO thumb_assets (id, kind, label, emotion, direction, image_path, meta_json) "
+                    "VALUES (?, 'background', ?, ?, 'center', ?, ?)",
+                    (bid, label, pal_id, str(dest), json.dumps({"palette_id": pal_id, "style": style})),
+                )
+        conn.commit()
+
+
+# ---------- Visual Memory & Library CRUD ----------
+
+def get_style_dna() -> Dict[str, Any]:
+    cfg = load_config()
+    return dict(cfg.get("thumbnail_style_dna") or {})
+
+
+def save_style_dna(dna: Dict[str, Any]) -> Dict[str, Any]:
+    cfg = load_config()
+    cur = dict(cfg.get("thumbnail_style_dna") or {})
+    cur.update({k: v for k, v in (dna or {}).items() if v is not None})
+    cfg["thumbnail_style_dna"] = cur
+    save_config(cfg)
+    return cur
+
+
+def get_studio_bootstrap(project_id: str = "") -> Dict[str, Any]:
+    """Single-call payload populating the entire Thumbnail Studio UI cleanly."""
+    ensure_seeded_assets()
+    cfg = load_config()
+    keys = tlab._get_provider_keys(cfg)
+
+    with with_db() as conn:
+        winners = rows_to_list(
+            conn.execute(
+                "SELECT * FROM thumb_library WHERE kind = 'mine' "
+                "ORDER BY pinned DESC, ctr DESC, views DESC LIMIT 60"
+            ).fetchall()
+        )
+        competitors = rows_to_list(
+            conn.execute(
+                "SELECT * FROM thumb_library WHERE kind = 'competitor' "
+                "ORDER BY pinned DESC, created_at DESC LIMIT 60"
+            ).fetchall()
+        )
+        assets = rows_to_list(
+            conn.execute("SELECT * FROM thumb_assets ORDER BY kind, created_at ASC").fetchall()
+        )
+        if project_id:
+            gens = rows_to_list(
+                conn.execute(
+                    "SELECT * FROM thumb_generations WHERE project_id = ? OR project_id = '' "
+                    "ORDER BY (CASE WHEN project_id = ? THEN 0 ELSE 1 END), created_at DESC LIMIT 40",
+                    (project_id, project_id),
+                ).fetchall()
+            )
+            races = rows_to_list(
+                conn.execute(
+                    "SELECT * FROM thumb_races WHERE project_id = ? OR project_id = '' "
+                    "ORDER BY (CASE WHEN project_id = ? THEN 0 ELSE 1 END), created_at DESC LIMIT 8",
+                    (project_id, project_id),
+                ).fetchall()
+            )
+        else:
+            gens = rows_to_list(
+                conn.execute(
+                    "SELECT * FROM thumb_generations ORDER BY created_at DESC LIMIT 30"
+                ).fetchall()
+            )
+            races = rows_to_list(
+                conn.execute(
+                    "SELECT * FROM thumb_races ORDER BY created_at DESC LIMIT 6"
+                ).fetchall()
+            )
+
+    for g in gens:
+        g["audit"] = _safe_json(g.get("audit_json"), {})
+    for r in races:
+        r["concepts"] = _safe_json(r.get("concepts_json"), {})
+        r["providers"] = _safe_json(r.get("providers_json"), {})
+
+    for a in assets:
+        a["meta"] = _safe_json(a.get("meta_json"), {})
+
+    video_ctx = get_video_assets(project_id) if project_id else None
+
+    return {
+        "ok": True,
+        "style_dna": get_style_dna(),
+        "palettes": BRAND_PALETTES,
+        "archetypes": THUMB_ARCHETYPES,
+        "taste_pills": TASTE_PILLS,
+        "winners": winners,
+        "competitors": competitors,
+        "headshots": [a for a in assets if a["kind"] == "headshot"],
+        "backgrounds": [a for a in assets if a["kind"] == "background"],
+        "foregrounds": [a for a in assets if a["kind"] in ("foreground", "ceo")],
+        "generations": gens,
+        "races": races,
+        "video_context": video_ctx,
+        "engines": {
+            "gemini_image_ready": bool(keys.get("gemini")),
+            "openai_image_ready": bool(keys.get("openai", "").startswith("sk-")),
+            "contenders": tlab.get_contender_statuses(),
+        },
+    }
+
+
+def _safe_json(raw: Any, default: Any) -> Any:
+    if isinstance(raw, (dict, list)):
+        return raw
+    try:
+        return json.loads(raw or "")
+    except Exception:
+        return default
+
+
+def _download_yt_thumb(video_id: str, dest_dir: Path) -> Optional[Path]:
+    """Download highest-available YouTube thumbnail for video_id."""
+    if not video_id:
+        return None
+    out_path = dest_dir / f"{video_id}.jpg"
+    if out_path.exists() and out_path.stat().st_size > 2000:
+        return out_path
+    for variant in ("maxresdefault.jpg", "sddefault.jpg", "hqdefault.jpg"):
+        url = f"https://i.ytimg.com/vi/{video_id}/{variant}"
+        try:
+            req = urllib.request.Request(url, headers={"User-Agent": "ClipCutter/1.0"})
+            with urllib.request.urlopen(req, timeout=8) as resp:
+                data = resp.read()
+                if len(data) > 2500:
+                    out_path.write_bytes(data)
+                    return out_path
+        except Exception:
+            continue
+    return None
+
+
+def sync_youtube_winners(limit: int = 24, download_images: bool = True) -> Dict[str, Any]:
+    """Sync Tevis's real YouTube videos + CTR% + Views from youtube_analytics_latest.csv."""
+    csv_path = tlab._neon_dir() / "Production" / "_Analytics" / "youtube_analytics_latest.csv"
+    if not csv_path.exists():
+        return {"error": f"Analytics CSV not found at {csv_path}"}
+
+    rows: List[Dict[str, Any]] = []
+    with csv_path.open("r", encoding="utf-8-sig", newline="") as f:
+        reader = csv.DictReader(f)
+        for r in reader:
+            vtype = (r.get("Type") or "").strip().lower()
+            if vtype and vtype != "video":
+                continue
+            vid = (r.get("Content") or "").strip()
+            title = (r.get("Video title") or "").strip()
+            if not vid or not title or len(vid) < 6:
+                continue
+            ctr = tlab._parse_float(r.get("Impressions CTR (%)") or "")
+            views = tlab._parse_int(r.get("Views") or "")
+            imps = tlab._parse_int(r.get("Impressions") or "")
+            pub_raw = (r.get("Video publish date") or "").strip()
+            pub_dt = tlab._parse_yt_date(pub_raw)
+            ticker = (r.get("Ticker") or "").strip().upper()
+            rows.append({
+                "video_id": vid,
+                "title": title,
+                "ticker": ticker,
+                "ctr": round(ctr, 2),
+                "views": views,
+                "impressions": imps,
+                "publish_date": pub_raw,
+                "pub_dt": pub_dt,
+            })
+
+    # Prioritize post-Aug-27 modern era sorted by CTR & views, with fallback to overall top CTR
+    recent = [r for r in rows if r["pub_dt"] and r["pub_dt"] >= tlab.VIEW_SHIFT_DATE and r["impressions"] >= 10000]
+    pool = recent if len(recent) >= 10 else rows
+    pool.sort(key=lambda x: (x["ctr"] * 1000 + min(x["views"], 50000) * 0.04), reverse=True)
+    selected = pool[:max(6, min(limit, 50))]
+
+    synced = 0
+    downloaded = 0
+    with with_db() as conn:
+        for item in selected:
+            vid = item["video_id"]
+            item_id = f"yt_{vid}"
+            img_path = ""
+            if download_images:
+                p = _download_yt_thumb(vid, WINNERS_DIR)
+                if p:
+                    img_path = str(p)
+                    downloaded += 1
+            else:
+                cand = WINNERS_DIR / f"{vid}.jpg"
+                if cand.exists():
+                    img_path = str(cand)
+
+            existing = conn.execute("SELECT id, pinned, image_path FROM thumb_library WHERE id = ?", (item_id,)).fetchone()
+            if existing:
+                conn.execute(
+                    "UPDATE thumb_library SET title=?, ticker=?, ctr=?, views=?, impressions=?, publish_date=?, "
+                    "image_path=CASE WHEN ?!='' THEN ? ELSE image_path END WHERE id=?",
+                    (item["title"], item["ticker"], item["ctr"], item["views"], item["impressions"],
+                     item["publish_date"], img_path, img_path, item_id),
+                )
+            else:
+                conn.execute(
+                    "INSERT INTO thumb_library (id, kind, title, ticker, video_id, youtube_url, image_path, "
+                    "ctr, views, impressions, publish_date, pinned) VALUES (?, 'mine', ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)",
+                    (item_id, item["title"], item["ticker"], vid, f"https://www.youtube.com/watch?v={vid}",
+                     img_path, item["ctr"], item["views"], item["impressions"], item["publish_date"]),
+                )
+            synced += 1
+        conn.commit()
+
+        winners = rows_to_list(
+            conn.execute(
+                "SELECT * FROM thumb_library WHERE kind = 'mine' "
+                "ORDER BY pinned DESC, ctr DESC, views DESC LIMIT 60"
+            ).fetchall()
+        )
+
+    return {"ok": True, "synced": synced, "downloaded": downloaded, "winners": winners}
+
+
+def _extract_yt_video_id(url: str) -> str:
+    s = (url or "").strip()
+    if re.fullmatch(r"[A-Za-z0-9_-]{11}", s):
+        return s
+    m = re.search(r"(?:v=|youtu\.be/|/shorts/|/embed/)([A-Za-z0-9_-]{11})", s)
+    return m.group(1) if m else ""
+
+
+def _fetch_yt_oembed_title(url: str) -> str:
+    try:
+        oembed = f"https://www.youtube.com/oembed?url={urllib.parse.quote(url, safe='')}&format=json"
+        req = urllib.request.Request(oembed, headers={"User-Agent": "ClipCutter/1.0"})
+        with urllib.request.urlopen(req, timeout=6) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+            return (data.get("title") or "").strip()
+    except Exception:
+        return ""
+
+
+def add_competitor_swipe(
+    youtube_url: str = "",
+    image_bytes: Optional[bytes] = None,
+    filename: str = "",
+    title: str = "",
+    archetype: str = "face_stat",
+    note: str = "",
+) -> Dict[str, Any]:
+    item_id = f"comp_{uuid.uuid4().hex[:10]}"
+    vid = _extract_yt_video_id(youtube_url)
+    img_path = ""
+
+    if image_bytes:
+        ext = Path(filename or "swipe.png").suffix.lower()
+        if ext not in (".png", ".jpg", ".jpeg", ".webp"):
+            ext = ".png"
+        dest = COMPETITORS_DIR / f"{item_id}{ext}"
+        dest.write_bytes(image_bytes)
+        img_path = str(dest)
+    elif vid:
+        p = _download_yt_thumb(vid, COMPETITORS_DIR)
+        if not p:
+            return {"error": f"Could not fetch thumbnail for YouTube video {vid}"}
+        img_path = str(p)
+        if not title:
+            title = _fetch_yt_oembed_title(f"https://www.youtube.com/watch?v={vid}") or f"YouTube {vid}"
+    else:
+        return {"error": "Provide a valid YouTube URL or upload an image."}
+
+    with with_db() as conn:
+        conn.execute(
+            "INSERT INTO thumb_library (id, kind, title, video_id, youtube_url, image_path, archetype, note, pinned) "
+            "VALUES (?, 'competitor', ?, ?, ?, ?, ?, ?, 0)",
+            (item_id, title or "Competitor Reference", vid, youtube_url, img_path, archetype, note),
+        )
+        conn.commit()
+        row = row_to_dict(conn.execute("SELECT * FROM thumb_library WHERE id = ?", (item_id,)).fetchone())
+    return {"ok": True, "item": row}
+
+
+def update_library_item(item_id: str, **fields) -> Dict[str, Any]:
+    allowed = {"pinned", "archetype", "note", "title", "ticker"}
+    upd = {k: v for k, v in fields.items() if k in allowed}
+    if not upd:
+        return {"error": "No valid fields"}
+    with with_db() as conn:
+        cols = ", ".join(f"{k} = ?" for k in upd)
+        conn.execute(f"UPDATE thumb_library SET {cols} WHERE id = ?", list(upd.values()) + [item_id])
+        conn.commit()
+        row = row_to_dict(conn.execute("SELECT * FROM thumb_library WHERE id = ?", (item_id,)).fetchone())
+    if not row:
+        return {"error": "Library item not found"}
+    return {"ok": True, "item": row}
+
+
+def delete_library_item(item_id: str) -> Dict[str, Any]:
+    with with_db() as conn:
+        conn.execute("DELETE FROM thumb_library WHERE id = ?", (item_id,))
+        conn.commit()
+    return {"ok": True}
+
+
+def add_brand_asset(
+    kind: str,
+    label: str,
+    image_bytes: bytes,
+    filename: str = "asset.png",
+    emotion: str = "",
+    direction: str = "right",
+) -> Dict[str, Any]:
+    if kind not in ("headshot", "background", "foreground", "ceo"):
+        return {"error": "Invalid asset kind"}
+    aid = f"{kind[:2]}_{uuid.uuid4().hex[:8]}"
+    ext = Path(filename or "asset.png").suffix.lower()
+    if ext not in (".png", ".jpg", ".jpeg", ".webp"):
+        ext = ".png"
+    target_dir = HEADSHOTS_DIR if kind == "headshot" else (BACKGROUNDS_DIR if kind == "background" else FOREGROUNDS_DIR)
+    dest = target_dir / f"{aid}{ext}"
+    dest.write_bytes(image_bytes)
+    if kind == "headshot":
+        _save_trimmed_headshot(dest, dest)
+
+    with with_db() as conn:
+        conn.execute(
+            "INSERT INTO thumb_assets (id, kind, label, emotion, direction, image_path, meta_json) "
+            "VALUES (?, ?, ?, ?, ?, ?, '{}')",
+            (aid, kind, label.strip() or Path(filename).stem, emotion.strip(), direction.strip() or "right", str(dest)),
+        )
+        conn.commit()
+        row = row_to_dict(conn.execute("SELECT * FROM thumb_assets WHERE id = ?", (aid,)).fetchone())
+    return {"ok": True, "asset": row}
+
+
+def delete_brand_asset(asset_id: str) -> Dict[str, Any]:
+    with with_db() as conn:
+        conn.execute("DELETE FROM thumb_assets WHERE id = ?", (asset_id,))
+        conn.commit()
+    return {"ok": True}
+
+
+# ---------- Active Video Context & Assets (Logo + Upgraded Video Slides) ----------
+
+def get_video_assets(project_id: str) -> Dict[str, Any]:
+    """Pull active Producer card metadata + real ticker logo + upgraded video slide PNGs."""
+    with with_db() as conn:
+        proj = row_to_dict(conn.execute("SELECT * FROM producer_projects WHERE id = ?", (project_id,)).fetchone())
+    if not proj:
+        return {}
+
+    ticker = (proj.get("ticker") or "").strip().upper()
+    title = (proj.get("title") or "").strip()
+    script_text = (proj.get("script_text") or "").strip()
+    pub = _safe_json(proj.get("publish_json"), {})
+
+    # Pick locked/selected title if set in publish_json
+    locked_title = (pub.get("selected_title") or "").strip() or title
+    active_hook = (pub.get("selected_hook") or "").strip()
+
+    # Opening hook = first ~450 chars of script
+    hook_excerpt = re.sub(r"\s+", " ", script_text[:500]).strip()
+    summary_excerpt = re.sub(r"\s+", " ", script_text[:1800]).strip()
+
+    # Fetch real ticker logo cleanly via cc_motion (cached locally!)
+    logo_path = ""
+    if ticker:
+        try:
+            import cc_motion as mot
+            lp = mot.fetch_ticker_logo(ticker)
+            if lp and Path(lp).exists():
+                logo_path = str(lp)
+        except Exception:
+            pass
+        if not logo_path:
+            cand = tlab._neon_dir() / "brand_engine" / "assets" / "logos" / f"{ticker}.png"
+            if cand.exists():
+                logo_path = str(cand)
+
+    # Collect video slides from project folder AND Rough Cut job motion cues
+    slides: List[Dict[str, Any]] = []
+    folder_path = (proj.get("folder_path") or "").strip()
+    if folder_path:
+        png_dir = Path(folder_path) / "04_Visual_Assets" / "PNGs"
+        if png_dir.is_dir():
+            for p in sorted(png_dir.glob("*.png")):
+                if p.name.upper().startswith("CONTACT_SHEET"):
+                    continue
+                slides.append({
+                    "id": f"file_{p.stem}",
+                    "label": p.stem.replace("_", " "),
+                    "source": "folder_png",
+                    "path": str(p),
+                    "url": f"/api/thumb-studio/file?path={urllib.parse.quote(str(p), safe='')}",
+                })
+
+    rc_job_id = (proj.get("roughcut_job_id") or "").strip()
+    if rc_job_id:
+        with with_db() as conn:
+            job = row_to_dict(conn.execute("SELECT motion_json FROM roughcut_jobs WHERE id = ?", (rc_job_id,)).fetchone())
+        if job:
+            mdata = _safe_json(job.get("motion_json"), {})
+            for cue in (mdata.get("cues") or [])[:16]:
+                cid = cue.get("id") or ""
+                if not cid:
+                    continue
+                tpl = cue.get("template") or "slide"
+                lbl = (cue.get("props") or {}).get("title") or (cue.get("props") or {}).get("headline") or tpl
+                slides.append({
+                    "id": f"motion_{cid}",
+                    "label": str(lbl)[:48],
+                    "source": "motion_still",
+                    "job_id": rc_job_id,
+                    "cue_id": cid,
+                    "url": f"/api/roughcut/jobs/{rc_job_id}/motion/still/{cid}?bg=navy",
+                })
+
+    return {
+        "project_id": project_id,
+        "ticker": ticker,
+        "title": locked_title,
+        "active_hook": active_hook,
+        "hook_excerpt": hook_excerpt,
+        "script_summary": summary_excerpt,
+        "folder_path": folder_path,
+        "roughcut_job_id": rc_job_id,
+        "logo_path": logo_path,
+        "logo_url": f"/api/thumb-studio/file?path={urllib.parse.quote(logo_path, safe='')}" if logo_path else "",
+        "slides": slides,
+        "current_thumbnail_path": proj.get("thumbnail_path") or "",
+    }
+
+
+# ---------- Stage A: Anti-Anchored 3-LLM Concept Race ($0 Extra API) ----------
+
+def _build_concept_race_prompt(
+    title: str,
+    ticker: str,
+    hook: str,
+    script_summary: str,
+    style_dna: Dict[str, Any],
+    headshots: List[Dict[str, Any]],
+    golden_winners: List[Dict[str, Any]],
+    competitor_ref: Optional[Dict[str, Any]],
+    contender_angle: str = "",
+) -> str:
+    hs_lines = "\n".join(
+        f"  - id=\"{h['id']}\" | label=\"{h['label']}\" | emotion=\"{h['emotion']}\" | direction=\"{h['direction']}\""
+        for h in headshots
+    ) or "  - id=\"hs_calm_right\" | emotion=\"calm\" | direction=\"right\""
+
+    win_lines = "\n".join(
+        f"  - \"{w['title']}\" ({w['ticker']}, {w['ctr']}% CTR, {w['views']:,} views)"
+        for w in golden_winners[:5]
+    ) or "  - High-contrast dark studio, 2-4 bold words, one proof object, face large on right"
+
+    comp_block = ""
+    if competitor_ref:
+        comp_block = (
+            f"\nCOMPETITOR LAYOUT INSPIRATION (match energy/spatial hierarchy only, NEVER copy branding/face):\n"
+            f"  - Title: {competitor_ref.get('title', '')}\n"
+            f"  - Archetype: {competitor_ref.get('archetype', '')}\n"
+            f"  - Why it works: {competitor_ref.get('note', 'Clean high-contrast split layout')}\n"
+        )
+
+    return f"""You are a top-1% YouTube Finance Thumbnail Creative Director designing concepts for Tevis ("Fundamentals of Investing").
+
+VIDEO BRIEF:
+- Locked Video Title: "{title}"
+- Ticker / Topic: {ticker or 'General Market'}
+- Opening Hook: {hook[:450] or '(not supplied)'}
+- Script Arc / Key Numbers: {script_summary[:1400] or '(not supplied)'}
+
+CHANNEL STYLE DNA (SEMI-LOCKED):
+- Palette preference: {style_dna.get('default_palette', 'royal_navy_gold')} (available palette_ids: royal_navy_gold, micron_tech_blue, sofi_teal, bullish_emerald, crash_crimson, obsidian_minimal)
+- Face position: {style_dna.get('face_position', 'right')} (keeps bottom-right 280x120 YouTube timestamp corner clean!)
+- Max overlay words: {style_dna.get('max_words', 4)} words total across overlay_line1 + overlay_line2
+- Hard rules: {style_dna.get('rules', 'Never repeat title words on thumbnail; max 1 proof object; instant 168px mobile readability.')}
+
+AVAILABLE REAL HEADSHOTS IN TEVIS'S PACK (choose exact headshot_id):
+{hs_lines}
+
+TEVIS'S PINNED GOLDEN WINNERS (CHANNEL CTR BENCHMARKS):
+{win_lines}
+{comp_block}
+CREATIVE DIRECTION FOR THIS CONTENDER:
+{contender_angle or 'Produce 2 genuinely different high-CTR concepts using different archetypes.'}
+
+STRICT ANTI-ANCHORING RULES:
+1. NEVER repeat key words from the video title ("{title}") in overlay_line1/overlay_line2. The title explains the news; the thumbnail delivers the emotional tension, twist, or number that makes them click!
+2. Strictly 2–4 words TOTAL across overlay_line1 + overlay_line2 (e.g. line1="BUY THE", line2="FEAR?" or line1="NOT", line2="DEC 9!").
+3. Each of your 2 concepts MUST use a DIFFERENT archetype from: face_stat, big_stat_hero, filing_zoom, split_versus, ceo_confrontation, chart_shock.
+4. Pick an exact headshot_id from the list above that matches the emotion of the concept.
+5. Output ONLY valid JSON matching the exact schema:
+{{
+  "strategy_note": "1-sentence thumbnail psychology takeaway for this video",
+  "concepts": [
+    {{
+      "concept_title": "Short concept name",
+      "archetype": "face_stat",
+      "palette_id": "royal_navy_gold",
+      "overlay_line1": "1-2 words",
+      "overlay_line2": "1-2 words (verdict box)",
+      "stat_badge": "optional 1 short number/tag e.g. $35B or -54% or empty",
+      "headshot_id": "exact id from list",
+      "headshot_emotion": "skeptical",
+      "proof_idea": "exact single visual proof object (e.g. tilted dark December calendar with red X on 9 and green ? on 17)",
+      "composition_brief": "precise 2-3 sentence foreground/midground/background layout & color lighting spec",
+      "why_click": "1-sentence scroll-stop curiosity tension with the title"
+    }}
+  ]
+}}"""
+
+
+def _check_title_overlap(title: str, overlay_text: str) -> List[str]:
+    stop = {"the", "a", "an", "is", "are", "to", "of", "in", "on", "for", "and", "or", "but", "this", "that", "it", "my", "your", "stock"}
+    t_words = {w.lower() for w in re.findall(r"[a-zA-Z0-9$%]+", title or "") if len(w) > 2 and w.lower() not in stop}
+    o_words = [w for w in re.findall(r"[a-zA-Z0-9$%]+", overlay_text or "") if w.lower() in t_words]
+    return list(dict.fromkeys(o_words))
+
+
+def _normalize_concepts(raw: Dict[str, Any], title: str, headshots: List[Dict[str, Any]], provider: str) -> Dict[str, Any]:
+    valid_hs = {h["id"] for h in headshots}
+    default_hs = headshots[0]["id"] if headshots else "hs_calm_right"
+    valid_arch = {a["id"] for a in THUMB_ARCHETYPES}
+    out = []
+    for idx, c in enumerate((raw.get("concepts") or [])[:3]):
+        if not isinstance(c, dict):
+            continue
+        l1 = (c.get("overlay_line1") or "").strip().upper()
+        l2 = (c.get("overlay_line2") or "").strip().upper()
+        full_ov = f"{l1} {l2}".strip()
+        arch = (c.get("archetype") or "face_stat").strip()
+        if arch not in valid_arch:
+            arch = "face_stat"
+        pal = (c.get("palette_id") or "royal_navy_gold").strip()
+        if pal not in PALETTE_BY_ID:
+            pal = "royal_navy_gold"
+        hs_id = (c.get("headshot_id") or "").strip()
+        if hs_id not in valid_hs:
+            emo = (c.get("headshot_emotion") or "").lower()
+            matched = next((h["id"] for h in headshots if emo and emo in (h.get("emotion") or "").lower()), default_hs)
+            hs_id = matched
+        overlap = _check_title_overlap(title, full_ov)
+        word_cnt = len(full_ov.split())
+        out.append({
+            "id": f"{provider}_{idx}_{uuid.uuid4().hex[:5]}",
+            "provider": provider,
+            "concept_title": (c.get("concept_title") or f"Concept {idx+1}").strip(),
+            "archetype": arch,
+            "palette_id": pal,
+            "overlay_line1": l1,
+            "overlay_line2": l2,
+            "stat_badge": (c.get("stat_badge") or "").strip(),
+            "headshot_id": hs_id,
+            "headshot_emotion": (c.get("headshot_emotion") or "calm").strip(),
+            "proof_idea": (c.get("proof_idea") or "").strip(),
+            "composition_brief": (c.get("composition_brief") or "").strip(),
+            "why_click": (c.get("why_click") or "").strip(),
+            "word_count": word_cnt,
+            "title_overlap_words": overlap,
+        })
+    return {
+        "strategy_note": (raw.get("strategy_note") or "").strip(),
+        "concepts": out,
+    }
+
+
+def start_concept_race(
+    project_id: str = "",
+    title: str = "",
+    ticker: str = "",
+    hook: str = "",
+    script_summary: str = "",
+    competitor_id: str = "",
+    contenders: Optional[List[str]] = None,
+) -> Dict[str, Any]:
+    """Non-blocking prepare -> background 3-LLM concept race (zero WKWebView timeout)."""
+    ensure_seeded_assets()
+    race_id = f"trace_{uuid.uuid4().hex[:10]}"
+    contender_list = contenders or ["gemini", "claude", "openai"]
+
+    with with_db() as conn:
+        headshots = rows_to_list(conn.execute("SELECT * FROM thumb_assets WHERE kind='headshot'").fetchall())
+        golden = rows_to_list(
+            conn.execute("SELECT * FROM thumb_library WHERE kind='mine' AND pinned=1 ORDER BY ctr DESC LIMIT 6").fetchall()
+        )
+        comp_ref = None
+        if competitor_id:
+            comp_ref = row_to_dict(conn.execute("SELECT * FROM thumb_library WHERE id=?", (competitor_id,)).fetchone())
+
+        init_providers = {cid: {"status": "running", "error": "", "model": ""} for cid in contender_list}
+        conn.execute(
+            "INSERT INTO thumb_races (id, project_id, ticker, title, hook, script_summary, status, concepts_json, providers_json) "
+            "VALUES (?, ?, ?, ?, ?, ?, 'running', '{}', ?)",
+            (race_id, project_id, ticker, title, hook, script_summary, json.dumps(init_providers)),
+        )
+        conn.commit()
+
+    style_dna = get_style_dna()
+    angle_hints = {
+        "gemini": "Focus on bold data/number shock & crisp visual proof objects (charts, calendars, filings).",
+        "claude": "Focus on contrarian investor psychology, open curiosity twists, and high-trust institutional restraint.",
+        "openai": "Focus on scroll-stopping kinetic contrast, vivid visual metaphors, and instant mobile feed pop.",
+    }
+
+    def _run_one(cid: str) -> Tuple[str, Dict[str, Any], Dict[str, Any]]:
+        cfg = load_config()
+        keys = tlab._get_provider_keys(cfg)
+        prompt = _build_concept_race_prompt(
+            title=title, ticker=ticker, hook=hook, script_summary=script_summary,
+            style_dna=style_dna, headshots=headshots, golden_winners=golden,
+            competitor_ref=comp_ref, contender_angle=angle_hints.get(cid, ""),
+        )
+        try:
+            if cid == "gemini":
+                if keys.get("gemini"):
+                    raw, model = tlab._call_gemini_json(prompt, keys["gemini"], cfg.get("title_lab_gemini_model") or "gemini-3.5-flash")
+                else:
+                    agy = tlab._find_cli_bin("agy", [cfg.get("agy_bin") or ""])
+                    if not agy:
+                        raise RuntimeError("No Gemini API key or agy CLI configured")
+                    raw, model = tlab._call_agy_json(prompt, CONCEPT_RACE_SCHEMA, agy)
+            elif cid == "claude":
+                if keys.get("anthropic"):
+                    raw, model = tlab._call_anthropic_api_json(prompt, keys["anthropic"], cfg.get("title_lab_claude_model") or "claude-sonnet-4-5")
+                else:
+                    cbin = tlab._find_cli_bin("claude")
+                    if not cbin:
+                        raise RuntimeError("Claude CLI not found and no Anthropic API key set")
+                    raw, model = tlab._call_claude_cli_json(prompt, CONCEPT_RACE_SCHEMA, cbin)
+            elif cid == "openai":
+                if keys.get("openai"):
+                    raw, model = tlab._call_openai_api_json(prompt, keys["openai"], cfg.get("title_lab_openai_model") or "gpt-4.1")
+                else:
+                    obin = tlab._find_cli_bin("codex")
+                    if not obin:
+                        raise RuntimeError("Codex CLI not found and no OpenAI API key set")
+                    raw, model = tlab._call_codex_cli_json(prompt, obin)
+            else:
+                raise RuntimeError(f"Unknown contender {cid}")
+
+            norm = _normalize_concepts(raw or {}, title, headshots, cid)
+            return cid, {"status": "done", "model": model, "error": ""}, norm
+        except Exception as e:
+            return cid, {"status": "error", "model": "", "error": str(e)[:240]}, {"strategy_note": "", "concepts": []}
+
+    def _worker():
+        providers_state = dict(init_providers)
+        concepts_by_provider: Dict[str, Any] = {}
+        try:
+            with ThreadPoolExecutor(max_workers=3) as ex:
+                futs = [ex.submit(_run_one, cid) for cid in contender_list]
+                for f in futs:
+                    cid, pstate, norm = f.result()
+                    providers_state[cid] = pstate
+                    concepts_by_provider[cid] = norm
+                    with with_db() as conn:
+                        conn.execute(
+                            "UPDATE thumb_races SET concepts_json=?, providers_json=?, updated_at=CURRENT_TIMESTAMP WHERE id=?",
+                            (json.dumps(concepts_by_provider), json.dumps(providers_state), race_id),
+                        )
+                        conn.commit()
+            any_ok = any(p.get("status") == "done" for p in providers_state.values())
+            final_status = "done" if any_ok else "error"
+            err = "" if any_ok else "All contenders failed — check Settings -> Linked LLMs"
+            with with_db() as conn:
+                conn.execute(
+                    "UPDATE thumb_races SET status=?, error_text=?, updated_at=CURRENT_TIMESTAMP WHERE id=?",
+                    (final_status, err, race_id),
+                )
+                conn.commit()
+        except Exception as e:
+            log(f"thumb_race {race_id} failed: {e}")
+            with with_db() as conn:
+                conn.execute(
+                    "UPDATE thumb_races SET status='error', error_text=?, updated_at=CURRENT_TIMESTAMP WHERE id=?",
+                    (str(e)[:240], race_id),
+                )
+                conn.commit()
+
+    threading.Thread(target=_worker, daemon=True).start()
+    return get_concept_race(race_id)
+
+
+def get_concept_race(race_id: str) -> Dict[str, Any]:
+    with with_db() as conn:
+        row = row_to_dict(conn.execute("SELECT * FROM thumb_races WHERE id=?", (race_id,)).fetchone())
+    if not row:
+        return {"error": "Concept race not found"}
+    row["concepts"] = _safe_json(row.get("concepts_json"), {})
+    row["providers"] = _safe_json(row.get("providers_json"), {})
+    return row
+
+
+# ---------- Clean-Plate Pixel-Locked Headshot Compositor (Our Micron Breakthrough!) ----------
+
+def composite_clean_plate_with_headshot(
+    clean_plate_path: Path,
+    headshot_path: Path,
+    out_path: Path,
+    placement: Optional[Dict[str, Any]] = None,
+    palette_id: str = "royal_navy_gold",
+) -> Path:
+    """Composite Tevis's exact untouched transparent PNG headshot pixel-for-pixel onto a 1280x720 clean plate."""
+    W, H = 1280, 720
+    bg = Image.open(clean_plate_path).convert("RGBA")
+    if bg.size != (W, H):
+        # Center-crop to 16:9 then resize cleanly
+        bw, bh = bg.size
+        target_ratio = W / H
+        cur_ratio = bw / bh
+        if cur_ratio > target_ratio:
+            nw = int(bh * target_ratio)
+            left = (bw - nw) // 2
+            bg = bg.crop((left, 0, left + nw, bh))
+        elif cur_ratio < target_ratio:
+            nh = int(bw / target_ratio)
+            top = (bh - nh) // 2
+            bg = bg.crop((0, top, bw, top + nh))
+        bg = bg.resize((W, H), Image.LANCZOS)
+
+    fg = Image.open(headshot_path).convert("RGBA")
+    a_chan = fg.split()[3].point(lambda p: 255 if p > 15 else 0)
+    bbox = a_chan.getbbox()
+    if bbox:
+        fg = fg.crop(bbox)
+
+    place = placement or {}
+    if place.get("flipX"):
+        fg = fg.transpose(Image.FLIP_LEFT_RIGHT)
+
+    fw, fh = fg.size
+    h_pct = float(place.get("h", 90)) / 100.0
+    h_pct = max(0.45, min(1.08, h_pct))
+    target_h = int(H * h_pct)
+    target_w = max(1, int(fw * (target_h / fh)))
+    fg_resized = fg.resize((target_w, target_h), Image.LANCZOS)
+
+    # Default right-aligned cleanly clearing bottom-left text & covering timestamp corner
+    if "x" in place and place["x"] is not None:
+        # Align center of headshot to the dragged box center X
+        box_x = float(place["x"]) / 100.0 * W
+        box_w = float(place.get("w", 40)) / 100.0 * W
+        x = int(box_x + (box_w - target_w) / 2.0)
+    else:
+        x = W - target_w + int(W * 0.05)
+
+    if "y" in place and place["y"] is not None:
+        y = int(float(place["y"]) / 100.0 * H)
+        # Snap near bottom if within 5% of bottom so blazer never floats mid-air
+        if abs((y + target_h) - H) < H * 0.08:
+            y = H - target_h
+    else:
+        y = H - target_h
+
+    pal = PALETTE_BY_ID.get(palette_id, BRAND_PALETTES[0])
+    rim_rgb = tuple(pal.get("rim_rgb") or (120, 175, 255))
+
+    alpha = fg_resized.split()[3]
+
+    # Subtle ambient separation halo matched to scene palette (zero harsh neon!)
+    rim = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    rim_mask = Image.new("L", (W, H), 0)
+    rim_mask.paste(alpha, (x, y - 3))
+    rim_mask = rim_mask.filter(ImageFilter.GaussianBlur(radius=14))
+    rim.paste(Image.new("RGBA", (W, H), (*rim_rgb, 62)), (0, 0), rim_mask)
+
+    # Natural studio drop shadow
+    shadow = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    shadow_mask = Image.new("L", (W, H), 0)
+    shadow_mask.paste(alpha, (x - 14, y + 8))
+    shadow_mask = shadow_mask.filter(ImageFilter.GaussianBlur(radius=20))
+    shadow.paste(Image.new("RGBA", (W, H), (2, 6, 14, 175)), (0, 0), shadow_mask)
+
+    fg_layer = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    fg_layer.paste(fg_resized, (x, y))
+
+    comp = Image.alpha_composite(bg, rim)
+    comp = Image.alpha_composite(comp, shadow)
+    comp = Image.alpha_composite(comp, fg_layer).convert("RGB")
+    comp.save(out_path, "PNG")
+    return out_path
+
+
+def _normalize_to_1280x720(img_bytes: bytes, out_path: Path) -> Path:
+    im = Image.open(io.BytesIO(img_bytes)).convert("RGB")
+    W, H = 1280, 720
+    if im.size != (W, H):
+        bw, bh = im.size
+        target_ratio = W / H
+        cur_ratio = bw / bh
+        if cur_ratio > target_ratio:
+            nw = int(bh * target_ratio)
+            left = (bw - nw) // 2
+            im = im.crop((left, 0, left + nw, bh))
+        elif cur_ratio < target_ratio:
+            nh = int(bw / target_ratio)
+            top = (bh - nh) // 2
+            im = im.crop((0, top, bw, top + nh))
+        im = im.resize((W, H), Image.LANCZOS)
+    im.save(out_path, "PNG")
+    return out_path
+
+
+# ---------- Multimodal Image Engines (Gemini Image Gen + OpenAI gpt-image-1) ----------
+
+def _call_gemini_image_gen(prompt: str, ref_images: List[Tuple[str, Path]], api_key: str) -> bytes:
+    """Call Gemini multimodal image generation REST API with inline reference images."""
+    parts: List[Dict[str, Any]] = []
+    for label, p in ref_images:
+        if not p or not p.exists():
+            continue
+        mime, _ = mimetypes.guess_type(str(p))
+        mime = mime or "image/png"
+        b64 = base64.b64encode(p.read_bytes()).decode("ascii")
+        parts.append({"text": f"[Reference Image: {label}]"})
+        parts.append({"inlineData": {"mimeType": mime, "data": b64}})
+    parts.append({"text": prompt})
+
+    body = {
+        "contents": [{"role": "user", "parts": parts}],
+        "generationConfig": {
+            "responseModalities": ["IMAGE", "TEXT"],
+        },
+    }
+    payload = json.dumps(body).encode("utf-8")
+
+    models = [
+        "gemini-2.5-flash-image",
+        "gemini-2.5-flash-image-preview",
+        "gemini-2.0-flash-exp-image-generation",
+    ]
+    last_err = "Gemini image generation failed"
+    for model in models:
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={urllib.parse.quote(api_key)}"
+        req = urllib.request.Request(url, data=payload, headers={"Content-Type": "application/json"}, method="POST")
+        try:
+            with urllib.request.urlopen(req, timeout=110) as resp:
+                data = json.loads(resp.read().decode("utf-8"))
+            for cand in data.get("candidates") or []:
+                for part in (cand.get("content") or {}).get("parts") or []:
+                    inline = part.get("inlineData") or part.get("inline_data")
+                    if inline and inline.get("data"):
+                        return base64.b64decode(inline["data"])
+            last_err = f"{model} returned no image data"
+        except urllib.error.HTTPError as e:
+            err_txt = e.read().decode("utf-8", errors="ignore")[:300]
+            last_err = f"{model} HTTP {e.code}: {err_txt}"
+            if e.code in (400, 404):
+                continue
+            raise RuntimeError(last_err)
+        except Exception as e:
+            last_err = f"{model}: {e}"
+            continue
+    raise RuntimeError(last_err)
+
+
+def _call_openai_gpt_image(prompt: str, ref_images: List[Tuple[str, Path]], api_key: str) -> bytes:
+    """Call OpenAI gpt-image-1 (/v1/images/edits when ref images exist, else /v1/images/generations)."""
+    valid_refs = [(lbl, p) for lbl, p in ref_images if p and p.exists()]
+    if not valid_refs:
+        body = json.dumps({
+            "model": "gpt-image-1",
+            "prompt": prompt,
+            "size": "1536x1024",
+            "quality": "high",
+        }).encode("utf-8")
+        req = urllib.request.Request(
+            "https://api.openai.com/v1/images/generations",
+            data=body,
+            headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
+            method="POST",
+        )
+        with urllib.request.urlopen(req, timeout=120) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+        b64 = (data.get("data") or [{}])[0].get("b64_json")
+        if not b64:
+            raise RuntimeError("OpenAI gpt-image-1 returned no b64_json")
+        return base64.b64decode(b64)
+
+    # Multipart/form-data for /v1/images/edits with multiple reference PNGs
+    boundary = f"----ClipCutterBoundary{uuid.uuid4().hex[:12]}"
+    chunks: List[bytes] = []
+
+    def add_field(name: str, val: str) -> None:
+        chunks.append(f"--{boundary}\r\n".encode())
+        chunks.append(f'Content-Disposition: form-data; name="{name}"\r\n\r\n{val}\r\n'.encode("utf-8"))
+
+    add_field("model", "gpt-image-1")
+    add_field("prompt", prompt)
+    add_field("size", "1536x1024")
+    add_field("quality", "high")
+
+    for idx, (_lbl, p) in enumerate(valid_refs[:5]):
+        # Normalize to PNG bytes so OpenAI edits always accepts cleanly
+        im = Image.open(p).convert("RGBA")
+        buf = io.BytesIO()
+        im.save(buf, "PNG")
+        chunks.append(f"--{boundary}\r\n".encode())
+        chunks.append(
+            f'Content-Disposition: form-data; name="image[]"; filename="ref_{idx}.png"\r\n'
+            f'Content-Type: image/png\r\n\r\n'.encode("utf-8")
+        )
+        chunks.append(buf.getvalue())
+        chunks.append(b"\r\n")
+
+    chunks.append(f"--{boundary}--\r\n".encode())
+    body_bytes = b"".join(chunks)
+
+    req = urllib.request.Request(
+        "https://api.openai.com/v1/images/edits",
+        data=body_bytes,
+        headers={
+            "Authorization": f"Bearer {api_key}",
+            "Content-Type": f"multipart/form-data; boundary={boundary}",
+        },
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=130) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+    except urllib.error.HTTPError as e:
+        raise RuntimeError(f"OpenAI gpt-image-1 HTTP {e.code}: {e.read().decode('utf-8', errors='ignore')[:300]}")
+    b64 = (data.get("data") or [{}])[0].get("b64_json")
+    if not b64:
+        raise RuntimeError("OpenAI gpt-image-1 edits returned no image")
+    return base64.b64decode(b64)
+
+
+# ---------- Stage B & C: Render + Refine Jobs ----------
+
+def _build_render_prompt(
+    overlay_line1: str,
+    overlay_line2: str,
+    stat_badge: str,
+    palette_id: str,
+    archetype: str,
+    proof_idea: str,
+    composition_brief: str,
+    face_mode: str,
+    has_rough_comp: bool,
+    style_dna: Dict[str, Any],
+    tweak_note: str = "",
+) -> str:
+    pal = PALETTE_BY_ID.get(palette_id, BRAND_PALETTES[0])
+    lines_txt = " / ".join(x for x in (overlay_line1, overlay_line2) if x).strip()
+
+    if face_mode == "clean_plate_lock":
+        host_rule = (
+            "CRITICAL HOST ZONE RULE: Leave the RIGHT ~42% of the frame COMPLETELY EMPTY of any person or face! "
+            "Continue the rich atmospheric dark studio background cleanly across the right side (with a subtle soft spotlight glow) "
+            "so Tevis's real untouched studio headshot PNG can be composited pixel-for-pixel on top locally. "
+            "Do NOT draw any face, head, or silhouette!"
+        )
+    else:
+        host_rule = (
+            "HOST LIKENESS RULE: Place the exact man from the Host Headshot reference image LARGE on the right side "
+            "(~90% frame height, eyes in upper third, dark shoulder naturally covering the bottom-right YouTube duration corner). "
+            "Preserve his exact face, hair, stubble, expression, and clothes. Bright clean front studio lighting, ZERO neon red halo."
+        )
+
+    rough_rule = (
+        "ROUGH COMPOSITION LOCK: Match the exact spatial layout, element sizing, and left/right hierarchy of the "
+        "Rough Composition reference image — elevate it from a rough mockup into a $200 pro Photoshop YouTube thumbnail "
+        "with cinematic lighting, rich 3D shadows, sharp typography, and crisp depth."
+        if has_rough_comp
+        else f"ARCHETYPE LAYOUT: {archetype}."
+    )
+
+    tweak_block = f"\nSPECIFIC REVISION REQUEST (change ONLY what is requested, keep everything else locked):\n{tweak_note}\n" if tweak_note else ""
+
+    return f"""Create ONE ultra-crisp 16:9 YouTube finance thumbnail (1280x720).
+
+{rough_rule}
+
+{host_rule}
+
+TYPOGRAPHY & OVERLAY TEXT (render ONLY these exact words, spelled perfectly):
+- Main Headline: "{lines_txt or 'WATCH THIS'}"
+  - Line 1 ("{overlay_line1}"): Bold heavy uppercase white with deep 3D cast drop shadow.
+  - Line 2 ("{overlay_line2}"): Bold heavy uppercase inside a sharp-cornered slightly slanted high-contrast gradient verdict bar ({pal['verdict_box']} for warning/urgency or {pal['verdict_bull']} for bullish) with crisp 3D shadow.
+  - {f'Hero Stat / Pill: "{stat_badge}" rendered bold, glowing, and legible at phone size.' if stat_badge else 'No extra tiny numbers.'}
+- Style DNA Typography: {style_dna.get('typography', 'Ultra-bold wide geometric sans-serif, crisp 3D cast shadows, zero rounded web-app pills.')}
+
+PALETTE & ATMOSPHERE:
+- Palette: {pal['name']} ({pal['mood']}) — deep base {pal['bg_deep']}, rich center glow {pal['bg_center']}, highlight accent {pal['accent']}.
+- Proof Object / Visual Focus: {proof_idea or composition_brief or 'Clean high-contrast financial visual focus matching the rough composition.'}
+- Additional Direction: {composition_brief}
+{tweak_block}
+HARD RULES:
+- Zero YouTube UI elements, zero borders, zero watermarks, zero gibberish text.
+- Keep bottom-right 280x120 corner completely free of text or key details (YouTube duration badge sits there).
+- Must pop unmistakably at 168px mobile feed width."""
+
+
+def _save_b64_data_url(data_url: str, out_path: Path) -> Optional[Path]:
+    if not data_url:
+        return None
+    if "," in data_url:
+        data_url = data_url.split(",", 1)[1]
+    try:
+        raw = base64.b64decode(data_url)
+        out_path.write_bytes(raw)
+        return out_path
+    except Exception:
+        return None
+
+
+def start_render_job(payload: Dict[str, Any]) -> Dict[str, Any]:
+    """Start async image generation (or refinement) on Gemini or OpenAI gpt-image-1."""
+    ensure_seeded_assets()
+    gen_id = f"tgen_{uuid.uuid4().hex[:10]}"
+    project_id = (payload.get("project_id") or "").strip()
+    parent_id = (payload.get("parent_id") or "").strip()
+    source_mode = (payload.get("source_mode") or "composer").strip()
+    engine = (payload.get("engine") or "gemini").strip()
+    face_mode = (payload.get("face_mode") or "clean_plate_lock").strip()
+    palette_id = (payload.get("palette_id") or "royal_navy_gold").strip()
+    archetype = (payload.get("archetype") or "face_stat").strip()
+    overlay_line1 = (payload.get("overlay_line1") or "").strip()
+    overlay_line2 = (payload.get("overlay_line2") or "").strip()
+    stat_badge = (payload.get("stat_badge") or "").strip()
+    proof_idea = (payload.get("proof_idea") or "").strip()
+    composition_brief = (payload.get("composition_brief") or "").strip()
+    tweak_note = (payload.get("tweak_note") or "").strip()
+    headshot_id = (payload.get("headshot_id") or "").strip()
+    headshot_placement = payload.get("headshot_placement") or {}
+    foreground_path_str = (payload.get("foreground_path") or "").strip()
+    logo_path_str = (payload.get("logo_path") or "").strip()
+    competitor_id = (payload.get("competitor_id") or "").strip()
+    rough_comp_b64 = payload.get("rough_comp_b64") or ""
+
+    version = 1
+    parent_row = None
+    if parent_id:
+        with with_db() as conn:
+            parent_row = row_to_dict(conn.execute("SELECT * FROM thumb_generations WHERE id=?", (parent_id,)).fetchone())
+        if parent_row:
+            version = int(parent_row.get("version") or 1) + 1
+            project_id = project_id or parent_row.get("project_id") or ""
+            headshot_id = headshot_id or parent_row.get("headshot_id") or ""
+            palette_id = palette_id or parent_row.get("palette_id") or "royal_navy_gold"
+            archetype = archetype or parent_row.get("archetype") or "face_stat"
+            if not overlay_line1 and not overlay_line2:
+                parts = (parent_row.get("overlay_text") or "").split(" / ")
+                overlay_line1 = parts[0] if parts else ""
+                overlay_line2 = parts[1] if len(parts) > 1 else ""
+
+    rough_path: Optional[Path] = None
+    if rough_comp_b64:
+        rough_path = _save_b64_data_url(rough_comp_b64, GENERATIONS_DIR / f"{gen_id}_rough.png")
+
+    overlay_text = " / ".join(x for x in (overlay_line1, overlay_line2) if x).strip()
+    style_dna = get_style_dna()
+    prompt = _build_render_prompt(
+        overlay_line1=overlay_line1,
+        overlay_line2=overlay_line2,
+        stat_badge=stat_badge,
+        palette_id=palette_id,
+        archetype=archetype,
+        proof_idea=proof_idea,
+        composition_brief=composition_brief,
+        face_mode=face_mode,
+        has_rough_comp=bool(rough_path),
+        style_dna=style_dna,
+        tweak_note=tweak_note,
+    )
+
+    with with_db() as conn:
+        conn.execute(
+            "INSERT INTO thumb_generations (id, project_id, parent_id, version, source_mode, engine, face_mode, "
+            "prompt, tweak_note, overlay_text, archetype, palette_id, rough_comp_path, headshot_id, status) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'rendering')",
+            (gen_id, project_id, parent_id, version, source_mode, engine, face_mode,
+             prompt, tweak_note, overlay_text, archetype, palette_id, str(rough_path or ""), headshot_id),
+        )
+        conn.commit()
+
+    def _worker():
+        try:
+            cfg = load_config()
+            keys = tlab._get_provider_keys(cfg)
+
+            with with_db() as conn:
+                hs_row = (
+                    row_to_dict(conn.execute("SELECT * FROM thumb_assets WHERE id=?", (headshot_id,)).fetchone())
+                    if headshot_id else None
+                )
+                if not hs_row:
+                    hs_row = row_to_dict(conn.execute("SELECT * FROM thumb_assets WHERE kind='headshot' LIMIT 1").fetchone())
+                golden = rows_to_list(
+                    conn.execute("SELECT * FROM thumb_library WHERE kind='mine' AND pinned=1 ORDER BY ctr DESC LIMIT 2").fetchall()
+                )
+                comp_row = (
+                    row_to_dict(conn.execute("SELECT * FROM thumb_library WHERE id=?", (competitor_id,)).fetchone())
+                    if competitor_id else None
+                )
+
+            hs_path = Path(hs_row["image_path"]) if hs_row and hs_row.get("image_path") else None
+
+            # Assemble multimodal references
+            refs: List[Tuple[str, Path]] = []
+            if parent_row:
+                # For refinement, always edit the previous clean plate (if clean_plate_lock) so face NEVER degrades!
+                prev_src = (
+                    parent_row.get("clean_plate_path")
+                    if (face_mode == "clean_plate_lock" and parent_row.get("clean_plate_path"))
+                    else parent_row.get("image_path")
+                )
+                if prev_src and Path(prev_src).exists():
+                    refs.append(("Previous Version to Refine (preserve untouched areas)", Path(prev_src)))
+            elif rough_path and rough_path.exists():
+                refs.append(("Rough Composition Layout (follow this exact spatial placement)", rough_path))
+
+            if face_mode == "full_ai" and hs_path and hs_path.exists():
+                refs.append(("Host Headshot (preserve exact likeness & clothes)", hs_path))
+            if logo_path_str and Path(logo_path_str).exists():
+                refs.append(("Company Ticker Logo", Path(logo_path_str)))
+            if foreground_path_str and Path(foreground_path_str).exists():
+                refs.append(("Foreground Slide / Proof Ingredient", Path(foreground_path_str)))
+            for g in golden[:2]:
+                if g.get("image_path") and Path(g["image_path"]).exists():
+                    refs.append((f"Channel Golden Style Winner ({g.get('ctr', '')}% CTR)", Path(g["image_path"])))
+            if comp_row and comp_row.get("image_path") and Path(comp_row["image_path"]).exists():
+                refs.append(("Competitor Layout Inspiration (composition energy only)", Path(comp_row["image_path"])))
+
+            # Fast local-only re-composite shortcut: user just swapped headshot/placement on an existing clean plate!
+            if engine == "local_recomposite" and parent_row and parent_row.get("clean_plate_path") and Path(parent_row["clean_plate_path"]).exists():
+                clean_plate_out = Path(parent_row["clean_plate_path"])
+                final_out = GENERATIONS_DIR / f"{gen_id}.png"
+                if hs_path and hs_path.exists():
+                    composite_clean_plate_with_headshot(clean_plate_out, hs_path, final_out, headshot_placement, palette_id)
+                else:
+                    shutil.copy2(clean_plate_out, final_out)
+            else:
+                if engine == "openai":
+                    api_key = keys.get("openai") or ""
+                    if not api_key.startswith("sk-"):
+                        raise RuntimeError("No OpenAI API key set — add sk-... in Settings or use the 1-click ChatGPT Bridge button.")
+                    raw_bytes = _call_openai_gpt_image(prompt, refs, api_key)
+                else:
+                    api_key = keys.get("gemini") or ""
+                    if not api_key:
+                        raise RuntimeError("No Gemini API key configured in Settings -> Linked LLMs.")
+                    raw_bytes = _call_gemini_image_gen(prompt, refs, api_key)
+
+                if face_mode == "clean_plate_lock":
+                    clean_plate_out = GENERATIONS_DIR / f"{gen_id}_clean_plate.png"
+                    _normalize_to_1280x720(raw_bytes, clean_plate_out)
+                    final_out = GENERATIONS_DIR / f"{gen_id}.png"
+                    if hs_path and hs_path.exists():
+                        composite_clean_plate_with_headshot(clean_plate_out, hs_path, final_out, headshot_placement, palette_id)
+                    else:
+                        shutil.copy2(clean_plate_out, final_out)
+                else:
+                    clean_plate_out = None
+                    final_out = GENERATIONS_DIR / f"{gen_id}.png"
+                    _normalize_to_1280x720(raw_bytes, final_out)
+
+            with with_db() as conn:
+                conn.execute(
+                    "UPDATE thumb_generations SET image_path=?, clean_plate_path=?, status='done', error_text='' WHERE id=?",
+                    (str(final_out), str(clean_plate_out or ""), gen_id),
+                )
+                conn.commit()
+        except Exception as e:
+            log(f"thumb_gen {gen_id} failed: {e}")
+            with with_db() as conn:
+                conn.execute(
+                    "UPDATE thumb_generations SET status='error', error_text=? WHERE id=?",
+                    (str(e)[:320], gen_id),
+                )
+                conn.commit()
+
+    threading.Thread(target=_worker, daemon=True).start()
+    return get_generation(gen_id)
+
+
+def get_generation(gen_id: str) -> Dict[str, Any]:
+    with with_db() as conn:
+        row = row_to_dict(conn.execute("SELECT * FROM thumb_generations WHERE id=?", (gen_id,)).fetchone())
+    if not row:
+        return {"error": "Generation not found"}
+    row["audit"] = _safe_json(row.get("audit_json"), {})
+    return row
+
+
+def upload_external_generation(
+    image_bytes: bytes,
+    filename: str = "chatgpt_thumb.png",
+    project_id: str = "",
+    overlay_text: str = "",
+    archetype: str = "",
+    palette_id: str = "royal_navy_gold",
+    engine: str = "chatgpt_bridge",
+) -> Dict[str, Any]:
+    """Import a thumbnail rendered externally (e.g., from ChatGPT.app or Canva) straight into the filmstrip."""
+    gen_id = f"tgen_{uuid.uuid4().hex[:10]}"
+    out_path = GENERATIONS_DIR / f"{gen_id}.png"
+    _normalize_to_1280x720(image_bytes, out_path)
+    with with_db() as conn:
+        conn.execute(
+            "INSERT INTO thumb_generations (id, project_id, version, source_mode, engine, face_mode, "
+            "overlay_text, archetype, palette_id, image_path, status) "
+            "VALUES (?, ?, 1, 'upload', ?, 'full_ai', ?, ?, ?, ?, 'done')",
+            (gen_id, project_id, engine, overlay_text, archetype, palette_id, str(out_path)),
+        )
+        conn.commit()
+    return get_generation(gen_id)
+
+
+def stage_chatgpt_bridge(payload: Dict[str, Any], reveal: bool = True) -> Dict[str, Any]:
+    """Stage rough comp + headshot + logo + golden winners + exact prompt into a clean Finder folder for ChatGPT.app."""
+    ensure_seeded_assets()
+    slug = re.sub(r"[^A-Za-z0-9_-]+", "_", (payload.get("ticker") or "thumb").strip())[:24]
+    folder = BRIDGES_DIR / f"{datetime.now().strftime('%Y%m%d_%H%M%S')}_{slug}"
+    folder.mkdir(parents=True, exist_ok=True)
+
+    staged: List[str] = []
+    if payload.get("rough_comp_b64"):
+        p = _save_b64_data_url(payload["rough_comp_b64"], folder / "01_Rough_Composition.png")
+        if p:
+            staged.append(str(p))
+
+    hs_id = (payload.get("headshot_id") or "").strip()
+    with with_db() as conn:
+        hs_row = row_to_dict(conn.execute("SELECT * FROM thumb_assets WHERE id=?", (hs_id,)).fetchone()) if hs_id else None
+        golden = rows_to_list(conn.execute("SELECT * FROM thumb_library WHERE kind='mine' AND pinned=1 ORDER BY ctr DESC LIMIT 2").fetchall())
+
+    if hs_row and hs_row.get("image_path") and Path(hs_row["image_path"]).exists():
+        dst = folder / f"02_Headshot{Path(hs_row['image_path']).suffix}"
+        shutil.copy2(hs_row["image_path"], dst)
+        staged.append(str(dst))
+
+    for label, key in [("03_Logo", "logo_path"), ("04_Foreground", "foreground_path")]:
+        sp = (payload.get(key) or "").strip()
+        if sp and Path(sp).exists():
+            dst = folder / f"{label}{Path(sp).suffix}"
+            shutil.copy2(sp, dst)
+            staged.append(str(dst))
+
+    for i, g in enumerate(golden, start=1):
+        if g.get("image_path") and Path(g["image_path"]).exists():
+            dst = folder / f"05_Golden_Style_{i}.jpg"
+            shutil.copy2(g["image_path"], dst)
+            staged.append(str(dst))
+
+    prompt = _build_render_prompt(
+        overlay_line1=(payload.get("overlay_line1") or "").strip(),
+        overlay_line2=(payload.get("overlay_line2") or "").strip(),
+        stat_badge=(payload.get("stat_badge") or "").strip(),
+        palette_id=(payload.get("palette_id") or "royal_navy_gold").strip(),
+        archetype=(payload.get("archetype") or "face_stat").strip(),
+        proof_idea=(payload.get("proof_idea") or "").strip(),
+        composition_brief=(payload.get("composition_brief") or "").strip(),
+        face_mode=(payload.get("face_mode") or "full_ai").strip(),
+        has_rough_comp=bool(payload.get("rough_comp_b64")),
+        style_dna=get_style_dna(),
+        tweak_note=(payload.get("tweak_note") or "").strip(),
+    )
+    (folder / "PROMPT.txt").write_text(prompt, encoding="utf-8")
+
+    try:
+        subprocess.run(["pbcopy"], input=prompt.encode("utf-8"), check=False)
+    except Exception:
+        pass
+    if reveal:
+        try:
+            subprocess.run(["open", str(folder)], check=False)
+        except Exception:
+            pass
+
+    return {"ok": True, "folder": str(folder), "staged_files": staged, "prompt": prompt}
+
+
+# ---------- Vision CTR Audit + Producer Apply + Test & Compare Export ----------
+
+def run_vision_ctr_audit(gen_id: str, title: str = "") -> Dict[str, Any]:
+    """Run Gemini Vision CTR Audit on any generated thumbnail."""
+    row = get_generation(gen_id)
+    if row.get("error"):
+        return row
+    img_str = row.get("image_path") or ""
+    img_path = Path(img_str) if img_str else None
+    if not img_path or not img_path.is_file():
+        return {"error": "Generated image not found"}
+
+    cfg = load_config()
+    keys = tlab._get_provider_keys(cfg)
+    api_key = keys.get("gemini") or ""
+    if not api_key:
+        return {"error": "Gemini API key required for Vision CTR Audit"}
+
+    b64 = base64.b64encode(img_path.read_bytes()).decode("ascii")
+    audit_prompt = f"""Audit this YouTube finance thumbnail for click-through rate (CTR) paired with the video title:
+Title: "{title or '(not provided)'}"
+
+Score each dimension 1–10 (be honest and strict — top-1% thumbnails score 8.5+):
+1. mobile_legibility: Can you read every word and recognize the focal object instantly at 168px phone width? Is bottom-right timestamp corner clear?
+2. title_synergy: Does the thumbnail ADD new tension/proof instead of repeating the title words?
+3. visual_hierarchy: Clean dark/light contrast, clear face/subject separation, max 1 proof object, zero clutter?
+4. emotional_hook: Does it trigger immediate investor curiosity, stakes, or surprise?
+
+Return ONLY valid JSON:
+{{
+  "overall_score": 8.4,
+  "verdict": "Short 4-6 word verdict",
+  "scores": {{
+    "mobile_legibility": 8,
+    "title_synergy": 9,
+    "visual_hierarchy": 8,
+    "emotional_hook": 8
+  }},
+  "title_synergy_note": "1-2 sentence honest critique of how title and thumbnail split the job",
+  "suggested_text_swap": "Optional punchier 2-3 word alternative if helpful",
+  "fixes": [
+    {{"fix": "Concrete visual tweak", "why": "Why it lifts CTR"}}
+  ]
+}}"""
+
+    body = {
+        "contents": [{
+            "role": "user",
+            "parts": [
+                {"inlineData": {"mimeType": "image/png", "data": b64}},
+                {"text": audit_prompt},
+            ],
+        }],
+        "generationConfig": {"responseMimeType": "application/json", "temperature": 0.25},
+    }
+    model = cfg.get("title_lab_gemini_model") or "gemini-2.5-flash"
+    # Fall back cleanly if model alias isn't vision-compatible
+    for m in (model, "gemini-2.5-flash", "gemini-2.0-flash"):
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{m}:generateContent?key={urllib.parse.quote(api_key)}"
+        req = urllib.request.Request(url, data=json.dumps(body).encode("utf-8"), headers={"Content-Type": "application/json"}, method="POST")
+        try:
+            with urllib.request.urlopen(req, timeout=45) as resp:
+                data = json.loads(resp.read().decode("utf-8"))
+            txt = ""
+            for cand in data.get("candidates") or []:
+                for part in (cand.get("content") or {}).get("parts") or []:
+                    if part.get("text"):
+                        txt += part["text"]
+            parsed = tlab._extract_json_obj(txt)
+            if parsed:
+                parsed["audited_title"] = title
+                with with_db() as conn:
+                    conn.execute("UPDATE thumb_generations SET audit_json=? WHERE id=?", (json.dumps(parsed), gen_id))
+                    conn.commit()
+                return {"ok": True, "audit": parsed, "generation": get_generation(gen_id)}
+        except Exception:
+            continue
+    return {"error": "Vision CTR audit failed — check Gemini API key"}
+
+
+def toggle_star_generation(gen_id: str, starred: bool) -> Dict[str, Any]:
+    with with_db() as conn:
+        conn.execute("UPDATE thumb_generations SET starred=? WHERE id=?", (1 if starred else 0, gen_id))
+        conn.commit()
+    return {"ok": True, "generation": get_generation(gen_id)}
+
+
+def delete_generation(gen_id: str) -> Dict[str, Any]:
+    with with_db() as conn:
+        conn.execute("DELETE FROM thumb_generations WHERE id=?", (gen_id,))
+        conn.commit()
+    return {"ok": True}
+
+
+def apply_generation_to_producer(gen_id: str, project_id: str) -> Dict[str, Any]:
+    """Copy finalized thumbnail into Producer card's 05_Packaging/Thumbnails and update DB."""
+    row = get_generation(gen_id)
+    if row.get("error"):
+        return row
+    src_str = row.get("image_path") or ""
+    src = Path(src_str) if src_str else None
+    if not src or not src.is_file():
+        return {"error": "Generated image missing"}
+
+    with with_db() as conn:
+        proj = row_to_dict(conn.execute("SELECT * FROM producer_projects WHERE id=?", (project_id,)).fetchone())
+    if not proj:
+        return {"error": "Producer project not found"}
+
+    folder = Path(proj.get("folder_path") or "")
+    if folder.is_dir():
+        dest_dir = folder / "05_Packaging" / "Thumbnails"
+    else:
+        dest_dir = GENERATIONS_DIR / "applied"
+    dest_dir.mkdir(parents=True, exist_ok=True)
+
+    ticker = re.sub(r"[^A-Za-z0-9_-]+", "", (proj.get("ticker") or "THUMB").upper()) or "THUMB"
+    dest_jpg = dest_dir / f"{ticker}_Thumb_v{row.get('version', 1)}_{gen_id[-4:]}.jpg"
+    with Image.open(src) as im_raw:
+        im = im_raw.convert("RGB")
+        im.save(dest_jpg, "JPEG", quality=93, optimize=True)
+
+    audit_json = row.get("audit_json") or "{}"
+    with with_db() as conn:
+        conn.execute(
+            "UPDATE producer_projects SET thumbnail_path=?, thumbnail_audit_json=?, updated_at=CURRENT_TIMESTAMP WHERE id=?",
+            (str(dest_jpg), audit_json, project_id),
+        )
+        conn.commit()
+
+    return {"ok": True, "thumbnail_path": str(dest_jpg), "project_id": project_id}
+
+
+def export_test_and_compare(gen_ids: List[str], project_id: str = "", reveal: bool = True) -> Dict[str, Any]:
+    """Export up to 3 starred thumbnails as YouTube-ready (<2MB 1280x720 JPG) Test & Compare pack."""
+    if not gen_ids:
+        return {"error": "Select 1 to 3 thumbnails to export"}
+    dest_dir = Path.home() / "Desktop" / "ClipCutter_Thumbnails"
+    ticker = "THUMB"
+    if project_id:
+        with with_db() as conn:
+            proj = row_to_dict(conn.execute("SELECT folder_path, ticker FROM producer_projects WHERE id=?", (project_id,)).fetchone())
+        if proj:
+            ticker = re.sub(r"[^A-Za-z0-9_-]+", "", (proj.get("ticker") or "THUMB").upper()) or "THUMB"
+            if proj.get("folder_path") and Path(proj["folder_path"]).is_dir():
+                dest_dir = Path(proj["folder_path"]) / "05_Packaging" / "Thumbnails" / "Test_And_Compare"
+    dest_dir.mkdir(parents=True, exist_ok=True)
+
+    exported: List[str] = []
+    labels = ["A", "B", "C"]
+    for idx, gid in enumerate(gen_ids[:3]):
+        row = get_generation(gid)
+        src_str = (row.get("image_path") or "").strip()
+        if not src_str or not Path(src_str).is_file():
+            continue
+        out_jpg = dest_dir / f"{ticker}_Test_{labels[idx]}_v{row.get('version', 1)}.jpg"
+        with Image.open(src_str) as im:
+            im.convert("RGB").save(out_jpg, "JPEG", quality=92, optimize=True)
+        exported.append(str(out_jpg))
+        # Also include clean plate alongside if present (handy for Canva tweaks!)
+        cp_str = (row.get("clean_plate_path") or "").strip()
+        if cp_str and Path(cp_str).is_file():
+            out_cp = dest_dir / f"{ticker}_Test_{labels[idx]}_CleanPlate_NoFace.jpg"
+            with Image.open(cp_str) as cp_im:
+                cp_im.convert("RGB").save(out_cp, "JPEG", quality=92, optimize=True)
+
+    if reveal and exported:
+        try:
+            subprocess.run(["open", str(dest_dir)], check=False)
+        except Exception:
+            pass
+    return {"ok": True, "folder": str(dest_dir), "exported": exported}

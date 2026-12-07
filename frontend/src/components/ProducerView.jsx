@@ -67,6 +67,7 @@ export function ProducerView({
   onOpenRoughcutJob,
   onOpenRoughcutStudio,
   onOpenTitleLab,
+  onOpenThumbnailLab,
   onOpenTierSettings,
   onProjectsChange,
   externalDropEvent,
@@ -1880,14 +1881,23 @@ export function ProducerView({
 
                   {/* 3. Thumbnail Lab & CTR Review */}
                   <div className="rounded-[12px] border border-[var(--border)] bg-[var(--surface)] p-5 space-y-3">
-                    <div className="pb-2 border-b border-[var(--border)]">
-                      <div className="flex items-center gap-2">
-                        <span className="font-mono-ui text-[11px] font-bold px-1.5 py-0.5 rounded bg-rose-500/15 text-rose-400">03</span>
-                        <h3 className="text-[14px] font-semibold text-[var(--ink)]">Thumbnail Lab &amp; CTR Review</h3>
+                    <div className="pb-2 border-b border-[var(--border)] flex items-start justify-between gap-3 flex-wrap">
+                      <div>
+                        <div className="flex items-center gap-2">
+                          <span className="font-mono-ui text-[11px] font-bold px-1.5 py-0.5 rounded bg-rose-500/15 text-rose-400">03</span>
+                          <h3 className="text-[14px] font-semibold text-[var(--ink)]">Thumbnail Lab &amp; CTR Review</h3>
+                        </div>
+                        <p className="text-[12px] text-[var(--ink-secondary)] mt-0.5">
+                          Paired live with your Title Lab pick above. Compose &amp; generate in Thumbnail Lab or run a quick 168px CTR audit below.
+                        </p>
                       </div>
-                      <p className="text-[12px] text-[var(--ink-secondary)] mt-0.5">
-                        Paired live with your Title Lab pick above. Test at 168px mobile feed width and run an AI CTR audit.
-                      </p>
+                      {onOpenThumbnailLab && (
+                        <Button variant="primary" size="xs" onClick={() => onOpenThumbnailLab(current.id)}>
+                          <Sparkles className="h-3.5 w-3.5" />
+                          Open Full Thumbnail Lab
+                          <ArrowRight className="h-3.5 w-3.5" />
+                        </Button>
+                      )}
                     </div>
                     <ThumbnailLab
                       project={current}
