@@ -4180,6 +4180,14 @@
         <div class="hint">Local transcription model for the per-clip Script. Bigger = more accurate (better with tickers/jargon) but slower and a larger one-time download. Free, runs on your Mac.</div>
       </div>
       <div class="field">
+        <label>20ms Word Alignment (WhisperX wav2vec2)</label>
+        <select id="settingsWordAlign">
+          <option value="on">On — recommended (20ms CTC on Apple GPU)</option>
+          <option value="off">Off — raw Whisper timestamps only</option>
+        </select>
+        <div class="hint">Refines Rough Cut word boundaries from ~120ms Whisper drift down to ~33ms median error for tighter jump cuts, cleaner .srt captions, and sharper motion-graphic hits (~12s per 18-min video on MPS).</div>
+      </div>
+      <div class="field">
         <label>Download batch size</label>
         <input type="number" id="settingsBatchSize" value="5" min="1" max="20">
         <div class="hint">How many clips download at once on Get Clips. Lower = gentler on YouTube (fewer rate-limit/bot blocks) but slower overall. Takes effect on next launch.</div>
@@ -6394,6 +6402,7 @@ async function openSettings() {
     $('settingsClipWindow').value = config.default_clip_window || 5;
     $('settingsBatchSize').value = config.download_batch_size || 5;
     $('settingsWhisperModel').value = config.whisper_model || 'small';
+    if ($('settingsWordAlign')) $('settingsWordAlign').value = (config.whisperx_word_align === false) ? 'off' : 'on';
     $('settingsCookiesBrowser').value = config.youtube_cookies_browser || '';
     if ($('settingsTitleCardPath')) $('settingsTitleCardPath').value = config.title_card_path || '';
     if ($('settingsTitleCardDur')) $('settingsTitleCardDur').value = config.title_card_duration ?? 3.0;
@@ -6490,6 +6499,7 @@ async function saveSettings() {
       default_clip_window: parseInt($('settingsClipWindow').value) || 5,
       download_batch_size: parseInt($('settingsBatchSize').value) || 5,
       whisper_model: $('settingsWhisperModel').value,
+      whisperx_word_align: ($('settingsWordAlign')?.value || 'on') !== 'off',
       youtube_cookies_browser: $('settingsCookiesBrowser').value,
       title_card_path: ($('settingsTitleCardPath')?.value || '').trim(),
       title_card_duration: parseFloat($('settingsTitleCardDur')?.value) || 3.0,

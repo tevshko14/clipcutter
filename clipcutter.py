@@ -140,6 +140,7 @@ import cc_motion as mot
 import cc_producer as prod
 import cc_planner as plan
 import cc_cutout as cutout
+import cc_align as aligner
 import cc_title_lab as tlab
 import cc_thumbnail_studio as tstudio
 import cc_pipeline as pipe
@@ -829,6 +830,14 @@ def api_update_config():
         m = (data["whisper_model"] or "").strip().lower()
         if m in ("tiny", "base", "small", "medium"):
             config["whisper_model"] = m
+    if "whisperx_word_align" in data:
+        val = data["whisperx_word_align"]
+        if isinstance(val, bool):
+            config["whisperx_word_align"] = val
+        elif isinstance(val, str):
+            config["whisperx_word_align"] = val.strip().lower() not in ("0", "false", "off", "no")
+        else:
+            config["whisperx_word_align"] = bool(val)
     if "title_card_path" in data:
         raw_tc = (data["title_card_path"] or "").strip()
         if raw_tc:
@@ -2117,20 +2126,43 @@ def roughcut_process(job_id: str):
                          status_message=f"Found {len(chunks)} speech chunks — starting local transcription…")
 
         # 5. Transcribe chunks locally (mlx-whisper GPU -> faster-whisper fallback)
-        model_size = load_config().get("whisper_model", "small") or "small"
+        cfg_now = load_config()
+        model_size = cfg_now.get("whisper_model", "small") or "small"
+        use_word_align = bool(cfg_now.get("whisperx_word_align", True))
         prompt_vocab = rc.extract_prompt_vocab(script_text)
         chunks, backend_used = rc.transcribe_chunks(
             audio_info, chunks,
             model_size=model_size,
             initial_prompt=prompt_vocab,
             progress_cb=lambda pct, msg: _roughcut_update(
-                job_id, progress=round(35.0 + 0.55 * pct, 1), status_message=msg
+                job_id,
+                progress=round(35.0 + (0.45 if use_word_align else 0.55) * pct, 1),
+                status_message=msg,
             ),
         )
+
+        # 5b. WhisperX-architecture wav2vec2 20ms CTC forced word alignment (non-destructive)
+        align_stats = None
+        if use_word_align:
+            try:
+                chunks, align_stats = aligner.align_chunks(
+                    audio_info, chunks,
+                    progress_cb=lambda pct, msg: _roughcut_update(
+                        job_id,
+                        progress=round(80.0 + 0.10 * pct, 1),
+                        status_message=msg,
+                    ),
+                )
+                if align_stats and align_stats.get("words_aligned", 0) > 0:
+                    backend_used = f"{backend_used} + wav2vec2-20ms"
+            except Exception as _ae:
+                log.warning("RoughCut %s: WhisperX-CTC alignment skipped (%s); keeping Whisper timestamps", job_id, _ae)
 
         # 6. Script-guided 3-layer take selection + optional LLM editorial cut pass + visual alignment
         _roughcut_update(job_id, status="analyzing", progress=91.0, status_message="Aligning takes & visual aids against script…")
         analysis = rc.analyze_roughcut(chunks, audio_info, script_text=script_text)
+        if align_stats:
+            analysis["word_alignment"] = align_stats
 
         cfg = load_config()
         llm_prov = (cfg.get("llm_editor_provider") or "off").strip().lower()
@@ -6139,6 +6171,15 @@ def api_thumb_studio_restore_asset(asset_id):
 @app.route("/api/media/cutout/status", methods=["GET"])
 def api_media_cutout_status():
     return jsonify({"ok": True, **cutout.get_cutout_status()})
+
+
+@app.route("/api/media/align/status", methods=["GET"])
+def api_media_align_status():
+    return jsonify({
+        "ok": True,
+        "enabled": bool(load_config().get("whisperx_word_align", True)),
+        **aligner.get_align_status(),
+    })
 
 
 @app.route("/api/media/cutout", methods=["POST"])

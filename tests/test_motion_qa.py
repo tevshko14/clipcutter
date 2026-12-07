@@ -1767,6 +1767,73 @@ class TestTitleLabArena(unittest.TestCase):
         finally:
             client.delete(f"/api/thumb-studio/assets/{aid}")
 
+    def test_whisperx_wav2vec2_aligner_and_api_status(self):
+        """Verify WhisperX wav2vec2 CTC aligner math, finance normalization, config toggle, and real audio alignment."""
+        import numpy as np
+        import cc_align as aligner
+        import cc_roughcut as rc
+        import clipcutter as cc
+
+        # 1. Finance numeral / ticker normalization
+        self.assertEqual(aligner._number_token_to_spoken("2027"), "TWENTY TWENTY SEVEN")
+        self.assertEqual(aligner._number_token_to_spoken("$4.5B"), "FOUR POINT FIVE BILLION")
+        self.assertEqual(aligner._number_token_to_spoken("42%"), "FORTY TWO PERCENT")
+        self.assertEqual(aligner._number_token_to_spoken("Q4"), "Q FOUR")
+        self.assertIn("AND", aligner._number_token_to_spoken("S&P"))
+
+        # 2. Deterministic synthetic CTC trellis + Viterbi backtrack sanity
+        T, V = 20, 10
+        em = np.full((T, V), -10.0, dtype=np.float32)
+        em[:, 0] = -0.05  # blank default
+        em[4, 2] = -0.01
+        em[8, 3] = -0.01
+        em[12, 4] = -0.01
+        tr = aligner._build_trellis(em, [2, 3, 4], blank_id=0)
+        emits = aligner._backtrack_trellis(tr, em, [2, 3, 4], blank_id=0)
+        self.assertIsNotNone(emits)
+        self.assertEqual([e[1] for e in emits], [4, 8, 12])
+
+        # 3. Flask status endpoint & non-destructive config toggle
+        st = aligner.get_align_status()
+        self.assertTrue(st["available"], f"wav2vec2 aligner unavailable: {st}")
+        client = cc.app.test_client()
+        r_st = client.get("/api/media/align/status")
+        self.assertEqual(r_st.status_code, 200)
+        d_st = r_st.get_json()
+        self.assertTrue(d_st["ok"])
+        self.assertTrue(d_st["available"])
+
+        orig_cfg = cc.load_config()
+        orig_val = orig_cfg.get("whisperx_word_align", True)
+        try:
+            r_off = client.put("/api/config", json={"whisperx_word_align": False})
+            self.assertEqual(r_off.status_code, 200)
+            self.assertFalse(client.get("/api/media/align/status").get_json()["enabled"])
+            r_on = client.put("/api/config", json={"whisperx_word_align": True})
+            self.assertEqual(r_on.status_code, 200)
+            self.assertTrue(client.get("/api/media/align/status").get_json()["enabled"])
+        finally:
+            client.put("/api/config", json={"whisperx_word_align": bool(orig_val)})
+
+        # 4. Real-audio alignment smoke test on 6s slice of SoFi recording if present
+        wav_path = Path.home() / ".clipcutter" / "roughcut" / "87642a0a2e78" / "audio_16k.wav"
+        if wav_path.is_file():
+            audio_info = rc.load_audio_and_energy(str(wav_path))
+            sr = audio_info["sr"]
+            seg = audio_info["raw"][int(950.17 * sr):int(955.99 * sr)]
+            sample_words = [
+                {"word": w, "start": 950.52 + i * 0.25, "end": 950.72 + i * 0.25, "prob": 0.9, "chunk_id": 139}
+                for i, w in enumerate(["Because", "SoFi", "Bank", "grew", "its", "assets", "from", "approximately", "$56", "billion"])
+            ]
+            aligned, stats = aligner.align_words_on_audio(seg, sample_words, offset_sec=950.17, sr=sr)
+            self.assertEqual(len(aligned), len(sample_words))
+            self.assertEqual([w["word"] for w in aligned], [w["word"] for w in sample_words])
+            self.assertGreaterEqual(stats["aligned"], 8)
+            for i in range(len(aligned)):
+                self.assertGreater(aligned[i]["end"], aligned[i]["start"])
+                if i > 0:
+                    self.assertGreaterEqual(aligned[i]["start"], aligned[i - 1]["end"])
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

@@ -43,6 +43,9 @@ DEFAULT_CONFIG = {
     # faster-whisper model for the per-clip Script (transcript). Bigger = more
     # accurate, slower, larger one-time download. tiny/base/small/medium.
     "whisper_model": "small",
+    # WhisperX-architecture wav2vec2 20ms CTC forced word alignment pass after
+    # Rough Cut transcription (Apple Silicon MPS GPU, ~90x realtime).
+    "whisperx_word_align": True,
     # Persistent Rough Cut auto title card (dropped on V3/V2 whenever an intro
     # transition phrase is spoken — works with or without a Phase 3 folder).
     "title_card_path": "",
