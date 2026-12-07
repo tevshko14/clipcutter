@@ -9381,6 +9381,7 @@ function pvRenderStep3Motion() {
                   </div>
                   <div style="display:flex;align-items:center;gap:6px;">
                     <span title="${esc(c.error || '')}" style="font-size:10.5px;font-weight:600;padding:3px 8px;border-radius:999px;background:${stBg};color:${stCol};white-space:nowrap;">${stTxt}</span>
+                    ${c.template === 'media_showcase' && c.props && c.props.imagePath && !rs.running ? `<button class="btn-ghost btn-sm" onclick="pvMotionUpscaleMedia('${c.id}', 2)" title="Sharpen attached screenshot 2× with local Real-ESRGAN on M4 Max GPU (original kept)" style="flex:0 0 auto;padding:3px 8px;font-size:10.5px;border-color:rgba(56,189,248,0.45);color:#7dd3fc;">${c.props.upscaledScale ? `SR ${c.props.upscaledScale}× ✓` : 'Upscale 2×'}</button>` : ''}
                     ${row.origin === 'custom_wrapper' && st === 'planned' && !rs.running ? `<button class="btn-ghost btn-sm" onclick="pvMotionStartRender('${c.id}')" title="Render just this custom wrapper now (~3s)" style="flex:0 0 auto;padding:3px 8px;font-size:10.5px;border-color:rgba(227,173,91,0.45);color:#F3CC7E;">Render</button>` : ''}
                     ${st === 'error' && !rs.running ? `<button class="btn-ghost btn-sm" onclick="pvMotionStartRender('${c.id}')" title="Retry rendering just this graphic" style="flex:0 0 auto;padding:3px 8px;font-size:10.5px;border-color:rgba(244,91,105,0.45);color:#F45B69;">Retry</button>` : ''}
                     ${hasPrev ? `<a href="${rowPngDl}" download class="btn-ghost btn-sm" title="Download 1920x1080 PNG slide" style="flex:0 0 auto;padding:3px 7px;font-size:10.5px;text-decoration:none;border-color:rgba(227,173,91,0.4);color:#F3CC7E;">&#11015; PNG</a>` : ''}
@@ -9424,6 +9425,18 @@ async function pvMotionSetOption(patch) {
   const d = await api('PUT', `/api/roughcut/jobs/${rcCurrentJobId}/motion`, patch);
   if (d.error) { toast(d.error); return; }
   rcCurrentJob.motion = d.motion;
+  pvRenderStage();
+}
+
+async function pvMotionUpscaleMedia(cueId, scale = 2) {
+  if (!rcCurrentJobId || !cueId) return;
+  toast(`Upscaling screenshot ${scale}× with Real-ESRGAN (MPS GPU)…`);
+  const d = await api('POST', `/api/roughcut/jobs/${rcCurrentJobId}/motion/upscale-media`, { cue_id: cueId, scale });
+  if (d.error) { toast(d.error); return; }
+  rcCurrentJob.motion = d.motion;
+  const m = d.upscale_meta || {};
+  const sz = Array.isArray(m.output_size) ? `${m.output_size[0]}×${m.output_size[1]}` : `${scale}×`;
+  toast(`Real-ESRGAN ${scale}× done (${sz} in ${m.elapsed_sec || '0.5'}s) — click Render to wrap!`);
   pvRenderStage();
 }
 

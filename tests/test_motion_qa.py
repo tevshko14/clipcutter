@@ -1834,6 +1834,63 @@ class TestTitleLabArena(unittest.TestCase):
                 if i > 0:
                     self.assertGreaterEqual(aligned[i]["start"], aligned[i - 1]["end"])
 
+    def test_realesrgan_upscale_engine_alpha_and_non_destructive_restore(self):
+        """Verify Real-ESRGAN MPS 2x/4x upscaling, RGBA alpha preservation, /api/media/upscale, and Brand Kit restore."""
+        import io
+        from PIL import Image
+        import cc_upscale as upscaler
+        import clipcutter as cc
+
+        st = upscaler.get_upscale_status()
+        self.assertTrue(st["available"], f"Real-ESRGAN unavailable: {st}")
+        self.assertTrue(st["weights_ready"], f"Real-ESRGAN weights missing: {st}")
+
+        client = cc.app.test_client()
+        r_st = client.get("/api/media/upscale/status")
+        self.assertEqual(r_st.status_code, 200)
+        self.assertTrue(r_st.get_json()["available"])
+        self.assertTrue(r_st.get_json()["weights_ready"])
+
+        # 1. RGBA transparent sprite upscaled 2x preserves exact dimensions AND transparent alpha channel
+        rgba = Image.new("RGBA", (64, 64), (0, 0, 0, 0))
+        for y in range(16, 48):
+            for x in range(16, 48):
+                rgba.putpixel((x, y), (45, 212, 168, 255))
+        buf = io.BytesIO()
+        rgba.save(buf, format="PNG")
+        out_bytes, meta = upscaler.upscale_image_bytes(buf.getvalue(), scale=2)
+        self.assertEqual(meta["engine"], "RealESRGAN_x4plus")
+        self.assertTrue(meta["preserved_alpha"])
+        self.assertEqual(meta["output_size"], [128, 128])
+        with Image.open(io.BytesIO(out_bytes)) as out_im:
+            self.assertEqual(out_im.mode, "RGBA")
+            self.assertEqual(out_im.size, (128, 128))
+            self.assertEqual(out_im.getpixel((2, 2))[3], 0)
+            self.assertGreater(out_im.getpixel((64, 64))[3], 230)
+
+        # 2. Non-destructive Brand Kit upload -> Real-ESRGAN 2x upscale -> Restore Original round-trip
+        r_up = client.post(
+            "/api/thumb-studio/assets",
+            data={"kind": "foreground", "label": "ESRGAN QA Prop", "file": (io.BytesIO(buf.getvalue()), "prop.png")},
+            content_type="multipart/form-data",
+        )
+        self.assertEqual(r_up.status_code, 200, r_up.get_data(as_text=True))
+        aid = r_up.get_json()["asset"]["id"]
+        self.assertEqual(r_up.get_json()["asset"]["width"], 64)
+        try:
+            r_sr = client.post(f"/api/thumb-studio/assets/{aid}/upscale", json={"scale": 2})
+            self.assertEqual(r_sr.status_code, 200, r_sr.get_data(as_text=True))
+            d_sr = r_sr.get_json()
+            self.assertEqual(d_sr["asset"]["width"], 128)
+            self.assertTrue(d_sr["asset"]["has_original_backup"])
+            self.assertTrue(d_sr["asset"]["has_transparency"])
+
+            r_res = client.post(f"/api/thumb-studio/assets/{aid}/restore", json={})
+            self.assertEqual(r_res.status_code, 200, r_res.get_data(as_text=True))
+            self.assertEqual(r_res.get_json()["asset"]["width"], 64)
+        finally:
+            client.delete(f"/api/thumb-studio/assets/{aid}")
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

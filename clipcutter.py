@@ -141,6 +141,7 @@ import cc_producer as prod
 import cc_planner as plan
 import cc_cutout as cutout
 import cc_align as aligner
+import cc_upscale as upscaler
 import cc_title_lab as tlab
 import cc_thumbnail_studio as tstudio
 import cc_pipeline as pipe
@@ -3332,6 +3333,57 @@ def api_motion_attach_media(job_id):
     return jsonify({"ok": True, "cue": target_cue, "motion": motion, "replaced_count": replaced_cnt})
 
 
+@app.route("/api/roughcut/jobs/<job_id>/motion/upscale-media", methods=["POST"])
+def api_motion_upscale_media(job_id):
+    """Non-destructively upscale an attached Fiscal.ai chart screenshot on a motion cue via Real-ESRGAN MPS."""
+    data = request.json or {}
+    cue_id = str(data.get("cue_id") or "").strip()
+    scale = 2 if int(data.get("scale") or 2) <= 2 else 4
+    if not cue_id:
+        return jsonify({"error": "cue_id is required"}), 400
+
+    with with_db() as conn:
+        job = row_to_dict(conn.execute("SELECT * FROM roughcut_jobs WHERE id = ?", (job_id,)).fetchone())
+    if not job:
+        return jsonify({"error": "Job not found"}), 404
+
+    visuals_data = json.loads(job.get("visuals_json") or "{}")
+    motion = _load_job_motion(job, visuals_data)
+    cues = list(motion.get("cues") or [])
+    target = next((c for c in cues if c.get("id") == cue_id), None)
+    if not target:
+        return jsonify({"error": "Cue not found"}), 404
+
+    props = dict(target.get("props") or {})
+    img_str = str(props.get("imagePath") or "").strip()
+    if not img_str or not os.path.isfile(img_str):
+        return jsonify({"error": "No attached chart image found on this cue"}), 400
+
+    src_p = Path(img_str)
+    orig_str = str(props.get("originalImagePath") or "").strip()
+    if not orig_str or not os.path.isfile(orig_str):
+        orig_str = str(src_p)
+        props["originalImagePath"] = orig_str
+
+    out_dir = ROUGHCUT_CACHE_DIR / job_id / "motion" / "uploads"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    out_png = out_dir / f"{Path(orig_str).stem}_sr{scale}x.png"
+    try:
+        u_meta = upscaler.upscale_image_file(orig_str, out_png, scale=scale, max_output_side=3840)
+    except Exception as e:
+        return jsonify({"error": f"Real-ESRGAN upscale failed: {e}"}), 500
+
+    props["imagePath"] = str(out_png)
+    props["upscaledScale"] = scale
+    target["props"] = props
+    target["rendered_path"] = ""
+    target["render_hash"] = ""
+    target["status"] = "planned"
+    motion["cues"] = cues
+    _save_job_motion(job_id, motion)
+    return jsonify({"ok": True, "cue": target, "motion": motion, "upscale_meta": u_meta})
+
+
 @app.route("/api/roughcut/jobs/<job_id>/motion/save-quote", methods=["POST"])
 def api_motion_save_quote(job_id):
     """Attach or create a leadership earnings-call Exec Quote Card wrapper cue in Royal Navy & Gold."""
@@ -6166,6 +6218,53 @@ def api_thumb_studio_cutout_asset(asset_id):
 def api_thumb_studio_restore_asset(asset_id):
     res = tstudio.restore_brand_asset_original(asset_id)
     return jsonify(res), (400 if res.get("error") else 200)
+
+
+@app.route("/api/thumb-studio/assets/<asset_id>/upscale", methods=["POST"])
+def api_thumb_studio_upscale_asset(asset_id):
+    data = request.json or {}
+    scale = int(data.get("scale") or 2)
+    res = tstudio.upscale_brand_asset(asset_id, scale=scale)
+    return jsonify(res), (400 if res.get("error") else 200)
+
+
+@app.route("/api/media/upscale/status", methods=["GET"])
+def api_media_upscale_status():
+    return jsonify({"ok": True, **upscaler.get_upscale_status()})
+
+
+@app.route("/api/media/upscale", methods=["POST"])
+def api_media_upscale():
+    """Reusable local Real-ESRGAN 2x/4x super-resolution API (returns PNG data URL + timing/size metadata)."""
+    import base64
+
+    is_mp = bool(request.files)
+    form = request.form if is_mp else (request.json or {})
+    raw_bytes = None
+    if is_mp and "file" in request.files:
+        raw_bytes = request.files["file"].read()
+    else:
+        b64 = str(form.get("image_b64") or "").strip()
+        if b64:
+            if "," in b64 and b64.startswith("data:"):
+                b64 = b64.split(",", 1)[1]
+            raw_bytes = base64.b64decode(b64)
+        elif form.get("image_path"):
+            p = Path(str(form["image_path"])).expanduser().resolve()
+            if p.is_file():
+                raw_bytes = p.read_bytes()
+    if not raw_bytes:
+        return jsonify({"error": "No image provided"}), 400
+    try:
+        req_scale = int(form.get("scale") or 4)
+        png_bytes, meta = upscaler.upscale_image_bytes(raw_bytes, scale=req_scale, max_output_side=3840)
+        return jsonify({
+            "ok": True,
+            "image_b64": "data:image/png;base64," + base64.b64encode(png_bytes).decode("ascii"),
+            "meta": meta,
+        })
+    except Exception as e:
+        return jsonify({"error": f"Real-ESRGAN upscale failed: {e}"}), 500
 
 
 @app.route("/api/media/cutout/status", methods=["GET"])

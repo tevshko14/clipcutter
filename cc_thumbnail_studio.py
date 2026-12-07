@@ -44,6 +44,7 @@ from cc_config import APP_DIR, load_config, save_config
 from cc_db import row_to_dict, rows_to_list, with_db
 from cc_log import log
 import cc_cutout as cutout
+import cc_upscale as upscaler
 import cc_title_lab as tlab
 
 # ---------- Storage Paths ----------
@@ -734,12 +735,7 @@ def get_studio_bootstrap(project_id: str = "") -> Dict[str, Any]:
     for c in competitors:
         c["recipe"] = _safe_json(c.get("recipe_json"), {})
     for a in assets:
-        meta = _safe_json(a.get("meta_json"), {})
-        a["meta"] = meta
-        img_p = a.get("image_path") or ""
-        a["has_transparency"] = cutout.image_has_transparency(img_p) if a.get("kind") in ("headshot", "ceo", "foreground") else False
-        orig_p = meta.get("original_image_path") or ""
-        a["has_original_backup"] = bool(orig_p and os.path.isfile(orig_p))
+        _annotate_asset_row(a)
 
     video_ctx = get_video_assets(project_id) if project_id else None
 
@@ -765,6 +761,7 @@ def get_studio_bootstrap(project_id: str = "") -> Dict[str, Any]:
             "gemini_image_ready": bool(keys.get("gemini")),
             "openai_image_ready": bool(keys.get("openai", "").startswith("sk-")),
             "sam2_cutout": cutout.get_cutout_status(),
+            "realesrgan_upscale": upscaler.get_upscale_status(),
             "contenders": tlab.get_contender_statuses(),
         },
     }
@@ -987,6 +984,15 @@ def _annotate_asset_row(row: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any
     row["has_transparency"] = cutout.image_has_transparency(img_p) if row.get("kind") in ("headshot", "ceo", "foreground") else False
     orig_p = meta.get("original_image_path") or ""
     row["has_original_backup"] = bool(orig_p and os.path.isfile(orig_p))
+    w_px, h_px = 0, 0
+    if img_p and os.path.isfile(img_p):
+        try:
+            with Image.open(img_p) as _im:
+                w_px, h_px = _im.size
+        except Exception:
+            pass
+    row["width"] = w_px
+    row["height"] = h_px
     return row
 
 
@@ -1103,8 +1109,56 @@ def cutout_brand_asset(
     return {"ok": True, "asset": updated, "cutout_meta": c_meta}
 
 
+def upscale_brand_asset(asset_id: str, scale: int = 2) -> Dict[str, Any]:
+    """Non-destructively upscale a Brand Kit headshot, CEO, foreground, or background via Real-ESRGAN MPS."""
+    with with_db() as conn:
+        row = row_to_dict(conn.execute("SELECT * FROM thumb_assets WHERE id = ?", (asset_id,)).fetchone())
+    if not row:
+        return {"error": "Brand asset not found"}
+
+    meta = _safe_json(row.get("meta_json"), {})
+    cur_path = Path(row.get("image_path") or "")
+    if not cur_path.is_file():
+        return {"error": f"Source image missing on disk: {cur_path}"}
+
+    # Preserve untouched original before first modification (shared with SAM 2 Restore)
+    orig_backup_str = meta.get("original_image_path") or ""
+    if not orig_backup_str or not os.path.isfile(orig_backup_str):
+        orig_backup = ORIGINALS_DIR / f"{asset_id}_orig{cur_path.suffix.lower() or '.png'}"
+        shutil.copy2(cur_path, orig_backup)
+        orig_backup_str = str(orig_backup)
+
+    req_scale = 2 if int(scale) <= 2 else 4
+    target_dir = (
+        HEADSHOTS_DIR
+        if row.get("kind") == "headshot"
+        else (BACKGROUNDS_DIR if row.get("kind") == "background" else FOREGROUNDS_DIR)
+    )
+    out_png = target_dir / f"{asset_id}_sr{req_scale}x.png"
+    try:
+        u_meta = upscaler.upscale_image_file(cur_path, out_png, scale=req_scale, max_output_side=3840)
+    except Exception as e:
+        return {"error": f"Real-ESRGAN upscale failed: {e}"}
+
+    meta.update({
+        "upscaled_scale": req_scale,
+        "upscale_engine": u_meta.get("engine", "RealESRGAN_x4plus"),
+        "upscale_elapsed_sec": u_meta.get("elapsed_sec"),
+        "upscale_size": u_meta.get("output_size"),
+        "original_image_path": orig_backup_str,
+    })
+    with with_db() as conn:
+        conn.execute(
+            "UPDATE thumb_assets SET image_path = ?, meta_json = ? WHERE id = ?",
+            (str(out_png), json.dumps(meta), asset_id),
+        )
+        conn.commit()
+        updated = _annotate_asset_row(row_to_dict(conn.execute("SELECT * FROM thumb_assets WHERE id = ?", (asset_id,)).fetchone()))
+    return {"ok": True, "asset": updated, "upscale_meta": u_meta}
+
+
 def restore_brand_asset_original(asset_id: str) -> Dict[str, Any]:
-    """Restore a SAM 2 cut-out Brand Kit asset back to its untouched original file."""
+    """Restore a SAM 2 cut-out or Real-ESRGAN upscaled Brand Kit asset back to its untouched original file."""
     with with_db() as conn:
         row = row_to_dict(conn.execute("SELECT * FROM thumb_assets WHERE id = ?", (asset_id,)).fetchone())
     if not row:
@@ -1114,13 +1168,18 @@ def restore_brand_asset_original(asset_id: str) -> Dict[str, Any]:
     if not orig_p or not os.path.isfile(orig_p):
         return {"error": "No original backup found for this asset"}
 
-    target_dir = HEADSHOTS_DIR if row.get("kind") == "headshot" else FOREGROUNDS_DIR
+    target_dir = (
+        HEADSHOTS_DIR
+        if row.get("kind") == "headshot"
+        else (BACKGROUNDS_DIR if row.get("kind") == "background" else FOREGROUNDS_DIR)
+    )
     restored_path = target_dir / f"{asset_id}_restored{Path(orig_p).suffix.lower() or '.png'}"
     shutil.copy2(orig_p, restored_path)
-    meta.pop("bg_removed", None)
-    meta.pop("cutout_engine", None)
-    meta.pop("sam2_iou", None)
-    meta.pop("sam2_elapsed_sec", None)
+    for k in (
+        "bg_removed", "cutout_engine", "sam2_iou", "sam2_elapsed_sec",
+        "upscaled_scale", "upscale_engine", "upscale_elapsed_sec", "upscale_size",
+    ):
+        meta.pop(k, None)
     with with_db() as conn:
         conn.execute(
             "UPDATE thumb_assets SET image_path = ?, meta_json = ? WHERE id = ?",
@@ -1211,9 +1270,14 @@ def get_video_assets(project_id: str) -> Dict[str, Any]:
             job = row_to_dict(conn.execute("SELECT motion_json FROM roughcut_jobs WHERE id = ?", (rc_job_id,)).fetchone())
         if job:
             mdata = _safe_json(job.get("motion_json"), {})
-            for cue in (mdata.get("cues") or [])[:16]:
+            for cue in (mdata.get("cues") or []):
                 cid = cue.get("id") or ""
                 if not cid:
+                    continue
+                # Skip untouched optional placeholder slots that have no rendered clip yet (prevents 404 tiles)
+                if cue.get("optional_slot") and not (cue.get("rendered_path") and os.path.isfile(str(cue.get("rendered_path")))):
+                    continue
+                if not cue.get("rendered_path") or not os.path.isfile(str(cue.get("rendered_path"))):
                     continue
                 tpl = cue.get("template") or "slide"
                 lbl = (cue.get("props") or {}).get("title") or (cue.get("props") or {}).get("headline") or tpl
@@ -1225,6 +1289,8 @@ def get_video_assets(project_id: str) -> Dict[str, Any]:
                     "cue_id": cid,
                     "url": f"/api/roughcut/jobs/{rc_job_id}/motion/still/{cid}?bg=navy",
                 })
+                if len(slides) >= 24:
+                    break
 
     return {
         "project_id": project_id,

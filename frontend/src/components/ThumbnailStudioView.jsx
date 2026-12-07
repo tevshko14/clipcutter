@@ -210,6 +210,7 @@ export function ThumbnailStudioView({ projects = [], initialProjectId = null, on
   const [foregroundPath, setForegroundPath] = useState('')
   const [competitorRefId, setCompetitorRefId] = useState('')
   const [removingBg, setRemovingBg] = useState(false)
+  const [upscalingAsset, setUpscalingAsset] = useState(false)
   const [batchRendering, setBatchRendering] = useState(false)
   const [directSaving, setDirectSaving] = useState(false)
 
@@ -1512,7 +1513,33 @@ export function ThumbnailStudioView({ projects = [], initialProjectId = null, on
     if (d.asset) {
       setHeadshots((prev) => prev.map((h) => (h.id === assetId ? d.asset : h)))
       setForegrounds((prev) => prev.map((f) => (f.id === assetId ? d.asset : f)))
+      if (foregroundPath && d.asset.kind !== 'headshot') {
+        setForegroundPath(d.asset.image_path)
+        setForegroundUrl(fileUrl(d.asset.image_path))
+      }
       toast.success('Restored untouched original image')
+    }
+  }
+
+  async function handleUpscaleBrandAsset(assetId, scale = 2) {
+    if (!assetId) return
+    setUpscalingAsset(true)
+    try {
+      const d = await api('POST', `/api/thumb-studio/assets/${assetId}/upscale`, { scale })
+      if (d.error) { toast.error(d.error); return }
+      if (d.asset) {
+        setHeadshots((prev) => prev.map((h) => (h.id === assetId ? d.asset : h)))
+        setForegrounds((prev) => prev.map((f) => (f.id === assetId ? d.asset : f)))
+        if (d.asset.kind !== 'headshot') {
+          setForegroundPath(d.asset.image_path)
+          setForegroundUrl(fileUrl(d.asset.image_path))
+        }
+        const m = d.upscale_meta || {}
+        const outSz = Array.isArray(m.output_size) ? `${m.output_size[0]}×${m.output_size[1]}` : `${scale}×`
+        toast.success(`Real-ESRGAN ${scale}× done (${outSz}) in ${m.elapsed_sec || '0.4'}s — original backed up`)
+      }
+    } finally {
+      setUpscalingAsset(false)
     }
   }
 
@@ -2466,19 +2493,23 @@ export function ThumbnailStudioView({ projects = [], initialProjectId = null, on
                         </button>
                       ))}
                     </div>
-                    {curHeadshot && (!curHeadshot.has_transparency || curHeadshot.has_original_backup) && (
-                      <div className="flex items-center justify-between gap-2 pt-1 border-t border-[var(--border)]/60">
+                    {curHeadshot && (
+                      <div className="flex items-center justify-between gap-1.5 pt-1 border-t border-[var(--border)]/60 flex-wrap">
                         <span className="text-[10px] text-[var(--ink-muted)] truncate">
-                          {curHeadshot.has_transparency
-                            ? `SAM 2.1 cutout${curHeadshot.meta?.sam2_elapsed_sec ? ` · ${curHeadshot.meta.sam2_elapsed_sec}s` : ''}`
-                            : 'Opaque background detected'}
+                          {!curHeadshot.has_transparency
+                            ? `Opaque BG${curHeadshot.width ? ` · ${curHeadshot.width}×${curHeadshot.height}` : ''}`
+                            : curHeadshot.meta?.upscaled_scale
+                              ? `${curHeadshot.meta.upscaled_scale}× SR · ${curHeadshot.width}×${curHeadshot.height}`
+                              : curHeadshot.width
+                                ? `${curHeadshot.width}×${curHeadshot.height} PNG`
+                                : 'Transparent PNG'}
                         </span>
                         <div className="flex items-center gap-1 shrink-0">
                           {!curHeadshot.has_transparency && (
                             <Button
                               variant="secondary"
                               size="xs"
-                              disabled={removingBg}
+                              disabled={removingBg || upscalingAsset}
                               onClick={() => handleCutoutBrandAsset(curHeadshot.id)}
                               title="Run Meta SAM 2.1 on M4 Max GPU to strip background (original backed up)"
                             >
@@ -2486,11 +2517,21 @@ export function ThumbnailStudioView({ projects = [], initialProjectId = null, on
                               SAM 2 Cutout
                             </Button>
                           )}
+                          <Button
+                            variant="ghost"
+                            size="xs"
+                            disabled={removingBg || upscalingAsset}
+                            onClick={() => handleUpscaleBrandAsset(curHeadshot.id, (curHeadshot.width && curHeadshot.width < 650) ? 4 : 2)}
+                            title="Sharpen & upscale with Real-ESRGAN on M4 Max MPS GPU (preserves transparency, original backed up)"
+                          >
+                            {upscalingAsset ? <Loader2 className="h-3 w-3 animate-spin" /> : <Sparkles className="h-3 w-3" />}
+                            Upscale {(curHeadshot.width && curHeadshot.width < 650) ? '4×' : '2×'}
+                          </Button>
                           {curHeadshot.has_original_backup && (
                             <Button
                               variant="ghost"
                               size="xs"
-                              disabled={removingBg}
+                              disabled={removingBg || upscalingAsset}
                               onClick={() => handleRestoreBrandAsset(curHeadshot.id)}
                               title="Restore untouched original image"
                             >
@@ -2563,6 +2604,37 @@ export function ThumbnailStudioView({ projects = [], initialProjectId = null, on
                           <X className="h-3 w-3" /> Clear Image
                         </Button>
                       )}
+                      {(() => {
+                        const selFg = foregrounds.find((f) => f.image_path === foregroundPath)
+                        if (!selFg) return null
+                        return (
+                          <div className="flex items-center gap-1 ml-auto">
+                            {selFg.width > 0 && (
+                              <span className="text-[10px] text-[var(--ink-muted)]">{selFg.width}×{selFg.height}</span>
+                            )}
+                            <Button
+                              variant="secondary"
+                              size="xs"
+                              disabled={upscalingAsset || removingBg}
+                              onClick={() => handleUpscaleBrandAsset(selFg.id, (selFg.width && selFg.width < 650) ? 4 : 2)}
+                              title="Sharpen & upscale CEO photo or chart with Real-ESRGAN on M4 Max MPS GPU"
+                            >
+                              {upscalingAsset ? <Loader2 className="h-3 w-3 animate-spin" /> : <Sparkles className="h-3 w-3" />}
+                              Upscale {(selFg.width && selFg.width < 650) ? '4×' : '2×'}
+                            </Button>
+                            {selFg.has_original_backup && (
+                              <Button
+                                variant="ghost"
+                                size="xs"
+                                disabled={upscalingAsset || removingBg}
+                                onClick={() => handleRestoreBrandAsset(selFg.id)}
+                              >
+                                Restore
+                              </Button>
+                            )}
+                          </div>
+                        )
+                      })()}
                     </div>
 
                     {((videoCtx?.slides?.length || 0) > 0 || foregrounds.length > 0) ? (
