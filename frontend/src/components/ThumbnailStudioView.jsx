@@ -177,6 +177,7 @@ export function ThumbnailStudioView({ projects = [], initialProjectId = null, on
   // Concept race & rendering state
   const [activeRaceId, setActiveRaceId] = useState('')
   const [raceStarting, setRaceStarting] = useState(false)
+  const [autoRenderTopPicks, setAutoRenderTopPicks] = useState(true)
   const [renderingIds, setRenderingIds] = useState([])
 
   // Filmstrip & Conversational Fine-Tune Thread state
@@ -310,23 +311,42 @@ export function ThumbnailStudioView({ projects = [], initialProjectId = null, on
     return () => { alive = false; clearTimeout(t) }
   }, [ticker, sparkRange])
 
-  // Poll any active concept race
+  // Poll any active concept race AND any auto-rendering #1 Pick thumbnails inside it!
   const activeRace = useMemo(
     () => races.find((r) => r.id === activeRaceId) || races[0] || null,
     [races, activeRaceId]
   )
 
+  const raceHasActiveRenders = useMemo(() => {
+    if (!activeRace) return false
+    if (activeRace.status === 'running') return true
+    const provs = activeRace.providers || {}
+    return Object.values(provs).some(
+      (p) => p?.gen && (p.gen.status === 'rendering' || p.gen.status === 'queued')
+    )
+  }, [activeRace])
+
   useEffect(() => {
-    if (!activeRace || activeRace.status !== 'running') return
+    if (!activeRace || !raceHasActiveRenders) return
     const timer = setInterval(async () => {
       const d = await api('GET', `/api/thumb-studio/concept-races/${activeRace.id}`)
       if (d && !d.error) {
         setRaces((prev) => prev.map((r) => (r.id === d.id ? d : r)))
-        if (d.status !== 'running') clearInterval(timer)
+        // Sync any hydrated #1 Pick generations straight into our Filmstrip/Fine-Tune list
+        const hydrated = Object.values(d.providers || {})
+          .map((p) => p?.gen)
+          .filter((g) => g && g.id)
+        if (hydrated.length) {
+          setGenerations((prev) => {
+            const byId = new Map(prev.map((x) => [x.id, x]))
+            for (const hg of hydrated) byId.set(hg.id, hg)
+            return Array.from(byId.values()).sort((a, b) => (b.created_at || '').localeCompare(a.created_at || ''))
+          })
+        }
       }
-    }, 1200)
+    }, 1300)
     return () => clearInterval(timer)
-  }, [activeRace?.id, activeRace?.status])
+  }, [activeRace?.id, raceHasActiveRenders])
 
   // Poll any active rendering generations
   useEffect(() => {
@@ -780,11 +800,19 @@ export function ThumbnailStudioView({ projects = [], initialProjectId = null, on
         hook: hookText,
         script_summary: scriptSummary,
         competitor_id: competitorRefId,
+        auto_render_top_picks: autoRenderTopPicks,
+        face_mode: faceMode,
+        render_engine: refineEngine === 'openai' && engines.openai_image_ready ? 'openai' : 'gemini',
+        logo_path: showLogo ? (customLogoPath || wordmark1?.icon_path || videoCtx?.logo_path || '') : '',
       })
       if (d.error) { toast.error(d.error); return }
       setRaces((prev) => [d, ...prev])
       setActiveRaceId(d.id)
-      toast.success('3-LLM Concept Race started (Claude vs Gemini vs ChatGPT)…')
+      toast.success(
+        autoRenderTopPicks
+          ? '3-LLM Race started — each engine will weigh analytics + Golden Refs and auto-generate its #1 Pick!'
+          : '3-LLM Concept Race started (Claude vs Gemini vs ChatGPT)…'
+      )
     } finally {
       setRaceStarting(false)
     }
@@ -1901,14 +1929,28 @@ export function ThumbnailStudioView({ projects = [], initialProjectId = null, on
                   <div className="flex items-center justify-between gap-3 flex-wrap">
                     <div>
                       <div className="flex items-center gap-2 flex-wrap">
-                        <h2 className="text-[14px] font-semibold">Phase 1 · 3-LLM Thumbnail Concept Race ($0 Extra API)</h2>
-                        <Tag tone="ok">{pinnedWinnersCount} Crisp Golden Refs + 43-Page Teardown Active</Tag>
+                        <h2 className="text-[14px] font-semibold">Phase 1 · 3-LLM Concept Race &amp; Auto-Generated #1 Picks</h2>
+                        <Tag tone="ok">{pinnedWinnersCount} Crisp Golden Refs + Analytics + 43-Page Teardown</Tag>
                       </div>
                       <p className="text-[12px] text-[var(--ink-secondary)] mt-0.5">
-                        Feed your <strong>Title + Full Script</strong>. Claude, Gemini &amp; ChatGPT independently pitch 2 crisp concepts each (zero title-word repetition, 37%+ near-black contrast, 1 proof object) — pick a winner to iterate in Phase 2, or jump into Manual Composer anytime.
+                        Each engine reads your <strong>Title + Full Script + Channel CTR Analytics + Golden Style Library</strong>, explains <strong>why</strong> its #1 Pick wins, and automatically generates that thumbnail side-by-side — plus keeps a runner-up ready anytime.
                       </p>
                     </div>
-                    <div className="flex items-center gap-2">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <button
+                        type="button"
+                        onClick={() => setAutoRenderTopPicks((v) => !v)}
+                        className={cn(
+                          'h-8 rounded-[7px] border px-2.5 text-[11.5px] font-medium cursor-pointer inline-flex items-center gap-1.5 transition-colors',
+                          autoRenderTopPicks
+                            ? 'border-emerald-500/50 bg-emerald-500/12 text-emerald-300'
+                            : 'border-[var(--border)] bg-[var(--bg)] text-[var(--ink-muted)]'
+                        )}
+                        title="Automatically render each engine's #1 Recommended Pick as soon as it finishes thinking"
+                      >
+                        <StatusDot tone={autoRenderTopPicks ? 'ok' : 'neutral'} />
+                        Auto-Generate #1 Picks
+                      </button>
                       <Button variant="secondary" size="sm" onClick={() => setTab('composer')}>
                         <Sliders className="h-3.5 w-3.5" /> Go Manual
                       </Button>
@@ -1916,7 +1958,7 @@ export function ThumbnailStudioView({ projects = [], initialProjectId = null, on
                         {raceStarting || activeRace?.status === 'running'
                           ? <Loader2 className="h-3.5 w-3.5 animate-spin" />
                           : <Sparkles className="h-3.5 w-3.5" />}
-                        {activeRace?.status === 'running' ? 'Racing 3 LLMs…' : 'Run 3-LLM Concept Race'}
+                        {activeRace?.status === 'running' ? 'Racing 3 LLMs…' : 'Run 3-LLM Race'}
                       </Button>
                     </div>
                   </div>
@@ -1978,20 +2020,74 @@ export function ThumbnailStudioView({ projects = [], initialProjectId = null, on
                             <p className="text-[11.5px] text-[var(--ink-secondary)] italic">{pdata.strategy_note}</p>
                           )}
 
-                          {(pdata.concepts || []).map((c) => {
+                          {(pdata.concepts || []).map((c, cIdx) => {
+                            const isTopPick = cIdx === 0 || c.is_recommended
                             const hs = headshots.find((h) => h.id === c.headshot_id)
+                            const topGen = isTopPick ? (pstate.gen || generations.find((g) => g.id === (pstate.gen_id || pdata.recommended_gen_id))) : null
                             return (
-                              <div key={c.id} className="rounded-[10px] border border-[var(--border)] bg-[var(--bg)] p-3 space-y-2">
-                                <div className="flex items-start justify-between gap-2">
-                                  <div>
-                                    <div className="text-[12.5px] font-semibold">{c.concept_title}</div>
-                                    <div className="flex items-center gap-1.5 mt-1 flex-wrap">
-                                      <Tag tone="info">{c.archetype}</Tag>
-                                      <Tag tone="neutral">{c.palette_id}</Tag>
-                                      <Tag tone={c.word_count <= 4 ? 'ok' : 'warn'}>{c.word_count}w</Tag>
-                                    </div>
+                              <div
+                                key={c.id}
+                                className={cn(
+                                  'rounded-[10px] border bg-[var(--bg)] p-3 space-y-2',
+                                  isTopPick ? 'border-amber-400/55 ring-1 ring-amber-400/20' : 'border-[var(--border)] opacity-90'
+                                )}
+                              >
+                                <div className="flex items-center justify-between gap-2">
+                                  <span className={cn(
+                                    'inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wider',
+                                    isTopPick ? 'bg-amber-400/20 text-amber-300' : 'bg-[var(--surface)] text-[var(--ink-muted)]'
+                                  )}>
+                                    {isTopPick ? <><Star className="h-3 w-3 fill-current" /> {label}&apos;s #1 Pick</> : 'Runner-Up Option'}
+                                  </span>
+                                  <div className="flex items-center gap-1">
+                                    <Tag tone="info">{c.archetype}</Tag>
+                                    <Tag tone={c.word_count <= 4 ? 'ok' : 'warn'}>{c.word_count}w</Tag>
                                   </div>
-                                  {hs && (
+                                </div>
+
+                                {/* Live Auto-Rendered 16:9 Thumbnail for #1 Recommended Pick! */}
+                                {isTopPick && topGen && (
+                                  <div className="relative aspect-video w-full rounded-[8px] overflow-hidden border border-[var(--border-strong)] bg-black">
+                                    {topGen.status === 'done' && topGen.image_path ? (
+                                      <img
+                                        src={fileUrl(topGen.image_path)}
+                                        alt={c.concept_title}
+                                        className="h-full w-full object-cover cursor-pointer"
+                                        onClick={() => { setSelectedGenId(topGen.id); setTab('filmstrip') }}
+                                      />
+                                    ) : topGen.status === 'error' ? (
+                                      <div className="h-full w-full flex flex-col items-center justify-center p-3 text-center text-[11px] text-rose-300">
+                                        <span className="font-semibold">Render Failed</span>
+                                        <span className="mt-0.5 line-clamp-2">{topGen.error_text}</span>
+                                      </div>
+                                    ) : (
+                                      <div className="h-full w-full flex flex-col items-center justify-center gap-1.5 text-[11px] text-zinc-300">
+                                        <Loader2 className="h-5 w-5 animate-spin text-amber-400" />
+                                        <span>Auto-generating {label}&apos;s #1 Pick…</span>
+                                      </div>
+                                    )}
+                                  </div>
+                                )}
+
+                                <div className="flex items-start justify-between gap-2">
+                                  <div className="min-w-0">
+                                    <div className="text-[12.5px] font-semibold">{c.concept_title}</div>
+                                    {(isTopPick && (pdata.golden_ref_matched || pdata.analytics_signal)) && (
+                                      <div className="flex items-center gap-1 mt-1 flex-wrap">
+                                        {pdata.golden_ref_matched && (
+                                          <span className="rounded bg-emerald-500/12 border border-emerald-500/25 px-1.5 py-0.5 text-[9.5px] text-emerald-300 truncate max-w-[190px]">
+                                            Ref: {pdata.golden_ref_matched}
+                                          </span>
+                                        )}
+                                        {pdata.analytics_signal && (
+                                          <span className="rounded bg-sky-500/12 border border-sky-500/25 px-1.5 py-0.5 text-[9.5px] text-sky-300 truncate max-w-[190px]">
+                                            {pdata.analytics_signal}
+                                          </span>
+                                        )}
+                                      </div>
+                                    )}
+                                  </div>
+                                  {hs && !topGen && (
                                     <img
                                       src={fileUrl(hs.image_path)}
                                       alt={hs.label}
@@ -2000,10 +2096,12 @@ export function ThumbnailStudioView({ projects = [], initialProjectId = null, on
                                   )}
                                 </div>
 
-                                <div className="rounded-[7px] bg-[var(--surface)] px-2.5 py-1.5 font-black uppercase tracking-tight text-[13px]">
-                                  <span className="text-white">{c.overlay_line1}</span>{' '}
-                                  <span className="rounded bg-rose-600 px-1.5 py-0.5 text-white">{c.overlay_line2}</span>
-                                  {c.stat_badge && <span className="ml-2 font-mono-ui text-emerald-400">{c.stat_badge}</span>}
+                                <div className="rounded-[7px] bg-[var(--surface)] px-2.5 py-1.5 font-black uppercase tracking-tight text-[13px] flex items-center gap-1.5 flex-wrap">
+                                  {c.overlay_line1 && <span className="text-white">{c.overlay_line1}</span>}
+                                  {c.overlay_line2 && (
+                                    <span className="rounded bg-rose-600 px-1.5 py-0.5 text-white">{c.overlay_line2}</span>
+                                  )}
+                                  {c.stat_badge && <span className="font-mono-ui text-emerald-400">{c.stat_badge}</span>}
                                 </div>
 
                                 {(c.title_overlap_words || []).length > 0 && (
@@ -2012,22 +2110,47 @@ export function ThumbnailStudioView({ projects = [], initialProjectId = null, on
                                   </div>
                                 )}
 
-                                <p className="text-[11.5px] text-[var(--ink-secondary)] leading-snug">
+                                {/* Explicit "Why I Recommend This" rationale box for the #1 Pick */}
+                                {isTopPick && pdata.recommendation_reason && (
+                                  <div className="rounded-[7px] border border-amber-400/25 bg-amber-400/[0.06] px-2.5 py-2 text-[11px] text-amber-100/90 leading-snug">
+                                    <strong className="text-amber-300">Why {label} Recommends This: </strong>
+                                    {pdata.recommendation_reason}
+                                  </div>
+                                )}
+
+                                <p className="text-[11px] text-[var(--ink-secondary)] leading-snug">
                                   <strong className="text-[var(--ink)]">Proof:</strong> {c.proof_idea}
                                 </p>
-                                <p className="text-[11px] text-[var(--ink-muted)] leading-snug">{c.why_click}</p>
+                                {!isTopPick && (
+                                  <p className="text-[11px] text-[var(--ink-muted)] leading-snug">{c.why_click}</p>
+                                )}
 
                                 <div className="flex items-center gap-1.5 pt-1">
+                                  {isTopPick && topGen && topGen.status === 'done' ? (
+                                    <Button
+                                      variant="primary"
+                                      size="xs"
+                                      className="flex-1"
+                                      onClick={() => { setSelectedGenId(topGen.id); setTab('filmstrip') }}
+                                    >
+                                      <Sparkles className="h-3 w-3" /> Fine-Tune Pick (Phase 2) →
+                                    </Button>
+                                  ) : (
+                                    <Button
+                                      variant={isTopPick ? 'primary' : 'secondary'}
+                                      size="xs"
+                                      className="flex-1"
+                                      disabled={!engines.gemini_image_ready || (topGen && topGen.status === 'rendering')}
+                                      onClick={() => loadConceptIntoComposer(c, 'gemini')}
+                                    >
+                                      <Sparkles className="h-3 w-3" /> {isTopPick ? 'Generate #1 Pick →' : 'Generate Runner-Up'}
+                                    </Button>
+                                  )}
                                   <Button
-                                    variant="primary"
+                                    variant="secondary"
                                     size="xs"
-                                    className="flex-1"
-                                    disabled={!engines.gemini_image_ready}
-                                    onClick={() => loadConceptIntoComposer(c, 'gemini')}
+                                    onClick={() => topGen && topGen.status === 'done' ? handleGoManualFromGen(topGen) : loadConceptIntoComposer(c, null)}
                                   >
-                                    <Sparkles className="h-3 w-3" /> Generate (Phase 2) →
-                                  </Button>
-                                  <Button variant="secondary" size="xs" onClick={() => loadConceptIntoComposer(c, null)}>
                                     <Sliders className="h-3 w-3" /> Go Manual
                                   </Button>
                                 </div>

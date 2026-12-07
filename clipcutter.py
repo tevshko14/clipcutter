@@ -6131,6 +6131,10 @@ def api_thumb_studio_concept_race():
         script_summary=data.get("script_summary", ""),
         competitor_id=data.get("competitor_id", ""),
         contenders=data.get("contenders"),
+        auto_render_top_picks=bool(data.get("auto_render_top_picks", True)),
+        face_mode=data.get("face_mode", "clean_plate_lock"),
+        render_engine=data.get("render_engine", "gemini"),
+        logo_path=data.get("logo_path", ""),
     )
     return jsonify(res)
 

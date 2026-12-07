@@ -33,7 +33,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import uuid
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
@@ -332,6 +332,10 @@ CONCEPT_RACE_SCHEMA: Dict[str, Any] = {
     "type": "object",
     "properties": {
         "strategy_note": {"type": "string"},
+        "recommended_index": {"type": "integer"},
+        "recommendation_reason": {"type": "string"},
+        "golden_ref_matched": {"type": "string"},
+        "analytics_signal": {"type": "string"},
         "concepts": {
             "type": "array",
             "items": {
@@ -357,7 +361,7 @@ CONCEPT_RACE_SCHEMA: Dict[str, Any] = {
             },
         },
     },
-    "required": ["strategy_note", "concepts"],
+    "required": ["strategy_note", "recommended_index", "recommendation_reason", "concepts"],
 }
 
 CTR_AUDIT_SCHEMA: Dict[str, Any] = {
@@ -656,6 +660,7 @@ def get_studio_bootstrap(project_id: str = "") -> Dict[str, Any]:
     for r in races:
         r["concepts"] = _safe_json(r.get("concepts_json"), {})
         r["providers"] = _safe_json(r.get("providers_json"), {})
+        _hydrate_race_generations(r)
 
     for a in assets:
         a["meta"] = _safe_json(a.get("meta_json"), {})
@@ -1039,6 +1044,47 @@ def get_video_assets(project_id: str) -> Dict[str, Any]:
 
 # ---------- Stage A: Anti-Anchored 3-LLM Concept Race ($0 Extra API) ----------
 
+def _build_channel_analytics_digest(ticker: str = "") -> str:
+    """Summarize Tevis's real YouTube CTR & ticker performance from youtube_analytics_latest.csv."""
+    lines = [
+        "- Post-Aug-27 Channel Benchmarks: Median CTR = 6.36%; above-median CTR yields +113% median view lift (15.9k vs 7.5k).",
+        "- Proven High-CTR Drivers: Personal skin-in-the-game / real scorecard (7.9%–8.6% CTR), Urgency/Catalyst Date (+47% lift, 7.13% CTR), Asymmetric Threat / Warning (2x–3x vs cheerleading), Direct CEO Access (+215% lift).",
+        "- Proven CTR Drags: Passive 'Should You Buy?' questions (-41%), pure bullish cheerleading (-27.5%), repeating title words on the thumbnail.",
+    ]
+    csv_path = tlab._neon_dir() / "Production" / "_Analytics" / "youtube_analytics_latest.csv"
+    if csv_path.is_file():
+        try:
+            tk_u = (ticker or "").strip().upper()
+            tk_hits: List[Tuple[float, int, str]] = []
+            top_all: List[Tuple[float, int, str, str]] = []
+            with csv_path.open("r", encoding="utf-8-sig", newline="") as f:
+                for r in csv.DictReader(f):
+                    if (r.get("Type") or "").strip().lower() not in ("", "video"):
+                        continue
+                    ctr = tlab._parse_float(r.get("Impressions CTR (%)") or "")
+                    views = tlab._parse_int(r.get("Views") or "")
+                    imps = tlab._parse_int(r.get("Impressions") or "")
+                    ttl = (r.get("Video title") or "").strip()
+                    rtk = (r.get("Ticker") or "").strip().upper()
+                    if imps >= 8000 and ctr > 0 and ttl:
+                        top_all.append((ctr, views, rtk, ttl))
+                        if tk_u and (rtk == tk_u or tk_u in ttl.upper()):
+                            tk_hits.append((ctr, views, ttl))
+            if tk_hits:
+                tk_hits.sort(reverse=True)
+                lines.append(f"- Historical {tk_u} Performance on Tevis's Channel:")
+                for ctr, views, ttl in tk_hits[:4]:
+                    lines.append(f"  * {ctr:.2f}% CTR | {views:,} views — \"{ttl}\"")
+            if top_all:
+                top_all.sort(reverse=True)
+                lines.append("- Top Overall High-CTR Channel Winners:")
+                for ctr, views, rtk, ttl in top_all[:4]:
+                    lines.append(f"  * [{rtk or 'YT'}] {ctr:.2f}% CTR | {views:,} views — \"{ttl}\"")
+        except Exception:
+            pass
+    return "\n".join(lines)
+
+
 def _build_concept_race_prompt(
     title: str,
     ticker: str,
@@ -1049,6 +1095,7 @@ def _build_concept_race_prompt(
     golden_winners: List[Dict[str, Any]],
     competitor_ref: Optional[Dict[str, Any]],
     contender_angle: str = "",
+    analytics_digest: str = "",
 ) -> str:
     hs_lines = "\n".join(
         f"  - id=\"{h['id']}\" | label=\"{h['label']}\" | emotion=\"{h['emotion']}\" | direction=\"{h['direction']}\""
@@ -1092,19 +1139,27 @@ AVAILABLE REAL HEADSHOTS IN TEVIS'S PACK (choose exact headshot_id):
 
 TEVIS'S CRISP GOLDEN REFERENCE LIBRARY (WHAT WORKS ON THIS CHANNEL):
 {win_lines}
+
+REAL CHANNEL ANALYTICS & CTR SIGNALS (WEIGH THESE BEFORE CHOOSING YOUR #1 PICK!):
+{analytics_digest or _build_channel_analytics_digest(ticker)}
 {comp_block}
 CREATIVE DIRECTION FOR THIS CONTENDER:
-{contender_angle or 'Produce 2 genuinely different high-CTR concepts using different archetypes.'}
+{contender_angle or 'Produce 2 genuinely different high-CTR concepts using different archetypes, weigh them carefully against the script, analytics, and Golden Reference Library, and declare your #1 Pick to auto-render immediately.'}
 
-STRICT ANTI-ANCHORING RULES:
+STRICT ANTI-ANCHORING & #1 PICK DECISION RULES:
 1. NEVER repeat key words from the video title ("{title}") in overlay_line1/overlay_line2. The title explains the news; the thumbnail delivers the emotional tension, twist, or number that makes them click!
 2. Strictly 2–4 words TOTAL across overlay_line1 + overlay_line2 (e.g. line1="NOT", line2="GOOD", or line1="FORCE", line2="SELLING", or line1="WATCH THIS", line2="DATE").
 3. Each of your 2 concepts MUST use a DIFFERENT archetype from: face_stat, big_stat_hero, filing_zoom, split_versus, ceo_confrontation, chart_shock, no_face_editorial.
 4. Pick an exact headshot_id from the list above that matches the emotion of the concept.
 5. Emphasize ULTRA-CRISP, ZERO-GRAIN, vector-sharp charts/cards on a dark spotlit near-black field (37%+ near-black).
-6. Output ONLY valid JSON matching the exact schema:
+6. CRITICAL DECISION STEP: Put your #1 RECOMMENDED PICK FIRST (index 0, recommended_index=0) — it will be AUTO-RENDERED immediately into an actual thumbnail! In "recommendation_reason", explain in 2-3 sharp sentences WHY you chose this #1 pick over Concept 2, explicitly referencing (a) the script's strongest visual payoff, (b) Tevis's channel analytics / CTR pattern, and (c) which Golden Style reference or Competitor Teardown rule makes it pop.
+7. Output ONLY valid JSON matching the exact schema:
 {{
   "strategy_note": "1-sentence thumbnail psychology takeaway for this video",
+  "recommended_index": 0,
+  "recommendation_reason": "2-3 sentences explaining WHY your #1 pick beats the runner-up, citing the script tension, channel CTR analytics, and the exact Golden Style reference / Teardown rule.",
+  "golden_ref_matched": "Exact name of the Golden Reference thumbnail this matches best (e.g. HYPERSCALER CAPEX — WARNING?)",
+  "analytics_signal": "Short 5-10 word tag of the analytics lever used (e.g. Personal Scorecard + Asymmetric Tension)",
   "concepts": [
     {{
       "concept_title": "Short concept name",
@@ -1171,10 +1226,42 @@ def _normalize_concepts(raw: Dict[str, Any], title: str, headshots: List[Dict[st
             "word_count": word_cnt,
             "title_overlap_words": overlap,
         })
+    # Pin the LLM's #1 Recommended Pick at index 0 cleanly
+    try:
+        rec_idx = int(raw.get("recommended_index", 0) or 0)
+    except Exception:
+        rec_idx = 0
+    if 0 < rec_idx < len(out):
+        chosen = out.pop(rec_idx)
+        out.insert(0, chosen)
+    for i, item in enumerate(out):
+        item["is_recommended"] = (i == 0)
+
+    rec_reason = (raw.get("recommendation_reason") or raw.get("strategy_note") or "").strip()
     return {
         "strategy_note": (raw.get("strategy_note") or "").strip(),
+        "recommended_index": 0,
+        "recommendation_reason": rec_reason,
+        "golden_ref_matched": (raw.get("golden_ref_matched") or "").strip(),
+        "analytics_signal": (raw.get("analytics_signal") or "").strip(),
         "concepts": out,
     }
+
+
+def _hydrate_race_generations(row: Dict[str, Any]) -> None:
+    """Attach live thumb_generations rows onto each provider that auto-rendered its #1 Pick."""
+    provs = row.get("providers") or {}
+    gen_ids = [p.get("gen_id") for p in provs.values() if isinstance(p, dict) and p.get("gen_id")]
+    if not gen_ids:
+        return
+    with with_db() as conn:
+        for cid, p in provs.items():
+            if not isinstance(p, dict) or not p.get("gen_id"):
+                continue
+            g = row_to_dict(conn.execute("SELECT * FROM thumb_generations WHERE id=?", (p["gen_id"],)).fetchone())
+            if g:
+                g["audit"] = _safe_json(g.get("audit_json"), {})
+                p["gen"] = g
 
 
 def start_concept_race(
@@ -1185,8 +1272,12 @@ def start_concept_race(
     script_summary: str = "",
     competitor_id: str = "",
     contenders: Optional[List[str]] = None,
+    auto_render_top_picks: bool = True,
+    face_mode: str = "clean_plate_lock",
+    render_engine: str = "gemini",
+    logo_path: str = "",
 ) -> Dict[str, Any]:
-    """Non-blocking prepare -> background 3-LLM concept race (zero WKWebView timeout)."""
+    """Non-blocking prepare -> background 3-LLM concept race -> auto-render each engine's #1 Pick!"""
     ensure_seeded_assets()
     race_id = f"trace_{uuid.uuid4().hex[:10]}"
     contender_list = contenders or ["gemini", "claude", "openai"]
@@ -1194,13 +1285,13 @@ def start_concept_race(
     with with_db() as conn:
         headshots = rows_to_list(conn.execute("SELECT * FROM thumb_assets WHERE kind='headshot'").fetchall())
         golden = rows_to_list(
-            conn.execute("SELECT * FROM thumb_library WHERE kind='mine' AND pinned=1 ORDER BY ctr DESC LIMIT 6").fetchall()
+            conn.execute("SELECT * FROM thumb_library WHERE kind='mine' AND pinned=1 ORDER BY ctr DESC LIMIT 13").fetchall()
         )
         comp_ref = None
         if competitor_id:
             comp_ref = row_to_dict(conn.execute("SELECT * FROM thumb_library WHERE id=?", (competitor_id,)).fetchone())
 
-        init_providers = {cid: {"status": "running", "error": "", "model": ""} for cid in contender_list}
+        init_providers = {cid: {"status": "running", "error": "", "model": "", "gen_id": ""} for cid in contender_list}
         conn.execute(
             "INSERT INTO thumb_races (id, project_id, ticker, title, hook, script_summary, status, concepts_json, providers_json) "
             "VALUES (?, ?, ?, ?, ?, ?, 'running', '{}', ?)",
@@ -1209,10 +1300,11 @@ def start_concept_race(
         conn.commit()
 
     style_dna = get_style_dna()
+    analytics_digest = _build_channel_analytics_digest(ticker)
     angle_hints = {
-        "gemini": "Focus on bold data/number shock & crisp visual proof objects (charts, calendars, filings).",
+        "gemini": "Focus on bold data/number shock & crisp vector proof objects (charts, calendars, scorecards, filings).",
         "claude": "Focus on contrarian investor psychology, open curiosity twists, and high-trust institutional restraint.",
-        "openai": "Focus on scroll-stopping kinetic contrast, vivid visual metaphors, and instant mobile feed pop.",
+        "openai": "Focus on scroll-stopping kinetic contrast, vivid visual metaphors, and instant 168px mobile feed pop.",
     }
 
     def _run_one(cid: str) -> Tuple[str, Dict[str, Any], Dict[str, Any]]:
@@ -1222,6 +1314,7 @@ def start_concept_race(
             title=title, ticker=ticker, hook=hook, script_summary=script_summary,
             style_dna=style_dna, headshots=headshots, golden_winners=golden,
             competitor_ref=comp_ref, contender_angle=angle_hints.get(cid, ""),
+            analytics_digest=analytics_digest,
         )
         try:
             if cid == "gemini":
@@ -1252,9 +1345,39 @@ def start_concept_race(
                 raise RuntimeError(f"Unknown contender {cid}")
 
             norm = _normalize_concepts(raw or {}, title, headshots, cid)
-            return cid, {"status": "done", "model": model, "error": ""}, norm
+            gen_id = ""
+            # Auto-render this engine's #1 Recommended Pick immediately!
+            if auto_render_top_picks and norm.get("concepts"):
+                eng = render_engine if (render_engine == "openai" and (keys.get("openai") or "").startswith("sk-")) else "gemini"
+                can_render = (eng == "openai" and (keys.get("openai") or "").startswith("sk-")) or bool(keys.get("gemini"))
+                if can_render:
+                    top = norm["concepts"][0]
+                    lbl = "Claude" if cid == "claude" else ("Gemini" if cid == "gemini" else "ChatGPT")
+                    g = start_render_job({
+                        "project_id": project_id,
+                        "source_mode": f"race_{cid}_pick1",
+                        "engine": eng,
+                        "face_mode": "no_face" if top.get("archetype") == "no_face_editorial" else face_mode,
+                        "palette_id": top.get("palette_id") or "royal_navy_gold",
+                        "archetype": top.get("archetype") or "face_stat",
+                        "overlay_line1": top.get("overlay_line1") or "",
+                        "overlay_line2": top.get("overlay_line2") or "",
+                        "stat_badge": top.get("stat_badge") or "",
+                        "proof_idea": top.get("proof_idea") or "",
+                        "composition_brief": (
+                            f"{top.get('composition_brief') or ''} "
+                            f"Ticker: {ticker}. Matched Golden Reference style: {norm.get('golden_ref_matched') or 'Crisp Modern Studio'}."
+                        ).strip(),
+                        "tweak_note": f"{lbl} #1 Pick: {top.get('concept_title', '')}",
+                        "headshot_id": top.get("headshot_id") or "",
+                        "logo_path": logo_path,
+                        "competitor_id": competitor_id,
+                    })
+                    gen_id = g.get("id") or ""
+                    norm["recommended_gen_id"] = gen_id
+            return cid, {"status": "done", "model": model, "error": "", "gen_id": gen_id}, norm
         except Exception as e:
-            return cid, {"status": "error", "model": "", "error": str(e)[:240]}, {"strategy_note": "", "concepts": []}
+            return cid, {"status": "error", "model": "", "error": str(e)[:240], "gen_id": ""}, {"strategy_note": "", "concepts": []}
 
     def _worker():
         providers_state = dict(init_providers)
@@ -1262,7 +1385,7 @@ def start_concept_race(
         try:
             with ThreadPoolExecutor(max_workers=3) as ex:
                 futs = [ex.submit(_run_one, cid) for cid in contender_list]
-                for f in futs:
+                for f in as_completed(futs):
                     cid, pstate, norm = f.result()
                     providers_state[cid] = pstate
                     concepts_by_provider[cid] = norm
@@ -1301,6 +1424,7 @@ def get_concept_race(race_id: str) -> Dict[str, Any]:
         return {"error": "Concept race not found"}
     row["concepts"] = _safe_json(row.get("concepts_json"), {})
     row["providers"] = _safe_json(row.get("providers_json"), {})
+    _hydrate_race_generations(row)
     return row
 
 

@@ -138,6 +138,10 @@ class TestThumbnailStudio(unittest.TestCase):
     def test_04_anti_anchor_concept_normalization(self):
         raw = {
             "strategy_note": "Contrast the Dec 9 blackout catch",
+            "recommended_index": 0,
+            "recommendation_reason": "Calendar tension + $35B stat matches Micron Golden Ref and urgency CTR lift (+47%).",
+            "golden_ref_matched": "Micron $35B — WATCH THIS DATE",
+            "analytics_signal": "Catalyst Date Urgency (+47% lift)",
             "concepts": [
                 {
                     "concept_title": "Calendar Twist",
@@ -168,6 +172,10 @@ class TestThumbnailStudio(unittest.TestCase):
         hs = self.ts.get_studio_bootstrap()["headshots"]
         norm = self.ts._normalize_concepts(raw, "Micron's $35B BUYBACK Unlocks Dec 9", hs, "claude")
         self.assertEqual(len(norm["concepts"]), 2)
+        self.assertTrue(norm["concepts"][0]["is_recommended"])
+        self.assertFalse(norm["concepts"][1]["is_recommended"])
+        self.assertIn("urgency CTR", norm["recommendation_reason"])
+        self.assertEqual(norm["golden_ref_matched"], "Micron $35B — WATCH THIS DATE")
         self.assertEqual(norm["concepts"][0]["archetype"], "filing_zoom")
         self.assertEqual(norm["concepts"][1]["archetype"], "face_stat")
         self.assertIn("BUYBACK", norm["concepts"][1]["title_overlap_words"])
