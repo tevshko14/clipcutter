@@ -10,6 +10,21 @@ export const STAMP_OPTIONS = ['', 'TRAP', 'BUY?', 'EXPOSED', 'HIDDEN', 'CATALYST
 
 export const SPARKLINE_RANGES = ['1mo', '3mo', '6mo', '1y']
 
+export const CALLOUT_COLORS = {
+  red: '#F61F1D',
+  yellow: '#FACC15',
+  white: '#FFFFFF',
+  green: '#2BE36F',
+  cyan: '#38BDF8',
+}
+
+export const CALLOUT_PRESETS = [
+  { type: 'curved_arrow', label: 'Curved Arrow', defaultColor: 'red', w: 16, h: 20, rotation: 0 },
+  { type: 'straight_arrow', label: 'Straight Arrow', defaultColor: 'green', w: 18, h: 12, rotation: -20 },
+  { type: 'hand_oval', label: 'Circled Oval', defaultColor: 'white', w: 18, h: 18, rotation: -6 },
+  { type: 'target_ring', label: 'Target Ring', defaultColor: 'yellow', w: 11, h: 19, rotation: 0 },
+]
+
 export function resolveVerdictColor(verdictColor, palette) {
   if (verdictColor === 'green') return '#2BE36F'
   if (verdictColor === 'gold') return palette?.accent_bright || palette?.accent || '#F3CC7E'
@@ -30,6 +45,7 @@ export function CanvasPropWidget({
   foregroundUrl,
   palette,
   verdictHex,
+  hideBuiltInCallouts = false,
 }) {
   if (propType === 'none') return null
 
@@ -80,12 +96,18 @@ export function CanvasPropWidget({
           />
           <polygon points="354,18 336,20 349,35" fill="#2BE36F" />
           {/* Red hand-drawn oval + glowing white dot at exact bottom */}
-          <ellipse cx="174" cy="164" rx="44" ry="20" fill="none" stroke="#E62020" strokeWidth="4.5" transform="rotate(-6 174 164)" />
+          {!hideBuiltInCallouts && (
+            <ellipse cx="174" cy="164" rx="44" ry="20" fill="none" stroke="#E62020" strokeWidth="4.5" transform="rotate(-6 174 164)" />
+          )}
           <circle cx="174" cy="166" r="10" fill="#FFFFFF" opacity="0.28" />
           <circle cx="174" cy="166" r="5.5" fill="#FFFFFF" />
           {/* Curved red callout arrow pointing at the dip */}
-          <path d="M134 52 Q 168 88, 168 134" fill="none" stroke="#E62020" strokeWidth="6" strokeLinecap="round" />
-          <polygon points="168,144 156,126 178,128" fill="#E62020" />
+          {!hideBuiltInCallouts && (
+            <>
+              <path d="M134 52 Q 168 88, 168 134" fill="none" stroke="#E62020" strokeWidth="6" strokeLinecap="round" />
+              <polygon points="168,144 156,126 178,128" fill="#E62020" />
+            </>
+          )}
         </svg>
         {badge && (
           <span className="absolute top-2 right-2 rounded bg-[#2BE36F] px-2 py-0.5 font-black text-[12px] text-[#05140B] shadow">
@@ -116,11 +138,15 @@ export function CanvasPropWidget({
             strokeLinejoin="round"
           />
           <circle cx="316" cy="174" r="6" fill="#FF2E2E" />
-          {/* Tall crisp white oval around the cliff */}
-          <ellipse cx="310" cy="100" rx="24" ry="82" fill="none" stroke="#FFFFFF" strokeWidth="4.5" />
-          {/* Curved white arrow pointing into the oval */}
-          <path d="M214 186 Q 240 132, 276 122" fill="none" stroke="#FFFFFF" strokeWidth="6" strokeLinecap="round" />
-          <polygon points="286,120 268,110 272,132" fill="#FFFFFF" />
+          {!hideBuiltInCallouts && (
+            <>
+              {/* Tall crisp white oval around the cliff */}
+              <ellipse cx="310" cy="100" rx="24" ry="82" fill="none" stroke="#FFFFFF" strokeWidth="4.5" />
+              {/* Curved white arrow pointing into the oval */}
+              <path d="M214 186 Q 240 132, 276 122" fill="none" stroke="#FFFFFF" strokeWidth="6" strokeLinecap="round" />
+              <polygon points="286,120 268,110 272,132" fill="#FFFFFF" />
+            </>
+          )}
         </svg>
         {statBadge && (
           <span className="absolute top-2 left-2.5 rounded bg-[#E62020] px-2 py-0.5 font-black text-[11.5px] text-white shadow">
@@ -154,10 +180,14 @@ export function CanvasPropWidget({
           {/* Circled touchpoints */}
           <circle cx="74" cy="162" r="10" fill="none" stroke="#FACC15" strokeWidth="3" />
           <circle cx="232" cy="128" r="10" fill="none" stroke="#FACC15" strokeWidth="3" />
-          <circle cx="328" cy="114" r="16" fill="none" stroke="#FACC15" strokeWidth="4.5" />
-          {/* Curved yellow arrow to current touch */}
-          <path d="M226 36 Q 312 36, 330 88" fill="none" stroke="#FACC15" strokeWidth="6" strokeLinecap="round" />
-          <polygon points="332,98 318,82 340,80" fill="#FACC15" />
+          {!hideBuiltInCallouts && (
+            <>
+              <circle cx="328" cy="114" r="16" fill="none" stroke="#FACC15" strokeWidth="4.5" />
+              {/* Curved yellow arrow to current touch */}
+              <path d="M226 36 Q 312 36, 330 88" fill="none" stroke="#FACC15" strokeWidth="6" strokeLinecap="round" />
+              <polygon points="332,98 318,82 340,80" fill="#FACC15" />
+            </>
+          )}
         </svg>
         <span className="absolute bottom-2.5 left-1/2 -translate-x-1/2 font-black text-[12px] tracking-wider text-[#FACC15] drop-shadow">
           {lbl}
@@ -190,7 +220,9 @@ export function CanvasPropWidget({
             strokeLinejoin="round"
           />
           <circle cx="326" cy="112" r="6" fill="#FF3B30" />
-          <ellipse cx="312" cy="118" rx="36" ry="22" fill="none" stroke="#FFFFFF" strokeWidth="4.5" transform="rotate(-10 312 118)" />
+          {!hideBuiltInCallouts && (
+            <ellipse cx="312" cy="118" rx="36" ry="22" fill="none" stroke="#FFFFFF" strokeWidth="4.5" transform="rotate(-10 312 118)" />
+          )}
         </svg>
         <div className="absolute top-2 inset-x-0 text-center font-black text-[15px] tracking-wider text-white uppercase drop-shadow">
           {lbl}
@@ -220,10 +252,14 @@ export function CanvasPropWidget({
           <path d="M178 156 Q 262 128, 314 34" fill="none" stroke="#FF7A1A" strokeWidth="6" strokeDasharray="11 8" strokeLinecap="round" />
           <circle cx="178" cy="156" r="6" fill="#FFFFFF" stroke="#2E9BFF" strokeWidth="3.5" />
           <circle cx="314" cy="34" r="6" fill="#FFFFFF" stroke="#FF7A1A" strokeWidth="3.5" />
-          {/* Crisp white oval circling peak + curved white arrow */}
-          <ellipse cx="308" cy="34" rx="34" ry="16" fill="none" stroke="#FFFFFF" strokeWidth="4.5" />
-          <path d="M148 92 Q 194 28, 260 32" fill="none" stroke="#FFFFFF" strokeWidth="5" strokeLinecap="round" />
-          <polygon points="270,32 252,22 254,42" fill="#FFFFFF" />
+          {!hideBuiltInCallouts && (
+            <>
+              {/* Crisp white oval circling peak + curved white arrow */}
+              <ellipse cx="308" cy="34" rx="34" ry="16" fill="none" stroke="#FFFFFF" strokeWidth="4.5" />
+              <path d="M148 92 Q 194 28, 260 32" fill="none" stroke="#FFFFFF" strokeWidth="5" strokeLinecap="round" />
+              <polygon points="270,32 252,22 254,42" fill="#FFFFFF" />
+            </>
+          )}
         </svg>
         <span className="absolute top-3 left-2 font-mono font-bold text-[10px] text-white/85">{peakLbl}</span>
         <span className="absolute top-[42%] left-[44%] font-black italic text-[12px] text-[#FF7A1A] tracking-wide drop-shadow">
@@ -250,10 +286,12 @@ export function CanvasPropWidget({
             }}
           />
         ))}
-        <svg viewBox="0 0 320 180" className="absolute inset-0 h-full w-full">
-          <path d="M24 148 Q 160 124, 286 24" fill="none" stroke="#FF3B30" strokeWidth="6" strokeLinecap="round" />
-          <polygon points="296,16 274,20 288,36" fill="#FF3B30" />
-        </svg>
+        {!hideBuiltInCallouts && (
+          <svg viewBox="0 0 320 180" className="absolute inset-0 h-full w-full">
+            <path d="M24 148 Q 160 124, 286 24" fill="none" stroke="#FF3B30" strokeWidth="6" strokeLinecap="round" />
+            <polygon points="296,16 274,20 288,36" fill="#FF3B30" />
+          </svg>
+        )}
         {statBadge && (
           <span className="absolute top-2 left-2.5 rounded bg-black/80 border border-white/15 px-2 py-0.5 font-black text-[12px] text-white">
             {statBadge}
@@ -582,13 +620,30 @@ export function CanvasPropWidget({
   return null
 }
 
-export function CanvasHeadline({ line1, line2, textStyle, verdictHex, verdictColor, palette, inline = false }) {
+export function CanvasHeadline({ line1, line2, textStyle, verdictHex, verdictColor, palette, inline = false, slot = null }) {
   const styleId = textStyle || 'skewed_slab'
+  // Compute dynamic horizontal & vertical scale from the dragged headline box so dragging wider/thinner/taller/shorter resizes text live!
+  const baseW = styleId === 'word_behind_face' ? 96 : (inline ? 88 : 52)
+  const baseH = styleId === 'word_behind_face' ? 50 : (inline ? 22 : 30)
+  const sx = slot?.w ? Math.max(0.45, Math.min(2.2, slot.w / baseW)) : 1
+  const sy = slot?.h ? Math.max(0.45, Math.min(2.2, slot.h / baseH)) : 1
+  const scaleWrapStyle = (Math.abs(sx - 1) > 0.02 || Math.abs(sy - 1) > 0.02)
+    ? {
+        transform: `scale(${sx.toFixed(3)}, ${sy.toFixed(3)})`,
+        transformOrigin: styleId === 'word_behind_face' || inline ? 'center top' : 'left top',
+      }
+    : undefined
+
+  const wrap = (inner) => (
+    <div style={scaleWrapStyle} className={styleId === 'word_behind_face' || inline ? 'w-full' : ''}>
+      {inner}
+    </div>
+  )
 
   /* NEW: Massive Single Word Behind Centered Face (GAIN / PAIN / IT'S TIME) */
   if (styleId === 'word_behind_face') {
     const big = `${line1 || ''} ${line2 || ''}`.trim() || 'GAIN'
-    return (
+    return wrap(
       <div className="w-full flex items-center justify-center pointer-events-none">
         <div
           className="uppercase leading-[0.85] tracking-tight text-center select-none"
@@ -608,7 +663,7 @@ export function CanvasHeadline({ line1, line2, textStyle, verdictHex, verdictCol
   /* NEW: Two-Tone Split — White Line 1 + Vivid Colored Line 2, ZERO Box (DEBT FEARS / OVER?, DON'T WAIT) */
   if (styleId === 'two_tone_split') {
     if (inline) {
-      return (
+      return wrap(
         <div className="flex flex-row items-baseline justify-center gap-2.5 flex-nowrap pointer-events-none">
           {line1 && (
             <span
@@ -638,7 +693,7 @@ export function CanvasHeadline({ line1, line2, textStyle, verdictHex, verdictCol
         </div>
       )
     }
-    return (
+    return wrap(
       <div className="flex flex-col items-start gap-0.5 pointer-events-none">
         {line1 && (
           <div
@@ -670,7 +725,7 @@ export function CanvasHeadline({ line1, line2, textStyle, verdictHex, verdictCol
   }
 
   if (styleId === 'institutional_gold') {
-    return (
+    return wrap(
       <div className="flex flex-col items-start gap-0.5 pointer-events-none">
         {line1 && (
           <div
@@ -694,7 +749,7 @@ export function CanvasHeadline({ line1, line2, textStyle, verdictHex, verdictCol
   }
 
   if (styleId === 'outlined_giant') {
-    return (
+    return wrap(
       <div className="flex flex-col items-start gap-0.5 pointer-events-none">
         {line1 && (
           <div
@@ -717,7 +772,7 @@ export function CanvasHeadline({ line1, line2, textStyle, verdictHex, verdictCol
   }
 
   if (styleId === 'breaking_tape') {
-    return (
+    return wrap(
       <div className="flex flex-col items-start gap-1 pointer-events-none">
         {line1 && (
           <div
@@ -740,7 +795,7 @@ export function CanvasHeadline({ line1, line2, textStyle, verdictHex, verdictCol
   }
 
   if (styleId === 'minimal_editorial') {
-    return (
+    return wrap(
       <div className="flex flex-col items-start gap-0.5 pointer-events-none">
         {line1 && (
           <div
@@ -763,7 +818,7 @@ export function CanvasHeadline({ line1, line2, textStyle, verdictHex, verdictCol
   }
 
   // Default: Skewed Slab (box ONLY on Line 2!)
-  return (
+  return wrap(
     <div className="flex flex-col items-start gap-1 pointer-events-none">
       {line1 && (
         <div
@@ -788,6 +843,84 @@ export function CanvasHeadline({ line1, line2, textStyle, verdictHex, verdictCol
         </div>
       )}
     </div>
+  )
+}
+
+export function CanvasCalloutItem({ callout }) {
+  if (!callout) return null
+  const hex = CALLOUT_COLORS[callout.color] || callout.color || '#F61F1D'
+  const rot = Number(callout.rotation || 0)
+  const flip = Boolean(callout.flipX)
+  const transform = `rotate(${rot}deg)${flip ? ' scaleX(-1)' : ''}`
+
+  if (callout.type === 'hand_oval') {
+    return (
+      <svg
+        viewBox="0 0 200 120"
+        preserveAspectRatio="none"
+        className="h-full w-full pointer-events-none overflow-visible drop-shadow-[0_6px_14px_rgba(0,0,0,0.85)]"
+        style={{ transform }}
+      >
+        {/* Subtle outer dark halo + crisp hand-drawn irregular oval */}
+        <path
+          d="M 18 62 C 14 22, 62 8, 108 10 C 164 12, 192 34, 188 64 C 184 98, 138 112, 92 110 C 40 108, 12 88, 22 54"
+          fill="none"
+          stroke="rgba(0,0,0,0.55)"
+          strokeWidth="12"
+          strokeLinecap="round"
+        />
+        <path
+          d="M 18 62 C 14 22, 62 8, 108 10 C 164 12, 192 34, 188 64 C 184 98, 138 112, 92 110 C 40 108, 12 88, 22 54"
+          fill="none"
+          stroke={hex}
+          strokeWidth="7.5"
+          strokeLinecap="round"
+        />
+      </svg>
+    )
+  }
+
+  if (callout.type === 'target_ring') {
+    return (
+      <svg
+        viewBox="0 0 120 120"
+        preserveAspectRatio="none"
+        className="h-full w-full pointer-events-none overflow-visible drop-shadow-[0_6px_14px_rgba(0,0,0,0.85)]"
+        style={{ transform }}
+      >
+        <ellipse cx="60" cy="60" rx="48" ry="48" fill={hex} fillOpacity="0.14" stroke={hex} strokeWidth="9" />
+        <ellipse cx="60" cy="60" rx="10" ry="10" fill="#FFFFFF" />
+      </svg>
+    )
+  }
+
+  if (callout.type === 'straight_arrow') {
+    return (
+      <svg
+        viewBox="0 0 180 80"
+        preserveAspectRatio="none"
+        className="h-full w-full pointer-events-none overflow-visible drop-shadow-[0_6px_14px_rgba(0,0,0,0.85)]"
+        style={{ transform }}
+      >
+        <line x1="12" y1="40" x2="132" y2="40" stroke="rgba(0,0,0,0.55)" strokeWidth="18" strokeLinecap="round" />
+        <line x1="12" y1="40" x2="132" y2="40" stroke={hex} strokeWidth="12" strokeLinecap="round" />
+        <polygon points="172,40 120,12 132,40 120,68" fill={hex} stroke="rgba(0,0,0,0.45)" strokeWidth="2.5" strokeLinejoin="round" />
+      </svg>
+    )
+  }
+
+  // Default: curved_arrow (bold hand-drawn curved pointer arrow — BUY NOW / NEBIUS / CAPEX / SOFI)
+  return (
+    <svg
+      viewBox="0 0 160 140"
+      preserveAspectRatio="none"
+      className="h-full w-full pointer-events-none overflow-visible drop-shadow-[0_6px_14px_rgba(0,0,0,0.85)]"
+      style={{ transform }}
+    >
+      <path d="M 18 22 Q 110 18, 122 104" fill="none" stroke="rgba(0,0,0,0.55)" strokeWidth="17" strokeLinecap="round" />
+      <path d="M 18 22 Q 110 18, 122 104" fill="none" stroke={hex} strokeWidth="11" strokeLinecap="round" />
+      <polygon points="126,128 96,94 121,100 144,88" fill={hex} stroke="rgba(0,0,0,0.45)" strokeWidth="2.5" strokeLinejoin="round" />
+    </svg>
   )
 }
 
@@ -1183,6 +1316,10 @@ export function drawHeadlineOnCanvas(ctx, { line1, line2, slot, W, H, textStyle,
   const hx = (slot.x / 100) * W
   const hy = (slot.y / 100) * H
   const styleId = textStyle || 'skewed_slab'
+  const baseW = styleId === 'word_behind_face' ? 96 : 52
+  const baseH = styleId === 'word_behind_face' ? 50 : 30
+  const sx = slot.w ? Math.max(0.45, Math.min(2.2, slot.w / baseW)) : 1
+  const sy = slot.h ? Math.max(0.45, Math.min(2.2, slot.h / baseH)) : 1
 
   ctx.save()
   ctx.shadowColor = 'rgba(0,0,0,0.85)'
@@ -1190,13 +1327,20 @@ export function drawHeadlineOnCanvas(ctx, { line1, line2, slot, W, H, textStyle,
 
   if (styleId === 'word_behind_face') {
     const big = `${line1 || ''} ${line2 || ''}`.trim() || 'GAIN'
+    ctx.translate(W / 2, hy + ((slot.h || 50) / 100) * H * 0.72)
+    ctx.scale(sx, sy)
     ctx.font = '900 290px Anton, Impact, sans-serif'
     ctx.fillStyle = verdictColor === 'red' ? '#FF1E1E' : '#FFFFFF'
     ctx.textAlign = 'center'
-    ctx.fillText(big.toUpperCase(), W / 2, H * 0.56)
+    ctx.fillText(big.toUpperCase(), 0, 0)
     ctx.restore()
     return
   }
+
+  // Apply independent horizontal & vertical scaling around headline top-left anchor!
+  ctx.translate(hx, hy)
+  ctx.scale(sx, sy)
+  ctx.translate(-hx, -hy)
 
   if (styleId === 'two_tone_split') {
     if (line1) {
@@ -1340,6 +1484,94 @@ export function drawStampAndArrowOnCanvas(ctx, { stampText, showArrow, verdictHe
     ctx.closePath()
     ctx.fillStyle = '#FFFFFF'
     ctx.fill()
+    ctx.restore()
+  }
+}
+
+export function drawCalloutsOnCanvas(ctx, { callouts = [], W, H }) {
+  for (const co of callouts) {
+    if (!co) continue
+    const hex = CALLOUT_COLORS[co.color] || co.color || '#F61F1D'
+    const cx = ((co.x + co.w / 2) / 100) * W
+    const cy = ((co.y + co.h / 2) / 100) * H
+    const cw = (co.w / 100) * W
+    const ch = (co.h / 100) * H
+    ctx.save()
+    ctx.translate(cx, cy)
+    if (co.rotation) ctx.rotate((Number(co.rotation) * Math.PI) / 180)
+    if (co.flipX) ctx.scale(-1, 1)
+    ctx.shadowColor = 'rgba(0,0,0,0.8)'
+    ctx.shadowBlur = 16
+    ctx.lineCap = 'round'
+    ctx.lineJoin = 'round'
+
+    if (co.type === 'hand_oval') {
+      ctx.beginPath()
+      ctx.ellipse(0, 0, Math.max(8, cw * 0.44), Math.max(8, ch * 0.44), 0, 0, Math.PI * 2)
+      ctx.strokeStyle = 'rgba(0,0,0,0.55)'
+      ctx.lineWidth = 14
+      ctx.stroke()
+      ctx.strokeStyle = hex
+      ctx.lineWidth = 8.5
+      ctx.stroke()
+    } else if (co.type === 'target_ring') {
+      ctx.beginPath()
+      ctx.ellipse(0, 0, Math.max(8, cw * 0.4), Math.max(8, ch * 0.4), 0, 0, Math.PI * 2)
+      ctx.fillStyle = `${hex}24`
+      ctx.fill()
+      ctx.strokeStyle = hex
+      ctx.lineWidth = 10
+      ctx.stroke()
+      ctx.beginPath()
+      ctx.arc(0, 0, 10, 0, Math.PI * 2)
+      ctx.fillStyle = '#FFFFFF'
+      ctx.fill()
+    } else if (co.type === 'straight_arrow') {
+      const x0 = -cw * 0.44
+      const x1 = cw * 0.24
+      ctx.beginPath()
+      ctx.moveTo(x0, 0)
+      ctx.lineTo(x1, 0)
+      ctx.strokeStyle = 'rgba(0,0,0,0.55)'
+      ctx.lineWidth = 18
+      ctx.stroke()
+      ctx.strokeStyle = hex
+      ctx.lineWidth = 12
+      ctx.stroke()
+      ctx.beginPath()
+      ctx.moveTo(cw * 0.46, 0)
+      ctx.lineTo(cw * 0.16, -ch * 0.36)
+      ctx.lineTo(cw * 0.24, 0)
+      ctx.lineTo(cw * 0.16, ch * 0.36)
+      ctx.closePath()
+      ctx.fillStyle = hex
+      ctx.fill()
+    } else {
+      // curved_arrow
+      const sx = -cw * 0.4
+      const sy = -ch * 0.34
+      const cpx = cw * 0.2
+      const cpy = -ch * 0.36
+      const ex = cw * 0.26
+      const ey = ch * 0.24
+      ctx.beginPath()
+      ctx.moveTo(sx, sy)
+      ctx.quadraticCurveTo(cpx, cpy, ex, ey)
+      ctx.strokeStyle = 'rgba(0,0,0,0.55)'
+      ctx.lineWidth = 18
+      ctx.stroke()
+      ctx.strokeStyle = hex
+      ctx.lineWidth = 11
+      ctx.stroke()
+      ctx.beginPath()
+      ctx.moveTo(cw * 0.3, ch * 0.42)
+      ctx.lineTo(cw * 0.08, ch * 0.18)
+      ctx.lineTo(cw * 0.26, ch * 0.22)
+      ctx.lineTo(cw * 0.4, ch * 0.14)
+      ctx.closePath()
+      ctx.fillStyle = hex
+      ctx.fill()
+    }
     ctx.restore()
   }
 }

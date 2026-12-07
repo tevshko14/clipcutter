@@ -32,16 +32,56 @@ import { api, apiUpload } from '@/lib/api'
 import { cn } from '@/lib/utils'
 import { Button, Input, SegmentedControl, StatusDot, Tag } from '@/components/ui/primitives'
 import {
+  CALLOUT_COLORS,
+  CALLOUT_PRESETS,
+  CanvasCalloutItem,
   CanvasHeadline,
   CanvasPropWidget,
   CanvasStampAndArrow,
   SPARKLINE_RANGES,
   STAMP_OPTIONS,
+  drawCalloutsOnCanvas,
   drawHeadlineOnCanvas,
   drawPropOnCanvas,
   drawStampAndArrowOnCanvas,
   resolveVerdictColor,
 } from '@/components/ThumbPropRenderers'
+
+const RESIZE_HANDLES = [
+  { mode: 'nw', cls: '-top-1.5 -left-1.5 cursor-nwse-resize h-3 w-3 rounded-[2px]' },
+  { mode: 'n', cls: '-top-1.5 left-1/2 -translate-x-1/2 cursor-ns-resize h-2.5 w-6 rounded-full' },
+  { mode: 'ne', cls: '-top-1.5 -right-1.5 cursor-nesw-resize h-3 w-3 rounded-[2px]' },
+  { mode: 'e', cls: 'top-1/2 -right-1.5 -translate-y-1/2 cursor-ew-resize w-2.5 h-6 rounded-full' },
+  { mode: 'se', cls: '-bottom-1.5 -right-1.5 cursor-nwse-resize h-3 w-3 rounded-[2px]' },
+  { mode: 's', cls: '-bottom-1.5 left-1/2 -translate-x-1/2 cursor-ns-resize h-2.5 w-6 rounded-full' },
+  { mode: 'sw', cls: '-bottom-1.5 -left-1.5 cursor-nesw-resize h-3 w-3 rounded-[2px]' },
+  { mode: 'w', cls: 'top-1/2 -left-1.5 -translate-y-1/2 cursor-ew-resize w-2.5 h-6 rounded-full' },
+]
+
+function TransformHandles({ onStartResize, accent = 'sky' }) {
+  const borderCls = accent === 'amber' ? 'border-amber-400' : (accent === 'rose' ? 'border-rose-400' : 'border-sky-400')
+  return (
+    <>
+      {RESIZE_HANDLES.map((h) => (
+        <div
+          key={h.mode}
+          data-resize-handle={h.mode}
+          onMouseDown={(e) => onStartResize(h.mode, e)}
+          title={
+            ['e', 'w'].includes(h.mode) ? 'Drag to make wider / thinner'
+              : ['n', 's'].includes(h.mode) ? 'Drag to make taller / shorter'
+                : 'Drag corner to resize'
+          }
+          className={cn(
+            'absolute z-50 bg-white border-2 shadow-[0_1px_4px_rgba(0,0,0,0.85)] hover:scale-125 transition-transform',
+            borderCls,
+            h.cls
+          )}
+        />
+      ))}
+    </>
+  )
+}
 
 const STUDIO_TABS = [
   { value: 'race', label: '1. Concept Race' },
@@ -165,6 +205,7 @@ export function ThumbnailStudioView({ projects = [], initialProjectId = null, on
   const [calendarMonth, setCalendarMonth] = useState('DECEMBER')
   const [stampText, setStampText] = useState('')
   const [showArrow, setShowArrow] = useState(false)
+  const [callouts, setCallouts] = useState([]) // [{ id, type, color, x, y, w, h, rotation, flipX }]
   const [foregroundUrl, setForegroundUrl] = useState('')
   const [foregroundPath, setForegroundPath] = useState('')
   const [competitorRefId, setCompetitorRefId] = useState('')
@@ -503,20 +544,114 @@ export function ThumbnailStudioView({ projects = [], initialProjectId = null, on
     }
   }, [archetypes])
 
-  // Direct canvas drag handlers
-  const onLayerMouseDown = (layerKey, e) => {
+  // Interactive Callout Annotation helpers (Arrows & Circled Highlights)
+  const addCallout = useCallback((type = 'curved_arrow', color = null, overrides = {}) => {
+    const preset = CALLOUT_PRESETS.find((p) => p.type === type) || CALLOUT_PRESETS[0]
+    const id = `co_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`
+    const item = {
+      id,
+      type: preset.type,
+      color: color || preset.defaultColor || 'red',
+      x: 34,
+      y: 44,
+      w: preset.w,
+      h: preset.h,
+      rotation: preset.rotation || 0,
+      flipX: false,
+      ...overrides,
+    }
+    setCallouts((prev) => [...prev, item])
+    setActiveLayer(id)
+    return id
+  }, [])
+
+  const updateCallout = useCallback((id, patch) => {
+    setCallouts((prev) => prev.map((c) => (c.id === id ? { ...c, ...patch } : c)))
+  }, [])
+
+  const deleteCallout = useCallback((id) => {
+    setCallouts((prev) => prev.filter((c) => c.id !== id))
+    setActiveLayer((cur) => (cur === id ? 'proof' : cur))
+  }, [])
+
+  const duplicateCallout = useCallback((id) => {
+    setCallouts((prev) => {
+      const src = prev.find((c) => c.id === id)
+      if (!src) return prev
+      const nid = `co_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`
+      const copy = { ...src, id: nid, x: Math.min(82, src.x + 4), y: Math.min(82, src.y + 4) }
+      setActiveLayer(nid)
+      return [...prev, copy]
+    })
+  }, [])
+
+  const selectedCallout = useMemo(
+    () => callouts.find((c) => c.id === activeLayer) || null,
+    [callouts, activeLayer]
+  )
+
+  // Spawn matched interactive callouts (arrows & ovals) for a visual recipe so Tevis can drag/stretch/rotate them freely!
+  const buildDefaultCalloutsForProp = useCallback((pType, facePos = 'right') => {
+    const leftOffset = facePos === 'left' ? 41 : 0
+    if (pType === 'v_dip_chart') {
+      return [
+        { id: 'co_v_oval', type: 'hand_oval', color: 'red', x: 22 + leftOffset, y: 76, w: 16, h: 14, rotation: -6, flipX: false },
+        { id: 'co_v_arrow', type: 'curved_arrow', color: 'red', x: 18 + leftOffset, y: 54, w: 13, h: 22, rotation: 8, flipX: false },
+      ]
+    }
+    if (pType === 'support_level_chart') {
+      return [
+        { id: 'co_sup_ring', type: 'target_ring', color: 'yellow', x: 45 + leftOffset, y: 69, w: 9, h: 16, rotation: 0, flipX: false },
+        { id: 'co_sup_arrow', type: 'curved_arrow', color: 'yellow', x: 35 + leftOffset, y: 52, w: 15, h: 19, rotation: 10, flipX: false },
+      ]
+    }
+    if (pType === 'crash_cliff_chart') {
+      return [
+        { id: 'co_cliff_oval', type: 'hand_oval', color: 'white', x: 43 + leftOffset, y: 42, w: 11, h: 48, rotation: 0, flipX: false },
+        { id: 'co_cliff_arrow', type: 'curved_arrow', color: 'white', x: 30 + leftOffset, y: 66, w: 14, h: 19, rotation: -125, flipX: false },
+      ]
+    }
+    if (pType === 'projection_curve') {
+      return [
+        { id: 'co_proj_oval', type: 'hand_oval', color: 'white', x: 40 + leftOffset, y: 42, w: 16, h: 12, rotation: -4, flipX: false },
+        { id: 'co_proj_arrow', type: 'curved_arrow', color: 'white', x: 24 + leftOffset, y: 44, w: 16, h: 15, rotation: -70, flipX: false },
+      ]
+    }
+    if (pType === 'cutoff_line_chart') {
+      return [
+        { id: 'co_cut_oval', type: 'hand_oval', color: 'white', x: 40 + leftOffset, y: 64, w: 15, h: 17, rotation: -8, flipX: false },
+      ]
+    }
+    if (pType === 'bar_growth_chart') {
+      return [
+        { id: 'co_bar_arrow', type: 'curved_arrow', color: 'red', x: 18 + leftOffset, y: 54, w: 30, h: 24, rotation: -115, flipX: true },
+      ]
+    }
+    return []
+  }, [])
+
+  // Direct canvas drag & 8-handle interactive resize handlers (Move + N/S/E/W/NE/NW/SE/SW on every slot & callout!)
+  const onLayerMouseDown = (layerKey, e, mode = 'move') => {
     e.preventDefault()
     e.stopPropagation()
     setActiveLayer(layerKey)
     const rect = canvasBoxRef.current?.getBoundingClientRect()
     if (!rect) return
-    const cur = slots[layerKey] || { x: 10, y: 10, w: 30, h: 30 }
+    const isCallout = String(layerKey).startsWith('co_')
+    const cur = isCallout
+      ? callouts.find((c) => c.id === layerKey)
+      : (slots[layerKey] || { x: 10, y: 10, w: 30, h: 30 })
+    if (!cur) return
     dragRef.current = {
       layerKey,
+      isCallout,
+      mode,
       startX: e.clientX,
       startY: e.clientY,
       origX: cur.x,
       origY: cur.y,
+      origW: cur.w,
+      origH: cur.h,
       rectW: rect.width,
       rectH: rect.height,
     }
@@ -528,14 +663,54 @@ export function ThumbnailStudioView({ projects = [], initialProjectId = null, on
       if (!dr) return
       const dxPct = ((e.clientX - dr.startX) / dr.rectW) * 100
       const dyPct = ((e.clientY - dr.startY) / dr.rectH) * 100
-      setSlots((prev) => ({
-        ...prev,
-        [dr.layerKey]: {
-          ...prev[dr.layerKey],
-          x: Math.round(Math.max(-12, Math.min(88, dr.origX + dxPct))),
-          y: Math.round(Math.max(-8, Math.min(88, dr.origY + dyPct))),
-        },
-      }))
+      const minW = dr.isCallout ? 4 : 8
+      const minH = dr.isCallout ? 4 : 6
+
+      let nextX = dr.origX
+      let nextY = dr.origY
+      let nextW = dr.origW
+      let nextH = dr.origH
+
+      if (dr.mode === 'move') {
+        nextX = Math.max(-18, Math.min(94, dr.origX + dxPct))
+        nextY = Math.max(-14, Math.min(94, dr.origY + dyPct))
+      } else {
+        if (dr.mode.includes('e')) {
+          nextW = Math.max(minW, Math.min(110, dr.origW + dxPct))
+        }
+        if (dr.mode.includes('s')) {
+          nextH = Math.max(minH, Math.min(115, dr.origH + dyPct))
+        }
+        if (dr.mode.includes('w')) {
+          const proposedW = Math.max(minW, Math.min(110, dr.origW - dxPct))
+          nextX = dr.origX + (dr.origW - proposedW)
+          nextW = proposedW
+        }
+        if (dr.mode.includes('n')) {
+          const proposedH = Math.max(minH, Math.min(115, dr.origH - dyPct))
+          nextY = dr.origY + (dr.origH - proposedH)
+          nextH = proposedH
+        }
+      }
+
+      const patch = {
+        x: Math.round(nextX * 10) / 10,
+        y: Math.round(nextY * 10) / 10,
+        w: Math.round(nextW * 10) / 10,
+        h: Math.round(nextH * 10) / 10,
+      }
+
+      if (dr.isCallout) {
+        setCallouts((prev) => prev.map((c) => (c.id === dr.layerKey ? { ...c, ...patch } : c)))
+      } else {
+        setSlots((prev) => ({
+          ...prev,
+          [dr.layerKey]: {
+            ...prev[dr.layerKey],
+            ...patch,
+          },
+        }))
+      }
     }
     const onUp = () => { dragRef.current = null }
     window.addEventListener('mousemove', onMove)
@@ -547,14 +722,25 @@ export function ThumbnailStudioView({ projects = [], initialProjectId = null, on
   }, [])
 
   const nudgeScale = (layerKey, delta) => {
+    if (!layerKey) return
+    if (String(layerKey).startsWith('co_')) {
+      setCallouts((prev) =>
+        prev.map((c) =>
+          c.id === layerKey
+            ? { ...c, w: Math.round(Math.max(4, Math.min(95, c.w + delta))), h: Math.round(Math.max(4, Math.min(95, c.h + delta))) }
+            : c
+        )
+      )
+      return
+    }
     setSlots((prev) => {
       const cur = prev[layerKey] || { x: 10, y: 10, w: 30, h: 30 }
       return {
         ...prev,
         [layerKey]: {
           ...cur,
-          w: Math.round(Math.max(12, Math.min(85, cur.w + delta))),
-          h: Math.round(Math.max(12, Math.min(105, cur.h + delta))),
+          w: Math.round(Math.max(8, Math.min(100, cur.w + delta))),
+          h: Math.round(Math.max(6, Math.min(108, cur.h + delta))),
         },
       }
     })
@@ -720,8 +906,9 @@ export function ThumbnailStudioView({ projects = [], initialProjectId = null, on
       })
     }
 
-    // 5. Optional Verdict Stamp & Callout Arrow
-    drawStampAndArrowOnCanvas(ctx, { stampText, showArrow, verdictHex, W, H })
+    // 5. Optional Verdict Stamp & Interactive Callout Annotations (Arrows & Circled Ovals)
+    drawStampAndArrowOnCanvas(ctx, { stampText, showArrow: showArrow && callouts.length === 0, verdictHex, W, H })
+    drawCalloutsOnCanvas(ctx, { callouts, W, H })
 
     return cv.toDataURL('image/png')
   }
@@ -840,8 +1027,8 @@ export function ThumbnailStudioView({ projects = [], initialProjectId = null, on
     setVerdictColor(nextVerdict)
     setLogoMode(nextLogo)
     setShowLogo(nextLogo !== 'hide')
-    const builtInArrowProps = new Set(['v_dip_chart', 'support_level_chart', 'crash_cliff_chart', 'projection_curve', 'bar_growth_chart', 'cutoff_line_chart'])
-    setShowArrow(Boolean(r.show_arrow) && !builtInArrowProps.has(nextProp))
+    setShowArrow(false)
+    setCallouts(buildDefaultCalloutsForProp(nextProp, nextFacePos))
 
     if (nextPalette) {
       setPaletteId(nextPalette)
@@ -893,7 +1080,7 @@ export function ThumbnailStudioView({ projects = [], initialProjectId = null, on
         overlay_line2: line2,
         stat_badge: statBadge,
         proof_idea: proofIdea || `${propType} visual proof for ${ticker || 'stock'}`,
-        composition_brief: `${compositionBrief} Ingredient: ${propType}, Typography: ${textStyle}, Face: ${facePosition}, Logo: ${logoMode}.`.trim(),
+        composition_brief: `${compositionBrief} Ingredient: ${propType}, Typography: ${textStyle}, Face: ${facePosition}, Logo: ${logoMode}${callouts.length ? `, Callouts: ${callouts.map((c) => `${c.color} ${c.type}`).join(' + ')}` : ''}.`.trim(),
         headshot_id: headshotId,
         headshot_placement: slots.headshot,
         logo_path: showLogo ? (customLogoPath || wordmark1?.icon_path || videoCtx?.logo_path || '') : '',
@@ -1002,6 +1189,27 @@ export function ThumbnailStudioView({ projects = [], initialProjectId = null, on
     setCompositionBrief(c.composition_brief || '')
     if (c.headshot_id) setHeadshotId(c.headshot_id)
     applyFacePosition(nextFacePos, { propType: nextProp, textStyle: nextText, logoMode: nextLogo })
+    // Hydrate LLM-recommended callout arrows/ovals into interactive canvas annotations!
+    if (Array.isArray(c.callouts) && c.callouts.length > 0) {
+      setCallouts(
+        c.callouts.slice(0, 4).map((co, idx) => {
+          const preset = CALLOUT_PRESETS.find((p) => p.type === co.type) || CALLOUT_PRESETS[0]
+          return {
+            id: `co_llm_${idx}_${Date.now().toString(36)}`,
+            type: preset.type,
+            color: co.color || preset.defaultColor || 'red',
+            x: 22 + idx * 14,
+            y: 52 + (idx % 2) * 14,
+            w: preset.w,
+            h: preset.h,
+            rotation: preset.rotation || 0,
+            flipX: false,
+          }
+        })
+      )
+    } else {
+      setCallouts(buildDefaultCalloutsForProp(nextProp, nextFacePos))
+    }
 
     if (!autoRenderEngine) {
       setTab('composer')
@@ -1449,9 +1657,10 @@ export function ThumbnailStudioView({ projects = [], initialProjectId = null, on
                     ))}
                   </div>
 
-                  {/* Interactive 16:9 Rough Composition Canvas */}
+                  {/* Interactive 16:9 Rough Composition Canvas (Click any layer & drag edges/corners to resize wider/thinner/taller/shorter!) */}
                   <div
                     ref={canvasBoxRef}
+                    onMouseDown={() => setActiveLayer('')}
                     className="relative w-full aspect-video rounded-[12px] overflow-hidden border border-[var(--border-strong)] select-none shadow-lg"
                     style={{
                       background: `radial-gradient(ellipse 68% 78% at 45% 48%, ${curPalette.bg_center}, ${curPalette.bg_deep})`,
@@ -1466,10 +1675,11 @@ export function ThumbnailStudioView({ projects = [], initialProjectId = null, on
                       />
                     )}
 
-                    {/* Draggable Proof / Live Chart / Calendar / SEC Tear / VS Card / Slide Layer */}
+                    {/* Draggable + 8-Handle Resizable Proof / Chart / Card Layer */}
                     {propType !== 'none' && slots.proof && (
                       <div
-                        onMouseDown={(e) => onLayerMouseDown('proof', e)}
+                        data-canvas-layer="proof"
+                        onMouseDown={(e) => onLayerMouseDown('proof', e, 'move')}
                         style={{
                           left: `${slots.proof.x}%`,
                           top: `${slots.proof.y}%`,
@@ -1477,8 +1687,8 @@ export function ThumbnailStudioView({ projects = [], initialProjectId = null, on
                           height: `${slots.proof.h}%`,
                         }}
                         className={cn(
-                          'absolute cursor-move flex items-center justify-center rounded-[8px] transition-shadow',
-                          activeLayer === 'proof' && 'ring-2 ring-sky-400/90 bg-sky-400/5'
+                          'absolute z-10 cursor-move flex items-center justify-center rounded-[8px] transition-shadow',
+                          activeLayer === 'proof' && 'ring-2 ring-sky-400/95 bg-sky-400/5'
                         )}
                       >
                         <CanvasPropWidget
@@ -1494,14 +1704,19 @@ export function ThumbnailStudioView({ projects = [], initialProjectId = null, on
                           foregroundUrl={foregroundUrl}
                           palette={curPalette}
                           verdictHex={verdictHex}
+                          hideBuiltInCallouts={callouts.length > 0}
                         />
+                        {activeLayer === 'proof' && (
+                          <TransformHandles onStartResize={(mode, e) => onLayerMouseDown('proof', e, mode)} accent="sky" />
+                        )}
                       </div>
                     )}
 
-                    {/* Draggable Crisp Ticker Wordmark Logo Layer */}
+                    {/* Draggable + 8-Handle Resizable Ticker Wordmark Logo Layer */}
                     {propType !== 'versus_card' && activeWordmark1Src && slots.logo && (
                       <div
-                        onMouseDown={(e) => onLayerMouseDown('logo', e)}
+                        data-canvas-layer="logo"
+                        onMouseDown={(e) => onLayerMouseDown('logo', e, 'move')}
                         style={{
                           left: `${slots.logo.x}%`,
                           top: `${slots.logo.y}%`,
@@ -1509,31 +1724,36 @@ export function ThumbnailStudioView({ projects = [], initialProjectId = null, on
                           height: `${slots.logo.h}%`,
                         }}
                         className={cn(
-                          'absolute cursor-move flex items-center rounded-[6px]',
-                          activeLayer === 'logo' && 'ring-2 ring-sky-400/90 bg-sky-400/10'
+                          'absolute z-30 cursor-move flex items-center rounded-[6px]',
+                          activeLayer === 'logo' && 'ring-2 ring-sky-400/95 bg-sky-400/10'
                         )}
                       >
                         <img
                           src={activeWordmark1Src}
                           alt={ticker || 'Logo'}
-                          className="h-full w-auto max-w-full object-contain drop-shadow-[0_4px_14px_rgba(0,0,0,0.85)] pointer-events-none"
+                          className="h-full w-full object-contain object-left drop-shadow-[0_4px_14px_rgba(0,0,0,0.85)] pointer-events-none"
                         />
+                        {activeLayer === 'logo' && (
+                          <TransformHandles onStartResize={(mode, e) => onLayerMouseDown('logo', e, mode)} accent="sky" />
+                        )}
                       </div>
                     )}
 
-                    {/* Draggable Headline Layer (7 Distinct Typography Styles — z-10 behind face for word_behind_face, z-30 in front otherwise) */}
+                    {/* Draggable + 8-Handle Resizable Headline Layer (dynamic width/height text scaling!) */}
                     {(line1 || line2) && slots.headline && (
                       <div
-                        onMouseDown={(e) => onLayerMouseDown('headline', e)}
+                        data-canvas-layer="headline"
+                        onMouseDown={(e) => onLayerMouseDown('headline', e, 'move')}
                         style={{
                           left: `${slots.headline.x}%`,
                           top: `${slots.headline.y}%`,
                           width: `${slots.headline.w}%`,
+                          height: `${slots.headline.h}%`,
                         }}
                         className={cn(
                           'absolute cursor-move flex flex-col rounded-[6px] p-1',
                           textStyle === 'word_behind_face' ? 'z-10 items-center' : (facePosition === 'center' ? 'z-30 items-center' : 'z-30 items-start'),
-                          activeLayer === 'headline' && 'ring-2 ring-sky-400/90 bg-sky-400/5'
+                          activeLayer === 'headline' && 'ring-2 ring-sky-400/95 bg-sky-400/5'
                         )}
                       >
                         <CanvasHeadline
@@ -1544,19 +1764,24 @@ export function ThumbnailStudioView({ projects = [], initialProjectId = null, on
                           verdictColor={verdictColor}
                           palette={curPalette}
                           inline={facePosition === 'center' && textStyle === 'two_tone_split'}
+                          slot={slots.headline}
                         />
+                        {activeLayer === 'headline' && (
+                          <TransformHandles onStartResize={(mode, e) => onLayerMouseDown('headline', e, mode)} accent="sky" />
+                        )}
                       </div>
                     )}
 
-                    {/* Optional Verdict Stamp & Curved Callout Arrow */}
+                    {/* Optional Verdict Stamp */}
                     <div className="pointer-events-none absolute inset-0 z-30">
-                      <CanvasStampAndArrow stampText={stampText} showArrow={showArrow} verdictHex={verdictHex} />
+                      <CanvasStampAndArrow stampText={stampText} showArrow={showArrow && callouts.length === 0} verdictHex={verdictHex} />
                     </div>
 
-                    {/* Draggable Real Studio Headshot Layer (z-20: sits IN FRONT of word_behind_face, BEHIND centered foreground headline) */}
+                    {/* Draggable + 8-Handle Resizable Studio Headshot Layer */}
                     {faceMode !== 'no_face' && curHeadshot && slots.headshot && (
                       <div
-                        onMouseDown={(e) => onLayerMouseDown('headshot', e)}
+                        data-canvas-layer="headshot"
+                        onMouseDown={(e) => onLayerMouseDown('headshot', e, 'move')}
                         style={{
                           left: `${slots.headshot.x}%`,
                           top: `${slots.headshot.y}%`,
@@ -1565,7 +1790,7 @@ export function ThumbnailStudioView({ projects = [], initialProjectId = null, on
                         }}
                         className={cn(
                           'absolute z-20 cursor-move flex items-end justify-center rounded-[6px]',
-                          activeLayer === 'headshot' && 'ring-2 ring-amber-400/90'
+                          activeLayer === 'headshot' && 'ring-2 ring-amber-400/95'
                         )}
                       >
                         {/* Palette-matched soft studio rim glow behind portrait */}
@@ -1580,12 +1805,39 @@ export function ThumbnailStudioView({ projects = [], initialProjectId = null, on
                           style={{ transform: slots.headshot.flipX ? 'scaleX(-1)' : 'none' }}
                         />
                         {faceMode === 'clean_plate_lock' && (
-                          <span className="absolute top-1.5 right-1.5 inline-flex items-center gap-1 rounded bg-emerald-500/90 px-1.5 py-0.5 text-[9.5px] font-bold text-black shadow">
+                          <span className="pointer-events-none absolute top-1.5 right-1.5 inline-flex items-center gap-1 rounded bg-emerald-500/90 px-1.5 py-0.5 text-[9.5px] font-bold text-black shadow">
                             <Lock className="h-2.5 w-2.5" /> PIXEL-LOCKED
                           </span>
                         )}
+                        {activeLayer === 'headshot' && (
+                          <TransformHandles onStartResize={(mode, e) => onLayerMouseDown('headshot', e, mode)} accent="amber" />
+                        )}
                       </div>
                     )}
+
+                    {/* Interactive Draggable + 8-Handle Resizable Callout Annotations (Arrows & Circled Ovals!) */}
+                    {callouts.map((co) => (
+                      <div
+                        key={co.id}
+                        data-canvas-layer={co.id}
+                        onMouseDown={(e) => onLayerMouseDown(co.id, e, 'move')}
+                        style={{
+                          left: `${co.x}%`,
+                          top: `${co.y}%`,
+                          width: `${co.w}%`,
+                          height: `${co.h}%`,
+                        }}
+                        className={cn(
+                          'absolute z-35 cursor-move rounded-[4px]',
+                          activeLayer === co.id && 'ring-2 ring-rose-400/95 bg-rose-400/5'
+                        )}
+                      >
+                        <CanvasCalloutItem callout={co} />
+                        {activeLayer === co.id && (
+                          <TransformHandles onStartResize={(mode, e) => onLayerMouseDown(co.id, e, mode)} accent="rose" />
+                        )}
+                      </div>
+                    ))}
 
                     {/* YouTube Duration Badge Safe-Zone Overlay */}
                     {showSafeZone && (
@@ -1637,7 +1889,14 @@ export function ThumbnailStudioView({ projects = [], initialProjectId = null, on
                         </button>
                       ))}
                     </div>
-                    <div className="flex items-center gap-1.5">
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      {activeLayer && (
+                        <span className="font-mono-ui text-[10px] text-[var(--ink-muted)] px-1">
+                          {selectedCallout
+                            ? `${Math.round(selectedCallout.w)}×${Math.round(selectedCallout.h)}%`
+                            : (slots[activeLayer] ? `${Math.round(slots[activeLayer].w)}×${Math.round(slots[activeLayer].h)}%` : '')}
+                        </span>
+                      )}
                       <Button variant="ghost" size="xs" onClick={() => nudgeScale(activeLayer, -5)}>Size −</Button>
                       <Button variant="ghost" size="xs" onClick={() => nudgeScale(activeLayer, 5)}>Size +</Button>
                       <Button variant="ghost" size="xs" onClick={toggleFlipHeadshot} title="Flip headshot horizontally">
@@ -1654,6 +1913,9 @@ export function ThumbnailStudioView({ projects = [], initialProjectId = null, on
                         <RotateCcw className="h-3 w-3" />
                       </Button>
                     </div>
+                  </div>
+                  <div className="text-[10.5px] text-[var(--ink-muted)] px-0.5">
+                    Tip: Click any element on the slide and drag its <strong>4 edges</strong> to make it wider/thinner/taller/shorter, or <strong>4 corners</strong> to scale.
                   </div>
 
                   {/* Render Mode + Generate Action Bar */}
@@ -1794,7 +2056,7 @@ export function ThumbnailStudioView({ projects = [], initialProjectId = null, on
                       </div>
                     )}
 
-                    {/* Stat, Stamp & Arrow Quick Row */}
+                    {/* Stat & Stamp Quick Row */}
                     <div className="flex items-center gap-1.5 flex-wrap">
                       <Input value={statBadge} onChange={(e) => setStatBadge(e.target.value)} placeholder="Stat ($35B)" className="w-[96px] h-7 text-[11.5px] font-mono-ui" />
                       <select
@@ -1807,19 +2069,130 @@ export function ThumbnailStudioView({ projects = [], initialProjectId = null, on
                           <option key={st || 'none'} value={st}>{st ? `Stamp: ${st}` : 'No Stamp'}</option>
                         ))}
                       </select>
-                      <button
-                        type="button"
-                        onClick={() => setShowArrow((v) => !v)}
-                        className={cn(
-                          'h-7 rounded-[6px] border px-2 text-[11px] font-medium cursor-pointer',
-                          showArrow
-                            ? 'border-[var(--info)] bg-[var(--info)]/15 text-[var(--ink)]'
-                            : 'border-[var(--border)] bg-[var(--bg)] text-[var(--ink-secondary)]'
-                        )}
-                      >
-                        Arrow {showArrow ? 'ON' : 'OFF'}
-                      </button>
                     </div>
+                  </div>
+
+                  {/* 1B. First-Class Callout Annotations: Arrows & Circled Highlights (Draggable, Resizable, Rotatable!) */}
+                  <div className="rounded-[11px] border border-[var(--border)] bg-[var(--surface)] p-3.5 space-y-2.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[11.5px] font-semibold uppercase tracking-[0.06em] text-[var(--ink-muted)]">
+                        Arrows &amp; Circled Highlights ({callouts.length})
+                      </span>
+                      {callouts.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => { setCallouts([]); if (String(activeLayer).startsWith('co_')) setActiveLayer('proof') }}
+                          className="text-[10px] text-[var(--ink-muted)] hover:text-rose-400 cursor-pointer"
+                        >
+                          Clear All
+                        </button>
+                      )}
+                    </div>
+
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
+                      {CALLOUT_PRESETS.map((cp) => (
+                        <button
+                          key={cp.type}
+                          type="button"
+                          onClick={() => addCallout(cp.type, cp.defaultColor)}
+                          className="rounded-[6px] border border-[var(--border)] bg-[var(--bg)] hover:border-rose-400/70 hover:text-[var(--ink)] px-2 py-1 text-[10.5px] font-medium text-[var(--ink-secondary)] cursor-pointer transition-colors text-center"
+                        >
+                          + {cp.label}
+                        </button>
+                      ))}
+                    </div>
+
+                    {/* Active Callout List & Transform/Color/Rotation Controls */}
+                    {callouts.length > 0 && (
+                      <div className="space-y-2 pt-1.5 border-t border-[var(--border)]">
+                        <div className="flex items-center gap-1 flex-wrap">
+                          {callouts.map((co, idx) => (
+                            <button
+                              key={co.id}
+                              type="button"
+                              onClick={() => setActiveLayer(co.id)}
+                              className={cn(
+                                'inline-flex items-center gap-1 rounded-[5px] border px-1.5 py-0.5 text-[10px] font-medium cursor-pointer',
+                                activeLayer === co.id
+                                  ? 'border-rose-400 bg-rose-500/15 text-rose-200'
+                                  : 'border-[var(--border)] bg-[var(--bg)] text-[var(--ink-secondary)]'
+                              )}
+                            >
+                              <span
+                                className="h-2 w-2 rounded-full shrink-0"
+                                style={{ backgroundColor: CALLOUT_COLORS[co.color] || '#F61F1D' }}
+                              />
+                              <span>{co.type.replace(/_/g, ' ')} #{idx + 1}</span>
+                            </button>
+                          ))}
+                        </div>
+
+                        {selectedCallout && (
+                          <div className="rounded-[8px] border border-rose-400/30 bg-rose-500/[0.06] p-2 space-y-2">
+                            <div className="flex items-center justify-between gap-2 flex-wrap">
+                              <div className="flex items-center gap-1.5">
+                                <span className="text-[10px] text-[var(--ink-muted)]">Color:</span>
+                                {Object.entries(CALLOUT_COLORS).map(([ck, hex]) => (
+                                  <button
+                                    key={ck}
+                                    type="button"
+                                    onClick={() => updateCallout(selectedCallout.id, { color: ck })}
+                                    title={ck}
+                                    className={cn(
+                                      'h-4 w-4 rounded-full border cursor-pointer',
+                                      selectedCallout.color === ck ? 'ring-2 ring-white border-white' : 'border-white/30'
+                                    )}
+                                    style={{ backgroundColor: hex }}
+                                  />
+                                ))}
+                              </div>
+                              <div className="flex items-center gap-1">
+                                <Button
+                                  variant="ghost"
+                                  size="xs"
+                                  onClick={() => updateCallout(selectedCallout.id, { flipX: !selectedCallout.flipX })}
+                                  title="Flip callout horizontally"
+                                >
+                                  <FlipHorizontal2 className="h-3 w-3" /> Flip
+                                </Button>
+                                <Button
+                                  variant="ghost"
+                                  size="xs"
+                                  onClick={() => duplicateCallout(selectedCallout.id)}
+                                  title="Duplicate callout"
+                                >
+                                  <Copy className="h-3 w-3" />
+                                </Button>
+                                <Button
+                                  variant="ghost"
+                                  size="xs"
+                                  onClick={() => deleteCallout(selectedCallout.id)}
+                                  title="Delete callout"
+                                  className="text-rose-400 hover:text-rose-300"
+                                >
+                                  <Trash2 className="h-3 w-3" />
+                                </Button>
+                              </div>
+                            </div>
+
+                            <div className="flex items-center gap-2">
+                              <span className="text-[10px] text-[var(--ink-muted)] shrink-0">Rotate:</span>
+                              <input
+                                type="range"
+                                min={-180}
+                                max={180}
+                                value={selectedCallout.rotation || 0}
+                                onChange={(e) => updateCallout(selectedCallout.id, { rotation: Number(e.target.value) })}
+                                className="flex-1 accent-rose-400 h-1.5 cursor-pointer"
+                              />
+                              <span className="font-mono-ui text-[10px] text-[var(--ink-secondary)] w-[34px] text-right">
+                                {selectedCallout.rotation || 0}°
+                              </span>
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    )}
                   </div>
 
                   {/* 2. Labeled 16-Component Visual Ingredient Picker + Tier 1-4 Official Logos */}
@@ -2313,6 +2686,11 @@ export function ThumbnailStudioView({ projects = [], initialProjectId = null, on
                                         {c.prop_type === 'custom' ? 'custom prop' : c.prop_type.replace(/_/g, ' ')}
                                       </span>
                                     )}
+                                    {(c.callouts || []).slice(0, 2).map((co, cidx) => (
+                                      <span key={cidx} className="rounded px-1.5 py-0.5 text-[9.5px] font-mono-ui border border-rose-400/35 bg-rose-500/12 text-rose-200">
+                                        {co.type.replace(/_/g, ' ')}
+                                      </span>
+                                    ))}
                                     <Tag tone={c.word_count <= 4 ? 'ok' : 'warn'}>{c.word_count}w</Tag>
                                   </div>
                                 </div>

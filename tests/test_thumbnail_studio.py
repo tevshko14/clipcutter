@@ -105,6 +105,7 @@ class TestThumbnailStudio(unittest.TestCase):
         self.assertGreaterEqual(len(data["archetypes"]), 6)
         self.assertGreaterEqual(len(data["prop_presets"]), 16)
         self.assertGreaterEqual(len(data["text_styles"]), 7)
+        self.assertGreaterEqual(len(data["callout_presets"]), 4)
         self.assertIn("SOFI", data["ticker_brands"])
         self.assertIn("NBIS", data["ticker_brands"])
         self.assertIn("NVDA", data["ticker_brands"])
@@ -161,6 +162,10 @@ class TestThumbnailStudio(unittest.TestCase):
                     "verdict_color": "red",
                     "face_position": "right",
                     "logo_mode": "white",
+                    "callouts": [
+                        {"type": "hand_oval", "color": "white", "target_note": "Circle Dec 9 on calendar"},
+                        {"type": "curved_arrow", "color": "red", "target_note": "Point to circled date"},
+                    ],
                     "palette_id": "micron_tech_blue",
                     "overlay_line1": "NOT",
                     "overlay_line2": "DEC 9!",
@@ -198,6 +203,8 @@ class TestThumbnailStudio(unittest.TestCase):
         self.assertEqual(norm["concepts"][0]["archetype"], "filing_zoom")
         self.assertEqual(norm["concepts"][0]["prop_type"], "calendar")
         self.assertEqual(norm["concepts"][0]["text_style"], "skewed_slab")
+        self.assertEqual(len(norm["concepts"][0]["callouts"]), 2)
+        self.assertEqual(norm["concepts"][0]["callouts"][0]["type"], "hand_oval")
         self.assertEqual(norm["concepts"][1]["archetype"], "face_stat")
         self.assertEqual(norm["concepts"][1]["prop_type"], "custom")
         self.assertEqual(norm["concepts"][1]["text_style"], "word_behind_face")

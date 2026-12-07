@@ -294,6 +294,14 @@ THUMB_PROP_PRESETS: List[Dict[str, str]] = [
     {"id": "none", "cat": "brand", "name": "Clean / Word Only", "desc": "No proof card — pure wordmark + bold typography or massive word behind face (CoreWeave, GAIN, PAIN)"},
 ]
 
+# First-Class Callout Annotations (Circled Highlights & Pointing Arrows — used across 32%+ of winners & nearly all chart thumbnails!)
+THUMB_CALLOUT_PRESETS: List[Dict[str, str]] = [
+    {"id": "curved_arrow", "name": "Curved Arrow", "default_color": "red", "desc": "Bold hand-drawn curved callout arrow directing the viewer's eye straight to the dip, turning point, or card"},
+    {"id": "straight_arrow", "name": "Straight Arrow", "default_color": "green", "desc": "Crisp directional vector arrow showing sharp breakout, plunge, or A->B connection"},
+    {"id": "hand_oval", "name": "Circled Oval", "default_color": "white", "desc": "High-contrast hand-drawn oval highlighting a crash cliff, peak projection, date, or chart turning point (stretchable tall or wide)"},
+    {"id": "target_ring", "name": "Target Ring", "default_color": "yellow", "desc": "Glowing circular ring pinpointing an exact trendline touchpoint or buy-the-dip dot (e.g. 200-DMA touch)"},
+]
+
 # Tier 1-4 Official Brand Library (with series banner colors + official SimpleIcons vector support!)
 TICKER_BRANDS: Dict[str, Dict[str, Any]] = {
     # Tier 1 — Core Anchors
@@ -381,6 +389,17 @@ CONCEPT_RACE_SCHEMA: Dict[str, Any] = {
                     "verdict_color": {"type": "string"},
                     "face_position": {"type": "string"},
                     "logo_mode": {"type": "string"},
+                    "callouts": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "type": {"type": "string"},
+                                "color": {"type": "string"},
+                                "target_note": {"type": "string"},
+                            },
+                        },
+                    },
                     "palette_id": {"type": "string"},
                     "overlay_line1": {"type": "string"},
                     "overlay_line2": {"type": "string"},
@@ -724,6 +743,7 @@ def get_studio_bootstrap(project_id: str = "") -> Dict[str, Any]:
         "archetypes": THUMB_ARCHETYPES,
         "text_styles": THUMB_TEXT_STYLES,
         "prop_presets": THUMB_PROP_PRESETS,
+        "callout_presets": THUMB_CALLOUT_PRESETS,
         "ticker_brands": TICKER_BRANDS,
         "taste_pills": TASTE_PILLS,
         "winners": winners,
@@ -1175,6 +1195,10 @@ def _build_concept_race_prompt(
         f"  - {t['id']} ({t['name']}): {t['desc']}"
         for t in THUMB_TEXT_STYLES
     )
+    callout_lines = "\n".join(
+        f"  - {c['id']} ({c['name']}): {c['desc']}"
+        for c in THUMB_CALLOUT_PRESETS
+    )
     tier_logo_note = "Official high-res Tier 1-4 logos & series banners available: " + ", ".join(
         f"{k} (T{v['tier']})" for k, v in list(TICKER_BRANDS.items())[:24]
     )
@@ -1197,6 +1221,10 @@ Visual Proof / Chart / Card Components (prop_type):
 
 Typography Styles (text_style):
 {text_style_lines}
+
+Callout Annotations — Circled Parts & Arrows (callouts array — CRITICAL visual cue in 32%+ of top thumbnails!):
+{callout_lines}
+  - Colors: "red" | "yellow" | "white" | "green" | "cyan". Pair a hand_oval / target_ring around the exact turning point, cliff, or date WITH a curved_arrow leading straight to it whenever a chart/card needs an instant eye-magnet! (Or leave empty [] when clean text-only works better.)
 
 Logo Modes (logo_mode): white (pure white horizontal wordmark), color (official brand color mark + wordmark), banner (channel series pill e.g. NEBIUS lime / ANTHROPIC terracotta / BMNR green), pill (frosted dark badge), hide (clean no-logo).
 {tier_logo_note}
@@ -1243,6 +1271,7 @@ STRICT ANTI-ANCHORING & #1 PICK DECISION RULES:
       "verdict_color": "red",
       "face_position": "right",
       "logo_mode": "white",
+      "callouts": [{{"type": "hand_oval", "color": "white", "target_note": "Circle the exact cliff drop or peak"}}, {{"type": "curved_arrow", "color": "red", "target_note": "Point from headline down to the circled turning point"}}],
       "palette_id": "royal_navy_gold",
       "overlay_line1": "1-2 words",
       "overlay_line2": "1-2 words (key word)",
@@ -1295,6 +1324,20 @@ def _normalize_concepts(raw: Dict[str, Any], title: str, headshots: List[Dict[st
         l_mode = (c.get("logo_mode") or "white").strip().lower()
         if l_mode not in ("white", "color", "banner", "pill", "icon", "hide"):
             l_mode = "white"
+        valid_callouts = {x["id"] for x in THUMB_CALLOUT_PRESETS}
+        clean_callouts = []
+        for co in (c.get("callouts") or [])[:4]:
+            if isinstance(co, dict):
+                ct = (co.get("type") or "").strip().lower()
+                if ct in valid_callouts:
+                    cc = (co.get("color") or "red").strip().lower()
+                    if cc not in ("red", "yellow", "white", "green", "cyan"):
+                        cc = "red"
+                    clean_callouts.append({
+                        "type": ct,
+                        "color": cc,
+                        "target_note": (co.get("target_note") or "").strip()[:120],
+                    })
         pal = (c.get("palette_id") or "royal_navy_gold").strip()
         if pal not in PALETTE_BY_ID:
             pal = "royal_navy_gold"
@@ -1315,6 +1358,7 @@ def _normalize_concepts(raw: Dict[str, Any], title: str, headshots: List[Dict[st
             "verdict_color": v_col,
             "face_position": f_pos,
             "logo_mode": l_mode,
+            "callouts": clean_callouts,
             "palette_id": pal,
             "overlay_line1": l1,
             "overlay_line2": l2,
@@ -2310,53 +2354,68 @@ def export_test_and_compare(gen_ids: List[str], project_id: str = "", reveal: bo
 
 # ---------- v2 Enrichment: Wordmark Logo Engine, Live Sparkline, BG Removal, Direct Export & 3-Way Batch Race ----------
 
-def _load_official_svg_inner(ticker: str, color: str) -> str:
-    """Embed authentic official SimpleIcons vector <path> when available in brand_engine/assets/logos/tier_svg/."""
+def _load_official_svg_inner(ticker: str, color: str, use_brand_colors: bool = False) -> str:
+    """Embed authentic official vector <path>/<circle> from brand_engine/assets/logos/tier_svg/ with auto viewBox scaling."""
     svg_p = tlab._neon_dir() / "brand_engine" / "assets" / "logos" / "tier_svg" / f"{ticker}_icon.svg"
     if not svg_p.is_file():
         return ""
     try:
         raw = svg_p.read_text(encoding="utf-8", errors="ignore")
-        paths = re.findall(r"<path[^>]+d=\"([^\"]+)\"", raw)
-        if not paths:
+        vb_m = re.search(r'viewBox="([^"]+)"', raw)
+        vb_x, vb_y, vb_w, vb_h = 0.0, 0.0, 24.0, 24.0
+        if vb_m:
+            parts = [float(x) for x in re.split(r"[\s,]+", vb_m.group(1).strip()) if x]
+            if len(parts) == 4 and parts[2] > 0 and parts[3] > 0:
+                vb_x, vb_y, vb_w, vb_h = parts
+        scale = 46.0 / max(vb_w, vb_h)
+        tx = 8.0 + (46.0 - vb_w * scale) / 2.0 - vb_x * scale
+        ty = 14.0 + (46.0 - vb_h * scale) / 2.0 - vb_y * scale
+
+        els: List[str] = []
+        for m in re.finditer(r"<circle([^>/]+)/?>", raw):
+            attrs = m.group(1)
+            attrs_clean = attrs.replace("currentColor", color)
+            els.append(f"<circle{attrs_clean}/>")
+        for m in re.finditer(r"<path([^>]+)/?>", raw):
+            attrs = m.group(1)
+            dm = re.search(r'd="([^"]+)"', attrs)
+            if not dm:
+                continue
+            bfm = re.search(r'data-brand-fill="([^"]+)"', attrs)
+            fill_c = bfm.group(1) if (use_brand_colors and bfm) else color
+            els.append(f'<path d="{dm.group(1)}" fill="{fill_c}"/>')
+        if not els:
             return ""
-        p_els = "".join(f'<path d="{d}" fill="{color}"/>' for d in paths)
-        return f'<g transform="translate(10,14) scale(1.92)">{p_els}</g>'
+        return f'<g transform="translate({tx:.2f},{ty:.2f}) scale({scale:.4f})">{"".join(els)}</g>'
     except Exception:
         return ""
 
 
-def _svg_brand_mark(mark: str, color: str, ticker: str = "") -> str:
+def _svg_brand_mark(mark: str, color: str, ticker: str = "", use_brand_colors: bool = False) -> str:
     if mark == "none":
         return ""
     if mark == "sofi_dots":
         # Official SoFi 3x3 ring/dot matrix
         return (
-            f'<g transform="translate(8,14)">'
-            f'<circle cx="9" cy="9" r="6" fill="{color}"/><circle cx="24" cy="9" r="6" fill="{color}"/><circle cx="39" cy="9" r="5" fill="none" stroke="{color}" stroke-width="2.6"/>'
-            f'<circle cx="9" cy="24" r="6" fill="{color}"/><circle cx="24" cy="24" r="5" fill="none" stroke="{color}" stroke-width="2.6"/><circle cx="39" cy="24" r="6" fill="{color}"/>'
-            f'<circle cx="9" cy="39" r="5" fill="none" stroke="{color}" stroke-width="2.6"/><circle cx="24" cy="39" r="6" fill="{color}"/><circle cx="39" cy="39" r="6" fill="{color}"/>'
+            f'<g transform="translate(0,14)">'
+            f'<circle cx="9" cy="9" r="5.8" fill="{color}"/><circle cx="24" cy="9" r="5.8" fill="{color}"/><circle cx="39" cy="9" r="4.8" fill="none" stroke="{color}" stroke-width="2.6"/>'
+            f'<circle cx="9" cy="24" r="5.8" fill="{color}"/><circle cx="24" cy="24" r="4.8" fill="none" stroke="{color}" stroke-width="2.6"/><circle cx="39" cy="24" r="5.8" fill="{color}"/>'
+            f'<circle cx="9" cy="39" r="4.8" fill="none" stroke="{color}" stroke-width="2.6"/><circle cx="24" cy="39" r="5.8" fill="{color}"/><circle cx="39" cy="39" r="5.8" fill="{color}"/>'
             f'</g>'
         )
     if mark == "cw_mark":
-        # Authentic CoreWeave blue+white geometric CW mark
-        c_left = "#0066FF" if color != "#FFFFFF" else "#FFFFFF"
-        c_right = "#FFFFFF"
+        # Authentic CoreWeave interlocking blue+white geometric CW mark
+        c_left = "#0066FF" if use_brand_colors else color
+        c_right = "#FFFFFF" if use_brand_colors else color
         return (
-            f'<g transform="translate(6,15)">'
+            f'<g transform="translate(8,15)">'
             f'<polygon points="10,2 24,2 14,22 24,42 10,42 0,22" fill="{c_left}"/>'
             f'<polygon points="24,2 34,2 28,28 36,2 46,2 34,42 22,42" fill="{c_right}"/>'
             f'</g>'
         )
-    if mark == "nebius_n":
-        return (
-            f'<g transform="translate(8,15)" fill="none" stroke="{color}" stroke-width="6.5" stroke-linecap="round" stroke-linejoin="round">'
-            f'<path d="M6 40 V8 L34 40 V8"/>'
-            f'</g>'
-        )
-    # Prefer authentic official SimpleIcons vector path for NVDA, META, GOOGL, TSLA, AMD, PLTR, AAPL, AVGO, HOOD, COIN, SPCX, BTC, ETH, etc.!
+    # Prefer authentic official vector SVG in tier_svg/ for ALL Tier 1-4 brands!
     if ticker:
-        official = _load_official_svg_inner(ticker, color)
+        official = _load_official_svg_inner(ticker, color, use_brand_colors=use_brand_colors)
         if official:
             return official
     if mark == "eye":
@@ -2397,25 +2456,61 @@ def _build_wordmark_svg(ticker: str, mode: str = "white") -> str:
     banner_fg = info.get("banner_fg") or "#FFFFFF"
     font_size = 44 if len(label) <= 7 else (36 if len(label) <= 10 else 30)
     letter_spacing = "0.08em" if info["style"] == "wide" else ("0.04em" if info["style"] == "tech" else "-0.02em")
-    has_mark = info["mark"] != "none" and not (mode == "banner" and tk in ("NBIS", "ANTHROPIC"))
-    text_x = 68 if has_mark else 22
-    text_w = max(140, int(len(label) * font_size * 0.68))
-    total_w = text_x + text_w + 22
 
+    # Authentic SoFi lockup puts "SoFi" on the LEFT and the 3x3 ring/dot matrix on the RIGHT!
+    mark_right = (tk == "SOFI")
+    # Stylized full-wordmark SVGs (TSMC, hims) don't need duplicate text beside them
+    mark_only_wordmark = tk in ("TSM", "HIMS") and _load_official_svg_inner(tk, "#FFFFFF") != ""
+    has_mark = info["mark"] != "none" and not (mode == "banner" and tk == "ANTHROPIC")
+
+    if mark_only_wordmark:
+        total_w = 210
+        mark_c = banner_fg if mode == "banner" else ("#FFFFFF" if mode == "white" else accent)
+        raw_mark = _load_official_svg_inner(tk, mark_c, use_brand_colors=(mode == "color"))
+        bg_rect = (
+            f'<rect x="2" y="4" width="{total_w - 4}" height="66" rx="14" fill="{banner_bg}"/>'
+            if mode == "banner"
+            else (
+                f'<rect x="1" y="4" width="{total_w - 2}" height="66" rx="14" fill="rgba(7,14,32,0.86)" stroke="{accent}" stroke-opacity="0.65" stroke-width="2.5"/>'
+                if mode == "pill"
+                else ""
+            )
+        )
+        return (
+            f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {total_w} 74" width="{total_w}" height="74">'
+            f'{bg_rect}<g transform="translate(26,-52) scale(2.45)">{raw_mark}</g>'
+            f"</svg>"
+        )
+
+    char_mult = 0.88 if info["style"] == "wide" else (0.78 if info["style"] == "tech" else 0.72)
+    text_w = max(124 if tk == "SOFI" else 155, int(len(label) * font_size * char_mult))
+    if mark_right:
+        text_x = 18
+        mark_x = text_x + text_w - 6
+        total_w = mark_x + 60
+    else:
+        text_x = 68 if has_mark else 24
+        mark_x = 0
+        total_w = text_x + text_w + 28
+
+    use_brand_c = (mode == "color")
     if mode == "banner":
-        mark_svg = _svg_brand_mark(info["mark"], banner_fg, tk) if has_mark else ""
+        mark_svg = _svg_brand_mark(info["mark"], banner_fg, tk, use_brand_colors=False) if has_mark else ""
         bg_rect = f'<rect x="2" y="4" width="{total_w - 4}" height="66" rx="14" fill="{banner_bg}"/>'
         text_color = banner_fg
     else:
         mark_color = "#FFFFFF" if mode == "white" else accent
         text_color = "#FFFFFF" if mode in ("white", "color") else "#F8FAFC"
-        mark_svg = _svg_brand_mark(info["mark"], mark_color, tk) if has_mark else ""
+        mark_svg = _svg_brand_mark(info["mark"], mark_color, tk, use_brand_colors=use_brand_c) if has_mark else ""
         bg_rect = (
             f'<rect x="1" y="4" width="{total_w - 2}" height="66" rx="14" '
             f'fill="rgba(7,14,32,0.86)" stroke="{accent}" stroke-opacity="0.65" stroke-width="2.5"/>'
             if mode == "pill"
             else ""
         )
+
+    if mark_right and mark_svg:
+        mark_svg = f'<g transform="translate({mark_x},0)">{mark_svg}</g>'
 
     safe_lbl = label.replace("&", "&amp;").replace("<", "&lt;")
     return (
