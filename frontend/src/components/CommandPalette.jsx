@@ -107,13 +107,13 @@ export function CommandPalette({
               )}
 
               <Command.Group heading="Navigation" className="mt-1 [&_[cmdk-group-heading]]:px-2.5 [&_[cmdk-group-heading]]:py-1.5 [&_[cmdk-group-heading]]:text-[11px] [&_[cmdk-group-heading]]:font-medium [&_[cmdk-group-heading]]:text-[var(--ink-muted)]">
-                <CmdItem icon={Calendar} onSelect={() => run(() => onNavigate('studio:calendar'))}>Studio — Weekly Calendar</CmdItem>
-                <CmdItem icon={Kanban} onSelect={() => run(() => onNavigate('studio:board'))}>Studio — Kanban Board</CmdItem>
-                <CmdItem icon={Newspaper} onSelect={() => run(() => onNavigate('studio:market_desk'))}>Studio — Market Desk &amp; Brief</CmdItem>
+                <CmdItem icon={Calendar} onSelect={() => run(() => onNavigate('studio:calendar'))}>Planner — Weekly Calendar</CmdItem>
+                <CmdItem icon={Kanban} onSelect={() => run(() => onNavigate('studio:board'))}>Planner — Kanban Board</CmdItem>
+                <CmdItem icon={Newspaper} onSelect={() => run(() => onNavigate('studio:market_desk'))}>Planner — Market Desk &amp; Brief</CmdItem>
+                <CmdItem icon={Scissors} onSelect={() => run(() => onNavigate('roughcut'))}>Rough Cut Studio</CmdItem>
+                <CmdItem icon={Layers} onSelect={() => run(() => onNavigate('motionstudio'))}>Motion Studio (Templates &amp; Brand Style)</CmdItem>
                 <CmdItem icon={Sparkles} onSelect={() => run(() => onNavigate('titlelab'))}>Title Lab (Multi-LLM Arena)</CmdItem>
                 <CmdItem icon={ImageIcon} onSelect={() => run(() => onNavigate('thumblab'))}>Thumbnail Lab (Composer &amp; AI Arena)</CmdItem>
-                <CmdItem icon={Layers} onSelect={() => run(() => onNavigate('motionstudio'))}>Motion Studio (Templates &amp; Brand Style)</CmdItem>
-                <CmdItem icon={Scissors} onSelect={() => run(() => onNavigate('roughcut'))}>Rough Cut Studio</CmdItem>
                 <CmdItem icon={Radio} onSelect={() => run(() => onNavigate('live'))}>Live Show</CmdItem>
                 <CmdItem icon={Film} onSelect={() => run(() => onNavigate('clips'))}>Clips</CmdItem>
                 <CmdItem icon={History} onSelect={() => run(() => onNavigate('history'))}>History</CmdItem>

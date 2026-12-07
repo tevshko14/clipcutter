@@ -273,15 +273,15 @@ export default function App() {
           <NavGroup label="Video Studio">
             <NavBtn
               icon={Clapperboard}
-              label="Studio"
+              label="Planner"
               badge={activeProjectsCount > 0 ? String(activeProjectsCount) : null}
               active={view === 'studio'}
               onClick={() => navigate('studio')}
             />
+            <NavBtn icon={Scissors} label="Rough Cut" active={view === 'roughcut'} onClick={() => navigate('roughcut')} />
+            <NavBtn icon={Layers} label="Motion Studio" active={view === 'motionstudio'} onClick={() => navigate('motionstudio')} />
             <NavBtn icon={Sparkles} label="Title Lab" active={view === 'titlelab'} onClick={() => navigate('titlelab')} />
             <NavBtn icon={ImageIcon} label="Thumbnail Lab" active={view === 'thumblab'} onClick={() => navigate('thumblab')} />
-            <NavBtn icon={Layers} label="Motion Studio" active={view === 'motionstudio'} onClick={() => navigate('motionstudio')} />
-            <NavBtn icon={Scissors} label="Rough Cut" active={view === 'roughcut'} onClick={() => navigate('roughcut')} />
           </NavGroup>
 
           <NavGroup label="Livestreams">
