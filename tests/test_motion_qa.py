@@ -76,9 +76,11 @@ class TestP0Fixes(unittest.TestCase):
             rc.export_fcpxml(str(src), vinfo, tl, str(out_xml), mode="prevet_multitrack", units=[], visuals=visuals, prevet_data={})
 
             root = ET.parse(out_xml).getroot()
-            v3 = [el for el in root.iter("asset-clip") if el.attrib.get("lane") == "2"]
-            self.assertEqual(len(v3), 2, f"Expected both visuals exported on V3, got {len(v3)}")
-            durs = sorted(_fcpx_dur_sec(el.attrib["duration"]) for el in v3)
+            v2_vis = [el for el in root.iter("asset-clip") if el.attrib.get("lane") == "1" and el.attrib.get("ref") != "r2v"]
+            v3_vis = [el for el in root.iter("asset-clip") if el.attrib.get("lane") == "2"]
+            self.assertEqual(len(v3_vis), 0, f"Expected 0 motion graphics on V3, got {len(v3_vis)}")
+            self.assertEqual(len(v2_vis), 2, f"Expected both visuals exported on V2 (lane=1), got {len(v2_vis)}")
+            durs = sorted(_fcpx_dur_sec(el.attrib["duration"]) for el in v2_vis)
             self.assertGreater(durs[0], 7.0, f"Visual crushed to flash duration: {durs}")
             self.assertGreater(durs[1], 9.0, f"Visual crushed to flash duration: {durs}")
 
@@ -109,13 +111,21 @@ class TestP0Fixes(unittest.TestCase):
                 mode="prevet_multitrack", units=analysis["units"], visuals=pls, prevet_data=pv,
             )
             root = ET.parse(out_xml).getroot()
-            v3 = [el for el in root.iter("asset-clip") if el.attrib.get("lane") == "2"]
-            self.assertEqual(len(v3), len(pls), f"Dropped {len(pls) - len(v3)} visuals on real job!")
+            v2_vis = [el for el in root.iter("asset-clip") if el.attrib.get("lane") == "1" and el.attrib.get("ref") != "r2v"]
+            v3_vis = [el for el in root.iter("asset-clip") if el.attrib.get("lane") == "2"]
+            self.assertEqual(len(v3_vis), 0, f"Expected 0 visuals on V3 (all should sit on V2 lane=1), got {len(v3_vis)}")
+            self.assertEqual(len(v2_vis), len(pls), f"Dropped {len(pls) - len(v2_vis)} visuals on real job!")
+            # Verify zero visual/motion clip sits inside an outtake <gap> alongside an r2v outtake
+            for gap_el in root.iter("gap"):
+                kids = list(gap_el)
+                has_outtake = any(k.attrib.get("ref") == "r2v" and k.attrib.get("lane") == "1" for k in kids)
+                has_vis = any(k.attrib.get("ref") not in ("r2v", "r2a") and k.attrib.get("lane") == "1" for k in kids)
+                self.assertFalse(has_outtake and has_vis, "Visual overlapped an outtake on V2 inside the same gap!")
             too_short = [
                 (el.attrib["name"], _fcpx_dur_sec(el.attrib["duration"]))
-                for el in v3 if _fcpx_dur_sec(el.attrib["duration"]) < 1.5
+                for el in v2_vis if _fcpx_dur_sec(el.attrib["duration"]) < 1.5
             ]
-            self.assertEqual(too_short, [], f"Found flash V3 clips <1.5s: {too_short}")
+            self.assertEqual(too_short, [], f"Found flash V2 clips <1.5s: {too_short}")
 
     def test_p0_2_exhibit_captions_never_leak_internal_editor_notes_or_cut_mid_word(self):
         """Framed Phase 3 exhibits must use clean viewer headlines, proper source pills,

@@ -2093,8 +2093,8 @@ def export_fcpxml(
         if cursor < src_frames:
             _append_cut_gap(cursor, src_frames)
 
-        # Attach Visual Aids onto V3 (lane="2") clipped strictly to kept V1 clips (never bridging gaps!)
-        vis_lane = "2"
+        # Attach Visual Aids & Motion Graphics onto V2 (lane="1") clipped strictly to kept V1 clips (never bridging outtake gaps!)
+        vis_lane = "1"
         kept_spine = [item for item in spine_index if item[4]]
         for v in sorted(active_visuals, key=lambda x: x["start_sec"]):
             vf_s = _quantize_frame(float(v["start_sec"]), fps_num, fps_den)
@@ -2138,13 +2138,15 @@ def export_fcpxml(
             if not placed_any:
                 parent = next((item for item in spine_index if item[1] <= vf_s < item[2]), None)
                 if parent:
-                    p_el, p_tl_s, p_tl_e, p_int_s, _ = parent
+                    p_el, p_tl_s, p_tl_e, p_int_s, p_is_kept = parent
                     child_off_f = p_int_s + (vf_s - p_tl_s)
                     fb_dur = _fcpx_time(min(vf_e, p_tl_e) - vf_s, fps_num, fps_den)
+                    # Only lift to V3 (lane="2") if this rare manual fallback landed directly on an outtake gap
+                    fb_lane = vis_lane if p_is_kept else "2"
                     vis_attrs = {
                         "name": Path(abs_img).stem,
                         "ref": aid,
-                        "lane": vis_lane,
+                        "lane": fb_lane,
                         "offset": _fcpx_time(child_off_f, fps_num, fps_den),
                         "start": "0s",
                         "duration": fb_dur,
@@ -2168,9 +2170,10 @@ def export_fcpxml(
         for m in timeline.get("markers", []):
             markers_by_clip.setdefault(m["clip_index"], []).append(m)
 
-        # Build spine: V1 = kept speech (+ silent Title Card Break), V2 = deferred / unreviewed safety net
+        # Build spine: V1 = kept speech (+ silent Title Card Break), V2 (lane="1") = motion graphics/visuals on kept clips (intermingled cleanly with any deferred outtakes inside separate <gap> spans)
         clip_els: list[tuple[dict, ET.Element, int]] = []  # (clip_dict, clip_el, actual_tl_offset_f)
-        vis_lane = "2" if (v2_deferred_spans or is_prevet_mt) else "1"
+        has_v2_outtakes = bool(v2_deferred_spans or is_prevet_mt)
+        vis_lane = "1"
         pending_v2 = list(v2_deferred_spans)
         tl_cursor = 0
 
@@ -2294,7 +2297,7 @@ def export_fcpxml(
                     tc_anchor_el = gap_el
                     tc_child_off = 0
                 tc_dur_str = _fcpx_time(max(tc_gap_frames, tc_dur_f), fps_num, fps_den)
-                tc_aud_lane = "-2" if vis_lane == "2" else "-1"
+                tc_aud_lane = "-2" if has_v2_outtakes else "-1"
                 tc_attrs = {
                     "name": Path(abs_tc).stem,
                     "ref": aid_tc,
@@ -2387,7 +2390,7 @@ def export_fcpxml(
             if gap_f > 0 and mapped_vis[i]["dur_f"] > gap_f - 2:
                 mapped_vis[i]["dur_f"] = max(1, gap_f - 2)
 
-        vis_aud_lane = "-2" if vis_lane == "2" else "-1"
+        vis_aud_lane = "-2" if has_v2_outtakes else "-1"
         for item in mapped_vis:
             abs_img = os.path.abspath(item["v"]["file_path"])
             aid, is_vid, aud_aid = img_asset_ids[abs_img]
@@ -2416,8 +2419,8 @@ def export_fcpxml(
                     tcFormat="NDF",
                 )
 
-        # Optional Background Music Bed on dedicated audio lane (-3 -> A4 in Multi-Track Resolve, 1-click removable!)
-        music_lane = "-3" if vis_lane == "2" else "-2"
+        # Optional Background Music Bed on dedicated audio lane (1-click removable!)
+        music_lane = "-3" if has_v2_outtakes else "-2"
         m_cfg = music_cfg or {}
         m_mode = (m_cfg.get("mode") or "off").strip().lower()
         m_path = (m_cfg.get("path") or "").strip()
