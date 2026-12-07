@@ -322,6 +322,7 @@ def init_db():
             publish_date TEXT DEFAULT '',
             archetype TEXT DEFAULT '',
             note TEXT DEFAULT '',
+            recipe_json TEXT DEFAULT '{}',
             pinned INTEGER DEFAULT 0,
             created_at TEXT DEFAULT CURRENT_TIMESTAMP
         );
@@ -392,6 +393,7 @@ def init_db():
         "ALTER TABLE producer_projects ADD COLUMN checklist_json TEXT DEFAULT '{}'",
         "ALTER TABLE producer_projects ADD COLUMN target_date TEXT DEFAULT ''",
         "ALTER TABLE producer_projects ADD COLUMN auto_publish_paused_on TEXT DEFAULT ''",
+        "ALTER TABLE thumb_library ADD COLUMN recipe_json TEXT DEFAULT '{}'",
     ]:
         try:
             conn.execute(prod_mig)

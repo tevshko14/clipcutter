@@ -57,11 +57,25 @@ const FACE_MODES = [
 ]
 
 const LOGO_MODES = [
-  { value: 'white', label: 'White Wordmark' },
+  { value: 'white', label: 'White' },
   { value: 'color', label: 'Color' },
+  { value: 'banner', label: 'Series Banner' },
   { value: 'pill', label: 'Glass Pill' },
   { value: 'icon', label: 'Icon' },
   { value: 'hide', label: 'Hide' },
+]
+
+const FACE_POSITIONS = [
+  { value: 'right', label: 'Right' },
+  { value: 'left', label: 'Left' },
+  { value: 'center', label: 'Center' },
+  { value: 'none', label: 'No Face' },
+]
+
+const TIER_QUICK_TICKERS = [
+  { tier: 'T1 Core', tickers: ['SOFI', 'BMNR', 'NBIS'] },
+  { tier: 'T2', tickers: ['MU', 'RKLB', 'ONDS', 'NOW', 'TTWO'] },
+  { tier: 'T3/T4', tickers: ['NVDA', 'CRWV', 'META', 'AMZN', 'MSFT', 'GOOGL', 'TSLA', 'AMD', 'PLTR', 'ANTHROPIC', 'BTC', 'ETH'] },
 ]
 
 const FEED_MODES = [
@@ -111,6 +125,7 @@ export function ThumbnailStudioView({ projects = [], initialProjectId = null, on
   const [archetypes, setArchetypes] = useState([])
   const [textStyles, setTextStyles] = useState([])
   const [propPresets, setPropPresets] = useState([])
+  const [tickerBrands, setTickerBrands] = useState({})
   const [tastePills, setTastePills] = useState([])
   const [styleDna, setStyleDna] = useState({})
   const [winners, setWinners] = useState([])
@@ -135,6 +150,7 @@ export function ThumbnailStudioView({ projects = [], initialProjectId = null, on
   const [bgAssetId, setBgAssetId] = useState('bg_royal_navy_gold')
   const [headshotId, setHeadshotId] = useState('hs_calm_right')
   const [faceMode, setFaceMode] = useState('clean_plate_lock')
+  const [facePosition, setFacePosition] = useState('right') // 'right' | 'left' | 'center' | 'none'
   const [showSafeZone, setShowSafeZone] = useState(true)
   const [showLogo, setShowLogo] = useState(true)
   const [logoMode, setLogoMode] = useState('white') // 'white' | 'color' | 'pill' | 'icon' | 'hide'
@@ -172,7 +188,15 @@ export function ThumbnailStudioView({ projects = [], initialProjectId = null, on
   })
   const [activeLayer, setActiveLayer] = useState('headshot')
   const canvasBoxRef = useRef(null)
+  const mainScrollRef = useRef(null)
   const dragRef = useRef(null)
+
+  // Always reset workspace scroll position to top when switching tabs (e.g. Copy This Vibe -> Manual Composer)
+  useEffect(() => {
+    if (mainScrollRef.current) {
+      mainScrollRef.current.scrollTop = 0
+    }
+  }, [tab])
 
   // Concept race & rendering state
   const [activeRaceId, setActiveRaceId] = useState('')
@@ -223,6 +247,7 @@ export function ThumbnailStudioView({ projects = [], initialProjectId = null, on
       setArchetypes(d.archetypes || [])
       setTextStyles(d.text_styles || [])
       setPropPresets(d.prop_presets || [])
+      setTickerBrands(d.ticker_brands || {})
       setTastePills(d.taste_pills || [])
       setStyleDna(d.style_dna || {})
       setWinners(d.winners || [])
@@ -371,6 +396,74 @@ export function ThumbnailStudioView({ projects = [], initialProjectId = null, on
     return () => clearInterval(timer)
   }, [generations])
 
+  // Position headshot + headline + proof + logo cleanly for Right / Left / Center / No-Face compositions
+  const applyFacePosition = useCallback((pos, opts = {}) => {
+    const p = pos || 'right'
+    const nextProp = opts.propType ?? propType
+    const nextText = opts.textStyle ?? textStyle
+    const nextLogo = opts.logoMode ?? logoMode
+    setFacePosition(p)
+
+    if (p === 'none') {
+      setFaceMode('no_face')
+      setSlots({
+        headshot: { x: 58, y: 7, w: 42, h: 93, flipX: false },
+        logo: { x: 5, y: 4, w: 28, h: 12 },
+        headline: { x: 5, y: nextLogo === 'hide' ? 7 : 18, w: 90, h: 28 },
+        proof: { x: 5, y: nextLogo === 'hide' ? 38 : 48, w: 90, h: nextLogo === 'hide' ? 56 : 46 },
+      })
+      return
+    }
+
+    setFaceMode((cur) => (cur === 'no_face' ? 'clean_plate_lock' : cur))
+
+    if (p === 'center') {
+      if (nextText === 'word_behind_face') {
+        setSlots({
+          headshot: { x: 28, y: 9, w: 44, h: 91, flipX: false },
+          logo: { x: 35, y: 3, w: 30, h: 11 },
+          headline: { x: 2, y: 12, w: 96, h: 50 },
+          proof: { x: 6, y: 60, w: 88, h: 34 },
+        })
+      } else if (nextProp === 'multi_drop_cards') {
+        setSlots({
+          headshot: { x: 29, y: 7, w: 42, h: 93, flipX: false },
+          logo: { x: 36, y: 3, w: 28, h: 10 },
+          headline: { x: 6, y: 75, w: 88, h: 22 },
+          proof: { x: 2, y: 6, w: 96, h: 68 },
+        })
+      } else {
+        setSlots({
+          headshot: { x: 29, y: 16, w: 42, h: 84, flipX: false },
+          logo: { x: 18, y: 3, w: 64, h: 18 },
+          headline: { x: 8, y: 72, w: 84, h: 24 },
+          proof: { x: 2, y: 34, w: 96, h: 58 },
+        })
+      }
+      return
+    }
+
+    if (p === 'left') {
+      const noLogo = nextLogo === 'hide'
+      setSlots({
+        headshot: { x: 0, y: 7, w: 42, h: 93, flipX: true },
+        logo: { x: 45, y: 5, w: 28, h: 14 },
+        headline: { x: 45, y: noLogo ? 8 : 21, w: 51, h: 30 },
+        proof: { x: 45, y: noLogo ? 40 : 52, w: 51, h: noLogo ? 52 : 42 },
+      })
+      return
+    }
+
+    // Default: 'right' (keeps 16:24 timestamp safe under dark blazer!)
+    const noLogo = nextLogo === 'hide'
+    setSlots({
+      headshot: { x: 58, y: 7, w: 42, h: 93, flipX: false },
+      logo: { x: 4, y: 5, w: 28, h: 14 },
+      headline: { x: 4, y: noLogo ? 8 : 21, w: 52, h: 30 },
+      proof: { x: 4, y: noLogo ? 40 : 52, w: 52, h: noLogo ? 52 : 42 },
+    })
+  }, [propType, textStyle, logoMode])
+
   // Apply archetype preset cleanly — updates layout, prop widget, typography look, and face mode for real variety!
   const applyArchetype = useCallback((archId) => {
     setArchetype(archId)
@@ -380,10 +473,12 @@ export function ThumbnailStudioView({ projects = [], initialProjectId = null, on
     }
     if (archId === 'no_face_editorial') {
       setFaceMode('no_face')
+      setFacePosition('none')
       setPropType('live_chart')
       setTextStyle('institutional_gold')
     } else {
       setFaceMode((cur) => (cur === 'no_face' ? 'clean_plate_lock' : cur))
+      setFacePosition('right')
       if (archId === 'filing_zoom') {
         setPropType('calendar')
         setTextStyle('skewed_slab')
@@ -396,13 +491,13 @@ export function ThumbnailStudioView({ projects = [], initialProjectId = null, on
         setPropType('versus_card')
         setTextStyle('breaking_tape')
       } else if (archId === 'chart_shock') {
-        setPropType('live_chart')
-        setTextStyle('skewed_slab')
+        setPropType('v_dip_chart')
+        setTextStyle('two_tone_split')
       } else if (archId === 'ceo_confrontation') {
         setPropType('custom_image')
         setTextStyle('minimal_editorial')
       } else {
-        setPropType('sec_filing')
+        setPropType('scorecard_card')
         setTextStyle('skewed_slab')
       }
     }
@@ -490,12 +585,14 @@ export function ThumbnailStudioView({ projects = [], initialProjectId = null, on
       if (wordmark1?.icon_path) return fileUrl(wordmark1.icon_path)
       return videoCtx?.logo_url || wordmark1?.svg_color_uri || ''
     }
+    if (logoMode === 'banner') return wordmark1?.svg_banner_uri || wordmark1?.svg_color_uri || ''
     if (logoMode === 'color') return wordmark1?.svg_color_uri || ''
     if (logoMode === 'pill') return wordmark1?.svg_pill_uri || ''
     return wordmark1?.svg_white_uri || ''
   }, [logoMode, showLogo, customLogoPath, wordmark1, videoCtx])
 
   const activeWordmark2Src = useMemo(() => {
+    if (logoMode === 'banner') return wordmark2?.svg_banner_uri || wordmark2?.svg_color_uri || ''
     if (logoMode === 'color') return wordmark2?.svg_color_uri || ''
     if (logoMode === 'pill') return wordmark2?.svg_pill_uri || ''
     return wordmark2?.svg_white_uri || ''
@@ -566,48 +663,65 @@ export function ThumbnailStudioView({ projects = [], initialProjectId = null, on
       ctx.restore()
     }
 
-    // 4. Headline in selected typography preset
-    drawHeadlineOnCanvas(ctx, {
-      line1,
-      line2,
-      slot: slots.headline,
-      W,
-      H,
-      textStyle,
-      verdictHex,
-      verdictColor,
-      palette: curPalette,
-    })
+    const drawHeadshotLayer = async () => {
+      if (!includeFace || faceMode === 'no_face' || !curHeadshot || !slots.headshot) return
+      const hImg = await loadImgElement(fileUrl(curHeadshot.image_path))
+      if (!hImg) return
+      const boxX = (slots.headshot.x / 100) * W
+      const boxY = (slots.headshot.y / 100) * H
+      const boxW = (slots.headshot.w / 100) * W
+      const boxH = (slots.headshot.h / 100) * H
+      const sc = Math.min(boxW / Math.max(1, hImg.width), boxH / Math.max(1, hImg.height))
+      const hw = hImg.width * sc
+      const hh = hImg.height * sc
+      const hx = boxX + (boxW - hw) / 2
+      const hy = boxY + (boxH - hh)
+      ctx.save()
+      ctx.shadowColor = 'rgba(0,0,0,0.78)'
+      ctx.shadowBlur = 28
+      if (slots.headshot.flipX) {
+        ctx.translate(hx + hw, hy)
+        ctx.scale(-1, 1)
+        ctx.drawImage(hImg, 0, 0, hw, hh)
+      } else {
+        ctx.drawImage(hImg, hx, hy, hw, hh)
+      }
+      ctx.restore()
+    }
+
+    // 4. Headline & Headshot z-order:
+    //    - word_behind_face: draw Headline FIRST so giant word sits behind Tevis's shoulders (GAIN / PAIN)
+    //    - all other styles: draw Headshot BEFORE Headline so centered headlines (e.g. DON'T WAIT) sit crisply in front
+    if (textStyle === 'word_behind_face') {
+      drawHeadlineOnCanvas(ctx, {
+        line1,
+        line2,
+        slot: slots.headline,
+        W,
+        H,
+        textStyle,
+        verdictHex,
+        verdictColor,
+        palette: curPalette,
+      })
+      await drawHeadshotLayer()
+    } else {
+      await drawHeadshotLayer()
+      drawHeadlineOnCanvas(ctx, {
+        line1,
+        line2,
+        slot: slots.headline,
+        W,
+        H,
+        textStyle,
+        verdictHex,
+        verdictColor,
+        palette: curPalette,
+      })
+    }
 
     // 5. Optional Verdict Stamp & Callout Arrow
     drawStampAndArrowOnCanvas(ctx, { stampText, showArrow, verdictHex, W, H })
-
-    // 6. Headshot ONLY when includeFace=true & faceMode !== 'no_face'
-    if (includeFace && faceMode !== 'no_face' && curHeadshot && slots.headshot) {
-      const hImg = await loadImgElement(fileUrl(curHeadshot.image_path))
-      if (hImg) {
-        const boxX = (slots.headshot.x / 100) * W
-        const boxY = (slots.headshot.y / 100) * H
-        const boxW = (slots.headshot.w / 100) * W
-        const boxH = (slots.headshot.h / 100) * H
-        const sc = Math.min(boxW / Math.max(1, hImg.width), boxH / Math.max(1, hImg.height))
-        const hw = hImg.width * sc
-        const hh = hImg.height * sc
-        const hx = boxX + (boxW - hw) / 2
-        const hy = boxY + (boxH - hh)
-        ctx.save()
-        ctx.shadowColor = 'rgba(0,0,0,0.78)'
-        ctx.shadowBlur = 28
-        if (slots.headshot.flipX) {
-          ctx.translate(hx + hw, hy)
-          ctx.scale(-1, 1)
-          ctx.drawImage(hImg, 0, 0, hw, hh)
-        } else {
-          ctx.drawImage(hImg, hx, hy, hw, hh)
-        }
-        ctx.restore()
-      }
-    }
 
     return cv.toDataURL('image/png')
   }
@@ -704,18 +818,52 @@ export function ThumbnailStudioView({ projects = [], initialProjectId = null, on
     }
   }
 
-  // Copy This Vibe from any YouTube Winner or Competitor Swipe in Tab 4
+  // Exact Component-Matched "Copy This Vibe" from any Golden Winner or Competitor Benchmark in Tab 4
   function handleCopyVibe(item, isCompetitor = false) {
-    if (isCompetitor) {
-      setCompetitorRefId(item.id)
+    const r = (item && item.recipe && typeof item.recipe === 'object') ? item.recipe : {}
+    setCompetitorRefId(isCompetitor ? item.id : '')
+
+    const nextArch = r.archetype || item.archetype || 'face_stat'
+    if (archetypes.some((a) => a.id === nextArch)) {
+      setArchetype(nextArch)
     }
-    if (item.archetype && archetypes.some((a) => a.id === item.archetype)) {
-      applyArchetype(item.archetype)
+
+    const nextProp = r.prop_type || 'v_dip_chart'
+    const nextText = r.text_style || 'skewed_slab'
+    const nextPalette = r.palette_id || paletteId
+    const nextVerdict = r.verdict_color || 'red'
+    const nextLogo = r.logo_mode || 'white'
+    const nextFacePos = r.face_position || 'right'
+
+    setPropType(nextProp)
+    setTextStyle(nextText)
+    setVerdictColor(nextVerdict)
+    setLogoMode(nextLogo)
+    setShowLogo(nextLogo !== 'hide')
+    const builtInArrowProps = new Set(['v_dip_chart', 'support_level_chart', 'crash_cliff_chart', 'projection_curve', 'bar_growth_chart', 'cutoff_line_chart'])
+    setShowArrow(Boolean(r.show_arrow) && !builtInArrowProps.has(nextProp))
+
+    if (nextPalette) {
+      setPaletteId(nextPalette)
+      const matchedBg = backgrounds.find((b) => (b.meta?.palette_id || b.emotion) === nextPalette)
+      if (matchedBg) setBgAssetId(matchedBg.id)
     }
-    const hint = item.note || `Match the visual energy & composition rhythm of "${item.title}"`
+
+    if (r.sample_line1 !== undefined) setLine1(r.sample_line1)
+    if (r.sample_line2 !== undefined) setLine2(r.sample_line2)
+    if (r.sample_stat !== undefined) setStatBadge(r.sample_stat)
+    if (r.sample_proof !== undefined) setProofIdea(r.sample_proof)
+    if (!ticker && item.ticker && !['AI', 'MACRO', 'CRYPTO', 'TECH', 'MARKET', 'PORTFOLIO'].includes(item.ticker.toUpperCase())) {
+      setTicker(item.ticker.toUpperCase())
+    }
+
+    applyFacePosition(nextFacePos, { propType: nextProp, textStyle: nextText, logoMode: nextLogo })
+
+    const recipeSummary = `[Recipe: prop=${nextProp}, text=${nextText}, face=${nextFacePos}, logo=${nextLogo}, palette=${nextPalette}]`
+    const hint = `${item.note || `Match composition & crisp styling of "${item.title}"`} ${recipeSummary}`.trim()
     setCompositionBrief(hint)
     setTab('composer')
-    toast.success(`Loaded vibe from "${(item.title || 'reference').slice(0, 32)}" into Composer!`)
+    toast.success(`Copied exact recipe (${nextProp.replace(/_/g, ' ')} · ${nextText.replace(/_/g, ' ')} · face ${nextFacePos})!`)
   }
 
   // Trigger image render from Composer
@@ -736,14 +884,19 @@ export function ThumbnailStudioView({ projects = [], initialProjectId = null, on
         face_mode: faceMode,
         palette_id: paletteId,
         archetype,
+        prop_type: propType,
+        text_style: textStyle,
+        face_position: facePosition,
+        logo_mode: logoMode,
+        verdict_color: verdictColor,
         overlay_line1: line1,
         overlay_line2: line2,
         stat_badge: statBadge,
-        proof_idea: proofIdea,
-        composition_brief: compositionBrief,
+        proof_idea: proofIdea || `${propType} visual proof for ${ticker || 'stock'}`,
+        composition_brief: `${compositionBrief} Ingredient: ${propType}, Typography: ${textStyle}, Face: ${facePosition}, Logo: ${logoMode}.`.trim(),
         headshot_id: headshotId,
         headshot_placement: slots.headshot,
-        logo_path: showLogo ? (customLogoPath || videoCtx?.logo_path || '') : '',
+        logo_path: showLogo ? (customLogoPath || wordmark1?.icon_path || videoCtx?.logo_path || '') : '',
         foreground_path: foregroundPath,
         competitor_id: competitorRefId,
         rough_comp_b64: roughDataUrl,
@@ -819,25 +972,40 @@ export function ThumbnailStudioView({ projects = [], initialProjectId = null, on
   }
 
   function loadConceptIntoComposer(c, autoRenderEngine = null) {
-    applyArchetype(c.archetype || 'face_stat')
+    const nextArch = c.archetype || 'face_stat'
+    setArchetype(nextArch)
+
+    const validPropIds = new Set(propPresets.map((p) => p.id))
+    const nextProp = (c.prop_type && validPropIds.has(c.prop_type))
+      ? c.prop_type
+      : (c.prop_type === 'custom' ? 'custom_image' : 'v_dip_chart')
+    const nextText = c.text_style || 'skewed_slab'
+    const nextLogo = c.logo_mode || 'white'
+    const nextFacePos = c.face_position || (nextArch === 'no_face_editorial' ? 'none' : 'right')
+    const nextVerdict = c.verdict_color
+      || (c.palette_id === 'bullish_emerald' ? 'green' : (c.palette_id === 'royal_navy_gold' ? 'gold' : 'red'))
+
     if (c.palette_id) {
       setPaletteId(c.palette_id)
       const matchedBg = backgrounds.find((b) => (b.meta?.palette_id || b.emotion) === c.palette_id)
       if (matchedBg) setBgAssetId(matchedBg.id)
     }
+    setPropType(nextProp)
+    setTextStyle(nextText)
+    setLogoMode(nextLogo)
+    setShowLogo(nextLogo !== 'hide')
+    setVerdictColor(nextVerdict)
     setLine1(c.overlay_line1 || '')
     setLine2(c.overlay_line2 || '')
     setStatBadge(c.stat_badge || '')
     setProofIdea(c.proof_idea || '')
     setCompositionBrief(c.composition_brief || '')
     if (c.headshot_id) setHeadshotId(c.headshot_id)
-    if (c.palette_id === 'bullish_emerald') setVerdictColor('green')
-    else if (c.palette_id === 'royal_navy_gold') setVerdictColor('gold')
-    else setVerdictColor('red')
+    applyFacePosition(nextFacePos, { propType: nextProp, textStyle: nextText, logoMode: nextLogo })
 
     if (!autoRenderEngine) {
       setTab('composer')
-      toast.success(`Loaded "${c.concept_title}" into Rough Composer — tweak & render!`)
+      toast.success(`Loaded "${c.concept_title}" (${c.prop_type || nextProp}) into Manual Composer!`)
       return
     }
 
@@ -847,9 +1015,14 @@ export function ThumbnailStudioView({ projects = [], initialProjectId = null, on
         project_id: selectedProjectId,
         source_mode: 'concept',
         engine: autoRenderEngine,
-        face_mode: faceMode,
+        face_mode: nextFacePos === 'none' ? 'no_face' : faceMode,
         palette_id: c.palette_id || paletteId,
-        archetype: c.archetype || 'face_stat',
+        archetype: nextArch,
+        prop_type: c.prop_type || nextProp,
+        text_style: nextText,
+        verdict_color: nextVerdict,
+        face_position: nextFacePos,
+        logo_mode: nextLogo,
         overlay_line1: c.overlay_line1 || '',
         overlay_line2: c.overlay_line2 || '',
         stat_badge: c.stat_badge || '',
@@ -857,7 +1030,7 @@ export function ThumbnailStudioView({ projects = [], initialProjectId = null, on
         composition_brief: c.composition_brief || '',
         headshot_id: c.headshot_id || headshotId,
         headshot_placement: slots.headshot,
-        logo_path: showLogo ? (customLogoPath || videoCtx?.logo_path || '') : '',
+        logo_path: nextLogo !== 'hide' ? (customLogoPath || wordmark1?.icon_path || videoCtx?.logo_path || '') : '',
         competitor_id: competitorRefId,
       })
       if (d.error) toast.error(d.error)
@@ -1212,7 +1385,7 @@ export function ThumbnailStudioView({ projects = [], initialProjectId = null, on
       </header>
 
       {/* Main Scrollable Workspace */}
-      <div className="flex-1 min-h-0 overflow-y-auto px-4 py-4">
+      <div ref={mainScrollRef} className="flex-1 min-h-0 overflow-y-auto px-4 py-4">
         {loading ? (
           <div className="flex h-64 items-center justify-center gap-2 text-[13px] text-[var(--ink-muted)]">
             <Loader2 className="h-4 w-4 animate-spin" /> Loading Brand Kit &amp; Visual Memory…
@@ -1238,8 +1411,8 @@ export function ThumbnailStudioView({ projects = [], initialProjectId = null, on
                   </div>
                 )}
                 <div className="grid grid-cols-1 lg:grid-cols-[1.35fr_1fr] gap-4 items-start">
-                {/* LEFT: Archetypes + Live Interactive 16:9 Canvas + Render Bar */}
-                <div className="space-y-3 min-w-0">
+                {/* LEFT: Sticky Archetypes + Live Interactive 16:9 Canvas + Render Bar */}
+                <div className="space-y-3 min-w-0 lg:sticky lg:top-0">
                   {/* Video Context Ribbon */}
                   <div className="rounded-[10px] border border-[var(--border)] bg-[var(--surface)] px-3 py-2 flex items-center gap-2 flex-wrap">
                     <Input
@@ -1348,7 +1521,7 @@ export function ThumbnailStudioView({ projects = [], initialProjectId = null, on
                       </div>
                     )}
 
-                    {/* Draggable Headline Layer (5 Distinct Typography Styles) */}
+                    {/* Draggable Headline Layer (7 Distinct Typography Styles — z-10 behind face for word_behind_face, z-30 in front otherwise) */}
                     {(line1 || line2) && slots.headline && (
                       <div
                         onMouseDown={(e) => onLayerMouseDown('headline', e)}
@@ -1358,7 +1531,8 @@ export function ThumbnailStudioView({ projects = [], initialProjectId = null, on
                           width: `${slots.headline.w}%`,
                         }}
                         className={cn(
-                          'absolute cursor-move flex flex-col items-start rounded-[6px] p-1',
+                          'absolute cursor-move flex flex-col rounded-[6px] p-1',
+                          textStyle === 'word_behind_face' ? 'z-10 items-center' : (facePosition === 'center' ? 'z-30 items-center' : 'z-30 items-start'),
                           activeLayer === 'headline' && 'ring-2 ring-sky-400/90 bg-sky-400/5'
                         )}
                       >
@@ -1369,14 +1543,17 @@ export function ThumbnailStudioView({ projects = [], initialProjectId = null, on
                           verdictHex={verdictHex}
                           verdictColor={verdictColor}
                           palette={curPalette}
+                          inline={facePosition === 'center' && textStyle === 'two_tone_split'}
                         />
                       </div>
                     )}
 
                     {/* Optional Verdict Stamp & Curved Callout Arrow */}
-                    <CanvasStampAndArrow stampText={stampText} showArrow={showArrow} verdictHex={verdictHex} />
+                    <div className="pointer-events-none absolute inset-0 z-30">
+                      <CanvasStampAndArrow stampText={stampText} showArrow={showArrow} verdictHex={verdictHex} />
+                    </div>
 
-                    {/* Draggable Real Studio Headshot Layer (Hidden cleanly in No-Face Mode!) */}
+                    {/* Draggable Real Studio Headshot Layer (z-20: sits IN FRONT of word_behind_face, BEHIND centered foreground headline) */}
                     {faceMode !== 'no_face' && curHeadshot && slots.headshot && (
                       <div
                         onMouseDown={(e) => onLayerMouseDown('headshot', e)}
@@ -1387,7 +1564,7 @@ export function ThumbnailStudioView({ projects = [], initialProjectId = null, on
                           height: `${slots.headshot.h}%`,
                         }}
                         className={cn(
-                          'absolute cursor-move flex items-end justify-center rounded-[6px]',
+                          'absolute z-20 cursor-move flex items-end justify-center rounded-[6px]',
                           activeLayer === 'headshot' && 'ring-2 ring-amber-400/90'
                         )}
                       >
@@ -1412,7 +1589,7 @@ export function ThumbnailStudioView({ projects = [], initialProjectId = null, on
 
                     {/* YouTube Duration Badge Safe-Zone Overlay */}
                     {showSafeZone && (
-                      <div className="pointer-events-none absolute right-2 bottom-2 flex items-center gap-1.5">
+                      <div className="pointer-events-none absolute right-2 bottom-2 z-40 flex items-center gap-1.5">
                         <div className="rounded border border-dashed border-rose-400/70 bg-rose-500/15 px-2 py-1 text-[9px] font-mono-ui text-rose-200">
                           YT SAFE ZONE
                         </div>
@@ -1423,9 +1600,26 @@ export function ThumbnailStudioView({ projects = [], initialProjectId = null, on
                     )}
                   </div>
 
-                  {/* Direct Manipulation Quick Controls */}
+                  {/* Direct Manipulation Quick Controls + Face Position Snap */}
                   <div className="flex items-center justify-between gap-2 rounded-[9px] border border-[var(--border)] bg-[var(--surface)] px-3 py-1.5 flex-wrap">
-                    <div className="flex items-center gap-1.5 text-[11px]">
+                    <div className="flex items-center gap-1.5 text-[11px] flex-wrap">
+                      <span className="text-[var(--ink-muted)]">Face:</span>
+                      {FACE_POSITIONS.map((fp) => (
+                        <button
+                          key={fp.value}
+                          type="button"
+                          onClick={() => applyFacePosition(fp.value)}
+                          className={cn(
+                            'rounded px-1.5 py-0.5 cursor-pointer text-[10.5px] border transition-colors',
+                            (faceMode === 'no_face' ? fp.value === 'none' : facePosition === fp.value)
+                              ? 'border-amber-400/70 bg-amber-400/15 text-amber-200 font-semibold'
+                              : 'border-transparent text-[var(--ink-secondary)] hover:text-[var(--ink)]'
+                          )}
+                        >
+                          {fp.label}
+                        </button>
+                      ))}
+                      <span className="text-[var(--border-strong)] mx-0.5">|</span>
                       <span className="text-[var(--ink-muted)]">Layer:</span>
                       {['headshot', 'headline', 'proof', 'logo'].map((lk) => (
                         <button
@@ -1433,7 +1627,7 @@ export function ThumbnailStudioView({ projects = [], initialProjectId = null, on
                           type="button"
                           onClick={() => setActiveLayer(lk)}
                           className={cn(
-                            'rounded px-2 py-0.5 capitalize cursor-pointer text-[11px]',
+                            'rounded px-1.5 py-0.5 capitalize cursor-pointer text-[10.5px]',
                             activeLayer === lk
                               ? 'bg-[var(--surface-active)] text-[var(--ink)] font-semibold'
                               : 'text-[var(--ink-secondary)] hover:text-[var(--ink)]'
@@ -1561,10 +1755,12 @@ export function ThumbnailStudioView({ projects = [], initialProjectId = null, on
                       <Input value={line2} onChange={(e) => setLine2(e.target.value)} placeholder="Line 2 (Verdict)" className="h-8 text-[12px] font-semibold uppercase" />
                     </div>
 
-                    {/* 5 1-Click Typography Look Presets */}
+                    {/* 7 1-Click Typography Look Presets */}
                     <div className="flex flex-wrap gap-1">
                       {(textStyles.length ? textStyles : [
                         { id: 'skewed_slab', name: 'Skewed Slab' },
+                        { id: 'two_tone_split', name: 'Two-Tone Split' },
+                        { id: 'word_behind_face', name: 'Word Behind Face' },
                         { id: 'institutional_gold', name: 'Gold Authority' },
                         { id: 'outlined_giant', name: 'Giant Outlined' },
                         { id: 'breaking_tape', name: 'Breaking Tape' },
@@ -1573,7 +1769,12 @@ export function ThumbnailStudioView({ projects = [], initialProjectId = null, on
                         <button
                           key={ts.id}
                           type="button"
-                          onClick={() => setTextStyle(ts.id)}
+                          onClick={() => {
+                            setTextStyle(ts.id)
+                            if (ts.id === 'word_behind_face') {
+                              applyFacePosition('center', { textStyle: 'word_behind_face' })
+                            }
+                          }}
                           title={ts.desc || ts.name}
                           className={cn(
                             'rounded-[6px] border px-2 py-0.5 text-[10.5px] font-medium cursor-pointer transition-colors',
@@ -1621,11 +1822,11 @@ export function ThumbnailStudioView({ projects = [], initialProjectId = null, on
                     </div>
                   </div>
 
-                  {/* 2. Visual Prop & Data Widget Picker + Wordmark Logos */}
+                  {/* 2. Labeled 16-Component Visual Ingredient Picker + Tier 1-4 Official Logos */}
                   <div className="rounded-[11px] border border-[var(--border)] bg-[var(--surface)] p-3.5 space-y-2.5">
                     <div className="flex items-center justify-between gap-2">
                       <span className="text-[11.5px] font-semibold uppercase tracking-[0.06em] text-[var(--ink-muted)]">
-                        Visual Prop &amp; Wordmark Logo
+                        Visual Ingredients ({Math.max(16, propPresets.length - 1)}) &amp; Tier 1–4 Logos
                       </span>
                       {propType === 'live_chart' && (
                         <div className="flex items-center gap-1">
@@ -1646,35 +1847,49 @@ export function ThumbnailStudioView({ projects = [], initialProjectId = null, on
                       )}
                     </div>
 
-                    {/* 7 1-Click Prop Widget Pills */}
-                    <div className="flex flex-wrap gap-1">
-                      {(propPresets.length ? propPresets : [
-                        { id: 'live_chart', name: 'Live Stock Chart' },
-                        { id: 'calendar', name: 'Catalyst Calendar' },
-                        { id: 'sec_filing', name: 'SEC / News Tear' },
-                        { id: 'stat_hero', name: 'Giant Stat Plate' },
-                        { id: 'versus_card', name: 'VS Matchup' },
-                        { id: 'custom_image', name: 'Slide / CEO Image' },
-                        { id: 'none', name: 'Text Only' },
-                      ]).map((pp) => (
-                        <button
-                          key={pp.id}
-                          type="button"
-                          onClick={() => setPropType(pp.id)}
-                          title={pp.desc || pp.name}
-                          className={cn(
-                            'rounded-[6px] border px-2 py-0.5 text-[10.5px] font-medium cursor-pointer transition-colors',
-                            propType === pp.id
-                              ? 'border-[var(--info)] bg-[var(--info)]/15 text-[var(--ink)]'
-                              : 'border-[var(--border)] bg-[var(--bg)] text-[var(--ink-secondary)] hover:text-[var(--ink)]'
-                          )}
-                        >
-                          {pp.name}
-                        </button>
-                      ))}
+                    {/* Categorized 16-Component Visual Prop Grid */}
+                    <div className="space-y-1.5">
+                      {[
+                        { cat: 'charts', label: 'Charts' },
+                        { cat: 'cards', label: 'Cards & Scorecards' },
+                        { cat: 'brand', label: 'Brand & Custom' },
+                      ].map(({ cat, label }) => {
+                        const list = (propPresets.length ? propPresets : []).filter((p) => (p.cat || 'brand') === cat)
+                        if (!list.length) return null
+                        return (
+                          <div key={cat} className="space-y-1">
+                            <div className="text-[9.5px] font-semibold uppercase tracking-wider text-[var(--ink-muted)]">
+                              {label}
+                            </div>
+                            <div className="flex flex-wrap gap-1">
+                              {list.map((pp) => (
+                                <button
+                                  key={pp.id}
+                                  type="button"
+                                  onClick={() => {
+                                    setPropType(pp.id)
+                                    if (pp.id === 'multi_drop_cards') {
+                                      applyFacePosition('center', { propType: 'multi_drop_cards' })
+                                    }
+                                  }}
+                                  title={pp.desc || pp.name}
+                                  className={cn(
+                                    'rounded-[6px] border px-2 py-0.5 text-[10px] font-medium cursor-pointer transition-colors',
+                                    propType === pp.id
+                                      ? 'border-[var(--info)] bg-[var(--info)]/15 text-[var(--ink)]'
+                                      : 'border-[var(--border)] bg-[var(--bg)] text-[var(--ink-secondary)] hover:text-[var(--ink)]'
+                                  )}
+                                >
+                                  {pp.name}
+                                </button>
+                              ))}
+                            </div>
+                          </div>
+                        )
+                      })}
                     </div>
 
-                    {/* Contextual Prop Inputs */}
+                    {/* Contextual Ingredient Inputs */}
                     {propType === 'calendar' && (
                       <Input
                         value={calendarMonth}
@@ -1694,35 +1909,83 @@ export function ThumbnailStudioView({ projects = [], initialProjectId = null, on
                         />
                       </div>
                     )}
-                    {(propType === 'sec_filing' || propType === 'stat_hero') && (
+                    {['sec_filing', 'stat_hero', 'scorecard_card', 'multi_drop_cards', 'position_card', 'cutoff_line_chart', 'projection_curve', 'support_level_chart', 'bar_growth_chart'].includes(propType) && (
                       <Input
                         value={proofIdea}
                         onChange={(e) => setProofIdea(e.target.value)}
-                        placeholder={propType === 'sec_filing' ? 'Highlighted filing phrase (e.g. $35B BUYBACK UNLOCK)…' : 'Sub-caption under stat (e.g. BUYBACK UNLOCK)…'}
+                        placeholder={
+                          propType === 'scorecard_card' ? 'Scorecard rows or label (e.g. $200 Target | $27B Meta Deal)…'
+                            : propType === 'multi_drop_cards' ? '4 drop percentages (e.g. -35%, -58%, -38%, -52%)…'
+                              : propType === 'position_card' ? 'Position label (e.g. MY #1 POSITION · AVG $62)…'
+                                : propType === 'cutoff_line_chart' ? 'Cutoff label (e.g. BMNR BUYS · ETH PRICE)…'
+                                  : propType === 'projection_curve' ? 'Projection tag (e.g. PROJECTION · $4T BY 2028)…'
+                                    : propType === 'support_level_chart' ? 'Support level label (e.g. 200 DAY MA · NOV 2024 LEVELS)…'
+                                      : propType === 'sec_filing' ? 'Highlighted filing phrase (e.g. $35B BUYBACK UNLOCK)…'
+                                        : 'Caption / label for this ingredient…'
+                        }
                         className="h-7 text-[11.5px]"
                       />
                     )}
 
-                    {/* Crisp Wordmark Logo Style Strip */}
-                    <div className="pt-1 border-t border-[var(--border)] flex items-center justify-between gap-1.5 flex-wrap">
-                      <span className="text-[10.5px] font-medium text-[var(--ink-muted)]">
-                        {ticker || 'NVDA'} Logo:
-                      </span>
-                      <div className="flex items-center gap-1 flex-wrap">
-                        {LOGO_MODES.map((lm) => (
-                          <button
-                            key={lm.value}
-                            type="button"
-                            onClick={() => { setLogoMode(lm.value); setShowLogo(lm.value !== 'hide') }}
-                            className={cn(
-                              'rounded px-1.5 py-0.5 text-[10px] font-medium cursor-pointer border',
-                              logoMode === lm.value
-                                ? 'border-[var(--ok)] bg-[var(--ok)]/15 text-[var(--ink)]'
-                                : 'border-[var(--border)] bg-[var(--bg)] text-[var(--ink-muted)] hover:text-[var(--ink)]'
-                            )}
-                          >
-                            {lm.label}
-                          </button>
+                    {/* Tier 1–4 Official Logo Library Quick Picker + Logo Style Mode */}
+                    <div className="pt-2 border-t border-[var(--border)] space-y-2">
+                      <div className="flex items-center justify-between gap-2 flex-wrap">
+                        <div className="flex items-center gap-1.5">
+                          <span className="text-[10.5px] font-semibold text-[var(--ink-muted)]">
+                            {ticker || 'NVDA'} Logo
+                          </span>
+                          {tickerBrands[(ticker || '').toUpperCase()]?.tier && (
+                            <span className="rounded bg-amber-400/15 border border-amber-400/30 px-1 py-0.2 text-[9px] font-mono-ui text-amber-300">
+                              T{tickerBrands[(ticker || '').toUpperCase()].tier}
+                            </span>
+                          )}
+                        </div>
+                        <div className="flex items-center gap-1 flex-wrap">
+                          {LOGO_MODES.map((lm) => (
+                            <button
+                              key={lm.value}
+                              type="button"
+                              onClick={() => { setLogoMode(lm.value); setShowLogo(lm.value !== 'hide') }}
+                              className={cn(
+                                'rounded px-1.5 py-0.5 text-[10px] font-medium cursor-pointer border',
+                                logoMode === lm.value
+                                  ? 'border-[var(--ok)] bg-[var(--ok)]/15 text-[var(--ink)]'
+                                  : 'border-[var(--border)] bg-[var(--bg)] text-[var(--ink-muted)] hover:text-[var(--ink)]'
+                              )}
+                            >
+                              {lm.label}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+
+                      {/* 1-Click Tier 1–4 Official Vector Logo Picker */}
+                      <div className="space-y-1">
+                        {TIER_QUICK_TICKERS.map((grp) => (
+                          <div key={grp.tier} className="flex items-center gap-1 flex-wrap">
+                            <span className="text-[9px] font-mono-ui uppercase text-[var(--ink-muted)] w-[38px] shrink-0">
+                              {grp.tier}
+                            </span>
+                            {grp.tickers.map((tk) => (
+                              <button
+                                key={tk}
+                                type="button"
+                                onClick={() => {
+                                  setTicker(tk)
+                                  setShowLogo(true)
+                                  if (logoMode === 'hide') setLogoMode('white')
+                                }}
+                                className={cn(
+                                  'rounded px-1.5 py-0.5 text-[9.5px] font-mono-ui font-semibold cursor-pointer border transition-colors',
+                                  (ticker || '').toUpperCase() === tk
+                                    ? 'border-amber-400 bg-amber-400/15 text-amber-200'
+                                    : 'border-[var(--border)] bg-[var(--bg)] text-[var(--ink-secondary)] hover:text-[var(--ink)]'
+                                )}
+                              >
+                                {tk}
+                              </button>
+                            ))}
+                          </div>
                         ))}
                       </div>
                     </div>
@@ -1930,10 +2193,10 @@ export function ThumbnailStudioView({ projects = [], initialProjectId = null, on
                     <div>
                       <div className="flex items-center gap-2 flex-wrap">
                         <h2 className="text-[14px] font-semibold">Phase 1 · 3-LLM Concept Race &amp; Auto-Generated #1 Picks</h2>
-                        <Tag tone="ok">{pinnedWinnersCount} Crisp Golden Refs + Analytics + 43-Page Teardown</Tag>
+                        <Tag tone="ok">{pinnedWinnersCount} Golden Refs · 16 Labeled Ingredients · Tier 1–4 Logos</Tag>
                       </div>
                       <p className="text-[12px] text-[var(--ink-secondary)] mt-0.5">
-                        Each engine reads your <strong>Title + Full Script + Channel CTR Analytics + Golden Style Library</strong>, explains <strong>why</strong> its #1 Pick wins, and automatically generates that thumbnail side-by-side — plus keeps a runner-up ready anytime.
+                        Each engine sees your <strong>Title + Full Script + CTR Analytics + Golden Style Library + 16-Component Ingredient Catalog</strong> (and is free to invent <code>custom</code> visuals), explains <strong>why</strong> its #1 Pick wins, and auto-generates that thumbnail side-by-side.
                       </p>
                     </div>
                     <div className="flex items-center gap-2 flex-wrap">
@@ -2039,8 +2302,17 @@ export function ThumbnailStudioView({ projects = [], initialProjectId = null, on
                                   )}>
                                     {isTopPick ? <><Star className="h-3 w-3 fill-current" /> {label}&apos;s #1 Pick</> : 'Runner-Up Option'}
                                   </span>
-                                  <div className="flex items-center gap-1">
-                                    <Tag tone="info">{c.archetype}</Tag>
+                                  <div className="flex items-center gap-1 flex-wrap justify-end">
+                                    {c.prop_type && (
+                                      <span className={cn(
+                                        'rounded px-1.5 py-0.5 text-[9.5px] font-mono-ui border',
+                                        c.prop_type === 'custom'
+                                          ? 'border-violet-400/40 bg-violet-500/15 text-violet-200'
+                                          : 'border-sky-400/35 bg-sky-500/12 text-sky-200'
+                                      )}>
+                                        {c.prop_type === 'custom' ? 'custom prop' : c.prop_type.replace(/_/g, ' ')}
+                                      </span>
+                                    )}
                                     <Tag tone={c.word_count <= 4 ? 'ok' : 'warn'}>{c.word_count}w</Tag>
                                   </div>
                                 </div>
@@ -2616,6 +2888,23 @@ export function ThumbnailStudioView({ projects = [], initialProjectId = null, on
                           </div>
                           <div className="p-2 space-y-1">
                             <div className="text-[11px] font-medium line-clamp-2 leading-snug">{w.title}</div>
+                            {w.recipe?.prop_type && (
+                              <div className="flex items-center gap-1 flex-wrap">
+                                <span className="rounded bg-sky-500/12 border border-sky-500/25 px-1 py-0.2 text-[9px] font-mono-ui text-sky-300">
+                                  {w.recipe.prop_type.replace(/_/g, ' ')}
+                                </span>
+                                {w.recipe.text_style && (
+                                  <span className="rounded bg-amber-500/12 border border-amber-500/25 px-1 py-0.2 text-[9px] font-mono-ui text-amber-300">
+                                    {w.recipe.text_style.replace(/_/g, ' ')}
+                                  </span>
+                                )}
+                                {w.recipe.face_position && (
+                                  <span className="rounded bg-white/5 border border-white/10 px-1 py-0.2 text-[9px] font-mono-ui text-zinc-300">
+                                    face:{w.recipe.face_position}
+                                  </span>
+                                )}
+                              </div>
+                            )}
                             <div className="flex items-center justify-between text-[10px] text-[var(--ink-muted)] font-mono-ui">
                               <span>{w.ticker}</span>
                               <span>{w.views > 0 ? `${w.views.toLocaleString()} views` : 'Crisp Ref'}</span>
@@ -2697,6 +2986,23 @@ export function ThumbnailStudioView({ projects = [], initialProjectId = null, on
                           </div>
                           <div className="p-2 space-y-1">
                             <div className="text-[11px] font-medium line-clamp-1">{c.title}</div>
+                            {c.recipe?.prop_type && (
+                              <div className="flex items-center gap-1 flex-wrap">
+                                <span className="rounded bg-sky-500/12 border border-sky-500/25 px-1 py-0.2 text-[9px] font-mono-ui text-sky-300">
+                                  {c.recipe.prop_type.replace(/_/g, ' ')}
+                                </span>
+                                {c.recipe.text_style && (
+                                  <span className="rounded bg-amber-500/12 border border-amber-500/25 px-1 py-0.2 text-[9px] font-mono-ui text-amber-300">
+                                    {c.recipe.text_style.replace(/_/g, ' ')}
+                                  </span>
+                                )}
+                                {c.recipe.face_position && (
+                                  <span className="rounded bg-white/5 border border-white/10 px-1 py-0.2 text-[9px] font-mono-ui text-zinc-300">
+                                    face:{c.recipe.face_position}
+                                  </span>
+                                )}
+                              </div>
+                            )}
                             {c.note && <div className="text-[10px] text-[var(--ink-muted)] line-clamp-2 mt-0.5">{c.note}</div>}
                             <button
                               type="button"

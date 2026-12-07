@@ -232,19 +232,31 @@ THUMB_TEXT_STYLES: List[Dict[str, str]] = [
     {
         "id": "skewed_slab",
         "name": "Skewed Slab",
-        "desc": "Future Investing style: heavy white top line + sharp slanted crimson/green verdict bar",
-        "prompt": "Ultra-bold condensed uppercase white top headline + sharp slightly slanted high-contrast verdict bar behind line 2 with crisp 3D drop shadow.",
+        "desc": "White condensed Line 1 + sharp crimson/green box ONLY on key Line 2 (NOT [GOOD], FORCE [SELLING], WATCH THIS [DATE])",
+        "prompt": "Ultra-bold condensed uppercase white top headline + sharp slightly slanted high-contrast verdict box behind Line 2 ONLY with crisp 3D drop shadow.",
+    },
+    {
+        "id": "two_tone_split",
+        "name": "Two-Tone Split",
+        "desc": "Giant white Line 1 + vivid green/gold/orange Line 2 with NO box (DEBT FEARS / OVER?, WORTH THE / HYPE?, BUY NOW / +432%)",
+        "prompt": "Heavy condensed uppercase white Line 1 + bright vivid verdict-colored Line 2 (neon green, warm orange, or gold) with ZERO background box and crisp dark drop shadow.",
+    },
+    {
+        "id": "word_behind_face",
+        "name": "Word Behind Face",
+        "desc": "Massive full-bleed 1-2 word statement spanning behind centered host (GAIN, PAIN, IT'S TIME)",
+        "prompt": "Monumental full-width condensed uppercase single word (or 2 split words) spanning behind the centered host's shoulders with high-contrast dramatic backlighting.",
     },
     {
         "id": "institutional_gold",
         "name": "Gold Authority",
         "desc": "Flagship Royal Navy & brushed gold metallic headline with crisp hairline rule",
-        "prompt": "Clean institutional wide uppercase white headline with metallic brushed gold (#E3AD5B) accent on line 2 and refined editorial shadow.",
+        "prompt": "Clean institutional wide uppercase white headline with metallic brushed gold (#E3AD5B) accent on Line 2 and refined editorial shadow.",
     },
     {
         "id": "outlined_giant",
         "name": "Giant Outlined",
-        "desc": "Massive heavy-stroked statement headline + glowing accent highlight",
+        "desc": "Massive heavy-stroked statement headline + glowing accent highlight ($950 / $3000)",
         "prompt": "Monumental extra-heavy uppercase display text with crisp dark stroke outline and bright accent glow on the focal hook word.",
     },
     {
@@ -256,54 +268,75 @@ THUMB_TEXT_STYLES: List[Dict[str, str]] = [
     {
         "id": "minimal_editorial",
         "name": "Clean Minimal",
-        "desc": "Restrained sharp white headline letting the data chart or visual proof dominate",
-        "prompt": "Minimalist Wall Street Journal / Bloomberg visual style: crisp high-contrast white uppercase headline with zero cluttered boxes, letting the proof object dominate.",
+        "desc": "Restrained sharp white condensed caps letting the vector chart or visual proof dominate (AI BREAKS CRYPTO, NOV 2024 LEVELS, BOTTOM?)",
+        "prompt": "Minimalist high-contrast white condensed uppercase headline with zero boxes, letting the vector chart and circled turning point dominate.",
     },
 ]
 
+# Complete 17-item labeled Visual Component Library (drawn from Tevis's 13 Crisp Winners + 7 Future Investing Benchmarks + 43-Page Teardown)
 THUMB_PROP_PRESETS: List[Dict[str, str]] = [
-    {"id": "live_chart", "name": "Live Stock Chart", "desc": "Real Yahoo Finance price trace (green rally or red crash + % badge)"},
-    {"id": "calendar", "name": "Catalyst Calendar", "desc": "Tilted dark/cream calendar with red circle, $ stat & curved arrow"},
-    {"id": "sec_filing", "name": "SEC / News Tear", "desc": "Angled crisp filing/news headline card with yellow highlight strip"},
-    {"id": "stat_hero", "name": "Giant Stat Plate", "desc": "Monumental $35B / -54% / 10X glowing hero stat centerpiece"},
-    {"id": "versus_card", "name": "VS Matchup", "desc": "Dual ticker wordmarks with glowing VS split divider"},
-    {"id": "custom_image", "name": "Slide / CEO Image", "desc": "Use a Phase 3 slide, Fiscal.ai chart, or uploaded CEO cutout"},
-    {"id": "none", "name": "Text Only", "desc": "Pure bold typography + wordmark + studio background"},
+    {"id": "v_dip_chart", "cat": "charts", "name": "V-Bottom Dip Chart", "desc": "Red falling line -> glowing white dot at low -> bright green rebound line + curved arrow (BUY NOW +432%, NVIDIA BOTTOM?)"},
+    {"id": "crash_cliff_chart", "cat": "charts", "name": "Crash Cliff Drop", "desc": "Clean 6% dark grid + crimson price line plunging vertically at right + white oval circle + curved arrow (AI BREAKS CRYPTO)"},
+    {"id": "support_level_chart", "cat": "charts", "name": "200-DMA / Support", "desc": "Neon-green/candlestick trend + horizontal support line + yellow/white circled touchpoints + curved arrow (NEBIUS 200-DMA, NOV 2024 LEVELS)"},
+    {"id": "cutoff_line_chart", "cat": "charts", "name": "Index Cutoff Line", "desc": "Dark chart card + dashed white threshold line (INDEX CUTOFF) + red line circled underneath (FORCE SELLING)"},
+    {"id": "projection_curve", "cat": "charts", "name": "Dashed Projection", "desc": "Solid blue actuals -> orange dashed exponential curve ($1T->$4T) + white oval on peak + curved arrow (HYPERSCALER CAPEX)"},
+    {"id": "bar_growth_chart", "cat": "charts", "name": "Ascending Bars", "desc": "Crisp glowing vertical bars climbing right + optional warning red circle or red trend arrow (ANTHROPIC, ETH/BMNR, Bloom Energy)"},
+    {"id": "live_chart", "cat": "charts", "name": "Live Yahoo Chart", "desc": "Real Yahoo Finance 1M/3M/6M/1Y price trace with glowing line and live % change badge"},
+    {"id": "scorecard_card", "cat": "cards", "name": "Scorecard / Checklist", "desc": "Dark glass tilted scorecard card showing 7/11 verdict badge + green checkmarks & red X bars (Prediction Reviews)"},
+    {"id": "multi_drop_cards", "cat": "cards", "name": "Multi-Drop Cards", "desc": "3-4 tilted dark crimson cards showing -35% / -58% / -38% / -52% downward badges (DON'T WAIT / Insane Discounts)"},
+    {"id": "blurred_trades", "cat": "cards", "name": "Blurred Trade Log", "desc": "Dark blurred brokerage order list with neon-green oval (BOUGHT THIS) top & red oval (SOLD THIS) bottom"},
+    {"id": "position_card", "cat": "cards", "name": "My Position Card", "desc": "Dark charcoal card with green/red border, MY POSITION / BUYING pill, ticker & $100K+ stake"},
+    {"id": "calendar", "cat": "cards", "name": "Catalyst Calendar", "desc": "Tilted dark-header cream calendar with red oval around $35B / date + curved white arrow (Micron WATCH THIS DATE)"},
+    {"id": "sec_filing", "cat": "cards", "name": "SEC / News Tear", "desc": "Angled white Form 10-K / News headline card with red tag & yellow highlight strip"},
+    {"id": "stat_hero", "cat": "brand", "name": "Giant Stat Plate", "desc": "Monumental $35B / +66% / -54% glowing hero stat centerpiece"},
+    {"id": "versus_card", "cat": "brand", "name": "VS Matchup Cards", "desc": "Side-by-side Tier 1-4 brand wordmarks with glowing VS divider (max 2 logos)"},
+    {"id": "custom_image", "cat": "brand", "name": "Slide / CEO Cutout", "desc": "Phase 3 1080p slide, Fiscal.ai chart screenshot, or CEO photo with 1-click Remove BG"},
+    {"id": "none", "cat": "brand", "name": "Clean / Word Only", "desc": "No proof card — pure wordmark + bold typography or massive word behind face (CoreWeave, GAIN, PAIN)"},
 ]
 
-# Curated institutional brand dictionary for crisp SVG Wordmarks (no tiny favicons!)
-TICKER_BRANDS: Dict[str, Dict[str, str]] = {
-    "NVDA": {"name": "NVIDIA", "accent": "#76B900", "style": "wide", "mark": "eye"},
-    "NBIS": {"name": "NEBIUS", "accent": "#4F8BFF", "style": "tech", "mark": "bars"},
-    "MU": {"name": "micron", "accent": "#2E8BFF", "style": "lower", "mark": "orbit"},
-    "SOFI": {"name": "SoFi", "accent": "#00D4B4", "style": "clean", "mark": "dots"},
-    "META": {"name": "Meta", "accent": "#0081FB", "style": "clean", "mark": "infinity"},
-    "GOOGL": {"name": "Google", "accent": "#4285F4", "style": "clean", "mark": "ring"},
-    "GOOG": {"name": "Google", "accent": "#4285F4", "style": "clean", "mark": "ring"},
-    "AMZN": {"name": "amazon", "accent": "#FF9900", "style": "lower", "mark": "smile"},
-    "MSFT": {"name": "Microsoft", "accent": "#00A4EF", "style": "clean", "mark": "grid"},
-    "TSLA": {"name": "TESLA", "accent": "#E82127", "style": "wide", "mark": "slash"},
-    "AMD": {"name": "AMD", "accent": "#ED1C24", "style": "wide", "mark": "corner"},
-    "PLTR": {"name": "PALANTIR", "accent": "#CBD5E1", "style": "wide", "mark": "ring"},
-    "ORCL": {"name": "ORACLE", "accent": "#F80000", "style": "wide", "mark": "pill"},
-    "CRWV": {"name": "CoreWeave", "accent": "#38BDF8", "style": "clean", "mark": "bars"},
-    "HOOD": {"name": "Robinhood", "accent": "#00C805", "style": "clean", "mark": "leaf"},
-    "HIMS": {"name": "hims", "accent": "#E3AD5B", "style": "lower", "mark": "dot"},
-    "AAPL": {"name": "Apple", "accent": "#E2E8F0", "style": "clean", "mark": "dot"},
-    "NFLX": {"name": "NETFLIX", "accent": "#E50914", "style": "wide", "mark": "slash"},
-    "COIN": {"name": "coinbase", "accent": "#0052FF", "style": "lower", "mark": "ring"},
-    "BMNR": {"name": "BitMine", "accent": "#F59E0B", "style": "clean", "mark": "diamond"},
-    "AVGO": {"name": "BROADCOM", "accent": "#CC092F", "style": "wide", "mark": "ring"},
-    "TSM": {"name": "TSMC", "accent": "#EF4444", "style": "wide", "mark": "grid"},
-    "SMCI": {"name": "SUPERMICRO", "accent": "#38BDF8", "style": "wide", "mark": "bars"},
-    "ARM": {"name": "arm", "accent": "#0091BD", "style": "lower", "mark": "dot"},
-    "PANW": {"name": "paloalto", "accent": "#FA582D", "style": "lower", "mark": "slash"},
-    "CRWD": {"name": "CROWDSTRIKE", "accent": "#FF3B30", "style": "wide", "mark": "slash"},
-    "INTC": {"name": "intel.", "accent": "#0071C5", "style": "lower", "mark": "dot"},
-    "BTC": {"name": "BITCOIN", "accent": "#F7931A", "style": "wide", "mark": "diamond"},
-    "ETH": {"name": "ETHEREUM", "accent": "#627EEA", "style": "wide", "mark": "diamond"},
-    "SPY": {"name": "S&P 500", "accent": "#22C55E", "style": "wide", "mark": "bars"},
-    "QQQ": {"name": "NASDAQ 100", "accent": "#38BDF8", "style": "wide", "mark": "bars"},
+# Tier 1-4 Official Brand Library (with series banner colors + official SimpleIcons vector support!)
+TICKER_BRANDS: Dict[str, Dict[str, Any]] = {
+    # Tier 1 — Core Anchors
+    "SOFI": {"tier": 1, "name": "SoFi", "accent": "#00A2C7", "banner_bg": "#00A2C7", "banner_fg": "#FFFFFF", "style": "clean", "mark": "sofi_dots"},
+    "BMNR": {"tier": 1, "name": "BMNR", "accent": "#14A44D", "banner_bg": "#14A44D", "banner_fg": "#FFFFFF", "style": "wide", "mark": "diamond"},
+    "NBIS": {"tier": 1, "name": "NEBIUS", "accent": "#CBF43A", "banner_bg": "#CBF43A", "banner_fg": "#090B10", "style": "tech", "mark": "nebius_n"},
+    # Tier 2 — Validation Cohort
+    "MU": {"tier": 2, "name": "micron", "accent": "#2E8BFF", "banner_bg": "#0D2D6B", "banner_fg": "#FFFFFF", "style": "lower", "mark": "orbit"},
+    "ONDS": {"tier": 2, "name": "ONDAS", "accent": "#38BDF8", "banner_bg": "#0C3258", "banner_fg": "#FFFFFF", "style": "wide", "mark": "bars"},
+    "RKLB": {"tier": 2, "name": "ROCKET LAB", "accent": "#EF4444", "banner_bg": "#141824", "banner_fg": "#FFFFFF", "style": "wide", "mark": "slash"},
+    "NOW": {"tier": 2, "name": "servicenow", "accent": "#62D84E", "banner_bg": "#0A2A22", "banner_fg": "#FFFFFF", "style": "lower", "mark": "ring"},
+    "TTWO": {"tier": 2, "name": "TAKE-TWO", "accent": "#F59E0B", "banner_bg": "#1F1A10", "banner_fg": "#FFFFFF", "style": "wide", "mark": "bars"},
+    # Tier 3 — Crypto & Benchmarks
+    "BTC": {"tier": 3, "name": "BITCOIN", "accent": "#F7931A", "banner_bg": "#F7931A", "banner_fg": "#090B10", "style": "wide", "mark": "diamond"},
+    "ETH": {"tier": 3, "name": "ETHEREUM", "accent": "#627EEA", "banner_bg": "#2B3A8A", "banner_fg": "#FFFFFF", "style": "wide", "mark": "diamond"},
+    "SPY": {"tier": 3, "name": "S&P 500", "accent": "#22C55E", "banner_bg": "#0E3B22", "banner_fg": "#FFFFFF", "style": "wide", "mark": "bars"},
+    "QQQ": {"tier": 3, "name": "NASDAQ 100", "accent": "#38BDF8", "banner_bg": "#0B2948", "banner_fg": "#FFFFFF", "style": "wide", "mark": "bars"},
+    # Tier 4 — Mega-Cap & AI Infrastructure
+    "NVDA": {"tier": 4, "name": "NVIDIA", "accent": "#76B900", "banner_bg": "#76B900", "banner_fg": "#090B10", "style": "wide", "mark": "eye"},
+    "CRWV": {"tier": 4, "name": "CoreWeave", "accent": "#0066FF", "banner_bg": "#0A1B45", "banner_fg": "#FFFFFF", "style": "clean", "mark": "cw_mark"},
+    "AMZN": {"tier": 4, "name": "amazon", "accent": "#FF9900", "banner_bg": "#FF9900", "banner_fg": "#090B10", "style": "lower", "mark": "smile"},
+    "MSFT": {"tier": 4, "name": "Microsoft", "accent": "#00A4EF", "banner_bg": "#0C2B46", "banner_fg": "#FFFFFF", "style": "clean", "mark": "grid"},
+    "META": {"tier": 4, "name": "Meta", "accent": "#0081FB", "banner_bg": "#0064E0", "banner_fg": "#FFFFFF", "style": "clean", "mark": "infinity"},
+    "GOOGL": {"tier": 4, "name": "Google", "accent": "#4285F4", "banner_bg": "#152B58", "banner_fg": "#FFFFFF", "style": "clean", "mark": "ring"},
+    "GOOG": {"tier": 4, "name": "Google", "accent": "#4285F4", "banner_bg": "#152B58", "banner_fg": "#FFFFFF", "style": "clean", "mark": "ring"},
+    "TSLA": {"tier": 4, "name": "TESLA", "accent": "#E82127", "banner_bg": "#CC1B20", "banner_fg": "#FFFFFF", "style": "wide", "mark": "slash"},
+    "AMD": {"tier": 4, "name": "AMD", "accent": "#ED1C24", "banner_bg": "#14161D", "banner_fg": "#FFFFFF", "style": "wide", "mark": "corner"},
+    "PLTR": {"tier": 4, "name": "PALANTIR", "accent": "#E2E8F0", "banner_bg": "#151924", "banner_fg": "#FFFFFF", "style": "wide", "mark": "ring"},
+    "ORCL": {"tier": 4, "name": "ORACLE", "accent": "#F80000", "banner_bg": "#C80000", "banner_fg": "#FFFFFF", "style": "wide", "mark": "pill"},
+    "AAPL": {"tier": 4, "name": "Apple", "accent": "#E2E8F0", "banner_bg": "#181B24", "banner_fg": "#FFFFFF", "style": "clean", "mark": "dot"},
+    "AVGO": {"tier": 4, "name": "BROADCOM", "accent": "#CC092F", "banner_bg": "#9E0925", "banner_fg": "#FFFFFF", "style": "wide", "mark": "ring"},
+    "TSM": {"tier": 4, "name": "TSMC", "accent": "#EF4444", "banner_bg": "#3A1215", "banner_fg": "#FFFFFF", "style": "wide", "mark": "grid"},
+    "HOOD": {"tier": 4, "name": "Robinhood", "accent": "#00C805", "banner_bg": "#00C805", "banner_fg": "#090B10", "style": "clean", "mark": "leaf"},
+    "HIMS": {"tier": 4, "name": "hims", "accent": "#E3AD5B", "banner_bg": "#E3AD5B", "banner_fg": "#090B10", "style": "lower", "mark": "dot"},
+    "COIN": {"tier": 4, "name": "coinbase", "accent": "#0052FF", "banner_bg": "#0052FF", "banner_fg": "#FFFFFF", "style": "lower", "mark": "ring"},
+    "SPCX": {"tier": 4, "name": "SPACEX", "accent": "#FFFFFF", "banner_bg": "#0B0E17", "banner_fg": "#FFFFFF", "style": "wide", "mark": "slash"},
+    "ANTHROPIC": {"tier": 4, "name": "ANTHROP\\C", "accent": "#D97757", "banner_bg": "#D97757", "banner_fg": "#090B10", "style": "wide", "mark": "none"},
+    "OPENAI": {"tier": 4, "name": "OpenAI", "accent": "#10A37F", "banner_bg": "#10A37F", "banner_fg": "#FFFFFF", "style": "clean", "mark": "ring"},
+    "INTC": {"tier": 4, "name": "intel.", "accent": "#0071C5", "banner_bg": "#0071C5", "banner_fg": "#FFFFFF", "style": "lower", "mark": "dot"},
+    "NFLX": {"tier": 4, "name": "NETFLIX", "accent": "#E50914", "banner_bg": "#B80710", "banner_fg": "#FFFFFF", "style": "wide", "mark": "slash"},
+    "ARM": {"tier": 4, "name": "arm", "accent": "#0091BD", "banner_bg": "#006989", "banner_fg": "#FFFFFF", "style": "lower", "mark": "dot"},
+    "PANW": {"tier": 4, "name": "paloalto", "accent": "#FA582D", "banner_bg": "#C23B18", "banner_fg": "#FFFFFF", "style": "lower", "mark": "slash"},
+    "CRWD": {"tier": 4, "name": "CROWDSTRIKE", "accent": "#FF3B30", "banner_bg": "#9E1410", "banner_fg": "#FFFFFF", "style": "wide", "mark": "slash"},
 }
 
 _SPARKLINE_CACHE: Dict[str, Tuple[float, Dict[str, Any]]] = {}
@@ -343,6 +376,11 @@ CONCEPT_RACE_SCHEMA: Dict[str, Any] = {
                 "properties": {
                     "concept_title": {"type": "string"},
                     "archetype": {"type": "string"},
+                    "prop_type": {"type": "string"},
+                    "text_style": {"type": "string"},
+                    "verdict_color": {"type": "string"},
+                    "face_position": {"type": "string"},
+                    "logo_mode": {"type": "string"},
                     "palette_id": {"type": "string"},
                     "overlay_line1": {"type": "string"},
                     "overlay_line2": {"type": "string"},
@@ -559,30 +597,38 @@ def ensure_seeded_assets() -> None:
                 for item in mdata.get("mine") or []:
                     rid = item.get("id") or ""
                     src = ref_root / "mine" / (item.get("file") or "")
-                    if not rid or rid in existing_lib or not src.is_file():
+                    if not rid or not src.is_file():
+                        continue
+                    rec_str = json.dumps(item.get("recipe") or {})
+                    if rid in existing_lib:
+                        conn.execute("UPDATE thumb_library SET recipe_json=? WHERE id=? AND (recipe_json IS NULL OR recipe_json='' OR recipe_json='{}')", (rec_str, rid))
                         continue
                     dest = WINNERS_DIR / src.name
                     if not dest.is_file():
                         shutil.copy2(src, dest)
                     conn.execute(
-                        "INSERT OR IGNORE INTO thumb_library (id, kind, title, ticker, image_path, archetype, note, pinned) "
-                        "VALUES (?, 'mine', ?, ?, ?, ?, ?, 1)",
+                        "INSERT OR IGNORE INTO thumb_library (id, kind, title, ticker, image_path, archetype, note, recipe_json, pinned) "
+                        "VALUES (?, 'mine', ?, ?, ?, ?, ?, ?, 1)",
                         (rid, item.get("title", ""), item.get("ticker", ""), str(dest),
-                         item.get("archetype", "face_stat"), item.get("note", "")),
+                         item.get("archetype", "face_stat"), item.get("note", ""), rec_str),
                     )
                 for item in mdata.get("competitors") or []:
                     rid = item.get("id") or ""
                     src = ref_root / "competitors" / (item.get("file") or "")
-                    if not rid or rid in existing_lib or not src.is_file():
+                    if not rid or not src.is_file():
+                        continue
+                    rec_str = json.dumps(item.get("recipe") or {})
+                    if rid in existing_lib:
+                        conn.execute("UPDATE thumb_library SET recipe_json=? WHERE id=? AND (recipe_json IS NULL OR recipe_json='' OR recipe_json='{}')", (rec_str, rid))
                         continue
                     dest = COMPETITORS_DIR / src.name
                     if not dest.is_file():
                         shutil.copy2(src, dest)
                     conn.execute(
-                        "INSERT OR IGNORE INTO thumb_library (id, kind, title, ticker, image_path, archetype, note, pinned) "
-                        "VALUES (?, 'competitor', ?, ?, ?, ?, ?, 0)",
+                        "INSERT OR IGNORE INTO thumb_library (id, kind, title, ticker, image_path, archetype, note, recipe_json, pinned) "
+                        "VALUES (?, 'competitor', ?, ?, ?, ?, ?, ?, 0)",
                         (rid, item.get("title", ""), item.get("ticker", ""), str(dest),
-                         item.get("archetype", "chart_shock"), item.get("note", "")),
+                         item.get("archetype", "chart_shock"), item.get("note", ""), rec_str),
                     )
             except Exception as e:
                 log(f"reference_thumbnails seed skipped: {e}")
@@ -662,6 +708,10 @@ def get_studio_bootstrap(project_id: str = "") -> Dict[str, Any]:
         r["providers"] = _safe_json(r.get("providers_json"), {})
         _hydrate_race_generations(r)
 
+    for w in winners:
+        w["recipe"] = _safe_json(w.get("recipe_json"), {})
+    for c in competitors:
+        c["recipe"] = _safe_json(c.get("recipe_json"), {})
     for a in assets:
         a["meta"] = _safe_json(a.get("meta_json"), {})
 
@@ -1117,6 +1167,18 @@ def _build_concept_race_prompt(
             f"  - Why it works: {competitor_ref.get('note', 'Clean high-contrast split layout')}\n"
         )
 
+    prop_catalog_lines = "\n".join(
+        f"  - {p['id']} ({p['name']}): {p['desc']}"
+        for p in THUMB_PROP_PRESETS
+    )
+    text_style_lines = "\n".join(
+        f"  - {t['id']} ({t['name']}): {t['desc']}"
+        for t in THUMB_TEXT_STYLES
+    )
+    tier_logo_note = "Official high-res Tier 1-4 logos & series banners available: " + ", ".join(
+        f"{k} (T{v['tier']})" for k, v in list(TICKER_BRANDS.items())[:24]
+    )
+
     return f"""You are a top-1% YouTube Finance Thumbnail Creative Director designing crisp, modern thumbnail concepts for Tevis ("Fundamentals of Investing").
 
 VIDEO BRIEF (READ THE FULL SCRIPT CAREFULLY FOR THE SHARPEST VISUAL HOOK, EXACT NUMBERS, DATES, OR ANOMALY):
@@ -1128,9 +1190,21 @@ VIDEO BRIEF (READ THE FULL SCRIPT CAREFULLY FOR THE SHARPEST VISUAL HOOK, EXACT 
 
 {COMPETITOR_TEARDOWN_LAWS}
 
+LABELED VISUAL INGREDIENT CATALOG (CHOOSE EXACT IDs WHEN ONE FITS — OR USE prop_type="custom" FOR ANY BESPOKE IDEA; YOU ARE NOT LIMITED BY THIS LIST!):
+Visual Proof / Chart / Card Components (prop_type):
+{prop_catalog_lines}
+  - custom (Bespoke Visual Object): Use whenever the script demands a unique visual metaphor outside the catalog above.
+
+Typography Styles (text_style):
+{text_style_lines}
+
+Logo Modes (logo_mode): white (pure white horizontal wordmark), color (official brand color mark + wordmark), banner (channel series pill e.g. NEBIUS lime / ANTHROPIC terracotta / BMNR green), pill (frosted dark badge), hide (clean no-logo).
+{tier_logo_note}
+
+Face Positions (face_position): right (default, keeps 16:24 corner safe under dark blazer), left, center (great for GAIN/PAIN word-behind-face or multi-drop cards), none (clean no-face editorial).
+
 CHANNEL STYLE DNA (SEMI-LOCKED):
 - Palette preference: {style_dna.get('default_palette', 'royal_navy_gold')} (available palette_ids: royal_navy_gold, micron_tech_blue, sofi_teal, bullish_emerald, crash_crimson, obsidian_minimal)
-- Face position: {style_dna.get('face_position', 'right')} (keeps bottom-right 280x120 YouTube timestamp corner clean!)
 - Max overlay words: {style_dna.get('max_words', 4)} words total across overlay_line1 + overlay_line2
 - Hard rules: {style_dna.get('rules', 'Never repeat title words on thumbnail; max 1 proof object; zero grain; instant 168px mobile readability.')}
 
@@ -1144,13 +1218,13 @@ REAL CHANNEL ANALYTICS & CTR SIGNALS (WEIGH THESE BEFORE CHOOSING YOUR #1 PICK!)
 {analytics_digest or _build_channel_analytics_digest(ticker)}
 {comp_block}
 CREATIVE DIRECTION FOR THIS CONTENDER:
-{contender_angle or 'Produce 2 genuinely different high-CTR concepts using different archetypes, weigh them carefully against the script, analytics, and Golden Reference Library, and declare your #1 Pick to auto-render immediately.'}
+{contender_angle or 'Produce 2 genuinely different high-CTR concepts using different archetypes & visual ingredients, weigh them carefully against the script, analytics, and Golden Reference Library, and declare your #1 Pick to auto-render immediately.'}
 
 STRICT ANTI-ANCHORING & #1 PICK DECISION RULES:
 1. NEVER repeat key words from the video title ("{title}") in overlay_line1/overlay_line2. The title explains the news; the thumbnail delivers the emotional tension, twist, or number that makes them click!
 2. Strictly 2–4 words TOTAL across overlay_line1 + overlay_line2 (e.g. line1="NOT", line2="GOOD", or line1="FORCE", line2="SELLING", or line1="WATCH THIS", line2="DATE").
-3. Each of your 2 concepts MUST use a DIFFERENT archetype from: face_stat, big_stat_hero, filing_zoom, split_versus, ceo_confrontation, chart_shock, no_face_editorial.
-4. Pick an exact headshot_id from the list above that matches the emotion of the concept.
+3. Each of your 2 concepts MUST use a DIFFERENT archetype and DIFFERENT prop_type from the Ingredient Catalog (or "custom" if you invent a stronger bespoke visual).
+4. Pick exact headshot_id, text_style, verdict_color ("red"|"green"|"gold"|"cyan"), face_position ("right"|"left"|"center"|"none"), and logo_mode ("white"|"color"|"banner"|"pill"|"hide").
 5. Emphasize ULTRA-CRISP, ZERO-GRAIN, vector-sharp charts/cards on a dark spotlit near-black field (37%+ near-black).
 6. CRITICAL DECISION STEP: Put your #1 RECOMMENDED PICK FIRST (index 0, recommended_index=0) — it will be AUTO-RENDERED immediately into an actual thumbnail! In "recommendation_reason", explain in 2-3 sharp sentences WHY you chose this #1 pick over Concept 2, explicitly referencing (a) the script's strongest visual payoff, (b) Tevis's channel analytics / CTR pattern, and (c) which Golden Style reference or Competitor Teardown rule makes it pop.
 7. Output ONLY valid JSON matching the exact schema:
@@ -1164,13 +1238,18 @@ STRICT ANTI-ANCHORING & #1 PICK DECISION RULES:
     {{
       "concept_title": "Short concept name",
       "archetype": "face_stat",
+      "prop_type": "v_dip_chart",
+      "text_style": "skewed_slab",
+      "verdict_color": "red",
+      "face_position": "right",
+      "logo_mode": "white",
       "palette_id": "royal_navy_gold",
       "overlay_line1": "1-2 words",
-      "overlay_line2": "1-2 words (verdict box)",
-      "stat_badge": "optional 1 short number/tag e.g. $35B or -54% or empty",
+      "overlay_line2": "1-2 words (key word)",
+      "stat_badge": "optional 1 short number/tag e.g. $35B or 7/11 or -54%",
       "headshot_id": "exact id from list",
       "headshot_emotion": "skeptical",
-      "proof_idea": "exact single visual proof object (e.g. tilted dark December calendar with red X on 9 and green ? on 17)",
+      "proof_idea": "exact single visual proof object detail",
       "composition_brief": "precise 2-3 sentence foreground/midground/background layout & color lighting spec",
       "why_click": "1-sentence scroll-stop curiosity tension with the title"
     }}
@@ -1190,6 +1269,8 @@ def _normalize_concepts(raw: Dict[str, Any], title: str, headshots: List[Dict[st
     default_hs = headshots[0]["id"] if headshots else "hs_calm_right"
     valid_arch = {a["id"] for a in THUMB_ARCHETYPES}
     out = []
+    valid_props = {p["id"] for p in THUMB_PROP_PRESETS} | {"custom"}
+    valid_tstyles = {t["id"] for t in THUMB_TEXT_STYLES}
     for idx, c in enumerate((raw.get("concepts") or [])[:3]):
         if not isinstance(c, dict):
             continue
@@ -1199,6 +1280,21 @@ def _normalize_concepts(raw: Dict[str, Any], title: str, headshots: List[Dict[st
         arch = (c.get("archetype") or "face_stat").strip()
         if arch not in valid_arch:
             arch = "face_stat"
+        prop_t = (c.get("prop_type") or "").strip()
+        if prop_t not in valid_props:
+            prop_t = "v_dip_chart" if arch == "chart_shock" else ("calendar" if arch == "filing_zoom" else "stat_hero")
+        t_style = (c.get("text_style") or "").strip()
+        if t_style not in valid_tstyles:
+            t_style = "skewed_slab"
+        v_col = (c.get("verdict_color") or "").strip().lower()
+        if v_col not in ("red", "green", "gold", "cyan"):
+            v_col = "green" if (c.get("palette_id") == "bullish_emerald") else "red"
+        f_pos = (c.get("face_position") or "right").strip().lower()
+        if f_pos not in ("right", "left", "center", "none"):
+            f_pos = "right"
+        l_mode = (c.get("logo_mode") or "white").strip().lower()
+        if l_mode not in ("white", "color", "banner", "pill", "icon", "hide"):
+            l_mode = "white"
         pal = (c.get("palette_id") or "royal_navy_gold").strip()
         if pal not in PALETTE_BY_ID:
             pal = "royal_navy_gold"
@@ -1214,6 +1310,11 @@ def _normalize_concepts(raw: Dict[str, Any], title: str, headshots: List[Dict[st
             "provider": provider,
             "concept_title": (c.get("concept_title") or f"Concept {idx+1}").strip(),
             "archetype": arch,
+            "prop_type": prop_t,
+            "text_style": t_style,
+            "verdict_color": v_col,
+            "face_position": f_pos,
+            "logo_mode": l_mode,
             "palette_id": pal,
             "overlay_line1": l1,
             "overlay_line2": l2,
@@ -2209,7 +2310,55 @@ def export_test_and_compare(gen_ids: List[str], project_id: str = "", reveal: bo
 
 # ---------- v2 Enrichment: Wordmark Logo Engine, Live Sparkline, BG Removal, Direct Export & 3-Way Batch Race ----------
 
-def _svg_brand_mark(mark: str, color: str) -> str:
+def _load_official_svg_inner(ticker: str, color: str) -> str:
+    """Embed authentic official SimpleIcons vector <path> when available in brand_engine/assets/logos/tier_svg/."""
+    svg_p = tlab._neon_dir() / "brand_engine" / "assets" / "logos" / "tier_svg" / f"{ticker}_icon.svg"
+    if not svg_p.is_file():
+        return ""
+    try:
+        raw = svg_p.read_text(encoding="utf-8", errors="ignore")
+        paths = re.findall(r"<path[^>]+d=\"([^\"]+)\"", raw)
+        if not paths:
+            return ""
+        p_els = "".join(f'<path d="{d}" fill="{color}"/>' for d in paths)
+        return f'<g transform="translate(10,14) scale(1.92)">{p_els}</g>'
+    except Exception:
+        return ""
+
+
+def _svg_brand_mark(mark: str, color: str, ticker: str = "") -> str:
+    if mark == "none":
+        return ""
+    if mark == "sofi_dots":
+        # Official SoFi 3x3 ring/dot matrix
+        return (
+            f'<g transform="translate(8,14)">'
+            f'<circle cx="9" cy="9" r="6" fill="{color}"/><circle cx="24" cy="9" r="6" fill="{color}"/><circle cx="39" cy="9" r="5" fill="none" stroke="{color}" stroke-width="2.6"/>'
+            f'<circle cx="9" cy="24" r="6" fill="{color}"/><circle cx="24" cy="24" r="5" fill="none" stroke="{color}" stroke-width="2.6"/><circle cx="39" cy="24" r="6" fill="{color}"/>'
+            f'<circle cx="9" cy="39" r="5" fill="none" stroke="{color}" stroke-width="2.6"/><circle cx="24" cy="39" r="6" fill="{color}"/><circle cx="39" cy="39" r="6" fill="{color}"/>'
+            f'</g>'
+        )
+    if mark == "cw_mark":
+        # Authentic CoreWeave blue+white geometric CW mark
+        c_left = "#0066FF" if color != "#FFFFFF" else "#FFFFFF"
+        c_right = "#FFFFFF"
+        return (
+            f'<g transform="translate(6,15)">'
+            f'<polygon points="10,2 24,2 14,22 24,42 10,42 0,22" fill="{c_left}"/>'
+            f'<polygon points="24,2 34,2 28,28 36,2 46,2 34,42 22,42" fill="{c_right}"/>'
+            f'</g>'
+        )
+    if mark == "nebius_n":
+        return (
+            f'<g transform="translate(8,15)" fill="none" stroke="{color}" stroke-width="6.5" stroke-linecap="round" stroke-linejoin="round">'
+            f'<path d="M6 40 V8 L34 40 V8"/>'
+            f'</g>'
+        )
+    # Prefer authentic official SimpleIcons vector path for NVDA, META, GOOGL, TSLA, AMD, PLTR, AAPL, AVGO, HOOD, COIN, SPCX, BTC, ETH, etc.!
+    if ticker:
+        official = _load_official_svg_inner(ticker, color)
+        if official:
+            return official
     if mark == "eye":
         return f'<g transform="translate(8,14)"><rect width="46" height="46" rx="8" fill="{color}"/><path d="M12 24 C18 14, 34 14, 38 24 C34 34, 18 34, 12 24 Z" fill="none" stroke="#081220" stroke-width="4.5"/><circle cx="25" cy="24" r="5" fill="#081220"/></g>'
     if mark == "bars":
@@ -2238,39 +2387,52 @@ def _svg_brand_mark(mark: str, color: str) -> str:
 
 
 def _build_wordmark_svg(ticker: str, mode: str = "white") -> str:
-    tk = re.sub(r"[^A-Za-z0-9.-]+", "", (ticker or "TICKER").upper())[:8] or "STOCK"
-    info = TICKER_BRANDS.get(tk) or {"name": tk, "accent": "#38BDF8", "style": "wide", "mark": "ring"}
+    tk = re.sub(r"[^A-Za-z0-9.-]+", "", (ticker or "TICKER").upper())[:10] or "STOCK"
+    info = TICKER_BRANDS.get(tk) or {
+        "name": tk, "accent": "#38BDF8", "banner_bg": "#15254A", "banner_fg": "#FFFFFF", "style": "wide", "mark": "ring"
+    }
     label = info["name"]
     accent = info["accent"]
-    mark_color = "#FFFFFF" if mode == "white" else accent
-    text_color = "#FFFFFF" if mode in ("white", "color") else "#F8FAFC"
+    banner_bg = info.get("banner_bg") or accent
+    banner_fg = info.get("banner_fg") or "#FFFFFF"
     font_size = 44 if len(label) <= 7 else (36 if len(label) <= 10 else 30)
     letter_spacing = "0.08em" if info["style"] == "wide" else ("0.04em" if info["style"] == "tech" else "-0.02em")
+    has_mark = info["mark"] != "none" and not (mode == "banner" and tk in ("NBIS", "ANTHROPIC"))
+    text_x = 68 if has_mark else 22
     text_w = max(140, int(len(label) * font_size * 0.68))
-    total_w = 72 + text_w + 18
-    mark_svg = _svg_brand_mark(info["mark"], mark_color)
-    bg_rect = (
-        f'<rect x="1" y="4" width="{total_w - 2}" height="66" rx="14" '
-        f'fill="rgba(7,14,32,0.82)" stroke="{accent}" stroke-opacity="0.55" stroke-width="2"/>'
-        if mode == "pill"
-        else ""
-    )
+    total_w = text_x + text_w + 22
+
+    if mode == "banner":
+        mark_svg = _svg_brand_mark(info["mark"], banner_fg, tk) if has_mark else ""
+        bg_rect = f'<rect x="2" y="4" width="{total_w - 4}" height="66" rx="14" fill="{banner_bg}"/>'
+        text_color = banner_fg
+    else:
+        mark_color = "#FFFFFF" if mode == "white" else accent
+        text_color = "#FFFFFF" if mode in ("white", "color") else "#F8FAFC"
+        mark_svg = _svg_brand_mark(info["mark"], mark_color, tk) if has_mark else ""
+        bg_rect = (
+            f'<rect x="1" y="4" width="{total_w - 2}" height="66" rx="14" '
+            f'fill="rgba(7,14,32,0.86)" stroke="{accent}" stroke-opacity="0.65" stroke-width="2.5"/>'
+            if mode == "pill"
+            else ""
+        )
+
     safe_lbl = label.replace("&", "&amp;").replace("<", "&lt;")
     return (
         f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {total_w} 74" width="{total_w}" height="74">'
         f"{bg_rect}{mark_svg}"
-        f'<text x="68" y="51" fill="{text_color}" font-family="Montserrat, Inter, -apple-system, Arial Black, sans-serif" '
+        f'<text x="{text_x}" y="52" fill="{text_color}" font-family="Montserrat, Inter, -apple-system, Arial Black, sans-serif" '
         f'font-weight="900" font-size="{font_size}" letter-spacing="{letter_spacing}">{safe_lbl}</text>'
         f"</svg>"
     )
 
 
 def get_ticker_wordmark(ticker: str) -> Dict[str, Any]:
-    """Return crisp SVG wordmarks (white / color / glass pill) + optional local PNG brand icon."""
-    tk = re.sub(r"[^A-Za-z0-9.-]+", "", (ticker or "").upper())[:8]
+    """Return crisp SVG wordmarks (white / official color / channel series banner / glass pill) + optional local PNG icon."""
+    tk = re.sub(r"[^A-Za-z0-9.-]+", "", (ticker or "").upper())[:10]
     if not tk:
         return {"error": "Ticker required"}
-    info = TICKER_BRANDS.get(tk) or {"name": tk, "accent": "#38BDF8", "style": "wide", "mark": "ring"}
+    info = TICKER_BRANDS.get(tk) or {"tier": 0, "name": tk, "accent": "#38BDF8", "style": "wide", "mark": "ring"}
 
     icon_path = ""
     neon_logo = tlab._neon_dir() / "brand_engine" / "assets" / "logos" / f"{tk}.png"
@@ -2287,15 +2449,18 @@ def get_ticker_wordmark(ticker: str) -> Dict[str, Any]:
 
     svg_white = _build_wordmark_svg(tk, "white")
     svg_color = _build_wordmark_svg(tk, "color")
+    svg_banner = _build_wordmark_svg(tk, "banner")
     svg_pill = _build_wordmark_svg(tk, "pill")
 
     return {
         "ok": True,
         "ticker": tk,
+        "tier": info.get("tier", 0),
         "name": info["name"],
         "accent": info["accent"],
         "svg_white_uri": "data:image/svg+xml;base64," + base64.b64encode(svg_white.encode("utf-8")).decode("ascii"),
         "svg_color_uri": "data:image/svg+xml;base64," + base64.b64encode(svg_color.encode("utf-8")).decode("ascii"),
+        "svg_banner_uri": "data:image/svg+xml;base64," + base64.b64encode(svg_banner.encode("utf-8")).decode("ascii"),
         "svg_pill_uri": "data:image/svg+xml;base64," + base64.b64encode(svg_pill.encode("utf-8")).decode("ascii"),
         "icon_path": icon_path,
     }

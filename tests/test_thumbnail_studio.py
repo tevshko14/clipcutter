@@ -103,10 +103,20 @@ class TestThumbnailStudio(unittest.TestCase):
         data = self.ts.get_studio_bootstrap()
         self.assertGreaterEqual(len(data["palettes"]), 6)
         self.assertGreaterEqual(len(data["archetypes"]), 6)
+        self.assertGreaterEqual(len(data["prop_presets"]), 16)
+        self.assertGreaterEqual(len(data["text_styles"]), 7)
+        self.assertIn("SOFI", data["ticker_brands"])
+        self.assertIn("NBIS", data["ticker_brands"])
+        self.assertIn("NVDA", data["ticker_brands"])
         self.assertGreaterEqual(len(data["backgrounds"]), 6)
         self.assertGreaterEqual(len(data["headshots"]), 4)
         self.assertGreaterEqual(len(data["winners"]), 12)
         self.assertGreaterEqual(len(data["competitors"]), 7)
+        # Verify seeded references carry structured Copy-This-Vibe recipes
+        labeled_winners = [w for w in data["winners"] if isinstance(w.get("recipe"), dict) and w["recipe"].get("prop_type")]
+        labeled_comps = [c for c in data["competitors"] if isinstance(c.get("recipe"), dict) and c["recipe"].get("prop_type")]
+        self.assertGreaterEqual(len(labeled_winners), 12)
+        self.assertGreaterEqual(len(labeled_comps), 7)
         for bg in data["backgrounds"]:
             self.assertTrue(Path(bg["image_path"]).is_file())
 
@@ -146,6 +156,11 @@ class TestThumbnailStudio(unittest.TestCase):
                 {
                     "concept_title": "Calendar Twist",
                     "archetype": "filing_zoom",
+                    "prop_type": "calendar",
+                    "text_style": "skewed_slab",
+                    "verdict_color": "red",
+                    "face_position": "right",
+                    "logo_mode": "white",
                     "palette_id": "micron_tech_blue",
                     "overlay_line1": "NOT",
                     "overlay_line2": "DEC 9!",
@@ -159,13 +174,17 @@ class TestThumbnailStudio(unittest.TestCase):
                 {
                     "concept_title": "Repeating Title Test",
                     "archetype": "invalid_arch",
+                    "prop_type": "custom",
+                    "text_style": "word_behind_face",
+                    "face_position": "center",
+                    "logo_mode": "hide",
                     "palette_id": "invalid_pal",
                     "overlay_line1": "MICRON",
                     "overlay_line2": "BUYBACK",
                     "headshot_emotion": "calm",
-                    "proof_idea": "Chart",
-                    "composition_brief": "Chart",
-                    "why_click": "Test overlap check",
+                    "proof_idea": "Bespoke glowing HBM wafer stack",
+                    "composition_brief": "Bespoke visual outside catalog",
+                    "why_click": "Test overlap check & custom prop freedom",
                 },
             ],
         }
@@ -177,7 +196,12 @@ class TestThumbnailStudio(unittest.TestCase):
         self.assertIn("urgency CTR", norm["recommendation_reason"])
         self.assertEqual(norm["golden_ref_matched"], "Micron $35B — WATCH THIS DATE")
         self.assertEqual(norm["concepts"][0]["archetype"], "filing_zoom")
+        self.assertEqual(norm["concepts"][0]["prop_type"], "calendar")
+        self.assertEqual(norm["concepts"][0]["text_style"], "skewed_slab")
         self.assertEqual(norm["concepts"][1]["archetype"], "face_stat")
+        self.assertEqual(norm["concepts"][1]["prop_type"], "custom")
+        self.assertEqual(norm["concepts"][1]["text_style"], "word_behind_face")
+        self.assertEqual(norm["concepts"][1]["face_position"], "center")
         self.assertIn("BUYBACK", norm["concepts"][1]["title_overlap_words"])
 
     def test_05_clean_plate_pixel_locked_headshot_compositor(self):
@@ -270,13 +294,21 @@ class TestThumbnailStudio(unittest.TestCase):
             self.assertEqual(r_exp.status_code, 200)
             self.assertTrue(r_exp.get_json()["ok"])
 
-            # Verify v2 Wordmark, Sparkline, BG Removal, and Direct Canvas Save HTTP routes
+            # Verify Tier 1-4 Wordmark + Series Banner, Sparkline, BG Removal, and Direct Canvas Save HTTP routes
             r_wm = client.get("/api/thumb-studio/wordmark/NVDA")
             self.assertEqual(r_wm.status_code, 200)
             wm = r_wm.get_json()
             self.assertTrue(wm["ok"])
             self.assertTrue(wm["svg_white_uri"].startswith("data:image/svg+xml;base64,"))
+            self.assertTrue(wm["svg_banner_uri"].startswith("data:image/svg+xml;base64,"))
             self.assertEqual(wm["name"], "NVIDIA")
+
+            r_nbis = client.get("/api/thumb-studio/wordmark/NBIS")
+            self.assertEqual(r_nbis.status_code, 200)
+            nbis_wm = r_nbis.get_json()
+            self.assertTrue(nbis_wm["ok"])
+            self.assertEqual(nbis_wm["tier"], 1)
+            self.assertTrue(nbis_wm["svg_banner_uri"].startswith("data:image/svg+xml;base64,"))
 
             r_sp = client.get("/api/thumb-studio/sparkline/NVDA?range=6mo")
             self.assertEqual(r_sp.status_code, 200)
