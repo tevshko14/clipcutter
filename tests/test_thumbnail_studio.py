@@ -105,6 +105,8 @@ class TestThumbnailStudio(unittest.TestCase):
         self.assertGreaterEqual(len(data["archetypes"]), 6)
         self.assertGreaterEqual(len(data["backgrounds"]), 6)
         self.assertGreaterEqual(len(data["headshots"]), 4)
+        self.assertGreaterEqual(len(data["winners"]), 12)
+        self.assertGreaterEqual(len(data["competitors"]), 7)
         for bg in data["backgrounds"]:
             self.assertTrue(Path(bg["image_path"]).is_file())
 
@@ -112,7 +114,9 @@ class TestThumbnailStudio(unittest.TestCase):
         res = self.ts.sync_youtube_winners(limit=12, download_images=False)
         self.assertTrue(res.get("ok"), res)
         self.assertGreaterEqual(res["synced"], 6)
-        first = res["winners"][0]
+        yt_rows = [w for w in res["winners"] if w["id"].startswith("yt_")]
+        self.assertGreaterEqual(len(yt_rows), 6)
+        first = yt_rows[0]
         self.assertGreater(first["ctr"], 0)
         pin_res = self.ts.update_library_item(first["id"], pinned=1)
         self.assertTrue(pin_res["ok"])

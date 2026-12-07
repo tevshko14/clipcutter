@@ -309,14 +309,24 @@ TICKER_BRANDS: Dict[str, Dict[str, str]] = {
 _SPARKLINE_CACHE: Dict[str, Tuple[float, Dict[str, Any]]] = {}
 
 TASTE_PILLS: List[Dict[str, str]] = [
-    {"id": "bigger_text", "label": "Bigger Text", "prompt": "Make the headline typography 25% larger, heavier, and punchier with stronger 3D drop shadows for instant 168px mobile legibility."},
-    {"id": "higher_contrast", "label": "Higher Contrast", "prompt": "Increase overall contrast: darken the outer background edges toward near-black while brightening the focal graphic and headline."},
-    {"id": "darker_bg", "label": "Darker Left BG", "prompt": "Darken and soften the background behind the left-side text and proof object so every word pops effortlessly."},
-    {"id": "simpler", "label": "Less Clutter", "prompt": "Remove secondary clutter, tiny sub-labels, and busy background artifacts. Keep ONLY the main headline, 1 clean proof object, and strong depth."},
-    {"id": "warmer_gold", "label": "Royal Navy & Gold", "prompt": "Shift the lighting and accents toward Tevis's flagship Royal Navy (#050B2F) and brushed gold (#E3AD5B) institutional finance palette."},
-    {"id": "bullish_green", "label": "Bullish Green", "prompt": "Make the verdict color and key accent bright emerald green (#2BE36F) so the viewer immediately feels massive upside."},
-    {"id": "warning_red", "label": "Warning Red", "prompt": "Shift the verdict highlight bar and ambient tension to rich urgent crimson red (#E62020) for high-stakes warning energy."},
+    {"id": "ultra_crisp", "label": "Zero Grain / Ultra-Crisp", "prompt": "Eliminate all film grain, surface noise, haze, and muddy mid-tones. Re-render with razor-sharp vector-crisp charts, ultra-clean edges, deep near-black (#070B14) outer field, and crisp studio polish."},
+    {"id": "darker_bg", "label": "Darker Near-Black BG", "prompt": "Darken the outer background field to 40%+ near-black (#070B14) with a subtle bright spotlight behind the focal proof & face so contrast pops at 168px mobile width."},
+    {"id": "bigger_text", "label": "Bigger Condensed Text", "prompt": "Make the headline 25% larger in ultra-bold condensed uppercase (Anton/Impact style), box ONLY the single key word, with crisp dark drop shadows."},
+    {"id": "simpler", "label": "Less Clutter (1 Proof)", "prompt": "Strip out secondary icons, axis clutter, and busy background details. Keep ONLY the 2-4 word headline, 1 clean vector proof object, and strong dark depth."},
+    {"id": "bullish_green", "label": "Green Bullish Verdict", "prompt": "Shift the verdict highlight and chart line to bright bullish green (#2BE36F / #14A44D) on near-black so the viewer reads upside in 0.2 seconds."},
+    {"id": "warning_red", "label": "Red Warning Verdict", "prompt": "Shift the verdict highlight box (1 key word only) and chart accent to urgent warning red (#F61F1D) on dark red-tinted near-black."},
+    {"id": "circle_arrow", "label": "White Circle & Arrow", "prompt": "Add a crisp hand-drawn white oval circle highlighting the exact turning point / anomaly on the chart or card, with a bold curved arrow pointing straight to it."},
 ]
+
+COMPETITOR_TEARDOWN_LAWS = """43-PAGE COMPETITOR TEARDOWN & CRISP STUDIO LAWS (141 FINANCE THUMBNAILS + TEVIS'S 13 CRISP WINNERS):
+1. ZERO GRAIN / VECTOR-CRISP QUALITY: Modern winners are razor-sharp with ZERO film grain, ZERO AI noise/haze, ZERO muddy mid-tones. Charts look like clean crisp vector graphics on thin 6% gridlines.
+2. CONTRAST OVER COLOR (37%-50% NEAR-BLACK): Keep outer edges near-black (#070B14-#0B0C10) with a brighter spotlit center behind the proof & host (82% of winners). Only ~15-20% saturated accent color.
+3. 2-4 WORDS MAX, 2 COLORS: Heavy condensed ALL CAPS (Anton/Impact/Montserrat Black). White + ONE verdict color. Box ONLY the single emotional key word (e.g. NOT [GOOD], FORCE [SELLING], WATCH THIS [DATE]) — NEVER box every line.
+4. COLOR = VERDICT: Bright green (#2BE36F/#76FF03) on near-black = bullish/buy (41/53). Pure red (#F61F1D/#E62020) = warning/risk/sell (11/17). Red falling line -> white dot -> green rising line + curved arrow = buy the dip.
+5. ONE PROOF OBJECT & ONE BACKGROUND IDEA: 1 chart (62% — line shows mood/direction, zero tiny unreadable axes), 1 crisp wordmark (41% — often replaces a word), or 1 circled calendar/trade card + curved arrow (32%). Max 2 logos (3+ logos underperform).
+6. TITLE & THUMBNAIL SPLIT THE JOB (57% ZERO OVERLAP): Never repeat title words on the thumbnail! Title explains the story; thumbnail delivers the visual anomaly, stakes, or verdict.
+7. HOST & BIG NAME RULES: Calm direct stare or 1 purposeful gesture (hand on chin = skeptical, eyes toward CEO/chart) at ~60%+ frame height with bright clean front light and subtle ambient separation (NO thick white outline, NO waxy AI repaint). Use CEO cutout (e.g. Jensen Huang) when news is about them.
+8. BOTTOM-RIGHT 280x120 SAFE ZONE: Keep all headline text & key numbers out of the bottom-right YouTube timestamp corner."""
 
 CONCEPT_RACE_SCHEMA: Dict[str, Any] = {
     "type": "object",
@@ -534,6 +544,45 @@ def ensure_seeded_assets() -> None:
                     "VALUES (?, 'background', ?, ?, 'center', ?, ?)",
                     (bid, label, pal_id, str(dest), json.dumps({"palette_id": pal_id, "style": style})),
                 )
+
+        # Seed Tevis's curated Golden Crisp References + Future Investing Competitor Benchmarks from NeonProject manifest
+        ref_root = neon_dir / "brand_engine" / "assets" / "reference_thumbnails"
+        manifest_p = ref_root / "manifest.json"
+        if manifest_p.is_file():
+            try:
+                mdata = json.loads(manifest_p.read_text(encoding="utf-8"))
+                existing_lib = {r["id"] for r in conn.execute("SELECT id FROM thumb_library").fetchall()}
+                for item in mdata.get("mine") or []:
+                    rid = item.get("id") or ""
+                    src = ref_root / "mine" / (item.get("file") or "")
+                    if not rid or rid in existing_lib or not src.is_file():
+                        continue
+                    dest = WINNERS_DIR / src.name
+                    if not dest.is_file():
+                        shutil.copy2(src, dest)
+                    conn.execute(
+                        "INSERT OR IGNORE INTO thumb_library (id, kind, title, ticker, image_path, archetype, note, pinned) "
+                        "VALUES (?, 'mine', ?, ?, ?, ?, ?, 1)",
+                        (rid, item.get("title", ""), item.get("ticker", ""), str(dest),
+                         item.get("archetype", "face_stat"), item.get("note", "")),
+                    )
+                for item in mdata.get("competitors") or []:
+                    rid = item.get("id") or ""
+                    src = ref_root / "competitors" / (item.get("file") or "")
+                    if not rid or rid in existing_lib or not src.is_file():
+                        continue
+                    dest = COMPETITORS_DIR / src.name
+                    if not dest.is_file():
+                        shutil.copy2(src, dest)
+                    conn.execute(
+                        "INSERT OR IGNORE INTO thumb_library (id, kind, title, ticker, image_path, archetype, note, pinned) "
+                        "VALUES (?, 'competitor', ?, ?, ?, ?, ?, 0)",
+                        (rid, item.get("title", ""), item.get("ticker", ""), str(dest),
+                         item.get("archetype", "chart_shock"), item.get("note", "")),
+                    )
+            except Exception as e:
+                log(f"reference_thumbnails seed skipped: {e}")
+
         conn.commit()
 
 
@@ -896,15 +945,29 @@ def get_video_assets(project_id: str) -> Dict[str, Any]:
     ticker = (proj.get("ticker") or "").strip().upper()
     title = (proj.get("title") or "").strip()
     script_text = (proj.get("script_text") or "").strip()
+    folder_path = (proj.get("folder_path") or "").strip()
+    # If DB script_text is empty or short, auto-read the approved script TXT/MD from the video's Phase 2 folder!
+    if len(script_text) < 400 and folder_path:
+        sdir = Path(folder_path) / "02_Script"
+        if sdir.is_dir():
+            cands = sorted(sdir.glob("*APPROVED*.txt")) + sorted(sdir.glob("*.txt")) + sorted(sdir.glob("*.md"))
+            for cp in cands:
+                try:
+                    txt = cp.read_text(encoding="utf-8", errors="ignore").strip()
+                    if len(txt) > len(script_text):
+                        script_text = txt
+                        break
+                except OSError:
+                    pass
     pub = _safe_json(proj.get("publish_json"), {})
 
     # Pick locked/selected title if set in publish_json
     locked_title = (pub.get("selected_title") or "").strip() or title
     active_hook = (pub.get("selected_hook") or "").strip()
 
-    # Opening hook = first ~450 chars of script
+    # Opening hook + FULL script (up to 14,000 chars so Phase 1 3-LLM Concept Race reads every beat & number!)
     hook_excerpt = re.sub(r"\s+", " ", script_text[:500]).strip()
-    summary_excerpt = re.sub(r"\s+", " ", script_text[:1800]).strip()
+    summary_excerpt = script_text[:14000].strip()
 
     # Fetch real ticker logo cleanly via cc_motion (cached locally!)
     logo_path = ""
@@ -923,7 +986,6 @@ def get_video_assets(project_id: str) -> Dict[str, Any]:
 
     # Collect video slides from project folder AND Rough Cut job motion cues
     slides: List[Dict[str, Any]] = []
-    folder_path = (proj.get("folder_path") or "").strip()
     if folder_path:
         png_dir = Path(folder_path) / "04_Visual_Assets" / "PNGs"
         if png_dir.is_dir():
@@ -994,9 +1056,10 @@ def _build_concept_race_prompt(
     ) or "  - id=\"hs_calm_right\" | emotion=\"calm\" | direction=\"right\""
 
     win_lines = "\n".join(
-        f"  - \"{w['title']}\" ({w['ticker']}, {w['ctr']}% CTR, {w['views']:,} views)"
-        for w in golden_winners[:5]
-    ) or "  - High-contrast dark studio, 2-4 bold words, one proof object, face large on right"
+        f"  - [{w.get('archetype') or 'ref'}] \"{w['title']}\" ({w.get('ticker', '')}"
+        f"{', ' + str(w['ctr']) + '% CTR' if w.get('ctr') else ''}): {(w.get('note') or '')[:160]}"
+        for w in golden_winners[:8]
+    ) or "  - Ultra-clean near-black field, crisp vector chart/card + circle/arrow, 2-4 condensed words, real blazer face right"
 
     comp_block = ""
     if competitor_ref:
@@ -1007,24 +1070,27 @@ def _build_concept_race_prompt(
             f"  - Why it works: {competitor_ref.get('note', 'Clean high-contrast split layout')}\n"
         )
 
-    return f"""You are a top-1% YouTube Finance Thumbnail Creative Director designing concepts for Tevis ("Fundamentals of Investing").
+    return f"""You are a top-1% YouTube Finance Thumbnail Creative Director designing crisp, modern thumbnail concepts for Tevis ("Fundamentals of Investing").
 
-VIDEO BRIEF:
+VIDEO BRIEF (READ THE FULL SCRIPT CAREFULLY FOR THE SHARPEST VISUAL HOOK, EXACT NUMBERS, DATES, OR ANOMALY):
 - Locked Video Title: "{title}"
 - Ticker / Topic: {ticker or 'General Market'}
-- Opening Hook: {hook[:450] or '(not supplied)'}
-- Script Arc / Key Numbers: {script_summary[:1400] or '(not supplied)'}
+- Opening Hook: {hook[:500] or '(not supplied)'}
+- Full Video Script / Key Beats:
+{script_summary[:7500] or '(not supplied)'}
+
+{COMPETITOR_TEARDOWN_LAWS}
 
 CHANNEL STYLE DNA (SEMI-LOCKED):
 - Palette preference: {style_dna.get('default_palette', 'royal_navy_gold')} (available palette_ids: royal_navy_gold, micron_tech_blue, sofi_teal, bullish_emerald, crash_crimson, obsidian_minimal)
 - Face position: {style_dna.get('face_position', 'right')} (keeps bottom-right 280x120 YouTube timestamp corner clean!)
 - Max overlay words: {style_dna.get('max_words', 4)} words total across overlay_line1 + overlay_line2
-- Hard rules: {style_dna.get('rules', 'Never repeat title words on thumbnail; max 1 proof object; instant 168px mobile readability.')}
+- Hard rules: {style_dna.get('rules', 'Never repeat title words on thumbnail; max 1 proof object; zero grain; instant 168px mobile readability.')}
 
 AVAILABLE REAL HEADSHOTS IN TEVIS'S PACK (choose exact headshot_id):
 {hs_lines}
 
-TEVIS'S PINNED GOLDEN WINNERS (CHANNEL CTR BENCHMARKS):
+TEVIS'S CRISP GOLDEN REFERENCE LIBRARY (WHAT WORKS ON THIS CHANNEL):
 {win_lines}
 {comp_block}
 CREATIVE DIRECTION FOR THIS CONTENDER:
@@ -1032,10 +1098,11 @@ CREATIVE DIRECTION FOR THIS CONTENDER:
 
 STRICT ANTI-ANCHORING RULES:
 1. NEVER repeat key words from the video title ("{title}") in overlay_line1/overlay_line2. The title explains the news; the thumbnail delivers the emotional tension, twist, or number that makes them click!
-2. Strictly 2–4 words TOTAL across overlay_line1 + overlay_line2 (e.g. line1="BUY THE", line2="FEAR?" or line1="NOT", line2="DEC 9!").
-3. Each of your 2 concepts MUST use a DIFFERENT archetype from: face_stat, big_stat_hero, filing_zoom, split_versus, ceo_confrontation, chart_shock.
+2. Strictly 2–4 words TOTAL across overlay_line1 + overlay_line2 (e.g. line1="NOT", line2="GOOD", or line1="FORCE", line2="SELLING", or line1="WATCH THIS", line2="DATE").
+3. Each of your 2 concepts MUST use a DIFFERENT archetype from: face_stat, big_stat_hero, filing_zoom, split_versus, ceo_confrontation, chart_shock, no_face_editorial.
 4. Pick an exact headshot_id from the list above that matches the emotion of the concept.
-5. Output ONLY valid JSON matching the exact schema:
+5. Emphasize ULTRA-CRISP, ZERO-GRAIN, vector-sharp charts/cards on a dark spotlit near-black field (37%+ near-black).
+6. Output ONLY valid JSON matching the exact schema:
 {{
   "strategy_note": "1-sentence thumbnail psychology takeaway for this video",
   "concepts": [
@@ -1532,13 +1599,15 @@ TYPOGRAPHY & OVERLAY TEXT (render ONLY these exact words, spelled perfectly):
   - {f'Hero Stat / Pill: "{stat_badge}" rendered bold, glowing, and legible at phone size.' if stat_badge else 'No extra tiny numbers.'}
 - Style DNA Typography: {style_dna.get('typography', 'Ultra-bold wide geometric sans-serif, crisp 3D cast shadows, zero rounded web-app pills.')}
 
-PALETTE & ATMOSPHERE:
-- Palette: {pal['name']} ({pal['mood']}) — deep base {pal['bg_deep']}, rich center glow {pal['bg_center']}, highlight accent {pal['accent']}.
+PALETTE, CRISPNESS & ATMOSPHERE (ANTI-GRAIN MODERN STUDIO STANDARD):
+- Palette: {pal['name']} ({pal['mood']}) — deep near-black base {pal['bg_deep']} (keep 37%-50% of frame near-black!), spotlit center {pal['bg_center']}, highlight accent {pal['accent']}.
+- ULTRA-CRISP ZERO-GRAIN RULE: Output MUST be razor-sharp, clean, modern digital editorial art (Photoshop / Figma vector crispness). STRICTLY ZERO film grain, ZERO noise speckles, ZERO foggy/muddy mid-tones, ZERO AI haze. Charts must have clean thin 6% gridlines, razor-sharp glowing data lines/bars, and crisp hand-drawn white/red circles & arrows.
+- BOX ONLY ONE KEY WORD: Keep the colored highlight box on Line 2 ONLY (never box every line). Color carries the verdict: bright green for bullish/buy, pure red for warning/sell.
 - Proof Object / Visual Focus: {proof_idea or composition_brief or 'Clean high-contrast financial visual focus matching the rough composition.'}
 - Additional Direction: {composition_brief}
 {tweak_block}
 HARD RULES:
-- Zero YouTube UI elements, zero borders, zero watermarks, zero gibberish text.
+- Zero YouTube UI elements, zero borders, zero watermarks, zero gibberish text, zero axis clutter.
 - Keep bottom-right 280x120 corner completely free of text or key details (YouTube duration badge sits there).
 - Must pop unmistakably at 168px mobile feed width."""
 
@@ -1579,6 +1648,8 @@ def start_render_job(payload: Dict[str, Any]) -> Dict[str, Any]:
     logo_path_str = (payload.get("logo_path") or "").strip()
     competitor_id = (payload.get("competitor_id") or "").strip()
     rough_comp_b64 = payload.get("rough_comp_b64") or ""
+    extra_ref_b64 = payload.get("extra_ref_b64") or ""
+    extra_ref_label = (payload.get("extra_ref_label") or "User-Attached Reference Image (follow closely)").strip()
 
     version = 1
     parent_row = None
@@ -1599,6 +1670,9 @@ def start_render_job(payload: Dict[str, Any]) -> Dict[str, Any]:
     rough_path: Optional[Path] = None
     if rough_comp_b64:
         rough_path = _save_b64_data_url(rough_comp_b64, GENERATIONS_DIR / f"{gen_id}_rough.png")
+    extra_ref_path: Optional[Path] = None
+    if extra_ref_b64:
+        extra_ref_path = _save_b64_data_url(extra_ref_b64, GENERATIONS_DIR / f"{gen_id}_extraref.png")
 
     overlay_text = " / ".join(x for x in (overlay_line1, overlay_line2) if x).strip()
     style_dna = get_style_dna()
@@ -1638,8 +1712,13 @@ def start_render_job(payload: Dict[str, Any]) -> Dict[str, Any]:
                 )
                 if not hs_row:
                     hs_row = row_to_dict(conn.execute("SELECT * FROM thumb_assets WHERE kind='headshot' LIMIT 1").fetchone())
+                # Auto-pick the 2 most format-matched Golden Style crisp references first!
                 golden = rows_to_list(
-                    conn.execute("SELECT * FROM thumb_library WHERE kind='mine' AND pinned=1 ORDER BY ctr DESC LIMIT 2").fetchall()
+                    conn.execute(
+                        "SELECT * FROM thumb_library WHERE kind='mine' AND pinned=1 AND image_path != '' "
+                        "ORDER BY (CASE WHEN archetype = ? THEN 0 ELSE 1 END), ctr DESC, created_at ASC LIMIT 2",
+                        (archetype,),
+                    ).fetchall()
                 )
                 comp_row = (
                     row_to_dict(conn.execute("SELECT * FROM thumb_library WHERE id=?", (competitor_id,)).fetchone())
@@ -1651,28 +1730,35 @@ def start_render_job(payload: Dict[str, Any]) -> Dict[str, Any]:
             # Assemble multimodal references
             refs: List[Tuple[str, Path]] = []
             if parent_row:
-                # For refinement, always edit the previous clean plate (if clean_plate_lock) so face NEVER degrades!
+                # For refinement, edit the previous clean plate (if clean_plate_lock) so face NEVER degrades!
                 prev_src = (
                     parent_row.get("clean_plate_path")
                     if (face_mode == "clean_plate_lock" and parent_row.get("clean_plate_path"))
                     else parent_row.get("image_path")
                 )
-                if prev_src and Path(prev_src).exists():
-                    refs.append(("Previous Version to Refine (preserve untouched areas)", Path(prev_src)))
-            elif rough_path and rough_path.exists():
-                refs.append(("Rough Composition Layout (follow this exact spatial placement)", rough_path))
+                if prev_src and Path(prev_src).is_file():
+                    refs.append(("Previous Version to Refine (preserve untouched crisp areas)", Path(prev_src)))
+            if rough_path and rough_path.is_file():
+                lbl = (
+                    "Updated Manual Layout Sketch (rearrange/match this exact new spatial layout)"
+                    if parent_row
+                    else "Rough Composition Layout (follow this exact spatial placement)"
+                )
+                refs.append((lbl, rough_path))
+            if extra_ref_path and extra_ref_path.is_file():
+                refs.append((extra_ref_label, extra_ref_path))
 
-            if face_mode == "full_ai" and hs_path and hs_path.exists():
+            if face_mode == "full_ai" and hs_path and hs_path.is_file():
                 refs.append(("Host Headshot (preserve exact likeness & clothes)", hs_path))
-            if logo_path_str and Path(logo_path_str).exists():
+            if logo_path_str and Path(logo_path_str).is_file():
                 refs.append(("Company Ticker Logo", Path(logo_path_str)))
-            if foreground_path_str and Path(foreground_path_str).exists():
+            if foreground_path_str and Path(foreground_path_str).is_file():
                 refs.append(("Foreground Slide / Proof Ingredient", Path(foreground_path_str)))
             for g in golden[:2]:
-                if g.get("image_path") and Path(g["image_path"]).exists():
-                    refs.append((f"Channel Golden Style Winner ({g.get('ctr', '')}% CTR)", Path(g["image_path"])))
-            if comp_row and comp_row.get("image_path") and Path(comp_row["image_path"]).exists():
-                refs.append(("Competitor Layout Inspiration (composition energy only)", Path(comp_row["image_path"])))
+                if g.get("image_path") and Path(g["image_path"]).is_file():
+                    refs.append((f"Channel Crisp Golden Style Benchmark ({g.get('title', '')} — match crispness & dark contrast, zero grain)", Path(g["image_path"])))
+            if comp_row and comp_row.get("image_path") and Path(comp_row["image_path"]).is_file():
+                refs.append(("Competitor Layout Inspiration (composition energy & crispness only)", Path(comp_row["image_path"])))
 
             # Fast local-only re-composite shortcut: user just swapped headshot/placement on an existing clean plate!
             if engine == "local_recomposite" and parent_row and parent_row.get("clean_plate_path") and Path(parent_row["clean_plate_path"]).exists():

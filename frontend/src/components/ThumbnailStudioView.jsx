@@ -44,10 +44,10 @@ import {
 } from '@/components/ThumbPropRenderers'
 
 const STUDIO_TABS = [
-  { value: 'composer', label: '1. Rough Composer' },
-  { value: 'race', label: '2. Concept Race' },
-  { value: 'filmstrip', label: '3. Renders & Audit' },
-  { value: 'memory', label: '4. Visual Memory' },
+  { value: 'race', label: '1. Concept Race' },
+  { value: 'filmstrip', label: '2. Fine-Tune Thread' },
+  { value: 'composer', label: '3. Manual Composer' },
+  { value: 'memory', label: '4. Reference Library' },
 ]
 
 const FACE_MODES = [
@@ -102,7 +102,7 @@ function checkTitleOverlap(title, text) {
 }
 
 export function ThumbnailStudioView({ projects = [], initialProjectId = null, onProjectUpdated }) {
-  const [tab, setTab] = useState('composer')
+  const [tab, setTab] = useState('race')
   const [selectedProjectId, setSelectedProjectId] = useState(initialProjectId || '')
   const [loading, setLoading] = useState(true)
 
@@ -179,12 +179,17 @@ export function ThumbnailStudioView({ projects = [], initialProjectId = null, on
   const [raceStarting, setRaceStarting] = useState(false)
   const [renderingIds, setRenderingIds] = useState([])
 
-  // Filmstrip & Refine drawer state
+  // Filmstrip & Conversational Fine-Tune Thread state
   const [selectedGenId, setSelectedGenId] = useState('')
   const [refineNote, setRefineNote] = useState('')
+  const [refineEngine, setRefineEngine] = useState('gemini')
   const [refineHeadshotId, setRefineHeadshotId] = useState('')
+  const [refineExtraRefB64, setRefineExtraRefB64] = useState('')
+  const [refineExtraRefName, setRefineExtraRefName] = useState('')
+  const [manualParentGenId, setManualParentGenId] = useState('')
   const [auditingId, setAuditingId] = useState('')
   const [feedMode, setFeedMode] = useState('mobile')
+  const refineRefUploadRef = useRef(null)
 
   // Visual Memory inputs
   const [syncingYt, setSyncingYt] = useState(false)
@@ -837,18 +842,93 @@ export function ThumbnailStudioView({ projects = [], initialProjectId = null, on
     })()
   }
 
-  // Stage C: Refine selected generation (v1 -> v2 -> v3)
+  // Stage C: Refine selected generation (Phase 2 Conversational Fine-Tune Thread v1 -> v2 -> v3)
   const selectedGen = useMemo(
     () => generations.find((g) => g.id === selectedGenId) || generations[0] || null,
     [generations, selectedGenId]
   )
 
+  const iterationThread = useMemo(() => {
+    if (!selectedGen) return []
+    const byId = new Map(generations.map((g) => [g.id, g]))
+    const chain = []
+    let cur = selectedGen
+    const seen = new Set()
+    while (cur && !seen.has(cur.id)) {
+      chain.unshift(cur)
+      seen.add(cur.id)
+      cur = cur.parent_id ? byId.get(cur.parent_id) : null
+    }
+    return chain
+  }, [generations, selectedGen])
+
+  function handleGoManualFromGen(gen) {
+    if (!gen) return
+    setManualParentGenId(gen.id)
+    if (gen.archetype && archetypes.some((a) => a.id === gen.archetype)) {
+      applyArchetype(gen.archetype)
+    }
+    if (gen.palette_id) setPaletteId(gen.palette_id)
+    if (gen.headshot_id) setHeadshotId(gen.headshot_id)
+    if (gen.face_mode) setFaceMode(gen.face_mode)
+    const parts = (gen.overlay_text || '').split(' / ')
+    if (parts[0]) setLine1(parts[0])
+    if (parts[1]) setLine2(parts[1])
+    setTab('composer')
+    toast.success(`Opened v${gen.version} in Manual Composer — move/swap anything to show your thinking!`)
+  }
+
+  async function handleSendManualSketchToThread() {
+    const parentGen = generations.find((g) => g.id === manualParentGenId)
+    const roughDataUrl = await exportRoughCompDataUrl(faceMode === 'full_ai')
+    const d = await api('POST', '/api/thumb-studio/render', {
+      project_id: selectedProjectId || parentGen?.project_id || '',
+      parent_id: parentGen ? parentGen.id : '',
+      source_mode: parentGen ? 'manual_refine' : 'composer',
+      engine: refineEngine === 'openai' && engines.openai_image_ready ? 'openai' : 'gemini',
+      face_mode: faceMode,
+      palette_id: paletteId,
+      archetype,
+      overlay_line1: line1,
+      overlay_line2: line2,
+      stat_badge: statBadge,
+      proof_idea: proofIdea || `${propType} visual proof`,
+      composition_brief: `${compositionBrief} Follow my updated manual layout sketch precisely. Ultra-crisp zero grain.`.trim(),
+      tweak_note: `Manual layout override from Composer (${line1} ${line2})`,
+      headshot_id: headshotId,
+      headshot_placement: slots.headshot,
+      logo_path: showLogo ? (customLogoPath || wordmark1?.icon_path || videoCtx?.logo_path || '') : '',
+      foreground_path: foregroundPath,
+      competitor_id: competitorRefId,
+      rough_comp_b64: roughDataUrl,
+    })
+    if (d.error) toast.error(d.error)
+    else {
+      setManualParentGenId('')
+      setGenerations((prev) => [d, ...prev])
+      setSelectedGenId(d.id)
+      setTab('filmstrip')
+      toast.success(`Sent your manual sketch into Fine-Tune Thread as v${d.version}…`)
+    }
+  }
+
+  function handleAttachRefineRefFile(file) {
+    if (!file) return
+    const reader = new FileReader()
+    reader.onload = () => {
+      setRefineExtraRefB64(String(reader.result || ''))
+      setRefineExtraRefName(file.name)
+      toast.success(`Attached "${file.name}" for next iteration`)
+    }
+    reader.readAsDataURL(file)
+  }
+
   async function handleRefine(customNote, overrideEngine = null) {
     if (!selectedGen) return
     const note = (customNote ?? refineNote).trim()
-    const eng = overrideEngine || selectedGen.engine || 'gemini'
-    if (!note && eng !== 'local_recomposite') {
-      toast.error('Enter a tweak or click a Taste Pill.')
+    const eng = overrideEngine || (refineEngine === 'openai' && engines.openai_image_ready ? 'openai' : 'gemini')
+    if (!note && !refineExtraRefB64 && eng !== 'local_recomposite') {
+      toast.error('Enter a tweak, attach a reference image, or click a Crisp/Taste Pill.')
       return
     }
     const d = await api('POST', '/api/thumb-studio/render', {
@@ -862,11 +942,15 @@ export function ThumbnailStudioView({ projects = [], initialProjectId = null, on
       headshot_id: refineHeadshotId || selectedGen.headshot_id || headshotId,
       headshot_placement: slots.headshot,
       tweak_note: note,
+      extra_ref_b64: refineExtraRefB64,
+      extra_ref_label: refineExtraRefName ? `Attached Reference (${refineExtraRefName}) — incorporate cleanly` : '',
     })
     if (d.error) { toast.error(d.error); return }
     setGenerations((prev) => [d, ...prev])
     setSelectedGenId(d.id)
     setRefineNote('')
+    setRefineExtraRefB64('')
+    setRefineExtraRefName('')
     toast.success(`Refining v${d.version} (${eng})…`)
   }
 
@@ -1050,6 +1134,8 @@ export function ThumbnailStudioView({ projects = [], initialProjectId = null, on
         }} />
       <input ref={extGenUploadRef} type="file" accept=".png,.jpg,.jpeg,.webp" className="hidden"
         onChange={(e) => { handleUploadExternalGen(e.target.files?.[0]); e.target.value = '' }} />
+      <input ref={refineRefUploadRef} type="file" accept=".png,.jpg,.jpeg,.webp" className="hidden"
+        onChange={(e) => { handleAttachRefineRefFile(e.target.files?.[0]); e.target.value = '' }} />
 
       {/* Top Studio Header Bar */}
       <header className="shrink-0 border-b border-[var(--border)] bg-[var(--surface)] px-4 py-2.5">
@@ -1062,7 +1148,7 @@ export function ThumbnailStudioView({ projects = [], initialProjectId = null, on
               <div>
                 <h1 className="text-[14px] font-semibold tracking-[-0.02em] leading-none">Thumbnail Lab</h1>
                 <p className="text-[10.5px] text-[var(--ink-muted)] mt-0.5">
-                  Rough Composer · 3-LLM Race · Clean-Plate Face Lock
+                  Phase 1: 3-LLM Concept Race · Phase 2: Fine-Tune Thread · Manual Anytime
                 </p>
               </div>
             </div>
@@ -1105,9 +1191,25 @@ export function ThumbnailStudioView({ projects = [], initialProjectId = null, on
           </div>
         ) : (
           <>
-            {/* ==================== TAB 1: HYBRID ROUGH COMPOSER ==================== */}
+            {/* ==================== TAB 3: MANUAL COMPOSER (ESCAPE HATCH ANYTIME) ==================== */}
             {tab === 'composer' && (
-              <div className="mx-auto max-w-[1360px] grid grid-cols-1 lg:grid-cols-[1.35fr_1fr] gap-4 items-start">
+              <div className="mx-auto max-w-[1360px] space-y-3">
+                {manualParentGenId && (
+                  <div className="rounded-[10px] border border-amber-400/40 bg-amber-500/10 px-3.5 py-2 flex items-center justify-between gap-3 flex-wrap">
+                    <div className="text-[12px] text-amber-200">
+                      <strong>Manual Override Mode:</strong> Move/swap props, wordmarks, text, or face to show your exact thinking — then send this sketch straight back into your Fine-Tune Thread.
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <Button variant="primary" size="xs" onClick={handleSendManualSketchToThread}>
+                        <Send className="h-3.5 w-3.5" /> Send Manual Sketch Back to AI →
+                      </Button>
+                      <Button variant="ghost" size="xs" onClick={() => setManualParentGenId('')}>
+                        <X className="h-3.5 w-3.5" /> Cancel Override
+                      </Button>
+                    </div>
+                  </div>
+                )}
+                <div className="grid grid-cols-1 lg:grid-cols-[1.35fr_1fr] gap-4 items-start">
                 {/* LEFT: Archetypes + Live Interactive 16:9 Canvas + Render Bar */}
                 <div className="space-y-3 min-w-0">
                   {/* Video Context Ribbon */}
@@ -1788,39 +1890,54 @@ export function ThumbnailStudioView({ projects = [], initialProjectId = null, on
                     )}
                   </div>
                 </div>
+                </div>
               </div>
             )}
 
-            {/* ==================== TAB 2: 3-LLM CONCEPT RACE ==================== */}
+            {/* ==================== TAB 1: PHASE 1 — 3-LLM CONCEPT RACE ==================== */}
             {tab === 'race' && (
               <div className="mx-auto max-w-[1280px] space-y-4">
                 <div className="rounded-[12px] border border-[var(--border)] bg-[var(--surface)] p-4 space-y-3">
                   <div className="flex items-center justify-between gap-3 flex-wrap">
                     <div>
-                      <h2 className="text-[14px] font-semibold">Anti-Anchored 3-LLM Thumbnail Concept Race ($0 Extra API)</h2>
-                      <p className="text-[12px] text-[var(--ink-secondary)]">
-                        Claude, Gemini &amp; ChatGPT independently pitch 2 distinct concepts using your locked title, script hook, Pinned Golden Winners, and real Headshot Pack — zero title-word repetition.
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <h2 className="text-[14px] font-semibold">Phase 1 · 3-LLM Thumbnail Concept Race ($0 Extra API)</h2>
+                        <Tag tone="ok">{pinnedWinnersCount} Crisp Golden Refs + 43-Page Teardown Active</Tag>
+                      </div>
+                      <p className="text-[12px] text-[var(--ink-secondary)] mt-0.5">
+                        Feed your <strong>Title + Full Script</strong>. Claude, Gemini &amp; ChatGPT independently pitch 2 crisp concepts each (zero title-word repetition, 37%+ near-black contrast, 1 proof object) — pick a winner to iterate in Phase 2, or jump into Manual Composer anytime.
                       </p>
                     </div>
-                    <Button variant="primary" size="sm" onClick={handleStartConceptRace} disabled={raceStarting || activeRace?.status === 'running'}>
-                      {raceStarting || activeRace?.status === 'running'
-                        ? <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                        : <Sparkles className="h-3.5 w-3.5" />}
-                      {activeRace?.status === 'running' ? 'Racing 3 LLMs…' : 'Run 3-LLM Concept Race'}
-                    </Button>
+                    <div className="flex items-center gap-2">
+                      <Button variant="secondary" size="sm" onClick={() => setTab('composer')}>
+                        <Sliders className="h-3.5 w-3.5" /> Go Manual
+                      </Button>
+                      <Button variant="primary" size="sm" onClick={handleStartConceptRace} disabled={raceStarting || activeRace?.status === 'running'}>
+                        {raceStarting || activeRace?.status === 'running'
+                          ? <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                          : <Sparkles className="h-3.5 w-3.5" />}
+                        {activeRace?.status === 'running' ? 'Racing 3 LLMs…' : 'Run 3-LLM Concept Race'}
+                      </Button>
+                    </div>
                   </div>
 
                   <div className="grid grid-cols-1 md:grid-cols-[120px_1fr] gap-2">
                     <Input value={ticker} onChange={(e) => setTicker(e.target.value.toUpperCase())} placeholder="Ticker" className="h-8 text-[12px] font-mono-ui uppercase" />
                     <Input value={videoTitle} onChange={(e) => setVideoTitle(e.target.value)} placeholder="Locked YouTube Title…" className="h-8 text-[12px]" />
                   </div>
-                  <textarea
-                    value={hookText}
-                    onChange={(e) => setHookText(e.target.value)}
-                    rows={2}
-                    placeholder="Opening hook or core tension from your script (auto-loaded when linked to a Video Card)…"
-                    className="w-full rounded-[8px] border border-[var(--border-strong)] bg-[var(--bg)] px-3 py-2 text-[12px] text-[var(--ink)] outline-none resize-none"
-                  />
+                  <div className="space-y-1">
+                    <div className="flex items-center justify-between text-[11px] text-[var(--ink-muted)]">
+                      <span>Full Script / Key Beats (auto-loaded from linked Video Card, or paste your script directly)</span>
+                      <span className="font-mono-ui">{scriptSummary ? `${scriptSummary.trim().split(/\s+/).length} words loaded` : 'Paste script for sharpest hooks'}</span>
+                    </div>
+                    <textarea
+                      value={scriptSummary}
+                      onChange={(e) => setScriptSummary(e.target.value)}
+                      rows={4}
+                      placeholder="Paste your full script or key numbers/dates/tension here — all 3 LLMs read this + your locked title to find the highest-CTR visual twist…"
+                      className="w-full rounded-[8px] border border-[var(--border-strong)] bg-[var(--bg)] px-3 py-2 text-[12px] text-[var(--ink)] outline-none resize-y"
+                    />
+                  </div>
                 </div>
 
                 {/* Live Race Contender Columns */}
@@ -1901,16 +2018,17 @@ export function ThumbnailStudioView({ projects = [], initialProjectId = null, on
                                 <p className="text-[11px] text-[var(--ink-muted)] leading-snug">{c.why_click}</p>
 
                                 <div className="flex items-center gap-1.5 pt-1">
-                                  <Button variant="secondary" size="xs" className="flex-1" onClick={() => loadConceptIntoComposer(c, null)}>
-                                    <Sliders className="h-3 w-3" /> Load in Composer
-                                  </Button>
                                   <Button
                                     variant="primary"
                                     size="xs"
+                                    className="flex-1"
                                     disabled={!engines.gemini_image_ready}
                                     onClick={() => loadConceptIntoComposer(c, 'gemini')}
                                   >
-                                    <Sparkles className="h-3 w-3" /> Render
+                                    <Sparkles className="h-3 w-3" /> Generate (Phase 2) →
+                                  </Button>
+                                  <Button variant="secondary" size="xs" onClick={() => loadConceptIntoComposer(c, null)}>
+                                    <Sliders className="h-3 w-3" /> Go Manual
                                   </Button>
                                 </div>
                               </div>
@@ -1964,6 +2082,14 @@ export function ThumbnailStudioView({ projects = [], initialProjectId = null, on
                               </Tag>
                             </div>
                             <div className="flex items-center gap-1.5 flex-wrap">
+                              <Button
+                                variant="secondary"
+                                size="xs"
+                                onClick={() => handleGoManualFromGen(selectedGen)}
+                                title="Open this version in Manual Composer to move/swap elements and visually show your thinking"
+                              >
+                                <Sliders className="h-3.5 w-3.5" /> Go Manual
+                              </Button>
                               <Button
                                 variant={selectedGen.starred ? 'brand' : 'secondary'}
                                 size="xs"
@@ -2111,18 +2237,43 @@ export function ThumbnailStudioView({ projects = [], initialProjectId = null, on
                     <div className="space-y-3 min-w-0">
                       {selectedGen && (
                         <>
-                          {/* Iterative Taste Refinement */}
+                          {/* Phase 2: Conversational Fine-Tune Thread */}
                           <div className="rounded-[12px] border border-[var(--border)] bg-[var(--surface)] p-4 space-y-3">
-                            <div>
-                              <h3 className="text-[13px] font-semibold">Iterative Taste Refinement (v{selectedGen.version} → v{selectedGen.version + 1})</h3>
-                              <p className="text-[11.5px] text-[var(--ink-secondary)] mt-0.5">
-                                {selectedGen.clean_plate_path
-                                  ? 'Edits the Clean Plate and re-composites your exact untouched face — zero AI face drift across revisions.'
-                                  : 'Sends this version + your exact tweak into image-to-image refinement.'}
-                              </p>
+                            <div className="flex items-start justify-between gap-2">
+                              <div>
+                                <h3 className="text-[13px] font-semibold">Phase 2 · Fine-Tune Thread (v{selectedGen.version} → v{selectedGen.version + 1})</h3>
+                                <p className="text-[11.5px] text-[var(--ink-secondary)] mt-0.5">
+                                  {selectedGen.clean_plate_path
+                                    ? 'Edits the Clean Plate with zero grain & re-composites your exact untouched face.'
+                                    : 'Describe exact tweaks like ChatGPT, attach a reference photo, or click Sketch Change to show your layout.'}
+                                </p>
+                              </div>
+                              <Button variant="secondary" size="xs" onClick={() => handleGoManualFromGen(selectedGen)}>
+                                <Sliders className="h-3 w-3" /> Sketch Change
+                              </Button>
                             </div>
 
-                            {/* 1-Click Taste Pills */}
+                            {/* Iteration Chain History */}
+                            {iterationThread.length > 1 && (
+                              <div className="rounded-[8px] border border-[var(--border)] bg-[var(--bg)] p-2 space-y-1 max-h-[110px] overflow-y-auto">
+                                {iterationThread.map((step) => (
+                                  <button
+                                    key={step.id}
+                                    type="button"
+                                    onClick={() => setSelectedGenId(step.id)}
+                                    className={cn(
+                                      'w-full flex items-center gap-2 rounded px-1.5 py-1 text-left text-[11px] cursor-pointer',
+                                      step.id === selectedGen.id ? 'bg-[var(--surface-active)] text-[var(--ink)] font-medium' : 'text-[var(--ink-muted)] hover:text-[var(--ink)]'
+                                    )}
+                                  >
+                                    <Tag tone={step.id === selectedGen.id ? 'info' : 'neutral'}>v{step.version}</Tag>
+                                    <span className="truncate">{step.tweak_note || step.overlay_text || step.source_mode}</span>
+                                  </button>
+                                ))}
+                              </div>
+                            )}
+
+                            {/* 1-Click Crispness & Taste Pills */}
                             <div className="flex flex-wrap gap-1.5">
                               {tastePills.map((tp) => (
                                 <button
@@ -2159,18 +2310,46 @@ export function ThumbnailStudioView({ projects = [], initialProjectId = null, on
                               </div>
                             )}
 
-                            {/* Plain-English Tweak Box */}
-                            <div className="flex gap-2">
-                              <Input
+                            {/* Conversational Refinement Input + Mid-Thread Reference Attachment */}
+                            <div className="space-y-2">
+                              <textarea
+                                rows={2}
                                 value={refineNote}
                                 onChange={(e) => setRefineNote(e.target.value)}
-                                onKeyDown={(e) => { if (e.key === 'Enter') handleRefine() }}
-                                placeholder='e.g. "Replace text with WATCH THIS DATE + arrow to green ?"'
-                                className="flex-1 h-8 text-[12px]"
+                                onKeyDown={(e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) handleRefine() }}
+                                placeholder='Tell it what to change (e.g. "Replace NOT DEC 9 with WATCH THIS DATE, add $35B in red circle, make background pure near-black with zero grain")…'
+                                className="w-full rounded-[8px] border border-[var(--border-strong)] bg-[var(--bg)] px-2.5 py-2 text-[12px] text-[var(--ink)] outline-none resize-none"
                               />
-                              <Button variant="primary" size="sm" onClick={() => handleRefine()}>
-                                <Send className="h-3.5 w-3.5" /> Refine
-                              </Button>
+                              <div className="flex items-center justify-between gap-2 flex-wrap">
+                                <div className="flex items-center gap-1.5 flex-wrap">
+                                  <Button variant="ghost" size="xs" onClick={() => refineRefUploadRef.current?.click()} title="Attach a cleaner face, CEO photo, or Fiscal chart mid-thread">
+                                    <ImagePlus className="h-3.5 w-3.5" />
+                                    {refineExtraRefName ? `Attached: ${refineExtraRefName.slice(0, 14)}` : 'Attach Ref Photo'}
+                                  </Button>
+                                  {refineExtraRefB64 && (
+                                    <button
+                                      type="button"
+                                      onClick={() => { setRefineExtraRefB64(''); setRefineExtraRefName('') }}
+                                      className="text-[10.5px] text-rose-400 hover:underline cursor-pointer"
+                                    >
+                                      Clear
+                                    </button>
+                                  )}
+                                  {engines.openai_image_ready && (
+                                    <select
+                                      value={refineEngine}
+                                      onChange={(e) => setRefineEngine(e.target.value)}
+                                      className="h-7 rounded-[6px] border border-[var(--border-strong)] bg-[var(--bg)] px-2 text-[11px]"
+                                    >
+                                      <option value="gemini">Gemini Image</option>
+                                      <option value="openai">OpenAI gpt-image-1</option>
+                                    </select>
+                                  )}
+                                </div>
+                                <Button variant="primary" size="sm" onClick={() => handleRefine()}>
+                                  <Send className="h-3.5 w-3.5" /> Iterate v{selectedGen.version + 1}
+                                </Button>
+                              </div>
                             </div>
                           </div>
 
@@ -2298,7 +2477,7 @@ export function ThumbnailStudioView({ projects = [], initialProjectId = null, on
                               <div className="h-full w-full flex items-center justify-center text-[10px] text-zinc-500">No Image</div>
                             )}
                             <span className="absolute left-1.5 top-1.5 rounded bg-black/85 px-1.5 py-0.5 font-mono-ui text-[10px] font-bold text-emerald-400">
-                              {w.ctr}% CTR
+                              {w.ctr > 0 ? `${w.ctr}% CTR` : (w.archetype || 'Golden Ref')}
                             </span>
                             <button
                               type="button"
@@ -2316,7 +2495,7 @@ export function ThumbnailStudioView({ projects = [], initialProjectId = null, on
                             <div className="text-[11px] font-medium line-clamp-2 leading-snug">{w.title}</div>
                             <div className="flex items-center justify-between text-[10px] text-[var(--ink-muted)] font-mono-ui">
                               <span>{w.ticker}</span>
-                              <span>{(w.views || 0).toLocaleString()} views</span>
+                              <span>{w.views > 0 ? `${w.views.toLocaleString()} views` : 'Crisp Ref'}</span>
                             </div>
                             <button
                               type="button"
