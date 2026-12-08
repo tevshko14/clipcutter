@@ -38,7 +38,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
-from PIL import Image, ImageDraw, ImageFilter
+from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
 from cc_config import APP_DIR, load_config, save_config
 from cc_db import row_to_dict, rows_to_list, with_db
@@ -59,10 +59,12 @@ BACKGROUNDS_DIR = ASSETS_DIR / "backgrounds"
 FOREGROUNDS_DIR = ASSETS_DIR / "foregrounds"
 GENERATIONS_DIR = THUMB_ROOT / "generations"
 BRIDGES_DIR = THUMB_ROOT / "chatgpt_bridges"
+SHORT_COVERS_DIR = THUMB_ROOT / "short_covers"
 
 for _d in (
     THUMB_ROOT, WINNERS_DIR, COMPETITORS_DIR, ASSETS_DIR, ORIGINALS_DIR,
     HEADSHOTS_DIR, BACKGROUNDS_DIR, FOREGROUNDS_DIR, GENERATIONS_DIR, BRIDGES_DIR,
+    SHORT_COVERS_DIR,
 ):
     _d.mkdir(parents=True, exist_ok=True)
 
@@ -1771,6 +1773,139 @@ def get_concept_race(race_id: str) -> Dict[str, Any]:
 
 # ---------- Clean-Plate Pixel-Locked Headshot Compositor (Our Micron Breakthrough!) ----------
 
+def _detect_faces_in_pil(im: Image.Image) -> List[Tuple[float, float, float, float]]:
+    """Fast local MediaPipe face detector returning normalized (x, y, w, h) boxes in 0..1."""
+    try:
+        import numpy as np
+        import cc_face as face_mod
+
+        rgb = np.asarray(im.convert("RGB"))
+        raw_boxes = face_mod.detect_faces_in_rgb(rgb)
+        if not raw_boxes:
+            return []
+        ih, iw = rgb.shape[:2]
+        out: List[Tuple[float, float, float, float]] = []
+        for b in raw_boxes:
+            if isinstance(b, dict):
+                bx = float(b.get("x", 0.0))
+                by = float(b.get("y", 0.0))
+                bw = float(b.get("w", 0.0))
+                bh = float(b.get("h", 0.0))
+                if bw > 1.0 or bh > 1.0:
+                    bx, by, bw, bh = bx / max(1, iw), by / max(1, ih), bw / max(1, iw), bh / max(1, ih)
+                out.append((bx, by, bw, bh))
+            elif isinstance(b, (list, tuple)) and len(b) >= 4:
+                bx, by, bw, bh = [float(v) for v in b[:4]]
+                if bw > 1.0 or bh > 1.0:
+                    bx, by, bw, bh = bx / max(1, iw), by / max(1, ih), bw / max(1, iw), bh / max(1, ih)
+                out.append((bx, by, bw, bh))
+        return out
+    except Exception:
+        return []
+
+
+def _make_faceless_style_ref(src_path: Path) -> Path:
+    """Return a cached style-reference copy with any human host cropped/masked away so clean-plate
+    image generation NEVER copies a face from Golden/Competitor reference thumbnails."""
+    cache_dir = THUMB_ROOT / "_faceless_refs"
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    st = src_path.stat()
+    sig = hashlib.md5(f"{src_path.resolve()}|{st.st_size}|{int(st.st_mtime)}|v1".encode()).hexdigest()[:12]
+    out_p = cache_dir / f"{src_path.stem}_{sig}.png"
+    if out_p.is_file() and out_p.stat().st_size > 2000:
+        return out_p
+    try:
+        im = Image.open(src_path).convert("RGB")
+        W, H = im.size
+        faces = _detect_faces_in_pil(im)
+        # Keep the graphic/typography half cleanly away from any detected host face
+        if faces:
+            fx_centers = [bx + bw * 0.5 for bx, _, bw, _ in faces]
+            if any(cx >= 0.48 for cx in fx_centers):
+                cut_x = max(int(W * 0.42), min(int(W * 0.58), int(min(bx for bx, _, bw, _ in faces if bx + bw * 0.5 >= 0.48) * W - W * 0.04)))
+                cropped = im.crop((0, 0, cut_x, H))
+            else:
+                cut_x = min(int(W * 0.58), max(int(W * 0.42), int(max(bx + bw for bx, _, bw, _ in faces) * W + W * 0.04)))
+                cropped = im.crop((cut_x, 0, W, H))
+        else:
+            # Default channel thumbnails place host on the right ~42% — keep left 56% typography/proof only
+            cropped = im.crop((0, 0, int(W * 0.56), H))
+        cropped.save(out_p, "PNG")
+        return out_p
+    except Exception:
+        return src_path
+
+
+def _erase_accidental_host_face(bg: Image.Image, target_side: str = "right") -> Image.Image:
+    """Safety net for Clean-Plate Lock: if an image generator drew an unwanted person/face inside
+    the host zone, smoothly erase that half with a feathered gradient sampled from the plate's own
+    studio background color before compositing Tevis's real pixel-locked cutout PNG on top."""
+    import numpy as np
+
+    W, H = bg.size
+    faces = _detect_faces_in_pil(bg)
+    if not faces:
+        return bg
+
+    side_faces = []
+    for bx, by, bw, bh in faces:
+        cx = bx + bw * 0.5
+        if target_side == "left" and cx <= 0.55:
+            side_faces.append((bx, by, bw, bh))
+        elif target_side != "left" and cx >= 0.42:
+            side_faces.append((bx, by, bw, bh))
+    if not side_faces:
+        return bg
+
+    arr = np.asarray(bg.convert("RGBA"), dtype=np.float32)
+    # Sample clean dark studio background color from top edge just outside the accidental head
+    if target_side == "left":
+        max_fx = max(bx + bw for bx, _, bw, _ in side_faces)
+        erase_end = min(W, int((max_fx + 0.14) * W))
+        feather_end = min(W, erase_end + int(0.10 * W))
+        sample_x0 = min(W - 40, max(0, erase_end))
+        sample_patch = arr[12:90, sample_x0 : min(W, sample_x0 + 80), :3]
+    else:
+        min_fx = min(bx for bx, _, _, _ in side_faces)
+        # Cover face + shoulders cleanly while preserving mid-left proof badges (e.g. $102B UNLOCK)
+        erase_start = max(int(W * 0.57), int((min_fx - 0.04) * W))
+        feather_start = max(int(W * 0.51), erase_start - int(0.06 * W))
+        sample_x1 = max(40, feather_start)
+        sample_patch = arr[12:110, max(0, sample_x1 - 90) : sample_x1, :3]
+
+    if sample_patch.size > 0:
+        bg_rgb = np.median(sample_patch.reshape(-1, 3), axis=0)
+    else:
+        bg_rgb = np.array([10.0, 18.0, 34.0], dtype=np.float32)
+
+    # Subtle vertical studio vignette gradient so the erased host zone looks naturally lit
+    yy = np.linspace(0.0, 1.0, H, dtype=np.float32)[:, None]
+    xx = np.linspace(0.0, 1.0, W, dtype=np.float32)[None, :]
+    cx_glow = 0.78 if target_side != "left" else 0.22
+    dist2 = ((xx - cx_glow) * 1.4) ** 2 + ((yy - 0.44) * 1.1) ** 2
+    glow = np.clip(1.0 - dist2 * 0.55, 0.55, 1.18)[..., None]
+    fill_rgb = np.clip(bg_rgb[None, None, :] * glow, 4.0, 68.0)
+
+    if target_side == "left":
+        mask = np.zeros((1, W), dtype=np.float32)
+        mask[:, :erase_end] = 1.0
+        if feather_end > erase_end:
+            t = np.linspace(1.0, 0.0, feather_end - erase_end, dtype=np.float32)
+            mask[:, erase_end:feather_end] = t * t * (3.0 - 2.0 * t)
+    else:
+        mask = np.zeros((1, W), dtype=np.float32)
+        mask[:, erase_start:] = 1.0
+        if erase_start > feather_start:
+            t = np.linspace(0.0, 1.0, erase_start - feather_start, dtype=np.float32)
+            mask[:, feather_start:erase_start] = t * t * (3.0 - 2.0 * t)
+
+    m3 = mask[:, :, None]
+    out_rgb = arr[:, :, :3] * (1.0 - m3) + fill_rgb * m3
+    out_rgba = np.concatenate([np.clip(out_rgb, 0, 255), arr[:, :, 3:4]], axis=2).astype(np.uint8)
+    log.info("Thumbnail Studio: erased unwanted AI-drawn face from %s host zone of clean plate", target_side)
+    return Image.fromarray(out_rgba, "RGBA")
+
+
 def composite_clean_plate_with_headshot(
     clean_plate_path: Path,
     headshot_path: Path,
@@ -1796,13 +1931,17 @@ def composite_clean_plate_with_headshot(
             bg = bg.crop((0, top, bw, top + nh))
         bg = bg.resize((W, H), Image.LANCZOS)
 
+    place = placement or {}
+    box_cx = (float(place.get("x", 58)) + float(place.get("w", 40)) * 0.5) if place else 78.0
+    target_side = "left" if box_cx < 45.0 else "right"
+    bg = _erase_accidental_host_face(bg, target_side=target_side)
+
     fg = Image.open(headshot_path).convert("RGBA")
     a_chan = fg.split()[3].point(lambda p: 255 if p > 15 else 0)
     bbox = a_chan.getbbox()
     if bbox:
         fg = fg.crop(bbox)
 
-    place = placement or {}
     if place.get("flipX"):
         fg = fg.transpose(Image.FLIP_LEFT_RIGHT)
 
@@ -2221,9 +2360,17 @@ def start_render_job(payload: Dict[str, Any]) -> Dict[str, Any]:
                 refs.append(("Foreground Slide / Proof Ingredient", Path(foreground_path_str)))
             for g in golden[:2]:
                 if g.get("image_path") and Path(g["image_path"]).is_file():
-                    refs.append((f"Channel Crisp Golden Style Benchmark ({g.get('title', '')} — match crispness & dark contrast, zero grain)", Path(g["image_path"])))
+                    ref_p = Path(g["image_path"])
+                    if face_mode in ("clean_plate_lock", "no_face"):
+                        ref_p = _make_faceless_style_ref(ref_p)
+                        refs.append((f"Typography & Dark Graphic Style Reference ONLY — DO NOT DRAW ANY PERSON ({g.get('title', '')})", ref_p))
+                    else:
+                        refs.append((f"Channel Crisp Golden Style Benchmark ({g.get('title', '')} — match crispness & dark contrast, zero grain)", ref_p))
             if comp_row and comp_row.get("image_path") and Path(comp_row["image_path"]).is_file():
-                refs.append(("Competitor Layout Inspiration (composition energy & crispness only)", Path(comp_row["image_path"])))
+                comp_p = Path(comp_row["image_path"])
+                if face_mode in ("clean_plate_lock", "no_face"):
+                    comp_p = _make_faceless_style_ref(comp_p)
+                refs.append(("Competitor Layout Inspiration (typography & graphic crispness only — NO PERSON)", comp_p))
 
             # Fast local-only re-composite shortcut: user just swapped headshot/placement on an existing clean plate!
             if engine == "local_recomposite" and parent_row and parent_row.get("clean_plate_path") and Path(parent_row["clean_plate_path"]).exists():
@@ -3055,3 +3202,507 @@ def start_batch_variant_race(payload: Dict[str, Any]) -> Dict[str, Any]:
         gens.append(start_render_job(job_payload))
 
     return {"ok": True, "generations": gens}
+
+
+# ---------- Vertical 9:16 Cover Studio (1080x1920 + Instagram 4:5 Center-Grid Safe Zone) ----------
+
+SHORT_COVER_W = 1080
+SHORT_COVER_H = 1920
+IG_45_H = 1350
+IG_45_TOP = (SHORT_COVER_H - IG_45_H) // 2       # 285 px
+IG_45_BOTTOM = IG_45_TOP + IG_45_H               # 1635 px
+
+
+def _load_display_font(size: int, condensed: bool = True) -> ImageFont.ImageFont:
+    """Load crisp broadcast display TrueType font on macOS with safe fallback."""
+    candidates = (
+        [
+            "/System/Library/Fonts/Supplemental/DIN Condensed Bold.ttf",
+            "/System/Library/Fonts/Supplemental/Impact.ttf",
+            "/System/Library/Fonts/Supplemental/Arial Black.ttf",
+            "/System/Library/Fonts/Supplemental/Arial Bold.ttf",
+        ]
+        if condensed
+        else [
+            "/System/Library/Fonts/Supplemental/DIN Alternate Bold.ttf",
+            "/System/Library/Fonts/Supplemental/Arial Bold.ttf",
+            "/System/Library/Fonts/Supplemental/Arial Black.ttf",
+        ]
+    )
+    for fp in candidates:
+        if os.path.isfile(fp):
+            try:
+                return ImageFont.truetype(fp, size=max(12, int(size)))
+            except Exception:
+                continue
+    return ImageFont.load_default()
+
+
+def _wrap_cover_headline(text: str, max_lines: int = 2) -> List[str]:
+    """Split a punchy 2-6 word cover headline into balanced display lines."""
+    words = [w for w in (text or "").strip().upper().split() if w]
+    if not words:
+        return ["MARKET SIGNAL"]
+    if len(words) <= 2 or max_lines <= 1:
+        if len(words) == 2 and len(" ".join(words)) > 11:
+            return [words[0], words[1]]
+        return [" ".join(words)]
+
+    # Pick balanced split minimizing max line character length
+    best_split = 1
+    best_cost = 10**9
+    for i in range(1, len(words)):
+        l1 = " ".join(words[:i])
+        l2 = " ".join(words[i:])
+        cost = max(len(l1), len(l2)) + abs(len(l1) - len(l2)) * 0.35
+        if cost < best_cost:
+            best_cost = cost
+            best_split = i
+    line1 = " ".join(words[:best_split])
+    line2 = " ".join(words[best_split:])
+    if len(line2) > 18 and max_lines >= 3 and len(words[best_split:]) >= 2:
+        rem = words[best_split:]
+        mid = max(1, len(rem) // 2)
+        return [line1, " ".join(rem[:mid]), " ".join(rem[mid:])]
+    return [line1, line2]
+
+
+def _resolve_brand_headshot(headshot_id: str = "", headshot_path: str = "") -> Tuple[Optional[Path], str]:
+    """Locate a transparent SAM 2.1 headshot from an explicit path, asset ID, or Brand Kit default."""
+    if headshot_path and os.path.isfile(headshot_path):
+        return Path(headshot_path), Path(headshot_path).stem
+
+    try:
+        with with_db() as conn:
+            if headshot_id:
+                row = row_to_dict(
+                    conn.execute(
+                        "SELECT id, label, image_path FROM thumb_assets WHERE id = ? AND kind = 'headshot'",
+                        (headshot_id,),
+                    ).fetchone()
+                )
+                if row and row.get("image_path") and os.path.isfile(row["image_path"]):
+                    return Path(row["image_path"]), str(row.get("label") or row["id"])
+
+            rows = rows_to_list(
+                conn.execute(
+                    "SELECT id, label, image_path FROM thumb_assets WHERE kind = 'headshot' ORDER BY created_at DESC"
+                ).fetchall()
+            )
+            for r in rows:
+                ip = str(r.get("image_path") or "")
+                if ip and os.path.isfile(ip):
+                    return Path(ip), str(r.get("label") or r["id"])
+    except Exception:
+        pass
+
+    # Filesystem fallback if Brand Kit DB hasn't been seeded yet
+    if HEADSHOTS_DIR.is_dir():
+        pngs = sorted(HEADSHOTS_DIR.glob("*.png"))
+        if pngs:
+            return pngs[0], pngs[0].stem
+    return None, ""
+
+
+def _build_vertical_studio_bg(palette: Dict[str, Any], ticker: str = "") -> Image.Image:
+    """Create a rich 1080x1920 Royal Navy / Brand studio backdrop with radial light & editorial grid."""
+    W, H = SHORT_COVER_W, SHORT_COVER_H
+    c_deep = _hex_to_rgb(palette["bg_deep"])
+    c_mid = _hex_to_rgb(palette["bg_center"])
+    c_acc = _hex_to_rgb(palette["accent"])
+
+    sw, sh = 180, 320
+    base = Image.new("RGB", (sw, sh), c_deep)
+    px = base.load()
+    cx, cy = sw * 0.50, sh * 0.44
+    max_d = (sw * 0.78) ** 2 + (sh * 0.58) ** 2
+    for y in range(sh):
+        dy2 = (y - cy) ** 2
+        for x in range(sw):
+            d = ((x - cx) ** 2 + dy2) / max_d
+            t = max(0.0, 1.0 - min(1.0, d ** 0.85))
+            r = int(c_deep[0] + (c_mid[0] - c_deep[0]) * t)
+            g = int(c_deep[1] + (c_mid[1] - c_deep[1]) * t)
+            b = int(c_deep[2] + (c_mid[2] - c_deep[2]) * t)
+            px[x, y] = (r, g, b)
+
+    canvas = base.resize((W, H), Image.BICUBIC).convert("RGBA")
+    overlay = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(overlay)
+
+    # Subtle institutional studio grid
+    for gx in range(0, W, 72):
+        draw.line([(gx, 0), (gx, H)], fill=(255, 255, 255, 10), width=1)
+    for gy in range(0, H, 72):
+        draw.line([(0, gy), (W, gy)], fill=(255, 255, 255, 10), width=1)
+
+    # Subtle diagonal editorial light beams
+    draw.polygon([(260, 0), (490, 0), (190, H), (-40, H)], fill=(*c_acc, 16))
+    draw.polygon([(740, 0), (960, 0), (660, H), (440, H)], fill=(*c_acc, 12))
+    overlay = overlay.filter(ImageFilter.GaussianBlur(radius=6))
+
+    # Faint architectural watermark in upper bleed band (adds polish in full 9:16 without crowding 4:5)
+    if ticker:
+        wm_layer = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+        wm_draw = ImageDraw.Draw(wm_layer)
+        wm_font = _load_display_font(230, condensed=True)
+        wm_txt = f"${ticker.upper()}"
+        wb = wm_draw.textbbox((0, 0), wm_txt, font=wm_font)
+        ww = wb[2] - wb[0]
+        wm_draw.text(((W - ww) // 2, 42), wm_txt, font=wm_font, fill=(*c_acc, 24))
+        overlay = Image.alpha_composite(overlay, wm_layer)
+
+    # Top and bottom depth vignette
+    vig = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    vd = ImageDraw.Draw(vig)
+    for step in range(40):
+        alpha_top = int(95 * (1.0 - step / 40.0))
+        vd.rectangle([0, step * 7, W, (step + 1) * 7], fill=(2, 5, 18, alpha_top))
+        alpha_bot = int(145 * (1.0 - step / 40.0))
+        y0 = H - (step + 1) * 9
+        vd.rectangle([0, y0, W, y0 + 9], fill=(2, 5, 18, alpha_bot))
+
+    comp = Image.alpha_composite(canvas, overlay)
+    comp = Image.alpha_composite(comp, vig)
+    return comp
+
+
+def _draw_mini_sparkline_card(
+    canvas: Image.Image,
+    ticker: str,
+    x: int,
+    y: int,
+    w: int,
+    h: int,
+    range_str: str = "6mo",
+) -> Optional[float]:
+    """Draw a compact glowing Yahoo Finance sparkline badge onto the vertical cover."""
+    try:
+        sp = fetch_ticker_sparkline(ticker, range_str=range_str)
+    except Exception:
+        return None
+    pts_norm = sp.get("points") or []
+    if len(pts_norm) < 4:
+        return None
+
+    pct = float(sp.get("pct_change") or 0.0)
+    is_up = pct >= 0
+    line_rgb = (43, 227, 111) if is_up else (255, 75, 70)
+
+    layer = Image.new("RGBA", canvas.size, (0, 0, 0, 0))
+    d = ImageDraw.Draw(layer)
+    d.rounded_rectangle(
+        [x, y, x + w, y + h],
+        radius=16,
+        fill=(6, 13, 38, 195),
+        outline=(*line_rgb, 140),
+        width=2,
+    )
+
+    pad_l, pad_r, pad_t, pad_b = 14, 14, 28, 12
+    cw = max(20, w - pad_l - pad_r)
+    ch = max(14, h - pad_t - pad_b)
+    coords = []
+    n = len(pts_norm)
+    for i, nv in enumerate(pts_norm):
+        px_i = x + pad_l + (i / max(1, n - 1)) * cw
+        py_i = y + pad_t + (1.0 - float(nv)) * ch
+        coords.append((px_i, py_i))
+
+    # Glow stroke + sharp core stroke
+    glow = Image.new("RGBA", canvas.size, (0, 0, 0, 0))
+    gd = ImageDraw.Draw(glow)
+    gd.line(coords, fill=(*line_rgb, 120), width=7)
+    glow = glow.filter(ImageFilter.GaussianBlur(radius=3))
+    layer = Image.alpha_composite(layer, glow)
+
+    d2 = ImageDraw.Draw(layer)
+    d2.line(coords, fill=(*line_rgb, 245), width=3)
+    lx, ly = coords[-1]
+    d2.ellipse([lx - 5, ly - 5, lx + 5, ly + 5], fill=(*line_rgb, 255))
+
+    pct_txt = f"{'+' if pct >= 0 else ''}{pct:.1f}%"
+    pf = _load_display_font(22, condensed=False)
+    d2.text((x + 14, y + 5), f"{range_str.upper()}  {pct_txt}", font=pf, fill=(*line_rgb, 255))
+
+    canvas.alpha_composite(layer)
+    return pct
+
+
+def _draw_safe_zone_guide(cover_img: Image.Image, out_path: Path) -> Path:
+    """Save an inspection copy showing the Instagram 4:5 (1080x1350) center-grid safe zone."""
+    W, H = SHORT_COVER_W, SHORT_COVER_H
+    base = cover_img.convert("RGBA")
+    ov = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    d = ImageDraw.Draw(ov)
+
+    # Dim top/bottom 9:16 bleed bands outside IG 4:5
+    d.rectangle([0, 0, W, IG_45_TOP], fill=(0, 0, 0, 125))
+    d.rectangle([0, IG_45_BOTTOM, W, H], fill=(0, 0, 0, 125))
+
+    # Crisp dashed gold border lines at y=285 and y=1635
+    gold = (227, 173, 91, 240)
+    for bx in range(0, W, 34):
+        d.line([(bx, IG_45_TOP), (min(W, bx + 20), IG_45_TOP)], fill=gold, width=4)
+        d.line([(bx, IG_45_BOTTOM), (min(W, bx + 20), IG_45_BOTTOM)], fill=gold, width=4)
+
+    lbl_font = _load_display_font(24, condensed=False)
+    lbl_txt = "IG 4:5 PROFILE GRID SAFE ZONE (1080x1350)"
+    gb = d.textbbox((0, 0), lbl_txt, font=lbl_font)
+    gw = (gb[2] - gb[0]) + 32
+    d.rounded_rectangle([24, IG_45_TOP - 46, 24 + gw, IG_45_TOP - 8], radius=8, fill=(227, 173, 91, 235))
+    d.text((40 - gb[0], IG_45_TOP - 40 - gb[1]), lbl_txt, font=lbl_font, fill=(5, 11, 35, 255))
+    d.text((28, 22), "9:16 TOP BLEED (SHORTS / TIKTOK ONLY - NO CRITICAL TEXT)", font=lbl_font, fill=(255, 255, 255, 195))
+    d.text((28, IG_45_BOTTOM + 18), "9:16 BOTTOM BLEED (SHORTS / TIKTOK ONLY - NO CRITICAL TEXT)", font=lbl_font, fill=(255, 255, 255, 195))
+
+    out = Image.alpha_composite(base, ov).convert("RGB")
+    out.save(out_path, "PNG")
+    return out_path
+
+
+def render_short_cover_916(
+    *,
+    headline: str,
+    ticker: str = "",
+    kicker: str = "",
+    stat_badge: str = "",
+    sentiment: str = "neutral",
+    palette_id: str = "royal_navy_gold",
+    headshot_id: str = "",
+    headshot_path: str = "",
+    include_sparkline: bool = True,
+    out_dir: Optional[str | Path] = None,
+    stem: str = "",
+    render_guide: bool = True,
+    render_ig45_crop: bool = True,
+) -> Dict[str, Any]:
+    """Render a broadcast-grade 1080x1920 Vertical Cover PNG locally ($0, <0.4s) locked to IG 4:5 safe zones."""
+    t0 = time.time()
+    W, H = SHORT_COVER_W, SHORT_COVER_H
+    pal = PALETTE_BY_ID.get(palette_id) or BRAND_PALETTES[0]
+    tk = re.sub(r"[^A-Za-z0-9.]+", "", (ticker or "").strip().upper())[:10]
+    clean_hl = " ".join((headline or "MARKET SIGNAL").strip().upper().split())
+    clean_kicker = (kicker or (f"{tk} BREAKDOWN" if tk else "FUNDAMENTALS OF INVESTING")).strip().upper()[:30]
+    clean_stat = (stat_badge or "").strip().upper()[:16]
+    sent = (sentiment or "neutral").strip().lower()
+
+    dest_dir = Path(out_dir) if out_dir else SHORT_COVERS_DIR
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    safe_stem = re.sub(r"[^A-Za-z0-9_-]+", "_", (stem or f"{tk or 'SHORT'}_{uuid.uuid4().hex[:6]}")).strip("_")[:48]
+
+    cover_916_path = dest_dir / f"{safe_stem}_cover_916.png"
+    cover_ig45_path = dest_dir / f"{safe_stem}_cover_ig45.png"
+    cover_guide_path = dest_dir / f"{safe_stem}_cover_guide.png"
+
+    canvas = _build_vertical_studio_bg(pal, ticker=tk)
+    c_acc = _hex_to_rgb(pal["accent"])
+    c_acc_hi = _hex_to_rgb(pal["accent_bright"])
+
+    # 1. Headshot Layer FIRST (lower 60% of frame so shoulders ground cleanly to y=1920 & head sits inside IG 4:5)
+    hs_path, hs_label = _resolve_brand_headshot(headshot_id=headshot_id, headshot_path=headshot_path)
+    hs_bbox: Optional[List[int]] = None
+    if hs_path and hs_path.is_file():
+        fg = Image.open(hs_path).convert("RGBA")
+        a_chan = fg.split()[3].point(lambda p: 255 if p > 18 else 0)
+        bbox = a_chan.getbbox()
+        if bbox:
+            fg = fg.crop(bbox)
+        fw, fh = fg.size
+        # Target height spans y ~ 830..1920 (~1090px tall) so eyes sit right in the middle of IG 4:5
+        target_h = 1090
+        target_w = max(1, int(round(fw * (target_h / max(1, fh)))))
+        if target_w > int(W * 1.15):
+            target_w = int(W * 1.15)
+            target_h = max(1, int(round(fh * (target_w / max(1, fw)))))
+        fg_resized = fg.resize((target_w, target_h), Image.LANCZOS)
+        hx = (W - target_w) // 2
+        hy = H - target_h  # Flush to bottom edge -> zero floating blazer!
+
+        alpha = fg_resized.split()[3]
+        rim_rgb = tuple(pal.get("rim_rgb") or (120, 175, 255))
+
+        # Ambient studio rim separation glow
+        rim = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+        rim_mask = Image.new("L", (W, H), 0)
+        rim_mask.paste(alpha, (hx, hy - 4))
+        rim_mask = rim_mask.filter(ImageFilter.GaussianBlur(radius=18))
+        rim.paste(Image.new("RGBA", (W, H), (*rim_rgb, 75)), (0, 0), rim_mask)
+
+        # Natural drop shadow
+        sh = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+        sh_mask = Image.new("L", (W, H), 0)
+        sh_mask.paste(alpha, (hx, hy + 14))
+        sh_mask = sh_mask.filter(ImageFilter.GaussianBlur(radius=24))
+        sh.paste(Image.new("RGBA", (W, H), (2, 5, 16, 175)), (0, 0), sh_mask)
+
+        fg_layer = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+        fg_layer.paste(fg_resized, (hx, hy))
+
+        canvas = Image.alpha_composite(canvas, rim)
+        canvas = Image.alpha_composite(canvas, sh)
+        canvas = Image.alpha_composite(canvas, fg_layer)
+        hs_bbox = [hx, hy, hx + target_w, hy + target_h]
+
+    # Soft dark scrim behind upper typography zone (y=285..820) so headline always pops cleanly
+    scrim = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    sd = ImageDraw.Draw(scrim)
+    for step in range(28):
+        a = int(125 * (1.0 - step / 28.0))
+        y_row = IG_45_TOP + step * 19
+        sd.rectangle([0, y_row, W, y_row + 19], fill=(3, 7, 24, a))
+    canvas = Image.alpha_composite(canvas, scrim)
+
+    # 2. Top Safe-Zone Header Bar (y = 334..418 — strictly inside IG 4:5 y >= 285)
+    ui_layer = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(ui_layer)
+    cursor_x = 64
+    top_y = 338
+
+    if tk:
+        tk_font = _load_display_font(40, condensed=False)
+        tk_txt = f"${tk}"
+        tb = draw.textbbox((0, 0), tk_txt, font=tk_font)
+        tw, th = tb[2] - tb[0], tb[3] - tb[1]
+        pill_w = tw + 40
+        pill_h = 62
+        draw.rounded_rectangle(
+            [cursor_x, top_y, cursor_x + pill_w, top_y + pill_h],
+            radius=14,
+            fill=(*c_acc, 255),
+        )
+        draw.text(
+            (cursor_x + 20, top_y + (pill_h - th) // 2 - tb[1]),
+            tk_txt,
+            font=tk_font,
+            fill=(5, 11, 35, 255),
+        )
+        cursor_x += pill_w + 18
+
+    k_font = _load_display_font(32, condensed=False)
+    kb = draw.textbbox((0, 0), clean_kicker, font=k_font)
+    kh = kb[3] - kb[1]
+    draw.text(
+        (cursor_x, top_y + (62 - kh) // 2 - kb[1]),
+        clean_kicker,
+        font=k_font,
+        fill=(226, 232, 240, 235),
+    )
+
+    canvas = Image.alpha_composite(canvas, ui_layer)
+
+    sparkline_pct: Optional[float] = None
+    if include_sparkline and tk:
+        sparkline_pct = _draw_mini_sparkline_card(canvas, tk, x=W - 294, y=326, w=230, h=86, range_str="6mo")
+
+    # 3. Monumental Auto-Fitted Headline (y = 434..760 — strictly inside IG 4:5 safe zone!)
+    lines = _wrap_cover_headline(clean_hl, max_lines=2)
+    max_w = W - 112  # 968px safe horizontal width (56px margin each side)
+    font_size = 186 if len(lines) == 1 else 166
+    hl_font = _load_display_font(font_size, condensed=True)
+    tmp_draw = ImageDraw.Draw(canvas)
+    while font_size > 72:
+        hl_font = _load_display_font(font_size, condensed=True)
+        widest = max((tmp_draw.textbbox((0, 0), ln, font=hl_font)[2] for ln in lines), default=0)
+        if widest <= max_w:
+            break
+        font_size -= 6
+
+    txt_layer = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    td = ImageDraw.Draw(txt_layer)
+    cur_y = 436
+    min_x, min_y, max_x, max_y = W, H, 0, 0
+    for idx, ln in enumerate(lines):
+        bb = td.textbbox((0, 0), ln, font=hl_font)
+        lw, lh = bb[2] - bb[0], bb[3] - bb[1]
+        lx = (W - lw) // 2 - bb[0]
+        ly = cur_y - bb[1]
+
+        # Crisp drop shadow + subtle dark stroke for tiny-grid legibility
+        td.text((lx, ly + 9), ln, font=hl_font, fill=(2, 5, 18, 220))
+        color = (255, 255, 255, 255) if idx == 0 else (*c_acc_hi, 255)
+        td.text((lx, ly), ln, font=hl_font, fill=color, stroke_width=4, stroke_fill=(4, 8, 26, 225))
+
+        min_x = min(min_x, (W - lw) // 2)
+        max_x = max(max_x, (W + lw) // 2)
+        min_y = min(min_y, cur_y)
+        max_y = max(max_y, cur_y + lh)
+        cur_y += lh + 16
+
+    # 4. Optional Stat Badge Pill directly under headline (keeps total text block <= y=855, 100% clear of face!)
+    if clean_stat:
+        st_font = _load_display_font(48, condensed=False)
+        sb = td.textbbox((0, 0), clean_stat, font=st_font)
+        sw, sh = sb[2] - sb[0], sb[3] - sb[1]
+        bw = sw + 58
+        bh = sh + 26
+        bx = (W - bw) // 2
+        by = cur_y + 12
+        badge_rgb = _hex_to_rgb(
+            pal["verdict_bull"] if sent == "bull" else (pal["verdict_box"] if sent == "bear" else pal["accent"])
+        )
+        badge_txt = (255, 255, 255, 255) if sent in ("bull", "bear") else (5, 11, 35, 255)
+        td.rounded_rectangle([bx, by + 6, bx + bw, by + bh + 6], radius=16, fill=(2, 5, 18, 180))
+        td.rounded_rectangle([bx, by, bx + bw, by + bh], radius=16, fill=(*badge_rgb, 255), outline=(255, 255, 255, 105), width=2)
+        td.text((bx + 29 - sb[0], by + 13 - sb[1]), clean_stat, font=st_font, fill=badge_txt)
+        max_y = max(max_y, by + bh)
+
+    # Keep Tevis's face & chin 100% unobstructed in IG 4:5! Place subtle channel signature cleanly in bottom 9:16 bleed.
+    brand_font = _load_display_font(24, condensed=False)
+    brand_txt = "FUNDAMENTALS OF INVESTING  |  @FUNOFINVESTING"
+    bbb = td.textbbox((0, 0), brand_txt, font=brand_font)
+    bw_b, bh_b = bbb[2] - bbb[0], bbb[3] - bbb[1]
+    px_b = (W - bw_b - 36) // 2
+    py_b = 1836
+    td.rounded_rectangle([px_b, py_b, px_b + bw_b + 36, py_b + bh_b + 16], radius=12, fill=(4, 10, 32, 185), outline=(*c_acc, 130), width=1)
+    td.text((px_b + 18 - bbb[0], py_b + 8 - bbb[1]), brand_txt, font=brand_font, fill=(240, 244, 248, 225))
+
+    final_rgba = Image.alpha_composite(canvas, txt_layer)
+    final_rgb = final_rgba.convert("RGB")
+    final_rgb.save(cover_916_path, "PNG")
+
+    ig45_str = ""
+    if render_ig45_crop:
+        crop_45 = final_rgb.crop((0, IG_45_TOP, W, IG_45_BOTTOM))
+        crop_45.save(cover_ig45_path, "PNG")
+        ig45_str = str(cover_ig45_path)
+
+    guide_str = ""
+    if render_guide:
+        _draw_safe_zone_guide(final_rgb, cover_guide_path)
+        guide_str = str(cover_guide_path)
+
+    # Deterministic IG 4:5 Safe-Zone Audit
+    word_count = len(clean_hl.split())
+    warnings: List[str] = []
+    if word_count > 5:
+        warnings.append(f"Headline has {word_count} words — aim for 2-4 punchy words on mobile.")
+    if min_y < IG_45_TOP or max_y > IG_45_BOTTOM:
+        warnings.append("Headline extends outside IG 4:5 profile grid safe zone.")
+    if not hs_path:
+        warnings.append("No Brand Kit headshot found — rendered typography-only cover.")
+
+    ig_45_safe = (min_y >= IG_45_TOP) and (max_y <= IG_45_BOTTOM) and (min_x >= 40) and (max_x <= W - 40)
+
+    return {
+        "ok": True,
+        "cover_916_path": str(cover_916_path),
+        "cover_ig45_path": ig45_str,
+        "cover_guide_path": guide_str,
+        "dimensions": [W, H],
+        "ig_45_crop_box": [0, IG_45_TOP, W, IG_45_BOTTOM],
+        "palette_id": pal["id"],
+        "headline": clean_hl,
+        "kicker": clean_kicker,
+        "stat_badge": clean_stat,
+        "headshot_used": hs_label,
+        "sparkline_pct": sparkline_pct,
+        "audit": {
+            "ig_45_safe": ig_45_safe,
+            "mobile_legible": word_count <= 5,
+            "word_count": word_count,
+            "headline_bbox": [min_x, min_y, max_x, max_y],
+            "headshot_bbox": hs_bbox,
+            "warnings": warnings,
+        },
+        "elapsed_sec": round(time.time() - t0, 3),
+    }

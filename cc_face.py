@@ -385,13 +385,95 @@ def _build_ffmpeg_crop_x_expr(keyframes: List[Tuple[float, int]], max_x: int) ->
     return expr
 
 
+def _extract_mouth_patch(rgb_np: np.ndarray, box: Dict[str, float]) -> Optional[np.ndarray]:
+    """Extract a normalized 32x24 grayscale mouth-region patch for ultra-fast active-speaker motion scoring."""
+    import cv2  # type: ignore
+
+    h, w = rgb_np.shape[:2]
+    x0 = max(0, int((box["x"] + box["w"] * 0.22) * w))
+    x1 = min(w, int((box["x"] + box["w"] * 0.78) * w))
+    y0 = max(0, int((box["y"] + box["h"] * 0.60) * h))
+    y1 = min(h, int((box["y"] + box["h"] * 0.92) * h))
+    if (x1 - x0) < 6 or (y1 - y0) < 4:
+        return None
+    roi = rgb_np[y0:y1, x0:x1]
+    gray = cv2.cvtColor(roi, cv2.COLOR_RGB2GRAY)
+    patch = cv2.resize(gray, (32, 24), interpolation=cv2.INTER_AREA).astype(np.float32)
+    # Zero-mean normalize so global lighting flickers never look like speech
+    patch -= float(patch.mean())
+    return patch
+
+
+def _select_active_speaker_face(
+    faces: List[Dict[str, float]],
+    rgb_np: np.ndarray,
+    speaker_tracks: Dict[str, Dict[str, Any]],
+    t_sec: float,
+    active_slot: Optional[str],
+    last_switch_t: float,
+    min_hold_sec: float = 1.4,
+) -> Tuple[Dict[str, float], Optional[str], float, bool]:
+    """Select the active speaking face across multi-host frames via mouth-ROI motion + hold hysteresis.
+
+    Returns (chosen_face, new_active_slot, new_last_switch_t, did_switch).
+    """
+    if len(faces) == 1:
+        f0 = faces[0]
+        slot = "L" if f0["cx"] < 0.5 else "R"
+        patch = _extract_mouth_patch(rgb_np, f0)
+        tr = speaker_tracks.setdefault(slot, {"prev_patch": None, "ema_motion": 0.0, "cx": f0["cx"]})
+        if patch is not None and tr["prev_patch"] is not None:
+            diff = float(np.mean(np.abs(patch - tr["prev_patch"])))
+            tr["ema_motion"] = 0.55 * diff + 0.45 * tr["ema_motion"]
+        tr["prev_patch"] = patch
+        tr["cx"] = f0["cx"]
+        return f0, slot, last_switch_t, False
+
+    # Multi-face frame (e.g. 2-host Bootleg Weekly split-screen): assign top-2 horizontal faces to L / R slots
+    top2 = sorted(faces[:2], key=lambda f: f["cx"])
+    slot_faces: Dict[str, Dict[str, float]] = {"L": top2[0], "R": top2[1]}
+    scores: Dict[str, float] = {}
+
+    for slot, f in slot_faces.items():
+        patch = _extract_mouth_patch(rgb_np, f)
+        tr = speaker_tracks.setdefault(slot, {"prev_patch": None, "ema_motion": 0.0, "cx": f["cx"]})
+        if patch is not None and tr["prev_patch"] is not None and abs(f["cx"] - tr["cx"]) < 0.16:
+            diff = float(np.mean(np.abs(patch - tr["prev_patch"])))
+            # Cap extreme camera-cut spikes so mouth motion stays in realistic [0..25] band
+            diff = min(25.0, diff)
+            tr["ema_motion"] = 0.50 * diff + 0.50 * tr["ema_motion"]
+        tr["prev_patch"] = patch
+        tr["cx"] = f["cx"]
+        scores[slot] = float(tr["ema_motion"])
+
+    cur_slot = active_slot if active_slot in slot_faces else max(
+        slot_faces.keys(),
+        key=lambda s: slot_faces[s]["area"] * (0.6 + slot_faces[s]["score"]),
+    )
+    other_slot = "R" if cur_slot == "L" else "L"
+
+    # Switch only when the other host's mouth motion clearly dominates & hold window has elapsed
+    did_switch = False
+    if (
+        (t_sec - last_switch_t) >= min_hold_sec
+        and scores[other_slot] >= 2.2
+        and scores[other_slot] > scores[cur_slot] * 1.35 + 0.6
+    ):
+        cur_slot = other_slot
+        last_switch_t = t_sec
+        did_switch = True
+
+    return slot_faces[cur_slot], cur_slot, last_switch_t, did_switch
+
+
 def track_video_face_crop(
     video_path: str | Path,
-    sample_fps: float = 2.0,
+    sample_fps: float = 2.5,
     max_duration_sec: Optional[float] = None,
+    active_speaker_mode: bool = True,
     progress_cb: Optional[Callable[[float, str], None]] = None,
 ) -> Dict[str, Any]:
-    """Analyze a 16:9 video with MediaPipe FaceDetector and return smoothed 9:16 crop trajectory."""
+    """Analyze a 16:9 video with MediaPipe FaceDetector + mouth-motion active-speaker scoring."""
     import cv2  # type: ignore
 
     t0 = time.time()
@@ -430,6 +512,11 @@ def track_video_face_crop(
         raw_boxes: List[Optional[Dict[str, float]]] = []
         last_cx = 0.5
         hits = 0
+        multi_face_hits = 0
+        speaker_switches = 0
+        speaker_tracks: Dict[str, Dict[str, Any]] = {}
+        active_slot: Optional[str] = None
+        last_switch_t = -10.0
 
         for idx, t_sec in enumerate(sample_times):
             cap.set(cv2.CAP_PROP_POS_MSEC, float(t_sec) * 1000.0)
@@ -443,11 +530,19 @@ def track_video_face_crop(
             faces = detect_faces_in_rgb(rgb)
             if faces:
                 hits += 1
-                # Prefer dominant face with gentle continuity tie-breaker to avoid jitter on 2-person splits
-                best = max(
-                    faces,
-                    key=lambda f: (f["area"] * (0.6 + f["score"])) * (1.25 if abs(f["cx"] - last_cx) < 0.18 else 1.0),
-                )
+                if len(faces) >= 2:
+                    multi_face_hits += 1
+                if active_speaker_mode:
+                    best, active_slot, last_switch_t, did_sw = _select_active_speaker_face(
+                        faces, rgb, speaker_tracks, float(t_sec), active_slot, last_switch_t
+                    )
+                    if did_sw:
+                        speaker_switches += 1
+                else:
+                    best = max(
+                        faces,
+                        key=lambda f: (f["area"] * (0.6 + f["score"])) * (1.25 if abs(f["cx"] - last_cx) < 0.18 else 1.0),
+                    )
                 last_cx = best["cx"]
                 raw_pts.append((float(t_sec), best["cx"]))
                 raw_boxes.append(best)
@@ -456,7 +551,7 @@ def track_video_face_crop(
                 raw_boxes.append(None)
 
             if progress_cb and (idx % 10 == 0 or idx == total_samples - 1):
-                progress_cb(50.0 * (idx + 1) / total_samples, f"Tracking speaker face ({idx + 1}/{total_samples})…")
+                progress_cb(50.0 * (idx + 1) / total_samples, f"Tracking active speaker ({idx + 1}/{total_samples})…")
     finally:
         cap.release()
 
@@ -472,6 +567,7 @@ def track_video_face_crop(
     xs = [x for _, x in track_px] or [center_x]
     mean_x = int(round(float(np.mean(xs))))
     max_shift_from_center = int(max(abs(x - center_x) for x in xs))
+    multi_face_pct = round(100.0 * multi_face_hits / max(1, len(raw_pts)), 1)
 
     return {
         "video_size": [src_w, src_h],
@@ -484,6 +580,9 @@ def track_video_face_crop(
         "frames_analyzed": len(raw_pts),
         "faces_detected": hits,
         "faces_detected_pct": round(100.0 * hits / max(1, len(raw_pts)), 1),
+        "multi_face_pct": multi_face_pct,
+        "is_multi_host": multi_face_pct >= 35.0,
+        "speaker_switches": speaker_switches,
         "keyframes": keyframes,
         "crop_x_expr": x_expr,
         "sample_boxes": raw_boxes,
@@ -494,22 +593,47 @@ def track_video_face_crop(
 def reframe_video_to_916(
     src_path: str | Path,
     out_path: str | Path,
-    sample_fps: float = 2.0,
+    sample_fps: float = 2.5,
     out_w: int = 1080,
     out_h: int = 1920,
     max_duration_sec: Optional[float] = None,
+    layout: str = "active_speaker",
     progress_cb: Optional[Callable[[float, str], None]] = None,
 ) -> Dict[str, Any]:
-    """Export a 16:9 clip as a face-tracked 1080x1920 9:16 vertical Short MP4 via MediaPipe + FFmpeg."""
+    """Export a 16:9 clip as a face-tracked 1080x1920 9:16 vertical Short MP4 via MediaPipe + FFmpeg.
+
+    `layout`:
+      - `'active_speaker'` (default): Mouth-motion active-speaker 9:16 crop tracking
+      - `'dual_host_stack'`: Top/bottom stacked 2-host split-screen framed in Royal Navy
+    """
     t0 = time.time()
     src = Path(src_path)
     out = Path(out_path)
     out.parent.mkdir(parents=True, exist_ok=True)
 
+    if str(layout or "").strip().lower() == "dual_host_stack":
+        import cc_short_video as sv
+
+        if progress_cb:
+            progress_cb(25.0, "Building 2-host stacked 9:16 split-screen…")
+        sv._build_dual_host_stack_video(src, out)
+        if progress_cb:
+            progress_cb(100.0, "2-host stacked 9:16 Short ready!")
+        return {
+            "ok": True,
+            "engine": "mediapipe-dual-host-stack",
+            "output_path": str(out),
+            "output_size": [out_w, out_h],
+            "layout": "dual_host_stack",
+            "elapsed_sec": round(time.time() - t0, 2),
+            "file_size_mb": round(out.stat().st_size / (1024 * 1024), 2),
+        }
+
     track = track_video_face_crop(
         src,
         sample_fps=sample_fps,
         max_duration_sec=max_duration_sec,
+        active_speaker_mode=True,
         progress_cb=progress_cb,
     )
     cw, ch = track["crop_size"]
@@ -550,6 +674,9 @@ def reframe_video_to_916(
         "tracked_mean_x": track["tracked_mean_x"],
         "max_shift_from_center_px": track["max_shift_from_center_px"],
         "faces_detected_pct": track["faces_detected_pct"],
+        "multi_face_pct": track["multi_face_pct"],
+        "is_multi_host": track["is_multi_host"],
+        "speaker_switches": track["speaker_switches"],
         "keyframes_count": len(track["keyframes"]),
         "track_elapsed_sec": track["track_elapsed_sec"],
         "elapsed_sec": round(total_sec, 2),

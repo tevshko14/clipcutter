@@ -24,6 +24,7 @@ import math
 import os
 import re
 import subprocess
+import threading
 import time
 import urllib.parse
 import wave
@@ -412,6 +413,9 @@ def extract_prompt_vocab(script_text: str, max_terms: int = 15) -> str:
 
 # ---------- 3. Chunked Transcription (mlx-whisper GPU -> faster-whisper fallback) ----------
 
+_TRANSCRIBE_LOCK = threading.Lock()
+
+
 def transcribe_chunks(
     audio_info: dict,
     chunks: list[dict],
@@ -422,8 +426,29 @@ def transcribe_chunks(
     """Transcribe each utterance chunk independently.
 
     Uses mlx-whisper (Apple Silicon GPU) when available; falls back to faster-whisper.
+    Serialized via `_TRANSCRIBE_LOCK` because mlx-whisper's Numba DTW `workqueue` layer
+    aborts the process (`SIGABRT`) if entered concurrently from multiple Python threads.
     Returns (chunks_with_words, backend_used).
     """
+    if _TRANSCRIBE_LOCK.locked() and progress_cb:
+        progress_cb(1.0, "Queued behind active Whisper GPU transcription…")
+    with _TRANSCRIBE_LOCK:
+        return _transcribe_chunks_locked(
+            audio_info,
+            chunks,
+            model_size=model_size,
+            initial_prompt=initial_prompt,
+            progress_cb=progress_cb,
+        )
+
+
+def _transcribe_chunks_locked(
+    audio_info: dict,
+    chunks: list[dict],
+    model_size: str = "small",
+    initial_prompt: str = "",
+    progress_cb: Optional[Callable[[float, str], None]] = None,
+) -> tuple[list[dict], str]:
     raw = audio_info["raw"]
     sr = audio_info["sr"]
     total = max(1, len(chunks))
@@ -1707,6 +1732,126 @@ def _describe_gap_cut(units: list[dict], t_start: float, t_end: float) -> tuple[
     return label, note
 
 
+_PIP_WIN_1080P = (820.0, 148.0, 1040.0, 784.0)  # Exact PipCutoutShell cutout in templates.tsx (1920x1080)
+
+
+def _is_pip_cutout_visual(v: dict) -> bool:
+    """True when a visual placement uses the talking-head PiP cutout shell (`pip_*_frame`)."""
+    tpl = str(v.get("template") or "").strip().lower()
+    if tpl.startswith("pip_"):
+        return True
+    fn = Path(str(v.get("file_path") or v.get("filename") or "")).name.lower()
+    return "_pip_" in fn or fn.startswith("pip_")
+
+
+def compute_pip_fcpxml_transform(
+    src_video: str,
+    width: int = 1920,
+    height: int = 1080,
+    face_center: Optional[tuple[float, float]] = None,
+) -> tuple[float, float, float]:
+    """Compute exact FCPXML v1.9 `<adjust-transform>` `(pos_x, pos_y, scale)` centering presenter inside `PIP_WIN`.
+
+    - Uses MediaPipe face detection (`cc_face`) when `face_center` is not supplied (falls back to (0.50, 0.41)).
+    - Hard-clamps shift so all 4 video edges remain strictly outside the transparent cutout window (zero black gaps).
+    - Converts pixels to FCPXML height-percentage units (`100 = frame height`, `+X = right`, `+Y = up`).
+    """
+    w = float(max(320, width))
+    h = float(max(240, height))
+
+    fcx, fcy = 0.50, 0.41
+    if face_center is not None:
+        fcx, fcy = float(face_center[0]), float(face_center[1])
+    elif src_video and os.path.isfile(src_video):
+        try:
+            import cc_face as face_tracker
+
+            tr = face_tracker.track_video_face_crop(src_video, sample_fps=0.5, max_duration_sec=8.0)
+            kfs = tr.get("keyframes") or []
+            if kfs:
+                fcx = float(np.median([float(k.get("cx", 0.50)) for k in kfs]))
+                fcy = float(np.median([float(k.get("cy", 0.41)) for k in kfs]))
+        except Exception:
+            pass
+
+    fcx = max(0.20, min(0.80, fcx))
+    fcy = max(0.18, min(0.70, fcy))
+
+    # Scale PIP_WIN proportionally to timeline dimensions
+    wx = _PIP_WIN_1080P[0] / 1920.0 * w
+    wy = _PIP_WIN_1080P[1] / 1080.0 * h
+    ww = _PIP_WIN_1080P[2] / 1920.0 * w
+    wh = _PIP_WIN_1080P[3] / 1080.0 * h
+
+    win_cx = wx + 0.5 * ww
+    win_cy = wy + 0.43 * wh  # Eye-line slightly above geometric center for natural headroom
+
+    scale = 0.94
+    hw = 0.5 * w * scale
+    hh = 0.5 * h * scale
+
+    dx = win_cx - (0.5 * w + (fcx - 0.5) * w * scale)
+    dy = win_cy - (0.5 * h + (fcy - 0.5) * h * scale)
+
+    # Hard edge-safety clamp: video left <= wx, right >= wx+ww, top <= wy, bottom >= wy+wh
+    min_dx = (wx + ww) - hw - 0.5 * w
+    max_dx = wx + hw - 0.5 * w
+    min_dy = (wy + wh) - hh - 0.5 * h
+    max_dy = wy + hh - 0.5 * h
+    if min_dx <= max_dx:
+        dx = max(min_dx, min(max_dx, dx))
+    if min_dy <= max_dy:
+        dy = max(min_dy, min(max_dy, dy))
+
+    pos_x = round((dx / h) * 100.0, 3)
+    pos_y = round((-dy / h) * 100.0, 3)  # FCPXML +Y points UP
+    return pos_x, pos_y, scale
+
+
+def _split_spine_clips_for_pip(
+    spine_clips: list[dict],
+    pip_intervals: list[tuple[int, int]],
+    pip_xform: tuple[float, float, float],
+) -> list[dict]:
+    """Split V1 spine clips cleanly at PiP cutout start/end boundaries and tag covered sub-clips with `pip_transform`."""
+    if not pip_intervals or not spine_clips:
+        return spine_clips
+    # Merge overlapping PiP intervals
+    sorted_iv = sorted((s, e) for s, e in pip_intervals if e > s + 2)
+    merged: list[tuple[int, int]] = []
+    for s, e in sorted_iv:
+        if merged and s <= merged[-1][1] + 2:
+            merged[-1] = (merged[-1][0], max(merged[-1][1], e))
+        else:
+            merged.append((s, e))
+
+    out: list[dict] = []
+    for c in spine_clips:
+        cs, ce = int(c["start_frame"]), int(c["end_frame"])
+        cuts = {cs, ce}
+        for ps, pe in merged:
+            if cs + 2 < ps < ce - 2:
+                cuts.add(ps)
+            if cs + 2 < pe < ce - 2:
+                cuts.add(pe)
+        pts = sorted(cuts)
+        for idx in range(len(pts) - 1):
+            a, b = pts[idx], pts[idx + 1]
+            if b <= a:
+                continue
+            sub = dict(c)
+            sub["start_frame"] = a
+            sub["end_frame"] = b
+            sub["duration_frames"] = b - a
+            if idx > 0:
+                sub["index"] = -1  # keep clip markers on first sub-clip only
+            mid = 0.5 * (a + b)
+            if any(ps - 2 <= mid <= pe + 2 for ps, pe in merged):
+                sub["pip_transform"] = pip_xform
+            out.append(sub)
+    return out
+
+
 def export_fcpxml(
     video_path: str,
     video_info: dict,
@@ -2198,6 +2343,20 @@ def export_fcpxml(
             else:
                 spine_clips.append(c)
 
+        # Auto-center V1 presenter inside any PiP cutout window (`pip_*_frame`) via native FCPXML <adjust-transform>
+        pip_intervals: list[tuple[int, int]] = []
+        for v in active_visuals:
+            if tc_visual and v is tc_visual:
+                continue
+            if _is_pip_cutout_visual(v):
+                ps = _quantize_frame(float(v["start_sec"]), fps_num, fps_den)
+                pe = _quantize_frame(float(v["end_sec"]), fps_num, fps_den)
+                if pe > ps + 4:
+                    pip_intervals.append((ps, pe))
+        if pip_intervals:
+            pip_xform = compute_pip_fcpxml_transform(video_path, width=width, height=height)
+            spine_clips = _split_spine_clips_for_pip(spine_clips, pip_intervals, pip_xform)
+
         # Pick the exact intro clip index after which the silent Title Card Break belongs
         tc_insert_after_idx: Optional[int] = None
         if tc_visual and tc_gap_frames > 0 and tc_split_f is not None and spine_clips:
@@ -2263,6 +2422,13 @@ def export_fcpxml(
                 duration=_fcpx_time(c["duration_frames"], fps_num, fps_den),
                 tcFormat="NDF",
             )
+            if c.get("pip_transform"):
+                px, py, sc = c["pip_transform"]
+                ET.SubElement(
+                    clip_el, "adjust-transform",
+                    position=f"{px:.3f} {py:.3f}",
+                    scale=f"{sc:.3f} {sc:.3f}",
+                )
             for m in markers_by_clip.get(c["index"], []):
                 ET.SubElement(
                     clip_el, "marker",
@@ -2285,18 +2451,26 @@ def export_fcpxml(
                 )
                 abs_tc = os.path.abspath(tc_visual["file_path"])
                 aid_tc, is_vid_tc, aud_aid_tc = img_asset_ids[abs_tc]
-                lead_in_f = min(
-                    int(round(1.35 * fps)),
-                    max(0, tc_dur_f - tc_gap_frames),
-                    max(0, c["duration_frames"] - 2),
-                )
+                want_lead_sec = tc_visual.get("lead_in_sec")
+                if want_lead_sec is not None:
+                    lead_in_f = min(
+                        _quantize_frame(float(want_lead_sec), fps_num, fps_den),
+                        max(0, tc_dur_f - int(round(0.35 * fps))),
+                        max(0, c["duration_frames"] - 2),
+                    )
+                else:
+                    lead_in_f = min(
+                        int(round(1.35 * fps)),
+                        max(0, tc_dur_f - tc_gap_frames),
+                        max(0, c["duration_frames"] - 2),
+                    )
                 if lead_in_f > 0:
                     tc_anchor_el = clip_el
                     tc_child_off = c["end_frame"] - lead_in_f
                 else:
                     tc_anchor_el = gap_el
                     tc_child_off = 0
-                tc_dur_str = _fcpx_time(max(tc_gap_frames, tc_dur_f), fps_num, fps_den)
+                tc_dur_str = _fcpx_time(tc_dur_f, fps_num, fps_den)
                 tc_aud_lane = "-2" if has_v2_outtakes else "-1"
                 tc_attrs = {
                     "name": Path(abs_tc).stem,
@@ -2378,10 +2552,44 @@ def export_fcpxml(
             max_dur = (hc["end_frame"] - clamped_src) if (v2_deferred_spans or is_prevet_mt) else max(1, tl_cursor - tl_pos)
             mapped_vis.append({
                 "v": v, "hc": hc, "h_el": h_el,
+                "host_idx": clip_els.index(best_host),
                 "tl_pos": tl_pos,
                 "dur_f": max(1, min(dur_f, max_dur)),
                 "child_off_f": clamped_src,
+                "is_pip": _is_pip_cutout_visual(v),
             })
+
+        # Smart V2 Cut-Bridge Snapping: if a non-PiP full-screen graphic starts within 0..1.0s AFTER a
+        # contiguous V1 jump cut, automatically pull its start 0.35s earlier so it bridges over the cut invisibly!
+        mapped_vis.sort(key=lambda x: x["tl_pos"])
+        bridge_lead_f = int(round(0.35 * fps))
+        bridge_window_f = int(round(1.0 * fps))
+        for idx_m, item in enumerate(mapped_vis):
+            if item.get("is_pip"):
+                continue
+            hi = int(item.get("host_idx", -1))
+            if hi <= 0 or hi >= len(clip_els):
+                continue
+            hc, _h_el, h_tl_off = clip_els[hi]
+            prev_c, prev_el, prev_tl_off = clip_els[hi - 1]
+            # Only bridge contiguous V1 cuts (never bridge over a V2 outtake <gap> or Title Card break!)
+            if prev_tl_off + prev_c["duration_frames"] != h_tl_off:
+                continue
+            after_cut_f = item["tl_pos"] - h_tl_off
+            if 0 <= after_cut_f <= bridge_window_f and prev_c["duration_frames"] >= bridge_lead_f + 4:
+                new_tl_pos = h_tl_off - bridge_lead_f
+                # Ensure pulling earlier doesn't collide with the previous visual
+                if idx_m > 0:
+                    prev_vis_end = mapped_vis[idx_m - 1]["tl_pos"] + mapped_vis[idx_m - 1]["dur_f"]
+                    if new_tl_pos < prev_vis_end + 2:
+                        continue
+                shift_f = item["tl_pos"] - new_tl_pos
+                item["h_el"] = prev_el
+                item["hc"] = prev_c
+                item["host_idx"] = hi - 1
+                item["child_off_f"] = prev_c["end_frame"] - bridge_lead_f
+                item["tl_pos"] = new_tl_pos
+                item["dur_f"] = item["dur_f"] + shift_f
 
         # Prevent consecutive visuals from overlapping
         mapped_vis.sort(key=lambda x: x["tl_pos"])

@@ -86,7 +86,7 @@ async function renderOneClip(job) {
       const br = await ensureWarmBrowser();
       const composition = await selectComposition({
         serveUrl,
-        id: 'DynamicMotionClip',
+        id: job.compositionId || 'DynamicMotionClip',
         inputProps,
         puppeteerInstance: br,
         logLevel: 'error',

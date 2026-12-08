@@ -381,6 +381,54 @@ def init_db():
         );
         CREATE INDEX IF NOT EXISTS idx_thumb_gen_proj
             ON thumb_generations(project_id, created_at DESC);
+
+        CREATE TABLE IF NOT EXISTS short_jobs (
+            id TEXT PRIMARY KEY,
+            source_kind TEXT DEFAULT 'roughcut',
+            source_id TEXT DEFAULT '',
+            project_id TEXT DEFAULT '',
+            ticker TEXT DEFAULT '',
+            title TEXT DEFAULT '',
+            layout TEXT DEFAULT 'presenter_cutout',
+            matting_mode TEXT DEFAULT 'rvm',
+            status TEXT DEFAULT 'draft',
+            progress REAL DEFAULT 0,
+            status_message TEXT DEFAULT '',
+            error_text TEXT DEFAULT '',
+            spec_json TEXT DEFAULT '{}',
+            packaging_json TEXT DEFAULT '{}',
+            render_meta_json TEXT DEFAULT '{}',
+            output_mp4_path TEXT DEFAULT '',
+            fcpxml_path TEXT DEFAULT '',
+            srt_path TEXT DEFAULT '',
+            posted_yt INTEGER DEFAULT 0,
+            posted_ig INTEGER DEFAULT 0,
+            posted_tt INTEGER DEFAULT 0,
+            created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+            updated_at TEXT DEFAULT CURRENT_TIMESTAMP
+        );
+        CREATE INDEX IF NOT EXISTS idx_short_jobs_source
+            ON short_jobs(source_kind, source_id, created_at DESC);
+
+        CREATE TABLE IF NOT EXISTS x_threads (
+            id TEXT PRIMARY KEY,
+            project_id TEXT UNIQUE NOT NULL,
+            status TEXT DEFAULT 'idle',
+            status_message TEXT DEFAULT '',
+            error_text TEXT DEFAULT '',
+            x_status TEXT DEFAULT 'not_started',
+            scheduled_for TEXT DEFAULT '',
+            posted_url TEXT DEFAULT '',
+            recommended_format TEXT DEFAULT '',
+            strategy_json TEXT DEFAULT '{}',
+            user_notes TEXT DEFAULT '',
+            agy_conversation_id TEXT DEFAULT '',
+            generated_at TEXT DEFAULT '',
+            created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+            updated_at TEXT DEFAULT CURRENT_TIMESTAMP
+        );
+        CREATE INDEX IF NOT EXISTS idx_x_threads_project
+            ON x_threads(project_id);
     """)
     conn.commit()
 
@@ -429,6 +477,18 @@ def init_db():
         "UPDATE thumb_generations SET status = 'error', "
         "error_text = CASE WHEN error_text = '' THEN 'Image render interrupted on close — retry.' ELSE error_text END "
         "WHERE status IN ('queued', 'rendering')"
+    )
+    conn.execute(
+        "UPDATE short_jobs SET status = 'error', "
+        "error_text = CASE WHEN error_text = '' THEN 'Short render interrupted on close — click Render to retry.' ELSE error_text END, "
+        "status_message = 'Interrupted on last close — ready to retry' "
+        "WHERE status = 'rendering'"
+    )
+    conn.execute(
+        "UPDATE x_threads SET status = 'error', "
+        "error_text = CASE WHEN error_text = '' THEN 'X synthesis interrupted when ClipCutter closed — click Synthesize to retry.' ELSE error_text END, "
+        "status_message = 'Interrupted on last close — ready to retry' "
+        "WHERE status = 'generating'"
     )
     conn.commit()
 
@@ -555,6 +615,20 @@ def planner_brief_update(brief_id: str, **fields):
         values = list(fields.values()) + [brief_id]
         conn.execute(
             f"UPDATE planner_briefs SET {cols}, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+            values,
+        )
+        conn.commit()
+
+
+def x_thread_update(project_id: str, **fields):
+    """Update an x_threads row by project_id in DB. No-op if fields is empty."""
+    if not fields:
+        return
+    with with_db() as conn:
+        cols = ", ".join(f"{k} = ?" for k in fields.keys())
+        values = list(fields.values()) + [project_id]
+        conn.execute(
+            f"UPDATE x_threads SET {cols}, updated_at = CURRENT_TIMESTAMP WHERE project_id = ?",
             values,
         )
         conn.commit()

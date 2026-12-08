@@ -1,16 +1,20 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react'
 import { Toaster, toast } from 'sonner'
 import {
+  CalendarClock,
   Clapperboard,
   Film,
   History,
   Image as ImageIcon,
   Layers,
+  Library,
+  MessageSquareText,
   Moon,
   Radio,
   RefreshCw,
   Scissors,
   Settings,
+  Smartphone,
   Sparkles,
   Sun,
 } from 'lucide-react'
@@ -20,6 +24,8 @@ import { ProducerView } from '@/components/ProducerView'
 import { TitleLabView } from '@/components/TitleLabView'
 import { MotionStudioView } from '@/components/MotionStudioView'
 import { ThumbnailStudioView } from '@/components/ThumbnailStudioView'
+import { ShortsStudioView } from '@/components/ShortsStudioView'
+import { XThreadsView } from '@/components/XThreadsView'
 import { NewVideoModal } from '@/components/NewVideoModal'
 import { CommandPalette } from '@/components/CommandPalette'
 
@@ -44,6 +50,15 @@ export default function App() {
   const [selectedProjectId, setSelectedProjectId] = useState(null)
   const [thumbLabProjectId, setThumbLabProjectId] = useState(null)
   const [stepHint, setStepHint] = useState(null)
+
+  // Shorts section state (Shorts Studio vs Clips Library + legacy handoff)
+  const [shortsSubView, setShortsSubView] = useState('studio') // 'studio' | 'library'
+  const [shortsCount, setShortsCount] = useState(0)
+  const [pendingClipConvert, setPendingClipConvert] = useState(null)
+
+  // X Threads section state (Thread Library vs Cadence & Playbook)
+  const [xSubView, setXSubView] = useState('library') // 'library' | 'cadence'
+  const [xEligibleCount, setXEligibleCount] = useState(null)
 
   // Native Finder drag-and-drop bridge events
   const [plannerCsvDrop, setPlannerCsvDrop] = useState(null)
@@ -87,6 +102,18 @@ export default function App() {
       setStudioSubView(sub)
       setView('studio')
       setReturnHomeNonce((n) => n + 1)
+      return
+    }
+    if (nextView === 'shorts' || nextView.startsWith('shorts:')) {
+      const sub = nextView.includes(':') ? nextView.split(':')[1] : 'studio'
+      setShortsSubView(sub === 'library' ? 'library' : 'studio')
+      setView('shorts')
+      return
+    }
+    if (nextView === 'xthreads' || nextView.startsWith('xthreads:')) {
+      const sub = nextView.includes(':') ? nextView.split(':')[1] : 'library'
+      setXSubView(sub === 'cadence' ? 'cadence' : 'library')
+      setView('xthreads')
       return
     }
     setView(nextView)
@@ -162,6 +189,10 @@ export default function App() {
         if (m.message) toast.success(m.message)
       } else if (m.action === 'openMotionStudio') {
         setView('motionstudio')
+      } else if (m.action === 'sendClipToShorts' && m.clipId) {
+        setShortsSubView('studio')
+        setView('shorts')
+        setPendingClipConvert({ clipId: m.clipId, note: m.note || '', ts: Date.now() })
       }
     }
     window.addEventListener('message', onMsg)
@@ -245,6 +276,9 @@ export default function App() {
   }, [navigate])
 
   const activeProjectsCount = projects.filter((p) => p.stage !== 'published' && p.stage !== 'archived' && p.status !== 'published').length
+  const eligibleXCount = xEligibleCount !== null
+    ? xEligibleCount
+    : projects.filter((p) => p.stage === 'packaging' || p.stage === 'scheduled' || p.stage === 'published').length
 
   return (
     <>
@@ -284,10 +318,42 @@ export default function App() {
             <NavBtn icon={ImageIcon} label="Thumbnail Lab" active={view === 'thumblab'} onClick={() => navigate('thumblab')} />
           </NavGroup>
 
+          <NavGroup label="Shorts">
+            <NavBtn
+              icon={Smartphone}
+              label="Shorts Studio"
+              badge={shortsCount > 0 ? String(shortsCount) : null}
+              active={view === 'shorts' && shortsSubView === 'studio'}
+              onClick={() => navigate('shorts:studio')}
+            />
+            <NavBtn
+              icon={Library}
+              label="Clips Library"
+              active={view === 'shorts' && shortsSubView === 'library'}
+              onClick={() => navigate('shorts:library')}
+            />
+          </NavGroup>
+
           <NavGroup label="Livestreams">
             <NavBtn icon={Radio} label="Live Show" active={view === 'live'} onClick={() => navigate('live')} />
             <NavBtn icon={Film} label="Clips" active={view === 'clips'} onClick={() => navigate('clips')} />
             <NavBtn icon={History} label="History" active={view === 'history'} onClick={() => navigate('history')} />
+          </NavGroup>
+
+          <NavGroup label="X Threads">
+            <NavBtn
+              icon={MessageSquareText}
+              label="Thread Library"
+              badge={eligibleXCount > 0 ? String(eligibleXCount) : null}
+              active={view === 'xthreads' && xSubView === 'library'}
+              onClick={() => navigate('xthreads:library')}
+            />
+            <NavBtn
+              icon={CalendarClock}
+              label="Cadence & Queue"
+              active={view === 'xthreads' && xSubView === 'cadence'}
+              onClick={() => navigate('xthreads:cadence')}
+            />
           </NavGroup>
         </div>
 
@@ -344,6 +410,27 @@ export default function App() {
           )}
 
           {view === 'motionstudio' && <MotionStudioView />}
+
+          {view === 'shorts' && (
+            <ShortsStudioView
+              subView={shortsSubView}
+              onSubViewChange={setShortsSubView}
+              pendingClipConvert={pendingClipConvert}
+              onPendingClipHandled={() => setPendingClipConvert(null)}
+              onJobsCountChange={setShortsCount}
+            />
+          )}
+
+          {view === 'xthreads' && (
+            <XThreadsView
+              subView={xSubView}
+              onSubViewChange={setXSubView}
+              onOpenInStudio={(pid) => jumpToProducer(pid, 4)}
+              onCountsChange={(c) => {
+                if (c && typeof c.total === 'number') setXEligibleCount(c.total)
+              }}
+            />
+          )}
 
           {legacyMounted && (
             <iframe

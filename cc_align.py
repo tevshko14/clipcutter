@@ -28,6 +28,7 @@ SAMPLE_RATE = 16000
 MAX_CHUNK_SEC = 45.0  # Guard against gigantic uninterrupted chunks blowing GPU memory
 
 _LOCK = threading.Lock()
+_INFER_LOCK = threading.Lock()
 _ALIGN_STATE: Dict[str, Any] = {
     "loaded": False,
     "model_id": DEFAULT_ALIGN_MODEL_ID,
@@ -377,10 +378,11 @@ def align_words_on_audio(
         wav = wav.mean(axis=1)
 
     inputs = processor(wav, sampling_rate=sr, return_tensors="pt", padding=False)
-    input_values = inputs.input_values.to(device)
-    with torch.no_grad():
-        logits = model(input_values).logits  # (1, T, V)
-        log_probs = torch.log_softmax(logits[0], dim=-1).cpu().numpy()
+    with _INFER_LOCK:
+        input_values = inputs.input_values.to(device)
+        with torch.no_grad():
+            logits = model(input_values).logits  # (1, T, V)
+            log_probs = torch.log_softmax(logits[0], dim=-1).cpu().numpy()
 
     num_frames = log_probs.shape[0]
     if num_frames < len(tokens) + 1:

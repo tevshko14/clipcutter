@@ -1,0 +1,88 @@
+import React from 'react';
+import { useVideoConfig } from 'remotion';
+import { MotionStyleConfig, MotionThemeProvider, resolveMotionTheme, SceneTransition } from './theme';
+import {
+  ShortBarsCompareTemplate,
+  ShortCaptionsLayerTemplate,
+  ShortChecklistSaveTemplate,
+  ShortExhibitFrameTemplate,
+  ShortHookBannerTemplate,
+  ShortQuoteCardTemplate,
+  ShortStatPunchTemplate,
+  ShortStockTraceTemplate,
+  ShortVideoFrameTemplate,
+} from './short_templates';
+
+export interface ShortClipInputProps {
+  template: string;
+  durationSec?: number;
+  transparent?: boolean;
+  canvasWidth?: number;
+  canvasHeight?: number;
+  props: Record<string, any>;
+  style?: Partial<MotionStyleConfig> | null;
+}
+
+export const DynamicShortClip: React.FC<ShortClipInputProps> = ({
+  template,
+  transparent = false,
+  props = {},
+  style,
+}) => {
+  const { width, height } = useVideoConfig();
+  const resolvedTheme = resolveMotionTheme(style);
+  const isOverlay =
+    transparent ||
+    template === 'short_hook_banner' ||
+    template === 'short_video_frame' ||
+    template === 'short_captions_layer';
+
+  let body: React.ReactNode = null;
+  switch (template) {
+    case 'short_hook_banner':
+      body = <ShortHookBannerTemplate props={props} />;
+      break;
+    case 'short_stock_trace':
+      body = <ShortStockTraceTemplate props={props} />;
+      break;
+    case 'short_stat_punch':
+      body = <ShortStatPunchTemplate props={props} />;
+      break;
+    case 'short_bars_compare':
+      body = <ShortBarsCompareTemplate props={props} />;
+      break;
+    case 'short_exhibit_frame':
+      body = <ShortExhibitFrameTemplate props={props} />;
+      break;
+    case 'short_quote_card':
+      body = <ShortQuoteCardTemplate props={props} />;
+      break;
+    case 'short_video_frame':
+      body = <ShortVideoFrameTemplate props={props} />;
+      break;
+    case 'short_captions_layer':
+      body = <ShortCaptionsLayerTemplate props={props} />;
+      break;
+    case 'short_checklist_save':
+      body = <ShortChecklistSaveTemplate props={props} />;
+      break;
+    default:
+      body = <ShortStatPunchTemplate props={props} />;
+  }
+
+  return (
+    <MotionThemeProvider style={style}>
+      <div
+        style={{
+          position: 'relative',
+          width,
+          height,
+          background: isOverlay ? 'transparent' : resolvedTheme.bgNavy,
+          overflow: 'hidden',
+        }}
+      >
+        {isOverlay ? body : <SceneTransition transparent={false}>{body}</SceneTransition>}
+      </div>
+    </MotionThemeProvider>
+  );
+};

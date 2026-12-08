@@ -1101,9 +1101,9 @@ def _call_agy_json(prompt: str, schema: Dict[str, Any], agy_bin: str) -> Tuple[D
                 inner = _extract_json_obj(parsed["result"])
                 if inner:
                     return inner, "Antigravity (Neon CLI)"
-            if "titles" in parsed or "winners" in parsed:
+            if any(k in parsed for k in ("titles", "winners", "shorts", "beats", "cues", "ok")):
                 return parsed, "Antigravity (Neon CLI)"
-        raise RuntimeError("Antigravity CLI did not return valid title JSON")
+        raise RuntimeError("Antigravity CLI did not return valid JSON")
     finally:
         try:
             os.unlink(schema_path)
@@ -1154,10 +1154,10 @@ def _call_claude_cli_json(prompt: str, schema: Dict[str, Any], claude_bin: str) 
             cwd=tempfile.gettempdir(),
             capture_output=True,
             text=True,
-            timeout=90,
+            timeout=50,
         )
     except subprocess.TimeoutExpired:
-        raise RuntimeError("Claude CLI timed out after 90s")
+        raise RuntimeError("Claude CLI timed out after 50s")
     raw = (res.stdout or "").strip()
     outer = _extract_json_obj(raw)
     if outer and outer.get("is_error"):
@@ -1177,7 +1177,7 @@ def _call_claude_cli_json(prompt: str, schema: Dict[str, Any], claude_bin: str) 
             inner = _extract_json_obj(outer["result"])
             if inner:
                 return inner, "Claude (Paid Sub CLI)"
-        if "titles" in outer or "winners" in outer or "ok" in outer:
+        if any(k in outer for k in ("titles", "winners", "shorts", "beats", "cues", "ok")):
             return outer, "Claude (Paid Sub CLI)"
     raise RuntimeError("Claude CLI did not return valid JSON")
 
@@ -1663,4 +1663,397 @@ STRICT RULES:
         "synthesized_by": model_lbl,
         "verdict_summary": str(data.get("verdict_summary") or "").strip(),
         "winners": winners,
+    }
+
+
+# ---------- 3-Platform Vertical Shorts Packaging Engine (YT Shorts + IG Reels + TikTok) ----------
+
+_PART_SERIAL_RE = re.compile(r"\b(?:part|pt\.?)\s*\d+\b", re.I)
+_EMOJI_RE = re.compile(
+    "[\U0001F300-\U0001FAFF\u2600-\u27BF\u2300-\u23FF]+",
+    flags=re.UNICODE,
+)
+_WHY_OPENER_RE = re.compile(r"^\s*why\b", re.I)
+
+SHORTS_PACKAGING_SCHEMA: Dict[str, Any] = {
+    "type": "object",
+    "properties": {
+        "youtube_shorts": {
+            "type": "object",
+            "properties": {
+                "titles": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "title": {"type": "string"},
+                            "angle": {"type": "string"},
+                            "why_it_works": {"type": "string"},
+                        },
+                        "required": ["title"],
+                    },
+                },
+                "description": {"type": "string"},
+                "pinned_comment": {"type": "string"},
+                "tags": {"type": "array", "items": {"type": "string"}},
+            },
+            "required": ["titles", "description", "pinned_comment", "tags"],
+        },
+        "instagram_reels": {
+            "type": "object",
+            "properties": {
+                "caption": {"type": "string"},
+                "hashtags": {"type": "array", "items": {"type": "string"}},
+                "cover_headline": {"type": "string"},
+            },
+            "required": ["caption", "hashtags", "cover_headline"],
+        },
+        "tiktok": {
+            "type": "object",
+            "properties": {
+                "caption": {"type": "string"},
+                "hashtags": {"type": "array", "items": {"type": "string"}},
+                "cover_headline": {"type": "string"},
+                "search_keywords": {"type": "array", "items": {"type": "string"}},
+            },
+            "required": ["caption", "hashtags", "cover_headline", "search_keywords"],
+        },
+        "cover_brief": {
+            "type": "object",
+            "properties": {
+                "kicker": {"type": "string"},
+                "headline": {"type": "string"},
+                "stat_badge": {"type": "string"},
+                "sentiment": {"type": "string"},
+                "recommended_palette": {"type": "string"},
+            },
+            "required": ["kicker", "headline", "sentiment"],
+        },
+    },
+    "required": ["youtube_shorts", "instagram_reels", "tiktok", "cover_brief"],
+}
+
+
+def score_short_title(title: str, ticker: str = "") -> Dict[str, Any]:
+    """Score a YouTube Shorts title 0-100 against Tevis's 136-Short historical performance findings."""
+    t = (title or "").strip()
+    tk = (ticker or "").strip().upper()
+    score = 68
+    checks: List[Dict[str, Any]] = []
+
+    n_chars = len(t)
+    if 24 <= n_chars <= 56:
+        score += 10
+        checks.append({"rule": "Mobile length (24-56 chars)", "ok": True, "delta": 10})
+    elif n_chars <= 68:
+        score += 3
+        checks.append({"rule": f"Acceptable length ({n_chars} chars)", "ok": True, "delta": 3})
+    else:
+        score -= 12
+        checks.append({"rule": f"Too long for Shorts feed ({n_chars} chars)", "ok": False, "delta": -12})
+
+    # Penalize historical Shorts slump patterns (Aug-Sep 2026 audit)
+    if _PART_SERIAL_RE.search(t):
+        score -= 25
+        checks.append({"rule": "Avoid 'Part 1/2/3' serials (killed reach)", "ok": False, "delta": -25})
+    if _EMOJI_RE.search(t):
+        score -= 15
+        checks.append({"rule": "Strip emojis from Shorts title", "ok": False, "delta": -15})
+    if _WHY_OPENER_RE.search(t):
+        score -= 10
+        checks.append({"rule": "Avoid passive 'Why...' opener", "ok": False, "delta": -10})
+    if _PASSIVE_QUESTION_RE.search(t):
+        score -= 14
+        checks.append({"rule": "Avoid 'Should you buy?' passive question", "ok": False, "delta": -14})
+    if _CHEERLEADING_RE.search(t):
+        score -= 15
+        checks.append({"rule": "Zero hype / cheerleading", "ok": False, "delta": -15})
+
+    # Reward winning Shorts mechanisms (personal stakes, numbers, tension, CEO/insider quotes)
+    if re.search(r"(?:\$\d|\d+%|\b\d+[BMK]\b)", t):
+        score += 9
+        checks.append({"rule": "Concrete number/catalyst anchor", "ok": True, "delta": 9})
+    if _SKIN_RE.search(t):
+        score += 8
+        checks.append({"rule": "Personal capital / skin in the game", "ok": True, "delta": 8})
+    if _TENSION_RE.search(t) or _EXCLUSIVE_RE.search(t) or _URGENCY_RE.search(t):
+        score += 7
+        checks.append({"rule": "Clear tension / hook stakes", "ok": True, "delta": 7})
+
+    if tk and tk in (TIER1_CORE | TIER2_VALIDATION):
+        if _title_mentions_ticker(t, tk):
+            score += 6
+            checks.append({"rule": f"Tier 1/2 anchor ({tk}) named", "ok": True, "delta": 6})
+        else:
+            score -= 5
+            checks.append({"rule": f"Missing core ticker anchor ({tk})", "ok": False, "delta": -5})
+
+    final_score = max(0, min(100, int(round(score))))
+    grade = "A+" if final_score >= 90 else ("A" if final_score >= 82 else ("B" if final_score >= 72 else "C"))
+    return {
+        "score": final_score,
+        "grade": grade,
+        "chars": n_chars,
+        "checks": checks,
+    }
+
+
+def _clean_hashtag(tag: str) -> str:
+    s = re.sub(r"[^A-Za-z0-9]", "", str(tag or "").strip().lstrip("#"))
+    return f"#{s}" if s else ""
+
+
+def _extract_key_stat(text: str) -> str:
+    m = re.search(r"(?:[+\-]?\$\d[\d,.]*\s*(?:billion|million|[BMK])?|[+\-]?\d+(?:\.\d+)?%)", text or "", re.I)
+    if not m:
+        return ""
+    raw = m.group(0).strip()
+    raw = re.sub(r"\s+billion\b", "B", raw, flags=re.I)
+    raw = re.sub(r"\s+million\b", "M", raw, flags=re.I)
+    return raw[:14].upper()
+
+
+def _heuristic_shorts_packaging(
+    transcript: str,
+    ticker: str = "",
+    topic: str = "",
+    hook_line: str = "",
+    banner: Optional[Dict[str, Any]] = None,
+    long_form_url: str = "",
+) -> Dict[str, Any]:
+    """Deterministic zero-latency 3-platform packaging pack when offline or use_llm=False."""
+    tk = (ticker or "").strip().upper()
+    ban = banner or {}
+    lead_stat = str(ban.get("badge") or _extract_key_stat(hook_line + " " + transcript) or "").strip()
+    clean_topic = re.sub(r"\s+", " ", (topic or ban.get("headline") or f"{tk} Breakdown").strip())
+    first_sent = re.split(r"(?<=[.!?])\s+", (hook_line or transcript or clean_topic).strip())[0][:130]
+
+    tk_label = f"${tk}" if tk else "This Stock"
+    tk_plain = tk or "Markets"
+    stat_frag = f" ({lead_stat})" if lead_stat else ""
+
+    raw_titles = [
+        {
+            "title": f"{tk_plain}: The Number Wall Street Missed{stat_frag}"[:58],
+            "angle": "data_mismatch",
+            "why_it_works": "Declarative curiosity gap anchored on a specific financial catalyst.",
+        },
+        {
+            "title": f"What Everyone Gets Wrong About {tk_plain} Stock"[:58],
+            "angle": "contrarian_thesis",
+            "why_it_works": "Contrarian tension frame without passive question phrasing.",
+        },
+        {
+            "title": f"{tk_plain} Breakdown: {lead_stat or 'The Real Catalyst'} Explained"[:58],
+            "angle": "direct_proof",
+            "why_it_works": "Crisp mobile length with direct proof framing.",
+        },
+    ]
+
+    cover_words = (str(ban.get("headline") or "").strip() or (f"{tk_plain} MISPRICED" if tk else "WALL ST MISSED IT")).upper()
+    cover_words = " ".join(cover_words.split()[:4])
+
+    tk_tag = _clean_hashtag(tk) if tk else ""
+    yt_tags = [t for t in [tk, f"{tk} stock" if tk else "", "stock market", "investing", "fundamentals of investing", "stocks to buy", "earnings"] if t]
+    yt_hash = " ".join([h for h in [tk_tag, "#Stocks", "#Investing", "#Shorts"] if h])
+    lf_line = f"\n\nFull deep dive: {long_form_url}" if long_form_url else ""
+
+    ig_tags = [h for h in [tk_tag, "#investing", "#stockmarket", "#finance", "#stocks", "#wealthbuilding", "#fundamentalanalysis"] if h]
+    tt_tags = [h for h in [tk_tag, "#stockmarket", "#investing", "#stocks", "#financetok"] if h]
+
+    sentiment = str(ban.get("sentiment") or "neutral").lower()
+    if sentiment not in ("bull", "bear", "neutral"):
+        sentiment = "bull" if any(w in (transcript or "").lower() for w in ("surged", "growth", "upside", "beat", "bought")) else (
+            "bear" if any(w in (transcript or "").lower() for w in ("crash", "risk", "warning", "debt", "drop")) else "neutral"
+        )
+    rec_pal = "sofi_teal" if tk == "SOFI" else ("bullish_emerald" if sentiment == "bull" else ("crash_crimson" if sentiment == "bear" else "royal_navy_gold"))
+
+    return {
+        "youtube_shorts": {
+            "titles": raw_titles,
+            "description": (
+                f"{first_sent}\n\n"
+                f"Follow @FunOfInvesting for institutional-grade fundamental stock research.{lf_line}\n\n"
+                f"{yt_hash}"
+            ),
+            "pinned_comment": (
+                f"Are you holding {tk_label} at these levels or waiting for a pullback? "
+                f"Drop your thesis below — full breakdown is on the channel."
+            ),
+            "tags": yt_tags,
+        },
+        "instagram_reels": {
+            "caption": (
+                f"{first_sent}\n\n"
+                f"Key takeaway:\n"
+                f"• Market narrative vs. actual fundamentals on {tk_label}\n"
+                f"• Watch the margin & cash-flow trajectory, not just headlines\n\n"
+                f"Save this for your {tk_plain} watchlist and comment your take below.\n\n"
+                f"{' '.join(ig_tags)}"
+            ),
+            "hashtags": ig_tags,
+            "cover_headline": cover_words,
+        },
+        "tiktok": {
+            "caption": f"{first_sent[:160]} {' '.join(tt_tags)}".strip(),
+            "hashtags": tt_tags,
+            "cover_headline": cover_words,
+            "search_keywords": [k for k in [f"{tk.lower()} stock" if tk else "stock market news", f"{tk.lower()} stock analysis" if tk else "investing tips", "fundamental investing", "stocks to watch"] if k],
+        },
+        "cover_brief": {
+            "kicker": str(ban.get("kicker") or (f"{tk_plain} BREAKDOWN" if tk else "MARKET SIGNAL")).upper()[:28],
+            "headline": cover_words,
+            "stat_badge": lead_stat[:14],
+            "sentiment": sentiment,
+            "recommended_palette": rec_pal,
+        },
+    }
+
+
+def generate_shorts_packaging_pack(
+    transcript: str,
+    ticker: str = "",
+    topic: str = "",
+    hook_line: str = "",
+    banner: Optional[Dict[str, Any]] = None,
+    long_form_url: str = "",
+    use_llm: bool = True,
+) -> Dict[str, Any]:
+    """Generate a complete 3-platform Shorts Packaging Pack (YT Shorts, IG Reels, TikTok + 9:16 Cover brief)."""
+    tk = (ticker or "").strip().upper()
+    ti = classify_ticker_strategy(tk) if tk else {"ticker": "MARKET", "tier": "General", "headline_rule": "Lead with sharp stakes or personal conviction."}
+
+    prompt = f"""You are Tevis's Packaging Producer for "Fundamentals of Investing" (@FunOfInvesting).
+Create a 3-platform vertical video packaging pack (YouTube Shorts, Instagram Reels, TikTok) + 9:16 Cover brief.
+
+CLIP CONTEXT:
+- Ticker / Tier: {tk or 'General Markets'} ({ti.get('tier', '')})
+- Topic / Working Title: {topic or 'Vertical Short'}
+- Opening Spoken Hook: {hook_line or '(see transcript)'}
+- Spoken Transcript:
+{(transcript or '')[:2200]}
+{f'- Linked Full Deep-Dive Video URL: {long_form_url}' if long_form_url else ''}
+
+HISTORICAL SHORTS PLAYBOOK (from Tevis's 136-Short CSV audit):
+- WINNERS (5k-11k+ views): Personal capital moves ("I bought...", "$100K"), CEO quotes/catalysts, sharp numeric valuation mismatches on Tier 1/2 tickers.
+- LOSERS (NEVER DO): "Part 1 / Part 2 / Part 3" serial titles, emojis in YT Shorts titles, passive "Why..." or "Should You Buy?" openers, clickbait hype ("to the moon", "is back").
+- VOICE: Measured, analytical, plainspoken Wall Street fundamentals — zero bro-finance hype.
+
+DELIVERABLES (return ONLY strict JSON matching schema):
+1. `youtube_shorts`:
+   - `titles`: 3 punchy titles (24-56 chars each, NO emojis, NO Part 1/2/3, NO passive questions)
+   - `description`: 2-sentence hook + optional link + #Shorts + 2-3 topical hashtags
+   - `pinned_comment`: Smart investor debate prompt driving replies
+   - `tags`: 6-10 clean search tags
+2. `instagram_reels`:
+   - `caption`: 1-line hook above fold + 2-3 crisp bullet takeaways + save/comment CTA
+   - `hashtags`: 5-7 clean niche finance/ticker hashtags (NO #fyp/#viral spam)
+   - `cover_headline`: 2-4 ALL-CAPS punchy words that fit inside Instagram's 4:5 profile grid safe zone
+3. `tiktok`:
+   - `caption`: Search-optimized conversational caption (<220 chars) + 4-6 targeted hashtags
+   - `hashtags`: 4-6 targeted hashtags
+   - `cover_headline`: 2-4 ALL-CAPS words for TikTok profile cover
+   - `search_keywords`: 4-6 natural TikTok search queries viewers type for this topic
+4. `cover_brief`:
+   - `kicker`: Short 2-3 word uppercase label (e.g. "Q3 EARNINGS", "FEE SURGE")
+   - `headline`: 2-4 ALL-CAPS punchy words (never repeating the YT title verbatim)
+   - `stat_badge`: Short crisp metric pill if present in transcript (e.g. "+40% FEES", "$320M", or "")
+   - `sentiment`: "bull" | "bear" | "neutral"
+   - `recommended_palette`: "royal_navy_gold" | "micron_tech_blue" | "sofi_teal" | "bullish_emerald" | "crash_crimson" | "obsidian_minimal"
+"""
+
+    raw: Optional[Dict[str, Any]] = None
+    engine_used = "heuristic-offline"
+    if use_llm:
+        cfg = load_config()
+        keys = _get_provider_keys(cfg)
+        # Prioritize $0 paid-subscription CLIs (Claude CLI -> Codex CLI) before pay-per-token APIs
+        attempts = []
+        claude_bin = _find_cli_bin("claude", [cfg.get("claude_bin") or ""])
+        if claude_bin and _is_claude_cli_logged_in(claude_bin):
+            attempts.append(("claude_cli", lambda: _call_claude_cli_json(prompt, SHORTS_PACKAGING_SCHEMA, claude_bin)))
+        codex_bin = _find_cli_bin("codex", [cfg.get("codex_bin") or ""])
+        if codex_bin and _is_codex_cli_logged_in(codex_bin):
+            attempts.append(("codex_cli", lambda: _call_codex_cli_json(prompt, codex_bin)))
+        if keys.get("gemini"):
+            attempts.append(("gemini", lambda: _call_gemini_json(prompt, keys["gemini"], "gemini-3.5-flash")))
+        if keys.get("claude"):
+            attempts.append(("claude_api", lambda: _call_anthropic_api_json(prompt, keys["claude"])))
+        if keys.get("openai"):
+            attempts.append(("openai_api", lambda: _call_openai_api_json(prompt, keys["openai"])))
+        for name, fn in attempts:
+            try:
+                raw, engine_used = fn()
+                if isinstance(raw, dict) and raw.get("youtube_shorts"):
+                    break
+            except Exception as e:
+                log.warning("Shorts packaging provider %s skipped: %s", name, str(e)[:140])
+                raw = None
+
+    fallback = _heuristic_shorts_packaging(
+        transcript=transcript,
+        ticker=tk,
+        topic=topic,
+        hook_line=hook_line,
+        banner=banner,
+        long_form_url=long_form_url,
+    )
+    src = raw if isinstance(raw, dict) and raw.get("youtube_shorts") else fallback
+
+    # Normalize & score every YouTube Shorts title against the 136-Short Playbook
+    yt_raw = src.get("youtube_shorts") or fallback["youtube_shorts"]
+    scored_titles: List[Dict[str, Any]] = []
+    for item in (yt_raw.get("titles") or fallback["youtube_shorts"]["titles"])[:4]:
+        if isinstance(item, str):
+            t_str, angle, why = item.strip(), "direct", ""
+        elif isinstance(item, dict):
+            t_str = str(item.get("title") or "").strip().strip('"')
+            angle = str(item.get("angle") or "direct").strip()
+            why = str(item.get("why_it_works") or "").strip()
+        else:
+            continue
+        if not t_str:
+            continue
+        sc = score_short_title(t_str, ticker=tk)
+        scored_titles.append({"title": t_str, "angle": angle, "why_it_works": why, **sc})
+    scored_titles.sort(key=lambda x: x["score"], reverse=True)
+
+    ig_raw = src.get("instagram_reels") or fallback["instagram_reels"]
+    tt_raw = src.get("tiktok") or fallback["tiktok"]
+    cb_raw = src.get("cover_brief") or fallback["cover_brief"]
+
+    ig_tags = [_clean_hashtag(h) for h in (ig_raw.get("hashtags") or []) if _clean_hashtag(h)][:8]
+    tt_tags = [_clean_hashtag(h) for h in (tt_raw.get("hashtags") or []) if _clean_hashtag(h)][:7]
+    cb_hl = " ".join(str(cb_raw.get("headline") or ig_raw.get("cover_headline") or fallback["cover_brief"]["headline"]).upper().split()[:5])
+
+    return {
+        "ok": True,
+        "engine": engine_used,
+        "ticker": tk,
+        "generated_at": datetime.now().isoformat(timespec="seconds"),
+        "youtube_shorts": {
+            "titles": scored_titles,
+            "best_title": scored_titles[0]["title"] if scored_titles else "",
+            "description": str(yt_raw.get("description") or fallback["youtube_shorts"]["description"]).strip(),
+            "pinned_comment": str(yt_raw.get("pinned_comment") or fallback["youtube_shorts"]["pinned_comment"]).strip(),
+            "tags": [str(x).strip() for x in (yt_raw.get("tags") or fallback["youtube_shorts"]["tags"]) if str(x).strip()][:12],
+        },
+        "instagram_reels": {
+            "caption": str(ig_raw.get("caption") or fallback["instagram_reels"]["caption"]).strip(),
+            "hashtags": ig_tags or fallback["instagram_reels"]["hashtags"],
+            "cover_headline": " ".join(str(ig_raw.get("cover_headline") or cb_hl).upper().split()[:5]),
+        },
+        "tiktok": {
+            "caption": str(tt_raw.get("caption") or fallback["tiktok"]["caption"]).strip(),
+            "hashtags": tt_tags or fallback["tiktok"]["hashtags"],
+            "cover_headline": " ".join(str(tt_raw.get("cover_headline") or cb_hl).upper().split()[:5]),
+            "search_keywords": [str(x).strip() for x in (tt_raw.get("search_keywords") or fallback["tiktok"]["search_keywords"]) if str(x).strip()][:8],
+        },
+        "cover_brief": {
+            "kicker": str(cb_raw.get("kicker") or fallback["cover_brief"]["kicker"]).strip().upper()[:30],
+            "headline": cb_hl,
+            "stat_badge": str(cb_raw.get("stat_badge") or "").strip().upper()[:16],
+            "sentiment": str(cb_raw.get("sentiment") or fallback["cover_brief"]["sentiment"]).strip().lower(),
+            "recommended_palette": str(cb_raw.get("recommended_palette") or fallback["cover_brief"]["recommended_palette"]).strip().lower(),
+        },
     }

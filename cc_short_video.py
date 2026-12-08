@@ -1,0 +1,1642 @@
+"""ClipCutter Vertical Shorts Video Engine (9:16 Compositor, AI Virtual Green Screen, Remotion & External Video Inserts).
+
+100% local, $0/video engine powering both Native Recorded Companion Shorts and Repurposed Shorts:
+  1. AI Virtual Green Screen (`rvm_mobilenetv3_fp32.onnx` recurrent portrait matting on onnxruntime,
+     with MediaPipe `ImageSegmenter` fallback) + instant Physical Chroma Key (`chromakey` + `despill`).
+  2. Native 1080x1920 Remotion motion graphics & WhisperX 20ms kinetic captions (`DynamicShortClip`).
+  3. 5 Vertical Format Templates:
+       - `presenter_cutout`  : Tevis keyed cleanly over full-bleed 9:16 slides, charts, or B-roll video
+       - `split_media_top`   : Top 1080x1080 external video / motion chart + Bottom 1080x840 face-tracked Tevis
+       - `full_bleed_cutaway`: Full-bleed 9:16 talking head bridged by full-screen motion / B-roll cutaways
+       - `dual_host_stack`   : Top/Bottom 2-host split-screen framed in Royal Navy for Bootleg Weekly streams
+       - `floating_card`     : Full-bleed Tevis + top-third transparent Remotion proof cards
+  4. External Video Insert support (`broll_muted`, `featured_clip`, `ducked`) for CEO clips, news, and B-roll.
+  5. Optional DeepFilterNet3 voice polish chain (`cc_audio_clean.polish_video_audio`).
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import math
+import os
+import shutil
+import subprocess
+import tempfile
+import threading
+import time
+import urllib.request
+from pathlib import Path
+from typing import Any, Callable, Dict, List, Optional, Tuple
+
+import numpy as np
+
+from cc_config import APP_DIR, load_config
+from cc_log import log
+
+# ---------- Verified Official Local Matting Model URLs ----------
+
+RVM_MODEL_URL = "https://github.com/PeterL1n/RobustVideoMatting/releases/download/v1.0.0/rvm_mobilenetv3_fp32.onnx"
+RVM_TORCHSCRIPT_URL = "https://github.com/PeterL1n/RobustVideoMatting/releases/download/v1.0.0/rvm_mobilenetv3_fp32.torchscript"
+RVM_MODEL_DIR = APP_DIR / "models" / "rvm"
+RVM_MODEL_PATH = RVM_MODEL_DIR / "rvm_mobilenetv3_fp32.onnx"
+RVM_TORCHSCRIPT_PATH = RVM_MODEL_DIR / "rvm_mobilenetv3_fp32.torchscript"
+
+MP_SEG_MODEL_URL = "https://storage.googleapis.com/mediapipe-models/image_segmenter/selfie_segmenter/float16/latest/selfie_segmenter.tflite"
+MP_SEG_MODEL_DIR = APP_DIR / "models" / "mediapipe"
+MP_SEG_MODEL_PATH = MP_SEG_MODEL_DIR / "selfie_segmenter.tflite"
+
+SHORT_W = 1080
+SHORT_H = 1920
+SHORT_FPS = 30
+
+VALID_SHORT_LAYOUTS = (
+    "presenter_cutout",
+    "split_media_top",
+    "full_bleed_cutaway",
+    "dual_host_stack",
+    "floating_card",
+)
+
+VALID_SHORT_TEMPLATES = {
+    "short_hook_banner",
+    "short_stock_trace",
+    "short_stat_punch",
+    "short_bars_compare",
+    "short_exhibit_frame",
+    "short_quote_card",
+    "short_checklist_save",
+    "short_video_frame",
+    "short_captions_layer",
+}
+
+OVERLAY_SHORT_TEMPLATES = {
+    "short_hook_banner",
+    "short_video_frame",
+    "short_captions_layer",
+}
+
+_RVM_LOCK = threading.Lock()
+_RVM_SESSION: Any = None
+_RVM_PROVIDER: str = ""
+_RVM_MPS_MODEL: Any = None
+_RVM_MPS_DEVICE: Any = None
+_FFMPEG_ENC_CACHE: Optional[set] = None
+
+
+def _get_ffmpeg_encoders() -> set:
+    global _FFMPEG_ENC_CACHE
+    if _FFMPEG_ENC_CACHE is not None:
+        return _FFMPEG_ENC_CACHE
+    encs: set = set()
+    try:
+        r = subprocess.run(["ffmpeg", "-hide_banner", "-encoders"], capture_output=True, text=True, timeout=5)
+        for ln in (r.stdout or "").splitlines():
+            parts = ln.split()
+            if len(parts) >= 2:
+                encs.add(parts[1])
+    except Exception:
+        pass
+    _FFMPEG_ENC_CACHE = encs
+    return encs
+
+
+def _h264_encode_args(bitrate: str = "14M", crf: str = "17") -> List[str]:
+    """Use Apple Silicon hardware h264_videotoolbox when available (~6-8x faster), else libx264."""
+    if os.environ.get("CC_DISABLE_VIDEOTOOLBOX") != "1" and "h264_videotoolbox" in _get_ffmpeg_encoders():
+        return [
+            "-c:v", "h264_videotoolbox",
+            "-profile:v", "high",
+            "-b:v", bitrate,
+            "-allow_sw", "1",
+            "-pix_fmt", "yuv420p",
+        ]
+    return ["-c:v", "libx264", "-preset", "fast", "-crf", crf, "-pix_fmt", "yuv420p"]
+
+
+def _prores_alpha_encode_args() -> List[str]:
+    """Use Apple Silicon hardware prores_videotoolbox 4444 alpha when available, else prores_ks."""
+    if os.environ.get("CC_DISABLE_VIDEOTOOLBOX") != "1" and "prores_videotoolbox" in _get_ffmpeg_encoders():
+        return ["-c:v", "prores_videotoolbox", "-profile:v", "4444", "-pix_fmt", "bgra"]
+    return ["-c:v", "prores_ks", "-profile:v", "4444", "-pix_fmt", "yuva444p10le", "-qscale:v", "9"]
+
+
+# ---------- Status & Lazy Model Downloaders ----------
+
+def get_short_video_status() -> Dict[str, Any]:
+    """Report readiness of local matting (RVM + MediaPipe), Remotion 9:16, and FFmpeg."""
+    ort_ok = False
+    ort_providers: List[str] = []
+    try:
+        import onnxruntime as ort  # type: ignore
+
+        ort_ok = True
+        ort_providers = list(ort.get_available_providers() or [])
+    except Exception:
+        pass
+
+    mp_seg_ok = False
+    try:
+        from mediapipe.tasks.python import vision  # type: ignore
+
+        mp_seg_ok = hasattr(vision, "ImageSegmenter")
+    except Exception:
+        pass
+
+    rvm_ready = (RVM_TORCHSCRIPT_PATH.is_file() and RVM_TORCHSCRIPT_PATH.stat().st_size > 5_000_000) or (
+        RVM_MODEL_PATH.is_file() and RVM_MODEL_PATH.stat().st_size > 5_000_000
+    )
+    mp_ready = MP_SEG_MODEL_PATH.is_file() and MP_SEG_MODEL_PATH.stat().st_size > 50_000
+    mps_ok = False
+    try:
+        import torch  # type: ignore
+
+        mps_ok = bool(torch.backends.mps.is_available())
+    except Exception:
+        pass
+    encs = _get_ffmpeg_encoders()
+
+    import cc_motion as mot
+
+    engine_dir = mot.find_motion_engine_dir()
+    short_tpl_ok = bool(engine_dir and (engine_dir / "src" / "DynamicShortClip.tsx").is_file())
+
+    return {
+        "available": bool(shutil.which("ffmpeg") and short_tpl_ok),
+        "ffmpeg_available": bool(shutil.which("ffmpeg")),
+        "videotoolbox_available": "h264_videotoolbox" in encs,
+        "remotion_shorts_ready": short_tpl_ok,
+        "rvm_mps_available": mps_ok,
+        "rvm_onnx_available": ort_ok,
+        "rvm_weights_ready": rvm_ready,
+        "rvm_providers": (["PyTorch-MPS"] if mps_ok else []) + ort_providers,
+        "mediapipe_segmenter_available": mp_seg_ok,
+        "mediapipe_weights_ready": mp_ready,
+        "layouts": list(VALID_SHORT_LAYOUTS),
+        "templates": sorted(VALID_SHORT_TEMPLATES),
+    }
+
+
+def _ensure_rvm_torchscript_model() -> Path:
+    if RVM_TORCHSCRIPT_PATH.is_file() and RVM_TORCHSCRIPT_PATH.stat().st_size > 5_000_000:
+        return RVM_TORCHSCRIPT_PATH
+    RVM_MODEL_DIR.mkdir(parents=True, exist_ok=True)
+    tmp = RVM_TORCHSCRIPT_PATH.with_suffix(".torchscript.tmp")
+    log.info("Shorts Matting: downloading rvm_mobilenetv3_fp32.torchscript (~15 MB) for M4 Max MPS GPU...")
+    urllib.request.urlretrieve(RVM_TORCHSCRIPT_URL, str(tmp))
+    tmp.replace(RVM_TORCHSCRIPT_PATH)
+    return RVM_TORCHSCRIPT_PATH
+
+
+def _get_rvm_mps_model():
+    """Load RobustVideoMatting MobileNetV3 (fp32) on Apple Silicon PyTorch MPS GPU (~100+ fps)."""
+    global _RVM_MPS_MODEL, _RVM_MPS_DEVICE
+    with _RVM_LOCK:
+        if _RVM_MPS_MODEL is not None:
+            return _RVM_MPS_MODEL, _RVM_MPS_DEVICE
+        import torch  # type: ignore
+
+        if not torch.backends.mps.is_available():
+            raise RuntimeError("PyTorch MPS unavailable")
+        model_p = _ensure_rvm_torchscript_model()
+        dev = torch.device("mps")
+        model = torch.jit.load(str(model_p), map_location=dev).eval()
+        _RVM_MPS_MODEL = model
+        _RVM_MPS_DEVICE = dev
+        log.info("Shorts RVM matting ready (PyTorch MPS fp32 GPU)")
+        return _RVM_MPS_MODEL, _RVM_MPS_DEVICE
+
+
+def _ensure_rvm_model() -> Path:
+    if RVM_MODEL_PATH.is_file() and RVM_MODEL_PATH.stat().st_size > 5_000_000:
+        return RVM_MODEL_PATH
+    RVM_MODEL_DIR.mkdir(parents=True, exist_ok=True)
+    tmp = RVM_MODEL_PATH.with_suffix(".onnx.tmp")
+    log.info("Shorts Matting: downloading rvm_mobilenetv3_fp32.onnx (~14 MB)...")
+    urllib.request.urlretrieve(RVM_MODEL_URL, str(tmp))
+    tmp.replace(RVM_MODEL_PATH)
+    return RVM_MODEL_PATH
+
+
+def _ensure_mp_segmenter_model() -> Path:
+    if MP_SEG_MODEL_PATH.is_file() and MP_SEG_MODEL_PATH.stat().st_size > 50_000:
+        return MP_SEG_MODEL_PATH
+    MP_SEG_MODEL_DIR.mkdir(parents=True, exist_ok=True)
+    tmp = MP_SEG_MODEL_PATH.with_suffix(".tflite.tmp")
+    log.info("Shorts Matting: downloading MediaPipe selfie_segmenter.tflite...")
+    urllib.request.urlretrieve(MP_SEG_MODEL_URL, str(tmp))
+    tmp.replace(MP_SEG_MODEL_PATH)
+    return MP_SEG_MODEL_PATH
+
+
+def _get_rvm_session():
+    global _RVM_SESSION, _RVM_PROVIDER
+    with _RVM_LOCK:
+        if _RVM_SESSION is not None:
+            return _RVM_SESSION, _RVM_PROVIDER
+        import onnxruntime as ort  # type: ignore
+
+        model_p = _ensure_rvm_model()
+        opts = ort.SessionOptions()
+        opts.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
+        opts.intra_op_num_threads = min(8, max(2, (os.cpu_count() or 8) // 2))
+
+        avail = list(ort.get_available_providers() or [])
+        # CPUExecutionProvider on M4 Max ARM64 NEON is deterministic & ultra-fast for recurrent RVM;
+        # CoreMLExecutionProvider can fall back on dynamic recurrent shapes, so prefer CPU with all NEON threads.
+        providers = ["CPUExecutionProvider"]
+        if "CoreMLExecutionProvider" in avail and os.environ.get("CC_RVM_COREML") == "1":
+            providers = ["CoreMLExecutionProvider", "CPUExecutionProvider"]
+
+        sess = ort.InferenceSession(str(model_p), sess_options=opts, providers=providers)
+        _RVM_SESSION = sess
+        _RVM_PROVIDER = (sess.get_providers() or ["CPUExecutionProvider"])[0]
+        log.info("Shorts RVM matting ready (%s)", _RVM_PROVIDER)
+        return _RVM_SESSION, _RVM_PROVIDER
+
+
+# ---------- Video Probing & Segment Stitching ----------
+
+def _probe_media(path: str | Path) -> Dict[str, Any]:
+    cmd = [
+        "ffprobe", "-v", "quiet", "-print_format", "json",
+        "-show_format", "-show_streams", str(path),
+    ]
+    res = subprocess.run(cmd, capture_output=True, text=True)
+    if res.returncode != 0:
+        raise RuntimeError(f"ffprobe failed on {path}: {(res.stderr or '')[:200]}")
+    data = json.loads(res.stdout or "{}")
+    v = next((s for s in (data.get("streams") or []) if s.get("codec_type") == "video"), None)
+    a = next((s for s in (data.get("streams") or []) if s.get("codec_type") == "audio"), None)
+    dur = float((data.get("format") or {}).get("duration") or 0.0)
+    fps = 30.0
+    if v and v.get("r_frame_rate") and "/" in str(v["r_frame_rate"]):
+        try:
+            n, d = map(int, str(v["r_frame_rate"]).split("/"))
+            if d > 0:
+                fps = n / d
+        except Exception:
+            pass
+    return {
+        "duration": dur,
+        "width": int(v.get("width", 1920)) if v else 1920,
+        "height": int(v.get("height", 1080)) if v else 1080,
+        "fps": fps,
+        "has_audio": a is not None,
+    }
+
+
+def _extract_stitched_source(
+    source_video: str | Path,
+    segments: Optional[List[Dict[str, float]]],
+    out_mp4: Path,
+    fps: int = SHORT_FPS,
+    clean_voice: bool = False,
+) -> Tuple[Path, float, Dict[str, Any]]:
+    """Trim and/or stitch one or more [start, end] segments into a clean 30fps CFR source MP4."""
+    src_p = Path(source_video)
+    if not src_p.is_file():
+        raise FileNotFoundError(f"Source video not found: {src_p}")
+    info = _probe_media(src_p)
+    src_dur = float(info["duration"] or 0.0)
+
+    segs = []
+    for s in (segments or []):
+        t0 = max(0.0, float(s.get("start", 0.0)))
+        t1 = min(src_dur, float(s.get("end", src_dur))) if src_dur > 0 else float(s.get("end", 0.0))
+        if t1 > t0 + 0.15:
+            segs.append((t0, t1))
+    if not segs:
+        segs = [(0.0, min(src_dur, 60.0) if src_dur > 0 else 30.0)]
+
+    out_mp4.parent.mkdir(parents=True, exist_ok=True)
+    # Smart stage cache: reuse already-stitched CFR source when source file, segments & clean_voice match!
+    try:
+        st_stat = src_p.stat()
+        key_blob = json.dumps(
+            {
+                "src": str(src_p.resolve()),
+                "sz": st_stat.st_size,
+                "mt": int(st_stat.st_mtime),
+                "segs": [[round(a, 3), round(b, 3)] for a, b in segs],
+                "fps": fps,
+                "clean": bool(clean_voice),
+            },
+            sort_keys=True,
+        )
+        stitch_sig = hashlib.md5(key_blob.encode("utf-8")).hexdigest()[:12]
+        cached_mp4 = out_mp4.parent / f"stitched_{stitch_sig}.mp4"
+        if cached_mp4.is_file() and cached_mp4.stat().st_size > 10_000:
+            c_info = _probe_media(cached_mp4)
+            if float(c_info.get("duration") or 0) > 0.2:
+                return cached_mp4, float(c_info["duration"]), c_info
+        target_mp4 = cached_mp4
+    except Exception:
+        target_mp4 = out_mp4
+
+    v_enc = _h264_encode_args(bitrate="14M", crf="16")
+    if len(segs) == 1:
+        t0, t1 = segs[0]
+        dur = t1 - t0
+        cmd = [
+            "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
+            "-ss", f"{t0:.3f}", "-t", f"{dur:.3f}", "-i", str(src_p),
+            "-r", str(fps), *v_enc,
+            "-c:a", "aac", "-b:a", "256k", "-ar", "48000", "-ac", "2",
+            "-movflags", "+faststart",
+            str(target_mp4),
+        ]
+    else:
+        f_parts = []
+        concat_in = []
+        for idx, (t0, t1) in enumerate(segs):
+            seg_d = max(0.05, t1 - t0)
+            fade_d = min(0.015, seg_d * 0.25)
+            fade_out_st = max(0.0, seg_d - fade_d)
+            f_parts.append(f"[0:v]trim=start={t0:.3f}:end={t1:.3f},setpts=PTS-STARTPTS,fps={fps}[v{idx}]")
+            # Smooth 15ms audio micro-ramps eliminate clicks/pops across tightened pause & filler cuts
+            f_parts.append(
+                f"[0:a]atrim=start={t0:.3f}:end={t1:.3f},asetpts=PTS-STARTPTS,"
+                f"afade=t=in:st=0:d={fade_d:.3f},afade=t=out:st={fade_out_st:.3f}:d={fade_d:.3f}[a{idx}]"
+            )
+            concat_in.append(f"[v{idx}][a{idx}]")
+        f_parts.append(f"{''.join(concat_in)}concat=n={len(segs)}:v=1:a=1[vout][aout]")
+        cmd = [
+            "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
+            "-i", str(src_p),
+            "-filter_complex", ";".join(f_parts),
+            "-map", "[vout]", "-map", "[aout]",
+            *v_enc,
+            "-c:a", "aac", "-b:a", "256k", "-ar", "48000", "-ac", "2",
+            "-movflags", "+faststart",
+            str(target_mp4),
+        ]
+    res = subprocess.run(cmd, capture_output=True, text=True)
+    if res.returncode != 0 or not target_mp4.is_file():
+        raise RuntimeError(f"Segment stitch failed: {(res.stderr or '')[:260]}")
+
+    if clean_voice:
+        try:
+            import cc_audio_clean as aclean
+
+            if aclean.get_audio_clean_status().get("available"):
+                cleaned = target_mp4.with_name(f"{target_mp4.stem}_clean.mp4")
+                aclean.polish_video_audio(target_mp4, cleaned, atten_lim_db=35.0, post_filter=True)
+                if cleaned.is_file():
+                    os.replace(cleaned, target_mp4)
+        except Exception as e:
+            log.warning("Shorts DeepFilterNet3 voice polish skipped: %s", e)
+
+    out_info = _probe_media(target_mp4)
+    return target_mp4, float(out_info["duration"]), out_info
+
+
+# ---------- Auto Transcription + WhisperX 20ms Word Alignment ----------
+
+def align_short_transcript(
+    video_path: str | Path,
+    work_dir: Path,
+    initial_prompt: str = "",
+    fast_mine: bool = False,
+) -> Tuple[List[Dict[str, Any]], str]:
+    """Transcribe a Short source clip with word timestamps.
+
+    When `fast_mine=True` (used for 5-min Livestream Clip mining), runs a single-pass
+    Apple Silicon GPU `mlx-whisper` (small) transcription (~5-10s instead of ~2m chunked
+    + full-clip wav2vec2 alignment). Final 45s Short renders still use 20ms precision.
+    """
+    import cc_align as aligner
+    import cc_roughcut as rc
+
+    wav_path = str(work_dir / "short_16k.wav")
+    rc.extract_audio_16k(str(video_path), wav_path)
+
+    if fast_mine:
+        try:
+            import mlx_whisper as _mlx  # type: ignore
+
+            repo = rc.MLX_MODEL_REPOS.get("small", "mlx-community/whisper-small-mlx")
+            with rc._TRANSCRIBE_LOCK:
+                res = _mlx.transcribe(
+                    wav_path,
+                    path_or_hf_repo=repo,
+                    language="en",
+                    word_timestamps=True,
+                    condition_on_previous_text=False,
+                    initial_prompt=initial_prompt or None,
+                    verbose=False,
+                )
+            words: List[Dict[str, Any]] = []
+            for seg in (res.get("segments") or []):
+                for w in (seg.get("words") or []):
+                    txt = (w.get("word") or "").strip()
+                    if not txt:
+                        continue
+                    ws = float(w.get("start", 0.0))
+                    we = float(w.get("end", ws + 0.12))
+                    words.append({
+                        "word": txt,
+                        "start": round(ws, 3),
+                        "end": round(max(ws + 0.04, we), 3),
+                    })
+            if words:
+                return words, "mlx-whisper (small-fast)"
+        except Exception as e:
+            log.info("Fast single-pass mlx-whisper fell back to standard aligner: %s", e)
+
+    audio_info = rc.load_audio_and_energy(wav_path)
+    chunks = rc.segment_utterances(audio_info)
+    if not chunks:
+        return [], ""
+
+    cfg = load_config()
+    model_size = "small" if fast_mine else (cfg.get("whisper_model", "small") or "small")
+    chunks, backend = rc.transcribe_chunks(
+        audio_info,
+        chunks,
+        model_size=model_size,
+        initial_prompt=initial_prompt,
+    )
+    if not fast_mine:
+        try:
+            chunks, _stats = aligner.align_chunks(audio_info, chunks)
+            backend = f"{backend} + wav2vec2-20ms"
+        except Exception as e:
+            log.warning("Short WhisperX CTC align skipped (%s); keeping Whisper words", e)
+
+    words = []
+    for c in chunks:
+        for w in (c.get("words") or []):
+            txt = (w.get("word") or "").strip()
+            if txt:
+                words.append({
+                    "word": txt,
+                    "start": round(float(w.get("start", 0.0)), 3),
+                    "end": round(float(w.get("end", w.get("start", 0.0) + 0.12)), 3),
+                })
+    return words, backend
+
+
+# ---------- AI Virtual Green Screen (RVM + MediaPipe Fallback) & Physical Chroma Key ----------
+
+def _compute_presenter_bust_crop(
+    src_w: int,
+    src_h: int,
+    face_probe: Dict[str, Any],
+    aspect_w_over_h: float = 0.92,
+) -> Tuple[int, int, int, int]:
+    """Compute a tight head-and-shoulders crop (x, y, cw, ch) anchored cleanly to the bottom of the frame."""
+    ch = src_h - (src_h % 2)
+    cw = int(round(ch * aspect_w_over_h))
+    cw = min(src_w - (src_w % 2), max(320, cw - (cw % 2)))
+    cx_norm = float(face_probe.get("cx", 0.5)) if face_probe.get("detected") else 0.5
+    x = int(round(cx_norm * src_w - cw * 0.5))
+    x = max(0, min(src_w - cw, x))
+    x -= x % 2
+    return x, 0, cw, ch
+
+
+def matte_presenter_video(
+    src_video: str | Path,
+    out_alpha_mov: str | Path,
+    matting_mode: str = "rvm",
+    target_h: int = 860,
+    chroma_color: str = "0x00b140",
+    chroma_similarity: float = 0.18,
+    chroma_blend: float = 0.08,
+    progress_cb: Optional[Callable[[float, str], None]] = None,
+) -> Dict[str, Any]:
+    """Generate a crisp transparent RGBA `.mov` of the presenter (AI Virtual Green Screen OR Physical Chroma Key).
+
+    - `matting_mode="rvm"` (default): Recurrent Robust Video Matting (`rvm_mobilenetv3_fp32.onnx`)
+      giving temporally smooth, flicker-free hair-strand alpha matting + foreground color decontamination
+      directly from Tevis's normal studio background (no physical green screen required).
+    - `matting_mode="mediapipe"`: Fast MediaPipe `ImageSegmenter` fallback with temporal EMA alpha smoothing.
+    - `matting_mode="chromakey"`: Instant FFmpeg `chromakey` + `despill` for physical green screen shoots.
+    """
+    import cc_face as face_tracker
+
+    t0 = time.time()
+    src_p = Path(src_video)
+    out_p = Path(out_alpha_mov)
+    out_p.parent.mkdir(parents=True, exist_ok=True)
+    if not src_p.is_file():
+        raise FileNotFoundError(f"Presenter video not found: {src_p}")
+
+    info = _probe_media(src_p)
+    src_w, src_h = int(info["width"]), int(info["height"])
+    fps = float(info["fps"] or SHORT_FPS)
+    face_probe = face_tracker.probe_video_speaker_face(src_p, num_samples=6)
+    cx, cy, cw, ch = _compute_presenter_bust_crop(src_w, src_h, face_probe, aspect_w_over_h=0.92)
+
+    out_h = max(360, int(target_h) - (int(target_h) % 2))
+    out_w = max(320, int(round(out_h * (cw / float(max(1, ch))))))
+    out_w -= out_w % 2
+
+    mode = (matting_mode or "rvm").strip().lower()
+
+    # Fast Path: Physical Green Screen Chroma Key (FFmpeg native)
+    if mode == "chromakey":
+        if progress_cb:
+            progress_cb(20.0, "Keying physical green screen (FFmpeg chromakey + despill)…")
+        vf = (
+            f"crop={cw}:{ch}:{cx}:{cy},"
+            f"scale={out_w}:{out_h}:flags=lanczos,"
+            f"format=rgba,"
+            f"chromakey=color={chroma_color}:similarity={chroma_similarity:.2f}:blend={chroma_blend:.2f},"
+            f"despill=type=green:mix=0.45:expand=0.05"
+        )
+        cmd = [
+            "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
+            "-i", str(src_p),
+            "-vf", vf,
+            *_prores_alpha_encode_args(),
+            "-an",
+            str(out_p),
+        ]
+        res = subprocess.run(cmd, capture_output=True, text=True)
+        if res.returncode != 0 or not out_p.is_file():
+            raise RuntimeError(f"Chroma key failed: {(res.stderr or '')[:240]}")
+        elapsed = time.time() - t0
+        return {
+            "ok": True,
+            "engine": "ffmpeg-chromakey",
+            "output_path": str(out_p),
+            "size": [out_w, out_h],
+            "elapsed_sec": round(elapsed, 2),
+        }
+
+    # AI Virtual Green Screen Path: PyTorch MPS GPU (~100fps) -> ONNX CPU -> MediaPipe fallback
+    import cv2  # type: ignore
+
+    use_rvm = mode == "rvm"
+    rvm_mps_model = None
+    rvm_mps_dev = None
+    rvm_sess = None
+    rvm_prov = ""
+    if use_rvm:
+        try:
+            rvm_mps_model, rvm_mps_dev = _get_rvm_mps_model()
+            rvm_prov = "PyTorch-MPS-fp32"
+        except Exception as e_mps:
+            log.info("RVM PyTorch MPS skipped (%s); trying ONNX Runtime", e_mps)
+            try:
+                rvm_sess, rvm_prov = _get_rvm_session()
+            except Exception as e:
+                log.warning("RVM unavailable (%s); falling back to MediaPipe ImageSegmenter", e)
+                use_rvm = False
+
+    mp_segmenter = None
+    if not use_rvm:
+        import mediapipe as mp  # type: ignore
+        from mediapipe.tasks import python as mp_py  # type: ignore
+        from mediapipe.tasks.python import vision  # type: ignore
+
+        seg_model = _ensure_mp_segmenter_model()
+        seg_opts = vision.ImageSegmenterOptions(
+            base_options=mp_py.BaseOptions(model_asset_path=str(seg_model)),
+            output_confidence_masks=True,
+            output_category_mask=False,
+        )
+        mp_segmenter = vision.ImageSegmenter.create_from_options(seg_opts)
+
+    cap = cv2.VideoCapture(str(src_p))
+    if not cap.isOpened():
+        raise RuntimeError(f"Could not open presenter video: {src_p}")
+
+    total_frames = max(1, int(cap.get(cv2.CAP_PROP_FRAME_COUNT) or round(info["duration"] * fps)))
+    fps_out = float(cap.get(cv2.CAP_PROP_FPS) or fps or SHORT_FPS)
+
+    # Stream raw RGBA frames directly into hardware ProRes 4444 alpha .mov (zero temp PNG disk bloat!)
+    enc_cmd = [
+        "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
+        "-f", "rawvideo", "-pix_fmt", "rgba",
+        "-s", f"{out_w}x{out_h}",
+        "-r", f"{fps_out:.4f}",
+        "-i", "pipe:0",
+        *_prores_alpha_encode_args(),
+        "-an",
+        str(out_p),
+    ]
+    enc = subprocess.Popen(enc_cmd, stdin=subprocess.PIPE, stderr=subprocess.PIPE)
+    assert enc.stdin is not None
+
+    # RVM recurrent states (initialized cleanly for frame 0)
+    r1 = np.zeros((1, 1, 1, 1), dtype=np.float32)
+    r2 = np.zeros((1, 1, 1, 1), dtype=np.float32)
+    r3 = np.zeros((1, 1, 1, 1), dtype=np.float32)
+    r4 = np.zeros((1, 1, 1, 1), dtype=np.float32)
+    ds_val = float(min(0.6, max(0.32, 340.0 / float(max(out_w, out_h)))))
+    ds_ratio = np.array([ds_val], dtype=np.float32)
+
+    prev_pha: Optional[np.ndarray] = None
+    # Soft side-border edge polish
+    side_fade = np.ones((out_h, out_w), dtype=np.float32)
+    edge_px = 14
+    ramp = np.linspace(0.0, 1.0, edge_px, dtype=np.float32)
+    side_fade[:, :edge_px] *= ramp[None, :]
+    side_fade[:, -edge_px:] *= ramp[::-1][None, :]
+
+    mps_rec: List[Any] = [None, None, None, None]
+    side_fade_t = None
+    torch_mod = None
+    if use_rvm and rvm_mps_model is not None:
+        import torch as _torch  # type: ignore
+
+        torch_mod = _torch
+        side_fade_t = _torch.from_numpy(side_fade).to(device=rvm_mps_dev, dtype=_torch.float32)
+
+    frames_written = 0
+    try:
+        while True:
+            ok, bgr = cap.read()
+            if not ok or bgr is None:
+                break
+
+            crop = bgr[cy : cy + ch, cx : cx + cw]
+            if crop.shape[1] != out_w or crop.shape[0] != out_h:
+                crop = cv2.resize(crop, (out_w, out_h), interpolation=cv2.INTER_AREA)
+            rgb = cv2.cvtColor(crop, cv2.COLOR_BGR2RGB)
+
+            if use_rvm and rvm_mps_model is not None and torch_mod is not None:
+                with torch_mod.no_grad():
+                    src_t = (
+                        torch_mod.from_numpy(rgb)
+                        .to(device=rvm_mps_dev, dtype=torch_mod.float32)
+                        .permute(2, 0, 1)
+                        .unsqueeze(0)
+                        .mul_(1.0 / 255.0)
+                    )
+                    fgr_t, pha_t, mps_rec[0], mps_rec[1], mps_rec[2], mps_rec[3] = rvm_mps_model(
+                        src_t, mps_rec[0], mps_rec[1], mps_rec[2], mps_rec[3], ds_val
+                    )
+                    pha_2d_t = pha_t[0, 0].clamp_(0.0, 1.0)
+                    pha_2d_t = torch_mod.where(pha_2d_t < 0.07, torch_mod.zeros_like(pha_2d_t), pha_2d_t)
+                    pha_2d_t = ((pha_2d_t - 0.05) / 0.90).clamp_(0.0, 1.0) * side_fade_t
+                    rgba_t = torch_mod.cat(
+                        [
+                            (fgr_t[0].permute(1, 2, 0).clamp_(0.0, 1.0) * 255.0),
+                            (pha_2d_t.unsqueeze(-1) * 255.0),
+                        ],
+                        dim=-1,
+                    ).to(torch_mod.uint8)
+                    rgba = rgba_t.cpu().numpy()
+            elif use_rvm and rvm_sess is not None:
+                src_in = (rgb.astype(np.float32) / 255.0).transpose(2, 0, 1)[None, ...]
+                fgr, pha, r1, r2, r3, r4 = rvm_sess.run(
+                    None,
+                    {
+                        "src": src_in,
+                        "r1i": r1,
+                        "r2i": r2,
+                        "r3i": r3,
+                        "r4i": r4,
+                        "downsample_ratio": ds_ratio,
+                    },
+                )
+                # RVM outputs clean background-decontaminated foreground (fgr) + continuous hair alpha (pha)
+                fgr_u8 = np.clip(fgr[0].transpose(1, 2, 0) * 255.0, 0, 255).astype(np.uint8)
+                pha_2d = np.clip(pha[0, 0], 0.0, 1.0)
+                # Gently suppress faint background haze (<0.08) while preserving soft hair wisps
+                pha_2d = np.where(pha_2d < 0.07, 0.0, pha_2d)
+                pha_2d = np.clip((pha_2d - 0.05) / 0.90, 0.0, 1.0) * side_fade
+                alpha_u8 = (pha_2d * 255.0).astype(np.uint8)
+                rgba = np.dstack([fgr_u8, alpha_u8])
+            else:
+                import mediapipe as mp  # type: ignore
+
+                mp_img = mp.Image(image_format=mp.ImageFormat.SRGB, data=np.ascontiguousarray(rgb))
+                seg_res = mp_segmenter.segment(mp_img)
+                conf = seg_res.confidence_masks[0].numpy_view()
+                if conf.shape[:2] != (out_h, out_w):
+                    conf = cv2.resize(conf, (out_w, out_h), interpolation=cv2.INTER_LINEAR)
+                pha_2d = np.clip(conf.astype(np.float32), 0.0, 1.0)
+                if prev_pha is not None:
+                    pha_2d = 0.68 * pha_2d + 0.32 * prev_pha
+                prev_pha = pha_2d
+                pha_2d = cv2.GaussianBlur(pha_2d, (5, 5), 0.9) * side_fade
+                alpha_u8 = (np.clip(pha_2d, 0.0, 1.0) * 255.0).astype(np.uint8)
+                rgba = np.dstack([rgb, alpha_u8])
+
+            enc.stdin.write(rgba.tobytes())
+            frames_written += 1
+
+            if progress_cb and (frames_written % 30 == 0 or frames_written == total_frames):
+                pct = min(98.0, 100.0 * frames_written / float(total_frames))
+                progress_cb(pct, f"Matting presenter ({frames_written}/{total_frames} frames)…")
+    finally:
+        cap.release()
+        try:
+            enc.stdin.close()
+        except Exception:
+            pass
+        if mp_segmenter is not None:
+            try:
+                mp_segmenter.close()
+            except Exception:
+                pass
+
+    err_bytes = enc.stderr.read() if enc.stderr else b""
+    rc_code = enc.wait()
+    if rc_code != 0 or not out_p.is_file():
+        raise RuntimeError(f"Alpha video encode failed: {err_bytes.decode('utf-8', errors='replace')[:260]}")
+
+    elapsed = time.time() - t0
+    eff_fps = frames_written / max(0.05, elapsed)
+    engine_lbl = f"rvm-mobilenetv3 ({rvm_prov})" if use_rvm else "mediapipe-selfie-segmenter"
+    log.info(
+        "Shorts matting (%s): %d frames (%dx%d) in %.2fs (%.1f fps)",
+        engine_lbl, frames_written, out_w, out_h, elapsed, eff_fps,
+    )
+    return {
+        "ok": True,
+        "engine": engine_lbl,
+        "output_path": str(out_p),
+        "size": [out_w, out_h],
+        "frames": frames_written,
+        "fps_processed": round(eff_fps, 1),
+        "elapsed_sec": round(elapsed, 2),
+    }
+
+
+# ---------- Remotion 9:16 Batch Renderer Bridge ----------
+
+def _enrich_short_cue_props(template: str, props: Dict[str, Any]) -> Dict[str, Any]:
+    """Enrich short_stock_trace with live Yahoo Finance history & inline local images as data URIs."""
+    import base64
+    import mimetypes
+
+    p = dict(props or {})
+    if template == "short_stock_trace":
+        pts = p.get("pricePoints")
+        if not (isinstance(pts, list) and len(pts) >= 4):
+            tk = str(p.get("ticker") or "SOFI").strip().upper()
+            tf = str(p.get("timeframe") or "1Y").strip().upper()
+            try:
+                import cc_motion as mot
+
+                hist = mot.fetch_ticker_history(tk, timeframe=tf)
+                if hist and len(hist.get("pricePoints") or []) >= 4:
+                    p["pricePoints"] = hist["pricePoints"]
+                    if not p.get("companyName"):
+                        p["companyName"] = hist.get("companyName") or tk
+            except Exception as e:
+                log.debug("Short Yahoo fetch fallback for %s: %s", tk, e)
+    if template == "short_exhibit_frame":
+        img_ref = str(p.get("imageUrl") or "").strip()
+        if img_ref and not img_ref.startswith(("data:", "http://", "https://")):
+            img_p = Path(img_ref).expanduser()
+            if img_p.is_file():
+                mime, _ = mimetypes.guess_type(str(img_p))
+                mime = mime or "image/png"
+                b64 = base64.b64encode(img_p.read_bytes()).decode("ascii")
+                p["imageUrl"] = f"data:{mime};base64,{b64}"
+    return p
+
+
+def render_short_remotion_clips(
+    jobs: List[Dict[str, Any]],
+    out_dir: Path,
+    motion_style: Optional[Dict[str, Any]] = None,
+    progress_cb: Optional[Callable[[float, str], None]] = None,
+) -> Dict[str, str]:
+    """Render one or more `DynamicShortClip` jobs (opaque H.264 MP4 or transparent ProRes 4444 MOV) via warm Remotion worker.
+
+    Each job dict:
+      {"id": str, "template": str, "duration_sec": float, "props": dict,
+       "transparent": bool (optional), "canvas_width": 1080, "canvas_height": 1920}
+    Returns mapping {job_id: rendered_file_path}.
+    """
+    import cc_motion as mot
+
+    if not jobs:
+        return {}
+    engine_dir = mot.find_motion_engine_dir()
+    if not engine_dir:
+        raise RuntimeError("Local Remotion motion_engine not found")
+
+    out_dir.mkdir(parents=True, exist_ok=True)
+    base_cmd, env = mot._build_remotion_runtime(engine_dir)
+    concurrency = mot._optimal_remotion_concurrency()
+
+    # Pre-bundle once for the entire batch
+    tmp_b = Path(tempfile.mkdtemp(prefix="cc_short_bundle_"))
+    bundle_dir: Optional[Path] = None
+    worker = None
+    results: Dict[str, str] = {}
+
+    try:
+        if progress_cb:
+            progress_cb(5.0, "Bundling local 9:16 Remotion Shorts engine…")
+        bres = subprocess.run(
+            base_cmd + ["bundle", "src/index.ts", f"--out-dir={tmp_b}"],
+            cwd=str(engine_dir),
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=120,
+        )
+        if bres.returncode != 0 or not (tmp_b / "index.html").is_file():
+            raise RuntimeError(f"Remotion bundle failed: {(bres.stderr or bres.stdout or '')[-260:]}")
+        bundle_dir = tmp_b
+
+        batch_cmd = mot._build_node_batch_cmd(engine_dir, base_cmd, str(bundle_dir), concurrency)
+        if not batch_cmd:
+            raise RuntimeError("Remotion batch_render.mjs unavailable")
+
+        worker = mot._PersistentRemotionWorker(batch_cmd, cwd=engine_dir, env=env)
+        if not worker.start(timeout=35.0):
+            raise RuntimeError("Remotion warm Chrome worker failed to start")
+
+        total = len(jobs)
+        for idx, job in enumerate(jobs):
+            jid = str(job["id"])
+            tpl = str(job.get("template") or "short_stat_punch")
+            if tpl not in VALID_SHORT_TEMPLATES:
+                tpl = "short_stat_punch"
+            is_overlay = bool(job.get("transparent")) or (tpl in OVERLAY_SHORT_TEMPLATES)
+            dur = max(1.0, min(95.0, float(job.get("duration_sec") or 4.5)))
+            cw = int(job.get("canvas_width") or SHORT_W)
+            ch = int(job.get("canvas_height") or SHORT_H)
+            props = _enrich_short_cue_props(tpl, job.get("props") or {})
+
+            input_props = {
+                "template": tpl,
+                "durationSec": round(dur, 3),
+                "transparent": is_overlay,
+                "canvasWidth": cw,
+                "canvasHeight": ch,
+                "props": props,
+            }
+            if motion_style:
+                input_props["style"] = motion_style
+
+            ext = ".mov" if is_overlay else ".mp4"
+            h = hashlib.sha1(json.dumps(input_props, sort_keys=True).encode("utf-8")).hexdigest()[:10]
+            out_file = out_dir / f"short_{jid}_{tpl}_{h}{ext}"
+            if out_file.is_file() and out_file.stat().st_size > 10_000:
+                results[jid] = str(out_file)
+                continue
+
+            if progress_cb:
+                progress_cb(15.0 + 80.0 * (idx / float(total)), f"Rendering 9:16 graphic {idx + 1}/{total} ({tpl})…")
+
+            tmp_out = out_file.with_name(f"{out_file.stem}.rendering{ext}")
+            payload = {
+                "id": jid,
+                "compositionId": "DynamicShortClip",
+                "outputLocation": str(tmp_out),
+                "inputProps": input_props,
+                "isOverlay": is_overlay,
+                "concurrency": concurrency,
+            }
+            st, detail = worker.render_clip(payload, timeout=max(120.0, dur * 8.0))
+            if st != "ok" or not tmp_out.is_file():
+                raise RuntimeError(f"Remotion Short render failed ({jid}): {detail or st}")
+            os.replace(tmp_out, out_file)
+            results[jid] = str(out_file)
+
+        if progress_cb:
+            progress_cb(100.0, f"Rendered {len(results)} vertical graphics!")
+        return results
+    finally:
+        if worker is not None:
+            worker.close()
+        if bundle_dir is not None:
+            shutil.rmtree(bundle_dir, ignore_errors=True)
+        elif tmp_b.exists():
+            shutil.rmtree(tmp_b, ignore_errors=True)
+
+
+# ---------- Helper: Normalize Any Visual / External Video Beat Into Exact Dimensions ----------
+
+def _normalize_beat_media(
+    beat: Dict[str, Any],
+    target_w: int,
+    target_h: int,
+    dur_sec: float,
+    out_mp4: Path,
+    fps: int = SHORT_FPS,
+    rendered_motion_map: Optional[Dict[str, str]] = None,
+) -> Tuple[Path, bool]:
+    """Return (normalized_mp4_path, has_usable_audio) for a single visual/video/motion beat."""
+    kind = str(beat.get("kind") or "motion").strip().lower()
+    bid = str(beat.get("id") or "beat")
+
+    if kind == "motion":
+        m_path = (rendered_motion_map or {}).get(bid) or str(beat.get("file_path") or "")
+        if not m_path or not Path(m_path).is_file():
+            raise FileNotFoundError(f"Rendered motion clip missing for beat {bid}")
+        # Trim or freeze-extend (tpad clone) to exact beat duration + ensure exact target_w x target_h
+        pad_extra = max(3.0, dur_sec + 1.0)
+        vf = (
+            f"scale={target_w}:{target_h}:force_original_aspect_ratio=decrease,"
+            f"pad={target_w}:{target_h}:(ow-iw)/2:(oh-ih)/2:color=#050B2F,"
+            f"tpad=stop_mode=clone:stop_duration={pad_extra:.1f},fps={fps},setsar=1"
+        )
+        cmd = [
+            "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
+            "-i", m_path,
+            "-t", f"{dur_sec:.3f}",
+            "-vf", vf,
+            *_h264_encode_args(bitrate="14M", crf="17"),
+            "-an",
+            str(out_mp4),
+        ]
+        res = subprocess.run(cmd, capture_output=True, text=True)
+        if res.returncode != 0 or not out_mp4.is_file():
+            raise RuntimeError(f"Motion beat normalize failed ({bid}): {(res.stderr or '')[:220]}")
+        return out_mp4, False
+
+    if kind == "video":
+        v_src = Path(str(beat.get("video_path") or beat.get("file_path") or ""))
+        if not v_src.is_file():
+            raise FileNotFoundError(f"External insert video not found: {v_src}")
+        v_start = max(0.0, float(beat.get("video_start", 0.0)))
+        v_info = _probe_media(v_src)
+        fit = str(beat.get("fit") or "contain").lower()  # 'contain' (preserve 16:9 data/slides) or 'cover' (fill frame)
+        if fit == "contain":
+            scale_vf = (
+                f"scale={target_w}:{target_h}:force_original_aspect_ratio=decrease,"
+                f"pad={target_w}:{target_h}:(ow-iw)/2:(oh-ih)/2:color=#050B2F"
+            )
+        else:
+            scale_vf = (
+                f"scale={target_w}:{target_h}:force_original_aspect_ratio=increase,"
+                f"crop={target_w}:{target_h}"
+            )
+        vf = f"{scale_vf},fps={fps},setsar=1"
+        want_audio = str(beat.get("audio_mode") or "broll_muted").lower() in ("featured_clip", "ducked")
+        cmd = [
+            "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
+            "-ss", f"{v_start:.3f}", "-i", str(v_src),
+            "-t", f"{dur_sec:.3f}",
+            "-vf", vf,
+            *_h264_encode_args(bitrate="14M", crf="17"),
+        ]
+        if want_audio and v_info.get("has_audio"):
+            cmd += ["-c:a", "aac", "-b:a", "256k", "-ar", "48000", "-ac", "2"]
+        else:
+            cmd += ["-an"]
+        cmd.append(str(out_mp4))
+        res = subprocess.run(cmd, capture_output=True, text=True)
+        if res.returncode != 0 or not out_mp4.is_file():
+            raise RuntimeError(f"External video beat normalize failed ({bid}): {(res.stderr or '')[:220]}")
+        return out_mp4, bool(want_audio and v_info.get("has_audio"))
+
+    if kind == "image":
+        img_src = Path(str(beat.get("image_path") or beat.get("file_path") or ""))
+        if not img_src.is_file():
+            raise FileNotFoundError(f"Image beat not found: {img_src}")
+        vf = (
+            f"scale={target_w}:{target_h}:force_original_aspect_ratio=decrease,"
+            f"pad={target_w}:{target_h}:(ow-iw)/2:(oh-ih)/2:color=#050B2F,"
+            f"fps={fps},setsar=1"
+        )
+        cmd = [
+            "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
+            "-loop", "1", "-t", f"{dur_sec:.3f}", "-i", str(img_src),
+            "-vf", vf,
+            *_h264_encode_args(bitrate="12M", crf="17"),
+            "-an",
+            str(out_mp4),
+        ]
+        res = subprocess.run(cmd, capture_output=True, text=True)
+        if res.returncode != 0 or not out_mp4.is_file():
+            raise RuntimeError(f"Image beat normalize failed ({bid}): {(res.stderr or '')[:220]}")
+        return out_mp4, False
+
+    raise ValueError(f"Unsupported beat kind: {kind}")
+
+
+def _make_navy_backdrop_video(target_w: int, target_h: int, dur_sec: float, out_mp4: Path, fps: int = SHORT_FPS) -> Path:
+    cmd = [
+        "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
+        "-f", "lavfi", "-i", f"color=c=#050B2F:s={target_w}x{target_h}:r={fps}:d={dur_sec:.3f}",
+        *_h264_encode_args(bitrate="6M", crf="18"),
+        "-an",
+        str(out_mp4),
+    ]
+    res = subprocess.run(cmd, capture_output=True, text=True)
+    if res.returncode != 0 or not out_mp4.is_file():
+        raise RuntimeError(f"Backdrop gen failed: {(res.stderr or '')[:200]}")
+    return out_mp4
+
+
+def _build_beat_reel(
+    beats: List[Dict[str, Any]],
+    total_dur: float,
+    target_w: int,
+    target_h: int,
+    work_dir: Path,
+    rendered_motion_map: Dict[str, str],
+    fallback_video: Optional[Path] = None,
+    fps: int = SHORT_FPS,
+) -> Tuple[Path, List[Dict[str, Any]]]:
+    """Assemble a continuous target_w x target_h video reel covering [0..total_dur] from timed beats.
+
+    Returns (reel_mp4_path, audio_insert_events) where audio_insert_events lists any external video
+    beats with `audio_mode` in ('featured_clip', 'ducked').
+    """
+    sorted_beats = sorted(
+        [b for b in (beats or []) if float(b.get("end", 0)) > float(b.get("start", 0)) + 0.1],
+        key=lambda b: float(b.get("start", 0.0)),
+    )
+
+    # Build contiguous timeline slices covering [0.0 .. total_dur]
+    slices: List[Tuple[float, float, Optional[Dict[str, Any]]]] = []
+    cursor = 0.0
+    for b in sorted_beats:
+        bs = max(cursor, float(b.get("start", 0.0)))
+        be = min(total_dur, float(b.get("end", total_dur)))
+        if be <= bs + 0.1:
+            continue
+        if bs > cursor + 0.05:
+            slices.append((cursor, bs, None))
+        slices.append((bs, be, b))
+        cursor = be
+    if cursor < total_dur - 0.05:
+        slices.append((cursor, total_dur, None))
+    if not slices:
+        slices = [(0.0, total_dur, None)]
+
+    part_paths: List[Path] = []
+    audio_events: List[Dict[str, Any]] = []
+
+    for idx, (s0, s1, beat) in enumerate(slices):
+        dur = max(0.1, s1 - s0)
+        p_out = work_dir / f"reel_part_{idx:03d}.mp4"
+        if beat is None or str(beat.get("kind") or "").lower() == "camera":
+            if fallback_video and fallback_video.is_file():
+                # Pull exact time-synced slice from the face-tracked 9:16 camera video
+                vf = (
+                    f"scale={target_w}:{target_h}:force_original_aspect_ratio=increase,"
+                    f"crop={target_w}:{target_h},fps={fps},setsar=1"
+                )
+                cmd = [
+                    "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
+                    "-ss", f"{s0:.3f}", "-t", f"{dur:.3f}", "-i", str(fallback_video),
+                    "-vf", vf,
+                    *_h264_encode_args(bitrate="14M", crf="17"),
+                    "-an",
+                    str(p_out),
+                ]
+                res = subprocess.run(cmd, capture_output=True, text=True)
+                if res.returncode != 0 or not p_out.is_file():
+                    raise RuntimeError(f"Camera slice failed: {(res.stderr or '')[:220]}")
+            else:
+                _make_navy_backdrop_video(target_w, target_h, dur, p_out, fps=fps)
+        else:
+            _, has_aud = _normalize_beat_media(
+                beat,
+                target_w=target_w,
+                target_h=target_h,
+                dur_sec=dur,
+                out_mp4=p_out,
+                fps=fps,
+                rendered_motion_map=rendered_motion_map,
+            )
+            if has_aud:
+                audio_events.append({
+                    "start": s0,
+                    "end": s1,
+                    "path": str(p_out),
+                    "audio_mode": str(beat.get("audio_mode") or "featured_clip").lower(),
+                })
+        part_paths.append(p_out)
+
+    reel_out = work_dir / f"beat_reel_{target_w}x{target_h}.mp4"
+    if len(part_paths) == 1:
+        shutil.copy2(part_paths[0], reel_out)
+        return reel_out, audio_events
+
+    list_txt = work_dir / f"concat_{target_w}x{target_h}.txt"
+    list_txt.write_text(
+        "\n".join(f"file '{str(p.resolve()).replace(chr(39), chr(39) + chr(92) + chr(39) + chr(39))}'" for p in part_paths),
+        encoding="utf-8",
+    )
+    cmd = [
+        "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
+        "-f", "concat", "-safe", "0", "-i", str(list_txt),
+        *_h264_encode_args(bitrate="14M", crf="17"),
+        "-an",
+        str(reel_out),
+    ]
+    res = subprocess.run(cmd, capture_output=True, text=True)
+    if res.returncode != 0 or not reel_out.is_file():
+        raise RuntimeError(f"Beat reel concat failed: {(res.stderr or '')[:240]}")
+    return reel_out, audio_events
+
+
+# ---------- 2-Host Split-Screen Reframer (Bootleg Weekly / Guest Livestreams) ----------
+
+def _build_dual_host_stack_video(
+    src_video: Path,
+    out_mp4: Path,
+    fps: int = SHORT_FPS,
+) -> Path:
+    """Stack left host (top) and right host (bottom) from a 16:9 split-screen stream into crisp 1080x1920 cards."""
+    info = _probe_media(src_video)
+    sw, sh = int(info["width"]), int(info["height"])
+    half_w = (sw // 2) - ((sw // 2) % 2)
+    card_w, card_h = 1000, 680  # Crisp framed host panels with Royal Navy surround + top/center/bottom safe space
+
+    vf = (
+        f"color=c=#050B2F:s={SHORT_W}x{SHORT_H}:r={fps}[bg];"
+        f"[0:v]split=2[left_raw][right_raw];"
+        f"[left_raw]crop={half_w}:{sh}:0:0,scale={card_w}:{card_h}:force_original_aspect_ratio=increase,"
+        f"crop={card_w}:{card_h},drawbox=x=0:y=0:w=iw:h=ih:color=#E3AD5B@0.75:t=4[top_host];"
+        f"[right_raw]crop={half_w}:{sh}:{half_w}:0,scale={card_w}:{card_h}:force_original_aspect_ratio=increase,"
+        f"crop={card_w}:{card_h},drawbox=x=0:y=0:w=iw:h=ih:color=#E3AD5B@0.45:t=3[bot_host];"
+        f"[bg][top_host]overlay=x={(SHORT_W - card_w) // 2}:y=220:shortest=1[s1];"
+        f"[s1][bot_host]overlay=x={(SHORT_W - card_w) // 2}:y=1010:shortest=1,fps={fps},setsar=1[vout]"
+    )
+    cmd = [
+        "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
+        "-i", str(src_video),
+        "-filter_complex", vf,
+        "-map", "[vout]", "-map", "0:a?",
+        *_h264_encode_args(bitrate="14M", crf="17"),
+        "-c:a", "aac", "-b:a", "256k", "-ar", "48000",
+        "-shortest",
+        str(out_mp4),
+    ]
+    res = subprocess.run(cmd, capture_output=True, text=True)
+    if res.returncode != 0 or not out_mp4.is_file():
+        raise RuntimeError(f"Dual-host stack build failed: {(res.stderr or '')[:240]}")
+    return out_mp4
+
+
+# ---------- Main 5-Template Vertical Short Compositor ----------
+
+def _default_caption_y_for_layout(layout: str) -> int:
+    if layout == "presenter_cutout":
+        return 1030  # Crisp seam between upper slides/charts and keyed presenter below
+    if layout == "split_media_top":
+        return 1015  # Right across the gold divider seam between top media and bottom Tevis
+    if layout == "dual_host_stack":
+        return 905   # Centered cleanly between top host and bottom host
+    if layout == "floating_card":
+        return 1310  # Chest level below top-third floating card
+    return 1290      # Classic Shorts sweet spot (safely above YT/IG/TT bottom UI)
+
+
+def compose_vertical_short(
+    short_spec: Dict[str, Any],
+    out_mp4: str | Path,
+    work_dir: Optional[str | Path] = None,
+    progress_cb: Optional[Callable[[float, str], None]] = None,
+) -> Dict[str, Any]:
+    """Build a complete, ready-to-post 1080x1920 vertical Short MP4 from a declarative `short_spec`.
+
+    Handles:
+      1. Segment trim/stitch + optional DeepFilterNet3 voice polish
+      2. Auto WhisperX 20ms word alignment (if `words` not already supplied)
+      3. Remotion 9:16 batch render of motion beats + transparent kinetic captions/context banner
+      4. Layout compositing (`presenter_cutout`, `split_media_top`, `full_bleed_cutaway`,
+         `dual_host_stack`, `floating_card`) with AI Virtual Green Screen (RVM) or Chroma Key
+      5. External video insert mixing (muted B-roll or featured audio clip) + H.264/AAC export
+    """
+    import cc_face as face_tracker
+
+    t0 = time.time()
+    out_p = Path(out_mp4).resolve()
+    out_p.parent.mkdir(parents=True, exist_ok=True)
+
+    layout = str(short_spec.get("layout") or "presenter_cutout").strip().lower()
+    if layout not in VALID_SHORT_LAYOUTS:
+        raise ValueError(f"Unknown layout '{layout}'. Valid: {VALID_SHORT_LAYOUTS}")
+
+    matting_mode = str(short_spec.get("matting_mode") or "rvm").strip().lower()
+    source_video = short_spec.get("source_video") or ""
+    segments = short_spec.get("segments")
+    clean_voice = bool(short_spec.get("clean_voice", False))
+    caption_style = str(short_spec.get("caption_style") or "gold_box").strip().lower()
+    caption_y = int(short_spec.get("caption_y") or _default_caption_y_for_layout(layout))
+    banner = short_spec.get("banner")
+    beats = [dict(b, id=str(b.get("id") or f"b{i+1}")) for i, b in enumerate(short_spec.get("beats") or [])]
+    motion_style = short_spec.get("motion_style")
+    presenter_scale = max(0.32, min(0.54, float(short_spec.get("presenter_scale") or 0.44)))
+    presenter_x = str(short_spec.get("presenter_x") or "center").strip().lower()
+
+    owns_tmp = work_dir is None
+    wdir = Path(work_dir) if work_dir is not None else Path(tempfile.mkdtemp(prefix="cc_short_build_"))
+    wdir.mkdir(parents=True, exist_ok=True)
+
+    try:
+        # 1. Trim / stitch clean 30fps CFR spoken source track
+        if progress_cb:
+            progress_cb(5.0, "Preparing 30fps spoken source segment…")
+        stitched_src, total_dur, _src_info = _extract_stitched_source(
+            source_video,
+            segments=segments,
+            out_mp4=wdir / "stitched_source.mp4",
+            fps=SHORT_FPS,
+            clean_voice=clean_voice,
+        )
+
+        # 2. Word-level 20ms WhisperX timestamps (reuse supplied words or run locally)
+        words = short_spec.get("words")
+        align_backend = "supplied"
+        if caption_style != "off" and not words:
+            if progress_cb:
+                progress_cb(16.0, "Running WhisperX 20ms forced word alignment…")
+            words, align_backend = align_short_transcript(
+                stitched_src,
+                wdir,
+                initial_prompt=str(short_spec.get("initial_prompt") or ""),
+            )
+            try:
+                (wdir / "aligned_words.json").write_text(
+                    json.dumps({"backend": align_backend, "words": words}),
+                    encoding="utf-8",
+                )
+            except OSError:
+                pass
+
+        # 3. Prepare all Remotion 9:16 render jobs in ONE warm Chrome batch!
+        remotion_jobs: List[Dict[str, Any]] = []
+        split_top_h = 1080  # Top 1080x1080 square media zone in split_media_top
+
+        for b in beats:
+            b_kind = str(b.get("kind") or "motion").lower()
+            b_dur = max(1.0, float(b.get("end", total_dur)) - float(b.get("start", 0.0)))
+            if b_kind == "motion":
+                b_props = dict(b.get("props") or {})
+                if layout == "presenter_cutout":
+                    b_props.setdefault("presenterSafe", True)
+                remotion_jobs.append({
+                    "id": b["id"],
+                    "template": str(b.get("template") or "short_stat_punch"),
+                    # Motion cards finish animating within ~4.5s and hold static; cap Remotion render to 5.5s & let FFmpeg tpad hold cleanly!
+                    "duration_sec": min(b_dur, 5.5),
+                    "transparent": layout == "floating_card",
+                    "canvas_width": SHORT_W,
+                    "canvas_height": split_top_h if layout == "split_media_top" else SHORT_H,
+                    "props": b_props,
+                })
+            elif b_kind == "video" and b.get("source_label"):
+                # Optional crisp broadcast source badge overlay for external video inserts
+                remotion_jobs.append({
+                    "id": f"{b['id']}_chrome",
+                    "template": "short_video_frame",
+                    "duration_sec": b_dur,
+                    "transparent": True,
+                    "canvas_width": SHORT_W,
+                    "canvas_height": split_top_h if layout == "split_media_top" else SHORT_H,
+                    "props": {
+                        "sourceLabel": b.get("source_label"),
+                        "ticker": b.get("ticker", ""),
+                        "caption": b.get("caption", ""),
+                        "topY": 64 if layout == "split_media_top" else 148,
+                    },
+                })
+
+        # Compact 1080x360 5-second Top Context Banner (sits cleanly at y=92 above presenterSafe cards at y=268 -> zero overlap!)
+        banner_dur = 0.0
+        if isinstance(banner, dict) and (banner.get("headline") or banner.get("kicker") or banner.get("ticker")):
+            b_exit = float(banner.get("exitSec") or 4.8)
+            banner_dur = min(total_dur, max(1.5, b_exit + 0.45))
+            remotion_jobs.append({
+                "id": "_banner_overlay",
+                "template": "short_hook_banner",
+                "duration_sec": banner_dur,
+                "transparent": True,
+                "canvas_width": SHORT_W,
+                "canvas_height": 380,
+                "props": {**banner, "topY": int(banner.get("topY") or 92)},
+            })
+
+        # Compact 1080x300 WhisperX 20ms Kinetic Caption Strip (6.4x fewer pixels than full 1080x1920, identical React styling!)
+        caption_strip_h = 300
+        caption_strip_y = max(0, min(SHORT_H - caption_strip_h, int(caption_y) - 80))
+        if caption_style != "off" and bool(words):
+            remotion_jobs.append({
+                "id": "_captions_overlay",
+                "template": "short_captions_layer",
+                "duration_sec": total_dur,
+                "transparent": True,
+                "canvas_width": SHORT_W,
+                "canvas_height": caption_strip_h,
+                "props": {
+                    "words": words or [],
+                    "compactStrip": True,
+                    "captionY": caption_y,
+                    "captionStyle": caption_style,
+                    "fontSize": int(short_spec.get("caption_font_size") or 60),
+                    "maxWordsPerLine": int(short_spec.get("max_words_per_line") or 3),
+                    "maxCharsPerLine": int(short_spec.get("max_chars_per_line") or 20),
+                },
+            })
+
+        if progress_cb:
+            progress_cb(28.0, f"Rendering {len(remotion_jobs)} native 9:16 Remotion clips…")
+        rendered_map = render_short_remotion_clips(
+            remotion_jobs,
+            out_dir=wdir / "remotion_cache",
+            motion_style=motion_style,
+        )
+
+        # 4. Layout-Specific Base Video Construction
+        matting_meta: Optional[Dict[str, Any]] = None
+        audio_events: List[Dict[str, Any]] = []
+        base_video = wdir / "base_1080x1920.mp4"
+
+        if layout == "presenter_cutout":
+            # Layer 0: Full-bleed 1080x1920 motion / chart / B-roll reel
+            if progress_cb:
+                progress_cb(52.0, "Assembling 9:16 slide & video backdrop reel…")
+            bg_reel, audio_events = _build_beat_reel(
+                beats,
+                total_dur=total_dur,
+                target_w=SHORT_W,
+                target_h=SHORT_H,
+                work_dir=wdir,
+                rendered_motion_map=rendered_map,
+                fallback_video=None,
+                fps=SHORT_FPS,
+            )
+
+            # Layer 1: Keyed presenter foreground (cached across banner/caption/beat re-renders -> 0s on tweaks!)
+            bust_h = int(round(SHORT_H * presenter_scale))
+            bust_h -= bust_h % 2
+            chroma_col = str(short_spec.get("chroma_color") or "0x00b140")
+            chroma_sim = float(short_spec.get("chroma_similarity") or 0.18)
+            chroma_bld = float(short_spec.get("chroma_blend") or 0.08)
+            matte_sig = hashlib.md5(
+                json.dumps(
+                    {
+                        "src": str(stitched_src.resolve()),
+                        "sz": stitched_src.stat().st_size if stitched_src.is_file() else 0,
+                        "mode": matting_mode,
+                        "h": bust_h,
+                        "c": [chroma_col, round(chroma_sim, 3), round(chroma_bld, 3)],
+                    },
+                    sort_keys=True,
+                ).encode("utf-8")
+            ).hexdigest()[:12]
+            alpha_mov = wdir / f"presenter_alpha_{matte_sig}.mov"
+            if alpha_mov.is_file() and alpha_mov.stat().st_size > 10_000:
+                a_info = _probe_media(alpha_mov)
+                matting_meta = {
+                    "ok": True,
+                    "engine": f"cached-{matting_mode}",
+                    "output_path": str(alpha_mov),
+                    "size": [int(a_info["width"]), int(a_info["height"])],
+                    "elapsed_sec": 0.0,
+                    "cached": True,
+                }
+                if progress_cb:
+                    progress_cb(76.0, "Reusing cached virtual green screen presenter (0s)…")
+            else:
+                if progress_cb:
+                    progress_cb(60.0, f"Generating virtual green screen presenter ({matting_mode} on GPU)…")
+                matting_meta = matte_presenter_video(
+                    stitched_src,
+                    alpha_mov,
+                    matting_mode=matting_mode,
+                    target_h=bust_h,
+                    chroma_color=chroma_col,
+                    chroma_similarity=chroma_sim,
+                    chroma_blend=chroma_bld,
+                )
+            pw, ph = matting_meta["size"]
+            if presenter_x == "left":
+                px = 20
+            elif presenter_x == "right":
+                px = max(0, SHORT_W - pw - 20)
+            else:
+                px = max(0, (SHORT_W - pw) // 2)
+            py = SHORT_H - ph
+
+            if progress_cb:
+                progress_cb(80.0, "Compositing presenter over 9:16 slides & captions…")
+            fc = f"[0:v][1:v]overlay=x={px}:y={py}:shortest=1,format=yuv420p[vbase]"
+            cmd = [
+                "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
+                "-i", str(bg_reel),
+                "-i", str(alpha_mov),
+                "-filter_complex", fc,
+                "-map", "[vbase]",
+                *_h264_encode_args(bitrate="14M", crf="16"),
+                "-an",
+                str(base_video),
+            ]
+            res = subprocess.run(cmd, capture_output=True, text=True)
+            if res.returncode != 0 or not base_video.is_file():
+                raise RuntimeError(f"Presenter composite failed: {(res.stderr or '')[:260]}")
+
+        elif layout == "split_media_top":
+            # Top 1080x1080: External video / chart / exhibit reel
+            if progress_cb:
+                progress_cb(55.0, "Building top media panel & bottom face-tracked speaker…")
+            top_reel, audio_events = _build_beat_reel(
+                beats,
+                total_dur=total_dur,
+                target_w=SHORT_W,
+                target_h=split_top_h,
+                work_dir=wdir,
+                rendered_motion_map=rendered_map,
+                fallback_video=None,
+                fps=SHORT_FPS,
+            )
+            # Bottom 1080x840: Face-tracked Tevis with gold divider line
+            bot_h = SHORT_H - split_top_h  # 840
+            face_probe = face_tracker.probe_video_speaker_face(stitched_src, num_samples=6)
+            src_info = _probe_media(stitched_src)
+            sw, sh = int(src_info["width"]), int(src_info["height"])
+            crop_h = sh - (sh % 2)
+            crop_w = min(sw - (sw % 2), int(round(crop_h * (SHORT_W / float(bot_h)))))
+            crop_w -= crop_w % 2
+            cx_norm = float(face_probe.get("cx", 0.5)) if face_probe.get("detected") else 0.5
+            crop_x = max(0, min(sw - crop_w, int(round(cx_norm * sw - crop_w * 0.5))))
+            crop_x -= crop_x % 2
+
+            fc = (
+                f"[0:v]scale={SHORT_W}:{split_top_h},setsar=1[topv];"
+                f"[1:v]crop={crop_w}:{crop_h}:{crop_x}:0,scale={SHORT_W}:{bot_h}:flags=lanczos,setsar=1[botv];"
+                f"[topv][botv]vstack=inputs=2,"
+                f"drawbox=x=0:y={split_top_h - 3}:w={SHORT_W}:h=6:color=#E3AD5B:t=fill[vbase]"
+            )
+            cmd = [
+                "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
+                "-i", str(top_reel),
+                "-i", str(stitched_src),
+                "-filter_complex", fc,
+                "-map", "[vbase]",
+                *_h264_encode_args(bitrate="14M", crf="16"),
+                "-an",
+                str(base_video),
+            ]
+            res = subprocess.run(cmd, capture_output=True, text=True)
+            if res.returncode != 0 or not base_video.is_file():
+                raise RuntimeError(f"Split-screen composite failed: {(res.stderr or '')[:260]}")
+
+        elif layout == "dual_host_stack":
+            if progress_cb:
+                progress_cb(60.0, "Building 2-host stacked split-screen…")
+            _build_dual_host_stack_video(stitched_src, base_video, fps=SHORT_FPS)
+
+        elif layout == "floating_card":
+            if progress_cb:
+                progress_cb(55.0, "Reframing speaker & compositing floating cards…")
+            cam_916 = wdir / "cam_916.mp4"
+            face_tracker.reframe_video_to_916(stitched_src, cam_916, sample_fps=2.0, out_w=SHORT_W, out_h=SHORT_H)
+            # Overlay any transparent floating motion cards onto cam_916 at their exact [start, end]
+            cur_v = cam_916
+            for idx, b in enumerate(beats):
+                mov_p = rendered_map.get(b["id"])
+                if not mov_p or not Path(mov_p).is_file():
+                    continue
+                bs = float(b.get("start", 0.0))
+                be = float(b.get("end", total_dur))
+                nxt_v = wdir / f"float_step_{idx}.mp4"
+                fc = (
+                    f"[1:v]setpts=PTS+{bs:.3f}/TB[ov];"
+                    f"[0:v][ov]overlay=0:0:enable='between(t,{bs:.3f},{be:.3f})':eof_action=pass[vout]"
+                )
+                r_ov = subprocess.run(
+                    [
+                        "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
+                        "-i", str(cur_v), "-i", mov_p,
+                        "-filter_complex", fc, "-map", "[vout]",
+                        *_h264_encode_args(bitrate="14M", crf="16"),
+                        "-an", str(nxt_v),
+                    ],
+                    capture_output=True, text=True,
+                )
+                if r_ov.returncode == 0 and nxt_v.is_file():
+                    cur_v = nxt_v
+            shutil.copy2(cur_v, base_video)
+
+        else:  # full_bleed_cutaway
+            if progress_cb:
+                progress_cb(55.0, "Face-tracking 9:16 camera & splicing motion cutaways…")
+            cam_916 = wdir / "cam_916.mp4"
+            face_tracker.reframe_video_to_916(stitched_src, cam_916, sample_fps=2.0, out_w=SHORT_W, out_h=SHORT_H)
+            if beats:
+                reel_v, audio_events = _build_beat_reel(
+                    beats,
+                    total_dur=total_dur,
+                    target_w=SHORT_W,
+                    target_h=SHORT_H,
+                    work_dir=wdir,
+                    rendered_motion_map=rendered_map,
+                    fallback_video=cam_916,
+                    fps=SHORT_FPS,
+                )
+                shutil.copy2(reel_v, base_video)
+            else:
+                shutil.copy2(cam_916, base_video)
+
+        # 5. Composite External Video Chrome Badges + Kinetic Captions / Top Context Banner + Audio Mix
+        if progress_cb:
+            progress_cb(88.0, "Burning 20ms kinetic captions, badges & audio mix…")
+
+        inputs = ["-i", str(base_video), "-i", str(stitched_src)]
+        v_chain = "[0:v]"
+        next_in = 2
+        f_parts: List[str] = []
+
+        # Overlay any external video chrome badges
+        for b in beats:
+            chrome_path = rendered_map.get(f"{b['id']}_chrome")
+            if chrome_path and Path(chrome_path).is_file():
+                bs = float(b.get("start", 0.0))
+                be = float(b.get("end", total_dur))
+                inputs += ["-i", chrome_path]
+                ov_in = f"[{next_in}:v]"
+                ov_shifted = f"[ch{next_in}]"
+                out_lbl = f"[vc{next_in}]"
+                f_parts.append(f"{ov_in}setpts=PTS+{bs:.3f}/TB{ov_shifted}")
+                f_parts.append(f"{v_chain}{ov_shifted}overlay=0:0:enable='between(t,{bs:.3f},{be:.3f})':eof_action=pass{out_lbl}")
+                v_chain = out_lbl
+                next_in += 1
+
+        # Overlay compact 5s Top Context Banner (1080x420) if present
+        ban_mov = rendered_map.get("_banner_overlay")
+        if ban_mov and Path(ban_mov).is_file():
+            inputs += ["-i", ban_mov]
+            out_lbl = f"[vban{next_in}]"
+            f_parts.append(
+                f"{v_chain}[{next_in}:v]overlay=0:0:enable='between(t,0,{banner_dur:.3f})':eof_action=pass{out_lbl}"
+            )
+            v_chain = out_lbl
+            next_in += 1
+
+        # Overlay compact 1080x300 WhisperX kinetic caption strip at exact safe-zone Y
+        cap_mov = rendered_map.get("_captions_overlay")
+        if cap_mov and Path(cap_mov).is_file():
+            inputs += ["-i", cap_mov]
+            out_lbl = "[vfinal]"
+            f_parts.append(f"{v_chain}[{next_in}:v]overlay=0:{caption_strip_y}:shortest=1,format=yuv420p{out_lbl}")
+            v_chain = out_lbl
+            next_in += 1
+        else:
+            f_parts.append(f"{v_chain}format=yuv420p[vfinal]")
+            v_chain = "[vfinal]"
+
+        # Audio track handling: preserve Tevis's speech by default; mix/switch cleanly for featured external clips
+        a_map = "1:a?"
+        if audio_events:
+            # Build duck/switch audio filter if any external video beat has featured_clip or ducked audio
+            main_duck_expr_terms = []
+            mix_inputs = []
+            for ev in audio_events:
+                s0, s1 = float(ev["start"]), float(ev["end"])
+                if ev["audio_mode"] == "featured_clip":
+                    main_duck_expr_terms.append(f"between(t,{s0:.3f},{s1:.3f})")
+                inputs += ["-i", ev["path"]]
+                delay_ms = int(round(s0 * 1000))
+                vol = "1.0" if ev["audio_mode"] == "featured_clip" else "0.22"
+                f_parts.append(
+                    f"[{next_in}:a]adelay={delay_ms}|{delay_ms},volume={vol},apad[ae{next_in}]"
+                )
+                mix_inputs.append(f"[ae{next_in}]")
+                next_in += 1
+            if main_duck_expr_terms:
+                cond = "+".join(main_duck_expr_terms)
+                f_parts.append(f"[1:a]volume='if({cond},0.05,1.0)':eval=frame[amain]")
+            else:
+                f_parts.append("[1:a]volume=1.0[amain]")
+            all_a = "[amain]" + "".join(mix_inputs)
+            f_parts.append(f"{all_a}amix=inputs={1 + len(mix_inputs)}:duration=first:normalize=0[afinal]")
+            a_map = "[afinal]"
+
+        final_cmd = [
+            "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
+            *inputs,
+            "-filter_complex", ";".join(f_parts),
+            "-map", v_chain,
+            "-map", a_map,
+            *_h264_encode_args(bitrate="9M", crf="17"),
+            "-c:a", "aac", "-b:a", "256k", "-ar", "48000",
+            "-movflags", "+faststart",
+            "-shortest",
+            str(out_p),
+        ]
+        res = subprocess.run(final_cmd, capture_output=True, text=True)
+        if res.returncode != 0 or not out_p.is_file():
+            raise RuntimeError(f"Final 9:16 Short render failed: {(res.stderr or '')[:320]}")
+
+        out_info = _probe_media(out_p)
+        elapsed = time.time() - t0
+        if progress_cb:
+            progress_cb(100.0, f"Short ready ({round(out_p.stat().st_size / (1024 * 1024), 1)} MB in {elapsed:.1f}s)")
+
+        return {
+            "ok": True,
+            "layout": layout,
+            "output_path": str(out_p),
+            "size": [out_info["width"], out_info["height"]],
+            "duration_sec": round(float(out_info["duration"]), 2),
+            "file_size_mb": round(out_p.stat().st_size / (1024 * 1024), 2),
+            "words_count": len(words or []),
+            "align_backend": align_backend,
+            "matting": matting_meta,
+            "beats_rendered": len(beats),
+            "elapsed_sec": round(elapsed, 2),
+        }
+    finally:
+        if owns_tmp:
+            shutil.rmtree(wdir, ignore_errors=True)

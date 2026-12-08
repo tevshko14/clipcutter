@@ -2014,6 +2014,68 @@ class TestTitleLabArena(unittest.TestCase):
             self.assertEqual(r_list.status_code, 200)
             self.assertTrue(r_list.get_json()["ok"])
 
+    def test_motion_fact_check_auditor_and_stale_year_auto_heal(self):
+        """Regression for Sunday NBIS Dec 2025 bug: verify prompt date grounding, stale-year auto-heal, and ungrounded-stat flags."""
+        import copy
+        import datetime
+        import cc_motion as mot
+        import cc_motion_registry as reg
+
+        # 1. Registry prompt specs must not bias the LLM with stale 2025 dates
+        cat = reg.build_prompt_template_catalog()
+        self.assertNotIn("Sept 2025", cat)
+        self.assertNotIn("SEP 2025", cat)
+        self.assertNotIn("Q3 2025", cat)
+
+        # 2. Director prompt must ground today's exact recording date & year
+        sample_units = [
+            {"start": 400.0, "end": 418.0, "keep": True, "text": "And on December 2nd, three days ago, residents filed a federal lawsuit against Microsoft, Nebius, and DataOne."},
+            {"start": 455.0, "end": 472.0, "keep": True, "text": "Now on December 3rd, two days ago as of this recording, Rosenblatt reiterated its $304 price target. 150 megawatts is expected by the end of the year."},
+            {"start": 920.0, "end": 935.0, "keep": True, "text": "I have this thesis of consolidation going into 2027, and many smaller neocloud providers will not succeed."},
+        ]
+        prompt = mot.build_director_prompt(sample_units, reference_date=datetime.date(2026, 12, 6))
+        self.assertIn("December 06, 2026", prompt)
+        self.assertIn("Current Year = **2026**", prompt)
+        self.assertIn("ZERO FABRICATED NUMBERS RULE", prompt)
+
+        # 3. Auditor catches Dec 2, 2025, Dec 3, 2025, Year-End 2025, and invented "200+ Operators"
+        cues = [
+            {
+                "id": "m_lawsuit", "template": "news_callout", "enabled": True, "start_sec": 405.0, "end_sec": 415.0,
+                "label": "Vineland Federal Lawsuit",
+                "props": {"sourcePill": "Legal Notice · Dec 2, 2025", "headline": "Residents File Federal Lawsuit"},
+            },
+            {
+                "id": "m_rosen", "template": "timeline_milestones", "enabled": True, "start_sec": 457.0, "end_sec": 469.0,
+                "label": "Rosenblatt Target",
+                "props": {"events": [
+                    {"date": "Dec 3, 2025", "title": "$304 Price Target", "subtitle": "Reiterated buy rating"},
+                    {"date": "Year-End 2025", "title": "150 MW Target", "subtitle": "Expected capacity"},
+                ]},
+            },
+            {
+                "id": "m_invented", "template": "lower_third_stat", "enabled": True, "start_sec": 924.0, "end_sec": 932.0,
+                "label": "Neocloud Consolidation",
+                "props": {"statValue": "200+", "detail": "Consolidation separating winners from 200+ operators into 2027"},
+            },
+        ]
+        c_audit = copy.deepcopy(cues)
+        s_audit = mot.audit_motion_cues_against_transcript(c_audit, sample_units, reference_date=datetime.date(2026, 12, 6), auto_heal_stale_years=False)
+        self.assertEqual(s_audit["error_count"], 2)
+        self.assertEqual(s_audit["warning_count"], 1)
+        self.assertTrue(any(f["type"] == "stale_year" for f in c_audit[0]["audit_flags"]))
+        self.assertTrue(any(f["type"] == "stale_year" for f in c_audit[1]["audit_flags"]))
+        self.assertTrue(any(f["type"] == "ungrounded_number" and f["found"] == "200+" for f in c_audit[2]["audit_flags"]))
+
+        # 4. Auto-heal automatically corrects blatant Dec 2, 2025 -> Dec 2, 2026 & Year-End 2025 -> Year-End 2026
+        c_heal = copy.deepcopy(cues)
+        s_heal = mot.audit_motion_cues_against_transcript(c_heal, sample_units, reference_date=datetime.date(2026, 12, 6), auto_heal_stale_years=True)
+        self.assertEqual(s_heal["error_count"], 0)
+        self.assertEqual(s_heal["auto_healed_count"], 2)
+        self.assertIn("Dec 2, 2026", c_heal[0]["props"]["sourcePill"])
+        self.assertEqual(c_heal[1]["props"]["events"][0]["date"], "Dec 3, 2026")
+        self.assertEqual(c_heal[1]["props"]["events"][1]["date"], "Year-End 2026")
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

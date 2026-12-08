@@ -1,0 +1,985 @@
+import React, { useState, useEffect, useMemo, useCallback } from 'react'
+import { Player } from '@remotion/player'
+import { DynamicMotionClip } from '@motion/DynamicMotionClip'
+import {
+  Check,
+  ChevronDown,
+  ChevronRight,
+  Code2,
+  Download,
+  Film,
+  FolderOpen,
+  Loader2,
+  Plus,
+  RefreshCw,
+  Send,
+  Sparkles,
+  Trash2,
+  TrendingUp,
+} from 'lucide-react'
+import { toast } from 'sonner'
+import { api } from '@/lib/api'
+import { cn } from '@/lib/utils'
+import { Button, Input, Tag, ToggleSwitch } from '@/components/ui/primitives'
+
+const CHECKER_BG = {
+  backgroundImage:
+    'linear-gradient(45deg, rgba(148,163,184,0.18) 25%, transparent 25%), ' +
+    'linear-gradient(-45deg, rgba(148,163,184,0.18) 25%, transparent 25%), ' +
+    'linear-gradient(45deg, transparent 75%, rgba(148,163,184,0.18) 75%), ' +
+    'linear-gradient(-45deg, transparent 75%, rgba(148,163,184,0.18) 75%)',
+  backgroundSize: '16px 16px',
+  backgroundPosition: '0 0, 0 8px, 8px -8px, -8px 0px',
+  backgroundColor: '#161922',
+}
+
+const CHART_TEMPLATES = new Set(['stock_price_trace', 'pip_chart_frame', 'catalyst_chart', 'ticker_bug_overlay'])
+const TIMEFRAMES = ['1M', '3M', '6M', 'YTD', '1Y', '3Y', '5Y']
+const HIDDEN_FORM_KEYS = new Set(['pricePoints', 'dateLabels', 'logoPath', 'logoDataUri', 'imagePath'])
+
+function safeClone(obj) {
+  try {
+    return JSON.parse(JSON.stringify(obj || {}))
+  } catch {
+    return {}
+  }
+}
+
+function prettyFieldLabel(key) {
+  return String(key || '')
+    .replace(/([a-z])([A-Z])/g, '$1 $2')
+    .replace(/_/g, ' ')
+    .replace(/\b\w/g, (c) => c.toUpperCase())
+}
+
+function parseTimecodeToSec(tc) {
+  const s = String(tc || '').trim()
+  if (!s) return 0
+  if (/^\d+(\.\d+)?$/.test(s)) return Math.max(0, parseFloat(s))
+  const parts = s.split(':').map((x) => parseFloat(x))
+  if (parts.some((n) => !Number.isFinite(n))) return 0
+  if (parts.length === 2) return Math.max(0, parts[0] * 60 + parts[1])
+  if (parts.length === 3) return Math.max(0, parts[0] * 3600 + parts[1] * 60 + parts[2])
+  return 0
+}
+
+export function CustomMotionBuilder({
+  templates = [],
+  style,
+  presets = [],
+  initialTemplateId = 'stock_price_trace',
+  initialProps = null,
+}) {
+  const templateMap = useMemo(() => {
+    const m = {}
+    for (const t of templates) m[t.id] = t
+    return m
+  }, [templates])
+
+  const defaultTplId = templateMap[initialTemplateId]
+    ? initialTemplateId
+    : templateMap.stock_price_trace
+      ? 'stock_price_trace'
+      : templates[0]?.id || 'stat_hero'
+
+  const [tplId, setTplId] = useState(defaultTplId)
+  const [label, setLabel] = useState('')
+  const [durationSec, setDurationSec] = useState(7.0)
+  const [presetId, setPresetId] = useState('active')
+  const [propsObj, setPropsObj] = useState(() =>
+    safeClone(initialProps || templateMap[defaultTplId]?.sample_props || {})
+  )
+  const [showChecker, setShowChecker] = useState(true)
+  const [showRawJson, setShowRawJson] = useState(false)
+  const [rawJsonDraft, setRawJsonDraft] = useState('')
+  const [rawJsonErr, setRawJsonErr] = useState('')
+
+  // Ticker / Chart data controls
+  const [tickerInput, setTickerInput] = useState('')
+  const [timeframeInput, setTimeframeInput] = useState('1Y')
+  const [fetchingTicker, setFetchingTicker] = useState(false)
+  const [tickerBadge, setTickerBadge] = useState('')
+  const [showCustomPoints, setShowCustomPoints] = useState(false)
+  const [pointsCsv, setPointsCsv] = useState('')
+  const [datesCsv, setDatesCsv] = useState('')
+
+  // AI Quick-Fill
+  const [aiBrief, setAiBrief] = useState('')
+  const [aiFilling, setAiFilling] = useState(false)
+
+  // Rendering & History
+  const [rendering, setRendering] = useState(false)
+  const [lastRendered, setLastRendered] = useState(null)
+  const [history, setHistory] = useState([])
+  const [outDir, setOutDir] = useState('~/ClipCutter_Motion')
+
+  // Send to Rough Cut Timeline
+  const [roughCuts, setRoughCuts] = useState([])
+  const [targetJobId, setTargetJobId] = useState('')
+  const [targetTimecode, setTargetTimecode] = useState('01:00')
+  const [sendingToRc, setSendingToRc] = useState(false)
+
+  const currentTpl = templateMap[tplId] || templates[0] || null
+  const isChartTpl = CHART_TEMPLATES.has(tplId)
+
+  // Sync when caller switches template from Gallery Inspector -> Customize & Render
+  useEffect(() => {
+    if (initialTemplateId && templateMap[initialTemplateId]) {
+      setTplId(initialTemplateId)
+      const base = safeClone(initialProps || templateMap[initialTemplateId].sample_props || {})
+      setPropsObj(base)
+      setLabel(base.headline || base.companyName || templateMap[initialTemplateId].label || '')
+      setDurationSec(Number(templateMap[initialTemplateId].default_duration_sec || 6.5))
+      setTickerInput(String(base.ticker || ''))
+      setTimeframeInput(String(base.timeframe || '1Y'))
+      setPointsCsv(Array.isArray(base.pricePoints) ? base.pricePoints.join(', ') : '')
+      setDatesCsv(Array.isArray(base.dateLabels) ? base.dateLabels.join(', ') : '')
+      setRawJsonDraft(JSON.stringify(base, null, 2))
+      setTickerBadge('')
+    }
+  }, [initialTemplateId, initialProps, templateMap])
+
+  // Load history + Rough Cut jobs on mount
+  const loadHistory = useCallback(async () => {
+    try {
+      const d = await api('GET', '/api/motion/custom/history')
+      if (d?.ok) {
+        setHistory(d.items || [])
+        if (d.out_dir) setOutDir(d.out_dir)
+      }
+    } catch {}
+  }, [])
+
+  useEffect(() => {
+    loadHistory()
+    api('GET', '/api/roughcut/jobs')
+      .then((d) => {
+        const jobs = (d?.jobs || []).filter((j) => j.status === 'ready')
+        setRoughCuts(jobs)
+        if (jobs.length && !targetJobId) setTargetJobId(jobs[0].id)
+      })
+      .catch(() => {})
+  }, [loadHistory])
+
+  const effectiveStyle = useMemo(() => {
+    if (presetId === 'active') return style
+    const pr = presets.find((p) => p.id === presetId)
+    return pr?.style || style
+  }, [presetId, presets, style])
+
+  const selectTemplate = (nextId) => {
+    setTplId(nextId)
+    const t = templateMap[nextId]
+    if (!t) return
+    const nextProps = safeClone(t.sample_props || {})
+    setPropsObj(nextProps)
+    setLabel(nextProps.headline || nextProps.companyName || t.label || '')
+    setDurationSec(Number(t.default_duration_sec || 6.5))
+    setTickerInput(String(nextProps.ticker || ''))
+    setTimeframeInput(String(nextProps.timeframe || '1Y'))
+    setPointsCsv(Array.isArray(nextProps.pricePoints) ? nextProps.pricePoints.join(', ') : '')
+    setDatesCsv(Array.isArray(nextProps.dateLabels) ? nextProps.dateLabels.join(', ') : '')
+    setRawJsonDraft(JSON.stringify(nextProps, null, 2))
+    setRawJsonErr('')
+    setTickerBadge('')
+    setLastRendered(null)
+  }
+
+  const updateProp = (key, val) => {
+    setPropsObj((prev) => {
+      const next = { ...prev, [key]: val }
+      setRawJsonDraft(JSON.stringify(next, null, 2))
+      return next
+    })
+  }
+
+  const handleFetchTicker = async () => {
+    const tk = String(tickerInput || propsObj.ticker || '').trim().toUpperCase().replace(/^\$/, '')
+    if (!tk) {
+      toast.error('Enter a stock/ETF ticker first (e.g. TSLA, SOFI, DXYZ, SPCX)')
+      return
+    }
+    setFetchingTicker(true)
+    try {
+      const d = await api('POST', '/api/motion/fetch-ticker', {
+        ticker: tk,
+        timeframe: timeframeInput || '1Y',
+      })
+      if (!d?.ok) {
+        toast.error(d?.error || `No Yahoo Finance quote found for ${tk}`)
+        setShowCustomPoints(true)
+        return
+      }
+      setPropsObj((prev) => {
+        const next = {
+          ...prev,
+          ticker: d.ticker,
+          companyName: d.companyName || d.ticker,
+          exchange: d.exchange || prev.exchange || '',
+          timeframe: d.timeframe || timeframeInput || '1Y',
+          pricePoints: d.pricePoints || [],
+          dateLabels: d.dateLabels || [],
+        }
+        if (d.logoPath) next.logoPath = d.logoPath
+        if (d.logoDataUri) next.logoDataUri = d.logoDataUri
+        if (tplId === 'catalyst_chart') next.priceBadge = `$${d.latestPrice}`
+        if (tplId === 'ticker_bug_overlay') next.price = `$${d.latestPrice}`
+        setRawJsonDraft(JSON.stringify(next, null, 2))
+        return next
+      })
+      setTickerInput(d.ticker)
+      setPointsCsv((d.pricePoints || []).join(', '))
+      setDatesCsv((d.dateLabels || []).join(', '))
+      setLabel(`${d.ticker} ${d.timeframe || timeframeInput} Stock Chart`)
+      const sign = Number(d.changePct) >= 0 ? '+' : ''
+      setTickerBadge(`${d.ticker} · $${d.latestPrice} (${sign}${d.changePct}% · ${(d.pricePoints || []).length} pts)`)
+      toast.success(`Loaded live Yahoo Finance data for $${d.ticker}`)
+    } catch (e) {
+      toast.error(e?.message || `Could not fetch ${tk} — try Custom Data Points for private companies`)
+      setShowCustomPoints(true)
+    } finally {
+      setFetchingTicker(false)
+    }
+  }
+
+  const applyCustomPoints = (ptsStr, datesStr) => {
+    setPointsCsv(ptsStr)
+    setDatesCsv(datesStr)
+    const nums = ptsStr
+      .split(/[,\s]+/)
+      .map((x) => parseFloat(x.trim()))
+      .filter((n) => Number.isFinite(n))
+    const lbls = datesStr
+      .split(',')
+      .map((x) => x.trim())
+      .filter(Boolean)
+    if (nums.length >= 2) {
+      setPropsObj((prev) => {
+        const next = {
+          ...prev,
+          pricePoints: nums,
+          ...(lbls.length ? { dateLabels: lbls } : {}),
+        }
+        setRawJsonDraft(JSON.stringify(next, null, 2))
+        return next
+      })
+    }
+  }
+
+  const loadSpaceXValuationPreset = () => {
+    const next = {
+      ...propsObj,
+      ticker: 'SPACEX',
+      companyName: 'SpaceX (Private Valuation $B)',
+      exchange: 'PRIVATE',
+      timeframe: '5Y',
+      headline: 'SpaceX Private Valuation Trajectory ($B)',
+      callout: '$350B Tender Valuation',
+      pricePoints: [74, 100, 127, 137, 150, 180, 210, 350],
+      dateLabels: ['2021', '2022', '2023', '2024', '2025'],
+      logoPath: '',
+      logoDataUri: '',
+    }
+    setPropsObj(next)
+    setTickerInput('SPACEX')
+    setTimeframeInput('5Y')
+    setPointsCsv(next.pricePoints.join(', '))
+    setDatesCsv(next.dateLabels.join(', '))
+    setLabel('SpaceX Valuation Trajectory')
+    setTickerBadge('Custom Private Data · 8 valuation milestones ($74B -> $350B)')
+    setShowCustomPoints(true)
+    setRawJsonDraft(JSON.stringify(next, null, 2))
+  }
+
+  const handleAiFill = async () => {
+    if (!aiBrief.trim()) return
+    setAiFilling(true)
+    try {
+      const d = await api('POST', '/api/motion/custom/ai-fill', {
+        prompt: aiBrief.trim(),
+        template: tplId,
+      })
+      if (!d?.ok) {
+        toast.error(d?.error || 'AI quick-fill failed')
+        return
+      }
+      if (d.template && templateMap[d.template]) setTplId(d.template)
+      const np = safeClone(d.props || {})
+      setPropsObj(np)
+      if (d.label) setLabel(d.label)
+      if (d.duration_sec) setDurationSec(Number(d.duration_sec))
+      if (np.ticker) setTickerInput(String(np.ticker))
+      if (np.timeframe) setTimeframeInput(String(np.timeframe))
+      if (Array.isArray(np.pricePoints)) setPointsCsv(np.pricePoints.join(', '))
+      if (Array.isArray(np.dateLabels)) setDatesCsv(np.dateLabels.join(', '))
+      setRawJsonDraft(JSON.stringify(np, null, 2))
+      toast.success(`Populated via ${d.engine || 'AI'}`)
+    } catch (e) {
+      toast.error(e?.message || 'AI quick-fill failed')
+    } finally {
+      setAiFilling(false)
+    }
+  }
+
+  const handleRender = async (reveal = true) => {
+    if (!currentTpl) return
+    setRendering(true)
+    try {
+      const d = await api('POST', '/api/motion/custom/render', {
+        template: currentTpl.id,
+        label: label.trim() || currentTpl.label,
+        duration_sec: durationSec,
+        style_preset: presetId,
+        props: propsObj,
+        reveal,
+      })
+      if (!d?.ok) {
+        toast.error(d?.error || 'Render failed')
+        return
+      }
+      setLastRendered(d.item)
+      await loadHistory()
+      toast.success(`Rendered ${d.item.filename} (${d.item.size_mb} MB in ${d.item.elapsed_sec}s)`)
+    } catch (e) {
+      toast.error(e?.message || 'Render failed')
+    } finally {
+      setRendering(false)
+    }
+  }
+
+  const handleSendToRoughCut = async () => {
+    if (!targetJobId) {
+      toast.error('Select a Rough Cut video first')
+      return
+    }
+    setSendingToRc(true)
+    try {
+      let item = lastRendered
+      if (!item) {
+        const rd = await api('POST', '/api/motion/custom/render', {
+          template: currentTpl.id,
+          label: label.trim() || currentTpl.label,
+          duration_sec: durationSec,
+          style_preset: presetId,
+          props: propsObj,
+          reveal: false,
+        })
+        if (!rd?.ok) {
+          toast.error(rd?.error || 'Render failed before timeline insert')
+          return
+        }
+        item = rd.item
+        setLastRendered(item)
+        await loadHistory()
+      }
+      const sec = parseTimecodeToSec(targetTimecode)
+      const res = await api('POST', '/api/motion/custom/send-to-roughcut', {
+        job_id: targetJobId,
+        item_id: item.id,
+        start_sec: sec,
+      })
+      if (!res?.ok) {
+        toast.error(res?.error || 'Could not add to Rough Cut')
+        return
+      }
+      toast.success(`Added "${item.label}" to ${res.video_filename} at ${targetTimecode} (V3)`)
+    } catch (e) {
+      toast.error(e?.message || 'Could not add to Rough Cut')
+    } finally {
+      setSendingToRc(false)
+    }
+  }
+
+  const handleReveal = async (filePath) => {
+    try {
+      await api('POST', '/api/motion/custom/reveal', { path: filePath || '' })
+    } catch {}
+  }
+
+  const loadHistoryItem = (item) => {
+    if (templateMap[item.template]) setTplId(item.template)
+    const np = safeClone(item.props || {})
+    setPropsObj(np)
+    setLabel(item.label || '')
+    setDurationSec(Number(item.duration_sec || 6.5))
+    setPresetId(item.style_preset || 'active')
+    setTickerInput(String(np.ticker || ''))
+    setTimeframeInput(String(np.timeframe || '1Y'))
+    setPointsCsv(Array.isArray(np.pricePoints) ? np.pricePoints.join(', ') : '')
+    setDatesCsv(Array.isArray(np.dateLabels) ? np.dateLabels.join(', ') : '')
+    setRawJsonDraft(JSON.stringify(np, null, 2))
+    setLastRendered(item)
+    toast.success(`Loaded "${item.label}" into editor`)
+  }
+
+  const deleteHistoryItem = async (itemId) => {
+    try {
+      await api('DELETE', `/api/motion/custom/history/${itemId}`)
+      setHistory((prev) => prev.filter((x) => x.id !== itemId))
+    } catch {}
+  }
+
+  // Extract editable fields from current propsObj + sample_props schema
+  const editableFields = useMemo(() => {
+    const sample = currentTpl?.sample_props || {}
+    const keys = Array.from(new Set([...Object.keys(sample), ...Object.keys(propsObj || {})])).filter(
+      (k) => !HIDDEN_FORM_KEYS.has(k)
+    )
+    return keys.map((k) => {
+      const val = k in (propsObj || {}) ? propsObj[k] : sample[k]
+      const sampleVal = sample[k]
+      const type = Array.isArray(val) || Array.isArray(sampleVal)
+        ? 'array'
+        : typeof val === 'boolean'
+          ? 'boolean'
+          : typeof val === 'number' || typeof sampleVal === 'number'
+            ? 'number'
+            : typeof val === 'object' && val !== null
+              ? 'object'
+              : 'string'
+      return { key: k, val, type }
+    })
+  }, [currentTpl, propsObj])
+
+  // Pass preview-safe props (using base64 logoDataUri when freshly fetched so Player shows real logo)
+  const previewProps = useMemo(() => {
+    const p = safeClone(propsObj)
+    if (p.logoDataUri) p.logoPath = p.logoDataUri
+    return p
+  }, [propsObj])
+
+  const durFrames = Math.max(90, Math.round(durationSec * 30))
+
+  return (
+    <div className="grid min-h-0 flex-1 grid-cols-1 lg:grid-cols-[420px_1fr] xl:grid-cols-[460px_1fr] overflow-hidden">
+      {/* Left Builder Controls Rail */}
+      <div className="h-full overflow-y-auto border-r border-[var(--border)] bg-[var(--surface)] p-4 space-y-4">
+        {/* 1. Template Picker + Duration */}
+        <section className="space-y-2.5">
+          <div className="flex items-center justify-between">
+            <span className="text-[11px] font-semibold uppercase tracking-[0.07em] text-[var(--ink-muted)]">
+              1. Pick Motion Template
+            </span>
+            {currentTpl && (
+              <Tag tone={currentTpl.transparent ? 'ok' : 'neutral'}>
+                {currentTpl.transparent ? 'Alpha .mov' : '1080p .mp4'}
+              </Tag>
+            )}
+          </div>
+          <select
+            value={tplId}
+            onChange={(e) => selectTemplate(e.target.value)}
+            className="w-full h-9 rounded-[8px] border border-[var(--border-strong)] bg-[var(--surface-subtle)] px-2.5 text-[12.5px] font-medium text-[var(--ink)] focus:outline-none focus:border-[var(--info)] cursor-pointer"
+          >
+            {templates.map((t) => (
+              <option key={t.id} value={t.id}>
+                {t.label} ({t.id})
+              </option>
+            ))}
+          </select>
+
+          <div className="grid grid-cols-[1fr_92px] gap-2">
+            <div>
+              <label className="block text-[10.5px] font-medium text-[var(--ink-muted)] mb-1">
+                Export Name / Label
+              </label>
+              <Input
+                value={label}
+                onChange={(e) => setLabel(e.target.value)}
+                placeholder="e.g. SpaceX Valuation Chart"
+                className="h-8 text-[12px]"
+              />
+            </div>
+            <div>
+              <label className="block text-[10.5px] font-medium text-[var(--ink-muted)] mb-1">
+                Duration (s)
+              </label>
+              <Input
+                type="number"
+                min={3.5}
+                max={16}
+                step={0.5}
+                value={durationSec}
+                onChange={(e) => setDurationSec(Math.max(3, Math.min(16, Number(e.target.value) || 6.5)))}
+                className="h-8 text-[12px] font-mono-ui"
+              />
+            </div>
+          </div>
+        </section>
+
+        {/* 2. Optional 1-Sentence AI Quick-Fill */}
+        <section className="rounded-[9px] border border-amber-500/25 bg-amber-500/[0.06] p-2.5 space-y-2">
+          <div className="flex items-center gap-1.5 text-[11px] font-semibold text-amber-300">
+            <Sparkles className="h-3.5 w-3.5" />
+            <span>AI Quick-Fill (Optional)</span>
+          </div>
+          <div className="flex gap-1.5">
+            <Input
+              value={aiBrief}
+              onChange={(e) => setAiBrief(e.target.value)}
+              onKeyDown={(e) => e.key === 'Enter' && handleAiFill()}
+              placeholder='e.g. "SpaceX valuation $100B to $350B" or "NVDA 1Y chart"'
+              className="h-8 text-[11.5px] flex-1"
+            />
+            <Button
+              variant="secondary"
+              size="xs"
+              onClick={handleAiFill}
+              disabled={aiFilling || !aiBrief.trim()}
+              className="shrink-0"
+            >
+              {aiFilling ? <Loader2 className="h-3 w-3 animate-spin" /> : <Sparkles className="h-3 w-3" />}
+              <span>Fill</span>
+            </Button>
+          </div>
+        </section>
+
+        {/* 3. Live Yahoo Finance Ticker + Private Custom Data Section (for chart templates) */}
+        {isChartTpl && (
+          <section className="rounded-[9px] border border-[var(--border-strong)] bg-[var(--surface-subtle)] p-3 space-y-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.06em] text-[var(--ink)]">
+                <TrendingUp className="h-3.5 w-3.5 text-emerald-400" />
+                <span>Stock / Valuation Data</span>
+              </div>
+              <button
+                type="button"
+                onClick={loadSpaceXValuationPreset}
+                className="text-[10.5px] font-medium text-amber-300 hover:underline cursor-pointer"
+                title="Load a ready-to-tweak SpaceX private valuation curve"
+              >
+                Load SpaceX Private Preset
+              </button>
+            </div>
+
+            <div className="grid grid-cols-[1fr_76px_auto] gap-1.5">
+              <Input
+                value={tickerInput}
+                onChange={(e) => {
+                  const v = e.target.value.toUpperCase()
+                  setTickerInput(v)
+                  updateProp('ticker', v.replace(/^\$/, ''))
+                }}
+                onKeyDown={(e) => e.key === 'Enter' && handleFetchTicker()}
+                placeholder="Ticker (TSLA, DXYZ, SPCX)"
+                className="h-8 text-[12px] font-mono-ui uppercase"
+              />
+              <select
+                value={timeframeInput}
+                onChange={(e) => {
+                  setTimeframeInput(e.target.value)
+                  updateProp('timeframe', e.target.value)
+                }}
+                className="h-8 rounded-[7px] border border-[var(--border-strong)] bg-[var(--surface)] px-1.5 font-mono-ui text-[11.5px] text-[var(--ink)]"
+              >
+                {TIMEFRAMES.map((tf) => (
+                  <option key={tf} value={tf}>
+                    {tf}
+                  </option>
+                ))}
+              </select>
+              <Button
+                variant="brand"
+                size="xs"
+                onClick={handleFetchTicker}
+                disabled={fetchingTicker}
+                className="h-8 px-2.5"
+              >
+                {fetchingTicker ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <RefreshCw className="h-3.5 w-3.5" />}
+                <span>Fetch Yahoo</span>
+              </Button>
+            </div>
+
+            {tickerBadge && (
+              <div className="flex items-center gap-1.5 text-[11px] font-mono-ui text-emerald-300">
+                <Check className="h-3.5 w-3.5 shrink-0" />
+                <span className="truncate">{tickerBadge}</span>
+              </div>
+            )}
+
+            <button
+              type="button"
+              onClick={() => setShowCustomPoints((v) => !v)}
+              className="flex items-center gap-1 text-[11px] text-[var(--ink-secondary)] hover:text-[var(--ink)] cursor-pointer"
+            >
+              {showCustomPoints ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />}
+              <span>Custom / Private Company Data Points (for non-public stocks like SpaceX)</span>
+            </button>
+
+            {showCustomPoints && (
+              <div className="space-y-2 pt-1 border-t border-[var(--border)]">
+                <div>
+                  <label className="block text-[10.5px] text-[var(--ink-muted)] mb-1">
+                    Values (comma-separated numbers, e.g. 74, 100, 127, 180, 210, 350)
+                  </label>
+                  <Input
+                    value={pointsCsv}
+                    onChange={(e) => applyCustomPoints(e.target.value, datesCsv)}
+                    placeholder="74, 100, 127, 180, 210, 350"
+                    className="h-8 font-mono-ui text-[11.5px]"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[10.5px] text-[var(--ink-muted)] mb-1">
+                    X-Axis Date Labels (comma-separated, e.g. 2021, 2022, 2023, 2024, 2025)
+                  </label>
+                  <Input
+                    value={datesCsv}
+                    onChange={(e) => applyCustomPoints(pointsCsv, e.target.value)}
+                    placeholder="2021, 2022, 2023, 2024, 2025"
+                    className="h-8 font-mono-ui text-[11.5px]"
+                  />
+                </div>
+              </div>
+            )}
+          </section>
+        )}
+
+        {/* 4. Structured Editable Fields */}
+        <section className="space-y-2.5 border-t border-[var(--border)] pt-3">
+          <div className="flex items-center justify-between">
+            <span className="text-[11px] font-semibold uppercase tracking-[0.07em] text-[var(--ink-muted)]">
+              2. Customize Content
+            </span>
+            <button
+              type="button"
+              onClick={() => setShowRawJson((v) => !v)}
+              className="inline-flex items-center gap-1 text-[11px] text-[var(--info)] hover:underline cursor-pointer"
+            >
+              <Code2 className="h-3 w-3" />
+              <span>{showRawJson ? 'Hide JSON' : 'Advanced JSON'}</span>
+            </button>
+          </div>
+
+          <div className="space-y-2.5">
+            {editableFields.map(({ key, val, type }) => {
+              if (type === 'boolean') {
+                return (
+                  <div key={key} className="pt-0.5">
+                    <ToggleSwitch
+                      checked={Boolean(val)}
+                      onCheckedChange={(v) => updateProp(key, v)}
+                      label={prettyFieldLabel(key)}
+                    />
+                  </div>
+                )
+              }
+              if (key === 'sentiment') {
+                return (
+                  <div key={key}>
+                    <label className="block text-[10.5px] font-medium text-[var(--ink-muted)] mb-1">
+                      Sentiment Color
+                    </label>
+                    <select
+                      value={String(val || 'gold')}
+                      onChange={(e) => updateProp(key, e.target.value)}
+                      className="w-full h-8 rounded-[7px] border border-[var(--border-strong)] bg-[var(--surface-subtle)] px-2 text-[12px] text-[var(--ink)]"
+                    >
+                      <option value="gold">Gold (Neutral / Highlight)</option>
+                      <option value="bullish">Bullish (Emerald Green)</option>
+                      <option value="bearish">Bearish (Coral Red)</option>
+                      <option value="neutral">Neutral (Royal Slate)</option>
+                    </select>
+                  </div>
+                )
+              }
+              if (type === 'number') {
+                return (
+                  <div key={key}>
+                    <label className="block text-[10.5px] font-medium text-[var(--ink-muted)] mb-1">
+                      {prettyFieldLabel(key)}
+                    </label>
+                    <Input
+                      type="number"
+                      step="any"
+                      value={val ?? ''}
+                      onChange={(e) => {
+                        const n = parseFloat(e.target.value)
+                        updateProp(key, Number.isFinite(n) ? n : 0)
+                      }}
+                      className="h-8 font-mono-ui text-[12px]"
+                    />
+                  </div>
+                )
+              }
+              if (type === 'array' || type === 'object') {
+                const isSimpleStringArr = Array.isArray(val) && val.every((x) => typeof x === 'string')
+                if (isSimpleStringArr) {
+                  return (
+                    <div key={key}>
+                      <label className="block text-[10.5px] font-medium text-[var(--ink-muted)] mb-1">
+                        {prettyFieldLabel(key)} (one per line)
+                      </label>
+                      <textarea
+                        rows={Math.max(2, Math.min(5, val.length + 1))}
+                        value={val.join('\n')}
+                        onChange={(e) =>
+                          updateProp(
+                            key,
+                            e.target.value
+                              .split('\n')
+                              .map((x) => x.trim())
+                              .filter(Boolean)
+                          )
+                        }
+                        className="w-full rounded-[7px] border border-[var(--border-strong)] bg-[var(--bg)] p-2 text-[11.5px] text-[var(--ink)] focus:outline-none focus:border-[var(--info)]"
+                      />
+                    </div>
+                  )
+                }
+                return (
+                  <div key={key}>
+                    <label className="block text-[10.5px] font-medium text-[var(--ink-muted)] mb-1">
+                      {prettyFieldLabel(key)} (structured JSON)
+                    </label>
+                    <textarea
+                      rows={4}
+                      spellCheck={false}
+                      defaultValue={JSON.stringify(val, null, 2)}
+                      key={`${tplId}_${key}_${JSON.stringify(val).length}`}
+                      onBlur={(e) => {
+                        try {
+                          updateProp(key, JSON.parse(e.target.value))
+                        } catch {
+                          toast.error(`Invalid JSON in ${key}`)
+                        }
+                      }}
+                      className="w-full rounded-[7px] border border-[var(--border-strong)] bg-[var(--bg)] p-2 font-mono-ui text-[11px] text-[var(--ink)] focus:outline-none focus:border-[var(--info)]"
+                    />
+                  </div>
+                )
+              }
+              const isLong = key === 'quote' || key === 'subline' || key === 'body' || String(val || '').length > 55
+              return (
+                <div key={key}>
+                  <label className="block text-[10.5px] font-medium text-[var(--ink-muted)] mb-1">
+                    {prettyFieldLabel(key)}
+                  </label>
+                  {isLong ? (
+                    <textarea
+                      rows={2}
+                      value={String(val ?? '')}
+                      onChange={(e) => updateProp(key, e.target.value)}
+                      className="w-full rounded-[7px] border border-[var(--border-strong)] bg-[var(--bg)] p-2 text-[12px] text-[var(--ink)] focus:outline-none focus:border-[var(--info)]"
+                    />
+                  ) : (
+                    <Input
+                      value={String(val ?? '')}
+                      onChange={(e) => updateProp(key, e.target.value)}
+                      className="h-8 text-[12px]"
+                    />
+                  )}
+                </div>
+              )
+            })}
+          </div>
+
+          {showRawJson && (
+            <div className="space-y-1.5 pt-2 border-t border-[var(--border)]">
+              <textarea
+                rows={8}
+                spellCheck={false}
+                value={rawJsonDraft}
+                onChange={(e) => {
+                  setRawJsonDraft(e.target.value)
+                  try {
+                    const parsed = JSON.parse(e.target.value)
+                    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+                      setPropsObj(parsed)
+                      setRawJsonErr('')
+                    }
+                  } catch (err) {
+                    setRawJsonErr(err.message)
+                  }
+                }}
+                className="w-full rounded-[8px] border border-[var(--border-strong)] bg-[var(--bg)] p-2.5 font-mono-ui text-[11px] text-[var(--ink)]"
+              />
+              {rawJsonErr && <div className="text-[11px] text-rose-400">{rawJsonErr}</div>}
+            </div>
+          )}
+        </section>
+      </div>
+
+      {/* Right Live Preview, Render & Export Stage */}
+      <div className="flex min-h-0 flex-1 flex-col overflow-y-auto bg-[var(--bg)] p-4 space-y-4">
+        {/* Live 16:9 Remotion Preview */}
+        <div className="rounded-[12px] border border-[var(--border)] bg-[var(--surface)] overflow-hidden">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border)] px-3.5 py-2">
+            <div className="flex items-center gap-2 min-w-0">
+              <Film className="h-3.5 w-3.5 text-amber-400 shrink-0" />
+              <span className="truncate text-[12.5px] font-semibold text-[var(--ink)]">
+                Live 1920×1080 Preview — {currentTpl?.label}
+              </span>
+            </div>
+            <div className="flex items-center gap-2.5">
+              <select
+                value={presetId}
+                onChange={(e) => setPresetId(e.target.value)}
+                className="h-7 rounded-[6px] border border-[var(--border-strong)] bg-[var(--surface-subtle)] px-2 text-[11px] text-[var(--ink)]"
+              >
+                <option value="active">Active Brand Style</option>
+                {presets.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.name}
+                  </option>
+                ))}
+              </select>
+              {currentTpl?.transparent && (
+                <ToggleSwitch checked={showChecker} onCheckedChange={setShowChecker} label="Alpha Grid" />
+              )}
+            </div>
+          </div>
+
+          <div
+            className="relative aspect-video w-full max-h-[460px] mx-auto overflow-hidden"
+            style={
+              currentTpl?.transparent && showChecker
+                ? CHECKER_BG
+                : { background: effectiveStyle?.colors?.bgNavy || '#050B2F' }
+            }
+          >
+            {currentTpl && (
+              <Player
+                key={`${currentTpl.id}_${presetId}_${durFrames}`}
+                component={DynamicMotionClip}
+                inputProps={{
+                  template: currentTpl.id,
+                  durationSec,
+                  transparent: Boolean(currentTpl.transparent),
+                  props: previewProps,
+                  style: effectiveStyle,
+                }}
+                durationInFrames={durFrames}
+                compositionWidth={1920}
+                compositionHeight={1080}
+                fps={30}
+                controls
+                autoPlay
+                loop
+                acknowledgeRemotionLicense
+                style={{ width: '100%', height: '100%' }}
+              />
+            )}
+          </div>
+
+          {/* Primary Export + Send to Rough Cut Bar */}
+          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[var(--border)] bg-[var(--surface-subtle)] px-3.5 py-2.5">
+            <div className="flex flex-wrap items-center gap-2">
+              <Button
+                variant="brand"
+                size="sm"
+                onClick={() => handleRender(true)}
+                disabled={rendering}
+              >
+                {rendering ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Download className="h-3.5 w-3.5" />}
+                <span>
+                  {rendering
+                    ? 'Rendering 1080p Locally (~8s)…'
+                    : `Render & Reveal ${currentTpl?.transparent ? '.mov (Alpha)' : '.mp4'}`}
+                </span>
+              </Button>
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={() => handleReveal(lastRendered?.path || '')}
+                title={`Open ${outDir} in Finder`}
+              >
+                <FolderOpen className="h-3.5 w-3.5" />
+                <span>Open Folder</span>
+              </Button>
+            </div>
+
+            {/* Optional 1-Click Send to Rough Cut V3 */}
+            {roughCuts.length > 0 && (
+              <div className="flex flex-wrap items-center gap-1.5">
+                <select
+                  value={targetJobId}
+                  onChange={(e) => setTargetJobId(e.target.value)}
+                  className="h-8 max-w-[190px] rounded-[7px] border border-[var(--border-strong)] bg-[var(--surface)] px-2 text-[11.5px] text-[var(--ink)]"
+                >
+                  {roughCuts.map((j) => (
+                    <option key={j.id} value={j.id}>
+                      {j.video_filename || j.id}
+                    </option>
+                  ))}
+                </select>
+                <Input
+                  value={targetTimecode}
+                  onChange={(e) => setTargetTimecode(e.target.value)}
+                  placeholder="mm:ss"
+                  title="Timestamp on Rough Cut timeline (mm:ss)"
+                  className="h-8 w-16 font-mono-ui text-[11.5px] text-center"
+                />
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  onClick={handleSendToRoughCut}
+                  disabled={sendingToRc || rendering}
+                  title="Render (if needed) and drop directly onto V3 of this Rough Cut"
+                >
+                  {sendingToRc ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Send className="h-3.5 w-3.5" />}
+                  <span>Add to Video V3</span>
+                </Button>
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* Recent Standalone Custom Graphics Library */}
+        <div className="rounded-[12px] border border-[var(--border)] bg-[var(--surface)] p-3.5 space-y-2.5">
+          <div className="flex items-center justify-between gap-2">
+            <div>
+              <div className="text-[12.5px] font-semibold text-[var(--ink)]">
+                Your Custom Graphics ({history.length})
+              </div>
+              <div className="font-mono-ui text-[10.5px] text-[var(--ink-muted)]">
+                Saved to {outDir} — drag straight into DaVinci Resolve anytime
+              </div>
+            </div>
+          </div>
+
+          {history.length === 0 ? (
+            <div className="rounded-[8px] border border-dashed border-[var(--border)] py-6 text-center text-[12px] text-[var(--ink-muted)]">
+              No custom renders yet — pick a ticker or template on the left and click <strong>Render &amp; Reveal</strong>.
+            </div>
+          ) : (
+            <div className="space-y-1.5">
+              {history.map((it) => (
+                <div
+                  key={it.id}
+                  className="flex flex-wrap items-center justify-between gap-2 rounded-[8px] border border-[var(--border)] bg-[var(--surface-subtle)] px-3 py-2"
+                >
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-2">
+                      <span className="truncate text-[12.5px] font-semibold text-[var(--ink)]">{it.label}</span>
+                      <Tag tone={it.transparent ? 'ok' : 'neutral'}>{it.template}</Tag>
+                      <span className="font-mono-ui text-[10.5px] text-[var(--ink-muted)]">
+                        {it.duration_sec}s · {it.size_mb} MB · {it.created_at}
+                      </span>
+                    </div>
+                    <div className="truncate font-mono-ui text-[10.5px] text-[var(--ink-muted)]">
+                      {it.filename}
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <Button variant="ghost" size="xs" onClick={() => loadHistoryItem(it)}>
+                      <Plus className="h-3 w-3" />
+                      <span>Load &amp; Tweak</span>
+                    </Button>
+                    <Button variant="secondary" size="xs" onClick={() => handleReveal(it.path)}>
+                      <FolderOpen className="h-3 w-3" />
+                      <span>Reveal</span>
+                    </Button>
+                    <Button variant="ghost" size="icon-xs" onClick={() => deleteHistoryItem(it.id)} title="Remove from list">
+                      <Trash2 className="h-3.5 w-3.5 text-[var(--ink-muted)]" />
+                    </Button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  )
+}

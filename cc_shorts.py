@@ -1,0 +1,1957 @@
+"""ClipCutter Dual-Source Shorts Miner, Companion Short Assembler & 9:16 Resolve FCPXML Exporter.
+
+Connects BOTH source pipelines into `cc_short_video.compose_vertical_short`:
+  1. Studio Long-Form Rough Cuts (`mine_shorts_from_roughcut`):
+     Reuses already-kept, WhisperX 20ms-aligned utterances + script context to mine 3-5
+     self-contained 38-58s vertical mini-stories with pre-mapped 9:16 Remotion visual beats.
+  2. Livestream Clips (`mine_shorts_from_clip`):
+     Upgrades 5-min clips with `mlx-whisper` + `cc_align` 20ms word timestamps (cached to
+     `<clip>.words.json`), detects 2-host split-screens via `cc_face`, defaults DeepFilterNet3
+     voice polish ON, and mines 2-4 standalone Shorts.
+  3. Same-Session Companion Shorts (`create_companion_short_job`):
+     Turns a freshly recorded 50s Companion Short take—or splices a 5s recorded Hook Bridge onto
+     an extracted long-form body segment—straight into a Vertical Short job.
+  4. Optional Non-Destructive `1080x1920` DaVinci Resolve `.fcpxml` + synced `.srt` export.
+"""
+
+from __future__ import annotations
+
+import json
+import math
+import os
+import re
+import subprocess
+import threading
+import time
+import urllib.parse
+import uuid
+from pathlib import Path
+from typing import Any, Callable, Dict, List, Optional, Tuple
+from xml.etree import ElementTree as ET
+
+from cc_config import APP_DIR, load_config
+from cc_db import row_to_dict, rows_to_list, with_db
+from cc_log import log
+
+SHORTS_CACHE_DIR = APP_DIR / "shorts_cache"
+SHORTS_OUT_DIR = Path.home() / "ClipCutter_Shorts"
+SHORTS_CACHE_DIR.mkdir(parents=True, exist_ok=True)
+
+_SHORT_RENDER_STATE: Dict[str, Dict[str, Any]] = {}
+
+SHORT_MINER_SCHEMA: Dict[str, Any] = {
+    "type": "object",
+    "properties": {
+        "shorts": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "title": {"type": "string"},
+                    "ticker": {"type": "string"},
+                    "hook_line": {"type": "string"},
+                    "why_standalone": {"type": "string"},
+                    "recommended_layout": {"type": "string"},
+                    "segments": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "start": {"type": "number"},
+                                "end": {"type": "number"},
+                                "role": {"type": "string"},
+                            },
+                            "required": ["start", "end"],
+                        },
+                    },
+                    "banner": {
+                        "type": "object",
+                        "properties": {
+                            "ticker": {"type": "string"},
+                            "kicker": {"type": "string"},
+                            "headline": {"type": "string"},
+                            "badge": {"type": "string"},
+                            "sentiment": {"type": "string"},
+                        },
+                    },
+                    "beats": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "start": {"type": "number"},
+                                "end": {"type": "number"},
+                                "kind": {"type": "string"},
+                                "template": {"type": "string"},
+                                "props": {"type": "object"},
+                            },
+                            "required": ["start", "end", "kind"],
+                        },
+                    },
+                    "optional_voice_hook": {"type": "string"},
+                },
+                "required": ["title", "ticker", "hook_line", "segments", "recommended_layout"],
+            },
+        }
+    },
+    "required": ["shorts"],
+}
+
+
+# ---------- Helpers ----------
+
+def _safe_json(raw: Any, fallback: Any) -> Any:
+    if isinstance(raw, (dict, list)):
+        return raw
+    if not raw:
+        return fallback
+    try:
+        return json.loads(raw)
+    except Exception:
+        return fallback
+
+
+def _sanitize_slug(raw: str, fallback: str = "SHORT") -> str:
+    cleaned = re.sub(r"[^A-Za-z0-9_-]+", "_", (raw or "").strip()).strip("_")
+    return cleaned[:40] or fallback
+
+
+def _hydrate_short_row(row: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+    if not row:
+        return None
+    out = dict(row)
+    out["spec"] = _safe_json(out.get("spec_json"), {})
+    out["packaging"] = _safe_json(out.get("packaging_json"), {})
+    out["render_meta"] = _safe_json(out.get("render_meta_json"), {})
+    out["posted_yt"] = bool(out.get("posted_yt"))
+    out["posted_ig"] = bool(out.get("posted_ig"))
+    out["posted_tt"] = bool(out.get("posted_tt"))
+    return out
+
+
+# ---------- CRUD for `short_jobs` ----------
+
+def list_short_jobs(
+    source_kind: str = "",
+    source_id: str = "",
+    project_id: str = "",
+    limit: int = 80,
+) -> List[Dict[str, Any]]:
+    clauses: List[str] = []
+    params: List[Any] = []
+    if source_kind:
+        clauses.append("source_kind = ?")
+        params.append(source_kind)
+    if source_id:
+        clauses.append("source_id = ?")
+        params.append(source_id)
+    if project_id:
+        clauses.append("project_id = ?")
+        params.append(project_id)
+    where = (" WHERE " + " AND ".join(clauses)) if clauses else ""
+    lim = max(1, min(500, int(limit or 80)))
+    params.append(lim)
+    with with_db() as conn:
+        rows = rows_to_list(
+            conn.execute(f"SELECT * FROM short_jobs{where} ORDER BY created_at DESC LIMIT ?", params).fetchall()
+        )
+    return [_hydrate_short_row(r) for r in rows if r]  # type: ignore[misc]
+
+
+def get_short_job(short_id: str) -> Optional[Dict[str, Any]]:
+    with with_db() as conn:
+        row = row_to_dict(conn.execute("SELECT * FROM short_jobs WHERE id = ?", (short_id,)).fetchone())
+    return _hydrate_short_row(row)
+
+
+def create_short_job(
+    *,
+    source_kind: str,
+    source_id: str = "",
+    project_id: str = "",
+    ticker: str = "",
+    title: str = "Untitled Short",
+    layout: str = "presenter_cutout",
+    matting_mode: str = "rvm",
+    spec: Optional[Dict[str, Any]] = None,
+    packaging: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
+    sid = f"sh_{uuid.uuid4().hex[:10]}"
+    spec_obj = dict(spec or {})
+    spec_obj.setdefault("layout", layout)
+    spec_obj.setdefault("matting_mode", matting_mode)
+    with with_db() as conn:
+        conn.execute(
+            "INSERT INTO short_jobs (id, source_kind, source_id, project_id, ticker, title, layout, matting_mode, "
+            "status, progress, status_message, spec_json, packaging_json) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'draft', 0.0, 'Ready to render', ?, ?)",
+            (
+                sid,
+                source_kind,
+                source_id,
+                project_id,
+                (ticker or "").strip().upper()[:16],
+                (title or "Untitled Short").strip()[:140],
+                layout,
+                matting_mode,
+                json.dumps(spec_obj),
+                json.dumps(packaging or {}),
+            ),
+        )
+        conn.commit()
+    return get_short_job(sid) or {"id": sid}
+
+
+def update_short_job(short_id: str, **fields: Any) -> Optional[Dict[str, Any]]:
+    allowed = {
+        "title", "ticker", "layout", "matting_mode", "status", "progress",
+        "status_message", "error_text", "spec_json", "packaging_json",
+        "render_meta_json", "output_mp4_path", "fcpxml_path", "srt_path",
+        "posted_yt", "posted_ig", "posted_tt",
+    }
+    updates: Dict[str, Any] = {}
+    for k, v in fields.items():
+        if k == "spec" and isinstance(v, dict):
+            updates["spec_json"] = json.dumps(v)
+            if v.get("layout"):
+                updates["layout"] = str(v["layout"])
+            if v.get("matting_mode"):
+                updates["matting_mode"] = str(v["matting_mode"])
+        elif k == "packaging" and isinstance(v, dict):
+            updates["packaging_json"] = json.dumps(v)
+        elif k == "render_meta" and isinstance(v, dict):
+            updates["render_meta_json"] = json.dumps(v)
+        elif k in allowed:
+            updates[k] = int(bool(v)) if k.startswith("posted_") else v
+    if not updates:
+        return get_short_job(short_id)
+
+    sets = ", ".join(f"{k} = ?" for k in updates.keys()) + ", updated_at = CURRENT_TIMESTAMP"
+    vals = list(updates.values()) + [short_id]
+    with with_db() as conn:
+        conn.execute(f"UPDATE short_jobs SET {sets} WHERE id = ?", vals)
+        conn.commit()
+    return get_short_job(short_id)
+
+
+def delete_short_job(short_id: str) -> bool:
+    with with_db() as conn:
+        cur = conn.execute("DELETE FROM short_jobs WHERE id = ?", (short_id,))
+        conn.commit()
+    return cur.rowcount > 0
+
+
+# ---------- Word Slice Remapping for Multi-Segment / Reordered Shorts ----------
+
+def remap_words_for_segments(
+    all_words: List[Dict[str, Any]],
+    segments: List[Dict[str, float]],
+) -> List[Dict[str, Any]]:
+    """Map source-timeline 20ms WhisperX words into exact post-stitch Short timeline coordinates."""
+    out: List[Dict[str, Any]] = []
+    tl_offset = 0.0
+    for seg in (segments or []):
+        s0 = float(seg.get("start", 0.0))
+        s1 = float(seg.get("end", s0))
+        dur = max(0.0, s1 - s0)
+        if dur < 0.1:
+            continue
+        for w in (all_words or []):
+            ws = float(w.get("start", 0.0))
+            we = float(w.get("end", ws))
+            mid = 0.5 * (ws + we)
+            if mid < s0 or mid > s1:
+                continue
+            txt = (w.get("word") or "").strip()
+            if not txt:
+                continue
+            out.append({
+                "word": txt,
+                "start": round(tl_offset + max(0.0, ws - s0), 3),
+                "end": round(tl_offset + min(dur, max(0.04, we - s0)), 3),
+            })
+        tl_offset += dur
+    return out
+
+
+_WHISPER_HALLUCINATION_PHRASES = (
+    ("thanks", "for", "watching"),
+    ("thank", "you", "for", "watching"),
+    ("please", "subscribe"),
+    ("thanks", "for", "listening"),
+    ("thank", "you", "for", "listening"),
+)
+
+
+def _strip_whisper_hallucinations(words: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """Remove known Whisper silence-hallucination artifacts (e.g. 'Thanks for watching!') from word lists."""
+    if not words:
+        return []
+    norms = [re.sub(r"[^a-z0-9]+", "", str(w.get("word") or "").lower()) for w in words]
+    drop = [False] * len(words)
+    for i in range(len(words)):
+        if drop[i]:
+            continue
+        for phrase in _WHISPER_HALLUCINATION_PHRASES:
+            plen = len(phrase)
+            if i + plen <= len(words) and tuple(norms[i : i + plen]) == phrase:
+                for k in range(i, i + plen):
+                    drop[k] = True
+                break
+    return [w for i, w in enumerate(words) if not drop[i]]
+
+
+def _is_sentence_terminal(word_txt: str, next_word_txt: str = "") -> bool:
+    """True when `word_txt` genuinely ends a sentence (never splits decimals like '$3.' + '5' or '1.' + '6')."""
+    wt = (word_txt or "").strip()
+    if not wt:
+        return False
+    if not re.search(r"[.?!][\"')\]]*$", wt):
+        return False
+    # Never split decimals/numbers split across tokens (e.g. '1' '.' '6' or '$3.' '5')
+    nxt = (next_word_txt or "").strip()
+    if wt.endswith(".") and (re.match(r"^\.?\d", nxt) or re.match(r"^\$?\d+\.$", wt)):
+        return False
+    # Common abbreviations
+    low = wt.rstrip("\"'.)]").lower()
+    if low in ("mr", "mrs", "ms", "dr", "vs", "u.s", "st", "inc", "co", "approx", "est", "e.g", "i.e"):
+        return False
+    return True
+
+
+def _words_to_sentence_units(words: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """Group word timestamps into TRUE complete spoken sentences (never splitting mid-sentence at arbitrary walls)."""
+    cleaned = _strip_whisper_hallucinations(words or [])
+    units: List[Dict[str, Any]] = []
+    cur: List[Dict[str, Any]] = []
+    for idx, w in enumerate(cleaned):
+        txt = (w.get("word") or "").strip()
+        if not txt:
+            continue
+        if cur:
+            gap = float(w["start"]) - float(cur[-1]["end"])
+            dur = float(w["end"]) - float(cur[0]["start"])
+            prev_word = cur[-1]["word"].strip()
+            prev_end = _is_sentence_terminal(prev_word, txt)
+            # Break ONLY on genuine sentence end, long speaker pause (>=1.15s), or extreme unpunctuated run-on (>=22s on pause/comma)
+            long_runon_break = dur >= 22.0 and (gap >= 0.28 or prev_word.endswith((",", ";", "—", "-")))
+            if (prev_end and len(cur) >= 3) or gap >= 1.15 or long_runon_break:
+                units.append({
+                    "uid": len(units),
+                    "start": round(float(cur[0]["start"]), 3),
+                    "end": round(float(cur[-1]["end"]), 3),
+                    "text": " ".join(x["word"].strip() for x in cur),
+                    "keep": True,
+                    "words": list(cur),
+                })
+                cur = []
+        cur.append({"word": txt, "start": float(w["start"]), "end": float(w["end"])})
+    if cur:
+        units.append({
+            "uid": len(units),
+            "start": round(float(cur[0]["start"]), 3),
+            "end": round(float(cur[-1]["end"]), 3),
+            "text": " ".join(x["word"].strip() for x in cur),
+            "keep": True,
+            "words": list(cur),
+        })
+    return units
+
+
+# ---------- Narrative Arc & Hook Miner (4-Act Story Architect + Deterministic Fallback) ----------
+
+def _build_miner_prompt(
+    units: List[Dict[str, Any]],
+    ticker: str,
+    topic: str,
+    count: int,
+    is_multi_host: bool,
+    source_kind: str,
+) -> str:
+    kept = [u for u in units if u.get("keep", True) and (u.get("text") or "").strip()]
+    lines = []
+    for idx, u in enumerate(kept[:240]):
+        s = float(u.get("start", 0.0))
+        e = float(u.get("end", s))
+        lines.append(f"[S{idx}] ({s:6.1f}s - {e:6.1f}s) {u['text'].strip()}")
+    transcript_block = "\n".join(lines)[:20000]
+
+    default_layout = "dual_host_stack" if is_multi_host else "presenter_cutout"
+    layout_guidance = (
+        "This is a 2-host split-screen livestream. Prefer 'dual_host_stack' for banter/debates or 'full_bleed_cutaway' when one host delivers a solo monologue."
+        if is_multi_host
+        else "This is a solo studio recording. Prefer 'presenter_cutout' (virtual green screen over slides/charts) or 'split_media_top' (top chart/clip + bottom Tevis) or 'full_bleed_cutaway'."
+    )
+
+    return f"""You are a top-1% finance YouTube Shorts / Reels / TikTok executive story producer for Tevis ("Fundamentals of Investing").
+Current calendar year: 2026 (NEVER backdate recent news to 2025 unless explicitly spoken as 2025).
+
+TASK: Architect UP TO {count} COMPLETE, SELF-CONTAINED vertical Shorts from the numbered sentences below.
+- Source type: {source_kind} | Primary Ticker: {ticker or 'Detect from transcript'} | Topic: {topic or 'Investing breakdown'}
+- Layout rule: {layout_guidance} (default: "{default_layout}")
+
+MANDATORY 4-ACT STORY FRAMEWORK (EVERY SHORT MUST HAVE A COMPLETE ARC):
+1. ACT 1 — HOOK (0–5s): Start on a COMPLETE, scroll-stopping thesis, tension, or shocking number.
+   - You MAY pull 1 punchy payoff sentence forward as `act: "hook"` (cold open) followed by `act: "body"`, OR start on the sharpest complete opening sentence.
+   - NEVER start mid-sentence or with a dangling pronoun ("And that's why they...") without immediate context.
+2. ACT 2 — CONTEXT / STAKES (5–15s): Clearly name the company/ticker and why it matters right now.
+3. ACT 3 — PROOF / BODY (15–46s): 1 to 2 cohesive sentence blocks delivering the concrete numbers, catalysts, or thesis logic — skip meandering tangents or verbal repetition.
+4. ACT 4 — PAYOFF / CLOSING (46–58s): MUST end on a COMPLETE, satisfying landing sentence (a clear verdict, valuation takeaway, or closing punchline).
+   - NEVER end on a cliffhanger setup phrase (e.g., "there's three assumptions here...", "remains focused on their...", "represents a...").
+
+LENGTH & ZERO-DUPLICATION RULES (CRITICAL):
+- TARGET LENGTH: Select **54 to 68 seconds of RAW sentences** per Short so that after dead-air & filler tightening the final Short lands cleanly at **48 to 58 seconds** (do NOT output skimpy 30–35s fragments when a rich 55s story exists!).
+- QUALITY OVER QUANTITY: A 5-minute clip often contains **1 killer, complete 52–58s Short** (or 2 ONLY if there are two genuinely distinct, non-overlapping sub-topics).
+- ZERO OVERLAPPING PARAGRAPHS: NEVER reuse the same sentence IDs or repeat the same paragraph across two Shorts! Output 1 complete A+ Short instead of 2–3 overlapping fragments.
+- SELECT BY SENTENCE IDs (`unit_ranges`): Pick exact `[S#]` indices from the numbered transcript below (`start_id` to `end_id`, inclusive) so every Short starts and ends cleanly on COMPLETE sentences (max 3 ranges per Short so cuts feel smooth, never jarring).
+
+VISUAL BEATS (relative to Short timeline starting at 0.0s):
+Include 3 to 5 timed `beats` per Short using ONLY these templates:
+- `short_stock_trace`: props={{"ticker":"NBIS","companyName":"Nebius","timeframe":"1Y","headline":"Short 4-6 word headline","callout":"Key level"}}
+- `short_stat_punch`: props={{"ticker":"SOFI","kicker":"KEY METRIC","headline":"Short label","prefix":"$","statNumber":80,"suffix":"","statUnit":"Per Share","sentiment":"gold|bullish|bearish"}}
+- `short_bars_compare`: props={{"mode":"compare","ticker":"NBIS","kicker":"THEN VS NOW","title":"What Changed","leftTitle":"THEN","leftValue":"$1B","leftBullets":["..."],"rightTitle":"NOW","rightValue":"$5B","rightBullets":["..."],"sentiment":"bullish"}}
+- `short_quote_card`: props={{"ticker":"SOFI","kicker":"CEO SOUNDBITE","speaker":"Name","role":"CEO","quote":"Short quote","highlightPhrase":"key words"}}
+
+NUMBERED COMPLETE-SENTENCE TRANSCRIPT:
+\"\"\"
+{transcript_block}
+\"\"\"
+
+Return ONLY valid JSON (no markdown fences, no commentary) with 1 to {count} distinct, ZERO-OVERLAP Shorts (titles <=45 chars, zero emojis) using this EXACT JSON shape:
+{{
+  "shorts": [
+    {{
+      "title": "Short Punchy Title",
+      "ticker": "TSLA",
+      "hook_line": "Exact opening hook sentence from the transcript",
+      "why_standalone": "1-sentence reason this works standalone",
+      "narrative_arc": {{
+        "hook": "1-line summary of the 0-5s hook",
+        "body": "1-line summary of the proof/body",
+        "closing": "1-line summary of the closing payoff sentence"
+      }},
+      "recommended_layout": "{default_layout}",
+      "unit_ranges": [
+        {{"start_id": 4, "end_id": 18, "act": "story"}}
+      ],
+      "segments": [
+        {{"start": 12.5, "end": 68.0, "role": "story"}}
+      ],
+      "banner": {{
+        "ticker": "TSLA",
+        "kicker": "KEY BREAKDOWN",
+        "headline": "SHORT UPPERCASE BANNER",
+        "badge": "CATALYST",
+        "sentiment": "gold"
+      }},
+      "beats": [
+        {{"start": 0.0, "end": 18.0, "kind": "motion", "template": "short_stock_trace", "props": {{"ticker": "TSLA", "timeframe": "1Y", "headline": "Short headline", "callout": "Key level"}}}},
+        {{"start": 18.0, "end": 36.0, "kind": "motion", "template": "short_stat_punch", "props": {{"ticker": "TSLA", "kicker": "KEY METRIC", "headline": "Metric label", "prefix": "$", "statNumber": 10, "suffix": "B", "statUnit": "Target", "sentiment": "bullish"}}}}
+      ],
+      "optional_voice_hook": ""
+    }}
+  ]
+}}"""
+
+
+def _unit_clamped_bounds(kept_units: List[Dict[str, Any]], i0: int, i1: int) -> Tuple[float, float]:
+    """Compute exact [t0, t1] for kept_units[i0..i1] with clean breath padding that NEVER bleeds into adjacent sentences."""
+    raw_t0 = float(kept_units[i0]["start"])
+    raw_t1 = float(kept_units[i1]["end"])
+    prev_end = float(kept_units[i0 - 1]["end"]) if i0 > 0 else 0.0
+    next_start = float(kept_units[i1 + 1]["start"]) if (i1 + 1) < len(kept_units) else (raw_t1 + 0.25)
+    t0 = max(0.0, raw_t0 - 0.05)
+    if i0 > 0 and prev_end < raw_t0:
+        t0 = max(t0, 0.5 * (prev_end + raw_t0))
+    t1 = raw_t1 + 0.14
+    if (i1 + 1) < len(kept_units) and next_start > raw_t1:
+        t1 = min(t1, raw_t1 + min(0.14, max(0.02, 0.5 * (next_start - raw_t1))))
+    elif (i1 + 1) < len(kept_units):
+        t1 = raw_t1
+    return round(t0, 3), round(t1, 3)
+
+
+def _extract_raw_segments(
+    raw: Dict[str, Any],
+    units: Optional[List[Dict[str, Any]]] = None,
+) -> List[Dict[str, Any]]:
+    """Extract clean segment spans from an LLM Short dict, prioritizing exact sentence-ID `unit_ranges` and snapping floats to complete sentences."""
+    kept_units = [u for u in (units or []) if u.get("keep", True) and (u.get("text") or "").strip()]
+    clean_segs: List[Dict[str, Any]] = []
+
+    # 1. Preferred path: exact sentence-index ranges (`unit_ranges`) -> mathematically impossible to cut mid-sentence!
+    raw_ur = raw.get("unit_ranges") or raw.get("sentence_ranges") or []
+    if isinstance(raw_ur, list) and kept_units:
+        for r in raw_ur[:4]:
+            if not isinstance(r, dict):
+                continue
+            try:
+                i0 = int(r.get("start_id", r.get("start_unit", -1)))
+                i1 = int(r.get("end_id", r.get("end_unit", i0)))
+            except (TypeError, ValueError):
+                continue
+            if i0 < 0 or i0 >= len(kept_units):
+                continue
+            i1 = max(i0, min(len(kept_units) - 1, i1))
+            t0, t1 = _unit_clamped_bounds(kept_units, i0, i1)
+            if t1 > t0 + 0.5:
+                role = str(r.get("act") or r.get("role") or "story").strip().lower()
+                clean_segs.append({"start": t0, "end": t1, "role": role})
+
+    # 2. Fallback path: raw float timestamps (`segments` / `clips` / top-level `start`/`end`) -> snap to complete sentence units!
+    if not clean_segs:
+        raw_segs = raw.get("segments") or raw.get("clips") or raw.get("spans") or []
+        parsed_floats: List[Dict[str, Any]] = []
+        if isinstance(raw_segs, list):
+            for s in raw_segs[:4]:
+                if not isinstance(s, dict):
+                    continue
+                try:
+                    t0 = max(0.0, float(s.get("start", s.get("start_sec", s.get("start_time", 0.0)))))
+                    t1 = float(s.get("end", s.get("end_sec", s.get("end_time", 0.0))))
+                except (TypeError, ValueError):
+                    continue
+                if t1 > t0 + 0.5:
+                    parsed_floats.append({"start": round(t0, 2), "end": round(t1, 2), "role": str(s.get("role") or "story")})
+        if not parsed_floats:
+            try:
+                t0 = max(0.0, float(raw.get("start", raw.get("start_sec", raw.get("start_time", 0.0)))))
+                t1 = float(raw.get("end", raw.get("end_sec", raw.get("end_time", 0.0))))
+                if t1 > t0 + 5.0:
+                    parsed_floats.append({"start": round(t0, 2), "end": round(t1, 2), "role": "story"})
+            except (TypeError, ValueError):
+                pass
+
+        if kept_units and parsed_floats:
+            for seg in parsed_floats:
+                s0, s1 = seg["start"], seg["end"]
+                start_idx: Optional[int] = None
+                end_idx: Optional[int] = None
+                for ui, u in enumerate(kept_units):
+                    us, ue = float(u["start"]), float(u["end"])
+                    if ue <= s0 + 0.15:
+                        continue
+                    if start_idx is None:
+                        if s0 - us <= 3.5 or us >= s0 - 0.5:
+                            start_idx = ui
+                        else:
+                            continue
+                    if us < s1 - 0.15:
+                        end_idx = ui
+                    elif us >= s1:
+                        break
+                if start_idx is not None and end_idx is not None and end_idx >= start_idx:
+                    t0, t1 = _unit_clamped_bounds(kept_units, start_idx, end_idx)
+                    if t1 > t0 + 0.5:
+                        clean_segs.append({"start": t0, "end": t1, "role": seg["role"]})
+                        continue
+                clean_segs.append(seg)
+        else:
+            clean_segs = parsed_floats
+
+    # Merge touching chronological segments (<= 0.45s gap) while preserving out-of-order Cold Open hooks!
+    merged: List[Dict[str, Any]] = []
+    for seg in clean_segs:
+        if merged and seg["start"] >= merged[-1]["start"] and seg["start"] <= merged[-1]["end"] + 0.45:
+            merged[-1]["end"] = round(max(merged[-1]["end"], seg["end"]), 3)
+        else:
+            merged.append(dict(seg))
+    return merged
+
+
+def _spans_overlap_ratio(segs_a: List[Dict[str, Any]], segs_b: List[Dict[str, Any]]) -> float:
+    """Return fraction (0..1) of the shorter Short's timeline that overlaps with another Short."""
+    dur_a = sum(max(0.0, float(s["end"]) - float(s["start"])) for s in segs_a)
+    dur_b = sum(max(0.0, float(s["end"]) - float(s["start"])) for s in segs_b)
+    denom = min(dur_a, dur_b)
+    if denom <= 0.1:
+        return 0.0
+    ov = 0.0
+    for a in segs_a:
+        for b in segs_b:
+            inter = min(float(a["end"]), float(b["end"])) - max(float(a["start"]), float(b["start"]))
+            if inter > 0:
+                ov += inter
+    return min(1.0, ov / denom)
+
+
+def _extend_short_segments_to_target(
+    segs: List[Dict[str, Any]],
+    units: List[Dict[str, Any]],
+    occupied_spans: List[List[Dict[str, Any]]],
+    min_raw_sec: float = 46.0,
+    max_raw_sec: float = 64.0,
+) -> List[Dict[str, Any]]:
+    """If a mined Short is too short (<46s raw), cleanly extend by 1-3 complete contiguous sentences without overlapping other Shorts."""
+    kept_units = [u for u in (units or []) if u.get("keep", True) and (u.get("text") or "").strip()]
+    if not segs or not kept_units:
+        return segs
+    out = [dict(s) for s in segs]
+    cur_dur = sum(max(0.0, float(s["end"]) - float(s["start"])) for s in out)
+    if cur_dur >= min_raw_sec:
+        return out
+
+    # Find the sentence unit matching the end of the final segment and walk forward cleanly
+    last_end = float(out[-1]["end"])
+    for ui, u in enumerate(kept_units):
+        if cur_dur >= min_raw_sec + 6.0:
+            break
+        us, ue = float(u["start"]), float(u["end"])
+        if us < last_end - 0.25:
+            continue
+        if us - last_end > 2.8:
+            break
+        _, clamped_end = _unit_clamped_bounds(kept_units, ui, ui)
+        add_dur = clamped_end - last_end
+        if add_dur <= 0.1:
+            continue
+        if cur_dur + add_dur > max_raw_sec:
+            break
+        cand_seg = [{"start": last_end, "end": clamped_end}]
+        if any(_spans_overlap_ratio(cand_seg, occ) > 0.15 for occ in occupied_spans):
+            break
+        out[-1]["end"] = clamped_end
+        last_end = out[-1]["end"]
+        cur_dur += add_dur
+    return out
+
+
+def _call_short_miner_llm(prompt: str, units: Optional[List[Dict[str, Any]]] = None) -> Tuple[Optional[Dict[str, Any]], str]:
+    """Call the fastest reliable LLM first (Gemini Flash API ~2s -> APIs -> Claude CLI -> Codex -> Neon CLI)."""
+    import cc_title_lab as tlab
+
+    cfg = load_config()
+    keys = tlab._get_provider_keys(cfg)
+
+    attempts: List[Tuple[str, Callable[[], Tuple[Dict[str, Any], str]]]] = []
+    # 1. Fast direct JSON APIs first (~2-5s instead of 60-90s CLI cold-starts)
+    if keys.get("gemini"):
+        attempts.append(("gemini", lambda: tlab._call_gemini_json(prompt, keys["gemini"], cfg.get("title_lab_gemini_model") or "gemini-3.5-flash")))
+    if keys.get("claude"):
+        attempts.append(("claude_api", lambda: tlab._call_anthropic_api_json(prompt, keys["claude"], cfg.get("title_lab_claude_model") or "claude-sonnet-4-5")))
+    if keys.get("openai"):
+        attempts.append(("openai_api", lambda: tlab._call_openai_api_json(prompt, keys["openai"], cfg.get("title_lab_openai_model") or "gpt-4.1")))
+    # 2. Local paid-subscription / Neon CLI fallbacks when API keys are absent or unavailable
+    cbin = tlab._find_cli_bin("claude", [cfg.get("claude_bin") or ""])
+    if cbin and tlab._is_claude_cli_logged_in(cbin):
+        attempts.append(("claude_cli", lambda: tlab._call_claude_cli_json(prompt, SHORT_MINER_SCHEMA, cbin)))
+    codex_bin = tlab._find_cli_bin("codex", [cfg.get("codex_bin") or ""])
+    if codex_bin and tlab._is_codex_cli_logged_in(codex_bin):
+        attempts.append(("codex_cli", lambda: tlab._call_codex_cli_json(prompt, codex_bin)))
+    agy_bin = tlab._find_cli_bin("agy", [cfg.get("agy_bin") or ""])
+    if agy_bin:
+        attempts.append(("agy_cli", lambda: tlab._call_agy_json(prompt, SHORT_MINER_SCHEMA, agy_bin)))
+
+    for name, fn in attempts:
+        try:
+            data, model_lbl = fn()
+            if not isinstance(data, dict):
+                continue
+            cand_list = data.get("shorts")
+            if not isinstance(cand_list, list):
+                for alias in ("clips", "candidates", "items"):
+                    if isinstance(data.get(alias), list) and data[alias]:
+                        cand_list = data[alias]
+                        data["shorts"] = cand_list
+                        break
+            if isinstance(cand_list, list) and any(isinstance(x, dict) and _extract_raw_segments(x, units) for x in cand_list):
+                return data, model_lbl
+            log.warning("Short miner provider %s returned JSON with 0 valid timed segments; falling through", name)
+        except Exception as e:
+            log.info("Short miner provider %s skipped: %s", name, str(e)[:140])
+            continue
+    return None, ""
+
+
+def _heuristic_mine_shorts(
+    units: List[Dict[str, Any]],
+    ticker: str,
+    topic: str,
+    count: int = 3,
+    is_multi_host: bool = False,
+) -> List[Dict[str, Any]]:
+    """Deterministic offline fallback: scores non-overlapping 35-55s windows by numeric & conviction density."""
+    kept = [u for u in units if u.get("keep", True) and (u.get("text") or "").strip()]
+    if not kept:
+        return []
+
+    # Build candidate complete-sentence contiguous windows (~50-64s raw -> ~46-58s tightened)
+    cands: List[Tuple[float, float, float, str, int, int]] = []
+    for i in range(len(kept)):
+        t0 = float(kept[i]["start"])
+        j = i
+        while j + 1 < len(kept) and (float(kept[j + 1]["end"]) - t0) <= 64.0:
+            j += 1
+        t1 = float(kept[j]["end"])
+        dur = t1 - t0
+        if dur < 22.0 and len(kept) > 3:
+            continue
+        txt = " ".join(u["text"].strip() for u in kept[i : j + 1])
+        nums = len(re.findall(r"(?:\$\d|\d+%|\d+\s*(?:billion|million|trillion|x\b))", txt, re.I))
+        hooks = len(re.findall(r"\b(?:bought|sold|ceo|earnings|mispriced|discount|crash|growth|backlog|margin|deal|short|merger)\b", txt, re.I))
+        tk_bonus = 3.0 if (ticker and ticker.lower() in txt.lower()) else 0.0
+        # Prefer complete 50-62s raw arcs so tightened duration hits 46-58s
+        dur_score = 5.0 if 50.0 <= dur <= 64.0 else (3.0 if dur >= 40.0 else 0.5)
+        score = nums * 2.2 + hooks * 1.5 + tk_bonus + dur_score
+        cands.append((score, t0, t1, txt, i, j))
+
+    if not cands:
+        t0, t1 = float(kept[0]["start"]), min(float(kept[-1]["end"]), float(kept[0]["start"]) + 50.0)
+        cands = [(1.0, t0, t1, " ".join(u["text"] for u in kept), 0, len(kept) - 1)]
+
+    cands.sort(key=lambda x: x[0], reverse=True)
+    picked: List[Dict[str, Any]] = []
+    used_spans: List[Tuple[float, float]] = []
+    tk = (ticker or "MARKET").upper()
+    default_layout = "dual_host_stack" if is_multi_host else "presenter_cutout"
+
+    for _score, t0, t1, txt, _i, _j in cands:
+        if any(min(t1, u1) - max(t0, u0) > 8.0 for u0, u1 in used_spans):
+            continue
+        used_spans.append((t0, t1))
+        dur = max(1.0, round(t1 - t0, 2))
+        first_sent = re.split(r"(?<=[.?!])\s+", txt.strip())[0][:90]
+        short_title = f"{tk}: {topic[:34]}".strip(": ") if topic else f"{tk} Key Breakdown #{len(picked) + 1}"
+        mid = round(dur * 0.45, 1)
+        picked.append({
+            "title": short_title[:48],
+            "ticker": tk,
+            "hook_line": first_sent,
+            "why_standalone": "High numeric/thesis density window selected automatically.",
+            "recommended_layout": default_layout,
+            "segments": [{"start": round(t0, 2), "end": round(t1, 2), "role": "story"}],
+            "banner": {
+                "ticker": tk if tk != "MARKET" else "",
+                "kicker": "KEY TAKEAWAY",
+                "headline": short_title[:38].upper(),
+                "badge": "BREAKDOWN",
+                "sentiment": "gold",
+                "enterSec": 0.0,
+                "exitSec": 4.5,
+            },
+            "beats": [
+                {
+                    "id": "b1",
+                    "start": 0.0,
+                    "end": mid,
+                    "kind": "motion",
+                    "template": "short_stock_trace",
+                    "props": {
+                        "ticker": tk if tk != "MARKET" else "SPY",
+                        "timeframe": "1Y",
+                        "headline": short_title[:36],
+                        "callout": "1Y Price Action",
+                    },
+                },
+                {
+                    "id": "b2",
+                    "start": mid,
+                    "end": dur,
+                    "kind": "motion",
+                    "template": "short_stat_punch",
+                    "props": {
+                        "ticker": tk if tk != "MARKET" else "",
+                        "kicker": "INVESTOR LOGIC",
+                        "headline": first_sent[:42],
+                        "prefix": "",
+                        "statNumber": 1,
+                        "suffix": " KEY",
+                        "statUnit": "Core Takeaway",
+                        "sentiment": "gold",
+                    },
+                },
+            ],
+            "optional_voice_hook": "",
+        })
+        if len(picked) >= count:
+            break
+    return picked
+
+
+def _normalize_mined_short(
+    raw: Dict[str, Any],
+    *,
+    source_video: str,
+    all_words: List[Dict[str, Any]],
+    fallback_ticker: str,
+    is_multi_host: bool,
+    clean_voice: bool,
+    units: Optional[List[Dict[str, Any]]] = None,
+    occupied_spans: Optional[List[List[Dict[str, Any]]]] = None,
+) -> Dict[str, Any]:
+    import cc_short_video as sv
+
+    tk = re.sub(r"[^A-Za-z0-9.-]", "", str(raw.get("ticker") or fallback_ticker or "").upper())[:12]
+    layout = str(raw.get("recommended_layout") or ("dual_host_stack" if is_multi_host else "presenter_cutout")).strip().lower()
+    if layout not in sv.VALID_SHORT_LAYOUTS:
+        layout = "dual_host_stack" if is_multi_host else "presenter_cutout"
+
+    clean_segs = _extract_raw_segments(raw, units=units)
+    if not clean_segs:
+        return {}
+
+    # Extend skimpy (<46s raw) segments cleanly to complete sentence boundaries when continuation sentences exist
+    if units:
+        clean_segs = _extend_short_segments_to_target(
+            clean_segs,
+            units,
+            occupied_spans=occupied_spans or [],
+            min_raw_sec=46.0,
+            max_raw_sec=64.0,
+        )
+
+    total_dur = round(sum(s["end"] - s["start"] for s in clean_segs), 2)
+    cleaned_all_words = _strip_whisper_hallucinations(all_words)
+    remapped_words = remap_words_for_segments(cleaned_all_words, clean_segs)
+
+    raw_banner = raw.get("banner") if isinstance(raw.get("banner"), dict) else {}
+    banner = {
+        "ticker": str(raw_banner.get("ticker") or tk).replace("$", "").upper(),
+        "kicker": str(raw_banner.get("kicker") or "KEY BREAKDOWN").upper()[:30],
+        "headline": str(raw_banner.get("headline") or raw.get("title") or "MARKET TAKEAWAY").upper()[:46],
+        "badge": str(raw_banner.get("badge") or "").upper()[:20],
+        "sentiment": str(raw_banner.get("sentiment") or "gold").lower(),
+        "enterSec": float(raw_banner.get("enterSec") or 0.0),
+        "exitSec": float(raw_banner.get("exitSec") or min(4.8, total_dur)),
+    }
+
+    clean_beats: List[Dict[str, Any]] = []
+    for idx, b in enumerate((raw.get("beats") or [])[:6]):
+        if not isinstance(b, dict):
+            continue
+        bs = max(0.0, float(b.get("start", 0.0)))
+        be = min(total_dur, float(b.get("end", total_dur)))
+        if be <= bs + 0.8:
+            continue
+        kind = str(b.get("kind") or "motion").strip().lower()
+        tpl = str(b.get("template") or "short_stat_punch").strip()
+        if kind == "motion" and tpl not in sv.VALID_SHORT_TEMPLATES:
+            tpl = "short_stat_punch"
+        clean_beats.append({
+            "id": str(b.get("id") or f"b{idx + 1}"),
+            "start": round(bs, 2),
+            "end": round(be, 2),
+            "kind": kind,
+            "template": tpl,
+            "props": b.get("props") if isinstance(b.get("props"), dict) else {},
+        })
+
+    # Guard against LLM returning overlapping full-duration beats (e.g. all 3 at 0..60s): spread cleanly sequentially!
+    if len(clean_beats) > 1:
+        has_overlap = any(
+            clean_beats[i]["start"] < clean_beats[i - 1]["end"] - 0.5
+            for i in range(1, len(clean_beats))
+        )
+        if has_overlap:
+            slice_dur = total_dur / float(len(clean_beats))
+            for i, cb in enumerate(clean_beats):
+                cb["start"] = round(i * slice_dur, 2)
+                cb["end"] = round(total_dur if i == len(clean_beats) - 1 else (i + 1) * slice_dur, 2)
+
+    return {
+        "title": str(raw.get("title") or f"{tk or 'Market'} Short").strip()[:60],
+        "ticker": tk,
+        "layout": layout,
+        "matting_mode": "rvm",
+        "spec": {
+            "source_video": source_video,
+            "segments": clean_segs,
+            "duration_est_sec": total_dur,
+            "layout": layout,
+            "matting_mode": "rvm",
+            "clean_voice": bool(clean_voice),
+            "caption_style": "gold_box",
+            "banner": banner,
+            "beats": clean_beats,
+            "words": remapped_words,
+            "hook_line": str(raw.get("hook_line") or "").strip(),
+            "why_standalone": str(raw.get("why_standalone") or "").strip(),
+            "narrative_arc": raw.get("narrative_arc") if isinstance(raw.get("narrative_arc"), dict) else {},
+            "optional_voice_hook": str(raw.get("optional_voice_hook") or "").strip(),
+        },
+    }
+
+
+def mine_shorts_from_units(
+    *,
+    source_kind: str,
+    source_id: str,
+    source_video: str,
+    units: List[Dict[str, Any]],
+    all_words: List[Dict[str, Any]],
+    project_id: str = "",
+    ticker: str = "",
+    topic: str = "",
+    count: int = 3,
+    is_multi_host: bool = False,
+    clean_voice: bool = False,
+    use_llm: bool = True,
+) -> Dict[str, Any]:
+    """Core dual-source miner: produces 1-5 complete, non-overlapping, sentence-snapped Short jobs stored in `short_jobs`."""
+    count = max(1, min(6, int(count or 3)))
+    raw_shorts: List[Dict[str, Any]] = []
+    engine_used = "heuristic-miner"
+
+    if use_llm:
+        prompt = _build_miner_prompt(units, ticker, topic, count, is_multi_host, source_kind)
+        llm_data, model_lbl = _call_short_miner_llm(prompt, units=units)
+        if llm_data and llm_data.get("shorts"):
+            raw_shorts = llm_data["shorts"]
+            engine_used = model_lbl
+
+    if not raw_shorts:
+        raw_shorts = _heuristic_mine_shorts(units, ticker, topic, count=count, is_multi_host=is_multi_host)
+
+    created_jobs: List[Dict[str, Any]] = []
+    accepted_spans: List[List[Dict[str, Any]]] = []
+
+    def _try_accept(item_list: List[Dict[str, Any]]):
+        for item in item_list:
+            if len(created_jobs) >= count:
+                break
+            norm = _normalize_mined_short(
+                item,
+                source_video=source_video,
+                all_words=all_words,
+                fallback_ticker=ticker,
+                is_multi_host=is_multi_host,
+                clean_voice=clean_voice,
+                units=units,
+                occupied_spans=accepted_spans,
+            )
+            if not norm:
+                continue
+            cand_segs = (norm.get("spec") or {}).get("segments") or []
+            # Strict zero-duplication gate: NEVER create overlapping Shorts repeating the same paragraph!
+            if any(_spans_overlap_ratio(cand_segs, prev) > 0.20 for prev in accepted_spans):
+                log.info("Short miner skipped overlapping duplicate %r (>20%% overlap with earlier Short)", norm.get("title"))
+                continue
+            accepted_spans.append(cand_segs)
+            job = create_short_job(
+                source_kind=source_kind,
+                source_id=source_id,
+                project_id=project_id,
+                ticker=norm["ticker"],
+                title=norm["title"],
+                layout=norm["layout"],
+                matting_mode=norm["matting_mode"],
+                spec=norm["spec"],
+            )
+            created_jobs.append(job)
+
+    _try_accept(raw_shorts)
+
+    # Guarantee we never silently return 0 Shorts when LLM output had unparseable segments
+    if not created_jobs and units:
+        fallback_items = _heuristic_mine_shorts(units, ticker, topic, count=count, is_multi_host=is_multi_host)
+        engine_used = f"{engine_used} -> heuristic-fallback" if engine_used != "heuristic-miner" else "heuristic-miner"
+        _try_accept(fallback_items)
+
+    return {
+        "ok": True,
+        "engine": engine_used,
+        "is_multi_host": is_multi_host,
+        "count": len(created_jobs),
+        "jobs": created_jobs,
+    }
+
+
+def mine_shorts_from_roughcut(
+    job_id: str,
+    count: int = 3,
+    use_llm: bool = True,
+) -> Dict[str, Any]:
+    """Mine 3-5 standalone vertical Shorts directly from an analyzed Studio Rough Cut job (zero re-transcription)."""
+    with with_db() as conn:
+        job = row_to_dict(conn.execute("SELECT * FROM roughcut_jobs WHERE id = ?", (job_id,)).fetchone())
+        proj = row_to_dict(
+            conn.execute("SELECT id, ticker, title FROM producer_projects WHERE roughcut_job_id = ?", (job_id,)).fetchone()
+        )
+    if not job:
+        raise FileNotFoundError(f"Rough Cut job not found: {job_id}")
+
+    src_vid = (job.get("cfr_path") or job.get("video_path") or "").strip()
+    if not src_vid or not Path(src_vid).is_file():
+        raise FileNotFoundError(f"Rough Cut video file missing: {src_vid}")
+
+    analysis = _safe_json(job.get("analysis_json"), {})
+    units = analysis.get("units") or []
+    if not units:
+        raise ValueError("Rough Cut job has no analyzed transcript units yet.")
+
+    all_words: List[Dict[str, Any]] = []
+    for u in units:
+        if u.get("keep"):
+            all_words.extend(u.get("words") or [])
+
+    # Strictly intersect mined segments against Rough Cut's final kept timeline so ZERO outtakes slip through!
+    import cc_shorts_director as sdir
+
+    kept_spans = sdir.extract_kept_timeline_spans(job)
+
+    ticker = (proj.get("ticker") if proj else "") or ""
+    topic = (proj.get("title") if proj else "") or Path(src_vid).stem
+    if not ticker:
+        try:
+            import cc_motion as mot
+
+            ticker = mot.detect_primary_stock_ticker([u for u in units if u.get("keep")], topic) or ""
+        except Exception:
+            pass
+
+    res = mine_shorts_from_units(
+        source_kind="roughcut",
+        source_id=job_id,
+        source_video=src_vid,
+        units=units,
+        all_words=all_words,
+        project_id=proj["id"] if proj else "",
+        ticker=ticker,
+        topic=topic,
+        count=count,
+        is_multi_host=False,
+        clean_voice=False,
+        use_llm=use_llm,
+    )
+    # Apply strict outtake guard + automatic filler/pause tightening on every mined Rough Cut Short!
+    if kept_spans and res.get("jobs"):
+        cleaned_jobs: List[Dict[str, Any]] = []
+        for mj in res["jobs"]:
+            spec = dict(mj.get("spec") or {})
+            raw_segs = spec.get("segments") or []
+            guarded = sdir.clip_segments_to_kept_spans(raw_segs, kept_spans) or raw_segs
+            spec["original_segments"] = [dict(s) for s in guarded]
+            ti = sdir.tighten_short_words_and_spans(all_words, guarded)
+            spec["segments"] = ti["tight_segments"] or guarded
+            spec["words"] = ti["tight_words"] or remap_words_for_segments(all_words, spec["segments"])
+            spec["duration_est_sec"] = ti["tight_dur_sec"]
+            spec["tightened_mode"] = True
+            spec["redline"] = {
+                "raw_dur_sec": ti["raw_dur_sec"],
+                "tight_dur_sec": ti["tight_dur_sec"],
+                "saved_sec": ti["saved_sec"],
+                "fillers_removed": ti["fillers_removed"],
+                "pauses_trimmed": ti["pauses_trimmed"],
+                "tokens": ti["redline"][:450],
+            }
+            updated = update_short_job(mj["id"], spec=spec)
+            cleaned_jobs.append(updated or mj)
+        res["jobs"] = cleaned_jobs
+    return res
+
+
+def mine_shorts_from_video_file(
+    video_path: str,
+    *,
+    project_id: str = "",
+    ticker: str = "",
+    topic: str = "",
+    count: int = 3,
+    use_llm: bool = True,
+) -> Dict[str, Any]:
+    """Mine Shorts directly from a finished edited MP4 (e.g. final DaVinci Resolve export) using WhisperX 20ms."""
+    import cc_short_video as sv
+
+    vid_p = Path(video_path)
+    if not vid_p.is_file():
+        raise FileNotFoundError(f"Edited video not found: {vid_p}")
+
+    cache_json = vid_p.with_name(f"{vid_p.stem}.words.json")
+    words: List[Dict[str, Any]] = []
+    if cache_json.is_file():
+        try:
+            cached = json.loads(cache_json.read_text(encoding="utf-8"))
+            if isinstance(cached, dict) and cached.get("words"):
+                words = cached["words"]
+        except Exception:
+            pass
+    if not words:
+        wdir = SHORTS_CACHE_DIR / f"vid_align_{uuid.uuid4().hex[:8]}"
+        wdir.mkdir(parents=True, exist_ok=True)
+        words, backend = sv.align_short_transcript(vid_p, wdir, initial_prompt=topic or ticker, fast_mine=True)
+        try:
+            cache_json.write_text(json.dumps({"backend": backend, "words": words}), encoding="utf-8")
+        except OSError:
+            pass
+
+    units = _words_to_sentence_units(words)
+    return mine_shorts_from_units(
+        source_kind="edited_video",
+        source_id=vid_p.name,
+        source_video=str(vid_p),
+        units=units,
+        all_words=words,
+        project_id=project_id,
+        ticker=ticker,
+        topic=topic or vid_p.stem,
+        count=count,
+        is_multi_host=False,
+        clean_voice=False,
+        use_llm=use_llm,
+    )
+
+
+def ensure_clip_whisperx_words(clip_id: str) -> Tuple[str, List[Dict[str, Any]], str]:
+    """Upgrade a Livestream Clip with cached mlx-whisper + WhisperX 20ms word timestamps (`<clip>.words.json`)."""
+    import cc_short_video as sv
+
+    with with_db() as conn:
+        clip = row_to_dict(conn.execute("SELECT id, export_file, raw_file, note FROM clips WHERE id = ?", (clip_id,)).fetchone())
+    if not clip:
+        raise FileNotFoundError(f"Clip not found: {clip_id}")
+
+    src = (clip.get("export_file") or clip.get("raw_file") or "").strip()
+    if not src or not Path(src).is_file():
+        raise FileNotFoundError("Export the clip first before mining Shorts.")
+
+    src_p = Path(src)
+    cache_json = src_p.with_name(f"{src_p.stem}.words.json")
+    if cache_json.is_file():
+        try:
+            cached = json.loads(cache_json.read_text(encoding="utf-8"))
+            if isinstance(cached, dict) and cached.get("words"):
+                return src, cached["words"], str(cached.get("backend") or "cached-wav2vec2-20ms")
+        except Exception:
+            pass
+
+    work_dir = SHORTS_CACHE_DIR / f"clip_align_{clip_id}"
+    work_dir.mkdir(parents=True, exist_ok=True)
+    words, backend = sv.align_short_transcript(src_p, work_dir, initial_prompt=str(clip.get("note") or ""), fast_mine=True)
+    try:
+        cache_json.write_text(json.dumps({"backend": backend, "words": words}), encoding="utf-8")
+    except OSError:
+        pass
+    return src, words, backend
+
+
+def mine_shorts_from_clip(
+    clip_id: str,
+    count: int = 2,
+    use_llm: bool = True,
+) -> Dict[str, Any]:
+    """Mine 2-4 standalone Shorts from a 5-min Livestream Clip (WhisperX 20ms + active-speaker multi-host check + DeepFilterNet3)."""
+    import cc_face as face_tracker
+
+    with with_db() as conn:
+        clip = row_to_dict(conn.execute("SELECT id, note, export_file, raw_file FROM clips WHERE id = ?", (clip_id,)).fetchone())
+    if not clip:
+        raise FileNotFoundError(f"Clip not found: {clip_id}")
+
+    src, words, _backend = ensure_clip_whisperx_words(clip_id)
+    units = _words_to_sentence_units(words)
+
+    # Quick 10s MediaPipe check to see if this livestream clip is a 2-host split-screen (e.g. Bootleg Weekly)
+    is_multi_host = False
+    try:
+        tr = face_tracker.track_video_face_crop(src, sample_fps=1.5, max_duration_sec=10.0)
+        is_multi_host = bool(tr.get("is_multi_host"))
+    except Exception as e:
+        log.debug("Clip multi-host probe skipped: %s", e)
+
+    note = (clip.get("note") or "").strip()
+    ticker = ""
+    try:
+        import cc_motion as mot
+
+        ticker = mot.detect_primary_stock_ticker(units, note) or ""
+    except Exception:
+        pass
+
+    return mine_shorts_from_units(
+        source_kind="clip",
+        source_id=clip_id,
+        source_video=src,
+        units=units,
+        all_words=words,
+        project_id="",
+        ticker=ticker,
+        topic=note or Path(src).stem,
+        count=count,
+        is_multi_host=is_multi_host,
+        clean_voice=True,  # Always polish livestream mic audio via DeepFilterNet3 by default!
+        use_llm=use_llm,
+    )
+
+
+def create_companion_short_job(
+    *,
+    video_path: str,
+    project_id: str = "",
+    ticker: str = "",
+    title: str = "",
+    layout: str = "presenter_cutout",
+    matting_mode: str = "rvm",
+    segments: Optional[List[Dict[str, float]]] = None,
+    beats: Optional[List[Dict[str, Any]]] = None,
+    banner: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
+    """Create a Vertical Short job from a freshly recorded 50s Companion Short take or spliced 5s Hook Bridge."""
+    vid_p = Path(video_path)
+    if not vid_p.is_file():
+        raise FileNotFoundError(f"Recorded Short video not found: {vid_p}")
+
+    # Auto-load Companion Short metadata if linked to a Producer project folder
+    comp_meta: Dict[str, Any] = {}
+    if project_id:
+        with with_db() as conn:
+            proj = row_to_dict(conn.execute("SELECT id, ticker, title, folder_path FROM producer_projects WHERE id = ?", (project_id,)).fetchone())
+        if proj:
+            ticker = ticker or (proj.get("ticker") or "")
+            folder = Path(proj.get("folder_path") or "")
+            if folder.is_dir():
+                cands = sorted((folder / "02_Script").glob("*_Companion_Short.json"))
+                if cands:
+                    try:
+                        comp_meta = json.loads(cands[0].read_text(encoding="utf-8"))
+                    except Exception:
+                        pass
+
+    eff_title = title or str(comp_meta.get("title") or vid_p.stem)
+    eff_layout = layout or str(comp_meta.get("recommended_layout") or "presenter_cutout")
+    spec = {
+        "source_video": str(vid_p),
+        "segments": segments or [],
+        "layout": eff_layout,
+        "matting_mode": matting_mode,
+        "clean_voice": False,
+        "caption_style": "gold_box",
+        "banner": banner,
+        "beats": beats or [],
+        "companion_script": str(comp_meta.get("script_50s") or ""),
+        "hook_bridge_5s": str(comp_meta.get("hook_bridge_5s") or ""),
+    }
+    return create_short_job(
+        source_kind="companion",
+        source_id=project_id,
+        project_id=project_id,
+        ticker=ticker,
+        title=eff_title,
+        layout=eff_layout,
+        matting_mode=matting_mode,
+        spec=spec,
+    )
+
+
+# ---------- Non-Destructive 1080x1920 DaVinci Resolve FCPXML + Synced SRT ----------
+
+def _fmt_srt_time(sec: float) -> str:
+    sec = max(0.0, float(sec))
+    h = int(sec // 3600)
+    m = int((sec % 3600) // 60)
+    s = int(sec % 60)
+    ms = int(round((sec - math.floor(sec)) * 1000))
+    if ms >= 1000:
+        s += 1
+        ms -= 1000
+    return f"{h:02d}:{m:02d}:{s:02d},{ms:03d}"
+
+
+def export_short_srt(words: List[Dict[str, Any]], out_srt: str | Path, max_words: int = 3) -> str:
+    """Export crisp 2-4 word mobile-paced .srt captions from 20ms WhisperX words."""
+    cues: List[List[Dict[str, Any]]] = []
+    cur: List[Dict[str, Any]] = []
+    for w in (words or []):
+        txt = (w.get("word") or "").strip()
+        if not txt:
+            continue
+        if cur and (len(cur) >= max_words or (float(w["start"]) - float(cur[-1]["end"])) > 0.42 or cur[-1]["word"].endswith((".", "?", "!"))):
+            cues.append(cur)
+            cur = []
+        cur.append({"word": txt, "start": float(w["start"]), "end": float(w["end"])})
+    if cur:
+        cues.append(cur)
+
+    lines: List[str] = []
+    for idx, grp in enumerate(cues, start=1):
+        t0 = _fmt_srt_time(grp[0]["start"])
+        t1 = _fmt_srt_time(max(grp[-1]["end"], grp[0]["start"] + 0.25))
+        lines.append(f"{idx}\n{t0} --> {t1}\n{' '.join(x['word'] for x in grp)}\n")
+
+    out_p = Path(out_srt)
+    out_p.parent.mkdir(parents=True, exist_ok=True)
+    out_p.write_text("\n".join(lines), encoding="utf-8")
+    return str(out_p)
+
+
+def export_short_fcpxml(
+    *,
+    base_video_path: str | Path,
+    duration_sec: float,
+    out_fcpxml: str | Path,
+    timeline_name: str = "ClipCutter Vertical Short (9:16)",
+    v2_overlays: Optional[List[Dict[str, Any]]] = None,
+    v3_captions_mov: Optional[str | Path] = None,
+    fps: int = 30,
+) -> str:
+    """Export a non-destructive 1080x1920 vertical DaVinci Resolve FCPXML v1.9 timeline.
+
+    Track layout in DaVinci Resolve (1080x1920 vertical timeline):
+      - V1/A1 (spine)   : Base 1080x1920 vertical video + synced audio
+      - V2    (lane=1)  : Timed 9:16 Remotion motion graphics & external video inserts
+      - V3    (lane=2)  : Transparent alpha WhisperX kinetic captions + top context banner
+    """
+    abs_base = os.path.abspath(str(base_video_path))
+    dur_f = max(1, int(round(float(duration_sec) * fps)))
+    frame_dur = f"1/{fps}s"
+    dur_str = f"{dur_f}/{fps}s"
+
+    fcpxml = ET.Element("fcpxml", version="1.9")
+    resources = ET.SubElement(fcpxml, "resources")
+
+    # Vertical 1080x1920 sequence format
+    ET.SubElement(
+        resources, "format",
+        id="r1",
+        name=f"FFVideoFormat1080x1920p{fps}",
+        frameDuration=frame_dur,
+        width="1080",
+        height="1920",
+    )
+
+    base_asset = ET.SubElement(
+        resources, "asset",
+        id="r2",
+        name=Path(abs_base).name,
+        start="0s",
+        duration=dur_str,
+        hasVideo="1",
+        hasAudio="1",
+        audioSources="1",
+        audioChannels="2",
+        audioRate="48000",
+        format="r1",
+    )
+    ET.SubElement(base_asset, "media-rep", kind="original-media", src="file://" + urllib.parse.quote(abs_base))
+
+    res_idx = 3
+    v2_refs: List[Tuple[str, Dict[str, Any]]] = []
+    for ov in (v2_overlays or []):
+        fp = str(ov.get("file_path") or "").strip()
+        if not fp or not os.path.isfile(fp):
+            continue
+        abs_ov = os.path.abspath(fp)
+        aid = f"r{res_idx}"
+        res_idx += 1
+        ov_dur_s = max(0.5, float(ov.get("end", duration_sec)) - float(ov.get("start", 0.0)))
+        ov_dur_f = max(1, int(round(ov_dur_s * fps)))
+        a_el = ET.SubElement(
+            resources, "asset",
+            id=aid,
+            name=Path(abs_ov).name,
+            start="0s",
+            duration=f"{ov_dur_f}/{fps}s",
+            hasVideo="1",
+            format="r1",
+        )
+        ET.SubElement(a_el, "media-rep", kind="original-media", src="file://" + urllib.parse.quote(abs_ov))
+        v2_refs.append((aid, {**ov, "abs_path": abs_ov, "dur_f": ov_dur_f}))
+
+    v3_aid: Optional[str] = None
+    if v3_captions_mov and os.path.isfile(str(v3_captions_mov)):
+        abs_cap = os.path.abspath(str(v3_captions_mov))
+        v3_aid = f"r{res_idx}"
+        res_idx += 1
+        cap_el = ET.SubElement(
+            resources, "asset",
+            id=v3_aid,
+            name=Path(abs_cap).name,
+            start="0s",
+            duration=dur_str,
+            hasVideo="1",
+            format="r1",
+        )
+        ET.SubElement(cap_el, "media-rep", kind="original-media", src="file://" + urllib.parse.quote(abs_cap))
+
+    library = ET.SubElement(fcpxml, "library")
+    event = ET.SubElement(library, "event", name="ClipCutter Vertical Shorts")
+    project = ET.SubElement(event, "project", name=timeline_name)
+    sequence = ET.SubElement(
+        project, "sequence",
+        format="r1",
+        duration=dur_str,
+        tcStart="0s",
+        tcFormat="NDF",
+        audioLayout="stereo",
+        audioRate="48k",
+    )
+    spine = ET.SubElement(sequence, "spine")
+    main_clip = ET.SubElement(
+        spine, "asset-clip",
+        name=Path(abs_base).stem,
+        ref="r2",
+        offset="0s",
+        start="0s",
+        duration=dur_str,
+        tcFormat="NDF",
+    )
+
+    for aid, ov in v2_refs:
+        off_f = max(0, int(round(float(ov.get("start", 0.0)) * fps)))
+        ET.SubElement(
+            main_clip, "asset-clip",
+            name=Path(ov["abs_path"]).stem,
+            ref=aid,
+            lane="1",
+            offset=f"{off_f}/{fps}s",
+            start="0s",
+            duration=f"{ov['dur_f']}/{fps}s",
+            tcFormat="NDF",
+        )
+
+    if v3_aid:
+        ET.SubElement(
+            main_clip, "asset-clip",
+            name="WhisperX Kinetic Captions & Banner",
+            ref=v3_aid,
+            lane="2",
+            offset="0s",
+            start="0s",
+            duration=dur_str,
+            tcFormat="NDF",
+        )
+
+    ET.indent(fcpxml, space="  ")
+    xml_bytes = b'<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE fcpxml>\n' + ET.tostring(fcpxml, encoding="utf-8")
+    out_p = Path(out_fcpxml)
+    out_p.parent.mkdir(parents=True, exist_ok=True)
+    out_p.write_bytes(xml_bytes)
+    return str(out_p)
+
+
+# ---------- Background Short Render & Resolve Export Orchestrator ----------
+
+def _is_dir_writable(p: Path) -> bool:
+    """Fast write probe to detect macOS TCC-blocked folders (e.g. ~/Downloads from background daemons)."""
+    try:
+        p.mkdir(parents=True, exist_ok=True)
+        probe = p / f".cc_probe_{os.getpid()}"
+        probe.write_bytes(b"ok")
+        probe.unlink(missing_ok=True)
+        return True
+    except OSError:
+        return False
+
+
+def _resolve_short_output_dir(job: Dict[str, Any]) -> Path:
+    proj_id = (job.get("project_id") or "").strip()
+    if proj_id:
+        with with_db() as conn:
+            proj = row_to_dict(conn.execute("SELECT folder_path FROM producer_projects WHERE id = ?", (proj_id,)).fetchone())
+        if proj and proj.get("folder_path"):
+            fp = Path(proj["folder_path"])
+            # Avoid macOS TCC-protected ~/Downloads or ~/Desktop when a subprocess (ffmpeg) can be denied
+            resolved_s = str(fp.expanduser())
+            tcc_dirs = (str(Path.home() / "Downloads"), str(Path.home() / "Desktop"))
+            in_tcc = any(resolved_s.startswith(d) for d in tcc_dirs)
+            if not in_tcc and fp.is_dir():
+                out = fp / "06_Shorts"
+                if _is_dir_writable(out):
+                    return out
+    SHORTS_OUT_DIR.mkdir(parents=True, exist_ok=True)
+    return SHORTS_OUT_DIR
+
+
+def render_short_job_sync(
+    short_id: str,
+    also_export_fcpxml: bool = True,
+) -> Dict[str, Any]:
+    """Synchronously render a Short job's ready-to-post 1080x1920 MP4 (+ optional Resolve FCPXML & SRT)."""
+    import cc_short_video as sv
+
+    job = get_short_job(short_id)
+    if not job:
+        raise FileNotFoundError(f"Short job not found: {short_id}")
+
+    spec = dict(job.get("spec") or {})
+    spec["layout"] = job.get("layout") or spec.get("layout") or "presenter_cutout"
+    spec["matting_mode"] = job.get("matting_mode") or spec.get("matting_mode") or "rvm"
+
+    out_dir = _resolve_short_output_dir(job)
+    slug = _sanitize_slug(f"{job.get('ticker') or 'SHORT'}_{job.get('title') or short_id}", short_id)
+    out_mp4 = out_dir / f"{slug}_{short_id[-4:]}.mp4"
+    work_dir = SHORTS_CACHE_DIR / short_id
+    work_dir.mkdir(parents=True, exist_ok=True)
+
+    def _cb(pct: float, msg: str):
+        update_short_job(short_id, status="rendering", progress=round(float(pct), 1), status_message=msg, error_text="")
+
+    update_short_job(short_id, status="rendering", progress=2.0, status_message="Starting 9:16 Short render…", error_text="")
+    try:
+        meta = sv.compose_vertical_short(spec, out_mp4, work_dir=work_dir, progress_cb=_cb)
+
+        # Save synced mobile .srt captions alongside MP4 (including newly aligned Companion Short words)
+        srt_path = ""
+        words = spec.get("words") or []
+        if not words:
+            aligned_p = work_dir / "aligned_words.json"
+            if aligned_p.is_file():
+                try:
+                    words = json.loads(aligned_p.read_text(encoding="utf-8")).get("words") or []
+                except Exception:
+                    words = []
+        if words:
+            srt_path = export_short_srt(words, out_mp4.with_suffix(".srt"))
+
+        fcpxml_path = ""
+        if also_export_fcpxml:
+            cap_cands = sorted((work_dir / "remotion_cache").glob("short__captions_overlay_*.mov"))
+            v3_cap = cap_cands[0] if cap_cands else None
+            # Build lossless V1/A1 Resolve base (clean unburned 1080x1920 video + final mixed/cleaned audio)
+            clean_base = work_dir / "base_1080x1920.mp4"
+            base_for_xml = out_mp4
+            if clean_base.is_file():
+                clean_av = out_mp4.with_name(f"{out_mp4.stem}_clean_base_av.mp4")
+                r_mux = subprocess.run(
+                    [
+                        "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
+                        "-i", str(clean_base),
+                        "-i", str(out_mp4),
+                        "-map", "0:v:0", "-map", "1:a?",
+                        "-c", "copy", "-movflags", "+faststart", "-shortest",
+                        str(clean_av),
+                    ],
+                    capture_output=True, text=True,
+                )
+                if r_mux.returncode == 0 and clean_av.is_file():
+                    base_for_xml = clean_av
+            fcpxml_path = export_short_fcpxml(
+                base_video_path=base_for_xml,
+                duration_sec=float(meta.get("duration_sec") or 30.0),
+                out_fcpxml=out_mp4.with_suffix(".fcpxml"),
+                timeline_name=f"{job.get('title') or slug} (9:16 Short)",
+                v3_captions_mov=v3_cap,
+            )
+
+        updated = update_short_job(
+            short_id,
+            status="ready",
+            progress=100.0,
+            status_message=f"Short ready ({meta['file_size_mb']} MB in {meta['elapsed_sec']}s)",
+            output_mp4_path=str(out_mp4),
+            fcpxml_path=fcpxml_path,
+            srt_path=srt_path,
+            render_meta=meta,
+        )
+        prune_shorts_cache(max_dirs=10, keep_id=short_id)
+        return {"ok": True, "job": updated, "meta": meta}
+    except Exception as e:
+        log.exception("Short render failed for %s", short_id)
+        update_short_job(short_id, status="error", error_text=str(e)[:400], status_message=f"Failed: {str(e)[:120]}")
+        raise
+
+
+def prune_shorts_cache(max_dirs: int = 10, keep_id: str = "") -> int:
+    """Keep ~/.clipcutter/shorts_cache tidy by pruning oldest Short work dirs beyond `max_dirs`."""
+    import shutil
+
+    if not SHORTS_CACHE_DIR.is_dir():
+        return 0
+    dirs = [d for d in SHORTS_CACHE_DIR.iterdir() if d.is_dir() and d.name.startswith("sh_")]
+    dirs.sort(key=lambda d: d.stat().st_mtime, reverse=True)
+    removed = 0
+    for d in dirs[max_dirs:]:
+        if keep_id and d.name == keep_id:
+            continue
+        try:
+            shutil.rmtree(d, ignore_errors=True)
+            removed += 1
+        except OSError:
+            pass
+    return removed
+
+
+def export_short_job_fcpxml(short_id: str) -> Dict[str, Any]:
+    """Generate or refresh a non-destructive 1080x1920 Resolve .fcpxml + .srt for a Short job."""
+    job = get_short_job(short_id)
+    if not job:
+        raise FileNotFoundError(f"Short job not found: {short_id}")
+
+    spec = dict(job.get("spec") or {})
+    meta = dict(job.get("render_meta") or {})
+    out_dir = _resolve_short_output_dir(job)
+    slug = _sanitize_slug(f"{job.get('ticker') or 'SHORT'}_{job.get('title') or short_id}", short_id)
+    out_mp4_str = (job.get("output_mp4_path") or "").strip()
+    out_mp4 = Path(out_mp4_str) if out_mp4_str and Path(out_mp4_str).is_file() else (out_dir / f"{slug}_{short_id[-4:]}.mp4")
+
+    work_dir = SHORTS_CACHE_DIR / short_id
+    clean_av = out_mp4.with_name(f"{out_mp4.stem}_clean_base_av.mp4")
+    if clean_av.is_file():
+        base_video = clean_av
+    elif out_mp4.is_file():
+        base_video = out_mp4
+    else:
+        src_v = str(spec.get("source_video") or "").strip()
+        if not src_v or not Path(src_v).is_file():
+            raise FileNotFoundError("Render the Short or attach a valid source video before exporting FCPXML.")
+        base_video = Path(src_v)
+
+    cap_cands = sorted((work_dir / "remotion_cache").glob("short__captions_overlay_*.mov")) if work_dir.is_dir() else []
+    v3_cap = cap_cands[0] if cap_cands else None
+
+    dur_sec = float(meta.get("duration_sec") or 0.0)
+    if dur_sec <= 0.1:
+        segs = spec.get("segments") or []
+        if segs:
+            dur_sec = sum(max(0.0, float(s.get("end", 0)) - float(s.get("start", 0))) for s in segs)
+    if dur_sec <= 0.1:
+        dur_sec = 30.0
+
+    fcpxml_path = export_short_fcpxml(
+        base_video_path=base_video,
+        duration_sec=dur_sec,
+        out_fcpxml=out_mp4.with_suffix(".fcpxml"),
+        timeline_name=f"{job.get('title') or slug} (9:16 Short)",
+        v3_captions_mov=v3_cap,
+    )
+
+    srt_path = job.get("srt_path") or ""
+    words = spec.get("words") or []
+    if words:
+        srt_path = export_short_srt(words, out_mp4.with_suffix(".srt"))
+
+    updated = update_short_job(short_id, fcpxml_path=fcpxml_path, srt_path=srt_path)
+    return {"ok": True, "fcpxml_path": fcpxml_path, "srt_path": srt_path, "job": updated}
+
+
+def generate_short_voice_hook(
+    short_id: str,
+    text: str,
+    ref_source: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Generate an optional 2s local Chatterbox voice-hook WAV in Tevis's exact voice for a Short lacking a clean intro."""
+    import cc_voice_patch as voice_patch
+
+    job = get_short_job(short_id)
+    if not job:
+        raise FileNotFoundError(f"Short job not found: {short_id}")
+    spec = dict(job.get("spec") or {})
+    ref = (ref_source or spec.get("source_video") or "").strip()
+    if not ref or not Path(ref).is_file():
+        raise FileNotFoundError("A source video/audio file is required as the voice reference.")
+
+    out_dir = _resolve_short_output_dir(job)
+    out_wav = out_dir / f"voice_hook_{short_id}.wav"
+    meta = voice_patch.generate_voice_patch(text=text, out_wav=out_wav, ref_source=ref)
+    spec["voice_hook"] = {
+        "text": meta["text"],
+        "wav_path": meta["output_path"],
+        "duration_sec": meta.get("duration_sec", 0.0),
+    }
+    updated = update_short_job(short_id, spec=spec)
+    return {"ok": True, "voice_hook": meta, "job": updated}
+
+
+def generate_short_packaging(
+    short_id: str,
+    use_llm: bool = True,
+    long_form_url: str = "",
+) -> Dict[str, Any]:
+    """Generate & persist a 3-Platform Packaging Pack (YT Shorts, IG Reels, TikTok + Cover brief) for a Short job."""
+    import cc_title_lab as tlab
+
+    job = get_short_job(short_id)
+    if not job:
+        raise FileNotFoundError(f"Short job not found: {short_id}")
+
+    spec = dict(job.get("spec") or {})
+    words = spec.get("words") or []
+    transcript = " ".join(str(w.get("word") or "") for w in words).strip()
+    if not transcript:
+        transcript = str(spec.get("companion_script") or spec.get("hook_line") or job.get("title") or "").strip()
+
+    pack = tlab.generate_shorts_packaging_pack(
+        transcript=transcript,
+        ticker=job.get("ticker") or "",
+        topic=job.get("title") or "",
+        hook_line=str(spec.get("hook_line") or ""),
+        banner=spec.get("banner") if isinstance(spec.get("banner"), dict) else None,
+        long_form_url=long_form_url,
+        use_llm=use_llm,
+    )
+
+    # Preserve any previously rendered cover paths when refreshing text packaging
+    prev_pkg = dict(job.get("packaging") or {})
+    if prev_pkg.get("cover"):
+        pack["cover"] = prev_pkg["cover"]
+
+    updated = update_short_job(short_id, packaging=pack)
+    return {"ok": True, "packaging": pack, "job": updated}
+
+
+def render_short_cover(
+    short_id: str,
+    *,
+    headline: str = "",
+    kicker: str = "",
+    stat_badge: str = "",
+    sentiment: str = "",
+    palette_id: str = "",
+    headshot_id: str = "",
+    headshot_path: str = "",
+    include_sparkline: bool = True,
+) -> Dict[str, Any]:
+    """Render a 1080x1920 Vertical Cover (+ IG 4:5 center crop + Safe-Zone Guide) for a Short job."""
+    import cc_thumbnail_studio as tstudio
+
+    job = get_short_job(short_id)
+    if not job:
+        raise FileNotFoundError(f"Short job not found: {short_id}")
+
+    spec = dict(job.get("spec") or {})
+    pkg = dict(job.get("packaging") or {})
+    cb = dict(pkg.get("cover_brief") or {})
+    ban = dict(spec.get("banner") or {})
+
+    eff_ticker = (job.get("ticker") or ban.get("ticker") or "").strip().upper()
+    eff_hl = (headline or cb.get("headline") or ban.get("headline") or job.get("title") or "MARKET SIGNAL").strip()
+    eff_kicker = (kicker or cb.get("kicker") or ban.get("kicker") or (f"{eff_ticker} BREAKDOWN" if eff_ticker else "MARKET SIGNAL")).strip()
+    eff_stat = (stat_badge if stat_badge is not None and stat_badge != "" else (cb.get("stat_badge") or ban.get("badge") or "")).strip()
+    eff_sent = (sentiment or cb.get("sentiment") or ban.get("sentiment") or "neutral").strip().lower()
+    eff_pal = (palette_id or cb.get("recommended_palette") or ("sofi_teal" if eff_ticker == "SOFI" else "royal_navy_gold")).strip()
+
+    out_dir = _resolve_short_output_dir(job)
+    slug = _sanitize_slug(f"{eff_ticker or 'SHORT'}_{job.get('title') or short_id}", short_id)
+
+    res = tstudio.render_short_cover_916(
+        headline=eff_hl,
+        ticker=eff_ticker,
+        kicker=eff_kicker,
+        stat_badge=eff_stat,
+        sentiment=eff_sent,
+        palette_id=eff_pal,
+        headshot_id=headshot_id,
+        headshot_path=headshot_path,
+        include_sparkline=include_sparkline,
+        out_dir=out_dir,
+        stem=f"{slug}_{short_id[-4:]}",
+        render_guide=True,
+        render_ig45_crop=True,
+    )
+
+    pkg["cover"] = res
+    pkg["cover_brief"] = {
+        **cb,
+        "headline": res["headline"],
+        "kicker": res["kicker"],
+        "stat_badge": res["stat_badge"],
+        "sentiment": eff_sent,
+        "recommended_palette": res["palette_id"],
+    }
+    updated = update_short_job(short_id, packaging=pkg)
+    return {"ok": True, "cover": res, "job": updated}
+
+
+_MINE_TASKS: Dict[str, Dict[str, Any]] = {}
+_MINE_TASKS_LOCK = threading.Lock()
+_MINE_EXEC_LOCK = threading.Lock()
+_RENDER_EXEC_LOCK = threading.Lock()
+
+
+def start_mine_shorts_task(
+    source_kind: str,
+    target_id: str,
+    count: int = 3,
+    use_llm: bool = True,
+) -> Dict[str, Any]:
+    """Run Shorts mining in a serialized background queue (prevents Numba/MLX multi-thread SIGABRT & WKWebView 60s timeout)."""
+    with _MINE_TASKS_LOCK:
+        # Deduplicate repeated clicks on the same source while it is still queued or running
+        for existing in _MINE_TASKS.values():
+            if (
+                existing.get("status") == "running"
+                and existing.get("source_kind") == source_kind
+                and existing.get("target_id") == target_id
+            ):
+                return {
+                    "ok": True,
+                    "async": True,
+                    "task_id": existing["task_id"],
+                    "status": "running",
+                    "message": existing.get("message") or "Already mining this clip…",
+                }
+        active_other = sum(
+            1
+            for existing in _MINE_TASKS.values()
+            if existing.get("status") == "running" and existing.get("source_kind") in ("clip", "edited_video", "roughcut")
+        )
+        tid = f"mine_{uuid.uuid4().hex[:10]}"
+        running_msg = (
+            "Transcribing & mining Shorts (Gemini Flash + auto-fallback)…"
+            if source_kind == "clip"
+            else "Mining standalone Shorts (Gemini Flash + auto-fallback)…"
+        )
+        init_msg = (
+            f"Queued (#{active_other + 1}) — waiting for active clip to finish…"
+            if active_other > 0
+            else running_msg
+        )
+        task: Dict[str, Any] = {
+            "task_id": tid,
+            "source_kind": source_kind,
+            "target_id": target_id,
+            "status": "running",
+            "message": init_msg,
+            "started_at": time.time(),
+            "result": None,
+            "error": "",
+        }
+        _MINE_TASKS[tid] = task
+
+    def _worker():
+        try:
+            with _MINE_EXEC_LOCK:
+                task["message"] = running_msg
+                if source_kind == "clip":
+                    res = mine_shorts_from_clip(target_id, count=count, use_llm=use_llm)
+                elif source_kind == "edited_video":
+                    res = mine_shorts_from_video_file(target_id, count=count, use_llm=use_llm)
+                else:
+                    res = mine_shorts_from_roughcut(target_id, count=count, use_llm=use_llm)
+
+                # Option A Auto-Pipeline:
+                # 1) Auto-run AI Shorts Producer & Visual Director on EVERY mined Short (~3-5s each via Gemini Flash)
+                #    so every Short lands scored, script-tightened, layout-picked, and mapped to word-synced beats.
+                # 2) Sort by AI Producer overall_score descending & auto-render #1 + any Short scoring >= 80/100!
+                jobs_list = res.get("jobs") or []
+                if jobs_list:
+                    import cc_shorts_director as sdir
+
+                    directed_jobs: List[Dict[str, Any]] = []
+                    total_j = len(jobs_list)
+                    for idx, j in enumerate(jobs_list):
+                        jid = j.get("id")
+                        if not jid:
+                            continue
+                        task["message"] = f"AI Producer directing Short {idx + 1}/{total_j} (Gemini Flash)…"
+                        try:
+                            dir_res = sdir.direct_short_job(
+                                jid,
+                                use_llm=use_llm,
+                                auto_apply_layout=True,
+                                tighten_script=True,
+                            )
+                            directed_jobs.append(dir_res.get("job") or j)
+                        except Exception as de:
+                            log.debug("AI Producer skipped for %s: %s", jid, de)
+                            directed_jobs.append(j)
+
+                    def _job_score(job_obj: Dict[str, Any]) -> int:
+                        pb = ((job_obj.get("spec") or {}).get("producer_brief") or {})
+                        try:
+                            return int(pb.get("overall_score") or 0)
+                        except (TypeError, ValueError):
+                            return 0
+
+                    directed_jobs.sort(key=_job_score, reverse=True)
+                    res["jobs"] = directed_jobs
+
+                    auto_rendered_ids: List[str] = []
+                    for rank, j in enumerate(directed_jobs):
+                        jid = j.get("id")
+                        sc = _job_score(j)
+                        if jid and (rank == 0 or sc >= 80):
+                            try:
+                                start_render_short_job(jid, also_export_fcpxml=True)
+                                auto_rendered_ids.append(jid)
+                            except Exception as re_err:
+                                log.debug("Auto-render skipped for %s: %s", jid, re_err)
+                    if auto_rendered_ids:
+                        res["auto_rendered_id"] = auto_rendered_ids[0]
+                        res["auto_rendered_ids"] = auto_rendered_ids
+
+                task["status"] = "done"
+                task["result"] = res
+                task["message"] = f"Mined & directed {len(res.get('jobs') or [])} Shorts ({res.get('engine', 'AI')})"
+        except Exception as e:
+            log.warning("Background Short mine (%s:%s) failed: %s", source_kind, target_id, e)
+            task["status"] = "error"
+            task["error"] = str(e)[:300]
+            task["message"] = f"Failed: {str(e)[:120]}"
+
+    threading.Thread(target=_worker, daemon=True).start()
+    return {
+        "ok": True,
+        "async": True,
+        "task_id": tid,
+        "status": "running",
+        "message": task["message"],
+    }
+
+
+def start_direct_short_task(
+    short_id: str,
+    *,
+    use_llm: bool = True,
+    auto_apply_layout: bool = True,
+    tighten_script: bool = True,
+) -> Dict[str, Any]:
+    """Run AI Shorts Producer & Visual Director asynchronously (immune to WKWebView 60s HTTP timeout)."""
+    tid = f"dir_{uuid.uuid4().hex[:10]}"
+    task: Dict[str, Any] = {
+        "task_id": tid,
+        "source_kind": "direct",
+        "target_id": short_id,
+        "status": "running",
+        "message": "AI Shorts Producer tightening script & directing word-synced visuals…",
+        "started_at": time.time(),
+        "result": None,
+        "error": "",
+    }
+    _MINE_TASKS[tid] = task
+
+    def _worker():
+        try:
+            import cc_shorts_director as sdir
+
+            res = sdir.direct_short_job(
+                short_id,
+                use_llm=use_llm,
+                auto_apply_layout=auto_apply_layout,
+                tighten_script=tighten_script,
+            )
+            task["status"] = "done"
+            task["result"] = res
+            task["message"] = f"Directed {res.get('producer_brief', {}).get('beats_count', 0)} dynamic beats ({res.get('engine', 'AI')})"
+        except Exception as e:
+            log.warning("AI Shorts Director failed for %s: %s", short_id, e)
+            task["status"] = "error"
+            task["error"] = str(e)[:300]
+            task["message"] = f"Failed: {str(e)[:120]}"
+
+    threading.Thread(target=_worker, daemon=True).start()
+    return {
+        "ok": True,
+        "async": True,
+        "task_id": tid,
+        "status": "running",
+        "message": task["message"],
+    }
+
+
+def get_mine_shorts_task(task_id: str) -> Optional[Dict[str, Any]]:
+    t = _MINE_TASKS.get(task_id)
+    if not t:
+        return None
+    out = dict(t)
+    out["elapsed_sec"] = round(time.time() - float(t.get("started_at") or time.time()), 1)
+    return out
+
+
+def start_render_short_job(short_id: str, also_export_fcpxml: bool = True) -> Dict[str, Any]:
+    """Kick off background render of a Short job."""
+    job = get_short_job(short_id)
+    if not job:
+        raise FileNotFoundError(f"Short job not found: {short_id}")
+    if job.get("status") == "rendering":
+        return {"ok": True, "job": job}
+    update_short_job(short_id, status="rendering", progress=1.0, status_message="Queued for 9:16 render…", error_text="")
+
+    def _run():
+        try:
+            with _RENDER_EXEC_LOCK:
+                render_short_job_sync(short_id, also_export_fcpxml=also_export_fcpxml)
+        except Exception:
+            pass
+
+    threading.Thread(target=_run, daemon=True).start()
+    return {"ok": True, "job": get_short_job(short_id)}

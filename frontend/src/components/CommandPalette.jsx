@@ -3,6 +3,7 @@ import { Command } from 'cmdk'
 import * as Dialog from '@radix-ui/react-dialog'
 import {
   Calendar,
+  CalendarClock,
   Clapperboard,
   FileText,
   Film,
@@ -10,6 +11,8 @@ import {
   Image as ImageIcon,
   Kanban,
   Layers,
+  Library,
+  MessageSquareText,
   Moon,
   Newspaper,
   Plus,
@@ -17,6 +20,7 @@ import {
   Scissors,
   Search,
   Settings,
+  Smartphone,
   Sparkles,
   Sun,
 } from 'lucide-react'
@@ -114,9 +118,13 @@ export function CommandPalette({
                 <CmdItem icon={Layers} onSelect={() => run(() => onNavigate('motionstudio'))}>Motion Studio (Templates &amp; Brand Style)</CmdItem>
                 <CmdItem icon={Sparkles} onSelect={() => run(() => onNavigate('titlelab'))}>Title Lab (Multi-LLM Arena)</CmdItem>
                 <CmdItem icon={ImageIcon} onSelect={() => run(() => onNavigate('thumblab'))}>Thumbnail Lab (Composer &amp; AI Arena)</CmdItem>
+                <CmdItem icon={Smartphone} onSelect={() => run(() => onNavigate('shorts:studio'))}>Shorts Studio (9:16 Vertical Producer)</CmdItem>
+                <CmdItem icon={Library} onSelect={() => run(() => onNavigate('shorts:library'))}>Shorts Clips Library (Convert Livestream &amp; Long-Form)</CmdItem>
                 <CmdItem icon={Radio} onSelect={() => run(() => onNavigate('live'))}>Live Show</CmdItem>
                 <CmdItem icon={Film} onSelect={() => run(() => onNavigate('clips'))}>Clips</CmdItem>
                 <CmdItem icon={History} onSelect={() => run(() => onNavigate('history'))}>History</CmdItem>
+                <CmdItem icon={MessageSquareText} onSelect={() => run(() => onNavigate('xthreads:library'))}>X Threads — Thread Library (Packaged / Scheduled / Published)</CmdItem>
+                <CmdItem icon={CalendarClock} onSelect={() => run(() => onNavigate('xthreads:cadence'))}>X Threads — Cadence &amp; Playbook</CmdItem>
                 <CmdItem icon={Settings} onSelect={() => run(() => onNavigate('settings'))}>Settings</CmdItem>
                 <CmdItem icon={theme === 'dark' ? Sun : Moon} onSelect={() => run(onToggleTheme)}>
                   Switch to {theme === 'dark' ? 'Light' : 'Dark'} Mode

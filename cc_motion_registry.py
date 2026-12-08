@@ -116,15 +116,15 @@ TEMPLATE_REGISTRY: list[dict] = [
         "when_ai_uses": "Chronological events, earnings/audit sequences, product roadmaps, or regulatory dates.",
         "prompt_spec": (
             '"timeline_milestones" (Full-screen 3-4 node glowing horizontal catalyst timeline — BEST when explaining chronological events, earnings/audit sequences, product roadmaps, or regulatory dates):\n'
-            '   props: {"pill": "CATALYST TIMELINE", "title": "Key Milestones Sequence", "events": [{"date": "Q3 2025", "title": "Short event title", "subtitle": "Brief 4-6 word context", "sentiment": "bearish|gold|bullish"}]}'
+            '   props: {"pill": "CATALYST TIMELINE", "title": "Key Milestones Sequence", "events": [{"date": "Q3 2026", "title": "Short event title", "subtitle": "Brief 4-6 word context", "sentiment": "bearish|gold|bullish"}]}'
         ),
         "sample_props": {
             "pill": "CATALYST TIMELINE",
             "title": "Blackwell & Rubin Deployment Roadmap",
             "events": [
-                {"date": "Q4 2025", "title": "GB200 Volume Ramp", "subtitle": "Hyperscaler racks ship at scale", "sentiment": "gold"},
-                {"date": "Q2 2026", "title": "GB300 Ultra Launch", "subtitle": "Higher HBM4 memory density", "sentiment": "bullish"},
-                {"date": "H2 2026", "title": "Rubin Architecture", "subtitle": "Next-gen 3nm AI superchip", "sentiment": "bullish"},
+                {"date": "Q1 2026", "title": "GB200 Volume Ramp", "subtitle": "Hyperscaler racks ship at scale", "sentiment": "gold"},
+                {"date": "Q3 2026", "title": "GB300 Ultra Launch", "subtitle": "Higher HBM4 memory density", "sentiment": "bullish"},
+                {"date": "H1 2027", "title": "Rubin Architecture", "subtitle": "Next-gen 3nm AI superchip", "sentiment": "bullish"},
             ],
         },
     },
@@ -174,7 +174,7 @@ TEMPLATE_REGISTRY: list[dict] = [
         "when_ai_uses": "Discussing a stock's price action paired with 2–4 specific catalysts or commercial deals.",
         "prompt_spec": (
             '"catalyst_chart" (Full-screen real Yahoo Finance stock chart + 2-4 stacked catalyst cards — BEST whenever discussing a stock\'s price + multiple catalysts/deals):\n'
-            '   props: {"ticker": "NBIS", "companyName": "Nebius Group", "headline": "Short 5-7 word headline", "priceBadge": "$80 / sh", "pinLabel": "Sept 2025 Level", "rightKicker": "KEY CATALYSTS", "rightTitle": "Same Price. Bigger Business.", "catalysts": [{"title": "Meta Agreement", "subtitle": "Hyperscaler cloud deal", "tag": "NEW DEAL", "delaySec": 0.9}]}'
+            '   props: {"ticker": "NBIS", "companyName": "Nebius Group", "headline": "Short 5-7 word headline", "priceBadge": "$80 / sh", "pinLabel": "Prior Level", "rightKicker": "KEY CATALYSTS", "rightTitle": "Same Price. Bigger Business.", "catalysts": [{"title": "Meta Agreement", "subtitle": "Hyperscaler cloud deal", "tag": "NEW DEAL", "delaySec": 0.9}]}'
         ),
         "sample_props": {
             "ticker": "NBIS",
@@ -206,11 +206,11 @@ TEMPLATE_REGISTRY: list[dict] = [
         "when_ai_uses": "Whenever Tevis says 'go back in time' or recalls an earlier entry price / valuation date.",
         "prompt_spec": (
             '"time_rewind" (Full-screen animated calendar rewind + stock entry ticket — BEST for "go back in time / remember when X traded at $Y"):\n'
-            '   props: {"pill": "Rewind · Sept 2025", "targetDate": "SEP 2025", "ticker": "NBIS", "companyName": "Nebius Group", "priceText": "$80", "subLabel": "per share"}'
+            '   props: {"pill": "Rewind · Mar 2026", "targetDate": "MAR 2026", "ticker": "NBIS", "companyName": "Nebius Group", "priceText": "$80", "subLabel": "per share"}'
         ),
         "sample_props": {
-            "pill": "Rewind · Sept 2025",
-            "targetDate": "SEP 2025",
+            "pill": "Rewind · Mar 2026",
+            "targetDate": "MAR 2026",
             "ticker": "SOFI",
             "companyName": "SoFi Technologies",
             "priceText": "$7.80",

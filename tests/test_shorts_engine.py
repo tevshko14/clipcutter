@@ -1,0 +1,836 @@
+"""Automated QA test suite for ClipCutter Vertical Shorts Engine (Milestone 1)."""
+
+from __future__ import annotations
+
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+
+import cc_short_video as sv
+
+
+def _make_synthetic_clip(out_mp4: Path, color: str = "0x00b140", dur: float = 2.0, w: int = 1280, h: int = 720):
+    """Generate a fast synthetic H.264 + AAC test video via FFmpeg lavfi."""
+    cmd = [
+        "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
+        "-f", "lavfi", "-i", f"color=c={color}:s={w}x{h}:r=30:d={dur:.2f}",
+        "-f", "lavfi", "-i", f"sine=frequency=440:sample_rate=48000:duration={dur:.2f}",
+        "-vf", f"drawbox=x={w//3}:y={h//4}:w={w//3}:h={h*3//4}:color=#223355:t=fill",
+        "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p",
+        "-c:a", "aac", "-b:a", "128k",
+        str(out_mp4),
+    ]
+    res = subprocess.run(cmd, capture_output=True, text=True)
+    assert res.returncode == 0 and out_mp4.is_file(), f"Synthetic clip failed: {res.stderr}"
+
+
+class TestShortsEngineM1(unittest.TestCase):
+    def test_status_and_layout_registry(self):
+        st = sv.get_short_video_status()
+        self.assertTrue(st["ffmpeg_available"])
+        self.assertTrue(st["remotion_shorts_ready"])
+        self.assertEqual(set(st["layouts"]), set(sv.VALID_SHORT_LAYOUTS))
+        self.assertEqual(len(st["layouts"]), 5)
+        self.assertEqual(set(st["templates"]), sv.VALID_SHORT_TEMPLATES)
+        self.assertEqual(len(st["templates"]), 9)
+
+    def test_safe_zone_caption_y_bounds(self):
+        for layout in sv.VALID_SHORT_LAYOUTS:
+            cy = sv._default_caption_y_for_layout(layout)
+            self.assertGreaterEqual(cy, 880, f"{layout} caption_y too high: {cy}")
+            self.assertLessEqual(cy, 1400, f"{layout} caption_y intrudes into bottom platform UI: {cy}")
+
+    def test_presenter_bust_crop_bounds_and_parity(self):
+        for cx in (0.12, 0.50, 0.88):
+            x, y, cw, ch = sv._compute_presenter_bust_crop(1920, 1080, {"detected": True, "cx": cx})
+            self.assertEqual(x % 2, 0)
+            self.assertEqual(cw % 2, 0)
+            self.assertEqual(ch % 2, 0)
+            self.assertGreaterEqual(x, 0)
+            self.assertLessEqual(x + cw, 1920)
+            self.assertEqual(y, 0)
+            self.assertEqual(ch, 1080)
+
+    def test_exhibit_local_image_inlining(self):
+        from PIL import Image
+
+        with tempfile.TemporaryDirectory() as td:
+            img_p = Path(td) / "chart.png"
+            Image.new("RGB", (64, 48), (12, 24, 56)).save(img_p, "PNG")
+            enriched = sv._enrich_short_cue_props("short_exhibit_frame", {"imageUrl": str(img_p)})
+            self.assertTrue(str(enriched["imageUrl"]).startswith("data:image/png;base64,"))
+
+    def test_physical_chromakey_alpha_matting(self):
+        with tempfile.TemporaryDirectory() as td:
+            td_p = Path(td)
+            src = td_p / "gs.mp4"
+            out_mov = td_p / "keyed.mov"
+            _make_synthetic_clip(src, color="0x00b140", dur=1.2, w=1280, h=720)
+            meta = sv.matte_presenter_video(src, out_mov, matting_mode="chromakey", target_h=540)
+            self.assertTrue(meta["ok"])
+            self.assertEqual(meta["engine"], "ffmpeg-chromakey")
+            self.assertTrue(out_mov.is_file())
+            self.assertGreater(out_mov.stat().st_size, 5_000)
+
+    def test_dual_host_stack_1080x1920(self):
+        with tempfile.TemporaryDirectory() as td:
+            td_p = Path(td)
+            src = td_p / "split.mp4"
+            out_mp4 = td_p / "stacked.mp4"
+            _make_synthetic_clip(src, color="0x112244", dur=1.5, w=1280, h=720)
+            sv._build_dual_host_stack_video(src, out_mp4)
+            info = sv._probe_media(out_mp4)
+            self.assertEqual((info["width"], info["height"]), (1080, 1920))
+            self.assertTrue(info["has_audio"])
+
+    def test_split_screen_external_video_insert_compose(self):
+        """End-to-end compose of split_media_top with an external video insert (no captions/Remotion needed for fast CI)."""
+        with tempfile.TemporaryDirectory() as td:
+            td_p = Path(td)
+            src = td_p / "speaker.mp4"
+            ext = td_p / "broll.mp4"
+            out_mp4 = td_p / "short_split.mp4"
+            _make_synthetic_clip(src, color="0x1a2744", dur=2.2, w=1280, h=720)
+            _make_synthetic_clip(ext, color="0x442211", dur=2.2, w=1280, h=720)
+
+            res = sv.compose_vertical_short(
+                {
+                    "source_video": str(src),
+                    "segments": [{"start": 0.0, "end": 2.0}],
+                    "layout": "split_media_top",
+                    "caption_style": "off",
+                    "beats": [
+                        {
+                            "id": "ext1",
+                            "start": 0.0,
+                            "end": 2.0,
+                            "kind": "video",
+                            "video_path": str(ext),
+                            "audio_mode": "broll_muted",
+                        }
+                    ],
+                },
+                out_mp4,
+            )
+            self.assertTrue(res["ok"])
+            self.assertEqual(res["size"], [1080, 1920])
+            self.assertGreaterEqual(res["duration_sec"], 1.7)
+            self.assertTrue(out_mp4.is_file())
+
+
+class TestShortsPipelineM2(unittest.TestCase):
+    """Milestone 2 QA tests: Companion Short PDF, Active-Speaker Lip Tracking, Short Miner, 9:16 FCPXML, Flask API."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls._tmp = tempfile.TemporaryDirectory()
+        cls.tmp_root = Path(cls._tmp.name)
+
+        import cc_db
+        import cc_shorts
+        import clipcutter
+
+        cls.db = cc_db
+        cls.shorts = cc_shorts
+        cls.app = clipcutter.app
+
+        cls._orig = {
+            "db_path": cc_db.DB_PATH,
+            "shorts_out": cc_shorts.SHORTS_OUT_DIR,
+            "shorts_cache": cc_shorts.SHORTS_CACHE_DIR,
+        }
+        cc_db.DB_PATH = cls.tmp_root / "test_shorts.db"
+        cc_shorts.SHORTS_OUT_DIR = cls.tmp_root / "shorts_out"
+        cc_shorts.SHORTS_CACHE_DIR = cls.tmp_root / "shorts_cache"
+        cc_db.init_db()
+        cls.client = cls.app.test_client()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.db.DB_PATH = cls._orig["db_path"]
+        cls.shorts.SHORTS_OUT_DIR = cls._orig["shorts_out"]
+        cls.shorts.SHORTS_CACHE_DIR = cls._orig["shorts_cache"]
+        cls._tmp.cleanup()
+
+    def test_companion_short_script_stats_and_pdf_appendix(self):
+        import cc_producer as prod
+
+        neon_brand = Path("/Users/Tevis_1/Claude Projects/NeonProject/brand_engine")
+        if str(neon_brand) not in sys.path:
+            sys.path.insert(0, str(neon_brand))
+        import build_video_kit as bvk
+
+        long_body = (
+            "## HOOK\nSoFi just crossed ten million members and Wall Street still prices it like a bank.\n"
+            "[VISUAL: Chart — SoFi member growth]\n\n"
+            "## SETUP\nRevenue jumped thirty percent year over year while deposits climbed rapidly.\n"
+        )
+        comp_block = (
+            "\n## COMPANION SHORT\n"
+            "### OPTION A — 50s Companion Short\n"
+            "Wall Street keeps calling SoFi a regional bank, yet fee revenue just surged forty percent.\n"
+            "### OPTION B — 5s Hook Bridge\n"
+            "Here is the single SoFi number Wall Street missed this quarter.\n"
+        )
+
+        # Producer word count must NOT be inflated by the Companion Short appendix
+        stats_long = prod.compute_script_stats(long_body)
+        stats_both = prod.compute_script_stats(long_body + comp_block)
+        self.assertEqual(stats_long["word_count"], stats_both["word_count"])
+        self.assertGreater(stats_long["word_count"], 15)
+
+        # build_video_kit splits the Companion Short section cleanly and renders appendix HTML
+        main_md, comp_md = bvk.split_companion_short_section(long_body + comp_block)
+        self.assertNotIn("COMPANION SHORT", main_md)
+        self.assertIn("OPTION A", comp_md)
+        comp_html = bvk._build_companion_short_html(
+            {
+                "title": "SoFi Fee Revenue Surge",
+                "recommended_layout": "presenter_cutout",
+                "script_50s": "Wall Street calls SoFi a bank, yet fee revenue just surged 40%.",
+                "hook_bridge_5s": "Here is the one SoFi number Wall Street missed.",
+            },
+            comp_md,
+            dark_mode=False,
+        )
+        self.assertIn("SAME-SESSION VERTICAL SHORTS CAPTURE", comp_html)
+        self.assertIn("OPTION A", comp_html)
+        self.assertIn("OPTION B", comp_html)
+        self.assertIn("StreamYard", comp_html)
+
+    def test_active_speaker_mouth_motion_switch_and_hysteresis(self):
+        import numpy as np
+        import cc_face as face_tracker
+
+        left_face = {"x": 0.15, "y": 0.25, "w": 0.20, "h": 0.40, "cx": 0.25, "cy": 0.45, "area": 0.08, "score": 0.95}
+        right_face = {"x": 0.65, "y": 0.25, "w": 0.20, "h": 0.40, "cx": 0.75, "cy": 0.45, "area": 0.08, "score": 0.95}
+        faces = [left_face, right_face]
+
+        def _make_frame(left_mouth_val: int, right_mouth_val: int) -> np.ndarray:
+            img = np.full((180, 320, 3), 40, dtype=np.uint8)
+            # Left mouth ROI (~x: 62..98, y: 88..111) — inner lip bar changes contrast when speaking
+            img[94:102, 70:90] = left_mouth_val
+            # Right mouth ROI (~x: 222..258, y: 88..111)
+            img[94:102, 230:250] = right_mouth_val
+            return img
+
+        tracks = {}
+        # Prime baseline patches at t=0.0
+        _, slot, sw_t, switched = face_tracker._select_active_speaker_face(
+            faces, _make_frame(40, 40), tracks, t_sec=0.0, active_slot=None, last_switch_t=0.0, min_hold_sec=1.4
+        )
+        # Left speaks across t=0.3 -> locks to L
+        sel, slot, sw_t, _ = face_tracker._select_active_speaker_face(
+            faces, _make_frame(220, 40), tracks, t_sec=0.3, active_slot=slot, last_switch_t=sw_t, min_hold_sec=1.4
+        )
+        sel, slot, sw_t, _ = face_tracker._select_active_speaker_face(
+            faces, _make_frame(40, 40), tracks, t_sec=0.6, active_slot=slot, last_switch_t=sw_t, min_hold_sec=1.4
+        )
+        self.assertEqual(slot, "L")
+        self.assertAlmostEqual(sel["cx"], 0.25)
+
+        # Right spikes briefly at t=0.9 (within 1.4s hold) -> MUST hold on L
+        _, slot_hold, sw_t, switched_early = face_tracker._select_active_speaker_face(
+            faces, _make_frame(40, 230), tracks, t_sec=0.9, active_slot=slot, last_switch_t=sw_t, min_hold_sec=1.4
+        )
+        self.assertEqual(slot_hold, "L")
+        self.assertFalse(switched_early)
+
+        # Right speaks continuously past hold window (t=2.2..2.8) -> switches cleanly to R!
+        did_switch_to_r = False
+        for t_s, r_val in [(2.2, 40), (2.5, 235), (2.8, 40)]:
+            sel, slot, sw_t, did_sw = face_tracker._select_active_speaker_face(
+                faces, _make_frame(40, r_val), tracks, t_sec=t_s, active_slot=slot, last_switch_t=sw_t, min_hold_sec=1.4
+            )
+            if did_sw:
+                did_switch_to_r = True
+        self.assertEqual(slot, "R")
+        self.assertAlmostEqual(sel["cx"], 0.75)
+        self.assertTrue(did_switch_to_r)
+
+    def test_word_remap_srt_and_1080x1920_fcpxml(self):
+        import xml.etree.ElementTree as ET
+
+        words = [
+            {"word": "SoFi", "start": 10.1, "end": 10.4},
+            {"word": "grew", "start": 10.5, "end": 10.8},
+            {"word": "thirty", "start": 25.2, "end": 25.6},
+            {"word": "percent.", "start": 25.7, "end": 26.1},
+        ]
+        segs = [{"start": 10.0, "end": 12.0}, {"start": 25.0, "end": 27.0}]
+        remapped = self.shorts.remap_words_for_segments(words, segs)
+        self.assertEqual(len(remapped), 4)
+        self.assertAlmostEqual(remapped[0]["start"], 0.1, places=2)
+        self.assertAlmostEqual(remapped[2]["start"], 2.2, places=2)
+
+        with tempfile.TemporaryDirectory() as td:
+            td_p = Path(td)
+            srt_p = Path(self.shorts.export_short_srt(remapped, td_p / "short.srt"))
+            self.assertTrue(srt_p.is_file())
+            srt_txt = srt_p.read_text(encoding="utf-8")
+            self.assertIn("00:00:00,100 -->", srt_txt)
+            self.assertIn("SoFi grew", srt_txt)
+
+            base_vid = td_p / "base.mp4"
+            v2_ov = td_p / "card.mov"
+            v3_cap = td_p / "captions.mov"
+            base_vid.write_bytes(b"fake")
+            v2_ov.write_bytes(b"fake")
+            v3_cap.write_bytes(b"fake")
+
+            xml_p = Path(
+                self.shorts.export_short_fcpxml(
+                    base_video_path=base_vid,
+                    duration_sec=4.0,
+                    out_fcpxml=td_p / "short_916.fcpxml",
+                    timeline_name="SOFI Test Short",
+                    v2_overlays=[{"file_path": str(v2_ov), "start": 1.0, "end": 3.0}],
+                    v3_captions_mov=v3_cap,
+                )
+            )
+            self.assertTrue(xml_p.is_file())
+            root = ET.fromstring(xml_p.read_text(encoding="utf-8"))
+            fmt = root.find("./resources/format")
+            self.assertEqual(fmt.attrib["width"], "1080")
+            self.assertEqual(fmt.attrib["height"], "1920")
+            base_asset = root.find("./resources/asset[@id='r2']")
+            self.assertEqual(base_asset.attrib["hasVideo"], "1")
+            self.assertEqual(base_asset.attrib["hasAudio"], "1")
+            lanes = [el.attrib.get("lane") for el in root.findall(".//spine/asset-clip/asset-clip")]
+            self.assertIn("1", lanes)
+            self.assertIn("2", lanes)
+
+    def test_short_miner_roughcut_clip_and_flask_api(self):
+        import json
+
+        src_mp4 = self.tmp_root / "studio_sofi.mp4"
+        _make_synthetic_clip(src_mp4, color="0x112233", dur=3.0, w=1280, h=720)
+
+        # Build a realistic multi-unit Rough Cut record in isolated DB
+        units = []
+        t = 0.0
+        for i in range(6):
+            text = (
+                f"SoFi just posted {30 + i}% fee revenue growth while Wall Street still prices it like a legacy bank "
+                f"and deposits grew by ${i + 2} billion this quarter alone."
+            )
+            words = []
+            wt = t
+            for tok in text.split():
+                words.append({"word": tok, "start": round(wt, 3), "end": round(wt + 0.35, 3)})
+                wt += 0.38
+            units.append({"id": f"u{i}", "keep": True, "start": round(t, 3), "end": round(wt, 3), "text": text, "words": words})
+            t = wt + 0.2
+
+        with self.db.with_db() as conn:
+            conn.execute(
+                "INSERT INTO roughcut_jobs (id, video_path, cfr_path, status, analysis_json) VALUES (?, ?, ?, 'done', ?)",
+                ("rc_test_1", str(src_mp4), str(src_mp4), json.dumps({"units": units})),
+            )
+            conn.commit()
+
+        # 1. GET /api/shorts/status
+        r_st = self.client.get("/api/shorts/status")
+        self.assertEqual(r_st.status_code, 200)
+        self.assertTrue(r_st.get_json()["ok"])
+
+        # 2. POST /api/shorts/mine/roughcut/rc_test_1 (offline heuristic mode for deterministic CI)
+        r_mine = self.client.post("/api/shorts/mine/roughcut/rc_test_1", json={"count": 2, "use_llm": False})
+        self.assertEqual(r_mine.status_code, 200)
+        mined = r_mine.get_json()
+        self.assertTrue(mined["ok"])
+        self.assertGreaterEqual(mined["count"], 1)
+        job = mined["jobs"][0]
+        short_id = job["id"]
+        self.assertEqual(job["source_kind"], "roughcut")
+        self.assertGreaterEqual(len(job["spec"]["segments"]), 1)
+        self.assertGreaterEqual(len(job["spec"]["words"]), 5)
+
+        # 3. GET /api/shorts/jobs & PUT /api/shorts/jobs/<id>
+        r_list = self.client.get("/api/shorts/jobs?source_kind=roughcut")
+        self.assertEqual(r_list.status_code, 200)
+        self.assertTrue(any(j["id"] == short_id for j in r_list.get_json()["jobs"]))
+
+        r_upd = self.client.put(
+            f"/api/shorts/jobs/{short_id}",
+            json={"layout": "split_media_top", "posted_yt": 1, "posted_ig": 1},
+        )
+        self.assertEqual(r_upd.status_code, 200)
+        self.assertEqual(r_upd.get_json()["job"]["layout"], "split_media_top")
+        self.assertEqual(r_upd.get_json()["job"]["posted_yt"], 1)
+
+        # 4. POST /api/shorts/jobs/<id>/export-fcpxml
+        r_xml = self.client.post(f"/api/shorts/jobs/{short_id}/export-fcpxml")
+        self.assertEqual(r_xml.status_code, 200)
+        xml_res = r_xml.get_json()
+        self.assertTrue(xml_res["ok"])
+        self.assertTrue(Path(xml_res["fcpxml_path"]).is_file())
+        self.assertTrue(Path(xml_res["srt_path"]).is_file())
+
+        # 5. Multi-host clip mining recommends dual_host_stack + DeepFilterNet3 clean_voice=True
+        clip_mine = self.shorts.mine_shorts_from_units(
+            source_kind="clip",
+            source_id="clip_demo_1",
+            source_video=str(src_mp4),
+            units=units,
+            all_words=[w for u in units for w in u["words"]],
+            ticker="SOFI",
+            topic="Bootleg Weekly SoFi Debate",
+            count=1,
+            is_multi_host=True,
+            clean_voice=True,
+            use_llm=False,
+        )
+        self.assertEqual(clip_mine["count"], 1)
+        cjob = clip_mine["jobs"][0]
+        self.assertEqual(cjob["layout"], "dual_host_stack")
+        self.assertTrue(cjob["spec"]["clean_voice"])
+
+        # 6. DELETE /api/shorts/jobs/<id>
+        r_del = self.client.delete(f"/api/shorts/jobs/{short_id}")
+        self.assertEqual(r_del.status_code, 200)
+        self.assertEqual(self.client.get(f"/api/shorts/jobs/{short_id}").status_code, 404)
+
+
+class TestShortsPackagingAndCoverM3(unittest.TestCase):
+    """Milestone 3 QA tests: 3-Platform Shorts Packaging Pack + 9:16 Cover Studio with IG 4:5 Safe Zone."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls._tmp = tempfile.TemporaryDirectory()
+        cls.tmp_root = Path(cls._tmp.name)
+
+        import cc_db
+        import cc_shorts
+        import cc_title_lab
+        import cc_thumbnail_studio
+        import clipcutter
+
+        cls.db = cc_db
+        cls.shorts = cc_shorts
+        cls.tlab = cc_title_lab
+        cls.tstudio = cc_thumbnail_studio
+        cls.app = clipcutter.app
+
+        cls._orig = {
+            "db_path": cc_db.DB_PATH,
+            "shorts_out": cc_shorts.SHORTS_OUT_DIR,
+            "shorts_cache": cc_shorts.SHORTS_CACHE_DIR,
+            "short_covers_dir": cc_thumbnail_studio.SHORT_COVERS_DIR,
+        }
+        cc_db.DB_PATH = cls.tmp_root / "test_shorts_m3.db"
+        cc_shorts.SHORTS_OUT_DIR = cls.tmp_root / "shorts_out"
+        cc_shorts.SHORTS_CACHE_DIR = cls.tmp_root / "shorts_cache"
+        cc_thumbnail_studio.SHORT_COVERS_DIR = cls.tmp_root / "short_covers"
+        cc_thumbnail_studio.SHORT_COVERS_DIR.mkdir(parents=True, exist_ok=True)
+        cc_db.init_db()
+        cls.client = cls.app.test_client()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.db.DB_PATH = cls._orig["db_path"]
+        cls.shorts.SHORTS_OUT_DIR = cls._orig["shorts_out"]
+        cls.shorts.SHORTS_CACHE_DIR = cls._orig["shorts_cache"]
+        cls.tstudio.SHORT_COVERS_DIR = cls._orig["short_covers_dir"]
+        cls._tmp.cleanup()
+
+    def test_short_title_playbook_scoring_rules(self):
+        strong = self.tlab.score_short_title("I Bought $25K of SOFI After +40% Fee Surge", ticker="SOFI")
+        self.assertGreaterEqual(strong["score"], 88)
+        self.assertIn(strong["grade"], ("A", "A+"))
+
+        bad_serial = self.tlab.score_short_title("Why SOFI Stock Should You Buy Part 2 🚀🔥", ticker="SOFI")
+        self.assertLess(bad_serial["score"], 50)
+        failed_rules = [c["rule"] for c in bad_serial["checks"] if not c["ok"]]
+        self.assertTrue(any("Part 1/2/3" in r for r in failed_rules))
+        self.assertTrue(any("emoji" in r.lower() for r in failed_rules))
+
+    def test_3platform_packaging_pack_offline(self):
+        pack = self.tlab.generate_shorts_packaging_pack(
+            transcript="SoFi just posted 40% fee-based revenue growth to $320 million while Wall Street still prices it like a legacy bank.",
+            ticker="SOFI",
+            topic="SoFi Fee Surge",
+            hook_line="Wall Street keeps calling SoFi a bank, yet fee revenue surged 40%.",
+            long_form_url="https://youtu.be/demo123",
+            use_llm=False,
+        )
+        self.assertTrue(pack["ok"])
+        self.assertGreaterEqual(len(pack["youtube_shorts"]["titles"]), 3)
+        self.assertIn("#Shorts", pack["youtube_shorts"]["description"])
+        self.assertIn("https://youtu.be/demo123", pack["youtube_shorts"]["description"])
+        self.assertTrue(pack["youtube_shorts"]["pinned_comment"])
+        self.assertGreaterEqual(len(pack["instagram_reels"]["hashtags"]), 3)
+        self.assertLessEqual(len(pack["instagram_reels"]["cover_headline"].split()), 5)
+        self.assertGreaterEqual(len(pack["tiktok"]["search_keywords"]), 2)
+        self.assertTrue(pack["cover_brief"]["headline"])
+
+    def test_916_cover_renderer_and_ig45_safe_zone(self):
+        from PIL import Image, ImageDraw
+
+        # Create a synthetic transparent RGBA headshot
+        hs = self.tmp_root / "fake_headshot.png"
+        im = Image.new("RGBA", (600, 700), (0, 0, 0, 0))
+        d = ImageDraw.Draw(im)
+        d.ellipse([180, 40, 420, 320], fill=(210, 175, 150, 255))
+        d.rectangle([80, 320, 520, 700], fill=(20, 32, 60, 255))
+        im.save(hs, "PNG")
+
+        res = self.tstudio.render_short_cover_916(
+            headline="WALL ST MISSED THIS",
+            ticker="SOFI",
+            kicker="Q3 EARNINGS",
+            stat_badge="+40% FEES",
+            sentiment="bull",
+            palette_id="royal_navy_gold",
+            headshot_path=str(hs),
+            include_sparkline=False,
+            out_dir=self.tmp_root / "cov_out",
+            stem="sofi_qa",
+        )
+        self.assertTrue(res["ok"])
+        self.assertEqual(res["dimensions"], [1080, 1920])
+        self.assertTrue(res["audit"]["ig_45_safe"])
+        self.assertTrue(res["audit"]["mobile_legible"])
+        _, y0, _, y1 = res["audit"]["headline_bbox"]
+        self.assertGreaterEqual(y0, self.tstudio.IG_45_TOP)
+        self.assertLessEqual(y1, self.tstudio.IG_45_BOTTOM)
+
+        with Image.open(res["cover_916_path"]) as c916:
+            self.assertEqual(c916.size, (1080, 1920))
+        with Image.open(res["cover_ig45_path"]) as c45:
+            self.assertEqual(c45.size, (1080, 1350))
+        with Image.open(res["cover_guide_path"]) as cgd:
+            self.assertEqual(cgd.size, (1080, 1920))
+
+    def test_flask_shorts_packaging_cover_and_score_routes(self):
+        # 1. Score-title endpoint
+        r_sc = self.client.post(
+            "/api/shorts/score-title",
+            json={"title": "SOFI: +40% Fee Surge Wall Street Missed", "ticker": "SOFI"},
+        )
+        self.assertEqual(r_sc.status_code, 200)
+        self.assertGreaterEqual(r_sc.get_json()["score"], 80)
+
+        # 2. Create Short job -> generate 3-platform packaging -> render 9:16 cover -> fetch all 3 image variants
+        job = self.shorts.create_short_job(
+            source_kind="companion",
+            ticker="SOFI",
+            title="SoFi Q3 Fee Revenue Surge",
+            spec={"hook_line": "SoFi grew fee revenue 40% to $320M this quarter."},
+        )
+        sid = job["id"]
+
+        r_pkg = self.client.post(f"/api/shorts/jobs/{sid}/package", json={"use_llm": False})
+        self.assertEqual(r_pkg.status_code, 200)
+        pkg_data = r_pkg.get_json()
+        self.assertTrue(pkg_data["ok"])
+        self.assertIn("youtube_shorts", pkg_data["packaging"])
+        self.assertIn("instagram_reels", pkg_data["packaging"])
+        self.assertIn("tiktok", pkg_data["packaging"])
+
+        r_cov = self.client.post(
+            f"/api/shorts/jobs/{sid}/cover",
+            json={"headline": "WALL ST MISSED THIS", "stat_badge": "+40% FEES", "include_sparkline": False},
+        )
+        self.assertEqual(r_cov.status_code, 200)
+        self.assertTrue(r_cov.get_json()["cover"]["audit"]["ig_45_safe"])
+
+        for variant in ("916", "ig45", "guide"):
+            r_img = self.client.get(f"/api/shorts/jobs/{sid}/cover-image?variant={variant}")
+            self.assertEqual(r_img.status_code, 200)
+            self.assertEqual(r_img.mimetype, "image/png")
+            self.assertGreater(len(r_img.data), 5_000)
+
+        # 3. Verify Source Library endpoint (/api/shorts/sources) returns structured clips/roughcuts/projects/palettes
+        r_src = self.client.get("/api/shorts/sources")
+        self.assertEqual(r_src.status_code, 200)
+        src_data = r_src.get_json()
+        self.assertTrue(src_data["ok"])
+        self.assertIn("clips", src_data)
+        self.assertIn("roughcuts", src_data)
+        self.assertIn("projects", src_data)
+        self.assertGreaterEqual(len(src_data["palettes"]), 5)
+
+    def test_ai_shorts_producer_outtake_guard_tightener_and_director_routes(self):
+        import cc_shorts_director as sdir
+
+        # 1. Strict Rough Cut Outtake Elimination Guard
+        rc_job = {
+            "analysis_json": (
+                '{"units": ['
+                '{"keep": true, "start": 10.0, "end": 18.0},'
+                '{"keep": false, "start": 18.0, "end": 26.0},'
+                '{"keep": true, "start": 26.0, "end": 36.0}'
+                ']}'
+            )
+        }
+        kept = sdir.extract_kept_timeline_spans(rc_job)
+        self.assertEqual(len(kept), 2)
+        # Candidate spanning 12..34 MUST carve out the 18..26 outtake!
+        clipped = sdir.clip_segments_to_kept_spans([{"start": 12.0, "end": 34.0}], kept)
+        self.assertEqual(len(clipped), 2)
+        self.assertAlmostEqual(clipped[0]["end"], 18.0, places=2)
+        self.assertAlmostEqual(clipped[1]["start"], 26.0, places=2)
+
+        # 2. Surgical WhisperX Pause & Filler Tightener
+        words = [
+            {"word": "SoFi", "start": 10.0, "end": 10.3},
+            {"word": "um", "start": 10.4, "end": 10.6},
+            {"word": "grew", "start": 10.7, "end": 11.0},
+            {"word": "that", "start": 11.1, "end": 11.3},
+            {"word": "that", "start": 11.35, "end": 11.55},  # duplicate stutter
+            {"word": "revenue", "start": 11.7, "end": 12.1},
+            # 1.2s dead pause between two kept words -> must be trimmed!
+            {"word": "40%", "start": 13.3, "end": 13.9},
+        ]
+        ti = sdir.tighten_short_words_and_spans(words, [{"start": 10.0, "end": 14.0}])
+        self.assertEqual(ti["fillers_removed"], 2)  # "um" + stutter "that"
+        self.assertGreaterEqual(ti["pauses_trimmed"], 1)
+        self.assertLess(ti["tight_dur_sec"], ti["raw_dur_sec"] - 1.0)
+        kept_toks = [w["word"] for w in ti["tight_words"]]
+        self.assertNotIn("um", kept_toks)
+        self.assertEqual(kept_toks.count("that"), 1)
+
+        # 3. WhisperX Trigger-Phrase Word Matching
+        mt, hit = sdir.match_trigger_phrase_to_words("revenue 40%", ti["tight_words"])
+        self.assertTrue(hit)
+        self.assertGreater(mt, 0.5)
+
+        # 4. Live Flask /direct and /tighten routes
+        job = self.shorts.create_short_job(
+            source_kind="companion",
+            ticker="SOFI",
+            title="SoFi Plus $120M Catalyst",
+            spec={
+                "segments": [{"start": 0.0, "end": 28.0}],
+                "words": [
+                    {"word": "Anthony", "start": 0.2, "end": 0.6},
+                    {"word": "Noto", "start": 0.7, "end": 1.1},
+                    {"word": "targets", "start": 1.2, "end": 1.6},
+                    {"word": "one", "start": 5.0, "end": 5.3},
+                    {"word": "million", "start": 5.4, "end": 5.9},
+                    {"word": "users", "start": 6.0, "end": 6.4},
+                    {"word": "$120M", "start": 12.0, "end": 12.6},
+                    {"word": "revenue", "start": 12.7, "end": 13.2},
+                    {"word": "Amazon", "start": 20.0, "end": 20.5},
+                    {"word": "Prime", "start": 20.6, "end": 21.1},
+                ],
+            },
+        )
+        sid = job["id"]
+        r_dir = self.client.post(f"/api/shorts/jobs/{sid}/direct", json={"use_llm": False})
+        self.assertEqual(r_dir.status_code, 200)
+        dres = r_dir.get_json()
+        self.assertTrue(dres["ok"])
+        self.assertGreaterEqual(dres["producer_brief"]["overall_score"], 70)
+        beats = dres["job"]["spec"]["beats"]
+        self.assertGreaterEqual(len(beats), 3)
+        # Zero overlapping beats & no consecutive duplicate templates
+        for i in range(1, len(beats)):
+            self.assertGreaterEqual(beats[i]["start"], beats[i - 1]["end"] - 0.05)
+            self.assertNotEqual(beats[i]["template"], beats[i - 1]["template"])
+
+        r_tog = self.client.post(f"/api/shorts/jobs/{sid}/tighten", json={"tighten": False})
+        self.assertEqual(r_tog.status_code, 200)
+        self.assertFalse(r_tog.get_json()["tightened_mode"])
+
+    def test_concurrent_mining_and_transcribe_serialization(self):
+        """Regression test: rapid-clicking Mine on multiple clips must serialize Numba/MLX transcription & deduplicate clicks."""
+        import threading
+        import time
+        from unittest.mock import patch
+        import cc_roughcut as rc
+
+        # 1. Verify rc.transcribe_chunks never allows concurrent inner calls (protects Numba workqueue from SIGABRT)
+        active = 0
+        max_active = 0
+        guard = threading.Lock()
+
+        def _fake_locked(audio_info, chunks, model_size="small", initial_prompt="", progress_cb=None):
+            nonlocal active, max_active
+            with guard:
+                active += 1
+                max_active = max(max_active, active)
+            time.sleep(0.06)
+            with guard:
+                active -= 1
+            return chunks, "mock-mlx"
+
+        with patch.object(rc, "_transcribe_chunks_locked", side_effect=_fake_locked):
+            threads = [
+                threading.Thread(target=rc.transcribe_chunks, args=({"raw": [], "sr": 16000}, []))
+                for _ in range(4)
+            ]
+            for t in threads:
+                t.start()
+            for t in threads:
+                t.join(timeout=5.0)
+        self.assertEqual(max_active, 1)
+
+        # 2. Verify start_mine_shorts_task deduplicates identical targets and serializes distinct clips cleanly
+        m_active = 0
+        m_max = 0
+
+        def _fake_mine(clip_id, count=2, use_llm=True):
+            nonlocal m_active, m_max
+            with guard:
+                m_active += 1
+                m_max = max(m_max, m_active)
+            time.sleep(0.08)
+            with guard:
+                m_active -= 1
+            return {"count": 1, "engine": "mock", "jobs": []}
+
+        self.shorts._MINE_TASKS.clear()
+        with patch.object(self.shorts, "mine_shorts_from_clip", side_effect=_fake_mine):
+            t1 = self.shorts.start_mine_shorts_task("clip", "clip_a", count=2, use_llm=False)
+            t1_dup = self.shorts.start_mine_shorts_task("clip", "clip_a", count=2, use_llm=False)
+            t2 = self.shorts.start_mine_shorts_task("clip", "clip_b", count=2, use_llm=False)
+            t3 = self.shorts.start_mine_shorts_task("clip", "clip_c", count=2, use_llm=False)
+            self.assertEqual(t1["task_id"], t1_dup["task_id"])
+            self.assertNotEqual(t1["task_id"], t2["task_id"])
+            self.assertIn("Queued", t2["message"])
+
+            deadline = time.time() + 5.0
+            while time.time() < deadline:
+                statuses = [
+                    (self.shorts.get_mine_shorts_task(tid) or {}).get("status")
+                    for tid in (t1["task_id"], t2["task_id"], t3["task_id"])
+                ]
+                if all(s == "done" for s in statuses):
+                    break
+                time.sleep(0.03)
+            self.assertEqual(statuses, ["done", "done", "done"])
+        self.assertEqual(m_max, 1)
+
+        # 3. Verify malformed LLM output (empty/bad segments) NEVER yields 0 Shorts — falls back cleanly to heuristic!
+        units = [
+            {"uid": 0, "start": 0.0, "end": 12.0, "text": "Tesla just posted $25 billion in energy revenue.", "keep": True},
+            {"uid": 1, "start": 12.0, "end": 28.0, "text": "Margins expanded 30% while bears called for a crash.", "keep": True},
+            {"uid": 2, "start": 28.0, "end": 44.0, "text": "Here is why TSLA is still mispriced for 2027.", "keep": True},
+        ]
+        with patch.object(self.shorts, "_call_short_miner_llm", return_value=({"shorts": [{"title": "Broken", "segments": []}]}, "MockBrokenLLM")):
+            res = self.shorts.mine_shorts_from_units(
+                source_kind="clip",
+                source_id="clip_fallback",
+                source_video="/tmp/fake.mp4",
+                units=units,
+                all_words=[],
+                ticker="TSLA",
+                topic="Tesla Energy",
+                count=1,
+                use_llm=True,
+            )
+        self.assertGreaterEqual(res["count"], 1)
+        self.assertIn("heuristic-fallback", res["engine"])
+
+    def test_narrative_architect_sentence_snapping_dedup_and_cold_open_tightening(self):
+        """Regression test for Narrative Architect V2: complete sentences, zero overlapping clones, Whisper artifact stripping & cold-open order."""
+        from unittest.mock import patch
+        import cc_shorts_director as sdir
+
+        # 1. Whisper hallucination stripping + decimal-safe sentence units (never splits "$3.5" or cuts mid-sentence)
+        raw_words = [
+            {"word": "Elon", "start": 10.0, "end": 10.4},
+            {"word": "valued", "start": 10.5, "end": 10.9},
+            {"word": "it", "start": 11.0, "end": 11.2},
+            {"word": "at", "start": 11.3, "end": 11.5},
+            {"word": "$3.", "start": 11.6, "end": 11.9},
+            {"word": "5", "start": 11.95, "end": 12.2},
+            {"word": "trillion.", "start": 12.3, "end": 12.9},
+            {"word": "Thanks", "start": 13.4, "end": 13.7},
+            {"word": "for", "start": 13.75, "end": 13.95},
+            {"word": "watching!", "start": 14.0, "end": 14.5},
+            {"word": "Both", "start": 15.0, "end": 15.3},
+            {"word": "companies", "start": 15.4, "end": 16.0},
+            {"word": "remain", "start": 16.1, "end": 16.5},
+            {"word": "focused", "start": 16.6, "end": 17.1},
+            {"word": "on", "start": 17.2, "end": 17.4},
+            {"word": "their", "start": 17.5, "end": 17.8},
+            {"word": "core", "start": 17.9, "end": 18.3},
+            {"word": "mission.", "start": 18.4, "end": 19.0},
+        ]
+        units = self.shorts._words_to_sentence_units(raw_words)
+        self.assertEqual(len(units), 2)
+        self.assertIn("$3. 5 trillion.", units[0]["text"])
+        self.assertNotIn("Thanks for watching", " ".join(u["text"] for u in units))
+        self.assertTrue(units[1]["text"].endswith("core mission."))
+
+        # 2. Float timestamp ending mid-sentence (17.8s on "their") MUST snap forward to complete sentence end (19.0s+)
+        snapped = self.shorts._extract_raw_segments(
+            {"segments": [{"start": 10.2, "end": 17.8, "role": "story"}]},
+            units=units,
+        )
+        self.assertEqual(len(snapped), 1)
+        self.assertLessEqual(snapped[0]["start"], 10.0)
+        self.assertGreaterEqual(snapped[0]["end"], 19.0)
+
+        # 3. Exact unit_ranges resolution + strict zero-overlap deduplication
+        story_units = [
+            {"uid": i, "start": i * 8.0, "end": i * 8.0 + 7.5, "text": f"Complete sentence number {i} about Tesla.", "keep": True}
+            for i in range(12)
+        ]
+        fake_llm = {
+            "shorts": [
+                {"title": "Short A", "ticker": "TSLA", "recommended_layout": "presenter_cutout", "unit_ranges": [{"start_id": 0, "end_id": 6, "act": "story"}]},
+                # Overlapping clone of Short A (units 1..7) -> MUST be rejected!
+                {"title": "Short A Duplicate", "ticker": "TSLA", "recommended_layout": "presenter_cutout", "unit_ranges": [{"start_id": 1, "end_id": 7, "act": "story"}]},
+            ]
+        }
+        with patch.object(self.shorts, "_call_short_miner_llm", return_value=(fake_llm, "MockGemini")):
+            mres = self.shorts.mine_shorts_from_units(
+                source_kind="clip",
+                source_id="clip_dedup",
+                source_video="/tmp/fake.mp4",
+                units=story_units,
+                all_words=[],
+                ticker="TSLA",
+                topic="TSLA",
+                count=3,
+                use_llm=True,
+            )
+        self.assertEqual(mres["count"], 1)
+        self.assertEqual(mres["jobs"][0]["title"], "Short A")
+
+        # 4. Cold-open segment order preservation during tightening + hallucination stripping
+        cold_words = [
+            {"word": "Setup", "start": 20.0, "end": 20.5},
+            {"word": "body.", "start": 20.6, "end": 21.1},
+            {"word": "Thanks", "start": 21.5, "end": 21.8},
+            {"word": "for", "start": 21.85, "end": 22.0},
+            {"word": "watching!", "start": 22.05, "end": 22.4},
+            {"word": "Shocking", "start": 80.0, "end": 80.5},
+            {"word": "hook!", "start": 80.6, "end": 81.1},
+        ]
+        ti = sdir.tighten_short_words_and_spans(
+            cold_words,
+            [{"start": 80.0, "end": 81.2, "role": "hook"}, {"start": 20.0, "end": 22.5, "role": "body"}],
+        )
+        kept_words = [w["word"] for w in ti["tight_words"]]
+        self.assertEqual(kept_words[0], "Shocking")
+        self.assertEqual(kept_words[-1], "body.")
+        self.assertNotIn("Thanks", kept_words)
+
+        # 5. Clamped sentence boundary NEVER bleeds into the next sentence's first word ("trillion." -> "I think")
+        tight_units = [
+            {"uid": 0, "start": 90.0, "end": 100.0, "text": "SpaceX is $1.8 trillion.", "keep": True},
+            {"uid": 1, "start": 100.04, "end": 102.0, "text": "I think later it changes.", "keep": True},
+        ]
+        clamped = self.shorts._extract_raw_segments({"unit_ranges": [{"start_id": 0, "end_id": 0}]}, units=tight_units)
+        self.assertLess(clamped[0]["end"], 100.04)
+        bleed_words = [
+            {"word": "trillion.", "start": 99.5, "end": 100.0},
+            {"word": "I", "start": 100.04, "end": 100.12},
+            {"word": "think", "start": 100.13, "end": 100.35},
+        ]
+        remapped = self.shorts.remap_words_for_segments(bleed_words, clamped)
+        self.assertEqual([w["word"] for w in remapped], ["trillion."])
+
+
+if __name__ == "__main__":
+    unittest.main()

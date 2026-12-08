@@ -27,6 +27,7 @@ import { toast } from 'sonner'
 import { api } from '@/lib/api'
 import { cn } from '@/lib/utils'
 import { Button, Input, SegmentedControl, Tag, ToggleSwitch } from '@/components/ui/primitives'
+import { CustomMotionBuilder } from './CustomMotionBuilder'
 
 const CHECKER_BG = {
   backgroundImage:
@@ -210,7 +211,9 @@ function LazyThumbnailCard({
 export function MotionStudioView() {
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
-  const [mode, setMode] = useState('gallery') // 'gallery' | 'style'
+  const [mode, setMode] = useState('gallery') // 'gallery' | 'builder' | 'style'
+  const [builderInitTpl, setBuilderInitTpl] = useState('stock_price_trace')
+  const [builderInitProps, setBuilderInitProps] = useState(null)
 
   // Backend-hydrated Motion Studio state
   const [categories, setCategories] = useState([])
@@ -496,6 +499,7 @@ export function MotionStudioView() {
             onChange={setMode}
             options={[
               { value: 'gallery', label: `Template Gallery (${enrichedTemplates.length})` },
+              { value: 'builder', label: '✨ Create Custom' },
               { value: 'style', label: 'Brand & Style Studio' },
             ]}
           />
@@ -683,6 +687,20 @@ export function MotionStudioView() {
                       />
                     )}
                   </div>
+
+                  <Button
+                    variant="brand"
+                    size="sm"
+                    className="w-full"
+                    onClick={() => {
+                      setBuilderInitTpl(selectedTemplate.id)
+                      setBuilderInitProps(propsOverride || selectedTemplate.sample_props || null)
+                      setMode('builder')
+                    }}
+                  >
+                    <Sparkles className="h-3.5 w-3.5" />
+                    <span>Customize &amp; Render This Template →</span>
+                  </Button>
                 </div>
 
                 {/* AI Director Trigger & Governance */}
@@ -765,7 +783,18 @@ export function MotionStudioView() {
         </div>
       )}
 
-      {/* ══════════════════ TAB 2: BRAND & STYLE STUDIO ══════════════════ */}
+      {/* ══════════════════ TAB 2: CUSTOM GRAPHIC BUILDER ══════════════════ */}
+      {mode === 'builder' && (
+        <CustomMotionBuilder
+          templates={enrichedTemplates}
+          style={style}
+          presets={presets}
+          initialTemplateId={builderInitTpl}
+          initialProps={builderInitProps}
+        />
+      )}
+
+      {/* ══════════════════ TAB 3: BRAND & STYLE STUDIO ══════════════════ */}
       {mode === 'style' && (
         <div className="grid min-h-0 flex-1 grid-cols-1 lg:grid-cols-[360px_1fr] xl:grid-cols-[400px_1fr] overflow-hidden">
           {/* Left No-Code Token Controls Rail */}

@@ -111,6 +111,17 @@ SCRIPT_SCHEMA: Dict[str, Any] = {
         "title": {"type": "string"},
         "script_markdown": {"type": "string"},
         "sources": {"type": "array", "items": {"type": "string"}},
+        "companion_short": {
+            "type": "object",
+            "properties": {
+                "title": {"type": "string"},
+                "recommended_layout": {"type": "string"},
+                "script_50s": {"type": "string"},
+                "hook_bridge_5s": {"type": "string"},
+                "bridge_target_section": {"type": "string"},
+                "visual_beats": {"type": "array", "items": {"type": "string"}},
+            },
+        },
     },
     "required": ["title", "script_markdown", "sources"],
 }
@@ -323,7 +334,13 @@ def sanitize_slug(raw: str, fallback: str = "VIDEO") -> str:
 
 def compute_script_stats(raw_text: str) -> Dict[str, Any]:
     """Mirror brand_engine/build_video_kit.py word count & 1.2x Tevis runtime estimator."""
-    lines = [ln.rstrip() for ln in (raw_text or "").splitlines()]
+    # Exclude optional '## COMPANION SHORT' appendix from long-form word count
+    raw_main = re.split(
+        r"(?mi)^(?:#{1,3}\s*|---\s*)(?:COMPANION\s+SHORT|SAME-SESSION\s+SHORTS?)\b.*$",
+        raw_text or "",
+        maxsplit=1,
+    )[0]
+    lines = [ln.rstrip() for ln in raw_main.splitlines()]
     spoken_parts: List[str] = []
     first_nonempty = True
     for ln in lines:
@@ -576,6 +593,7 @@ def build_recording_pdf(
     folder_path: Path,
     dark_mode: bool = False,
     auto_open: bool = True,
+    companion_short_path: Optional[Path] = None,
 ) -> Path:
     """Generate the Screen-2 Recording PDF via brand_engine/build_video_kit.py."""
     neon_dir = get_neon_dir()
@@ -590,6 +608,14 @@ def build_recording_pdf(
         "--out",
         str(folder_path),
     ]
+    cs_path = companion_short_path
+    if cs_path is None:
+        # Auto-discover companion short JSON sitting alongside the script in 02_Script/
+        cands = sorted((folder_path / "02_Script").glob("*_Companion_Short.json"))
+        if cands:
+            cs_path = cands[0]
+    if cs_path and Path(cs_path).is_file():
+        cmd += ["--companion-short", str(cs_path)]
     if dark_mode:
         cmd.append("--dark")
 
@@ -901,6 +927,13 @@ def _build_script_prompt(
         "   - Specific viewer comment prompt near the end\n"
         "   - Final exact sign-off: `For right now, thanks so much for watching, and I'll see you in the next one.`\n"
         "6. Format script_markdown cleanly with `# <Title>`, `## <Section>` headings, plain spoken paragraphs, compact numeric shorthand (`$2.5B`, `4.5%`, `$1,670`), and ZERO URLs, citations, or stage directions inside narration. Put concise sources in the `sources` array.\n"
+        "7. ALSO populate `companion_short` engineered for YouTube Shorts + Instagram Reels algorithm wins right after filming:\n"
+        "   - `title`: Punchy <=45-char Shorts title (zero emojis, zero 'Part 1/2/3', zero 'Why...' openers)\n"
+        "   - `recommended_layout`: `'presenter_cutout'` (virtual green screen slideshow), `'full_bleed_cutaway'`, `'split_media_top'`, or `'floating_card'`\n"
+        "   - `script_50s`: Ultra-tight 65–95 word spoken Short (~22–34 seconds — every second earns the next!). MUST start in second 0–1 with the result or sharpest claim (zero intro/throat-clearing), focus on ONE single idea with a saveable numeric breakdown in the middle, and end with a crisp payoff line that loops naturally back into the opening sentence.\n"
+        "   - `hook_bridge_5s`: One crisp 8–14 word spoken hook sentence Tevis can read to splice cleanly onto a standalone body section\n"
+        "   - `bridge_target_section`: Exact `## Section` heading from the long-form script that `hook_bridge_5s` pairs with\n"
+        "   - `visual_beats`: 5–6 rapid timed 9:16 visual beats (1 every 4–6s, e.g. `'0-5s: Live NBIS 1Y Yahoo trace + $80 level'`, `'15-20s: Saveable 3-bullet breakdown card'`)\n"
         "Return ONLY valid JSON matching the required schema."
     )
 
@@ -1092,6 +1125,13 @@ def _cascade_script_pdf_and_visuals(
                 encoding="utf-8",
             )
 
+        # Save optional Same-Session Companion Short + 5s Hook Bridge alongside the script
+        comp_short = sdata.get("companion_short")
+        comp_short_path: Optional[Path] = None
+        if isinstance(comp_short, dict) and (comp_short.get("script_50s") or comp_short.get("hook_bridge_5s")):
+            comp_short_path = folder / "02_Script" / f"{slug}_Companion_Short.json"
+            comp_short_path.write_text(json.dumps(comp_short, indent=2), encoding="utf-8")
+
         stats = compute_script_stats(script_md)
         spoken_text = stats.pop("spoken_text", "")
 
@@ -1105,12 +1145,13 @@ def _cascade_script_pdf_and_visuals(
             status_message="Building & opening Screen-2 Recording PDF…",
         )
 
-        # Step 2: Build & immediately open Screen-2 Recording PDF
+        # Step 2: Build & immediately open Screen-2 Recording PDF (with Companion Short appendix if generated)
         pdf_path = build_recording_pdf(
             script_txt,
             folder,
             dark_mode=bool(proj.get("pdf_dark")),
             auto_open=auto_open_pdf,
+            companion_short_path=comp_short_path,
         )
 
         # Immediately unlock PDF viewing & show live progress while visuals build automatically!

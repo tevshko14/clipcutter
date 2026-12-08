@@ -630,10 +630,13 @@ def normalize_timeframe(raw: str) -> str:
     return tf if tf in _TIMEFRAME_TO_YF else "1Y"
 
 
+_SKIP_STALE_PARQET_LOGOS = {"SPCX"}  # Parqet still returns legacy AXS SPAC ETF logo for SPCX
+
+
 def fetch_ticker_logo(ticker: str) -> str:
     """Download & locally cache a clean PNG ticker logo (Parqet free endpoint); returns '' on miss."""
     sym = re.sub(r"[^A-Za-z0-9.\-]", "", (ticker or "").strip().upper())
-    if not sym or len(sym) > 10:
+    if not sym or len(sym) > 10 or sym in _SKIP_STALE_PARQET_LOGOS:
         return ""
     logos_dir = MOTION_ASSETS_DIR / "logos"
     logos_dir.mkdir(parents=True, exist_ok=True)
@@ -726,6 +729,7 @@ def build_director_prompt(
     is_body_chunk: bool = False,
     template_rules: Optional[dict] = None,
     default_duration_sec: Optional[float] = None,
+    reference_date: Optional[datetime.date] = None,
 ) -> str:
     """Build the AI Visual Director prompt from final kept units + exact source timestamps."""
     kept = [u for u in (units or []) if u.get("keep")]
@@ -805,16 +809,27 @@ def build_director_prompt(
     template_catalog_block = build_prompt_template_catalog(template_rules)
     dur_lo = round(max(3.5, (float(default_duration_sec) - 1.5) if default_duration_sec else 5.5), 1)
     dur_hi = round(min(13.0, (float(default_duration_sec) + 2.5) if default_duration_sec else 9.5), 1)
+    ref_dt = reference_date or datetime.date.today()
+    cur_year = ref_dt.year
+    prev_year = cur_year - 1
+    next_year = cur_year + 1
+    cur_q = (ref_dt.month - 1) // 3 + 1
+    ref_date_str = ref_dt.strftime("%B %d, %Y")
 
     return f"""You are the Lead Motion Graphics Director for "Fundamentals of Investing" (an elevated, institutional tech & AI stock investing YouTube channel hosted by Tevis).
 
-Your job: Read the exact kept spoken transcript below (with source timestamps in seconds) and output a JSON array of animated motion graphics cues to be rendered locally in Tevis's Motion Studio brand kit and placed on Track V3 in DaVinci Resolve.
+Your job: Read the exact kept spoken transcript below (with source timestamps in seconds) and output a JSON array of animated motion graphics cues to be rendered locally in Tevis's Motion Studio brand kit and placed on Track V2 in DaVinci Resolve.
+
+RECORDING DATE & STRICT FACTUALITY CONTRACT (CRITICAL — ZERO TOLERANCE FOR WRONG YEARS OR INVENTED STATS):
+- TODAY'S RECORDING DATE: **{ref_date_str}** (Current Year = **{cur_year}** | Current Quarter = **Q{cur_q} {cur_year}** | Last Year = {prev_year} | Next Year = {next_year}).
+- CALENDAR YEAR RULE: Whenever Tevis mentions a month/day or recent timing without explicitly naming an older year (e.g., "December 2nd", "two days ago", "last week", "in September", "by the end of the year", "this year"), it ALWAYS refers to **{cur_year}** — NEVER fall back to {prev_year} or an older training-cutoff year! ONLY write "{prev_year}" if Tevis EXPLICITLY says "{prev_year}" or "last year" in that exact spoken segment. If Tevis says "December 2nd" without a year, write "Dec 2, {cur_year}" or simply "Dec 2".
+- ZERO FABRICATED NUMBERS RULE: Every single year, calendar date, dollar figure, percentage, megawatt/unit count, valuation multiple, and company metric shown on a slide MUST come verbatim from what Tevis actually speaks in that segment (or the Phase 3 brief). NEVER invent filler numbers (e.g., "200+ Operators", guessed prior-quarter numbers, or guessed years) that Tevis did not state! When Tevis speaks qualitatively, keep the slide labels qualitative.
 
 PACING TARGET:
 {target_desc}
 {reserved_block}{upgrade_block}
 STRICT CREATIVE RULES:
-1. Pull EVERY graphic directly from what Tevis actually says — exact tickers, exact dollar amounts, percentages, dates, quotes, and business catalysts. Never invent fake numbers.
+1. Pull EVERY graphic directly from what Tevis actually says — exact tickers, exact dollar amounts, percentages, dates, quotes, and business catalysts. Never invent fake numbers or stale years (remember: today is {ref_date_str}, current year is {cur_year}).
 2. MANDATORY STOCK PRICE CHART RULE: Whenever this video discusses a publicly traded stock/company (e.g. NVDA, NBIS, MU, SMCI, SOFI, PLTR, GOOGL, TSLA, AAPL, MSFT, META, AMZN, AMD, etc.), you MUST include at least ONE `"stock_price_trace"` cue for the primary stock ticker! Choose `"timeframe"` (`"1M"`, `"3M"`, `"6M"`, `"YTD"`, `"1Y"`, or `"5Y"`) matching the discussion context (default `"1Y"`). ClipCutter automatically fetches real Yahoo Finance price history + the company logo.
 3. NEVER use the same template twice in a row. Actively mix full-screen graphics with Talking-Head Window frames (`pip_stat_frame`, `pip_chart_frame`, `pip_bullets_frame` — where Tevis talks live inside a sleek gold-framed window surrounded by animated charts/stats/bullets!) and lightweight transparent overlays (`lower_third_stat`, `checklist_overlay`, `drawdown_overlay`) so Tevis stays connected on camera while keeping high visual momentum.
 4. Keep durations comfortable and readable ({dur_lo}s to {dur_hi}s each — give viewers time to absorb charts, stats, and bullet cards!) and NEVER overlap two cues (leave at least 1.0s gap between `end_sec` of one cue and `start_sec` of the next).
@@ -1280,7 +1295,7 @@ def suggest_optional_wrapper_slots(
     ]
 
     candidates: list[tuple[int, float, dict]] = []
-    for u in kept:
+    for idx_u, u in enumerate(kept):
         txt = (u.get("text") or "").strip()
         s = float(u.get("start") or 0.0)
         e = float(u.get("end") or (s + 6.5))
@@ -1289,11 +1304,23 @@ def suggest_optional_wrapper_slots(
         if any(abs(s - t) < 22.0 for t in existing_opt_times):
             continue
 
+        # Gather surrounding kept transcript sentences so Tevis always sees full context
+        ctx_parts: list[str] = []
+        if idx_u > 0:
+            prev_t = (kept[idx_u - 1].get("text") or "").strip()
+            if prev_t:
+                ctx_parts.append(prev_t)
+        ctx_parts.append(txt)
+        if idx_u + 1 < len(kept):
+            next_t = (kept[idx_u + 1].get("text") or "").strip()
+            if next_t:
+                ctx_parts.append(next_t)
+        full_context = " ".join(ctx_parts).strip()
+
         # Check leadership quote opportunity first
         qm = _QUOTE_OPP_RE.search(txt)
         if qm:
             dur = max(5.5, min(9.0, max(e - s, 6.5)))
-            snippet = _smart_truncate(txt, 74)
             candidates.append((
                 2,
                 s,
@@ -1301,7 +1328,9 @@ def suggest_optional_wrapper_slots(
                     "id": f"opt_{uuid.uuid4().hex[:8]}",
                     "enabled": False,
                     "optional_slot": "exec_quote",
-                    "suggestion": f'Leadership / earnings call beat: "{snippet}" — paste exact quote to wrap in Royal Navy & Gold',
+                    "suggestion": f'Leadership / earnings call beat — paste exact quote to wrap in Royal Navy & Gold',
+                    "spoken_quote": txt,
+                    "spoken_context": full_context,
                     "template": "exec_quote_card",
                     "template_label": "Exec Quote Card (Optional)",
                     "transparent": False,
@@ -1330,7 +1359,7 @@ def suggest_optional_wrapper_slots(
         for pat, title_suffix, hint in _FISCAL_OPP_PATTERNS:
             if pat.search(txt):
                 dur = max(6.0, min(9.0, max(e - s, 7.0)))
-                snippet = _smart_truncate(txt, 74)
+                snippet = _smart_truncate(txt, 88)
                 lbl = f"{primary_tk + ' ' if primary_tk else ''}{title_suffix}"[:72]
                 candidates.append((
                     1,
@@ -1339,7 +1368,9 @@ def suggest_optional_wrapper_slots(
                         "id": f"opt_{uuid.uuid4().hex[:8]}",
                         "enabled": False,
                         "optional_slot": "fiscal_chart",
-                        "suggestion": f'{hint} — spoken beat: "{snippet}"',
+                        "suggestion": f'{hint} — spoken beat: "{txt}"',
+                        "spoken_quote": txt,
+                        "spoken_context": full_context,
                         "template": "media_showcase",
                         "template_label": "Fiscal.ai Gold Wrapper (Optional)",
                         "transparent": False,
@@ -1631,6 +1662,348 @@ def ensure_mandatory_stock_price_trace(
     return out
 
 
+# ---------- Automated Slide Fact-Check Auditor & Stale-Year Guardrail ----------
+
+_SKIP_AUDIT_PROP_KEYS = {
+    "logoPath", "imagePath", "originalImagePath", "dateLabels", "pricePoints",
+    "ticker", "exchange", "sentiment", "timeframe", "delaySec", "score",
+    "overlaySide", "positive", "bullish", "highlight", "upscaledScale",
+    "sourcePill",  # checked separately for years only (sourcePill boilerplate like "FISCAL.AI DATA" has no stats)
+}
+_MONTH_RE = re.compile(r"\b(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t|tember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\b", re.I)
+_YEAR_RE = re.compile(r"\b(202[0-9]|203[0-2])\b")
+_PRESENT_RELATIVE_RE = re.compile(
+    r"\b(days? ago|couple days|yesterday|today|this week|last week|as of this recording|end of the year|year[- ]end|this year|earlier this|just announced|just reported|this month)\b",
+    re.I,
+)
+_PAST_YEAR_SPOKEN_RE = re.compile(r"\b(last year|prior year|year ago|previous year)\b", re.I)
+_SPOKEN_NUM_WORDS = {
+    "zero": 0, "one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7,
+    "eight": 8, "nine": 9, "ten": 10, "eleven": 11, "twelve": 12, "thirteen": 13, "fourteen": 14,
+    "fifteen": 15, "sixteen": 16, "seventeen": 17, "eighteen": 18, "nineteen": 19,
+    "twenty": 20, "thirty": 30, "forty": 40, "fifty": 50, "sixty": 60, "seventy": 70,
+    "eighty": 80, "ninety": 90, "hundred": 100, "thousand": 1000, "million": 1_000_000, "billion": 1_000_000_000,
+    "half": 0.5, "quarter": 25, "couple": 2, "few": 3, "dozen": 12,
+}
+
+
+def _iter_cue_strings(obj: Any, path: str = "") -> list[tuple[str, str]]:
+    """Collect (field_path, text) leaves from a cue's props/label for fact auditing."""
+    out: list[tuple[str, str]] = []
+    if isinstance(obj, str):
+        if obj.strip():
+            out.append((path, obj))
+    elif isinstance(obj, dict):
+        for k, v in obj.items():
+            if k in ("logoPath", "imagePath", "originalImagePath", "dateLabels", "pricePoints", "rendered_path", "render_hash"):
+                continue
+            sub = f"{path}.{k}" if path else str(k)
+            out.extend(_iter_cue_strings(v, sub))
+    elif isinstance(obj, list):
+        for idx, item in enumerate(obj):
+            out.extend(_iter_cue_strings(item, f"{path}[{idx}]"))
+    return out
+
+
+def _replace_year_in_obj(obj: Any, old_y: str, new_y: str) -> tuple[Any, int]:
+    """Recursively replace exact 4-digit year word `old_y` with `new_y` in user-visible slide strings."""
+    pat = re.compile(rf"\b{re.escape(old_y)}\b")
+    if isinstance(obj, str):
+        new_s, cnt = pat.subn(new_y, obj)
+        return new_s, cnt
+    if isinstance(obj, dict):
+        total = 0
+        out_d = {}
+        for k, v in obj.items():
+            if k in ("logoPath", "imagePath", "originalImagePath", "dateLabels", "pricePoints", "rendered_path", "render_hash"):
+                out_d[k] = v
+            else:
+                nv, c = _replace_year_in_obj(v, old_y, new_y)
+                out_d[k] = nv
+                total += c
+        return out_d, total
+    if isinstance(obj, list):
+        total = 0
+        out_l = []
+        for item in obj:
+            nv, c = _replace_year_in_obj(item, old_y, new_y)
+            out_l.append(nv)
+            total += c
+        return out_l, total
+    return obj, 0
+
+
+def replace_year_in_cue(cue: dict, old_year: int | str, new_year: int | str) -> int:
+    """Replace stale year in cue label & props (preserving Yahoo Finance pricePoints/dateLabels). Returns replacement count."""
+    oy, ny = str(old_year).strip(), str(new_year).strip()
+    if not oy or not ny or oy == ny:
+        return 0
+    total = 0
+    dup_re = re.compile(rf"\b{re.escape(ny)}\s*[-–—]\s*{re.escape(ny)}\b")
+
+    def _clean_dup_range(obj: Any) -> Any:
+        if isinstance(obj, str):
+            return dup_re.sub(ny, obj)
+        if isinstance(obj, dict):
+            return {k: (_clean_dup_range(v) if k not in ("logoPath", "imagePath", "originalImagePath", "dateLabels", "pricePoints") else v) for k, v in obj.items()}
+        if isinstance(obj, list):
+            return [_clean_dup_range(x) for x in obj]
+        return obj
+
+    if isinstance(cue.get("label"), str):
+        nl, c = _replace_year_in_obj(cue["label"], oy, ny)
+        cue["label"] = _clean_dup_range(nl) if c else nl
+        total += c
+    if isinstance(cue.get("props"), dict):
+        np_d, c = _replace_year_in_obj(cue["props"], oy, ny)
+        cue["props"] = _clean_dup_range(np_d) if c else np_d
+        total += c
+    if total > 0:
+        cue["rendered_path"] = ""
+        cue["render_hash"] = ""
+        cue["status"] = "planned"
+    return total
+
+
+def _extract_spoken_numbers(spoken_text: str) -> set[float]:
+    """Extract numeric values from spoken transcript (both digits like '$27 billion' / '47.5%' and number words)."""
+    vals: set[float] = set()
+    txt = (spoken_text or "").replace(",", "")
+    # Normalize spaced decimals from Whisper like "$6 .3 billion" -> "$6.3 billion"
+    txt = re.sub(r"(\d)\s+\.\s*(\d)", r"\1.\2", txt)
+    for m in re.finditer(r"\b(\d+(?:\.\d+)?)\b", txt):
+        try:
+            v = float(m.group(1))
+            vals.add(v)
+            vals.add(round(v, 1))
+            vals.add(float(int(round(v))))
+        except ValueError:
+            pass
+    # Capture spoken words ("a million" -> 1, "two billion" -> 2, "three hundred" -> 300, "fifty" -> 50)
+    low = txt.lower()
+    if re.search(r"\b(a|one)\s+(million|billion|trillion|thousand|hundred)\b", low):
+        vals.add(1.0)
+    toks = re.findall(r"[a-z]+", low)
+    for i, tk in enumerate(toks):
+        if tk in _SPOKEN_NUM_WORDS:
+            v = float(_SPOKEN_NUM_WORDS[tk])
+            vals.add(v)
+            # Combine compound spoken numbers like "twenty five" -> 25 or "three hundred" -> 300
+            if i + 1 < len(toks) and toks[i + 1] in _SPOKEN_NUM_WORDS:
+                nxt = float(_SPOKEN_NUM_WORDS[toks[i + 1]])
+                if 20 <= v <= 90 and 1 <= nxt <= 9:
+                    vals.add(v + nxt)
+                elif 1 <= v <= 9 and nxt == 100:
+                    vals.add(v * 100.0)
+    # Also include pairwise differences x100 for bps deltas (e.g. 37% -> 45% = 800 bps)
+    small_nums = [v for v in vals if 0 < v < 200]
+    for a in small_nums[:12]:
+        for b in small_nums[:12]:
+            if a != b:
+                diff = abs(a - b)
+                vals.add(round(diff, 1))
+                vals.add(round(diff * 100.0, 0))
+    return vals
+
+
+def audit_motion_cues_against_transcript(
+    cues: list[dict],
+    units: list[dict],
+    reference_date: Optional[datetime.date] = None,
+    auto_heal_stale_years: bool = False,
+) -> dict:
+    """Audit every active motion cue's years & numbers against the spoken transcript and recording date.
+
+    When `auto_heal_stale_years=True` (used right after LLM generation), blatant stale-year
+    hallucinations (e.g. stamping `2025` in Dec `2026` when Tevis said "December 2nd / days ago /
+    end of the year" and NEVER said "2025" or "last year") are automatically healed to `cur_year`
+    while still recording a transparent `info` audit flag.
+    """
+    ref_dt = reference_date or datetime.date.today()
+    cur_year = ref_dt.year
+    prev_year = cur_year - 1
+
+    kept_units = [u for u in (units or []) if u.get("status") != "cut" and u.get("keep", True)]
+    if not kept_units:
+        kept_units = list(units or [])
+    full_transcript = " ".join((u.get("text") or "").strip() for u in kept_units)
+    full_spoken_nums = _extract_spoken_numbers(full_transcript)
+    full_spoken_years = set(_YEAR_RE.findall(full_transcript))
+
+    error_count = 0
+    warning_count = 0
+    auto_healed_count = 0
+    flagged_ids: list[str] = []
+
+    for cue in (cues or []):
+        # Clear previous audit state before re-running
+        cue["audit_flags"] = []
+        if cue.get("optional_slot") or not cue.get("enabled", True):
+            continue
+        tpl = str(cue.get("template") or "")
+        # Skip raw image showcase slides that carry user-uploaded screenshots
+        if tpl == "media_showcase" and (cue.get("source_placement_id") or cue.get("user_custom")):
+            continue
+
+        s0 = float(cue.get("start_sec") or 0.0)
+        s1 = float(cue.get("end_sec") or s0 + 5.0)
+        win_units = [
+            u for u in kept_units
+            if float(u.get("end") or 0.0) >= s0 - 30.0 and float(u.get("start") or 0.0) <= s1 + 30.0
+        ]
+        spoken_win = " ".join((u.get("text") or "").strip() for u in win_units).strip()
+        if not spoken_win:
+            continue
+
+        lbl_low = str(cue.get("label") or "").lower()
+        is_recap_tpl = tpl in ("agenda_roadmap", "verdict_gauge") or any(
+            kw in lbl_low for kw in ("recap", "retrospective", "summary", "agenda", "roadmap", "verdict", "overview", "unscheduled")
+        )
+        spoken_years = set(_YEAR_RE.findall(spoken_win))
+        has_present_rel = bool(_PRESENT_RELATIVE_RE.search(spoken_win))
+        has_past_rel = bool(_PAST_YEAR_SPOKEN_RE.search(spoken_win))
+        spoken_nums = _extract_spoken_numbers(spoken_win)
+        # Years-to-months equivalence (e.g. "2 to 3 years" -> 24, 36 months)
+        if re.search(r"\byears?\b", spoken_win, re.I):
+            for sv in list(spoken_nums):
+                if 1.0 <= sv <= 6.0:
+                    spoken_nums.add(sv * 12.0)
+        eff_nums = (spoken_nums | full_spoken_nums) if is_recap_tpl else spoken_nums
+
+        flags: list[dict] = []
+        strings = _iter_cue_strings(cue.get("props") or {}, "props")
+        if isinstance(cue.get("label"), str):
+            strings.append(("label", cue["label"]))
+
+        # 1. Year & Stale-Date Check
+        seen_years: set[str] = set()
+        healed_prev = False
+        for fpath, txt in strings:
+            for ym in _YEAR_RE.finditer(txt):
+                y_str = ym.group(1)
+                if y_str in seen_years:
+                    continue
+                seen_years.add(y_str)
+                y_int = int(y_str)
+                if y_str in spoken_years:
+                    continue
+                # Allow Q4 {prev_year} if Tevis is talking about February/Q4 earnings that just reported last quarter
+                if y_int == prev_year and re.search(rf"\bQ4\s+{prev_year}\b", txt, re.I) and re.search(r"\b(january|february|q4|fourth quarter)\b", spoken_win, re.I):
+                    continue
+                if y_int == prev_year and not has_past_rel:
+                    # High-confidence stale-year hallucination (e.g. "Dec 2, 2025" when Tevis said "Dec 2nd, three days ago")
+                    has_month_or_yearend = bool(_MONTH_RE.search(txt) or re.search(r"\byear[- ]?end\b", txt, re.I))
+                    if auto_heal_stale_years and (has_present_rel or has_month_or_yearend):
+                        cnt = replace_year_in_cue(cue, prev_year, cur_year)
+                        if cnt > 0:
+                            healed_prev = True
+                            auto_healed_count += 1
+                            flags.append({
+                                "type": "auto_healed_year",
+                                "severity": "info",
+                                "field": fpath,
+                                "found": y_str,
+                                "suggested": str(cur_year),
+                                "message": f"Auto-fixed stale year {prev_year} → {cur_year} (not spoken; recording year is {cur_year})",
+                            })
+                            continue
+                    flags.append({
+                        "type": "stale_year",
+                        "severity": "error",
+                        "field": fpath,
+                        "found": y_str,
+                        "suggested": str(cur_year),
+                        "message": f"Stale year \"{y_str}\" in \"{txt[:44]}\" — not spoken in transcript (current year is {cur_year})",
+                    })
+                elif y_int != cur_year and not (is_recap_tpl and y_str in full_spoken_years):
+                    flags.append({
+                        "type": "unspoken_year",
+                        "severity": "warning",
+                        "field": fpath,
+                        "found": y_str,
+                        "suggested": str(cur_year),
+                        "message": f"Year \"{y_str}\" on slide was not spoken in this segment — verify",
+                    })
+
+        # Re-read strings if auto-healed
+        if healed_prev:
+            strings = _iter_cue_strings(cue.get("props") or {}, "props")
+            if isinstance(cue.get("label"), str):
+                strings.append(("label", cue["label"]))
+
+        # 2. Ungrounded / Invented Number Check (catches invented stats like "200+ Operators")
+        seen_ungrounded: set[str] = set()
+        for fpath, txt in strings:
+            if fpath == "label" or fpath.endswith(".sourcePill") or fpath.endswith(".kicker") or fpath.endswith(".pill"):
+                continue
+            for nm in re.finditer(r"(?<![A-Za-z0-9#])(\$?\d+(?:,\d{3})*(?:\.\d+)?(?:[%+kKmMbBtTxX]|(?:\s?(?:MW|GW|GB|TB|bps|x)))?)(?![A-Za-z0-9])", txt):
+                tok = nm.group(1)
+                num_m = re.search(r"\d+(?:,\d{3})*(?:\.\d+)?", tok)
+                if not num_m:
+                    continue
+                raw_num_str = num_m.group(0).replace(",", "")
+                try:
+                    val = float(raw_num_str)
+                except ValueError:
+                    continue
+                # Skip 4-digit years (handled above), tiny structural ordinals 0..10, and score/quarter numbers
+                if 2015 <= val <= 2035:
+                    continue
+                if val <= 10.0 and not any(ch in tok for ch in ("$", "%", "B", "M", "K", "T", "x", "X", "+")):
+                    continue
+                # Skip calendar day right after a month name (e.g. "Dec 2", "March 11")
+                prefix = txt[max(0, nm.start() - 14) : nm.start()]
+                if _MONTH_RE.search(prefix) and 1 <= val <= 31 and not any(ch in tok for ch in ("$", "%", "B", "M")):
+                    continue
+                # Skip 2-digit apostrophe short years like "'25" / "'26"
+                if nm.start() > 0 and txt[nm.start() - 1] in ("'", "\u2019") and 20 <= val <= 35:
+                    continue
+                # Skip market index & chip/model names (Nasdaq-100, S&P 500, Russell 2000, GB200, GB300, H100)
+                if re.search(r"(?:Nasdaq|S&P|Russell|Dow|GB|H|B|RTX|A)[- ]*$", prefix, re.I):
+                    continue
+                # Check if grounded in spoken_nums (or full video for recap/agenda slides)
+                is_grounded = any(
+                    abs(val - sv) <= max(0.15, abs(val) * 0.02)
+                    for sv in eff_nums
+                )
+                if not is_grounded and tok not in seen_ungrounded:
+                    # Also check if spoken verbatim anywhere in full video -> downgrade noise on cross-references
+                    in_full = any(abs(val - sv) <= max(0.15, abs(val) * 0.02) for sv in full_spoken_nums)
+                    if in_full:
+                        continue
+                    seen_ungrounded.add(tok)
+                    flags.append({
+                        "type": "ungrounded_number",
+                        "severity": "warning",
+                        "field": fpath,
+                        "found": tok,
+                        "message": f"Figure \"{tok}\" in \"{txt[:42]}\" wasn't spoken in the video — verify",
+                    })
+                    if len(seen_ungrounded) >= 2:
+                        break
+
+        cue["audit_flags"] = flags
+        has_err = any(f["severity"] == "error" for f in flags)
+        has_warn = any(f["severity"] == "warning" for f in flags)
+        if has_err:
+            error_count += 1
+            flagged_ids.append(str(cue.get("id") or ""))
+        elif has_warn:
+            warning_count += 1
+            flagged_ids.append(str(cue.get("id") or ""))
+
+    return {
+        "audited_at": datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+        "reference_date": ref_dt.isoformat(),
+        "reference_year": cur_year,
+        "error_count": error_count,
+        "warning_count": warning_count,
+        "auto_healed_count": auto_healed_count,
+        "flagged_count": len(flagged_ids),
+        "flagged_cue_ids": flagged_ids,
+    }
+
+
 def generate_motion_cues(
     units: list[dict],
     provider: str = "gemini",
@@ -1735,6 +2108,12 @@ def generate_motion_cues(
         )
         if extra_opts:
             cues = sorted(cues + extra_opts, key=lambda x: float(x.get("start_sec") or 0.0))
+    # Auto-audit & auto-heal stale-year hallucinations (e.g. Dec 2025 -> Dec 2026) before returning
+    audit_summary = audit_motion_cues_against_transcript(cues, units, auto_heal_stale_years=True)
+    log.info(
+        "Motion Fact-Audit: %d auto-healed stale years, %d errors, %d warnings across %d cues",
+        audit_summary["auto_healed_count"], audit_summary["error_count"], audit_summary["warning_count"], len(cues),
+    )
     used_label = used_models[0] if used_models else (model or "gemini-3.5-flash")
     return cues, f"{prov}:{used_label}"
 
@@ -1756,13 +2135,15 @@ def parse_pasted_cue_plan(
         reserved_windows=reserved_windows,
         template_rules=template_rules,
     )
-    return ensure_mandatory_stock_price_trace(
+    cues = ensure_mandatory_stock_price_trace(
         cues,
         units,
         max_duration=max_duration,
         reserved_windows=reserved_windows,
         video_filename=video_filename,
     )
+    audit_motion_cues_against_transcript(cues, units, auto_heal_stale_years=True)
+    return cues
 
 
 def _cue_hash(cue: dict, motion_style: Optional[dict] = None) -> str:
@@ -2991,6 +3372,7 @@ def motion_cues_to_visual_placements(cues: list[dict]) -> list[dict]:
         placements.append({
             "id": c["id"],
             "kind": "motion_graphic",
+            "template": str(c.get("template") or ""),
             "media_type": "video",
             "file_path": rp,
             "filename": Path(rp).name,

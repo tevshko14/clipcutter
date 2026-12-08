@@ -529,6 +529,32 @@ def _find_phrase_word_start(unit: dict, phrase_toks: list[str]) -> Optional[floa
     return None
 
 
+def _find_after_ado_start(unit: dict) -> Optional[float]:
+    """If 'ado' appears inside `unit` followed by more words (e.g. 'without further ado, let's get into the news'),
+    return the exact WhisperX onset of the word immediately after 'ado'."""
+    words = unit.get("words") or []
+    if not words:
+        return None
+    for idx, w in enumerate(words):
+        toks = normalize_text(w.get("word") or "")
+        if "ado" in toks:
+            if idx + 1 < len(words):
+                nxt_start = float(words[idx + 1].get("start", unit["start"]))
+                ado_end = float(w.get("end", nxt_start))
+                return round(max(ado_end + 0.02, nxt_start - 0.04), 3)
+            return None
+    return None
+
+
+def _is_intro_handoff_tail(unit: dict) -> bool:
+    """Return True if `unit` is a short continuation clause like "let's get into the news" right after "without further ado"."""
+    txt = (unit.get("text") or "").strip().lower()
+    dur = float(unit.get("end", 0.0)) - float(unit.get("start", 0.0))
+    if not txt or dur > 4.5 or len(txt) > 90:
+        return False
+    return bool(re.search(r"\b(let'?s|get into|dive in|jump right|get started|news|content|video|story|breakdown)\b", txt))
+
+
 def _find_signature_title_unit(
     kept_units: list[dict],
     phrases: Optional[list[str]] = None,
@@ -644,11 +670,45 @@ def align_visuals_to_roughcut(
         if hit:
             sig_u, matched_phrase, t_trigger = hit
             dur_s = float(title_asset.get("duration_sec") or 3.0)
-            gap_s = float(tc_cfg.get("gap_sec") if tc_cfg.get("gap_sec") is not None else 1.5)
-            split_s = round(float(sig_u["end"]), 3)
-            # Overlap the tail of the intro phrase slightly (~1.3s), then span across the silent audio break
-            lead_in_s = min(1.35, max(0.0, dur_s - gap_s))
+            cfg_gap_s = float(tc_cfg.get("gap_sec") if tc_cfg.get("gap_sec") is not None else 1.5)
+
+            # Never split "Without further ado, let's get into the news." in half!
+            # Keep "Without further ado" on camera, launch the Title Card right at "let's get into the news"
+            # (overlapping that spoken line on V1/A1), then insert a clean 1.3-2.2s pause AFTER the sentence finishes.
+            sig_idx = next((i for i, ku in enumerate(kept_units) if ku.get("uid") == sig_u.get("uid")), -1)
+            end_u = sig_u
+            matched_display = sig_u["text"]
+            after_ado_t = _find_after_ado_start(sig_u) if "ado" in matched_phrase.lower() else None
+
+            if after_ado_t is not None:
+                # Combined single unit: "without further ado, let's get into the news."
+                t0 = after_ado_t
+                split_s = round(float(sig_u["end"]), 3)
+            elif (
+                "ado" in matched_phrase.lower()
+                and sig_idx >= 0
+                and sig_idx + 1 < len(kept_units)
+                and (float(kept_units[sig_idx + 1]["start"]) - float(sig_u["end"])) <= 1.25
+                and _is_intro_handoff_tail(kept_units[sig_idx + 1])
+            ):
+                # Two adjacent kept units: uid N ("without further ado,") + uid N+1 ("let's get into the news.")
+                nxt_u = kept_units[sig_idx + 1]
+                end_u = nxt_u
+                matched_display = f"{sig_u['text'].strip()} {nxt_u['text'].strip()}"
+                t0 = round(max(float(sig_u["end"]) + 0.03, float(nxt_u["start"]) - 0.05), 3)
+                split_s = round(float(nxt_u["end"]), 3)
+            else:
+                # Direct match on "let's get into the news" / "let's dive in" etc.
+                ptoks = normalize_text(matched_phrase)
+                ws = _find_phrase_word_start(sig_u, ptoks)
+                t0 = round(ws if ws is not None else float(t_trigger), 3)
+                split_s = round(float(sig_u["end"]), 3)
+
+            lead_in_s = round(max(0.35, min(max(0.5, dur_s - 0.4), split_s - t0)), 3)
             t0 = round(max(0.0, split_s - lead_in_s), 3)
+            # Clean 1.35-2.25s post-sentence pause so Title Card finishes solo + brief beat before main video begins
+            solo_tail_s = max(0.0, dur_s - lead_in_s)
+            gap_s = round(min(2.25, max(cfg_gap_s, solo_tail_s + 0.20)), 2)
             t1 = round(min(duration, t0 + dur_s), 3)
             pl = {
                 "id": uuid.uuid4().hex[:8],
@@ -660,14 +720,15 @@ def align_visuals_to_roughcut(
                 "height": title_asset["height"],
                 "enabled": True,
                 "start_uid": sig_u["uid"],
-                "end_uid": sig_u["uid"],
+                "end_uid": end_u["uid"],
                 "start_sec": t0,
                 "end_sec": t1,
                 "split_sec": split_s,
+                "lead_in_sec": lead_in_s,
                 "gap_sec": round(max(0.0, gap_s), 2),
                 "duration_sec": round(dur_s, 2),
                 "cue_text": f'Auto-matched "{matched_phrase}"',
-                "matched_text": sig_u["text"][:110],
+                "matched_text": matched_display[:120],
                 "note": title_note,
                 "tickers": title_asset.get("tickers", []),
                 "suggested_swaps": [],

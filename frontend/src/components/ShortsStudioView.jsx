@@ -1,0 +1,2504 @@
+import React, { useState, useEffect, useCallback, useRef } from 'react'
+import { toast } from 'sonner'
+import {
+  ArrowUpDown,
+  Calendar,
+  Check,
+  CheckCircle2,
+  Copy,
+  Film,
+  FolderOpen,
+  Image as ImageIcon,
+  Layers,
+  Library,
+  Loader2,
+  Mic,
+  Play,
+  Plus,
+  RefreshCw,
+  Scissors,
+  Search,
+  Smartphone,
+  Sparkles,
+  Trash2,
+  Upload,
+  Video,
+  Wand2,
+} from 'lucide-react'
+import { cn } from '@/lib/utils'
+import { api } from '@/lib/api'
+
+const LAYOUT_OPTIONS = [
+  {
+    id: 'presenter_cutout',
+    name: 'Virtual Green Screen',
+    desc: 'Slides, charts & video behind keyed presenter',
+  },
+  {
+    id: 'split_media_top',
+    name: 'Split-Screen Media',
+    desc: 'Top 1:1 charts / video insert · Bottom presenter',
+  },
+  {
+    id: 'full_bleed_cutaway',
+    name: 'Full-Bleed Cutaway',
+    desc: '9:16 face-tracked video with crisp visual cutaways',
+  },
+  {
+    id: 'dual_host_stack',
+    name: 'Dual-Host Stack',
+    desc: 'Top host + bottom host for 2-person livestreams',
+  },
+  {
+    id: 'floating_card',
+    name: 'Floating Proof Card',
+    desc: 'Presenter full-frame with top-third translucent card',
+  },
+]
+
+const BEAT_TEMPLATES = [
+  { id: 'short_stock_trace', label: 'Live Stock Trace (Yahoo)' },
+  { id: 'short_stat_punch', label: 'Stat Punch Card' },
+  { id: 'short_bars_compare', label: 'Comparison Bars' },
+  { id: 'short_quote_card', label: 'CEO / Source Quote' },
+  { id: 'short_checklist_save', label: 'Saveable 3-Bullet Card (IG/YT)' },
+  { id: 'short_exhibit_frame', label: 'Chart / Slide Exhibit' },
+]
+
+function fmtDur(sec) {
+  const s = Math.max(0, Math.round(Number(sec) || 0))
+  const m = Math.floor(s / 60)
+  const r = s % 60
+  return m > 0 ? `${m}:${String(r).padStart(2, '0')}` : `${r}s`
+}
+
+function fmtShortDate(isoDate, ts) {
+  let d = null
+  if (isoDate && /^\d{4}-\d{2}-\d{2}/.test(isoDate)) {
+    const [y, m, day] = isoDate.slice(0, 10).split('-').map(Number)
+    d = new Date(y, m - 1, day)
+  } else if (ts) {
+    d = new Date(Number(ts) * 1000)
+  }
+  if (!d || Number.isNaN(d.getTime())) return ''
+  return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })
+}
+
+async function copyText(text, label = 'Copied') {
+  if (!text) return
+  try {
+    await navigator.clipboard.writeText(text)
+    toast.success(`${label} copied to clipboard`)
+  } catch {
+    toast.error('Clipboard copy failed')
+  }
+}
+
+export function ShortsStudioView({
+  subView = 'studio', // 'studio' | 'library'
+  onSubViewChange,
+  pendingClipConvert = null,
+  onPendingClipHandled,
+  onJobsCountChange,
+}) {
+  const [jobs, setJobs] = useState([])
+  const [sources, setSources] = useState({ clips: [], roughcuts: [], projects: [], headshots: [], palettes: [] })
+  const [engineStatus, setEngineStatus] = useState(null)
+  const [loading, setLoading] = useState(true)
+
+  const [selectedId, setSelectedId] = useState(null)
+  const [sourceFilter, setSourceFilter] = useState('all')
+  const [rightTab, setRightTab] = useState('design') // 'design' | 'packaging' | 'cover'
+  const [previewMode, setPreviewMode] = useState('video') // 'video' | 'cover916' | 'cover45' | 'coverGuide'
+  const [coverNonce, setCoverNonce] = useState(0)
+
+  // Library sub-tabs, date filter, sort & search (default: All intermingled, Most Recent first!)
+  const [libTab, setLibTab] = useState('all') // 'all' | 'clips' | 'roughcuts' | 'companion'
+  const [libSearch, setLibSearch] = useState('')
+  const [libShowFilter, setLibShowFilter] = useState('all')
+  const [libDateRange, setLibDateRange] = useState('all') // 'all' | '7d' | '30d' | '90d' | '180d'
+  const [libSort, setLibSort] = useState('newest') // 'newest' | 'oldest' | 'longest' | 'shorts'
+  const [previewClipId, setPreviewClipId] = useState(null)
+  const [busyMap, setBusyMap] = useState({})
+
+  // Companion Short import form
+  const [compPath, setCompPath] = useState('')
+  const [compProjectId, setCompProjectId] = useState('')
+  const [compTicker, setCompTicker] = useState('')
+  const [compTitle, setCompTitle] = useState('')
+  const [compLayout, setCompLayout] = useState('presenter_cutout')
+  const [compMatting, setCompMatting] = useState('rvm')
+
+  // Packaging & Voice Hook local form state
+  const [longFormUrl, setLongFormUrl] = useState('')
+  const [voiceHookText, setVoiceHookText] = useState('')
+  const [customTitleInput, setCustomTitleInput] = useState('')
+  const [customTitleScore, setCustomTitleScore] = useState(null)
+
+  // Cover Studio local form state
+  const [covHeadline, setCovHeadline] = useState('')
+  const [covKicker, setCovKicker] = useState('')
+  const [covStatBadge, setCovStatBadge] = useState('')
+  const [covSentiment, setCovSentiment] = useState('bull')
+  const [covPalette, setCovPalette] = useState('royal_navy_gold')
+  const [covHeadshotId, setCovHeadshotId] = useState('')
+  const [covSparkline, setCovSparkline] = useState(true)
+  const [dirtyMap, setDirtyMap] = useState({})
+
+  const pollRef = useRef(null)
+  const saveTimerRef = useRef(null)
+  const previewVideoRef = useRef(null)
+
+  const loadAll = useCallback(async (quiet = false) => {
+    if (!quiet) setLoading(true)
+    try {
+      const [jRes, sRes, stRes] = await Promise.all([
+        api('GET', '/api/shorts/jobs'),
+        api('GET', '/api/shorts/sources'),
+        api('GET', '/api/shorts/status'),
+      ])
+      if (jRes.ok) {
+        const list = jRes.jobs || []
+        setJobs(list)
+        if (onJobsCountChange) onJobsCountChange(list.length)
+        setSelectedId((prev) => (prev && list.some((x) => x.id === prev) ? prev : list[0]?.id || null))
+      }
+      if (sRes.ok) {
+        setSources({
+          clips: sRes.clips || [],
+          roughcuts: sRes.roughcuts || [],
+          projects: sRes.projects || [],
+          headshots: sRes.headshots || [],
+          palettes: sRes.palettes || [],
+        })
+      }
+      if (stRes.ok) setEngineStatus(stRes)
+    } finally {
+      if (!quiet) setLoading(false)
+    }
+  }, [onJobsCountChange])
+
+  useEffect(() => {
+    loadAll()
+  }, [loadAll])
+
+  // Lightweight render-progress poller: ONLY merges render status/progress/output paths (NEVER overwrites edits in progress!)
+  const hasRendering = jobs.some((j) => j.status === 'rendering')
+  useEffect(() => {
+    if (!hasRendering) {
+      if (pollRef.current) clearInterval(pollRef.current)
+      pollRef.current = null
+      return
+    }
+    pollRef.current = setInterval(async () => {
+      try {
+        const jRes = await api('GET', '/api/shorts/jobs')
+        if (!jRes.ok || !Array.isArray(jRes.jobs)) return
+        const byId = new Map(jRes.jobs.map((x) => [x.id, x]))
+        setJobs((prev) =>
+          prev.map((cur) => {
+            const fresh = byId.get(cur.id)
+            if (!fresh) return cur
+            // Preserve user's in-flight layout/title/spec edits while syncing render progress & output files
+            if (cur.status === 'rendering' && fresh.status === 'ready') {
+              toast.success(`9:16 Short ready: ${fresh.title}`, {
+                description: fresh.status_message || 'MP4 + DaVinci 9:16 FCPXML ready to preview',
+              })
+            }
+            return {
+              ...cur,
+              status: fresh.status,
+              progress: fresh.progress,
+              status_message: fresh.status_message,
+              error_text: fresh.error_text,
+              output_mp4_path: fresh.output_mp4_path,
+              fcpxml_path: fresh.fcpxml_path,
+              srt_path: fresh.srt_path,
+              render_meta: fresh.render_meta,
+              updated_at: fresh.updated_at,
+            }
+          })
+        )
+      } catch {}
+    }, 1800)
+    return () => {
+      if (pollRef.current) clearInterval(pollRef.current)
+    }
+  }, [hasRendering])
+
+  const selectedJob = jobs.find((j) => j.id === selectedId) || null
+
+  // Sync Cover Studio & Voice Hook form inputs when switching selected Short
+  useEffect(() => {
+    if (!selectedJob) return
+    const pkg = selectedJob.packaging || {}
+    const cb = pkg.cover_brief || {}
+    const ban = selectedJob.spec?.banner || {}
+    setCovHeadline(cb.headline || ban.headline || selectedJob.title || '')
+    setCovKicker(cb.kicker || ban.kicker || (selectedJob.ticker ? `${selectedJob.ticker} BREAKDOWN` : 'MARKET SIGNAL'))
+    setCovStatBadge(cb.stat_badge || ban.badge || '')
+    setCovSentiment(cb.sentiment || ban.sentiment || 'neutral')
+    setCovPalette(cb.recommended_palette || (selectedJob.ticker === 'SOFI' ? 'sofi_teal' : 'royal_navy_gold'))
+    setVoiceHookText(selectedJob.spec?.voice_hook?.text || selectedJob.spec?.optional_voice_hook || '')
+    setCustomTitleInput(pkg.youtube_shorts?.best_title || selectedJob.title || '')
+    setCustomTitleScore(null)
+    if (selectedJob.output_mp4_path) {
+      setPreviewMode('video')
+    } else if (pkg.cover?.cover_916_path) {
+      setPreviewMode('cover916')
+    } else {
+      setPreviewMode('video')
+    }
+  }, [selectedJob?.id]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  const pollMineTask = useCallback(async (taskId, busyKey, label) => {
+    const startTs = Date.now()
+    while (Date.now() - startTs < 360_000) {
+      await new Promise((r) => setTimeout(r, 1200))
+      const st = await api('GET', `/api/shorts/mine-tasks/${taskId}`)
+      if (st.error) throw new Error(st.error)
+      if (st.status === 'running') {
+        const secs = Math.max(1, Math.round(st.elapsed_sec || (Date.now() - startTs) / 1000))
+        const queued = typeof st.message === 'string' && st.message.startsWith('Queued')
+        setBusyMap((m) => ({ ...m, [busyKey]: queued ? `${st.message.split('—')[0].trim()} (${secs}s)…` : `${label} (${secs}s)…` }))
+        continue
+      }
+      if (st.status === 'error') {
+        throw new Error(st.error || 'Short mining failed')
+      }
+      if (st.status === 'done') {
+        return st.result || { ok: true, count: 0, jobs: [] }
+      }
+    }
+    throw new Error('Timed out waiting for Shorts mining — refresh Shorts Studio to check results.')
+  }, [])
+
+  // Handle "Send to Shorts" handoff from legacy Clips / History tabs
+  const convertClipToShorts = useCallback(async (clipId, note = '', count = 2) => {
+    if (!clipId) return
+    const key = `clip:${clipId}`
+    setBusyMap((m) => ({ ...m, [key]: 'Mining (Gemini Flash)…' }))
+    try {
+      const start = await api('POST', `/api/shorts/mine/clip/${clipId}`, { count, use_llm: true, async: true })
+      if (start.error) {
+        toast.error(start.error)
+        return
+      }
+      const res = start.task_id
+        ? await pollMineTask(start.task_id, key, 'Mining Clip')
+        : start
+      if (res.error) {
+        toast.error(res.error)
+        return
+      }
+      toast.success(`Mined ${res.count || 0} Short${res.count === 1 ? '' : 's'} from "${note || 'Livestream Clip'}"`, {
+        description: res.is_multi_host
+          ? '2-host stream detected · Dual-Host Stack + DeepFilterNet3 enabled'
+          : `Powered by ${res.engine || 'Gemini Flash'} · DeepFilterNet3`,
+      })
+      await loadAll(true)
+      if (res.jobs?.[0]?.id) {
+        setSelectedId(res.jobs[0].id)
+        if (onSubViewChange) onSubViewChange('studio')
+      }
+    } catch (err) {
+      toast.error(err?.message || 'Failed to mine Shorts from clip')
+    } finally {
+      setBusyMap((m) => {
+        const next = { ...m }
+        delete next[key]
+        return next
+      })
+    }
+  }, [loadAll, onSubViewChange, pollMineTask])
+
+  useEffect(() => {
+    if (!pendingClipConvert?.clipId) return
+    const { clipId, note } = pendingClipConvert
+    if (onPendingClipHandled) onPendingClipHandled()
+    convertClipToShorts(clipId, note, 2)
+  }, [pendingClipConvert, onPendingClipHandled, convertClipToShorts])
+
+  const mineFromRoughcut = async (rcJob) => {
+    const key = `rc:${rcJob.id}`
+    setBusyMap((m) => ({ ...m, [key]: 'Mining (Gemini Flash)…' }))
+    try {
+      const start = await api('POST', `/api/shorts/mine/roughcut/${rcJob.id}`, { count: 3, use_llm: true, async: true })
+      if (start.error) {
+        toast.error(start.error)
+        return
+      }
+      const res = start.task_id
+        ? await pollMineTask(start.task_id, key, 'Mining Shorts')
+        : start
+      if (res.error) {
+        toast.error(res.error)
+        return
+      }
+      toast.success(`Mined ${res.count || 0} Shorts from ${rcJob.ticker || rcJob.title}`, {
+        description: `Engine: ${res.engine || 'Gemini Flash'} — opening in Shorts Studio`,
+      })
+      await loadAll(true)
+      if (res.jobs?.[0]?.id) {
+        setSelectedId(res.jobs[0].id)
+        if (onSubViewChange) onSubViewChange('studio')
+      }
+    } catch (err) {
+      toast.error(err?.message || 'Failed to mine Shorts from studio video')
+    } finally {
+      setBusyMap((m) => {
+        const next = { ...m }
+        delete next[key]
+        return next
+      })
+    }
+  }
+
+  const quickClipAction = async (clip, kind) => {
+    const key = `q:${clip.id}:${kind}`
+    setBusyMap((m) => ({ ...m, [key]: true }))
+    try {
+      if (kind === 'clean_voice') {
+        const r = await api('POST', `/api/clips/${clip.id}/clean-voice`, {})
+        if (r.error) toast.error(r.error)
+        else toast.success('Polishing voice with DeepFilterNet3 (saves sidecar next to clip)…')
+      } else {
+        const layout = kind === 'dual_host_stack' ? 'dual_host_stack' : 'active_speaker'
+        const r = await api('POST', `/api/clips/${clip.id}/short-916`, { layout })
+        if (r.error) toast.error(r.error)
+        else toast.success(`Exporting 9:16 ${layout === 'dual_host_stack' ? 'Dual-Host Stack' : 'Active-Speaker Track'}…`)
+      }
+    } finally {
+      setBusyMap((m) => {
+        const next = { ...m }
+        delete next[key]
+        return next
+      })
+    }
+  }
+
+  const createCompanionJob = async () => {
+    if (!compPath.trim()) {
+      toast.error('Paste or drop the path to your recorded 50s Companion Short video (.mp4 / .mov)')
+      return
+    }
+    setBusyMap((m) => ({ ...m, companion: true }))
+    try {
+      const res = await api('POST', '/api/shorts/jobs', {
+        mode: 'companion',
+        video_path: compPath.trim(),
+        project_id: compProjectId,
+        ticker: compTicker.trim().toUpperCase(),
+        title: compTitle.trim(),
+        layout: compLayout,
+        matting_mode: compMatting,
+      })
+      if (res.error) {
+        toast.error(res.error)
+        return
+      }
+      toast.success('Companion Short loaded into Shorts Studio!')
+      setCompPath('')
+      setCompTitle('')
+      await loadAll(true)
+      if (res.job?.id) {
+        setSelectedId(res.job.id)
+        if (onSubViewChange) onSubViewChange('studio')
+      }
+    } finally {
+      setBusyMap((m) => ({ ...m, companion: false }))
+    }
+  }
+
+  const mineFromEditedVideo = async () => {
+    if (!compPath.trim()) {
+      toast.error('Paste the path to your finished edited MP4 (e.g. DaVinci Resolve export)')
+      return
+    }
+    const key = 'edited_vid'
+    setBusyMap((m) => ({ ...m, [key]: 'Aligning & mining Shorts…' }))
+    try {
+      const start = await api('POST', '/api/shorts/mine/video', {
+        video_path: compPath.trim(),
+        project_id: compProjectId,
+        ticker: compTicker.trim().toUpperCase(),
+        title: compTitle.trim(),
+        count: 3,
+        use_llm: true,
+        async: true,
+      })
+      if (start.error) {
+        toast.error(start.error)
+        return
+      }
+      const res = start.task_id ? await pollMineTask(start.task_id, key, 'Mining Edited Video') : start
+      if (res.error) {
+        toast.error(res.error)
+        return
+      }
+      toast.success(`Mined & directed ${res.count || 0} Shorts from edited video!`)
+      setCompPath('')
+      await loadAll(true)
+      if (res.jobs?.[0]?.id) {
+        setSelectedId(res.jobs[0].id)
+        if (onSubViewChange) onSubViewChange('studio')
+      }
+    } catch (err) {
+      toast.error(err?.message || 'Failed to mine Shorts from edited video')
+    } finally {
+      setBusyMap((m) => {
+        const next = { ...m }
+        delete next[key]
+        return next
+      })
+    }
+  }
+
+  const runAiProducer = async () => {
+    if (!selectedJob) return
+    const targetId = selectedJob.id
+    const key = `dir:${targetId}`
+    setBusyMap((m) => ({ ...m, [key]: 'Directing ($0 Claude CLI)…' }))
+    try {
+      const start = await api('POST', `/api/shorts/jobs/${targetId}/direct`, {
+        use_llm: true,
+        auto_apply_layout: true,
+        tighten_script: true,
+        async: true,
+      })
+      if (start.error) {
+        toast.error(start.error)
+        return
+      }
+      const res = start.task_id ? await pollMineTask(start.task_id, key, 'AI Producer') : start
+      if (res.error) {
+        toast.error(res.error)
+        return
+      }
+      if (res.job) {
+        setJobs((prev) => prev.map((j) => (j.id === targetId ? res.job : j)))
+        if (res.job.output_mp4_path) setDirtyMap((d) => ({ ...d, [targetId]: true }))
+      }
+      const pb = res.producer_brief || {}
+      toast.success(`AI Producer directed ${pb.beats_count || 0} word-synced beats (Score ${pb.overall_score || 0}/100)`, {
+        description: pb.layout_rationale || 'Tightened pauses/fillers & synced visuals to spoken triggers',
+      })
+    } catch (err) {
+      toast.error(err?.message || 'AI Producer failed')
+    } finally {
+      setBusyMap((m) => {
+        const next = { ...m }
+        delete next[key]
+        return next
+      })
+    }
+  }
+
+  const toggleTightenMode = async (tighten) => {
+    if (!selectedJob) return
+    const targetId = selectedJob.id
+    const res = await api('POST', `/api/shorts/jobs/${targetId}/tighten`, { tighten })
+    if (res.error) {
+      toast.error(res.error)
+      return
+    }
+    if (res.job) {
+      setJobs((prev) => prev.map((j) => (j.id === targetId ? res.job : j)))
+      if (res.job.output_mp4_path) setDirtyMap((d) => ({ ...d, [targetId]: true }))
+    }
+    toast.success(tighten ? 'Switched to Tightened Cut (pauses & fillers trimmed)' : 'Restored Original Uncut timing')
+  }
+
+  const patchSelected = async (fields, quiet = false, debounceMs = 0) => {
+    if (!selectedJob) return
+    const targetId = selectedJob.id
+    // Optimistic zero-lag local state update so clicks & typing respond immediately
+    setJobs((prev) => prev.map((j) => (j.id === targetId ? { ...j, ...fields } : j)))
+    const visualKeys = ['layout', 'matting_mode', 'spec', 'title', 'ticker']
+    if (selectedJob.output_mp4_path && visualKeys.some((k) => k in fields)) {
+      setDirtyMap((d) => ({ ...d, [targetId]: true }))
+    }
+
+    const doSave = async () => {
+      const res = await api('PUT', `/api/shorts/jobs/${targetId}`, fields)
+      if (res.error) {
+        toast.error(res.error)
+        return null
+      }
+      if (!quiet) toast.success('Short settings saved')
+      return res.job
+    }
+
+    if (debounceMs > 0) {
+      if (saveTimerRef.current) clearTimeout(saveTimerRef.current)
+      saveTimerRef.current = setTimeout(() => {
+        void doSave()
+      }, debounceMs)
+      return null
+    }
+    return await doSave()
+  }
+
+  const updateSpecField = async (patchObj, topPatch = {}, debounceMs = 0) => {
+    if (!selectedJob) return
+    const nextSpec = { ...(selectedJob.spec || {}), ...patchObj }
+    await patchSelected({ ...topPatch, spec: nextSpec }, true, debounceMs)
+  }
+
+  const startRender = async () => {
+    if (!selectedJob) return
+    const targetId = selectedJob.id
+    setDirtyMap((d) => ({ ...d, [targetId]: false }))
+    const res = await api('POST', `/api/shorts/jobs/${targetId}/render`, { also_export_fcpxml: true })
+    if (res.error) {
+      toast.error(res.error)
+      return
+    }
+    toast.success('Rendering 1080×1920 MP4 + DaVinci Resolve 9:16 FCPXML…')
+    setJobs((prev) => prev.map((j) => (j.id === targetId ? res.job : j)))
+  }
+
+  const exportResolveXml = async () => {
+    if (!selectedJob) return
+    const res = await api('POST', `/api/shorts/jobs/${selectedJob.id}/export-fcpxml`, {})
+    if (res.error) {
+      toast.error(res.error)
+      return
+    }
+    toast.success('Exported 1080×1920 DaVinci Resolve .fcpxml + mobile .srt!')
+    setJobs((prev) => prev.map((j) => (j.id === selectedJob.id ? res.job : j)))
+  }
+
+  const revealOutput = async () => {
+    if (!selectedJob) return
+    const res = await api('POST', `/api/shorts/jobs/${selectedJob.id}/reveal`, {})
+    if (res.error) toast.error(res.error)
+  }
+
+  const deleteSelected = async () => {
+    if (!selectedJob) return
+    const res = await api('DELETE', `/api/shorts/jobs/${selectedJob.id}`)
+    if (res.error) {
+      toast.error(res.error)
+      return
+    }
+    toast.success('Short job deleted')
+    const nextList = jobs.filter((j) => j.id !== selectedJob.id)
+    setJobs(nextList)
+    setSelectedId(nextList[0]?.id || null)
+    if (onJobsCountChange) onJobsCountChange(nextList.length)
+  }
+
+  const runVoiceHook = async () => {
+    if (!selectedJob || !voiceHookText.trim()) {
+      toast.error('Enter a crisp 1-sentence hook line first')
+      return
+    }
+    setBusyMap((m) => ({ ...m, voiceHook: true }))
+    try {
+      const res = await api('POST', `/api/shorts/jobs/${selectedJob.id}/voice-hook`, {
+        text: voiceHookText.trim(),
+      })
+      if (res.error) toast.error(res.error)
+      else {
+        toast.success(`Chatterbox voice hook ready (${res.voice_hook?.duration_sec || 2}s WAV)!`)
+        setJobs((prev) => prev.map((j) => (j.id === selectedJob.id ? res.job : j)))
+      }
+    } finally {
+      setBusyMap((m) => ({ ...m, voiceHook: false }))
+    }
+  }
+
+  const runPackagingPack = async () => {
+    if (!selectedJob) return
+    setBusyMap((m) => ({ ...m, packaging: true }))
+    try {
+      const res = await api('POST', `/api/shorts/jobs/${selectedJob.id}/package`, {
+        use_llm: true,
+        long_form_url: longFormUrl.trim(),
+      })
+      if (res.error) {
+        toast.error(res.error)
+        return
+      }
+      setJobs((prev) => prev.map((j) => (j.id === selectedJob.id ? res.job : j)))
+      const cb = res.packaging?.cover_brief || {}
+      if (cb.headline) setCovHeadline(cb.headline)
+      if (cb.kicker) setCovKicker(cb.kicker)
+      if (cb.stat_badge !== undefined) setCovStatBadge(cb.stat_badge)
+      if (cb.sentiment) setCovSentiment(cb.sentiment)
+      if (cb.recommended_palette) setCovPalette(cb.recommended_palette)
+      toast.success(`3-Platform Packaging Pack ready (${res.packaging?.engine || 'AI'})`)
+    } finally {
+      setBusyMap((m) => ({ ...m, packaging: false }))
+    }
+  }
+
+  const runCoverRender = async (targetPreview = 'cover45') => {
+    if (!selectedJob) return
+    setBusyMap((m) => ({ ...m, cover: true }))
+    try {
+      const res = await api('POST', `/api/shorts/jobs/${selectedJob.id}/cover`, {
+        headline: covHeadline.trim(),
+        kicker: covKicker.trim(),
+        stat_badge: covStatBadge.trim(),
+        sentiment: covSentiment,
+        palette_id: covPalette,
+        headshot_id: covHeadshotId,
+        include_sparkline: covSparkline,
+      })
+      if (res.error) {
+        toast.error(res.error)
+        return
+      }
+      setJobs((prev) => prev.map((j) => (j.id === selectedJob.id ? res.job : j)))
+      setCoverNonce((n) => n + 1)
+      setPreviewMode(targetPreview)
+      toast.success(`9:16 + IG 4:5 Cover rendered in ${res.cover?.elapsed_sec || 0.4}s!`)
+    } finally {
+      setBusyMap((m) => ({ ...m, cover: false }))
+    }
+  }
+
+  const switchPreviewMode = async (nextMode) => {
+    if (nextMode === 'video') {
+      setPreviewMode('video')
+      return
+    }
+    // Auto-render the $0 0.4s Cover if the user clicks Cover 9:16 / IG 4:5 / Safe Zone before rendering one!
+    if (selectedJob && !selectedJob.packaging?.cover?.cover_916_path) {
+      await runCoverRender(nextMode)
+      return
+    }
+    setPreviewMode(nextMode)
+  }
+
+  const scoreCustomTitle = async () => {
+    if (!customTitleInput.trim()) return
+    const res = await api('POST', '/api/shorts/score-title', {
+      title: customTitleInput.trim(),
+      ticker: selectedJob?.ticker || '',
+    })
+    if (res.ok) setCustomTitleScore(res)
+  }
+
+  const addBeat = (kind = 'motion') => {
+    if (!selectedJob) return
+    const beats = [...(selectedJob.spec?.beats || [])]
+    const lastEnd = beats.length ? Number(beats[beats.length - 1].end || 0) : 2.0
+    const start = Math.round(lastEnd * 10) / 10
+    const end = Math.round((start + 5.0) * 10) / 10
+    const nextBeat =
+      kind === 'video'
+        ? {
+            id: `v${Date.now().toString(36).slice(-4)}`,
+            start,
+            end,
+            kind: 'video',
+            video_path: '',
+            video_start: 0,
+            fit: 'contain',
+            audio_mode: 'broll_muted',
+            source_label: 'CLIP',
+          }
+        : {
+            id: `b${Date.now().toString(36).slice(-4)}`,
+            start,
+            end,
+            kind: 'motion',
+            template: 'short_stat_punch',
+            props: {
+              kicker: selectedJob.ticker || 'KEY METRIC',
+              value: '+40%',
+              label: 'YoY Growth',
+              sentiment: 'bull',
+            },
+          }
+    updateSpecField({ beats: [...beats, nextBeat] })
+  }
+
+  const updateBeat = (idx, patch) => {
+    if (!selectedJob) return
+    const beats = [...(selectedJob.spec?.beats || [])]
+    beats[idx] = { ...beats[idx], ...patch }
+    updateSpecField({ beats }, {}, 450)
+  }
+
+  const removeBeat = (idx) => {
+    if (!selectedJob) return
+    const beats = (selectedJob.spec?.beats || []).filter((_, i) => i !== idx)
+    updateSpecField({ beats })
+  }
+
+  const filteredJobs = jobs.filter((j) => (sourceFilter === 'all' ? true : j.source_kind === sourceFilter))
+
+  // Distinct show names (ordered by most recent clip first) + date-range & sort logic
+  const showNames = Array.from(new Set(sources.clips.map((c) => c.show_title).filter(Boolean)))
+  const nowSec = Math.floor(Date.now() / 1000)
+  const rangeDaysMap = { '7d': 7, '30d': 30, '90d': 90, '180d': 180 }
+  const minTs = rangeDaysMap[libDateRange] ? nowSec - rangeDaysMap[libDateRange] * 86400 : 0
+
+  const sortSources = (arr) => {
+    const copy = [...arr]
+    copy.sort((a, b) => {
+      if (libSort === 'oldest') {
+        const diff = (a.recorded_ts || 0) - (b.recorded_ts || 0)
+        return diff !== 0 ? diff : (a.start_seconds || 0) - (b.start_seconds || 0)
+      }
+      if (libSort === 'longest') {
+        return (b.duration_sec || 0) - (a.duration_sec || 0) || (b.recorded_ts || 0) - (a.recorded_ts || 0)
+      }
+      if (libSort === 'shorts') {
+        return (b.shorts_count || 0) - (a.shorts_count || 0) || (b.recorded_ts || 0) - (a.recorded_ts || 0)
+      }
+      // Default: Most Recent first (tie-break by clip order within same show)
+      const diff = (b.recorded_ts || 0) - (a.recorded_ts || 0)
+      return diff !== 0 ? diff : (a.start_seconds || 0) - (b.start_seconds || 0)
+    })
+    return copy
+  }
+
+  const filteredClips = sortSources(
+    sources.clips.filter((c) => {
+      if (libShowFilter !== 'all' && c.show_title !== libShowFilter) return false
+      if (minTs > 0 && (c.recorded_ts || 0) < minTs) return false
+      if (!libSearch.trim()) return true
+      const q = libSearch.toLowerCase()
+      return (
+        (c.note || '').toLowerCase().includes(q) ||
+        (c.show_title || '').toLowerCase().includes(q) ||
+        (c.recorded_date || '').includes(q)
+      )
+    })
+  )
+  const filteredRoughcuts = sortSources(
+    sources.roughcuts.filter((r) => {
+      if (minTs > 0 && (r.recorded_ts || 0) < minTs) return false
+      if (!libSearch.trim()) return true
+      const q = libSearch.toLowerCase()
+      return (
+        (r.title || '').toLowerCase().includes(q) ||
+        (r.ticker || '').toLowerCase().includes(q) ||
+        (r.recorded_date || '').includes(q)
+      )
+    })
+  )
+
+  const filteredAllSources = sortSources([
+    ...filteredClips.map((c) => ({ ...c, _libKind: 'clip' })),
+    ...(libShowFilter === 'all' ? filteredRoughcuts.map((r) => ({ ...r, _libKind: 'roughcut' })) : []),
+  ])
+
+  const renderClipCard = (c, showTypeBadge = false) => {
+    const busyMsg = busyMap[`clip:${c.id}`]
+    const isPreviewOpen = previewClipId === c.id
+    return (
+      <div key={`clip-${c.id}`} className="surface-card rounded-[11px] p-4 transition-colors">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="min-w-0 flex-1">
+            <div className="flex flex-wrap items-center gap-2">
+              {showTypeBadge && (
+                <span className="rounded-[5px] bg-indigo-500/15 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-indigo-400">
+                  Livestream
+                </span>
+              )}
+              {fmtShortDate(c.recorded_date, c.recorded_ts) && (
+                <span className="inline-flex items-center gap-1 font-mono-ui text-[11px] text-[var(--ink-secondary)]">
+                  <Calendar className="h-3 w-3 opacity-65" />
+                  {fmtShortDate(c.recorded_date, c.recorded_ts)}
+                </span>
+              )}
+              <span className="rounded-[5px] bg-blue-500/15 px-1.5 py-0.5 text-[10.5px] font-medium text-blue-400">
+                {c.show_title}
+              </span>
+              <span className="font-mono-ui text-[11px] text-[var(--ink-muted)]">
+                {fmtDur(c.duration_sec)}
+              </span>
+              {c.has_transcript && (
+                <span className="rounded-[5px] bg-emerald-500/15 px-1.5 py-0.5 text-[10.5px] text-emerald-400">
+                  Transcript
+                </span>
+              )}
+              {c.shorts_count > 0 && (
+                <span className="rounded-[5px] bg-amber-500/15 px-1.5 py-0.5 text-[10.5px] font-medium text-amber-400">
+                  {c.shorts_count} Short{c.shorts_count > 1 ? 's' : ''} Created
+                </span>
+              )}
+              {!c.file_exists && (
+                <span className="rounded-[5px] bg-red-500/15 px-1.5 py-0.5 text-[10.5px] text-red-400">
+                  File missing on disk
+                </span>
+              )}
+            </div>
+            <h3 className="mt-1 text-[14px] font-medium text-[var(--ink)] truncate">{c.note}</h3>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            {c.file_exists && (
+              <button
+                type="button"
+                onClick={() => setPreviewClipId(isPreviewOpen ? null : c.id)}
+                className="flex items-center gap-1 rounded-[7px] border border-[var(--border-strong)] bg-[var(--surface-subtle)] px-2.5 py-1.5 text-[12px] text-[var(--ink-secondary)] hover:text-[var(--ink)] cursor-pointer"
+              >
+                <Play className="h-3.5 w-3.5" />
+                <span>{isPreviewOpen ? 'Hide' : 'Preview'}</span>
+              </button>
+            )}
+            <button
+              type="button"
+              disabled={!c.file_exists || !!busyMap[`q:${c.id}:dual_host_stack`]}
+              onClick={() => quickClipAction(c, 'dual_host_stack')}
+              title="Direct 1-click 9:16 Dual-Host Stacked export (no AI cutting)"
+              className="rounded-[7px] border border-[var(--border-strong)] bg-[var(--surface-subtle)] px-2.5 py-1.5 text-[12px] text-[var(--ink-secondary)] hover:text-[var(--ink)] disabled:opacity-40 cursor-pointer"
+            >
+              Dual-Host 9:16
+            </button>
+            <button
+              type="button"
+              disabled={!c.file_exists || !!busyMap[`q:${c.id}:clean_voice`]}
+              onClick={() => quickClipAction(c, 'clean_voice')}
+              title="Polish livestream mic audio with DeepFilterNet3"
+              className="rounded-[7px] border border-sky-500/30 bg-sky-500/10 px-2.5 py-1.5 text-[12px] text-sky-400 hover:bg-sky-500/15 disabled:opacity-40 cursor-pointer"
+            >
+              Clean Voice
+            </button>
+            <button
+              type="button"
+              disabled={!c.file_exists || !!busyMsg}
+              onClick={() => convertClipToShorts(c.id, c.note, 2)}
+              className="flex items-center gap-1.5 rounded-[7px] bg-[var(--cta-bg)] px-3 py-1.5 text-[12px] font-medium text-[var(--cta-ink)] hover:bg-[var(--cta-hover)] disabled:opacity-45 cursor-pointer"
+            >
+              {busyMsg ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Sparkles className="h-3.5 w-3.5" />}
+              <span>{busyMsg || 'Convert to Shorts →'}</span>
+            </button>
+          </div>
+        </div>
+
+        {isPreviewOpen && (
+          <div className="mt-3 overflow-hidden rounded-[9px] border border-[var(--border)] bg-black">
+            <video
+              src={`/api/clips/${c.id}/video`}
+              controls
+              className="mx-auto max-h-[300px] w-full object-contain"
+            />
+          </div>
+        )}
+      </div>
+    )
+  }
+
+  const renderRoughcutCard = (r, showTypeBadge = false) => {
+    const busyMsg = busyMap[`rc:${r.id}`]
+    return (
+      <div key={`rc-${r.id}`} className="surface-card flex flex-wrap items-center justify-between gap-3 rounded-[11px] p-4">
+        <div className="min-w-0 flex-1">
+          <div className="flex flex-wrap items-center gap-2">
+            {showTypeBadge && (
+              <span className="rounded-[5px] bg-purple-500/15 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-purple-400">
+                Studio Video
+              </span>
+            )}
+            {fmtShortDate(r.recorded_date, r.recorded_ts) && (
+              <span className="inline-flex items-center gap-1 font-mono-ui text-[11px] text-[var(--ink-secondary)]">
+                <Calendar className="h-3 w-3 opacity-65" />
+                {fmtShortDate(r.recorded_date, r.recorded_ts)}
+              </span>
+            )}
+            {r.ticker && (
+              <span className="font-mono-ui rounded-[5px] bg-amber-500/15 px-1.5 py-0.5 text-[11px] font-semibold text-amber-400">
+                ${r.ticker}
+              </span>
+            )}
+            <span className="font-mono-ui text-[11px] text-[var(--ink-muted)]">
+              {fmtDur(r.duration_sec)}
+            </span>
+            {r.shorts_count > 0 && (
+              <span className="rounded-[5px] bg-emerald-500/15 px-1.5 py-0.5 text-[10.5px] text-emerald-400">
+                {r.shorts_count} Short{r.shorts_count > 1 ? 's' : ''} Mined
+              </span>
+            )}
+          </div>
+          <h3 className="mt-1 text-[14px] font-medium truncate">{r.title}</h3>
+          <p className="text-[11.5px] text-[var(--ink-muted)] truncate">{r.video_filename}</p>
+        </div>
+        <button
+          type="button"
+          disabled={!r.file_exists || !!busyMsg}
+          onClick={() => mineFromRoughcut(r)}
+          className="flex items-center gap-1.5 rounded-[7px] bg-[var(--cta-bg)] px-3.5 py-2 text-[12.5px] font-medium text-[var(--cta-ink)] hover:bg-[var(--cta-hover)] disabled:opacity-45 cursor-pointer"
+        >
+          {busyMsg ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Wand2 className="h-3.5 w-3.5" />}
+          <span>{busyMsg || 'Mine 3–5 Shorts →'}</span>
+        </button>
+      </div>
+    )
+  }
+
+  // ---------- RENDER ----------
+  return (
+    <div className="flex h-full w-full flex-col overflow-hidden bg-[var(--bg)] text-[var(--ink)]">
+      {/* Top Header Bar */}
+      <header className="flex shrink-0 items-center justify-between gap-4 border-b border-[var(--border)] bg-[var(--surface)] px-5 py-3">
+        <div className="flex items-center gap-3 min-w-0">
+          <div className="flex h-8 w-8 items-center justify-center rounded-[8px] bg-amber-500/15 text-amber-400 border border-amber-500/25">
+            {subView === 'library' ? <Library className="h-4 w-4" /> : <Smartphone className="h-4 w-4" />}
+          </div>
+          <div className="min-w-0">
+            <h1 className="text-[15px] font-semibold tracking-[-0.015em] truncate">
+              {subView === 'library' ? 'Shorts Source Library' : 'Shorts Studio · 9:16 Vertical Producer'}
+            </h1>
+            <p className="text-[11.5px] text-[var(--ink-secondary)] truncate">
+              {subView === 'library'
+                ? 'Browse Livestream Clips, analyzed Rough Cuts, or Companion recordings and send them straight into Shorts'
+                : '100% local $0 vertical compositor · AI Virtual Green Screen · WhisperX 20ms · YT / IG / TikTok Packaging'}
+            </p>
+          </div>
+        </div>
+
+        <div className="flex items-center gap-2 shrink-0">
+          {/* Segmented Switch: Shorts Studio vs Source Library */}
+          <div className="flex rounded-[8px] border border-[var(--border-strong)] bg-[var(--surface-subtle)] p-0.5 text-[12px]">
+            <button
+              type="button"
+              onClick={() => onSubViewChange && onSubViewChange('studio')}
+              className={cn(
+                'flex items-center gap-1.5 rounded-[6px] px-2.5 py-1 cursor-pointer transition-colors',
+                subView === 'studio'
+                  ? 'bg-[var(--surface-active)] text-[var(--ink)] font-medium shadow-2xs'
+                  : 'text-[var(--ink-secondary)] hover:text-[var(--ink)]'
+              )}
+            >
+              <Smartphone className="h-3.5 w-3.5" />
+              <span>Shorts Studio</span>
+              <span className="font-mono-ui text-[10.5px] opacity-70">{jobs.length}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => onSubViewChange && onSubViewChange('library')}
+              className={cn(
+                'flex items-center gap-1.5 rounded-[6px] px-2.5 py-1 cursor-pointer transition-colors',
+                subView === 'library'
+                  ? 'bg-[var(--surface-active)] text-[var(--ink)] font-medium shadow-2xs'
+                  : 'text-[var(--ink-secondary)] hover:text-[var(--ink)]'
+              )}
+            >
+              <Library className="h-3.5 w-3.5" />
+              <span>Clips Library</span>
+              <span className="font-mono-ui text-[10.5px] opacity-70">{sources.clips.length + sources.roughcuts.length}</span>
+            </button>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => loadAll()}
+            title="Refresh Shorts & Source Library"
+            className="flex h-8 w-8 items-center justify-center rounded-[7px] border border-[var(--border-strong)] bg-[var(--surface-subtle)] text-[var(--ink-secondary)] hover:text-[var(--ink)] cursor-pointer"
+          >
+            <RefreshCw className={cn('h-3.5 w-3.5', loading && 'animate-spin')} />
+          </button>
+        </div>
+      </header>
+
+      {/* ==================== VIEW A: CLIPS & SOURCE LIBRARY ==================== */}
+      {subView === 'library' ? (
+        <div className="flex flex-1 min-h-0 flex-col overflow-hidden">
+          {/* Sub-tab bar + Search */}
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border)] bg-[var(--surface-subtle)] px-5 py-2.5">
+            <div className="flex flex-wrap items-center gap-1.5">
+              {[
+                { id: 'all', label: 'All', count: sources.clips.length + sources.roughcuts.length, icon: Layers },
+                { id: 'clips', label: 'Livestream Clips', count: sources.clips.length, icon: Film },
+                { id: 'roughcuts', label: 'Studio Long-Form', count: sources.roughcuts.length, icon: Scissors },
+                { id: 'companion', label: 'Import Companion Short', count: null, icon: Upload },
+              ].map((t) => {
+                const Icon = t.icon
+                return (
+                  <button
+                    key={t.id}
+                    type="button"
+                    onClick={() => setLibTab(t.id)}
+                    className={cn(
+                      'flex items-center gap-1.5 rounded-[7px] px-3 py-1.5 text-[12.5px] cursor-pointer transition-colors border',
+                      libTab === t.id
+                        ? 'bg-[var(--surface-active)] border-[var(--border-strong)] text-[var(--ink)] font-medium'
+                        : 'border-transparent text-[var(--ink-secondary)] hover:text-[var(--ink)] hover:bg-[var(--surface-hover)]'
+                    )}
+                  >
+                    <Icon className="h-3.5 w-3.5" />
+                    <span>{t.label}</span>
+                    {t.count !== null && (
+                      <span className="font-mono-ui text-[10.5px] text-[var(--ink-muted)]">{t.count}</span>
+                    )}
+                  </button>
+                )
+              })}
+            </div>
+
+            {libTab !== 'companion' && (
+              <div className="flex flex-wrap items-center gap-2">
+                {libTab === 'clips' && showNames.length > 1 && (
+                  <select
+                    value={libShowFilter}
+                    onChange={(e) => setLibShowFilter(e.target.value)}
+                    className="h-8 rounded-[7px] border border-[var(--border-strong)] bg-[var(--surface)] px-2.5 text-[12px] text-[var(--ink)] cursor-pointer"
+                  >
+                    <option value="all">All Shows ({sources.clips.length})</option>
+                    {showNames.map((sn) => (
+                      <option key={sn} value={sn}>{sn}</option>
+                    ))}
+                  </select>
+                )}
+
+                <div className="relative flex items-center">
+                  <Calendar className="pointer-events-none absolute left-2.5 h-3.5 w-3.5 text-[var(--ink-muted)]" />
+                  <select
+                    value={libDateRange}
+                    onChange={(e) => setLibDateRange(e.target.value)}
+                    title="Filter by recording date"
+                    className="h-8 rounded-[7px] border border-[var(--border-strong)] bg-[var(--surface)] pl-7 pr-2.5 text-[12px] text-[var(--ink)] cursor-pointer"
+                  >
+                    <option value="all">All Dates</option>
+                    <option value="7d">Last 7 Days</option>
+                    <option value="30d">Last 30 Days</option>
+                    <option value="90d">Last 90 Days</option>
+                    <option value="180d">Last 6 Months</option>
+                  </select>
+                </div>
+
+                <div className="relative flex items-center">
+                  <ArrowUpDown className="pointer-events-none absolute left-2.5 h-3.5 w-3.5 text-[var(--ink-muted)]" />
+                  <select
+                    value={libSort}
+                    onChange={(e) => setLibSort(e.target.value)}
+                    title="Sort clips"
+                    className="h-8 rounded-[7px] border border-[var(--border-strong)] bg-[var(--surface)] pl-7 pr-2.5 text-[12px] text-[var(--ink)] cursor-pointer"
+                  >
+                    <option value="newest">Most Recent</option>
+                    <option value="oldest">Oldest First</option>
+                    <option value="longest">Longest First</option>
+                    <option value="shorts">Most Shorts</option>
+                  </select>
+                </div>
+
+                <div className="relative">
+                  <Search className="pointer-events-none absolute left-2.5 top-2 h-3.5 w-3.5 text-[var(--ink-muted)]" />
+                  <input
+                    value={libSearch}
+                    onChange={(e) => setLibSearch(e.target.value)}
+                    placeholder="Filter clips, tickers, or YYYY-MM…"
+                    className="h-8 w-48 rounded-[7px] border border-[var(--border-strong)] bg-[var(--surface)] pl-8 pr-2.5 text-[12px] text-[var(--ink)] placeholder:text-[var(--ink-muted)]"
+                  />
+                </div>
+              </div>
+            )}
+          </div>
+
+          <div className="flex-1 overflow-y-auto p-5">
+            {/* Sub-tab 0: All Sources Intermingled Chronologically (Default) */}
+            {libTab === 'all' && (
+              <div className="mx-auto max-w-5xl space-y-3">
+                {filteredAllSources.length === 0 ? (
+                  <div className="surface-card rounded-[12px] p-10 text-center">
+                    <Library className="mx-auto h-8 w-8 text-[var(--ink-muted)] mb-2" />
+                    <div className="text-[14px] font-medium">No matching clips or studio videos</div>
+                    <p className="mt-1 text-[12.5px] text-[var(--ink-secondary)]">
+                      Try widening the Date filter or clearing your search query.
+                    </p>
+                  </div>
+                ) : (
+                  filteredAllSources.map((item) =>
+                    item._libKind === 'roughcut' ? renderRoughcutCard(item, true) : renderClipCard(item, true)
+                  )
+                )}
+              </div>
+            )}
+
+            {/* Sub-tab 1: Livestream Clips Library */}
+            {libTab === 'clips' && (
+              <div className="mx-auto max-w-5xl space-y-3">
+                {filteredClips.length === 0 ? (
+                  <div className="surface-card rounded-[12px] p-10 text-center">
+                    <Film className="mx-auto h-8 w-8 text-[var(--ink-muted)] mb-2" />
+                    <div className="text-[14px] font-medium">No exported Livestream Clips found yet</div>
+                    <p className="mt-1 text-[12.5px] text-[var(--ink-secondary)]">
+                      Clip segments in <strong>Livestreams → Clips</strong> and they will automatically appear in this library ready to convert into Shorts.
+                    </p>
+                  </div>
+                ) : (
+                  filteredClips.map((c) => renderClipCard(c, false))
+                )}
+              </div>
+            )}
+
+            {/* Sub-tab 2: Studio Long-Form Rough Cuts */}
+            {libTab === 'roughcuts' && (
+              <div className="mx-auto max-w-5xl space-y-3">
+                {filteredRoughcuts.length === 0 ? (
+                  <div className="surface-card rounded-[12px] p-10 text-center">
+                    <Scissors className="mx-auto h-8 w-8 text-[var(--ink-muted)] mb-2" />
+                    <div className="text-[14px] font-medium">No analyzed Rough Cuts found yet</div>
+                    <p className="mt-1 text-[12.5px] text-[var(--ink-secondary)]">
+                      Analyze any studio video in <strong>Rough Cut</strong> and you can mine 3–5 standalone Shorts here with zero re-transcription.
+                    </p>
+                  </div>
+                ) : (
+                  filteredRoughcuts.map((r) => renderRoughcutCard(r, false))
+                )}
+              </div>
+            )}
+
+            {/* Sub-tab 3: Import Companion Short Recording */}
+            {libTab === 'companion' && (
+              <div className="mx-auto max-w-2xl surface-card rounded-[12px] p-6 space-y-4">
+                <div>
+                  <h2 className="text-[15px] font-semibold">Import Recorded Companion Short (50s Take or Green Screen)</h2>
+                  <p className="mt-1 text-[12.5px] text-[var(--ink-secondary)]">
+                    Drop or paste your freshly recorded studio clip. Link a Producer Project to automatically attach its
+                    Companion Short script &amp; ticker, then pick <strong>AI Virtual Green Screen</strong> or <strong>Physical Chroma Key</strong>.
+                  </p>
+                </div>
+
+                <div className="space-y-3">
+                  <div>
+                    <label className="block text-[11.5px] font-medium text-[var(--ink-secondary)] mb-1">
+                      Recorded Video Path (.mp4 / .mov)
+                    </label>
+                    <input
+                      value={compPath}
+                      onChange={(e) => setCompPath(e.target.value)}
+                      placeholder="/Users/Tevis_1/Movies/sofi_companion_short.mp4"
+                      className="h-9 w-full rounded-[8px] border border-[var(--border-strong)] bg-[var(--surface-subtle)] px-3 text-[12.5px]"
+                    />
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-[11.5px] font-medium text-[var(--ink-secondary)] mb-1">
+                        Link Producer Project (Optional)
+                      </label>
+                      <select
+                        value={compProjectId}
+                        onChange={(e) => {
+                          const pid = e.target.value
+                          setCompProjectId(pid)
+                          const p = sources.projects.find((x) => x.id === pid)
+                          if (p) {
+                            if (p.ticker) setCompTicker(p.ticker)
+                            if (!compTitle) setCompTitle(`${p.ticker ? p.ticker + ' ' : ''}Companion Short`)
+                          }
+                        }}
+                        className="h-9 w-full rounded-[8px] border border-[var(--border-strong)] bg-[var(--surface-subtle)] px-3 text-[12.5px]"
+                      >
+                        <option value="">None (Standalone Short)</option>
+                        {sources.projects.map((p) => (
+                          <option key={p.id} value={p.id}>
+                            {p.ticker ? `[${p.ticker}] ` : ''}{p.title}{p.has_companion_short ? ' ✓ Script' : ''}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block text-[11.5px] font-medium text-[var(--ink-secondary)] mb-1">
+                        Ticker
+                      </label>
+                      <input
+                        value={compTicker}
+                        onChange={(e) => setCompTicker(e.target.value.toUpperCase())}
+                        placeholder="SOFI"
+                        className="h-9 w-full rounded-[8px] border border-[var(--border-strong)] bg-[var(--surface-subtle)] px-3 text-[12.5px] font-mono-ui"
+                      />
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="block text-[11.5px] font-medium text-[var(--ink-secondary)] mb-1">
+                      Working Short Title
+                    </label>
+                    <input
+                      value={compTitle}
+                      onChange={(e) => setCompTitle(e.target.value)}
+                      placeholder="SoFi Q3 Fee Revenue Surge"
+                      className="h-9 w-full rounded-[8px] border border-[var(--border-strong)] bg-[var(--surface-subtle)] px-3 text-[12.5px]"
+                    />
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-[11.5px] font-medium text-[var(--ink-secondary)] mb-1">
+                        Default Visual Layout
+                      </label>
+                      <select
+                        value={compLayout}
+                        onChange={(e) => setCompLayout(e.target.value)}
+                        className="h-9 w-full rounded-[8px] border border-[var(--border-strong)] bg-[var(--surface-subtle)] px-3 text-[12.5px]"
+                      >
+                        {LAYOUT_OPTIONS.map((l) => (
+                          <option key={l.id} value={l.id}>{l.name}</option>
+                        ))}
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block text-[11.5px] font-medium text-[var(--ink-secondary)] mb-1">
+                        Background Keying Mode
+                      </label>
+                      <select
+                        value={compMatting}
+                        onChange={(e) => setCompMatting(e.target.value)}
+                        className="h-9 w-full rounded-[8px] border border-[var(--border-strong)] bg-[var(--surface-subtle)] px-3 text-[12.5px]"
+                      >
+                        <option value="rvm">AI Virtual Green Screen (No backdrop needed)</option>
+                        <option value="chromakey">Physical Green Screen (Chroma Key)</option>
+                      </select>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="pt-2 flex flex-wrap justify-end gap-2">
+                  <button
+                    type="button"
+                    disabled={!!busyMap.edited_vid}
+                    onClick={mineFromEditedVideo}
+                    title="Run WhisperX + AI Shorts Producer on a finished edited DaVinci Resolve MP4 to mine 3-5 Shorts"
+                    className="flex items-center gap-1.5 rounded-[8px] border border-amber-500/40 bg-amber-500/10 px-3.5 py-2 text-[12.5px] font-medium text-amber-400 hover:bg-amber-500/15 disabled:opacity-45 cursor-pointer"
+                  >
+                    {busyMap.edited_vid ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Wand2 className="h-3.5 w-3.5" />}
+                    <span>{busyMap.edited_vid || 'Mine Shorts from Finished MP4'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={!!busyMap.companion}
+                    onClick={createCompanionJob}
+                    className="flex items-center gap-2 rounded-[8px] bg-[var(--cta-bg)] px-4 py-2 text-[13px] font-medium text-[var(--cta-ink)] hover:bg-[var(--cta-hover)] disabled:opacity-45 cursor-pointer"
+                  >
+                    {busyMap.companion ? <Loader2 className="h-4 w-4 animate-spin" /> : <Plus className="h-4 w-4" />}
+                    <span>Import 50s Companion Short</span>
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+      ) : (
+        /* ==================== VIEW B: SHORTS STUDIO WORKBENCH ==================== */
+        <div className="grid flex-1 min-h-0 grid-cols-[248px_316px_1fr] overflow-hidden">
+          {/* LEFT RAIL: Shorts Queue */}
+          <aside className="flex min-h-0 flex-col border-r border-[var(--border)] bg-[var(--surface-subtle)]">
+            <div className="flex items-center justify-between gap-2 border-b border-[var(--border)] px-3 py-2.5">
+              <div className="flex gap-1 text-[11px]">
+                {[
+                  { id: 'all', lbl: 'All' },
+                  { id: 'clip', lbl: 'Live' },
+                  { id: 'roughcut', lbl: 'Long' },
+                  { id: 'companion', lbl: 'Native' },
+                ].map((f) => (
+                  <button
+                    key={f.id}
+                    type="button"
+                    onClick={() => setSourceFilter(f.id)}
+                    className={cn(
+                      'rounded-[5px] px-2 py-0.5 cursor-pointer transition-colors',
+                      sourceFilter === f.id
+                        ? 'bg-[var(--surface-active)] text-[var(--ink)] font-medium'
+                        : 'text-[var(--ink-muted)] hover:text-[var(--ink)]'
+                    )}
+                  >
+                    {f.lbl}
+                  </button>
+                ))}
+              </div>
+              <button
+                type="button"
+                onClick={() => onSubViewChange && onSubViewChange('library')}
+                title="Add Short from Clips Library, Rough Cut, or Companion recording"
+                className="flex h-6 w-6 items-center justify-center rounded-[5px] border border-[var(--border-strong)] bg-[var(--surface)] text-[var(--ink-secondary)] hover:text-[var(--ink)] cursor-pointer"
+              >
+                <Plus className="h-3.5 w-3.5" />
+              </button>
+            </div>
+
+            <div className="flex-1 overflow-y-auto p-2 space-y-1.5">
+              {filteredJobs.length === 0 ? (
+                <div className="rounded-[10px] border border-dashed border-[var(--border-strong)] p-4 text-center">
+                  <p className="text-[12px] text-[var(--ink-secondary)]">No Shorts in queue yet.</p>
+                  <button
+                    type="button"
+                    onClick={() => onSubViewChange && onSubViewChange('library')}
+                    className="mt-2.5 inline-flex items-center gap-1 rounded-[7px] bg-[var(--cta-bg)] px-3 py-1.5 text-[11.5px] font-medium text-[var(--cta-ink)] cursor-pointer"
+                  >
+                    <Library className="h-3 w-3" />
+                    <span>Open Clips Library</span>
+                  </button>
+                </div>
+              ) : (
+                filteredJobs.map((j) => {
+                  const active = j.id === selectedId
+                  return (
+                    <button
+                      key={j.id}
+                      type="button"
+                      onClick={() => setSelectedId(j.id)}
+                      className={cn(
+                        'w-full rounded-[9px] border p-2.5 text-left cursor-pointer transition-colors',
+                        active
+                          ? 'bg-[var(--surface)] border-[var(--border-strong)] shadow-2xs'
+                          : 'bg-transparent border-transparent hover:bg-[var(--surface-hover)]'
+                      )}
+                    >
+                      <div className="flex items-center justify-between gap-1.5">
+                        <span className="font-mono-ui text-[10.5px] font-semibold text-amber-400">
+                          {j.ticker || j.source_kind.toUpperCase()}
+                        </span>
+                        <span
+                          className={cn(
+                            'rounded-full px-1.5 py-0.5 text-[9.5px] font-medium uppercase',
+                            j.status === 'ready'
+                              ? 'bg-emerald-500/15 text-emerald-400'
+                              : j.status === 'rendering'
+                              ? 'bg-amber-500/15 text-amber-400'
+                              : j.status === 'error'
+                              ? 'bg-red-500/15 text-red-400'
+                              : 'bg-[var(--surface-hover)] text-[var(--ink-muted)]'
+                          )}
+                        >
+                          {j.status === 'rendering' ? `${Math.round(j.progress || 0)}%` : j.status}
+                        </span>
+                      </div>
+                      <div className="mt-1 text-[12.5px] font-medium text-[var(--ink)] line-clamp-2 leading-snug">
+                        {j.title || 'Untitled Short'}
+                      </div>
+                      <div className="mt-1.5 flex items-center justify-between text-[10px] text-[var(--ink-muted)]">
+                        <span className="truncate">{LAYOUT_OPTIONS.find((l) => l.id === j.layout)?.name || j.layout}</span>
+                        <span className="flex items-center gap-1 font-mono-ui shrink-0">
+                          <span className={j.posted_yt ? 'text-emerald-400 font-semibold' : 'opacity-40'}>YT</span>
+                          <span className={j.posted_ig ? 'text-emerald-400 font-semibold' : 'opacity-40'}>IG</span>
+                          <span className={j.posted_tt ? 'text-emerald-400 font-semibold' : 'opacity-40'}>TT</span>
+                        </span>
+                      </div>
+                    </button>
+                  )
+                })
+              )}
+            </div>
+          </aside>
+
+          {/* CENTER STAGE: 9:16 Vertical Preview + Render Controls */}
+          <section className="flex min-h-0 flex-col items-center justify-between border-r border-[var(--border)] bg-[var(--bg)] p-4 overflow-y-auto">
+            {!selectedJob ? (
+              <div className="my-auto text-center text-[12.5px] text-[var(--ink-muted)] px-4">
+                Select a Short from the queue or convert a Livestream Clip in <strong>Clips Library</strong>.
+              </div>
+            ) : (
+              <>
+                {/* Preview Mode Pills — all clickable (Cover pills auto-generate in 0.4s on first click!) */}
+                <div className="flex w-full items-center justify-center gap-1 text-[11px] mb-2">
+                  {[
+                    { id: 'video', label: selectedJob.output_mp4_path && selectedJob.status === 'ready' ? '9:16 Ready' : 'Live Video' },
+                    { id: 'cover916', label: 'Cover 9:16' },
+                    { id: 'cover45', label: 'IG 4:5' },
+                    { id: 'coverGuide', label: 'Safe Zone' },
+                  ].map((m) => (
+                    <button
+                      key={m.id}
+                      type="button"
+                      disabled={!!busyMap.cover && m.id !== 'video'}
+                      onClick={() => switchPreviewMode(m.id)}
+                      className={cn(
+                        'rounded-[6px] px-2 py-1 cursor-pointer transition-colors disabled:opacity-50',
+                        previewMode === m.id
+                          ? 'bg-[var(--surface-active)] text-[var(--ink)] font-medium border border-[var(--border-strong)]'
+                          : 'text-[var(--ink-secondary)] hover:text-[var(--ink)] hover:bg-[var(--surface-hover)]'
+                      )}
+                    >
+                      {m.label}
+                    </button>
+                  ))}
+                </div>
+
+                {/* Phone Frame Preview — ALWAYS playable video (final 9:16 MP4 once ready, instant live source preview before!) */}
+                <div className="relative w-full max-w-[264px] aspect-[9/16] overflow-hidden rounded-[18px] border border-[var(--border-strong)] bg-[#050b2f] shadow-lg flex items-center justify-center">
+                  {previewMode === 'video' ? (
+                    selectedJob.output_mp4_path && selectedJob.status === 'ready' ? (
+                      <video
+                        key={`final-${selectedJob.id}-${selectedJob.updated_at}`}
+                        src={`/api/shorts/jobs/${selectedJob.id}/video`}
+                        controls
+                        playsInline
+                        className="h-full w-full object-cover"
+                      />
+                    ) : (
+                      <div className="relative h-full w-full bg-[#050b2f]">
+                        {selectedJob.spec?.source_video ? (
+                          <video
+                            ref={previewVideoRef}
+                            key={`src-${selectedJob.id}`}
+                            src={`/api/shorts/jobs/${selectedJob.id}/source-video`}
+                            controls
+                            playsInline
+                            onLoadedMetadata={(e) => {
+                              const firstStart = Number(selectedJob.spec?.segments?.[0]?.start || 0)
+                              if (firstStart > 0 && Math.abs(e.currentTarget.currentTime - firstStart) > 1) {
+                                try {
+                                  e.currentTarget.currentTime = firstStart
+                                } catch {}
+                              }
+                            }}
+                            className="h-full w-full object-cover"
+                          />
+                        ) : null}
+
+                        {/* Live non-blocking overlay preview of Banner + Layout + Captions */}
+                        <div className="pointer-events-none absolute inset-x-0 top-0 p-3 bg-gradient-to-b from-black/75 via-black/30 to-transparent">
+                          <div className="rounded-[8px] border border-amber-400/40 bg-[#040924]/85 px-2.5 py-1.5 text-left backdrop-blur-xs">
+                            <div className="flex items-center justify-between gap-1">
+                              <div className="flex items-center gap-1 min-w-0">
+                                {selectedJob.ticker && (
+                                  <span className="rounded bg-amber-400 px-1 py-0.5 font-mono-ui text-[9px] font-bold text-[#050b2f]">
+                                    ${selectedJob.ticker}
+                                  </span>
+                                )}
+                                <span className="text-[9px] font-semibold uppercase tracking-wider text-slate-300 truncate">
+                                  {selectedJob.spec?.banner?.kicker || 'CONTEXT BANNER'}
+                                </span>
+                              </div>
+                              <span className="rounded bg-white/10 px-1.5 py-0.5 text-[8.5px] font-medium text-amber-300 shrink-0">
+                                {selectedJob.status === 'rendering' ? `${Math.round(selectedJob.progress || 0)}%` : 'DRAFT'}
+                              </span>
+                            </div>
+                            <div className="mt-0.5 text-[11px] font-bold text-white leading-tight line-clamp-2">
+                              {selectedJob.spec?.banner?.headline || selectedJob.title}
+                            </div>
+                          </div>
+                        </div>
+
+                        {selectedJob.spec?.caption_style !== 'off' && (
+                          <div className="pointer-events-none absolute inset-x-3 bottom-14 text-center">
+                            <span className="inline-block rounded bg-amber-400/95 px-2 py-0.5 text-[10px] font-extrabold text-[#050b2f] uppercase tracking-tight shadow">
+                              {LAYOUT_OPTIONS.find((l) => l.id === selectedJob.layout)?.name || selectedJob.layout}
+                            </span>
+                          </div>
+                        )}
+                      </div>
+                    )
+                  ) : (
+                    <img
+                      src={`/api/shorts/jobs/${selectedJob.id}/cover-image?variant=${
+                        previewMode === 'cover45' ? 'ig45' : previewMode === 'coverGuide' ? 'guide' : '916'
+                      }&v=${coverNonce}`}
+                      alt="Vertical Short Cover"
+                      className={cn(
+                        'w-full',
+                        previewMode === 'cover45' ? 'h-auto object-contain' : 'h-full object-cover'
+                      )}
+                    />
+                  )}
+                </div>
+
+                {dirtyMap[selectedJob.id] && selectedJob.status === 'ready' && (
+                  <div className="mt-2 w-full rounded-[6px] border border-amber-500/35 bg-amber-500/10 px-2.5 py-1 text-center text-[10.5px] text-amber-300">
+                    Settings edited — click Re-Render below to update MP4
+                  </div>
+                )}
+
+                {/* Progress / Error banner */}
+                {selectedJob.status === 'rendering' && (
+                  <div className="mt-3 w-full space-y-1">
+                    <div className="flex justify-between text-[11px] text-amber-400">
+                      <span className="truncate">{selectedJob.status_message || 'Rendering…'}</span>
+                      <span className="font-mono-ui">{Math.round(selectedJob.progress || 0)}%</span>
+                    </div>
+                    <div className="h-1.5 w-full overflow-hidden rounded-full bg-[var(--surface-hover)]">
+                      <div
+                        className="h-full bg-amber-400 transition-all duration-300"
+                        style={{ width: `${Math.max(4, selectedJob.progress || 0)}%` }}
+                      />
+                    </div>
+                  </div>
+                )}
+                {selectedJob.status === 'error' && selectedJob.error_text && (
+                  <div className="mt-2 w-full rounded-[7px] border border-red-500/30 bg-red-500/10 p-2 text-[11px] text-red-400 break-words">
+                    {selectedJob.error_text}
+                  </div>
+                )}
+
+                {/* Primary Render & Export Actions */}
+                <div className="mt-3 w-full space-y-2">
+                  <button
+                    type="button"
+                    disabled={selectedJob.status === 'rendering'}
+                    onClick={startRender}
+                    className="flex w-full items-center justify-center gap-2 rounded-[8px] bg-[var(--cta-bg)] px-3 py-2 text-[12.5px] font-medium text-[var(--cta-ink)] hover:bg-[var(--cta-hover)] disabled:opacity-45 cursor-pointer"
+                  >
+                    {selectedJob.status === 'rendering' ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <Video className="h-3.5 w-3.5" />
+                    )}
+                    <span>{selectedJob.output_mp4_path ? 'Re-Render 9:16 MP4' : 'Render 9:16 MP4 ($0)'}</span>
+                  </button>
+
+                  <div className="grid grid-cols-2 gap-1.5">
+                    <button
+                      type="button"
+                      onClick={exportResolveXml}
+                      className="flex items-center justify-center gap-1 rounded-[7px] border border-[var(--border-strong)] bg-[var(--surface)] px-2 py-1.5 text-[11.5px] text-[var(--ink-secondary)] hover:text-[var(--ink)] cursor-pointer"
+                    >
+                      <Layers className="h-3 w-3" />
+                      <span>Resolve 9:16 XML</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={revealOutput}
+                      className="flex items-center justify-center gap-1 rounded-[7px] border border-[var(--border-strong)] bg-[var(--surface)] px-2 py-1.5 text-[11.5px] text-[var(--ink-secondary)] hover:text-[var(--ink)] cursor-pointer"
+                    >
+                      <FolderOpen className="h-3 w-3" />
+                      <span>Open Folder</span>
+                    </button>
+                  </div>
+
+                  {/* Posted Cross-Platform Checklist */}
+                  <div className="flex items-center justify-between rounded-[8px] border border-[var(--border)] bg-[var(--surface)] px-2.5 py-2 text-[11px]">
+                    <span className="text-[var(--ink-muted)] font-medium">Posted:</span>
+                    <div className="flex items-center gap-2.5">
+                      {[
+                        { key: 'posted_yt', label: 'YT' },
+                        { key: 'posted_ig', label: 'IG' },
+                        { key: 'posted_tt', label: 'TT' },
+                      ].map((pl) => (
+                        <label key={pl.key} className="flex items-center gap-1 cursor-pointer select-none">
+                          <input
+                            type="checkbox"
+                            checked={!!selectedJob[pl.key]}
+                            onChange={(e) => patchSelected({ [pl.key]: e.target.checked ? 1 : 0 }, true)}
+                            className="accent-emerald-500 cursor-pointer"
+                          />
+                          <span className={selectedJob[pl.key] ? 'text-emerald-400 font-semibold' : 'text-[var(--ink-secondary)]'}>
+                            {pl.label}
+                          </span>
+                        </label>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+              </>
+            )}
+          </section>
+
+          {/* RIGHT WORKBENCH: Design & Beats | 3-Platform Pack | 9:16 Cover Studio */}
+          <main className="flex min-h-0 flex-col overflow-hidden bg-[var(--bg)]">
+            {!selectedJob ? (
+              <div className="m-auto text-center p-8 max-w-md space-y-2">
+                <Smartphone className="mx-auto h-9 w-9 text-[var(--ink-muted)]" />
+                <h2 className="text-[15px] font-semibold">Start a Vertical Short</h2>
+                <p className="text-[12.5px] text-[var(--ink-secondary)]">
+                  Head to <strong>Clips Library</strong> to convert any 5-minute Livestream Clip, mine 3–5 Shorts from a Studio Rough Cut, or import a freshly recorded 50s Companion Short.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => onSubViewChange && onSubViewChange('library')}
+                  className="mt-2 inline-flex items-center gap-1.5 rounded-[8px] bg-[var(--cta-bg)] px-4 py-2 text-[12.5px] font-medium text-[var(--cta-ink)] cursor-pointer"
+                >
+                  <Library className="h-3.5 w-3.5" />
+                  <span>Go to Clips Library →</span>
+                </button>
+              </div>
+            ) : (
+              <>
+                {/* Workbench Tabs */}
+                <div className="flex items-center justify-between border-b border-[var(--border)] bg-[var(--surface)] px-5 py-2">
+                  <div className="flex items-center gap-1.5">
+                    {[
+                      { id: 'design', label: 'Design, Beats & Video Inserts', icon: Layers },
+                      { id: 'packaging', label: '3-Platform Pack (YT · IG · TT)', icon: Sparkles },
+                      { id: 'cover', label: '9:16 Cover Studio (IG 4:5)', icon: ImageIcon },
+                    ].map((t) => {
+                      const Icon = t.icon
+                      return (
+                        <button
+                          key={t.id}
+                          type="button"
+                          onClick={() => setRightTab(t.id)}
+                          className={cn(
+                            'flex items-center gap-1.5 rounded-[7px] px-3 py-1.5 text-[12px] cursor-pointer transition-colors',
+                            rightTab === t.id
+                              ? 'bg-[var(--surface-active)] text-[var(--ink)] font-medium'
+                              : 'text-[var(--ink-secondary)] hover:text-[var(--ink)] hover:bg-[var(--surface-hover)]'
+                          )}
+                        >
+                          <Icon className="h-3.5 w-3.5" />
+                          <span>{t.label}</span>
+                        </button>
+                      )
+                    })}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={deleteSelected}
+                    title="Delete this Short job"
+                    className="flex h-7 w-7 items-center justify-center rounded-[6px] text-[var(--ink-muted)] hover:bg-red-500/10 hover:text-red-400 cursor-pointer"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+
+                {/* Tab Content */}
+                <div className="flex-1 overflow-y-auto p-5 space-y-5">
+                  {/* ===== TAB 1: DESIGN, BEATS & VIDEO INSERTS ===== */}
+                  {rightTab === 'design' && (
+                    <>
+                      {/* AI Shorts Producer & YT/IG Algorithm Scorecard */}
+                      <div className="surface-card rounded-[11px] p-4 space-y-3 border border-amber-500/20">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div>
+                            <div className="flex items-center gap-2">
+                              <h3 className="text-[13px] font-semibold flex items-center gap-1.5">
+                                <Wand2 className="h-3.5 w-3.5 text-amber-400" />
+                                <span>AI Shorts Producer &amp; Visual Director</span>
+                              </h3>
+                              {selectedJob.spec?.producer_brief?.overall_score != null && (
+                                <span
+                                  className={cn(
+                                    'font-mono-ui rounded-full px-2 py-0.5 text-[10.5px] font-semibold',
+                                    selectedJob.spec.producer_brief.overall_score >= 82
+                                      ? 'bg-emerald-500/15 text-emerald-400'
+                                      : 'bg-amber-500/15 text-amber-400'
+                                  )}
+                                >
+                                  YT/IG Score {selectedJob.spec.producer_brief.overall_score}/100
+                                </span>
+                              )}
+                              {selectedJob.spec?.producer_brief?.outtakes_guarded && (
+                                <span className="rounded-full bg-emerald-500/10 px-2 py-0.5 text-[10px] text-emerald-400">
+                                  ✓ Outtakes Stripped
+                                </span>
+                              )}
+                            </div>
+                            <p className="text-[11px] text-[var(--ink-muted)] mt-0.5">
+                              Tightens fillers/pauses, picks optimal layout &amp; anchors dynamic graphics every 3.5–6.5s to your spoken words.
+                            </p>
+                          </div>
+                          <button
+                            type="button"
+                            disabled={!!busyMap[`dir:${selectedJob.id}`]}
+                            onClick={runAiProducer}
+                            className="flex items-center gap-1.5 rounded-[7px] bg-[var(--cta-bg)] px-3 py-1.5 text-[12px] font-medium text-[var(--cta-ink)] hover:bg-[var(--cta-hover)] disabled:opacity-45 cursor-pointer shrink-0"
+                          >
+                            {busyMap[`dir:${selectedJob.id}`] ? (
+                              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                            ) : (
+                              <Sparkles className="h-3.5 w-3.5" />
+                            )}
+                            <span>
+                              {busyMap[`dir:${selectedJob.id}`] ||
+                                (selectedJob.spec?.producer_brief ? 'Re-Direct ($0)' : 'Run AI Producer ($0)')}
+                            </span>
+                          </button>
+                        </div>
+
+                        {selectedJob.spec?.producer_brief && (
+                          <div className="space-y-2.5 pt-1 border-t border-[var(--border)]">
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[11.5px]">
+                              <div className="rounded-[7px] bg-[var(--surface-subtle)] p-2.5">
+                                <div className="text-[10px] font-semibold uppercase tracking-wide text-[var(--ink-muted)]">
+                                  Single Core Thesis
+                                </div>
+                                <div className="mt-0.5 text-[var(--ink)]">
+                                  {selectedJob.spec.producer_brief.core_thesis}
+                                </div>
+                              </div>
+                              <div className="rounded-[7px] bg-[var(--surface-subtle)] p-2.5">
+                                <div className="flex items-center justify-between gap-1">
+                                  <span className="text-[10px] font-semibold uppercase tracking-wide text-[var(--ink-muted)]">
+                                    Recommended Format
+                                  </span>
+                                  <span className="text-[10.5px] font-semibold text-amber-400">
+                                    {LAYOUT_OPTIONS.find((l) => l.id === selectedJob.spec.producer_brief.recommended_layout)?.name ||
+                                      selectedJob.spec.producer_brief.recommended_layout}
+                                  </span>
+                                </div>
+                                <div className="mt-0.5 text-[var(--ink-secondary)]">
+                                  {selectedJob.spec.producer_brief.layout_rationale}
+                                </div>
+                                {selectedJob.layout !== selectedJob.spec.producer_brief.recommended_layout && (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      updateSpecField(
+                                        { layout: selectedJob.spec.producer_brief.recommended_layout },
+                                        { layout: selectedJob.spec.producer_brief.recommended_layout }
+                                      )
+                                    }
+                                    className="mt-1.5 rounded bg-amber-500/15 px-2 py-0.5 text-[10.5px] font-medium text-amber-400 hover:bg-amber-500/25 cursor-pointer"
+                                  >
+                                    Apply Recommended Format
+                                  </button>
+                                )}
+                              </div>
+                            </div>
+
+                            {selectedJob.spec.producer_brief.algorithm_scores && (
+                              <div className="grid grid-cols-5 gap-1.5 text-center">
+                                {[
+                                  { k: 'swipe_hook', lbl: '0–1s Hook' },
+                                  { k: 'pacing_tightness', lbl: 'Tightness' },
+                                  { k: 'single_idea_payoff', lbl: 'Payoff' },
+                                  { k: 'share_save_value', lbl: 'Share/Save' },
+                                  { k: 'loop_discovery', lbl: 'Loop/SEO' },
+                                ].map((s) => {
+                                  const v = selectedJob.spec.producer_brief.algorithm_scores[s.k] ?? 0
+                                  return (
+                                    <div key={s.k} className="rounded-[6px] bg-[var(--surface-subtle)] px-1.5 py-1.5">
+                                      <div className="font-mono-ui text-[12px] font-bold text-[var(--ink)]">{v}</div>
+                                      <div className="text-[9.5px] text-[var(--ink-muted)] truncate">{s.lbl}</div>
+                                    </div>
+                                  )
+                                })}
+                              </div>
+                            )}
+
+                            {selectedJob.spec.producer_brief.loop_note && (
+                              <div className="text-[11px] text-[var(--ink-secondary)]">
+                                <strong className="text-[var(--ink)]">Loop &amp; Pacing Tip:</strong>{' '}
+                                {selectedJob.spec.producer_brief.loop_note}
+                              </div>
+                            )}
+                          </div>
+                        )}
+                      </div>
+
+                      {/* Identity & Core Controls */}
+                      <div className="surface-card rounded-[11px] p-4 space-y-3">
+                        <div className="grid grid-cols-[1fr_110px] gap-3">
+                          <div>
+                            <label className="block text-[11px] font-medium text-[var(--ink-muted)] mb-1">Short Working Title</label>
+                            <input
+                              value={selectedJob.title || ''}
+                              onChange={(e) => {
+                                const val = e.target.value
+                                setJobs((prev) => prev.map((j) => (j.id === selectedJob.id ? { ...j, title: val } : j)))
+                              }}
+                              onBlur={() => patchSelected({ title: selectedJob.title }, true)}
+                              className="h-8 w-full rounded-[7px] border border-[var(--border-strong)] bg-[var(--surface-subtle)] px-2.5 text-[12.5px]"
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-[11px] font-medium text-[var(--ink-muted)] mb-1">Ticker</label>
+                            <input
+                              value={selectedJob.ticker || ''}
+                              onChange={(e) => {
+                                const val = e.target.value.toUpperCase()
+                                setJobs((prev) => prev.map((j) => (j.id === selectedJob.id ? { ...j, ticker: val } : j)))
+                              }}
+                              onBlur={() => patchSelected({ ticker: selectedJob.ticker }, true)}
+                              className="h-8 w-full rounded-[7px] border border-[var(--border-strong)] bg-[var(--surface-subtle)] px-2.5 text-[12.5px] font-mono-ui"
+                            />
+                          </div>
+                        </div>
+
+                        {/* 5 Visual Layout Switcher */}
+                        <div>
+                          <label className="block text-[11px] font-medium text-[var(--ink-muted)] mb-1.5">
+                            Vertical Visual Template
+                          </label>
+                          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
+                            {LAYOUT_OPTIONS.map((opt) => {
+                              const active = selectedJob.layout === opt.id
+                              return (
+                                <button
+                                  key={opt.id}
+                                  type="button"
+                                  onClick={() => updateSpecField({ layout: opt.id }, { layout: opt.id })}
+                                  className={cn(
+                                    'rounded-[8px] border p-2.5 text-left cursor-pointer transition-colors',
+                                    active
+                                      ? 'border-amber-400/70 bg-amber-500/10'
+                                      : 'border-[var(--border)] bg-[var(--surface-subtle)] hover:border-[var(--border-strong)]'
+                                  )}
+                                >
+                                  <div className="text-[12px] font-medium text-[var(--ink)]">{opt.name}</div>
+                                  <div className="mt-0.5 text-[10.5px] text-[var(--ink-muted)] leading-snug">{opt.desc}</div>
+                                </button>
+                              )
+                            })}
+                          </div>
+                        </div>
+
+                        {/* Matting, Captions & Audio Toggles */}
+                        <div className="flex flex-wrap items-center gap-3 pt-1">
+                          {selectedJob.layout === 'presenter_cutout' && (
+                            <div className="flex items-center gap-1.5 text-[11.5px]">
+                              <span className="text-[var(--ink-muted)]">Keying:</span>
+                              <select
+                                value={selectedJob.matting_mode || 'rvm'}
+                                onChange={(e) =>
+                                  updateSpecField({ matting_mode: e.target.value }, { matting_mode: e.target.value })
+                                }
+                                className="h-7 rounded-[6px] border border-[var(--border-strong)] bg-[var(--surface-subtle)] px-2 text-[11.5px]"
+                              >
+                                <option value="rvm">AI Virtual Green Screen (RVM)</option>
+                                <option value="chromakey">Physical Chroma Key</option>
+                              </select>
+                            </div>
+                          )}
+
+                          <div className="flex items-center gap-1.5 text-[11.5px]">
+                            <span className="text-[var(--ink-muted)]">Captions:</span>
+                            <select
+                              value={selectedJob.spec?.caption_style || 'gold_box'}
+                              onChange={(e) => updateSpecField({ caption_style: e.target.value })}
+                              className="h-7 rounded-[6px] border border-[var(--border-strong)] bg-[var(--surface-subtle)] px-2 text-[11.5px]"
+                            >
+                              <option value="gold_box">Royal Gold Highlight (WhisperX)</option>
+                              <option value="bold_white">Bold White Kinetic</option>
+                              <option value="off">Off (Clean Video)</option>
+                            </select>
+                          </div>
+
+                          <label className="flex items-center gap-1.5 text-[11.5px] cursor-pointer select-none">
+                            <input
+                              type="checkbox"
+                              checked={!!selectedJob.spec?.clean_voice}
+                              onChange={(e) => updateSpecField({ clean_voice: e.target.checked })}
+                              className="accent-sky-400 cursor-pointer"
+                            />
+                            <span className="text-[var(--ink-secondary)]">DeepFilterNet3 Studio Voice Polish</span>
+                          </label>
+                        </div>
+                      </div>
+
+                      {/* Top Context Banner (Solves Missing Context in 0-3s) */}
+                      <div className="surface-card rounded-[11px] p-4 space-y-2.5">
+                        <div className="flex items-center justify-between">
+                          <h3 className="text-[12.5px] font-semibold">0–3s Top Context Banner</h3>
+                          <span className="text-[11px] text-[var(--ink-muted)]">Instant topic &amp; stakes framing</span>
+                        </div>
+                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                          <input
+                            value={selectedJob.spec?.banner?.kicker || ''}
+                            onChange={(e) =>
+                              updateSpecField(
+                                { banner: { ...(selectedJob.spec?.banner || {}), kicker: e.target.value } },
+                                {},
+                                450
+                              )
+                            }
+                            placeholder="Kicker (e.g. Q3 EARNINGS)"
+                            className="h-8 rounded-[7px] border border-[var(--border-strong)] bg-[var(--surface-subtle)] px-2.5 text-[12px]"
+                          />
+                          <input
+                            value={selectedJob.spec?.banner?.headline || ''}
+                            onChange={(e) =>
+                              updateSpecField(
+                                { banner: { ...(selectedJob.spec?.banner || {}), headline: e.target.value } },
+                                {},
+                                450
+                              )
+                            }
+                            placeholder="Punchy 3–6 word banner headline"
+                            className="h-8 sm:col-span-2 rounded-[7px] border border-[var(--border-strong)] bg-[var(--surface-subtle)] px-2.5 text-[12px]"
+                          />
+                        </div>
+                      </div>
+
+                      {/* Mined Spoken Script, Redline Tightener & Click-to-Seek Clip Segments */}
+                      {((selectedJob.spec?.segments || []).length > 0 || (selectedJob.spec?.words || []).length > 0) && (
+                        <div className="surface-card rounded-[11px] p-4 space-y-2.5">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <h3 className="text-[12.5px] font-semibold">Spoken Script &amp; Tightener</h3>
+                              {selectedJob.spec?.redline && (
+                                <span className="font-mono-ui rounded bg-emerald-500/15 px-1.5 py-0.5 text-[10.5px] text-emerald-400">
+                                  {selectedJob.spec.tightened_mode
+                                    ? `${selectedJob.spec.redline.tight_dur_sec}s (-${selectedJob.spec.redline.saved_sec}s · ${selectedJob.spec.redline.fillers_removed} fillers · ${selectedJob.spec.redline.pauses_trimmed} pauses)`
+                                    : `Uncut (${selectedJob.spec.redline.raw_dur_sec}s)`}
+                                </span>
+                              )}
+                            </div>
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              {selectedJob.spec?.original_segments && (
+                                <button
+                                  type="button"
+                                  onClick={() => toggleTightenMode(!selectedJob.spec?.tightened_mode)}
+                                  className="rounded-[5px] border border-amber-500/35 bg-amber-500/10 px-2 py-0.5 text-[10.5px] font-medium text-amber-400 hover:bg-amber-500/20 cursor-pointer"
+                                >
+                                  {selectedJob.spec?.tightened_mode ? 'Switch to Uncut' : 'Apply Tightened Cut'}
+                                </button>
+                              )}
+                              {(selectedJob.spec?.segments || []).slice(0, 6).map((seg, i) => (
+                                <button
+                                  key={i}
+                                  type="button"
+                                  onClick={() => {
+                                    setPreviewMode('video')
+                                    if (previewVideoRef.current) {
+                                      try {
+                                        previewVideoRef.current.currentTime = Number(seg.start || 0)
+                                        previewVideoRef.current.play()
+                                      } catch {}
+                                    }
+                                  }}
+                                  title="Click to jump live preview to this clip segment"
+                                  className="font-mono-ui rounded-[5px] border border-[var(--border-strong)] bg-[var(--surface-subtle)] px-2 py-0.5 text-[10.5px] text-[var(--ink-secondary)] hover:text-[var(--ink)] hover:border-amber-400/50 cursor-pointer"
+                                >
+                                  {fmtDur(seg.start)}–{fmtDur(seg.end)}
+                                </button>
+                              ))}
+                            </div>
+                          </div>
+                          {selectedJob.spec?.tightened_mode && (selectedJob.spec?.redline?.tokens || []).length > 0 ? (
+                            <p className="max-h-28 overflow-y-auto rounded-[7px] bg-[var(--surface-subtle)] p-2.5 text-[11.5px] leading-relaxed">
+                              {selectedJob.spec.redline.tokens.map((tk, idx) =>
+                                tk.kept ? (
+                                  <span key={idx} className="text-[var(--ink-secondary)]">{tk.word} </span>
+                                ) : (
+                                  <span
+                                    key={idx}
+                                    title={`Trimmed (${tk.reason || 'filler'})`}
+                                    className="line-through text-red-400/75 bg-red-500/10 rounded px-0.5 mr-0.5"
+                                  >
+                                    {tk.word}
+                                  </span>
+                                )
+                              )}
+                            </p>
+                          ) : (selectedJob.spec?.words || []).length > 0 ? (
+                            <p className="max-h-24 overflow-y-auto rounded-[7px] bg-[var(--surface-subtle)] p-2.5 text-[11.5px] leading-relaxed text-[var(--ink-secondary)]">
+                              {(selectedJob.spec?.words || []).map((w) => w.word).join(' ')}
+                            </p>
+                          ) : null}
+                        </div>
+                      )}
+
+                      {/* Timed Visual Beats & External Video Inserts */}
+                      <div className="surface-card rounded-[11px] p-4 space-y-3">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div>
+                            <h3 className="text-[12.5px] font-semibold">Visual Beats &amp; External Video Inserts</h3>
+                            <p className="text-[11px] text-[var(--ink-muted)]">
+                              Stack 9:16 Remotion stock charts/stats or drop external CEO/news video clips into your Short.
+                            </p>
+                          </div>
+                          <div className="flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => addBeat('motion')}
+                              className="flex items-center gap-1 rounded-[6px] border border-[var(--border-strong)] bg-[var(--surface-subtle)] px-2.5 py-1 text-[11.5px] hover:text-[var(--ink)] cursor-pointer"
+                            >
+                              <Plus className="h-3 w-3" />
+                              <span>Motion Graphic</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => addBeat('video')}
+                              className="flex items-center gap-1 rounded-[6px] border border-amber-500/35 bg-amber-500/10 px-2.5 py-1 text-[11.5px] text-amber-400 hover:bg-amber-500/15 cursor-pointer"
+                            >
+                              <Film className="h-3 w-3" />
+                              <span>+ Video Insert</span>
+                            </button>
+                          </div>
+                        </div>
+
+                        {(selectedJob.spec?.beats || []).length === 0 ? (
+                          <div className="rounded-[8px] border border-dashed border-[var(--border-strong)] p-4 text-center text-[11.5px] text-[var(--ink-muted)]">
+                            No visual beats yet — add a 9:16 Motion Graphic or External Video Insert above.
+                          </div>
+                        ) : (
+                          <div className="space-y-2.5">
+                            {(selectedJob.spec?.beats || []).map((b, idx) => (
+                              <div
+                                key={b.id || idx}
+                                className="rounded-[8px] border border-[var(--border)] bg-[var(--surface-subtle)] p-3 space-y-2"
+                              >
+                                <div className="flex flex-wrap items-center justify-between gap-2">
+                                  <div className="flex items-center gap-2">
+                                    <span
+                                      className={cn(
+                                        'rounded px-1.5 py-0.5 text-[10px] font-semibold uppercase',
+                                        b.kind === 'video'
+                                          ? 'bg-amber-500/15 text-amber-400'
+                                          : 'bg-blue-500/15 text-blue-400'
+                                      )}
+                                    >
+                                      {b.kind === 'video' ? 'Video Insert' : '9:16 Graphic'}
+                                    </span>
+                                    <div className="flex items-center gap-1 font-mono-ui text-[11px]">
+                                      <input
+                                        type="number"
+                                        step="0.5"
+                                        value={b.start ?? 0}
+                                        onChange={(e) => updateBeat(idx, { start: parseFloat(e.target.value) || 0 })}
+                                        className="w-14 rounded border border-[var(--border-strong)] bg-[var(--surface)] px-1.5 py-0.5 text-center"
+                                      />
+                                      <span className="text-[var(--ink-muted)]">to</span>
+                                      <input
+                                        type="number"
+                                        step="0.5"
+                                        value={b.end ?? 5}
+                                        onChange={(e) => updateBeat(idx, { end: parseFloat(e.target.value) || 5 })}
+                                        className="w-14 rounded border border-[var(--border-strong)] bg-[var(--surface)] px-1.5 py-0.5 text-center"
+                                      />
+                                      <span className="text-[var(--ink-muted)]">s</span>
+                                    </div>
+                                    {b.trigger_phrase && (
+                                      <span
+                                        title={b.trigger_matched ? 'Exact WhisperX 20ms spoken trigger match' : 'Estimated trigger timing'}
+                                        className={cn(
+                                          'rounded px-1.5 py-0.5 text-[10px] truncate max-w-[180px]',
+                                          b.trigger_matched
+                                            ? 'bg-emerald-500/15 text-emerald-400'
+                                            : 'bg-[var(--surface)] text-[var(--ink-muted)]'
+                                        )}
+                                      >
+                                        “{b.trigger_phrase}”
+                                      </span>
+                                    )}
+                                  </div>
+                                  <button
+                                    type="button"
+                                    onClick={() => removeBeat(idx)}
+                                    className="text-[var(--ink-muted)] hover:text-red-400 cursor-pointer"
+                                  >
+                                    <Trash2 className="h-3.5 w-3.5" />
+                                  </button>
+                                </div>
+
+                                {b.kind === 'video' ? (
+                                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                                    <input
+                                      value={b.video_path || ''}
+                                      onChange={(e) => updateBeat(idx, { video_path: e.target.value })}
+                                      placeholder="/path/to/ceo_clip_or_broll.mp4"
+                                      className="h-7 sm:col-span-2 rounded border border-[var(--border-strong)] bg-[var(--surface)] px-2 text-[11.5px]"
+                                    />
+                                    <select
+                                      value={b.audio_mode || 'broll_muted'}
+                                      onChange={(e) => updateBeat(idx, { audio_mode: e.target.value })}
+                                      className="h-7 rounded border border-[var(--border-strong)] bg-[var(--surface)] px-2 text-[11.5px]"
+                                    >
+                                      <option value="broll_muted">B-Roll (Muted)</option>
+                                      <option value="featured_clip">Featured Audio (CEO Clip)</option>
+                                      <option value="ducked">Ducked Background</option>
+                                    </select>
+                                  </div>
+                                ) : (
+                                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                                    <select
+                                      value={b.template || 'short_stat_punch'}
+                                      onChange={(e) => updateBeat(idx, { template: e.target.value })}
+                                      className="h-7 rounded border border-[var(--border-strong)] bg-[var(--surface)] px-2 text-[11.5px]"
+                                    >
+                                      {BEAT_TEMPLATES.map((bt) => (
+                                        <option key={bt.id} value={bt.id}>{bt.label}</option>
+                                      ))}
+                                    </select>
+                                    <input
+                                      value={b.props?.ticker || b.props?.value || ''}
+                                      onChange={(e) =>
+                                        updateBeat(idx, {
+                                          props: {
+                                            ...(b.props || {}),
+                                            ...(b.template === 'short_stock_trace'
+                                              ? { ticker: e.target.value.toUpperCase() }
+                                              : { value: e.target.value }),
+                                          },
+                                        })
+                                      }
+                                      placeholder={b.template === 'short_stock_trace' ? 'Ticker (e.g. SOFI)' : 'Big Metric (e.g. +40%)'}
+                                      className="h-7 rounded border border-[var(--border-strong)] bg-[var(--surface)] px-2 text-[11.5px]"
+                                    />
+                                    <input
+                                      value={b.props?.label || b.props?.headline || b.props?.quote || ''}
+                                      onChange={(e) =>
+                                        updateBeat(idx, {
+                                          props: { ...(b.props || {}), label: e.target.value, headline: e.target.value },
+                                        })
+                                      }
+                                      placeholder="Short caption / subtitle"
+                                      className="h-7 rounded border border-[var(--border-strong)] bg-[var(--surface)] px-2 text-[11.5px]"
+                                    />
+                                  </div>
+                                )}
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+
+                      {/* Optional 2s Chatterbox Voice Hook */}
+                      <div className="surface-card rounded-[11px] p-4 space-y-2">
+                        <div className="flex items-center justify-between">
+                          <h3 className="text-[12.5px] font-semibold flex items-center gap-1.5">
+                            <Mic className="h-3.5 w-3.5 text-amber-400" />
+                            <span>Optional 2s AI Voice Hook (Chatterbox Local)</span>
+                          </h3>
+                          <span className="text-[11px] text-[var(--ink-muted)]">
+                            {selectedJob.spec?.voice_hook?.wav_path ? '✓ WAV Ready' : 'Use if clip lacks a spoken intro'}
+                          </span>
+                        </div>
+                        <div className="flex gap-2">
+                          <input
+                            value={voiceHookText}
+                            onChange={(e) => setVoiceHookText(e.target.value)}
+                            placeholder="e.g. Here is the one SoFi number Wall Street completely missed."
+                            className="h-8 flex-1 rounded-[7px] border border-[var(--border-strong)] bg-[var(--surface-subtle)] px-2.5 text-[12px]"
+                          />
+                          <button
+                            type="button"
+                            disabled={!!busyMap.voiceHook}
+                            onClick={runVoiceHook}
+                            className="flex items-center gap-1.5 rounded-[7px] border border-[var(--border-strong)] bg-[var(--surface)] px-3 text-[12px] font-medium hover:bg-[var(--surface-hover)] disabled:opacity-45 cursor-pointer"
+                          >
+                            {busyMap.voiceHook ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Mic className="h-3.5 w-3.5" />}
+                            <span>Synthesize</span>
+                          </button>
+                        </div>
+                      </div>
+                    </>
+                  )}
+
+                  {/* ===== TAB 2: 3-PLATFORM PACKAGING PACK ===== */}
+                  {rightTab === 'packaging' && (
+                    <div className="space-y-4">
+                      <div className="surface-card rounded-[11px] p-4 flex flex-wrap items-center justify-between gap-3">
+                        <div className="flex-1 min-w-[200px]">
+                          <label className="block text-[11px] font-medium text-[var(--ink-muted)] mb-1">
+                            Optional Linked Full Deep-Dive YouTube URL
+                          </label>
+                          <input
+                            value={longFormUrl}
+                            onChange={(e) => setLongFormUrl(e.target.value)}
+                            placeholder="https://youtu.be/..."
+                            className="h-8 w-full rounded-[7px] border border-[var(--border-strong)] bg-[var(--surface-subtle)] px-2.5 text-[12px]"
+                          />
+                        </div>
+                        <button
+                          type="button"
+                          disabled={!!busyMap.packaging}
+                          onClick={runPackagingPack}
+                          className="mt-4 flex items-center gap-1.5 rounded-[8px] bg-[var(--cta-bg)] px-4 py-2 text-[12.5px] font-medium text-[var(--cta-ink)] hover:bg-[var(--cta-hover)] disabled:opacity-45 cursor-pointer"
+                        >
+                          {busyMap.packaging ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Sparkles className="h-3.5 w-3.5" />}
+                          <span>{selectedJob.packaging?.youtube_shorts ? 'Regenerate 3-Platform Pack' : 'Generate 3-Platform Pack'}</span>
+                        </button>
+                      </div>
+
+                      {/* Live Shorts Title Playbook Scorer */}
+                      <div className="surface-card rounded-[11px] p-4 space-y-2">
+                        <div className="flex items-center justify-between">
+                          <span className="text-[12px] font-semibold">Live Shorts Title Playbook Scorer (136-Short CSV Rules)</span>
+                          {customTitleScore && (
+                            <span
+                              className={cn(
+                                'font-mono-ui rounded px-2 py-0.5 text-[11px] font-semibold',
+                                customTitleScore.score >= 82
+                                  ? 'bg-emerald-500/15 text-emerald-400'
+                                  : customTitleScore.score >= 70
+                                  ? 'bg-amber-500/15 text-amber-400'
+                                  : 'bg-red-500/15 text-red-400'
+                              )}
+                            >
+                              {customTitleScore.score}/100 ({customTitleScore.grade}) · {customTitleScore.chars} chars
+                            </span>
+                          )}
+                        </div>
+                        <div className="flex gap-2">
+                          <input
+                            value={customTitleInput}
+                            onChange={(e) => setCustomTitleInput(e.target.value)}
+                            placeholder="Test any Shorts title against Tevis's historical playbook…"
+                            className="h-8 flex-1 rounded-[7px] border border-[var(--border-strong)] bg-[var(--surface-subtle)] px-2.5 text-[12px]"
+                          />
+                          <button
+                            type="button"
+                            onClick={scoreCustomTitle}
+                            className="rounded-[7px] border border-[var(--border-strong)] bg-[var(--surface)] px-3 text-[12px] hover:bg-[var(--surface-hover)] cursor-pointer"
+                          >
+                            Score
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => copyText(customTitleInput, 'Shorts Title')}
+                            className="rounded-[7px] border border-[var(--border-strong)] bg-[var(--surface)] px-2.5 text-[12px] hover:bg-[var(--surface-hover)] cursor-pointer"
+                          >
+                            <Copy className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                      </div>
+
+                      {selectedJob.packaging?.youtube_shorts && (
+                        <>
+                          {/* YouTube Shorts Card */}
+                          <div className="surface-card rounded-[11px] p-4 space-y-3">
+                            <div className="flex items-center justify-between">
+                              <h3 className="text-[13px] font-semibold text-red-400">YouTube Shorts</h3>
+                              <button
+                                type="button"
+                                onClick={() => copyText(selectedJob.packaging.youtube_shorts.description, 'YT Description')}
+                                className="flex items-center gap-1 text-[11.5px] text-[var(--ink-secondary)] hover:text-[var(--ink)] cursor-pointer"
+                              >
+                                <Copy className="h-3 w-3" /> Copy Desc
+                              </button>
+                            </div>
+                            <div className="space-y-1.5">
+                              {(selectedJob.packaging.youtube_shorts.titles || []).map((t, idx) => (
+                                <div
+                                  key={idx}
+                                  className="flex items-center justify-between gap-2 rounded-[7px] border border-[var(--border)] bg-[var(--surface-subtle)] px-3 py-2"
+                                >
+                                  <div className="min-w-0">
+                                    <div className="text-[12.5px] font-medium">{t.title}</div>
+                                    {t.why_it_works && (
+                                      <div className="text-[10.5px] text-[var(--ink-muted)]">{t.why_it_works}</div>
+                                    )}
+                                  </div>
+                                  <div className="flex items-center gap-2 shrink-0">
+                                    <span className="font-mono-ui rounded bg-emerald-500/15 px-1.5 py-0.5 text-[10.5px] font-semibold text-emerald-400">
+                                      {t.score}
+                                    </span>
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setCustomTitleInput(t.title)
+                                        copyText(t.title, 'YT Title')
+                                      }}
+                                      className="text-[var(--ink-muted)] hover:text-[var(--ink)] cursor-pointer"
+                                    >
+                                      <Copy className="h-3.5 w-3.5" />
+                                    </button>
+                                  </div>
+                                </div>
+                              ))}
+                            </div>
+                            <pre className="whitespace-pre-wrap rounded-[7px] bg-[var(--surface-subtle)] p-2.5 text-[11.5px] text-[var(--ink-secondary)] font-sans">
+                              {selectedJob.packaging.youtube_shorts.description}
+                            </pre>
+                            <div className="flex items-center justify-between gap-2 rounded-[7px] border border-[var(--border)] bg-[var(--surface-subtle)] px-3 py-2 text-[11.5px]">
+                              <span className="truncate">
+                                <strong className="text-[var(--ink)]">Pinned Comment:</strong>{' '}
+                                <span className="text-[var(--ink-secondary)]">{selectedJob.packaging.youtube_shorts.pinned_comment}</span>
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => copyText(selectedJob.packaging.youtube_shorts.pinned_comment, 'Pinned Comment')}
+                                className="shrink-0 text-[var(--ink-muted)] hover:text-[var(--ink)] cursor-pointer"
+                              >
+                                <Copy className="h-3.5 w-3.5" />
+                              </button>
+                            </div>
+                          </div>
+
+                          {/* Instagram Reels Card */}
+                          <div className="surface-card rounded-[11px] p-4 space-y-2.5">
+                            <div className="flex items-center justify-between">
+                              <h3 className="text-[13px] font-semibold text-pink-400">Instagram Reels</h3>
+                              <button
+                                type="button"
+                                onClick={() => copyText(selectedJob.packaging.instagram_reels?.caption, 'IG Caption')}
+                                className="flex items-center gap-1 text-[11.5px] text-[var(--ink-secondary)] hover:text-[var(--ink)] cursor-pointer"
+                              >
+                                <Copy className="h-3 w-3" /> Copy Caption
+                              </button>
+                            </div>
+                            <pre className="whitespace-pre-wrap rounded-[7px] bg-[var(--surface-subtle)] p-2.5 text-[11.5px] text-[var(--ink-secondary)] font-sans">
+                              {selectedJob.packaging.instagram_reels?.caption}
+                            </pre>
+                            <div className="text-[11px] text-[var(--ink-muted)]">
+                              IG 4:5 Cover Hook:{' '}
+                              <strong className="text-[var(--ink)]">{selectedJob.packaging.instagram_reels?.cover_headline}</strong>
+                            </div>
+                          </div>
+
+                          {/* TikTok Card */}
+                          <div className="surface-card rounded-[11px] p-4 space-y-2.5">
+                            <div className="flex items-center justify-between">
+                              <h3 className="text-[13px] font-semibold text-cyan-400">TikTok</h3>
+                              <button
+                                type="button"
+                                onClick={() => copyText(selectedJob.packaging.tiktok?.caption, 'TikTok Caption')}
+                                className="flex items-center gap-1 text-[11.5px] text-[var(--ink-secondary)] hover:text-[var(--ink)] cursor-pointer"
+                              >
+                                <Copy className="h-3 w-3" /> Copy Caption
+                              </button>
+                            </div>
+                            <pre className="whitespace-pre-wrap rounded-[7px] bg-[var(--surface-subtle)] p-2.5 text-[11.5px] text-[var(--ink-secondary)] font-sans">
+                              {selectedJob.packaging.tiktok?.caption}
+                            </pre>
+                            <div className="flex flex-wrap gap-1.5">
+                              {(selectedJob.packaging.tiktok?.search_keywords || []).map((kw, i) => (
+                                <span
+                                  key={i}
+                                  className="rounded-full bg-[var(--surface-subtle)] border border-[var(--border)] px-2 py-0.5 text-[10.5px] text-[var(--ink-secondary)]"
+                                >
+                                  {kw}
+                                </span>
+                              ))}
+                            </div>
+                          </div>
+                        </>
+                      )}
+                    </div>
+                  )}
+
+                  {/* ===== TAB 3: 9:16 COVER STUDIO (IG 4:5 SAFE ZONE) ===== */}
+                  {rightTab === 'cover' && (
+                    <div className="space-y-4">
+                      <div className="surface-card rounded-[11px] p-4 space-y-3">
+                        <div className="flex items-center justify-between">
+                          <div>
+                            <h3 className="text-[13px] font-semibold">9:16 Vertical Cover Studio ($0 · Local PIL + SAM 2)</h3>
+                            <p className="text-[11px] text-[var(--ink-muted)]">
+                              Generates 1080×1920 cover + exact 1080×1350 Instagram 4:5 profile grid crop with safe-zone audit.
+                            </p>
+                          </div>
+                          {selectedJob.packaging?.cover?.audit && (
+                            <span
+                              className={cn(
+                                'inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-semibold',
+                                selectedJob.packaging.cover.audit.ig_45_safe
+                                  ? 'bg-emerald-500/15 text-emerald-400'
+                                  : 'bg-red-500/15 text-red-400'
+                              )}
+                            >
+                              <CheckCircle2 className="h-3 w-3" />
+                              {selectedJob.packaging.cover.audit.ig_45_safe ? 'IG 4:5 Safe' : 'Check Safe Zone'}
+                            </span>
+                          )}
+                        </div>
+
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                          <div>
+                            <label className="block text-[11px] font-medium text-[var(--ink-muted)] mb-1">
+                              Cover Headline (2–4 punchy words)
+                            </label>
+                            <input
+                              value={covHeadline}
+                              onChange={(e) => setCovHeadline(e.target.value)}
+                              placeholder="WALL ST MISSED THIS"
+                              className="h-8 w-full rounded-[7px] border border-[var(--border-strong)] bg-[var(--surface-subtle)] px-2.5 text-[12.5px] uppercase font-semibold"
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-[11px] font-medium text-[var(--ink-muted)] mb-1">
+                              Top Kicker Label
+                            </label>
+                            <input
+                              value={covKicker}
+                              onChange={(e) => setCovKicker(e.target.value)}
+                              placeholder="Q3 FEE SURGE"
+                              className="h-8 w-full rounded-[7px] border border-[var(--border-strong)] bg-[var(--surface-subtle)] px-2.5 text-[12.5px]"
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-[11px] font-medium text-[var(--ink-muted)] mb-1">
+                              Stat Pill Badge (Optional)
+                            </label>
+                            <input
+                              value={covStatBadge}
+                              onChange={(e) => setCovStatBadge(e.target.value)}
+                              placeholder="+40% FEES"
+                              className="h-8 w-full rounded-[7px] border border-[var(--border-strong)] bg-[var(--surface-subtle)] px-2.5 text-[12.5px]"
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-[11px] font-medium text-[var(--ink-muted)] mb-1">
+                              Badge Sentiment
+                            </label>
+                            <select
+                              value={covSentiment}
+                              onChange={(e) => setCovSentiment(e.target.value)}
+                              className="h-8 w-full rounded-[7px] border border-[var(--border-strong)] bg-[var(--surface-subtle)] px-2.5 text-[12px]"
+                            >
+                              <option value="bull">Bullish Emerald</option>
+                              <option value="bear">Warning Crimson</option>
+                              <option value="neutral">Brushed Gold Neutral</option>
+                            </select>
+                          </div>
+                          <div>
+                            <label className="block text-[11px] font-medium text-[var(--ink-muted)] mb-1">
+                              Brand Palette
+                            </label>
+                            <select
+                              value={covPalette}
+                              onChange={(e) => setCovPalette(e.target.value)}
+                              className="h-8 w-full rounded-[7px] border border-[var(--border-strong)] bg-[var(--surface-subtle)] px-2.5 text-[12px]"
+                            >
+                              {(sources.palettes.length
+                                ? sources.palettes
+                                : [{ id: 'royal_navy_gold', name: 'Royal Navy & Gold' }]
+                              ).map((p) => (
+                                <option key={p.id} value={p.id}>{p.name}</option>
+                              ))}
+                            </select>
+                          </div>
+                          <div>
+                            <label className="block text-[11px] font-medium text-[var(--ink-muted)] mb-1">
+                              SAM 2.1 Headshot (Brand Kit)
+                            </label>
+                            <select
+                              value={covHeadshotId}
+                              onChange={(e) => setCovHeadshotId(e.target.value)}
+                              className="h-8 w-full rounded-[7px] border border-[var(--border-strong)] bg-[var(--surface-subtle)] px-2.5 text-[12px]"
+                            >
+                              <option value="">Auto-Select Default Headshot</option>
+                              {sources.headshots.map((h) => (
+                                <option key={h.id} value={h.id}>
+                                  {h.label}{h.emotion ? ` (${h.emotion})` : ''}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                        </div>
+
+                        <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+                          <label className="flex items-center gap-1.5 text-[12px] cursor-pointer select-none">
+                            <input
+                              type="checkbox"
+                              checked={covSparkline}
+                              onChange={(e) => setCovSparkline(e.target.checked)}
+                              className="accent-emerald-500 cursor-pointer"
+                            />
+                            <span className="text-[var(--ink-secondary)]">Include live 6M Yahoo Finance Sparkline</span>
+                          </label>
+
+                          <button
+                            type="button"
+                            disabled={!!busyMap.cover}
+                            onClick={runCoverRender}
+                            className="flex items-center gap-1.5 rounded-[8px] bg-[var(--cta-bg)] px-4 py-2 text-[12.5px] font-medium text-[var(--cta-ink)] hover:bg-[var(--cta-hover)] disabled:opacity-45 cursor-pointer"
+                          >
+                            {busyMap.cover ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <ImageIcon className="h-3.5 w-3.5" />}
+                            <span>Render 9:16 + IG 4:5 Cover</span>
+                          </button>
+                        </div>
+                      </div>
+
+                      {selectedJob.packaging?.cover?.cover_916_path && (
+                        <div className="surface-card rounded-[11px] p-4 flex items-center justify-between gap-3 text-[12px]">
+                          <div className="space-y-0.5">
+                            <div className="font-medium text-emerald-400 flex items-center gap-1.5">
+                              <Check className="h-3.5 w-3.5" />
+                              Cover PNGs Saved (1080×1920 + 1080×1350 IG 4:5)
+                            </div>
+                            <div className="text-[11px] text-[var(--ink-muted)]">
+                              Use the preview toggles on the left to inspect <strong>Cover 9:16</strong>, <strong>IG 4:5</strong>, or the <strong>Safe Zone</strong> guide.
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={revealOutput}
+                            className="rounded-[7px] border border-[var(--border-strong)] bg-[var(--surface-subtle)] px-3 py-1.5 text-[11.5px] hover:text-[var(--ink)] cursor-pointer shrink-0"
+                          >
+                            Show in Finder
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+              </>
+            )}
+          </main>
+        </div>
+      )}
+    </div>
+  )
+}

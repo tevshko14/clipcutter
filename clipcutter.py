@@ -146,9 +146,14 @@ import cc_upscale as upscaler
 import cc_face as face_tracker
 import cc_audio_clean as audio_clean
 import cc_voice_patch as voice_patch
+import cc_color as color_eng
 import cc_title_lab as tlab
 import cc_thumbnail_studio as tstudio
 import cc_pipeline as pipe
+import cc_short_video as short_video
+import cc_shorts as shorts_eng
+import cc_shorts_director as shorts_dir
+import cc_x_threads as xthreads_eng
 import base64
 import zipfile
 
@@ -967,6 +972,390 @@ def api_motion_studio_put():
     })
 
 
+# ---------- Standalone Custom Motion Graphics Builder (Motion Studio Tab 3) ----------
+
+CUSTOM_MOTION_OUT_DIR = Path.home() / "ClipCutter_Motion"
+CUSTOM_MOTION_HISTORY_FILE = APP_DIR / "custom_motion_history.json"
+
+
+def _load_custom_motion_history() -> list[dict]:
+    try:
+        if CUSTOM_MOTION_HISTORY_FILE.is_file():
+            raw = json.loads(CUSTOM_MOTION_HISTORY_FILE.read_text(encoding="utf-8"))
+            if isinstance(raw, list):
+                return raw[:60]
+    except Exception:
+        pass
+    return []
+
+
+def _save_custom_motion_history(items: list[dict]) -> None:
+    try:
+        CUSTOM_MOTION_HISTORY_FILE.parent.mkdir(parents=True, exist_ok=True)
+        CUSTOM_MOTION_HISTORY_FILE.write_text(json.dumps(items[:60], indent=2), encoding="utf-8")
+    except Exception as e:
+        log.warning("Could not save custom motion history: %s", e)
+
+
+@app.route("/api/motion/fetch-ticker", methods=["POST"])
+def api_motion_fetch_ticker():
+    """Fetch live Yahoo Finance price history + logo for any stock/ETF ticker (for Custom Motion Builder)."""
+    data = request.json or {}
+    raw_tk = str(data.get("ticker") or "").strip().upper().lstrip("$")
+    tk = re.sub(r"[^A-Za-z0-9.\-^]", "", raw_tk)
+    if not tk:
+        return jsonify({"error": "Enter a ticker symbol (e.g. TSLA, NVDA, DXYZ, SPCX)"}), 400
+    tf = mot.normalize_timeframe(str(data.get("timeframe") or "1Y"))
+    try:
+        yf = mot.fetch_ticker_history(tk, timeframe=tf)
+    except Exception as e:
+        yf = None
+        log.warning("Ticker fetch error for %s (%s): %s", tk, tf, e)
+    if not yf or not yf.get("pricePoints"):
+        return jsonify({
+            "ok": False,
+            "error": (
+                f"No public Yahoo Finance quote found for '{tk}'. "
+                "If this is a private company (like SpaceX), switch to Custom / Private Data Points mode below!"
+            ),
+        }), 404
+
+    logo_p = ""
+    logo_data_uri = ""
+    try:
+        logo_p = mot.fetch_ticker_logo(tk) or ""
+        if logo_p and os.path.isfile(logo_p):
+            import base64
+            ext = Path(logo_p).suffix.lower().lstrip(".") or "png"
+            mime = "image/jpeg" if ext in ("jpg", "jpeg") else f"image/{ext}"
+            b64 = base64.b64encode(Path(logo_p).read_bytes()).decode("ascii")
+            logo_data_uri = f"data:{mime};base64,{b64}"
+    except Exception:
+        pass
+
+    pts = yf.get("pricePoints") or []
+    start_px = float(pts[0]) if pts else 0.0
+    end_px = float(yf.get("latestPrice") or (pts[-1] if pts else 0.0))
+    chg_pct = ((end_px - start_px) / start_px * 100.0) if start_px > 0 else 0.0
+
+    return jsonify({
+        "ok": True,
+        "ticker": tk,
+        "companyName": yf.get("companyName") or tk,
+        "exchange": mot.normalize_exchange_name(str(yf.get("exchange") or "")),
+        "timeframe": yf.get("timeframe") or tf,
+        "pricePoints": pts,
+        "dateLabels": yf.get("dateLabels") or [],
+        "latestPrice": round(end_px, 2),
+        "changePct": round(chg_pct, 2),
+        "logoPath": logo_p,
+        "logoDataUri": logo_data_uri,
+    })
+
+
+@app.route("/api/motion/custom/ai-fill", methods=["POST"])
+def api_motion_custom_ai_fill():
+    """Turn a 1-sentence plain-English brief into populated props for any of the 31 motion templates."""
+    data = request.json or {}
+    brief = str(data.get("prompt") or "").strip()
+    tpl_id = str(data.get("template") or "").strip()
+    if not brief:
+        return jsonify({"error": "Enter a short description of the graphic you want"}), 400
+
+    rules = normalize_motion_template_rules(load_config().get("motion_template_rules"))
+    catalog = mot.get_template_catalog(rules)
+    by_id = {t["id"]: t for t in catalog}
+    chosen = by_id.get(tpl_id) if tpl_id in by_id else None
+
+    if chosen:
+        sample_json = json.dumps(chosen.get("sample_props") or {}, indent=2)
+        prompt_txt = (
+            f"You are the Motion Graphics Director for 'Fundamentals of Investing' (@FunOfInvesting).\n"
+            f"Current year is 2026.\n"
+            f"Populate valid JSON props for the template `{chosen['id']}` ({chosen['label']}) matching this request:\n"
+            f"REQUEST: {brief}\n\n"
+            f"SAMPLE PROPS SHAPE (keep exact key names and types; keep text punchy and concise):\n{sample_json}\n\n"
+            f"Return ONLY valid JSON: {{\"template\": \"{chosen['id']}\", \"label\": \"Short 3-5 word title\", \"duration_sec\": {chosen.get('default_duration_sec', 6.5)}, \"props\": {{...}}}}"
+        )
+    else:
+        tpl_list = "\n".join(f"- {t['id']}: {t['label']} — {t['when_ai_uses']}" for t in catalog[:26])
+        prompt_txt = (
+            f"You are the Motion Graphics Director for 'Fundamentals of Investing' (@FunOfInvesting).\n"
+            f"Current year is 2026.\n"
+            f"Choose the single BEST template from the list below and populate its exact props for this request:\n"
+            f"REQUEST: {brief}\n\nTEMPLATES:\n{tpl_list}\n\n"
+            f"Return ONLY valid JSON: {{\"template\": \"<template_id>\", \"label\": \"Short 3-5 word title\", \"duration_sec\": 7.0, \"props\": {{...}}}}"
+        )
+
+    import cc_title_lab as tlab
+    cfg = load_config()
+    keys = tlab._get_provider_keys(cfg)
+    result = None
+    engine = ""
+    attempts = []
+    if keys.get("gemini"):
+        attempts.append(("gemini", lambda: tlab._call_gemini_json(prompt_txt, keys["gemini"], cfg.get("title_lab_gemini_model") or "gemini-3.5-flash")))
+    cbin = tlab._find_cli_bin("claude", [cfg.get("claude_bin") or ""])
+    if cbin and tlab._is_claude_cli_logged_in(cbin):
+        attempts.append(("claude_cli", lambda: tlab._call_claude_cli_json(prompt_txt, {"type": "object"}, cbin)))
+    if keys.get("claude"):
+        attempts.append(("claude_api", lambda: tlab._call_anthropic_api_json(prompt_txt, keys["claude"])))
+    if keys.get("openai"):
+        attempts.append(("openai_api", lambda: tlab._call_openai_api_json(prompt_txt, keys["openai"])))
+
+    for _, fn in attempts:
+        try:
+            res, lbl = fn()
+            if isinstance(res, dict) and isinstance(res.get("props"), dict):
+                result = res
+                engine = lbl
+                break
+        except Exception:
+            continue
+
+    if not result:
+        return jsonify({"error": "No connected AI provider returned valid props — check API keys or edit fields directly."}), 502
+
+    out_tpl = str(result.get("template") or (chosen["id"] if chosen else "stat_hero")).strip()
+    if out_tpl not in by_id:
+        out_tpl = chosen["id"] if chosen else "stat_hero"
+    out_props = dict(result.get("props") or {})
+
+    # Auto-enrich with live Yahoo prices if AI picked a stock chart for a public ticker!
+    if out_tpl in ("stock_price_trace", "pip_chart_frame", "catalyst_chart") and out_props.get("ticker") and not out_props.get("pricePoints"):
+        tk = re.sub(r"[^A-Za-z0-9.\-^]", "", str(out_props["ticker"]).upper())
+        tf = mot.normalize_timeframe(str(out_props.get("timeframe") or "1Y"))
+        try:
+            yf = mot.fetch_ticker_history(tk, timeframe=tf)
+            if yf and yf.get("pricePoints"):
+                out_props["pricePoints"] = yf["pricePoints"]
+                if yf.get("dateLabels"):
+                    out_props["dateLabels"] = yf["dateLabels"]
+                if not out_props.get("companyName"):
+                    out_props["companyName"] = yf.get("companyName") or tk
+                out_props["exchange"] = mot.normalize_exchange_name(str(out_props.get("exchange") or yf.get("exchange") or ""))
+        except Exception:
+            pass
+
+    return jsonify({
+        "ok": True,
+        "engine": engine,
+        "template": out_tpl,
+        "label": str(result.get("label") or by_id[out_tpl]["label"])[:72],
+        "duration_sec": max(3.5, min(14.0, float(result.get("duration_sec") or by_id[out_tpl].get("default_duration_sec") or 6.5))),
+        "props": out_props,
+    })
+
+
+@app.route("/api/motion/custom/history", methods=["GET"])
+def api_motion_custom_history():
+    items = _load_custom_motion_history()
+    cleaned = []
+    for it in items:
+        p = str(it.get("path") or "")
+        it["exists"] = bool(p and os.path.isfile(p))
+        cleaned.append(it)
+    return jsonify({"ok": True, "items": cleaned, "out_dir": str(CUSTOM_MOTION_OUT_DIR)})
+
+
+@app.route("/api/motion/custom/history/<item_id>", methods=["DELETE"])
+def api_motion_custom_history_delete(item_id):
+    items = [it for it in _load_custom_motion_history() if it.get("id") != item_id]
+    _save_custom_motion_history(items)
+    return jsonify({"ok": True})
+
+
+@app.route("/api/motion/custom/file/<path:filename>", methods=["GET"])
+def api_motion_custom_file(filename):
+    safe = Path(filename).name
+    p = CUSTOM_MOTION_OUT_DIR / safe
+    if not p.is_file():
+        return jsonify({"error": "File not found"}), 404
+    mime = "video/quicktime" if p.suffix.lower() == ".mov" else "video/mp4"
+    return send_file(str(p), mimetype=mime, conditional=True)
+
+
+@app.route("/api/motion/custom/reveal", methods=["POST"])
+def api_motion_custom_reveal():
+    p = str((request.json or {}).get("path") or "").strip()
+    if not p or not os.path.exists(p):
+        p = str(CUSTOM_MOTION_OUT_DIR)
+        CUSTOM_MOTION_OUT_DIR.mkdir(parents=True, exist_ok=True)
+    if sys.platform == "darwin":
+        if os.path.isfile(p):
+            subprocess.Popen(["open", "-R", p])
+        else:
+            subprocess.Popen(["open", p])
+    return jsonify({"ok": True, "path": p})
+
+
+@app.route("/api/motion/custom/render", methods=["POST"])
+def api_motion_custom_render():
+    """Render a standalone 1920x1080 custom motion graphic (.mp4 or Alpha .mov) ready for DaVinci Resolve."""
+    data = request.json or {}
+    tpl = str(data.get("template") or "").strip()
+    if tpl not in mot.VALID_TEMPLATES:
+        return jsonify({"error": f"Unknown motion template: {tpl}"}), 400
+
+    props = dict(data.get("props") or {})
+    # Strip any huge client-side data URI logo before Remotion render (use local cached logoPath if available)
+    props.pop("logoDataUri", None)
+    if tpl in ("stock_price_trace", "pip_chart_frame", "catalyst_chart") and props.get("ticker"):
+        tk = re.sub(r"[^A-Za-z0-9.\-^]", "", str(props["ticker"]).upper())
+        props["ticker"] = tk
+        if not props.get("logoPath"):
+            try:
+                lp = mot.fetch_ticker_logo(tk)
+                if lp:
+                    props["logoPath"] = lp
+            except Exception:
+                pass
+        # If user didn't supply custom points yet, auto-fetch live Yahoo series
+        if not props.get("pricePoints"):
+            tf = mot.normalize_timeframe(str(props.get("timeframe") or "1Y"))
+            yf = mot.fetch_ticker_history(tk, timeframe=tf)
+            if yf and yf.get("pricePoints"):
+                props["pricePoints"] = yf["pricePoints"]
+                if yf.get("dateLabels"):
+                    props["dateLabels"] = yf["dateLabels"]
+                if not props.get("companyName"):
+                    props["companyName"] = yf.get("companyName") or tk
+                props["exchange"] = mot.normalize_exchange_name(str(props.get("exchange") or yf.get("exchange") or ""))
+
+    dur = max(3.0, min(16.0, float(data.get("duration_sec") or 6.5)))
+    label = str(data.get("label") or props.get("headline") or props.get("companyName") or props.get("ticker") or mot.TEMPLATE_LABELS.get(tpl, tpl)).strip()[:72]
+    is_overlay = tpl in mot.OVERLAY_TEMPLATES
+    cfg = load_config()
+    preset_id = str(data.get("style_preset") or "active").strip()
+    style = normalize_motion_style(cfg.get("motion_style"))
+    if preset_id and preset_id != "active":
+        for pr in list_all_motion_presets(cfg):
+            if pr.get("id") == preset_id and isinstance(pr.get("style"), dict):
+                style = normalize_motion_style(pr["style"])
+                break
+
+    cid = f"cm_{uuid.uuid4().hex[:8]}"
+    cue = {
+        "id": cid,
+        "enabled": True,
+        "template": tpl,
+        "template_label": mot.TEMPLATE_LABELS.get(tpl, tpl),
+        "transparent": is_overlay,
+        "has_real_prices": bool(props.get("pricePoints")),
+        "label": label,
+        "start_sec": 0.0,
+        "end_sec": round(dur, 2),
+        "duration_sec": round(dur, 2),
+        "props": props,
+        "rendered_path": "",
+        "render_hash": "",
+        "status": "planned",
+    }
+
+    work_dir = APP_DIR / "custom_motion_cache"
+    CUSTOM_MOTION_OUT_DIR.mkdir(parents=True, exist_ok=True)
+    t0 = time.time()
+    try:
+        out_cues = mot.render_motion_cues_batch([cue], work_dir, motion_style=style)
+    except Exception as e:
+        log.exception("Custom motion render failed for %s", tpl)
+        return jsonify({"error": f"Render failed: {str(e)[:220]}"}), 500
+
+    res_cue = out_cues[0] if out_cues else cue
+    src_rendered = str(res_cue.get("rendered_path") or "")
+    if not src_rendered or not os.path.isfile(src_rendered):
+        return jsonify({"error": res_cue.get("error") or "Render did not produce an output video"}), 500
+
+    ext = Path(src_rendered).suffix.lower() or (".mov" if is_overlay else ".mp4")
+    slug = re.sub(r"[^A-Za-z0-9_-]+", "_", label).strip("_")[:40] or tpl
+    out_name = f"{slug}_{tpl}_{cid[-6:]}{ext}"
+    final_path = CUSTOM_MOTION_OUT_DIR / out_name
+    shutil.copy2(src_rendered, final_path)
+
+    size_mb = round(final_path.stat().st_size / (1024 * 1024), 2)
+    elapsed = round(time.time() - t0, 1)
+    item = {
+        "id": cid,
+        "template": tpl,
+        "template_label": mot.TEMPLATE_LABELS.get(tpl, tpl),
+        "transparent": is_overlay,
+        "label": label,
+        "duration_sec": round(dur, 2),
+        "style_preset": preset_id,
+        "props": props,
+        "path": str(final_path),
+        "filename": out_name,
+        "media_url": f"/api/motion/custom/file/{out_name}",
+        "size_mb": size_mb,
+        "elapsed_sec": elapsed,
+        "created_at": time.strftime("%Y-%m-%d %H:%M"),
+    }
+    hist = _load_custom_motion_history()
+    hist.insert(0, item)
+    _save_custom_motion_history(hist)
+
+    if bool(data.get("reveal", False)) and sys.platform == "darwin":
+        subprocess.Popen(["open", "-R", str(final_path)])
+
+    return jsonify({"ok": True, "item": item})
+
+
+@app.route("/api/motion/custom/send-to-roughcut", methods=["POST"])
+def api_motion_custom_send_to_roughcut():
+    """Insert a rendered custom motion graphic directly onto V3 of any Rough Cut job at `start_sec`."""
+    data = request.json or {}
+    job_id = str(data.get("job_id") or "").strip()
+    item_id = str(data.get("item_id") or "").strip()
+    start_sec = max(0.0, float(data.get("start_sec") or 0.0))
+    if not job_id or not item_id:
+        return jsonify({"error": "Select a Rough Cut video and render your graphic first"}), 400
+
+    hist = _load_custom_motion_history()
+    item = next((it for it in hist if it.get("id") == item_id), None)
+    if not item or not os.path.isfile(str(item.get("path") or "")):
+        return jsonify({"error": "Rendered custom graphic file not found — render it first"}), 404
+
+    with with_db() as conn:
+        job = row_to_dict(conn.execute("SELECT * FROM roughcut_jobs WHERE id = ?", (job_id,)).fetchone())
+    if not job:
+        return jsonify({"error": "Rough Cut job not found"}), 404
+
+    analysis = json.loads(job.get("analysis_json") or "{}")
+    visuals_data = json.loads(job.get("visuals_json") or "{}")
+    motion_data = _load_job_motion(job, visuals_data, analysis_units=analysis.get("units"))
+    cues = list(motion_data.get("cues") or [])
+
+    job_motion_dir = APP_DIR / "roughcut" / job_id / "motion"
+    job_motion_dir.mkdir(parents=True, exist_ok=True)
+    src_p = Path(item["path"])
+    dst_p = job_motion_dir / src_p.name
+    shutil.copy2(src_p, dst_p)
+
+    dur = float(item.get("duration_sec") or 6.5)
+    new_cue = {
+        "id": f"m_{uuid.uuid4().hex[:8]}",
+        "enabled": True,
+        "user_custom": True,
+        "template": item["template"],
+        "template_label": item.get("template_label") or item["template"],
+        "transparent": bool(item.get("transparent")),
+        "has_real_prices": bool((item.get("props") or {}).get("pricePoints")),
+        "label": item.get("label") or item["template"],
+        "start_sec": round(start_sec, 2),
+        "end_sec": round(start_sec + dur, 2),
+        "duration_sec": round(dur, 2),
+        "props": dict(item.get("props") or {}),
+        "rendered_path": str(dst_p),
+        "render_hash": hashlib.md5(f"{dst_p.name}|{dst_p.stat().st_size}".encode()).hexdigest()[:12],
+        "status": "rendered",
+    }
+    cues.append(new_cue)
+    cues.sort(key=lambda c: float(c.get("start_sec") or 0.0))
+    motion_data["cues"] = cues
+    _roughcut_update(job_id, motion_json=json.dumps(motion_data))
+    return jsonify({"ok": True, "cue": new_cue, "job_id": job_id, "video_filename": job.get("video_filename") or job_id})
+
+
 @app.route("/api/clipboard", methods=["POST"])
 def api_clipboard():
     """Copy text to the system clipboard from the backend. The app's webview
@@ -1235,7 +1624,7 @@ def api_transcribe_clip(clip_id):
 _short_916_jobs: dict = {}
 
 
-def _run_short_916_worker(clip_id: str, src_path: str, out_path: str):
+def _run_short_916_worker(clip_id: str, src_path: str, out_path: str, layout: str = "active_speaker"):
     state = _short_916_jobs.setdefault(clip_id, {})
     try:
         state.update({"status": "running", "progress": 5.0, "message": "Tracking speaker face (MediaPipe)…", "error": ""})
@@ -1243,6 +1632,7 @@ def _run_short_916_worker(clip_id: str, src_path: str, out_path: str):
             src_path,
             out_path,
             sample_fps=2.0,
+            layout=layout,
             progress_cb=lambda pct, msg: state.update({"progress": round(float(pct), 1), "message": msg}),
         )
         state.update({
@@ -1273,7 +1663,12 @@ def api_clip_short_916(clip_id):
         return jsonify({"error": "Export the clip first before creating a 9:16 Short"}), 400
 
     src_p = Path(src)
-    out_p = src_p.with_name(f"{src_p.stem}_916_short.mp4")
+    payload = request.get_json(silent=True) or {}
+    layout = str(payload.get("layout") or request.args.get("layout") or "active_speaker").strip().lower()
+    if layout not in ("active_speaker", "dual_host_stack"):
+        layout = "active_speaker"
+    suffix = "_916_stack.mp4" if layout == "dual_host_stack" else "_916_short.mp4"
+    out_p = src_p.with_name(f"{src_p.stem}{suffix}")
 
     if request.method == "GET":
         st = dict(_short_916_jobs.get(clip_id) or {})
@@ -1292,11 +1687,12 @@ def api_clip_short_916(clip_id):
     _short_916_jobs[clip_id] = {
         "status": "running",
         "progress": 2.0,
-        "message": "Starting MediaPipe 9:16 auto-reframe…",
+        "message": f"Starting MediaPipe 9:16 ({layout.replace('_', ' ')})…",
         "output_path": str(out_p),
+        "layout": layout,
         "error": "",
     }
-    threading.Thread(target=_run_short_916_worker, args=(clip_id, str(src_p), str(out_p)), daemon=True).start()
+    threading.Thread(target=_run_short_916_worker, args=(clip_id, str(src_p), str(out_p), layout), daemon=True).start()
     return jsonify({"ok": True, **_short_916_jobs[clip_id]})
 
 
@@ -2669,7 +3065,7 @@ def api_roughcut_get(job_id):
     video_info = _loads(job.pop("video_info_json", ""), {})
     visuals_data = _loads(job.pop("visuals_json", ""), {"package_dir": "", "map_source": "", "placements": [], "extra_assets": []})
     prevet_data = _loads(job.pop("prevet_json", ""), None)
-    motion_data = _load_job_motion(job, visuals_data)
+    motion_data = _load_job_motion(job, visuals_data, analysis_units=analysis.get("units"))
     job.pop("motion_json", None)
     settings = {**rc.DEFAULT_SETTINGS, **_loads(job.pop("settings_json", ""), {})}
     # Lazily generate prevet waveform/cluster data for existing jobs created before Pre-Vet Studio
@@ -2982,7 +3378,7 @@ _motion_render_cancels: dict[str, threading.Event] = {}
 _motion_render_procs: dict = {}
 
 
-def _load_job_motion(job: dict, visuals_data=None) -> dict:
+def _load_job_motion(job: dict, visuals_data=None, analysis_units=None) -> dict:
     cfg = load_config()
     default_motion = {
         "cues": [],
@@ -3024,6 +3420,18 @@ def _load_job_motion(job: dict, visuals_data=None) -> dict:
         mot.reconcile_motion_cues_with_disk(
             motion["cues"], out_dir, is_running=False, verify_probe=False, motion_style=effective_style
         )
+    # Run lightweight (<3ms) read-only fact-check audit if not yet attached so Step 3 always shows date/stat status
+    if (motion.get("cues") or []) and not motion.get("fact_audit"):
+        try:
+            _units = analysis_units
+            if not _units and job.get("analysis_json"):
+                _units = (json.loads(job.get("analysis_json") or "{}")).get("units") or []
+            if _units:
+                motion["fact_audit"] = mot.audit_motion_cues_against_transcript(
+                    motion["cues"], _units, auto_heal_stale_years=False
+                )
+        except Exception:
+            pass
     return motion
 
 
@@ -3167,6 +3575,7 @@ def api_motion_generate(job_id):
                     _p["overlaySide"] = safe_side
                     _c["props"] = _p
     motion["cues"] = cues
+    motion["fact_audit"] = mot.audit_motion_cues_against_transcript(cues, units, auto_heal_stale_years=True)
     motion["density"] = density
     motion["director_used"] = director_used
     motion["phase3_modes"] = hybrid["phase3_modes"]
@@ -3183,6 +3592,63 @@ def api_motion_generate(job_id):
         "framed_count": len(hybrid["framed_cues"]),
         "upgraded_briefs": len(hybrid["upgrade_briefs"]),
     })
+
+
+@app.route("/api/roughcut/jobs/<job_id>/motion/audit", methods=["POST"])
+def api_motion_audit(job_id):
+    """Run (or re-run) the deterministic Fact-Check Auditor across all active motion cues (optional auto_fix_years)."""
+    data = request.json or {}
+    auto_fix = bool(data.get("auto_fix_years"))
+    with with_db() as conn:
+        job = row_to_dict(conn.execute("SELECT * FROM roughcut_jobs WHERE id = ?", (job_id,)).fetchone())
+    if not job:
+        return jsonify({"error": "Job not found"}), 404
+    visuals_data = json.loads(job.get("visuals_json") or "{}")
+    units = (json.loads(job.get("analysis_json") or "{}")).get("units") or []
+    motion = _load_job_motion(job, visuals_data)
+    cues = list(motion.get("cues") or [])
+    summary = mot.audit_motion_cues_against_transcript(cues, units, auto_heal_stale_years=auto_fix)
+    motion["cues"] = cues
+    motion["fact_audit"] = summary
+    _save_job_motion(job_id, motion)
+    return jsonify({"ok": True, "motion": motion, "fact_audit": summary})
+
+
+@app.route("/api/roughcut/jobs/<job_id>/motion/fix-year", methods=["POST"])
+def api_motion_fix_year(job_id):
+    """Replace a flagged stale year (e.g. 2025 -> 2026) on one cue (or all flagged cues) and re-audit cleanly."""
+    data = request.json or {}
+    cue_id = str(data.get("cue_id") or "").strip()
+    old_year = str(data.get("old_year") or "").strip()
+    new_year = str(data.get("new_year") or "").strip()
+    if not old_year or not new_year:
+        return jsonify({"error": "old_year and new_year are required"}), 400
+    with with_db() as conn:
+        job = row_to_dict(conn.execute("SELECT * FROM roughcut_jobs WHERE id = ?", (job_id,)).fetchone())
+    if not job:
+        return jsonify({"error": "Job not found"}), 404
+    visuals_data = json.loads(job.get("visuals_json") or "{}")
+    units = (json.loads(job.get("analysis_json") or "{}")).get("units") or []
+    motion = _load_job_motion(job, visuals_data)
+    cues = list(motion.get("cues") or [])
+    fixed_cues = 0
+    for c in cues:
+        if cue_id and c.get("id") != cue_id:
+            continue
+        if not cue_id:
+            has_stale = any(
+                f.get("type") == "stale_year" and str(f.get("found")) == old_year
+                for f in (c.get("audit_flags") or [])
+            )
+            if not has_stale:
+                continue
+        if mot.replace_year_in_cue(c, old_year, new_year) > 0:
+            fixed_cues += 1
+    summary = mot.audit_motion_cues_against_transcript(cues, units, auto_heal_stale_years=False)
+    motion["cues"] = cues
+    motion["fact_audit"] = summary
+    _save_job_motion(job_id, motion)
+    return jsonify({"ok": True, "fixed_cues": fixed_cues, "motion": motion, "fact_audit": summary})
 
 
 @app.route("/api/roughcut/jobs/<job_id>/motion", methods=["PUT"])
@@ -4044,10 +4510,77 @@ def _find_or_create_producer_for_roughcut(job: dict, analysis: dict) -> dict:
     return prod.get_project(pid)
 
 
-@app.route("/api/roughcut/jobs/<job_id>/export", methods=["POST"])
-def api_roughcut_export(job_id):
-    """Export DaVinci Resolve .fcpxml (prevet_multitrack, prevet, dual_track, or rippled) + synced .srt (+ optional markers .edl)."""
+@app.route("/api/roughcut/jobs/<job_id>/color-preview", methods=["GET"])
+def api_roughcut_color_preview(job_id):
+    """Serve a fast cached preview frame of this exact Rough Cut video with `raw`, `look1`, or `look2` applied."""
+    look = color_eng.normalize_look_id(request.args.get("look") or "look2")
+    t_arg = request.args.get("t", "").strip()
+    with with_db() as conn:
+        job = row_to_dict(conn.execute("SELECT * FROM roughcut_jobs WHERE id = ?", (job_id,)).fetchone())
+    if not job:
+        return jsonify({"error": "Job not found"}), 404
+    cfr_p = (job.get("cfr_path") or "").strip()
+    vid_p = (job.get("video_path") or "").strip()
+    src_video = cfr_p if (cfr_p and os.path.exists(cfr_p)) else vid_p
+    if not src_video or not os.path.exists(src_video):
+        return jsonify({"error": "Source video missing on disk"}), 404
+
+    seek_sec = 15.0
+    if t_arg:
+        try:
+            seek_sec = max(0.5, float(t_arg))
+        except ValueError:
+            seek_sec = 15.0
+    else:
+        try:
+            analysis = json.loads(job.get("analysis_json") or "{}")
+            kept = [u for u in (analysis.get("units") or []) if u.get("keep")]
+            if kept:
+                mid_u = kept[min(len(kept) - 1, max(0, min(4, len(kept) // 6)))]
+                seek_sec = max(1.0, 0.5 * (float(mid_u.get("start", 5.0)) + float(mid_u.get("end", 10.0))))
+        except Exception:
+            pass
+
+    cache_dir = APP_DIR / "roughcut" / job_id / "color_previews"
+    try:
+        jpg_path = color_eng.generate_color_preview_jpg(src_video, look, cache_dir, seek_sec=seek_sec)
+        return send_file(str(jpg_path), mimetype="image/jpeg", max_age=3600)
+    except Exception as e:
+        log.warning("Color preview failed for %s (%s): %s", job_id, look, e)
+        return jsonify({"error": str(e)}), 500
+
+
+@app.route("/api/roughcut/jobs/<job_id>/color-look", methods=["POST"])
+def api_roughcut_set_color_look(job_id):
+    """Save the chosen per-video Studio Color Grade (`raw`, `look1`, `look2`) on this Rough Cut job."""
     data = request.json or {}
+    look = color_eng.normalize_look_id(data.get("color_look") or data.get("look"))
+    with with_db() as conn:
+        job = row_to_dict(conn.execute("SELECT * FROM roughcut_jobs WHERE id = ?", (job_id,)).fetchone())
+    if not job:
+        return jsonify({"error": "Job not found"}), 404
+    motion_data = json.loads(job.get("motion_json") or "{}")
+    if not isinstance(motion_data, dict):
+        motion_data = {}
+    motion_data["color_look"] = look
+    _roughcut_update(job_id, motion_json=json.dumps(motion_data))
+    return jsonify({"ok": True, "color_look": look, "looks": color_eng.list_color_looks()})
+
+
+_roughcut_export_tasks: dict[str, dict] = {}
+_roughcut_export_lock = threading.Lock()
+
+
+def _set_export_task(task_id: str, **updates):
+    if not task_id:
+        return
+    with _roughcut_export_lock:
+        t = _roughcut_export_tasks.get(task_id)
+        if t is not None:
+            t.update(updates)
+
+
+def _run_roughcut_export_core(job_id: str, data: dict, task_id: str = "") -> tuple[dict, int]:
     mode = data.get("mode", "prevet_multitrack")
     if mode not in ("prevet_multitrack", "prevet", "dual_track", "rippled"):
         mode = "prevet_multitrack"
@@ -4058,16 +4591,16 @@ def api_roughcut_export(job_id):
     with with_db() as conn:
         job = row_to_dict(conn.execute("SELECT * FROM roughcut_jobs WHERE id = ?", (job_id,)).fetchone())
     if not job:
-        return jsonify({"error": "Job not found"}), 404
+        return {"error": "Job not found"}, 404
     if job["status"] != "ready":
-        return jsonify({"error": "Job is not ready to export"}), 400
+        return {"error": "Job is not ready to export"}, 400
 
     analysis = json.loads(job["analysis_json"] or "{}")
     timeline = json.loads(job["timeline_json"] or "{}")
     video_info = json.loads(job["video_info_json"] or "{}")
     visuals_data = json.loads(job.get("visuals_json") or "{}")
     prevet_data = json.loads(job.get("prevet_json") or "{}")
-    motion_data = _load_job_motion(job, visuals_data)
+    motion_data = _load_job_motion(job, visuals_data, analysis_units=analysis.get("units"))
     motion_cues = motion_data.get("cues") or []
     p3_modes = motion_data.get("phase3_modes") or {}
 
@@ -4099,8 +4632,22 @@ def api_roughcut_export(job_id):
     vid_p = (job.get("video_path") or "").strip()
     src_video = cfr_p if (cfr_p and os.path.exists(cfr_p)) else vid_p
     if not src_video or not os.path.exists(src_video):
-        return jsonify({"error": f"Source video missing on disk: {cfr_p or vid_p}"}), 400
+        return {"error": f"Source video missing on disk: {cfr_p or vid_p}"}, 400
 
+    color_look = color_eng.normalize_look_id(
+        data.get("color_look") or motion_data.get("color_look") or color_eng.DEFAULT_COLOR_LOOK
+    )
+    export_src_video = src_video
+    if color_look != "raw":
+        look_lbl = "Look 1" if color_look == "look1" else "Look 2"
+        _set_export_task(task_id, message=f"Rendering {look_lbl} Studio Color Grade (cached after first export)…")
+        try:
+            export_src_video = color_eng.render_graded_video_if_needed(src_video, color_look)
+        except Exception as ce:
+            log.warning("Studio color grade (%s) skipped on export; using raw source: %s", color_look, ce)
+            export_src_video = src_video
+
+    _set_export_task(task_id, message="Writing DaVinci Resolve .fcpxml & .srt timeline…")
     out_dir = Path(data.get("output_dir") or Path(src_video).parent)
     stem = Path(job["video_path"]).stem
     has_vis = any(v.get("enabled") and v.get("file_path") and os.path.exists(v["file_path"]) for v in placements)
@@ -4117,7 +4664,7 @@ def api_roughcut_export(job_id):
     markers_edl_path = ""
 
     rc.export_fcpxml(
-        src_video, video_info, timeline, fcpxml_path,
+        export_src_video, video_info, timeline, fcpxml_path,
         mode=mode, units=analysis.get("units", []), visuals=placements, prevet_data=prevet_data,
         music_cfg=music_cfg,
     )
@@ -4139,6 +4686,7 @@ def api_roughcut_export(job_id):
     except Exception as e:
         log.warning("Stage auto-advance on Resolve export skipped: %s", e)
 
+    _set_export_task(task_id, message="Opening DaVinci Resolve & starting Publish Kit…")
     resolve_info = {"opened": False, "auto_imported": False, "timeline_name": "", "message": ""}
     if auto_open_resolve:
         resolve_info = _open_in_davinci_resolve(fcpxml_path, srt_path, reveal_finder=True)
@@ -4165,9 +4713,11 @@ def api_roughcut_export(job_id):
         except Exception as e:
             log.warning("Auto-publish handoff after Resolve export failed: %s", e)
 
-    return jsonify({
+    return {
         "ok": True,
         "mode": mode,
+        "color_look": color_look,
+        "graded_video_path": export_src_video,
         "fcpxml_path": fcpxml_path,
         "srt_path": srt_path,
         "markers_edl_path": markers_edl_path,
@@ -4179,7 +4729,59 @@ def api_roughcut_export(job_id):
         "kept_duration": timeline.get("kept_duration", 0),
         "cut_duration": timeline.get("cut_duration", 0),
         "cut_pct": timeline.get("cut_pct", 0),
-    })
+    }, 200
+
+
+@app.route("/api/roughcut/export-tasks/<task_id>", methods=["GET"])
+def api_roughcut_export_task_status(task_id):
+    with _roughcut_export_lock:
+        t = dict(_roughcut_export_tasks.get(task_id) or {})
+    if not t:
+        return jsonify({"error": "Export task not found"}), 404
+    t["elapsed_sec"] = round(time.time() - float(t.get("started_at") or time.time()), 1)
+    return jsonify({"ok": True, **t})
+
+
+@app.route("/api/roughcut/jobs/<job_id>/export", methods=["POST"])
+def api_roughcut_export(job_id):
+    """Export DaVinci Resolve .fcpxml (prevet_multitrack, prevet, dual_track, or rippled) + synced .srt (+ optional markers .edl).
+    Supports `async: true` so full-video Studio Color Grade renders never hit WKWebView's 60s fetch timeout."""
+    data = request.json or {}
+    if bool(data.get("async")):
+        tid = f"exp_{uuid.uuid4().hex[:10]}"
+        look = color_eng.normalize_look_id(data.get("color_look") or "")
+        init_msg = (
+            f"Rendering {'Look 1' if look == 'look1' else 'Look 2'} Studio Color Grade…"
+            if look != "raw"
+            else "Exporting DaVinci Resolve timeline…"
+        )
+        with _roughcut_export_lock:
+            _roughcut_export_tasks[tid] = {
+                "task_id": tid,
+                "job_id": job_id,
+                "status": "running",
+                "message": init_msg,
+                "started_at": time.time(),
+                "result": None,
+                "error": "",
+            }
+
+        def _worker():
+            try:
+                res, code = _run_roughcut_export_core(job_id, data, task_id=tid)
+                if code >= 400 or res.get("error"):
+                    _set_export_task(tid, status="error", error=res.get("error") or f"HTTP {code}", message="Export failed")
+                else:
+                    _set_export_task(tid, status="done", result=res, message="Exported & Ready for DaVinci Resolve")
+            except Exception as e:
+                log.exception("Async Rough Cut export failed for %s", job_id)
+                _set_export_task(tid, status="error", error=str(e), message="Export failed")
+
+        threading.Thread(target=_worker, daemon=True, name=f"rc-export-{job_id[:8]}").start()
+        return jsonify({"ok": True, "async": True, "task_id": tid, "status": "running", "message": init_msg})
+
+    res, code = _run_roughcut_export_core(job_id, data)
+    return jsonify(res), code
 
 
 @app.route("/api/roughcut/jobs/<job_id>/reanalyze", methods=["POST"])
@@ -7149,6 +7751,634 @@ def api_pipeline_promote_roughcut(job_id):
         )
         conn.commit()
     return jsonify({"ok": True, "project": prod.get_project(pid), "existing": False})
+
+
+# ---------- Shorts Studio & Vertical Pipeline API ----------
+
+
+@app.route("/api/shorts/status", methods=["GET"])
+def api_shorts_status():
+    """Return local vertical render capabilities (RVM matting, MediaPipe, Remotion 9:16, WhisperX, DeepFilterNet3)."""
+    st = short_video.get_short_video_status()
+    return jsonify({"ok": True, **st})
+
+
+@app.route("/api/shorts/sources", methods=["GET"])
+def api_shorts_sources():
+    """Return all ready sources for the Shorts Source Library: Livestream Clips, Rough Cuts, Producer Projects & Cover Assets."""
+    from datetime import datetime, timezone
+
+    def _parse_ts(raw_str: str, fallback_path: str = "") -> tuple[int, str]:
+        s = (raw_str or "").strip()
+        if s:
+            try:
+                if "T" in s:
+                    dt = datetime.fromisoformat(s.replace("Z", "+00:00"))
+                else:
+                    dt = datetime.strptime(s[:19], "%Y-%m-%d %H:%M:%S").replace(tzinfo=timezone.utc)
+                if dt.tzinfo is None:
+                    dt = dt.replace(tzinfo=timezone.utc)
+                local_dt = dt.astimezone()
+                return int(dt.timestamp()), local_dt.strftime("%Y-%m-%d")
+            except Exception:
+                pass
+        if fallback_path and os.path.isfile(fallback_path):
+            try:
+                mt = int(os.path.getmtime(fallback_path))
+                return mt, datetime.fromtimestamp(mt).strftime("%Y-%m-%d")
+            except OSError:
+                pass
+        return 0, ""
+
+    with with_db() as conn:
+        # Count existing Shorts per (source_kind, source_id)
+        cnt_rows = rows_to_list(
+            conn.execute(
+                "SELECT source_kind, source_id, COUNT(*) AS cnt FROM short_jobs GROUP BY source_kind, source_id"
+            ).fetchall()
+        )
+        short_counts = {(r["source_kind"], r["source_id"]): int(r["cnt"] or 0) for r in cnt_rows}
+
+        # 1. Livestream Clips Library (all exported or raw clips across shows, most recent first by show/clip date)
+        clip_rows = rows_to_list(
+            conn.execute(
+                "SELECT c.id, c.session_id, c.note, c.start_seconds, c.end_seconds, c.final_start, c.final_end, "
+                "c.status, c.export_file, c.raw_file, c.transcript_json, c.posted, c.rejected, c.created_at, "
+                "s.video_title AS show_title, s.youtube_url AS show_url, s.created_at AS sess_created_at, "
+                "sh.started_at AS show_started_at "
+                "FROM clips c "
+                "LEFT JOIN sessions s ON c.session_id = s.id "
+                "LEFT JOIN shows sh ON sh.generated_session_id = s.id "
+                "WHERE (c.export_file != '' OR c.raw_file != '') AND COALESCE(c.rejected, 0) = 0 "
+                "ORDER BY COALESCE(sh.started_at, s.created_at, c.created_at) DESC, c.start_seconds ASC LIMIT 300"
+            ).fetchall()
+        )
+        clips_lib = []
+        for c in clip_rows:
+            fp = (c.get("export_file") or c.get("raw_file") or "").strip()
+            exists = bool(fp and os.path.isfile(fp))
+            s0 = c.get("final_start") if c.get("final_start") is not None else (c.get("start_seconds") or 0)
+            s1 = c.get("final_end") if c.get("final_end") is not None else (c.get("end_seconds") or 0)
+            dur = max(0, int(round(float(s1) - float(s0)))) if s1 and s1 > s0 else 0
+            raw_dt = c.get("show_started_at") or c.get("sess_created_at") or c.get("created_at") or ""
+            rec_ts, rec_date = _parse_ts(raw_dt, fp)
+            clips_lib.append({
+                "id": c["id"],
+                "session_id": c["session_id"],
+                "show_title": (c.get("show_title") or "Livestream Session").strip(),
+                "note": (c.get("note") or Path(fp).stem if fp else "Untitled Clip").strip(),
+                "duration_sec": dur,
+                "status": c.get("status") or "",
+                "file_path": fp,
+                "file_exists": exists,
+                "has_export": bool(c.get("export_file") and os.path.isfile(c["export_file"])),
+                "has_transcript": bool((c.get("transcript_json") or "").strip()),
+                "posted": bool(c.get("posted")),
+                "shorts_count": short_counts.get(("clip", c["id"]), 0),
+                "created_at": c.get("created_at") or "",
+                "recorded_at": raw_dt,
+                "recorded_ts": rec_ts,
+                "recorded_date": rec_date,
+                "start_seconds": int(s0 or 0),
+            })
+        clips_lib.sort(key=lambda x: (-x["recorded_ts"], x["start_seconds"]))
+
+        # 2. Studio Long-Form Rough Cuts (analyzed jobs ready for zero-retranscription Shorts mining, most recent first)
+        rc_rows = rows_to_list(
+            conn.execute(
+                "SELECT r.id, r.video_filename, r.video_path, r.cfr_path, r.status, r.created_at, r.updated_at, "
+                "r.video_info_json, p.id AS project_id, p.ticker AS proj_ticker, p.title AS proj_title "
+                "FROM roughcut_jobs r "
+                "LEFT JOIN producer_projects p ON p.roughcut_job_id = r.id "
+                "WHERE COALESCE(r.analysis_json, '') != '' "
+                "ORDER BY r.created_at DESC LIMIT 100"
+            ).fetchall()
+        )
+        roughcuts_lib = []
+        for r in rc_rows:
+            fp = (r.get("cfr_path") or r.get("video_path") or "").strip()
+            vinfo = {}
+            try:
+                vinfo = json.loads(r.get("video_info_json") or "{}")
+            except Exception:
+                pass
+            raw_dt = r.get("created_at") or r.get("updated_at") or ""
+            rec_ts, rec_date = _parse_ts(raw_dt, fp)
+            roughcuts_lib.append({
+                "id": r["id"],
+                "project_id": r.get("project_id") or "",
+                "ticker": (r.get("proj_ticker") or "").strip().upper(),
+                "title": (r.get("proj_title") or r.get("video_filename") or Path(fp).stem if fp else r["id"]).strip(),
+                "video_filename": r.get("video_filename") or (Path(fp).name if fp else ""),
+                "file_exists": bool(fp and os.path.isfile(fp)),
+                "duration_sec": int(round(float(vinfo.get("duration") or 0))),
+                "status": r.get("status") or "",
+                "shorts_count": short_counts.get(("roughcut", r["id"]), 0),
+                "created_at": r.get("created_at") or "",
+                "recorded_at": raw_dt,
+                "recorded_ts": rec_ts,
+                "recorded_date": rec_date,
+            })
+        roughcuts_lib.sort(key=lambda x: -x["recorded_ts"])
+
+        # 3. Producer projects (for Companion Short linking + script lookup)
+        proj_rows = rows_to_list(
+            conn.execute(
+                "SELECT id, ticker, title, folder_path, stage, status, created_at "
+                "FROM producer_projects ORDER BY updated_at DESC LIMIT 60"
+            ).fetchall()
+        )
+        projects_lib = []
+        for p in proj_rows:
+            folder = Path(p.get("folder_path") or "")
+            has_comp = bool(folder.is_dir() and list((folder / "02_Script").glob("*_Companion_Short.json")))
+            projects_lib.append({
+                "id": p["id"],
+                "ticker": (p.get("ticker") or "").strip().upper(),
+                "title": (p.get("title") or p.get("ticker") or "Untitled Project").strip(),
+                "stage": p.get("stage") or p.get("status") or "",
+                "has_companion_short": has_comp,
+                "shorts_count": short_counts.get(("companion", p["id"]), 0),
+            })
+
+        # 4. Brand Kit headshots for 9:16 Cover Studio
+        hs_rows = rows_to_list(
+            conn.execute(
+                "SELECT id, label, emotion, image_path FROM thumb_assets WHERE kind = 'headshot' ORDER BY created_at DESC"
+            ).fetchall()
+        )
+        headshots = [
+            {"id": h["id"], "label": h["label"], "emotion": h.get("emotion") or ""}
+            for h in hs_rows
+            if h.get("image_path") and os.path.isfile(h["image_path"])
+        ]
+
+    return jsonify({
+        "ok": True,
+        "clips": clips_lib,
+        "roughcuts": roughcuts_lib,
+        "projects": projects_lib,
+        "headshots": headshots,
+        "palettes": [{"id": p["id"], "name": p["name"], "accent": p["accent"], "bg_center": p["bg_center"]} for p in tstudio.BRAND_PALETTES],
+    })
+
+
+@app.route("/api/shorts/jobs", methods=["GET", "POST"])
+def api_shorts_jobs():
+    """List Short jobs or create a new Companion / custom Vertical Short job."""
+    if request.method == "GET":
+        source_kind = (request.args.get("source_kind") or "").strip()
+        source_id = (request.args.get("source_id") or "").strip()
+        project_id = (request.args.get("project_id") or "").strip()
+        limit = int(request.args.get("limit") or 80)
+        jobs = shorts_eng.list_short_jobs(
+            source_kind=source_kind,
+            source_id=source_id,
+            project_id=project_id,
+            limit=limit,
+        )
+        return jsonify({"ok": True, "jobs": jobs})
+
+    data = request.get_json(silent=True) or {}
+    mode = (data.get("mode") or data.get("source_kind") or "companion").strip().lower()
+    try:
+        if mode == "companion" and data.get("video_path"):
+            job = shorts_eng.create_companion_short_job(
+                video_path=resolve_user_path(data["video_path"]),
+                project_id=str(data.get("project_id") or ""),
+                ticker=str(data.get("ticker") or ""),
+                title=str(data.get("title") or ""),
+                layout=str(data.get("layout") or "presenter_cutout"),
+                matting_mode=str(data.get("matting_mode") or "rvm"),
+                segments=data.get("segments"),
+                beats=data.get("beats"),
+                banner=data.get("banner"),
+            )
+        else:
+            job = shorts_eng.create_short_job(
+                source_kind=mode,
+                source_id=str(data.get("source_id") or ""),
+                project_id=str(data.get("project_id") or ""),
+                ticker=str(data.get("ticker") or ""),
+                title=str(data.get("title") or "Untitled Short"),
+                layout=str(data.get("layout") or "presenter_cutout"),
+                matting_mode=str(data.get("matting_mode") or "rvm"),
+                spec=data.get("spec") or {},
+                packaging=data.get("packaging") or {},
+            )
+        return jsonify({"ok": True, "job": job})
+    except FileNotFoundError as e:
+        return jsonify({"error": str(e)}), 404
+    except Exception as e:
+        return jsonify({"error": str(e)}), 400
+
+
+@app.route("/api/shorts/jobs/<short_id>", methods=["GET", "PUT", "DELETE"])
+def api_shorts_job_detail(short_id):
+    """Inspect, update (layout, matting, beats, segments, packaging, posted flags), or delete a Short job."""
+    if request.method == "GET":
+        job = shorts_eng.get_short_job(short_id)
+        if not job:
+            return jsonify({"error": "Short job not found"}), 404
+        return jsonify({"ok": True, "job": job})
+
+    if request.method == "DELETE":
+        if not shorts_eng.delete_short_job(short_id):
+            return jsonify({"error": "Short job not found"}), 404
+        return jsonify({"ok": True})
+
+    data = request.get_json(silent=True) or {}
+    allowed = {
+        "title", "ticker", "layout", "matting_mode", "spec", "packaging",
+        "posted_yt", "posted_ig", "posted_tt", "status", "status_message",
+    }
+    fields = {k: v for k, v in data.items() if k in allowed}
+    if "layout" in fields and fields["layout"] not in short_video.VALID_SHORT_LAYOUTS:
+        return jsonify({"error": f"Invalid layout: {fields['layout']}"}), 400
+    updated = shorts_eng.update_short_job(short_id, **fields)
+    if not updated:
+        return jsonify({"error": "Short job not found"}), 404
+    return jsonify({"ok": True, "job": updated})
+
+
+@app.route("/api/shorts/mine/roughcut/<job_id>", methods=["POST"])
+def api_shorts_mine_roughcut(job_id):
+    """Mine 3-5 standalone vertical Shorts from an analyzed Studio Rough Cut job."""
+    data = request.get_json(silent=True) or {}
+    count = max(1, min(6, int(data.get("count") or 3)))
+    use_llm = bool(data.get("use_llm", True))
+    if bool(data.get("async", False)):
+        return jsonify(shorts_eng.start_mine_shorts_task("roughcut", job_id, count=count, use_llm=use_llm))
+    try:
+        res = shorts_eng.mine_shorts_from_roughcut(job_id, count=count, use_llm=use_llm)
+        return jsonify(res)
+    except FileNotFoundError as e:
+        return jsonify({"error": str(e)}), 404
+    except Exception as e:
+        log.warning("Short mine from roughcut %s failed: %s", job_id, e)
+        return jsonify({"error": str(e)}), 400
+
+
+@app.route("/api/shorts/mine/clip/<clip_id>", methods=["POST"])
+def api_shorts_mine_clip(clip_id):
+    """Mine 2-4 standalone vertical Shorts from a 5-min Livestream Clip (WhisperX 20ms + active-speaker + DeepFilterNet3)."""
+    data = request.get_json(silent=True) or {}
+    count = max(1, min(5, int(data.get("count") or 2)))
+    use_llm = bool(data.get("use_llm", True))
+    if bool(data.get("async", False)):
+        return jsonify(shorts_eng.start_mine_shorts_task("clip", clip_id, count=count, use_llm=use_llm))
+    try:
+        res = shorts_eng.mine_shorts_from_clip(clip_id, count=count, use_llm=use_llm)
+        return jsonify(res)
+    except FileNotFoundError as e:
+        return jsonify({"error": str(e)}), 404
+    except Exception as e:
+        log.warning("Short mine from clip %s failed: %s", clip_id, e)
+        return jsonify({"error": str(e)}), 400
+
+
+@app.route("/api/shorts/mine-tasks/<task_id>", methods=["GET"])
+def api_shorts_mine_task_status(task_id):
+    """Poll status of an async background Short-mining or AI-Director task (immune to WKWebView 60s HTTP timeout)."""
+    t = shorts_eng.get_mine_shorts_task(task_id)
+    if not t:
+        return jsonify({"error": "Mine task not found"}), 404
+    return jsonify({"ok": True, **t})
+
+
+@app.route("/api/shorts/mine/video", methods=["POST"])
+def api_shorts_mine_video():
+    """Mine Shorts directly from a finished edited MP4 (e.g. final DaVinci Resolve render)."""
+    data = request.get_json(silent=True) or {}
+    raw_path = str(data.get("video_path") or "").strip()
+    if not raw_path:
+        return jsonify({"error": "Provide video_path to the finished edited MP4."}), 400
+    vp = resolve_user_path(raw_path)
+    if not os.path.isfile(vp):
+        return jsonify({"error": f"Video file not found: {vp}"}), 404
+    count = max(1, min(6, int(data.get("count") or 3)))
+    use_llm = bool(data.get("use_llm", True))
+    if bool(data.get("async", False)):
+        return jsonify(shorts_eng.start_mine_shorts_task("edited_video", vp, count=count, use_llm=use_llm))
+    try:
+        res = shorts_eng.mine_shorts_from_video_file(
+            vp,
+            project_id=str(data.get("project_id") or ""),
+            ticker=str(data.get("ticker") or ""),
+            topic=str(data.get("title") or ""),
+            count=count,
+            use_llm=use_llm,
+        )
+        return jsonify(res)
+    except Exception as e:
+        return jsonify({"error": str(e)}), 400
+
+
+@app.route("/api/shorts/jobs/<short_id>/direct", methods=["POST"])
+def api_shorts_direct(short_id):
+    """Run the AI Shorts Producer & Visual Director (script tightening, 5-signal YT/IG audit, format pick & word-synced beats)."""
+    data = request.get_json(silent=True) or {}
+    use_llm = bool(data.get("use_llm", True))
+    auto_apply = bool(data.get("auto_apply_layout", True))
+    tighten = bool(data.get("tighten_script", True))
+    if bool(data.get("async", False)):
+        return jsonify(
+            shorts_eng.start_direct_short_task(
+                short_id,
+                use_llm=use_llm,
+                auto_apply_layout=auto_apply,
+                tighten_script=tighten,
+            )
+        )
+    try:
+        res = shorts_dir.direct_short_job(
+            short_id,
+            use_llm=use_llm,
+            auto_apply_layout=auto_apply,
+            tighten_script=tighten,
+        )
+        return jsonify(res)
+    except FileNotFoundError as e:
+        return jsonify({"error": str(e)}), 404
+    except Exception as e:
+        log.warning("AI Shorts Director failed for %s: %s", short_id, e)
+        return jsonify({"error": str(e)}), 400
+
+
+@app.route("/api/shorts/jobs/<short_id>/tighten", methods=["POST"])
+def api_shorts_tighten(short_id):
+    """Non-destructively toggle a Short between Tightened Cut (pauses/fillers trimmed) and Original Uncut."""
+    data = request.get_json(silent=True) or {}
+    tighten = bool(data.get("tighten", True))
+    try:
+        res = shorts_dir.toggle_short_tightening(short_id, tighten=tighten)
+        return jsonify(res)
+    except FileNotFoundError as e:
+        return jsonify({"error": str(e)}), 404
+    except Exception as e:
+        return jsonify({"error": str(e)}), 400
+
+
+@app.route("/api/shorts/jobs/<short_id>/render", methods=["POST"])
+def api_shorts_render(short_id):
+    """Start background 1080x1920 MP4 + optional Resolve FCPXML + SRT render for a Short job."""
+    data = request.get_json(silent=True) or {}
+    also_fcpxml = bool(data.get("also_export_fcpxml", True))
+    try:
+        res = shorts_eng.start_render_short_job(short_id, also_export_fcpxml=also_fcpxml)
+        return jsonify(res)
+    except FileNotFoundError as e:
+        return jsonify({"error": str(e)}), 404
+    except Exception as e:
+        return jsonify({"error": str(e)}), 400
+
+
+@app.route("/api/shorts/jobs/<short_id>/export-fcpxml", methods=["POST"])
+def api_shorts_export_fcpxml(short_id):
+    """Generate or refresh non-destructive 1080x1920 DaVinci Resolve FCPXML + synced mobile SRT."""
+    try:
+        res = shorts_eng.export_short_job_fcpxml(short_id)
+        return jsonify(res)
+    except FileNotFoundError as e:
+        return jsonify({"error": str(e)}), 404
+    except Exception as e:
+        return jsonify({"error": str(e)}), 400
+
+
+@app.route("/api/shorts/jobs/<short_id>/voice-hook", methods=["POST"])
+def api_shorts_voice_hook(short_id):
+    """Synthesize an optional 2-second Chatterbox voice-hook WAV in Tevis's voice for a Short lacking a clean intro."""
+    data = request.get_json(silent=True) or {}
+    text = (data.get("text") or "").strip()
+    if not text:
+        return jsonify({"error": "Enter the 1-sentence hook line to synthesize."}), 400
+    ref_source = (data.get("ref_source") or "").strip() or None
+    try:
+        res = shorts_eng.generate_short_voice_hook(short_id, text=text, ref_source=ref_source)
+        return jsonify(res)
+    except FileNotFoundError as e:
+        return jsonify({"error": str(e)}), 404
+    except Exception as e:
+        return jsonify({"error": str(e)}), 400
+
+
+@app.route("/api/shorts/jobs/<short_id>/video", methods=["GET"])
+def api_shorts_video(short_id):
+    """Stream the rendered 1080x1920 Short MP4 (supports HTTP Range scrubbing in the built-in 9:16 preview player)."""
+    job = shorts_eng.get_short_job(short_id)
+    if not job:
+        return jsonify({"error": "Short job not found"}), 404
+    mp4 = (job.get("output_mp4_path") or "").strip()
+    if not mp4 or not os.path.isfile(mp4):
+        return jsonify({"error": "Rendered Short MP4 not ready yet"}), 404
+    return send_file(mp4, mimetype="video/mp4", conditional=True)
+
+
+@app.route("/api/shorts/jobs/<short_id>/source-video", methods=["GET"])
+def api_shorts_source_video(short_id):
+    """Stream the underlying source video for instant playable preview before the final 9:16 render completes."""
+    job = shorts_eng.get_short_job(short_id)
+    if not job:
+        return jsonify({"error": "Short job not found"}), 404
+    src = str((job.get("spec") or {}).get("source_video") or "").strip()
+    if not src or not os.path.isfile(src):
+        return jsonify({"error": "Source video not found on disk"}), 404
+    return send_file(src, mimetype="video/mp4", conditional=True)
+
+
+@app.route("/api/shorts/jobs/<short_id>/package", methods=["POST"])
+def api_shorts_package(short_id):
+    """Generate a 3-Platform Packaging Pack (YouTube Shorts, Instagram Reels, TikTok + 9:16 Cover brief)."""
+    data = request.get_json(silent=True) or {}
+    use_llm = bool(data.get("use_llm", True))
+    long_form_url = str(data.get("long_form_url") or "").strip()
+    try:
+        res = shorts_eng.generate_short_packaging(short_id, use_llm=use_llm, long_form_url=long_form_url)
+        return jsonify(res)
+    except FileNotFoundError as e:
+        return jsonify({"error": str(e)}), 404
+    except Exception as e:
+        log.warning("Shorts packaging failed for %s: %s", short_id, e)
+        return jsonify({"error": str(e)}), 400
+
+
+@app.route("/api/shorts/jobs/<short_id>/cover", methods=["POST"])
+def api_shorts_cover(short_id):
+    """Render a 1080x1920 Vertical Cover PNG + Instagram 4:5 crop + Safe-Zone Guide locally ($0)."""
+    data = request.get_json(silent=True) or {}
+    try:
+        res = shorts_eng.render_short_cover(
+            short_id,
+            headline=str(data.get("headline") or ""),
+            kicker=str(data.get("kicker") or ""),
+            stat_badge=str(data.get("stat_badge") or ""),
+            sentiment=str(data.get("sentiment") or ""),
+            palette_id=str(data.get("palette_id") or ""),
+            headshot_id=str(data.get("headshot_id") or ""),
+            headshot_path=str(data.get("headshot_path") or ""),
+            include_sparkline=bool(data.get("include_sparkline", True)),
+        )
+        return jsonify(res)
+    except FileNotFoundError as e:
+        return jsonify({"error": str(e)}), 404
+    except Exception as e:
+        log.warning("Shorts cover render failed for %s: %s", short_id, e)
+        return jsonify({"error": str(e)}), 400
+
+
+@app.route("/api/shorts/jobs/<short_id>/cover-image", methods=["GET"])
+def api_shorts_cover_image(short_id):
+    """Serve the rendered vertical cover PNG (`?variant=916|ig45|guide`)."""
+    job = shorts_eng.get_short_job(short_id)
+    if not job:
+        return jsonify({"error": "Short job not found"}), 404
+    cov = (job.get("packaging") or {}).get("cover") or {}
+    variant = (request.args.get("variant") or "916").strip().lower()
+    key = "cover_ig45_path" if variant == "ig45" else ("cover_guide_path" if variant == "guide" else "cover_916_path")
+    fp = str(cov.get(key) or "").strip()
+    if not fp or not os.path.isfile(fp):
+        return jsonify({"error": f"Cover image ({variant}) not rendered yet"}), 404
+    return send_file(fp, mimetype="image/png", conditional=True)
+
+
+@app.route("/api/shorts/score-title", methods=["POST"])
+def api_shorts_score_title():
+    """Score a YouTube Shorts title 0-100 against Tevis's 136-Short historical Playbook."""
+    data = request.get_json(silent=True) or {}
+    title = str(data.get("title") or "").strip()
+    ticker = str(data.get("ticker") or "").strip()
+    return jsonify({"ok": True, **tlab.score_short_title(title, ticker=ticker)})
+
+
+@app.route("/api/shorts/jobs/<short_id>/reveal", methods=["POST"])
+def api_shorts_reveal(short_id):
+    """Reveal the rendered Short MP4 / FCPXML / Cover output folder in macOS Finder."""
+    job = shorts_eng.get_short_job(short_id)
+    if not job:
+        return jsonify({"error": "Short job not found"}), 404
+    cov = (job.get("packaging") or {}).get("cover") or {}
+    target = (
+        job.get("output_mp4_path")
+        or job.get("fcpxml_path")
+        or cov.get("cover_916_path")
+        or ""
+    ).strip()
+    if target and os.path.exists(target):
+        try:
+            subprocess.Popen(["open", "-R", target])
+            return jsonify({"ok": True, "path": target})
+        except Exception as e:
+            return jsonify({"error": str(e)}), 500
+    out_dir = str(shorts_eng._resolve_short_output_dir(job))
+    try:
+        subprocess.Popen(["open", out_dir])
+        return jsonify({"ok": True, "path": out_dir})
+    except Exception as e:
+        return jsonify({"error": str(e)}), 500
+
+
+# ---------- X Threads Producer Routes ----------
+
+
+@app.route("/api/x-threads/library", methods=["GET"])
+def api_x_threads_library():
+    """List ONLY eligible videos in Packaging, Scheduled, or Published stages
+    enriched with their persisted Finance X Producer strategy & slide assets."""
+    try:
+        pipe.auto_publish_due_scheduled()
+    except Exception as e:
+        log.warning("X Threads auto-publish check warning: %s", e)
+    sync_flag = request.args.get("sync") == "1"
+    try:
+        data = xthreads_eng.list_eligible_library(sync_folders=sync_flag)
+        return jsonify({"ok": True, **data})
+    except Exception as e:
+        return jsonify({"error": str(e)}), 500
+
+
+@app.route("/api/x-threads/projects/<project_id>", methods=["GET", "PUT"])
+def api_x_threads_project(project_id):
+    if request.method == "GET":
+        item = xthreads_eng.get_library_item(project_id)
+        if not item:
+            return jsonify({"error": "Eligible video not found (must be Packaging, Scheduled, or Published)"}), 404
+        return jsonify({"ok": True, "item": item})
+
+    data = request.get_json(silent=True) or {}
+    try:
+        item = xthreads_eng.update_x_thread(project_id, data)
+        return jsonify({"ok": True, "item": item})
+    except ValueError as e:
+        return jsonify({"error": str(e)}), 400
+    except Exception as e:
+        return jsonify({"error": str(e)}), 500
+
+
+@app.route("/api/x-threads/projects/<project_id>/synthesize", methods=["POST"])
+def api_x_threads_synthesize(project_id):
+    """Run background Finance X Social Media Manager & Producer synthesis via local `agy`."""
+    data = request.get_json(silent=True) or {}
+    format_override = str(data.get("format_override") or "auto").strip().lower()
+    custom_direction = str(data.get("custom_direction") or "").strip()
+    try:
+        item = xthreads_eng.start_synthesize_worker(
+            project_id,
+            format_override=format_override,
+            custom_direction=custom_direction,
+        )
+        return jsonify({"ok": True, "item": item})
+    except ValueError as e:
+        return jsonify({"error": str(e)}), 400
+    except Exception as e:
+        return jsonify({"error": str(e)}), 500
+
+
+@app.route("/api/x-threads/projects/<project_id>/clear-error", methods=["POST"])
+def api_x_threads_clear_error(project_id):
+    try:
+        item = xthreads_eng.clear_error(project_id)
+        return jsonify({"ok": True, "item": item})
+    except Exception as e:
+        return jsonify({"error": str(e)}), 500
+
+
+@app.route("/api/x-threads/projects/<project_id>/slide/<path:filename>", methods=["GET"])
+def api_x_threads_slide_image(project_id, filename):
+    """Serve a real rendered slide PNG/JPG from the video's 04_Visual_Assets/PNGs folder."""
+    slide_path = xthreads_eng.resolve_slide_path(project_id, filename)
+    if not slide_path:
+        return jsonify({"error": "Slide image not found"}), 404
+    ext = slide_path.suffix.lower()
+    mime = "image/jpeg" if ext in (".jpg", ".jpeg") else ("image/webp" if ext == ".webp" else "image/png")
+    return send_file(str(slide_path), mimetype=mime, conditional=True)
+
+
+@app.route("/api/x-threads/projects/<project_id>/reveal-slide", methods=["POST"])
+def api_x_threads_reveal_slide(project_id):
+    """Reveal a slide image (or the video's folder) in macOS Finder for drag-and-drop into X."""
+    data = request.get_json(silent=True) or {}
+    filename = str(data.get("filename") or "").strip()
+    if filename:
+        slide_path = xthreads_eng.resolve_slide_path(project_id, filename)
+        if slide_path:
+            try:
+                subprocess.Popen(["open", "-R", str(slide_path)])
+                return jsonify({"ok": True, "path": str(slide_path)})
+            except Exception as e:
+                return jsonify({"error": str(e)}), 500
+    item = xthreads_eng.get_library_item(project_id)
+    if not item:
+        return jsonify({"error": "Project not found"}), 404
+    folder = (item.get("folder_path") or "").strip()
+    if folder and os.path.isdir(folder):
+        png_dir = os.path.join(folder, "04_Visual_Assets", "PNGs")
+        target = png_dir if os.path.isdir(png_dir) else folder
+        try:
+            subprocess.Popen(["open", target])
+            return jsonify({"ok": True, "path": target})
+        except Exception as e:
+            return jsonify({"error": str(e)}), 500
+    return jsonify({"error": "No local visuals folder linked for this video"}), 404
 
 
 # ---------- Entry Point ----------

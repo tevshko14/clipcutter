@@ -4608,6 +4608,7 @@ function renderClips(session) {
             <button class="posted-toggle ${c.posted ? 'on' : ''}" onclick="event.stopPropagation(); togglePosted('${c.id}', this)" title="${c.posted ? 'Posted to social — click to unmark' : 'Mark as posted to social'}"><span class="posted-star">${c.posted ? '&#9733;' : '&#9734;'}</span> Posted</button>
             <button class="reject-toggle ${c.rejected ? 'on' : ''}" onclick="event.stopPropagation(); toggleRejected('${c.id}', this)" title="${c.rejected ? 'Rejected — click to unmark' : 'Mark as rejected (decided not to post)'}">&#10007; Reject</button>
             <button class="btn-ghost btn-sm" onclick="event.stopPropagation(); openRepull('${c.id}')" style="flex:0 0 auto;padding:5px 10px;font-size:11px;" title="Re-pull this clip at custom start/end (e.g. if 5 min was too short)">&#8596; Adjust</button>
+            <button class="btn-ghost btn-sm" onclick="event.stopPropagation(); sendClipToShortsStudio('${c.id}', ${JSON.stringify(c.note || '')})" style="flex:0 0 auto;padding:5px 10px;font-size:11px;border-color:rgba(227,173,91,0.55);color:#f3cc7e;" title="Send this livestream clip to Shorts Studio to mine standalone vertical Shorts with captions, layouts &amp; 3-platform packaging">&#10024; Send to Shorts</button>
             <button class="btn-ghost btn-sm" id="short916-${c.id}" onclick="event.stopPropagation(); exportClipShort916('${c.id}', this)" style="flex:0 0 auto;padding:5px 10px;font-size:11px;border-color:rgba(52,211,153,0.45);color:#6ee7b7;" title="Export face-tracked 1080×1920 9:16 vertical Short using MediaPipe (saves alongside original clip)">&#128241; 9:16 Short</button>
             <button class="btn-ghost btn-sm" id="cleanvoice-${c.id}" onclick="event.stopPropagation(); polishClipVoice('${c.id}', this)" style="flex:0 0 auto;padding:5px 10px;font-size:11px;border-color:rgba(56,189,248,0.45);color:#7dd3fc;" title="Studio voice polish with native DeepFilterNet3 (~30× realtime, lossless video copy, saves _clean_voice.mp4 sidecar)">&#127897;&#65039; Clean Voice</button>
           </div>
@@ -4787,6 +4788,15 @@ async function confirmRepull() {
   toast('Re-pulling clip…');
   startPolling(sid);
   loadSession(sid);
+}
+
+function sendClipToShortsStudio(clipId, note) {
+  if (!clipId) return;
+  if (window.parent && window.parent !== window) {
+    window.parent.postMessage({ source: 'cc-legacy', action: 'sendClipToShorts', clipId, note: note || '' }, '*');
+  } else {
+    toast('Open ClipCutter shell to launch Shorts Studio for this clip');
+  }
 }
 
 let short916Timers = {};
@@ -8752,9 +8762,73 @@ let pvMotionPreviewCueId = null;
 let pvMotionTimelineFilter = 'all';
 let pvMotionP3Expanded = false;
 let pvMotionOptExpanded = true;
+let pvMotionExpandedSlotIds = new Set();
 let pvMotionAddMode = '';
 let pvMotionEditingQuoteId = '';
 let pvMotionPasteTargetId = '';
+
+function pvToggleOptSlotExpand(slotId) {
+  if (!slotId) return;
+  if (pvMotionExpandedSlotIds.has(slotId)) pvMotionExpandedSlotIds.delete(slotId);
+  else pvMotionExpandedSlotIds.add(slotId);
+  pvRenderStage();
+}
+
+function pvGetOptSlotTranscript(slot) {
+  const rawSug = String((slot && slot.suggestion) || '').trim();
+  const splitIdx = rawSug.indexOf(' — spoken beat:');
+  const cleanHint = splitIdx >= 0 ? rawSug.slice(0, splitIdx).trim() : rawSug;
+
+  const allUnits = (rcCurrentJob && (
+    (Array.isArray(rcCurrentJob.units) && rcCurrentJob.units.length ? rcCurrentJob.units : null) ||
+    (rcCurrentJob.analysis && Array.isArray(rcCurrentJob.analysis.units) ? rcCurrentJob.analysis.units : null)
+  )) || [];
+  const kept = allUnits.filter(u => u && u.keep !== false && String(u.text || '').trim());
+
+  let quote = String((slot && slot.spoken_quote) || '').trim();
+  let contextLines = [];
+  const s0 = Number((slot && slot.start_sec) || 0);
+  const e0 = Number((slot && slot.end_sec) || (s0 + 7));
+
+  if (kept.length) {
+    // Match kept transcript units overlapping this slot's time window (or closest unit)
+    let matchedIdxs = [];
+    for (let i = 0; i < kept.length; i++) {
+      const us = Number(kept[i].start || 0);
+      const ue = Number(kept[i].end || (us + 4));
+      if (ue >= s0 - 0.8 && us <= e0 + 0.8) matchedIdxs.push(i);
+    }
+    if (!matchedIdxs.length) {
+      let bestI = 0, bestD = Infinity;
+      for (let i = 0; i < kept.length; i++) {
+        const d = Math.abs(Number(kept[i].start || 0) - s0);
+        if (d < bestD) { bestD = d; bestI = i; }
+      }
+      if (bestD <= 25) matchedIdxs = [bestI];
+    }
+    if (matchedIdxs.length) {
+      if (!quote) {
+        quote = matchedIdxs.map(i => String(kept[i].text || '').trim()).filter(Boolean).join(' ');
+      }
+      const lo = Math.max(0, matchedIdxs[0] - 2);
+      const hi = Math.min(kept.length - 1, matchedIdxs[matchedIdxs.length - 1] + 2);
+      const matchSet = new Set(matchedIdxs);
+      for (let i = lo; i <= hi; i++) {
+        contextLines.push({
+          time: rcFmtTime(Number(kept[i].start || 0)),
+          text: String(kept[i].text || '').trim(),
+          active: matchSet.has(i),
+        });
+      }
+    }
+  }
+
+  if (!quote && splitIdx >= 0) {
+    quote = rawSug.slice(splitIdx + ' — spoken beat:'.length).trim().replace(/^["']|["']$/g, '');
+  }
+  const fallbackCtx = String((slot && slot.spoken_context) || '').trim();
+  return { hint: cleanHint, quote, contextLines, fallbackCtx };
+}
 
 function _pvMotionSummaryText(c) {
   const p = c.props || {};
@@ -9193,16 +9267,19 @@ function pvRenderStep3Motion() {
             ${optSlots.map(s => {
               const isChart = s.optional_slot === 'fiscal_chart';
               const isEditQ = pvMotionEditingQuoteId === s.id;
+              const isRowOpen = pvMotionExpandedSlotIds.has(s.id);
               const p = s.props || {};
+              const tr = pvGetOptSlotTranscript(s);
+              const hasMoreCtx = tr.contextLines.length > 1 || (tr.fallbackCtx && tr.fallbackCtx.length > (tr.quote || '').length + 12);
               return `
-                <div style="padding:9px 11px;border-radius:8px;background:rgba(255,255,255,0.028);border:1px dashed ${isChart ? 'rgba(227,173,91,0.42)' : 'rgba(96,165,250,0.42)'};display:flex;flex-direction:column;gap:8px;"
+                <div style="padding:10px 12px;border-radius:8px;background:rgba(255,255,255,0.028);border:1px dashed ${isChart ? 'rgba(227,173,91,0.42)' : 'rgba(96,165,250,0.42)'};display:flex;flex-direction:column;gap:8px;"
                      ${isChart ? `ondragover="event.preventDefault();this.style.background='rgba(227,173,91,0.11)';" ondragleave="this.style.background='rgba(255,255,255,0.028)';" ondrop="pvMotionHandleDropChart(event, '${s.id}')"` : ''}>
-                  <div style="display:grid;grid-template-columns:96px 1fr auto;gap:10px;align-items:center;">
-                    <div style="font-family:var(--mono);font-size:11px;color:${isChart ? '#F3CC7E' : '#93c5fd'};">
+                  <div style="display:grid;grid-template-columns:96px 1fr auto;gap:10px;align-items:start;">
+                    <div style="font-family:var(--mono);font-size:11px;color:${isChart ? '#F3CC7E' : '#93c5fd'};padding-top:2px;">
                       <div>${rcFmtTime(s.start_sec)} &ndash; ${rcFmtTime(s.end_sec)}</div>
                       <div style="font-size:10px;color:var(--text-dim);">${Number(s.duration_sec || 7).toFixed(1)}s</div>
                     </div>
-                    <div style="min-width:0;">
+                    <div style="min-width:0;display:flex;flex-direction:column;gap:4px;">
                       <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
                         <span style="font-size:9.5px;font-weight:700;padding:1.5px 6px;border-radius:4px;background:${isChart ? 'rgba(227,173,91,0.18)' : 'rgba(96,165,250,0.18)'};color:${isChart ? '#F3CC7E' : '#93c5fd'};border:1px solid ${isChart ? 'rgba(227,173,91,0.42)' : 'rgba(96,165,250,0.42)'};">
                           ${isChart ? 'OPTIONAL · FISCAL.AI CHART' : 'OPTIONAL · EXEC QUOTE'}
@@ -9210,11 +9287,23 @@ function pvRenderStep3Motion() {
                         ${p.ticker ? `<span style="font-family:var(--mono);font-size:10px;color:#F3CC7E;">$${esc(p.ticker)}</span>` : ''}
                         <span style="font-size:12px;font-weight:600;color:var(--text);">${esc(s.label || '')}</span>
                       </div>
-                      <div style="font-size:11px;color:var(--text-dim);margin-top:2px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${esc(s.suggestion || '')}">
-                        ${esc(s.suggestion || '')}
-                      </div>
+                      ${tr.hint ? `
+                        <div style="font-size:11px;color:var(--text-dim);line-height:1.4;white-space:normal;">
+                          ${esc(tr.hint)}
+                        </div>
+                      ` : ''}
+                      ${tr.quote ? `
+                        <div onclick="pvToggleOptSlotExpand('${s.id}')" style="cursor:pointer;margin-top:2px;padding:6px 9px;border-radius:6px;background:rgba(0,0,0,0.28);border-left:2px solid ${isChart ? 'rgba(227,173,91,0.72)' : 'rgba(96,165,250,0.72)'};font-size:11.5px;line-height:1.48;color:rgba(241,245,249,0.92);white-space:normal;word-break:break-word;" title="Click to toggle surrounding transcript context">
+                          <span style="color:${isChart ? '#F3CC7E' : '#93c5fd'};font-weight:600;font-size:10px;letter-spacing:0.03em;text-transform:uppercase;margin-right:5px;">Spoken Beat:</span>&ldquo;${esc(tr.quote)}&rdquo;
+                        </div>
+                      ` : ''}
                     </div>
-                    <div style="display:flex;align-items:center;gap:6px;flex-shrink:0;">
+                    <div style="display:flex;align-items:center;gap:6px;flex-shrink:0;flex-wrap:wrap;justify-content:flex-end;">
+                      ${hasMoreCtx ? `
+                        <button type="button" class="btn-ghost btn-sm" onclick="pvToggleOptSlotExpand('${s.id}')" title="Show surrounding transcript lines around this timestamp" style="font-size:10.5px;padding:4px 8px;color:var(--text-dim);">
+                          ${isRowOpen ? 'Hide Context &#9652;' : 'Full Context &#9662;'}
+                        </button>
+                      ` : ''}
                       ${isChart ? `
                         <button type="button" class="btn-ghost btn-sm" onclick="pvMotionPasteFromClipboard('${s.id}')" title="Paste Fiscal.ai screenshot from clipboard (⌘V)" style="font-size:10.5px;padding:4px 8px;border-color:rgba(227,173,91,0.42);color:#F3CC7E;">Paste &#8984;V</button>
                         <label class="btn-ghost btn-sm" style="font-size:10.5px;padding:4px 8px;cursor:pointer;margin:0;border-color:rgba(255,255,255,0.2);">
@@ -9229,6 +9318,18 @@ function pvRenderStep3Motion() {
                       <button type="button" class="btn-ghost btn-sm" onclick="pvMotionDeleteCue('${s.id}')" title="Dismiss optional slot" style="padding:3px 7px;font-size:11px;color:var(--text-dim);">&times;</button>
                     </div>
                   </div>
+                  ${isRowOpen && hasMoreCtx ? `
+                    <div style="margin-left:106px;padding:8px 10px;border-radius:7px;background:rgba(3,6,24,0.68);border:1px solid rgba(255,255,255,0.08);display:flex;flex-direction:column;gap:5px;">
+                      <div style="font-size:10px;font-weight:700;letter-spacing:0.04em;text-transform:uppercase;color:#F3CC7E;">Surrounding Transcript Context</div>
+                      ${tr.contextLines.length ? tr.contextLines.map(ln => `
+                        <div style="font-size:11.5px;line-height:1.48;color:${ln.active ? '#f8fafc' : 'var(--text-dim)'};${ln.active ? 'background:rgba(227,173,91,0.12);padding:4px 7px;border-radius:5px;border-left:2px solid #F3CC7E;' : 'padding:1px 7px;'}">
+                          <span style="font-family:var(--mono);font-size:10px;color:${ln.active ? '#F3CC7E' : 'rgba(148,163,184,0.7)'};margin-right:6px;">${esc(ln.time)}</span>${esc(ln.text)}
+                        </div>
+                      `).join('') : `
+                        <div style="font-size:11.5px;line-height:1.48;color:#e2e8f0;white-space:normal;">${esc(tr.fallbackCtx)}</div>
+                      `}
+                    </div>
+                  ` : ''}
                   ${!isChart && isEditQ ? `
                     <div style="padding-top:8px;border-top:1px solid var(--border);display:flex;flex-direction:column;gap:7px;">
                       <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:7px;">
@@ -9383,7 +9484,22 @@ function pvRenderStep3Motion() {
         const cntUp = unified.filter(u => u.origin === 'upgraded_phase3').length;
         const cntEx = unified.filter(u => u.origin === 'phase3_exhibit').length;
         const cntTr = unified.filter(u => u.origin === 'title_raw').length;
-        const shownRows = pvMotionTimelineFilter === 'all' ? unified : unified.filter(u => u.origin === pvMotionTimelineFilter);
+        const isRowFlagged = (u) => u.rowType === 'cue' && (u.cue.audit_flags || []).some(f => f.severity === 'error' || f.severity === 'warning');
+        const cntFlagged = unified.filter(isRowFlagged).length;
+        const cntDateErr = unified.filter(u => u.rowType === 'cue' && (u.cue.audit_flags || []).some(f => f.severity === 'error')).length;
+        const cntWarnOnly = Math.max(0, cntFlagged - cntDateErr);
+        const cntHealed = unified.filter(u => u.rowType === 'cue' && (u.cue.audit_flags || []).some(f => f.type === 'auto_healed_year')).length;
+        const staleFixPair = (() => {
+          for (const u of unified) {
+            if (u.rowType !== 'cue') continue;
+            const sf = (u.cue.audit_flags || []).find(f => f.type === 'stale_year' && f.found && f.suggested);
+            if (sf) return { from: sf.found, to: sf.suggested };
+          }
+          return null;
+        })();
+        const shownRows = pvMotionTimelineFilter === 'all'
+          ? unified
+          : (pvMotionTimelineFilter === 'flagged' ? unified.filter(isRowFlagged) : unified.filter(u => u.origin === pvMotionTimelineFilter));
 
         return `
       <div class="pv-panel" style="display:flex;flex-direction:column;gap:10px;">
@@ -9405,11 +9521,42 @@ function pvRenderStep3Motion() {
           ` : ''}
         </div>
 
+        <!-- Fact-Check Guardrail Bar (Catches Stale Years & Ungrounded Stats Automatically) -->
+        ${activeCues.length ? `
+          <div id="pvMotionAuditBar" style="padding:9px 12px;border-radius:9px;display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;border:1px solid ${cntDateErr > 0 ? 'rgba(248,113,113,0.48)' : (cntFlagged > 0 ? 'rgba(251,191,36,0.42)' : 'rgba(52,211,153,0.34)')};background:${cntDateErr > 0 ? 'rgba(127,29,29,0.22)' : (cntFlagged > 0 ? 'rgba(120,53,15,0.18)' : 'rgba(6,78,59,0.18)')};">
+            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0;font-size:11.5px;">
+              ${cntFlagged > 0 ? `
+                <span style="font-weight:700;color:${cntDateErr > 0 ? '#fca5a5' : '#fcd34d'};">
+                  &#9888; Fact-Check: ${cntDateErr > 0 ? `${cntDateErr} stale date error${cntDateErr === 1 ? '' : 's'}` : ''}${cntDateErr > 0 && cntWarnOnly > 0 ? ' &middot; ' : ''}${cntWarnOnly > 0 ? `${cntWarnOnly} stat${cntWarnOnly === 1 ? '' : 's'} to verify` : ''}
+                </span>
+                <span style="color:var(--text-dim);">Review only flagged slides instead of auditing all ${activeCues.length}.</span>
+              ` : `
+                <span style="font-weight:700;color:#6ee7b7;">&#10003; Fact-Check Clean</span>
+                <span style="color:var(--text-dim);">0 date or ungrounded stat warnings across ${activeCues.length} slides${cntHealed > 0 ? ` (${cntHealed} stale year${cntHealed === 1 ? '' : 's'} auto-fixed)` : ''}.</span>
+              `}
+            </div>
+            <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
+              ${cntFlagged > 0 ? `
+                <button type="button" class="btn-ghost btn-sm" onclick="pvMotionTimelineFilter=(pvMotionTimelineFilter==='flagged'?'all':'flagged');pvRenderStage();" style="flex:0 0 auto;font-size:10.5px;padding:3px 9px;border-color:${cntDateErr > 0 ? 'rgba(248,113,113,0.5)' : 'rgba(251,191,36,0.5)'};color:${cntDateErr > 0 ? '#fca5a5' : '#fcd34d'};">
+                  ${pvMotionTimelineFilter === 'flagged' ? 'Show All' : `Flagged Only (${cntFlagged})`}
+                </button>
+              ` : ''}
+              ${staleFixPair ? `
+                <button type="button" class="btn-ghost btn-sm" onclick="pvMotionFixYear('', '${staleFixPair.from}', '${staleFixPair.to}')" style="flex:0 0 auto;font-size:10.5px;padding:3px 9px;border-color:rgba(52,211,153,0.5);color:#6ee7b7;">
+                  Fix All ${staleFixPair.from} &rarr; ${staleFixPair.to}
+                </button>
+              ` : ''}
+              <button type="button" class="btn-ghost btn-sm" onclick="pvMotionRunAudit(false)" style="flex:0 0 auto;font-size:10.5px;padding:3px 8px;">Re-Audit</button>
+            </div>
+          </div>
+        ` : ''}
+
         <!-- Origin Filter Pills -->
         ${unified.length ? `
           <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
             <div class="rc-seg">
               <button class="${pvMotionTimelineFilter === 'all' ? 'active' : ''}" onclick="pvMotionTimelineFilter='all';pvRenderStage();" style="font-size:11px;">All (${unified.length})</button>
+              ${cntFlagged ? `<button class="${pvMotionTimelineFilter === 'flagged' ? 'active' : ''}" onclick="pvMotionTimelineFilter='flagged';pvRenderStage();" style="font-size:11px;color:${cntDateErr > 0 ? '#fca5a5' : '#fcd34d'};">&#9888; Flagged (${cntFlagged})</button>` : ''}
               <button class="${pvMotionTimelineFilter === 'clipcutter_ai' ? 'active' : ''}" onclick="pvMotionTimelineFilter='clipcutter_ai';pvRenderStage();" style="font-size:11px;">ClipCutter AI (${cntAi})</button>
               ${cntCustom ? `<button class="${pvMotionTimelineFilter === 'custom_wrapper' ? 'active' : ''}" onclick="pvMotionTimelineFilter='custom_wrapper';pvRenderStage();" style="font-size:11px;">My Wrappers (${cntCustom})</button>` : ''}
               ${cntUp ? `<button class="${pvMotionTimelineFilter === 'upgraded_phase3' ? 'active' : ''}" onclick="pvMotionTimelineFilter='upgraded_phase3';pvRenderStage();" style="font-size:11px;">Upgraded Phase 3 (${cntUp})</button>` : ''}
@@ -9509,6 +9656,16 @@ function pvRenderStep3Motion() {
                         </span>
                         ${row.matchedP3 && row.origin === 'upgraded_phase3' ? `<span style="font-family:var(--mono);font-size:9.5px;color:#93c5fd;">from ${esc(row.matchedP3.filename)}</span>` : ''}
                         ${c.has_real_prices ? '<span style="font-size:9.5px;font-weight:700;padding:1px 5px;border-radius:4px;background:rgba(59,130,246,0.18);color:#60a5fa;">LIVE CHART</span>' : ''}
+                        ${(() => {
+                          const fl = c.audit_flags || [];
+                          const errF = fl.find(f => f.severity === 'error');
+                          const warnF = fl.find(f => f.severity === 'warning');
+                          const healF = fl.find(f => f.type === 'auto_healed_year');
+                          if (errF) return `<span title="${esc(errF.message)}" style="font-size:9.5px;font-weight:700;padding:1px 6px;border-radius:4px;background:rgba(248,113,113,0.22);color:#fca5a5;border:1px solid rgba(248,113,113,0.5);">&#9888; DATE MISMATCH</span>`;
+                          if (warnF) return `<span title="${esc(warnF.message)}" style="font-size:9.5px;font-weight:700;padding:1px 6px;border-radius:4px;background:rgba(251,191,36,0.2);color:#fcd34d;border:1px solid rgba(251,191,36,0.45);">&#9888; VERIFY STAT</span>`;
+                          if (healF) return `<span title="${esc(healF.message)}" style="font-size:9.5px;font-weight:600;padding:1px 6px;border-radius:4px;background:rgba(52,211,153,0.16);color:#6ee7b7;border:1px solid rgba(52,211,153,0.35);">&#10003; Year Auto-Fixed</span>`;
+                          return '';
+                        })()}
                       </div>
                       <input type="text" value="${esc(c.label || '')}"
                              onchange="pvMotionUpdateCue('${c.id}', {label:this.value})"
@@ -9517,6 +9674,15 @@ function pvRenderStep3Motion() {
                       <div style="font-size:11px;color:var(--text-dim);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${esc(_pvMotionSummaryText(c))}">
                         ${esc(_pvMotionSummaryText(c))}
                       </div>
+                      ${(() => {
+                        const fl = (c.audit_flags || []).filter(f => f.severity === 'error' || f.severity === 'warning');
+                        if (!fl.length) return '';
+                        const first = fl[0];
+                        return `<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-top:2px;font-size:10.5px;color:${first.severity === 'error' ? '#fca5a5' : '#fcd34d'};">
+                          <span>${esc(first.message)}</span>
+                          ${first.type === 'stale_year' && first.found && first.suggested ? `<button type="button" class="btn-ghost btn-sm" onclick="pvMotionFixYear('${c.id}', '${first.found}', '${first.suggested}')" style="align-self:flex-start;width:auto;font-size:10px;padding:2px 9px;margin-top:2px;border-color:rgba(52,211,153,0.5);color:#6ee7b7;">Fix ${first.found} &rarr; ${first.suggested}</button>` : ''}
+                        </div>`;
+                      })()}
                     </div>
                   </div>
                   <div style="display:flex;align-items:center;gap:6px;">
@@ -9650,6 +9816,29 @@ async function pvDeleteVoicePatch(patchId) {
     toast('Deleted voice patch');
     pvRenderStage();
   }
+}
+
+async function pvMotionRunAudit(autoFix = false) {
+  if (!rcCurrentJobId) return;
+  const d = await api('POST', `/api/roughcut/jobs/${rcCurrentJobId}/motion/audit`, { auto_fix_years: autoFix });
+  if (d.error) { toast(d.error); return; }
+  rcCurrentJob.motion = d.motion;
+  const fa = d.fact_audit || {};
+  toast(fa.flagged_count ? `Fact-Check flagged ${fa.flagged_count} slide(s) for review` : 'Fact-Check clean — 0 date or stat warnings!');
+  pvRenderStage();
+}
+
+async function pvMotionFixYear(cueId, oldYear, newYear) {
+  if (!rcCurrentJobId) return;
+  const d = await api('POST', `/api/roughcut/jobs/${rcCurrentJobId}/motion/fix-year`, {
+    cue_id: cueId || '',
+    old_year: oldYear,
+    new_year: newYear,
+  });
+  if (d.error) { toast(d.error); return; }
+  rcCurrentJob.motion = d.motion;
+  toast(`Fixed ${oldYear} → ${newYear} on ${d.fixed_cues || 0} slide(s) — click Render to re-render updated slides`);
+  pvRenderStage();
 }
 
 function pvMotionOpenStudio() {
@@ -9993,6 +10182,59 @@ let pvExportMode = 'prevet_multitrack';
 let pvAutoOpenResolve = true;
 let pvExportMarkersEdl = false;
 let pvLastResolveMsg = '';
+let pvColorFrameOffset = 0;
+
+function pvGetActiveColorLook() {
+  const m = (rcCurrentJob && rcCurrentJob.motion) || {};
+  const lid = String(m.color_look || 'look2').toLowerCase();
+  return (lid === 'raw' || lid === 'look1' || lid === 'look2') ? lid : 'look2';
+}
+
+function pvColorPreviewUrl(lookId) {
+  if (!rcCurrentJobId) return '';
+  const tParam = pvColorFrameOffset > 0 ? `&t=${encodeURIComponent(pvColorFrameOffset)}` : '';
+  return `/api/roughcut/jobs/${rcCurrentJobId}/color-preview?look=${encodeURIComponent(lookId)}${tParam}`;
+}
+
+async function pvSetColorLook(lookId) {
+  if (!rcCurrentJobId) return;
+  if (!rcCurrentJob.motion) rcCurrentJob.motion = {};
+  rcCurrentJob.motion.color_look = lookId;
+  const img = $('pvColorPreviewImg');
+  if (img) img.src = pvColorPreviewUrl(lookId);
+  const lbl = $('pvColorLookCaption');
+  const map = {
+    raw: 'Raw (Off) — untouched camera file sent to DaVinci Resolve',
+    look1: 'Look 1 · Clean Broadcast — neutral skin tone, subtle contrast, light vignette',
+    look2: 'Look 2 · Rich Studio Contrast — deep moody shadows, clean warm-neutral skin, crisp detail',
+  };
+  if (lbl) lbl.textContent = map[lookId] || '';
+  document.querySelectorAll('[data-pv-look]').forEach(b => {
+    b.classList.toggle('active', b.getAttribute('data-pv-look') === lookId);
+  });
+  try {
+    await api('POST', `/api/roughcut/jobs/${rcCurrentJobId}/color-look`, { color_look: lookId });
+  } catch (e) {}
+}
+
+function pvStepColorFrame() {
+  const units = (rcCurrentJob && rcCurrentJob.analysis && rcCurrentJob.analysis.units || []).filter(u => u.keep);
+  if (units.length) {
+    const cur = pvColorFrameOffset || 0;
+    const nextU = units.find(u => Number(u.start) > cur + 18) || units[0];
+    pvColorFrameOffset = Math.round(0.5 * (Number(nextU.start || 5) + Number(nextU.end || 10)));
+  } else {
+    pvColorFrameOffset = ((pvColorFrameOffset || 15) + 25) % 180;
+  }
+  const img = $('pvColorPreviewImg');
+  if (img) img.src = pvColorPreviewUrl(pvGetActiveColorLook());
+}
+
+function pvCompareRawHold(showRaw) {
+  const img = $('pvColorPreviewImg');
+  if (!img) return;
+  img.src = pvColorPreviewUrl(showRaw ? 'raw' : pvGetActiveColorLook());
+}
 
 function pvRenderStep4Export() {
   const pv = rcCurrentJob.prevet || {};
@@ -10083,6 +10325,36 @@ function pvRenderStep4Export() {
 
       <div class="pv-panel" style="display:flex;flex-direction:column;gap:10px;font-size:12px;">
         <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
+          <div>
+            <div style="font-weight:600;color:var(--text);">Studio Color Grade (Per-Video Live Preview)</div>
+            <div id="pvColorLookCaption" style="font-size:11px;color:var(--text-dim);margin-top:2px;">${
+              pvGetActiveColorLook() === 'raw'
+                ? 'Raw (Off) — untouched camera file sent to DaVinci Resolve'
+                : pvGetActiveColorLook() === 'look1'
+                  ? 'Look 1 · Clean Broadcast — neutral skin tone, subtle contrast, light vignette'
+                  : 'Look 2 · Rich Studio Contrast — deep moody shadows, clean warm-neutral skin, crisp detail'
+            }</div>
+          </div>
+          <div class="rc-seg">
+            <button data-pv-look="raw" class="${pvGetActiveColorLook() === 'raw' ? 'active' : ''}" onclick="pvSetColorLook('raw')">Raw (Off)</button>
+            <button data-pv-look="look1" class="${pvGetActiveColorLook() === 'look1' ? 'active' : ''}" onclick="pvSetColorLook('look1')">Look 1 · Clean</button>
+            <button data-pv-look="look2" class="${pvGetActiveColorLook() === 'look2' ? 'active' : ''}" onclick="pvSetColorLook('look2')">Look 2 · Rich Studio</button>
+          </div>
+        </div>
+        <div style="position:relative;border-radius:8px;overflow:hidden;border:1px solid var(--border);background:#070b1c;aspect-ratio:16/9;max-height:320px;">
+          <img id="pvColorPreviewImg" src="${pvColorPreviewUrl(pvGetActiveColorLook())}" alt="Studio color preview" style="width:100%;height:100%;object-fit:cover;display:block;">
+          <div style="position:absolute;bottom:8px;right:8px;display:flex;gap:6px;">
+            <button type="button" class="btn-ghost btn-sm" onmousedown="pvCompareRawHold(true)" onmouseup="pvCompareRawHold(false)" onmouseleave="pvCompareRawHold(false)" style="background:rgba(7,11,28,0.82);backdrop-filter:blur(6px);font-size:10.5px;padding:3px 9px;">Hold to Compare Raw</button>
+            <button type="button" class="btn-ghost btn-sm" onclick="pvStepColorFrame()" style="background:rgba(7,11,28,0.82);backdrop-filter:blur(6px);font-size:10.5px;padding:3px 9px;">Next Frame</button>
+          </div>
+        </div>
+        <div style="font-size:11px;color:var(--text-dim);">
+          Selected look is baked non-destructively via Apple hardware encode on export (your original raw recording is never overwritten; cached for instant re-exports).
+        </div>
+      </div>
+
+      <div class="pv-panel" style="display:flex;flex-direction:column;gap:10px;font-size:12px;">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
           <div style="font-weight:600;color:var(--text);">DaVinci Resolve Track Layout</div>
           <div class="rc-seg">
             <button class="${isMT ? 'active' : ''}" onclick="pvExportMode='prevet_multitrack';pvRenderStage();">Multi-Track (V1 / V2)</button>
@@ -10165,15 +10437,44 @@ function rcHandoffToProducerPublish(projectId, publishKitStarted, resolveMsg) {
 
 async function pvExportPrevet() {
   if (!rcCurrentJobId) return;
+  const activeLook = pvGetActiveColorLook();
   const btn = $('pvExportBtn');
-  if (btn) { btn.disabled = true; btn.textContent = 'Exporting & Starting Publish Kit…'; }
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = activeLook !== 'raw'
+      ? `Rendering ${activeLook === 'look1' ? 'Look 1' : 'Look 2'} Color Grade & Exporting…`
+      : 'Exporting & Starting Publish Kit…';
+  }
   try {
-    const d = await api('POST', `/api/roughcut/jobs/${rcCurrentJobId}/export`, {
+    let d = await api('POST', `/api/roughcut/jobs/${rcCurrentJobId}/export`, {
       mode: pvExportMode,
+      color_look: activeLook,
       auto_open_resolve: pvAutoOpenResolve,
       include_markers_edl: pvExportMarkersEdl,
       auto_publish_kit: true,
+      async: true,
     });
+    if (d.error) { toast(d.error); return; }
+    if (d.async && d.task_id) {
+      const tid = d.task_id;
+      while (true) {
+        await new Promise(r => setTimeout(r, 1500));
+        const st = await api('GET', `/api/roughcut/export-tasks/${tid}`);
+        if (st.error && st.status !== 'running') { toast(st.error); return; }
+        if (btn && st.message) {
+          const sec = st.elapsed_sec ? ` (${Math.round(st.elapsed_sec)}s)` : '';
+          btn.textContent = `${st.message}${sec}`;
+        }
+        if (st.status === 'done' && st.result) {
+          d = st.result;
+          break;
+        }
+        if (st.status === 'error') {
+          toast(st.error || 'Export failed');
+          return;
+        }
+      }
+    }
     if (d.error) { toast(d.error); return; }
     rcCurrentJob.fcpxml_path = d.fcpxml_path;
     rcCurrentJob.srt_path = d.srt_path;
@@ -10184,7 +10485,7 @@ async function pvExportPrevet() {
       rcHandoffToProducerPublish(d.producer_project_id, !!d.publish_kit_started, pvLastResolveMsg);
     }
   } catch(e) {
-    toast('Export failed');
+    toast(`Export failed: ${(e && e.message) ? e.message : 'network error'}`);
   } finally {
     if (btn) {
       btn.disabled = false;
