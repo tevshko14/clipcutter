@@ -1,7 +1,6 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react'
 import { Toaster, toast } from 'sonner'
 import {
-  CalendarClock,
   Clapperboard,
   Film,
   History,
@@ -56,8 +55,7 @@ export default function App() {
   const [shortsCount, setShortsCount] = useState(0)
   const [pendingClipConvert, setPendingClipConvert] = useState(null)
 
-  // X Threads section state (Thread Library vs Cadence & Playbook)
-  const [xSubView, setXSubView] = useState('library') // 'library' | 'cadence'
+  // X Threads section state
   const [xEligibleCount, setXEligibleCount] = useState(null)
 
   // Native Finder drag-and-drop bridge events
@@ -111,8 +109,6 @@ export default function App() {
       return
     }
     if (nextView === 'xthreads' || nextView.startsWith('xthreads:')) {
-      const sub = nextView.includes(':') ? nextView.split(':')[1] : 'library'
-      setXSubView(sub === 'cadence' ? 'cadence' : 'library')
       setView('xthreads')
       return
     }
@@ -345,14 +341,8 @@ export default function App() {
               icon={MessageSquareText}
               label="Thread Library"
               badge={eligibleXCount > 0 ? String(eligibleXCount) : null}
-              active={view === 'xthreads' && xSubView === 'library'}
-              onClick={() => navigate('xthreads:library')}
-            />
-            <NavBtn
-              icon={CalendarClock}
-              label="Cadence & Queue"
-              active={view === 'xthreads' && xSubView === 'cadence'}
-              onClick={() => navigate('xthreads:cadence')}
+              active={view === 'xthreads'}
+              onClick={() => navigate('xthreads')}
             />
           </NavGroup>
         </div>
@@ -423,8 +413,6 @@ export default function App() {
 
           {view === 'xthreads' && (
             <XThreadsView
-              subView={xSubView}
-              onSubViewChange={setXSubView}
               onOpenInStudio={(pid) => jumpToProducer(pid, 4)}
               onCountsChange={(c) => {
                 if (c && typeof c.total === 'number') setXEligibleCount(c.total)

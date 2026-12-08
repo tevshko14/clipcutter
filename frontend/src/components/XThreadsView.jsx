@@ -3,28 +3,29 @@ import { toast } from 'sonner'
 import {
   AlertCircle,
   ArrowUpRight,
-  CalendarClock,
+  Bookmark,
   Check,
-  ChevronDown,
-  ChevronRight,
-  Clock,
   Copy,
-  Edit3,
   ExternalLink,
   FolderOpen,
+  Heart,
   Image as ImageIcon,
-  Layers,
+  ImagePlus,
   Loader2,
+  MessageCircle,
   MessageSquareText,
   RefreshCw,
+  Repeat2,
   Search,
+  Send,
   Sparkles,
   Wand2,
+  X,
 } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { api } from '@/lib/api'
 import { STAGE_META, formatPrettyDate, stagePillStyle, stageShortLabel } from '@/lib/stages'
-import { Button, Input, SegmentedControl, Select, StatusDot, Tag, Textarea } from '@/components/ui/primitives'
+import { Button, Input, Select, StatusDot, Tag, Textarea } from '@/components/ui/primitives'
 import { TickerBadge } from '@/components/ui/TickerBadge'
 
 const X_STATUS_META = {
@@ -66,23 +67,111 @@ function fallbackCopy(text, msg) {
   document.body.removeChild(ta)
 }
 
-function findMatchingSlide(slides, pickFilename) {
-  if (!Array.isArray(slides) || !slides.length || !pickFilename) return null
-  const needle = pickFilename.trim().toLowerCase()
-  const exact = slides.find((s) => s.filename.toLowerCase() === needle)
-  if (exact) return exact
-  return slides.find((s) => needle.includes(s.filename.toLowerCase()) || s.filename.toLowerCase().includes(needle)) || null
+/** Auto-growing seamless textarea that looks and feels like native X post text. */
+function AutoGrowPostInput({ value, onChange, onBlur, placeholder, disabled, className }) {
+  const ref = useRef(null)
+
+  useEffect(() => {
+    const el = ref.current
+    if (!el) return
+    el.style.height = 'auto'
+    el.style.height = `${Math.max(el.scrollHeight, 52)}px`
+  }, [value])
+
+  return (
+    <textarea
+      ref={ref}
+      value={value}
+      onChange={(e) => onChange(e.target.value)}
+      onBlur={onBlur}
+      disabled={disabled}
+      placeholder={placeholder}
+      rows={2}
+      className={cn(
+        'w-full resize-none overflow-hidden rounded-[8px] border border-transparent bg-transparent px-1.5 py-1 -mx-1.5',
+        'text-[14.5px] leading-[1.48] text-[var(--ink)] placeholder:text-[var(--ink-muted)]',
+        'hover:bg-[var(--surface-hover)]/60 focus:bg-[var(--surface)] focus:border-[var(--border-strong)] focus:outline-none',
+        'transition-colors duration-150',
+        disabled && 'opacity-60',
+        className
+      )}
+    />
+  )
+}
+
+/** Authentic X-style media preview grid (1-up 16:9, 2-up side-by-side, 3-4-up 2x2). */
+function XMediaPreviewGrid({ projectId, filenames, onRemove, onReveal, onZoom }) {
+  if (!Array.isArray(filenames) || filenames.length === 0) return null
+  const imgs = filenames.slice(0, 4)
+
+  return (
+    <div
+      className={cn(
+        'mt-2.5 overflow-hidden rounded-[14px] border border-[var(--border-strong)] bg-black/20 grid gap-[2px]',
+        imgs.length === 1 ? 'grid-cols-1' : 'grid-cols-2'
+      )}
+    >
+      {imgs.map((fn, i) => {
+        const src = `/api/x-threads/projects/${projectId}/slide/${encodeURIComponent(fn)}`
+        const spanFirst = imgs.length === 3 && i === 0
+        return (
+          <div
+            key={fn}
+            className={cn(
+              'relative group overflow-hidden bg-black/30',
+              imgs.length === 1 ? 'aspect-video' : spanFirst ? 'row-span-2 min-h-[220px]' : 'aspect-video'
+            )}
+          >
+            <img
+              src={src}
+              alt={fn}
+              loading="lazy"
+              onClick={() => onZoom && onZoom({ fn, src })}
+              className="h-full w-full object-cover cursor-zoom-in transition-transform duration-200 group-hover:scale-[1.01]"
+            />
+            {/* Top-right hover actions (Finder + Detach) */}
+            <div className="absolute top-2 right-2 flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation()
+                  onReveal && onReveal(fn)
+                }}
+                title="Reveal slide in Finder to drag into X"
+                className="inline-flex items-center gap-1 rounded-full bg-black/75 backdrop-blur-xs px-2 py-1 text-[10.5px] font-medium text-white hover:bg-black/90 cursor-pointer"
+              >
+                <FolderOpen className="h-3 w-3" />
+                <span>Finder</span>
+              </button>
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation()
+                  onRemove && onRemove(fn)
+                }}
+                title="Remove image from this post"
+                className="inline-flex h-6 w-6 items-center justify-center rounded-full bg-black/75 backdrop-blur-xs text-white hover:bg-black/90 cursor-pointer"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+            {/* Bottom-left subtle filename pill */}
+            <div className="pointer-events-none absolute bottom-1.5 left-1.5 max-w-[85%] rounded bg-black/65 px-1.5 py-0.5 font-mono-ui text-[10px] text-white/90 truncate opacity-0 group-hover:opacity-100 transition-opacity">
+              {fn}
+            </div>
+          </div>
+        )
+      })}
+    </div>
+  )
 }
 
 export function XThreadsView({
-  subView = 'library', // 'library' | 'cadence'
-  onSubViewChange,
   onOpenInStudio,
   onCountsChange,
 }) {
   const [items, setItems] = useState([])
   const [counts, setCounts] = useState({ total: 0, packaging: 0, scheduled: 0, published: 0, synthesized: 0, generating: 0, scheduled_x: 0, posted_x: 0, needs_x: 0 })
-  const [playbook, setPlaybook] = useState(null)
   const [loading, setLoading] = useState(true)
   const [syncing, setSyncing] = useState(false)
 
@@ -97,20 +186,23 @@ export function XThreadsView({
   // Active selected video
   const [selectedId, setSelectedId] = useState(null)
 
-  // Synthesis controls
+  // Whole-thread synthesis controls
   const [formatOverride, setFormatOverride] = useState('auto')
   const [customDirection, setCustomDirection] = useState('')
   const [showSteerBox, setShowSteerBox] = useState(false)
 
-  // Inline editing state
-  const [editingPostIdx, setEditingPostIdx] = useState(null)
-  const [editingPostDraft, setEditingPostDraft] = useState('')
-  const [editingReply, setEditingReply] = useState(false)
-  const [editingReplyDraft, setEditingReplyDraft] = useState('')
-  const [showAllSlides, setShowAllSlides] = useState(false)
-  const [copiedKey, setCopiedKey] = useState('')
-  const [savingMeta, setSavingMeta] = useState(false)
+  // Per-post Ask AI queries & busy state (keyed by `${projectId}:${idx}` or `${projectId}:reply`)
+  const [aiQueries, setAiQueries] = useState({})
+  const [rewritingMap, setRewritingMap] = useState({})
 
+  // Slide picker popover (post index currently open, or null)
+  const [pickerPostIdx, setPickerPostIdx] = useState(null)
+  const [lightboxSlide, setLightboxSlide] = useState(null)
+
+  // Copy feedback & auto-save indicator
+  const [copiedKey, setCopiedKey] = useState('')
+  const [saveBadge, setSaveBadge] = useState('')
+  const saveTimerRef = useRef(null)
   const notesTimerRef = useRef(null)
 
   const loadLibrary = useCallback(async ({ sync = false, silent = false } = {}) => {
@@ -128,7 +220,6 @@ export function XThreadsView({
         setCounts(res.counts)
         if (onCountsChange) onCountsChange(res.counts)
       }
-      if (res.playbook) setPlaybook(res.playbook)
       setSelectedId((prev) => {
         if (prev && nextItems.some((it) => it.project_id === prev)) return prev
         return nextItems[0]?.project_id || null
@@ -156,13 +247,11 @@ export function XThreadsView({
     return () => clearInterval(timer)
   }, [hasGenerating, loadLibrary])
 
-  // Unique tickers for dropdown
   const tickers = useMemo(() => {
     const s = new Set(items.map((it) => it.ticker).filter(Boolean))
     return Array.from(s).sort()
   }, [items])
 
-  // Filtered & sorted library list
   const filteredItems = useMemo(() => {
     const q = searchQuery.trim().toLowerCase()
     const list = items.filter((it) => {
@@ -179,7 +268,6 @@ export function XThreadsView({
           it.stage,
           it.desc_intro,
           strat.catalyst_tag,
-          strat.when_to_post,
           ...(Array.isArray(strat.main_points) ? strat.main_points : []),
         ]
           .filter(Boolean)
@@ -234,11 +322,8 @@ export function XThreadsView({
     return filteredItems.find((i) => i.project_id === selectedId) || filteredItems[0]
   }, [filteredItems, items, selectedId])
 
-  // Reset inline editor state when switching videos
   useEffect(() => {
-    setEditingPostIdx(null)
-    setEditingReply(false)
-    setShowAllSlides(false)
+    setPickerPostIdx(null)
     setShowSteerBox(false)
     setCustomDirection('')
     setFormatOverride('auto')
@@ -248,6 +333,23 @@ export function XThreadsView({
     if (!updated?.project_id) return
     setItems((prev) => prev.map((it) => (it.project_id === updated.project_id ? updated : it)))
   }, [])
+
+  const showSavedFlash = useCallback(() => {
+    setSaveBadge('Saved')
+    setTimeout(() => setSaveBadge((cur) => (cur === 'Saved' ? '' : cur)), 1500)
+  }, [])
+
+  const persistPatch = useCallback(async (projectId, patch, { toastMsg = '' } = {}) => {
+    const res = await api('PUT', `/api/x-threads/projects/${projectId}`, patch)
+    if (res.error) {
+      toast.error(res.error)
+      return false
+    }
+    if (res.item) patchLocalItem(res.item)
+    if (toastMsg) toast.success(toastMsg)
+    else showSavedFlash()
+    return true
+  }, [patchLocalItem, showSavedFlash])
 
   const handleSynthesize = async (projectId, opts = {}) => {
     const res = await api('POST', `/api/x-threads/projects/${projectId}/synthesize`, {
@@ -260,24 +362,7 @@ export function XThreadsView({
     }
     if (res.item) patchLocalItem(res.item)
     setShowSteerBox(false)
-    toast.success('Finance X Producer started synthesizing your brief & posts…')
-  }
-
-  const handleUpdateX = async (projectId, patch, quiet = false) => {
-    setSavingMeta(true)
-    try {
-      const res = await api('PUT', `/api/x-threads/projects/${projectId}`, patch)
-      if (res.error) {
-        toast.error(res.error)
-        return
-      }
-      if (res.item) patchLocalItem(res.item)
-      if (!quiet) toast.success('Saved')
-      // Refresh counts quietly
-      loadLibrary({ sync: false, silent: true })
-    } finally {
-      setSavingMeta(false)
-    }
+    toast.success('Synthesizing X format recommendation & draft posts…')
   }
 
   const handleClearError = async (projectId) => {
@@ -288,7 +373,7 @@ export function XThreadsView({
   const handleRevealSlide = async (projectId, filename = '') => {
     const res = await api('POST', `/api/x-threads/projects/${projectId}/reveal-slide`, { filename })
     if (res.error) toast.error(res.error)
-    else toast.success(filename ? `Revealed ${filename} in Finder` : 'Opened visuals folder in Finder')
+    else toast.success(filename ? `Revealed ${filename} in Finder` : 'Opened slides folder in Finder')
   }
 
   const flashCopy = (key, text, msg) => {
@@ -308,26 +393,126 @@ export function XThreadsView({
       })
       .join('\n\n---\n\n')
     const reply = (strat.reply_plug || '').trim()
-    const full = reply ? `${body}\n\n---\n\n[Self-Reply — Post 2–5 min later]\n${reply}` : body
+    const full = reply ? `${body}\n\n---\n\n[Self-Reply]\n${reply}` : body
     flashCopy(`full-${item.project_id}`, full, `Copied full $${item.ticker} X package`)
   }
 
-  const handleSavePostEdit = async (item, idx) => {
-    const strat = item?.x_thread?.strategy || {}
-    const posts = Array.isArray(strat.posts) ? [...strat.posts] : []
-    if (!posts[idx]) return
-    posts[idx] = { ...posts[idx], text: editingPostDraft }
-    await handleUpdateX(item.project_id, { posts }, false)
-    setEditingPostIdx(null)
+  // Always-editable post text change (instant local state + debounced DB save)
+  const handlePostTextChange = (projectId, postIdx, nextText) => {
+    let nextPosts = null
+    setItems((prev) =>
+      prev.map((it) => {
+        if (it.project_id !== projectId) return it
+        const xt = it.x_thread || {}
+        const strat = { ...(xt.strategy || {}) }
+        const posts = Array.isArray(strat.posts) ? [...strat.posts] : []
+        if (!posts[postIdx]) return it
+        posts[postIdx] = { ...posts[postIdx], text: nextText }
+        strat.posts = posts
+        nextPosts = posts
+        return { ...it, x_thread: { ...xt, strategy: strat } }
+      })
+    )
+    if (saveTimerRef.current) clearTimeout(saveTimerRef.current)
+    saveTimerRef.current = setTimeout(() => {
+      if (nextPosts) persistPatch(projectId, { posts: nextPosts })
+    }, 600)
   }
 
-  const handleSaveReplyEdit = async (item) => {
-    await handleUpdateX(item.project_id, { reply_plug: editingReplyDraft }, false)
-    setEditingReply(false)
+  const handlePostBlur = (item) => {
+    if (saveTimerRef.current) {
+      clearTimeout(saveTimerRef.current)
+      saveTimerRef.current = null
+      const posts = item?.x_thread?.strategy?.posts
+      if (Array.isArray(posts)) persistPatch(item.project_id, { posts })
+    }
+  }
+
+  // Toggle/attach/remove a slide image on a specific post
+  const handleTogglePostSlide = (item, postIdx, filename) => {
+    const posts = Array.isArray(item?.x_thread?.strategy?.posts)
+      ? item.x_thread.strategy.posts.map((p) => ({ ...p, attachments: Array.isArray(p.attachments) ? [...p.attachments] : [] }))
+      : []
+    if (!posts[postIdx]) return
+    const cur = posts[postIdx].attachments
+    if (cur.includes(filename)) {
+      posts[postIdx].attachments = cur.filter((f) => f !== filename)
+    } else {
+      if (cur.length >= 4) {
+        toast.error('X allows up to 4 images per post')
+        return
+      }
+      posts[postIdx].attachments = [...cur, filename]
+    }
+    // Optimistic local update + persist
+    setItems((prev) =>
+      prev.map((it) =>
+        it.project_id === item.project_id
+          ? { ...it, x_thread: { ...(it.x_thread || {}), strategy: { ...(it.x_thread?.strategy || {}), posts } } }
+          : it
+      )
+    )
+    persistPatch(item.project_id, { posts })
+  }
+
+  // Always-editable reply plug change
+  const handleReplyTextChange = (projectId, nextText) => {
+    setItems((prev) =>
+      prev.map((it) => {
+        if (it.project_id !== projectId) return it
+        const xt = it.x_thread || {}
+        const strat = { ...(xt.strategy || {}), reply_plug: nextText }
+        return { ...it, x_thread: { ...xt, strategy: strat } }
+      })
+    )
+    if (saveTimerRef.current) clearTimeout(saveTimerRef.current)
+    saveTimerRef.current = setTimeout(() => {
+      persistPatch(projectId, { reply_plug: nextText })
+    }, 600)
+  }
+
+  const handleReplyBlur = (item) => {
+    if (saveTimerRef.current) {
+      clearTimeout(saveTimerRef.current)
+      saveTimerRef.current = null
+      const rp = item?.x_thread?.strategy?.reply_plug ?? ''
+      persistPatch(item.project_id, { reply_plug: rp })
+    }
+  }
+
+  // Per-post Ask AI rewrite (changes ONLY that single text box!)
+  const handleAskAiPost = async (item, target, explicitPrompt = null) => {
+    const key = `${item.project_id}:${target}`
+    const instruction = (explicitPrompt !== null ? explicitPrompt : (aiQueries[key] || '')).trim()
+    if (!instruction) {
+      toast.error('Enter an instruction for how AI should improve this post')
+      return
+    }
+    const strat = item?.x_thread?.strategy || {}
+    const currentText = target === 'reply'
+      ? (strat.reply_plug || '')
+      : (strat.posts?.[target]?.text || '')
+
+    setRewritingMap((m) => ({ ...m, [key]: true }))
+    try {
+      const res = await api('POST', `/api/x-threads/projects/${item.project_id}/rewrite-post`, {
+        target,
+        instruction,
+        current_text: currentText,
+      })
+      if (res.error) {
+        toast.error(res.error)
+        return
+      }
+      if (res.item) patchLocalItem(res.item)
+      setAiQueries((q) => ({ ...q, [key]: '' }))
+      toast.success(target === 'reply' ? 'Updated self-reply plug' : `Updated Post ${Number(target) + 1}`)
+    } finally {
+      setRewritingMap((m) => ({ ...m, [key]: false }))
+    }
   }
 
   const handleNotesChange = (projectId, val) => {
-    // Update local state immediately for snappy typing, debounce DB write
     setItems((prev) =>
       prev.map((it) =>
         it.project_id === projectId
@@ -337,7 +522,7 @@ export function XThreadsView({
     )
     if (notesTimerRef.current) clearTimeout(notesTimerRef.current)
     notesTimerRef.current = setTimeout(() => {
-      handleUpdateX(projectId, { user_notes: val }, true)
+      persistPatch(projectId, { user_notes: val })
     }, 650)
   }
 
@@ -348,20 +533,6 @@ export function XThreadsView({
     setFormatFilter('all')
     setSearchQuery('')
   }
-
-  // Cadence queue sorted by Priority then X Status then Date
-  const cadenceRows = useMemo(() => {
-    return [...items].sort((a, b) => {
-      const xa = a.x_thread || {}
-      const xb = b.x_thread || {}
-      const sa = xa.strategy || {}
-      const sb = xb.strategy || {}
-      const pa = PRIORITY_RANK[sa.priority_level] ?? 5
-      const pb = PRIORITY_RANK[sb.priority_level] ?? 5
-      if (pa !== pb) return pa - pb
-      return (b.sort_date || '').localeCompare(a.sort_date || '')
-    })
-  }, [items])
 
   return (
     <div className="flex h-full w-full flex-col overflow-hidden bg-[var(--bg)] text-[var(--ink)]">
@@ -374,7 +545,7 @@ export function XThreadsView({
           <div className="min-w-0">
             <div className="flex items-center gap-2 flex-wrap">
               <h1 className="text-[15px] font-semibold tracking-[-0.015em] text-[var(--ink)]">
-                X Threads Producer
+                X Threads
               </h1>
               <Tag tone="neutral">@FunOfInvesting</Tag>
               <span className="text-[11.5px] text-[var(--ink-muted)] hidden sm:inline">
@@ -386,20 +557,18 @@ export function XThreadsView({
               <span className="text-[var(--ink-muted)]">·</span>
               <span>{counts.synthesized} synthesized</span>
               <span className="text-[var(--ink-muted)]">·</span>
-              <span className="text-[var(--ok)]">{counts.scheduled_x + counts.posted_x} scheduled/posted on X</span>
+              <span className="text-[var(--ok)]">{counts.posted_x} posted on X</span>
+              {saveBadge && (
+                <>
+                  <span className="text-[var(--ink-muted)]">·</span>
+                  <span className="text-[var(--ok)] font-medium">{saveBadge}</span>
+                </>
+              )}
             </div>
           </div>
         </div>
 
         <div className="flex items-center gap-2">
-          <SegmentedControl
-            value={subView}
-            onChange={(v) => onSubViewChange && onSubViewChange(v)}
-            options={[
-              { value: 'library', label: `Thread Library (${counts.total})` },
-              { value: 'cadence', label: 'Cadence & Playbook' },
-            ]}
-          />
           <Button
             variant="secondary"
             size="sm"
@@ -413,396 +582,282 @@ export function XThreadsView({
         </div>
       </header>
 
-      {/* ==================== SUB-VIEW 1: THREAD LIBRARY ==================== */}
-      {subView === 'library' && (
-        <div className="flex flex-1 min-h-0 flex-col overflow-hidden">
-          {/* Filter & Sort Toolbar */}
-          <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-[var(--border)] bg-[var(--surface-subtle)] px-5 py-2.5">
-            {/* Video Stage Pills (ONLY Packaging / Scheduled / Published) */}
-            <div className="flex items-center gap-1 rounded-[8px] border border-[var(--border)] bg-[var(--surface)] p-0.5">
-              {[
-                { id: 'all', label: `All (${counts.total})`, dot: null },
-                { id: 'packaging', label: `Packaging (${counts.packaging})`, dot: STAGE_META.packaging.dot },
-                { id: 'scheduled', label: `Scheduled (${counts.scheduled})`, dot: STAGE_META.scheduled.dot },
-                { id: 'published', label: `Published (${counts.published})`, dot: STAGE_META.published.dot },
-              ].map((opt) => {
-                const active = stageFilter === opt.id
-                return (
-                  <button
-                    key={opt.id}
-                    type="button"
-                    onClick={() => setStageFilter(opt.id)}
-                    className={cn(
-                      'inline-flex items-center gap-1.5 rounded-[6px] px-2.5 py-1 text-[11.5px] font-medium cursor-pointer transition-colors whitespace-nowrap',
-                      active
-                        ? 'bg-[var(--cta-bg)] text-[var(--cta-ink)]'
-                        : 'text-[var(--ink-secondary)] hover:text-[var(--ink)] hover:bg-[var(--surface-hover)]'
-                    )}
-                  >
-                    {opt.dot && <span className={cn('h-1.5 w-1.5 rounded-full', opt.dot)} />}
-                    <span>{opt.label}</span>
-                  </button>
-                )
-              })}
-            </div>
-
-            {/* Search */}
-            <div className="relative min-w-[180px] flex-1 max-w-[260px]">
-              <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--ink-muted)]" />
-              <Input
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Search ticker, title, thesis…"
-                className="h-8 pl-8 text-[12px]"
-              />
-            </div>
-
-            {/* Ticker Filter */}
-            <Select
-              value={tickerFilter}
-              onChange={(e) => setTickerFilter(e.target.value)}
-              className="h-8 text-[12px] min-w-[110px]"
-            >
-              <option value="all">All Tickers</option>
-              {tickers.map((t) => (
-                <option key={t} value={t}>
-                  ${t}
-                </option>
-              ))}
-            </Select>
-
-            {/* X Queue Status Filter */}
-            <Select
-              value={xStatusFilter}
-              onChange={(e) => setXStatusFilter(e.target.value)}
-              className="h-8 text-[12px] min-w-[130px]"
-            >
-              <option value="all">All X States</option>
-              <option value="not_started">Needs Synthesis</option>
-              <option value="draft_ready">Draft Ready</option>
-              <option value="scheduled_x">Scheduled on X</option>
-              <option value="posted_x">Posted on X</option>
-            </Select>
-
-            {/* Recommended Format Filter */}
-            <Select
-              value={formatFilter}
-              onChange={(e) => setFormatFilter(e.target.value)}
-              className="h-8 text-[12px] min-w-[125px]"
-            >
-              <option value="all">All Formats</option>
-              <option value="thread">Tight Thread</option>
-              <option value="long_form">Long-Form Post</option>
-            </Select>
-
-            {/* Sort */}
-            <div className="flex items-center gap-1.5 ml-auto">
-              <span className="text-[11.5px] text-[var(--ink-muted)]">Sort:</span>
-              <Select
-                value={sortBy}
-                onChange={(e) => setSortBy(e.target.value)}
-                className="h-8 text-[12px] min-w-[140px]"
+      {/* Filter & Sort Toolbar */}
+      <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-[var(--border)] bg-[var(--surface-subtle)] px-5 py-2.5">
+        {/* Video Stage Pills (ONLY Packaging / Scheduled / Published) */}
+        <div className="flex items-center gap-1 rounded-[8px] border border-[var(--border)] bg-[var(--surface)] p-0.5">
+          {[
+            { id: 'all', label: `All (${counts.total})`, dot: null },
+            { id: 'packaging', label: `Packaging (${counts.packaging})`, dot: STAGE_META.packaging.dot },
+            { id: 'scheduled', label: `Scheduled (${counts.scheduled})`, dot: STAGE_META.scheduled.dot },
+            { id: 'published', label: `Published (${counts.published})`, dot: STAGE_META.published.dot },
+          ].map((opt) => {
+            const active = stageFilter === opt.id
+            return (
+              <button
+                key={opt.id}
+                type="button"
+                onClick={() => setStageFilter(opt.id)}
+                className={cn(
+                  'inline-flex items-center gap-1.5 rounded-[6px] px-2.5 py-1 text-[11.5px] font-medium cursor-pointer transition-colors whitespace-nowrap',
+                  active
+                    ? 'bg-[var(--cta-bg)] text-[var(--cta-ink)]'
+                    : 'text-[var(--ink-secondary)] hover:text-[var(--ink)] hover:bg-[var(--surface-hover)]'
+                )}
               >
-                <option value="date_desc">Newest First</option>
-                <option value="date_asc">Oldest First</option>
-                <option value="priority">Producer Priority</option>
-                <option value="stage">Video Stage</option>
-                <option value="ticker">Ticker (A → Z)</option>
-                <option value="x_status">X Status</option>
-              </Select>
-            </div>
-          </div>
-
-          {/* Master-Detail Split Body */}
-          <div className="grid flex-1 min-h-0 grid-cols-1 lg:grid-cols-[340px_1fr] xl:grid-cols-[380px_1fr] overflow-hidden">
-            {/* LEFT MASTER LIST */}
-            <div className="flex flex-col min-h-0 border-r border-[var(--border)] bg-[var(--bg)] overflow-y-auto p-3 space-y-2">
-              {loading && !items.length ? (
-                <div className="flex flex-col items-center justify-center py-14 text-[12.5px] text-[var(--ink-muted)] gap-2">
-                  <Loader2 className="h-4 w-4 animate-spin" />
-                  <span>Loading packaged &amp; published videos…</span>
-                </div>
-              ) : filteredItems.length === 0 ? (
-                <div className="surface-card rounded-[11px] p-6 text-center space-y-2.5">
-                  <MessageSquareText className="h-5 w-5 mx-auto text-[var(--ink-muted)]" />
-                  <div className="text-[13px] font-medium text-[var(--ink)]">
-                    {items.length === 0
-                      ? 'No Packaging, Scheduled, or Published videos yet'
-                      : 'No videos match these filters'}
-                  </div>
-                  <p className="text-[12px] text-[var(--ink-secondary)] leading-relaxed">
-                    {items.length === 0
-                      ? 'Once a video reaches Stage 5 (Packaging), Stage 6 (Scheduled), or Stage 7 (Published) in Video Studio, it automatically appears here.'
-                      : 'Try clearing a filter or switching back to All eligible videos.'}
-                  </p>
-                  {items.length > 0 && (
-                    <Button size="xs" variant="secondary" onClick={clearFilters}>
-                      Clear Filters
-                    </Button>
-                  )}
-                </div>
-              ) : (
-                filteredItems.map((it) => {
-                  const xt = it.x_thread || {}
-                  const strat = xt.strategy || {}
-                  const isSelected = selectedItem?.project_id === it.project_id
-                  const xMeta = X_STATUS_META[xt.x_status || 'not_started'] || X_STATUS_META.not_started
-                  const isGen = xt.status === 'generating'
-                  const recFmt = xt.recommended_format || strat.recommended_format || ''
-                  const slotLabel = xt.scheduled_for || strat.when_to_post || ''
-
-                  return (
-                    <button
-                      key={it.project_id}
-                      type="button"
-                      onClick={() => setSelectedId(it.project_id)}
-                      className={cn(
-                        'w-full text-left rounded-[10px] p-3 border transition-all cursor-pointer space-y-2',
-                        isSelected
-                          ? 'bg-[var(--surface)] border-[var(--ink-secondary)] shadow-xs'
-                          : 'bg-[var(--surface)]/70 border-[var(--border)] hover:border-[var(--border-strong)] hover:bg-[var(--surface)]'
-                      )}
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <div className="flex items-center gap-1.5 min-w-0">
-                          <TickerBadge ticker={it.ticker} size="sm" />
-                          <span
-                            className={cn(
-                              'inline-flex items-center rounded-[5px] border px-1.5 py-0.5 text-[10px] font-medium whitespace-nowrap',
-                              stagePillStyle(it.stage)
-                            )}
-                          >
-                            {stageShortLabel(it.stage)}
-                          </span>
-                          {strat.catalyst_tag && (
-                            <Tag tone={PRIORITY_TONE[strat.priority_level] || 'neutral'} className="text-[10px] px-1.5 py-0">
-                              {strat.catalyst_tag}
-                            </Tag>
-                          )}
-                        </div>
-                        <span className="font-mono-ui text-[10.5px] text-[var(--ink-muted)] shrink-0">
-                          {formatPrettyDate(it.sort_date, { includeRelative: true }) || it.sort_date}
-                        </span>
-                      </div>
-
-                      <div className="text-[13px] font-medium leading-snug text-[var(--ink)] line-clamp-2">
-                        {it.title}
-                      </div>
-
-                      <div className="flex items-center justify-between gap-2 pt-1.5 border-t border-[var(--border)] text-[11px]">
-                        <div className="flex items-center gap-1.5 min-w-0">
-                          {isGen ? (
-                            <span className="inline-flex items-center gap-1.5 text-[var(--info)] font-medium">
-                              <StatusDot tone="info" pulse />
-                              <span>Synthesizing…</span>
-                            </span>
-                          ) : (
-                            <span className="inline-flex items-center gap-1.5 text-[var(--ink-secondary)] font-medium">
-                              <StatusDot tone={xMeta.dot} />
-                              <span>{xMeta.short}</span>
-                            </span>
-                          )}
-                          {recFmt && (
-                            <span className="text-[var(--ink-muted)] truncate">
-                              · {recFmt === 'long_form' ? 'Long-Form' : `${(strat.posts || []).length || '4–7'}p Thread`}
-                            </span>
-                          )}
-                        </div>
-                        {it.slides_count > 0 && (
-                          <span className="inline-flex items-center gap-1 text-[var(--ink-muted)] shrink-0 tabular-nums">
-                            <ImageIcon className="h-3 w-3" />
-                            {it.slides_count}
-                          </span>
-                        )}
-                      </div>
-
-                      {slotLabel && (
-                        <div className="flex items-center gap-1.5 text-[11px] text-[var(--ink-muted)] truncate">
-                          <Clock className="h-3 w-3 shrink-0" />
-                          <span className="truncate">{slotLabel}</span>
-                        </div>
-                      )}
-                    </button>
-                  )
-                })
-              )}
-            </div>
-
-            {/* RIGHT DETAIL STUDIO */}
-            <div className="min-h-0 overflow-y-auto bg-[var(--bg)] p-5">
-              {!selectedItem ? (
-                <div className="flex h-full items-center justify-center text-[13px] text-[var(--ink-muted)]">
-                  Select a packaged, scheduled, or published video from the library.
-                </div>
-              ) : (
-                <DetailStudio
-                  item={selectedItem}
-                  formatOverride={formatOverride}
-                  setFormatOverride={setFormatOverride}
-                  customDirection={customDirection}
-                  setCustomDirection={setCustomDirection}
-                  showSteerBox={showSteerBox}
-                  setShowSteerBox={setShowSteerBox}
-                  editingPostIdx={editingPostIdx}
-                  setEditingPostIdx={setEditingPostIdx}
-                  editingPostDraft={editingPostDraft}
-                  setEditingPostDraft={setEditingPostDraft}
-                  editingReply={editingReply}
-                  setEditingReply={setEditingReply}
-                  editingReplyDraft={editingReplyDraft}
-                  setEditingReplyDraft={setEditingReplyDraft}
-                  showAllSlides={showAllSlides}
-                  setShowAllSlides={setShowAllSlides}
-                  copiedKey={copiedKey}
-                  savingMeta={savingMeta}
-                  onSynthesize={handleSynthesize}
-                  onUpdateX={handleUpdateX}
-                  onClearError={handleClearError}
-                  onRevealSlide={handleRevealSlide}
-                  onFlashCopy={flashCopy}
-                  onCopyFull={copyFullThread}
-                  onSavePostEdit={handleSavePostEdit}
-                  onSaveReplyEdit={handleSaveReplyEdit}
-                  onNotesChange={handleNotesChange}
-                  onOpenInStudio={onOpenInStudio}
-                />
-              )}
-            </div>
-          </div>
+                {opt.dot && <span className={cn('h-1.5 w-1.5 rounded-full', opt.dot)} />}
+                <span>{opt.label}</span>
+              </button>
+            )
+          })}
         </div>
-      )}
 
-      {/* ==================== SUB-VIEW 2: CADENCE & PLAYBOOK ==================== */}
-      {subView === 'cadence' && (
-        <div className="flex-1 min-h-0 overflow-y-auto p-5">
-          <div className="mx-auto max-w-6xl space-y-5">
-            {/* Producer Playbook Card */}
-            <div className="surface-card rounded-[12px] p-5 space-y-4">
-              <div className="flex flex-wrap items-start justify-between gap-3">
-                <div>
-                  <div className="text-[11px] font-semibold uppercase tracking-[0.07em] text-[var(--info)]">
-                    Finance X Producer Operating System
-                  </div>
-                  <h2 className="text-[16px] font-semibold text-[var(--ink)] mt-0.5">
-                    @FunOfInvesting Posting Frequency, Timing &amp; Format Rules
-                  </h2>
-                </div>
-                <Tag tone="ok">{playbook?.target_cadence || '5–6 flagship posts / week'}</Tag>
-              </div>
+        {/* Search */}
+        <div className="relative min-w-[180px] flex-1 max-w-[260px]">
+          <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--ink-muted)]" />
+          <Input
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            placeholder="Search ticker, title, thesis…"
+            className="h-8 pl-8 text-[12px]"
+          />
+        </div>
 
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                {(playbook?.rules || []).map((rule) => (
-                  <div
-                    key={rule.id}
-                    className="rounded-[9px] border border-[var(--border)] bg-[var(--surface-subtle)] p-3.5 space-y-1"
-                  >
-                    <div className="text-[12.5px] font-semibold text-[var(--ink)]">{rule.title}</div>
-                    <p className="text-[12px] text-[var(--ink-secondary)] leading-relaxed">{rule.body}</p>
-                  </div>
-                ))}
-              </div>
+        {/* Ticker Filter */}
+        <Select
+          value={tickerFilter}
+          onChange={(e) => setTickerFilter(e.target.value)}
+          className="h-8 text-[12px] min-w-[110px]"
+        >
+          <option value="all">All Tickers</option>
+          {tickers.map((t) => (
+            <option key={t} value={t}>
+              ${t}
+            </option>
+          ))}
+        </Select>
+
+        {/* X Queue Status Filter */}
+        <Select
+          value={xStatusFilter}
+          onChange={(e) => setXStatusFilter(e.target.value)}
+          className="h-8 text-[12px] min-w-[130px]"
+        >
+          <option value="all">All X States</option>
+          <option value="not_started">Needs Synthesis</option>
+          <option value="draft_ready">Draft Ready</option>
+          <option value="scheduled_x">Scheduled on X</option>
+          <option value="posted_x">Posted on X</option>
+        </Select>
+
+        {/* Format Filter */}
+        <Select
+          value={formatFilter}
+          onChange={(e) => setFormatFilter(e.target.value)}
+          className="h-8 text-[12px] min-w-[125px]"
+        >
+          <option value="all">All Formats</option>
+          <option value="thread">Tight Thread</option>
+          <option value="long_form">Long-Form Post</option>
+        </Select>
+
+        {/* Sort */}
+        <div className="flex items-center gap-1.5 ml-auto">
+          <span className="text-[11.5px] text-[var(--ink-muted)]">Sort:</span>
+          <Select
+            value={sortBy}
+            onChange={(e) => setSortBy(e.target.value)}
+            className="h-8 text-[12px] min-w-[140px]"
+          >
+            <option value="date_desc">Newest First</option>
+            <option value="date_asc">Oldest First</option>
+            <option value="priority">Priority</option>
+            <option value="stage">Video Stage</option>
+            <option value="ticker">Ticker (A → Z)</option>
+            <option value="x_status">X Status</option>
+          </Select>
+        </div>
+      </div>
+
+      {/* Master-Detail Split Body */}
+      <div className="grid flex-1 min-h-0 grid-cols-1 lg:grid-cols-[330px_1fr] xl:grid-cols-[360px_1fr] overflow-hidden">
+        {/* LEFT MASTER LIST */}
+        <div className="flex flex-col min-h-0 border-r border-[var(--border)] bg-[var(--bg)] overflow-y-auto p-3 space-y-2">
+          {loading && !items.length ? (
+            <div className="flex flex-col items-center justify-center py-14 text-[12.5px] text-[var(--ink-muted)] gap-2">
+              <Loader2 className="h-4 w-4 animate-spin" />
+              <span>Loading packaged &amp; published videos…</span>
             </div>
-
-            {/* Live X Publishing Queue Table */}
-            <div className="surface-card rounded-[12px] overflow-hidden">
-              <div className="flex items-center justify-between gap-3 px-5 py-3.5 border-b border-[var(--border)]">
-                <div>
-                  <h3 className="text-[14px] font-semibold text-[var(--ink)]">
-                    Active X Distribution Queue ({cadenceRows.length} Eligible Videos)
-                  </h3>
-                  <p className="text-[12px] text-[var(--ink-secondary)] mt-0.5">
-                    Only Packaging, Scheduled, and Published videos appear here. Click any video to review or synthesize its Finance X Producer recommendation.
-                  </p>
-                </div>
+          ) : filteredItems.length === 0 ? (
+            <div className="surface-card rounded-[11px] p-6 text-center space-y-2.5">
+              <MessageSquareText className="h-5 w-5 mx-auto text-[var(--ink-muted)]" />
+              <div className="text-[13px] font-medium text-[var(--ink)]">
+                {items.length === 0
+                  ? 'No Packaging, Scheduled, or Published videos yet'
+                  : 'No videos match these filters'}
               </div>
+              <p className="text-[12px] text-[var(--ink-secondary)] leading-relaxed">
+                {items.length === 0
+                  ? 'Once a video reaches Packaging, Scheduled, or Published in Video Studio, it appears here.'
+                  : 'Try clearing a filter or switching back to All eligible videos.'}
+              </p>
+              {items.length > 0 && (
+                <Button size="xs" variant="secondary" onClick={clearFilters}>
+                  Clear Filters
+                </Button>
+              )}
+            </div>
+          ) : (
+            filteredItems.map((it) => {
+              const xt = it.x_thread || {}
+              const strat = xt.strategy || {}
+              const isSelected = selectedItem?.project_id === it.project_id
+              const xMeta = X_STATUS_META[xt.x_status || 'not_started'] || X_STATUS_META.not_started
+              const isGen = xt.status === 'generating'
+              const recFmt = xt.recommended_format || strat.recommended_format || ''
 
-              <div className="overflow-x-auto">
-                <table className="w-full text-left border-collapse min-w-[760px]">
-                  <thead>
-                    <tr className="border-b border-[var(--border)] bg-[var(--surface-subtle)] text-[11px] uppercase tracking-[0.04em] text-[var(--ink-muted)]">
-                      <th className="py-2.5 px-4 font-semibold">Recommended Slot (ET)</th>
-                      <th className="py-2.5 px-3 font-semibold">Ticker</th>
-                      <th className="py-2.5 px-3 font-semibold">Video &amp; Stage</th>
-                      <th className="py-2.5 px-3 font-semibold">X Format</th>
-                      <th className="py-2.5 px-3 font-semibold">X Queue</th>
-                      <th className="py-2.5 px-4 text-right font-semibold">Action</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-[var(--border)] text-[12.5px]">
-                    {cadenceRows.map((it) => {
-                      const xt = it.x_thread || {}
-                      const strat = xt.strategy || {}
-                      const xMeta = X_STATUS_META[xt.x_status || 'not_started'] || X_STATUS_META.not_started
-                      const slot = xt.scheduled_for || strat.when_to_post || 'Not synthesized yet'
-                      const recFmt = xt.recommended_format || strat.recommended_format || ''
+              return (
+                <button
+                  key={it.project_id}
+                  type="button"
+                  onClick={() => setSelectedId(it.project_id)}
+                  className={cn(
+                    'w-full text-left rounded-[10px] p-3 border transition-all cursor-pointer space-y-2',
+                    isSelected
+                      ? 'bg-[var(--surface)] border-[var(--ink-secondary)] shadow-xs'
+                      : 'bg-[var(--surface)]/70 border-[var(--border)] hover:border-[var(--border-strong)] hover:bg-[var(--surface)]'
+                  )}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      <TickerBadge ticker={it.ticker} size="sm" />
+                      <span
+                        className={cn(
+                          'inline-flex items-center rounded-[5px] border px-1.5 py-0.5 text-[10px] font-medium whitespace-nowrap',
+                          stagePillStyle(it.stage)
+                        )}
+                      >
+                        {stageShortLabel(it.stage)}
+                      </span>
+                      {strat.catalyst_tag && (
+                        <Tag tone={PRIORITY_TONE[strat.priority_level] || 'neutral'} className="text-[10px] px-1.5 py-0">
+                          {strat.catalyst_tag}
+                        </Tag>
+                      )}
+                    </div>
+                    <span className="font-mono-ui text-[10.5px] text-[var(--ink-muted)] shrink-0">
+                      {formatPrettyDate(it.sort_date, { includeRelative: true }) || it.sort_date}
+                    </span>
+                  </div>
 
-                      return (
-                        <tr
-                          key={it.project_id}
-                          className="hover:bg-[var(--surface-hover)] transition-colors"
-                        >
-                          <td className="py-3 px-4 whitespace-nowrap">
-                            <div className={cn('font-medium', strat.when_to_post || xt.scheduled_for ? 'text-[var(--ink)]' : 'text-[var(--ink-muted)]')}>
-                              {slot}
-                            </div>
-                            {strat.catalyst_tag && (
-                              <Tag tone={PRIORITY_TONE[strat.priority_level] || 'neutral'} className="mt-1 text-[10px]">
-                                {strat.catalyst_tag}
-                              </Tag>
-                            )}
-                          </td>
-                          <td className="py-3 px-3 whitespace-nowrap">
-                            <TickerBadge ticker={it.ticker} size="sm" />
-                          </td>
-                          <td className="py-3 px-3 max-w-[300px]">
-                            <div className="font-medium text-[var(--ink)] truncate">{it.title}</div>
-                            <div className="flex items-center gap-2 mt-0.5 text-[11px] text-[var(--ink-muted)]">
-                              <span className={cn('rounded border px-1.5 py-0 text-[10px]', stagePillStyle(it.stage))}>
-                                {stageShortLabel(it.stage)}
-                              </span>
-                              <span>{it.sort_date}</span>
-                              {it.slides_count > 0 && <span>· {it.slides_count} slides</span>}
-                            </div>
-                          </td>
-                          <td className="py-3 px-3 whitespace-nowrap text-[12px]">
-                            {recFmt ? (
-                              <span className="font-medium text-[var(--info)]">
-                                {strat.format_label || (recFmt === 'long_form' ? 'Standalone Long-Form' : 'Tight Thread')}
-                              </span>
-                            ) : (
-                              <span className="text-[var(--ink-muted)]">—</span>
-                            )}
-                          </td>
-                          <td className="py-3 px-3 whitespace-nowrap">
-                            <span className="inline-flex items-center gap-1.5 text-[12px]">
-                              <StatusDot tone={xt.status === 'generating' ? 'info' : xMeta.dot} pulse={xt.status === 'generating'} />
-                              <span>{xt.status === 'generating' ? 'Synthesizing…' : xMeta.label}</span>
-                            </span>
-                          </td>
-                          <td className="py-3 px-4 text-right whitespace-nowrap">
-                            <Button
-                              size="xs"
-                              variant={xt.status === 'ready' ? 'secondary' : 'primary'}
-                              onClick={() => {
-                                setSelectedId(it.project_id)
-                                if (onSubViewChange) onSubViewChange('library')
-                              }}
-                            >
-                              {xt.status === 'ready' ? 'Open Posts' : 'Open & Synthesize'}
-                            </Button>
-                          </td>
-                        </tr>
-                      )
-                    })}
-                    {cadenceRows.length === 0 && (
-                      <tr>
-                        <td colSpan={6} className="py-10 text-center text-[12.5px] text-[var(--ink-muted)]">
-                          No videos in Packaging, Scheduled, or Published stages yet.
-                        </td>
-                      </tr>
+                  <div className="text-[13px] font-medium leading-snug text-[var(--ink)] line-clamp-2">
+                    {it.title}
+                  </div>
+
+                  <div className="flex items-center justify-between gap-2 pt-1.5 border-t border-[var(--border)] text-[11px]">
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      {isGen ? (
+                        <span className="inline-flex items-center gap-1.5 text-[var(--info)] font-medium">
+                          <StatusDot tone="info" pulse />
+                          <span>Synthesizing…</span>
+                        </span>
+                      ) : (
+                        <span className="inline-flex items-center gap-1.5 text-[var(--ink-secondary)] font-medium">
+                          <StatusDot tone={xMeta.dot} />
+                          <span>{xMeta.short}</span>
+                        </span>
+                      )}
+                      {recFmt && (
+                        <span className="text-[var(--ink-muted)] truncate">
+                          · {recFmt === 'long_form' ? 'Long-Form' : `${(strat.posts || []).length || '4–7'}p Thread`}
+                        </span>
+                      )}
+                    </div>
+                    {it.slides_count > 0 && (
+                      <span className="inline-flex items-center gap-1 text-[var(--ink-muted)] shrink-0 tabular-nums">
+                        <ImageIcon className="h-3 w-3" />
+                        {it.slides_count}
+                      </span>
                     )}
-                  </tbody>
-                </table>
+                  </div>
+                </button>
+              )
+            })
+          )}
+        </div>
+
+        {/* RIGHT DETAIL STUDIO */}
+        <div className="min-h-0 overflow-y-auto bg-[var(--bg)] p-5">
+          {!selectedItem ? (
+            <div className="flex h-full items-center justify-center text-[13px] text-[var(--ink-muted)]">
+              Select a packaged, scheduled, or published video from the library.
+            </div>
+          ) : (
+            <DetailStudio
+              item={selectedItem}
+              formatOverride={formatOverride}
+              setFormatOverride={setFormatOverride}
+              customDirection={customDirection}
+              setCustomDirection={setCustomDirection}
+              showSteerBox={showSteerBox}
+              setShowSteerBox={setShowSteerBox}
+              aiQueries={aiQueries}
+              setAiQueries={setAiQueries}
+              rewritingMap={rewritingMap}
+              pickerPostIdx={pickerPostIdx}
+              setPickerPostIdx={setPickerPostIdx}
+              copiedKey={copiedKey}
+              onSynthesize={handleSynthesize}
+              onPersistPatch={persistPatch}
+              onClearError={handleClearError}
+              onRevealSlide={handleRevealSlide}
+              onFlashCopy={flashCopy}
+              onCopyFull={copyFullThread}
+              onPostTextChange={handlePostTextChange}
+              onPostBlur={handlePostBlur}
+              onTogglePostSlide={handleTogglePostSlide}
+              onReplyTextChange={handleReplyTextChange}
+              onReplyBlur={handleReplyBlur}
+              onAskAiPost={handleAskAiPost}
+              onNotesChange={handleNotesChange}
+              onOpenInStudio={onOpenInStudio}
+              onZoomSlide={setLightboxSlide}
+            />
+          )}
+        </div>
+      </div>
+
+      {/* Full-size Image Lightbox */}
+      {lightboxSlide && (
+        <div
+          onClick={() => setLightboxSlide(null)}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-xs p-6 anim-fade"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="relative max-w-5xl w-full rounded-[14px] overflow-hidden border border-white/15 bg-black shadow-2xl"
+          >
+            <img src={lightboxSlide.src} alt={lightboxSlide.fn} className="w-full h-auto max-h-[82vh] object-contain" />
+            <div className="flex items-center justify-between gap-3 px-4 py-2.5 bg-black/90 text-white text-[12px]">
+              <span className="font-mono-ui truncate">{lightboxSlide.fn}</span>
+              <div className="flex items-center gap-2 shrink-0">
+                {selectedItem && (
+                  <button
+                    type="button"
+                    onClick={() => handleRevealSlide(selectedItem.project_id, lightboxSlide.fn)}
+                    className="inline-flex items-center gap-1.5 rounded-[7px] bg-white/12 px-2.5 py-1 text-[11.5px] font-medium hover:bg-white/20 cursor-pointer"
+                  >
+                    <FolderOpen className="h-3.5 w-3.5" />
+                    <span>Reveal in Finder</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setLightboxSlide(null)}
+                  className="inline-flex h-7 w-7 items-center justify-center rounded-[7px] bg-white/12 hover:bg-white/20 cursor-pointer"
+                >
+                  <X className="h-4 w-4" />
+                </button>
               </div>
             </div>
           </div>
@@ -820,28 +875,27 @@ function DetailStudio({
   setCustomDirection,
   showSteerBox,
   setShowSteerBox,
-  editingPostIdx,
-  setEditingPostIdx,
-  editingPostDraft,
-  setEditingPostDraft,
-  editingReply,
-  setEditingReply,
-  editingReplyDraft,
-  setEditingReplyDraft,
-  showAllSlides,
-  setShowAllSlides,
+  aiQueries,
+  setAiQueries,
+  rewritingMap,
+  pickerPostIdx,
+  setPickerPostIdx,
   copiedKey,
-  savingMeta,
   onSynthesize,
-  onUpdateX,
+  onPersistPatch,
   onClearError,
   onRevealSlide,
   onFlashCopy,
   onCopyFull,
-  onSavePostEdit,
-  onSaveReplyEdit,
+  onPostTextChange,
+  onPostBlur,
+  onTogglePostSlide,
+  onReplyTextChange,
+  onReplyBlur,
+  onAskAiPost,
   onNotesChange,
   onOpenInStudio,
+  onZoomSlide,
 }) {
   const xt = item.x_thread || {}
   const strat = xt.strategy || {}
@@ -851,12 +905,14 @@ function DetailStudio({
   const isThread = recFmt === 'thread'
   const posts = Array.isArray(strat.posts) ? strat.posts : []
   const mainPoints = Array.isArray(strat.main_points) ? strat.main_points : []
-  const visualPicks = Array.isArray(strat.visual_picks) ? strat.visual_picks : []
+
+  const replyKey = `${item.project_id}:reply`
+  const isRewritingReply = !!rewritingMap[replyKey]
 
   return (
-    <div className="mx-auto max-w-4xl space-y-4 pb-10">
+    <div className="mx-auto max-w-3xl space-y-4 pb-12">
       {/* 1. Video Header & Synthesis Action Bar */}
-      <div className="surface-card rounded-[12px] p-5 space-y-4">
+      <div className="surface-card rounded-[12px] p-4 sm:p-5 space-y-3.5">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="space-y-1.5 min-w-0 flex-1">
             <div className="flex items-center gap-2 flex-wrap">
@@ -874,29 +930,34 @@ function DetailStudio({
                   {formatPrettyDate(item.sort_date, { includeRelative: true }) || item.sort_date}
                 </span>
               )}
-              {item.word_count > 0 && (
-                <span className="text-[11.5px] text-[var(--ink-muted)] tabular-nums">
-                  · {item.word_count.toLocaleString()} words
-                </span>
-              )}
               {item.slides_count > 0 && (
                 <span className="text-[11.5px] text-[var(--ink-muted)] tabular-nums">
-                  · {item.slides_count} slides on disk
+                  · {item.slides_count} slides
                 </span>
               )}
             </div>
-            <h2 className="text-[17px] font-semibold leading-snug text-[var(--ink)]">{item.title}</h2>
+            <h2 className="text-[16.5px] font-semibold leading-snug text-[var(--ink)]">{item.title}</h2>
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex items-center gap-1.5 shrink-0">
+            {item.slides_count > 0 && (
+              <Button
+                variant="ghost"
+                size="xs"
+                onClick={() => onRevealSlide(item.project_id, '')}
+                title="Open 04_Visual_Assets/PNGs folder in Finder"
+              >
+                <FolderOpen className="h-3.5 w-3.5" />
+                <span>Slides Folder</span>
+              </Button>
+            )}
             {onOpenInStudio && (
               <Button
                 variant="ghost"
                 size="xs"
                 onClick={() => onOpenInStudio(item.project_id)}
-                title="Open this video in Video Studio"
               >
-                <span>Open in Studio</span>
+                <span>Video Studio</span>
                 <ArrowUpRight className="h-3.5 w-3.5" />
               </Button>
             )}
@@ -908,10 +969,10 @@ function DetailStudio({
           <Select
             value={formatOverride}
             onChange={(e) => setFormatOverride(e.target.value)}
-            className="h-8 text-[12px] min-w-[205px]"
+            className="h-8 text-[12px] min-w-[200px]"
             disabled={isGenerating}
           >
-            <option value="auto">Format: Auto (Producer Decides)</option>
+            <option value="auto">Format: Auto (AI Decides)</option>
             <option value="long_form">Force: Standalone Long-Form</option>
             <option value="thread">Force: Tight 4–7 Post Thread</option>
           </Select>
@@ -923,7 +984,7 @@ function DetailStudio({
             onClick={() => setShowSteerBox((s) => !s)}
           >
             <Wand2 className="h-3.5 w-3.5" />
-            <span>{showSteerBox ? 'Hide Direction' : 'Steer Angle'}</span>
+            <span>{showSteerBox ? 'Hide Angle' : 'Steer Angle'}</span>
           </Button>
 
           <Button
@@ -940,7 +1001,7 @@ function DetailStudio({
             ) : (
               <>
                 <Sparkles className="h-3.5 w-3.5" />
-                <span>{isReady ? 'Regenerate X Producer Plan' : 'Synthesize X Producer Plan'}</span>
+                <span>{isReady ? 'Regenerate All' : 'Synthesize X Post'}</span>
               </>
             )}
           </Button>
@@ -957,20 +1018,20 @@ function DetailStudio({
               ) : (
                 <Copy className="h-3.5 w-3.5" />
               )}
-              <span>Copy Full {isThread ? 'Thread' : 'Post'} + Reply</span>
+              <span>Copy All</span>
             </Button>
           )}
         </div>
 
         {showSteerBox && (
-          <div className="space-y-2 rounded-[9px] border border-[var(--border)] bg-[var(--surface-subtle)] p-3 anim-fade">
+          <div className="space-y-1.5 rounded-[9px] border border-[var(--border)] bg-[var(--surface-subtle)] p-3 anim-fade">
             <label className="text-[11.5px] font-medium text-[var(--ink-secondary)] block">
-              Optional Producer Direction (guides synthesis)
+              Optional Direction (for full synthesis)
             </label>
             <Input
               value={customDirection}
               onChange={(e) => setCustomDirection(e.target.value)}
-              placeholder='e.g. "Lead with the valuation table", "Make it sharper around Dec 9 FOMC", "Keep it strictly 5 posts"'
+              placeholder='e.g. "Lead with the valuation table", "Keep it strictly 5 posts"'
               className="h-8 text-[12.5px]"
             />
           </div>
@@ -983,10 +1044,10 @@ function DetailStudio({
           <Loader2 className="h-4 w-4 text-[var(--info)] animate-spin mt-0.5 shrink-0" />
           <div className="space-y-1">
             <div className="text-[13px] font-semibold text-[var(--ink)]">
-              Finance X Producer is synthesizing your plan…
+              Synthesizing format recommendation, main points &amp; X draft…
             </div>
             <p className="text-[12px] text-[var(--ink-secondary)] leading-relaxed">
-              Reading the video script, ticker continuity memory, <code className="font-mono-ui text-[11px]">Tevis_Voice_Style.md</code>, available slides, and your active X queue to decide format, ET timing, cadence, visual picks, and ready-to-post copy ($0 local Antigravity).
+              Reading the video script, ticker continuity notes, <code className="font-mono-ui text-[11px]">Tevis_Voice_Style.md</code>, and rendered slides ($0 local Antigravity).
             </p>
           </div>
         </div>
@@ -1018,69 +1079,43 @@ function DetailStudio({
         <div className="surface-card rounded-[12px] p-6 space-y-4">
           <div className="space-y-1">
             <div className="text-[14px] font-semibold text-[var(--ink)]">
-              Ready for Finance X Producer Synthesis
+              Ready to synthesize your X post
             </div>
             <p className="text-[12.5px] text-[var(--ink-secondary)] leading-relaxed">
-              Click <strong>Synthesize X Producer Plan</strong> above and your X Social Media Manager will inspect this video’s script, slides, and your active posting queue to recommend whether to run a <strong>Standalone Long-Form Post</strong> or a <strong>Tight 4–7 Post Thread</strong>, exact ET timing, cadence spacing, slide picks, and full copy in your voice.
+              Click <strong>Synthesize X Post</strong> above to get a clean format call (Standalone Long-Form vs. Tight Thread), synthesized main points, attached slide previews, and live editable X-formatted posts.
             </p>
           </div>
 
-          {item.desc_intro && (
-            <div className="rounded-[9px] border border-[var(--border)] bg-[var(--surface-subtle)] p-3.5 space-y-1">
-              <div className="text-[11px] font-semibold uppercase tracking-[0.05em] text-[var(--ink-muted)]">
-                Packaged YouTube Intro Preview
-              </div>
-              <p className="text-[12.5px] text-[var(--ink-secondary)] leading-relaxed whitespace-pre-wrap">
-                {item.desc_intro}
-              </p>
-            </div>
-          )}
-
           {item.slides_count > 0 && (
-            <div className="space-y-2">
-              <div className="flex items-center justify-between">
-                <span className="text-[11.5px] font-medium text-[var(--ink-secondary)]">
-                  Available Video Slides on Disk ({item.slides_count})
-                </span>
-                <Button size="xs" variant="ghost" onClick={() => onRevealSlide(item.project_id, '')}>
-                  <FolderOpen className="h-3.5 w-3.5" />
-                  <span>Open Folder</span>
-                </Button>
-              </div>
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                {item.slides.slice(0, 4).map((s) => (
-                  <div
-                    key={s.filename}
-                    className="rounded-[8px] border border-[var(--border)] bg-[var(--surface-subtle)] overflow-hidden"
-                  >
-                    <img
-                      src={`/api/x-threads/projects/${item.project_id}/slide/${encodeURIComponent(s.filename)}`}
-                      alt={s.filename}
-                      className="aspect-video w-full object-cover bg-black/20"
-                      loading="lazy"
-                    />
-                    <div className="px-2 py-1 text-[10.5px] font-mono-ui text-[var(--ink-muted)] truncate">
-                      {s.filename}
-                    </div>
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+              {item.slides.slice(0, 4).map((s) => (
+                <div
+                  key={s.filename}
+                  className="rounded-[8px] border border-[var(--border)] bg-[var(--surface-subtle)] overflow-hidden"
+                >
+                  <img
+                    src={`/api/x-threads/projects/${item.project_id}/slide/${encodeURIComponent(s.filename)}`}
+                    alt={s.filename}
+                    className="aspect-video w-full object-cover bg-black/20"
+                    loading="lazy"
+                  />
+                  <div className="px-2 py-1 text-[10.5px] font-mono-ui text-[var(--ink-muted)] truncate">
+                    {s.filename}
                   </div>
-                ))}
-              </div>
+                </div>
+              ))}
             </div>
           )}
         </div>
       )}
 
-      {/* ==================== SYNTHESIZED PRODUCER BRIEF ==================== */}
+      {/* ==================== SYNTHESIZED X WORKSPACE ==================== */}
       {isReady && (
         <>
-          {/* 2. Producer Strategy & Queue Tracking Card */}
-          <div className="surface-card rounded-[12px] p-5 space-y-4">
+          {/* 2. Format Justification + X Status (Zero Timing/Cadence Clutter) */}
+          <div className="surface-card rounded-[12px] p-4 sm:p-5 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2 flex-wrap">
-                <CalendarClock className="h-4 w-4 text-[var(--info)]" />
-                <h3 className="text-[14px] font-semibold text-[var(--ink)]">
-                  Finance X Producer Recommendation
-                </h3>
                 <Tag tone="info">
                   {strat.format_label || (isThread ? `Tight ${posts.length}-Post Thread` : 'Standalone Long-Form (X Premium)')}
                 </Tag>
@@ -1090,58 +1125,12 @@ function DetailStudio({
                   </Tag>
                 )}
               </div>
-              {xt.generated_at && (
-                <span className="font-mono-ui text-[11px] text-[var(--ink-muted)]">
-                  Synthesized {xt.generated_at}
-                </span>
-              )}
-            </div>
 
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-              <div className="rounded-[9px] border border-[var(--border)] bg-[var(--surface-subtle)] p-3.5 space-y-1">
-                <div className="text-[11px] font-semibold uppercase tracking-[0.05em] text-[var(--ink-muted)]">
-                  When to Post
-                </div>
-                <div className="text-[13px] font-semibold text-[var(--ink)]">
-                  {strat.when_to_post || 'See schedule slot below'}
-                </div>
-                {strat.timing_rationale && (
-                  <p className="text-[12px] text-[var(--ink-secondary)] leading-relaxed">
-                    {strat.timing_rationale}
-                  </p>
-                )}
-              </div>
-
-              <div className="rounded-[9px] border border-[var(--border)] bg-[var(--surface-subtle)] p-3.5 space-y-1">
-                <div className="text-[11px] font-semibold uppercase tracking-[0.05em] text-[var(--ink-muted)]">
-                  Frequency &amp; Cadence Rule
-                </div>
-                <p className="text-[12.5px] text-[var(--ink)] leading-relaxed">
-                  {strat.frequency_and_cadence}
-                </p>
-              </div>
-            </div>
-
-            {strat.format_rationale && (
-              <div className="rounded-[9px] border border-[var(--border)] bg-[var(--surface-subtle)] p-3.5 space-y-1">
-                <div className="text-[11px] font-semibold uppercase tracking-[0.05em] text-[var(--ink-muted)]">
-                  Why {isThread ? 'a Thread' : 'Standalone Long-Form'} Wins Here
-                </div>
-                <p className="text-[12.5px] text-[var(--ink-secondary)] leading-relaxed">
-                  {strat.format_rationale}
-                </p>
-              </div>
-            )}
-
-            {/* Editable X Queue Tracking Bar */}
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-3 border-t border-[var(--border)]">
-              <div className="space-y-1">
-                <label className="text-[11px] font-medium text-[var(--ink-muted)] block">X Queue Status</label>
+              <div className="flex items-center gap-2">
                 <Select
                   value={xt.x_status || 'draft_ready'}
-                  onChange={(e) => onUpdateX(item.project_id, { x_status: e.target.value })}
-                  className="h-8 w-full text-[12px]"
-                  disabled={savingMeta}
+                  onChange={(e) => onPersistPatch(item.project_id, { x_status: e.target.value })}
+                  className="h-7 text-[11.5px] min-w-[130px]"
                 >
                   <option value="draft_ready">Draft Ready</option>
                   <option value="scheduled_x">Scheduled on X</option>
@@ -1149,59 +1138,50 @@ function DetailStudio({
                   <option value="not_started">Needs Revision</option>
                 </Select>
               </div>
+            </div>
 
-              <div className="space-y-1">
-                <label className="text-[11px] font-medium text-[var(--ink-muted)] block">Your Scheduled Slot</label>
-                <Input
-                  defaultValue={xt.scheduled_for || strat.when_to_post || ''}
-                  key={`sched-${item.project_id}-${xt.scheduled_for}`}
-                  onBlur={(e) => {
-                    if (e.target.value !== (xt.scheduled_for || '')) {
-                      onUpdateX(item.project_id, { scheduled_for: e.target.value }, true)
-                    }
-                  }}
-                  placeholder="e.g. Thu, Dec 10 · 8:15 AM ET"
-                  className="h-8 text-[12px]"
-                />
-              </div>
+            {strat.format_rationale && (
+              <p className="text-[12.5px] text-[var(--ink-secondary)] leading-relaxed">
+                <span className="font-semibold text-[var(--ink)]">
+                  Why {isThread ? 'a Thread' : 'Standalone Long-Form'}:{' '}
+                </span>
+                {strat.format_rationale}
+              </p>
+            )}
 
-              <div className="space-y-1">
-                <label className="text-[11px] font-medium text-[var(--ink-muted)] block">Published X URL</label>
-                <div className="flex items-center gap-1.5">
-                  <Input
-                    defaultValue={xt.posted_url || ''}
-                    key={`url-${item.project_id}-${xt.posted_url}`}
-                    onBlur={(e) => {
-                      if (e.target.value !== (xt.posted_url || '')) {
-                        onUpdateX(item.project_id, { posted_url: e.target.value }, true)
-                      }
-                    }}
-                    placeholder="https://x.com/FunOfInvesting/status/…"
-                    className="h-8 text-[12px]"
-                  />
-                  {xt.posted_url && /^https?:\/\//i.test(xt.posted_url) && (
-                    <a
-                      href={xt.posted_url}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-[7px] border border-[var(--border-strong)] bg-[var(--surface)] hover:bg-[var(--surface-hover)] text-[var(--ink-secondary)]"
-                      title="Open live X post"
-                    >
-                      <ExternalLink className="h-3.5 w-3.5" />
-                    </a>
-                  )}
-                </div>
-              </div>
+            <div className="flex items-center gap-2 pt-1">
+              <Input
+                defaultValue={xt.posted_url || ''}
+                key={`url-${item.project_id}-${xt.posted_url}`}
+                onBlur={(e) => {
+                  if (e.target.value !== (xt.posted_url || '')) {
+                    onPersistPatch(item.project_id, { posted_url: e.target.value })
+                  }
+                }}
+                placeholder="Paste live X URL after posting (optional)…"
+                className="h-7 text-[11.5px] flex-1"
+              />
+              {xt.posted_url && /^https?:\/\//i.test(xt.posted_url) && (
+                <a
+                  href={xt.posted_url}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-[7px] border border-[var(--border-strong)] bg-[var(--surface)] hover:bg-[var(--surface-hover)] text-[var(--ink-secondary)]"
+                  title="Open live X post"
+                >
+                  <ExternalLink className="h-3.5 w-3.5" />
+                </a>
+              )}
             </div>
           </div>
 
           {/* 3. Synthesized Main Points */}
           {mainPoints.length > 0 && (
-            <div className="surface-card rounded-[12px] p-5 space-y-2.5">
-              <h3 className="text-[13.5px] font-semibold text-[var(--ink)]">
+            <div className="surface-card rounded-[12px] p-4 sm:p-5 space-y-2.5">
+              <h3 className="text-[13px] font-semibold text-[var(--ink)]">
                 Synthesized Main Points
               </h3>
-              <ul className="space-y-2">
+              <ul className="space-y-1.5">
                 {mainPoints.map((pt, i) => (
                   <li key={i} className="flex items-start gap-2.5 text-[12.5px] leading-relaxed text-[var(--ink-secondary)]">
                     <span className="mt-1.5 h-1.5 w-1.5 rounded-full bg-[var(--info)] shrink-0" />
@@ -1212,122 +1192,16 @@ function DetailStudio({
             </div>
           )}
 
-          {/* 4. Visual Attachment Picks (with real slide previews!) */}
-          {(visualPicks.length > 0 || item.slides_count > 0) && (
-            <div className="surface-card rounded-[12px] p-5 space-y-3.5">
-              <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-2">
-                  <ImageIcon className="h-4 w-4 text-[var(--info)]" />
-                  <h3 className="text-[13.5px] font-semibold text-[var(--ink)]">
-                    Recommended Visual Attachments (1–2 Slides / Charts)
-                  </h3>
-                </div>
-                {item.slides_count > 0 && (
-                  <Button size="xs" variant="ghost" onClick={() => onRevealSlide(item.project_id, '')}>
-                    <FolderOpen className="h-3.5 w-3.5" />
-                    <span>Open Slides Folder</span>
-                  </Button>
-                )}
-              </div>
-
-              <div className="space-y-3">
-                {visualPicks.map((vp, idx) => {
-                  const matchedSlide = findMatchingSlide(item.slides, vp.slide_filename)
-                  return (
-                    <div
-                      key={idx}
-                      className="rounded-[10px] border border-[var(--border)] bg-[var(--surface-subtle)] p-3.5 flex flex-col sm:flex-row gap-3.5 items-start"
-                    >
-                      {matchedSlide && (
-                        <div className="w-full sm:w-48 shrink-0 rounded-[7px] overflow-hidden border border-[var(--border)] bg-black/25">
-                          <img
-                            src={`/api/x-threads/projects/${item.project_id}/slide/${encodeURIComponent(matchedSlide.filename)}`}
-                            alt={matchedSlide.filename}
-                            className="aspect-video w-full object-cover"
-                            loading="lazy"
-                          />
-                        </div>
-                      )}
-                      <div className="min-w-0 flex-1 space-y-1.5">
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                          <span className="text-[12.5px] font-semibold text-[var(--ink)] break-all">
-                            {idx + 1}. {vp.slide_filename}
-                          </span>
-                          <Tag tone="info">{vp.placement}</Tag>
-                        </div>
-                        <p className="text-[12px] text-[var(--ink-secondary)] leading-relaxed">{vp.why}</p>
-                        {matchedSlide && (
-                          <div className="pt-1">
-                            <Button
-                              size="xs"
-                              variant="secondary"
-                              onClick={() => onRevealSlide(item.project_id, matchedSlide.filename)}
-                            >
-                              <FolderOpen className="h-3 w-3" />
-                              <span>Reveal Slide in Finder</span>
-                            </Button>
-                          </div>
-                        )}
-                      </div>
-                    </div>
-                  )
-                })}
-              </div>
-
-              {item.slides_count > 0 && (
-                <div className="pt-1">
-                  <button
-                    type="button"
-                    onClick={() => setShowAllSlides((s) => !s)}
-                    className="inline-flex items-center gap-1.5 text-[12px] font-medium text-[var(--ink-secondary)] hover:text-[var(--ink)] cursor-pointer"
-                  >
-                    {showAllSlides ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />}
-                    <span>Browse all {item.slides_count} rendered slides from this video</span>
-                  </button>
-                  {showAllSlides && (
-                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 mt-3 anim-fade">
-                      {item.slides.map((s) => (
-                        <div
-                          key={s.filename}
-                          className="rounded-[8px] border border-[var(--border)] bg-[var(--surface-subtle)] overflow-hidden group"
-                        >
-                          <img
-                            src={`/api/x-threads/projects/${item.project_id}/slide/${encodeURIComponent(s.filename)}`}
-                            alt={s.filename}
-                            className="aspect-video w-full object-cover bg-black/25"
-                            loading="lazy"
-                          />
-                          <div className="p-2 flex items-center justify-between gap-1.5">
-                            <span className="font-mono-ui text-[10.5px] text-[var(--ink-secondary)] truncate" title={s.filename}>
-                              {s.filename}
-                            </span>
-                            <button
-                              type="button"
-                              onClick={() => onRevealSlide(item.project_id, s.filename)}
-                              className="text-[10.5px] font-medium text-[var(--info)] hover:underline shrink-0 cursor-pointer"
-                            >
-                              Finder
-                            </button>
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                </div>
-              )}
-            </div>
-          )}
-
-          {/* 5. Ready-to-Post Copy (Posts + Self-Reply Plug) */}
-          <div className="surface-card rounded-[12px] p-5 space-y-3.5">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div>
-                <h3 className="text-[14px] font-semibold text-[var(--ink)]">
-                  Recommended {isThread ? `Thread (${posts.length} Posts)` : 'Standalone Long-Form Post'}
-                </h3>
-                <p className="text-[11.5px] text-[var(--ink-muted)] mt-0.5">
-                  Calibrated to @FunOfInvesting voice · Click Edit on any post to fine-tune and auto-save
-                </p>
+          {/* 4. Authentic X-Formatted Live Thread / Post Preview (Always Editable + Attached Media + Per-Post Ask AI) */}
+          <div className="surface-card rounded-[14px] overflow-hidden">
+            <div className="flex items-center justify-between gap-2 px-4 py-3 border-b border-[var(--border)] bg-[var(--surface-subtle)]">
+              <div className="flex items-center gap-2">
+                <span className="text-[13px] font-semibold text-[var(--ink)]">
+                  X Preview · {isThread ? `${posts.length}-Post Thread` : 'Standalone Long-Form Post'}
+                </span>
+                <span className="text-[11.5px] text-[var(--ink-muted)] hidden sm:inline">
+                  Click any post to edit directly · Use Ask AI below each post to refine
+                </span>
               </div>
               <Button size="xs" variant="primary" onClick={() => onCopyFull(item)}>
                 {copiedKey === `full-${item.project_id}` ? (
@@ -1339,65 +1213,77 @@ function DetailStudio({
               </Button>
             </div>
 
-            <div className="space-y-3">
+            {/* X Feed Stream */}
+            <div className="divide-y divide-[var(--border)]">
               {posts.map((p, idx) => {
-                const isEditing = editingPostIdx === idx
-                const textNow = isEditing ? editingPostDraft : (p.text || '')
-                const charLen = textNow.length
-                const overLimit = isThread && charLen > 280
+                const postKey = `${item.project_id}:${idx}`
                 const copyId = `post-${item.project_id}-${idx}`
+                const textVal = p.text || ''
+                const charLen = textVal.length
+                const overLimit = isThread && charLen > 280
+                const attached = Array.isArray(p.attachments) ? p.attachments : []
+                const isRewriting = !!rewritingMap[postKey]
+                const hasNextConnector = idx < posts.length - 1 || true // connects down into reply plug too
+                const isPickerOpen = pickerPostIdx === idx
 
                 return (
-                  <div
-                    key={idx}
-                    className="rounded-[10px] border border-[var(--border-strong)] bg-[var(--surface-subtle)] p-4 space-y-2.5"
-                  >
-                    <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-[var(--border)]">
-                      <div className="flex items-center gap-2 flex-wrap">
-                        <span className="text-[12px] font-semibold text-[var(--ink)]">
-                          {p.label || (isThread ? `Post ${idx + 1}/${posts.length}` : 'Standalone Long-Form Post')}
-                        </span>
-                        <span
-                          className={cn(
-                            'font-mono-ui text-[11px]',
-                            isThread
-                              ? overLimit
-                                ? 'text-[var(--warn)] font-semibold'
-                                : 'text-[var(--ok)]'
-                              : 'text-[var(--ink-muted)]'
-                          )}
-                        >
-                          {isThread ? `${charLen} / 280 chars` : `${charLen.toLocaleString()} chars (X Premium)`}
-                        </span>
+                  <div key={idx} className="px-4 py-3.5 bg-[var(--surface)]">
+                    <div className="flex gap-3">
+                      {/* Left Column: Avatar + X Thread Spine */}
+                      <div className="flex flex-col items-center shrink-0">
+                        <div className="flex h-10 w-10 items-center justify-center rounded-full bg-[var(--cta-bg)] text-[var(--cta-ink)] text-[12px] font-bold tracking-tight select-none">
+                          FOI
+                        </div>
+                        {hasNextConnector && (
+                          <div className="w-[2px] flex-1 mt-1.5 rounded-full bg-[var(--border-strong)] min-h-[24px]" />
+                        )}
                       </div>
 
-                      <div className="flex items-center gap-1.5">
-                        {isEditing ? (
-                          <>
-                            <Button size="xs" variant="ghost" onClick={() => setEditingPostIdx(null)}>
-                              Cancel
-                            </Button>
-                            <Button size="xs" variant="primary" onClick={() => onSavePostEdit(item, idx)}>
-                              Save
-                            </Button>
-                          </>
-                        ) : (
-                          <>
-                            <Button
-                              size="xs"
-                              variant="ghost"
-                              onClick={() => {
-                                setEditingPostIdx(idx)
-                                setEditingPostDraft(p.text || '')
-                              }}
+                      {/* Right Column: X Header + Editable Body + Attached Images + Per-Post Ask AI */}
+                      <div className="min-w-0 flex-1 pb-1">
+                        {/* X Author Row */}
+                        <div className="flex flex-wrap items-center justify-between gap-2 mb-1">
+                          <div className="flex items-center gap-1.5 min-w-0 text-[13.5px]">
+                            <span className="font-bold text-[var(--ink)] truncate">
+                              Fundamentals of Investing
+                            </span>
+                            <span className="text-[var(--ink-muted)] truncate">@FunOfInvesting</span>
+                            <span className="text-[var(--ink-muted)]">·</span>
+                            <span className="text-[12px] text-[var(--ink-muted)] shrink-0">
+                              {isThread ? `${idx + 1}/${posts.length}` : 'Long-Form'}
+                            </span>
+                          </div>
+
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            <span
+                              className={cn(
+                                'font-mono-ui text-[11px] px-1.5 py-0.5 rounded',
+                                isThread
+                                  ? overLimit
+                                    ? 'text-[var(--warn)] bg-[var(--warn)]/12 font-semibold'
+                                    : 'text-[var(--ok)] bg-[var(--ok)]/10'
+                                  : 'text-[var(--ink-muted)]'
+                              )}
                             >
-                              <Edit3 className="h-3 w-3" />
-                              <span>Edit</span>
-                            </Button>
+                              {isThread ? `${charLen}/280` : `${charLen.toLocaleString()} chars`}
+                            </span>
+
+                            {item.slides_count > 0 && (
+                              <Button
+                                size="xs"
+                                variant={isPickerOpen ? 'primary' : 'ghost'}
+                                onClick={() => setPickerPostIdx(isPickerOpen ? null : idx)}
+                                title="Attach or swap rendered video slides on this post"
+                              >
+                                <ImagePlus className="h-3.5 w-3.5" />
+                                <span>{attached.length > 0 ? `Slides (${attached.length})` : 'Attach'}</span>
+                              </Button>
+                            )}
+
                             <Button
                               size="xs"
                               variant="secondary"
-                              onClick={() => onFlashCopy(copyId, p.text || '', `${p.label || `Post ${idx + 1}`} copied`)}
+                              onClick={() => onFlashCopy(copyId, textVal, `${p.label || `Post ${idx + 1}`} copied`)}
                             >
                               {copiedKey === copyId ? (
                                 <Check className="h-3 w-3 text-[var(--ok)]" />
@@ -1406,69 +1292,178 @@ function DetailStudio({
                               )}
                               <span>{copiedKey === copyId ? 'Copied' : 'Copy'}</span>
                             </Button>
-                          </>
+                          </div>
+                        </div>
+
+                        {/* Directly Editable X Post Body (No Edit Button Needed!) */}
+                        <div className="relative">
+                          <AutoGrowPostInput
+                            value={textVal}
+                            disabled={isRewriting}
+                            onChange={(val) => onPostTextChange(item.project_id, idx, val)}
+                            onBlur={() => onPostBlur(item)}
+                            placeholder="Write your post…"
+                          />
+                          {isRewriting && (
+                            <div className="mt-1 inline-flex items-center gap-1.5 text-[11.5px] text-[var(--info)] font-medium">
+                              <Loader2 className="h-3 w-3 animate-spin" />
+                              <span>AI is rewriting this post…</span>
+                            </div>
+                          )}
+                        </div>
+
+                        {/* X-Formatted Attached Media Preview Grid (visible while editing & asking AI!) */}
+                        <XMediaPreviewGrid
+                          projectId={item.project_id}
+                          filenames={attached}
+                          onRemove={(fn) => onTogglePostSlide(item, idx, fn)}
+                          onReveal={(fn) => onRevealSlide(item.project_id, fn)}
+                          onZoom={onZoomSlide}
+                        />
+
+                        {/* Hint when no local PNGs exist on disk but AI suggested a chart */}
+                        {attached.length === 0 && p.attachment_hint && item.slides_count === 0 && (
+                          <div className="mt-2 flex items-center gap-1.5 rounded-[9px] border border-dashed border-[var(--border-strong)] bg-[var(--surface-subtle)] px-3 py-2 text-[11.5px] text-[var(--ink-secondary)]">
+                            <ImageIcon className="h-3.5 w-3.5 text-[var(--info)] shrink-0" />
+                            <span>Suggested visual: {p.attachment_hint}</span>
+                          </div>
                         )}
+
+                        {/* Inline Slide Picker Popover for This Post */}
+                        {isPickerOpen && item.slides_count > 0 && (
+                          <div className="mt-2.5 rounded-[10px] border border-[var(--border-strong)] bg-[var(--surface-subtle)] p-3 space-y-2 anim-fade">
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="text-[11.5px] font-semibold text-[var(--ink)]">
+                                Attach slides to this post (up to 4)
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => setPickerPostIdx(null)}
+                                className="text-[11px] text-[var(--ink-muted)] hover:text-[var(--ink)] cursor-pointer"
+                              >
+                                Done
+                              </button>
+                            </div>
+                            <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 max-h-[260px] overflow-y-auto pr-0.5">
+                              {item.slides.map((s) => {
+                                const selected = attached.includes(s.filename)
+                                return (
+                                  <button
+                                    key={s.filename}
+                                    type="button"
+                                    onClick={() => onTogglePostSlide(item, idx, s.filename)}
+                                    className={cn(
+                                      'relative rounded-[7px] overflow-hidden border text-left cursor-pointer transition-all',
+                                      selected
+                                        ? 'border-[var(--info)] ring-2 ring-[var(--info)]/40'
+                                        : 'border-[var(--border)] hover:border-[var(--border-strong)]'
+                                    )}
+                                  >
+                                    <img
+                                      src={`/api/x-threads/projects/${item.project_id}/slide/${encodeURIComponent(s.filename)}`}
+                                      alt={s.filename}
+                                      className="aspect-video w-full object-cover bg-black/25"
+                                      loading="lazy"
+                                    />
+                                    {selected && (
+                                      <span className="absolute top-1.5 right-1.5 flex h-5 w-5 items-center justify-center rounded-full bg-[var(--info)] text-white shadow">
+                                        <Check className="h-3 w-3" />
+                                      </span>
+                                    )}
+                                    <div className="px-1.5 py-1 font-mono-ui text-[10px] text-[var(--ink-secondary)] truncate bg-[var(--surface)]">
+                                      {s.filename}
+                                    </div>
+                                  </button>
+                                )
+                              })}
+                            </div>
+                          </div>
+                        )}
+
+                        {/* Subtle X Engagement Strip */}
+                        <div className="mt-2.5 flex items-center justify-between max-w-[380px] text-[var(--ink-muted)]/60 select-none">
+                          <span className="inline-flex items-center gap-1 text-[11px]"><MessageCircle className="h-3.5 w-3.5" /></span>
+                          <span className="inline-flex items-center gap-1 text-[11px]"><Repeat2 className="h-3.5 w-3.5" /></span>
+                          <span className="inline-flex items-center gap-1 text-[11px]"><Heart className="h-3.5 w-3.5" /></span>
+                          <span className="inline-flex items-center gap-1 text-[11px]"><Bookmark className="h-3.5 w-3.5" /></span>
+                        </div>
+
+                        {/* Per-Post Inline "Ask AI" Query Bar (Scoped ONLY to This Text Box) */}
+                        <div className="mt-2.5 rounded-[9px] border border-[var(--border)] bg-[var(--surface-subtle)] p-2 space-y-1.5">
+                          <div className="flex items-center gap-1.5">
+                            <Sparkles className="h-3.5 w-3.5 text-[var(--info)] shrink-0 ml-1" />
+                            <input
+                              type="text"
+                              value={aiQueries[postKey] || ''}
+                              disabled={isRewriting}
+                              onChange={(e) => setAiQueries((q) => ({ ...q, [postKey]: e.target.value }))}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter' && !e.shiftKey) {
+                                  e.preventDefault()
+                                  onAskAiPost(item, idx)
+                                }
+                              }}
+                              placeholder="Ask AI to change just this post… (e.g. punchier hook, add exact EPS math)"
+                              className="h-7 flex-1 bg-transparent text-[12px] text-[var(--ink)] placeholder:text-[var(--ink-muted)] focus:outline-none"
+                            />
+                            <Button
+                              size="xs"
+                              variant="secondary"
+                              disabled={isRewriting || !(aiQueries[postKey] || '').trim()}
+                              onClick={() => onAskAiPost(item, idx)}
+                            >
+                              {isRewriting ? (
+                                <Loader2 className="h-3 w-3 animate-spin" />
+                              ) : (
+                                <Send className="h-3 w-3" />
+                              )}
+                              <span>Ask AI</span>
+                            </Button>
+                          </div>
+
+                          <div className="flex flex-wrap items-center gap-1 pl-1">
+                            {[
+                              { label: 'Tighter', prompt: 'Tighten this post by ~20% while keeping every concrete number and core insight.' },
+                              { label: 'Punchier', prompt: 'Make the opening line sharper and more scroll-stopping in Tevis voice without hype or clickbait.' },
+                              { label: 'More conversational', prompt: 'Rewrite to sound more like Tevis thinking out loud to a smart friend — zero essay phrasing.' },
+                              ...(isThread && overLimit
+                                ? [{ label: 'Fix <=280 chars', prompt: 'Trim cleanly to strictly under 265 characters while preserving the key numbers and point.' }]
+                                : []),
+                            ].map((chip) => (
+                              <button
+                                key={chip.label}
+                                type="button"
+                                disabled={isRewriting}
+                                onClick={() => onAskAiPost(item, idx, chip.prompt)}
+                                className="rounded-full border border-[var(--border)] bg-[var(--surface)] px-2 py-0.5 text-[10.5px] font-medium text-[var(--ink-secondary)] hover:text-[var(--ink)] hover:border-[var(--border-strong)] cursor-pointer disabled:opacity-45 transition-colors"
+                              >
+                                {chip.label}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
                       </div>
                     </div>
-
-                    {p.attachment_hint && (
-                      <div className="flex items-center gap-1.5 rounded-[6px] border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1.5 text-[11.5px] text-[var(--info)]">
-                        <ImageIcon className="h-3.5 w-3.5 shrink-0" />
-                        <span className="truncate">{p.attachment_hint}</span>
-                      </div>
-                    )}
-
-                    {isEditing ? (
-                      <Textarea
-                        value={editingPostDraft}
-                        onChange={(e) => setEditingPostDraft(e.target.value)}
-                        rows={isThread ? 5 : 14}
-                        className="text-[13px] leading-relaxed"
-                      />
-                    ) : (
-                      <div className="whitespace-pre-wrap text-[13.5px] leading-[1.58] text-[var(--ink)] select-text">
-                        {p.text}
-                      </div>
-                    )}
                   </div>
                 )
               })}
-            </div>
 
-            {/* Self-Reply YouTube Plug */}
-            <div className="rounded-[10px] border border-[var(--ok)]/35 bg-[var(--surface-subtle)] p-4 space-y-2">
-              <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-[var(--border)]">
-                <div className="flex items-center gap-2 flex-wrap">
-                  <span className="text-[12px] font-semibold text-[var(--ok)]">
-                    Self-Reply Plug (Post 2–5 Min Later)
-                  </span>
-                  <span className="text-[11px] text-[var(--ink-muted)]">
-                    Keeps external YouTube links out of Post 1 to protect reach
-                  </span>
-                </div>
-                <div className="flex items-center gap-1.5">
-                  {editingReply ? (
-                    <>
-                      <Button size="xs" variant="ghost" onClick={() => setEditingReply(false)}>
-                        Cancel
-                      </Button>
-                      <Button size="xs" variant="primary" onClick={() => onSaveReplyEdit(item)}>
-                        Save
-                      </Button>
-                    </>
-                  ) : (
-                    <>
-                      <Button
-                        size="xs"
-                        variant="ghost"
-                        onClick={() => {
-                          setEditingReply(true)
-                          setEditingReplyDraft(strat.reply_plug || '')
-                        }}
-                      >
-                        <Edit3 className="h-3 w-3" />
-                        <span>Edit</span>
-                      </Button>
+              {/* Self-Reply YouTube Plug (Connected as an X Reply!) */}
+              <div className="px-4 py-3.5 bg-[var(--surface-subtle)]/55">
+                <div className="flex gap-3">
+                  <div className="flex flex-col items-center shrink-0">
+                    <div className="flex h-10 w-10 items-center justify-center rounded-full bg-[var(--cta-bg)] text-[var(--cta-ink)] text-[12px] font-bold tracking-tight select-none">
+                      FOI
+                    </div>
+                  </div>
+
+                  <div className="min-w-0 flex-1 space-y-1.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-1.5 text-[13px]">
+                        <span className="font-bold text-[var(--ink)]">Fundamentals of Investing</span>
+                        <span className="text-[var(--ink-muted)]">@FunOfInvesting</span>
+                        <Tag tone="ok" className="text-[10px]">Self-Reply · YouTube Link</Tag>
+                      </div>
                       <Button
                         size="xs"
                         variant="secondary"
@@ -1481,51 +1476,70 @@ function DetailStudio({
                         )}
                         <span>{copiedKey === `reply-${item.project_id}` ? 'Copied' : 'Copy Reply'}</span>
                       </Button>
-                    </>
-                  )}
+                    </div>
+
+                    <div className="text-[11.5px] text-[var(--ink-muted)]">
+                      Replying to <span className="text-[var(--info)]">@FunOfInvesting</span> · Keeps external links out of Post 1
+                    </div>
+
+                    <AutoGrowPostInput
+                      value={strat.reply_plug || ''}
+                      disabled={isRewritingReply}
+                      onChange={(val) => onReplyTextChange(item.project_id, val)}
+                      onBlur={() => onReplyBlur(item)}
+                      placeholder="Full breakdown on YouTube: [Paste YouTube URL]"
+                      className="text-[13.5px]"
+                    />
+
+                    {/* Per-Post Ask AI for Self-Reply */}
+                    <div className="rounded-[9px] border border-[var(--border)] bg-[var(--surface)] p-1.5 flex items-center gap-1.5">
+                      <Sparkles className="h-3.5 w-3.5 text-[var(--info)] shrink-0 ml-1" />
+                      <input
+                        type="text"
+                        value={aiQueries[replyKey] || ''}
+                        disabled={isRewritingReply}
+                        onChange={(e) => setAiQueries((q) => ({ ...q, [replyKey]: e.target.value }))}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' && !e.shiftKey) {
+                            e.preventDefault()
+                            onAskAiPost(item, 'reply')
+                          }
+                        }}
+                        placeholder="Ask AI to tweak this YouTube reply plug…"
+                        className="h-7 flex-1 bg-transparent text-[12px] text-[var(--ink)] placeholder:text-[var(--ink-muted)] focus:outline-none"
+                      />
+                      <Button
+                        size="xs"
+                        variant="secondary"
+                        disabled={isRewritingReply || !(aiQueries[replyKey] || '').trim()}
+                        onClick={() => onAskAiPost(item, 'reply')}
+                      >
+                        {isRewritingReply ? (
+                          <Loader2 className="h-3 w-3 animate-spin" />
+                        ) : (
+                          <Send className="h-3 w-3" />
+                        )}
+                        <span>Ask AI</span>
+                      </Button>
+                    </div>
+                  </div>
                 </div>
               </div>
-
-              {editingReply ? (
-                <Textarea
-                  value={editingReplyDraft}
-                  onChange={(e) => setEditingReplyDraft(e.target.value)}
-                  rows={3}
-                  className="text-[13px]"
-                />
-              ) : (
-                <div className="whitespace-pre-wrap text-[13px] leading-relaxed text-[var(--ink)] select-text">
-                  {strat.reply_plug || 'Full video breakdown on YouTube:\n\n[Paste YouTube URL]'}
-                </div>
-              )}
             </div>
           </div>
 
-          {/* 6. Engagement Playbook & Producer Notes */}
-          <div className="surface-card rounded-[12px] p-5 space-y-3.5">
-            {strat.engagement_playbook && (
-              <div className="rounded-[9px] border border-[var(--border)] bg-[var(--surface-subtle)] p-3.5 space-y-1">
-                <div className="text-[11px] font-semibold uppercase tracking-[0.05em] text-[var(--ink-muted)]">
-                  Engagement &amp; Follow-Up Move
-                </div>
-                <p className="text-[12.5px] text-[var(--ink-secondary)] leading-relaxed">
-                  {strat.engagement_playbook}
-                </p>
-              </div>
-            )}
-
-            <div className="space-y-1.5">
-              <label className="text-[11.5px] font-medium text-[var(--ink-secondary)] block">
-                Your Notes (Auto-Saved)
-              </label>
-              <Textarea
-                value={xt.user_notes || ''}
-                onChange={(e) => onNotesChange(item.project_id, e.target.value)}
-                rows={2}
-                placeholder="Log bookmark rate, tweak ideas, or follow-up quote-tweet angle…"
-                className="text-[12.5px]"
-              />
-            </div>
+          {/* 5. Optional Personal Notes */}
+          <div className="surface-card rounded-[12px] p-4 space-y-1.5">
+            <label className="text-[11.5px] font-medium text-[var(--ink-secondary)] block">
+              Your Notes (Auto-Saved)
+            </label>
+            <Textarea
+              value={xt.user_notes || ''}
+              onChange={(e) => onNotesChange(item.project_id, e.target.value)}
+              rows={2}
+              placeholder="Optional notes, follow-up angles, or performance observations…"
+              className="text-[12.5px]"
+            />
           </div>
         </>
       )}

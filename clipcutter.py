@@ -8342,6 +8342,29 @@ def api_x_threads_clear_error(project_id):
         return jsonify({"error": str(e)}), 500
 
 
+@app.route("/api/x-threads/projects/<project_id>/rewrite-post", methods=["POST"])
+def api_x_threads_rewrite_post(project_id):
+    """Ask AI to improve ONLY a single post text box (or the self-reply plug)."""
+    data = request.get_json(silent=True) or {}
+    target = data.get("target")
+    instruction = str(data.get("instruction") or "").strip()
+    current_text = data.get("current_text")
+    if target is None or not instruction:
+        return jsonify({"error": "Both target post and instruction are required"}), 400
+    try:
+        res = xthreads_eng.rewrite_single_post(
+            project_id,
+            target=target,
+            instruction=instruction,
+            current_text=current_text if current_text is not None else "",
+        )
+        return jsonify({"ok": True, **res})
+    except ValueError as e:
+        return jsonify({"error": str(e)}), 400
+    except Exception as e:
+        return jsonify({"error": str(e)}), 500
+
+
 @app.route("/api/x-threads/projects/<project_id>/slide/<path:filename>", methods=["GET"])
 def api_x_threads_slide_image(project_id, filename):
     """Serve a real rendered slide PNG/JPG from the video's 04_Visual_Assets/PNGs folder."""

@@ -3,7 +3,6 @@ import { Command } from 'cmdk'
 import * as Dialog from '@radix-ui/react-dialog'
 import {
   Calendar,
-  CalendarClock,
   Clapperboard,
   FileText,
   Film,
@@ -123,8 +122,7 @@ export function CommandPalette({
                 <CmdItem icon={Radio} onSelect={() => run(() => onNavigate('live'))}>Live Show</CmdItem>
                 <CmdItem icon={Film} onSelect={() => run(() => onNavigate('clips'))}>Clips</CmdItem>
                 <CmdItem icon={History} onSelect={() => run(() => onNavigate('history'))}>History</CmdItem>
-                <CmdItem icon={MessageSquareText} onSelect={() => run(() => onNavigate('xthreads:library'))}>X Threads — Thread Library (Packaged / Scheduled / Published)</CmdItem>
-                <CmdItem icon={CalendarClock} onSelect={() => run(() => onNavigate('xthreads:cadence'))}>X Threads — Cadence &amp; Playbook</CmdItem>
+                <CmdItem icon={MessageSquareText} onSelect={() => run(() => onNavigate('xthreads'))}>X Threads — Thread Library (Packaged / Scheduled / Published)</CmdItem>
                 <CmdItem icon={Settings} onSelect={() => run(() => onNavigate('settings'))}>Settings</CmdItem>
                 <CmdItem icon={theme === 'dark' ? Sun : Moon} onSelect={() => run(onToggleTheme)}>
                   Switch to {theme === 'dark' ? 'Light' : 'Dark'} Mode

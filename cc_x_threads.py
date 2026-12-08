@@ -79,6 +79,15 @@ X_PRODUCER_PLAYBOOK: Dict[str, Any] = {
     ],
 }
 
+SINGLE_POST_REWRITE_SCHEMA: Dict[str, Any] = {
+    "type": "object",
+    "properties": {
+        "text": {"type": "string"},
+        "note": {"type": "string"},
+    },
+    "required": ["text"],
+}
+
 X_THREAD_SCHEMA: Dict[str, Any] = {
     "type": "object",
     "properties": {
@@ -88,9 +97,6 @@ X_THREAD_SCHEMA: Dict[str, Any] = {
         },
         "format_label": {"type": "string"},
         "format_rationale": {"type": "string"},
-        "when_to_post": {"type": "string"},
-        "timing_rationale": {"type": "string"},
-        "frequency_and_cadence": {"type": "string"},
         "priority_level": {
             "type": "string",
             "enum": ["urgent", "high", "normal", "evergreen"],
@@ -119,9 +125,13 @@ X_THREAD_SCHEMA: Dict[str, Any] = {
                 "properties": {
                     "label": {"type": "string"},
                     "attachment_hint": {"type": "string"},
+                    "attachments": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                    },
                     "text": {"type": "string"},
                 },
-                "required": ["label", "attachment_hint", "text"],
+                "required": ["label", "attachment_hint", "attachments", "text"],
             },
         },
         "reply_plug": {"type": "string"},
@@ -131,9 +141,6 @@ X_THREAD_SCHEMA: Dict[str, Any] = {
         "recommended_format",
         "format_label",
         "format_rationale",
-        "when_to_post",
-        "timing_rationale",
-        "frequency_and_cadence",
         "priority_level",
         "catalyst_tag",
         "main_points",
@@ -329,6 +336,15 @@ def _serialize_x_row(row: Optional[Dict[str, Any]]) -> Dict[str, Any]:
 def _enrich_project_item(proj: Dict[str, Any], x_row: Optional[Dict[str, Any]]) -> Dict[str, Any]:
     slides = discover_project_slides(proj)
     x_data = _serialize_x_row(x_row)
+    strat = x_data.get("strategy")
+    if isinstance(strat, dict) and isinstance(strat.get("posts"), list) and strat["posts"]:
+        # Only auto-populate attachments for legacy rows where `attachments` key wasn't stored yet
+        if any("attachments" not in p for p in strat["posts"] if isinstance(p, dict)):
+            _resolve_post_attachments(
+                strat["posts"],
+                strat.get("visual_picks") or [],
+                slides,
+            )
     pkg = proj.get("packaging") or {}
     titles = pkg.get("titles") or []
     rec_title = ""
@@ -520,12 +536,11 @@ def _build_x_producer_prompt(
 CURRENT LOCAL DATE/TIME: {now_str} (Eastern Time context)
 
 YOUR ROLE:
-Act as an elite FinTwit producer whose recommendations Tevis will follow directly for:
-1. WHETHER to publish this as a Standalone Long-Form X Post (X Premium) OR a Tight 4–7 Post Thread
-2. WHEN to post it (exact day + ET time window — e.g., Pre-Market 7:45–8:30 AM ET, Post-Close 4:15–5:00 PM ET, or Sunday 6:00–7:30 PM ET — factoring in catalysts and avoiding overlap with his other X posts)
-3. HOW FREQUENTLY to post & spacing rules relative to his current queue
-4. WHICH 1–2 slides/charts from the video to attach for visual stopping power
-5. WHAT each post should say verbatim in Tevis's authentic voice — plus a natural, non-spammy self-reply plugging the full YouTube video (never put external links in Post 1 so X does not throttle reach).
+Act as an elite FinTwit content strategist & ghostwriter for @FunOfInvesting:
+1. Decide WHETHER this video works best as a Standalone Long-Form X Post (X Premium) OR a Tight 4–7 Post Thread, and give a crisp justification for why that format wins for this thesis.
+2. Synthesize the 3–5 sharpest main points (core thesis, concrete numbers, catalyst, strongest counterargument/risk).
+3. Pick the 1–2 strongest rendered slides from AVAILABLE RENDERED SLIDES ON DISK to attach for visual stopping power. Put exact matching filenames into each post's `attachments` array (e.g. `["05_Dec9_Buyback_Unlock_Float_Math.png"]`, or `[]` if that post has no image).
+4. Write every post verbatim in Tevis's authentic voice — plus a natural, non-spammy self-reply plugging the full YouTube video (never put external links in Post 1 so X does not throttle reach).
 
 {format_instruction}
 
@@ -561,6 +576,60 @@ STRICT VOICE & FACTUAL GUARDRAILS:
 {script_excerpt}
 
 Return ONLY valid JSON matching the provided schema."""
+
+
+def _match_slide_filename(raw_ref: str, slides: List[Dict[str, Any]]) -> str:
+    if not raw_ref or not slides:
+        return ""
+    needle = raw_ref.strip().lower()
+    for s in slides:
+        if s["filename"].lower() == needle:
+            return s["filename"]
+    for s in slides:
+        fn = s["filename"].lower()
+        if fn in needle or needle in fn:
+            return s["filename"]
+    return ""
+
+
+def _resolve_post_attachments(
+    posts: List[Dict[str, Any]],
+    visual_picks: List[Dict[str, Any]],
+    slides: List[Dict[str, Any]],
+) -> List[Dict[str, Any]]:
+    """Ensure each post carries clean matched slide filenames in `attachments[]`."""
+    import re as _re
+    for p in posts:
+        raw_atts = p.get("attachments") if isinstance(p.get("attachments"), list) else []
+        matched: List[str] = []
+        for a in raw_atts:
+            fn = _match_slide_filename(str(a or ""), slides)
+            if fn and fn not in matched:
+                matched.append(fn)
+        # Also inspect attachment_hint for any mentioned slide filename
+        hint = str(p.get("attachment_hint") or "")
+        if hint and slides:
+            for s in slides:
+                if s["filename"].lower() in hint.lower() and s["filename"] not in matched:
+                    matched.append(s["filename"])
+        p["attachments"] = matched[:4]
+
+    # If no post has explicit attachments yet, map visual_picks by placement ("Post 1", "Post 3", etc.)
+    if slides and visual_picks and not any(p.get("attachments") for p in posts):
+        for vp in visual_picks:
+            if not isinstance(vp, dict):
+                continue
+            fn = _match_slide_filename(str(vp.get("slide_filename") or ""), slides)
+            if not fn:
+                continue
+            placement = str(vp.get("placement") or "")
+            m = _re.search(r"post\s*(\d+)", placement, _re.I)
+            idx = (int(m.group(1)) - 1) if m else 0
+            if idx < 0 or idx >= len(posts):
+                idx = 0
+            if fn not in posts[idx]["attachments"] and len(posts[idx]["attachments"]) < 4:
+                posts[idx]["attachments"].append(fn)
+    return posts
 
 
 def start_synthesize_worker(
@@ -625,13 +694,16 @@ def start_synthesize_worker(
                 txt = str(p.get("text") or "").strip()
                 if not txt:
                     continue
+                raw_att = p.get("attachments") if isinstance(p.get("attachments"), list) else []
                 clean_posts.append({
                     "label": str(p.get("label") or (f"Post {idx}/{len(raw_posts)}" if rec_fmt == "thread" else "Standalone Long-Form Post (X Premium)")).strip(),
                     "attachment_hint": str(p.get("attachment_hint") or "").strip(),
+                    "attachments": [str(a).strip() for a in raw_att if str(a or "").strip()],
                     "text": txt,
                 })
             if not clean_posts:
                 raise RuntimeError("X Producer returned no post copy — click Retry to run again.")
+            clean_posts = _resolve_post_attachments(clean_posts, structured.get("visual_picks") or [], slides)
             structured["posts"] = clean_posts
 
             # Preserve existing x_status if already scheduled_x or posted_x; otherwise set draft_ready
@@ -696,9 +768,11 @@ def update_x_thread(project_id: str, patch: Dict[str, Any]) -> Dict[str, Any]:
         for p in patch["posts"]:
             if not isinstance(p, dict):
                 continue
+            raw_att = p.get("attachments") if isinstance(p.get("attachments"), list) else []
             clean_posts.append({
                 "label": str(p.get("label") or "").strip(),
                 "attachment_hint": str(p.get("attachment_hint") or "").strip(),
+                "attachments": [str(a).strip() for a in raw_att if str(a or "").strip()][:4],
                 "text": str(p.get("text") or ""),
             })
         strategy["posts"] = clean_posts
@@ -736,3 +810,118 @@ def clear_error(project_id: str) -> Dict[str, Any]:
         error_text="",
     )
     return get_library_item(project_id) or {}
+
+
+def rewrite_single_post(
+    project_id: str,
+    target: Any,
+    instruction: str,
+    current_text: str = "",
+) -> Dict[str, Any]:
+    """Rewrite ONLY a single post (index 0..N-1) or the 'reply' plug via local `agy`,
+    preserving all other posts and attached slide images."""
+    proj = prod.get_project(project_id)
+    if not proj or proj.get("stage") not in ELIGIBLE_STAGES:
+        raise ValueError("Eligible video project not found.")
+
+    clean_inst = (instruction or "").strip()
+    if not clean_inst:
+        raise ValueError("Please enter an instruction for how to improve this post.")
+
+    row = _ensure_x_row(project_id)
+    cur_data = _serialize_x_row(row)
+    strategy = dict(cur_data.get("strategy") or {})
+    posts = list(strategy.get("posts") or [])
+    rec_fmt = (cur_data.get("recommended_format") or strategy.get("recommended_format") or "thread").strip().lower()
+
+    is_reply = str(target).strip().lower() == "reply"
+    post_idx = -1
+    if not is_reply:
+        try:
+            post_idx = int(target)
+        except (TypeError, ValueError):
+            raise ValueError(f"Invalid target post: {target}")
+        if post_idx < 0 or post_idx >= len(posts):
+            raise ValueError(f"Post index {post_idx} out of range.")
+
+    draft_now = (current_text if current_text is not None and str(current_text).strip() != "" else (
+        str(strategy.get("reply_plug") or "") if is_reply else str(posts[post_idx].get("text") or "")
+    ))
+
+    material = _load_project_source_material(proj)
+    ticker = (proj.get("ticker") or "").strip().upper() or "MACRO"
+    title = (proj.get("title") or "").strip() or f"{ticker} Video"
+
+    thread_context = "\n\n".join(
+        f"[{p.get('label') or f'Post {i + 1}/{len(posts)}'}]{' (TARGET POST BEING REWRITTEN)' if (not is_reply and i == post_idx) else ''}\n{p.get('text') or ''}"
+        for i, p in enumerate(posts)
+    )
+
+    if is_reply:
+        target_desc = "the Self-Reply YouTube Plug (posted 2–5 min after the main post; natural, non-spammy, preserves [Paste YouTube URL] placeholder unless a real URL is already present)"
+        length_rule = "Keep it crisp and natural (under 240 characters, 1–2 short lines + URL placeholder)."
+    elif rec_fmt == "thread":
+        lbl = posts[post_idx].get("label") or f"Post {post_idx + 1}/{len(posts)}"
+        atts = posts[post_idx].get("attachments") or []
+        att_note = f" Attached slide(s) shown directly under this post: {', '.join(atts)}." if atts else ""
+        target_desc = f"ONLY {lbl} of this {len(posts)}-post thread.{att_note}"
+        length_rule = "STRICT LENGTH: Must stay <= 280 characters so there is zero truncation in the X feed (unless the user explicitly asks to exceed 280 chars)."
+    else:
+        atts = posts[post_idx].get("attachments") or []
+        att_note = f" Attached slide(s) shown directly under this post: {', '.join(atts)}." if atts else ""
+        target_desc = f"ONLY this Standalone Long-Form X Premium post.{att_note}"
+        length_rule = "Keep crisp X Premium scannability (tight line breaks, concrete numbers, ~1,000–1,900 chars unless the user asks for shorter/longer)."
+
+    prompt = f"""You are Tevis's Finance X Ghostwriter for Fundamentals of Investing (@FunOfInvesting).
+
+Rewrite {target_desc}
+
+USER INSTRUCTION FOR THIS SINGLE TEXT BOX:
+{clean_inst}
+
+CURRENT TEXT IN THIS BOX:
+{draft_now}
+
+RULES:
+- {length_rule}
+- Match Tevis's exact voice (educated friend thinking out loud, concrete numbers translated into plain English, zero hype/clickbait, zero emojis spam, zero "Let's dive in", zero LLM clichés, zero defensive lawyer hedges like "I'm not saying..." or "Nothing is guaranteed...").
+- NEVER invent numbers, prices, quotes, or positions. Every fact must come strictly from the verified video materials below.
+- Do NOT rewrite or output other posts — return ONLY the improved text for this single box in `text`.
+
+=== VOICE STYLE GUIDE ===
+{material['voice_style'][:3500]}
+
+=== FULL THREAD / POST CONTEXT (FOR FLOW ONLY) ===
+{thread_context}
+
+=== VIDEO METADATA ===
+Ticker: ${ticker} | Title: {title}
+
+=== VERIFIED VIDEO SOURCE / SCRIPT ===
+{(material['script_text'] or material['desc_text'] or material['continuity_md'])[:16000]}
+
+Return ONLY valid JSON matching the schema."""
+
+    cid = str(row.get("agy_conversation_id") or "").strip()
+    new_cid, structured = prod.call_agy(prompt, SINGLE_POST_REWRITE_SCHEMA, conversation_id="", timeout_sec=180)
+    new_text = str(structured.get("text") or "").strip()
+    if not new_text:
+        raise RuntimeError("AI returned an empty rewrite — please try again.")
+
+    if is_reply:
+        strategy["reply_plug"] = new_text
+    else:
+        posts[post_idx] = dict(posts[post_idx])
+        posts[post_idx]["text"] = new_text
+        strategy["posts"] = posts
+
+    x_thread_update(
+        project_id,
+        strategy_json=json.dumps(strategy, ensure_ascii=False),
+        agy_conversation_id=new_cid or cid,
+    )
+    return {
+        "text": new_text,
+        "note": str(structured.get("note") or "").strip(),
+        "item": get_library_item(project_id) or {},
+    }
