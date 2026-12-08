@@ -2019,7 +2019,7 @@ export function ThumbnailStudioView({ projects = [], initialProjectId = null, on
                         disabled={!engines.gemini_image_ready}
                         onClick={() => handleRender('gemini')}
                       >
-                        Polish 1× Gemini
+                        Polish 1× {engines.gemini_image_label || 'Nano Banana 3'}
                       </Button>
 
                       {engines.openai_image_ready && (
@@ -3257,7 +3257,7 @@ export function ThumbnailStudioView({ projects = [], initialProjectId = null, on
                                       onChange={(e) => setRefineEngine(e.target.value)}
                                       className="h-7 rounded-[6px] border border-[var(--border-strong)] bg-[var(--bg)] px-2 text-[11px]"
                                     >
-                                      <option value="gemini">Gemini Image</option>
+                                      <option value="gemini">Gemini · {engines.gemini_image_label || 'Nano Banana 3'}</option>
                                       <option value="openai">OpenAI gpt-image-1</option>
                                     </select>
                                   )}

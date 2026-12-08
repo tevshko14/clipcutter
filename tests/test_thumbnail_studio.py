@@ -106,6 +106,8 @@ class TestThumbnailStudio(unittest.TestCase):
         self.assertGreaterEqual(len(data["prop_presets"]), 16)
         self.assertGreaterEqual(len(data["text_styles"]), 7)
         self.assertGreaterEqual(len(data["callout_presets"]), 4)
+        self.assertEqual(data["engines"]["gemini_image_model"], "gemini-nano-banana-3")
+        self.assertEqual(self.ts.GEMINI_IMAGE_MODELS[0], "gemini-nano-banana-3")
         self.assertIn("SOFI", data["ticker_brands"])
         self.assertIn("NBIS", data["ticker_brands"])
         self.assertIn("NVDA", data["ticker_brands"])

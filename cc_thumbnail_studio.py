@@ -761,6 +761,8 @@ def get_studio_bootstrap(project_id: str = "") -> Dict[str, Any]:
         "video_context": video_ctx,
         "engines": {
             "gemini_image_ready": bool(keys.get("gemini")),
+            "gemini_image_model": GEMINI_IMAGE_MODELS[0],
+            "gemini_image_label": "Nano Banana 3",
             "openai_image_ready": bool(keys.get("openai", "").startswith("sk-")),
             "sam2_cutout": cutout.get_cutout_status(),
             "realesrgan_upscale": upscaler.get_upscale_status(),
@@ -2020,8 +2022,16 @@ def _normalize_to_1280x720(img_bytes: bytes, out_path: Path) -> Path:
 
 # ---------- Multimodal Image Engines (Gemini Image Gen + OpenAI gpt-image-1) ----------
 
+GEMINI_IMAGE_MODELS: Tuple[str, ...] = (
+    "gemini-nano-banana-3",
+    "gemini-nano-banana-2.1",
+    "gemini-3.1-flash-image",
+    "gemini-2.5-flash-image",
+)
+
+
 def _call_gemini_image_gen(prompt: str, ref_images: List[Tuple[str, Path]], api_key: str) -> bytes:
-    """Call Gemini multimodal image generation REST API with inline reference images."""
+    """Call Gemini Nano Banana 3 (1K 16:9, lower cost than legacy 2.5 Flash Image) with automatic fallback chain."""
     parts: List[Dict[str, Any]] = []
     for label, p in ref_images:
         if not p or not p.exists():
@@ -2033,41 +2043,54 @@ def _call_gemini_image_gen(prompt: str, ref_images: List[Tuple[str, Path]], api_
         parts.append({"inlineData": {"mimeType": mime, "data": b64}})
     parts.append({"text": prompt})
 
-    body = {
+    body_with_cfg = {
+        "contents": [{"role": "user", "parts": parts}],
+        "generationConfig": {
+            "responseModalities": ["IMAGE", "TEXT"],
+            "imageConfig": {
+                "aspectRatio": "16:9",
+                "imageSize": "1K",
+            },
+        },
+    }
+    body_plain = {
         "contents": [{"role": "user", "parts": parts}],
         "generationConfig": {
             "responseModalities": ["IMAGE", "TEXT"],
         },
     }
-    payload = json.dumps(body).encode("utf-8")
+    payload_with_cfg = json.dumps(body_with_cfg).encode("utf-8")
+    payload_plain = json.dumps(body_plain).encode("utf-8")
 
-    models = [
-        "gemini-2.5-flash-image",
-        "gemini-2.5-flash-image-preview",
-        "gemini-2.0-flash-exp-image-generation",
-    ]
     last_err = "Gemini image generation failed"
-    for model in models:
+    for model in GEMINI_IMAGE_MODELS:
         url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={urllib.parse.quote(api_key)}"
-        req = urllib.request.Request(url, data=payload, headers={"Content-Type": "application/json"}, method="POST")
-        try:
-            with urllib.request.urlopen(req, timeout=110) as resp:
-                data = json.loads(resp.read().decode("utf-8"))
-            for cand in data.get("candidates") or []:
-                for part in (cand.get("content") or {}).get("parts") or []:
-                    inline = part.get("inlineData") or part.get("inline_data")
-                    if inline and inline.get("data"):
-                        return base64.b64decode(inline["data"])
-            last_err = f"{model} returned no image data"
-        except urllib.error.HTTPError as e:
-            err_txt = e.read().decode("utf-8", errors="ignore")[:300]
-            last_err = f"{model} HTTP {e.code}: {err_txt}"
-            if e.code in (400, 404):
-                continue
-            raise RuntimeError(last_err)
-        except Exception as e:
-            last_err = f"{model}: {e}"
-            continue
+        # Nano Banana 3 / 2.1 / 3.1 support imageConfig (16:9 @ 1K); retry once without imageConfig if rejected
+        attempts = [payload_with_cfg, payload_plain] if "2.5" not in model else [payload_plain]
+        for payload in attempts:
+            req = urllib.request.Request(url, data=payload, headers={"Content-Type": "application/json"}, method="POST")
+            try:
+                with urllib.request.urlopen(req, timeout=110) as resp:
+                    data = json.loads(resp.read().decode("utf-8"))
+                for cand in data.get("candidates") or []:
+                    for part in (cand.get("content") or {}).get("parts") or []:
+                        inline = part.get("inlineData") or part.get("inline_data")
+                        if inline and inline.get("data"):
+                            log.info("Gemini thumbnail rendered via %s", model)
+                            return base64.b64decode(inline["data"])
+                last_err = f"{model} returned no image data"
+                break
+            except urllib.error.HTTPError as e:
+                err_txt = e.read().decode("utf-8", errors="ignore")[:300]
+                last_err = f"{model} HTTP {e.code}: {err_txt}"
+                if e.code == 400 and payload is payload_with_cfg and len(attempts) > 1:
+                    continue
+                if e.code in (400, 404):
+                    break
+                raise RuntimeError(last_err)
+            except Exception as e:
+                last_err = f"{model}: {e}"
+                break
     raise RuntimeError(last_err)
 
 
