@@ -2,6 +2,7 @@ import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react'
 import { toast } from 'sonner'
 import {
   AlertCircle,
+  ArrowLeft,
   ArrowUpRight,
   Bookmark,
   Check,
@@ -18,6 +19,7 @@ import {
   Repeat2,
   Search,
   Send,
+  SlidersHorizontal,
   Sparkles,
   Wand2,
   X,
@@ -88,8 +90,8 @@ function AutoGrowPostInput({ value, onChange, onBlur, placeholder, disabled, cla
       placeholder={placeholder}
       rows={2}
       className={cn(
-        'w-full resize-none overflow-hidden rounded-[8px] border border-transparent bg-transparent px-1.5 py-1 -mx-1.5',
-        'text-[14.5px] leading-[1.48] text-[var(--ink)] placeholder:text-[var(--ink-muted)]',
+        'w-full min-w-0 resize-none overflow-hidden rounded-[8px] border border-transparent bg-transparent px-1.5 py-1 -mx-1.5',
+        'text-[14.5px] leading-[1.48] text-[var(--ink)] placeholder:text-[var(--ink-muted)] break-words',
         'hover:bg-[var(--surface-hover)]/60 focus:bg-[var(--surface)] focus:border-[var(--border-strong)] focus:outline-none',
         'transition-colors duration-150',
         disabled && 'opacity-60',
@@ -107,7 +109,7 @@ function XMediaPreviewGrid({ projectId, filenames, onRemove, onReveal, onZoom })
   return (
     <div
       className={cn(
-        'mt-2.5 overflow-hidden rounded-[14px] border border-[var(--border-strong)] bg-black/20 grid gap-[2px]',
+        'mt-2.5 w-full min-w-0 overflow-hidden rounded-[14px] border border-[var(--border-strong)] bg-black/20 grid gap-[2px]',
         imgs.length === 1 ? 'grid-cols-1' : 'grid-cols-2'
       )}
     >
@@ -118,8 +120,8 @@ function XMediaPreviewGrid({ projectId, filenames, onRemove, onReveal, onZoom })
           <div
             key={fn}
             className={cn(
-              'relative group overflow-hidden bg-black/30',
-              imgs.length === 1 ? 'aspect-video' : spanFirst ? 'row-span-2 min-h-[220px]' : 'aspect-video'
+              'relative group min-w-0 overflow-hidden bg-black/30',
+              imgs.length === 1 ? 'aspect-video' : spanFirst ? 'row-span-2 min-h-[180px]' : 'aspect-video'
             )}
           >
             <img
@@ -129,7 +131,6 @@ function XMediaPreviewGrid({ projectId, filenames, onRemove, onReveal, onZoom })
               onClick={() => onZoom && onZoom({ fn, src })}
               className="h-full w-full object-cover cursor-zoom-in transition-transform duration-200 group-hover:scale-[1.01]"
             />
-            {/* Top-right hover actions (Finder + Detach) */}
             <div className="absolute top-2 right-2 flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
               <button
                 type="button"
@@ -155,7 +156,6 @@ function XMediaPreviewGrid({ projectId, filenames, onRemove, onReveal, onZoom })
                 <X className="h-3.5 w-3.5" />
               </button>
             </div>
-            {/* Bottom-left subtle filename pill */}
             <div className="pointer-events-none absolute bottom-1.5 left-1.5 max-w-[85%] rounded bg-black/65 px-1.5 py-0.5 font-mono-ui text-[10px] text-white/90 truncate opacity-0 group-hover:opacity-100 transition-opacity">
               {fn}
             </div>
@@ -170,32 +170,56 @@ export function XThreadsView({
   onOpenInStudio,
   onCountsChange,
 }) {
+  const rootRef = useRef(null)
+  const [containerWidth, setContainerWidth] = useState(1200)
+
+  // Measure the true canvas width (excluding the app sidebar) so layout never breaks at any window size
+  useEffect(() => {
+    const el = rootRef.current
+    if (!el) return undefined
+    const measure = () => {
+      const w = el.getBoundingClientRect().width
+      if (w > 0) setContainerWidth(Math.round(w))
+    }
+    measure()
+    if (typeof ResizeObserver === 'undefined') return undefined
+    const ro = new ResizeObserver(measure)
+    ro.observe(el)
+    return () => ro.disconnect()
+  }, [])
+
+  const isCompactMode = containerWidth < 780
+  const isWideToolbar = containerWidth >= 1140
+  const masterWidth = containerWidth >= 1140 ? 336 : containerWidth >= 960 ? 290 : 264
+
   const [items, setItems] = useState([])
   const [counts, setCounts] = useState({ total: 0, packaging: 0, scheduled: 0, published: 0, synthesized: 0, generating: 0, scheduled_x: 0, posted_x: 0, needs_x: 0 })
   const [loading, setLoading] = useState(true)
   const [syncing, setSyncing] = useState(false)
 
   // Library filters & sort
-  const [stageFilter, setStageFilter] = useState('all') // all | packaging | scheduled | published
+  const [stageFilter, setStageFilter] = useState('all')
   const [tickerFilter, setTickerFilter] = useState('all')
   const [xStatusFilter, setXStatusFilter] = useState('all')
   const [formatFilter, setFormatFilter] = useState('all')
   const [searchQuery, setSearchQuery] = useState('')
   const [sortBy, setSortBy] = useState('date_desc')
+  const [filtersExpanded, setFiltersExpanded] = useState(false)
 
-  // Active selected video
+  // Active selected video + compact-mode detail drill-in state
   const [selectedId, setSelectedId] = useState(null)
+  const [compactDetailOpen, setCompactDetailOpen] = useState(false)
 
   // Whole-thread synthesis controls
   const [formatOverride, setFormatOverride] = useState('auto')
   const [customDirection, setCustomDirection] = useState('')
   const [showSteerBox, setShowSteerBox] = useState(false)
 
-  // Per-post Ask AI queries & busy state (keyed by `${projectId}:${idx}` or `${projectId}:reply`)
+  // Per-post Ask AI queries & busy state
   const [aiQueries, setAiQueries] = useState({})
   const [rewritingMap, setRewritingMap] = useState({})
 
-  // Slide picker popover (post index currently open, or null)
+  // Slide picker popover & lightbox
   const [pickerPostIdx, setPickerPostIdx] = useState(null)
   const [lightboxSlide, setLightboxSlide] = useState(null)
 
@@ -204,6 +228,11 @@ export function XThreadsView({
   const [saveBadge, setSaveBadge] = useState('')
   const saveTimerRef = useRef(null)
   const notesTimerRef = useRef(null)
+
+  const activeSecondaryFilterCount =
+    (tickerFilter !== 'all' ? 1 : 0) +
+    (xStatusFilter !== 'all' ? 1 : 0) +
+    (formatFilter !== 'all' ? 1 : 0)
 
   const loadLibrary = useCallback(async ({ sync = false, silent = false } = {}) => {
     if (!silent) setLoading(true)
@@ -234,7 +263,6 @@ export function XThreadsView({
     loadLibrary({ sync: false, silent: false })
   }, [loadLibrary])
 
-  // Poll cleanly while any video is actively synthesizing
   const hasGenerating = useMemo(
     () => items.some((it) => it.x_thread?.status === 'generating'),
     [items]
@@ -329,6 +357,11 @@ export function XThreadsView({
     setFormatOverride('auto')
   }, [selectedItem?.project_id])
 
+  const handleSelectItem = (projectId) => {
+    setSelectedId(projectId)
+    if (isCompactMode) setCompactDetailOpen(true)
+  }
+
   const patchLocalItem = useCallback((updated) => {
     if (!updated?.project_id) return
     setItems((prev) => prev.map((it) => (it.project_id === updated.project_id ? updated : it)))
@@ -397,7 +430,6 @@ export function XThreadsView({
     flashCopy(`full-${item.project_id}`, full, `Copied full $${item.ticker} X package`)
   }
 
-  // Always-editable post text change (instant local state + debounced DB save)
   const handlePostTextChange = (projectId, postIdx, nextText) => {
     let nextPosts = null
     setItems((prev) =>
@@ -428,7 +460,6 @@ export function XThreadsView({
     }
   }
 
-  // Toggle/attach/remove a slide image on a specific post
   const handleTogglePostSlide = (item, postIdx, filename) => {
     const posts = Array.isArray(item?.x_thread?.strategy?.posts)
       ? item.x_thread.strategy.posts.map((p) => ({ ...p, attachments: Array.isArray(p.attachments) ? [...p.attachments] : [] }))
@@ -444,7 +475,6 @@ export function XThreadsView({
       }
       posts[postIdx].attachments = [...cur, filename]
     }
-    // Optimistic local update + persist
     setItems((prev) =>
       prev.map((it) =>
         it.project_id === item.project_id
@@ -455,7 +485,6 @@ export function XThreadsView({
     persistPatch(item.project_id, { posts })
   }
 
-  // Always-editable reply plug change
   const handleReplyTextChange = (projectId, nextText) => {
     setItems((prev) =>
       prev.map((it) => {
@@ -480,7 +509,6 @@ export function XThreadsView({
     }
   }
 
-  // Per-post Ask AI rewrite (changes ONLY that single text box!)
   const handleAskAiPost = async (item, target, explicitPrompt = null) => {
     const key = `${item.project_id}:${target}`
     const instruction = (explicitPrompt !== null ? explicitPrompt : (aiQueries[key] || '')).trim()
@@ -534,30 +562,35 @@ export function XThreadsView({
     setSearchQuery('')
   }
 
+  const showMaster = !isCompactMode || !compactDetailOpen
+  const showDetail = !isCompactMode || compactDetailOpen
+
   return (
-    <div className="flex h-full w-full flex-col overflow-hidden bg-[var(--bg)] text-[var(--ink)]">
+    <div ref={rootRef} className="flex h-full w-full min-w-0 flex-col overflow-hidden bg-[var(--bg)] text-[var(--ink)]">
       {/* Top Header */}
-      <header className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-[var(--border)] bg-[var(--surface)] px-5 py-3">
-        <div className="flex items-center gap-3 min-w-0">
+      <header className="flex shrink-0 items-center justify-between gap-3 border-b border-[var(--border)] bg-[var(--surface)] px-4 sm:px-5 py-2.5 min-w-0">
+        <div className="flex items-center gap-2.5 min-w-0">
           <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[8px] bg-[var(--cta-bg)] text-[var(--cta-ink)] font-bold text-[13px]">
             X
           </div>
           <div className="min-w-0">
-            <div className="flex items-center gap-2 flex-wrap">
-              <h1 className="text-[15px] font-semibold tracking-[-0.015em] text-[var(--ink)]">
+            <div className="flex items-center gap-2 min-w-0">
+              <h1 className="text-[15px] font-semibold tracking-[-0.015em] text-[var(--ink)] truncate">
                 X Threads
               </h1>
-              <Tag tone="neutral">@FunOfInvesting</Tag>
-              <span className="text-[11.5px] text-[var(--ink-muted)] hidden sm:inline">
-                Packaging · Scheduled · Published only
-              </span>
+              <Tag tone="neutral" className="shrink-0">@FunOfInvesting</Tag>
+              {containerWidth >= 900 && (
+                <span className="text-[11.5px] text-[var(--ink-muted)] truncate">
+                  Packaging · Scheduled · Published
+                </span>
+              )}
             </div>
-            <div className="flex items-center gap-3 text-[11.5px] text-[var(--ink-secondary)] mt-0.5 tabular-nums">
-              <span>{counts.total} eligible videos</span>
+            <div className="flex items-center gap-2 text-[11.5px] text-[var(--ink-secondary)] mt-0.5 tabular-nums truncate">
+              <span>{counts.total} eligible</span>
               <span className="text-[var(--ink-muted)]">·</span>
               <span>{counts.synthesized} synthesized</span>
               <span className="text-[var(--ink-muted)]">·</span>
-              <span className="text-[var(--ok)]">{counts.posted_x} posted on X</span>
+              <span className="text-[var(--ok)]">{counts.posted_x} posted</span>
               {saveBadge && (
                 <>
                   <span className="text-[var(--ink-muted)]">·</span>
@@ -568,263 +601,360 @@ export function XThreadsView({
           </div>
         </div>
 
-        <div className="flex items-center gap-2">
-          <Button
-            variant="secondary"
-            size="sm"
-            disabled={syncing}
-            onClick={() => loadLibrary({ sync: true, silent: false })}
-            title="Sync folders from Production/ and refresh library"
-          >
-            <RefreshCw className={cn('h-3.5 w-3.5', syncing && 'animate-spin')} />
-            <span>Sync</span>
-          </Button>
-        </div>
+        <Button
+          variant="secondary"
+          size="sm"
+          disabled={syncing}
+          onClick={() => loadLibrary({ sync: true, silent: false })}
+          title="Sync folders from Production/ and refresh library"
+          className="shrink-0"
+        >
+          <RefreshCw className={cn('h-3.5 w-3.5', syncing && 'animate-spin')} />
+          <span>Sync</span>
+        </Button>
       </header>
 
-      {/* Filter & Sort Toolbar */}
-      <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-[var(--border)] bg-[var(--surface-subtle)] px-5 py-2.5">
-        {/* Video Stage Pills (ONLY Packaging / Scheduled / Published) */}
-        <div className="flex items-center gap-1 rounded-[8px] border border-[var(--border)] bg-[var(--surface)] p-0.5">
-          {[
-            { id: 'all', label: `All (${counts.total})`, dot: null },
-            { id: 'packaging', label: `Packaging (${counts.packaging})`, dot: STAGE_META.packaging.dot },
-            { id: 'scheduled', label: `Scheduled (${counts.scheduled})`, dot: STAGE_META.scheduled.dot },
-            { id: 'published', label: `Published (${counts.published})`, dot: STAGE_META.published.dot },
-          ].map((opt) => {
-            const active = stageFilter === opt.id
-            return (
-              <button
-                key={opt.id}
-                type="button"
-                onClick={() => setStageFilter(opt.id)}
-                className={cn(
-                  'inline-flex items-center gap-1.5 rounded-[6px] px-2.5 py-1 text-[11.5px] font-medium cursor-pointer transition-colors whitespace-nowrap',
-                  active
-                    ? 'bg-[var(--cta-bg)] text-[var(--cta-ink)]'
-                    : 'text-[var(--ink-secondary)] hover:text-[var(--ink)] hover:bg-[var(--surface-hover)]'
-                )}
-              >
-                {opt.dot && <span className={cn('h-1.5 w-1.5 rounded-full', opt.dot)} />}
-                <span>{opt.label}</span>
-              </button>
-            )
-          })}
-        </div>
-
-        {/* Search */}
-        <div className="relative min-w-[180px] flex-1 max-w-[260px]">
-          <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--ink-muted)]" />
-          <Input
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Search ticker, title, thesis…"
-            className="h-8 pl-8 text-[12px]"
-          />
-        </div>
-
-        {/* Ticker Filter */}
-        <Select
-          value={tickerFilter}
-          onChange={(e) => setTickerFilter(e.target.value)}
-          className="h-8 text-[12px] min-w-[110px]"
-        >
-          <option value="all">All Tickers</option>
-          {tickers.map((t) => (
-            <option key={t} value={t}>
-              ${t}
-            </option>
-          ))}
-        </Select>
-
-        {/* X Queue Status Filter */}
-        <Select
-          value={xStatusFilter}
-          onChange={(e) => setXStatusFilter(e.target.value)}
-          className="h-8 text-[12px] min-w-[130px]"
-        >
-          <option value="all">All X States</option>
-          <option value="not_started">Needs Synthesis</option>
-          <option value="draft_ready">Draft Ready</option>
-          <option value="scheduled_x">Scheduled on X</option>
-          <option value="posted_x">Posted on X</option>
-        </Select>
-
-        {/* Format Filter */}
-        <Select
-          value={formatFilter}
-          onChange={(e) => setFormatFilter(e.target.value)}
-          className="h-8 text-[12px] min-w-[125px]"
-        >
-          <option value="all">All Formats</option>
-          <option value="thread">Tight Thread</option>
-          <option value="long_form">Long-Form Post</option>
-        </Select>
-
-        {/* Sort */}
-        <div className="flex items-center gap-1.5 ml-auto">
-          <span className="text-[11.5px] text-[var(--ink-muted)]">Sort:</span>
-          <Select
-            value={sortBy}
-            onChange={(e) => setSortBy(e.target.value)}
-            className="h-8 text-[12px] min-w-[140px]"
-          >
-            <option value="date_desc">Newest First</option>
-            <option value="date_asc">Oldest First</option>
-            <option value="priority">Priority</option>
-            <option value="stage">Video Stage</option>
-            <option value="ticker">Ticker (A → Z)</option>
-            <option value="x_status">X Status</option>
-          </Select>
-        </div>
-      </div>
-
-      {/* Master-Detail Split Body */}
-      <div className="grid flex-1 min-h-0 grid-cols-1 lg:grid-cols-[330px_1fr] xl:grid-cols-[360px_1fr] overflow-hidden">
-        {/* LEFT MASTER LIST */}
-        <div className="flex flex-col min-h-0 border-r border-[var(--border)] bg-[var(--bg)] overflow-y-auto p-3 space-y-2">
-          {loading && !items.length ? (
-            <div className="flex flex-col items-center justify-center py-14 text-[12.5px] text-[var(--ink-muted)] gap-2">
-              <Loader2 className="h-4 w-4 animate-spin" />
-              <span>Loading packaged &amp; published videos…</span>
-            </div>
-          ) : filteredItems.length === 0 ? (
-            <div className="surface-card rounded-[11px] p-6 text-center space-y-2.5">
-              <MessageSquareText className="h-5 w-5 mx-auto text-[var(--ink-muted)]" />
-              <div className="text-[13px] font-medium text-[var(--ink)]">
-                {items.length === 0
-                  ? 'No Packaging, Scheduled, or Published videos yet'
-                  : 'No videos match these filters'}
-              </div>
-              <p className="text-[12px] text-[var(--ink-secondary)] leading-relaxed">
-                {items.length === 0
-                  ? 'Once a video reaches Packaging, Scheduled, or Published in Video Studio, it appears here.'
-                  : 'Try clearing a filter or switching back to All eligible videos.'}
-              </p>
-              {items.length > 0 && (
-                <Button size="xs" variant="secondary" onClick={clearFilters}>
-                  Clear Filters
-                </Button>
-              )}
-            </div>
-          ) : (
-            filteredItems.map((it) => {
-              const xt = it.x_thread || {}
-              const strat = xt.strategy || {}
-              const isSelected = selectedItem?.project_id === it.project_id
-              const xMeta = X_STATUS_META[xt.x_status || 'not_started'] || X_STATUS_META.not_started
-              const isGen = xt.status === 'generating'
-              const recFmt = xt.recommended_format || strat.recommended_format || ''
-
+      {/* Responsive Filter & Sort Toolbar (Zero awkward orphan wraps!) */}
+      <div className="shrink-0 border-b border-[var(--border)] bg-[var(--surface-subtle)] px-4 sm:px-5 py-2 space-y-2 min-w-0">
+        <div className="flex items-center gap-2 min-w-0 flex-wrap">
+          {/* Stage Pills — scrollable horizontally on tight screens */}
+          <div className="flex items-center gap-0.5 rounded-[8px] border border-[var(--border)] bg-[var(--surface)] p-0.5 overflow-x-auto max-w-full shrink-0">
+            {[
+              { id: 'all', label: `All (${counts.total})`, dot: null },
+              { id: 'packaging', label: `Packaging (${counts.packaging})`, dot: STAGE_META.packaging.dot },
+              { id: 'scheduled', label: `Scheduled (${counts.scheduled})`, dot: STAGE_META.scheduled.dot },
+              { id: 'published', label: `Published (${counts.published})`, dot: STAGE_META.published.dot },
+            ].map((opt) => {
+              const active = stageFilter === opt.id
               return (
                 <button
-                  key={it.project_id}
+                  key={opt.id}
                   type="button"
-                  onClick={() => setSelectedId(it.project_id)}
+                  onClick={() => setStageFilter(opt.id)}
                   className={cn(
-                    'w-full text-left rounded-[10px] p-3 border transition-all cursor-pointer space-y-2',
-                    isSelected
-                      ? 'bg-[var(--surface)] border-[var(--ink-secondary)] shadow-xs'
-                      : 'bg-[var(--surface)]/70 border-[var(--border)] hover:border-[var(--border-strong)] hover:bg-[var(--surface)]'
+                    'inline-flex items-center gap-1.5 rounded-[6px] px-2 py-1 text-[11.5px] font-medium cursor-pointer transition-colors whitespace-nowrap',
+                    active
+                      ? 'bg-[var(--cta-bg)] text-[var(--cta-ink)]'
+                      : 'text-[var(--ink-secondary)] hover:text-[var(--ink)] hover:bg-[var(--surface-hover)]'
                   )}
                 >
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-1.5 min-w-0">
-                      <TickerBadge ticker={it.ticker} size="sm" />
-                      <span
-                        className={cn(
-                          'inline-flex items-center rounded-[5px] border px-1.5 py-0.5 text-[10px] font-medium whitespace-nowrap',
-                          stagePillStyle(it.stage)
-                        )}
-                      >
-                        {stageShortLabel(it.stage)}
-                      </span>
-                      {strat.catalyst_tag && (
-                        <Tag tone={PRIORITY_TONE[strat.priority_level] || 'neutral'} className="text-[10px] px-1.5 py-0">
-                          {strat.catalyst_tag}
-                        </Tag>
-                      )}
-                    </div>
-                    <span className="font-mono-ui text-[10.5px] text-[var(--ink-muted)] shrink-0">
-                      {formatPrettyDate(it.sort_date, { includeRelative: true }) || it.sort_date}
-                    </span>
-                  </div>
-
-                  <div className="text-[13px] font-medium leading-snug text-[var(--ink)] line-clamp-2">
-                    {it.title}
-                  </div>
-
-                  <div className="flex items-center justify-between gap-2 pt-1.5 border-t border-[var(--border)] text-[11px]">
-                    <div className="flex items-center gap-1.5 min-w-0">
-                      {isGen ? (
-                        <span className="inline-flex items-center gap-1.5 text-[var(--info)] font-medium">
-                          <StatusDot tone="info" pulse />
-                          <span>Synthesizing…</span>
-                        </span>
-                      ) : (
-                        <span className="inline-flex items-center gap-1.5 text-[var(--ink-secondary)] font-medium">
-                          <StatusDot tone={xMeta.dot} />
-                          <span>{xMeta.short}</span>
-                        </span>
-                      )}
-                      {recFmt && (
-                        <span className="text-[var(--ink-muted)] truncate">
-                          · {recFmt === 'long_form' ? 'Long-Form' : `${(strat.posts || []).length || '4–7'}p Thread`}
-                        </span>
-                      )}
-                    </div>
-                    {it.slides_count > 0 && (
-                      <span className="inline-flex items-center gap-1 text-[var(--ink-muted)] shrink-0 tabular-nums">
-                        <ImageIcon className="h-3 w-3" />
-                        {it.slides_count}
-                      </span>
-                    )}
-                  </div>
+                  {opt.dot && <span className={cn('h-1.5 w-1.5 rounded-full shrink-0', opt.dot)} />}
+                  <span>{opt.label}</span>
                 </button>
               )
-            })
+            })}
+          </div>
+
+          {/* Search Input */}
+          <div className="relative min-w-[140px] flex-1 max-w-[260px]">
+            <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--ink-muted)]" />
+            <Input
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder={containerWidth < 720 ? 'Search…' : 'Search ticker, title…'}
+              className="h-8 pl-8 text-[12px]"
+            />
+          </div>
+
+          {/* Wide monitors: inline secondary selects on the same single row */}
+          {isWideToolbar ? (
+            <>
+              <Select
+                value={tickerFilter}
+                onChange={(e) => setTickerFilter(e.target.value)}
+                className="h-8 text-[12px] min-w-[104px]"
+              >
+                <option value="all">All Tickers</option>
+                {tickers.map((t) => (
+                  <option key={t} value={t}>${t}</option>
+                ))}
+              </Select>
+
+              <Select
+                value={xStatusFilter}
+                onChange={(e) => setXStatusFilter(e.target.value)}
+                className="h-8 text-[12px] min-w-[122px]"
+              >
+                <option value="all">All X States</option>
+                <option value="not_started">Needs AI</option>
+                <option value="draft_ready">Draft Ready</option>
+                <option value="scheduled_x">Scheduled</option>
+                <option value="posted_x">Posted</option>
+              </Select>
+
+              <Select
+                value={formatFilter}
+                onChange={(e) => setFormatFilter(e.target.value)}
+                className="h-8 text-[12px] min-w-[116px]"
+              >
+                <option value="all">All Formats</option>
+                <option value="thread">Tight Thread</option>
+                <option value="long_form">Long-Form</option>
+              </Select>
+            </>
+          ) : (
+            <Button
+              size="sm"
+              variant={filtersExpanded || activeSecondaryFilterCount > 0 ? 'primary' : 'secondary'}
+              onClick={() => setFiltersExpanded((v) => !v)}
+              className="h-8 px-2.5 text-[12px] shrink-0"
+            >
+              <SlidersHorizontal className="h-3.5 w-3.5" />
+              <span>Filters{activeSecondaryFilterCount > 0 ? ` (${activeSecondaryFilterCount})` : ''}</span>
+            </Button>
           )}
+
+          {/* Sort */}
+          <div className="flex items-center gap-1.5 ml-auto shrink-0">
+            {containerWidth >= 700 && (
+              <span className="text-[11.5px] text-[var(--ink-muted)]">Sort:</span>
+            )}
+            <Select
+              value={sortBy}
+              onChange={(e) => setSortBy(e.target.value)}
+              className="h-8 text-[12px] min-w-[124px]"
+            >
+              <option value="date_desc">Newest First</option>
+              <option value="date_asc">Oldest First</option>
+              <option value="priority">Priority</option>
+              <option value="stage">Video Stage</option>
+              <option value="ticker">Ticker (A → Z)</option>
+              <option value="x_status">X Status</option>
+            </Select>
+          </div>
         </div>
 
-        {/* RIGHT DETAIL STUDIO */}
-        <div className="min-h-0 overflow-y-auto bg-[var(--bg)] p-5">
-          {!selectedItem ? (
-            <div className="flex h-full items-center justify-center text-[13px] text-[var(--ink-muted)]">
-              Select a packaged, scheduled, or published video from the library.
+        {/* Collapsible Secondary Filters Drawer on Narrow/Medium Windows */}
+        {!isWideToolbar && filtersExpanded && (
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-2 border-t border-[var(--border)] anim-fade">
+            <Select
+              value={tickerFilter}
+              onChange={(e) => setTickerFilter(e.target.value)}
+              className="h-8 w-full text-[12px]"
+            >
+              <option value="all">All Tickers</option>
+              {tickers.map((t) => (
+                <option key={t} value={t}>${t}</option>
+              ))}
+            </Select>
+
+            <Select
+              value={xStatusFilter}
+              onChange={(e) => setXStatusFilter(e.target.value)}
+              className="h-8 w-full text-[12px]"
+            >
+              <option value="all">All X States</option>
+              <option value="not_started">Needs Synthesis</option>
+              <option value="draft_ready">Draft Ready</option>
+              <option value="scheduled_x">Scheduled on X</option>
+              <option value="posted_x">Posted on X</option>
+            </Select>
+
+            <Select
+              value={formatFilter}
+              onChange={(e) => setFormatFilter(e.target.value)}
+              className="h-8 w-full text-[12px]"
+            >
+              <option value="all">All Formats</option>
+              <option value="thread">Tight Thread</option>
+              <option value="long_form">Standalone Long-Form</option>
+            </Select>
+          </div>
+        )}
+      </div>
+
+      {/* Responsive Master-Detail Workspace (Container-Width Driven with minmax(0, 1fr)) */}
+      <div
+        className="grid flex-1 min-h-0 min-w-0 overflow-hidden"
+        style={{
+          gridTemplateColumns: isCompactMode ? 'minmax(0, 1fr)' : `${masterWidth}px minmax(0, 1fr)`,
+        }}
+      >
+        {/* LEFT MASTER LIST */}
+        {showMaster && (
+          <div className={cn(
+            'min-h-0 min-w-0 bg-[var(--bg)] overflow-y-auto overflow-x-hidden p-3',
+            !isCompactMode && 'border-r border-[var(--border)]'
+          )}>
+            <div className="flex flex-col gap-2">
+            {loading && !items.length ? (
+              <div className="flex flex-col items-center justify-center py-14 text-[12.5px] text-[var(--ink-muted)] gap-2">
+                <Loader2 className="h-4 w-4 animate-spin" />
+                <span>Loading packaged &amp; published videos…</span>
+              </div>
+            ) : filteredItems.length === 0 ? (
+              <div className="surface-card rounded-[11px] p-6 text-center space-y-2.5">
+                <MessageSquareText className="h-5 w-5 mx-auto text-[var(--ink-muted)]" />
+                <div className="text-[13px] font-medium text-[var(--ink)]">
+                  {items.length === 0
+                    ? 'No Packaging, Scheduled, or Published videos yet'
+                    : 'No videos match these filters'}
+                </div>
+                <p className="text-[12px] text-[var(--ink-secondary)] leading-relaxed">
+                  {items.length === 0
+                    ? 'Once a video reaches Packaging, Scheduled, or Published in Video Studio, it appears here.'
+                    : 'Try clearing a filter or switching back to All eligible videos.'}
+                </p>
+                {items.length > 0 && (
+                  <Button size="xs" variant="secondary" onClick={clearFilters}>
+                    Clear Filters
+                  </Button>
+                )}
+              </div>
+            ) : (
+              filteredItems.map((it) => {
+                const xt = it.x_thread || {}
+                const strat = xt.strategy || {}
+                const isSelected = selectedItem?.project_id === it.project_id
+                const xMeta = X_STATUS_META[xt.x_status || 'not_started'] || X_STATUS_META.not_started
+                const isGen = xt.status === 'generating'
+                const recFmt = xt.recommended_format || strat.recommended_format || ''
+
+                return (
+                  <button
+                    key={it.project_id}
+                    type="button"
+                    onClick={() => handleSelectItem(it.project_id)}
+                    className={cn(
+                      'shrink-0 w-full min-w-0 overflow-hidden text-left rounded-[10px] p-3 border transition-all cursor-pointer space-y-2',
+                      isSelected && !isCompactMode
+                        ? 'bg-[var(--surface)] border-[var(--ink-secondary)] shadow-xs'
+                        : 'bg-[var(--surface)]/75 border-[var(--border)] hover:border-[var(--border-strong)] hover:bg-[var(--surface)]'
+                    )}
+                  >
+                    {/* Row 1: Ticker + Stage (left, never squished) | Date (right, never overlapped) */}
+                    <div className="flex items-center justify-between gap-2 min-w-0">
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        <TickerBadge ticker={it.ticker} size="sm" className="shrink-0" />
+                        <span
+                          className={cn(
+                            'inline-flex items-center rounded-[5px] border px-1.5 py-0.5 text-[10px] font-medium whitespace-nowrap shrink-0',
+                            stagePillStyle(it.stage)
+                          )}
+                        >
+                          {stageShortLabel(it.stage)}
+                        </span>
+                      </div>
+                      <span className="font-mono-ui text-[10.5px] text-[var(--ink-muted)] shrink-0 whitespace-nowrap">
+                        {formatPrettyDate(it.sort_date, { includeRelative: true }) || it.sort_date}
+                      </span>
+                    </div>
+
+                    {/* Row 2: Title */}
+                    <div className="text-[13px] font-medium leading-snug text-[var(--ink)] line-clamp-2 break-words">
+                      {it.title}
+                    </div>
+
+                    {/* Optional Row 2.5: Catalyst tag on its own clean truncated line */}
+                    {strat.catalyst_tag && (
+                      <div className="min-w-0">
+                        <span
+                          title={strat.catalyst_tag}
+                          className={cn(
+                            'inline-block max-w-full truncate rounded-[5px] border px-1.5 py-0.5 text-[10px] font-medium align-middle',
+                            PRIORITY_TONE[strat.priority_level] === 'danger'
+                              ? 'bg-[var(--brand-soft)] text-[var(--brand)] border-transparent'
+                              : PRIORITY_TONE[strat.priority_level] === 'warn'
+                                ? 'bg-[var(--surface-subtle)] text-[var(--warn)] border-[var(--border)]'
+                                : PRIORITY_TONE[strat.priority_level] === 'ok'
+                                  ? 'bg-[var(--surface-subtle)] text-[var(--ok)] border-[var(--border)]'
+                                  : 'bg-[var(--surface-subtle)] text-[var(--info)] border-[var(--border)]'
+                          )}
+                        >
+                          {strat.catalyst_tag}
+                        </span>
+                      </div>
+                    )}
+
+                    {/* Row 3: X Status + Format | Slide Count */}
+                    <div className="flex items-center justify-between gap-2 pt-1.5 border-t border-[var(--border)] text-[11px] min-w-0">
+                      <div className="flex items-center gap-1.5 min-w-0 truncate">
+                        {isGen ? (
+                          <span className="inline-flex items-center gap-1.5 text-[var(--info)] font-medium shrink-0">
+                            <StatusDot tone="info" pulse />
+                            <span>Synthesizing…</span>
+                          </span>
+                        ) : (
+                          <span className="inline-flex items-center gap-1.5 text-[var(--ink-secondary)] font-medium shrink-0">
+                            <StatusDot tone={xMeta.dot} />
+                            <span>{xMeta.short}</span>
+                          </span>
+                        )}
+                        {recFmt && (
+                          <span className="text-[var(--ink-muted)] truncate">
+                            · {recFmt === 'long_form' ? 'Long-Form' : `${(strat.posts || []).length || '4–7'}p Thread`}
+                          </span>
+                        )}
+                      </div>
+                      {it.slides_count > 0 && (
+                        <span className="inline-flex items-center gap-1 text-[var(--ink-muted)] shrink-0 tabular-nums">
+                          <ImageIcon className="h-3 w-3" />
+                          {it.slides_count}
+                        </span>
+                      )}
+                    </div>
+                  </button>
+                )
+              })
+            )}
             </div>
-          ) : (
-            <DetailStudio
-              item={selectedItem}
-              formatOverride={formatOverride}
-              setFormatOverride={setFormatOverride}
-              customDirection={customDirection}
-              setCustomDirection={setCustomDirection}
-              showSteerBox={showSteerBox}
-              setShowSteerBox={setShowSteerBox}
-              aiQueries={aiQueries}
-              setAiQueries={setAiQueries}
-              rewritingMap={rewritingMap}
-              pickerPostIdx={pickerPostIdx}
-              setPickerPostIdx={setPickerPostIdx}
-              copiedKey={copiedKey}
-              onSynthesize={handleSynthesize}
-              onPersistPatch={persistPatch}
-              onClearError={handleClearError}
-              onRevealSlide={handleRevealSlide}
-              onFlashCopy={flashCopy}
-              onCopyFull={copyFullThread}
-              onPostTextChange={handlePostTextChange}
-              onPostBlur={handlePostBlur}
-              onTogglePostSlide={handleTogglePostSlide}
-              onReplyTextChange={handleReplyTextChange}
-              onReplyBlur={handleReplyBlur}
-              onAskAiPost={handleAskAiPost}
-              onNotesChange={handleNotesChange}
-              onOpenInStudio={onOpenInStudio}
-              onZoomSlide={setLightboxSlide}
-            />
-          )}
-        </div>
+          </div>
+        )}
+
+        {/* RIGHT DETAIL STUDIO */}
+        {showDetail && (
+          <div className="min-h-0 min-w-0 w-full overflow-y-auto overflow-x-hidden bg-[var(--bg)] p-3.5 sm:p-5">
+            {isCompactMode && (
+              <div className="mb-3">
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  onClick={() => setCompactDetailOpen(false)}
+                >
+                  <ArrowLeft className="h-3.5 w-3.5" />
+                  <span>Back to Thread Library ({filteredItems.length})</span>
+                </Button>
+              </div>
+            )}
+
+            {!selectedItem ? (
+              <div className="flex h-full items-center justify-center text-[13px] text-[var(--ink-muted)]">
+                Select a packaged, scheduled, or published video from the library.
+              </div>
+            ) : (
+              <DetailStudio
+                item={selectedItem}
+                formatOverride={formatOverride}
+                setFormatOverride={setFormatOverride}
+                customDirection={customDirection}
+                setCustomDirection={setCustomDirection}
+                showSteerBox={showSteerBox}
+                setShowSteerBox={setShowSteerBox}
+                aiQueries={aiQueries}
+                setAiQueries={setAiQueries}
+                rewritingMap={rewritingMap}
+                pickerPostIdx={pickerPostIdx}
+                setPickerPostIdx={setPickerPostIdx}
+                copiedKey={copiedKey}
+                onSynthesize={handleSynthesize}
+                onPersistPatch={persistPatch}
+                onClearError={handleClearError}
+                onRevealSlide={handleRevealSlide}
+                onFlashCopy={flashCopy}
+                onCopyFull={copyFullThread}
+                onPostTextChange={handlePostTextChange}
+                onPostBlur={handlePostBlur}
+                onTogglePostSlide={handleTogglePostSlide}
+                onReplyTextChange={handleReplyTextChange}
+                onReplyBlur={handleReplyBlur}
+                onAskAiPost={handleAskAiPost}
+                onNotesChange={handleNotesChange}
+                onOpenInStudio={onOpenInStudio}
+                onZoomSlide={setLightboxSlide}
+              />
+            )}
+          </div>
+        )}
       </div>
 
       {/* Full-size Image Lightbox */}
@@ -910,36 +1040,39 @@ function DetailStudio({
   const isRewritingReply = !!rewritingMap[replyKey]
 
   return (
-    <div className="mx-auto max-w-3xl space-y-4 pb-12">
+    <div className="mx-auto w-full max-w-[780px] min-w-0 space-y-4 pb-12">
       {/* 1. Video Header & Synthesis Action Bar */}
-      <div className="surface-card rounded-[12px] p-4 sm:p-5 space-y-3.5">
-        <div className="flex flex-wrap items-start justify-between gap-3">
+      <div className="surface-card rounded-[12px] p-4 sm:p-5 space-y-3.5 min-w-0 overflow-hidden">
+        <div className="flex flex-wrap items-start justify-between gap-2.5 min-w-0">
           <div className="space-y-1.5 min-w-0 flex-1">
-            <div className="flex items-center gap-2 flex-wrap">
-              <TickerBadge ticker={item.ticker} size="md" />
+            <div className="flex items-center gap-2 flex-wrap min-w-0">
+              <TickerBadge ticker={item.ticker} size="md" className="shrink-0" />
               <span
                 className={cn(
-                  'inline-flex items-center rounded-[5px] border px-2 py-0.5 text-[11px] font-medium',
+                  'inline-flex items-center rounded-[5px] border px-2 py-0.5 text-[11px] font-medium shrink-0',
                   stagePillStyle(item.stage)
                 )}
               >
                 {STAGE_META[item.stage]?.label || item.stage}
               </span>
               {item.sort_date && (
-                <span className="font-mono-ui text-[11.5px] text-[var(--ink-muted)]">
+                <span className="font-mono-ui text-[11.5px] text-[var(--ink-muted)] whitespace-nowrap">
                   {formatPrettyDate(item.sort_date, { includeRelative: true }) || item.sort_date}
                 </span>
               )}
               {item.slides_count > 0 && (
-                <span className="text-[11.5px] text-[var(--ink-muted)] tabular-nums">
-                  · {item.slides_count} slides
+                <span className="inline-flex items-center gap-1 text-[11.5px] text-[var(--ink-muted)] tabular-nums whitespace-nowrap">
+                  <ImageIcon className="h-3 w-3" />
+                  <span>{item.slides_count} slides</span>
                 </span>
               )}
             </div>
-            <h2 className="text-[16.5px] font-semibold leading-snug text-[var(--ink)]">{item.title}</h2>
+            <h2 className="text-[16px] sm:text-[17px] font-semibold leading-snug text-[var(--ink)] break-words">
+              {item.title}
+            </h2>
           </div>
 
-          <div className="flex items-center gap-1.5 shrink-0">
+          <div className="flex items-center gap-1.5 shrink-0 flex-wrap">
             {item.slides_count > 0 && (
               <Button
                 variant="ghost"
@@ -948,7 +1081,7 @@ function DetailStudio({
                 title="Open 04_Visual_Assets/PNGs folder in Finder"
               >
                 <FolderOpen className="h-3.5 w-3.5" />
-                <span>Slides Folder</span>
+                <span>Slides</span>
               </Button>
             )}
             {onOpenInStudio && (
@@ -964,12 +1097,12 @@ function DetailStudio({
           </div>
         </div>
 
-        {/* Synthesis Controls Row */}
-        <div className="flex flex-wrap items-center gap-2 pt-3 border-t border-[var(--border)]">
+        {/* Synthesis Controls Row — wraps cleanly at every width */}
+        <div className="flex flex-wrap items-center gap-2 pt-3 border-t border-[var(--border)] min-w-0">
           <Select
             value={formatOverride}
             onChange={(e) => setFormatOverride(e.target.value)}
-            className="h-8 text-[12px] min-w-[200px]"
+            className="h-8 text-[12px] min-w-0 max-w-full sm:min-w-[185px]"
             disabled={isGenerating}
           >
             <option value="auto">Format: Auto (AI Decides)</option>
@@ -1010,7 +1143,6 @@ function DetailStudio({
             <Button
               variant="secondary"
               size="sm"
-              className="ml-auto"
               onClick={() => onCopyFull(item)}
             >
               {copiedKey === `full-${item.project_id}` ? (
@@ -1024,7 +1156,7 @@ function DetailStudio({
         </div>
 
         {showSteerBox && (
-          <div className="space-y-1.5 rounded-[9px] border border-[var(--border)] bg-[var(--surface-subtle)] p-3 anim-fade">
+          <div className="space-y-1.5 rounded-[9px] border border-[var(--border)] bg-[var(--surface-subtle)] p-3 anim-fade min-w-0">
             <label className="text-[11.5px] font-medium text-[var(--ink-secondary)] block">
               Optional Direction (for full synthesis)
             </label>
@@ -1040,9 +1172,9 @@ function DetailStudio({
 
       {/* Generating Banner */}
       {isGenerating && (
-        <div className="surface-card rounded-[12px] p-5 border border-[var(--info)]/35 flex items-start gap-3 anim-fade">
+        <div className="surface-card rounded-[12px] p-4 sm:p-5 border border-[var(--info)]/35 flex items-start gap-3 anim-fade min-w-0">
           <Loader2 className="h-4 w-4 text-[var(--info)] animate-spin mt-0.5 shrink-0" />
-          <div className="space-y-1">
+          <div className="space-y-1 min-w-0">
             <div className="text-[13px] font-semibold text-[var(--ink)]">
               Synthesizing format recommendation, main points &amp; X draft…
             </div>
@@ -1055,12 +1187,12 @@ function DetailStudio({
 
       {/* Error Banner */}
       {xt.status === 'error' && xt.error_text && (
-        <div className="surface-card rounded-[12px] p-4 border border-[var(--brand)]/40 bg-[var(--brand-soft)]/30 flex items-start justify-between gap-3">
-          <div className="flex items-start gap-2.5">
+        <div className="surface-card rounded-[12px] p-4 border border-[var(--brand)]/40 bg-[var(--brand-soft)]/30 flex flex-wrap items-start justify-between gap-3 min-w-0">
+          <div className="flex items-start gap-2.5 min-w-0 flex-1">
             <AlertCircle className="h-4 w-4 text-[var(--brand)] mt-0.5 shrink-0" />
-            <div className="space-y-0.5">
+            <div className="space-y-0.5 min-w-0">
               <div className="text-[12.5px] font-semibold text-[var(--ink)]">Synthesis failed</div>
-              <p className="text-[12px] text-[var(--ink-secondary)]">{xt.error_text}</p>
+              <p className="text-[12px] text-[var(--ink-secondary)] break-words">{xt.error_text}</p>
             </div>
           </div>
           <div className="flex items-center gap-1.5 shrink-0">
@@ -1076,7 +1208,7 @@ function DetailStudio({
 
       {/* Empty Pre-Synthesis State */}
       {!isReady && !isGenerating && (
-        <div className="surface-card rounded-[12px] p-6 space-y-4">
+        <div className="surface-card rounded-[12px] p-5 space-y-4 min-w-0 overflow-hidden">
           <div className="space-y-1">
             <div className="text-[14px] font-semibold text-[var(--ink)]">
               Ready to synthesize your X post
@@ -1091,7 +1223,7 @@ function DetailStudio({
               {item.slides.slice(0, 4).map((s) => (
                 <div
                   key={s.filename}
-                  className="rounded-[8px] border border-[var(--border)] bg-[var(--surface-subtle)] overflow-hidden"
+                  className="rounded-[8px] border border-[var(--border)] bg-[var(--surface-subtle)] overflow-hidden min-w-0"
                 >
                   <img
                     src={`/api/x-threads/projects/${item.project_id}/slide/${encodeURIComponent(s.filename)}`}
@@ -1112,25 +1244,37 @@ function DetailStudio({
       {/* ==================== SYNTHESIZED X WORKSPACE ==================== */}
       {isReady && (
         <>
-          {/* 2. Format Justification + X Status (Zero Timing/Cadence Clutter) */}
-          <div className="surface-card rounded-[12px] p-4 sm:p-5 space-y-3">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2 flex-wrap">
-                <Tag tone="info">
+          {/* 2. Format Justification + X Status */}
+          <div className="surface-card rounded-[12px] p-4 sm:p-5 space-y-3 min-w-0 overflow-hidden">
+            <div className="flex flex-wrap items-center justify-between gap-2 min-w-0">
+              <div className="flex items-center gap-2 flex-wrap min-w-0 flex-1">
+                <Tag tone="info" className="shrink-0">
                   {strat.format_label || (isThread ? `Tight ${posts.length}-Post Thread` : 'Standalone Long-Form (X Premium)')}
                 </Tag>
                 {strat.catalyst_tag && (
-                  <Tag tone={PRIORITY_TONE[strat.priority_level] || 'neutral'}>
+                  <span
+                    title={strat.catalyst_tag}
+                    className={cn(
+                      'inline-block max-w-full truncate rounded-[5px] border px-2 py-0.5 text-[11px] font-medium',
+                      PRIORITY_TONE[strat.priority_level] === 'danger'
+                        ? 'bg-[var(--brand-soft)] text-[var(--brand)] border-transparent'
+                        : PRIORITY_TONE[strat.priority_level] === 'warn'
+                          ? 'bg-[var(--surface-subtle)] text-[var(--warn)] border-[var(--border)]'
+                          : PRIORITY_TONE[strat.priority_level] === 'ok'
+                            ? 'bg-[var(--surface-subtle)] text-[var(--ok)] border-[var(--border)]'
+                            : 'bg-[var(--surface-subtle)] text-[var(--info)] border-[var(--border)]'
+                    )}
+                  >
                     {strat.catalyst_tag}
-                  </Tag>
+                  </span>
                 )}
               </div>
 
-              <div className="flex items-center gap-2">
+              <div className="shrink-0">
                 <Select
                   value={xt.x_status || 'draft_ready'}
                   onChange={(e) => onPersistPatch(item.project_id, { x_status: e.target.value })}
-                  className="h-7 text-[11.5px] min-w-[130px]"
+                  className="h-7 text-[11.5px] min-w-[126px]"
                 >
                   <option value="draft_ready">Draft Ready</option>
                   <option value="scheduled_x">Scheduled on X</option>
@@ -1141,7 +1285,7 @@ function DetailStudio({
             </div>
 
             {strat.format_rationale && (
-              <p className="text-[12.5px] text-[var(--ink-secondary)] leading-relaxed">
+              <p className="text-[12.5px] text-[var(--ink-secondary)] leading-relaxed break-words">
                 <span className="font-semibold text-[var(--ink)]">
                   Why {isThread ? 'a Thread' : 'Standalone Long-Form'}:{' '}
                 </span>
@@ -1149,7 +1293,7 @@ function DetailStudio({
               </p>
             )}
 
-            <div className="flex items-center gap-2 pt-1">
+            <div className="flex items-center gap-2 pt-1 min-w-0">
               <Input
                 defaultValue={xt.posted_url || ''}
                 key={`url-${item.project_id}-${xt.posted_url}`}
@@ -1159,7 +1303,7 @@ function DetailStudio({
                   }
                 }}
                 placeholder="Paste live X URL after posting (optional)…"
-                className="h-7 text-[11.5px] flex-1"
+                className="h-7 text-[11.5px] min-w-0 flex-1"
               />
               {xt.posted_url && /^https?:\/\//i.test(xt.posted_url) && (
                 <a
@@ -1177,33 +1321,33 @@ function DetailStudio({
 
           {/* 3. Synthesized Main Points */}
           {mainPoints.length > 0 && (
-            <div className="surface-card rounded-[12px] p-4 sm:p-5 space-y-2.5">
+            <div className="surface-card rounded-[12px] p-4 sm:p-5 space-y-2.5 min-w-0 overflow-hidden">
               <h3 className="text-[13px] font-semibold text-[var(--ink)]">
                 Synthesized Main Points
               </h3>
               <ul className="space-y-1.5">
                 {mainPoints.map((pt, i) => (
-                  <li key={i} className="flex items-start gap-2.5 text-[12.5px] leading-relaxed text-[var(--ink-secondary)]">
+                  <li key={i} className="flex items-start gap-2.5 text-[12.5px] leading-relaxed text-[var(--ink-secondary)] min-w-0">
                     <span className="mt-1.5 h-1.5 w-1.5 rounded-full bg-[var(--info)] shrink-0" />
-                    <span>{pt}</span>
+                    <span className="break-words min-w-0">{pt}</span>
                   </li>
                 ))}
               </ul>
             </div>
           )}
 
-          {/* 4. Authentic X-Formatted Live Thread / Post Preview (Always Editable + Attached Media + Per-Post Ask AI) */}
-          <div className="surface-card rounded-[14px] overflow-hidden">
-            <div className="flex items-center justify-between gap-2 px-4 py-3 border-b border-[var(--border)] bg-[var(--surface-subtle)]">
-              <div className="flex items-center gap-2">
+          {/* 4. Authentic X-Formatted Live Thread / Post Preview */}
+          <div className="surface-card rounded-[14px] overflow-hidden min-w-0">
+            <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 border-b border-[var(--border)] bg-[var(--surface-subtle)] min-w-0">
+              <div className="flex items-center gap-2 min-w-0 flex-wrap">
                 <span className="text-[13px] font-semibold text-[var(--ink)]">
-                  X Preview · {isThread ? `${posts.length}-Post Thread` : 'Standalone Long-Form Post'}
+                  X Preview · {isThread ? `${posts.length}-Post Thread` : 'Standalone Long-Form'}
                 </span>
-                <span className="text-[11.5px] text-[var(--ink-muted)] hidden sm:inline">
-                  Click any post to edit directly · Use Ask AI below each post to refine
+                <span className="text-[11.5px] text-[var(--ink-muted)]">
+                  Edit directly · Ask AI per post
                 </span>
               </div>
-              <Button size="xs" variant="primary" onClick={() => onCopyFull(item)}>
+              <Button size="xs" variant="primary" onClick={() => onCopyFull(item)} className="shrink-0">
                 {copiedKey === `full-${item.project_id}` ? (
                   <Check className="h-3.5 w-3.5" />
                 ) : (
@@ -1223,33 +1367,30 @@ function DetailStudio({
                 const overLimit = isThread && charLen > 280
                 const attached = Array.isArray(p.attachments) ? p.attachments : []
                 const isRewriting = !!rewritingMap[postKey]
-                const hasNextConnector = idx < posts.length - 1 || true // connects down into reply plug too
                 const isPickerOpen = pickerPostIdx === idx
 
                 return (
-                  <div key={idx} className="px-4 py-3.5 bg-[var(--surface)]">
-                    <div className="flex gap-3">
+                  <div key={idx} className="px-3.5 sm:px-4 py-3.5 bg-[var(--surface)] min-w-0">
+                    <div className="flex gap-2.5 sm:gap-3 min-w-0">
                       {/* Left Column: Avatar + X Thread Spine */}
                       <div className="flex flex-col items-center shrink-0">
-                        <div className="flex h-10 w-10 items-center justify-center rounded-full bg-[var(--cta-bg)] text-[var(--cta-ink)] text-[12px] font-bold tracking-tight select-none">
+                        <div className="flex h-9 w-9 sm:h-10 sm:w-10 items-center justify-center rounded-full bg-[var(--cta-bg)] text-[var(--cta-ink)] text-[11px] sm:text-[12px] font-bold tracking-tight select-none">
                           FOI
                         </div>
-                        {hasNextConnector && (
-                          <div className="w-[2px] flex-1 mt-1.5 rounded-full bg-[var(--border-strong)] min-h-[24px]" />
-                        )}
+                        <div className="w-[2px] flex-1 mt-1.5 rounded-full bg-[var(--border-strong)] min-h-[20px]" />
                       </div>
 
                       {/* Right Column: X Header + Editable Body + Attached Images + Per-Post Ask AI */}
                       <div className="min-w-0 flex-1 pb-1">
-                        {/* X Author Row */}
-                        <div className="flex flex-wrap items-center justify-between gap-2 mb-1">
-                          <div className="flex items-center gap-1.5 min-w-0 text-[13.5px]">
+                        {/* X Author & Controls Row */}
+                        <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5 mb-1 min-w-0">
+                          <div className="flex items-center gap-1.5 min-w-0 text-[13px] sm:text-[13.5px]">
                             <span className="font-bold text-[var(--ink)] truncate">
                               Fundamentals of Investing
                             </span>
-                            <span className="text-[var(--ink-muted)] truncate">@FunOfInvesting</span>
-                            <span className="text-[var(--ink-muted)]">·</span>
-                            <span className="text-[12px] text-[var(--ink-muted)] shrink-0">
+                            <span className="text-[var(--ink-muted)] truncate hidden sm:inline">@FunOfInvesting</span>
+                            <span className="text-[var(--ink-muted)] shrink-0">·</span>
+                            <span className="text-[11.5px] text-[var(--ink-muted)] shrink-0 whitespace-nowrap">
                               {isThread ? `${idx + 1}/${posts.length}` : 'Long-Form'}
                             </span>
                           </div>
@@ -1257,7 +1398,7 @@ function DetailStudio({
                           <div className="flex items-center gap-1.5 shrink-0">
                             <span
                               className={cn(
-                                'font-mono-ui text-[11px] px-1.5 py-0.5 rounded',
+                                'font-mono-ui text-[11px] px-1.5 py-0.5 rounded whitespace-nowrap',
                                 isThread
                                   ? overLimit
                                     ? 'text-[var(--warn)] bg-[var(--warn)]/12 font-semibold'
@@ -1295,8 +1436,8 @@ function DetailStudio({
                           </div>
                         </div>
 
-                        {/* Directly Editable X Post Body (No Edit Button Needed!) */}
-                        <div className="relative">
+                        {/* Directly Editable X Post Body */}
+                        <div className="relative min-w-0">
                           <AutoGrowPostInput
                             value={textVal}
                             disabled={isRewriting}
@@ -1312,7 +1453,7 @@ function DetailStudio({
                           )}
                         </div>
 
-                        {/* X-Formatted Attached Media Preview Grid (visible while editing & asking AI!) */}
+                        {/* X-Formatted Attached Media Preview Grid */}
                         <XMediaPreviewGrid
                           projectId={item.project_id}
                           filenames={attached}
@@ -1321,17 +1462,16 @@ function DetailStudio({
                           onZoom={onZoomSlide}
                         />
 
-                        {/* Hint when no local PNGs exist on disk but AI suggested a chart */}
                         {attached.length === 0 && p.attachment_hint && item.slides_count === 0 && (
-                          <div className="mt-2 flex items-center gap-1.5 rounded-[9px] border border-dashed border-[var(--border-strong)] bg-[var(--surface-subtle)] px-3 py-2 text-[11.5px] text-[var(--ink-secondary)]">
+                          <div className="mt-2 flex items-center gap-1.5 rounded-[9px] border border-dashed border-[var(--border-strong)] bg-[var(--surface-subtle)] px-3 py-2 text-[11.5px] text-[var(--ink-secondary)] min-w-0">
                             <ImageIcon className="h-3.5 w-3.5 text-[var(--info)] shrink-0" />
-                            <span>Suggested visual: {p.attachment_hint}</span>
+                            <span className="break-words min-w-0">Suggested visual: {p.attachment_hint}</span>
                           </div>
                         )}
 
                         {/* Inline Slide Picker Popover for This Post */}
                         {isPickerOpen && item.slides_count > 0 && (
-                          <div className="mt-2.5 rounded-[10px] border border-[var(--border-strong)] bg-[var(--surface-subtle)] p-3 space-y-2 anim-fade">
+                          <div className="mt-2.5 rounded-[10px] border border-[var(--border-strong)] bg-[var(--surface-subtle)] p-3 space-y-2 anim-fade min-w-0">
                             <div className="flex items-center justify-between gap-2">
                               <span className="text-[11.5px] font-semibold text-[var(--ink)]">
                                 Attach slides to this post (up to 4)
@@ -1339,7 +1479,7 @@ function DetailStudio({
                               <button
                                 type="button"
                                 onClick={() => setPickerPostIdx(null)}
-                                className="text-[11px] text-[var(--ink-muted)] hover:text-[var(--ink)] cursor-pointer"
+                                className="text-[11px] text-[var(--ink-muted)] hover:text-[var(--ink)] cursor-pointer shrink-0"
                               >
                                 Done
                               </button>
@@ -1353,7 +1493,7 @@ function DetailStudio({
                                     type="button"
                                     onClick={() => onTogglePostSlide(item, idx, s.filename)}
                                     className={cn(
-                                      'relative rounded-[7px] overflow-hidden border text-left cursor-pointer transition-all',
+                                      'relative min-w-0 rounded-[7px] overflow-hidden border text-left cursor-pointer transition-all',
                                       selected
                                         ? 'border-[var(--info)] ring-2 ring-[var(--info)]/40'
                                         : 'border-[var(--border)] hover:border-[var(--border-strong)]'
@@ -1381,16 +1521,16 @@ function DetailStudio({
                         )}
 
                         {/* Subtle X Engagement Strip */}
-                        <div className="mt-2.5 flex items-center justify-between max-w-[380px] text-[var(--ink-muted)]/60 select-none">
+                        <div className="mt-2.5 flex items-center justify-between max-w-[340px] text-[var(--ink-muted)]/60 select-none">
                           <span className="inline-flex items-center gap-1 text-[11px]"><MessageCircle className="h-3.5 w-3.5" /></span>
                           <span className="inline-flex items-center gap-1 text-[11px]"><Repeat2 className="h-3.5 w-3.5" /></span>
                           <span className="inline-flex items-center gap-1 text-[11px]"><Heart className="h-3.5 w-3.5" /></span>
                           <span className="inline-flex items-center gap-1 text-[11px]"><Bookmark className="h-3.5 w-3.5" /></span>
                         </div>
 
-                        {/* Per-Post Inline "Ask AI" Query Bar (Scoped ONLY to This Text Box) */}
-                        <div className="mt-2.5 rounded-[9px] border border-[var(--border)] bg-[var(--surface-subtle)] p-2 space-y-1.5">
-                          <div className="flex items-center gap-1.5">
+                        {/* Per-Post Inline "Ask AI" Query Bar */}
+                        <div className="mt-2.5 rounded-[9px] border border-[var(--border)] bg-[var(--surface-subtle)] p-2 space-y-1.5 min-w-0">
+                          <div className="flex items-center gap-1.5 min-w-0">
                             <Sparkles className="h-3.5 w-3.5 text-[var(--info)] shrink-0 ml-1" />
                             <input
                               type="text"
@@ -1403,12 +1543,13 @@ function DetailStudio({
                                   onAskAiPost(item, idx)
                                 }
                               }}
-                              placeholder="Ask AI to change just this post… (e.g. punchier hook, add exact EPS math)"
-                              className="h-7 flex-1 bg-transparent text-[12px] text-[var(--ink)] placeholder:text-[var(--ink-muted)] focus:outline-none"
+                              placeholder="Ask AI to change just this post…"
+                              className="h-7 min-w-0 flex-1 bg-transparent text-[12px] text-[var(--ink)] placeholder:text-[var(--ink-muted)] focus:outline-none"
                             />
                             <Button
                               size="xs"
                               variant="secondary"
+                              className="shrink-0"
                               disabled={isRewriting || !(aiQueries[postKey] || '').trim()}
                               onClick={() => onAskAiPost(item, idx)}
                             >
@@ -1448,25 +1589,25 @@ function DetailStudio({
                 )
               })}
 
-              {/* Self-Reply YouTube Plug (Connected as an X Reply!) */}
-              <div className="px-4 py-3.5 bg-[var(--surface-subtle)]/55">
-                <div className="flex gap-3">
+              {/* Self-Reply YouTube Plug (Connected as an X Reply) */}
+              <div className="px-3.5 sm:px-4 py-3.5 bg-[var(--surface-subtle)]/55 min-w-0">
+                <div className="flex gap-2.5 sm:gap-3 min-w-0">
                   <div className="flex flex-col items-center shrink-0">
-                    <div className="flex h-10 w-10 items-center justify-center rounded-full bg-[var(--cta-bg)] text-[var(--cta-ink)] text-[12px] font-bold tracking-tight select-none">
+                    <div className="flex h-9 w-9 sm:h-10 sm:w-10 items-center justify-center rounded-full bg-[var(--cta-bg)] text-[var(--cta-ink)] text-[11px] sm:text-[12px] font-bold tracking-tight select-none">
                       FOI
                     </div>
                   </div>
 
                   <div className="min-w-0 flex-1 space-y-1.5">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div className="flex items-center gap-1.5 text-[13px]">
-                        <span className="font-bold text-[var(--ink)]">Fundamentals of Investing</span>
-                        <span className="text-[var(--ink-muted)]">@FunOfInvesting</span>
-                        <Tag tone="ok" className="text-[10px]">Self-Reply · YouTube Link</Tag>
+                    <div className="flex flex-wrap items-center justify-between gap-2 min-w-0">
+                      <div className="flex items-center gap-1.5 text-[13px] min-w-0 flex-wrap">
+                        <span className="font-bold text-[var(--ink)] truncate">Fundamentals of Investing</span>
+                        <Tag tone="ok" className="text-[10px] shrink-0">Self-Reply · YouTube Link</Tag>
                       </div>
                       <Button
                         size="xs"
                         variant="secondary"
+                        className="shrink-0"
                         onClick={() => onFlashCopy(`reply-${item.project_id}`, strat.reply_plug || '', 'Reply plug copied')}
                       >
                         {copiedKey === `reply-${item.project_id}` ? (
@@ -1491,8 +1632,7 @@ function DetailStudio({
                       className="text-[13.5px]"
                     />
 
-                    {/* Per-Post Ask AI for Self-Reply */}
-                    <div className="rounded-[9px] border border-[var(--border)] bg-[var(--surface)] p-1.5 flex items-center gap-1.5">
+                    <div className="rounded-[9px] border border-[var(--border)] bg-[var(--surface)] p-1.5 flex items-center gap-1.5 min-w-0">
                       <Sparkles className="h-3.5 w-3.5 text-[var(--info)] shrink-0 ml-1" />
                       <input
                         type="text"
@@ -1506,11 +1646,12 @@ function DetailStudio({
                           }
                         }}
                         placeholder="Ask AI to tweak this YouTube reply plug…"
-                        className="h-7 flex-1 bg-transparent text-[12px] text-[var(--ink)] placeholder:text-[var(--ink-muted)] focus:outline-none"
+                        className="h-7 min-w-0 flex-1 bg-transparent text-[12px] text-[var(--ink)] placeholder:text-[var(--ink-muted)] focus:outline-none"
                       />
                       <Button
                         size="xs"
                         variant="secondary"
+                        className="shrink-0"
                         disabled={isRewritingReply || !(aiQueries[replyKey] || '').trim()}
                         onClick={() => onAskAiPost(item, 'reply')}
                       >
@@ -1529,7 +1670,7 @@ function DetailStudio({
           </div>
 
           {/* 5. Optional Personal Notes */}
-          <div className="surface-card rounded-[12px] p-4 space-y-1.5">
+          <div className="surface-card rounded-[12px] p-4 space-y-1.5 min-w-0 overflow-hidden">
             <label className="text-[11.5px] font-medium text-[var(--ink-secondary)] block">
               Your Notes (Auto-Saved)
             </label>

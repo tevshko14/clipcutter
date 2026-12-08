@@ -278,7 +278,7 @@ export default function App() {
 
   return (
     <>
-      <div className="fixed inset-0 grid grid-cols-[180px_1fr] xl:grid-cols-[216px_1fr] grid-rows-[minmax(0,1fr)] overflow-hidden bg-[var(--bg)] text-[var(--ink)]">
+      <div className="fixed inset-0 grid grid-cols-[180px_minmax(0,1fr)] xl:grid-cols-[216px_minmax(0,1fr)] grid-rows-[minmax(0,1fr)] overflow-hidden bg-[var(--bg)] text-[var(--ink)]">
         {/* Unified Left Sidebar */}
         <aside className="flex h-full min-h-0 min-w-0 flex-col justify-between overflow-y-auto border-r border-[var(--border)] bg-[var(--sidebar)] px-2.5 xl:px-3 py-3.5 select-none">
         <div className="space-y-5">
