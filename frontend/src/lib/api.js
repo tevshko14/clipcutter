@@ -24,3 +24,18 @@ export async function apiUpload(url, formData) {
     return { error: text || `HTTP ${resp.status}` }
   }
 }
+
+export async function pollBgTask(startResp, onTick = null, intervalMs = 1200) {
+  if (!startResp || startResp.error) return startResp || { error: 'Request failed' }
+  if (!startResp.async || !startResp.task_id) return startResp
+  const tid = startResp.task_id
+  for (let i = 0; i < 400; i++) {
+    await new Promise((r) => setTimeout(r, intervalMs))
+    const st = await api('GET', `/api/bg-tasks/${tid}`)
+    if (st.error && st.status !== 'running') return { error: st.error }
+    if (onTick) onTick(st)
+    if (st.status === 'done') return st.result || { ok: true }
+    if (st.status === 'error') return { error: st.error || st.message || 'Task failed' }
+  }
+  return { error: 'Background task timed out' }
+}

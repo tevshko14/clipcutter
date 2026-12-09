@@ -18,7 +18,7 @@ import {
   TrendingUp,
 } from 'lucide-react'
 import { toast } from 'sonner'
-import { api } from '@/lib/api'
+import { api, apiUpload, pollBgTask } from '@/lib/api'
 import { cn } from '@/lib/utils'
 import { Button, Input, Tag, ToggleSwitch } from '@/components/ui/primitives'
 
@@ -69,6 +69,9 @@ export function CustomMotionBuilder({
   presets = [],
   initialTemplateId = 'stock_price_trace',
   initialProps = null,
+  editingCueTarget = null,
+  onClearEditingCue = null,
+  onReturnToRoughCut = null,
 }) {
   const templateMap = useMemo(() => {
     const m = {}
@@ -109,6 +112,10 @@ export function CustomMotionBuilder({
 
   // Rendering & History
   const [rendering, setRendering] = useState(false)
+  const [customLogos, setCustomLogos] = useState([])
+  const [logoTicker, setLogoTicker] = useState('')
+  const [uploadingLogo, setUploadingLogo] = useState(false)
+  const [showLogoMgr, setShowLogoMgr] = useState(false)
   const [lastRendered, setLastRendered] = useState(null)
   const [history, setHistory] = useState([])
   const [outDir, setOutDir] = useState('~/ClipCutter_Motion')
@@ -118,6 +125,42 @@ export function CustomMotionBuilder({
   const [targetJobId, setTargetJobId] = useState('')
   const [targetTimecode, setTargetTimecode] = useState('01:00')
   const [sendingToRc, setSendingToRc] = useState(false)
+  const [updatingCue, setUpdatingCue] = useState(false)
+
+  useEffect(() => {
+    if (editingCueTarget) {
+      if (editingCueTarget.label) setLabel(editingCueTarget.label)
+      if (editingCueTarget.durationSec) setDurationSec(Number(editingCueTarget.durationSec))
+      if (editingCueTarget.jobId) setTargetJobId(editingCueTarget.jobId)
+    }
+  }, [editingCueTarget?.cueId, editingCueTarget?.jobId])
+
+  const handleUpdateExistingRoughCutCue = async () => {
+    if (!editingCueTarget?.jobId || !editingCueTarget?.cueId || !currentTpl) return
+    setUpdatingCue(true)
+    try {
+      const start = await api('POST', '/api/motion/custom/update-roughcut-cue', {
+        job_id: editingCueTarget.jobId,
+        cue_id: editingCueTarget.cueId,
+        template: currentTpl.id,
+        label: label.trim() || currentTpl.label,
+        duration_sec: durationSec,
+        style_preset: presetId,
+        props: propsObj,
+        async: true,
+      })
+      const res = await pollBgTask(start)
+      if (!res?.ok) {
+        toast.error(res?.error || 'Could not update Rough Cut cue')
+        return
+      }
+      toast.success(res.message || 'Updated & re-rendered cue on your Rough Cut!')
+    } catch (e) {
+      toast.error(e?.message || 'Could not update Rough Cut cue')
+    } finally {
+      setUpdatingCue(false)
+    }
+  }
 
   const currentTpl = templateMap[tplId] || templates[0] || null
   const isChartTpl = CHART_TEMPLATES.has(tplId)
@@ -150,8 +193,16 @@ export function CustomMotionBuilder({
     } catch {}
   }, [])
 
+  const loadCustomLogos = useCallback(async () => {
+    try {
+      const d = await api('GET', '/api/motion/logos')
+      if (d?.ok) setCustomLogos(d.logos || [])
+    } catch {}
+  }, [])
+
   useEffect(() => {
     loadHistory()
+    loadCustomLogos()
     api('GET', '/api/roughcut/jobs')
       .then((d) => {
         const jobs = (d?.jobs || []).filter((j) => j.status === 'ready')
@@ -159,7 +210,40 @@ export function CustomMotionBuilder({
         if (jobs.length && !targetJobId) setTargetJobId(jobs[0].id)
       })
       .catch(() => {})
-  }, [loadHistory])
+  }, [loadHistory, loadCustomLogos])
+
+  const handleUploadCustomLogo = async (file) => {
+    if (!file) return
+    const sym = String(logoTicker || tickerInput || propsObj.ticker || '').trim().toUpperCase().replace(/^\$/, '')
+    if (!sym) {
+      toast.error('Enter a ticker symbol first (e.g. SPCX, SOFI)')
+      return
+    }
+    setUploadingLogo(true)
+    try {
+      const fd = new FormData()
+      fd.append('ticker', sym)
+      fd.append('file', file)
+      const d = await apiUpload('/api/motion/logos', fd)
+      if (!d?.ok) {
+        toast.error(d?.error || 'Logo upload failed')
+        return
+      }
+      setCustomLogos(d.logos || [])
+      setLogoTicker('')
+      toast.success(`Pinned verified logo for $${d.logo.ticker} (used across Shorts, Motion & Thumbnails!)`)
+    } finally {
+      setUploadingLogo(false)
+    }
+  }
+
+  const handleDeleteCustomLogo = async (sym) => {
+    const d = await api('DELETE', `/api/motion/logos/${sym}`)
+    if (d?.ok) {
+      setCustomLogos(d.logos || [])
+      toast.success(`Removed custom logo for $${sym}`)
+    }
+  }
 
   const effectiveStyle = useMemo(() => {
     if (presetId === 'active') return style
@@ -325,14 +409,16 @@ export function CustomMotionBuilder({
     if (!currentTpl) return
     setRendering(true)
     try {
-      const d = await api('POST', '/api/motion/custom/render', {
+      const start = await api('POST', '/api/motion/custom/render', {
         template: currentTpl.id,
         label: label.trim() || currentTpl.label,
         duration_sec: durationSec,
         style_preset: presetId,
         props: propsObj,
         reveal,
+        async: true,
       })
+      const d = await pollBgTask(start)
       if (!d?.ok) {
         toast.error(d?.error || 'Render failed')
         return
@@ -356,14 +442,16 @@ export function CustomMotionBuilder({
     try {
       let item = lastRendered
       if (!item) {
-        const rd = await api('POST', '/api/motion/custom/render', {
+        const start = await api('POST', '/api/motion/custom/render', {
           template: currentTpl.id,
           label: label.trim() || currentTpl.label,
           duration_sec: durationSec,
           style_preset: presetId,
           props: propsObj,
           reveal: false,
+          async: true,
         })
+        const rd = await pollBgTask(start)
         if (!rd?.ok) {
           toast.error(rd?.error || 'Render failed before timeline insert')
           return
@@ -632,6 +720,64 @@ export function CustomMotionBuilder({
                 </div>
               </div>
             )}
+
+            {/* Verified Brand Logo Overrides (fixes stale/404 Parqet logos like SPCX & SOFI!) */}
+            <div className="pt-1 border-t border-[var(--border)] space-y-2">
+              <button
+                type="button"
+                onClick={() => setShowLogoMgr((v) => !v)}
+                className="flex items-center gap-1 text-[11px] text-[var(--ink-secondary)] hover:text-[var(--ink)] cursor-pointer"
+              >
+                {showLogoMgr ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />}
+                <span>Pinned Brand Logos ({customLogos.length}) — override SPCX / SOFI logos everywhere</span>
+              </button>
+              {showLogoMgr && (
+                <div className="space-y-2">
+                  <div className="flex items-center gap-1.5">
+                    <Input
+                      value={logoTicker}
+                      onChange={(e) => setLogoTicker(e.target.value.toUpperCase())}
+                      placeholder={tickerInput || 'Ticker (e.g. SPCX)'}
+                      className="h-7 w-28 font-mono-ui text-[11px] uppercase"
+                    />
+                    <label className="inline-flex h-7 items-center gap-1 rounded-[6px] border border-amber-500/40 bg-amber-500/12 px-2.5 text-[11px] font-medium text-amber-300 hover:bg-amber-500/20 cursor-pointer">
+                      {uploadingLogo ? <Loader2 className="h-3 w-3 animate-spin" /> : <Plus className="h-3 w-3" />}
+                      <span>Pin PNG Logo</span>
+                      <input
+                        type="file"
+                        accept="image/*"
+                        className="hidden"
+                        onChange={(e) => {
+                          handleUploadCustomLogo(e.target.files?.[0])
+                          e.target.value = ''
+                        }}
+                      />
+                    </label>
+                  </div>
+                  {customLogos.length > 0 && (
+                    <div className="flex flex-wrap gap-1.5">
+                      {customLogos.map((lg) => (
+                        <div
+                          key={lg.ticker}
+                          className="inline-flex items-center gap-1.5 rounded-[6px] border border-[var(--border)] bg-[var(--surface)] px-2 py-1 text-[10.5px]"
+                        >
+                          <img src={lg.url} alt={lg.ticker} className="h-4 w-4 rounded-sm object-contain bg-white/10" />
+                          <span className="font-mono-ui font-semibold text-[var(--ink)]">${lg.ticker}</span>
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteCustomLogo(lg.ticker)}
+                            className="text-[var(--ink-muted)] hover:text-rose-400 cursor-pointer"
+                            title="Remove override"
+                          >
+                            ×
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
           </section>
         )}
 
@@ -802,6 +948,43 @@ export function CustomMotionBuilder({
 
       {/* Right Live Preview, Render & Export Stage */}
       <div className="flex min-h-0 flex-1 flex-col overflow-y-auto bg-[var(--bg)] p-4 space-y-4">
+        {editingCueTarget && (
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-[10px] border border-sky-500/40 bg-sky-500/12 px-3.5 py-2.5 text-[12px]">
+            <div className="min-w-0">
+              <div className="font-semibold text-sky-200">
+                Editing Rough Cut Cue on {editingCueTarget.videoFilename}
+              </div>
+              <div className="font-mono-ui text-[10.5px] text-sky-300/80">
+                @{Math.floor((editingCueTarget.startSec || 0) / 60)}:{String(Math.floor((editingCueTarget.startSec || 0) % 60)).padStart(2, '0')} · Updates &amp; re-renders ONLY this single cue (~6s)
+              </div>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              <Button
+                variant="brand"
+                size="xs"
+                onClick={handleUpdateExistingRoughCutCue}
+                disabled={updatingCue}
+              >
+                {updatingCue ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Check className="h-3.5 w-3.5" />}
+                <span>{updatingCue ? 'Re-Rendering Cue…' : 'Save & Re-Render Cue on Video'}</span>
+              </Button>
+              {onReturnToRoughCut && (
+                <Button
+                  variant="secondary"
+                  size="xs"
+                  onClick={() => onReturnToRoughCut(editingCueTarget.jobId)}
+                >
+                  ← Back to Rough Cut
+                </Button>
+              )}
+              {onClearEditingCue && (
+                <Button variant="ghost" size="xs" onClick={onClearEditingCue}>
+                  Cancel
+                </Button>
+              )}
+            </div>
+          </div>
+        )}
         {/* Live 16:9 Remotion Preview */}
         <div className="rounded-[12px] border border-[var(--border)] bg-[var(--surface)] overflow-hidden">
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border)] px-3.5 py-2">

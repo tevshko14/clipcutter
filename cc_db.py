@@ -7,9 +7,12 @@ get_db() and close it themselves.
 
 import re
 import sqlite3
+import time
 from contextlib import contextmanager
+from pathlib import Path
+from typing import Optional
 
-from cc_config import DB_PATH, OUTPUT_DIR
+from cc_config import APP_DIR, DB_PATH, OUTPUT_DIR
 
 
 def get_db():
@@ -491,8 +494,69 @@ def init_db():
         "WHERE status = 'generating'"
     )
     conn.commit()
-
     conn.close()
+    try:
+        backup_db_if_needed(keep_days=7)
+    except Exception:
+        pass
+
+
+def backup_db_if_needed(keep_days: int = 7, force: bool = False) -> Optional[Path]:
+    """Create a safe online SQLite snapshot (`~/.clipcutter/backups/clipcutter_YYYY-MM-DD.db`)
+    once per day and prune snapshots older than `keep_days`."""
+    db_p = Path(DB_PATH)
+    if not db_p.is_file() or db_p.stat().st_size < 4096:
+        return None
+    # Skip ephemeral /tmp or test databases so CI runs never pollute user backups
+    db_str = str(db_p.resolve())
+    if "/tmp/" in db_str or "/var/folders/" in db_str:
+        return None
+
+    bdir = Path(APP_DIR) / "backups"
+    bdir.mkdir(parents=True, exist_ok=True)
+    today = time.strftime("%Y-%m-%d")
+    target = bdir / f"clipcutter_{today}.db"
+    if not force and target.is_file() and target.stat().st_size > 4096:
+        return target
+
+    tmp_p = bdir / f".clipcutter_{today}_{int(time.time())}.tmp"
+    src = sqlite3.connect(str(db_p), timeout=10)
+    dst = sqlite3.connect(str(tmp_p), timeout=10)
+    try:
+        src.backup(dst)
+    finally:
+        dst.close()
+        src.close()
+    tmp_p.replace(target)
+
+    # Prune backups beyond `keep_days` newest daily snapshots
+    snaps = sorted(bdir.glob("clipcutter_*.db"), key=lambda p: p.name, reverse=True)
+    for old in snaps[max(1, int(keep_days)):]:
+        try:
+            old.unlink(missing_ok=True)
+        except OSError:
+            pass
+    return target
+
+
+def list_db_backups() -> list[dict]:
+    """Return metadata for existing rolling SQLite backups, newest first."""
+    bdir = Path(APP_DIR) / "backups"
+    if not bdir.is_dir():
+        return []
+    out = []
+    for p in sorted(bdir.glob("clipcutter_*.db"), key=lambda x: x.name, reverse=True):
+        try:
+            st = p.stat()
+            out.append({
+                "filename": p.name,
+                "path": str(p),
+                "size_mb": round(st.st_size / (1024 * 1024), 2),
+                "modified_at": time.strftime("%Y-%m-%d %H:%M", time.localtime(st.st_mtime)),
+            })
+        except OSError:
+            continue
+    return out
 
 
 # ---------- Domain-specific DB helpers ----------

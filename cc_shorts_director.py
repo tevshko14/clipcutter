@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import json
 import re
+from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from cc_config import load_config
@@ -507,6 +508,26 @@ def _words_to_timed_lines(words: List[Dict[str, Any]], chunk_sec: float = 3.5) -
     return "\n".join(lines)
 
 
+def _load_channel_shorts_analytics_snippet(max_chars: int = 950) -> str:
+    """Read live Section 7 YouTube Shorts Scorecard from NeonProject/Production/_Analytics/Monthly_Scorecard_LATEST.md."""
+    try:
+        cfg = load_config()
+        neon_dir = Path(cfg.get("neon_project_dir") or "/Users/Tevis_1/Claude Projects/NeonProject").expanduser()
+        sc = neon_dir / "Production" / "_Analytics" / "Monthly_Scorecard_LATEST.md"
+        if not sc.is_file():
+            return ""
+        txt = sc.read_text(encoding="utf-8", errors="ignore")
+        idx = txt.find("## 7.")
+        if idx < 0:
+            return ""
+        sec7 = txt[idx:].strip()
+        if len(sec7) > max_chars:
+            sec7 = sec7[:max_chars].rsplit("\n", 1)[0]
+        return f"\nLIVE @FUNOFINVESTING CHANNEL SHORTS ANALYTICS (ADAPT HOOK & PROOF TO WHAT ACTUALLY PERFORMS):\n{sec7}\n"
+    except Exception:
+        return ""
+
+
 def _build_shorts_director_prompt(
     *,
     ticker: str,
@@ -516,6 +537,7 @@ def _build_shorts_director_prompt(
     is_multi_host: bool = False,
 ) -> str:
     target_beats = max(5, min(10, int(round(max(18.0, total_dur) / 5.5))))
+    analytics_block = _load_channel_shorts_analytics_snippet()
     return f"""You are the Executive Shorts Producer & Lead Motion Graphics Director for "Fundamentals of Investing" (@FunOfInvesting), hosted by Tevis.
 Think like a seasoned human short-form producer directing a breakout YouTube Short, Instagram Reel, and TikTok simultaneously.
 
@@ -524,6 +546,7 @@ CONTEXT:
 - Working Title: {title or 'Vertical Short'}
 - Current Tightened Clip Length: {total_dur:.1f}s
 - Multi-Host Split-Screen Livestream: {'YES' if is_multi_host else 'NO'}
+{analytics_block}
 
 YOUTUBE SHORTS + INSTAGRAM REELS ALGORITHM PLAYBOOK (MANDATORY):
 1. COLD AUDIENCE FIRST: Strangers decide in SECOND 0–1 whether to watch or swipe.
@@ -839,6 +862,12 @@ def _load_source_words_and_kept_spans(job: Dict[str, Any]) -> Tuple[List[Dict[st
         try:
             import cc_shorts as sh
 
+            # Check already-cached WhisperX clip transcript first (instant, zero ffmpeg/TCC needed!)
+            cached_align = sh.SHORTS_CACHE_DIR / f"clip_align_{source_id}" / "aligned_words.json"
+            if cached_align.is_file():
+                cached_words = _safe_json(cached_align.read_text(encoding="utf-8"), {}).get("words") or []
+                if cached_words:
+                    return cached_words, []
             _, words, _ = sh.ensure_clip_whisperx_words(source_id)
             return words, []
         except Exception:

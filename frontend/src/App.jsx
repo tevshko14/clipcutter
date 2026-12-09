@@ -54,6 +54,7 @@ export default function App() {
   const [shortsSubView, setShortsSubView] = useState('studio') // 'studio' | 'library'
   const [shortsCount, setShortsCount] = useState(0)
   const [pendingClipConvert, setPendingClipConvert] = useState(null)
+  const [pendingMotionCueEdit, setPendingMotionCueEdit] = useState(null)
 
   // X Threads section state
   const [xEligibleCount, setXEligibleCount] = useState(null)
@@ -184,6 +185,14 @@ export default function App() {
         setStudioRefreshNonce((n) => n + 1)
         if (m.message) toast.success(m.message)
       } else if (m.action === 'openMotionStudio') {
+        setView('motionstudio')
+      } else if (m.action === 'editMotionCueInBuilder' && m.cue) {
+        setPendingMotionCueEdit({
+          jobId: m.jobId,
+          videoFilename: m.videoFilename || m.jobId,
+          cue: m.cue,
+          ts: Date.now(),
+        })
         setView('motionstudio')
       } else if (m.action === 'sendClipToShorts' && m.clipId) {
         setShortsSubView('studio')
@@ -399,7 +408,17 @@ export default function App() {
             />
           )}
 
-          {view === 'motionstudio' && <MotionStudioView />}
+          {view === 'motionstudio' && (
+            <MotionStudioView
+              pendingCueEdit={pendingMotionCueEdit}
+              onClearPendingCueEdit={() => setPendingMotionCueEdit(null)}
+              onReturnToRoughCut={(jobId) => {
+                setPendingMotionCueEdit(null)
+                if (jobId) openRoughcutJob(jobId)
+                else navigate('roughcut')
+              }}
+            />
+          )}
 
           {view === 'shorts' && (
             <ShortsStudioView

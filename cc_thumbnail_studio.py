@@ -1355,6 +1355,27 @@ def _build_channel_analytics_digest(ticker: str = "") -> str:
     return "\n".join(lines)
 
 
+def _load_channel_packaging_analytics_snippet(max_chars: int = 900) -> str:
+    """Read live Sections 5-6 CTR & Packaging A/B Scoreboard from NeonProject/Production/_Analytics/Monthly_Scorecard_LATEST.md."""
+    try:
+        cfg = load_config()
+        neon_dir = Path(cfg.get("neon_project_dir") or "/Users/Tevis_1/Claude Projects/NeonProject").expanduser()
+        sc = neon_dir / "Production" / "_Analytics" / "Monthly_Scorecard_LATEST.md"
+        if not sc.is_file():
+            return ""
+        txt = sc.read_text(encoding="utf-8", errors="ignore")
+        s5 = txt.find("## 5.")
+        s7 = txt.find("## 7.")
+        if s5 < 0:
+            return ""
+        chunk = (txt[s5:s7] if s7 > s5 else txt[s5:]).strip()
+        if len(chunk) > max_chars:
+            chunk = chunk[:max_chars].rsplit("\n", 1)[0]
+        return f"\nLIVE CHANNEL CTR & PACKAGING SCOREBOARD (MONTHLY SCORECARD):\n{chunk}\n"
+    except Exception:
+        return ""
+
+
 def _build_concept_race_prompt(
     title: str,
     ticker: str,
@@ -1435,6 +1456,7 @@ CHANNEL STYLE DNA (SEMI-LOCKED):
 - Palette preference: {style_dna.get('default_palette', 'royal_navy_gold')} (available palette_ids: royal_navy_gold, micron_tech_blue, sofi_teal, bullish_emerald, crash_crimson, obsidian_minimal)
 - Max overlay words: {style_dna.get('max_words', 4)} words total across overlay_line1 + overlay_line2
 - Hard rules: {style_dna.get('rules', 'Never repeat title words on thumbnail; max 1 proof object; zero grain; instant 168px mobile readability.')}
+{_load_channel_packaging_analytics_snippet()}
 
 AVAILABLE REAL HEADSHOTS IN TEVIS'S PACK (choose exact headshot_id):
 {hs_lines}
@@ -3504,9 +3526,22 @@ def render_short_cover_916(
     W, H = SHORT_COVER_W, SHORT_COVER_H
     pal = PALETTE_BY_ID.get(palette_id) or BRAND_PALETTES[0]
     tk = re.sub(r"[^A-Za-z0-9.]+", "", (ticker or "").strip().upper())[:10]
-    clean_hl = " ".join((headline or "MARKET SIGNAL").strip().upper().split())
-    clean_kicker = (kicker or (f"{tk} BREAKDOWN" if tk else "FUNDAMENTALS OF INVESTING")).strip().upper()[:30]
-    clean_stat = (stat_badge or "").strip().upper()[:16]
+    def _font_safe(s: str) -> str:
+        return (
+            (s or "")
+            .replace("·", "|")
+            .replace("•", "|")
+            .replace("—", "-")
+            .replace("–", "-")
+            .replace("\u2019", "'")
+            .replace("\u2018", "'")
+            .replace("\u201c", '"')
+            .replace("\u201d", '"')
+        )
+
+    clean_hl = " ".join(_font_safe(headline or "MARKET SIGNAL").strip().upper().split())
+    clean_kicker = _font_safe(kicker or (f"{tk} BREAKDOWN" if tk else "FUNDAMENTALS OF INVESTING")).strip().upper()[:30]
+    clean_stat = _font_safe(stat_badge or "").strip().upper()[:22]
     sent = (sentiment or "neutral").strip().lower()
 
     dest_dir = Path(out_dir) if out_dir else SHORT_COVERS_DIR
@@ -3566,13 +3601,19 @@ def render_short_cover_916(
         canvas = Image.alpha_composite(canvas, fg_layer)
         hs_bbox = [hx, hy, hx + target_w, hy + target_h]
 
-    # Soft dark scrim behind upper typography zone (y=285..820) so headline always pops cleanly
+    # Seamless top-down dark scrim from y=0..860 (zero hard horizontal seam at y=285!)
+    import numpy as np
     scrim = Image.new("RGBA", (W, H), (0, 0, 0, 0))
-    sd = ImageDraw.Draw(scrim)
-    for step in range(28):
-        a = int(125 * (1.0 - step / 28.0))
-        y_row = IG_45_TOP + step * 19
-        sd.rectangle([0, y_row, W, y_row + 19], fill=(3, 7, 24, a))
+    scrim_h = 860
+    yy = np.linspace(0.0, 1.0, scrim_h, dtype=np.float32)
+    # Smooth cosine ease-out: gentle depth across top bleed & typography, fading cleanly to 0 before face
+    a_col = (112.0 * (0.5 * (1.0 + np.cos(np.pi * yy))) ** 1.25).astype(np.uint8)
+    scrim_arr = np.zeros((scrim_h, W, 4), dtype=np.uint8)
+    scrim_arr[:, :, 0] = 3
+    scrim_arr[:, :, 1] = 7
+    scrim_arr[:, :, 2] = 24
+    scrim_arr[:, :, 3] = a_col[:, None]
+    scrim.paste(Image.fromarray(scrim_arr, "RGBA"), (0, 0))
     canvas = Image.alpha_composite(canvas, scrim)
 
     # 2. Top Safe-Zone Header Bar (y = 334..418 — strictly inside IG 4:5 y >= 285)

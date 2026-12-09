@@ -631,12 +631,105 @@ def normalize_timeframe(raw: str) -> str:
 
 
 _SKIP_STALE_PARQET_LOGOS = {"SPCX"}  # Parqet still returns legacy AXS SPAC ETF logo for SPCX
+CUSTOM_LOGOS_DIR = MOTION_ASSETS_DIR / "custom_logos"
+
+
+def _find_custom_ticker_logo(sym: str) -> str:
+    """Check user-pinned verified brand logos (`~/.clipcutter/motion_assets/custom_logos/<SYM>.png`) FIRST."""
+    if not sym:
+        return ""
+    for ext in ("png", "webp", "jpg", "jpeg"):
+        p = CUSTOM_LOGOS_DIR / f"{sym}.{ext}"
+        if p.is_file() and p.stat().st_size > 200:
+            return str(p)
+    return ""
+
+
+def list_custom_logos() -> list[dict]:
+    """List all user-pinned verified brand logos in custom_logos/."""
+    if not CUSTOM_LOGOS_DIR.is_dir():
+        return []
+    items = []
+    for p in sorted(CUSTOM_LOGOS_DIR.iterdir()):
+        if not p.is_file() or p.suffix.lower() not in (".png", ".webp", ".jpg", ".jpeg"):
+            continue
+        sym = p.stem.upper()
+        items.append({
+            "ticker": sym,
+            "filename": p.name,
+            "path": str(p),
+            "size_kb": round(p.stat().st_size / 1024.0, 1),
+            "url": f"/api/motion/logos/file/{sym}",
+        })
+    return items
+
+
+def save_custom_logo(ticker: str, raw_bytes: bytes) -> dict:
+    """Save a verified brand logo override for `ticker` (normalized crisp PNG <= 512px) and purge stale Parqet cache."""
+    sym = re.sub(r"[^A-Za-z0-9.\-]", "", (ticker or "").strip().upper().lstrip("$"))
+    if not sym or len(sym) > 10:
+        raise ValueError("Enter a valid ticker symbol (e.g. SPCX, SOFI, TSLA)")
+    if not raw_bytes or len(raw_bytes) < 100:
+        raise ValueError("Uploaded logo image is empty")
+
+    from PIL import Image
+    import io
+
+    im = Image.open(io.BytesIO(raw_bytes)).convert("RGBA")
+    if max(im.size) > 512:
+        im.thumbnail((512, 512), Image.LANCZOS)
+
+    CUSTOM_LOGOS_DIR.mkdir(parents=True, exist_ok=True)
+    # Remove any alternate extension for this ticker
+    for ext in ("png", "webp", "jpg", "jpeg"):
+        old = CUSTOM_LOGOS_DIR / f"{sym}.{ext}"
+        if old.is_file():
+            try:
+                old.unlink()
+            except OSError:
+                pass
+    out_p = CUSTOM_LOGOS_DIR / f"{sym}.png"
+    im.save(out_p, format="PNG", optimize=True)
+
+    # Purge any stale Parqet cached logo so every downstream consumer picks up the verified override
+    stale = MOTION_ASSETS_DIR / "logos" / f"{sym}.png"
+    if stale.is_file():
+        try:
+            stale.unlink()
+        except OSError:
+            pass
+    return {
+        "ticker": sym,
+        "filename": out_p.name,
+        "path": str(out_p),
+        "size_kb": round(out_p.stat().st_size / 1024.0, 1),
+        "url": f"/api/motion/logos/file/{sym}",
+    }
+
+
+def delete_custom_logo(ticker: str) -> bool:
+    sym = re.sub(r"[^A-Za-z0-9.\-]", "", (ticker or "").strip().upper().lstrip("$"))
+    removed = False
+    for ext in ("png", "webp", "jpg", "jpeg"):
+        p = CUSTOM_LOGOS_DIR / f"{sym}.{ext}"
+        if p.is_file():
+            try:
+                p.unlink()
+                removed = True
+            except OSError:
+                pass
+    return removed
 
 
 def fetch_ticker_logo(ticker: str) -> str:
-    """Download & locally cache a clean PNG ticker logo (Parqet free endpoint); returns '' on miss."""
+    """Resolve ticker logo: 1) User-pinned verified custom_logos/ FIRST, 2) local Parqet cache, 3) Parqet download."""
     sym = re.sub(r"[^A-Za-z0-9.\-]", "", (ticker or "").strip().upper())
-    if not sym or len(sym) > 10 or sym in _SKIP_STALE_PARQET_LOGOS:
+    if not sym or len(sym) > 10:
+        return ""
+    custom_hit = _find_custom_ticker_logo(sym)
+    if custom_hit:
+        return custom_hit
+    if sym in _SKIP_STALE_PARQET_LOGOS:
         return ""
     logos_dir = MOTION_ASSETS_DIR / "logos"
     logos_dir.mkdir(parents=True, exist_ok=True)

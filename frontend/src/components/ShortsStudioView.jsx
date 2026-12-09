@@ -6,6 +6,7 @@ import {
   Check,
   CheckCircle2,
   Copy,
+  Download,
   Film,
   FolderOpen,
   Image as ImageIcon,
@@ -26,7 +27,7 @@ import {
   Wand2,
 } from 'lucide-react'
 import { cn } from '@/lib/utils'
-import { api } from '@/lib/api'
+import { api, pollBgTask } from '@/lib/api'
 
 const LAYOUT_OPTIONS = [
   {
@@ -410,6 +411,49 @@ export function ShortsStudioView({
     }
   }
 
+  const importEditedShortKeepCut = async () => {
+    if (!compPath.trim()) {
+      toast.error('Paste the path to your already-edited Short MP4 from DaVinci Resolve')
+      return
+    }
+    const key = 'import_edited'
+    setBusyMap((m) => ({ ...m, [key]: 'Aligning & directing (keeping exact cut)…' }))
+    try {
+      const start = await api('POST', '/api/shorts/import-edited', {
+        video_path: compPath.trim(),
+        project_id: compProjectId,
+        ticker: compTicker.trim().toUpperCase(),
+        title: compTitle.trim(),
+        auto_direct: true,
+        auto_render: true,
+        use_llm: true,
+        async: true,
+      })
+      const res = await pollBgTask(start, (st) => {
+        if (st.message) setBusyMap((m) => ({ ...m, [key]: `${st.message} (${Math.round(st.elapsed_sec || 0)}s)` }))
+      })
+      if (res.error) {
+        toast.error(res.error)
+        return
+      }
+      toast.success(res.message || 'Imported edited Short — 100% of your Resolve cut preserved!')
+      setCompPath('')
+      await loadAll(true)
+      if (res.job?.id) {
+        setSelectedId(res.job.id)
+        if (onSubViewChange) onSubViewChange('studio')
+      }
+    } catch (err) {
+      toast.error(err?.message || 'Failed to import edited Short')
+    } finally {
+      setBusyMap((m) => {
+        const next = { ...m }
+        delete next[key]
+        return next
+      })
+    }
+  }
+
   const mineFromEditedVideo = async () => {
     if (!compPath.trim()) {
       toast.error('Paste the path to your finished edited MP4 (e.g. DaVinci Resolve export)')
@@ -494,6 +538,112 @@ export function ShortsStudioView({
     }
   }
 
+  const [adjustingBounds, setAdjustingBounds] = useState(false)
+  const [editingCaptions, setEditingCaptions] = useState(false)
+  const [showRedlineDiff, setShowRedlineDiff] = useState(false)
+  const [captionDraftWords, setCaptionDraftWords] = useState([])
+  const [editingWordIdx, setEditingWordIdx] = useState(-1)
+  const [findText, setFindText] = useState('')
+  const [replaceText, setReplaceText] = useState('')
+  const [savingCaptions, setSavingCaptions] = useState(false)
+
+  // Keep caption draft synced whenever user switches to a different Short
+  useEffect(() => {
+    setEditingCaptions(false)
+    setEditingWordIdx(-1)
+    setCaptionDraftWords([])
+    setFindText('')
+    setReplaceText('')
+  }, [selectedJob?.id])
+
+  const openCaptionEditor = () => {
+    if (!selectedJob) return
+    const ws = (selectedJob.spec?.words || []).map((w) => ({
+      word: String(w.word || ''),
+      start: Number(w.start || 0),
+      end: Number(w.end || 0),
+    }))
+    setCaptionDraftWords(ws)
+    setEditingWordIdx(-1)
+    setEditingCaptions(true)
+  }
+
+  const applyCaptionFindReplace = () => {
+    const q = findText.trim()
+    if (!q) return
+    const esc = q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+    const re = new RegExp(esc, 'gi')
+    let hits = 0
+    setCaptionDraftWords((prev) =>
+      prev.map((w) => {
+        if (re.test(w.word)) {
+          hits += 1
+          return { ...w, word: w.word.replace(new RegExp(esc, 'gi'), replaceText) }
+        }
+        return w
+      })
+    )
+    if (hits > 0) toast.success(`Replaced ${hits} word(s) — click Save & Fast Re-Burn to apply`)
+    else toast.error(`No caption words matched "${q}"`)
+  }
+
+  const saveCaptionWords = async (alsoRerender = true) => {
+    if (!selectedJob) return
+    const targetId = selectedJob.id
+    setSavingCaptions(true)
+    try {
+      const cleaned = captionDraftWords.filter((w) => String(w.word || '').trim().length > 0)
+      const res = await api('PUT', `/api/shorts/jobs/${targetId}/words`, {
+        words: cleaned,
+        also_rerender: alsoRerender,
+      })
+      if (res.error) {
+        toast.error(res.error)
+        return
+      }
+      if (res.job) {
+        setJobs((prev) => prev.map((j) => (j.id === targetId ? res.job : j)))
+        setDirtyMap((d) => ({ ...d, [targetId]: !alsoRerender && !!res.job.output_mp4_path }))
+      }
+      setEditingCaptions(false)
+      setEditingWordIdx(-1)
+      toast.success(
+        alsoRerender
+          ? 'Captions updated — fast re-burning Caption Strip (~10–15s, RVM & beats cached)!'
+          : 'Saved caption edits & synced .srt (click Re-Render when ready)'
+      )
+    } finally {
+      setSavingCaptions(false)
+    }
+  }
+
+  const adjustClipBounds = async ({ deltaStart = 0, deltaEnd = 0, finishSentence = false }) => {
+    if (!selectedJob) return
+    const targetId = selectedJob.id
+    setAdjustingBounds(true)
+    try {
+      const res = await api('POST', `/api/shorts/jobs/${targetId}/adjust-bounds`, {
+        delta_start_sec: deltaStart,
+        delta_end_sec: deltaEnd,
+        extend_to_sentence_end: finishSentence,
+      })
+      if (res.error) {
+        toast.error(res.error)
+        return
+      }
+      if (res.job) {
+        setJobs((prev) => prev.map((j) => (j.id === targetId ? res.job : j)))
+        if (res.job.output_mp4_path) setDirtyMap((d) => ({ ...d, [targetId]: true }))
+        if (editingCaptions) {
+          setCaptionDraftWords((res.job.spec?.words || []).map((w) => ({ ...w })))
+        }
+      }
+      toast.success(res.message || `Updated clip length (${res.old_dur_sec}s → ${res.new_dur_sec}s)`)
+    } finally {
+      setAdjustingBounds(false)
+    }
+  }
+
   const toggleTightenMode = async (tighten) => {
     if (!selectedJob) return
     const targetId = selectedJob.id
@@ -558,15 +708,43 @@ export function ShortsStudioView({
     setJobs((prev) => prev.map((j) => (j.id === targetId ? res.job : j)))
   }
 
+  const [exportingXml, setExportingXml] = useState(false)
+  const [downloadingMp4, setDownloadingMp4] = useState(false)
+
   const exportResolveXml = async () => {
     if (!selectedJob) return
-    const res = await api('POST', `/api/shorts/jobs/${selectedJob.id}/export-fcpxml`, {})
-    if (res.error) {
-      toast.error(res.error)
+    setExportingXml(true)
+    try {
+      const res = await api('POST', `/api/shorts/jobs/${selectedJob.id}/export-fcpxml`, { open_resolve: true })
+      if (res.error) {
+        toast.error(res.error)
+        return
+      }
+      const msg = res?.resolve?.message || 'Exported 9:16 .fcpxml + .srt & revealed in Finder for DaVinci Resolve!'
+      toast.success(msg)
+      if (res.job) setJobs((prev) => prev.map((j) => (j.id === selectedJob.id ? res.job : j)))
+    } finally {
+      setExportingXml(false)
+    }
+  }
+
+  const downloadShortMp4 = async () => {
+    if (!selectedJob) return
+    if (!selectedJob.output_mp4_path) {
+      toast.error('Render the 9:16 MP4 first, then download it.')
       return
     }
-    toast.success('Exported 1080×1920 DaVinci Resolve .fcpxml + mobile .srt!')
-    setJobs((prev) => prev.map((j) => (j.id === selectedJob.id ? res.job : j)))
+    setDownloadingMp4(true)
+    try {
+      const res = await api('POST', `/api/shorts/jobs/${selectedJob.id}/download-mp4`, {})
+      if (res.error) {
+        toast.error(res.error)
+        return
+      }
+      toast.success(res.message || `Saved ${res.filename} to Downloads!`)
+    } finally {
+      setDownloadingMp4(false)
+    }
   }
 
   const revealOutput = async () => {
@@ -596,9 +774,11 @@ export function ShortsStudioView({
     }
     setBusyMap((m) => ({ ...m, voiceHook: true }))
     try {
-      const res = await api('POST', `/api/shorts/jobs/${selectedJob.id}/voice-hook`, {
+      const start = await api('POST', `/api/shorts/jobs/${selectedJob.id}/voice-hook`, {
         text: voiceHookText.trim(),
+        async: true,
       })
+      const res = await pollBgTask(start)
       if (res.error) toast.error(res.error)
       else {
         toast.success(`Chatterbox voice hook ready (${res.voice_hook?.duration_sec || 2}s WAV)!`)
@@ -613,10 +793,12 @@ export function ShortsStudioView({
     if (!selectedJob) return
     setBusyMap((m) => ({ ...m, packaging: true }))
     try {
-      const res = await api('POST', `/api/shorts/jobs/${selectedJob.id}/package`, {
+      const start = await api('POST', `/api/shorts/jobs/${selectedJob.id}/package`, {
         use_llm: true,
         long_form_url: longFormUrl.trim(),
+        async: true,
       })
+      const res = await pollBgTask(start)
       if (res.error) {
         toast.error(res.error)
         return
@@ -1256,6 +1438,16 @@ export function ShortsStudioView({
                 <div className="pt-2 flex flex-wrap justify-end gap-2">
                   <button
                     type="button"
+                    disabled={!!busyMap.import_edited}
+                    onClick={importEditedShortKeepCut}
+                    title="Import an already-edited 15-90s Resolve Short WITHOUT cutting/mining — adds WhisperX captions + AI motion graphics on top of your exact edit"
+                    className="flex items-center gap-1.5 rounded-[8px] border border-emerald-500/45 bg-emerald-500/12 px-3.5 py-2 text-[12.5px] font-medium text-emerald-300 hover:bg-emerald-500/20 disabled:opacity-45 cursor-pointer"
+                  >
+                    {busyMap.import_edited ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Sparkles className="h-3.5 w-3.5" />}
+                    <span>{busyMap.import_edited || 'Import Edited Short (Keep Cut)'}</span>
+                  </button>
+                  <button
+                    type="button"
                     disabled={!!busyMap.edited_vid}
                     onClick={mineFromEditedVideo}
                     title="Run WhisperX + AI Shorts Producer on a finished edited DaVinci Resolve MP4 to mine 3-5 Shorts"
@@ -1536,14 +1728,32 @@ export function ShortsStudioView({
                     <span>{selectedJob.output_mp4_path ? 'Re-Render 9:16 MP4' : 'Render 9:16 MP4 ($0)'}</span>
                   </button>
 
+                  {selectedJob.output_mp4_path && (
+                    <button
+                      type="button"
+                      disabled={downloadingMp4 || selectedJob.status === 'rendering'}
+                      onClick={downloadShortMp4}
+                      className="flex w-full items-center justify-center gap-1.5 rounded-[8px] border border-emerald-500/45 bg-emerald-500/12 px-3 py-1.5 text-[12px] font-medium text-emerald-300 hover:bg-emerald-500/20 disabled:opacity-45 cursor-pointer"
+                      title="Save a flattened 1080×1920 MP4 copy into Downloads & reveal in Finder to drag into DaVinci Resolve"
+                    >
+                      {downloadingMp4 ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      ) : (
+                        <Download className="h-3.5 w-3.5" />
+                      )}
+                      <span>{downloadingMp4 ? 'Saving MP4 to Downloads…' : 'Download MP4 (for Resolve)'}</span>
+                    </button>
+                  )}
+
                   <div className="grid grid-cols-2 gap-1.5">
                     <button
                       type="button"
+                      disabled={exportingXml}
                       onClick={exportResolveXml}
-                      className="flex items-center justify-center gap-1 rounded-[7px] border border-[var(--border-strong)] bg-[var(--surface)] px-2 py-1.5 text-[11.5px] text-[var(--ink-secondary)] hover:text-[var(--ink)] cursor-pointer"
+                      className="flex items-center justify-center gap-1 rounded-[7px] border border-[var(--border-strong)] bg-[var(--surface)] px-2 py-1.5 text-[11.5px] text-[var(--ink-secondary)] hover:text-[var(--ink)] disabled:opacity-45 cursor-pointer"
                     >
-                      <Layers className="h-3 w-3" />
-                      <span>Resolve 9:16 XML</span>
+                      {exportingXml ? <Loader2 className="h-3 w-3 animate-spin" /> : <Layers className="h-3 w-3" />}
+                      <span>{exportingXml ? 'Opening…' : 'Resolve 9:16 XML'}</span>
                     </button>
                     <button
                       type="button"
@@ -1900,20 +2110,52 @@ export function ShortsStudioView({
                       </div>
 
                       {/* Mined Spoken Script, Redline Tightener & Click-to-Seek Clip Segments */}
+                      {/* Spoken Script, Inline Caption Editor & Trim/Extend Clip Bounds */}
                       {((selectedJob.spec?.segments || []).length > 0 || (selectedJob.spec?.words || []).length > 0) && (
-                        <div className="surface-card rounded-[11px] p-4 space-y-2.5">
+                        <div className="surface-card rounded-[11px] p-4 space-y-3">
                           <div className="flex flex-wrap items-center justify-between gap-2">
                             <div className="flex flex-wrap items-center gap-2">
-                              <h3 className="text-[12.5px] font-semibold">Spoken Script &amp; Tightener</h3>
+                              <h3 className="text-[12.5px] font-semibold">Spoken Script, Captions &amp; Clip Bounds</h3>
+                              <span className="font-mono-ui rounded bg-[var(--surface-subtle)] border border-[var(--border)] px-1.5 py-0.5 text-[10.5px] text-[var(--ink-secondary)]">
+                                {Number(selectedJob.spec?.duration_est_sec || selectedJob.render_meta?.duration_sec || 0).toFixed(1)}s
+                              </span>
                               {selectedJob.spec?.redline && (
                                 <span className="font-mono-ui rounded bg-emerald-500/15 px-1.5 py-0.5 text-[10.5px] text-emerald-400">
                                   {selectedJob.spec.tightened_mode
-                                    ? `${selectedJob.spec.redline.tight_dur_sec}s (-${selectedJob.spec.redline.saved_sec}s · ${selectedJob.spec.redline.fillers_removed} fillers · ${selectedJob.spec.redline.pauses_trimmed} pauses)`
+                                    ? `-${selectedJob.spec.redline.saved_sec}s (${selectedJob.spec.redline.fillers_removed} fillers · ${selectedJob.spec.redline.pauses_trimmed} pauses)`
                                     : `Uncut (${selectedJob.spec.redline.raw_dur_sec}s)`}
                                 </span>
                               )}
                             </div>
                             <div className="flex flex-wrap items-center gap-1.5">
+                              {(selectedJob.spec?.words || []).length > 0 && (
+                                <button
+                                  type="button"
+                                  onClick={() => (editingCaptions ? setEditingCaptions(false) : openCaptionEditor())}
+                                  className={cn(
+                                    'rounded-[5px] border px-2 py-0.5 text-[10.5px] font-medium cursor-pointer',
+                                    editingCaptions
+                                      ? 'border-sky-400/50 bg-sky-500/20 text-sky-200'
+                                      : 'border-sky-500/35 bg-sky-500/10 text-sky-300 hover:bg-sky-500/20'
+                                  )}
+                                >
+                                  {editingCaptions ? 'Close Caption Editor' : 'Edit Captions (~12s re-burn)'}
+                                </button>
+                              )}
+                              {(selectedJob.spec?.redline?.tokens || []).length > 0 && (
+                                <button
+                                  type="button"
+                                  onClick={() => setShowRedlineDiff((v) => !v)}
+                                  className={cn(
+                                    'rounded-[5px] border px-2 py-0.5 text-[10.5px] font-medium cursor-pointer',
+                                    showRedlineDiff
+                                      ? 'border-red-400/50 bg-red-500/15 text-red-300'
+                                      : 'border-[var(--border-strong)] bg-[var(--surface-subtle)] text-[var(--ink-secondary)] hover:text-[var(--ink)]'
+                                  )}
+                                >
+                                  {showRedlineDiff ? 'Show Live Captions' : 'Show Redline Diff'}
+                                </button>
+                              )}
                               {selectedJob.spec?.original_segments && (
                                 <button
                                   type="button"
@@ -1923,7 +2165,7 @@ export function ShortsStudioView({
                                   {selectedJob.spec?.tightened_mode ? 'Switch to Uncut' : 'Apply Tightened Cut'}
                                 </button>
                               )}
-                              {(selectedJob.spec?.segments || []).slice(0, 6).map((seg, i) => (
+                              {(selectedJob.spec?.segments || []).slice(0, 4).map((seg, i) => (
                                 <button
                                   key={i}
                                   type="button"
@@ -1944,7 +2186,165 @@ export function ShortsStudioView({
                               ))}
                             </div>
                           </div>
-                          {selectedJob.spec?.tightened_mode && (selectedJob.spec?.redline?.tokens || []).length > 0 ? (
+
+                          {/* Trim / Extend Start & End WITHOUT regenerating beats! */}
+                          {(selectedJob.spec?.segments || []).length > 0 && (
+                            <div className="flex flex-wrap items-center justify-between gap-2 rounded-[8px] border border-[var(--border)] bg-[var(--surface-subtle)] px-2.5 py-2 text-[11px]">
+                              <div className="flex flex-wrap items-center gap-1">
+                                <span className="text-[10.5px] font-medium text-[var(--ink-muted)] mr-1">Start:</span>
+                                {[
+                                  { lbl: '-2s', d: -2 },
+                                  { lbl: '-0.5s', d: -0.5 },
+                                  { lbl: '+0.5s', d: 0.5 },
+                                  { lbl: '+2s', d: 2 },
+                                ].map((b) => (
+                                  <button
+                                    key={`s_${b.lbl}`}
+                                    type="button"
+                                    disabled={adjustingBounds}
+                                    onClick={() => adjustClipBounds({ deltaStart: b.d })}
+                                    className="font-mono-ui rounded border border-[var(--border-strong)] bg-[var(--surface)] px-1.5 py-0.5 text-[10.5px] text-[var(--ink-secondary)] hover:text-[var(--ink)] disabled:opacity-45 cursor-pointer"
+                                  >
+                                    {b.lbl}
+                                  </button>
+                                ))}
+                              </div>
+                              <div className="flex flex-wrap items-center gap-1">
+                                <span className="text-[10.5px] font-medium text-[var(--ink-muted)] mr-1">End:</span>
+                                {[
+                                  { lbl: '-2s', d: -2 },
+                                  { lbl: '-0.5s', d: -0.5 },
+                                  { lbl: '+0.5s', d: 0.5 },
+                                  { lbl: '+1s', d: 1 },
+                                  { lbl: '+2s', d: 2 },
+                                  { lbl: '+4s', d: 4 },
+                                ].map((b) => (
+                                  <button
+                                    key={`e_${b.lbl}`}
+                                    type="button"
+                                    disabled={adjustingBounds}
+                                    onClick={() => adjustClipBounds({ deltaEnd: b.d })}
+                                    className="font-mono-ui rounded border border-[var(--border-strong)] bg-[var(--surface)] px-1.5 py-0.5 text-[10.5px] text-[var(--ink-secondary)] hover:text-[var(--ink)] disabled:opacity-45 cursor-pointer"
+                                  >
+                                    {b.lbl}
+                                  </button>
+                                ))}
+                                <button
+                                  type="button"
+                                  disabled={adjustingBounds}
+                                  onClick={() => adjustClipBounds({ finishSentence: true })}
+                                  title="Automatically extend the ending to complete a cut-off last sentence (keeps all existing motion beats!)"
+                                  className="ml-1 flex items-center gap-1 rounded border border-emerald-500/40 bg-emerald-500/12 px-2 py-0.5 text-[10.5px] font-medium text-emerald-300 hover:bg-emerald-500/20 disabled:opacity-45 cursor-pointer"
+                                >
+                                  {adjustingBounds ? <Loader2 className="h-3 w-3 animate-spin" /> : <Sparkles className="h-3 w-3" />}
+                                  <span>Finish Last Sentence</span>
+                                </button>
+                              </div>
+                            </div>
+                          )}
+
+                          {/* Inline Caption Word Editor OR Read-Only Transcript / Redline */}
+                          {editingCaptions ? (
+                            <div className="space-y-2.5 rounded-[8px] border border-sky-500/30 bg-[var(--surface-subtle)] p-3">
+                              <div className="flex flex-wrap items-center justify-between gap-2">
+                                <span className="text-[11px] text-[var(--ink-secondary)]">
+                                  Click any word to fix typos/capitalization (clear text to delete word). Exact 20ms timings stay locked.
+                                </span>
+                                <div className="flex items-center gap-1.5">
+                                  <input
+                                    value={findText}
+                                    onChange={(e) => setFindText(e.target.value)}
+                                    placeholder="Find word…"
+                                    className="h-7 w-28 rounded border border-[var(--border-strong)] bg-[var(--surface)] px-2 text-[11px]"
+                                  />
+                                  <input
+                                    value={replaceText}
+                                    onChange={(e) => setReplaceText(e.target.value)}
+                                    onKeyDown={(e) => e.key === 'Enter' && applyCaptionFindReplace()}
+                                    placeholder="Replace with…"
+                                    className="h-7 w-28 rounded border border-[var(--border-strong)] bg-[var(--surface)] px-2 text-[11px]"
+                                  />
+                                  <button
+                                    type="button"
+                                    onClick={applyCaptionFindReplace}
+                                    className="h-7 rounded border border-[var(--border-strong)] bg-[var(--surface)] px-2 text-[11px] hover:text-[var(--ink)] cursor-pointer"
+                                  >
+                                    Replace All
+                                  </button>
+                                </div>
+                              </div>
+
+                              <div className="max-h-44 overflow-y-auto rounded-[7px] border border-[var(--border)] bg-[var(--bg)] p-2 flex flex-wrap gap-1">
+                                {captionDraftWords.map((w, idx) =>
+                                  editingWordIdx === idx ? (
+                                    <input
+                                      key={idx}
+                                      autoFocus
+                                      value={w.word}
+                                      onChange={(e) => {
+                                        const val = e.target.value
+                                        setCaptionDraftWords((prev) =>
+                                          prev.map((item, j) => (j === idx ? { ...item, word: val } : item))
+                                        )
+                                      }}
+                                      onBlur={() => setEditingWordIdx(-1)}
+                                      onKeyDown={(e) => {
+                                        if (e.key === 'Enter' || e.key === 'Escape') setEditingWordIdx(-1)
+                                        if (e.key === 'Tab') {
+                                          e.preventDefault()
+                                          setEditingWordIdx(Math.min(captionDraftWords.length - 1, idx + 1))
+                                        }
+                                      }}
+                                      style={{ width: `${Math.max(4, (w.word || '').length + 2)}ch` }}
+                                      className="rounded border border-sky-400 bg-sky-500/15 px-1.5 py-0.5 text-[11.5px] text-[var(--ink)] focus:outline-none"
+                                    />
+                                  ) : (
+                                    <button
+                                      key={idx}
+                                      type="button"
+                                      onClick={() => setEditingWordIdx(idx)}
+                                      title={`${w.start.toFixed(2)}s – ${w.end.toFixed(2)}s (click to edit)`}
+                                      className={cn(
+                                        'rounded px-1.5 py-0.5 text-[11.5px] transition-colors cursor-pointer',
+                                        !String(w.word || '').trim()
+                                          ? 'line-through bg-red-500/15 text-red-400'
+                                          : 'bg-[var(--surface)] text-[var(--ink)] hover:bg-sky-500/20 hover:text-sky-200 border border-transparent hover:border-sky-400/40'
+                                      )}
+                                    >
+                                      {String(w.word || '').trim() || '[deleted]'}
+                                    </button>
+                                  )
+                                )}
+                              </div>
+
+                              <div className="flex flex-wrap items-center justify-end gap-2">
+                                <button
+                                  type="button"
+                                  onClick={() => setEditingCaptions(false)}
+                                  className="rounded-[6px] border border-[var(--border-strong)] px-2.5 py-1 text-[11.5px] text-[var(--ink-secondary)] hover:text-[var(--ink)] cursor-pointer"
+                                >
+                                  Cancel
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={savingCaptions}
+                                  onClick={() => saveCaptionWords(false)}
+                                  className="rounded-[6px] border border-[var(--border-strong)] bg-[var(--surface)] px-2.5 py-1 text-[11.5px] hover:text-[var(--ink)] disabled:opacity-45 cursor-pointer"
+                                >
+                                  Save Words Only
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={savingCaptions || selectedJob.status === 'rendering'}
+                                  onClick={() => saveCaptionWords(true)}
+                                  className="flex items-center gap-1.5 rounded-[6px] bg-sky-500 px-3 py-1 text-[11.5px] font-medium text-white hover:bg-sky-400 disabled:opacity-45 cursor-pointer"
+                                >
+                                  {savingCaptions ? <Loader2 className="h-3 w-3 animate-spin" /> : <Sparkles className="h-3 w-3" />}
+                                  <span>Save &amp; Fast Re-Burn Captions (~12s)</span>
+                                </button>
+                              </div>
+                            </div>
+                          ) : showRedlineDiff && (selectedJob.spec?.redline?.tokens || []).length > 0 ? (
                             <p className="max-h-28 overflow-y-auto rounded-[7px] bg-[var(--surface-subtle)] p-2.5 text-[11.5px] leading-relaxed">
                               {selectedJob.spec.redline.tokens.map((tk, idx) =>
                                 tk.kept ? (
@@ -1961,7 +2361,11 @@ export function ShortsStudioView({
                               )}
                             </p>
                           ) : (selectedJob.spec?.words || []).length > 0 ? (
-                            <p className="max-h-24 overflow-y-auto rounded-[7px] bg-[var(--surface-subtle)] p-2.5 text-[11.5px] leading-relaxed text-[var(--ink-secondary)]">
+                            <p
+                              onClick={openCaptionEditor}
+                              title="Live burned captions — click anywhere to edit typos"
+                              className="max-h-32 overflow-y-auto rounded-[7px] bg-[var(--surface-subtle)] p-2.5 text-[11.5px] leading-relaxed text-[var(--ink-secondary)] border border-transparent hover:border-sky-400/35 cursor-pointer"
+                            >
                               {(selectedJob.spec?.words || []).map((w) => w.word).join(' ')}
                             </p>
                           ) : null}

@@ -4336,6 +4336,19 @@
         </div>
         <div class="hint" style="margin-top:-6px;">Race Claude, Gemini / Neon, and ChatGPT simultaneously on your channel analytics in <b>Title Lab</b> and <b>Producer Step 4</b>. Click <b>Save Settings</b> after pasting keys, then <b>Test All 3 LLMs</b> to verify.</div>
       </div>
+      <div style="margin-top:14px;padding-top:14px;border-top:1px solid var(--border);">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px;flex-wrap:wrap;">
+          <div style="font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:0.06em;color:#34d399;">Storage, Render Caches &amp; 7-Day SQLite Backups</div>
+          <div style="display:flex;gap:6px;flex-wrap:wrap;">
+            <button type="button" class="btn-ghost btn-sm" onclick="settingsRefreshStorage()" style="padding:4px 9px;font-size:11px;">Refresh</button>
+            <button type="button" class="btn-ghost btn-sm" onclick="settingsBackupDbNow()" style="padding:4px 9px;font-size:11px;border-color:rgba(52,211,153,0.4);color:#34d399;">Backup DB Now</button>
+            <button type="button" class="btn-ghost btn-sm" onclick="settingsCleanTempCaches()" style="padding:4px 9px;font-size:11px;border-color:rgba(245,158,11,0.4);color:#fbbf24;">Clean Temp Caches</button>
+          </div>
+        </div>
+        <div id="settingsStorageBox" style="font-size:11.5px;color:var(--text-dim);background:rgba(0,0,0,0.22);border:1px solid var(--border);border-radius:8px;padding:9px 11px;line-height:1.5;">
+          Click <b>Refresh</b> to inspect disk usage &amp; backups.
+        </div>
+      </div>
       <div class="modal-actions">
         <button class="btn-ghost btn-sm settings-cancel-btn" onclick="closeSettings()">Cancel</button>
         <button class="btn-primary btn-sm" onclick="saveSettings()">Save Settings</button>
@@ -6477,9 +6490,44 @@ async function settingsSaveTiersOnly() {
   }
 }
 
+async function settingsRefreshStorage() {
+  const box = $('settingsStorageBox');
+  if (!box) return;
+  box.innerHTML = 'Scanning disk usage &amp; SQLite backups…';
+  try {
+    const d = await api('GET', '/api/system/storage');
+    if (!d || d.error) { box.textContent = d?.error || 'Could not load storage stats'; return; }
+    const rows = (d.buckets || []).map(b =>
+      `<div style="display:flex;justify-content:space-between;gap:8px;"><span>${esc(b.label)}${b.cleanable ? ' <span style="color:#fbbf24;font-size:10px;">(temp)</span>' : ''}</span><span style="font-family:var(--mono);color:var(--text);">${b.size_mb} MB <span style="color:var(--text-dim);">(${b.files} files)</span></span></div>`
+    ).join('');
+    const bk = d.backups || [];
+    const bkLine = bk.length
+      ? `Latest DB backup: <b style="color:#34d399;">${esc(bk[0].filename)}</b> (${bk[0].size_mb} MB · ${bk.length} rolling daily snapshot${bk.length === 1 ? '' : 's'})`
+      : 'No SQLite backup yet — click <b>Backup DB Now</b> (also runs automatically daily on launch).';
+    box.innerHTML = `${rows}<div style="margin-top:6px;padding-top:6px;border-top:1px solid var(--border);display:flex;justify-content:space-between;flex-wrap:wrap;gap:6px;"><span>Total: <b>${d.total_mb} MB</b> · Cleanable temp: <b style="color:#fbbf24;">${d.cleanable_mb} MB</b></span><span>${bkLine}</span></div>`;
+  } catch (e) {
+    box.textContent = 'Could not load storage info';
+  }
+}
+
+async function settingsBackupDbNow() {
+  const d = await api('POST', '/api/system/db-backup', {});
+  if (d?.error) toast(d.error);
+  else toast(d.message || 'SQLite backup saved!');
+  settingsRefreshStorage();
+}
+
+async function settingsCleanTempCaches() {
+  const d = await api('POST', '/api/system/storage/clean', {});
+  if (d?.error) toast(d.error);
+  else toast(d.message || 'Temp caches cleaned!');
+  settingsRefreshStorage();
+}
+
 async function openSettings() {
   try {
     const config = await api('GET', '/api/config');
+    settingsRefreshStorage();
     settingsContentTiers = _cloneTiers(config.content_tiers || []);
     settingsDefaultTiers = _cloneTiers(config.default_content_tiers || config.content_tiers || []);
     renderSettingsTiers();
@@ -8767,6 +8815,24 @@ let pvMotionAddMode = '';
 let pvMotionEditingQuoteId = '';
 let pvMotionPasteTargetId = '';
 
+function pvMotionEditInBuilder(cueId) {
+  if (!rcCurrentJob || !rcCurrentJob.motion) return;
+  const cue = (rcCurrentJob.motion.cues || []).find(c => c.id === cueId);
+  if (!cue) return;
+  try {
+    if (window.parent && window.parent !== window) {
+      window.parent.postMessage({
+        action: 'editMotionCueInBuilder',
+        jobId: rcCurrentJobId,
+        videoFilename: rcCurrentJob.video_filename || rcCurrentJobId,
+        cue,
+      }, '*');
+      return;
+    }
+  } catch (e) {}
+  toast('Open Motion Studio -> Create Custom to customize this cue');
+}
+
 function pvToggleOptSlotExpand(slotId) {
   if (!slotId) return;
   if (pvMotionExpandedSlotIds.has(slotId)) pvMotionExpandedSlotIds.delete(slotId);
@@ -9692,6 +9758,7 @@ function pvRenderStep3Motion() {
                     ${st === 'error' && !rs.running ? `<button class="btn-ghost btn-sm" onclick="pvMotionStartRender('${c.id}')" title="Retry rendering just this graphic" style="flex:0 0 auto;padding:3px 8px;font-size:10.5px;border-color:rgba(244,91,105,0.45);color:#F45B69;">Retry</button>` : ''}
                     ${hasPrev ? `<a href="${rowPngDl}" download class="btn-ghost btn-sm" title="Download 1920x1080 PNG slide" style="flex:0 0 auto;padding:3px 7px;font-size:10.5px;text-decoration:none;border-color:rgba(227,173,91,0.4);color:#F3CC7E;">&#11015; PNG</a>` : ''}
                     ${hasPrev ? `<button class="btn-ghost btn-sm" onclick="pvMotionPreviewCueId='${c.id}';pvRenderStage();" title="Play animated clip" style="flex:0 0 auto;padding:3px 8px;font-size:11px;">&#9654;</button>` : ''}
+                    ${!rs.running ? `<button class="btn-ghost btn-sm" onclick="pvMotionEditInBuilder('${c.id}')" title="Customize ticker, headline, stats or chart in Motion Studio Custom Builder & re-render just this cue" style="flex:0 0 auto;padding:3px 8px;font-size:10.5px;border-color:rgba(56,189,248,0.45);color:#7dd3fc;">Edit</button>` : ''}
                     <button class="btn-ghost btn-sm" onclick="pvMotionDeleteCue('${c.id}')" title="Remove cue" style="flex:0 0 auto;padding:3px 7px;font-size:11px;color:var(--text-dim);">&times;</button>
                   </div>
                 </div>`;

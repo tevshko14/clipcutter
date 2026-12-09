@@ -1955,3 +1955,368 @@ def start_render_short_job(short_id: str, also_export_fcpxml: bool = True) -> Di
 
     threading.Thread(target=_run, daemon=True).start()
     return {"ok": True, "job": get_short_job(short_id)}
+
+
+def update_short_words(
+    short_id: str,
+    words: List[Dict[str, Any]],
+    *,
+    also_rerender: bool = False,
+) -> Dict[str, Any]:
+    """Save inline caption/transcript word edits while preserving exact 20ms WhisperX timestamps.
+
+    Because stitched source video, RVM alpha matting, and all Remotion motion beats remain 100% cached,
+    re-rendering after a caption edit ONLY re-burns the compact 1080x300 Caption Strip (~10-15s)!
+    """
+    job = get_short_job(short_id)
+    if not job:
+        raise FileNotFoundError(f"Short job not found: {short_id}")
+
+    cleaned: List[Dict[str, Any]] = []
+    for w in (words or []):
+        if not isinstance(w, dict):
+            continue
+        txt = str(w.get("word") or "").strip()
+        if not txt:
+            continue
+        s = max(0.0, float(w.get("start") or 0.0))
+        e = max(s + 0.04, float(w.get("end") or (s + 0.2)))
+        cleaned.append({"word": txt, "start": round(s, 3), "end": round(e, 3)})
+
+    spec = dict(job.get("spec") or {})
+    spec["words"] = cleaned
+
+    # Immediately refresh synced .srt file if one already exists on disk
+    srt_path = (job.get("srt_path") or "").strip()
+    if srt_path and cleaned:
+        try:
+            export_short_srt(cleaned, Path(srt_path))
+        except Exception:
+            pass
+
+    updated = update_short_job(short_id, spec=spec)
+    if also_rerender and updated:
+        start_render_short_job(short_id, also_export_fcpxml=True)
+        updated = get_short_job(short_id)
+    return {"ok": True, "words_count": len(cleaned), "rerender_started": bool(also_rerender), "job": updated}
+
+
+def adjust_short_bounds(
+    short_id: str,
+    *,
+    delta_start_sec: float = 0.0,
+    delta_end_sec: float = 0.0,
+    extend_to_sentence_end: bool = False,
+) -> Dict[str, Any]:
+    """Extend or trim the opening/closing edge of a Short WITHOUT regenerating beats or re-mining!
+
+    - Preserves 100% of directed visual beats, thesis, layout, banner, and cover.
+    - Remaps WhisperX caption words from the parent Rough Cut / clip to cover the added tail/head,
+      while preserving any manual caption edits Tevis already made to earlier words.
+    - When `extend_to_sentence_end=True`, snaps the end cleanly to the next sentence boundary (. ? !)
+      plus a crisp 0.28s breath so cut-off last sentences finish naturally.
+    """
+    import cc_shorts_director as sdir
+    import cc_short_video as sv
+
+    job = get_short_job(short_id)
+    if not job:
+        raise FileNotFoundError(f"Short job not found: {short_id}")
+
+    spec = dict(job.get("spec") or {})
+    segs = [
+        {"start": float(s.get("start", 0.0)), "end": float(s.get("end", 0.0)), **({k: v for k, v in s.items() if k not in ("start", "end")})}
+        for s in (spec.get("segments") or [])
+        if float(s.get("end", 0.0)) > float(s.get("start", 0.0))
+    ]
+    if not segs:
+        cur_d = float(spec.get("duration_est_sec") or 30.0)
+        segs = [{"start": 0.0, "end": cur_d, "role": "story"}]
+
+    old_dur = round(sum(max(0.0, s["end"] - s["start"]) for s in segs), 2)
+    old_start = segs[0]["start"]
+    old_end = segs[-1]["end"]
+
+    # Determine source video max duration safely
+    src_dur = 0.0
+    src_v = str(spec.get("source_video") or "").strip()
+    if src_v and os.path.isfile(src_v):
+        try:
+            src_dur = float(sv._probe_media(src_v).get("duration") or 0.0)
+        except Exception:
+            src_dur = 0.0
+
+    # Load full parent WhisperX words for automatic caption extension & sentence-end snapping
+    source_words, _ = sdir._load_source_words_and_kept_spans(job)
+    if source_words:
+        max_w_end = max(float(w.get("end") or 0.0) for w in source_words)
+        if src_dur <= 0.0:
+            src_dur = max_w_end + 1.0
+
+    new_start = old_start
+    new_end = old_end
+    snapped_note = ""
+
+    if extend_to_sentence_end:
+        # Case A: Look for completion of a cut-off sentence right after old_end (within 14s, no outtake gap)
+        found_end = None
+        next_kept_seg = None
+        if source_words:
+            trailing = [
+                w for w in source_words
+                if float(w.get("end") or 0.0) >= old_end - 0.12
+                and float(w.get("start") or 0.0) <= old_end + 14.0
+            ]
+            # Only treat as continuous tail if the first trailing word begins within 2.5s of old_end
+            if trailing and float(trailing[0].get("start") or 0.0) <= old_end + 2.5:
+                for w in trailing:
+                    wt = str(w.get("word") or "").strip()
+                    we = float(w.get("end") or 0.0)
+                    if we > old_end + 0.08 and wt.endswith((".", "?", "!")):
+                        found_end = we + 0.28
+                        break
+                if found_end is None:
+                    near_end = [float(w.get("end") or 0.0) for w in trailing if float(w.get("end") or 0.0) <= old_end + 4.5]
+                    if near_end:
+                        found_end = max(near_end) + 0.28
+            else:
+                # Case B (Rough Cut): old_end landed right before a cut-outtake gap!
+                # Jump cleanly over the cut outtakes and append the NEXT kept sentence from the Rough Cut!
+                after_gap = [w for w in source_words if float(w.get("start") or 0.0) > old_end + 0.15]
+                if after_gap:
+                    s_next = max(0.0, float(after_gap[0].get("start") or 0.0) - 0.08)
+                    e_next = float(after_gap[0].get("end") or (s_next + 1.0))
+                    for w in after_gap[:40]:
+                        ws_t = float(w.get("start") or 0.0)
+                        we_t = float(w.get("end") or 0.0)
+                        if ws_t > s_next + 12.0:
+                            break
+                        e_next = we_t
+                        if str(w.get("word") or "").strip().endswith((".", "?", "!")) and (e_next - s_next) >= 0.8:
+                            break
+                    next_kept_seg = {"start": round(s_next, 2), "end": round(e_next + 0.25, 2), "role": "story"}
+
+        if next_kept_seg is not None:
+            segs.append(next_kept_seg)
+            new_end = next_kept_seg["end"]
+            snapped_note = f"Added next kept sentence (+{round(next_kept_seg['end'] - next_kept_seg['start'], 1)}s)"
+        elif found_end is not None and found_end > old_end + 0.15:
+            new_end = round(found_end, 2)
+            snapped_note = f"Extended +{round(new_end - old_end, 2)}s to finish last sentence"
+        else:
+            new_end = round(old_end + 2.0, 2)
+            snapped_note = "Extended end +2.0s"
+    else:
+        if delta_start_sec:
+            new_start = round(max(0.0, old_start + float(delta_start_sec)), 2)
+        if delta_end_sec:
+            new_end = round(old_end + float(delta_end_sec), 2)
+
+    # Clamp safely so first/last segments stay valid
+    if len(segs) == 1:
+        if new_start >= new_end - 0.8:
+            new_start = max(0.0, round(new_end - 0.8, 2))
+    else:
+        if new_start >= segs[0]["end"] - 0.4:
+            new_start = max(0.0, round(segs[0]["end"] - 0.4, 2))
+        if new_end <= segs[-1]["start"] + 0.4:
+            new_end = round(segs[-1]["start"] + 0.4, 2)
+
+    if src_dur > 0.5:
+        new_end = min(round(src_dur, 2), new_end)
+
+    actual_delta_start = round(new_start - old_start, 3)
+    segs[0]["start"] = round(new_start, 2)
+    segs[-1]["end"] = round(new_end, 2)
+    new_dur = round(sum(max(0.0, s["end"] - s["start"]) for s in segs), 2)
+
+    # Preserve any manual caption word edits Tevis already made before remapping!
+    prev_words = list(spec.get("words") or [])
+    if source_words:
+        remapped = remap_words_for_segments(source_words, segs)
+        if prev_words and remapped:
+            # Shift previous word times by -actual_delta_start to align with new timeline coordinates
+            prev_by_t = [(round(float(w.get("start", 0.0)) - actual_delta_start, 2), str(w.get("word") or "")) for w in prev_words]
+            for rw in remapped:
+                rt = float(rw["start"])
+                for pt, ptxt in prev_by_t:
+                    if abs(rt - pt) <= 0.08 and ptxt.strip():
+                        rw["word"] = ptxt
+                        break
+        new_words = remapped if remapped else prev_words
+    else:
+        # If no source transcript, shift existing words cleanly if start moved
+        new_words = []
+        for w in prev_words:
+            ns = round(float(w.get("start", 0.0)) - actual_delta_start, 3)
+            ne = round(float(w.get("end", 0.0)) - actual_delta_start, 3)
+            if ne > 0.0 and ns < new_dur:
+                new_words.append({"word": w["word"], "start": max(0.0, ns), "end": min(new_dur, ne)})
+
+    added_words = max(0, len(new_words) - len(prev_words))
+
+    # Keep ALL directed visual beats intact! Just shift if start moved & extend/clamp final beat to new_dur.
+    beats = [dict(b) for b in (spec.get("beats") or [])]
+    if beats:
+        if abs(actual_delta_start) > 0.01:
+            for idx_b, b in enumerate(beats):
+                if idx_b == 0:
+                    b["start"] = 0.0
+                    b["end"] = round(max(1.5, float(b.get("end", 4.0)) - actual_delta_start), 2)
+                else:
+                    b["start"] = round(max(0.0, float(b.get("start", 0.0)) - actual_delta_start), 2)
+                    b["end"] = round(max(b["start"] + 1.0, float(b.get("end", b["start"] + 3.0)) - actual_delta_start), 2)
+        # Keep motion beats extending cleanly to new_dur (preserve video inserts separately)
+        motion_beats = [b for b in beats if str(b.get("kind") or "motion").lower() != "video"]
+        if motion_beats:
+            motion_beats[-1]["end"] = round(max(float(motion_beats[-1].get("start", 0.0)) + 1.0, new_dur), 2)
+
+    spec["segments"] = segs
+    spec["words"] = new_words
+    spec["duration_est_sec"] = new_dur
+    spec["beats"] = beats
+    # Keep tightening state consistent if active
+    if isinstance(spec.get("tightening"), dict) and spec["tightening"].get("enabled"):
+        spec["tightening"]["tight_segments"] = segs
+        spec["tightening"]["tight_dur_sec"] = new_dur
+
+    updated = update_short_job(short_id, spec=spec)
+    tail_preview = " ".join(w["word"] for w in new_words[-10:]) if new_words else ""
+    if abs(new_dur - old_dur) < 0.05 and delta_end_sec > 0:
+        msg = f"Already at end of source video ({src_dur:.1f}s) — cannot extend further"
+    elif added_words > 0:
+        msg = f"{snapped_note or f'Updated ({old_dur:.1f}s -> {new_dur:.1f}s)'} · +{added_words} words added!"
+    elif delta_end_sec > 0:
+        msg = f"Extended +{round(new_dur - old_dur, 1)}s (no spoken words in that silence — try 'Finish / Next Sentence' to pull the next kept line)"
+    else:
+        msg = snapped_note or f"Updated clip bounds ({old_dur:.1f}s -> {new_dur:.1f}s)"
+    return {
+        "ok": True,
+        "old_dur_sec": old_dur,
+        "new_dur_sec": new_dur,
+        "added_words": added_words,
+        "start_sec": segs[0]["start"],
+        "end_sec": segs[-1]["end"],
+        "tail_preview": tail_preview,
+        "message": msg,
+        "job": updated,
+    }
+
+
+def import_edited_short_video(
+    video_path: str | Path,
+    *,
+    project_id: str = "",
+    ticker: str = "",
+    title: str = "",
+    layout: str = "presenter_cutout",
+    auto_direct: bool = True,
+    auto_render: bool = True,
+    use_llm: bool = True,
+) -> Dict[str, Any]:
+    """Import an ALREADY-EDITED DaVinci Resolve Short MP4, preserving 100% of the user's exact cuts.
+
+    Unlike `mine_shorts_from_video_file` (which carves 3 Shorts out of a 15-minute video), this keeps
+    the ENTIRE clip `[0.0, duration]` untouched (`tighten_script=False`), runs WhisperX 20ms word alignment,
+    runs the AI Visual Director to attach word-synced 9:16 motion graphics, and queues the 9:16 render.
+    """
+    import cc_short_video as sv
+    import cc_shorts_director as sdir
+
+    vp = Path(video_path).expanduser().resolve()
+    if not vp.is_file():
+        raise FileNotFoundError(f"Edited Short MP4 not found: {vp}")
+
+    info = sv._probe_media(vp)
+    dur = round(float(info.get("duration") or 0.0), 2)
+    if dur < 1.5:
+        raise ValueError("Video duration is too short (<1.5s) to import as a Short.")
+
+    # Transcribe + 20ms WhisperX word alignment (serialized safely with MLX/Numba lock)
+    words: List[Dict[str, Any]] = []
+    cache_sig = hashlib.md5(f"{vp}|{vp.stat().st_size}|{int(vp.stat().st_mtime)}".encode()).hexdigest()[:12]
+    align_dir = SHORTS_CACHE_DIR / f"edited_align_{cache_sig}"
+    align_dir.mkdir(parents=True, exist_ok=True)
+    cached_json = align_dir / "aligned_words.json"
+    if cached_json.is_file():
+        try:
+            words = json.loads(cached_json.read_text(encoding="utf-8")).get("words") or []
+        except Exception:
+            words = []
+
+    if not words:
+        with _TRANSCRIBE_EXEC_LOCK:
+            words, _ = sv._align_words_for_clip(vp, align_dir)
+        if words:
+            try:
+                cached_json.write_text(json.dumps({"words": words}), encoding="utf-8")
+            except Exception:
+                pass
+
+    clean_title = (title or vp.stem.replace("_", " ").replace("-", " ").strip()).strip()[:90]
+    clean_ticker = re.sub(r"[^A-Za-z0-9.\-]", "", (ticker or "").strip().upper().lstrip("$"))
+    use_layout = layout if layout in sv.VALID_SHORT_LAYOUTS else "presenter_cutout"
+
+    segs = [{"start": 0.0, "end": dur, "role": "story"}]
+    spec = {
+        "source_video": str(vp),
+        "segments": segs,
+        "original_segments": segs,
+        "tightened_mode": False,
+        "keep_full_cut": True,
+        "words": words,
+        "duration_est_sec": dur,
+        "layout": use_layout,
+        "matting_mode": "rvm",
+        "caption_style": "gold_box",
+        "clean_voice": False,
+        "banner": {
+            "ticker": clean_ticker,
+            "kicker": "KEY BREAKDOWN",
+            "headline": clean_title.upper()[:42],
+            "badge": "",
+            "sentiment": "gold",
+            "enterSec": 0.0,
+            "exitSec": min(3.5, dur),
+        },
+        "beats": [],
+    }
+
+    job = create_short_job(
+        source_kind="edited_short",
+        source_id=cache_sig,
+        project_id=project_id,
+        title=clean_title,
+        ticker=clean_ticker,
+        layout=use_layout,
+        matting_mode="rvm",
+        spec=spec,
+    )
+    sid = job["id"]
+
+    if auto_direct:
+        try:
+            sdir.direct_short_job(
+                sid,
+                use_llm=use_llm,
+                auto_apply_layout=True,
+                tighten_script=False,  # CRITICAL: preserve 100% of Tevis's Resolve jump cuts!
+            )
+            job = get_short_job(sid) or job
+        except Exception as e:
+            log.warning("Auto-direct on imported edited Short %s skipped: %s", sid, e)
+
+    if auto_render:
+        try:
+            start_render_short_job(sid, also_export_fcpxml=True)
+            job = get_short_job(sid) or job
+        except Exception as e:
+            log.warning("Auto-render on imported edited Short %s skipped: %s", sid, e)
+
+    return {
+        "ok": True,
+        "job": job,
+        "duration_sec": dur,
+        "words_count": len(words),
+        "message": f"Imported edited Short ({dur:.1f}s, {len(words)} words) — kept 100% of your Resolve cut!",
+    }

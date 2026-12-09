@@ -208,12 +208,33 @@ function LazyThumbnailCard({
   )
 }
 
-export function MotionStudioView() {
+export function MotionStudioView({
+  pendingCueEdit = null,
+  onClearPendingCueEdit = null,
+  onReturnToRoughCut = null,
+}) {
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
   const [mode, setMode] = useState('gallery') // 'gallery' | 'builder' | 'style'
   const [builderInitTpl, setBuilderInitTpl] = useState('stock_price_trace')
   const [builderInitProps, setBuilderInitProps] = useState(null)
+  const [editingCueTarget, setEditingCueTarget] = useState(null)
+
+  useEffect(() => {
+    if (pendingCueEdit?.cue) {
+      setBuilderInitTpl(pendingCueEdit.cue.template || 'stock_price_trace')
+      setBuilderInitProps(pendingCueEdit.cue.props || {})
+      setEditingCueTarget({
+        jobId: pendingCueEdit.jobId,
+        videoFilename: pendingCueEdit.videoFilename,
+        cueId: pendingCueEdit.cue.id,
+        label: pendingCueEdit.cue.label,
+        durationSec: Number(pendingCueEdit.cue.duration_sec || 6.5),
+        startSec: Number(pendingCueEdit.cue.start_sec || 0),
+      })
+      setMode('builder')
+    }
+  }, [pendingCueEdit?.ts])
 
   // Backend-hydrated Motion Studio state
   const [categories, setCategories] = useState([])
@@ -791,6 +812,12 @@ export function MotionStudioView() {
           presets={presets}
           initialTemplateId={builderInitTpl}
           initialProps={builderInitProps}
+          editingCueTarget={editingCueTarget}
+          onClearEditingCue={() => {
+            setEditingCueTarget(null)
+            if (onClearPendingCueEdit) onClearPendingCueEdit()
+          }}
+          onReturnToRoughCut={onReturnToRoughCut}
         />
       )}
 
