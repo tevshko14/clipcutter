@@ -4193,13 +4193,60 @@ def api_motion_attach_media(job_id):
     uploads_dir.mkdir(parents=True, exist_ok=True)
     saved_path: Optional[Path] = None
 
+    def _save_or_convert_image(src_bytes, src_file, orig_name):
+        ext = Path(orig_name or "chart.png").suffix.lower()
+        if ext in (".png", ".jpg", ".jpeg", ".webp"):
+            out = uploads_dir / f"visual_{uuid.uuid4().hex[:8]}{ext}"
+            if src_file is not None:
+                shutil.copy2(src_file, out)
+            else:
+                out.write_bytes(src_bytes or b"")
+            return out
+        # Convert HEIC / TIFF / BMP / GIF screenshots to crisp PNG automatically
+        out = uploads_dir / f"visual_{uuid.uuid4().hex[:8]}.png"
+        tmp_in = src_file
+        cleanup_tmp = False
+        if tmp_in is None:
+            tmp_in = uploads_dir / f"_tmp_{uuid.uuid4().hex[:8]}{ext or '.img'}"
+            tmp_in.write_bytes(src_bytes or b"")
+            cleanup_tmp = True
+        try:
+            res = subprocess.run(
+                ["sips", "-s", "format", "png", str(tmp_in), "--out", str(out)],
+                capture_output=True,
+                timeout=15,
+            )
+            if res.returncode == 0 and out.is_file() and out.stat().st_size > 64:
+                return out
+        except Exception:
+            pass
+        try:
+            from PIL import Image as _PILImage
+            with _PILImage.open(tmp_in) as im:
+                im.convert("RGBA").save(out, format="PNG")
+            if out.is_file() and out.stat().st_size > 64:
+                return out
+        except Exception:
+            pass
+        finally:
+            if cleanup_tmp and tmp_in and tmp_in.exists():
+                try:
+                    tmp_in.unlink()
+                except Exception:
+                    pass
+        # Final fallback: keep bytes as .png
+        if src_file is not None:
+            shutil.copy2(src_file, out)
+        else:
+            out.write_bytes(src_bytes or b"")
+        return out
+
     if is_multipart and "file" in request.files:
         fobj = request.files["file"]
-        ext = Path(fobj.filename or "chart.png").suffix.lower()
-        if ext not in (".png", ".jpg", ".jpeg", ".webp"):
-            ext = ".png"
-        saved_path = uploads_dir / f"fiscal_{uuid.uuid4().hex[:8]}{ext}"
-        fobj.save(str(saved_path))
+        raw_bytes = fobj.read()
+        if len(raw_bytes) < 64:
+            return jsonify({"error": "Uploaded image is empty"}), 400
+        saved_path = _save_or_convert_image(raw_bytes, None, fobj.filename or "visual.png")
     else:
         img_b64 = str(form.get("image_b64") or "").strip()
         img_path = str(form.get("image_path") or "").strip()
@@ -4218,15 +4265,12 @@ def api_motion_attach_media(job_id):
                 return jsonify({"error": "Invalid clipboard image data"}), 400
             if len(raw_bytes) < 64:
                 return jsonify({"error": "Clipboard image is empty"}), 400
-            saved_path = uploads_dir / f"fiscal_{uuid.uuid4().hex[:8]}{ext}"
-            saved_path.write_bytes(raw_bytes)
+            saved_path = _save_or_convert_image(raw_bytes, None, f"clipboard{ext}")
         elif img_path:
             src_p = Path(img_path).expanduser().resolve()
             if not src_p.is_file():
                 return jsonify({"error": f"Image file not found: {img_path}"}), 400
-            ext = src_p.suffix.lower() if src_p.suffix.lower() in (".png", ".jpg", ".jpeg", ".webp") else ".png"
-            saved_path = uploads_dir / f"fiscal_{uuid.uuid4().hex[:8]}{ext}"
-            shutil.copy2(src_p, saved_path)
+            saved_path = _save_or_convert_image(None, src_p, src_p.name)
 
     if not saved_path or not saved_path.is_file():
         return jsonify({"error": "Please drop, paste (⌘V), or choose a chart screenshot image"}), 400
@@ -5387,6 +5431,25 @@ def api_roughcut_pick_title_card():
         return jsonify({"error": "No window available"}), 500
     except Exception as e:
         return jsonify({"error": str(e)[:200]}), 500
+
+
+@app.route("/api/roughcut/pick-image", methods=["POST"])
+def api_roughcut_pick_image():
+    """Open native macOS Finder dialog to pick an optional visual / chart / quote screenshot image."""
+    try:
+        windows = webview.windows
+        if windows:
+            result = windows[0].create_file_dialog(
+                webview.OPEN_DIALOG,
+                file_types=("Images (*.png;*.jpg;*.jpeg;*.webp;*.heic;*.gif)",),
+            )
+            if result and len(result) > 0:
+                return jsonify({"path": result[0]})
+            return jsonify({"path": None, "cancelled": True})
+        # Running in a standard browser tab (no pywebview window): tell frontend to fall back to <input type="file">
+        return jsonify({"path": None, "fallback": True})
+    except Exception as e:
+        return jsonify({"error": str(e)[:200], "fallback": True}), 200
 
 
 @app.route("/api/roughcut/jobs/<job_id>/asset")

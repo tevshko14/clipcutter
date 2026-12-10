@@ -258,7 +258,14 @@ export default function App() {
         }
 
         if (LEGACY_VIEWS.has(view)) {
-          sendLegacy({ action: 'nativeDrop', items, clientX, clientY })
+          let localX = clientX
+          let localY = clientY
+          const rect = legacyRef.current?.getBoundingClientRect?.()
+          if (rect && typeof clientX === 'number' && clientX >= 0) {
+            localX = clientX - rect.left
+            localY = clientY - rect.top
+          }
+          sendLegacy({ action: 'nativeDrop', items, clientX: localX, clientY: localY })
         }
       })()
       return true
