@@ -153,6 +153,8 @@ class TestP0Fixes(unittest.TestCase):
         )
         self.assertEqual(cap3, "Filing Headlines")
         self.assertEqual(mot._infer_source_pill("09_Filing_Headlines.png", "SEC filing"), "FILING EXHIBIT")
+        # Never hardcode Fiscal.ai on chart/exhibit wrappers — blank lets channel branding show cleanly
+        self.assertEqual(mot._infer_source_pill("05_Fiscal_Chart.png", "Fiscal.ai revenue chart"), "")
 
         # Generic screenshot filename should cleanly use non-editor note, word-boundary truncated
         cap4 = mot._clean_exhibit_caption(

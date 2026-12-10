@@ -59,6 +59,13 @@ export function KanbanBoard({
   const [tagFilter, setTagFilter] = useState('')
   const [kalshiOnly, setKalshiOnly] = useState(false)
   const [showClosed, setShowClosed] = useState(false)
+  const [confirmDeleteId, setConfirmDeleteId] = useState('')
+
+  React.useEffect(() => {
+    if (!confirmDeleteId) return
+    const t = setTimeout(() => setConfirmDeleteId(''), 4000)
+    return () => clearTimeout(t)
+  }, [confirmDeleteId])
 
   // WKWebView-safe pointer drag-and-drop between Kanban columns
   const [dragState, setDragState] = useState(null) // { proj, x, y }
@@ -84,7 +91,7 @@ export function KanbanBoard({
       if (tagFilter && !(p.tags || []).includes(tagFilter)) return false
       if (kalshiOnly && !p.kalshi_ad) return false
       if (q) {
-        const hay = `${p.ticker || ''} ${p.title || ''} ${(p.tags || []).join(' ')}`.toLowerCase()
+        const hay = `${p.ticker || ''} ${p.title || ''} ${p.pitch_text || ''} ${(p.tags || []).join(' ')}`.toLowerCase()
         if (!hay.includes(q)) return false
       }
       return true
@@ -185,19 +192,41 @@ export function KanbanBoard({
               variant="compact"
               title="Move stage"
             />
-            <button
-              type="button"
-              onClick={(e) => { e.stopPropagation(); onDeleteProject?.(p.id) }}
-              title="Remove card"
-              className="opacity-0 group-hover:opacity-100 h-5 w-5 inline-flex items-center justify-center rounded hover:bg-[var(--surface-hover)] text-[var(--ink-muted)] hover:text-rose-500 cursor-pointer transition-opacity"
-            >
-              <Trash2 className="h-3 w-3" />
-            </button>
+            {confirmDeleteId === p.id ? (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation()
+                  setConfirmDeleteId('')
+                  onDeleteProject?.(p.id, true)
+                }}
+                title="Click again to permanently delete card"
+                className="h-5 px-1.5 inline-flex items-center justify-center rounded bg-rose-600 text-white text-[10px] font-semibold hover:bg-rose-500 cursor-pointer shrink-0 transition-colors"
+              >
+                Delete?
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={(e) => { e.stopPropagation(); setConfirmDeleteId(p.id) }}
+                title="Delete card"
+                className="opacity-45 group-hover:opacity-100 h-5 w-5 inline-flex items-center justify-center rounded hover:bg-rose-500/15 text-[var(--ink-muted)] hover:text-rose-400 cursor-pointer transition-opacity"
+              >
+                <Trash2 className="h-3 w-3" />
+              </button>
+            )}
           </div>
         </div>
 
-        <div className="text-[12.5px] font-medium text-[var(--ink)] leading-snug line-clamp-2">
-          {p.title || p.ticker || 'Untitled Video'}
+        <div className="space-y-1">
+          <div className="text-[12.5px] font-medium text-[var(--ink)] leading-snug line-clamp-2">
+            {p.title || p.ticker || 'Untitled Video'}
+          </div>
+          {(p.pitch_text || '').trim() && (
+            <div className="text-[11px] text-[var(--ink-muted)] leading-snug line-clamp-2 break-words">
+              {p.pitch_text.trim()}
+            </div>
+          )}
         </div>
 
         {/* Pre-Prod Checklist Bar (Idea -> Ready to Record) OR Post-Record Pipeline Status */}

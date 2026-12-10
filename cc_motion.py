@@ -101,18 +101,15 @@ def _is_editor_note(note: str) -> bool:
 
 
 def _infer_source_pill(filename: str, note: str) -> str:
+    """Infer clean neutral pill for Phase 3 filings/reports, NEVER hardcoding third-party chart tools like Fiscal.ai."""
     blob = f"{filename} {note}".lower()
-    if "fiscal" in blob:
-        return "FISCAL.AI DATA"
-    if any(k in blob for k in ("10-k", "10-q", "10k", "10q", "sec", "filing", "earnings", "balance", "income", "cashflow")):
+    if any(k in blob for k in ("10-k", "10-q", "10k", "10q", "sec", "filing")):
         return "FILING EXHIBIT"
     if any(k in blob for k in ("transcript", "hearing", "testimony")):
         return "TRANSCRIPT EXHIBIT"
     if any(k in blob for k in ("wsj", "bloomberg", "reuters", "cnbc", "newswire", "tweet", "twitter", "reddit", "x.com", "news", "press", "headline")):
         return "MARKET REPORT"
-    if any(k in blob for k in ("chart", "graph", "tradingview", "finviz", "yahoo", "valuation", "multiple", "revenue", "margin")):
-        return "DATA EXHIBIT"
-    return "SOURCE EXHIBIT"
+    return ""
 
 
 def _clean_exhibit_caption(filename: str, note: str, cue_text: str) -> str:
@@ -937,8 +934,8 @@ VISUAL PACING & STRICT TRIGGER RULES:
 - NEVER force a specialty template (`earnings_scorecard`, `portfolio_allocation`, `valuation_ladder`, `waterfall_bridge`, `scenario_projector`, `geo_map_story`) unless those exact facts actually appear in the spoken transcript!
 
 OPTIONAL USER-SUPPLIED EXHIBIT & QUOTE OPPORTUNITIES (BONUS — OFF BY DEFAULT):
-- In addition to your active motion cues, flag 1-2 high-impact OPTIONAL moments in this segment where Tevis could drop a dark-mode **Fiscal.ai chart screenshot** (stock price/drawdown, EV/Sales, P/E multiple, revenue/margin/FCF chart) OR paste a verbatim **leadership earnings-call quote** to wrap inside our Royal Navy & Brushed Gold frame before exporting to DaVinci Resolve:
-  * Optional Fiscal.ai Chart slot: set `"optional_slot": "fiscal_chart"`, `"template": "media_showcase"`, `"suggestion": "Drop dark Fiscal.ai <exact chart type> chart here"`, and `"props": {{"sourcePill": "FISCAL.AI DATA", "ticker": "NBIS", "headline": "Short viewer headline", "subline": "1-line context"}}`
+- In addition to your active motion cues, flag 1-2 high-impact OPTIONAL moments in this segment where Tevis could drop a **chart, filing, or visual screenshot** (stock price/drawdown, EV/Sales, P/E multiple, revenue/margin/FCF chart, slide, or post) OR paste a verbatim **leadership earnings-call quote** to wrap inside our clean Royal Navy & Brushed Gold branded frame before exporting to DaVinci Resolve:
+  * Optional Visual / Chart slot: set `"optional_slot": "fiscal_chart"`, `"template": "media_showcase"`, `"suggestion": "Drop a <exact chart or visual type> screenshot here"`, and `"props": {{"sourcePill": "", "ticker": "NBIS", "headline": "", "subline": ""}}`
   * Optional Leadership Quote slot: set `"optional_slot": "exec_quote"`, `"template": "exec_quote_card"`, `"suggestion": "Paste exact CEO/CFO earnings-call quote here"`, and `"props": {{"kicker": "EARNINGS CALL QUOTE", "speaker": "Name or CEO", "role": "Title, Company", "source": "Earnings Call", "ticker": "NBIS", "quote": "", "highlightPhrase": ""}}`
 - Optional slots start disabled and never replace active cues unless Tevis attaches a chart/quote.
 
@@ -1179,10 +1176,13 @@ def normalize_and_enrich_cues(
 
         # Optional user-supplied exhibit/quote slots stay OFF by default and do not block active AI cues
         if opt_slot:
-            lbl = str(item.get("label") or props.get("headline") or props.get("source") or ("Fiscal.ai Chart Opportunity" if opt_slot == "fiscal_chart" else "Leadership Quote Opportunity"))[:72]
+            lbl = str(item.get("label") or props.get("headline") or props.get("source") or ("Visual / Chart Wrapper Opportunity" if opt_slot == "fiscal_chart" else "Leadership Quote Opportunity"))[:72]
             if opt_slot == "fiscal_chart":
-                props.setdefault("sourcePill", "FISCAL.AI DATA")
-                props.setdefault("headline", lbl)
+                if re.match(r"^fiscal\.?ai(?:\s+data)?$", str(props.get("sourcePill") or "").strip(), re.I):
+                    props["sourcePill"] = ""
+                else:
+                    props.setdefault("sourcePill", "")
+                props.setdefault("headline", "")
                 props.setdefault("subline", "")
                 props.setdefault("imagePath", "")
             else:
@@ -1197,12 +1197,12 @@ def normalize_and_enrich_cues(
                 "enabled": False,
                 "optional_slot": opt_slot,
                 "suggestion": str(item.get("suggestion") or (
-                    "Drop or paste a dark Fiscal.ai chart screenshot here to wrap in Royal Navy & Gold"
+                    "Drop or paste a chart, filing, or screenshot here to wrap in clean Royal Navy & Gold branding"
                     if opt_slot == "fiscal_chart"
                     else "Paste the exact CEO/CFO quote here to render as an animated Quote Card"
                 ))[:160],
                 "template": tpl,
-                "template_label": "Fiscal.ai Gold Wrapper (Optional)" if opt_slot == "fiscal_chart" else "Exec Quote Card (Optional)",
+                "template_label": "Visual / Chart Wrapper (Optional)" if opt_slot == "fiscal_chart" else "Exec Quote Card (Optional)",
                 "transparent": False,
                 "has_real_prices": False,
                 "label": lbl,
@@ -1359,10 +1359,10 @@ def normalize_and_enrich_cues(
 
 
 _FISCAL_OPP_PATTERNS = [
-    (re.compile(r"\b(drawdown|down \d+%|off its highs|all[- ]time high|pullback|sell[- ]?off)\b", re.I), "Drawdown & Price History", "Drop a dark Fiscal.ai price / drawdown chart here"),
-    (re.compile(r"\b(ev[ /]to[ /]sales|ev/sales|p/e|price to earnings|forward multiple|valuation multiple|cheap|expensive|trading at \d+x)\b", re.I), "Valuation Multiple Chart", "Drop a dark Fiscal.ai valuation multiple chart (P/E, EV/Sales, EV/EBITDA)"),
-    (re.compile(r"\b(revenue|top line|arr|annual recurring|sales growth|gross margin|operating margin|ebitda|free cash flow|fcf|capex|eps)\b", re.I), "Financials & Margin Chart", "Drop a dark Fiscal.ai revenue, margin, or cash-flow chart here"),
-    (re.compile(r"\b(balance sheet|cash position|debt|backlog|market cap|fiscal\.?ai|chart)\b", re.I), "Key Financial Exhibit", "Drop a dark Fiscal.ai fundamentals chart here"),
+    (re.compile(r"\b(drawdown|down \d+%|off its highs|all[- ]time high|pullback|sell[- ]?off)\b", re.I), "Drawdown & Price History", "Drop a price / drawdown chart or exhibit here"),
+    (re.compile(r"\b(ev[ /]to[ /]sales|ev/sales|p/e|price to earnings|forward multiple|valuation multiple|cheap|expensive|trading at \d+x)\b", re.I), "Valuation Multiple Chart", "Drop a valuation multiple chart (P/E, EV/Sales, EV/EBITDA) here"),
+    (re.compile(r"\b(revenue|top line|arr|annual recurring|sales growth|gross margin|operating margin|ebitda|free cash flow|fcf|capex|eps)\b", re.I), "Financials & Margin Chart", "Drop a revenue, margin, or cash-flow chart here"),
+    (re.compile(r"\b(balance sheet|cash position|debt|backlog|market cap|fiscal\.?ai|chart)\b", re.I), "Key Visual Exhibit", "Drop a supporting chart, filing, or screenshot here"),
 ]
 _QUOTE_OPP_RE = re.compile(
     r"\b(ceo|cfo|chief executive|chief financial|management said|on the earnings call|earnings call|fireside chat|conference call|founder|leadership|told investors|guidance call|transcript)\b",
@@ -1465,7 +1465,7 @@ def suggest_optional_wrapper_slots(
                         "spoken_quote": txt,
                         "spoken_context": full_context,
                         "template": "media_showcase",
-                        "template_label": "Fiscal.ai Gold Wrapper (Optional)",
+                        "template_label": "Visual / Chart Wrapper (Optional)",
                         "transparent": False,
                         "has_real_prices": False,
                         "label": lbl,
@@ -1473,10 +1473,10 @@ def suggest_optional_wrapper_slots(
                         "end_sec": round(s + dur, 2),
                         "duration_sec": round(dur, 2),
                         "props": {
-                            "sourcePill": "FISCAL.AI DATA",
+                            "sourcePill": "",
                             "ticker": primary_tk,
-                            "headline": lbl,
-                            "subline": snippet,
+                            "headline": "",
+                            "subline": "",
                             "imagePath": "",
                         },
                         "rendered_path": "",

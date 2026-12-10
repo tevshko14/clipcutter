@@ -1124,17 +1124,22 @@ export const MetricCompareTemplate: React.FC<{ props: Record<string, any> }> = (
   );
 };
 
-/* ── 11. MEDIA SHOWCASE (Elevated Glass Exhibit for Real Fiscal.ai Charts & Screenshots) ── */
+/* ── 11. MEDIA SHOWCASE (Clean Royal Navy & Gold Branded Wrapper for Any Chart, Filing, or Exhibit) ── */
 export const MediaShowcaseTemplate: React.FC<{ props: Record<string, any> }> = ({ props }) => {
   const BRAND = useMotionTheme();
   const spring = BRAND.spring;
   const frame = useCurrentFrame();
   const { fps, durationInFrames } = useVideoConfig();
 
-  const sourcePill = String(props.sourcePill || 'FISCAL.AI DATA');
+  const rawPill = String(props.sourcePill || '').trim();
+  const sourcePill = /^fiscal\.?ai(?:\s+data)?$/i.test(rawPill) ? '' : rawPill;
   const ticker = String(props.ticker || '').trim();
-  const headline = String(props.headline || props.caption || 'Key Data Exhibit');
-  const subline = String(props.subline || '');
+  const rawHeadline = String(props.headline || props.caption || '').trim();
+  const isGenericHeadline =
+    !rawHeadline || /^(?:key\s+data\s+exhibit|fiscal\.?ai\s+(?:data|chart)\s+exhibit|visual\s+exhibit)$/i.test(rawHeadline);
+  const headline = isGenericHeadline ? '' : rawHeadline;
+  const subline = String(props.subline || '').trim();
+  const hasCaption = Boolean(headline || subline);
   const stageFile = String(props.stageFile || '');
   const imgUrl = stageFile ? staticFile(stageFile) : String(props.imageUrl || '');
 
@@ -1154,11 +1159,11 @@ export const MediaShowcaseTemplate: React.FC<{ props: Record<string, any> }> = (
     <div style={{ position: 'relative', width: 1920, height: 1080, overflow: 'hidden' }}>
       <StageBackdrop />
 
-      {/* Top Row: Source Pill + Optional Ticker Badge */}
+      {/* Top Row: Clean Channel Branding (or optional custom source pill) + Optional Ticker Badge */}
       <div
         style={{
           position: 'absolute',
-          top: 40,
+          top: 38,
           left: 96,
           right: 96,
           display: 'flex',
@@ -1168,7 +1173,30 @@ export const MediaShowcaseTemplate: React.FC<{ props: Record<string, any> }> = (
           transform: `translateY(${interpolate(enter, [0, 1], [-14, 0])}px)`,
         }}
       >
-        <GlassPill label={sourcePill} icon="doc" />
+        {sourcePill ? (
+          <GlassPill label={sourcePill} icon="doc" />
+        ) : (
+          <div
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 12,
+              padding: '9px 20px',
+              borderRadius: 999,
+              background: `${withAlpha(BRAND.bgCard, 0.82)}`,
+              border: `1.5px solid rgba(227, 173, 91, 0.42)`,
+              fontFamily: BRAND.fontMono,
+              fontSize: 16,
+              fontWeight: 700,
+              color: BRAND.goldBright,
+              letterSpacing: '0.1em',
+              boxShadow: '0 8px 24px rgba(2,4,18,0.48)',
+            }}
+          >
+            <span style={{ width: 8, height: 8, borderRadius: 999, background: BRAND.goldBright }} />
+            FUNDAMENTALS OF INVESTING
+          </div>
+        )}
         {ticker ? (
           <div
             style={{
@@ -1189,14 +1217,14 @@ export const MediaShowcaseTemplate: React.FC<{ props: Record<string, any> }> = (
         ) : null}
       </div>
 
-      {/* Elevated Royal Navy & Gold Glass Exhibit (~82% Frame Prominence) */}
+      {/* Elevated Royal Navy & Gold Glass Exhibit Frame (expands cleanly when no caption strip is needed) */}
       <div
         style={{
           position: 'absolute',
-          top: 118,
-          left: 110,
-          width: 1700,
-          height: 804,
+          top: 112,
+          left: 96,
+          width: 1728,
+          height: hasCaption ? 810 : 914,
           borderRadius: 24,
           background: `linear-gradient(155deg, ${withAlpha(BRAND.bgCard, 0.94)} 0%, ${withAlpha(BRAND.bgCard, 0.98)} 100%)`,
           border: `2px solid rgba(227, 173, 91, 0.62)`,
@@ -1249,44 +1277,48 @@ export const MediaShowcaseTemplate: React.FC<{ props: Record<string, any> }> = (
         />
       </div>
 
-      {/* Bottom Glass Takeaway Caption Strip */}
-      <div
-        style={{
-          position: 'absolute',
-          bottom: 36,
-          left: 110,
-          right: 110,
-          height: 86,
-          borderRadius: 18,
-          background: `linear-gradient(95deg, ${withAlpha(BRAND.bgCard, 0.94)} 0%, rgba(8, 13, 46, 0.92) 100%)`,
-          border: `1.5px solid rgba(227, 173, 91, 0.42)`,
-          boxShadow: '0 14px 36px rgba(2, 4, 18, 0.72)',
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          padding: '0 30px',
-          gap: 24,
-          transform: `translateY(${interpolate(barP, [0, 1], [22, 0])}px)`,
-          opacity: interpolate(barP, [0, 0.35, 1], [0, 0.92, 1]),
-        }}
-      >
-        <div style={{ display: 'flex', alignItems: 'center', gap: 18, minWidth: 0 }}>
-          <div style={{ width: 5, height: 44, borderRadius: 4, background: `linear-gradient(180deg, ${BRAND.goldBright}, ${BRAND.gold})`, flexShrink: 0 }} />
-          <div style={{ minWidth: 0, fontFamily: BRAND.fontSans }}>
-            <div style={{ fontSize: 28, fontWeight: 700, color: BRAND.text, letterSpacing: '-0.015em', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-              {headline}
+      {/* Optional Bottom Glass Caption Strip — only shown when a custom headline/subline is supplied */}
+      {hasCaption ? (
+        <div
+          style={{
+            position: 'absolute',
+            bottom: 34,
+            left: 96,
+            right: 96,
+            height: 86,
+            borderRadius: 18,
+            background: `linear-gradient(95deg, ${withAlpha(BRAND.bgCard, 0.94)} 0%, rgba(8, 13, 46, 0.92) 100%)`,
+            border: `1.5px solid rgba(227, 173, 91, 0.42)`,
+            boxShadow: '0 14px 36px rgba(2, 4, 18, 0.72)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            padding: '0 30px',
+            gap: 24,
+            transform: `translateY(${interpolate(barP, [0, 1], [22, 0])}px)`,
+            opacity: interpolate(barP, [0, 0.35, 1], [0, 0.92, 1]),
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: 18, minWidth: 0 }}>
+            <div style={{ width: 5, height: 44, borderRadius: 4, background: `linear-gradient(180deg, ${BRAND.goldBright}, ${BRAND.gold})`, flexShrink: 0 }} />
+            <div style={{ minWidth: 0, fontFamily: BRAND.fontSans }}>
+              {headline ? (
+                <div style={{ fontSize: 28, fontWeight: 700, color: BRAND.text, letterSpacing: '-0.015em', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                  {headline}
+                </div>
+              ) : null}
+              {subline ? (
+                <div style={{ fontSize: 17, color: BRAND.textMuted, marginTop: 2, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                  {subline}
+                </div>
+              ) : null}
             </div>
-            {subline ? (
-              <div style={{ fontSize: 17, color: BRAND.textMuted, marginTop: 2, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                {subline}
-              </div>
-            ) : null}
+          </div>
+          <div style={{ fontFamily: BRAND.fontMono, fontSize: 15, fontWeight: 700, color: BRAND.gold, letterSpacing: '0.08em', flexShrink: 0, opacity: 0.9 }}>
+            FUNDAMENTALS OF INVESTING
           </div>
         </div>
-        <div style={{ fontFamily: BRAND.fontMono, fontSize: 15, fontWeight: 700, color: BRAND.gold, letterSpacing: '0.08em', flexShrink: 0, opacity: 0.9 }}>
-          FUNDAMENTALS OF INVESTING
-        </div>
-      </div>
+      ) : null}
     </div>
   );
 };

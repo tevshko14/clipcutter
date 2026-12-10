@@ -3627,6 +3627,46 @@ def api_roughcut_prevet_update(job_id):
             if u_last is not None:
                 u_last["end"] = new_e
                 u_last["manual_end"] = new_e
+    elif action == "take_delete":
+        cid = data.get("cluster_id")
+        tid = data.get("take_id")
+        cl = next((c for c in (prevet.get("take_clusters") or []) if c["id"] == cid), None)
+        if not cl:
+            return jsonify({"error": "Take cluster not found"}), 404
+        tk = next((t for t in (cl.get("takes") or []) if t["id"] == tid), None)
+        if not tk:
+            return jsonify({"error": "Take not found"}), 404
+        is_del = bool(data.get("deleted", True))
+        tk["deleted"] = is_del
+        if is_del:
+            tk["checked"] = False
+            # If only 1 non-deleted take remains and none are checked, auto-check that remaining take
+            alive = [t for t in (cl.get("takes") or []) if not t.get("deleted")]
+            if len(alive) == 1 and not any(t.get("checked") for t in alive):
+                alive[0]["checked"] = True
+                for uid in alive[0].get("unit_ids") or []:
+                    u_a = uid_map.get(int(uid))
+                    if u_a is not None:
+                        u_a["keep"] = True
+                        if u_a.get("cut_category") == "manual":
+                            u_a["cut_category"] = ""
+                            u_a["cut_reason"] = ""
+            # Advance active_tab to a remaining non-deleted take when possible
+            alive_idxs = [i for i, t in enumerate(cl.get("takes") or []) if not t.get("deleted")]
+            if alive_idxs:
+                cl["active_tab"] = alive_idxs[-1]
+        for uid in tk.get("unit_ids") or []:
+            u = uid_map.get(int(uid))
+            if u is not None:
+                if is_del:
+                    u["keep"] = False
+                    u["cut_category"] = "manual"
+                    u["cut_reason"] = "Deleted in Pre-Vet Take Selector"
+                else:
+                    u["keep"] = bool(tk.get("checked"))
+                    if u["keep"] and u.get("cut_category") == "manual":
+                        u["cut_category"] = ""
+                        u["cut_reason"] = ""
     elif action == "take_decision":
         cid = data.get("cluster_id")
         cl = next((c for c in (prevet.get("take_clusters") or []) if c["id"] == cid), None)
@@ -3634,17 +3674,22 @@ def api_roughcut_prevet_update(job_id):
             return jsonify({"error": "Take cluster not found"}), 404
         if "active_tab" in data and data["active_tab"] is not None:
             cl["active_tab"] = max(0, min(len(cl["takes"]) - 1, int(data["active_tab"])))
+        if "deleted_take_ids" in data and isinstance(data["deleted_take_ids"], list):
+            del_set = set(data["deleted_take_ids"])
+            for t in cl["takes"]:
+                t["deleted"] = (t["id"] in del_set)
         if "checked_take_ids" in data and isinstance(data["checked_take_ids"], list):
             checked_set = set(data["checked_take_ids"])
             for t in cl["takes"]:
-                t["checked"] = (t["id"] in checked_set)
+                is_checked = (t["id"] in checked_set) and (not t.get("deleted"))
+                t["checked"] = is_checked
                 for uid in t.get("unit_ids") or []:
                     u = uid_map.get(int(uid))
                     if u is not None:
                         u["keep"] = bool(t["checked"])
                         if not u["keep"] and not u.get("cut_category"):
                             u["cut_category"] = "manual"
-                            u["cut_reason"] = "Rejected in Pre-Vet Take Selector"
+                            u["cut_reason"] = "Deleted in Pre-Vet Take Selector" if t.get("deleted") else "Rejected in Pre-Vet Take Selector"
                         elif u["keep"] and u.get("cut_category") == "manual":
                             u["cut_category"] = ""
                             u["cut_reason"] = ""
@@ -4140,7 +4185,9 @@ def api_motion_attach_media(job_id):
     headline = str(form.get("headline") or "").strip()
     subline = str(form.get("subline") or "").strip()
     ticker = re.sub(r"[^A-Za-z0-9.\-^]", "", str(form.get("ticker") or "").strip().upper())[:12]
-    source_pill = str(form.get("sourcePill") or form.get("source_pill") or "").strip() or "FISCAL.AI DATA"
+    source_pill = str(form.get("sourcePill") or form.get("source_pill") or "").strip()
+    if re.match(r"^fiscal\.?ai(?:\s+data)?$", source_pill, re.I):
+        source_pill = ""
 
     uploads_dir = ROUGHCUT_CACHE_DIR / job_id / "motion" / "uploads"
     uploads_dir.mkdir(parents=True, exist_ok=True)
@@ -4200,14 +4247,16 @@ def api_motion_attach_media(job_id):
     if target_cue is not None:
         props = dict(target_cue.get("props") or {})
         props["imagePath"] = str(saved_path)
-        props["sourcePill"] = source_pill or props.get("sourcePill") or "FISCAL.AI DATA"
+        props["sourcePill"] = source_pill
         if headline:
             props["headline"] = headline[:96]
             target_cue["label"] = headline[:72]
-        elif not props.get("headline"):
-            props["headline"] = target_cue.get("label") or "Fiscal.ai Data Exhibit"
+        else:
+            props["headline"] = ""
         if subline:
             props["subline"] = subline[:120]
+        else:
+            props["subline"] = ""
         if ticker:
             props["ticker"] = ticker
         if form.get("start_sec") not in (None, ""):
@@ -4217,7 +4266,7 @@ def api_motion_attach_media(job_id):
             target_cue["end_sec"] = round(min(max_dur, s_val + dur_v), 2)
             target_cue["duration_sec"] = round(target_cue["end_sec"] - target_cue["start_sec"], 2)
         target_cue["template"] = "media_showcase"
-        target_cue["template_label"] = "Fiscal.ai Gold Wrapper"
+        target_cue["template_label"] = "Visual Wrapper"
         target_cue["transparent"] = False
         target_cue["user_custom"] = True
         target_cue["enabled"] = True
@@ -4230,14 +4279,14 @@ def api_motion_attach_media(job_id):
         s_val = min(max(0.0, _parse_ts_sec(form.get("start_sec"), 15.0)), max(0.0, max_dur - 3.0))
         dur_v = max(3.0, min(16.0, float(form.get("duration_sec") or 7.0)))
         e_val = round(min(max_dur, s_val + dur_v), 2)
-        lbl = (headline or (f"{ticker} Fiscal.ai Exhibit" if ticker else "Fiscal.ai Chart Exhibit"))[:72]
+        lbl = (headline or (f"{ticker} Visual Exhibit" if ticker else "Visual / Chart Exhibit"))[:72]
         target_cue = {
             "id": f"usr_{uuid.uuid4().hex[:8]}",
             "enabled": True,
             "user_custom": True,
             "optional_slot": "fiscal_chart",
             "template": "media_showcase",
-            "template_label": "Fiscal.ai Gold Wrapper",
+            "template_label": "Visual Wrapper",
             "transparent": False,
             "has_real_prices": False,
             "label": lbl,
@@ -4247,7 +4296,7 @@ def api_motion_attach_media(job_id):
             "props": {
                 "sourcePill": source_pill,
                 "ticker": ticker,
-                "headline": headline or lbl,
+                "headline": headline,
                 "subline": subline,
                 "imagePath": str(saved_path),
             },
@@ -5767,9 +5816,30 @@ def api_producer_get(project_id):
 
 @app.route("/api/producer/projects/<project_id>", methods=["DELETE"])
 def api_producer_delete(project_id):
+    folder_path = ""
     with with_db() as conn:
+        row = conn.execute(
+            "SELECT folder_path FROM producer_projects WHERE id = ?",
+            (project_id,),
+        ).fetchone()
+        if row:
+            folder_path = (row["folder_path"] or "").strip()
         conn.execute("DELETE FROM producer_projects WHERE id = ?", (project_id,))
+        conn.execute("DELETE FROM planner_slots WHERE producer_project_id = ?", (project_id,))
         conn.commit()
+    # Remember dismissed disk folders so ?sync=1 never resurrects an intentionally deleted card
+    # (while keeping the user's actual NeonProject/Production files 100% safe on disk).
+    if folder_path:
+        try:
+            resolved = str(Path(folder_path).resolve())
+            cfg = load_config()
+            dismissed = list(cfg.get("dismissed_production_folders") or [])
+            if resolved not in dismissed:
+                dismissed.append(resolved)
+                cfg["dismissed_production_folders"] = dismissed[-500:]
+                save_config(cfg)
+        except Exception:
+            pass
     return jsonify({"ok": True})
 
 
@@ -6749,15 +6819,11 @@ def api_title_lab_load_source():
         ui_ctx = {k: v for k, v in ctx.items() if k not in ("playbook_excerpt", "voice_excerpt")}
         latest_race = None
         with with_db() as conn:
+            # Strict per-project isolation: NEVER fall back to another video's race just because it shares a ticker!
             rrow = row_to_dict(conn.execute(
                 "SELECT id, result_json, winner_title FROM title_races WHERE project_id = ? ORDER BY created_at DESC LIMIT 1",
                 (project_id,),
             ).fetchone())
-            if not rrow and ctx["ticker"]:
-                rrow = row_to_dict(conn.execute(
-                    "SELECT id, result_json, winner_title FROM title_races WHERE UPPER(ticker) = ? ORDER BY created_at DESC LIMIT 1",
-                    (ctx["ticker"].upper(),),
-                ).fetchone())
         if rrow:
             try:
                 rjson = json.loads(rrow.get("result_json") or "{}")
@@ -6799,10 +6865,30 @@ def api_title_lab_load_source():
         )
         ui_ctx = {k: v for k, v in ctx.items() if k not in ("playbook_excerpt", "voice_excerpt")}
         has_rc_ctx = len((brief.get("hook_excerpt") or "").strip()) >= 80 or len((brief.get("script_excerpt") or "").strip()) >= 160
+        linked_pid = (linked or {}).get("id", "")
+        rc_latest_race = None
+        if linked_pid:
+            with with_db() as conn:
+                rrow = row_to_dict(conn.execute(
+                    "SELECT id, result_json, winner_title FROM title_races WHERE project_id = ? ORDER BY created_at DESC LIMIT 1",
+                    (linked_pid,),
+                ).fetchone())
+            if rrow:
+                try:
+                    rjson = json.loads(rrow.get("result_json") or "{}")
+                    if rjson.get("contenders"):
+                        rc_latest_race = {
+                            "race_id": rrow["id"],
+                            "race": rjson,
+                            "running": bool(rjson.get("running")) or any(c.get("status") == "running" for c in (rjson.get("contenders") or [])),
+                            "winner_title": rrow.get("winner_title") or "",
+                        }
+                except Exception:
+                    pass
         return jsonify({
             "ok": True,
             "roughcut_id": roughcut_id,
-            "project_id": (linked or {}).get("id", ""),
+            "project_id": linked_pid,
             "source_label": f"Rough Cut · {brief['filename']}",
             "ticker": ctx["ticker"],
             "topic": "" if has_rc_ctx else brief["topic"],
@@ -6812,6 +6898,7 @@ def api_title_lab_load_source():
             "kept_units": brief["kept_units"],
             "has_script": brief["has_script"],
             "analytics": ui_ctx,
+            "latest_race": rc_latest_race,
         })
 
     return jsonify({"error": "Provide project_id or roughcut_id"}), 400
@@ -7837,12 +7924,26 @@ def api_pipeline_update_project(project_id):
         _producer_update(project_id, **fields)
         if "tags_json" in fields and proj.get("roughcut_job_id"):
             _roughcut_update(proj["roughcut_job_id"], tags_json=fields["tags_json"])
-        if "target_date" in fields:
+        if any(k in fields for k in ("target_date", "ticker", "title", "pitch_text")):
             with with_db() as conn:
-                if fields["target_date"]:
-                    conn.execute("UPDATE planner_slots SET day_iso = ? WHERE producer_project_id = ?", (fields["target_date"], project_id))
-                else:
-                    conn.execute("DELETE FROM planner_slots WHERE producer_project_id = ?", (project_id,))
+                if "target_date" in fields:
+                    if fields["target_date"]:
+                        conn.execute("UPDATE planner_slots SET day_iso = ? WHERE producer_project_id = ?", (fields["target_date"], project_id))
+                    else:
+                        conn.execute("DELETE FROM planner_slots WHERE producer_project_id = ?", (project_id,))
+                slot_updates = {}
+                if "ticker" in fields:
+                    slot_updates["ticker"] = fields["ticker"]
+                if "title" in fields:
+                    slot_updates["title"] = fields["title"]
+                if "pitch_text" in fields:
+                    slot_updates["notes"] = fields["pitch_text"]
+                if slot_updates:
+                    cols = ", ".join(f"{k} = ?" for k in slot_updates.keys())
+                    conn.execute(
+                        f"UPDATE planner_slots SET {cols} WHERE producer_project_id = ?",
+                        list(slot_updates.values()) + [project_id],
+                    )
                 conn.commit()
 
     return jsonify({"ok": True, "project": prod.get_project(project_id)})

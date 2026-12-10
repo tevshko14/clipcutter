@@ -36,7 +36,7 @@ import { ThumbnailLab } from '@/components/ThumbnailLab'
 import { TitleLabView } from '@/components/TitleLabView'
 import { ALL_STAGE_OPTIONS, KanbanBoard, stageDisplayLabel } from '@/components/KanbanBoard'
 import { formatPrettyDate } from '@/lib/stages'
-import { WeeklyCalendarView } from '@/components/WeeklyCalendarView'
+import { WeeklyCalendarView, matchProjectToTier, TIER_COLORS, FALLBACK_TIERS } from '@/components/WeeklyCalendarView'
 import { PlannerView } from '@/components/PlannerView'
 import { StageChecklistBar } from '@/components/StageChecklistBar'
 
@@ -86,10 +86,11 @@ export function ProducerView({
   const [viewMode, setViewMode] = useState(() => (initialStepHint !== null && initialStepHint !== undefined ? 'detail' : studioSubView || 'calendar')) // 'calendar' | 'board' | 'market_desk' | 'detail' | 'split'
   const [returnView, setReturnView] = useState('calendar')
   const [newTagText, setNewTagText] = useState('')
+  const [cardTickerDraft, setCardTickerDraft] = useState('')
   const [cardTitleDraft, setCardTitleDraft] = useState('')
   const [cardNotesDraft, setCardNotesDraft] = useState('')
-  const [showCardNotes, setShowCardNotes] = useState(false)
   const [savingMeta, setSavingMeta] = useState(false)
+  const [confirmDeleteHeader, setConfirmDeleteHeader] = useState(false)
   const [openingPdfId, setOpeningPdfId] = useState('')
   const [startingRoughcut, setStartingRoughcut] = useState(false)
 
@@ -118,7 +119,8 @@ export function ProducerView({
   const [audioSyncMs, setAudioSyncMs] = useState('300')
   const [checkedRules, setCheckedRules] = useState({})
 
-  // Step 4 Publish Kit
+  // Step 4 Publish Kit (split cleanly into 3 focused sub-tabs: 'title' | 'description' | 'thumbnail')
+  const [pkgTab, setPkgTab] = useState('title')
   const [selTitleIdx, setSelTitleIdx] = useState(0)
   const [descIntro, setDescIntro] = useState('')
   const [hashtags, setHashtags] = useState('')
@@ -164,9 +166,10 @@ export function ProducerView({
     if (resetDrafts) {
       const nextStep = initialStepHint !== null && initialStepHint !== undefined ? initialStepHint : inferBestStep(p)
       setStep(nextStep)
+      setCardTickerDraft(p.ticker || '')
       setCardTitleDraft(p.title || '')
       setCardNotesDraft(p.pitch_text || '')
-      setShowCardNotes(false)
+      setConfirmDeleteHeader(false)
       const angles = p.angles || []
       const aIdx = p.selected_angle_idx >= 0 ? p.selected_angle_idx : (p.continuity?.recommended_idx || 0)
       setSelAngle(aIdx)
@@ -185,6 +188,7 @@ export function ProducerView({
       setVideoPath(p.checklist?.raw_video?.path_or_url || '')
       setSponsors({ fiscal: true, kalshi: true, custom: '', ...(p.sponsors || {}) })
       setSelTitleIdx(typeof p.packaging?.selected_title_idx === 'number' ? p.packaging.selected_title_idx : 0)
+      setPkgTab('title')
       setDescIntro(p.packaging?.desc_intro || '')
       setHashtags(p.packaging?.hashtags || '')
       const ruleMap = {}
@@ -380,16 +384,31 @@ export function ProducerView({
     toast.success(bucket === 'published' ? 'Moved to Published' : 'Moved to In Progress')
   }
 
-  async function handleDeleteProject(pid) {
-    if (!window.confirm('Remove from Producer Studio list? (Your files in NeonProject/Production are kept safely.)')) return
-    await api('DELETE', `/api/producer/projects/${pid}`)
+  useEffect(() => {
+    if (!confirmDeleteHeader) return
+    const t = setTimeout(() => setConfirmDeleteHeader(false), 5000)
+    return () => clearTimeout(t)
+  }, [confirmDeleteHeader])
+
+  async function handleDeleteProject(pid, skipConfirm = false) {
+    if (!skipConfirm && !window.confirm('Delete this card from Planner? (Your files in NeonProject/Production stay safe on disk.)')) return
+    const d = await api('DELETE', `/api/producer/projects/${pid}`)
+    if (d?.error) { toast.error(d.error); return }
     const next = projects.filter((x) => x.id !== pid)
     setProjects(next)
     onProjectsChange?.(next)
+    setConfirmDeleteHeader(false)
+    if (current?.id === pid) {
+      setCurrent(null)
+      if (viewMode === 'detail') {
+        setViewMode(returnView || 'calendar')
+      }
+    }
     if (selectedProjectId === pid) {
       onSelectProjectId?.(next[0]?.id || null)
     }
-    toast.success('Removed from list')
+    loadDash()
+    toast.success('Card deleted')
   }
 
   function handleOpenFolder(path) {
@@ -827,16 +846,35 @@ export function ProducerView({
 
   async function handleSaveCardOverview() {
     if (!current) return
+    const cleanTicker = cardTickerDraft.trim().toUpperCase().slice(0, 18) || current.ticker || 'VIDEO'
+    const cleanTitle = cardTitleDraft.trim() || cleanTicker || 'Untitled Video'
+    const cleanNotes = cardNotesDraft.trim()
+    if (
+      cleanTicker === (current.ticker || '').trim().toUpperCase() &&
+      cleanTitle === (current.title || '').trim() &&
+      cleanNotes === (current.pitch_text || '').trim()
+    ) {
+      return
+    }
     setSavingMeta(true)
     try {
       const d = await api('PUT', `/api/pipeline/projects/${current.id}`, {
-        title: cardTitleDraft.trim() || current.ticker || 'Untitled Video',
-        pitch_text: cardNotesDraft.trim(),
+        ticker: cleanTicker,
+        title: cleanTitle,
+        pitch_text: cleanNotes,
       })
       if (d.error) { toast.error(d.error); return }
       if (d.project) {
         setCurrent(d.project)
-        setProjects((prev) => prev.map((x) => (x.id === current.id ? { ...x, ...d.project } : x)))
+        setCardTickerDraft(d.project.ticker || cleanTicker)
+        setCardTitleDraft(d.project.title || cleanTitle)
+        setCardNotesDraft(d.project.pitch_text || '')
+        setProjects((prev) => {
+          const next = prev.map((x) => (x.id === current.id ? { ...x, ...d.project } : x))
+          onProjectsChange?.(next)
+          return next
+        })
+        loadDash()
         toast.success('Card details saved')
       }
     } finally {
@@ -1117,7 +1155,7 @@ export function ProducerView({
                 />
               </div>
 
-              <div className="flex items-center gap-2 shrink-0 flex-wrap">
+              <div className="flex items-center gap-2 min-w-0 flex-wrap">
                 <nav className="flex items-center gap-0.5 rounded-[8px] bg-[var(--surface-subtle)] p-[3px] border border-[var(--border)] overflow-x-auto">
                   {[
                     [0, 'Checklist'],
@@ -1166,6 +1204,36 @@ export function ProducerView({
                   >
                     {openingPdfId === current.id ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <FileText className="h-3.5 w-3.5" />}
                     Open Script PDF
+                  </Button>
+                )}
+                {confirmDeleteHeader ? (
+                  <div className="inline-flex items-center gap-1 rounded-[7px] border border-rose-500/40 bg-rose-500/10 px-1.5 py-0.5 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => handleDeleteProject(current.id, true)}
+                      className="h-6 px-2 rounded-[5px] bg-rose-600 text-white text-[11px] font-semibold hover:bg-rose-500 cursor-pointer transition-colors whitespace-nowrap"
+                    >
+                      Confirm
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setConfirmDeleteHeader(false)}
+                      title="Cancel delete"
+                      className="h-6 w-6 inline-flex items-center justify-center rounded-[5px] text-[var(--ink-secondary)] hover:text-[var(--ink)] cursor-pointer"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                ) : (
+                  <Button
+                    variant="ghost"
+                    size="xs"
+                    onClick={() => setConfirmDeleteHeader(true)}
+                    title="Delete this card (keeps your files on disk safely)"
+                    className="text-[var(--ink-muted)] hover:text-rose-400 hover:bg-rose-500/10"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                    Delete
                   </Button>
                 )}
               </div>
@@ -1254,50 +1322,100 @@ export function ProducerView({
                 />
               )}
 
-              {/* ═══ STEP 0: CARD HOME — COMPACT TITLE BAR + PRE-PROD CHECKLIST + POST-RECORD PIPELINE ═══ */}
-              {step === 0 && (
+              {/* ═══ STEP 0: CARD HOME — EDITABLE TICKER / TITLE / NOTES + PRE-PROD CHECKLIST + POST-RECORD PIPELINE ═══ */}
+              {step === 0 && (() => {
+                const activeTiers =
+                  Array.isArray(contentTiers) && contentTiers.length
+                    ? contentTiers
+                    : Array.isArray(dash?.content_tiers) && dash.content_tiers.length
+                      ? dash.content_tiers
+                      : FALLBACK_TIERS
+                const liveTier = matchProjectToTier(
+                  { ...current, ticker: cardTickerDraft.trim().toUpperCase() || current.ticker },
+                  activeTiers
+                )
+                const liveTierHex = TIER_COLORS[liveTier?.color] || '#64748B'
+                const metaDirty =
+                  cardTickerDraft.trim().toUpperCase() !== (current.ticker || '').trim().toUpperCase() ||
+                  cardTitleDraft.trim() !== (current.title || '').trim() ||
+                  cardNotesDraft.trim() !== (current.pitch_text || '').trim()
+                return (
                 <div className="max-w-[980px] mx-auto px-5 py-4 space-y-3.5">
-                  {/* Compact single-line editable Title bar (notes stay tucked away unless requested!) */}
-                  <div className="flex items-center gap-2.5 flex-wrap">
-                    <Input
-                      value={cardTitleDraft}
-                      onChange={(e) => setCardTitleDraft(e.target.value)}
-                      onKeyDown={(e) => { if (e.key === 'Enter') handleSaveCardOverview() }}
-                      onBlur={() => {
-                        if (cardTitleDraft.trim() && cardTitleDraft !== (current.title || '')) handleSaveCardOverview()
-                      }}
-                      placeholder="Working title or video topic…"
-                      className="h-8 flex-1 min-w-[220px] text-[13.5px] font-semibold bg-[var(--surface)]"
-                    />
-                    {(cardTitleDraft !== (current.title || '') || cardNotesDraft !== (current.pitch_text || '')) && (
-                      <Button variant="primary" size="xs" disabled={savingMeta} onClick={handleSaveCardOverview}>
-                        {savingMeta ? 'Saving…' : 'Save'}
-                      </Button>
-                    )}
-                    <Button
-                      variant="ghost"
-                      size="xs"
-                      onClick={() => setShowCardNotes((v) => !v)}
-                      title="Toggle optional brief notes"
-                    >
-                      {showCardNotes ? 'Hide Notes' : (cardNotesDraft.trim() ? 'View Notes' : '+ Note')}
-                    </Button>
-                  </div>
+                  {/* Always-visible editable Ticker, Title, and Notes / Description bar (syncs to Calendar & Benchmarks) */}
+                  <div className="rounded-[10px] border border-[var(--border)] bg-[var(--surface)] px-4 py-3 space-y-2.5">
+                    <div className="flex items-end gap-3 flex-wrap">
+                      <div className="w-[155px] shrink-0 space-y-1">
+                        <div className="flex items-center justify-between gap-1.5">
+                          <label className="text-[10px] font-semibold uppercase tracking-[0.06em] text-[var(--ink-muted)]">
+                            Ticker
+                          </label>
+                          {liveTier && (
+                            <span
+                              title={`Counts toward ${liveTier.name} weekly/monthly benchmark`}
+                              className="inline-flex items-center gap-1 text-[9.5px] font-medium text-[var(--ink-secondary)] truncate max-w-[104px]"
+                            >
+                              <span
+                                className="h-1.5 w-1.5 rounded-full shrink-0"
+                                style={{ backgroundColor: liveTierHex }}
+                              />
+                              <span className="truncate">{liveTier.name.split('·')[0].trim()}</span>
+                            </span>
+                          )}
+                        </div>
+                        <Input
+                          value={cardTickerDraft}
+                          onChange={(e) => setCardTickerDraft(e.target.value.toUpperCase())}
+                          onKeyDown={(e) => { if (e.key === 'Enter') handleSaveCardOverview() }}
+                          onBlur={() => { if (metaDirty) handleSaveCardOverview() }}
+                          placeholder="e.g. NBIS"
+                          className="h-8 text-[12.5px] font-mono-ui font-semibold uppercase tracking-wide bg-[var(--surface-subtle)]"
+                        />
+                      </div>
 
-                  {showCardNotes && (
-                    <div className="rounded-[10px] border border-[var(--border)] bg-[var(--surface)] p-3 space-y-2">
+                      <div className="flex-1 min-w-[240px] space-y-1">
+                        <div className="flex items-center justify-between gap-2">
+                          <label className="text-[10px] font-semibold uppercase tracking-[0.06em] text-[var(--ink-muted)]">
+                            Title
+                          </label>
+                          <span className="text-[10px] text-[var(--ink-muted)]">
+                            {savingMeta ? 'Saving…' : metaDirty ? 'Unsaved changes' : 'Synced to calendar & benchmarks'}
+                          </span>
+                        </div>
+                        <div className="flex items-center gap-2">
+                          <Input
+                            value={cardTitleDraft}
+                            onChange={(e) => setCardTitleDraft(e.target.value)}
+                            onKeyDown={(e) => { if (e.key === 'Enter') handleSaveCardOverview() }}
+                            onBlur={() => { if (metaDirty) handleSaveCardOverview() }}
+                            placeholder="Working title or video topic…"
+                            className="h-8 flex-1 text-[13px] font-semibold bg-[var(--surface-subtle)]"
+                          />
+                          {metaDirty && (
+                            <Button variant="primary" size="xs" disabled={savingMeta} onClick={handleSaveCardOverview}>
+                              {savingMeta ? 'Saving…' : 'Save'}
+                            </Button>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="space-y-1">
+                      <label className="text-[10px] font-semibold uppercase tracking-[0.06em] text-[var(--ink-muted)]">
+                        Notes / Description
+                      </label>
                       <Textarea
                         rows={2}
                         value={cardNotesDraft}
                         onChange={(e) => setCardNotesDraft(e.target.value)}
-                        onBlur={() => {
-                          if (cardNotesDraft !== (current.pitch_text || '')) handleSaveCardOverview()
+                        onKeyDown={(e) => {
+                          if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') handleSaveCardOverview()
                         }}
-                        placeholder="Optional working notes (saved locally — never triggers an LLM)…"
-                        className="text-[12.5px]"
+                        onBlur={() => { if (metaDirty) handleSaveCardOverview() }}
+                        placeholder="Add video notes, angle summary, talking points, or description (shows on Calendar cards)…"
+                        className="text-[12.5px] bg-[var(--surface-subtle)] resize-y min-h-[54px]"
                       />
                     </div>
-                  )}
+                  </div>
 
                   {/* Pre-Production Checklist (Idea -> Ready to Record) + Post-Record Studio Pipeline */}
                   <StageChecklistBar
@@ -1319,7 +1437,8 @@ export function ProducerView({
                     onOpenTitleLab={onOpenTitleLab}
                   />
                 </div>
-              )}
+                )
+              })()}
 
               {/* ═══ STEP 1: ANGLES & PACKAGING NORTH STAR ═══ */}
               {step === 1 && (
@@ -1782,20 +1901,20 @@ export function ProducerView({
                 </div>
               )}
 
-              {/* ═══ STEP 4: UNIFIED PACKAGING STUDIO (1. TITLE LAB · 2. DESCRIPTION · 3. THUMBNAIL CTR · 4. MANUAL SCHEDULE HANDOFF) ═══ */}
+              {/* ═══ STEP 4: UNIFIED PACKAGING STUDIO — 3 CLEAN SUB-TABS (1. TITLE · 2. DESCRIPTION · 3. THUMBNAIL) ═══ */}
               {step === 4 && (
-                <div className="max-w-[1040px] mx-auto px-5 py-5 space-y-5">
-                  {/* Unified Packaging Stage Banner */}
+                <div className="max-w-[1040px] mx-auto px-5 py-5 space-y-4">
+                  {/* Compact Packaging Stage Header */}
                   <div className="flex items-center justify-between gap-3 rounded-[12px] border border-rose-500/35 bg-rose-500/[0.05] px-4 py-3 flex-wrap">
                     <div className="min-w-0">
                       <div className="flex items-center gap-2 flex-wrap">
                         <span className="h-2 w-2 rounded-full bg-rose-500 shrink-0" />
                         <h2 className="text-[14px] font-semibold text-[var(--ink)]">5. Packaging Studio</h2>
-                        <span className="font-mono-ui text-[10.5px] text-[var(--ink-muted)]">
-                          Title Lab · YouTube Description · Thumbnail CTR Review
+                        <span className="font-mono-ui text-[10.5px] px-1.5 py-0.5 rounded bg-[var(--surface)] border border-[var(--border)] text-[var(--ink-secondary)]">
+                          {current.ticker || 'VIDEO'}
                         </span>
                       </div>
-                      {activeTitle && (
+                      {activeTitle ? (
                         <div className="mt-1 flex items-center gap-2 text-[12px] text-[var(--ink-secondary)] flex-wrap">
                           <span className="text-[10.5px] uppercase tracking-[0.06em] text-[var(--ink-muted)]">Active Title:</span>
                           <span className="font-medium text-[var(--ink)]">{activeTitle}</span>
@@ -1804,6 +1923,10 @@ export function ProducerView({
                               {activeHook}
                             </span>
                           )}
+                        </div>
+                      ) : (
+                        <div className="mt-0.5 text-[11.5px] text-[var(--ink-muted)]">
+                          Clean slate for this video — finish Title, Description, then Thumbnail.
                         </div>
                       )}
                     </div>
@@ -1817,159 +1940,257 @@ export function ProducerView({
                     </div>
                   </div>
 
-                  {/* 1. Title Lab (Replaces old Publish Kit title picker — Race Claude, Gemini & ChatGPT!) */}
-                  <div className="rounded-[12px] border border-[var(--border)] bg-[var(--surface)] p-5 space-y-3">
-                    <div className="flex items-center justify-between gap-2 pb-2 border-b border-[var(--border)]">
-                      <div className="flex items-center gap-2">
-                        <span className="font-mono-ui text-[11px] font-bold px-1.5 py-0.5 rounded bg-rose-500/15 text-rose-400">01</span>
-                        <h3 className="text-[14px] font-semibold text-[var(--ink)]">Title Lab · Multi-LLM Title Race</h3>
-                      </div>
-                      <span className="text-[11.5px] text-[var(--ink-muted)]">Pick a winning title to lock it into Description &amp; Thumbnail Lab below</span>
-                    </div>
-                    <TitleLabView
-                      embedded
-                      project={current}
-                      onApplyToProject={(nextProj) => {
-                        setCurrent(nextProj)
-                        setSelTitleIdx(nextProj.packaging?.selected_title_idx ?? 0)
-                        setProjects((prev) => prev.map((x) => (x.id === nextProj.id ? { ...x, ...nextProj } : x)))
-                      }}
-                    />
+                  {/* 3 Focused Packaging Sub-Tabs: Title · Description · Thumbnail */}
+                  <div className="grid grid-cols-3 gap-2 rounded-[11px] border border-[var(--border)] bg-[var(--surface-subtle)] p-1.5">
+                    {[
+                      {
+                        id: 'title',
+                        num: '01',
+                        label: 'Title',
+                        done: Boolean((current.packaging?.titles || []).length && activeTitle),
+                        hint: activeTitle ? 'Title locked' : 'Generate & pick winner',
+                      },
+                      {
+                        id: 'description',
+                        num: '02',
+                        label: 'Description',
+                        done: Boolean(descIntro.trim()),
+                        hint: descIntro.trim() ? 'Intro ready' : 'Intro, sponsors & tags',
+                      },
+                      {
+                        id: 'thumbnail',
+                        num: '03',
+                        label: 'Thumbnail',
+                        done: Boolean(current.thumbnail_path),
+                        hint: current.thumbnail_path ? 'Draft attached' : 'Generate & 168px audit',
+                      },
+                    ].map((t) => {
+                      const active = pkgTab === t.id
+                      return (
+                        <button
+                          key={t.id}
+                          type="button"
+                          onClick={() => setPkgTab(t.id)}
+                          className={cn(
+                            'flex items-center justify-between gap-2 rounded-[8px] px-3.5 py-2.5 text-left transition-all cursor-pointer border',
+                            active
+                              ? 'bg-[var(--surface)] border-rose-500/45 shadow-2xs'
+                              : 'border-transparent hover:bg-[var(--surface-hover)]'
+                          )}
+                        >
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            <span
+                              className={cn(
+                                'font-mono-ui text-[10.5px] font-bold px-1.5 py-0.5 rounded shrink-0',
+                                active
+                                  ? 'bg-rose-500/20 text-rose-400'
+                                  : t.done
+                                    ? 'bg-emerald-500/15 text-emerald-400'
+                                    : 'bg-[var(--surface)] text-[var(--ink-muted)]'
+                              )}
+                            >
+                              {t.num}
+                            </span>
+                            <div className="min-w-0">
+                              <div className={cn('text-[13px] font-semibold truncate', active ? 'text-[var(--ink)]' : 'text-[var(--ink-secondary)]')}>
+                                {t.label}
+                              </div>
+                              <div className="text-[10.5px] text-[var(--ink-muted)] truncate">{t.hint}</div>
+                            </div>
+                          </div>
+                          {t.done && (
+                            <span className="h-5 w-5 rounded-full bg-emerald-500/15 border border-emerald-500/40 text-emerald-400 inline-flex items-center justify-center shrink-0">
+                              <Check className="h-3 w-3" />
+                            </span>
+                          )}
+                        </button>
+                      )
+                    })}
                   </div>
 
-                  {/* 2. YouTube Description Builder (Always visible — never marks Published!) */}
-                  <div className="rounded-[12px] border border-[var(--border)] bg-[var(--surface)] p-5 space-y-4">
-                    <div className="flex items-center justify-between gap-3 flex-wrap pb-2 border-b border-[var(--border)]">
-                      <div>
+                  {/* TAB 1: TITLE */}
+                  {pkgTab === 'title' && (
+                    <div className="rounded-[12px] border border-[var(--border)] bg-[var(--surface)] p-5 space-y-3">
+                      <div className="flex items-center justify-between gap-2 pb-2 border-b border-[var(--border)] flex-wrap">
                         <div className="flex items-center gap-2">
-                          <span className="font-mono-ui text-[11px] font-bold px-1.5 py-0.5 rounded bg-rose-500/15 text-rose-400">02</span>
-                          <h3 className="text-[14px] font-semibold text-[var(--ink)]">YouTube Description Builder</h3>
+                          <span className="font-mono-ui text-[11px] font-bold px-1.5 py-0.5 rounded bg-rose-500/15 text-rose-400">01</span>
+                          <h3 className="text-[14px] font-semibold text-[var(--ink)]">Title Lab · Multi-LLM Title Race</h3>
                         </div>
-                        <p className="text-[12px] text-[var(--ink-secondary)] mt-0.5">
-                          2-paragraph intro + sponsor links (Kalshi &amp; Fiscal.ai) + live clipboard preview. Saving keeps your card in <strong>Packaging</strong>.
-                        </p>
+                        <span className="text-[11.5px] text-[var(--ink-muted)]">Scoped strictly to this video card</span>
                       </div>
-                      <Button variant="secondary" size="xs" disabled={current.busy} onClick={handleGeneratePublishKit}>
-                        <Sparkles className="h-3.5 w-3.5" />
-                        {descIntro.trim() ? 'Regenerate Description' : 'Generate Description'}
-                      </Button>
-                    </div>
-
-                    {/* Sponsor Toggles */}
-                    <div className="flex items-center gap-5 flex-wrap">
-                      <ToggleSwitch
-                        id="sp-fiscal"
-                        checked={sponsors.fiscal}
-                        onCheckedChange={(v) => setSponsors({ ...sponsors, fiscal: v })}
-                        label="Fiscal AI (15% Off)"
+                      <TitleLabView
+                        key={current.id}
+                        embedded
+                        project={current}
+                        onApplyToProject={(nextProj) => {
+                          setCurrent(nextProj)
+                          setSelTitleIdx(nextProj.packaging?.selected_title_idx ?? 0)
+                          setProjects((prev) => prev.map((x) => (x.id === nextProj.id ? { ...x, ...nextProj } : x)))
+                        }}
                       />
-                      <ToggleSwitch
-                        id="sp-kalshi"
-                        checked={sponsors.kalshi}
-                        onCheckedChange={(v) => setSponsors({ ...sponsors, kalshi: v })}
-                        label="Kalshi ($50 Bonus)"
-                      />
-                      <Input
-                        value={sponsors.custom || ''}
-                        onChange={(e) => setSponsors({ ...sponsors, custom: e.target.value })}
-                        placeholder="Optional custom sponsor line…"
-                        className="flex-1 min-w-[220px] h-8 text-[12px]"
-                      />
-                    </div>
-
-                    <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-                      <div className="space-y-3">
-                        <div>
-                          <label className="block text-[11.5px] text-[var(--ink-secondary)] mb-1">2-Paragraph Intro</label>
-                          <Textarea
-                            rows={7}
-                            value={descIntro}
-                            onChange={(e) => setDescIntro(e.target.value)}
-                            placeholder="Click Generate Description above or write your 2-paragraph YouTube intro here…"
-                          />
-                        </div>
-                        <div>
-                          <label className="block text-[11.5px] text-[var(--ink-secondary)] mb-1">Hashtags (2–4)</label>
-                          <Input
-                            value={hashtags}
-                            onChange={(e) => setHashtags(e.target.value)}
-                            placeholder="#NVDA #AIStocks #Investing"
-                            className="font-mono-ui text-[12px]"
-                          />
-                        </div>
-                      </div>
-                      <div>
-                        <label className="block text-[11.5px] text-[var(--ink-secondary)] mb-1">Ready-to-Paste YouTube Description</label>
-                        <pre className="h-[238px] overflow-auto whitespace-pre-wrap rounded-[8px] border border-[var(--border)] bg-[var(--surface-subtle)] p-3 font-mono-ui text-[11px] leading-relaxed text-[var(--ink-secondary)]">
-                          {fullDescPreview}
-                        </pre>
-                      </div>
-                    </div>
-
-                    <div className="flex items-center justify-end gap-2">
-                      <Button variant="secondary" size="sm" onClick={() => handleSavePackaging('')}>
-                        <Copy className="h-3.5 w-3.5" />
-                        Copy Description &amp; Save Packaging
-                      </Button>
-                    </div>
-                  </div>
-
-                  {/* 3. Thumbnail Lab & CTR Review */}
-                  <div className="rounded-[12px] border border-[var(--border)] bg-[var(--surface)] p-5 space-y-3">
-                    <div className="pb-2 border-b border-[var(--border)] flex items-start justify-between gap-3 flex-wrap">
-                      <div>
-                        <div className="flex items-center gap-2">
-                          <span className="font-mono-ui text-[11px] font-bold px-1.5 py-0.5 rounded bg-rose-500/15 text-rose-400">03</span>
-                          <h3 className="text-[14px] font-semibold text-[var(--ink)]">Thumbnail Lab &amp; CTR Review</h3>
-                        </div>
-                        <p className="text-[12px] text-[var(--ink-secondary)] mt-0.5">
-                          Paired live with your Title Lab pick above. Compose &amp; generate in Thumbnail Lab or run a quick 168px CTR audit below.
-                        </p>
-                      </div>
-                      {onOpenThumbnailLab && (
-                        <Button variant="primary" size="xs" onClick={() => onOpenThumbnailLab(current.id)}>
-                          <Sparkles className="h-3.5 w-3.5" />
-                          Open Full Thumbnail Lab
+                      <div className="flex items-center justify-end pt-3 border-t border-[var(--border)]">
+                        <Button variant="primary" size="sm" onClick={() => setPkgTab('description')}>
+                          Next: Description
                           <ArrowRight className="h-3.5 w-3.5" />
                         </Button>
-                      )}
-                    </div>
-                    <ThumbnailLab
-                      project={current}
-                      activeTitle={activeTitle}
-                      activeHook={activeHook}
-                      onProjectUpdated={(nextProj) => {
-                        setCurrent(nextProj)
-                        setProjects((prev) => prev.map((x) => (x.id === nextProj.id ? { ...x, ...nextProj } : x)))
-                      }}
-                    />
-                  </div>
-
-                  {/* 4. Explicit Manual Stage Transition Footer (Packaging -> Scheduled -> Published) */}
-                  <div className="rounded-[12px] border border-teal-400/35 bg-teal-400/[0.06] p-4 flex items-center justify-between gap-4 flex-wrap">
-                    <div className="min-w-0">
-                      <div className="text-[13.5px] font-semibold text-[var(--ink)]">Ready to Schedule on YouTube?</div>
-                      <div className="text-[12px] text-[var(--ink-secondary)] mt-0.5">
-                        Packaging stays in <strong>5. Packaging</strong> until you manually click below to advance to <strong>6. Scheduled</strong> (or <strong>7. Published</strong>).
                       </div>
                     </div>
-                    <div className="flex items-center gap-2 shrink-0 flex-wrap">
-                      <Button variant="secondary" size="sm" onClick={() => handleSavePackaging('')}>
-                        Save Packaging
-                      </Button>
-                      <Button variant="primary" size="sm" onClick={() => handleSavePackaging('scheduled')}>
-                        <CalendarCheck className="h-3.5 w-3.5" />
-                        Continue → Mark Scheduled
-                        <ArrowRight className="h-3.5 w-3.5" />
-                      </Button>
-                      {current.stage !== 'published' && (
-                        <Button variant="ghost" size="sm" onClick={() => handleSavePackaging('published')}>
-                          <Check className="h-3.5 w-3.5" />
-                          Mark Live (Published)
+                  )}
+
+                  {/* TAB 2: DESCRIPTION */}
+                  {pkgTab === 'description' && (
+                    <div className="rounded-[12px] border border-[var(--border)] bg-[var(--surface)] p-5 space-y-4">
+                      <div className="flex items-center justify-between gap-3 flex-wrap pb-2 border-b border-[var(--border)]">
+                        <div>
+                          <div className="flex items-center gap-2">
+                            <span className="font-mono-ui text-[11px] font-bold px-1.5 py-0.5 rounded bg-rose-500/15 text-rose-400">02</span>
+                            <h3 className="text-[14px] font-semibold text-[var(--ink)]">YouTube Description Builder</h3>
+                          </div>
+                          <p className="text-[12px] text-[var(--ink-secondary)] mt-0.5">
+                            2-paragraph intro + sponsor links (Kalshi &amp; Fiscal.ai) + live clipboard preview. Saving keeps your card in <strong>Packaging</strong>.
+                          </p>
+                        </div>
+                        <Button variant="secondary" size="xs" disabled={current.busy} onClick={handleGeneratePublishKit}>
+                          <Sparkles className="h-3.5 w-3.5" />
+                          {descIntro.trim() ? 'Regenerate Description' : 'Generate Description'}
                         </Button>
-                      )}
+                      </div>
+
+                      {/* Sponsor Toggles */}
+                      <div className="flex items-center gap-5 flex-wrap">
+                        <ToggleSwitch
+                          id="sp-fiscal"
+                          checked={sponsors.fiscal}
+                          onCheckedChange={(v) => setSponsors({ ...sponsors, fiscal: v })}
+                          label="Fiscal AI (15% Off)"
+                        />
+                        <ToggleSwitch
+                          id="sp-kalshi"
+                          checked={sponsors.kalshi}
+                          onCheckedChange={(v) => setSponsors({ ...sponsors, kalshi: v })}
+                          label="Kalshi ($50 Bonus)"
+                        />
+                        <Input
+                          value={sponsors.custom || ''}
+                          onChange={(e) => setSponsors({ ...sponsors, custom: e.target.value })}
+                          placeholder="Optional custom sponsor line…"
+                          className="flex-1 min-w-[220px] h-8 text-[12px]"
+                        />
+                      </div>
+
+                      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                        <div className="space-y-3">
+                          <div>
+                            <label className="block text-[11.5px] text-[var(--ink-secondary)] mb-1">2-Paragraph Intro</label>
+                            <Textarea
+                              rows={7}
+                              value={descIntro}
+                              onChange={(e) => setDescIntro(e.target.value)}
+                              placeholder="Click Generate Description above or write your 2-paragraph YouTube intro here…"
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-[11.5px] text-[var(--ink-secondary)] mb-1">Hashtags (2–4)</label>
+                            <Input
+                              value={hashtags}
+                              onChange={(e) => setHashtags(e.target.value)}
+                              placeholder="#NVDA #AIStocks #Investing"
+                              className="font-mono-ui text-[12px]"
+                            />
+                          </div>
+                        </div>
+                        <div>
+                          <label className="block text-[11.5px] text-[var(--ink-secondary)] mb-1">Ready-to-Paste YouTube Description</label>
+                          <pre className="h-[238px] overflow-auto whitespace-pre-wrap rounded-[8px] border border-[var(--border)] bg-[var(--surface-subtle)] p-3 font-mono-ui text-[11px] leading-relaxed text-[var(--ink-secondary)]">
+                            {fullDescPreview}
+                          </pre>
+                        </div>
+                      </div>
+
+                      <div className="flex items-center justify-between gap-2 pt-3 border-t border-[var(--border)] flex-wrap">
+                        <Button variant="ghost" size="sm" onClick={() => setPkgTab('title')}>
+                          ← Back to Title
+                        </Button>
+                        <div className="flex items-center gap-2">
+                          <Button variant="secondary" size="sm" onClick={() => handleSavePackaging('')}>
+                            <Copy className="h-3.5 w-3.5" />
+                            Copy Description &amp; Save
+                          </Button>
+                          <Button variant="primary" size="sm" onClick={() => setPkgTab('thumbnail')}>
+                            Next: Thumbnail
+                            <ArrowRight className="h-3.5 w-3.5" />
+                          </Button>
+                        </div>
+                      </div>
                     </div>
-                  </div>
+                  )}
+
+                  {/* TAB 3: THUMBNAIL + FINAL STAGE HANDOFF */}
+                  {pkgTab === 'thumbnail' && (
+                    <div className="space-y-4">
+                      <div className="rounded-[12px] border border-[var(--border)] bg-[var(--surface)] p-5 space-y-3">
+                        <div className="pb-2 border-b border-[var(--border)] flex items-start justify-between gap-3 flex-wrap">
+                          <div>
+                            <div className="flex items-center gap-2">
+                              <span className="font-mono-ui text-[11px] font-bold px-1.5 py-0.5 rounded bg-rose-500/15 text-rose-400">03</span>
+                              <h3 className="text-[14px] font-semibold text-[var(--ink)]">Thumbnail Lab &amp; CTR Review</h3>
+                            </div>
+                            <p className="text-[12px] text-[var(--ink-secondary)] mt-0.5">
+                              Paired live with your locked Title. Open Full Thumbnail Lab to generate concepts or drop a draft below for a 168px CTR audit.
+                            </p>
+                          </div>
+                          {onOpenThumbnailLab && (
+                            <Button variant="primary" size="xs" onClick={() => onOpenThumbnailLab(current.id)}>
+                              <Sparkles className="h-3.5 w-3.5" />
+                              Open Full Thumbnail Lab
+                              <ArrowRight className="h-3.5 w-3.5" />
+                            </Button>
+                          )}
+                        </div>
+                        <ThumbnailLab
+                          key={current.id}
+                          project={current}
+                          activeTitle={activeTitle}
+                          activeHook={activeHook}
+                          onProjectUpdated={(nextProj) => {
+                            setCurrent(nextProj)
+                            setProjects((prev) => prev.map((x) => (x.id === nextProj.id ? { ...x, ...nextProj } : x)))
+                          }}
+                        />
+                        <div className="flex items-center justify-start pt-2 border-t border-[var(--border)]">
+                          <Button variant="ghost" size="sm" onClick={() => setPkgTab('description')}>
+                            ← Back to Description
+                          </Button>
+                        </div>
+                      </div>
+
+                      {/* Explicit Manual Stage Transition Footer (Packaging -> Scheduled -> Published) */}
+                      <div className="rounded-[12px] border border-teal-400/35 bg-teal-400/[0.06] p-4 flex items-center justify-between gap-4 flex-wrap">
+                        <div className="min-w-0">
+                          <div className="text-[13.5px] font-semibold text-[var(--ink)]">Ready to Schedule on YouTube?</div>
+                          <div className="text-[12px] text-[var(--ink-secondary)] mt-0.5">
+                            Packaging stays in <strong>5. Packaging</strong> until you manually click below to advance to <strong>6. Scheduled</strong> (or <strong>7. Published</strong>).
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-2 min-w-0 flex-wrap">
+                          <Button variant="secondary" size="sm" onClick={() => handleSavePackaging('')}>
+                            Save Packaging
+                          </Button>
+                          <Button variant="primary" size="sm" onClick={() => handleSavePackaging('scheduled')}>
+                            <CalendarCheck className="h-3.5 w-3.5" />
+                            Continue → Mark Scheduled
+                            <ArrowRight className="h-3.5 w-3.5" />
+                          </Button>
+                          {current.stage !== 'published' && (
+                            <Button variant="ghost" size="sm" onClick={() => handleSavePackaging('published')}>
+                              <Check className="h-3.5 w-3.5" />
+                              Mark Live (Published)
+                            </Button>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                  )}
                 </div>
               )}
             </div>

@@ -102,6 +102,7 @@ export function TitleLabView({
   const [savingKeys, setSavingKeys] = useState(false)
   const [showHistory, setShowHistory] = useState(false)
   const [showPastTitles, setShowPastTitles] = useState(false)
+  const [showOtherOptions, setShowOtherOptions] = useState(false)
 
   // Live Custom Title Scratchpad Scorer
   const [customTitle, setCustomTitle] = useState('')
@@ -132,13 +133,15 @@ export function TitleLabView({
   }, []) // eslint-disable-line react-hooks/exhaustive-deps
 
   // Sync from embedded Producer Step 4 project (and auto-pull spoken hook if linked to Rough Cut!)
-  // Anti-anchoring: NEVER pre-fill `topic` with `project.title` when script/hook exists — that
-  // leaks a previously generated clickbait title into the prompt and makes all 3 LLMs converge!
+  // Strict per-project clean slate: cancels any in-flight load from a previous card and NEVER inherits another video's race!
   useEffect(() => {
     if (!embedded || !project?.id) return
+    let cancelled = false
     setActiveProjectId(project.id || '')
+    setActiveRoughcutId(project.roughcut_job_id || '')
     setTicker(project.ticker || '')
     setTopic('')
+    setAngleHint('')
     setHookExcerpt('')
     setScriptExcerpt((project.script_text || project.pitch_text || '').slice(0, 4500))
     setShowPromptPreview(false)
@@ -147,25 +150,30 @@ export function TitleLabView({
     setRace(null)
     setSynthesis(null)
     setWinnerTitle('')
+    setCustomTitle('')
+    setCustomScore(null)
+    setShowOtherOptions(false)
+    setPasteOpen({})
+    setPasteText({})
     setRacing(false)
     ;(async () => {
       try {
         const d = await api('POST', '/api/title-lab/load-source', { project_id: project.id })
-        if (d.ok) {
-          setTopic(d.topic || '')
-          if (d.hook_excerpt) setHookExcerpt(d.hook_excerpt)
-          if (d.script_excerpt) setScriptExcerpt(d.script_excerpt)
-          if (d.runtime_min) setRuntimeMin(d.runtime_min)
-          if (d.analytics) setAnalytics(d.analytics)
-          if (d.latest_race?.race) {
-            setRaceId(d.latest_race.race_id || '')
-            setRace(d.latest_race.race)
-            setWinnerTitle(d.latest_race.winner_title || '')
-            setRacing(!!d.latest_race.running)
-          }
+        if (cancelled || !d?.ok) return
+        setTopic(d.topic || '')
+        if (d.hook_excerpt) setHookExcerpt(d.hook_excerpt)
+        if (d.script_excerpt) setScriptExcerpt(d.script_excerpt)
+        if (d.runtime_min) setRuntimeMin(d.runtime_min)
+        if (d.analytics) setAnalytics(d.analytics)
+        if (d.latest_race?.race) {
+          setRaceId(d.latest_race.race_id || '')
+          setRace(d.latest_race.race)
+          setWinnerTitle(d.latest_race.winner_title || '')
+          setRacing(!!d.latest_race.running)
         }
       } catch {}
     })()
+    return () => { cancelled = true }
   }, [embedded, project?.id]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // Live poll active async Title Race so each LLM's titles pop in the instant it finishes (zero WKWebView 60s timeout!)
@@ -235,6 +243,20 @@ export function TitleLabView({
   async function handleLoadSource(kind, id) {
     if (!id) return
     setLoadingSourceId(id)
+    // Clean slate immediately when clicking a different video card so old titles never linger!
+    setRaceId('')
+    setRace(null)
+    setSynthesis(null)
+    setWinnerTitle('')
+    setRacing(false)
+    setCustomTitle('')
+    setCustomScore(null)
+    setAngleHint('')
+    setShowOtherOptions(false)
+    setPasteOpen({})
+    setPasteText({})
+    setPromptPreview('')
+    setShowPromptPreview(false)
     try {
       const payload = kind === 'project' ? { project_id: id } : { roughcut_id: id }
       const d = await api('POST', '/api/title-lab/load-source', payload)
@@ -247,9 +269,14 @@ export function TitleLabView({
       setHookExcerpt(d.hook_excerpt || '')
       setScriptExcerpt(d.script_excerpt || '')
       setRuntimeMin(d.runtime_min || 0)
-      setShowPromptPreview(false)
       if (d.analytics) setAnalytics(d.analytics)
-      toast.success(`Loaded ${d.ticker || d.source_label} — ticker, hook & edited script ready to race!`)
+      if (d.latest_race?.race) {
+        setRaceId(d.latest_race.race_id || '')
+        setRace(d.latest_race.race)
+        setWinnerTitle(d.latest_race.winner_title || '')
+        setRacing(!!d.latest_race.running)
+      }
+      toast.success(`Loaded ${d.ticker || d.source_label} — clean slate ready to race!`)
     } catch (e) {
       toast.error(String(e))
     } finally {
@@ -1164,250 +1191,352 @@ export function TitleLabView({
           </div>
         )}
 
-        {/* Head-to-Head #1 Recommended Summary + Full Per-LLM Lists */}
-        {race && (race.contenders || []).length > 0 && (
-          <div className="space-y-4">
-            {/* Quick Head-to-Head Strip: Each LLM's #1 Recommended Title */}
-            {race.contenders.some((c) => c.status === 'ok' && (c.recommended_title || (c.titles || [])[0])) && (
-              <div className="rounded-[12px] border border-[var(--border-strong)] bg-[var(--surface)] overflow-hidden">
-                <div className="px-4 py-2.5 border-b border-[var(--border)] bg-[var(--surface-subtle)] flex items-center justify-between gap-2 flex-wrap">
-                  <div className="flex items-center gap-2">
-                    <Star className="h-4 w-4 text-amber-500 fill-amber-500" />
-                    <span className="text-[13px] font-semibold text-[var(--ink)]">Each LLM&apos;s #1 Recommended Title</span>
-                  </div>
-                  <div className="inline-flex rounded-[7px] border border-[var(--border)] bg-[var(--surface)] p-0.5 text-[11px]">
-                    <button
-                      type="button"
-                      onClick={() => setResultsLayout('list')}
-                      className={cn(
-                        'flex items-center gap-1 px-2 py-0.5 rounded-[5px] cursor-pointer transition-colors',
-                        resultsLayout === 'list' ? 'bg-[var(--surface-active)] text-[var(--ink)] font-medium' : 'text-[var(--ink-muted)]'
-                      )}
-                    >
-                      <List className="h-3 w-3" /> List View
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setResultsLayout('grid')}
-                      className={cn(
-                        'flex items-center gap-1 px-2 py-0.5 rounded-[5px] cursor-pointer transition-colors',
-                        resultsLayout === 'grid' ? 'bg-[var(--surface-active)] text-[var(--ink)] font-medium' : 'text-[var(--ink-muted)]'
-                      )}
-                    >
-                      <LayoutGrid className="h-3 w-3" /> Columns
-                    </button>
-                  </div>
-                </div>
-                <div className="divide-y divide-[var(--border)]">
-                  {race.contenders.filter((c) => c.status === 'ok').map((lane) => {
-                    const rec = lane.recommended_title || (lane.titles || [])[0]
-                    if (!rec) return null
-                    const acc = contenderAccent(lane.id)
-                    const isWinner = winnerTitle === rec.title
-                    return (
-                      <div key={lane.id} className={cn('px-4 py-3 flex items-center justify-between gap-3 flex-wrap', isWinner && 'bg-emerald-500/10')}>
-                        <div className="min-w-0 flex-1 space-y-1">
-                          <div className="flex items-center gap-2 flex-wrap">
-                            <span className={cn('h-2 w-2 rounded-full shrink-0', acc.dot)} />
-                            <span className="text-[11.5px] font-semibold text-[var(--ink-secondary)]">{lane.name}&apos;s #1 Pick</span>
-                            <Tag tone={scoreTone(rec.score)}>{rec.score}/100 ({rec.grade})</Tag>
-                            {rec.thumbnail_hook && (
-                              <span className="font-mono-ui text-[10.5px] text-[var(--ink-muted)]">Thumb: {rec.thumbnail_hook}</span>
-                            )}
-                          </div>
-                          <div className="text-[14px] font-semibold text-[var(--ink)] leading-snug">{rec.title}</div>
-                          {rec.why_tevis && <div className="text-[11.5px] text-[var(--ink-secondary)]">{rec.why_tevis}</div>}
-                        </div>
-                        <div className="flex items-center gap-1.5 shrink-0">
-                          <Button variant="secondary" size="xs" onClick={() => handleCopyText(rec.title, 'Copied title!')}>
-                            <Copy className="h-3 w-3" /> Copy
-                          </Button>
-                          <Button
-                            variant={isWinner ? 'secondary' : 'primary'}
-                            size="xs"
-                            onClick={() => handlePickWinner(rec, lane.id, !!(embedded && project))}
-                          >
-                            {isWinner ? <Check className="h-3 w-3" /> : <Trophy className="h-3 w-3" />}
-                            {embedded && project ? (isWinner ? 'Applied' : 'Use Title') : (isWinner ? 'Winner' : 'Pick Winner')}
-                          </Button>
-                        </div>
-                      </div>
-                    )
-                  })}
-                </div>
+        {/* Top Recommendation Hero + Default-Closed Accordion for All Other Options */}
+        {race && (race.contenders || []).length > 0 && (() => {
+          const okLanes = race.contenders.filter((c) => c.status === 'ok' && (c.recommended_title || (c.titles || []).length > 0))
+          const runningLanes = race.contenders.filter((c) => c.status === 'running')
+          // Pick the single #1 Top Recommended Title (preferring synthesis #1 if run, else highest-scoring LLM #1 pick)
+          let topPick = null
+          if (synthesis?.winners?.length) {
+            const w0 = synthesis.winners[0]
+            topPick = {
+              item: w0,
+              laneId: 'hybrid',
+              sourceName: `Hybrid #1 (${synthesis.synthesized_by || 'AI'})`,
+              dot: 'bg-violet-500',
+            }
+          } else if (okLanes.length > 0) {
+            const ranked = okLanes
+              .map((lane) => ({
+                item: lane.recommended_title || (lane.titles || [])[0],
+                laneId: lane.id,
+                sourceName: `${lane.name}'s #1 Pick`,
+                dot: contenderAccent(lane.id).dot,
+              }))
+              .filter((x) => x.item)
+              .sort((a, b) => Number(b.item.score || 0) - Number(a.item.score || 0))
+            topPick = ranked[0] || null
+          }
+          const totalCandidates = okLanes.reduce((sum, l) => sum + (l.titles || []).length, 0)
+          const otherCount = Math.max(0, totalCandidates - (topPick ? 1 : 0))
+          const hasOnlyErrors = okLanes.length === 0 && runningLanes.length === 0
+          const accordionOpen = showOtherOptions || hasOnlyErrors
+
+          return (
+          <div className="space-y-3">
+            {/* Live Racing Banner when still running and no winner yet */}
+            {runningLanes.length > 0 && !topPick && (
+              <div className="rounded-[12px] border border-amber-500/40 bg-amber-500/[0.06] px-4 py-3.5 flex items-center gap-3 text-[12.5px] text-[var(--ink-secondary)]">
+                <Loader2 className="h-4 w-4 animate-spin text-amber-400 shrink-0" />
+                <span>Racing {runningLanes.map((l) => l.name).join(', ')} for your top Playbook-scored title…</span>
               </div>
             )}
 
-            {/* Full Response Lists per LLM (List View default or Side-by-Side Columns) */}
-            <div className={cn(
-              resultsLayout === 'list'
-                ? 'space-y-4'
-                : cn('grid gap-4', race.contenders.length === 1 ? 'grid-cols-1' : race.contenders.length === 2 ? 'grid-cols-1 lg:grid-cols-2' : 'grid-cols-1 xl:grid-cols-3')
-            )}>
-              {race.contenders.map((lane) => {
-                const acc = contenderAccent(lane.id)
-                return (
-                  <div key={lane.id} className={cn('rounded-[12px] border bg-[var(--surface)] flex flex-col overflow-hidden', acc.ring)}>
-                    {/* Contender Header */}
-                    <div className="px-4 py-3 border-b border-[var(--border)] bg-[var(--surface-subtle)] flex items-center justify-between gap-2">
-                      <div className="min-w-0">
-                        <div className="flex items-center gap-2">
-                          <span className={cn('h-2.5 w-2.5 rounded-full shrink-0', acc.dot)} />
-                          <span className="text-[13.5px] font-semibold text-[var(--ink)]">{lane.name}</span>
-                          {lane.elapsed_sec > 0 && (
-                            <span className="font-mono-ui text-[10.5px] text-[var(--ink-muted)]">{lane.elapsed_sec}s</span>
-                          )}
-                        </div>
-                        {lane.model_label && (
-                          <div className="text-[10.5px] font-mono-ui text-[var(--ink-muted)] truncate mt-0.5">{lane.model_label}</div>
-                        )}
-                      </div>
-                      {lane.status === 'ok' ? (
-                        <div className="text-right shrink-0 flex items-center gap-2">
-                          <span className="font-mono-ui text-[10.5px] text-[var(--ink-muted)]">Avg {lane.avg_score}</span>
-                          <Tag tone={scoreTone(lane.top_score)}>Top {lane.top_score}/100</Tag>
-                        </div>
-                      ) : lane.status === 'running' ? (
-                        <span className="inline-flex items-center gap-1.5 font-mono-ui text-[11px] text-amber-400">
-                          <Loader2 className="h-3 w-3 animate-spin" /> Racing…
+            {/* SINGLE #1 TOP RECOMMENDATION HERO CARD */}
+            {topPick && (() => {
+              const rec = topPick.item
+              const isWinner = winnerTitle === rec.title
+              return (
+                <div className={cn(
+                  'rounded-[12px] border p-4 space-y-3',
+                  isWinner
+                    ? 'border-emerald-500/55 bg-emerald-500/[0.07]'
+                    : 'border-amber-500/45 bg-gradient-to-br from-amber-500/[0.08] via-[var(--surface)] to-[var(--surface)]'
+                )}>
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <span className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10.5px] font-bold uppercase tracking-[0.05em] bg-amber-500/20 text-amber-300 border border-amber-500/40">
+                        <Star className="h-3 w-3 fill-current" /> Top Recommendation
+                      </span>
+                      <span className="inline-flex items-center gap-1.5 text-[11.5px] text-[var(--ink-secondary)]">
+                        <span className={cn('h-2 w-2 rounded-full', topPick.dot)} />
+                        {topPick.sourceName}
+                      </span>
+                      {runningLanes.length > 0 && (
+                        <span className="inline-flex items-center gap-1 font-mono-ui text-[10.5px] text-amber-400">
+                          <Loader2 className="h-3 w-3 animate-spin" /> {runningLanes.length} still racing…
                         </span>
-                      ) : (
-                        <Tag tone="warn">{lane.status === 'needs_auth' ? 'Sign In Needed' : lane.status === 'needs_setup' ? 'Not Linked Yet' : 'Error'}</Tag>
                       )}
                     </div>
-
-                    {/* Contender Body */}
-                    {lane.status === 'running' ? (
-                      <div className="p-5 flex items-center gap-2.5 text-[12px] text-[var(--ink-muted)]">
-                        <Loader2 className="h-4 w-4 animate-spin text-amber-400 shrink-0" />
-                        <span>{lane.name} is drafting 5 Playbook-scored titles from your video hook…</span>
-                      </div>
-                    ) : lane.status === 'ok' ? (
-                      <div className="divide-y divide-[var(--border)] flex-1">
-                        {lane.strategy_note && (
-                          <div className="px-4 py-2 text-[11.5px] text-[var(--ink-secondary)] bg-[var(--surface-subtle)]/50 italic">
-                            Strategy: “{lane.strategy_note}”
-                          </div>
-                        )}
-                        {(lane.titles || []).map((t, idx) => {
-                          const isWinner = winnerTitle === t.title
-                          const isRec = !!t.recommended || idx === 0
-                          return (
-                            <div
-                              key={idx}
-                              className={cn(
-                                'px-4 py-3 space-y-2 transition-colors',
-                                isWinner
-                                  ? 'bg-emerald-500/10'
-                                  : isRec
-                                    ? 'bg-amber-500/8'
-                                    : 'hover:bg-[var(--surface-hover)]/60'
-                              )}
-                            >
-                              <div className="flex items-start justify-between gap-3">
-                                <div className="min-w-0 flex-1 space-y-1">
-                                  <div className="flex items-center gap-2 flex-wrap">
-                                    <span className="font-mono-ui text-[11px] font-semibold text-[var(--ink-muted)]">#{idx + 1}</span>
-                                    {isRec && (
-                                      <span className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-[0.04em] bg-amber-500/20 text-amber-700 dark:text-amber-300 border border-amber-500/40">
-                                        <Star className="h-2.5 w-2.5 fill-current" /> Recommended
-                                      </span>
-                                    )}
-                                    {t.thumbnail_hook && (
-                                      <span className="font-mono-ui text-[10.5px] px-1.5 py-0.5 rounded bg-[var(--surface-subtle)] border border-[var(--border)] text-[var(--ink-muted)]">
-                                        Thumb: {t.thumbnail_hook}
-                                      </span>
-                                    )}
-                                    <span className="font-mono-ui text-[10.5px] text-[var(--ink-muted)]">{t.char_len}ch</span>
-                                  </div>
-                                  <div className={cn('text-[13.5px] leading-snug text-[var(--ink)]', isRec ? 'font-semibold' : 'font-medium')}>
-                                    {t.title}
-                                  </div>
-                                  {t.why_tevis && (
-                                    <div className="text-[11.5px] text-[var(--ink-secondary)]">{t.why_tevis}</div>
-                                  )}
-                                </div>
-                                <Tag tone={scoreTone(t.score)} className="shrink-0">{t.score}/100</Tag>
-                              </div>
-                              <div className="flex items-center justify-between gap-2 flex-wrap pt-0.5">
-                                <div className="flex flex-wrap gap-1">
-                                  {(t.checks || []).map((ck, ci) => (
-                                    <span key={ci} className={cn('text-[10px] px-1.5 py-0.5 rounded border', checkPillClass(ck.status))} title={ck.detail}>
-                                      {ck.label}
-                                    </span>
-                                  ))}
-                                </div>
-                                <div className="flex items-center gap-1.5 shrink-0">
-                                  <Button variant="ghost" size="xs" onClick={() => handleCopyText(t.title, 'Copied title!')}>
-                                    <Copy className="h-3 w-3" /> Copy
-                                  </Button>
-                                  <Button variant="ghost" size="xs" onClick={() => setCustomTitle(t.title)}>
-                                    Tweak
-                                  </Button>
-                                  <Button
-                                    variant={isWinner ? 'secondary' : 'primary'}
-                                    size="xs"
-                                    onClick={() => handlePickWinner(t, lane.id, !!(embedded && project))}
-                                  >
-                                    {isWinner ? <Check className="h-3 w-3" /> : <Trophy className="h-3 w-3" />}
-                                    {embedded && project ? (isWinner ? 'Applied' : 'Use Title') : (isWinner ? 'Winner' : 'Pick Winner')}
-                                  </Button>
-                                </div>
-                              </div>
-                            </div>
-                          )
-                        })}
-                      </div>
-                    ) : (
-                      <div className="p-4 space-y-3 text-[12px] text-[var(--ink-secondary)]">
-                        <p className="leading-relaxed">{lane.error}</p>
-                        <div className="flex flex-wrap gap-2">
-                          {lane.auth_action && (
-                            <Button variant="primary" size="xs" onClick={() => handleOpenCliLogin(lane.auth_action)}>
-                              <Terminal className="h-3.5 w-3.5" />
-                              {lane.auth_action === 'claude_login' ? 'Sign In w/ Paid Claude ($0 API)' : 'Install & Sign In Paid ChatGPT ($0 API)'}
-                            </Button>
-                          )}
-                          <Button variant="secondary" size="xs" onClick={() => { setUserToggledKeys(true); setShowKeys(true) }}>
-                            <KeyRound className="h-3.5 w-3.5" /> Add API Key
-                          </Button>
-                          <Button
-                            variant="secondary"
-                            size="xs"
-                            onClick={() => handleCopyText(race.prompt || '', `Copied analytics prompt — paste into ${lane.name} app!`)}
-                          >
-                            <Copy className="h-3.5 w-3.5" /> Copy Prompt
-                          </Button>
-                          <Button
-                            variant="secondary"
-                            size="xs"
-                            onClick={() => setPasteOpen((p) => ({ ...p, [lane.id]: !p[lane.id] }))}
-                          >
-                            <ClipboardPaste className="h-3.5 w-3.5" /> Paste Reply
-                          </Button>
-                        </div>
-                        {pasteOpen[lane.id] && (
-                          <div className="space-y-2 pt-2 border-t border-[var(--border)]">
-                            <Textarea
-                              rows={4}
-                              value={pasteText[lane.id] || ''}
-                              onChange={(e) => setPasteText((p) => ({ ...p, [lane.id]: e.target.value }))}
-                              placeholder={`Paste JSON or bullet list from ${lane.name} here to score against your Playbook & join the race…`}
-                              className="text-[11.5px]"
-                            />
-                            <Button variant="primary" size="xs" onClick={() => handlePasteImport(lane.id)}>
-                              Score &amp; Join Race
-                            </Button>
-                          </div>
-                        )}
-                      </div>
-                    )}
+                    <div className="flex items-center gap-2">
+                      {rec.char_len && <span className="font-mono-ui text-[10.5px] text-[var(--ink-muted)]">{rec.char_len}ch</span>}
+                      <Tag tone={scoreTone(rec.score)}>{rec.score}/100 ({rec.grade})</Tag>
+                    </div>
                   </div>
-                )
-              })}
+
+                  <div className="text-[16px] font-semibold text-[var(--ink)] leading-snug">{rec.title}</div>
+
+                  {(rec.thumbnail_hook || rec.why_tevis || rec.why_winner) && (
+                    <div className="space-y-1">
+                      {rec.thumbnail_hook && (
+                        <div className="inline-flex items-center gap-1.5 font-mono-ui text-[11px] px-2 py-0.5 rounded bg-[var(--surface-subtle)] border border-[var(--border)] text-amber-300">
+                          Thumb Hook: {rec.thumbnail_hook}
+                        </div>
+                      )}
+                      {(rec.why_tevis || rec.why_winner) && (
+                        <p className="text-[12px] text-[var(--ink-secondary)] leading-relaxed">{rec.why_tevis || rec.why_winner}</p>
+                      )}
+                    </div>
+                  )}
+
+                  {(rec.checks || []).length > 0 && (
+                    <div className="flex flex-wrap gap-1">
+                      {rec.checks.map((ck, ci) => (
+                        <span key={ci} className={cn('text-[10px] px-1.5 py-0.5 rounded border', checkPillClass(ck.status))} title={ck.detail}>
+                          {ck.label}
+                        </span>
+                      ))}
+                    </div>
+                  )}
+
+                  <div className="flex items-center justify-between gap-2 pt-2 border-t border-[var(--border)] flex-wrap">
+                    <div className="flex items-center gap-1.5">
+                      <Button variant="secondary" size="xs" onClick={() => handleCopyText(rec.title, 'Copied title!')}>
+                        <Copy className="h-3 w-3" /> Copy
+                      </Button>
+                      <Button variant="ghost" size="xs" onClick={() => setCustomTitle(rec.title)}>
+                        Tweak
+                      </Button>
+                    </div>
+                    <Button
+                      variant={isWinner ? 'secondary' : 'primary'}
+                      size="sm"
+                      onClick={() => handlePickWinner(rec, topPick.laneId, !!(embedded && project))}
+                    >
+                      {isWinner ? <Check className="h-3.5 w-3.5" /> : <Trophy className="h-3.5 w-3.5" />}
+                      {embedded && project ? (isWinner ? 'Applied to Packaging' : 'Use This Title') : (isWinner ? 'Picked Winner' : 'Pick Winner')}
+                    </Button>
+                  </div>
+                </div>
+              )
+            })()}
+
+            {/* DEFAULT-CLOSED ACCORDION FOR ALL OTHER OPTIONS */}
+            <div className="rounded-[11px] border border-[var(--border)] bg-[var(--surface)] overflow-hidden">
+              <button
+                type="button"
+                onClick={() => setShowOtherOptions((v) => !v)}
+                className="w-full px-4 py-2.5 flex items-center justify-between gap-2 text-left hover:bg-[var(--surface-hover)] transition-colors cursor-pointer"
+              >
+                <div className="flex items-center gap-2 min-w-0">
+                  <span className="text-[12.5px] font-semibold text-[var(--ink)]">
+                    Other Title Options
+                  </span>
+                  <span className="font-mono-ui text-[10.5px] px-1.5 py-0.5 rounded bg-[var(--surface-subtle)] border border-[var(--border)] text-[var(--ink-muted)]">
+                    {otherCount > 0 ? `${otherCount} more across ${okLanes.length} LLM${okLanes.length === 1 ? '' : 's'}` : `${race.contenders.length} contender${race.contenders.length === 1 ? '' : 's'}`}
+                  </span>
+                </div>
+                <span className="inline-flex items-center gap-1 text-[11.5px] text-[var(--ink-secondary)] shrink-0">
+                  {accordionOpen ? 'Hide' : 'Show'}
+                  {accordionOpen ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
+                </span>
+              </button>
+
+              {accordionOpen && (
+                <div className="p-4 pt-3 border-t border-[var(--border)] space-y-4">
+                  {/* Layout Switcher */}
+                  {okLanes.length > 0 && (
+                    <div className="flex items-center justify-between gap-2 flex-wrap">
+                      <span className="text-[11.5px] text-[var(--ink-muted)]">Compare all contenders&apos; picks &amp; scored alternatives</span>
+                      <div className="inline-flex rounded-[7px] border border-[var(--border)] bg-[var(--surface-subtle)] p-0.5 text-[11px]">
+                        <button
+                          type="button"
+                          onClick={() => setResultsLayout('list')}
+                          className={cn(
+                            'flex items-center gap-1 px-2 py-0.5 rounded-[5px] cursor-pointer transition-colors',
+                            resultsLayout === 'list' ? 'bg-[var(--surface)] text-[var(--ink)] font-medium' : 'text-[var(--ink-muted)]'
+                          )}
+                        >
+                          <List className="h-3 w-3" /> List View
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setResultsLayout('grid')}
+                          className={cn(
+                            'flex items-center gap-1 px-2 py-0.5 rounded-[5px] cursor-pointer transition-colors',
+                            resultsLayout === 'grid' ? 'bg-[var(--surface)] text-[var(--ink)] font-medium' : 'text-[var(--ink-muted)]'
+                          )}
+                        >
+                          <LayoutGrid className="h-3 w-3" /> Columns
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Full Response Lists per LLM */}
+                  <div className={cn(
+                    resultsLayout === 'list'
+                      ? 'space-y-4'
+                      : cn('grid gap-4', race.contenders.length === 1 ? 'grid-cols-1' : race.contenders.length === 2 ? 'grid-cols-1 lg:grid-cols-2' : 'grid-cols-1 xl:grid-cols-3')
+                  )}>
+                    {race.contenders.map((lane) => {
+                      const acc = contenderAccent(lane.id)
+                      return (
+                        <div key={lane.id} className={cn('rounded-[10px] border bg-[var(--surface)] flex flex-col overflow-hidden', acc.ring)}>
+                          {/* Contender Header */}
+                          <div className="px-4 py-2.5 border-b border-[var(--border)] bg-[var(--surface-subtle)] flex items-center justify-between gap-2">
+                            <div className="min-w-0">
+                              <div className="flex items-center gap-2">
+                                <span className={cn('h-2.5 w-2.5 rounded-full shrink-0', acc.dot)} />
+                                <span className="text-[13px] font-semibold text-[var(--ink)]">{lane.name}</span>
+                                {lane.elapsed_sec > 0 && (
+                                  <span className="font-mono-ui text-[10.5px] text-[var(--ink-muted)]">{lane.elapsed_sec}s</span>
+                                )}
+                              </div>
+                              {lane.model_label && (
+                                <div className="text-[10.5px] font-mono-ui text-[var(--ink-muted)] truncate mt-0.5">{lane.model_label}</div>
+                              )}
+                            </div>
+                            {lane.status === 'ok' ? (
+                              <div className="text-right shrink-0 flex items-center gap-2">
+                                <span className="font-mono-ui text-[10.5px] text-[var(--ink-muted)]">Avg {lane.avg_score}</span>
+                                <Tag tone={scoreTone(lane.top_score)}>Top {lane.top_score}/100</Tag>
+                              </div>
+                            ) : lane.status === 'running' ? (
+                              <span className="inline-flex items-center gap-1.5 font-mono-ui text-[11px] text-amber-400">
+                                <Loader2 className="h-3 w-3 animate-spin" /> Racing…
+                              </span>
+                            ) : (
+                              <Tag tone="warn">{lane.status === 'needs_auth' ? 'Sign In Needed' : lane.status === 'needs_setup' ? 'Not Linked Yet' : 'Error'}</Tag>
+                            )}
+                          </div>
+
+                          {/* Contender Body */}
+                          {lane.status === 'running' ? (
+                            <div className="p-4 flex items-center gap-2.5 text-[12px] text-[var(--ink-muted)]">
+                              <Loader2 className="h-4 w-4 animate-spin text-amber-400 shrink-0" />
+                              <span>{lane.name} is drafting 5 Playbook-scored titles from your video hook…</span>
+                            </div>
+                          ) : lane.status === 'ok' ? (
+                            <div className="divide-y divide-[var(--border)] flex-1">
+                              {lane.strategy_note && (
+                                <div className="px-4 py-2 text-[11.5px] text-[var(--ink-secondary)] bg-[var(--surface-subtle)]/50 italic">
+                                  Strategy: “{lane.strategy_note}”
+                                </div>
+                              )}
+                              {(lane.titles || []).map((t, idx) => {
+                                const isWinner = winnerTitle === t.title
+                                const isRec = !!t.recommended || idx === 0
+                                return (
+                                  <div
+                                    key={idx}
+                                    className={cn(
+                                      'px-4 py-3 space-y-2 transition-colors',
+                                      isWinner
+                                        ? 'bg-emerald-500/10'
+                                        : isRec
+                                          ? 'bg-amber-500/8'
+                                          : 'hover:bg-[var(--surface-hover)]/60'
+                                    )}
+                                  >
+                                    <div className="flex items-start justify-between gap-3">
+                                      <div className="min-w-0 flex-1 space-y-1">
+                                        <div className="flex items-center gap-2 flex-wrap">
+                                          <span className="font-mono-ui text-[11px] font-semibold text-[var(--ink-muted)]">#{idx + 1}</span>
+                                          {isRec && (
+                                            <span className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-[0.04em] bg-amber-500/20 text-amber-700 dark:text-amber-300 border border-amber-500/40">
+                                              <Star className="h-2.5 w-2.5 fill-current" /> Recommended
+                                            </span>
+                                          )}
+                                          {t.thumbnail_hook && (
+                                            <span className="font-mono-ui text-[10.5px] px-1.5 py-0.5 rounded bg-[var(--surface-subtle)] border border-[var(--border)] text-[var(--ink-muted)]">
+                                              Thumb: {t.thumbnail_hook}
+                                            </span>
+                                          )}
+                                          <span className="font-mono-ui text-[10.5px] text-[var(--ink-muted)]">{t.char_len}ch</span>
+                                        </div>
+                                        <div className={cn('text-[13.5px] leading-snug text-[var(--ink)]', isRec ? 'font-semibold' : 'font-medium')}>
+                                          {t.title}
+                                        </div>
+                                        {t.why_tevis && (
+                                          <div className="text-[11.5px] text-[var(--ink-secondary)]">{t.why_tevis}</div>
+                                        )}
+                                      </div>
+                                      <Tag tone={scoreTone(t.score)} className="shrink-0">{t.score}/100</Tag>
+                                    </div>
+                                    <div className="flex items-center justify-between gap-2 flex-wrap pt-0.5">
+                                      <div className="flex flex-wrap gap-1">
+                                        {(t.checks || []).map((ck, ci) => (
+                                          <span key={ci} className={cn('text-[10px] px-1.5 py-0.5 rounded border', checkPillClass(ck.status))} title={ck.detail}>
+                                            {ck.label}
+                                          </span>
+                                        ))}
+                                      </div>
+                                      <div className="flex items-center gap-1.5 shrink-0">
+                                        <Button variant="ghost" size="xs" onClick={() => handleCopyText(t.title, 'Copied title!')}>
+                                          <Copy className="h-3 w-3" /> Copy
+                                        </Button>
+                                        <Button variant="ghost" size="xs" onClick={() => setCustomTitle(t.title)}>
+                                          Tweak
+                                        </Button>
+                                        <Button
+                                          variant={isWinner ? 'secondary' : 'primary'}
+                                          size="xs"
+                                          onClick={() => handlePickWinner(t, lane.id, !!(embedded && project))}
+                                        >
+                                          {isWinner ? <Check className="h-3 w-3" /> : <Trophy className="h-3 w-3" />}
+                                          {embedded && project ? (isWinner ? 'Applied' : 'Use Title') : (isWinner ? 'Winner' : 'Pick Winner')}
+                                        </Button>
+                                      </div>
+                                    </div>
+                                  </div>
+                                )
+                              })}
+                            </div>
+                          ) : (
+                            <div className="p-4 space-y-3 text-[12px] text-[var(--ink-secondary)]">
+                              <p className="leading-relaxed">{lane.error}</p>
+                              <div className="flex flex-wrap gap-2">
+                                {lane.auth_action && (
+                                  <Button variant="primary" size="xs" onClick={() => handleOpenCliLogin(lane.auth_action)}>
+                                    <Terminal className="h-3.5 w-3.5" />
+                                    {lane.auth_action === 'claude_login' ? 'Sign In w/ Paid Claude ($0 API)' : 'Install & Sign In Paid ChatGPT ($0 API)'}
+                                  </Button>
+                                )}
+                                <Button variant="secondary" size="xs" onClick={() => { setUserToggledKeys(true); setShowKeys(true) }}>
+                                  <KeyRound className="h-3.5 w-3.5" /> Add API Key
+                                </Button>
+                                <Button
+                                  variant="secondary"
+                                  size="xs"
+                                  onClick={() => handleCopyText(race.prompt || '', `Copied analytics prompt — paste into ${lane.name} app!`)}
+                                >
+                                  <Copy className="h-3.5 w-3.5" /> Copy Prompt
+                                </Button>
+                                <Button
+                                  variant="secondary"
+                                  size="xs"
+                                  onClick={() => setPasteOpen((p) => ({ ...p, [lane.id]: !p[lane.id] }))}
+                                >
+                                  <ClipboardPaste className="h-3.5 w-3.5" /> Paste Reply
+                                </Button>
+                              </div>
+                              {pasteOpen[lane.id] && (
+                                <div className="space-y-2 pt-2 border-t border-[var(--border)]">
+                                  <Textarea
+                                    rows={4}
+                                    value={pasteText[lane.id] || ''}
+                                    onChange={(e) => setPasteText((p) => ({ ...p, [lane.id]: e.target.value }))}
+                                    placeholder={`Paste JSON or bullet list from ${lane.name} here to score against your Playbook & join the race…`}
+                                    className="text-[11.5px]"
+                                  />
+                                  <Button variant="primary" size="xs" onClick={() => handlePasteImport(lane.id)}>
+                                    Score &amp; Join Race
+                                  </Button>
+                                </div>
+                              )}
+                            </div>
+                          )}
+                        </div>
+                      )
+                    })}
+                  </div>
+                </div>
+              )}
             </div>
           </div>
-        )}
+          )
+        })()}
 
         {/* Live Scratchpad Title Scorer */}
         <div className="rounded-[12px] border border-[var(--border)] bg-[var(--surface)] p-4 space-y-2.5">

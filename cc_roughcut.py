@@ -1900,7 +1900,11 @@ def export_fcpxml(
         rejected_take_uids: set[int] = set()
         deferred_uids: set[int] = set()
         for cl in prevet_data.get("take_clusters") or []:
-            alt_takes = [t for t in (cl.get("takes") or []) if not t.get("checked")]
+            takes_all = cl.get("takes") or []
+            deleted_takes = [t for t in takes_all if t.get("deleted")]
+            for dt in deleted_takes:
+                rejected_take_uids.update(int(u) for u in (dt.get("unit_ids") or []))
+            alt_takes = [t for t in takes_all if (not t.get("checked")) and (not t.get("deleted"))]
             if cl.get("sent_to_v2"):
                 if alt_takes:
                     a_s = _quantize_frame(float(alt_takes[0]["start"]), fps_num, fps_den)

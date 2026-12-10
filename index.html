@@ -8475,13 +8475,16 @@ function pvRenderStep2() {
   const activeTab = Math.max(0, Math.min(card.takes.length - 1, Number(card.active_tab ?? (card.takes.length - 1))));
   card.active_tab = activeTab;
   const activeTake = card.takes[activeTab];
-  const checkedTakes = card.takes.filter(t => t.checked);
+  const checkedTakes = card.takes.filter(t => t.checked && !t.deleted);
+  const deletedCount = card.takes.filter(t => t.deleted).length;
   const isMulti = checkedTakes.length > 1;
   const isPossibleRepeat = card.ai_confidence === 'possible';
   const isAiCatch = card.ai_confidence === 'high';
   const primaryLabel = isMulti
     ? `Keep ${checkedTakes.length} Selected Takes &amp; Next &rarr;`
-    : `Select ${esc(activeTake.label)} &amp; Next &rarr;`;
+    : (activeTake.deleted
+        ? `Keep Checked &amp; Next &rarr;`
+        : `Select ${esc(activeTake.label)} &amp; Next &rarr;`);
 
   return `
     <div class="pv-take-shell">
@@ -8565,7 +8568,8 @@ function pvUpdateStep2UI() {
   const activeTab = Math.max(0, Math.min(card.takes.length - 1, Number(card.active_tab ?? (card.takes.length - 1))));
   card.active_tab = activeTab;
   const activeTake = card.takes[activeTab];
-  const checkedTakes = card.takes.filter(t => t.checked);
+  const checkedTakes = card.takes.filter(t => t.checked && !t.deleted);
+  const deletedCount = card.takes.filter(t => t.deleted).length;
   const isMulti = checkedTakes.length > 1;
 
   const badges = $('pvTakeTopBadges');
@@ -8574,6 +8578,7 @@ function pvUpdateStep2UI() {
       <span style="font-family:var(--mono);font-size:11px;font-weight:600;padding:3px 9px;border-radius:6px;background:rgba(8,9,12,0.82);border:1px solid rgba(255,255,255,0.12);color:#fff;">
         Previewing ${esc(activeTake.label)} &middot; ${Number(activeTake.dur).toFixed(1)}s
       </span>
+      ${activeTake.deleted ? '<span style="font-family:var(--mono);font-size:10.5px;font-weight:700;padding:3px 8px;border-radius:6px;background:rgba(244,91,105,0.28);border:1px solid rgba(244,91,105,0.65);color:#fecdd3;">DELETED (STRIPPED FROM V1 &amp; V2)</span>' : ''}
       ${card.ai_confidence === 'possible' ? '<span style="font-family:var(--mono);font-size:10.5px;font-weight:700;padding:3px 8px;border-radius:6px;background:rgba(245,158,11,0.22);border:1px solid rgba(245,158,11,0.55);color:#fde68a;">POSSIBLE REPEAT</span>' : ''}
       ${card.ai_confidence === 'high' ? '<span style="font-family:var(--mono);font-size:10.5px;font-weight:700;padding:3px 8px;border-radius:6px;background:rgba(139,92,246,0.28);border:1px solid rgba(139,92,246,0.55);color:#ede9fe;">AI REPEAT CATCH</span>' : ''}
       ${activeTake.is_last ? '<span class="pv-badge-last">&#9733; LAST TAKE</span>' : ''}
@@ -8606,30 +8611,39 @@ function pvUpdateStep2UI() {
           <button class="rc-mini-btn" onclick="pvTrimActiveTake(0, 0.15)" title="Extend end +0.15s">+0.15s</button>
           <button class="rc-mini-btn" onclick="pvTrimActiveTake(0, 0.5)" title="Extend end +0.5s">+0.5s</button>
         </div>
+        <button class="rc-mini-btn" onclick="pvToggleDeleteTake(${activeTab}, event)" title="${activeTake.deleted ? 'Restore this take' : 'Permanently delete this outtake (removed from both V1 & V2 — Shortcut: D)'}" style="padding:3px 10px;border-color:${activeTake.deleted ? 'rgba(45,212,168,0.5)' : 'rgba(244,91,105,0.55)'};color:${activeTake.deleted ? '#2DD4A8' : '#fda4af'};background:${activeTake.deleted ? 'rgba(45,212,168,0.12)' : 'rgba(244,91,105,0.12)'};font-weight:600;">
+          ${activeTake.deleted ? `&#8634; Restore ${esc(activeTake.label)}` : `&#128465; Delete ${esc(activeTake.label)} (D)`}
+        </button>
       </div>`;
   }
   const tw = $('pvTakeTabsWrap');
   if (tw) {
     tw.innerHTML = `
       <div style="display:flex;justify-content:space-between;align-items:center;font-size:11.5px;color:var(--text-dim);">
-        <span>Click any tab to switch &amp; play preview &middot; Check multiple boxes to keep more than one take</span>
-        <span style="font-family:var(--mono);color:var(--green);">${checkedTakes.length} of ${card.takes.length} checked</span>
+        <span>Click any tab to preview &middot; Check boxes to keep multiple &middot; Click <strong>Delete</strong> (or press <span style="font-family:var(--mono);color:#fda4af;">D</span>) to permanently cut an outtake</span>
+        <span style="font-family:var(--mono);color:var(--green);">${checkedTakes.length} kept${deletedCount ? ` &middot; <span style="color:#fda4af;">${deletedCount} deleted</span>` : ''}</span>
       </div>
       <div class="pv-tabs-row">
         ${card.takes.map((t, idx) => `
-          <div class="pv-take-tab ${activeTab === idx ? 'previewing' : ''} ${t.checked ? 'checked' : ''}" onclick="pvSelectTakeTab(${idx}, true)">
+          <div class="pv-take-tab ${activeTab === idx ? 'previewing' : ''} ${t.checked && !t.deleted ? 'checked' : ''}" onclick="pvSelectTakeTab(${idx}, true)" style="${t.deleted ? 'opacity:0.5;border-style:dashed;border-color:rgba(244,91,105,0.5);' : ''}">
             <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;">
               <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
-                <span style="font-size:12.5px;font-weight:600;color:${activeTab === idx ? 'var(--text)' : 'var(--text-dim)'};">${esc(t.label)}</span>
+                <span style="font-size:12.5px;font-weight:600;color:${t.deleted ? '#fda4af' : (activeTab === idx ? 'var(--text)' : 'var(--text-dim)')};${t.deleted ? 'text-decoration:line-through;' : ''}">${esc(t.label)}</span>
                 <span style="font-family:var(--mono);font-size:10.5px;color:var(--text-dimmer);">${Number(t.dur).toFixed(1)}s</span>
               </div>
-              <button class="pv-tab-check ${t.checked ? 'on' : ''}" onclick="pvToggleTakeCheck(${idx}, event)" title="Multi-select: keep ${esc(t.label)}">${t.checked ? '&#10003;' : ''}</button>
+              <div style="display:inline-flex;align-items:center;gap:4px;">
+                <button class="rc-mini-btn" onclick="pvToggleDeleteTake(${idx}, event)" title="${t.deleted ? `Restore ${esc(t.label)}` : `Delete ${esc(t.label)} permanently (not moved to V2)`}" style="padding:1px 6px;font-size:10px;border-color:${t.deleted ? 'rgba(45,212,168,0.5)' : 'rgba(244,91,105,0.45)'};color:${t.deleted ? '#2DD4A8' : '#fda4af'};background:${t.deleted ? 'rgba(45,212,168,0.1)' : 'rgba(244,91,105,0.1)'};">
+                  ${t.deleted ? 'Restore' : 'Delete'}
+                </button>
+                ${!t.deleted ? `<button class="pv-tab-check ${t.checked ? 'on' : ''}" onclick="pvToggleTakeCheck(${idx}, event)" title="Multi-select: keep ${esc(t.label)}">${t.checked ? '&#10003;' : ''}</button>` : ''}
+              </div>
             </div>
             <div style="display:flex;gap:5px;flex-wrap:wrap;">
+              ${t.deleted ? '<span style="font-family:var(--mono);font-size:9.5px;font-weight:700;padding:1px 6px;border-radius:4px;background:rgba(244,91,105,0.2);color:#fda4af;border:1px solid rgba(244,91,105,0.45);">DELETED</span>' : ''}
               ${t.is_last ? '<span class="pv-badge-last">&#9733; LAST</span>' : ''}
               ${t.is_recommended ? '<span class="pv-badge-rec">RECOMMENDED</span>' : ''}
             </div>
-            <div style="font-size:11.5px;line-height:1.4;color:${activeTab === idx ? 'var(--text)' : 'var(--text-dim)'};display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;">
+            <div style="font-size:11.5px;line-height:1.4;color:${activeTab === idx ? 'var(--text)' : 'var(--text-dim)'};${t.deleted ? 'text-decoration:line-through;' : ''}display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;">
               ${esc(t.text)}
             </div>
           </div>
@@ -8640,7 +8654,9 @@ function pvUpdateStep2UI() {
   if (cb) {
     cb.innerHTML = isMulti
       ? `Keep ${checkedTakes.length} Selected Takes &amp; Next &rarr;`
-      : `Select ${esc(activeTake.label)} &amp; Next &rarr;`;
+      : (activeTake.deleted
+          ? (checkedTakes.length ? `Keep ${esc(checkedTakes[0].label)} &amp; Next &rarr;` : `Continue &rarr;`)
+          : `Select ${esc(activeTake.label)} &amp; Next &rarr;`);
   }
   document.querySelectorAll('#pvTakeRateBtns button').forEach(b => {
     b.classList.toggle('active', Number(b.dataset.rate) === pvPlaybackRate);
@@ -8684,10 +8700,41 @@ function pvToggleTakeCheck(tabIdx, ev) {
   const pv = rcCurrentJob && rcCurrentJob.prevet;
   const card = pv && (pv.take_clusters || [])[pvStackIdx];
   if (!card) return;
+  card.takes[tabIdx].deleted = false;
   card.takes[tabIdx].checked = !card.takes[tabIdx].checked;
   card.active_tab = tabIdx;
   card.sent_to_v2 = false;
   pvUpdateStep2UI();
+}
+
+async function pvToggleDeleteTake(tabIdx, ev) {
+  if (ev) ev.stopPropagation();
+  const pv = rcCurrentJob && rcCurrentJob.prevet;
+  const card = pv && (pv.take_clusters || [])[pvStackIdx];
+  if (!card || !rcCurrentJobId) return;
+  const t = card.takes[tabIdx];
+  if (!t) return;
+  const nextDel = !t.deleted;
+  pvStopPlayback();
+  const d = await api('PUT', `/api/roughcut/jobs/${rcCurrentJobId}/prevet`, {
+    action: 'take_delete',
+    cluster_id: card.id,
+    take_id: t.id,
+    deleted: nextDel,
+  });
+  if (d.error) { toast(d.error); return; }
+  rcCurrentJob.prevet = d.prevet;
+  rcCurrentJob.timeline = d.timeline;
+  rcCurrentJob.units = d.units;
+  pvUpdateStep2UI();
+  toast(nextDel ? `Deleted ${t.label} (stripped from V1 & V2)` : `Restored ${t.label}`);
+  if (nextDel) {
+    const updCard = (rcCurrentJob.prevet.take_clusters || [])[pvStackIdx];
+    const nextIdx = updCard ? Number(updCard.active_tab ?? 0) : 0;
+    if (updCard && updCard.takes[nextIdx] && !updCard.takes[nextIdx].deleted) {
+      pvSeekActiveTake(true);
+    }
+  }
 }
 
 async function pvTrimActiveTake(deltaStart, deltaEnd) {
@@ -8725,10 +8772,12 @@ async function pvSaveCardAndAdvance(checkedIds, sentToV2) {
   if (!card || !rcCurrentJobId) return;
   pvStopPlayback();
 
+  const deletedIds = (card.takes || []).filter(t => t.deleted).map(t => t.id);
   const d = await api('PUT', `/api/roughcut/jobs/${rcCurrentJobId}/prevet`, {
     action: 'take_decision',
     cluster_id: card.id,
     checked_take_ids: checkedIds,
+    deleted_take_ids: deletedIds,
     decided: true,
     sent_to_v2: !!sentToV2,
     active_tab: card.active_tab,
@@ -8758,11 +8807,14 @@ function pvConfirmTakeAndNext() {
   const pv = rcCurrentJob && rcCurrentJob.prevet;
   const card = pv && (pv.take_clusters || [])[pvStackIdx];
   if (!card) return;
-  const checked = card.takes.filter(t => t.checked);
-  // If 2+ checked (multi-select), keep all checked; otherwise lock in the currently previewed tab!
+  const checked = card.takes.filter(t => t.checked && !t.deleted);
+  const curTake = card.takes[card.active_tab ?? (card.takes.length - 1)];
+  // If 2+ checked (multi-select), keep all checked; if active take is deleted, keep checked (or empty); else lock in active tab!
   const chosenIds = checked.length > 1
     ? checked.map(t => t.id)
-    : [card.takes[card.active_tab ?? (card.takes.length - 1)].id];
+    : (curTake && !curTake.deleted
+        ? [curTake.id]
+        : checked.map(t => t.id));
   pvSaveCardAndAdvance(chosenIds, false);
 }
 
@@ -8770,7 +8822,7 @@ function pvKeepAllAndNext() {
   const pv = rcCurrentJob && rcCurrentJob.prevet;
   const card = pv && (pv.take_clusters || [])[pvStackIdx];
   if (!card) return;
-  const allIds = (card.takes || []).map(t => t.id);
+  const allIds = (card.takes || []).filter(t => !t.deleted).map(t => t.id);
   pvSaveCardAndAdvance(allIds, false);
 }
 
@@ -9214,18 +9266,18 @@ function pvRenderStep3Motion() {
         </div>
       ` : ''}
 
-      <!-- Optional Fiscal.ai Chart & Exec Quote Wrappers (100% Optional — Attach Before DaVinci Export) -->
+      <!-- Optional Visual / Chart & Exec Quote Wrappers (100% Optional — Attach Before DaVinci Export) -->
       <div class="pv-panel" id="pvMotionOptPanel" style="display:flex;flex-direction:column;gap:10px;border-color:rgba(227,173,91,0.34);background:linear-gradient(135deg, rgba(10,16,52,0.58), rgba(5,11,47,0.42));">
         <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
           <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0;">
-            <span style="font-size:13px;font-weight:700;color:#F3CC7E;">Optional Fiscal.ai Chart &amp; Quote Wrappers</span>
+            <span style="font-size:13px;font-weight:700;color:#F3CC7E;">Optional Visual / Chart &amp; Quote Wrappers</span>
             <span style="font-family:var(--mono);font-size:10.5px;padding:2px 8px;border-radius:999px;background:rgba(227,173,91,0.14);color:#F3CC7E;border:1px solid rgba(227,173,91,0.36);">
               ${optSlots.length} suggested${customWrappedCount ? ` · ${customWrappedCount} wrapped` : ''}
             </span>
           </div>
           <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
-            <button class="btn-ghost btn-sm" onclick="pvMotionSuggestOpportunities()" style="flex:0 0 auto;font-size:11px;padding:4px 9px;" title="Instantly scan transcript for Fiscal.ai chart & leadership quote beats ($0)">Scan Beats</button>
-            <button class="btn-ghost btn-sm" onclick="pvMotionToggleAddMode('fiscal_chart')" style="flex:0 0 auto;font-size:11px;padding:4px 9px;border-color:rgba(227,173,91,0.45);color:#F3CC7E;">+ Wrap Fiscal Chart</button>
+            <button class="btn-ghost btn-sm" onclick="pvMotionSuggestOpportunities()" style="flex:0 0 auto;font-size:11px;padding:4px 9px;" title="Instantly scan transcript for chart, exhibit & leadership quote beats ($0)">Scan Beats</button>
+            <button class="btn-ghost btn-sm" onclick="pvMotionToggleAddMode('fiscal_chart')" style="flex:0 0 auto;font-size:11px;padding:4px 9px;border-color:rgba(227,173,91,0.45);color:#F3CC7E;">+ Wrap Image / Chart</button>
             <button class="btn-ghost btn-sm" onclick="pvMotionToggleAddMode('exec_quote')" style="flex:0 0 auto;font-size:11px;padding:4px 9px;border-color:rgba(96,165,250,0.45);color:#93c5fd;">+ Add Exec Quote</button>
             ${optSlots.length ? `
               <button class="btn-ghost btn-sm" onclick="pvMotionOptExpanded=!pvMotionOptExpanded;pvRenderStage();" style="flex:0 0 auto;font-size:11px;padding:4px 8px;">
@@ -9235,13 +9287,13 @@ function pvRenderStep3Motion() {
           </div>
         </div>
         <div style="font-size:11.5px;color:var(--text-dim);line-height:1.45;margin-top:-4px;">
-          Drop or paste (<span style="font-family:var(--mono);color:#F3CC7E;">&#8984;V</span>) dark-mode <strong>Fiscal.ai</strong> charts or paste <strong>leadership earnings-call quotes</strong> to wrap them in matching Royal Navy &amp; Gold motion graphics before exporting to DaVinci Resolve. Untouched slots stay OFF.
+          Drop or paste (<span style="font-family:var(--mono);color:#F3CC7E;">&#8984;V</span>) any <strong>chart, filing, or screenshot</strong> or paste <strong>leadership quotes</strong> to wrap them in clean <em>Fundamentals of Investing</em> Royal Navy &amp; Gold branding before exporting. Untouched slots stay OFF.
         </div>
 
         ${pvMotionAddMode === 'fiscal_chart' ? `
           <div style="padding:11px 12px;border-radius:9px;background:rgba(3,6,28,0.72);border:1px solid rgba(227,173,91,0.45);display:flex;flex-direction:column;gap:8px;">
             <div style="display:flex;justify-content:space-between;align-items:center;">
-              <span style="font-size:12px;font-weight:700;color:#F3CC7E;">Wrap Custom Dark Fiscal.ai Chart</span>
+              <span style="font-size:12px;font-weight:700;color:#F3CC7E;">Wrap Custom Image / Chart</span>
               <button class="btn-ghost btn-sm" onclick="pvMotionAddMode='';pvRenderStage();" style="padding:2px 7px;font-size:11px;">Cancel</button>
             </div>
             <div style="display:grid;grid-template-columns:86px 76px 96px 1fr;gap:8px;">
@@ -9254,22 +9306,22 @@ function pvRenderStep3Motion() {
                 <input type="number" id="pvCustomChartDur" value="7" min="3" max="16" step="0.5" style="width:100%;font-size:11.5px;padding:5px 7px;">
               </div>
               <div>
-                <label style="font-size:10px;color:var(--text-dim);display:block;margin-bottom:2px;">Ticker</label>
+                <label style="font-size:10px;color:var(--text-dim);display:block;margin-bottom:2px;">Ticker (opt)</label>
                 <input type="text" id="pvCustomChartTicker" placeholder="NBIS" style="width:100%;font-size:11.5px;padding:5px 7px;text-transform:uppercase;">
               </div>
               <div>
-                <label style="font-size:10px;color:var(--text-dim);display:block;margin-bottom:2px;">Headline</label>
-                <input type="text" id="pvCustomChartHeadline" placeholder="e.g. EV / Forward Sales Drawdown" style="width:100%;font-size:11.5px;padding:5px 7px;">
+                <label style="font-size:10px;color:var(--text-dim);display:block;margin-bottom:2px;">Headline (optional — blank for clean frame)</label>
+                <input type="text" id="pvCustomChartHeadline" placeholder="Leave blank for clean branded wrapper" style="width:100%;font-size:11.5px;padding:5px 7px;">
               </div>
             </div>
-            <div style="display:grid;grid-template-columns:160px 1fr;gap:8px;">
+            <div style="display:grid;grid-template-columns:190px 1fr;gap:8px;">
               <div>
-                <label style="font-size:10px;color:var(--text-dim);display:block;margin-bottom:2px;">Source Pill</label>
-                <input type="text" id="pvCustomChartPill" value="FISCAL.AI DATA" style="width:100%;font-size:11.5px;padding:5px 7px;">
+                <label style="font-size:10px;color:var(--text-dim);display:block;margin-bottom:2px;">Top Pill (optional)</label>
+                <input type="text" id="pvCustomChartPill" value="" placeholder="Blank = Channel Branding" style="width:100%;font-size:11.5px;padding:5px 7px;">
               </div>
               <div>
                 <label style="font-size:10px;color:var(--text-dim);display:block;margin-bottom:2px;">Takeaway Subline (optional)</label>
-                <input type="text" id="pvCustomChartSubline" placeholder="e.g. Multiple compressed 45% while backlog tripled" style="width:100%;font-size:11.5px;padding:5px 7px;">
+                <input type="text" id="pvCustomChartSubline" placeholder="Optional 1-line note under headline" style="width:100%;font-size:11.5px;padding:5px 7px;">
               </div>
             </div>
             <div tabindex="0"
@@ -9279,7 +9331,7 @@ function pvRenderStep3Motion() {
                  ondrop="pvMotionHandleDropChart(event, '__new__')"
                  style="padding:14px;border-radius:8px;border:1.5px dashed rgba(227,173,91,0.45);background:rgba(227,173,91,0.06);display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;cursor:pointer;">
               <div style="font-size:11.5px;color:var(--text);">
-                <strong>Drop dark Fiscal.ai PNG here</strong> or press <span style="font-family:var(--mono);color:#F3CC7E;">&#8984;V</span> to paste from clipboard
+                <strong>Drop chart or image PNG here</strong> or press <span style="font-family:var(--mono);color:#F3CC7E;">&#8984;V</span> to paste from clipboard
               </div>
               <div style="display:flex;gap:6px;align-items:center;">
                 <button type="button" class="btn-ghost btn-sm" onclick="event.stopPropagation();pvMotionPasteFromClipboard('__new__')" style="font-size:11px;padding:4px 9px;border-color:rgba(227,173,91,0.4);color:#F3CC7E;">Paste &#8984;V</button>
@@ -9348,7 +9400,7 @@ function pvRenderStep3Motion() {
                     <div style="min-width:0;display:flex;flex-direction:column;gap:4px;">
                       <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
                         <span style="font-size:9.5px;font-weight:700;padding:1.5px 6px;border-radius:4px;background:${isChart ? 'rgba(227,173,91,0.18)' : 'rgba(96,165,250,0.18)'};color:${isChart ? '#F3CC7E' : '#93c5fd'};border:1px solid ${isChart ? 'rgba(227,173,91,0.42)' : 'rgba(96,165,250,0.42)'};">
-                          ${isChart ? 'OPTIONAL · FISCAL.AI CHART' : 'OPTIONAL · EXEC QUOTE'}
+                          ${isChart ? 'OPTIONAL · VISUAL / CHART' : 'OPTIONAL · EXEC QUOTE'}
                         </span>
                         ${p.ticker ? `<span style="font-family:var(--mono);font-size:10px;color:#F3CC7E;">$${esc(p.ticker)}</span>` : ''}
                         <span style="font-size:12px;font-weight:600;color:var(--text);">${esc(s.label || '')}</span>
@@ -9690,7 +9742,7 @@ function pvRenderStep3Motion() {
               const origBadge = row.origin === 'custom_wrapper'
                 ? (c.template === 'exec_quote_card'
                   ? { txt: 'MY EXEC QUOTE', bg: 'rgba(96,165,250,0.18)', col: '#93c5fd', bd: 'rgba(96,165,250,0.45)' }
-                  : { txt: 'MY FISCAL.AI WRAPPER', bg: 'rgba(45,212,168,0.18)', col: '#2DD4A8', bd: 'rgba(45,212,168,0.45)' })
+                  : { txt: 'MY VISUAL WRAPPER', bg: 'rgba(45,212,168,0.18)', col: '#2DD4A8', bd: 'rgba(45,212,168,0.45)' })
                 : row.origin === 'phase3_exhibit'
                   ? { txt: 'PHASE 3 &middot; GOLD EXHIBIT', bg: 'rgba(45,212,168,0.16)', col: '#2DD4A8', bd: 'rgba(45,212,168,0.4)' }
                   : row.origin === 'upgraded_phase3'
@@ -9930,14 +9982,14 @@ async function pvMotionSuggestOpportunities() {
   if (d.error) { toast(d.error); return; }
   rcCurrentJob.motion = d.motion;
   pvMotionOptExpanded = true;
-  toast(d.added > 0 ? `Found ${d.added} optional Fiscal.ai chart & quote beat(s)` : 'All detected Fiscal.ai & quote beats are already listed');
+  toast(d.added > 0 ? `Found ${d.added} optional visual & quote beat(s)` : 'All detected visual & quote beats are already listed');
   pvRenderStage();
 }
 
 async function _pvMotionUploadChartBlob(fileOrBlob, slotId) {
   if (!rcCurrentJobId || !fileOrBlob) return;
   const fd = new FormData();
-  const fname = fileOrBlob.name || 'fiscal_chart.png';
+  const fname = fileOrBlob.name || 'visual_exhibit.png';
   fd.append('file', fileOrBlob, fname);
   if (slotId && slotId !== '__new__') {
     fd.append('cue_id', slotId);
@@ -9947,9 +9999,9 @@ async function _pvMotionUploadChartBlob(fileOrBlob, slotId) {
     fd.append('ticker', ($('pvCustomChartTicker')?.value || '').trim());
     fd.append('headline', ($('pvCustomChartHeadline')?.value || '').trim());
     fd.append('subline', ($('pvCustomChartSubline')?.value || '').trim());
-    fd.append('sourcePill', ($('pvCustomChartPill')?.value || 'FISCAL.AI DATA').trim());
+    fd.append('sourcePill', ($('pvCustomChartPill')?.value || '').trim());
   }
-  toast('Wrapping Fiscal.ai chart in Royal Navy & Gold…');
+  toast('Wrapping visual in clean Royal Navy & Gold frame…');
   try {
     const resp = await fetch(`/api/roughcut/jobs/${rcCurrentJobId}/motion/attach-media`, { method: 'POST', body: fd });
     const d = await resp.json();
@@ -9958,10 +10010,10 @@ async function _pvMotionUploadChartBlob(fileOrBlob, slotId) {
     if (slotId === '__new__') pvMotionAddMode = '';
     pvMotionPasteTargetId = '';
     const rep = d.replaced_count ? ` (replaced ${d.replaced_count} overlapping AI graphic)` : '';
-    toast(`Wrapped Fiscal.ai chart at ${rcFmtTime(d.cue.start_sec)}${rep} — click Render to generate MP4`);
+    toast(`Wrapped visual at ${rcFmtTime(d.cue.start_sec)}${rep} — click Render to generate MP4`);
     rcRenderStudio(rcCurrentJob);
   } catch (e) {
-    toast('Failed to attach Fiscal.ai chart');
+    toast('Failed to attach visual');
   }
 }
 
@@ -9994,13 +10046,13 @@ async function pvMotionPasteFromClipboard(slotId) {
           return;
         }
       }
-      toast('No image on clipboard — copy a Fiscal.ai screenshot first, then press ⌘V');
+      toast('No image on clipboard — copy a chart or screenshot first, then press ⌘V');
       return;
     } catch (e) {
       // Fall through to ⌘V listener guidance (WKWebView clipboard.read permission fallback)
     }
   }
-  toast('Slot armed — press ⌘V now to paste your Fiscal.ai screenshot');
+  toast('Slot armed — press ⌘V now to paste your screenshot');
 }
 
 async function pvMotionSubmitQuote(slotId) {
@@ -10577,6 +10629,13 @@ document.addEventListener('keydown', (e) => {
         const idx = Number(e.key) - 1;
         const card = (rcCurrentJob.prevet?.take_clusters || [])[pvStackIdx];
         if (card && card.takes[idx]) { e.preventDefault(); pvSelectTakeTab(idx, true); }
+      } else if (e.key === 'd' || e.key === 'D') {
+        const card = (rcCurrentJob.prevet?.take_clusters || [])[pvStackIdx];
+        if (card) {
+          e.preventDefault();
+          const aTab = Math.max(0, Math.min(card.takes.length - 1, Number(card.active_tab ?? (card.takes.length - 1))));
+          pvToggleDeleteTake(aTab, e);
+        }
       } else if (e.key === 'b' || e.key === 'B') {
         e.preventDefault();
         pvKeepAllAndNext();

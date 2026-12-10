@@ -931,8 +931,9 @@ export const ShortExhibitFrameTemplate: React.FC<{ props: Record<string, any> }>
   const presenterSafe = Boolean(props.presenterSafe && !isCompact);
 
   const ticker = String(props.ticker || '').replace(/^\$/, '').toUpperCase();
-  const sourcePill = String(props.sourcePill || 'FISCAL.AI DATA').toUpperCase();
-  const headline = String(props.headline || 'Fundamental Data Breakdown');
+  const rawPill = String(props.sourcePill || '').trim();
+  const sourcePill = (!rawPill || /^fiscal\.?ai(?:\s+data)?$/i.test(rawPill) ? 'FUNDAMENTALS OF INVESTING' : rawPill).toUpperCase();
+  const headline = String(props.headline || '').trim();
   const subline = String(props.subline || '');
   const imageUrl = String(props.imageUrl || '');
   const sentiment = String(props.sentiment || 'gold').toLowerCase();

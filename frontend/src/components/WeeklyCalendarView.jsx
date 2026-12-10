@@ -107,7 +107,7 @@ function fmtNum(n) {
   return String(n)
 }
 
-const TIER_COLORS = {
+export const TIER_COLORS = {
   emerald: '#10B981',
   amber: '#F59E0B',
   indigo: '#6366F1',
@@ -117,14 +117,14 @@ const TIER_COLORS = {
   slate: '#64748B',
 }
 
-const FALLBACK_TIERS = [
+export const FALLBACK_TIERS = [
   { id: 'tier1', name: 'Tier 1 · Core', color: 'emerald', weekly_target: 3, tickers: ['SOFI', 'BMNR', 'NBIS'], is_catchall: false },
   { id: 'tier2', name: 'Tier 2 · Rising', color: 'amber', weekly_target: 2, tickers: ['ONDS', 'MU', 'TTWO', 'NOW', 'RKLB'], is_catchall: false },
   { id: 'tier3', name: 'Tier 3 · Wrappers', color: 'indigo', weekly_target: 1, tickers: ['5 STOCKS', 'MY BUYS', 'MACRO NEWS', 'MACRO', 'PORTFOLIO', 'CRYPTO'], is_catchall: false },
   { id: 'news', name: 'News & Exploratory', color: 'sky', weekly_target: 1, tickers: ['NVDA', 'AMZN', 'MSFT', 'TSLA', 'IREN'], is_catchall: true },
 ]
 
-function matchProjectToTier(project, tiers) {
+export function matchProjectToTier(project, tiers) {
   const list = Array.isArray(tiers) && tiers.length ? tiers : FALLBACK_TIERS
   const tk = String(project?.ticker || '').trim().toUpperCase().replace(/\s+/g, ' ')
   if (tk && !['VIDEO', 'VID', 'NEW'].includes(tk)) {
@@ -185,6 +185,13 @@ export function WeeklyCalendarView({
   const [addingDay, setAddingDay] = useState('')
   const [addTicker, setAddTicker] = useState('')
   const [addTitle, setAddTitle] = useState('')
+  const [confirmDeleteId, setConfirmDeleteId] = useState('')
+
+  React.useEffect(() => {
+    if (!confirmDeleteId) return
+    const t = setTimeout(() => setConfirmDeleteId(''), 4000)
+    return () => clearTimeout(t)
+  }, [confirmDeleteId])
 
   // WKWebView-safe pointer drag-and-drop between days & unscheduled tray
   const [dragState, setDragState] = useState(null) // { proj, x, y }
@@ -218,7 +225,7 @@ export function WeeklyCalendarView({
       if (tagFilter && !(p.tags || []).includes(tagFilter)) return false
       if (kalshiOnly && !p.kalshi_ad) return false
       if (q) {
-        const hay = `${p.ticker || ''} ${p.title || ''} ${(p.tags || []).join(' ')}`.toLowerCase()
+        const hay = `${p.ticker || ''} ${p.title || ''} ${p.pitch_text || ''} ${(p.tags || []).join(' ')}`.toLowerCase()
         if (!hay.includes(q)) return false
       }
       return true
@@ -412,14 +419,29 @@ export function WeeklyCalendarView({
               checked={Boolean(p.kalshi_ad)}
               onToggle={(v) => onToggleKalshiAd?.(p.id, v)}
             />
-            <button
-              type="button"
-              onClick={(e) => { e.stopPropagation(); onDeleteProject?.(p.id) }}
-              title="Remove card"
-              className="hidden group-hover:inline-flex h-4 w-4 items-center justify-center rounded hover:bg-[var(--surface-hover)] text-[var(--ink-muted)] hover:text-rose-500 cursor-pointer shrink-0"
-            >
-              <Trash2 className="h-2.5 w-2.5" />
-            </button>
+            {confirmDeleteId === p.id ? (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation()
+                  setConfirmDeleteId('')
+                  onDeleteProject?.(p.id, true)
+                }}
+                title="Click again to permanently remove card"
+                className="h-5 px-1.5 inline-flex items-center justify-center rounded bg-rose-600 text-white text-[9.5px] font-semibold hover:bg-rose-500 cursor-pointer shrink-0 transition-colors"
+              >
+                Delete?
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={(e) => { e.stopPropagation(); setConfirmDeleteId(p.id) }}
+                title="Delete card"
+                className="opacity-45 group-hover:opacity-100 inline-flex h-5 w-5 items-center justify-center rounded hover:bg-rose-500/15 text-[var(--ink-muted)] hover:text-rose-400 cursor-pointer shrink-0 transition-opacity"
+              >
+                <Trash2 className="h-3 w-3" />
+              </button>
+            )}
           </div>
         </div>
 
@@ -432,9 +454,20 @@ export function WeeklyCalendarView({
           title="Stage tag (click to change)"
         />
 
-        {/* Row 3: Video Title */}
-        <div className="text-[11.5px] font-medium text-[var(--ink)] leading-snug line-clamp-2 break-words">
-          {p.title || p.ticker || 'Untitled Video'}
+        {/* Row 3: Video Title + Optional Notes/Description Snippet */}
+        <div className="space-y-0.5 min-w-0">
+          <div className="text-[11.5px] font-medium text-[var(--ink)] leading-snug line-clamp-2 break-words">
+            {p.title || p.ticker || 'Untitled Video'}
+          </div>
+          {(() => {
+            const np = (p.pitch_text || '').trim()
+            if (!np || np.toUpperCase() === (p.ticker || '').trim().toUpperCase() || np === (p.title || '').trim()) return null
+            return (
+              <div className="text-[10.5px] text-[var(--ink-muted)] leading-snug line-clamp-2 break-words">
+                {np}
+              </div>
+            )
+          })()}
         </div>
 
         {/* Optional Pretty Date Pill (shown in Unscheduled/list contexts) */}
@@ -509,12 +542,19 @@ export function WeeklyCalendarView({
   function renderMonthChip(p) {
     const st = p.stage || 'idea'
     const meta = getStageMeta(st)
+    const rawNote = (p.pitch_text || '').trim()
+    const notePreview =
+      rawNote &&
+      rawNote.toUpperCase() !== (p.ticker || '').trim().toUpperCase() &&
+      rawNote !== (p.title || '').trim()
+        ? rawNote
+        : ''
     return (
       <div
         key={p.id}
         onPointerDown={(e) => startPointerDrag(e, p)}
         onClick={() => { if (!justDraggedRef.current) onOpenCard?.(p.id) }}
-        title={`${p.ticker || 'VID'} · ${meta.label} — ${p.title || ''}`}
+        title={`${p.ticker || 'VID'} · ${meta.label} — ${p.title || ''}${notePreview ? `\n${notePreview}` : ''}`}
         className={cn(
           'group/chip min-w-0 w-full overflow-hidden rounded-[6px] border px-1.5 py-1 space-y-0.5 cursor-pointer select-none transition-all hover:brightness-110',
           stagePillStyle(st),
@@ -523,7 +563,7 @@ export function WeeklyCalendarView({
         )}
       >
         <div className="flex items-center justify-between gap-1 min-w-0">
-          <TickerBadge ticker={p.ticker || 'VID'} size="xs" className="min-w-0 max-w-[62%]" />
+          <TickerBadge ticker={p.ticker || 'VID'} size="xs" className="min-w-0 max-w-[58%]" />
           <div className="flex items-center gap-0.5 shrink-0">
             <KalshiAdToggle
               variant="chip"
@@ -541,14 +581,44 @@ export function WeeklyCalendarView({
                 {openingPdfId === p.id ? <Loader2 className="h-2.5 w-2.5 animate-spin" /> : <FileText className="h-2.5 w-2.5" />}
               </button>
             )}
-            <span className="text-[9px] font-medium opacity-90 leading-normal">
-              {st === 'published' ? 'Pub' : st === 'scheduled' ? 'Sched' : meta.shortLabel}
-            </span>
+            {confirmDeleteId === p.id ? (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation()
+                  setConfirmDeleteId('')
+                  onDeleteProject?.(p.id, true)
+                }}
+                title="Click again to permanently delete card"
+                className="h-4 px-1.5 inline-flex items-center justify-center rounded bg-rose-600 text-white text-[9px] font-semibold hover:bg-rose-500 cursor-pointer shrink-0"
+              >
+                Del?
+              </button>
+            ) : (
+              <>
+                <span className="text-[9px] font-medium opacity-90 leading-normal group-hover/chip:hidden">
+                  {st === 'published' ? 'Pub' : st === 'scheduled' ? 'Sched' : meta.shortLabel}
+                </span>
+                <button
+                  type="button"
+                  onClick={(e) => { e.stopPropagation(); setConfirmDeleteId(p.id) }}
+                  title="Delete card"
+                  className="hidden group-hover/chip:inline-flex focus:inline-flex h-4 w-4 items-center justify-center rounded bg-[var(--surface)]/90 text-[var(--ink-muted)] hover:text-rose-500 cursor-pointer shrink-0"
+                >
+                  <Trash2 className="h-2.5 w-2.5" />
+                </button>
+              </>
+            )}
           </div>
         </div>
         {p.title && p.title.toUpperCase() !== (p.ticker || '').toUpperCase() && (
           <div className="text-[10px] leading-tight truncate text-[var(--ink)]/90 font-normal">
             {p.title}
+          </div>
+        )}
+        {notePreview && (
+          <div className="text-[9.5px] leading-tight truncate text-[var(--ink-muted)] font-normal">
+            {notePreview}
           </div>
         )}
       </div>

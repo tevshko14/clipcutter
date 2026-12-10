@@ -777,12 +777,21 @@ def sync_existing_production_folders() -> int:
             for r in conn.execute("SELECT folder_path FROM producer_projects WHERE folder_path != ''").fetchall()
         }
 
+    dismissed_paths: set[str] = set()
+    try:
+        from cc_config import load_config as _load_cfg
+        dismissed_paths = {
+            str(p).strip() for p in (_load_cfg().get("dismissed_production_folders") or []) if str(p).strip()
+        }
+    except Exception:
+        dismissed_paths = set()
+
     added = 0
     for child in sorted(prod_root.iterdir(), reverse=True):
         if not child.is_dir() or child.name.startswith("_") or child.name.startswith("."):
             continue
         fpath = str(child.resolve())
-        if fpath in existing_paths:
+        if fpath in existing_paths or fpath in dismissed_paths:
             continue
 
         # Infer ticker from YYYY-MM-DD_<TICKER>
