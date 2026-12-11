@@ -979,10 +979,10 @@ export function TitleLabView({
               />
               <div className="mt-1.5 flex items-center gap-1 flex-wrap">
                 {[
-                  ['2-Beat Twist', 'Use Tevis 2-beat ellipsis contrast (... Until / But There is a CATCH / Something Is NOT Adding Up)'],
-                  ['Personal Stake', 'Lead with first-person investor conviction (I am BUYING / I BOUGHT / I TRIMMED)'],
-                  ['Date / Urgency', 'Anchor around a concrete date, earnings catalyst, or BEFORE 2027 urgency'],
-                  ['Short & Punchy', 'Keep under 54 characters, ultra-direct and conversational'],
+                  ['Open Split', 'Make an ultra-tight ambiguous title (24-40 chars) that withholds the specific catalyst so the Thumbnail finishes the story (e.g. "Nebius Investors Are WRONG..." + Thumb "DILUTION FEARS")'],
+                  ['Sentiment ?!', 'Challenge investor sentiment with a sharp emotional premise question (?!) without giving away the answer (e.g. "Nebius Dilution Panic MISGUIDED?!")'],
+                  ['WILL / HOW / WHEN', 'Pose an open-ended forward mechanism loop using WILL, WHEN, HOW, or WHY (e.g. "WILL Nebius Dilute Again...")'],
+                  ['My Move / Fear', 'Lead with either my personal investor move ("What I am Doing With My Position WHEN...") OR a raw news/fear callout ("...?! NOT GOOD")'],
                 ].map(([lbl, steer]) => {
                   const active = angleHint === steer
                   return (

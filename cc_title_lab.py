@@ -124,6 +124,14 @@ _TWIST_STRUCTURE_RE = re.compile(
     r"(?:\.\.\.|…)\s*(?:until|but|now|here'?s|something|i bought|i trimmed|i sold|grading|and|yet|before)\b",
     re.I,
 )
+_OPEN_QUESTION_RE = re.compile(
+    r"(?:\?!|\b(?:will|when|how|why)\b.{3,48}\?|\b(?:misguided|wrong|over|next|trapped|cooked|finished|dilute|dilutes|crash|collapsing)\?!)",
+    re.I,
+)
+_PREACHY_SPOILER_RE = re.compile(
+    r"\b(?:panic is wrong|fears are wrong|is overblown|don't panic|here's why it's fine|nothing to worry about)\b",
+    re.I,
+)
 _HISTORICAL_YEAR_CTX_RE = re.compile(
     r"\b(?:last year|since 20\d\d|from 20\d\d|202[0-5] levels|grading my 20\d\d)\b",
     re.I,
@@ -586,38 +594,46 @@ def score_title_against_playbook(
             score += 6
             checks.append({"label": "Clear Frame", "status": "pass", "detail": "Matches channel topic positioning"})
 
-    # 2. Declarative Open-Loop vs. Passive Question
+    # 2. Open Loop / Tension Premise Question vs. Passive Advice Question
     if _PASSIVE_QUESTION_RE.search(t):
         score -= 22
-        checks.append({"label": "Passive 'Buy?' Question (-41%)", "status": "fail", "detail": "Playbook bans 'Should You Buy / Time To Buy?' questions"})
+        checks.append({"label": "Passive 'Buy?' Question (-41%)", "status": "fail", "detail": "Playbook bans passive advice questions like 'Should You Buy / Time To Buy?'"})
     elif "?" in t:
-        # Hybrid declarative-lead + ?! (like Tevis's 22.6k NBIS hit: "Nebius Stock Just COLLAPSED... Did We MISS Something?!")
-        has_decl_lead = ("..." in t or "…" in t or ":" in t or "!" in t) and has_tension
-        if has_decl_lead:
-            score += 2
-            checks.append({"label": "Tension Hybrid Loop", "status": "pass", "detail": "Declarative tension lead softens '?' drag"})
+        # Tevis's signature tension-premise questions ("Nebius Dilution Panic MISGUIDED?!", "NBIS DILUTES Shareholders?! NOT GOOD", "WILL Nebius Dilute Again?")
+        is_tension_premise = bool(_OPEN_QUESTION_RE.search(t)) or (has_tension and ("?!" in t or "..." in t or "…" in t or ":" in t or "!" in t))
+        if is_tension_premise:
+            score += 9
+            checks.append({"label": "Premise Tension Loop (?!)", "status": "pass", "detail": "Sharp open-ended premise question creates intrigue without spoiling the answer"})
         else:
-            score -= 12
-            checks.append({"label": "Question Drag (-35%)", "status": "warn", "detail": "Pure '?' titles trail declarative open loops by 35.5%"})
+            score -= 8
+            checks.append({"label": "Soft Question", "status": "warn", "detail": "Sharpen '?' with a bold emotional trigger (?!) or WILL/WHEN/HOW mechanism"})
     else:
-        score += 10
-        checks.append({"label": "Declarative Loop (+60%)", "status": "pass", "detail": "Declarative framing outperforms '?' titles +59.6%"})
+        score += 9
+        checks.append({"label": "Open Loop (+60%)", "status": "pass", "detail": "Declarative open loop creates strong scroll-stop curiosity"})
 
-    # 3. 2–3 Punchy ALL-CAPS Words (+37% lift vs 0-1, +52% vs 4+)
+    # 2b. Penalize flat conclusion/answer spoilers ("... Panic Is Wrong" tells viewers what to think instead of opening a loop)
+    if _PREACHY_SPOILER_RE.search(t) and "?" not in t:
+        score -= 10
+        checks.append({"label": "Spoils Conclusion", "status": "warn", "detail": "Don't give away the answer — flip into an open premise (?!) or withhold the topic for the thumbnail"})
+
+    # 3. 1–3 Punchy ALL-CAPS Words (short 24-40ch punchy titles naturally use 1-2 CAPS; longer titles use 2-3)
     caps = _count_emphasis_caps(t, tk)
     n_caps = len(caps)
     if 2 <= n_caps <= 3:
         score += 10
         checks.append({"label": f"{n_caps} CAPS Words (+37%)", "status": "pass", "detail": f"Emphasis: {', '.join(caps)}"})
+    elif n_caps == 1 and len(t) <= 44:
+        score += 8
+        checks.append({"label": f"1 Punchy CAPS ({caps[0]})", "status": "pass", "detail": "Short, tight title pops cleanly with 1 bold trigger word"})
     elif n_caps == 1:
-        score += 2
-        checks.append({"label": "1 CAPS Word", "status": "warn", "detail": f"Sweet spot is 2–3 ALL-CAPS words (currently: {caps[0]})"})
+        score += 3
+        checks.append({"label": "1 CAPS Word", "status": "warn", "detail": f"Sweet spot on longer titles is 2–3 ALL-CAPS words (currently: {caps[0]})"})
     elif n_caps == 0:
         score -= 6
-        checks.append({"label": "0 CAPS Emphasis", "status": "warn", "detail": "Add 2–3 strategic ALL-CAPS words for feed pop (+37%)"})
+        checks.append({"label": "0 CAPS Emphasis", "status": "warn", "detail": "Add 1–3 strategic ALL-CAPS emphasis words for feed pop"})
     else:
         score -= 12
-        checks.append({"label": f"{n_caps} CAPS Words (Too Many)", "status": "fail", "detail": "4+ ALL-CAPS words underperform by -52% — trim to 2–3"})
+        checks.append({"label": f"{n_caps} CAPS Words (Too Many)", "status": "fail", "detail": "4+ ALL-CAPS words underperform by -52% — trim to 1–3"})
 
     # 4. Winning Mechanisms
     mechs: List[str] = []
@@ -661,17 +677,17 @@ def score_title_against_playbook(
         score += 7
         checks.append({"label": "Tevis 2-Beat Twist", "status": "pass", "detail": "Matches Tevis's signature contrast pivot (... Until / But / Now / I BOUGHT)"})
 
-    # 6. Mobile Feed Length (36–72 chars sweet spot — matches Tevis's real 50-72ch published hits)
+    # 6. Mobile Feed Length (24–72 chars sweet spot — rewards BOTH punchy 28-char open loops AND 65-char 2-beat twists!)
     clen = len(t)
-    if 36 <= clen <= 72:
-        score += 4
-        checks.append({"label": f"{clen} chars (Mobile OK)", "status": "pass", "detail": "Matches Tevis's real published sweet spot (36–72 chars)"})
+    if 24 <= clen <= 72:
+        score += 5
+        checks.append({"label": f"{clen} chars (Mobile OK)", "status": "pass", "detail": "Punchy mobile-safe length (24–72 chars — never pad short hooks!)"})
     elif 73 <= clen <= 84:
         score -= 3
-        checks.append({"label": f"{clen} chars (Slightly Long)", "status": "warn", "detail": "Aim <=72 chars so tail stays crisp on mobile"})
+        checks.append({"label": f"{clen} chars (Slightly Long)", "status": "warn", "detail": "Tighten <=72 chars so tail stays crisp on mobile"})
     else:
         score -= 10
-        checks.append({"label": f"{clen} chars (Length Risk)", "status": "fail", "detail": "Ideal title length is 36–72 characters"})
+        checks.append({"label": f"{clen} chars (Length Risk)", "status": "fail", "detail": "Ideal title length is 24–72 characters"})
 
     score = max(15, min(100, int(round(score))))
     grade = "S" if score >= 90 else "A" if score >= 82 else "B" if score >= 72 else "C" if score >= 60 else "D"
@@ -939,14 +955,30 @@ COMPREHENSIVE CHANNEL ANALYTICS INTELLIGENCE ({bm['total_videos_analyzed']:,} LO
   • Pure Bullish Cheerleading ("IS BACK", "Fires BACK", "Price Target"): -27.5% median drag — BANNED
 {tk_lines}
 
-STRICT PACKAGING REQUIREMENTS:
-1. SOUND LIKE TEVIS (ZERO GENERIC AI CLICKBAIT): Match the crisp, grounded, conversational 2-beat contrast & personal-stake rhythm of Tevis's recent published titles above. STRICTLY BANNED robotic phrases: "You CANNOT Ignore", "Wall Street MISSES", "Massive Reality CHECK", "The REAL Reason", "What Nobody Is Talking About", "What Investors Need to Know", "Game Changer", "Everything Changes", "Buckle Up".
+TEVIS'S CORE TITLE PHILOSOPHY (HOW TEVIS ACTUALLY THINKS — FOLLOW THIS PROCESS!):
+- **OPEN THE LOOP — NEVER GIVE AWAY THE ANSWER:** The #1 goal is to pose a tension-filled premise or create intrigue — NEVER tell the viewer what to think or spoil your verdict in the title!
+  • ❌ BAD (spoils conclusion / tells them what to think): "[Company] Needs $45B... But Dilution Panic Is Wrong"
+  • ✓ BETTER (poses the premise as a tension question): "[Company] Dilution Panic MISGUIDED?!"
+  • ★ BEST (splits the story across Title + Thumbnail — withhold the specific catalyst from the title so the Thumbnail completes the story!):
+      Title: "[Company] Investors Are WRONG..."  |  Thumbnail: "DILUTION FEARS"
+- **SHORT & TIGHT BEATS WORDY (24–55 CHARS SWEET SPOT):** Strip out every filler word the thumbnail can carry instead! Never pad a killer 28–42 character hook with extra explanation.
+- **POSE SHARP PREMISE QUESTIONS — NOT PASSIVE ADVICE:**
+  • BANNED passive advice questions: "Should You Buy X?", "Is It Time To Buy?"
+  • ENCOURAGED tension/mechanism questions: `?!` premise challenges ("... MISGUIDED?!", "... NOT GOOD"), and open-ended `WILL` / `WHEN` / `HOW` / `WHY` curiosity loops ("WILL [Co] ... Again...", "HOW [Co] Funds $XXB...", "WHEN Does [Catalyst] Hit?").
+
+STRICT PACKAGING REQUIREMENTS (BUILD ACROSS TEVIS'S EXACT 4 STRATEGIC ANGLES):
+1. SOUND LIKE TEVIS (ZERO GENERIC AI CLICKBAIT): Crisp, tight, intriguing, human investor voice. STRICTLY BANNED robotic phrases: "You CANNOT Ignore", "Wall Street MISSES", "Massive Reality CHECK", "The REAL Reason", "What Nobody Is Talking About", "What Investors Need to Know", "Game Changer", "Everything Changes", "Buckle Up".
 2. ORIGINAL ANGLES ONLY (ZERO ANCHORING) — GROUNDED IN THIS VIDEO'S EXACT HOOK & NUMBERS: Derive every title directly from the real catalyst, numbers, panic, mispricing, or personal move inside Tevis's Opening Hook & Edited Script above. NEVER copy or recycle old video topics — invent fresh angles for THIS video.
-3. GENUINE STRUCTURAL DIVERSITY (AT LEAST 2 TEVIS 2-BEAT TWISTS): Across the {count} options, include at least 2 crisp 2-beat ellipsis/contrast titles (`[Catalyst / Panic]... [Twist / Math / Catch / Personal Action]`), 1 personal-conviction or deadline angle (if Tevis has a real stance in the script), and 1–2 distinct contrarian or unit-economics angles — never repeat the same phrasing skeleton twice.
+3. COVER ALL 4 OF TEVIS'S MENTAL ANGLES ACROSS THE {count} OPTIONS (ONE SHARP OPTION PER ANGLE):
+   - **Angle A — Open-Ended Title + Thumbnail Story Split (Ambiguity = Clicks):** Ultra-tight 24–45 char title that withholds the specific catalyst/topic (e.g. "[Company] Investors Are WRONG..." or "[Company] Just Changed EVERYTHING...") paired with a `thumbnail_hook` that reveals the missing half (e.g. "DILUTION FEARS" or "$45B MATH").
+   - **Angle B — Investor Sentiment / Premise Challenge (`?!`):** Challenge the crowd's reaction with a strong emotional word + `?!` — posing the question instead of giving away the answer (e.g. "[Company] [Fear] MISGUIDED?!").
+   - **Angle C — Forward Mechanism / Timeline (`WILL` / `WHEN` / `HOW` / `WHY`):** Open a clean curiosity loop around what happens next, when it hits, how it works, or what to watch out for (e.g. "WILL [Company] ... Again...", "HOW [Company] Actually ...").
+   - **Angle D — Personal Action / Skin-in-the-Game:** First-person investor play ("What I'M Doing With My [Ticker] WHEN...", "I'm BUYING This ... BEFORE {next_year}").
+   - **Angle E — Raw News + Fear Callout:** Punchy news/fear headline with visceral reaction (e.g. "[Ticker] [SHOCK EVENT]?! NOT GOOD").
 4. OBEY THE TIER RULE: Respect the Ticker-in-Title vs. Macro Wrapper rule above (Tier 1/2 lead with company/ticker; Tier 5 hide ticker into curiosity/macro wrapper; Tier 4 require personal stake or systemic threat + give Macro wrapper options).
-5. DECLARATIVE OPEN LOOP + 2–3 ALL-CAPS WORDS: Capitalize exactly 2–3 high-impact emphasis words (excluding ticker symbols/acronyms). Never 4+. Zero passive "Should You Buy?" questions.
-6. MOBILE LENGTH & THUMBNAIL SYNERGY: Target 42–70 characters. Pair each title with a 2–4 word complementary thumbnail hook that DOUBLES DOWN on the title's exact stance/promise (never contradicts it!).
-7. YOUR OWN AUTHENTIC #1 PICK: Choose whichever single title Tevis himself would genuinely publish right now — sharp, human, zero fluff, maximum scroll-stop curiosity.
+5. PUNCHY EMPHASIS (1–3 ALL-CAPS WORDS): Capitalize 1–2 bold trigger words on short titles (24–44 chars) or 2–3 on longer titles (45–70 chars), excluding ticker symbols. Never 4+. Zero passive "Should You Buy?" questions.
+6. COMPLEMENTARY THUMBNAIL HOOK (TWO HALVES OF ONE STORY): Pair every title with a 2–4 word `thumbnail_hook` that completes the title's open loop (especially on Angle A where the title intentionally withholds the topic!) and NEVER contradicts the title's stance.
+7. YOUR OWN AUTHENTIC #1 PICK: Pick the single sharpest, most intriguing title that opens a curiosity loop Tevis himself would publish right now (NOT a flat answer-spoiling summary!).
 
 VOICE & TONE REFERENCE ONLY — PAST CHANNEL WINNERS (DO NOT copy, remix, or reuse these phrasing templates):
 {winners_lines}
@@ -959,7 +991,7 @@ IMPORTANT: Mark `"recommended": true` on ONLY your single strongest #1 lead pick
   "strategy_note": "1-sentence explanation of why you chose ticker-forward vs macro wrapper and which specific hook from the script you prioritized",
   "titles": [
     {{
-      "title": "Exact YouTube title (42-66 chars, 2-3 ALL-CAPS words)",
+      "title": "Exact YouTube title (24-62 chars — short, tight & punchy; 1-3 ALL-CAPS trigger words)",
       "thumbnail_hook": "2-4 WORD HOOK",
       "angle_type": "ticker_direct | macro_wrapper | personal_stake | urgency_tension | contrarian",
       "mechanism": "Short tag e.g. Declarative Tension + Parenthetical",
@@ -1753,13 +1785,13 @@ CONTENDER SUBMISSIONS (with Playbook Scores):
 {chr(10).join(entries)}
 
 TASK:
-Synthesize the **Top 3 Ultimate Titles** for Tevis to A/B test on YouTube:
-- #1: The single highest-CTR **Lead Title** that sounds 100% like Tevis (sharp 2-beat contrast twist or personal conviction, zero generic AI clickbait)
-- #2: The best **Alternative Angle** (e.g. if #1 leads with ticker, make #2 a high-curiosity Macro/Portfolio wrapper or personal-stake angle)
-- #3: A sharp **Urgency / Contrarian Wildcard**
+Synthesize the **Top 3 Ultimate Titles** for Tevis to A/B test on YouTube — following Tevis's core rule (**OPEN THE LOOP, NEVER GIVE AWAY THE ANSWER**, and let Title + Thumbnail work as two halves of one story):
+- #1: The single highest-intrigue **Lead Title** (tight open loop or ambiguous Title+Thumbnail split that withholds the answer so viewers MUST click)
+- #2: The sharpest **Sentiment / Premise Question (`?!`) or `WILL`/`WHEN`/`HOW` Mechanism Loop**
+- #3: The strongest **Personal Action (What I'M Doing) or Raw News/Fear Callout**
 
 STRICT RULES:
-- 42–70 characters, declarative open loop (NO passive "Should You Buy?" questions), exactly 2–3 ALL-CAPS emphasis words (excluding ticker), zero cheerleading, ZERO generic AI clichés ("You CANNOT Ignore", "Wall Street MISSES", "Reality CHECK", "The REAL Reason"), authentic Tevis voice.
+- 24–70 characters (short & punchy 28–44 char hooks are GREAT — never pad with filler!), 1–3 ALL-CAPS trigger words (excluding ticker), NO passive "Should You Buy?" advice questions, NO giving away the final conclusion, ZERO generic AI clichés ("You CANNOT Ignore", "Wall Street MISSES", "Reality CHECK", "The REAL Reason"), authentic Tevis voice.
 - Return ONLY valid JSON:
 {{
   "verdict_summary": "2-sentence comparison of which LLM nailed Tevis's voice best and why these 3 win",
