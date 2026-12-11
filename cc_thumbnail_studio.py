@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import base64
 import csv
+import hashlib
 import io
 import json
 import mimetypes
@@ -655,7 +656,7 @@ def ensure_seeded_assets() -> None:
                          item.get("archetype", "chart_shock"), item.get("note", ""), rec_str),
                     )
             except Exception as e:
-                log(f"reference_thumbnails seed skipped: {e}")
+                log.warning("reference_thumbnails seed skipped: %s", e)
 
         conn.commit()
 
@@ -1000,6 +1001,61 @@ def _annotate_asset_row(row: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any
     return row
 
 
+def _classify_headshot_with_gemini(image_path: Path) -> Dict[str, str]:
+    """Quickly tag a newly uploaded headshot's expression & facing direction so Concept Race picks it accurately."""
+    try:
+        cfg = load_config()
+        keys = tlab._get_provider_keys(cfg)
+        api_key = keys.get("gemini") or ""
+        if not api_key or not image_path.is_file():
+            return {}
+        mime, _ = mimetypes.guess_type(str(image_path))
+        mime = mime or "image/png"
+        b64 = base64.b64encode(image_path.read_bytes()).decode("ascii")
+        prompt = (
+            "Inspect this YouTube creator headshot photo and return ONLY valid JSON with keys:\n"
+            '- "emotion": 1-3 word expression/vibe tag (e.g. "confident smile", "bullish pointing", "skeptical thinking", "shocked alert", "serious direct", "calm analytical")\n'
+            '- "direction": one of "left", "right", or "center" (which side of the thumbnail this person is best placed on / looking toward: if looking/angled toward the left of the frame use "right" since they sit on the right looking left; if looking right use "left"; if facing straight ahead use "center")\n'
+            '- "short_label": concise 2-4 word label (e.g. "Confident Smile", "Pointing Bullish", "Skeptical Chin")'
+        )
+        body = json.dumps({
+            "contents": [{
+                "role": "user",
+                "parts": [
+                    {"inlineData": {"mimeType": mime, "data": b64}},
+                    {"text": prompt},
+                ],
+            }],
+            "generationConfig": {"responseMimeType": "application/json", "temperature": 0.1},
+        }).encode("utf-8")
+        for m in ("gemini-2.5-flash", "gemini-2.0-flash"):
+            url = f"https://generativelanguage.googleapis.com/v1beta/models/{m}:generateContent?key={urllib.parse.quote(api_key)}"
+            req = urllib.request.Request(url, data=body, headers={"Content-Type": "application/json"}, method="POST")
+            try:
+                with urllib.request.urlopen(req, timeout=15) as resp:
+                    data = json.loads(resp.read().decode("utf-8"))
+                txt = "".join(
+                    p.get("text", "")
+                    for c in (data.get("candidates") or [])
+                    for p in ((c.get("content") or {}).get("parts") or [])
+                ).strip()
+                parsed = json.loads(txt)
+                if isinstance(parsed, dict):
+                    direction = str(parsed.get("direction") or "right").strip().lower()
+                    if direction not in ("left", "right", "center"):
+                        direction = "right"
+                    return {
+                        "emotion": str(parsed.get("emotion") or "").strip()[:32],
+                        "direction": direction,
+                        "short_label": str(parsed.get("short_label") or "").strip()[:48],
+                    }
+            except Exception:
+                continue
+    except Exception:
+        pass
+    return {}
+
+
 def add_brand_asset(
     kind: str,
     label: str,
@@ -1043,15 +1099,58 @@ def add_brand_asset(
     if kind == "headshot" and not meta.get("bg_removed"):
         _save_trimmed_headshot(dest, dest)
 
+    final_label = label.strip() or Path(filename).stem
+    final_emotion = emotion.strip()
+    final_dir = direction.strip() or "right"
+    if kind == "headshot" and (not final_emotion or final_emotion.lower() == "custom"):
+        auto_tag = _classify_headshot_with_gemini(dest)
+        if auto_tag.get("emotion"):
+            final_emotion = auto_tag["emotion"]
+            meta["auto_tagged"] = True
+        if auto_tag.get("direction"):
+            final_dir = auto_tag["direction"]
+        # Replace generic camera filenames (IMG_1234, DSC001, Screenshot...) with a readable label
+        if auto_tag.get("short_label") and re.match(r"^(img|dsc|pxl|photo|screenshot|image|untitled|headshot)[\s_\-0-9]*$", final_label, re.I):
+            final_label = auto_tag["short_label"]
+
     with with_db() as conn:
         conn.execute(
             "INSERT INTO thumb_assets (id, kind, label, emotion, direction, image_path, meta_json) "
             "VALUES (?, ?, ?, ?, ?, ?, ?)",
-            (aid, kind, label.strip() or Path(filename).stem, emotion.strip(), direction.strip() or "right", str(dest), json.dumps(meta)),
+            (aid, kind, final_label, final_emotion or "confident", final_dir, str(dest), json.dumps(meta)),
         )
         conn.commit()
         row = _annotate_asset_row(row_to_dict(conn.execute("SELECT * FROM thumb_assets WHERE id = ?", (aid,)).fetchone()))
     return {"ok": True, "asset": row}
+
+
+def update_brand_asset(
+    asset_id: str,
+    label: Optional[str] = None,
+    emotion: Optional[str] = None,
+    direction: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Update label, emotion, or facing direction on a Brand Kit asset (e.g. headshots)."""
+    with with_db() as conn:
+        row = row_to_dict(conn.execute("SELECT * FROM thumb_assets WHERE id = ?", (asset_id,)).fetchone())
+        if not row:
+            return {"error": "Asset not found"}
+        new_label = row.get("label") or ""
+        new_emotion = row.get("emotion") or ""
+        new_dir = row.get("direction") or "right"
+        if label is not None and label.strip():
+            new_label = label.strip()[:64]
+        if emotion is not None:
+            new_emotion = emotion.strip()[:40]
+        if direction is not None and direction.strip().lower() in ("left", "right", "center"):
+            new_dir = direction.strip().lower()
+        conn.execute(
+            "UPDATE thumb_assets SET label = ?, emotion = ?, direction = ? WHERE id = ?",
+            (new_label, new_emotion, new_dir, asset_id),
+        )
+        conn.commit()
+        updated = _annotate_asset_row(row_to_dict(conn.execute("SELECT * FROM thumb_assets WHERE id = ?", (asset_id,)).fetchone()))
+    return {"ok": True, "asset": updated}
 
 
 def cutout_brand_asset(
@@ -1470,13 +1569,18 @@ REAL CHANNEL ANALYTICS & CTR SIGNALS (WEIGH THESE BEFORE CHOOSING YOUR #1 PICK!)
 CREATIVE DIRECTION FOR THIS CONTENDER:
 {contender_angle or 'Produce 2 genuinely different high-CTR concepts using different archetypes & visual ingredients, weigh them carefully against the script, analytics, and Golden Reference Library, and declare your #1 Pick to auto-render immediately.'}
 
-STRICT ANTI-ANCHORING & #1 PICK DECISION RULES:
-1. NEVER repeat key words from the video title ("{title}") in overlay_line1/overlay_line2. The title explains the news; the thumbnail delivers the emotional tension, twist, or number that makes them click!
-2. Strictly 2–4 words TOTAL across overlay_line1 + overlay_line2 (e.g. line1="NOT", line2="GOOD", or line1="FORCE", line2="SELLING", or line1="WATCH THIS", line2="DATE").
-3. Each of your 2 concepts MUST use a DIFFERENT archetype and DIFFERENT prop_type from the Ingredient Catalog (or "custom" if you invent a stronger bespoke visual).
-4. Pick exact headshot_id, text_style, verdict_color ("red"|"green"|"gold"|"cyan"), face_position ("right"|"left"|"center"|"none"), and logo_mode ("white"|"color"|"banner"|"pill"|"hide").
+STRICT TITLE-THUMBNAIL PREMISE LOCK & #1 PICK DECISION RULES:
+1. **TITLE-THUMBNAIL SYNERGY IS LAW (HIGHEST PRIORITY):** The Locked Video Title ("{title}") is the viewer's North Star. EVERY concept MUST **double down on, amplify, and visually pay off** the exact promise, stance, and hook of the Locked Video Title so Thumbnail + Title deliver ONE unified 1-2 click punch in 0.5 seconds!
+   - **STRICT DIRECTIONAL ALIGNMENT:** NEVER contradict the title's sentiment or wander onto an unrelated side-beat from the script!
+     * If the title is about **BUYING / ADDING / BULLISH CONVICTION** (e.g., "I'm BUYING...", "Why I'm Buying...", "My #1 Stock...", "Loading Up..."), EVERY concept MUST reinforce the **BUY conviction, entry opportunity, or upside proof** (e.g., `BUY ZONE`, `I'M BUYING`, `MY #1 BUY`, `BEFORE 2027`, `$125B BUY`, green/emerald conviction visual + confident/decisive headshot) — **STRICTLY FORBIDDEN** to pitch a contradictory bearish "HIDDEN RISK?" or "WARNING!" angle!
+     * If the title is a **WARNING / SELL / RISK / CRASH** angle, double down on the red/warning tension and skeptical/alert headshot.
+     * If the title contains a **deadline or catalyst** (like "BEFORE 2027" or "EARNINGS"), visually leverage that exact urgency/runway!
+   - **SMART ANTI-REPETITION (Reinforce, Don't Paraphrase):** Do NOT copy the whole title sentence verbatim onto the thumbnail — **HOWEVER**, doubling down on a 1–2 word core action/conviction anchor from the title (like `BUYING`, `BUY ZONE`, `BEFORE 2027`, `MY #1 BUY`, `SOLD`) IS explicitly encouraged when it locks the thumbnail straight onto the title's hook!
+2. Strictly 2–4 words TOTAL across overlay_line1 + overlay_line2 (e.g. line1="I'M", line2="BUYING", or line1="BUY BEFORE", line2="2027", or line1="$125B", line2="BUY ZONE").
+3. Each of your 2 concepts MUST use a DIFFERENT archetype and DIFFERENT prop_type from the Ingredient Catalog (or "custom" if you invent a stronger bespoke visual), while BOTH stay 100% aligned with the Locked Video Title's premise and stance.
+4. Pick the BEST matching exact `headshot_id` from TEVIS'S PACK above (matching the title's emotion/stance — e.g. confident/smiling/pointing for a bullish BUY title, skeptical/serious for a warning title), plus `text_style`, `verdict_color` ("red"|"green"|"gold"|"cyan"), `face_position` ("right"|"left"|"center"|"none"), and `logo_mode` ("white"|"color"|"banner"|"pill"|"hide").
 5. Emphasize ULTRA-CRISP, ZERO-GRAIN, vector-sharp charts/cards on a dark spotlit near-black field (37%+ near-black).
-6. CRITICAL DECISION STEP: Put your #1 RECOMMENDED PICK FIRST (index 0, recommended_index=0) — it will be AUTO-RENDERED immediately into an actual thumbnail! In "recommendation_reason", explain in 2-3 sharp sentences WHY you chose this #1 pick over Concept 2, explicitly referencing (a) the script's strongest visual payoff, (b) Tevis's channel analytics / CTR pattern, and (c) which Golden Style reference or Competitor Teardown rule makes it pop.
+6. CRITICAL DECISION STEP: Put your #1 RECOMMENDED PICK FIRST (index 0, recommended_index=0) — it will be AUTO-RENDERED immediately into an actual thumbnail! In "recommendation_reason", explain in 2-3 sharp sentences WHY you chose this #1 pick over Concept 2, explicitly referencing (a) how it doubles down on the Locked Video Title's exact promise, (b) the script's strongest supporting proof number/visual, and (c) which Golden Style reference or CTR pattern makes it pop.
 7. Output ONLY valid JSON matching the exact schema:
 {{
   "strategy_note": "1-sentence thumbnail psychology takeaway for this video",
@@ -1509,7 +1613,13 @@ STRICT ANTI-ANCHORING & #1 PICK DECISION RULES:
 
 
 def _check_title_overlap(title: str, overlay_text: str) -> List[str]:
-    stop = {"the", "a", "an", "is", "are", "to", "of", "in", "on", "for", "and", "or", "but", "this", "that", "it", "my", "your", "stock"}
+    # Ignore stopwords AND deliberate 1-word action/conviction anchors (BUY, BUYING, 2027, SOLD)
+    # that intentionally double down on the title's core promise.
+    stop = {
+        "the", "a", "an", "is", "are", "to", "of", "in", "on", "for", "and", "or", "but",
+        "this", "that", "it", "my", "your", "stock", "stocks", "why", "now", "before", "after",
+        "buy", "buying", "bought", "sell", "selling", "sold", "2025", "2026", "2027", "2028",
+    }
     t_words = {w.lower() for w in re.findall(r"[a-zA-Z0-9$%]+", title or "") if len(w) > 2 and w.lower() not in stop}
     o_words = [w for w in re.findall(r"[a-zA-Z0-9$%]+", overlay_text or "") if w.lower() in t_words]
     return list(dict.fromkeys(o_words))
@@ -1615,6 +1725,33 @@ def _normalize_concepts(raw: Dict[str, Any], title: str, headshots: List[Dict[st
     }
 
 
+def _expire_if_stuck_rendering(conn, g: Dict[str, Any], stale_sec: int = 240) -> Dict[str, Any]:
+    """Ensure a crashed/interrupted render worker can never leave a thumbnail spinning forever."""
+    if not g or g.get("status") != "rendering":
+        return g
+    created_s = str(g.get("created_at") or "").strip()
+    if not created_s:
+        return g
+    try:
+        dt = datetime.strptime(created_s[:19], "%Y-%m-%d %H:%M:%S")
+        # Compare against both UTC and local clock so SQLite CURRENT_TIMESTAMP (UTC) never false-triggers
+        age_utc = (datetime.utcnow() - dt).total_seconds()
+        age_loc = (datetime.now() - dt).total_seconds()
+        age = min(abs(age_utc), abs(age_loc)) if (age_utc >= 0 and age_loc >= 0) else max(age_utc, age_loc)
+        if age > stale_sec:
+            msg = "Render timed out or was interrupted — click Render to retry."
+            conn.execute(
+                "UPDATE thumb_generations SET status='error', error_text=? WHERE id=? AND status='rendering'",
+                (msg, g["id"]),
+            )
+            conn.commit()
+            g["status"] = "error"
+            g["error_text"] = msg
+    except Exception:
+        pass
+    return g
+
+
 def _hydrate_race_generations(row: Dict[str, Any]) -> None:
     """Attach live thumb_generations rows onto each provider that auto-rendered its #1 Pick."""
     provs = row.get("providers") or {}
@@ -1627,6 +1764,7 @@ def _hydrate_race_generations(row: Dict[str, Any]) -> None:
                 continue
             g = row_to_dict(conn.execute("SELECT * FROM thumb_generations WHERE id=?", (p["gen_id"],)).fetchone())
             if g:
+                g = _expire_if_stuck_rendering(conn, g)
                 g["audit"] = _safe_json(g.get("audit_json"), {})
                 p["gen"] = g
 
@@ -1669,9 +1807,9 @@ def start_concept_race(
     style_dna = get_style_dna()
     analytics_digest = _build_channel_analytics_digest(ticker)
     angle_hints = {
-        "gemini": "Focus on bold data/number shock & crisp vector proof objects (charts, calendars, scorecards, filings).",
-        "claude": "Focus on contrarian investor psychology, open curiosity twists, and high-trust institutional restraint.",
-        "openai": "Focus on scroll-stopping kinetic contrast, vivid visual metaphors, and instant 168px mobile feed pop.",
+        "gemini": "Lock 100% onto the Locked Video Title's exact premise & stance; pay it off with bold data/number proof & crisp vector charts/cards that reinforce WHY the title is true.",
+        "claude": "Lock 100% onto the Locked Video Title's exact premise & stance; double down on the personal conviction, urgency, or deadline hook with high-trust institutional restraint.",
+        "openai": "Lock 100% onto the Locked Video Title's exact premise & stance; create scroll-stopping kinetic contrast, vivid visual proof, and instant 168px mobile feed pop.",
     }
 
     def _run_one(cid: str) -> Tuple[str, Dict[str, Any], Dict[str, Any]]:
@@ -1772,7 +1910,7 @@ def start_concept_race(
                 )
                 conn.commit()
         except Exception as e:
-            log(f"thumb_race {race_id} failed: {e}")
+            log.warning("thumb_race %s failed: %s", race_id, e)
             with with_db() as conn:
                 conn.execute(
                     "UPDATE thumb_races SET status='error', error_text=?, updated_at=CURRENT_TIMESTAMP WHERE id=?",
@@ -2457,7 +2595,7 @@ def start_render_job(payload: Dict[str, Any]) -> Dict[str, Any]:
                 )
                 conn.commit()
         except Exception as e:
-            log(f"thumb_gen {gen_id} failed: {e}")
+            log.warning("thumb_gen %s failed: %s", gen_id, e)
             with with_db() as conn:
                 conn.execute(
                     "UPDATE thumb_generations SET status='error', error_text=? WHERE id=?",
@@ -2472,6 +2610,8 @@ def start_render_job(payload: Dict[str, Any]) -> Dict[str, Any]:
 def get_generation(gen_id: str) -> Dict[str, Any]:
     with with_db() as conn:
         row = row_to_dict(conn.execute("SELECT * FROM thumb_generations WHERE id=?", (gen_id,)).fetchone())
+        if row:
+            row = _expire_if_stuck_rendering(conn, row)
     if not row:
         return {"error": "Generation not found"}
     row["audit"] = _safe_json(row.get("audit_json"), {})

@@ -7731,6 +7731,17 @@ def api_media_cutout():
         return jsonify({"error": f"SAM 2 cutout failed: {e}"}), 500
 
 
+@app.route("/api/thumb-studio/assets/<asset_id>", methods=["PUT"])
+def api_thumb_studio_update_asset(asset_id):
+    data = request.json or {}
+    return jsonify(tstudio.update_brand_asset(
+        asset_id,
+        label=data.get("label"),
+        emotion=data.get("emotion"),
+        direction=data.get("direction"),
+    ))
+
+
 @app.route("/api/thumb-studio/assets/<asset_id>", methods=["DELETE"])
 def api_thumb_studio_delete_asset(asset_id):
     return jsonify(tstudio.delete_brand_asset(asset_id))

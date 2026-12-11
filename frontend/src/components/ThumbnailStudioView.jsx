@@ -171,6 +171,12 @@ export function ThumbnailStudioView({ projects = [], initialProjectId = null, on
   const [winners, setWinners] = useState([])
   const [competitors, setCompetitors] = useState([])
   const [headshots, setHeadshots] = useState([])
+  const [uploadingHeadshots, setUploadingHeadshots] = useState(false)
+  const [editingHsId, setEditingHsId] = useState('')
+  const [hsLabelDraft, setHsLabelDraft] = useState('')
+  const [hsEmotionDraft, setHsEmotionDraft] = useState('')
+  const [hsDirDraft, setHsDirDraft] = useState('right')
+  const [confirmDeleteHsId, setConfirmDeleteHsId] = useState('')
   const [backgrounds, setBackgrounds] = useState([])
   const [foregrounds, setForegrounds] = useState([])
   const [generations, setGenerations] = useState([])
@@ -1486,7 +1492,77 @@ export function ThumbnailStudioView({ projects = [], initialProjectId = null, on
       setForegroundUrl(fileUrl(d.asset.image_path))
     }
     const cutTag = d.asset?.meta?.cutout_engine === 'sam2.1-hiera-small' ? ' (SAM 2.1 auto-cutout)' : ''
-    toast.success(`Added "${d.asset.label}"${cutTag} to Brand Kit`)
+    const emotionTag = d.asset?.emotion ? ` · tagged "${d.asset.emotion}"` : ''
+    toast.success(`Added "${d.asset.label}"${cutTag}${emotionTag} to Headshot Library`)
+  }
+
+  async function handleUploadHeadshotsBatch(fileList) {
+    const files = Array.from(fileList || []).filter(Boolean)
+    if (!files.length) return
+    setUploadingHeadshots(true)
+    let added = 0
+    try {
+      for (const f of files) {
+        const fd = new FormData()
+        fd.append('file', f)
+        fd.append('kind', 'headshot')
+        fd.append('label', f.name.replace(/\.[^.]+$/, ''))
+        fd.append('auto_cutout', '1')
+        const d = await apiUpload('/api/thumb-studio/assets', fd)
+        if (d.error) {
+          toast.error(`${f.name}: ${d.error}`)
+          continue
+        }
+        if (d.asset) {
+          setHeadshots((prev) => [...prev, d.asset])
+          setHeadshotId(d.asset.id)
+          added += 1
+        }
+      }
+      if (added > 0) {
+        toast.success(`Added ${added} headshot${added > 1 ? 's' : ''} with auto-cutout & expression tagging`)
+      }
+    } finally {
+      setUploadingHeadshots(false)
+    }
+  }
+
+  function startEditHeadshot(hs) {
+    if (!hs) return
+    setEditingHsId(hs.id)
+    setHsLabelDraft(hs.label || '')
+    setHsEmotionDraft(hs.emotion || '')
+    setHsDirDraft(hs.direction || 'right')
+    setConfirmDeleteHsId('')
+  }
+
+  async function handleSaveHeadshotMeta(assetId) {
+    if (!assetId) return
+    const d = await api('PUT', `/api/thumb-studio/assets/${assetId}`, {
+      label: hsLabelDraft.trim(),
+      emotion: hsEmotionDraft.trim(),
+      direction: hsDirDraft,
+    })
+    if (d.error) { toast.error(d.error); return }
+    if (d.asset) {
+      setHeadshots((prev) => prev.map((h) => (h.id === assetId ? d.asset : h)))
+      setEditingHsId('')
+      toast.success(`Updated headshot "${d.asset.label}" (${d.asset.emotion})`)
+    }
+  }
+
+  async function handleDeleteHeadshot(assetId) {
+    if (!assetId) return
+    const d = await api('DELETE', `/api/thumb-studio/assets/${assetId}`)
+    if (d.error) { toast.error(d.error); return }
+    setHeadshots((prev) => {
+      const next = prev.filter((h) => h.id !== assetId)
+      if (headshotId === assetId) setHeadshotId(next[0]?.id || '')
+      return next
+    })
+    if (editingHsId === assetId) setEditingHsId('')
+    setConfirmDeleteHsId('')
+    toast.success('Removed headshot from library')
   }
 
   async function handleCutoutBrandAsset(assetId) {
@@ -1578,8 +1654,8 @@ export function ThumbnailStudioView({ projects = [], initialProjectId = null, on
   return (
     <div className="flex h-full w-full flex-col overflow-hidden bg-[var(--bg)] text-[var(--ink)]">
       {/* Hidden file inputs */}
-      <input ref={headshotUploadRef} type="file" accept=".png,.jpg,.jpeg,.webp" className="hidden"
-        onChange={(e) => { handleUploadBrandAsset('headshot', e.target.files?.[0], { emotion: 'custom', direction: 'right', autoCutout: true }); e.target.value = '' }} />
+      <input ref={headshotUploadRef} type="file" multiple accept=".png,.jpg,.jpeg,.webp" className="hidden"
+        onChange={(e) => { handleUploadHeadshotsBatch(e.target.files); e.target.value = '' }} />
       <input ref={bgUploadRef} type="file" accept=".png,.jpg,.jpeg,.webp" className="hidden"
         onChange={(e) => { handleUploadBrandAsset('background', e.target.files?.[0]); e.target.value = '' }} />
       <input ref={fgUploadRef} type="file" accept=".png,.jpg,.jpeg,.webp" className="hidden"
@@ -2464,8 +2540,9 @@ export function ThumbnailStudioView({ projects = [], initialProjectId = null, on
                       <span className="text-[11.5px] font-semibold uppercase tracking-[0.06em] text-[var(--ink-muted)]">
                         Headshot Pack ({headshots.length})
                       </span>
-                      <Button variant="ghost" size="xs" onClick={() => headshotUploadRef.current?.click()}>
-                        <ImagePlus className="h-3 w-3" /> Add Pose
+                      <Button variant="ghost" size="xs" disabled={uploadingHeadshots} onClick={() => headshotUploadRef.current?.click()}>
+                        {uploadingHeadshots ? <Loader2 className="h-3 w-3 animate-spin" /> : <ImagePlus className="h-3 w-3" />}
+                        {uploadingHeadshots ? 'Cutting Out…' : '+ Add Headshots'}
                       </Button>
                     </div>
                     <div className="grid grid-cols-4 gap-1.5">
@@ -2755,9 +2832,113 @@ export function ThumbnailStudioView({ projects = [], initialProjectId = null, on
                       value={scriptSummary}
                       onChange={(e) => setScriptSummary(e.target.value)}
                       rows={4}
-                      placeholder="Paste your full script or key numbers/dates/tension here — all 3 LLMs read this + your locked title to find the highest-CTR visual twist…"
+                      placeholder="Paste your full script or key numbers/dates/tension here — all 3 LLMs lock onto your Title's exact angle and read this for the strongest supporting proof…"
                       className="w-full rounded-[8px] border border-[var(--border-strong)] bg-[var(--bg)] px-3 py-2 text-[12px] text-[var(--ink)] outline-none resize-y"
                     />
+                  </div>
+
+                  {/* Headshot Library Strip (AI Concept Race automatically selects from all poses here!) */}
+                  <div className="pt-2.5 border-t border-[var(--border)] space-y-2">
+                    <div className="flex items-center justify-between gap-2 flex-wrap">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <span className="text-[11px] font-semibold uppercase tracking-[0.06em] text-[var(--ink-muted)]">
+                          Headshot Library ({headshots.length})
+                        </span>
+                        <span className="text-[11px] text-[var(--ink-muted)] truncate">
+                          AI auto-picks the best pose for your title · click any pose to edit emotion/direction
+                        </span>
+                      </div>
+                      <Button
+                        variant="secondary"
+                        size="xs"
+                        disabled={uploadingHeadshots}
+                        onClick={() => headshotUploadRef.current?.click()}
+                        title="Upload one or multiple new headshots (auto-removes background & tags emotion/direction)"
+                      >
+                        {uploadingHeadshots ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <ImagePlus className="h-3.5 w-3.5" />}
+                        {uploadingHeadshots ? 'Adding & Cutting Out…' : '+ Add Headshots'}
+                      </Button>
+                    </div>
+                    <div className="flex items-center gap-2 overflow-x-auto pb-1">
+                      {headshots.map((hs) => {
+                        const isEdit = editingHsId === hs.id
+                        return (
+                          <button
+                            key={hs.id}
+                            type="button"
+                            onClick={() => (isEdit ? setEditingHsId('') : startEditHeadshot(hs))}
+                            title={`${hs.label} · emotion: ${hs.emotion || 'calm'} · side: ${hs.direction || 'right'} (click to edit)`}
+                            className={cn(
+                              'relative h-14 w-14 shrink-0 rounded-[8px] overflow-hidden border bg-[#111520] cursor-pointer transition-all',
+                              isEdit
+                                ? 'border-amber-400 ring-2 ring-amber-400/40'
+                                : 'border-[var(--border)] hover:border-[var(--border-strong)]'
+                            )}
+                          >
+                            <img src={fileUrl(hs.image_path)} alt={hs.label} className="h-full w-full object-contain" />
+                            <span className="absolute inset-x-0 bottom-0 bg-black/80 px-1 py-0.2 text-[8.5px] text-zinc-200 truncate text-center">
+                              {hs.emotion || hs.label}
+                            </span>
+                          </button>
+                        )
+                      })}
+                      <button
+                        type="button"
+                        disabled={uploadingHeadshots}
+                        onClick={() => headshotUploadRef.current?.click()}
+                        className="h-14 w-14 shrink-0 rounded-[8px] border border-dashed border-[var(--border-strong)] bg-[var(--bg)] hover:border-amber-400/60 hover:text-amber-300 text-[var(--ink-muted)] flex flex-col items-center justify-center gap-0.5 cursor-pointer transition-colors"
+                        title="Add one or more new headshots from your laptop"
+                      >
+                        <ImagePlus className="h-3.5 w-3.5" />
+                        <span className="text-[9px] font-medium">Add</span>
+                      </button>
+                    </div>
+
+                    {editingHsId && (() => {
+                      const edHs = headshots.find((h) => h.id === editingHsId)
+                      if (!edHs) return null
+                      return (
+                        <div className="rounded-[8px] border border-[var(--border-strong)] bg-[var(--bg)] p-2.5 flex items-end gap-2 flex-wrap">
+                          <div className="flex-1 min-w-[130px] space-y-1">
+                            <label className="text-[9.5px] uppercase tracking-[0.06em] text-[var(--ink-muted)]">Label</label>
+                            <Input value={hsLabelDraft} onChange={(e) => setHsLabelDraft(e.target.value)} className="h-7 text-[11.5px]" placeholder="e.g. Confident Smile" />
+                          </div>
+                          <div className="flex-1 min-w-[130px] space-y-1">
+                            <label className="text-[9.5px] uppercase tracking-[0.06em] text-[var(--ink-muted)]">Emotion / Vibe (AI reads this)</label>
+                            <Input value={hsEmotionDraft} onChange={(e) => setHsEmotionDraft(e.target.value)} className="h-7 text-[11.5px]" placeholder="e.g. bullish pointing, skeptical" />
+                          </div>
+                          <div className="w-[115px] space-y-1">
+                            <label className="text-[9.5px] uppercase tracking-[0.06em] text-[var(--ink-muted)]">Best Side</label>
+                            <select
+                              value={hsDirDraft}
+                              onChange={(e) => setHsDirDraft(e.target.value)}
+                              className="h-7 w-full rounded-[6px] border border-[var(--border-strong)] bg-[var(--surface)] px-2 text-[11.5px] text-[var(--ink)] outline-none"
+                            >
+                              <option value="right">Right Side</option>
+                              <option value="left">Left Side</option>
+                              <option value="center">Center</option>
+                            </select>
+                          </div>
+                          <div className="flex items-center gap-1.5">
+                            <Button variant="primary" size="xs" onClick={() => handleSaveHeadshotMeta(edHs.id)}>
+                              <Check className="h-3 w-3" /> Save
+                            </Button>
+                            {confirmDeleteHsId === edHs.id ? (
+                              <Button variant="ghost" size="xs" className="bg-rose-600 text-white hover:bg-rose-500" onClick={() => handleDeleteHeadshot(edHs.id)}>
+                                Confirm Delete
+                              </Button>
+                            ) : (
+                              <Button variant="ghost" size="xs" className="text-rose-400 hover:bg-rose-500/10" onClick={() => setConfirmDeleteHsId(edHs.id)} title="Remove headshot from library">
+                                <Trash2 className="h-3 w-3" />
+                              </Button>
+                            )}
+                            <Button variant="ghost" size="xs" onClick={() => setEditingHsId('')}>
+                              <X className="h-3 w-3" />
+                            </Button>
+                          </div>
+                        </div>
+                      )
+                    })()}
                   </div>
                 </div>
 
