@@ -61,12 +61,13 @@ const FALLBACK_COMPONENT_OPTIONS = {
     { id: 'pure_white', label: 'Pure White' },
   ],
   focal_types: [
-    { id: 'chart_cliff', label: 'Red Cliff Chart' },
-    { id: 'chart_dip', label: 'Dip / Rebound Chart' },
+    { id: 'topic_visual', label: 'Topic / Stat' },
+    { id: 'chart_cliff', label: 'Price Drop' },
+    { id: 'chart_dip', label: 'Dip / Level' },
     { id: 'document_quote', label: 'Doc / Quote' },
     { id: 'mystery_object', label: 'Mystery ? Prop' },
     { id: 'ceo_or_photo', label: 'Photo / CEO' },
-    { id: 'text_only', label: 'Text Only' },
+    { id: 'text_only', label: 'Logo + Text' },
   ],
   puzzle_roles: [
     { id: 'complete_story', label: 'Complete the Story' },
@@ -79,11 +80,11 @@ const FALLBACK_COMPONENT_OPTIONS = {
 }
 
 const DEFAULT_COMPONENTS = {
-  background: { mode: 'dark_studio', description: 'Deep dark navy studio grid with subtle focal spotlight', palette_id: 'royal_navy_gold' },
+  background: { mode: 'topic_scene', description: 'Darkened cinematic scene tied directly to the video topic', palette_id: 'royal_navy_gold' },
   headshot: { headshot_id: '', emotion: 'serious', position: 'right', pop_glow: 'harmonized' },
   text: { line1: '', line2: '', highlight_mode: 'red_box', highlight_word: '', placement: 'bottom_left' },
-  focal_point: { type: 'chart_cliff', description: '', hide_branding: false, source_image_path: '' },
-  accessories: { circle: true, arrow: true, emoji: '', note: 'Imperfect hand-drawn circle on focal turning point + curved arrow pointing to it' },
+  focal_point: { type: 'topic_visual', description: '', hide_branding: false, source_image_path: '' },
+  accessories: { circle: false, arrow: false, emoji: '', note: '' },
   narrative: { puzzle_role: 'complete_story', loop_check: '' },
 }
 
@@ -394,8 +395,8 @@ export function ThumbnailStudioView({
         source_image_path: cc.focal_point?.source_image_path || comp.focal_point.source_image_path || '',
       },
       accessories: {
-        circle: cc.accessories?.circle ?? true,
-        arrow: cc.accessories?.arrow ?? true,
+        circle: cc.accessories?.circle ?? false,
+        arrow: cc.accessories?.arrow ?? false,
         emoji: cc.accessories?.emoji || '',
         note: cc.accessories?.note || '',
       },

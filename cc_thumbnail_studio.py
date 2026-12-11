@@ -401,12 +401,13 @@ COMPONENT_OPTIONS: Dict[str, Any] = {
         {"id": "pure_white", "label": "Pure White", "desc": "Massive crisp white caps with heavy dark shadow and ZERO box (AI BREAKS CRYPTO?)"},
     ],
     "focal_types": [
-        {"id": "chart_cliff", "label": "Red Cliff Chart", "desc": "Sharp red line chart dropping off a cliff on a faint dark grid + optional small flat logo"},
-        {"id": "chart_dip", "label": "Dip / Rebound Chart", "desc": "Clean high-contrast price chart showing key level, dip turning point, or breakout"},
-        {"id": "document_quote", "label": "Doc / Quote / Calendar", "desc": "Crisp testimony/filing card with yellow highlight strip or tilted catalyst calendar"},
-        {"id": "mystery_object", "label": "Mystery Object / ? Prop", "desc": "Unbranded hardware/card with giant bold '?' (ideal when title hides the stock ticker!)"},
-        {"id": "ceo_or_photo", "label": "Photo / CEO Subject", "desc": "Real attached screenshot, CEO photo, or public-figure visual focus"},
-        {"id": "text_only", "label": "Typography-First", "desc": "Massive headline + dramatic background/headshot IS the focal point (zero chart clutter)"},
+        {"id": "topic_visual", "label": "Topic Metaphor / Stat", "desc": "Visual directly tied to the story (e.g. $45B funding gap, printing shares, AI chip, datacenter) — NEVER a random chart!"},
+        {"id": "chart_cliff", "label": "Price Drop Chart", "desc": "ONLY when the video is actually about a stock price crash/selloff (borderless faint grid, curve stays cleanly inside zone)"},
+        {"id": "chart_dip", "label": "Dip / Level Chart", "desc": "ONLY when the video is about a specific entry price / technical level / rebound"},
+        {"id": "document_quote", "label": "Doc / Quote / Calendar", "desc": "Crisp SEC filing, testimony quote with yellow highlight, or catalyst date card"},
+        {"id": "mystery_object", "label": "Mystery ? Prop", "desc": "Unbranded hardware/card with giant bold '?' (when the title hides the stock ticker!)"},
+        {"id": "ceo_or_photo", "label": "Photo / CEO Subject", "desc": "Real attached screenshot, CEO portrait, or public-figure visual focus"},
+        {"id": "text_only", "label": "Big Logo + Text Only", "desc": "Large mobile-legible brand banner + massive chunky headline + moody topic scene (zero unnecessary props)"},
     ],
     "puzzle_roles": [
         {"id": "complete_story", "label": "Complete the Story", "desc": "Title holds emotion/premise -> Thumbnail reveals the specific catalyst or subject"},
@@ -1781,29 +1782,30 @@ Every concept MUST explicitly design all 5 building blocks with STRICT COLOR HAR
    - pop_glow choices: harmonized | cool_blue | emerald_green | crimson_red | warm_gold | studio_white | none
 
 3. TEXT / HOOK (overlay_line1 + overlay_line2 + highlight_mode + highlight_word):
-   - Anchored MASSIVE in the BOTTOM-LEFT (upright ultra-bold condensed ALL CAPS, tight uniform letter spacing, heavy dark drop shadow).
+   - Anchored MASSIVE in the BOTTOM-LEFT (upright chunky bold sans-serif — Impact/Montserrat Black feel, NEVER overly skinny/compressed tall letters!).
+   - MOBILE 168px WORD LENGTH RULE: Prefer short punchy words (<=7 chars per word when possible, e.g. "$45B / DILUTED?", "NOT GOOD", "BUY HERE?", "2027 FIXED?", "PRICED IN?") so letters stay THICK, WIDE, and effortlessly readable on a phone screen!
    - highlight_mode choices:
      * "red_box": STRAIGHT UPRIGHT solid crimson (#E62020) rectangle hugging ONLY 1 key word (e.g. NOT [GOOD], BUY [HERE?]) — NEVER slanted!
      * "green_box": STRAIGHT UPRIGHT solid emerald (#16A34A) rectangle hugging ONLY 1 key word (e.g. 2027 [FIXED?])
      * "gold_box": STRAIGHT UPRIGHT solid amber/gold rectangle hugging ONLY 1 key word
      * "two_tone": White caps + vivid harmonized accent color on highlight_word with ZERO box (e.g. BUYING / BEFORE [2027] in lime green)
-     * "pure_white": Massive pure white caps with ZERO box (when a sharp red cliff chart already carries the red color — e.g. AI BREAKS CRYPTO?)
+     * "pure_white": Massive pure white caps with ZERO box (when a bold visual carries the color)
 
-4. MAIN FOCAL POINT (focal_type + proof_idea + hide_branding):
-   - Fills the UPPER-LEFT cleanly above the bottom-left headline (ZERO dead void!).
-   - focal_type choices:
-     * "chart_cliff": Sharp red price line plunging off a cliff on a faint dark grid + optional small flat ticker/BTC logo
-     * "chart_dip": Clean high-contrast dip/rebound or trendline chart with clear turning point
-     * "document_quote": Crisp testimony/SEC filing card with bright yellow highlight strip or tilted catalyst calendar
-     * "mystery_object": Unbranded dark 3D hardware/chip/card with giant white '?' (use whenever title withholds the stock!)
-     * "ceo_or_photo": Public figure / CEO portrait or dramatic real-world news visual
-     * "text_only": Massive headline + dramatic background/headshot IS the entire focal point
+4. MAIN FOCAL POINT (focal_type + proof_idea + hide_branding) — STRICT RHYME & REASON COHERENCE LAW:
+   - EVERY visual object MUST directly illustrate THIS SPECIFIC STORY — STRICTLY FORBIDDEN to slap a generic falling red stock chart onto a video that isn't about a stock price crash!
+     * Dilution / Capex / Financing -> Use "topic_visual" (e.g. giant "$45B" cash-gap visual, SEC dilution filing, or clean large company banner + "text_only") — DO NOT use a falling stock chart!
+     * Actual Stock Price Crash / Buy-the-Dip Price Level -> Use "chart_cliff" or "chart_dip" (ONLY when price action IS the story!).
+     * CEO / Testimony / Interview / Scandal -> Use "ceo_or_photo" or "document_quote" (photo + yellow-highlighted quote).
+     * Hidden / Unnamed Stock -> Use "mystery_object" (unbranded glowing '?' chip/card + hide_branding=true).
+     * Strong Short Thesis -> "text_only" with a LARGE mobile-legible company banner + moody topic scene often beats cluttered props!
+   - LARGE MOBILE-LEGIBLE LOGO RULE: Whenever hide_branding=false and a company logo/banner is shown, make it LARGE and unmistakable at 168px mobile width (bold series banner or wide clean wordmark spanning 35-45% width — NEVER a tiny floating watermark!).
+   - focal_type choices: topic_visual | chart_cliff | chart_dip | document_quote | mystery_object | ceo_or_photo | text_only
 
-5. ACCESSORIES (accessories object: circle, arrow, emoji, note):
-   - Optional eye-magnets aimed straight at the focal point:
-     * circle (true/false): Slightly imperfect hand-drawn white or red circle around the exact cliff top, dip dot, date, or person
-     * arrow (true/false): Crisp curved white or red arrow pointing straight into the circle / focal point
-     * emoji ("" or single emoji like "🚨" / "📉" / "🔥" only if it truly elevates — default "")
+5. ACCESSORIES (accessories object: circle, arrow, emoji, note) — EARNED A->B RULE ONLY:
+   - DEFAULT BOTH circle=false AND arrow=false! Only enable them when they have an OBVIOUS visual job:
+     * circle=true ONLY when highlighting ONE specific turning point, date, or person's face.
+     * arrow=true ONLY when the arrow physically connects Element A -> Element B (e.g. from the circled person's face to the testimony quote, or from the headline up to the circled chart turning point). STRICTLY BANNED to draw a floating arrow coming from empty dark space!
+     * emoji ("" default — use only when it truly adds punch).
 
 TEVIS'S REFERENCE LIBRARY & ANALYTICS:
 {win_lines}
@@ -1975,7 +1977,7 @@ def _normalize_concepts(
             elif prop_t == "none":
                 focal_type = "text_only"
             else:
-                focal_type = "chart_dip"
+                focal_type = "topic_visual"
         raw_acc = c.get("accessories") if isinstance(c.get("accessories"), dict) else {}
         acc_circle = bool(raw_acc.get("circle")) if "circle" in raw_acc else any(co["type"] in ("hand_oval", "target_ring") for co in clean_callouts)
         acc_arrow = bool(raw_acc.get("arrow")) if "arrow" in raw_acc else any(co["type"] in ("curved_arrow", "straight_arrow") for co in clean_callouts)
@@ -2906,34 +2908,38 @@ HARD RULES:
     )
 
     # Component 4: Main Focal Point
-    focal_zone = "UPPER-RIGHT" if face_pos == "left" else ("FLANKING LEFT & RIGHT" if face_pos == "center" else "UPPER-LEFT (~55% width x 55% height, sitting cleanly right above the bottom-left text — ZERO dead empty void!)")
+    focal_zone = "UPPER-RIGHT" if face_pos == "left" else ("FLANKING LEFT & RIGHT" if face_pos == "center" else "UPPER-LEFT (~52% width x 50% height, sitting cleanly above the bottom-left text with balanced breathing room)")
     focal_type_notes = {
-        "chart_cliff": "Sharp high-contrast red price line rising slightly then plunging vertically off a cliff on a faint dark grid (zero tiny axis numbers).",
-        "chart_dip": "Crisp glowing vector price line showing a clear turning point / support level / breakout on a clean faint dark grid (zero unreadable axis text).",
-        "document_quote": "Crisp white/dark testimony card, SEC filing snippet, or tilted calendar with bright yellow marker highlight on the key phrase.",
+        "topic_visual": "ONE cohesive, uncluttered high-impact visual directly illustrating this specific topic (e.g. monumental glowing stat/metric, clean dark-glass filing/capex card, or bold brand banner) — DO NOT draw an unrelated generic falling stock chart!",
+        "chart_cliff": "Clean borderless faint 6% dark grid integrated directly into the background (STRICTLY NO hard white rectangle box border!) with a sharp red price line staying 100% cleanly within the upper-left area — NEVER breaking outside a border or colliding with text below.",
+        "chart_dip": "Clean borderless faint 6% dark grid integrated directly into the background (NO hard box border!) with a crisp price line & clear turning point staying 100% cleanly inside the upper-left zone.",
+        "document_quote": "Crisp white/dark testimony card, SEC filing snippet, or tilted calendar with bright yellow marker highlight on the key phrase — large enough to read at phone scale.",
         "mystery_object": "Dramatic glowing 3D unbranded object (e.g. dark silicon processor chip or sealed card) with a bold crisp white '?' centerpiece.",
         "ceo_or_photo": "Cleanly integrated real photo/CEO cutout from the attached reference image, color-graded smoothly into the dark scene.",
-        "text_only": "No extra chart or card — let the monumental typography, portrait, and atmospheric background carry 100% of the visual impact.",
+        "text_only": "NO chart, NO extra cards — let a LARGE mobile-legible company wordmark/banner (if branding is shown), monumental typography, portrait, and moody topic background carry 100% of the impact.",
     }
+    branding_rule = (
+        " STRICT DO-NOT-SPOIL RULE: DO NOT draw any company name, stock ticker, or official brand logo anywhere on the thumbnail!"
+        if hide_branding
+        else " MOBILE-LEGIBLE BRANDING RULE: If showing the company wordmark/logo banner, make it LARGE, crisp, and bold (spanning ~35%-45% of the thumbnail width, ~11%-14% height) so it is effortlessly readable at 168px mobile width — NEVER a tiny unreadable watermark!"
+    )
     focal_block = (
         f"4. MAIN FOCAL POINT ({focal_zone}): {focal_desc or focal_type_notes.get(focal_type, 'Clean high-contrast visual proof')}. "
-        f"Visual execution: {focal_type_notes.get(focal_type, '')}"
+        f"Visual execution: {focal_type_notes.get(focal_type, '')}{branding_rule}"
     )
-    if hide_branding:
-        focal_block += " STRICT DO-NOT-SPOIL RULE: DO NOT draw any company name, stock ticker, or official brand logo anywhere on the thumbnail!"
 
-    # Component 5: Accessories
+    # Component 5: Accessories — STRICT A->B EARNED RULE (Zero floating arrows from thin air!)
     acc_parts = []
     if acc_c.get("circle"):
-        acc_parts.append("one slightly imperfect hand-drawn white or red oval circle highlighting the exact focal turning point, cliff top, date, or subject")
+        acc_parts.append("one slightly imperfect hand-drawn white or red oval circle tightly framing ONE specific focal detail (turning point, date, or person)")
     if acc_c.get("arrow"):
-        acc_parts.append("one clean curved white (or red) hand-drawn arrow pointing straight to the circled focal point")
+        acc_parts.append("one clean curved arrow that PHYSICALLY CONNECTS Element A to Element B (e.g., starting cleanly from the headline or circled subject and landing right on the target — STRICTLY FORBIDDEN to draw a floating arrow starting from empty dark space!)")
     if acc_c.get("emoji"):
         acc_parts.append(f"subtle crisp placement of the emoji {acc_c.get('emoji')} near the focal tension")
     if acc_parts:
         acc_block = f"5. ACCESSORIES: Include {' + '.join(acc_parts)}. {acc_c.get('note') or ''}".strip()
     else:
-        acc_block = "5. ACCESSORIES: NONE (clean, uncluttered composition — do NOT add random arrows or circles)."
+        acc_block = "5. ACCESSORIES: NONE (clean, uncluttered composition — STRICTLY ZERO arrows, ZERO circles, ZERO emojis)."
 
     rough_rule = (
         "LAYOUT REFERENCE: Follow the spatial placement of the Rough Composition reference image and elevate it into an ultra-crisp pro YouTube thumbnail.\n"
@@ -2957,7 +2963,7 @@ THE 5 COMPONENTS (STRICT COLOR HARMONY — background hue, portrait rim glow, an
 
 3. TEXT / HOOK (render ONLY these exact words — NEVER print a '/' slash, NEVER misspell, uniform letter spacing, ZERO squished '?' or punctuation):
    Placement: {text_placement}.
-   Font: Massive ultra-bold upright condensed ALL CAPS sans-serif (Anton / Impact weight), crisp heavy dark drop shadow.
+   Font & Mobile Proportions: Heavy, CHUNKY, bold upright sans-serif ALL CAPS (Montserrat Black / bold grotesque weight with natural readable character width — STRICTLY DO NOT squish or horizontally compress letters into thin tall sticks!). Crisp heavy dark drop shadow.
 {chr(10).join(text_lines_spec)}
    Highlight Style: {box_rule}
 
@@ -2967,10 +2973,11 @@ THE 5 COMPONENTS (STRICT COLOR HARMONY — background hue, portrait rim glow, an
 {brief_ctx}
 {f'EXTRA COMPOSITION DETAIL: {composition_brief}' if composition_brief else ''}
 {extra_tweak}
-HARD QUALITY STANDARDS:
+HARD QUALITY STANDARDS (168px MOBILE-FIRST BAR):
+- Every element must earn its place — ZERO random unrelated charts, ZERO floating arrows pointing from nowhere, ZERO lines breaking out of chart frames, ZERO tiny unreadable logos.
 - Vector-crisp modern Photoshop/Figma polish: STRICTLY ZERO film grain, ZERO noise speckles, ZERO AI haze/fog, ZERO gibberish text.
 - Keep bottom-right 280x120 corner completely free of headline text or key numbers (YouTube duration badge sits there).
-- Unmistakable visual hierarchy and instant 0.3-second punch at 168px mobile feed width."""
+- Imagine shrinking this image to 168px wide on a phone screen: the logo/focal point, 1-3 word headline, and Tevis's face must each read effortlessly in 0.3 seconds."""
 
 
 def _save_b64_data_url(data_url: str, out_path: Path) -> Optional[Path]:
