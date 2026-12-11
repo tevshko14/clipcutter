@@ -549,6 +549,7 @@ class TestTitleLabArena(unittest.TestCase):
         d1 = r1.get_json()
         self.assertTrue(d1["ok"])
         self.assertEqual(len(d1["contenders"]), 3)
+        self.assertTrue(len(d1.get("philosophies") or []) >= 1)
 
         r2 = client.post("/api/title-lab/analytics", json={"ticker": "META"})
         self.assertEqual(r2.status_code, 200)
@@ -568,8 +569,18 @@ class TestTitleLabArena(unittest.TestCase):
         self.assertEqual(r4.status_code, 200)
         prompt_txt = r4.get_json()["prompt"]
         self.assertIn("EXACT SPOKEN OPENING HOOK", prompt_txt)
-        self.assertIn("Empirical Channel A/B Lift Findings", prompt_txt)
         self.assertIn("17.2 min", prompt_txt)
+
+        r4_concise = client.post("/api/title-lab/preview-prompt", json={
+            "ticker": "NVDA",
+            "topic": "Nvidia closed-door testimony",
+            "hook_excerpt": "Nvidia scandal has just taken another major turn after 12 hours of testimony.",
+            "script_excerpt": "Full body breakdown of Nvidia data center risk.",
+            "runtime_min": 17.2,
+            "philosophy_id": "concise",
+        })
+        self.assertEqual(r4_concise.status_code, 200)
+        self.assertIn("Empirical Channel A/B Lift Findings", r4_concise.get_json()["prompt"])
 
         # Verify GUI-safe CLI env puts Node-based CLI dir (e.g. nvm Node v24) ahead of /usr/local/bin
         import cc_title_lab as tlab

@@ -842,6 +842,125 @@ def _looks_like_draft_title(text: str, ticker: str = "") -> bool:
     return False
 
 
+def _clean_expanded_philosophy_text(raw_text: str, exclude_topic: str = "") -> str:
+    """Prepare an expanded philosophy doc for LLM prompt injection: strip maintenance/changelog meta-tail
+    (keeping Sections 1-9 + Section 11 Final Compact Checklist) and prevent accidental draft-title echo."""
+    txt = (raw_text or "").strip()
+    if not txt:
+        return ""
+    # Strip Section 10 (maintenance/evidence template) while preserving Section 11 (Final compact checklist)
+    m10 = re.search(r"(?m)^##\s+10\.\s+Evidence", txt)
+    m11 = re.search(r"(?m)^##\s+11\.\s+Final", txt)
+    if m10 and m11 and m11.start() > m10.start():
+        txt = txt[:m10.start()].rstrip() + "\n\n" + txt[m11.start():]
+    # Strip trailing Change log
+    m_log = re.search(r"(?m)^##\s+Change\s+log\b", txt, re.I)
+    if m_log:
+        txt = txt[:m_log.start()].rstrip()
+
+    # Anti-anchoring guard: if a caller passes a draft title as topic, filter any matching example line
+    ex_low = (exclude_topic or "").strip().lower()
+    if ex_low and len(ex_low) >= 12:
+        ex_words = re.findall(r"[a-z0-9']+", ex_low)
+        ex_trigrams = {" ".join(ex_words[i:i + 3]) for i in range(max(0, len(ex_words) - 2))}
+        if ex_trigrams:
+            kept_lines = []
+            for ln in txt.splitlines():
+                lw = re.findall(r"[a-z0-9']+", ln.lower())
+                hit = any(" ".join(lw[i:i + 3]) in ex_trigrams for i in range(max(0, len(lw) - 2)))
+                if not hit:
+                    kept_lines.append(ln)
+            txt = "\n".join(kept_lines)
+    return txt.strip()
+
+
+def list_title_philosophies() -> List[Dict[str, Any]]:
+    """Auto-discover available Tevis Title Philosophy documents in NeonProject/samples and brand_engine."""
+    nd = _neon_dir()
+    items: List[Dict[str, Any]] = []
+    seen_ids: set = set()
+
+    # 1. Discover versioned expanded playbooks (samples/ and brand_engine/), newest version first
+    candidates: List[Path] = []
+    for sub in ("samples", "brand_engine"):
+        d = nd / sub
+        if d.is_dir():
+            for p in sorted(d.glob("Tevis_Title_Philosophy_v*.md"), reverse=True):
+                if p.is_file():
+                    candidates.append(p)
+    for p in candidates:
+        stem = p.stem
+        vm = re.search(r"v(\d+)(?:[_\.](\d+))?", stem, re.I)
+        ver_tag = f"v{vm.group(1)}.{vm.group(2) or '0'}" if vm else "v1.0"
+        pid = f"expanded_{ver_tag.replace('.', '_')}"
+        if pid in seen_ids:
+            continue
+        seen_ids.add(pid)
+        try:
+            raw = p.read_text(encoding="utf-8", errors="ignore")
+            wc = len(raw.split())
+        except Exception:
+            wc = 0
+        items.append({
+            "id": pid,
+            "mode": "expanded",
+            "label": f"Expanded Playbook {ver_tag}",
+            "short_label": f"Playbook {ver_tag}",
+            "description": f"Full editorial decision system (~{wc:,} words: Fear×Greed, Tier 1–3 rules, Curiosity-Gap & Archetype libraries, Tannor examples)",
+            "word_count": wc,
+            "path": str(p),
+            "is_default": len(items) == 0,
+        })
+
+    # 2. Always include our pared-down Concise Philosophy + Channel Playbook option
+    concise_path = nd / "brand_engine" / "Tevis_Title_Philosophy.md"
+    concise_wc = 0
+    if concise_path.is_file():
+        try:
+            concise_wc = len(concise_path.read_text(encoding="utf-8", errors="ignore").split())
+        except Exception:
+            concise_wc = 0
+    items.append({
+        "id": "concise",
+        "mode": "concise",
+        "label": "Concise Philosophy (Pared Down)",
+        "short_label": "Concise",
+        "description": f"Compact 4-angle open-loop philosophy (~{concise_wc or 450:,} words) + channel analytics rules",
+        "word_count": concise_wc or 450,
+        "path": str(concise_path) if concise_path.is_file() else "",
+        "is_default": len(items) == 0,
+    })
+    return items
+
+
+def get_default_title_philosophy_id() -> str:
+    items = list_title_philosophies()
+    for it in items:
+        if it.get("is_default"):
+            return it["id"]
+    return items[0]["id"] if items else "concise"
+
+
+def _resolve_title_philosophy(philosophy_id: str = "") -> Dict[str, Any]:
+    items = list_title_philosophies()
+    req = (philosophy_id or "").strip()
+    if req:
+        for it in items:
+            if it["id"] == req:
+                return it
+    # Default: Expanded Playbook v1.0 if present, else Concise
+    for it in items:
+        if it.get("is_default"):
+            return it
+    return items[0] if items else {
+        "id": "concise",
+        "mode": "concise",
+        "label": "Concise Philosophy (Pared Down)",
+        "short_label": "Concise",
+        "path": "",
+    }
+
+
 def build_title_race_prompt(
     topic: str,
     ticker: str = "",
@@ -851,12 +970,14 @@ def build_title_race_prompt(
     count: int = 5,
     hook_excerpt: str = "",
     runtime_min: float = 0.0,
+    philosophy_id: str = "",
 ) -> str:
-    """Build the unified, anti-anchoring analytics-fed prompt sent identically to every LLM contender."""
+    """Build the unified, anti-anchoring prompt sent identically to every LLM contender."""
     ctx = analytics_ctx or load_title_analytics_context(ticker=ticker, topic=f"{topic} {hook_excerpt[:300]}")
     ti = ctx["tier_info"]
     bm = ctx["benchmarks"]
     th = ctx["ticker_history"]
+    phil = _resolve_title_philosophy(philosophy_id)
 
     winners_lines = "\n".join(
         f"  - \"{r['title']}\" ({r['ticker']} · {r['views']:,} views · {r['ctr']:.2f}% CTR)"
@@ -913,6 +1034,47 @@ def build_title_race_prompt(
     today_label = now_dt.strftime("%B %d, %Y")
     cur_year = now_dt.year
     next_year = cur_year + 1
+
+    # Mode B: Expanded Playbook v1.0+ — let Tevis's full decision system govern cleanly without conflicting rules!
+    if phil.get("mode") == "expanded" and phil.get("path") and os.path.isfile(phil["path"]):
+        try:
+            raw_doc = Path(phil["path"]).read_text(encoding="utf-8", errors="ignore")
+        except Exception:
+            raw_doc = ""
+        cleaned_doc = _clean_expanded_philosophy_text(raw_doc, exclude_topic=topic_clean)
+        if cleaned_doc:
+            return f"""You are the Head YouTube Packaging Strategist for "Fundamentals of Investing" (hosted by Tevis, @FunOfInvesting).
+
+TODAY'S DATE: {today_label} (Current Year = {cur_year}; Next Year = {next_year}). STRICTLY NEVER write stale years like {cur_year - 1} unless explicitly referencing a past event!
+
+ORIGINAL ANGLES ONLY (ZERO ANCHORING): Derive every title directly from the real facts, tension, numbers, risks, or catalyst inside Tevis's Opening Hook & Edited Script below. Follow Tevis's complete governing Title Philosophy Playbook below faithfully as your sole editorial rulebook.
+
+VIDEO BRIEF (PULLED FROM TEVIS'S EDITED VIDEO):
+- Primary Ticker / Category: {ti['ticker']}
+{topic_line}{runtime_line}{angle_block}{hook_block}{script_block}
+========================================================================
+GOVERNING EDITORIAL PLAYBOOK — {phil['label'].upper()}
+========================================================================
+{cleaned_doc}
+========================================================================
+
+TASK & OUTPUT FORMAT:
+Generate {count} genuinely distinct YouTube title + thumbnail packages for THIS specific video by applying Step A through Step D of the Playbook above (different stories/angles across the four required angle families + fear/greed lenses, NEVER wording permutations).
+- Mark `"recommended": true` on ONLY your single strongest #1 lead pick (and `"recommended": false` on the other options), and place your #1 recommended title first in the array.
+- Return ONLY valid JSON matching this exact structure (no markdown fences, no commentary outside JSON):
+{{
+  "strategy_note": "1-2 sentences identifying the real story/stakes (Step A), which curiosity gap & fear/greed lens you prioritized, and why your #1 pick wins",
+  "titles": [
+    {{
+      "title": "Exact YouTube title following the Playbook above",
+      "thumbnail_hook": "2-4 WORD COMPLEMENTARY THUMBNAIL MESSAGE",
+      "angle_type": "open_split | sentiment_premise | mechanism_loop | personal_stake | raw_fear | greed_opportunity",
+      "mechanism": "Short tag naming the curiosity gap & archetype used (e.g. Ambiguous Split · Fear Lens)",
+      "why_tevis": "1-sentence rationale on what is withheld, how Title + Thumbnail work as one story, and why this pays off the video hook",
+      "recommended": true
+    }}
+  ]
+}}"""
 
     recent_approved = _load_tevis_recent_approved_titles(
         exclude_topic=topic_clean,
@@ -1375,14 +1537,14 @@ def _call_codex_cli_json(prompt: str, codex_bin: str) -> Tuple[Dict[str, Any], s
             "--skip-git-repo-check",
             "-c", 'model_reasoning_effort="low"',
             "-o", out_path,
-            prompt,
+            "-",
         ]
         try:
             res = subprocess.run(
                 cmd,
+                input=prompt,
                 env=_cli_env(codex_bin),
                 cwd=tempfile.gettempdir(),
-                stdin=subprocess.DEVNULL,
                 capture_output=True,
                 text=True,
                 timeout=120,
@@ -1572,6 +1734,7 @@ def prepare_title_race(
     count: int = 5,
     hook_excerpt: str = "",
     runtime_min: float = 0.0,
+    philosophy_id: str = "",
 ) -> Dict[str, Any]:
     """Prepare prompt, analytics, and initial running-state race snapshot for instant async UI response."""
     cfg = load_config()
@@ -1579,6 +1742,7 @@ def prepare_title_race(
     if not selected:
         selected = ["claude", "gemini", "openai"]
 
+    phil = _resolve_title_philosophy(philosophy_id)
     analytics_ctx = load_title_analytics_context(ticker=ticker, topic=f"{topic} {hook_excerpt[:300]}")
     prompt = build_title_race_prompt(
         topic=topic,
@@ -1589,6 +1753,7 @@ def prepare_title_race(
         count=max(3, min(8, int(count or 5))),
         hook_excerpt=hook_excerpt,
         runtime_min=runtime_min,
+        philosophy_id=phil["id"],
     )
     names = {"gemini": "Gemini / Neon", "claude": "Claude", "openai": "ChatGPT / OpenAI"}
     ui_analytics = {k: v for k, v in analytics_ctx.items() if k not in ("playbook_excerpt", "voice_excerpt")}
@@ -1598,6 +1763,8 @@ def prepare_title_race(
     initial_race = {
         "ticker": analytics_ctx["ticker"],
         "topic": display_topic,
+        "philosophy_id": phil["id"],
+        "philosophy_label": phil.get("short_label") or phil.get("label") or phil["id"],
         "analytics": ui_analytics,
         "prompt": prompt,
         "running": True,
@@ -1612,6 +1779,7 @@ def prepare_title_race(
         "analytics_ctx": analytics_ctx,
         "prompt": prompt,
         "initial_race": initial_race,
+        "philosophy": phil,
     }
 
 
@@ -1681,6 +1849,7 @@ def run_title_race(
     count: int = 5,
     hook_excerpt: str = "",
     runtime_min: float = 0.0,
+    philosophy_id: str = "",
 ) -> Dict[str, Any]:
     """Race Claude, Gemini/Neon, and ChatGPT/OpenAI in parallel on the exact same analytics brief."""
     prep = prepare_title_race(
@@ -1692,6 +1861,7 @@ def run_title_race(
         count=count,
         hook_excerpt=hook_excerpt,
         runtime_min=runtime_min,
+        philosophy_id=philosophy_id,
     )
     return execute_title_race_prepared(prep)
 

@@ -6775,12 +6775,47 @@ def _title_lab_leaderboard(conn) -> dict:
 def _title_lab_recent_races(conn, limit: int = 12) -> list:
     rows = rows_to_list(
         conn.execute(
-            "SELECT id, project_id, ticker, topic, winner_contender, winner_title, winner_hook, created_at "
+            "SELECT id, project_id, ticker, topic, winner_contender, winner_title, winner_hook, result_json, created_at "
             "FROM title_races ORDER BY created_at DESC LIMIT ?",
             (limit,),
         ).fetchall()
     )
+    for r in rows:
+        pid = ""
+        plbl = ""
+        try:
+            rj = json.loads(r.pop("result_json") or "{}")
+            if isinstance(rj, dict):
+                pid = str(rj.get("philosophy_id") or "")
+                plbl = str(rj.get("philosophy_label") or "")
+        except Exception:
+            pass
+        r["philosophy_id"] = pid or "concise"
+        r["philosophy_label"] = plbl or ("Playbook v1.0" if pid.startswith("expanded") else "Concise")
     return rows
+
+
+def _title_lab_philosophy_stats(conn) -> dict:
+    """Count races & picked winners per Title Philosophy doc for A/B dogfooding."""
+    stats = {}
+    rows = conn.execute(
+        "SELECT winner_title, result_json FROM title_races ORDER BY created_at DESC LIMIT 120"
+    ).fetchall()
+    for r in rows:
+        pid = "concise"
+        plbl = "Concise"
+        try:
+            rj = json.loads(r["result_json"] or "{}")
+            if isinstance(rj, dict) and rj.get("philosophy_id"):
+                pid = str(rj["philosophy_id"])
+                plbl = str(rj.get("philosophy_label") or pid)
+        except Exception:
+            pass
+        b = stats.setdefault(pid, {"id": pid, "label": plbl, "races": 0, "wins": 0})
+        b["races"] += 1
+        if (r["winner_title"] or "").strip():
+            b["wins"] += 1
+    return stats
 
 
 @app.route("/api/title-lab/status", methods=["GET"])
@@ -6792,6 +6827,7 @@ def api_title_lab_status():
     with with_db() as conn:
         leaderboard = _title_lab_leaderboard(conn)
         recent = _title_lab_recent_races(conn, limit=14)
+        philosophy_stats = _title_lab_philosophy_stats(conn)
         proj_rows = rows_to_list(
             conn.execute(
                 "SELECT id, ticker, title, status, stage, tags_json, updated_at FROM producer_projects "
@@ -6848,6 +6884,9 @@ def api_title_lab_status():
     return jsonify({
         "ok": True,
         "contenders": tlab.get_contender_statuses(),
+        "philosophies": tlab.list_title_philosophies(),
+        "default_philosophy_id": tlab.get_default_title_philosophy_id(),
+        "philosophy_stats": philosophy_stats,
         "analytics": ui_ctx,
         "leaderboard": leaderboard,
         "recent_races": recent,
@@ -7021,6 +7060,7 @@ def api_title_lab_preview_prompt():
     script_excerpt = (data.get("script_excerpt") or "").strip()
     angle_hint = (data.get("angle_hint") or "").strip()
     runtime_min = float(data.get("runtime_min") or 0.0)
+    philosophy_id = (data.get("philosophy_id") or "").strip()
     prompt = tlab.build_title_race_prompt(
         topic=topic,
         ticker=ticker,
@@ -7028,6 +7068,7 @@ def api_title_lab_preview_prompt():
         angle_hint=angle_hint,
         hook_excerpt=hook_excerpt,
         runtime_min=runtime_min,
+        philosophy_id=philosophy_id,
     )
     return jsonify({"ok": True, "prompt": prompt})
 
@@ -7046,6 +7087,7 @@ def api_title_lab_race():
     contenders = data.get("contenders") or ["claude", "gemini", "openai"]
     count = int(data.get("count") or 5)
     run_sync = bool(data.get("sync", False))
+    philosophy_id = (data.get("philosophy_id") or "").strip()
 
     if not topic and not ticker and not script_excerpt and not hook_excerpt:
         return jsonify({"error": "Select a recent video or enter a topic/ticker to start a Title Race."}), 400
@@ -7060,6 +7102,7 @@ def api_title_lab_race():
             count=count,
             hook_excerpt=hook_excerpt,
             runtime_min=runtime_min,
+            philosophy_id=philosophy_id,
         )
     except Exception as e:
         log.error("Title Lab race init failed: %s", e)
