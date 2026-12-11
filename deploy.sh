@@ -107,11 +107,12 @@ fi
 
 echo "[5/6] Syncing cleanly to $LIVE_DIR and $MIRROR_DIR..."
 for DST in "$LIVE_DIR" "$MIRROR_DIR"; do
-  mkdir -p "$DST/ui_dist" "$DST/motion_engine/src"
+  mkdir -p "$DST/ui_dist" "$DST/motion_engine/src" "$DST/brand_assets"
   cp "$REPO_DIR"/*.py "$DST/"
   cp "$REPO_DIR/index.html" "$DST/"
   rsync -a --delete "$REPO_DIR/ui_dist/" "$DST/ui_dist/"
   rsync -a "$REPO_DIR/motion_engine/src/" "$DST/motion_engine/src/"
+  rsync -a "$REPO_DIR/brand_assets/" "$DST/brand_assets/"
   cp "$REPO_DIR/motion_engine/batch_render.mjs" "$DST/motion_engine/batch_render.mjs"
 done
 
