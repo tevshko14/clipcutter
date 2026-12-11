@@ -10550,24 +10550,22 @@ function pvRenderStep4Export() {
         </div>
       </div>
 
-      <div class="pv-panel" style="display:flex;flex-direction:column;gap:10px;font-size:12px;">
-        <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
-          <div>
-            <div style="font-weight:600;color:var(--text);">Studio Color Grade (Per-Video Live Preview)</div>
-            <div id="pvColorLookCaption" style="font-size:11px;color:var(--text-dim);margin-top:2px;">${
-              pvGetActiveColorLook() === 'raw'
-                ? 'Raw (Off) — untouched camera file sent to DaVinci Resolve'
-                : pvGetActiveColorLook() === 'look1'
-                  ? 'Look 1 · Clean Broadcast — neutral skin tone, subtle contrast, light vignette'
-                  : 'Look 2 · Rich Studio Contrast — deep moody shadows, clean warm-neutral skin, crisp detail'
-            }</div>
-          </div>
-          <div class="rc-seg">
+      <div class="pv-panel" style="display:flex;flex-direction:column;gap:8px;font-size:12px;">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:nowrap;">
+          <div style="font-weight:600;color:var(--text);min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">Studio Color Grade (Per-Video Live Preview)</div>
+          <div class="rc-seg" style="flex-shrink:0;white-space:nowrap;">
             <button data-pv-look="raw" class="${pvGetActiveColorLook() === 'raw' ? 'active' : ''}" onclick="pvSetColorLook('raw')">Raw (Off)</button>
             <button data-pv-look="look1" class="${pvGetActiveColorLook() === 'look1' ? 'active' : ''}" onclick="pvSetColorLook('look1')">Look 1 · Clean</button>
             <button data-pv-look="look2" class="${pvGetActiveColorLook() === 'look2' ? 'active' : ''}" onclick="pvSetColorLook('look2')">Look 2 · Rich Studio</button>
           </div>
         </div>
+        <div id="pvColorLookCaption" style="font-size:11px;color:var(--text-dim);margin-top:-2px;">${
+          pvGetActiveColorLook() === 'raw'
+            ? 'Raw (Off) — untouched camera file sent to DaVinci Resolve'
+            : pvGetActiveColorLook() === 'look1'
+              ? 'Look 1 · Clean Broadcast — neutral skin tone, subtle contrast, light vignette'
+              : 'Look 2 · Rich Studio Contrast — deep moody shadows, clean warm-neutral skin, crisp detail'
+        }</div>
         <div style="position:relative;border-radius:8px;overflow:hidden;border:1px solid var(--border);background:#070b1c;aspect-ratio:16/9;max-height:320px;">
           <img id="pvColorPreviewImg" src="${pvColorPreviewUrl(pvGetActiveColorLook())}" alt="Studio color preview" style="width:100%;height:100%;object-fit:cover;display:block;">
           <div style="position:absolute;bottom:8px;right:8px;display:flex;gap:6px;">
