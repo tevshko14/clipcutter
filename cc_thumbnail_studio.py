@@ -378,6 +378,9 @@ COMPETITOR_TEARDOWN_LAWS = """43-PAGE COMPETITOR TEARDOWN & CRISP STUDIO LAWS (1
 # Private/non-ETF tickers that must NEVER pull unrelated ETF icons from Parqet
 PRIVATE_OR_NON_ETF_TICKERS = {"SPCX", "SPACEX", "ANTHROPIC", "OPENAI", "STRIPE", "DATABRICKS", "ANDURIL", "XAI"}
 
+# Permanent face-free Option D Typography Reference Swatch (locks chunky modern athletic grotesque across every render)
+TYPO_ANCHOR_D_PATH = Path(__file__).resolve().parent / "brand_assets" / "typo_anchor_D_swatch.png"
+
 # Tevis's 5 Cyclable Thumbnail Building Blocks (Long-Form YouTube Standard)
 COMPONENT_OPTIONS: Dict[str, Any] = {
     "background_modes": [
@@ -393,12 +396,28 @@ COMPONENT_OPTIONS: Dict[str, Any] = {
         {"id": "studio_white", "label": "Soft White Spotlight", "desc": "Clean subtle studio white ambient spotlight behind head/shoulders"},
         {"id": "none", "label": "Clean Dark", "desc": "No colored halo — pure front studio key light on dark backdrop"},
     ],
+    "highlight_colors": [
+        {"id": "red", "label": "Red (White Text)", "desc": "Crimson (#E62020) highlight with crisp WHITE text inside"},
+        {"id": "green", "label": "Green (Black Text)", "desc": "Vivid green (#22C55E) highlight with PURE BLACK text inside for max contrast"},
+        {"id": "yellow", "label": "Yellow (Black Text)", "desc": "Vivid yellow (#FACC15) highlight with PURE BLACK text inside for max contrast"},
+        {"id": "none", "label": "White Only", "desc": "Pure white (or brushed metallic silver) with no accent color"},
+    ],
+    "box_shapes": [
+        {"id": "sharp_rect", "label": "Sharp Box", "desc": "Straight upright sharp-cornered solid rectangle hugging ONLY 1 key word inline"},
+        {"id": "soft_gradient", "label": "Soft Gradient", "desc": "Smooth rounded-corner gradient highlight plate with gentle feathered edge glow"},
+        {"id": "tannor_skew_dual", "label": "Tannor Dual", "desc": "Angled skewed overlapping white setup tag + bold tilted color trapezoid banner (black text)"},
+        {"id": "none", "label": "No Box", "desc": "Clean unboxed typography (two-tone color or pure white — pairs great with Metallic Glow)"},
+    ],
+    "text_finishes": [
+        {"id": "clean_matte", "label": "Clean Matte", "desc": "Razor-sharp pure matte white Option D letters with clean dark cast shadow"},
+        {"id": "metallic_glow", "label": "Metallic / Glow", "desc": "Brushed vertical silver-white sheen + luminous metallic gold/accent shimmer & subtle specular glow"},
+    ],
     "highlight_modes": [
-        {"id": "red_box", "label": "Red Word Box", "desc": "Straight upright solid crimson (#E62020) rectangle hugging ONLY 1 key word (NOT [GOOD], BUY [HERE?])"},
-        {"id": "green_box", "label": "Green Word Box", "desc": "Straight upright solid emerald (#16A34A) rectangle hugging ONLY 1 key word (2027 [FIXED?])"},
-        {"id": "gold_box", "label": "Gold Word Box", "desc": "Straight upright solid amber/gold rectangle hugging ONLY 1 key word"},
-        {"id": "two_tone", "label": "Two-Tone Color", "desc": "White caps + vivid harmonized green/gold/red key word with ZERO box (BUYING / BEFORE [2027])"},
-        {"id": "pure_white", "label": "Pure White", "desc": "Massive crisp white caps with heavy dark shadow and ZERO box (AI BREAKS CRYPTO?)"},
+        {"id": "red_box", "label": "Red Word Box", "desc": "Straight upright solid crimson (#E62020) rectangle with WHITE text"},
+        {"id": "green_box", "label": "Green Word Box", "desc": "Straight upright solid vivid green (#22C55E) rectangle with PURE BLACK text"},
+        {"id": "gold_box", "label": "Yellow Word Box", "desc": "Straight upright solid vivid yellow (#FACC15) rectangle with PURE BLACK text"},
+        {"id": "two_tone", "label": "Two-Tone Color", "desc": "White caps + vivid harmonized accent color key word with ZERO box"},
+        {"id": "pure_white", "label": "Pure White", "desc": "Massive crisp white caps with heavy dark shadow and ZERO box"},
     ],
     "focal_types": [
         {"id": "topic_visual", "label": "Topic Metaphor / Stat", "desc": "Visual directly tied to the story (e.g. $45B funding gap, printing shares, AI chip, datacenter) — NEVER a random chart!"},
@@ -1989,6 +2008,18 @@ def _normalize_concepts(
             puzzle_role = "double_down" if hide_branding else "complete_story"
         loop_check = (c.get("loop_check") or "").strip() or (c.get("why_click") or "").strip()
 
+        hl_color_map = {"red_box": "red", "green_box": "green", "gold_box": "yellow", "two_tone": ("green" if v_col == "green" else "yellow" if v_col == "gold" else "red"), "pure_white": "none"}
+        box_shape_map = {"red_box": "sharp_rect", "green_box": "sharp_rect", "gold_box": "sharp_rect", "two_tone": "none", "pure_white": "none"}
+        hl_color = (c.get("highlight_color") or hl_color_map.get(hl_mode, "red")).strip().lower()
+        if hl_color not in ("red", "green", "yellow", "none"):
+            hl_color = "red"
+        box_shape = (c.get("box_shape") or box_shape_map.get(hl_mode, "sharp_rect")).strip().lower()
+        if box_shape not in ("sharp_rect", "soft_gradient", "tannor_skew_dual", "none"):
+            box_shape = "sharp_rect"
+        text_finish = (c.get("text_finish") or "clean_matte").strip().lower()
+        if text_finish not in ("clean_matte", "metallic_glow"):
+            text_finish = "clean_matte"
+
         components = {
             "background": {
                 "mode": bg_mode,
@@ -2005,6 +2036,9 @@ def _normalize_concepts(
                 "line1": l1,
                 "line2": l2,
                 "highlight_mode": hl_mode,
+                "highlight_color": hl_color,
+                "box_shape": box_shape,
+                "text_finish": text_finish,
                 "highlight_word": hl_word,
                 "placement": "center_behind" if f_pos == "center" else "bottom_left",
             },
@@ -2777,7 +2811,13 @@ def _build_render_prompt(
 
     l1 = (txt_c.get("line1") or overlay_line1 or "").strip().upper()
     l2 = (txt_c.get("line2") or overlay_line2 or "").strip().upper()
+    # Resolve Tevis's Locked Option D Typography + 3 Orthogonal Variations (Color, Box Shape, Text Finish)
     hl_mode = (txt_c.get("highlight_mode") or "red_box").strip().lower()
+    legacy_color = {"red_box": "red", "green_box": "green", "gold_box": "yellow", "two_tone": ("green" if pal["id"] == "bullish_emerald" else "yellow"), "pure_white": "none"}
+    legacy_shape = {"red_box": "sharp_rect", "green_box": "sharp_rect", "gold_box": "sharp_rect", "two_tone": "none", "pure_white": "none"}
+    hl_color = (txt_c.get("highlight_color") or legacy_color.get(hl_mode, "red")).strip().lower()
+    box_shape = (txt_c.get("box_shape") or legacy_shape.get(hl_mode, "sharp_rect")).strip().lower()
+    text_finish = (txt_c.get("text_finish") or "clean_matte").strip().lower()
     hl_word = (txt_c.get("highlight_word") or "").strip().upper()
     if not hl_word:
         l2_words = [w for w in l2.split() if w]
@@ -2789,9 +2829,59 @@ def _build_render_prompt(
     face_pos = (hs_c.get("position") or "right").strip().lower()
     hs_emotion = (hs_c.get("emotion") or "serious, calm, direct").strip()
     pop_glow = (hs_c.get("pop_glow") or "harmonized").strip().lower()
-    focal_type = (foc_c.get("type") or "chart_dip").strip().lower()
+    focal_type = (foc_c.get("type") or "topic_visual").strip().lower()
     focal_desc = (foc_c.get("description") or proof_idea or "").strip()
     hide_branding = bool(foc_c.get("hide_branding")) or bool(brief.get("hide_ticker_branding"))
+
+    # Helper specs for Locked Option D Core + Variations
+    color_tokens = {
+        "red": ("crimson (#E62020)", "#FF2E2E -> #B91C1C", "crisp WHITE", "red"),
+        "green": ("vivid emerald green (#22C55E)", "#4ADE80 -> #16A34A", "PURE BLACK (#0A0D12)", "green"),
+        "yellow": ("vivid bright yellow (#FACC15)", "#FEF08A -> #EAB308", "PURE BLACK (#0A0D12)", "warm yellow/gold"),
+        "none": ("pure white", "#FFFFFF -> #E2E8F0", "crisp WHITE", "none"),
+    }
+    col_hex, col_grad, col_text_contrast, col_glow = color_tokens.get(hl_color, color_tokens["red"])
+
+    if text_finish == "metallic_glow":
+        finish_rule = (
+            "METALLIC SHIMMER & LUMINOUS GLOW FINISH: Render white headline letters with a crisp vertical brushed bright-white-to-cool-silver metallic sheen "
+            "and deep dark cast shadow; render accented text with a luminous glowing brushed metallic gradient (rich specular rim sparkle + subtle soft ambient glow)."
+        )
+    else:
+        finish_rule = (
+            "CLEAN MATTE STUDIO FINISH: Pure bright razor-sharp matte letters with a clean dark cast shadow (zero muddy glow, zero chrome bevel, zero film grain)."
+        )
+
+    if hl_color == "none" or box_shape == "none":
+        if hl_color == "none":
+            box_rule = "ZERO background box! Render ALL headline words in pure crisp Option D white uppercase (with Clean Matte or Brushed Silver Metallic finish as specified)."
+        else:
+            accent_hex = "#4ADE80" if hl_color == "green" else ("#FACC15" if hl_color == "yellow" else "#FF3B30")
+            box_rule = (
+                f'ZERO background box! Render "{hl_word}" in vivid {col_glow} ({accent_hex}, with luminous metallic glow if Metallic finish is selected) '
+                f'and all other headline words in crisp white, keeping Line 1 and Line 2 the EXACT SAME CAP HEIGHT.'
+            )
+    elif box_shape == "soft_gradient":
+        box_rule = (
+            f'SOFT GRADIENT HIGHLIGHT PLATE: Highlight ONLY "{hl_word}" inside a smooth rounded-corner (~14px corner radius) rich {col_grad} gradient highlight plate '
+            f'with a gentle feathered {col_glow} edge glow blending smoothly into the dark backdrop (NO harsh flat sharp box corners). '
+            f'STRICT CONTRAST LAW: Render "{hl_word}" inside this {hl_color} plate in {col_text_contrast} letters! All other words remain crisp white.'
+        )
+    elif box_shape == "tannor_skew_dual":
+        setup_word = l1 or "IN"
+        payoff_word = l2 or hl_word or "2027?!"
+        box_rule = (
+            f'TANNOR-STYLE ANGLED SKEWED DUAL-BOX: Tilt/skew the Option D typography ~4 degrees upward to the right with dynamic angled trapezoid/parallelogram boxes: '
+            f'(a) Compact overlapping sharp white skewed tag on "{setup_word}" with PURE BLACK (#0A0D12) letters tucked cleanly at top-left overlapping the main banner; '
+            f'(b) Bold angled skewed {col_hex} trapezoid banner on "{payoff_word}" with {col_text_contrast} Option D letters inside and crisp dark drop shadow!'
+        )
+    else:
+        box_rule = (
+            f'SHARP UPRIGHT INLINE BOX: Highlight ONLY the single key word "{hl_word}" inside a STRAIGHT, UPRIGHT, clean solid {col_hex} rectangle '
+            f'inline on the exact same baseline (sharp 90-degree corners, tight symmetric padding, NOT slanted, NOT skewed, NOT rounded pill). '
+            f'STRICT CONTRAST LAW: Render "{hl_word}" inside this {hl_color} box in {col_text_contrast} letters (WHITE on Red; PURE BLACK on Green or Yellow)! '
+            f'All other headline words remain pure bold white.'
+        )
 
     # SURGICAL REFINEMENT MODE (v2 -> v3 -> v4): Preserve parent image, change ONLY requested pieces!
     if is_refinement:
@@ -2799,8 +2889,8 @@ def _build_render_prompt(
         lines_spec = "\n".join(
             x for x in [
                 f'  - Line 1 (top): "{l1}"' if l1 else "",
-                f'  - Line 2 (bottom): "{l2}"' if l2 else "",
-                f'  - Highlight treatment: {hl_mode} on "{hl_word}"' if hl_word else "",
+                f'  - Line 2 (bottom, EXACT SAME CAP HEIGHT as Line 1): "{l2}"' if l2 else "",
+                f'  - Locked Option D Variation: color={hl_color} ({col_text_contrast} text), box_shape={box_shape}, finish={text_finish} on "{hl_word}"',
             ] if x
         )
         return f"""SURGICAL THUMBNAIL REVISION (16:9 YouTube thumbnail, 1280x720).
@@ -2812,12 +2902,14 @@ APPLY ONLY THESE SPECIFIC CHANGES:
 {edit_instructions}
 
 CURRENT TARGET COMPONENT SPEC (for reference on changed items — do NOT drift untouched items):
-- Exact Text (NEVER add slashes or extra words, uniform letter spacing, zero squished punctuation):
-{lines_spec or '  - Keep exact text from previous version'}
+- Locked Option D Typography (chunky modern athletic grotesque ALL CAPS, EQUAL CAP HEIGHT on both rows, left-aligned, NEVER add slashes or squished '?'):
+{lines_spec}
+  - Box Rule: {box_rule}
+  - Finish: {finish_rule}
 - Background: {bg_mode} — {bg_desc or pal['name']}
 - Headshot Pop Glow: {_describe_pop_glow(pop_glow, pal)}
 - Main Focal Point ({focal_type}): {focal_desc or 'Preserve focal visual from previous version'}
-- Accessories: circle={bool(acc_c.get('circle'))}, arrow={bool(acc_c.get('arrow'))}, emoji="{acc_c.get('emoji') or ''}" ({acc_c.get('note') or 'slightly imperfect hand-drawn style if enabled'})
+- Accessories: circle={bool(acc_c.get('circle'))}, arrow={bool(acc_c.get('arrow'))}, emoji="{acc_c.get('emoji') or ''}" ({acc_c.get('note') or 'strictly A->B earned arrows only'})
 {'- DO-NOT-SPOIL: Keep company name, ticker, and brand logos COMPLETELY HIDDEN!' if hide_branding else ''}
 
 HARD RULES:
@@ -2825,7 +2917,7 @@ HARD RULES:
 - Maintain strict color harmony between background lighting, rim glow, and highlight accent.
 - Keep bottom-right 280x120 corner clear of text."""
 
-    # FRESH v1 GENERATION MODE — Built cleanly around Tevis's 5 Components & Real Visual DNA
+    # FRESH v1 GENERATION MODE — Built cleanly around Tevis's 5 Components & Locked Option D DNA
     if face_mode == "no_face" or face_pos == "none":
         host_block = (
             "2. HEADSHOT: NONE (Zero-face editorial layout). Do NOT draw any person, face, or silhouette. "
@@ -2855,49 +2947,21 @@ HARD RULES:
             f"Lighting & Separation: Bright clean front studio key light on his face + {_describe_pop_glow(pop_glow, pal)}. NO thick white sticker outline."
         )
 
-    # Component 3: Typography & Straight Upright Highlight Box (ZERO literal "/" slash!)
-    if hl_mode == "red_box":
-        box_rule = (
-            f'Highlight ONLY the single key word "{hl_word}" inside a STRAIGHT, UPRIGHT, clean solid crimson rectangle (#E62020) '
-            f'with crisp sharp corners and white uppercase letters inside — NOT slanted, NOT skewed, NOT rounded! '
-            f'All other headline words remain pure bold white with heavy dark drop shadow.'
-        )
-    elif hl_mode == "green_box":
-        box_rule = (
-            f'Highlight ONLY the single key word "{hl_word}" inside a STRAIGHT, UPRIGHT, clean solid emerald rectangle (#16A34A) '
-            f'with crisp sharp corners and white uppercase letters inside — NOT slanted, NOT skewed! '
-            f'All other headline words remain pure bold white with heavy dark drop shadow.'
-        )
-    elif hl_mode == "gold_box":
-        box_rule = (
-            f'Highlight ONLY the single key word "{hl_word}" inside a STRAIGHT, UPRIGHT, clean solid warm gold rectangle (#E3AD5B) '
-            f'with crisp dark letters inside — NOT slanted! All other headline words remain pure bold white.'
-        )
-    elif hl_mode == "two_tone":
-        box_rule = (
-            f'ZERO background box! Render "{hl_word}" in vivid harmonized accent color ({pal["accent_bright"] if pal["id"] == "bullish_emerald" else pal["accent"]}) '
-            f'and all other headline words in pure crisp white, with deep clean dark drop shadows.'
-        )
-    else:
-        box_rule = (
-            "ZERO background box! Render ALL headline words in massive, pure crisp white condensed uppercase with heavy dark drop shadow so the focal chart/image carries the color."
-        )
-
     text_placement = (
         "spanning bold behind/around the centered portrait with strong legibility"
         if face_pos == "center"
-        else ("anchored MASSIVE in the LOWER-RIGHT" if face_pos == "left" else "anchored MASSIVE in the LOWER-LEFT (~38% height, filling edge-to-edge cleanly under the focal point)")
+        else ("anchored MASSIVE in the LOWER-RIGHT" if face_pos == "left" else "anchored MASSIVE in the LOWER-LEFT (left-aligned cleanly under the upper-left focal zone)")
     )
 
     text_lines_spec = []
     if l1:
-        text_lines_spec.append(f'   - Top Line: "{l1}"')
+        text_lines_spec.append(f'   - Line 1 (top): "{l1}"')
     if l2:
-        text_lines_spec.append(f'   - Bottom Line: "{l2}"')
+        text_lines_spec.append(f'   - Line 2 (bottom, EXACT SAME FONT HEIGHT as Line 1): "{l2}"')
     if stat_badge:
         text_lines_spec.append(f'   - Optional Small Crisp Stat Tag: "{stat_badge}"')
     if not text_lines_spec:
-        text_lines_spec.append('   - Top Line: "WATCH THIS"')
+        text_lines_spec.append('   - Line 1 (top): "WATCH THIS"')
 
     # Component 1: Background
     bg_rule = (
@@ -2961,11 +3025,13 @@ THE 5 COMPONENTS (STRICT COLOR HARMONY — background hue, portrait rim glow, an
 
 {host_block}
 
-3. TEXT / HOOK (render ONLY these exact words — NEVER print a '/' slash, NEVER misspell, uniform letter spacing, ZERO squished '?' or punctuation):
+3. TEXT / HOOK — LOCKED OPTION D CORE TYPOGRAPHY (render ONLY these exact words — NEVER print a '/' slash, NEVER misspell, uniform letter spacing, ZERO squished '?'):
    Placement: {text_placement}.
-   Font & Mobile Proportions: Heavy, CHUNKY, bold upright sans-serif ALL CAPS (Montserrat Black / bold grotesque weight with natural readable character width — STRICTLY DO NOT squish or horizontally compress letters into thin tall sticks!). Crisp heavy dark drop shadow.
+   Core Font Lock: Match the exact Option D chunky modern athletic grotesque ALL CAPS letterforms & thick stroke weight from the "Option D Typography Font Swatch" reference (thick vertical stems, clean flat terminals, natural readable width — STRICTLY DO NOT squish into thin tall sticks, ZERO bubbly rounded fonts).
+   STRICT EQUAL ROW-HEIGHT RULE: Left-align both lines cleanly with the EXACT SAME CAP HEIGHT / FONT SIZE across Line 1 and Line 2 — NEVER shrink Line 2 smaller than Line 1! (Let shorter rows end naturally rather than stretching them.)
 {chr(10).join(text_lines_spec)}
-   Highlight Style: {box_rule}
+   Box & Contrast Variation: {box_rule}
+   Text Finish Variation: {finish_rule}
 
 {focal_block}
 
@@ -3143,6 +3209,8 @@ def start_render_job(payload: Dict[str, Any]) -> Dict[str, Any]:
 
             if face_mode == "full_ai" and hs_path and hs_path.is_file():
                 refs.append(("Host Portrait (preserve Tevis's exact face, hair, stubble, blazer & calm expression)", hs_path))
+            if TYPO_ANCHOR_D_PATH.is_file():
+                refs.append(("Option D Typography Font Swatch ONLY (match this exact chunky grotesque letterform & thick stroke weight — DO NOT copy its sample words!)", TYPO_ANCHOR_D_PATH))
             if foreground_path_str and Path(foreground_path_str).is_file():
                 refs.append(("Attached Focal Proof Image / Screenshot / Photo (integrate cleanly in upper-left)", Path(foreground_path_str)))
             if logo_path_str and not hide_branding and Path(logo_path_str).is_file():

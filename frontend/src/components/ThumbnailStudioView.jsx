@@ -53,6 +53,22 @@ const FALLBACK_COMPONENT_OPTIONS = {
     { id: 'studio_white', label: 'Soft White Spotlight' },
     { id: 'none', label: 'Clean Dark' },
   ],
+  highlight_colors: [
+    { id: 'red', label: 'Red (White)' },
+    { id: 'green', label: 'Green (Black)' },
+    { id: 'yellow', label: 'Yellow (Black)' },
+    { id: 'none', label: 'White Only' },
+  ],
+  box_shapes: [
+    { id: 'sharp_rect', label: 'Sharp Box' },
+    { id: 'soft_gradient', label: 'Soft Gradient' },
+    { id: 'tannor_skew_dual', label: 'Tannor Dual' },
+    { id: 'none', label: 'No Box' },
+  ],
+  text_finishes: [
+    { id: 'clean_matte', label: 'Clean Matte' },
+    { id: 'metallic_glow', label: 'Metallic / Glow' },
+  ],
   highlight_modes: [
     { id: 'red_box', label: 'Red Box' },
     { id: 'green_box', label: 'Green Box' },
@@ -82,7 +98,7 @@ const FALLBACK_COMPONENT_OPTIONS = {
 const DEFAULT_COMPONENTS = {
   background: { mode: 'topic_scene', description: 'Darkened cinematic scene tied directly to the video topic', palette_id: 'royal_navy_gold' },
   headshot: { headshot_id: '', emotion: 'serious', position: 'right', pop_glow: 'harmonized' },
-  text: { line1: '', line2: '', highlight_mode: 'red_box', highlight_word: '', placement: 'bottom_left' },
+  text: { line1: '', line2: '', highlight_mode: 'red_box', highlight_color: 'red', box_shape: 'sharp_rect', text_finish: 'clean_matte', highlight_word: '', placement: 'bottom_left' },
   focal_point: { type: 'topic_visual', description: '', hide_branding: false, source_image_path: '' },
   accessories: { circle: false, arrow: false, emoji: '', note: '' },
   narrative: { puzzle_role: 'complete_story', loop_check: '' },
@@ -126,8 +142,17 @@ function buildComponentDiffSummary(prevComp, nextComp) {
   }
   const prevTxt = `${p.text?.line1 || ''} ${p.text?.line2 || ''}`.trim()
   const nextTxt = `${n.text?.line1 || ''} ${n.text?.line2 || ''}`.trim()
-  if (prevTxt !== nextTxt || (p.text?.highlight_mode || '') !== (n.text?.highlight_mode || '') || (p.text?.highlight_word || '') !== (n.text?.highlight_word || '')) {
-    diffs.push(`Update bottom-left headline text to Line 1: "${n.text?.line1 || ''}" / Line 2: "${n.text?.line2 || ''}" with ${n.text?.highlight_mode || 'red_box'} on "${n.text?.highlight_word || ''}".`)
+  if (
+    prevTxt !== nextTxt ||
+    (p.text?.highlight_color || '') !== (n.text?.highlight_color || '') ||
+    (p.text?.box_shape || '') !== (n.text?.box_shape || '') ||
+    (p.text?.text_finish || '') !== (n.text?.text_finish || '') ||
+    (p.text?.highlight_word || '') !== (n.text?.highlight_word || '')
+  ) {
+    diffs.push(
+      `Update bottom-left Option D headline (EQUAL row height) to Line 1: "${n.text?.line1 || ''}" / Line 2: "${n.text?.line2 || ''}" ` +
+      `— color=${n.text?.highlight_color || 'red'}, box_shape=${n.text?.box_shape || 'sharp_rect'}, finish=${n.text?.text_finish || 'clean_matte'} on "${n.text?.highlight_word || ''}".`
+    )
   }
   if ((p.focal_point?.type || '') !== (n.focal_point?.type || '') || (p.focal_point?.description || '') !== (n.focal_point?.description || '') || (p.focal_point?.source_image_path || '') !== (n.focal_point?.source_image_path || '')) {
     diffs.push(`Update upper-left Main Focal Point (${n.focal_point?.type || 'chart'}): ${n.focal_point?.description || 'use attached focal image'}.`)
@@ -385,11 +410,14 @@ export function ThumbnailStudioView({
         line1: (cc.text?.line1 ?? c.overlay_line1 ?? '').toUpperCase(),
         line2: (cc.text?.line2 ?? c.overlay_line2 ?? '').toUpperCase(),
         highlight_mode: cc.text?.highlight_mode || (c.verdict_color === 'green' ? 'green_box' : 'red_box'),
+        highlight_color: cc.text?.highlight_color || (c.verdict_color === 'green' ? 'green' : c.verdict_color === 'gold' ? 'yellow' : 'red'),
+        box_shape: cc.text?.box_shape || (cc.text?.highlight_mode === 'pure_white' || cc.text?.highlight_mode === 'two_tone' ? 'none' : 'sharp_rect'),
+        text_finish: cc.text?.text_finish || 'clean_matte',
         highlight_word: (cc.text?.highlight_word || '').toUpperCase(),
         placement: cc.text?.placement || 'bottom_left',
       },
       focal_point: {
-        type: cc.focal_point?.type || 'chart_dip',
+        type: cc.focal_point?.type || 'topic_visual',
         description: cc.focal_point?.description || c.proof_idea || '',
         hide_branding: Boolean(cc.focal_point?.hide_branding || c.hide_branding || titleBrief?.hide_ticker_branding),
         source_image_path: cc.focal_point?.source_image_path || comp.focal_point.source_image_path || '',
@@ -1153,11 +1181,11 @@ export function ThumbnailStudioView({
                 </div>
               </div>
 
-              {/* COMPONENT 3: TEXT / HOOK (1-3 WORDS) */}
+              {/* COMPONENT 3: TEXT / HOOK (OPTION D LOCKED + 3 CYCLABLE VARIATIONS) */}
               <div className="rounded-[10px] border border-[var(--border)] bg-[var(--surface)] p-3.5 space-y-2.5">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-[11.5px] font-semibold uppercase tracking-wide text-[var(--ink)]">
-                    3 · Text Hook (Bottom-Left)
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <span className="text-[11.5px] font-semibold uppercase tracking-wide text-[var(--ink)] whitespace-nowrap">
+                    3 · Text Hook <span className="text-[10px] font-mono-ui text-emerald-300 font-normal normal-case">· Option D Locked</span>
                   </span>
                   <span className={cn(
                     'text-[10.5px] font-mono-ui px-1.5 py-0.5 rounded border',
@@ -1173,35 +1201,77 @@ export function ThumbnailStudioView({
                   <Input
                     value={comp.text.line1}
                     onChange={(e) => setComp((prev) => ({ ...prev, text: { ...prev.text, line1: e.target.value.toUpperCase() } }))}
-                    placeholder="Line 1 (e.g. BUYING)"
+                    placeholder="Line 1 (e.g. DILUTION)"
                     className="h-8 font-bold uppercase tracking-wide text-[12px]"
                   />
                   <Input
                     value={comp.text.line2}
                     onChange={(e) => setComp((prev) => ({ ...prev, text: { ...prev.text, line2: e.target.value.toUpperCase() } }))}
-                    placeholder="Line 2 (e.g. BEFORE 2027)"
+                    placeholder="Line 2 (e.g. NOT GOOD)"
                     className="h-8 font-bold uppercase tracking-wide text-[12px]"
                   />
                 </div>
-                <div className="flex items-center gap-1 flex-wrap">
-                  {(componentOptions.highlight_modes || FALLBACK_COMPONENT_OPTIONS.highlight_modes).map((hm) => (
-                    <button
-                      key={hm.id}
-                      type="button"
-                      onClick={() => setComp((prev) => ({ ...prev, text: { ...prev.text, highlight_mode: hm.id } }))}
-                      className={cn(
-                        'px-2 py-1 rounded-[6px] border text-[10.5px] font-medium transition-all',
-                        comp.text.highlight_mode === hm.id
-                          ? 'border-rose-400 bg-rose-500/15 text-rose-300'
-                          : 'border-[var(--border)] bg-[var(--bg)] text-[var(--ink-muted)] hover:text-[var(--ink)]'
-                      )}
-                    >
-                      {hm.label}
-                    </button>
-                  ))}
+                <div className="space-y-1.5">
+                  <div className="flex items-center gap-1 flex-wrap">
+                    <span className="text-[10px] uppercase tracking-wide text-[var(--ink-muted)] w-[46px] shrink-0">Color</span>
+                    {(componentOptions.highlight_colors || FALLBACK_COMPONENT_OPTIONS.highlight_colors).map((hc) => (
+                      <button
+                        key={hc.id}
+                        type="button"
+                        onClick={() => setComp((prev) => ({ ...prev, text: { ...prev.text, highlight_color: hc.id } }))}
+                        className={cn(
+                          'px-2 py-0.5 rounded-[6px] border text-[10.5px] font-medium whitespace-nowrap transition-all',
+                          (comp.text.highlight_color || 'red') === hc.id
+                            ? (hc.id === 'green' ? 'border-emerald-400 bg-emerald-500 text-black font-semibold'
+                              : hc.id === 'yellow' ? 'border-amber-400 bg-amber-400 text-black font-semibold'
+                              : hc.id === 'red' ? 'border-red-500 bg-red-600 text-white font-semibold'
+                              : 'border-white/70 bg-white/15 text-white font-semibold')
+                            : 'border-[var(--border)] bg-[var(--bg)] text-[var(--ink-muted)] hover:text-[var(--ink)]'
+                        )}
+                      >
+                        {hc.label}
+                      </button>
+                    ))}
+                  </div>
+                  <div className="flex items-center gap-1 flex-wrap">
+                    <span className="text-[10px] uppercase tracking-wide text-[var(--ink-muted)] w-[46px] shrink-0">Box</span>
+                    {(componentOptions.box_shapes || FALLBACK_COMPONENT_OPTIONS.box_shapes).map((bs) => (
+                      <button
+                        key={bs.id}
+                        type="button"
+                        onClick={() => setComp((prev) => ({ ...prev, text: { ...prev.text, box_shape: bs.id } }))}
+                        className={cn(
+                          'px-2 py-0.5 rounded-[6px] border text-[10.5px] font-medium whitespace-nowrap transition-all',
+                          (comp.text.box_shape || 'sharp_rect') === bs.id
+                            ? 'border-rose-400 bg-rose-500/15 text-rose-300'
+                            : 'border-[var(--border)] bg-[var(--bg)] text-[var(--ink-muted)] hover:text-[var(--ink)]'
+                        )}
+                      >
+                        {bs.label}
+                      </button>
+                    ))}
+                  </div>
+                  <div className="flex items-center gap-1 flex-wrap">
+                    <span className="text-[10px] uppercase tracking-wide text-[var(--ink-muted)] w-[46px] shrink-0">Finish</span>
+                    {(componentOptions.text_finishes || FALLBACK_COMPONENT_OPTIONS.text_finishes).map((tf) => (
+                      <button
+                        key={tf.id}
+                        type="button"
+                        onClick={() => setComp((prev) => ({ ...prev, text: { ...prev.text, text_finish: tf.id } }))}
+                        className={cn(
+                          'px-2 py-0.5 rounded-[6px] border text-[10.5px] font-medium whitespace-nowrap transition-all',
+                          (comp.text.text_finish || 'clean_matte') === tf.id
+                            ? 'border-amber-400 bg-amber-500/15 text-amber-300'
+                            : 'border-[var(--border)] bg-[var(--bg)] text-[var(--ink-muted)] hover:text-[var(--ink)]'
+                        )}
+                      >
+                        {tf.label}
+                      </button>
+                    ))}
+                  </div>
                 </div>
-                {comp.text.highlight_mode !== 'pure_white' && headlineWords.length > 0 && (
-                  <div className="flex items-center gap-1.5 flex-wrap">
+                {(comp.text.highlight_color || 'red') !== 'none' && headlineWords.length > 0 && (
+                  <div className="flex items-center gap-1.5 flex-wrap pt-0.5">
                     <span className="text-[10.5px] text-[var(--ink-muted)]">Highlight word:</span>
                     {headlineWords.map((w, idx) => (
                       <button
@@ -1211,7 +1281,7 @@ export function ThumbnailStudioView({
                         className={cn(
                           'px-2 py-0.5 rounded text-[11px] font-bold uppercase border transition-all',
                           comp.text.highlight_word === w
-                            ? (comp.text.highlight_mode === 'green_box' ? 'bg-emerald-600 border-emerald-500 text-white' : comp.text.highlight_mode === 'gold_box' ? 'bg-amber-500 border-amber-400 text-black' : 'bg-red-600 border-red-500 text-white')
+                            ? (comp.text.highlight_color === 'green' ? 'bg-emerald-500 border-emerald-400 text-black' : comp.text.highlight_color === 'yellow' ? 'bg-amber-400 border-amber-300 text-black' : 'bg-red-600 border-red-500 text-white')
                             : 'border-[var(--border)] bg-[var(--bg)] text-[var(--ink-secondary)]'
                         )}
                       >

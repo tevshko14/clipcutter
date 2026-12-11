@@ -410,21 +410,44 @@ class TestThumbnailStudio(unittest.TestCase):
             is_refinement=False,
         )
         self.assertNotIn("BUYING / BEFORE 2027", prompt_v1)
-        self.assertIn('Top Line: "BUYING"', prompt_v1)
-        self.assertIn('Bottom Line: "BEFORE 2027"', prompt_v1)
+        self.assertIn('Line 1 (top): "BUYING"', prompt_v1)
+        self.assertIn('Line 2 (bottom, EXACT SAME FONT HEIGHT as Line 1): "BEFORE 2027"', prompt_v1)
         self.assertIn("DO NOT draw any company name", prompt_v1)
         self.assertIn("STRICT COLOR HARMONY", prompt_v1)
+        self.assertIn("STRICT EQUAL ROW-HEIGHT RULE", prompt_v1)
+        self.assertTrue(self.ts.TYPO_ANCHOR_D_PATH.is_file())
 
-        # Red box mode must specify STRAIGHT UPRIGHT (never slanted!)
+        # Red box = white text; Green & Yellow box = PURE BLACK text; plus Soft Gradient, Metallic Glow & Tannor Dual variations
         comps_red = dict(comps)
-        comps_red["text"] = {"line1": "NOT", "line2": "GOOD", "highlight_mode": "red_box", "highlight_word": "GOOD"}
+        comps_red["text"] = {"line1": "NOT", "line2": "GOOD", "highlight_color": "red", "box_shape": "sharp_rect", "text_finish": "clean_matte", "highlight_word": "GOOD"}
         prompt_red = self.ts._build_render_prompt(
             overlay_line1="NOT", overlay_line2="GOOD", stat_badge="", palette_id="crash_crimson",
             archetype="face_stat", proof_idea="Testimony card", composition_brief="",
             face_mode="full_ai", has_rough_comp=False, style_dna={}, components=comps_red,
         )
         self.assertIn("STRAIGHT, UPRIGHT", prompt_red)
-        self.assertIn("NOT slanted", prompt_red)
+        self.assertIn("crisp WHITE", prompt_red)
+
+        comps_green = dict(comps)
+        comps_green["text"] = {"line1": "BIG NEWS", "line2": "2027 FIXED?", "highlight_color": "green", "box_shape": "soft_gradient", "text_finish": "metallic_glow", "highlight_word": "FIXED?"}
+        prompt_green = self.ts._build_render_prompt(
+            overlay_line1="BIG NEWS", overlay_line2="2027 FIXED?", stat_badge="", palette_id="bullish_emerald",
+            archetype="face_stat", proof_idea="NEBIUS banner", composition_brief="",
+            face_mode="full_ai", has_rough_comp=False, style_dna={}, components=comps_green,
+        )
+        self.assertIn("PURE BLACK (#0A0D12)", prompt_green)
+        self.assertIn("SOFT GRADIENT HIGHLIGHT PLATE", prompt_green)
+        self.assertIn("METALLIC SHIMMER & LUMINOUS GLOW FINISH", prompt_green)
+
+        comps_tannor = dict(comps)
+        comps_tannor["text"] = {"line1": "IN", "line2": "2027?!", "highlight_color": "yellow", "box_shape": "tannor_skew_dual", "text_finish": "clean_matte", "highlight_word": "2027?!"}
+        prompt_tannor = self.ts._build_render_prompt(
+            overlay_line1="IN", overlay_line2="2027?!", stat_badge="", palette_id="sofi_teal",
+            archetype="face_stat", proof_idea="SoFi banner", composition_brief="",
+            face_mode="full_ai", has_rough_comp=False, style_dna={}, components=comps_tannor,
+        )
+        self.assertIn("TANNOR-STYLE ANGLED SKEWED DUAL-BOX", prompt_tannor)
+        self.assertIn("PURE BLACK (#0A0D12)", prompt_tannor)
 
         # Surgical refinement mode preserves parent image
         prompt_v2 = self.ts._build_render_prompt(
