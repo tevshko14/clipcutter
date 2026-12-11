@@ -843,7 +843,7 @@ export function ThumbnailStudioView({
               {engines.openai_image_label || 'GPT Image 2.6'} {engines.openai_image_ready ? '●' : 'Handoff'}
             </span>
           </div>
-          <SegmentedControl value={tab} onValueChange={setTab} options={STUDIO_TABS} />
+          <SegmentedControl value={tab} onChange={setTab} options={STUDIO_TABS} />
         </div>
       </div>
 
@@ -1014,18 +1014,18 @@ export function ThumbnailStudioView({
             <div className="lg:col-span-5 space-y-3">
               {/* COMPONENT 1: BACKGROUND */}
               <div className="rounded-[10px] border border-[var(--border)] bg-[var(--surface)] p-3.5 space-y-2.5">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-[11.5px] font-semibold uppercase tracking-wide text-[var(--ink)]">
-                    1 · Background &amp; Color Harmony
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <span className="text-[11.5px] font-semibold uppercase tracking-wide text-[var(--ink)] whitespace-nowrap">
+                    1 · Background
                   </span>
-                  <div className="inline-flex rounded-[7px] border border-[var(--border)] bg-[var(--bg)] p-0.5">
+                  <div className="inline-flex rounded-[7px] border border-[var(--border)] bg-[var(--bg)] p-0.5 shrink-0">
                     {(componentOptions.background_modes || FALLBACK_COMPONENT_OPTIONS.background_modes).map((m) => (
                       <button
                         key={m.id}
                         type="button"
                         onClick={() => setComp((prev) => ({ ...prev, background: { ...prev.background, mode: m.id } }))}
                         className={cn(
-                          'px-2 py-0.5 rounded-[5px] text-[11px] font-medium transition-colors',
+                          'px-2 py-0.5 rounded-[5px] text-[11px] font-medium whitespace-nowrap transition-colors',
                           comp.background.mode === m.id ? 'bg-rose-500/20 text-rose-300' : 'text-[var(--ink-muted)] hover:text-[var(--ink)]'
                         )}
                       >
@@ -1064,11 +1064,11 @@ export function ThumbnailStudioView({
 
               {/* COMPONENT 2: HEADSHOT + POP GLOW */}
               <div className="rounded-[10px] border border-[var(--border)] bg-[var(--surface)] p-3.5 space-y-2.5">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-[11.5px] font-semibold uppercase tracking-wide text-[var(--ink)]">
-                    2 · Headshot + Pop Glow
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <span className="text-[11.5px] font-semibold uppercase tracking-wide text-[var(--ink)] whitespace-nowrap">
+                    2 · Headshot + Pop
                   </span>
-                  <div className="flex items-center gap-1.5">
+                  <div className="flex items-center gap-1.5 shrink-0">
                     <Button variant="ghost" size="xs" onClick={cycleNextHeadshot} disabled={!headshots.length}>
                       <RefreshCw className="h-3 w-3" /> Cycle Face
                     </Button>
