@@ -3142,6 +3142,20 @@ def roughcut_process(job_id: str):
         log.info("RoughCut %s ready (%s): %.1fs -> %.1fs (-%.1f%%, %d clips)",
                  job_id, backend_used, timeline["raw_duration"],
                  timeline["kept_duration"], timeline["cut_pct"], timeline["clip_count"])
+        # Silently pre-bake default Studio Color Grade in background while Tevis reviews takes & Motion Graphics!
+        try:
+            with with_db() as _conn:
+                _jrow = row_to_dict(_conn.execute("SELECT cfr_path, video_path, motion_json FROM roughcut_jobs WHERE id = ?", (job_id,)).fetchone())
+            if _jrow:
+                _src = (_jrow.get("cfr_path") or "").strip()
+                if not _src or not os.path.exists(_src):
+                    _src = (_jrow.get("video_path") or "").strip()
+                _mdata = json.loads(_jrow.get("motion_json") or "{}")
+                _look = color_eng.normalize_look_id(_mdata.get("color_look") or color_eng.DEFAULT_COLOR_LOOK)
+                if _src and os.path.exists(_src) and _look != "raw":
+                    color_eng.start_background_prebake(_src, _look)
+        except Exception as _pe:
+            log.debug("Background color pre-bake skip for %s: %s", job_id, _pe)
     except Exception as e:
         log.exception("RoughCut %s failed", job_id)
         _roughcut_update(job_id, status="error", error_text=str(e)[:400], status_message="Failed")
@@ -4963,7 +4977,20 @@ def api_roughcut_set_color_look(job_id):
         motion_data = {}
     motion_data["color_look"] = look
     _roughcut_update(job_id, motion_json=json.dumps(motion_data))
-    return jsonify({"ok": True, "color_look": look, "looks": color_eng.list_color_looks()})
+    cfr_p = (job.get("cfr_path") or "").strip()
+    vid_p = (job.get("video_path") or "").strip()
+    src_video = cfr_p if (cfr_p and os.path.exists(cfr_p)) else vid_p
+    prebake = {"status": "raw"}
+    if src_video and os.path.exists(src_video):
+        try:
+            if look == "raw":
+                color_eng.cancel_background_prebake(src_video)
+                prebake = {"status": "raw", "cached": True}
+            else:
+                prebake = color_eng.start_background_prebake(src_video, look)
+        except Exception as pe:
+            log.debug("Pre-bake start failed on look toggle: %s", pe)
+    return jsonify({"ok": True, "color_look": look, "prebake": prebake, "looks": color_eng.list_color_looks()})
 
 
 _roughcut_export_tasks: dict[str, dict] = {}
@@ -5041,9 +5068,25 @@ def _run_roughcut_export_core(job_id: str, data: dict, task_id: str = "") -> tup
     export_src_video = src_video
     if color_look != "raw":
         look_lbl = "Look 1" if color_look == "look1" else "Look 2"
-        _set_export_task(task_id, message=f"Rendering {look_lbl} Studio Color Grade (cached after first export)…")
+        pb_st = color_eng.get_prebake_status(src_video, color_look)
+        if pb_st.get("cached"):
+            _set_export_task(task_id, progress=100, message=f"{look_lbl} Color Grade cached ✓ — writing timeline…")
+        else:
+            init_pct = int(pb_st.get("pct") or 0)
+            _set_export_task(
+                task_id,
+                progress=init_pct,
+                message=f"Baking {look_lbl} Color Grade · {init_pct}%…" if init_pct > 0 else f"Baking {look_lbl} Color Grade…",
+            )
+
+        def _on_grade_progress(pct: int, eta_sec):
+            eta_s = f" · ~{eta_sec}s left" if (eta_sec and eta_sec > 2 and pct < 99) else ""
+            _set_export_task(task_id, progress=pct, message=f"Baking {look_lbl} Color Grade · {pct}%{eta_s}")
+
         try:
-            export_src_video = color_eng.render_graded_video_if_needed(src_video, color_look)
+            export_src_video = color_eng.render_graded_video_if_needed(
+                src_video, color_look, progress_cb=_on_grade_progress
+            )
         except Exception as ce:
             log.warning("Studio color grade (%s) skipped on export; using raw source: %s", color_look, ce)
             export_src_video = src_video

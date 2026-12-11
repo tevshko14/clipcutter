@@ -127,6 +127,7 @@ fi
 
 echo "[6/6] Restarting ClipCutter.app & verifying live health..."
 pkill -f "clipcutter.py" 2>/dev/null || true
+pkill -f "_look[12]_.*_tmp\.mp4" 2>/dev/null || true
 osascript -e 'quit app "ClipCutter"' 2>/dev/null || true
 sleep 1.2
 open -a /Applications/ClipCutter.app

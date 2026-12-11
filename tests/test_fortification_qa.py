@@ -120,6 +120,9 @@ class TestFortificationQA(unittest.TestCase):
         l3 = col._get_grade_lock("/tmp/test_b.mp4")
         self.assertIs(l1, l2)
         self.assertIsNot(l1, l3)
+        vf = col.ffmpeg_color_filter("look1")
+        self.assertIn("interp=trilinear", vf)
+        self.assertNotIn("vignette=", vf)
 
     def test_closed_loop_analytics_snippets_load_cleanly(self):
         import cc_shorts_director as sd
