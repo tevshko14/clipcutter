@@ -359,6 +359,84 @@ class TestThumbnailStudio(unittest.TestCase):
         finally:
             cc.APP_DIR = orig_cc_app_dir
 
+    def test_09_title_brief_5components_and_render_prompt_dna(self):
+        # 1. OpenAI GPT Image 2.6 upgrade + Full AI default + 5-component catalog in bootstrap
+        boot = self.ts.get_studio_bootstrap()
+        self.assertEqual(boot["default_face_mode"], "full_ai")
+        self.assertEqual(boot["engines"]["openai_image_model"], "gpt-image-2.6-flare")
+        self.assertIn("gpt-image-2.6-sunburst", boot["engines"]["openai_image_models"])
+        self.assertIn("highlight_modes", boot["component_options"])
+        self.assertIn("puzzle_roles", boot["component_options"])
+
+        # 2. Do-Not-Spoil automatic hide-branding detection for mystery/hidden-asset titles
+        brief_hidden = self.ts.derive_title_brief(
+            title="I'm BUYING This AI Semiconductor Stock BEFORE 2027",
+            ticker="AVGO",
+            pkg={"title_locked": True, "title_brief": {"thumbnail_hook": "BUYING BEFORE 2027"}},
+        )
+        self.assertTrue(brief_hidden["title_locked"])
+        self.assertTrue(brief_hidden["hide_ticker_branding"])
+        self.assertIn("DO NOT put the company name", brief_hidden["do_not_spoil_note"])
+
+        # Named-company title keeps branding allowed
+        brief_named = self.ts.derive_title_brief(
+            title="Nebius Investors Are WRONG...",
+            ticker="NBIS",
+            pkg={"title_locked": True},
+        )
+        self.assertFalse(brief_named["hide_ticker_branding"])
+
+        # 3. Render prompt DNA: ZERO literal "/" slash, straight upright red box, Do-Not-Spoil guard, & Surgical Refinement mode
+        comps = {
+            "background": {"mode": "topic_scene", "description": "Dark glowing green circuit board", "palette_id": "bullish_emerald"},
+            "headshot": {"headshot_id": "hs_calm_right", "emotion": "serious", "position": "right", "pop_glow": "emerald_green"},
+            "text": {"line1": "BUYING", "line2": "BEFORE 2027", "highlight_mode": "two_tone", "highlight_word": "2027"},
+            "focal_point": {"type": "mystery_object", "description": "Unbranded dark silicon chip with giant white ?", "hide_branding": True},
+            "accessories": {"circle": True, "arrow": True, "emoji": "", "note": "Circle chip + white arrow"},
+        }
+        prompt_v1 = self.ts._build_render_prompt(
+            overlay_line1="BUYING",
+            overlay_line2="BEFORE 2027",
+            stat_badge="",
+            palette_id="bullish_emerald",
+            archetype="face_stat",
+            proof_idea="Unbranded chip with ?",
+            composition_brief="",
+            face_mode="full_ai",
+            has_rough_comp=False,
+            style_dna={},
+            components=comps,
+            title_brief=brief_hidden,
+            is_refinement=False,
+        )
+        self.assertNotIn("BUYING / BEFORE 2027", prompt_v1)
+        self.assertIn('Top Line: "BUYING"', prompt_v1)
+        self.assertIn('Bottom Line: "BEFORE 2027"', prompt_v1)
+        self.assertIn("DO NOT draw any company name", prompt_v1)
+        self.assertIn("STRICT COLOR HARMONY", prompt_v1)
+
+        # Red box mode must specify STRAIGHT UPRIGHT (never slanted!)
+        comps_red = dict(comps)
+        comps_red["text"] = {"line1": "NOT", "line2": "GOOD", "highlight_mode": "red_box", "highlight_word": "GOOD"}
+        prompt_red = self.ts._build_render_prompt(
+            overlay_line1="NOT", overlay_line2="GOOD", stat_badge="", palette_id="crash_crimson",
+            archetype="face_stat", proof_idea="Testimony card", composition_brief="",
+            face_mode="full_ai", has_rough_comp=False, style_dna={}, components=comps_red,
+        )
+        self.assertIn("STRAIGHT, UPRIGHT", prompt_red)
+        self.assertIn("NOT slanted", prompt_red)
+
+        # Surgical refinement mode preserves parent image
+        prompt_v2 = self.ts._build_render_prompt(
+            overlay_line1="AI BREAKS", overlay_line2="CRYPTO?", stat_badge="", palette_id="royal_navy_gold",
+            archetype="chart_shock", proof_idea="Red cliff chart", composition_brief="",
+            face_mode="full_ai", has_rough_comp=False, style_dna={},
+            tweak_note="Add ? after CRYPTO and move circle to top of cliff.",
+            components=comps, is_refinement=True,
+        )
+        self.assertIn("SURGICAL THUMBNAIL REVISION", prompt_v2)
+        self.assertIn("Add ? after CRYPTO", prompt_v2)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -418,6 +418,7 @@ export default function App() {
               projects={projects}
               initialProjectId={thumbLabProjectId || selectedProjectId || ''}
               onProjectUpdated={() => setStudioRefreshNonce((n) => n + 1)}
+              onOpenTitleLab={() => navigate('titlelab')}
             />
           )}
 

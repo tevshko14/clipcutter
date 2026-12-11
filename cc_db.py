@@ -447,6 +447,8 @@ def init_db():
         "ALTER TABLE producer_projects ADD COLUMN auto_publish_paused_on TEXT DEFAULT ''",
         "ALTER TABLE producer_projects ADD COLUMN kalshi_ad INTEGER DEFAULT 0",
         "ALTER TABLE thumb_library ADD COLUMN recipe_json TEXT DEFAULT '{}'",
+        "ALTER TABLE thumb_generations ADD COLUMN components_json TEXT DEFAULT '{}'",
+        "ALTER TABLE thumb_generations ADD COLUMN model_used TEXT DEFAULT ''",
     ]:
         try:
             conn.execute(prod_mig)

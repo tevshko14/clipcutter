@@ -421,6 +421,10 @@ export function TitleLabView({
         title: item.title,
         thumbnail_hook: item.thumbnail_hook || '',
         mechanism: item.mechanism || '',
+        archetype: item.archetype || item.mechanism || '',
+        emotional_driver: item.emotional_driver || '',
+        open_loop: item.open_loop || item.curiosity_gap || '',
+        why_it_works: item.why_it_works || item.why_tevis || item.why_winner || '',
         project_id: pid,
         copy: true,
       })

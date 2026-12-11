@@ -375,6 +375,49 @@ COMPETITOR_TEARDOWN_LAWS = """43-PAGE COMPETITOR TEARDOWN & CRISP STUDIO LAWS (1
 7. HOST & BIG NAME RULES: Calm direct stare or 1 purposeful gesture (hand on chin = skeptical, eyes toward CEO/chart) at ~60%+ frame height with bright clean front light and subtle ambient separation (NO thick white outline, NO waxy AI repaint). Use CEO cutout (e.g. Jensen Huang) when news is about them.
 8. BOTTOM-RIGHT 280x120 SAFE ZONE: Keep all headline text & key numbers out of the bottom-right YouTube timestamp corner."""
 
+# Private/non-ETF tickers that must NEVER pull unrelated ETF icons from Parqet
+PRIVATE_OR_NON_ETF_TICKERS = {"SPCX", "SPACEX", "ANTHROPIC", "OPENAI", "STRIPE", "DATABRICKS", "ANDURIL", "XAI"}
+
+# Tevis's 5 Cyclable Thumbnail Building Blocks (Long-Form YouTube Standard)
+COMPONENT_OPTIONS: Dict[str, Any] = {
+    "background_modes": [
+        {"id": "topic_scene", "label": "Topic Scene", "desc": "Darkened cinematic scene tied to the video (e.g., AI data center, glowing circuit board, launchpad)"},
+        {"id": "dark_studio", "label": "Dark Studio", "desc": "Deep near-black/navy subtle grid or studio gradient so the chart, text, and face pop"},
+    ],
+    "pop_glows": [
+        {"id": "harmonized", "label": "Auto-Harmonized Rim", "desc": "Rim glow along cheek/hair/shoulders matched strictly to the background & verdict palette"},
+        {"id": "cool_blue", "label": "Cool Blue Rim", "desc": "Crisp cool cyan-blue studio rim glow behind dark blazer"},
+        {"id": "emerald_green", "label": "Emerald Green Rim", "desc": "Bullish emerald-green atmospheric backlight & rim glow"},
+        {"id": "crimson_red", "label": "Crimson Red Rim", "desc": "Warning crimson rim glow matched to red chart/box"},
+        {"id": "warm_gold", "label": "Warm Gold Rim", "desc": "Subtle warm gold/amber editorial rim separation"},
+        {"id": "studio_white", "label": "Soft White Spotlight", "desc": "Clean subtle studio white ambient spotlight behind head/shoulders"},
+        {"id": "none", "label": "Clean Dark", "desc": "No colored halo — pure front studio key light on dark backdrop"},
+    ],
+    "highlight_modes": [
+        {"id": "red_box", "label": "Red Word Box", "desc": "Straight upright solid crimson (#E62020) rectangle hugging ONLY 1 key word (NOT [GOOD], BUY [HERE?])"},
+        {"id": "green_box", "label": "Green Word Box", "desc": "Straight upright solid emerald (#16A34A) rectangle hugging ONLY 1 key word (2027 [FIXED?])"},
+        {"id": "gold_box", "label": "Gold Word Box", "desc": "Straight upright solid amber/gold rectangle hugging ONLY 1 key word"},
+        {"id": "two_tone", "label": "Two-Tone Color", "desc": "White caps + vivid harmonized green/gold/red key word with ZERO box (BUYING / BEFORE [2027])"},
+        {"id": "pure_white", "label": "Pure White", "desc": "Massive crisp white caps with heavy dark shadow and ZERO box (AI BREAKS CRYPTO?)"},
+    ],
+    "focal_types": [
+        {"id": "chart_cliff", "label": "Red Cliff Chart", "desc": "Sharp red line chart dropping off a cliff on a faint dark grid + optional small flat logo"},
+        {"id": "chart_dip", "label": "Dip / Rebound Chart", "desc": "Clean high-contrast price chart showing key level, dip turning point, or breakout"},
+        {"id": "document_quote", "label": "Doc / Quote / Calendar", "desc": "Crisp testimony/filing card with yellow highlight strip or tilted catalyst calendar"},
+        {"id": "mystery_object", "label": "Mystery Object / ? Prop", "desc": "Unbranded hardware/card with giant bold '?' (ideal when title hides the stock ticker!)"},
+        {"id": "ceo_or_photo", "label": "Photo / CEO Subject", "desc": "Real attached screenshot, CEO photo, or public-figure visual focus"},
+        {"id": "text_only", "label": "Typography-First", "desc": "Massive headline + dramatic background/headshot IS the focal point (zero chart clutter)"},
+    ],
+    "puzzle_roles": [
+        {"id": "complete_story", "label": "Complete the Story", "desc": "Title holds emotion/premise -> Thumbnail reveals the specific catalyst or subject"},
+        {"id": "binary_question", "label": "Binary Gut Question", "desc": "Title names event -> Thumbnail asks the 2-word investor verdict (PRICED IN?, FLOOR OR TRAP?, 2027 FIXED?)"},
+        {"id": "concrete_stakes", "label": "Concrete Stakes / Proof", "desc": "Title announces shift -> Thumbnail puts the visceral number, doc, or chart cliff on screen"},
+        {"id": "double_down", "label": "Double Down on Play", "desc": "Title states conviction/urgency -> Thumbnail amplifies the action/deadline without spoiling the open loop"},
+        {"id": "visual_anchor", "label": "Visual / Time Anchor", "desc": "Title promises twist/timing -> Thumbnail anchors contrast or horizon (2026 vs 2027, SELLING STOPS)"},
+    ],
+    "emojis": ["", "🚨", "📉", "📈", "🔥", "👀", "⚠️", "🤯"],
+}
+
 CONCEPT_RACE_SCHEMA: Dict[str, Any] = {
     "type": "object",
     "properties": {
@@ -389,12 +432,30 @@ CONCEPT_RACE_SCHEMA: Dict[str, Any] = {
                 "type": "object",
                 "properties": {
                     "concept_title": {"type": "string"},
+                    "puzzle_role": {"type": "string"},
+                    "loop_check": {"type": "string"},
                     "archetype": {"type": "string"},
                     "prop_type": {"type": "string"},
                     "text_style": {"type": "string"},
                     "verdict_color": {"type": "string"},
                     "face_position": {"type": "string"},
                     "logo_mode": {"type": "string"},
+                    "background_mode": {"type": "string"},
+                    "background_desc": {"type": "string"},
+                    "pop_glow": {"type": "string"},
+                    "highlight_mode": {"type": "string"},
+                    "highlight_word": {"type": "string"},
+                    "focal_type": {"type": "string"},
+                    "hide_branding": {"type": "boolean"},
+                    "accessories": {
+                        "type": "object",
+                        "properties": {
+                            "circle": {"type": "boolean"},
+                            "arrow": {"type": "boolean"},
+                            "emoji": {"type": "string"},
+                            "note": {"type": "string"},
+                        },
+                    },
                     "callouts": {
                         "type": "array",
                         "items": {
@@ -728,6 +789,7 @@ def get_studio_bootstrap(project_id: str = "") -> Dict[str, Any]:
 
     for g in gens:
         g["audit"] = _safe_json(g.get("audit_json"), {})
+        g["components"] = _safe_json(g.get("components_json"), {})
     for r in races:
         r["concepts"] = _safe_json(r.get("concepts_json"), {})
         r["providers"] = _safe_json(r.get("providers_json"), {})
@@ -750,6 +812,8 @@ def get_studio_bootstrap(project_id: str = "") -> Dict[str, Any]:
         "text_styles": THUMB_TEXT_STYLES,
         "prop_presets": THUMB_PROP_PRESETS,
         "callout_presets": THUMB_CALLOUT_PRESETS,
+        "component_options": COMPONENT_OPTIONS,
+        "default_face_mode": "full_ai",
         "ticker_brands": TICKER_BRANDS,
         "taste_pills": TASTE_PILLS,
         "winners": winners,
@@ -765,6 +829,9 @@ def get_studio_bootstrap(project_id: str = "") -> Dict[str, Any]:
             "gemini_image_model": GEMINI_IMAGE_MODELS[0],
             "gemini_image_label": "Nano Banana 3",
             "openai_image_ready": bool(keys.get("openai", "").startswith("sk-")),
+            "openai_image_model": OPENAI_IMAGE_MODELS_FLARE[0],
+            "openai_image_models": [OPENAI_IMAGE_MODELS_FLARE[0], OPENAI_IMAGE_MODELS_SUNBURST[0]],
+            "openai_image_label": "GPT Image 2.6",
             "sam2_cutout": cutout.get_cutout_status(),
             "realesrgan_upscale": upscaler.get_upscale_status(),
             "contenders": tlab.get_contender_statuses(),
@@ -1302,8 +1369,136 @@ def delete_brand_asset(asset_id: str) -> Dict[str, Any]:
 
 # ---------- Active Video Context & Assets (Logo + Upgraded Video Slides) ----------
 
+def derive_title_brief(
+    title: str,
+    ticker: str = "",
+    pkg: Optional[Dict[str, Any]] = None,
+    script_text: str = "",
+    checklist: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
+    """Build the full Title Creative Brief handed from Title Lab / Packaging Step 01 to Thumbnail Studio."""
+    pkg = pkg if isinstance(pkg, dict) else {}
+    checklist = checklist if isinstance(checklist, dict) else {}
+    clean_title = (title or "").strip()
+    clean_ticker = (ticker or "").strip().upper()
+
+    saved_brief = pkg.get("title_brief") if isinstance(pkg.get("title_brief"), dict) else {}
+    titles_list = pkg.get("titles") if isinstance(pkg.get("titles"), list) else []
+    sel_idx = int(pkg.get("selected_title_idx") or 0)
+    sel_entry = titles_list[sel_idx] if (0 <= sel_idx < len(titles_list) and isinstance(titles_list[sel_idx], dict)) else {}
+
+    locked_title = (
+        clean_title
+        or (saved_brief.get("locked_title") or "").strip()
+        or (sel_entry.get("title") or "").strip()
+        or (pkg.get("selected_title") or "").strip()
+    )
+
+    # Determine if Tevis has explicitly locked a title (via Title Lab winner, Packaging lock, or title checklist)
+    title_locked = bool(
+        pkg.get("title_locked")
+        or (checklist.get("title") or {}).get("done")
+        or (saved_brief.get("locked_title") or "").strip()
+        or (sel_entry.get("title") or "").strip()
+    )
+
+    paired_hook = (
+        (saved_brief.get("thumbnail_hook") or "").strip()
+        or (sel_entry.get("thumbnail_hook") or "").strip()
+        or (pkg.get("selected_hook") or "").strip()
+    )
+    mechanism = (
+        (saved_brief.get("mechanism") or "").strip()
+        or (sel_entry.get("mechanism") or "").strip()
+    )
+    archetype = (saved_brief.get("archetype") or "").strip() or mechanism
+    emotional_driver = (saved_brief.get("emotional_driver") or "").strip()
+    open_loop = (saved_brief.get("open_loop") or "").strip()
+    why_it_works = (saved_brief.get("why_it_works") or "").strip()
+
+    tl = locked_title.lower()
+
+    # Infer emotional driver when not explicitly provided
+    if not emotional_driver:
+        if any(k in tl for k in ("crash", "scary", "not good", "trouble", "warn", "dilut", "sell", "sold", "risk", "wrong", "collapse", "kicked out", "bad")):
+            emotional_driver = "Fear / Risk / Thesis Challenge"
+        elif any(k in tl for k in ("buy", "buying", "opportunity", "discount", "shock", "solved", "cheap", "millionaire", "comeback", "winner")):
+            emotional_driver = "Greed / Conviction / Opportunity"
+        elif any(k in tl for k in ("when", "date", "before", "too late", "last chance")):
+            emotional_driver = "Urgency / Timing Tension"
+        else:
+            emotional_driver = "Curiosity / Investor Stakes"
+
+    # Automatic Do-Not-Spoil / Hide-Branding check!
+    # Example: "I'm BUYING This AI Semiconductor Stock BEFORE 2027" with ticker AVGO -> HIDE AVGO/Broadcom logo!
+    brand_info = TICKER_BRANDS.get(clean_ticker, {})
+    brand_name = (brand_info.get("name") or "").lower().strip()
+    mentions_ticker = False
+    if clean_ticker:
+        if re.search(rf"\b{re.escape(clean_ticker.lower())}\b", tl):
+            mentions_ticker = True
+        elif brand_name and len(brand_name) >= 3 and brand_name in tl:
+            mentions_ticker = True
+
+    withholding_phrases = (
+        "this stock", "these stocks", "this ai", "this semiconductor", "this company",
+        "secret stock", "hidden stock", "one stock", "my #1 stock", "this is getting",
+        "this is not good", "this is huge", "this could",
+    )
+    inferred_hide_branding = bool(
+        clean_ticker
+        and not mentions_ticker
+        and any(p in tl for p in withholding_phrases)
+    )
+    hide_ticker_branding = (
+        bool(saved_brief["hide_ticker_branding"])
+        if "hide_ticker_branding" in saved_brief
+        else inferred_hide_branding
+    )
+
+    do_not_spoil_notes: List[str] = []
+    if hide_ticker_branding:
+        do_not_spoil_notes.append(
+            f"Title deliberately withholds the stock name ({clean_ticker or 'subject'}) — "
+            "STRICTLY DO NOT put the company name, ticker, or official logo on the thumbnail! Use a mystery visual (e.g., bold '?' on an unbranded chip/card)."
+        )
+    if re.search(r"\b(the price i'?d buy|price target|my buy price)\b", tl):
+        do_not_spoil_notes.append(
+            "Title withholds the exact entry price — DO NOT print the exact dollar buy price on the thumbnail; use 'BUY HERE?' + chart turning point instead."
+        )
+    if not do_not_spoil_notes:
+        do_not_spoil_notes.append(
+            "Keep the primary open loop unresolved — DO NOT answer the title's question or give away the final conclusion on the thumbnail."
+        )
+
+    if not open_loop and locked_title:
+        if hide_ticker_branding:
+            open_loop = "Which exact stock is Tevis talking about, and why now?"
+        elif "price" in tl and "buy" in tl:
+            open_loop = "What exact price / chart level would trigger Tevis to buy?"
+        elif "?" in locked_title or "wrong" in tl or "..." in locked_title:
+            open_loop = f"Viewer clicks to resolve the tension posed by: \"{locked_title}\""
+        else:
+            open_loop = f"What is the proof/catalyst behind \"{locked_title}\"?"
+
+    return {
+        "locked_title": locked_title,
+        "title_locked": title_locked,
+        "ticker": clean_ticker,
+        "thumbnail_hook": paired_hook,
+        "mechanism": mechanism,
+        "archetype": archetype,
+        "emotional_driver": emotional_driver,
+        "open_loop": open_loop,
+        "why_it_works": why_it_works,
+        "hide_ticker_branding": hide_ticker_branding,
+        "do_not_spoil_note": " ".join(do_not_spoil_notes),
+        "source": (saved_brief.get("source") or ("title_lab" if saved_brief else "project")).strip(),
+    }
+
+
 def get_video_assets(project_id: str) -> Dict[str, Any]:
-    """Pull active Producer card metadata + real ticker logo + upgraded video slide PNGs."""
+    """Pull active Producer card metadata + Title Creative Brief + real ticker logo + upgraded video slide PNGs."""
     with with_db() as conn:
         proj = row_to_dict(conn.execute("SELECT * FROM producer_projects WHERE id = ?", (project_id,)).fetchone())
     if not proj:
@@ -1327,18 +1522,42 @@ def get_video_assets(project_id: str) -> Dict[str, Any]:
                 except OSError:
                     pass
     pub = _safe_json(proj.get("publish_json"), {})
+    pkg = _safe_json(proj.get("packaging_json"), {})
+    checklist = _safe_json(proj.get("checklist_json"), {})
+    merged_pkg = dict(pub)
+    merged_pkg.update(pkg)
 
-    # Pick locked/selected title if set in publish_json
-    locked_title = (pub.get("selected_title") or "").strip() or title
-    active_hook = (pub.get("selected_hook") or "").strip()
+    # Pick locked/selected title cleanly from packaging_json / publish_json / card title
+    titles_list = merged_pkg.get("titles") if isinstance(merged_pkg.get("titles"), list) else []
+    sel_idx = int(merged_pkg.get("selected_title_idx") or 0)
+    sel_title = (
+        titles_list[sel_idx].get("title", "")
+        if (0 <= sel_idx < len(titles_list) and isinstance(titles_list[sel_idx], dict))
+        else ""
+    )
+    locked_title = (
+        (merged_pkg.get("title_brief") or {}).get("locked_title")
+        or merged_pkg.get("selected_title")
+        or sel_title
+        or title
+    ).strip()
 
-    # Opening hook + FULL script (up to 14,000 chars so Phase 1 3-LLM Concept Race reads every beat & number!)
+    title_brief = derive_title_brief(
+        title=locked_title,
+        ticker=ticker,
+        pkg=merged_pkg,
+        script_text=script_text,
+        checklist=checklist,
+    )
+    active_hook = title_brief.get("thumbnail_hook") or ""
+
+    # Opening hook + FULL script (up to 14,000 chars so Concept Race reads every beat & number!)
     hook_excerpt = re.sub(r"\s+", " ", script_text[:500]).strip()
     summary_excerpt = script_text[:14000].strip()
 
-    # Fetch real ticker logo cleanly via cc_motion (cached locally!)
+    # Fetch real ticker logo cleanly via cc_motion (cached locally!) — skip Parqet for private companies like SPCX!
     logo_path = ""
-    if ticker:
+    if ticker and ticker not in PRIVATE_OR_NON_ETF_TICKERS:
         try:
             import cc_motion as mot
             lp = mot.fetch_ticker_logo(ticker)
@@ -1346,10 +1565,10 @@ def get_video_assets(project_id: str) -> Dict[str, Any]:
                 logo_path = str(lp)
         except Exception:
             pass
-        if not logo_path:
-            cand = tlab._neon_dir() / "brand_engine" / "assets" / "logos" / f"{ticker}.png"
-            if cand.exists():
-                logo_path = str(cand)
+    if ticker and not logo_path:
+        cand = tlab._neon_dir() / "brand_engine" / "assets" / "logos" / f"{ticker}.png"
+        if cand.exists():
+            logo_path = str(cand)
 
     # Collect video slides from project folder AND Rough Cut job motion cues
     slides: List[Dict[str, Any]] = []
@@ -1399,6 +1618,8 @@ def get_video_assets(project_id: str) -> Dict[str, Any]:
         "project_id": project_id,
         "ticker": ticker,
         "title": locked_title,
+        "title_locked": bool(title_brief.get("title_locked")),
+        "title_brief": title_brief,
         "active_hook": active_hook,
         "hook_excerpt": hook_excerpt,
         "script_summary": summary_excerpt,
@@ -1486,7 +1707,9 @@ def _build_concept_race_prompt(
     competitor_ref: Optional[Dict[str, Any]],
     contender_angle: str = "",
     analytics_digest: str = "",
+    title_brief: Optional[Dict[str, Any]] = None,
 ) -> str:
+    brief = title_brief if isinstance(title_brief, dict) and title_brief else derive_title_brief(title, ticker, {}, script_summary)
     hs_lines = "\n".join(
         f"  - id=\"{h['id']}\" | label=\"{h['label']}\" | emotion=\"{h['emotion']}\" | direction=\"{h['direction']}\""
         for h in headshots
@@ -1496,7 +1719,7 @@ def _build_concept_race_prompt(
         f"  - [{w.get('archetype') or 'ref'}] \"{w['title']}\" ({w.get('ticker', '')}"
         f"{', ' + str(w['ctr']) + '% CTR' if w.get('ctr') else ''}): {(w.get('note') or '')[:160]}"
         for w in golden_winners[:8]
-    ) or "  - Ultra-clean near-black field, crisp vector chart/card + circle/arrow, 2-4 condensed words, real blazer face right"
+    ) or "  - Ultra-clean near-black field, crisp chart/focal object upper-left, massive upright bottom-left text, calm serious blazer portrait right"
 
     comp_block = ""
     if competitor_ref:
@@ -1507,106 +1730,124 @@ def _build_concept_race_prompt(
             f"  - Why it works: {competitor_ref.get('note', 'Clean high-contrast split layout')}\n"
         )
 
-    prop_catalog_lines = "\n".join(
-        f"  - {p['id']} ({p['name']}): {p['desc']}"
-        for p in THUMB_PROP_PRESETS
-    )
-    text_style_lines = "\n".join(
-        f"  - {t['id']} ({t['name']}): {t['desc']}"
-        for t in THUMB_TEXT_STYLES
-    )
-    callout_lines = "\n".join(
-        f"  - {c['id']} ({c['name']}): {c['desc']}"
-        for c in THUMB_CALLOUT_PRESETS
-    )
-    tier_logo_note = "Official high-res Tier 1-4 logos & series banners available: " + ", ".join(
-        f"{k} (T{v['tier']})" for k, v in list(TICKER_BRANDS.items())[:24]
-    )
+    paired_hook_line = f"- Paired Title-Lab Thumbnail Hook Seed: \"{brief.get('thumbnail_hook')}\"\n" if brief.get("thumbnail_hook") else ""
+    why_line = f"- Why This Title Works: {brief.get('why_it_works')}\n" if brief.get("why_it_works") else ""
 
-    return f"""You are a top-1% YouTube Finance Thumbnail Creative Director designing crisp, modern thumbnail concepts for Tevis ("Fundamentals of Investing").
+    return f"""You are a top-1% YouTube Finance Thumbnail Creative Director receiving a formal Creative Brief from Tevis ("Fundamentals of Investing") for a LONG-FORM YouTube video.
 
-VIDEO BRIEF (READ THE FULL SCRIPT CAREFULLY FOR THE SHARPEST VISUAL HOOK, EXACT NUMBERS, DATES, OR ANOMALY):
+========================================================
+LOCKED TITLE CREATIVE BRIEF (YOUR DESIGN NORTH STAR)
+========================================================
 - Locked Video Title: "{title}"
 - Ticker / Topic: {ticker or 'General Market'}
-- Opening Hook: {hook[:500] or '(not supplied)'}
+- Title Angle / Archetype: {brief.get('archetype') or brief.get('mechanism') or 'High-Stakes Investor Story'}
+- Emotional Driver / Stance: {brief.get('emotional_driver') or 'Curiosity / Investor Stakes'}
+- Primary Open Loop (what viewer clicks to discover): {brief.get('open_loop') or 'Resolve the tension opened by the title'}
+- DO-NOT-SPOIL RULE: {brief.get('do_not_spoil_note')}
+- Hide Company Name / Logo Branding?: {"YES — STRICTLY DO NOT SHOW TICKER OR LOGO!" if brief.get('hide_ticker_branding') else "No (clean logo allowed if it sharpens the story)"}
+{paired_hook_line}{why_line}- Opening Spoken Hook: {hook[:500] or '(not supplied)'}
 - Full Video Script / Key Beats:
 {script_summary[:7500] or '(not supplied)'}
 
-{COMPETITOR_TEARDOWN_LAWS}
+========================================================
+PART 1: TITLE + THUMBNAIL AS ONE PUZZLE (5 ROLES)
+========================================================
+The Thumbnail is the COMPLEMENTARY PUZZLE PIECE to the Locked Title. Pick a distinct role for each concept from:
+1. complete_story — Title holds emotion/accusation, Thumbnail supplies the missing catalyst/subject (e.g., "This is Getting REALLY Scary..." + "AI BREAKS CRYPTO?", "Nebius Investors Are WRONG..." + "DILUTION FEARS")
+2. binary_question — Title names event/catalyst, Thumbnail reframes into the 2-word gut verdict (e.g., "Is It TOO LATE To Buy TTWO Before GTA 6?" + "PRICED IN?", "Micron $35B Catalyst" + "FLOOR OR TRAP?", "NEBIUS CEO Just Solved 2027 Problem" + "2027 FIXED?")
+3. concrete_stakes — Title announces shift, Thumbnail puts visceral proof, document, or chart cliff on screen (e.g., "Ondas CEO PIVOTS" + "WHAT CHANGED?" / "$15 -> $4", "Is SpaceX Flashing WARNING Signs" + "LEAKED DOC")
+4. double_down — Title states a clear play/deadline, Thumbnail amplifies conviction without spoiling the withheld piece (e.g., "I'm BUYING This AI Semiconductor Stock BEFORE 2027" + "BUYING BEFORE 2027" + unbranded '?' silicon chip; "Why I SOLD My BMNR" + "NOT GOOD")
+5. visual_anchor — Title promises a twist/date, Thumbnail anchors horizon or contrast (e.g., "SoFi Could SHOCK Investors in 2027" + "2026 vs 2027")
 
-LABELED VISUAL INGREDIENT CATALOG (CHOOSE EXACT IDs WHEN ONE FITS — OR USE prop_type="custom" FOR ANY BESPOKE IDEA; YOU ARE NOT LIMITED BY THIS LIST!):
-Visual Proof / Chart / Card Components (prop_type):
-{prop_catalog_lines}
-  - custom (Bespoke Visual Object): Use whenever the script demands a unique visual metaphor outside the catalog above.
+STRICT NARRATIVE RULES:
+- NEVER contradict the title's emotional stance (a bullish BUY title NEVER gets a bearish WARNING thumbnail!).
+- NEVER spoil the Primary Open Loop (if hide_ticker_branding is YES, set hide_branding=true, logo_mode="hide", and use a mystery focal object like a glowing '?' chip/card!).
+- STRICTLY 1-3 WORDS TOTAL across overlay_line1 + overlay_line2 (4 words absolute max). Punchy, scannable in 0.2s at 168px mobile width.
 
-Typography Styles (text_style):
-{text_style_lines}
+========================================================
+PART 2: TEVIS'S 5 VISUAL BUILDING BLOCKS (LONG-FORM DNA)
+========================================================
+Every concept MUST explicitly design all 5 building blocks with STRICT COLOR HARMONY (background lighting hue + headshot rim glow + accent color belong to ONE cohesive palette):
 
-Callout Annotations — Circled Parts & Arrows (callouts array — CRITICAL visual cue in 32%+ of top thumbnails!):
-{callout_lines}
-  - Colors: "red" | "yellow" | "white" | "green" | "cyan". Pair a hand_oval / target_ring around the exact turning point, cliff, or date WITH a curved_arrow leading straight to it whenever a chart/card needs an instant eye-magnet! (Or leave empty [] when clean text-only works better.)
+1. BACKGROUND (background_mode + background_desc + palette_id):
+   - "topic_scene": Darkened, cinematic, high-contrast depth-of-field scene tied to the video (e.g., dark server/data center corridor with subtle green light, glowing dark circuit board, launchpad)
+   - "dark_studio": Deep near-black / dark navy subtle grid or studio gradient so foreground chart, text, and face pop cleanly
+   - palette_id choices: royal_navy_gold | micron_tech_blue | sofi_teal | bullish_emerald | crash_crimson | obsidian_minimal
 
-Logo Modes (logo_mode): white (pure white horizontal wordmark), color (official brand color mark + wordmark), banner (channel series pill e.g. NEBIUS lime / ANTHROPIC terracotta / BMNR green), pill (frosted dark badge), hide (clean no-logo).
-{tier_logo_note}
-
-Face Positions (face_position): right (default, keeps 16:24 corner safe under dark blazer), left, center (great for GAIN/PAIN word-behind-face or multi-drop cards), none (clean no-face editorial).
-
-CHANNEL STYLE DNA (SEMI-LOCKED):
-- Palette preference: {style_dna.get('default_palette', 'royal_navy_gold')} (available palette_ids: royal_navy_gold, micron_tech_blue, sofi_teal, bullish_emerald, crash_crimson, obsidian_minimal)
-- Max overlay words: {style_dna.get('max_words', 4)} words total across overlay_line1 + overlay_line2
-- Hard rules: {style_dna.get('rules', 'Never repeat title words on thumbnail; max 1 proof object; zero grain; instant 168px mobile readability.')}
-{_load_channel_packaging_analytics_snippet()}
-
-AVAILABLE REAL HEADSHOTS IN TEVIS'S PACK (choose exact headshot_id):
+2. HEADSHOT + POP GLOW (headshot_id + headshot_emotion + face_position + pop_glow):
+   - Available Real Headshots (pick exact headshot_id):
 {hs_lines}
+   - Default position: "right" (huge chest-up portrait right ~42%, head near top border, dark blazer/shirt, CALM / SERIOUS / SKEPTICAL direct gaze — STRICTLY NO exaggerated YouTube shock/O-face, NO creepy grin!). Use "center" only for dramatic symmetrical concepts (e.g. 2027 WINNERS/LOSERS).
+   - pop_glow choices: harmonized | cool_blue | emerald_green | crimson_red | warm_gold | studio_white | none
 
-TEVIS'S CRISP GOLDEN REFERENCE LIBRARY (WHAT WORKS ON THIS CHANNEL):
+3. TEXT / HOOK (overlay_line1 + overlay_line2 + highlight_mode + highlight_word):
+   - Anchored MASSIVE in the BOTTOM-LEFT (upright ultra-bold condensed ALL CAPS, tight uniform letter spacing, heavy dark drop shadow).
+   - highlight_mode choices:
+     * "red_box": STRAIGHT UPRIGHT solid crimson (#E62020) rectangle hugging ONLY 1 key word (e.g. NOT [GOOD], BUY [HERE?]) — NEVER slanted!
+     * "green_box": STRAIGHT UPRIGHT solid emerald (#16A34A) rectangle hugging ONLY 1 key word (e.g. 2027 [FIXED?])
+     * "gold_box": STRAIGHT UPRIGHT solid amber/gold rectangle hugging ONLY 1 key word
+     * "two_tone": White caps + vivid harmonized accent color on highlight_word with ZERO box (e.g. BUYING / BEFORE [2027] in lime green)
+     * "pure_white": Massive pure white caps with ZERO box (when a sharp red cliff chart already carries the red color — e.g. AI BREAKS CRYPTO?)
+
+4. MAIN FOCAL POINT (focal_type + proof_idea + hide_branding):
+   - Fills the UPPER-LEFT cleanly above the bottom-left headline (ZERO dead void!).
+   - focal_type choices:
+     * "chart_cliff": Sharp red price line plunging off a cliff on a faint dark grid + optional small flat ticker/BTC logo
+     * "chart_dip": Clean high-contrast dip/rebound or trendline chart with clear turning point
+     * "document_quote": Crisp testimony/SEC filing card with bright yellow highlight strip or tilted catalyst calendar
+     * "mystery_object": Unbranded dark 3D hardware/chip/card with giant white '?' (use whenever title withholds the stock!)
+     * "ceo_or_photo": Public figure / CEO portrait or dramatic real-world news visual
+     * "text_only": Massive headline + dramatic background/headshot IS the entire focal point
+
+5. ACCESSORIES (accessories object: circle, arrow, emoji, note):
+   - Optional eye-magnets aimed straight at the focal point:
+     * circle (true/false): Slightly imperfect hand-drawn white or red circle around the exact cliff top, dip dot, date, or person
+     * arrow (true/false): Crisp curved white or red arrow pointing straight into the circle / focal point
+     * emoji ("" or single emoji like "🚨" / "📉" / "🔥" only if it truly elevates — default "")
+
+TEVIS'S REFERENCE LIBRARY & ANALYTICS:
 {win_lines}
-
-REAL CHANNEL ANALYTICS & CTR SIGNALS (WEIGH THESE BEFORE CHOOSING YOUR #1 PICK!):
 {analytics_digest or _build_channel_analytics_digest(ticker)}
 {comp_block}
 CREATIVE DIRECTION FOR THIS CONTENDER:
-{contender_angle or 'Produce 2 genuinely different high-CTR concepts using different archetypes & visual ingredients, weigh them carefully against the script, analytics, and Golden Reference Library, and declare your #1 Pick to auto-render immediately.'}
+{contender_angle or 'Produce 2 genuinely different high-CTR concepts using DIFFERENT puzzle_roles and DIFFERENT focal_types, weigh them against the Locked Title Brief, and put your #1 Pick FIRST (index 0).'}
 
-STRICT TITLE-THUMBNAIL PREMISE LOCK & #1 PICK DECISION RULES:
-1. **TITLE-THUMBNAIL SYNERGY IS LAW (HIGHEST PRIORITY):** The Locked Video Title ("{title}") is the viewer's North Star. EVERY concept MUST **double down on, amplify, and visually pay off** the exact promise, stance, and hook of the Locked Video Title so Thumbnail + Title deliver ONE unified 1-2 click punch in 0.5 seconds!
-   - **STRICT DIRECTIONAL ALIGNMENT:** NEVER contradict the title's sentiment or wander onto an unrelated side-beat from the script!
-     * If the title is about **BUYING / ADDING / BULLISH CONVICTION** (e.g., "I'm BUYING...", "Why I'm Buying...", "My #1 Stock...", "Loading Up..."), EVERY concept MUST reinforce the **BUY conviction, entry opportunity, or upside proof** (e.g., `BUY ZONE`, `I'M BUYING`, `MY #1 BUY`, `BEFORE 2027`, `$125B BUY`, green/emerald conviction visual + confident/decisive headshot) — **STRICTLY FORBIDDEN** to pitch a contradictory bearish "HIDDEN RISK?" or "WARNING!" angle!
-     * If the title is a **WARNING / SELL / RISK / CRASH** angle, double down on the red/warning tension and skeptical/alert headshot.
-     * If the title contains a **deadline or catalyst** (like "BEFORE 2027" or "EARNINGS"), visually leverage that exact urgency/runway!
-   - **SMART ANTI-REPETITION (Reinforce, Don't Paraphrase):** Do NOT copy the whole title sentence verbatim onto the thumbnail — **HOWEVER**, doubling down on a 1–2 word core action/conviction anchor from the title (like `BUYING`, `BUY ZONE`, `BEFORE 2027`, `MY #1 BUY`, `SOLD`) IS explicitly encouraged when it locks the thumbnail straight onto the title's hook!
-2. Strictly 2–4 words TOTAL across overlay_line1 + overlay_line2 (e.g. line1="I'M", line2="BUYING", or line1="BUY BEFORE", line2="2027", or line1="$125B", line2="BUY ZONE").
-3. Each of your 2 concepts MUST use a DIFFERENT archetype and DIFFERENT prop_type from the Ingredient Catalog (or "custom" if you invent a stronger bespoke visual), while BOTH stay 100% aligned with the Locked Video Title's premise and stance.
-4. Pick the BEST matching exact `headshot_id` from TEVIS'S PACK above (matching the title's emotion/stance — e.g. confident/smiling/pointing for a bullish BUY title, skeptical/serious for a warning title), plus `text_style`, `verdict_color` ("red"|"green"|"gold"|"cyan"), `face_position` ("right"|"left"|"center"|"none"), and `logo_mode` ("white"|"color"|"banner"|"pill"|"hide").
-5. Emphasize ULTRA-CRISP, ZERO-GRAIN, vector-sharp charts/cards on a dark spotlit near-black field (37%+ near-black).
-6. CRITICAL DECISION STEP: Put your #1 RECOMMENDED PICK FIRST (index 0, recommended_index=0) — it will be AUTO-RENDERED immediately into an actual thumbnail! In "recommendation_reason", explain in 2-3 sharp sentences WHY you chose this #1 pick over Concept 2, explicitly referencing (a) how it doubles down on the Locked Video Title's exact promise, (b) the script's strongest supporting proof number/visual, and (c) which Golden Style reference or CTR pattern makes it pop.
-7. Output ONLY valid JSON matching the exact schema:
+Output ONLY valid JSON matching the exact schema:
 {{
-  "strategy_note": "1-sentence thumbnail psychology takeaway for this video",
+  "strategy_note": "1-sentence thumbnail psychology takeaway tied to the Locked Title Brief",
   "recommended_index": 0,
-  "recommendation_reason": "2-3 sentences explaining WHY your #1 pick beats the runner-up, citing the script tension, channel CTR analytics, and the exact Golden Style reference / Teardown rule.",
-  "golden_ref_matched": "Exact name of the Golden Reference thumbnail this matches best (e.g. HYPERSCALER CAPEX — WARNING?)",
-  "analytics_signal": "Short 5-10 word tag of the analytics lever used (e.g. Personal Scorecard + Asymmetric Tension)",
+  "recommendation_reason": "2-3 crisp sentences explaining WHY Pick #1 beats Pick #2: how it completes the Locked Title's open loop without spoiling it, and why all 5 visual components harmonize at 168px mobile width.",
+  "golden_ref_matched": "Closest winning thumbnail vibe (e.g., AI BREAKS CRYPTO?, BUY HERE?, BUYING BEFORE 2027, NOT GOOD)",
+  "analytics_signal": "Short 5-10 word creative lever tag",
   "concepts": [
     {{
       "concept_title": "Short concept name",
-      "archetype": "face_stat",
-      "prop_type": "v_dip_chart",
-      "text_style": "skewed_slab",
-      "verdict_color": "red",
-      "face_position": "right",
-      "logo_mode": "white",
-      "callouts": [{{"type": "hand_oval", "color": "white", "target_note": "Circle the exact cliff drop or peak"}}, {{"type": "curved_arrow", "color": "red", "target_note": "Point from headline down to the circled turning point"}}],
-      "palette_id": "royal_navy_gold",
-      "overlay_line1": "1-2 words",
-      "overlay_line2": "1-2 words (key word)",
-      "stat_badge": "optional 1 short number/tag e.g. $35B or 7/11 or -54%",
+      "puzzle_role": "complete_story | binary_question | concrete_stakes | double_down | visual_anchor",
+      "loop_check": "Title says X -> Thumbnail adds Y -> Viewer still must click to learn Z",
+      "archetype": "chart_shock | face_stat | filing_zoom | big_stat_hero | ceo_confrontation | split_versus | no_face_editorial",
+      "prop_type": "crash_cliff_chart | v_dip_chart | sec_filing | calendar | stat_hero | custom | none",
+      "text_style": "skewed_slab | two_tone_split | minimal_editorial | word_behind_face",
+      "verdict_color": "red | green | gold | cyan",
+      "palette_id": "royal_navy_gold | micron_tech_blue | sofi_teal | bullish_emerald | crash_crimson | obsidian_minimal",
+      "background_mode": "topic_scene | dark_studio",
+      "background_desc": "Specific dark moody scene or grid description harmonized to palette",
       "headshot_id": "exact id from list",
-      "headshot_emotion": "skeptical",
-      "proof_idea": "exact single visual proof object detail",
-      "composition_brief": "precise 2-3 sentence foreground/midground/background layout & color lighting spec",
-      "why_click": "1-sentence scroll-stop curiosity tension with the title"
+      "headshot_emotion": "calm | serious | skeptical | confident",
+      "face_position": "right | center | left | none",
+      "pop_glow": "harmonized | cool_blue | emerald_green | crimson_red | warm_gold | studio_white | none",
+      "overlay_line1": "1-2 words MAX",
+      "overlay_line2": "1-2 words MAX (1-3 words TOTAL across both lines)",
+      "highlight_mode": "red_box | green_box | gold_box | two_tone | pure_white",
+      "highlight_word": "Single key word to box or color (e.g. GOOD or HERE? or 2027)",
+      "focal_type": "chart_cliff | chart_dip | document_quote | mystery_object | ceo_or_photo | text_only",
+      "hide_branding": false,
+      "logo_mode": "white | color | banner | pill | hide",
+      "accessories": {{"circle": true, "arrow": true, "emoji": "", "note": "Imperfect hand-drawn white circle on cliff peak + curved white arrow pointing to circle"}},
+      "callouts": [{{"type": "hand_oval", "color": "white", "target_note": "Circle turning point"}}, {{"type": "curved_arrow", "color": "white", "target_note": "Point to circle"}}],
+      "stat_badge": "",
+      "proof_idea": "Exact upper-left focal proof detail",
+      "composition_brief": "Precise 2-sentence layout & color-harmony brief across all 5 components",
+      "why_click": "1-sentence curiosity tension paired with the Locked Title"
     }}
   ]
 }}"""
@@ -1625,13 +1866,26 @@ def _check_title_overlap(title: str, overlay_text: str) -> List[str]:
     return list(dict.fromkeys(o_words))
 
 
-def _normalize_concepts(raw: Dict[str, Any], title: str, headshots: List[Dict[str, Any]], provider: str) -> Dict[str, Any]:
+def _normalize_concepts(
+    raw: Dict[str, Any],
+    title: str,
+    headshots: List[Dict[str, Any]],
+    provider: str,
+    title_brief: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
     valid_hs = {h["id"] for h in headshots}
     default_hs = headshots[0]["id"] if headshots else "hs_calm_right"
     valid_arch = {a["id"] for a in THUMB_ARCHETYPES}
     out = []
     valid_props = {p["id"] for p in THUMB_PROP_PRESETS} | {"custom"}
     valid_tstyles = {t["id"] for t in THUMB_TEXT_STYLES}
+    valid_bg_modes = {x["id"] for x in COMPONENT_OPTIONS["background_modes"]}
+    valid_glows = {x["id"] for x in COMPONENT_OPTIONS["pop_glows"]}
+    valid_hl_modes = {x["id"] for x in COMPONENT_OPTIONS["highlight_modes"]}
+    valid_focal = {x["id"] for x in COMPONENT_OPTIONS["focal_types"]}
+    valid_roles = {x["id"] for x in COMPONENT_OPTIONS["puzzle_roles"]}
+    force_hide_branding = bool((title_brief or {}).get("hide_ticker_branding"))
+
     for idx, c in enumerate((raw.get("concepts") or [])[:3]):
         if not isinstance(c, dict):
             continue
@@ -1653,7 +1907,8 @@ def _normalize_concepts(raw: Dict[str, Any], title: str, headshots: List[Dict[st
         f_pos = (c.get("face_position") or "right").strip().lower()
         if f_pos not in ("right", "left", "center", "none"):
             f_pos = "right"
-        l_mode = (c.get("logo_mode") or "white").strip().lower()
+        hide_branding = bool(c.get("hide_branding")) or force_hide_branding
+        l_mode = "hide" if hide_branding else (c.get("logo_mode") or "white").strip().lower()
         if l_mode not in ("white", "color", "banner", "pill", "icon", "hide"):
             l_mode = "white"
         valid_callouts = {x["id"] for x in THUMB_CALLOUT_PRESETS}
@@ -1662,9 +1917,9 @@ def _normalize_concepts(raw: Dict[str, Any], title: str, headshots: List[Dict[st
             if isinstance(co, dict):
                 ct = (co.get("type") or "").strip().lower()
                 if ct in valid_callouts:
-                    cc = (co.get("color") or "red").strip().lower()
+                    cc = (co.get("color") or "white").strip().lower()
                     if cc not in ("red", "yellow", "white", "green", "cyan"):
-                        cc = "red"
+                        cc = "white"
                     clean_callouts.append({
                         "type": ct,
                         "color": cc,
@@ -1678,30 +1933,125 @@ def _normalize_concepts(raw: Dict[str, Any], title: str, headshots: List[Dict[st
             emo = (c.get("headshot_emotion") or "").lower()
             matched = next((h["id"] for h in headshots if emo and emo in (h.get("emotion") or "").lower()), default_hs)
             hs_id = matched
+
+        # Normalize Tevis's 5 Building Blocks cleanly
+        bg_mode = (c.get("background_mode") or "").strip().lower()
+        if bg_mode not in valid_bg_modes:
+            bg_mode = "dark_studio" if prop_t in ("crash_cliff_chart", "v_dip_chart", "support_level_chart", "cutoff_line_chart") else "topic_scene"
+        bg_desc = (c.get("background_desc") or "").strip() or (
+            "Deep dark navy studio backdrop with faint subtle gridlines"
+            if bg_mode == "dark_studio"
+            else (c.get("composition_brief") or "Dark atmospheric topic-relevant studio background")[:160]
+        )
+        pop_glow = (c.get("pop_glow") or "harmonized").strip().lower()
+        if pop_glow not in valid_glows:
+            pop_glow = "harmonized"
+        hl_mode = (c.get("highlight_mode") or "").strip().lower()
+        if hl_mode not in valid_hl_modes:
+            if t_style == "minimal_editorial":
+                hl_mode = "pure_white"
+            elif t_style == "two_tone_split":
+                hl_mode = "two_tone"
+            else:
+                hl_mode = "green_box" if v_col == "green" else ("gold_box" if v_col == "gold" else "red_box")
+        hl_word = (c.get("highlight_word") or "").strip().upper()
+        if not hl_word:
+            # Default highlight word to the punchiest word on Line 2 (or last word of Line 1)
+            l2_words = [w for w in l2.split() if w]
+            l1_words = [w for w in l1.split() if w]
+            hl_word = l2_words[-1] if l2_words else (l1_words[-1] if l1_words else "")
+        focal_type = (c.get("focal_type") or "").strip().lower()
+        if focal_type not in valid_focal:
+            if hide_branding:
+                focal_type = "mystery_object"
+            elif prop_t in ("crash_cliff_chart", "cutoff_line_chart"):
+                focal_type = "chart_cliff"
+            elif prop_t in ("v_dip_chart", "support_level_chart", "projection_curve", "bar_growth_chart", "live_chart"):
+                focal_type = "chart_dip"
+            elif prop_t in ("calendar", "sec_filing", "scorecard_card", "blurred_trades", "position_card"):
+                focal_type = "document_quote"
+            elif arch == "ceo_confrontation":
+                focal_type = "ceo_or_photo"
+            elif prop_t == "none":
+                focal_type = "text_only"
+            else:
+                focal_type = "chart_dip"
+        raw_acc = c.get("accessories") if isinstance(c.get("accessories"), dict) else {}
+        acc_circle = bool(raw_acc.get("circle")) if "circle" in raw_acc else any(co["type"] in ("hand_oval", "target_ring") for co in clean_callouts)
+        acc_arrow = bool(raw_acc.get("arrow")) if "arrow" in raw_acc else any(co["type"] in ("curved_arrow", "straight_arrow") for co in clean_callouts)
+        acc_emoji = (raw_acc.get("emoji") or "").strip()[:4]
+        acc_note = (raw_acc.get("note") or "").strip()[:180] or "; ".join(co["target_note"] for co in clean_callouts if co.get("target_note"))[:180]
+
+        puzzle_role = (c.get("puzzle_role") or "").strip().lower()
+        if puzzle_role not in valid_roles:
+            puzzle_role = "double_down" if hide_branding else "complete_story"
+        loop_check = (c.get("loop_check") or "").strip() or (c.get("why_click") or "").strip()
+
+        components = {
+            "background": {
+                "mode": bg_mode,
+                "description": bg_desc,
+                "palette_id": pal,
+            },
+            "headshot": {
+                "headshot_id": hs_id,
+                "emotion": (c.get("headshot_emotion") or "serious").strip(),
+                "position": f_pos,
+                "pop_glow": pop_glow,
+            },
+            "text": {
+                "line1": l1,
+                "line2": l2,
+                "highlight_mode": hl_mode,
+                "highlight_word": hl_word,
+                "placement": "center_behind" if f_pos == "center" else "bottom_left",
+            },
+            "focal_point": {
+                "type": focal_type,
+                "description": (c.get("proof_idea") or "").strip(),
+                "hide_branding": hide_branding,
+                "source_image_path": "",
+            },
+            "accessories": {
+                "circle": acc_circle,
+                "arrow": acc_arrow,
+                "emoji": acc_emoji,
+                "note": acc_note,
+            },
+            "narrative": {
+                "puzzle_role": puzzle_role,
+                "loop_check": loop_check,
+            },
+        }
+
         overlap = _check_title_overlap(title, full_ov)
         word_cnt = len(full_ov.split())
         out.append({
             "id": f"{provider}_{idx}_{uuid.uuid4().hex[:5]}",
             "provider": provider,
             "concept_title": (c.get("concept_title") or f"Concept {idx+1}").strip(),
+            "puzzle_role": puzzle_role,
+            "loop_check": loop_check,
             "archetype": arch,
             "prop_type": prop_t,
             "text_style": t_style,
             "verdict_color": v_col,
             "face_position": f_pos,
             "logo_mode": l_mode,
+            "hide_branding": hide_branding,
             "callouts": clean_callouts,
             "palette_id": pal,
             "overlay_line1": l1,
             "overlay_line2": l2,
             "stat_badge": (c.get("stat_badge") or "").strip(),
             "headshot_id": hs_id,
-            "headshot_emotion": (c.get("headshot_emotion") or "calm").strip(),
+            "headshot_emotion": (c.get("headshot_emotion") or "serious").strip(),
             "proof_idea": (c.get("proof_idea") or "").strip(),
             "composition_brief": (c.get("composition_brief") or "").strip(),
             "why_click": (c.get("why_click") or "").strip(),
             "word_count": word_cnt,
             "title_overlap_words": overlap,
+            "components": components,
         })
     # Pin the LLM's #1 Recommended Pick at index 0 cleanly
     try:
@@ -1778,14 +2128,30 @@ def start_concept_race(
     competitor_id: str = "",
     contenders: Optional[List[str]] = None,
     auto_render_top_picks: bool = True,
-    face_mode: str = "clean_plate_lock",
+    face_mode: str = "full_ai",
     render_engine: str = "gemini",
     logo_path: str = "",
+    title_brief: Optional[Dict[str, Any]] = None,
+    style_anchor_id: str = "",
+    openai_tier: str = "flare",
 ) -> Dict[str, Any]:
-    """Non-blocking prepare -> background 3-LLM concept race -> auto-render each engine's #1 Pick!"""
+    """Non-blocking prepare -> background 3-LLM concept race using Title Creative Brief -> optional auto-render!"""
     ensure_seeded_assets()
     race_id = f"trace_{uuid.uuid4().hex[:10]}"
     contender_list = contenders or ["gemini", "claude", "openai"]
+
+    # Auto-enrich Title Creative Brief from Producer project when project_id is provided
+    proj_ctx = get_video_assets(project_id) if project_id else {}
+    effective_title = (title or proj_ctx.get("title") or "").strip()
+    effective_ticker = (ticker or proj_ctx.get("ticker") or "").strip().upper()
+    effective_hook = (hook or proj_ctx.get("hook_excerpt") or "").strip()
+    effective_script = (script_summary or proj_ctx.get("script_summary") or "").strip()
+    effective_brief = (
+        title_brief
+        if (isinstance(title_brief, dict) and title_brief.get("locked_title"))
+        else (proj_ctx.get("title_brief") or derive_title_brief(effective_title, effective_ticker, {}, effective_script))
+    )
+    effective_logo = "" if effective_brief.get("hide_ticker_branding") else (logo_path or proj_ctx.get("logo_path") or "")
 
     with with_db() as conn:
         headshots = rows_to_list(conn.execute("SELECT * FROM thumb_assets WHERE kind='headshot'").fetchall())
@@ -1800,26 +2166,26 @@ def start_concept_race(
         conn.execute(
             "INSERT INTO thumb_races (id, project_id, ticker, title, hook, script_summary, status, concepts_json, providers_json) "
             "VALUES (?, ?, ?, ?, ?, ?, 'running', '{}', ?)",
-            (race_id, project_id, ticker, title, hook, script_summary, json.dumps(init_providers)),
+            (race_id, project_id, effective_ticker, effective_title, effective_hook, effective_script, json.dumps(init_providers)),
         )
         conn.commit()
 
     style_dna = get_style_dna()
-    analytics_digest = _build_channel_analytics_digest(ticker)
+    analytics_digest = _build_channel_analytics_digest(effective_ticker)
     angle_hints = {
-        "gemini": "Lock 100% onto the Locked Video Title's exact premise & stance; pay it off with bold data/number proof & crisp vector charts/cards that reinforce WHY the title is true.",
-        "claude": "Lock 100% onto the Locked Video Title's exact premise & stance; double down on the personal conviction, urgency, or deadline hook with high-trust institutional restraint.",
-        "openai": "Lock 100% onto the Locked Video Title's exact premise & stance; create scroll-stopping kinetic contrast, vivid visual proof, and instant 168px mobile feed pop.",
+        "gemini": "Puzzle focus: Pick 1 = 'concrete_stakes' or 'complete_story' (crisp upper-left chart/proof + massive bottom-left hook + hand-drawn circle/arrow); Pick 2 = 'visual_anchor'. Strictly obey DO-NOT-SPOIL & color harmony.",
+        "claude": "Puzzle focus: Pick 1 = 'binary_question' (2-word gut verdict like PRICED IN? / FLOOR OR TRAP? / 2027 FIXED? with upright highlight box); Pick 2 = 'double_down'. Strictly obey DO-NOT-SPOIL & calm direct portrait.",
+        "openai": "Puzzle focus: Pick 1 = 'double_down' or 'complete_story' (bold high-contrast focal visual + tight 1-3 word bottom-left typography); Pick 2 = 'concrete_stakes'. Strictly obey DO-NOT-SPOIL & color harmony.",
     }
 
     def _run_one(cid: str) -> Tuple[str, Dict[str, Any], Dict[str, Any]]:
         cfg = load_config()
         keys = tlab._get_provider_keys(cfg)
         prompt = _build_concept_race_prompt(
-            title=title, ticker=ticker, hook=hook, script_summary=script_summary,
+            title=effective_title, ticker=effective_ticker, hook=effective_hook, script_summary=effective_script,
             style_dna=style_dna, headshots=headshots, golden_winners=golden,
             competitor_ref=comp_ref, contender_angle=angle_hints.get(cid, ""),
-            analytics_digest=analytics_digest,
+            analytics_digest=analytics_digest, title_brief=effective_brief,
         )
         try:
             if cid == "gemini":
@@ -1849,7 +2215,7 @@ def start_concept_race(
             else:
                 raise RuntimeError(f"Unknown contender {cid}")
 
-            norm = _normalize_concepts(raw or {}, title, headshots, cid)
+            norm = _normalize_concepts(raw or {}, effective_title, headshots, cid, title_brief=effective_brief)
             gen_id = ""
             # Auto-render this engine's #1 Recommended Pick immediately!
             if auto_render_top_picks and norm.get("concepts"):
@@ -1857,12 +2223,13 @@ def start_concept_race(
                 can_render = (eng == "openai" and (keys.get("openai") or "").startswith("sk-")) or bool(keys.get("gemini"))
                 if can_render:
                     top = norm["concepts"][0]
-                    lbl = "Claude" if cid == "claude" else ("Gemini" if cid == "gemini" else "ChatGPT")
+                    top_hide = bool(top.get("hide_branding")) or bool(effective_brief.get("hide_ticker_branding"))
                     g = start_render_job({
                         "project_id": project_id,
                         "source_mode": f"race_{cid}_pick1",
                         "engine": eng,
-                        "face_mode": "no_face" if top.get("archetype") == "no_face_editorial" else face_mode,
+                        "openai_tier": openai_tier,
+                        "face_mode": "no_face" if (top.get("archetype") == "no_face_editorial" or top.get("face_position") == "none") else face_mode,
                         "palette_id": top.get("palette_id") or "royal_navy_gold",
                         "archetype": top.get("archetype") or "face_stat",
                         "overlay_line1": top.get("overlay_line1") or "",
@@ -1871,11 +2238,14 @@ def start_concept_race(
                         "proof_idea": top.get("proof_idea") or "",
                         "composition_brief": (
                             f"{top.get('composition_brief') or ''} "
-                            f"Ticker: {ticker}. Matched Golden Reference style: {norm.get('golden_ref_matched') or 'Crisp Modern Studio'}."
+                            f"{'' if top_hide else f'Ticker: {effective_ticker}. '}"
+                            f"Matched style vibe: {norm.get('golden_ref_matched') or 'Crisp Modern Studio'}."
                         ).strip(),
-                        "tweak_note": f"{lbl} #1 Pick: {top.get('concept_title', '')}",
+                        "components": top.get("components") or {},
+                        "title_brief": effective_brief,
+                        "style_anchor_id": style_anchor_id,
                         "headshot_id": top.get("headshot_id") or "",
-                        "logo_path": logo_path,
+                        "logo_path": "" if top_hide else effective_logo,
                         "competitor_id": competitor_id,
                     })
                     gen_id = g.get("id") or ""
@@ -2180,7 +2550,7 @@ def _normalize_to_1280x720(img_bytes: bytes, out_path: Path) -> Path:
     return out_path
 
 
-# ---------- Multimodal Image Engines (Gemini Image Gen + OpenAI gpt-image-1) ----------
+# ---------- Multimodal Image Engines (Gemini Nano Banana 3 + OpenAI gpt-image-2.6) ----------
 
 GEMINI_IMAGE_MODELS: Tuple[str, ...] = (
     "gemini-nano-banana-3",
@@ -2189,9 +2559,23 @@ GEMINI_IMAGE_MODELS: Tuple[str, ...] = (
     "gemini-2.5-flash-image",
 )
 
+OPENAI_IMAGE_MODELS_FLARE: Tuple[str, ...] = (
+    "gpt-image-2.6-flare",
+    "gpt-image-2.5-flare",
+    "gpt-image-2.6-sunburst",
+    "gpt-image-1",
+)
 
-def _call_gemini_image_gen(prompt: str, ref_images: List[Tuple[str, Path]], api_key: str) -> bytes:
-    """Call Gemini Nano Banana 3 (1K 16:9, lower cost than legacy 2.5 Flash Image) with automatic fallback chain."""
+OPENAI_IMAGE_MODELS_SUNBURST: Tuple[str, ...] = (
+    "gpt-image-2.6-sunburst",
+    "gpt-image-2.5-sunburst",
+    "gpt-image-2.6-flare",
+    "gpt-image-1",
+)
+
+
+def _call_gemini_image_gen(prompt: str, ref_images: List[Tuple[str, Path]], api_key: str) -> Tuple[bytes, str]:
+    """Call Gemini Nano Banana 3 (1K 16:9) with automatic fallback chain; returns (image_bytes, model_used)."""
     parts: List[Dict[str, Any]] = []
     for label, p in ref_images:
         if not p or not p.exists():
@@ -2225,7 +2609,6 @@ def _call_gemini_image_gen(prompt: str, ref_images: List[Tuple[str, Path]], api_
     last_err = "Gemini image generation failed"
     for model in GEMINI_IMAGE_MODELS:
         url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={urllib.parse.quote(api_key)}"
-        # Nano Banana 3 / 2.1 / 3.1 support imageConfig (16:9 @ 1K); retry once without imageConfig if rejected
         attempts = [payload_with_cfg, payload_plain] if "2.5" not in model else [payload_plain]
         for payload in attempts:
             req = urllib.request.Request(url, data=payload, headers={"Content-Type": "application/json"}, method="POST")
@@ -2237,7 +2620,7 @@ def _call_gemini_image_gen(prompt: str, ref_images: List[Tuple[str, Path]], api_
                         inline = part.get("inlineData") or part.get("inline_data")
                         if inline and inline.get("data"):
                             log.info("Gemini thumbnail rendered via %s", model)
-                            return base64.b64decode(inline["data"])
+                            return base64.b64decode(inline["data"]), model
                 last_err = f"{model} returned no image data"
                 break
             except urllib.error.HTTPError as e:
@@ -2254,79 +2637,116 @@ def _call_gemini_image_gen(prompt: str, ref_images: List[Tuple[str, Path]], api_
     raise RuntimeError(last_err)
 
 
-def _call_openai_gpt_image(prompt: str, ref_images: List[Tuple[str, Path]], api_key: str) -> bytes:
-    """Call OpenAI gpt-image-1 (/v1/images/edits when ref images exist, else /v1/images/generations)."""
+def _call_openai_gpt_image(
+    prompt: str,
+    ref_images: List[Tuple[str, Path]],
+    api_key: str,
+    tier: str = "flare",
+) -> Tuple[bytes, str]:
+    """Call OpenAI GPT Image 2.6 (flare or sunburst) with automatic fallback chain; returns (image_bytes, model_used)."""
     valid_refs = [(lbl, p) for lbl, p in ref_images if p and p.exists()]
-    if not valid_refs:
-        body = json.dumps({
-            "model": "gpt-image-1",
-            "prompt": prompt,
-            "size": "1536x1024",
-            "quality": "high",
-        }).encode("utf-8")
-        req = urllib.request.Request(
-            "https://api.openai.com/v1/images/generations",
-            data=body,
-            headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
-            method="POST",
-        )
-        with urllib.request.urlopen(req, timeout=120) as resp:
-            data = json.loads(resp.read().decode("utf-8"))
-        b64 = (data.get("data") or [{}])[0].get("b64_json")
-        if not b64:
-            raise RuntimeError("OpenAI gpt-image-1 returned no b64_json")
-        return base64.b64decode(b64)
+    models = OPENAI_IMAGE_MODELS_SUNBURST if (tier or "").lower() == "sunburst" else OPENAI_IMAGE_MODELS_FLARE
+    quality = "high" if (tier or "").lower() == "sunburst" else "medium"
 
-    # Multipart/form-data for /v1/images/edits with multiple reference PNGs
-    boundary = f"----ClipCutterBoundary{uuid.uuid4().hex[:12]}"
-    chunks: List[bytes] = []
-
-    def add_field(name: str, val: str) -> None:
-        chunks.append(f"--{boundary}\r\n".encode())
-        chunks.append(f'Content-Disposition: form-data; name="{name}"\r\n\r\n{val}\r\n'.encode("utf-8"))
-
-    add_field("model", "gpt-image-1")
-    add_field("prompt", prompt)
-    add_field("size", "1536x1024")
-    add_field("quality", "high")
-
+    # Pre-encode PNG bytes once so fallback across model IDs is fast
+    encoded_refs: List[Tuple[int, bytes]] = []
     for idx, (_lbl, p) in enumerate(valid_refs[:5]):
-        # Normalize to PNG bytes so OpenAI edits always accepts cleanly
         im = Image.open(p).convert("RGBA")
         buf = io.BytesIO()
         im.save(buf, "PNG")
-        chunks.append(f"--{boundary}\r\n".encode())
-        chunks.append(
-            f'Content-Disposition: form-data; name="image[]"; filename="ref_{idx}.png"\r\n'
-            f'Content-Type: image/png\r\n\r\n'.encode("utf-8")
-        )
-        chunks.append(buf.getvalue())
-        chunks.append(b"\r\n")
+        encoded_refs.append((idx, buf.getvalue()))
 
-    chunks.append(f"--{boundary}--\r\n".encode())
-    body_bytes = b"".join(chunks)
+    last_err = "OpenAI image generation failed"
+    for model in models:
+        try:
+            if not encoded_refs:
+                body = json.dumps({
+                    "model": model,
+                    "prompt": prompt,
+                    "size": "1536x1024",
+                    "quality": quality,
+                }).encode("utf-8")
+                req = urllib.request.Request(
+                    "https://api.openai.com/v1/images/generations",
+                    data=body,
+                    headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
+                    method="POST",
+                )
+                with urllib.request.urlopen(req, timeout=130) as resp:
+                    data = json.loads(resp.read().decode("utf-8"))
+                b64 = (data.get("data") or [{}])[0].get("b64_json")
+                if b64:
+                    log.info("OpenAI thumbnail rendered via %s", model)
+                    return base64.b64decode(b64), model
+                last_err = f"{model} returned no b64_json"
+                continue
 
-    req = urllib.request.Request(
-        "https://api.openai.com/v1/images/edits",
-        data=body_bytes,
-        headers={
-            "Authorization": f"Bearer {api_key}",
-            "Content-Type": f"multipart/form-data; boundary={boundary}",
-        },
-        method="POST",
-    )
-    try:
-        with urllib.request.urlopen(req, timeout=130) as resp:
-            data = json.loads(resp.read().decode("utf-8"))
-    except urllib.error.HTTPError as e:
-        raise RuntimeError(f"OpenAI gpt-image-1 HTTP {e.code}: {e.read().decode('utf-8', errors='ignore')[:300]}")
-    b64 = (data.get("data") or [{}])[0].get("b64_json")
-    if not b64:
-        raise RuntimeError("OpenAI gpt-image-1 edits returned no image")
-    return base64.b64decode(b64)
+            boundary = f"----ClipCutterBoundary{uuid.uuid4().hex[:12]}"
+            chunks: List[bytes] = []
+
+            def add_field(name: str, val: str) -> None:
+                chunks.append(f"--{boundary}\r\n".encode())
+                chunks.append(f'Content-Disposition: form-data; name="{name}"\r\n\r\n{val}\r\n'.encode("utf-8"))
+
+            add_field("model", model)
+            add_field("prompt", prompt)
+            add_field("size", "1536x1024")
+            add_field("quality", quality)
+
+            for idx, png_bytes in encoded_refs:
+                chunks.append(f"--{boundary}\r\n".encode())
+                chunks.append(
+                    f'Content-Disposition: form-data; name="image[]"; filename="ref_{idx}.png"\r\n'
+                    f'Content-Type: image/png\r\n\r\n'.encode("utf-8")
+                )
+                chunks.append(png_bytes)
+                chunks.append(b"\r\n")
+
+            chunks.append(f"--{boundary}--\r\n".encode())
+            body_bytes = b"".join(chunks)
+
+            req = urllib.request.Request(
+                "https://api.openai.com/v1/images/edits",
+                data=body_bytes,
+                headers={
+                    "Authorization": f"Bearer {api_key}",
+                    "Content-Type": f"multipart/form-data; boundary={boundary}",
+                },
+                method="POST",
+            )
+            with urllib.request.urlopen(req, timeout=140) as resp:
+                data = json.loads(resp.read().decode("utf-8"))
+            b64 = (data.get("data") or [{}])[0].get("b64_json")
+            if b64:
+                log.info("OpenAI thumbnail rendered via %s", model)
+                return base64.b64decode(b64), model
+            last_err = f"{model} edits returned no image"
+        except urllib.error.HTTPError as e:
+            err_txt = e.read().decode("utf-8", errors="ignore")[:300]
+            last_err = f"{model} HTTP {e.code}: {err_txt}"
+            if e.code in (400, 404):
+                continue
+            raise RuntimeError(last_err)
+        except Exception as e:
+            last_err = f"{model}: {e}"
+            continue
+    raise RuntimeError(last_err)
 
 
-# ---------- Stage B & C: Render + Refine Jobs ----------
+# ---------- Stage B & C: 5-Component Render + Cross-Model Surgical Refinement ----------
+
+def _describe_pop_glow(pop_glow: str, pal: Dict[str, Any]) -> str:
+    m = {
+        "harmonized": f"subtle color-harmonized rim glow along hair, cheek, and blazer shoulders matching the {pal['name']} palette ({pal['accent']}) so lighting feels 100% unified with the background",
+        "cool_blue": "crisp cool cyan-blue studio rim glow (#38BDF8) cleanly separating dark blazer and hair from the dark backdrop",
+        "emerald_green": "crisp emerald-green rim glow (#22C55E) along blazer shoulders and cheek matching the green scene lighting",
+        "crimson_red": "dramatic subtle crimson rim glow (#EF4444) along shoulders and cheek harmonized with the warning palette",
+        "warm_gold": "warm editorial gold rim glow (#E3AD5B) separating dark blazer from deep studio shadows",
+        "studio_white": "clean soft white ambient studio spotlight directly behind head and shoulders for crisp separation",
+        "none": "clean front studio key light with pure dark studio backdrop behind shoulders (no colored rim glow)",
+    }
+    return m.get((pop_glow or "harmonized").lower(), m["harmonized"])
+
 
 def _build_render_prompt(
     overlay_line1: str,
@@ -2340,63 +2760,217 @@ def _build_render_prompt(
     has_rough_comp: bool,
     style_dna: Dict[str, Any],
     tweak_note: str = "",
+    components: Optional[Dict[str, Any]] = None,
+    title_brief: Optional[Dict[str, Any]] = None,
+    is_refinement: bool = False,
 ) -> str:
     pal = PALETTE_BY_ID.get(palette_id, BRAND_PALETTES[0])
-    lines_txt = " / ".join(x for x in (overlay_line1, overlay_line2) if x).strip()
+    comp = components if isinstance(components, dict) else {}
+    bg_c = comp.get("background") if isinstance(comp.get("background"), dict) else {}
+    hs_c = comp.get("headshot") if isinstance(comp.get("headshot"), dict) else {}
+    txt_c = comp.get("text") if isinstance(comp.get("text"), dict) else {}
+    foc_c = comp.get("focal_point") if isinstance(comp.get("focal_point"), dict) else {}
+    acc_c = comp.get("accessories") if isinstance(comp.get("accessories"), dict) else {}
+    brief = title_brief if isinstance(title_brief, dict) else {}
 
-    if face_mode == "no_face":
-        host_rule = (
-            "ZERO-FACE EDITORIAL RULE: Do NOT draw any person, face, host, or human silhouette anywhere in the frame! "
-            "Make the graphic proof, ticker wordmark, data visual, and crisp typography fill the composition with magazine-cover authority."
+    l1 = (txt_c.get("line1") or overlay_line1 or "").strip().upper()
+    l2 = (txt_c.get("line2") or overlay_line2 or "").strip().upper()
+    hl_mode = (txt_c.get("highlight_mode") or "red_box").strip().lower()
+    hl_word = (txt_c.get("highlight_word") or "").strip().upper()
+    if not hl_word:
+        l2_words = [w for w in l2.split() if w]
+        l1_words = [w for w in l1.split() if w]
+        hl_word = l2_words[-1] if l2_words else (l1_words[-1] if l1_words else "")
+
+    bg_mode = (bg_c.get("mode") or "dark_studio").strip().lower()
+    bg_desc = (bg_c.get("description") or "").strip()
+    face_pos = (hs_c.get("position") or "right").strip().lower()
+    hs_emotion = (hs_c.get("emotion") or "serious, calm, direct").strip()
+    pop_glow = (hs_c.get("pop_glow") or "harmonized").strip().lower()
+    focal_type = (foc_c.get("type") or "chart_dip").strip().lower()
+    focal_desc = (foc_c.get("description") or proof_idea or "").strip()
+    hide_branding = bool(foc_c.get("hide_branding")) or bool(brief.get("hide_ticker_branding"))
+
+    # SURGICAL REFINEMENT MODE (v2 -> v3 -> v4): Preserve parent image, change ONLY requested pieces!
+    if is_refinement:
+        edit_instructions = (tweak_note or "").strip() or "Apply the updated 5-component settings cleanly while preserving untouched areas."
+        lines_spec = "\n".join(
+            x for x in [
+                f'  - Line 1 (top): "{l1}"' if l1 else "",
+                f'  - Line 2 (bottom): "{l2}"' if l2 else "",
+                f'  - Highlight treatment: {hl_mode} on "{hl_word}"' if hl_word else "",
+            ] if x
+        )
+        return f"""SURGICAL THUMBNAIL REVISION (16:9 YouTube thumbnail, 1280x720).
+
+Start directly from the "Previous Version to Refine" reference image.
+KEEP the overall composition, Tevis's exact facial likeness & calm expression, lighting quality, and every UNTOUCHED element LOCKED.
+
+APPLY ONLY THESE SPECIFIC CHANGES:
+{edit_instructions}
+
+CURRENT TARGET COMPONENT SPEC (for reference on changed items — do NOT drift untouched items):
+- Exact Text (NEVER add slashes or extra words, uniform letter spacing, zero squished punctuation):
+{lines_spec or '  - Keep exact text from previous version'}
+- Background: {bg_mode} — {bg_desc or pal['name']}
+- Headshot Pop Glow: {_describe_pop_glow(pop_glow, pal)}
+- Main Focal Point ({focal_type}): {focal_desc or 'Preserve focal visual from previous version'}
+- Accessories: circle={bool(acc_c.get('circle'))}, arrow={bool(acc_c.get('arrow'))}, emoji="{acc_c.get('emoji') or ''}" ({acc_c.get('note') or 'slightly imperfect hand-drawn style if enabled'})
+{'- DO-NOT-SPOIL: Keep company name, ticker, and brand logos COMPLETELY HIDDEN!' if hide_branding else ''}
+
+HARD RULES:
+- Strictly ZERO film grain, ZERO haze, ZERO gibberish text, ZERO YouTube UI chrome.
+- Maintain strict color harmony between background lighting, rim glow, and highlight accent.
+- Keep bottom-right 280x120 corner clear of text."""
+
+    # FRESH v1 GENERATION MODE — Built cleanly around Tevis's 5 Components & Real Visual DNA
+    if face_mode == "no_face" or face_pos == "none":
+        host_block = (
+            "2. HEADSHOT: NONE (Zero-face editorial layout). Do NOT draw any person, face, or silhouette. "
+            "Let the massive focal visual and ultra-crisp typography command 100% of the frame."
         )
     elif face_mode == "clean_plate_lock":
-        host_rule = (
-            "CRITICAL HOST ZONE RULE: Leave the RIGHT ~42% of the frame COMPLETELY EMPTY of any person or face! "
-            "Continue the rich atmospheric dark studio background cleanly across the right side (with a subtle soft spotlight glow) "
-            "so Tevis's real untouched studio headshot PNG can be composited pixel-for-pixel on top locally. "
+        side_txt = "LEFT ~42%" if face_pos == "left" else ("CENTER ~36%" if face_pos == "center" else "RIGHT ~42%")
+        host_block = (
+            f"2. HEADSHOT ZONE (Clean-Plate Lock): Leave the {side_txt} of the frame COMPLETELY EMPTY of any person or face! "
+            "Continue the dark atmospheric background cleanly across that zone with a subtle studio spotlight so Tevis's untouched PNG portrait can be composited locally. "
             "Do NOT draw any face, head, or silhouette!"
         )
     else:
-        host_rule = (
-            "HOST LIKENESS RULE: Place the exact man from the Host Headshot reference image LARGE on the right side "
-            "(~90% frame height, eyes in upper third, dark shoulder naturally covering the bottom-right YouTube duration corner). "
-            "Preserve his exact face, hair, stubble, expression, and clothes. Bright clean front studio lighting, ZERO neon red halo."
+        pos_desc = (
+            "LARGE in the DEAD CENTER chest-up (head near top border, symmetrical composition flanking him left and right)"
+            if face_pos == "center"
+            else (
+                "LARGE on the LEFT ~42% of the frame (chest-up, top of hair nearly grazing the top border)"
+                if face_pos == "left"
+                else "LARGE on the RIGHT ~42% of the frame (chest-up, top of hair nearly grazing the top border, dark blazer naturally covering the bottom-right YouTube timestamp corner)"
+            )
+        )
+        host_block = (
+            f"2. HEADSHOT + POP GLOW (Full AI Studio Blend): Place the EXACT man from the 'Host Portrait' reference image {pos_desc}. "
+            f"Preserve his exact face, hair, stubble, dark navy blazer over black crew-neck tee, and a natural {hs_emotion} direct-to-camera expression "
+            "(STRICTLY NO exaggerated YouTube shock/O-face, NO creepy wide-eyed grin!). "
+            f"Lighting & Separation: Bright clean front studio key light on his face + {_describe_pop_glow(pop_glow, pal)}. NO thick white sticker outline."
         )
 
-    rough_rule = (
-        "ROUGH COMPOSITION LOCK: Match the exact spatial layout, element sizing, and left/right hierarchy of the "
-        "Rough Composition reference image — elevate it from a rough mockup into a $200 pro Photoshop YouTube thumbnail "
-        "with cinematic lighting, rich 3D shadows, sharp typography, and crisp depth."
-        if has_rough_comp
-        else f"ARCHETYPE LAYOUT: {archetype}."
+    # Component 3: Typography & Straight Upright Highlight Box (ZERO literal "/" slash!)
+    if hl_mode == "red_box":
+        box_rule = (
+            f'Highlight ONLY the single key word "{hl_word}" inside a STRAIGHT, UPRIGHT, clean solid crimson rectangle (#E62020) '
+            f'with crisp sharp corners and white uppercase letters inside — NOT slanted, NOT skewed, NOT rounded! '
+            f'All other headline words remain pure bold white with heavy dark drop shadow.'
+        )
+    elif hl_mode == "green_box":
+        box_rule = (
+            f'Highlight ONLY the single key word "{hl_word}" inside a STRAIGHT, UPRIGHT, clean solid emerald rectangle (#16A34A) '
+            f'with crisp sharp corners and white uppercase letters inside — NOT slanted, NOT skewed! '
+            f'All other headline words remain pure bold white with heavy dark drop shadow.'
+        )
+    elif hl_mode == "gold_box":
+        box_rule = (
+            f'Highlight ONLY the single key word "{hl_word}" inside a STRAIGHT, UPRIGHT, clean solid warm gold rectangle (#E3AD5B) '
+            f'with crisp dark letters inside — NOT slanted! All other headline words remain pure bold white.'
+        )
+    elif hl_mode == "two_tone":
+        box_rule = (
+            f'ZERO background box! Render "{hl_word}" in vivid harmonized accent color ({pal["accent_bright"] if pal["id"] == "bullish_emerald" else pal["accent"]}) '
+            f'and all other headline words in pure crisp white, with deep clean dark drop shadows.'
+        )
+    else:
+        box_rule = (
+            "ZERO background box! Render ALL headline words in massive, pure crisp white condensed uppercase with heavy dark drop shadow so the focal chart/image carries the color."
+        )
+
+    text_placement = (
+        "spanning bold behind/around the centered portrait with strong legibility"
+        if face_pos == "center"
+        else ("anchored MASSIVE in the LOWER-RIGHT" if face_pos == "left" else "anchored MASSIVE in the LOWER-LEFT (~38% height, filling edge-to-edge cleanly under the focal point)")
     )
 
-    tweak_block = f"\nSPECIFIC REVISION REQUEST (change ONLY what is requested, keep everything else locked):\n{tweak_note}\n" if tweak_note else ""
+    text_lines_spec = []
+    if l1:
+        text_lines_spec.append(f'   - Top Line: "{l1}"')
+    if l2:
+        text_lines_spec.append(f'   - Bottom Line: "{l2}"')
+    if stat_badge:
+        text_lines_spec.append(f'   - Optional Small Crisp Stat Tag: "{stat_badge}"')
+    if not text_lines_spec:
+        text_lines_spec.append('   - Top Line: "WATCH THIS"')
 
-    return f"""Create ONE ultra-crisp 16:9 YouTube finance thumbnail (1280x720).
+    # Component 1: Background
+    bg_rule = (
+        f"Darkened, moody, cinematic topic-relevant background ({bg_desc or 'subtle out-of-focus dark scene tied to the video'}) "
+        f"graded deeply into {pal['bg_deep']} so foreground elements pop with 40%+ near-black contrast."
+        if bg_mode == "topic_scene"
+        else f"Deep near-black/dark studio backdrop ({pal['bg_deep']} fading to subtle spotlit {pal['bg_center']} behind the focal zone) with faint crisp 6% editorial gridlines — zero clutter."
+    )
 
+    # Component 4: Main Focal Point
+    focal_zone = "UPPER-RIGHT" if face_pos == "left" else ("FLANKING LEFT & RIGHT" if face_pos == "center" else "UPPER-LEFT (~55% width x 55% height, sitting cleanly right above the bottom-left text — ZERO dead empty void!)")
+    focal_type_notes = {
+        "chart_cliff": "Sharp high-contrast red price line rising slightly then plunging vertically off a cliff on a faint dark grid (zero tiny axis numbers).",
+        "chart_dip": "Crisp glowing vector price line showing a clear turning point / support level / breakout on a clean faint dark grid (zero unreadable axis text).",
+        "document_quote": "Crisp white/dark testimony card, SEC filing snippet, or tilted calendar with bright yellow marker highlight on the key phrase.",
+        "mystery_object": "Dramatic glowing 3D unbranded object (e.g. dark silicon processor chip or sealed card) with a bold crisp white '?' centerpiece.",
+        "ceo_or_photo": "Cleanly integrated real photo/CEO cutout from the attached reference image, color-graded smoothly into the dark scene.",
+        "text_only": "No extra chart or card — let the monumental typography, portrait, and atmospheric background carry 100% of the visual impact.",
+    }
+    focal_block = (
+        f"4. MAIN FOCAL POINT ({focal_zone}): {focal_desc or focal_type_notes.get(focal_type, 'Clean high-contrast visual proof')}. "
+        f"Visual execution: {focal_type_notes.get(focal_type, '')}"
+    )
+    if hide_branding:
+        focal_block += " STRICT DO-NOT-SPOIL RULE: DO NOT draw any company name, stock ticker, or official brand logo anywhere on the thumbnail!"
+
+    # Component 5: Accessories
+    acc_parts = []
+    if acc_c.get("circle"):
+        acc_parts.append("one slightly imperfect hand-drawn white or red oval circle highlighting the exact focal turning point, cliff top, date, or subject")
+    if acc_c.get("arrow"):
+        acc_parts.append("one clean curved white (or red) hand-drawn arrow pointing straight to the circled focal point")
+    if acc_c.get("emoji"):
+        acc_parts.append(f"subtle crisp placement of the emoji {acc_c.get('emoji')} near the focal tension")
+    if acc_parts:
+        acc_block = f"5. ACCESSORIES: Include {' + '.join(acc_parts)}. {acc_c.get('note') or ''}".strip()
+    else:
+        acc_block = "5. ACCESSORIES: NONE (clean, uncluttered composition — do NOT add random arrows or circles)."
+
+    rough_rule = (
+        "LAYOUT REFERENCE: Follow the spatial placement of the Rough Composition reference image and elevate it into an ultra-crisp pro YouTube thumbnail.\n"
+        if has_rough_comp
+        else ""
+    )
+    extra_tweak = f"\nADDITIONAL DIRECTION:\n{tweak_note}\n" if tweak_note else ""
+    brief_ctx = (
+        f'\nVIDEO CONTEXT (for visual mood ONLY — do NOT write the video title on the thumbnail): Locked Title = "{brief.get("locked_title")}".'
+        if brief.get("locked_title")
+        else ""
+    )
+
+    return f"""Create ONE ultra-crisp 16:9 YouTube finance thumbnail (1280x720) in Tevis's modern high-contrast studio style.
 {rough_rule}
+THE 5 COMPONENTS (STRICT COLOR HARMONY — background hue, portrait rim glow, and accent color MUST belong to ONE cohesive color family: {pal['name']}):
 
-{host_rule}
+1. BACKGROUND: {bg_rule}
 
-TYPOGRAPHY & OVERLAY TEXT (render ONLY these exact words, spelled perfectly):
-- Main Headline: "{lines_txt or 'WATCH THIS'}"
-  - Line 1 ("{overlay_line1}"): Bold heavy uppercase white with deep 3D cast drop shadow.
-  - Line 2 ("{overlay_line2}"): Bold heavy uppercase inside a sharp-cornered slightly slanted high-contrast gradient verdict bar ({pal['verdict_box']} for warning/urgency or {pal['verdict_bull']} for bullish) with crisp 3D shadow.
-  - {f'Hero Stat / Pill: "{stat_badge}" rendered bold, glowing, and legible at phone size.' if stat_badge else 'No extra tiny numbers.'}
-- Style DNA Typography: {style_dna.get('typography', 'Ultra-bold wide geometric sans-serif, crisp 3D cast shadows, zero rounded web-app pills.')}
+{host_block}
 
-PALETTE, CRISPNESS & ATMOSPHERE (ANTI-GRAIN MODERN STUDIO STANDARD):
-- Palette: {pal['name']} ({pal['mood']}) — deep near-black base {pal['bg_deep']} (keep 37%-50% of frame near-black!), spotlit center {pal['bg_center']}, highlight accent {pal['accent']}.
-- ULTRA-CRISP ZERO-GRAIN RULE: Output MUST be razor-sharp, clean, modern digital editorial art (Photoshop / Figma vector crispness). STRICTLY ZERO film grain, ZERO noise speckles, ZERO foggy/muddy mid-tones, ZERO AI haze. Charts must have clean thin 6% gridlines, razor-sharp glowing data lines/bars, and crisp hand-drawn white/red circles & arrows.
-- BOX ONLY ONE KEY WORD: Keep the colored highlight box on Line 2 ONLY (never box every line). Color carries the verdict: bright green for bullish/buy, pure red for warning/sell.
-- Proof Object / Visual Focus: {proof_idea or composition_brief or 'Clean high-contrast financial visual focus matching the rough composition.'}
-- Additional Direction: {composition_brief}
-{tweak_block}
-HARD RULES:
-- Zero YouTube UI elements, zero borders, zero watermarks, zero gibberish text, zero axis clutter.
-- Keep bottom-right 280x120 corner completely free of text or key details (YouTube duration badge sits there).
-- Must pop unmistakably at 168px mobile feed width."""
+3. TEXT / HOOK (render ONLY these exact words — NEVER print a '/' slash, NEVER misspell, uniform letter spacing, ZERO squished '?' or punctuation):
+   Placement: {text_placement}.
+   Font: Massive ultra-bold upright condensed ALL CAPS sans-serif (Anton / Impact weight), crisp heavy dark drop shadow.
+{chr(10).join(text_lines_spec)}
+   Highlight Style: {box_rule}
+
+{focal_block}
+
+{acc_block}
+{brief_ctx}
+{f'EXTRA COMPOSITION DETAIL: {composition_brief}' if composition_brief else ''}
+{extra_tweak}
+HARD QUALITY STANDARDS:
+- Vector-crisp modern Photoshop/Figma polish: STRICTLY ZERO film grain, ZERO noise speckles, ZERO AI haze/fog, ZERO gibberish text.
+- Keep bottom-right 280x120 corner completely free of headline text or key numbers (YouTube duration badge sits there).
+- Unmistakable visual hierarchy and instant 0.3-second punch at 168px mobile feed width."""
 
 
 def _save_b64_data_url(data_url: str, out_path: Path) -> Optional[Path]:
@@ -2413,30 +2987,43 @@ def _save_b64_data_url(data_url: str, out_path: Path) -> Optional[Path]:
 
 
 def start_render_job(payload: Dict[str, Any]) -> Dict[str, Any]:
-    """Start async image generation (or refinement) on Gemini or OpenAI gpt-image-1."""
+    """Start async image generation (or surgical cross-model refinement) on Gemini Nano Banana 3 or OpenAI GPT Image 2.6."""
     ensure_seeded_assets()
     gen_id = f"tgen_{uuid.uuid4().hex[:10]}"
     project_id = (payload.get("project_id") or "").strip()
     parent_id = (payload.get("parent_id") or "").strip()
-    source_mode = (payload.get("source_mode") or "composer").strip()
-    engine = (payload.get("engine") or "gemini").strip()
-    face_mode = (payload.get("face_mode") or "clean_plate_lock").strip()
+    source_mode = (payload.get("source_mode") or "director").strip()
+    engine = (payload.get("engine") or "gemini").strip().lower()
+    openai_tier = (payload.get("openai_tier") or "flare").strip().lower()
+    face_mode = (payload.get("face_mode") or "full_ai").strip()
     palette_id = (payload.get("palette_id") or "royal_navy_gold").strip()
     archetype = (payload.get("archetype") or "face_stat").strip()
-    overlay_line1 = (payload.get("overlay_line1") or "").strip()
-    overlay_line2 = (payload.get("overlay_line2") or "").strip()
+    components = payload.get("components") if isinstance(payload.get("components"), dict) else {}
+    title_brief = payload.get("title_brief") if isinstance(payload.get("title_brief"), dict) else {}
+    style_anchor_id = (payload.get("style_anchor_id") or "").strip()
+
+    txt_c = components.get("text") if isinstance(components.get("text"), dict) else {}
+    hs_c = components.get("headshot") if isinstance(components.get("headshot"), dict) else {}
+    bg_c = components.get("background") if isinstance(components.get("background"), dict) else {}
+    foc_c = components.get("focal_point") if isinstance(components.get("focal_point"), dict) else {}
+
+    overlay_line1 = (payload.get("overlay_line1") or txt_c.get("line1") or "").strip()
+    overlay_line2 = (payload.get("overlay_line2") or txt_c.get("line2") or "").strip()
     stat_badge = (payload.get("stat_badge") or "").strip()
-    proof_idea = (payload.get("proof_idea") or "").strip()
+    proof_idea = (payload.get("proof_idea") or foc_c.get("description") or "").strip()
     composition_brief = (payload.get("composition_brief") or "").strip()
     tweak_note = (payload.get("tweak_note") or "").strip()
-    headshot_id = (payload.get("headshot_id") or "").strip()
+    headshot_id = (payload.get("headshot_id") or hs_c.get("headshot_id") or "").strip()
+    if bg_c.get("palette_id") in PALETTE_BY_ID:
+        palette_id = bg_c["palette_id"]
     headshot_placement = payload.get("headshot_placement") or {}
-    foreground_path_str = (payload.get("foreground_path") or "").strip()
-    logo_path_str = (payload.get("logo_path") or "").strip()
+    foreground_path_str = (payload.get("foreground_path") or foc_c.get("source_image_path") or "").strip()
+    hide_branding = bool(foc_c.get("hide_branding")) or bool(title_brief.get("hide_ticker_branding"))
+    logo_path_str = "" if hide_branding else (payload.get("logo_path") or "").strip()
     competitor_id = (payload.get("competitor_id") or "").strip()
     rough_comp_b64 = payload.get("rough_comp_b64") or ""
     extra_ref_b64 = payload.get("extra_ref_b64") or ""
-    extra_ref_label = (payload.get("extra_ref_label") or "User-Attached Reference Image (follow closely)").strip()
+    extra_ref_label = (payload.get("extra_ref_label") or "User-Attached Focal Reference Image (integrate cleanly)").strip()
 
     version = 1
     parent_row = None
@@ -2449,6 +3036,8 @@ def start_render_job(payload: Dict[str, Any]) -> Dict[str, Any]:
             headshot_id = headshot_id or parent_row.get("headshot_id") or ""
             palette_id = palette_id or parent_row.get("palette_id") or "royal_navy_gold"
             archetype = archetype or parent_row.get("archetype") or "face_stat"
+            if not components:
+                components = _safe_json(parent_row.get("components_json"), {})
             if not overlay_line1 and not overlay_line2:
                 parts = (parent_row.get("overlay_text") or "").split(" / ")
                 overlay_line1 = parts[0] if parts else ""
@@ -2475,15 +3064,18 @@ def start_render_job(payload: Dict[str, Any]) -> Dict[str, Any]:
         has_rough_comp=bool(rough_path),
         style_dna=style_dna,
         tweak_note=tweak_note,
+        components=components,
+        title_brief=title_brief,
+        is_refinement=bool(parent_row),
     )
 
     with with_db() as conn:
         conn.execute(
             "INSERT INTO thumb_generations (id, project_id, parent_id, version, source_mode, engine, face_mode, "
-            "prompt, tweak_note, overlay_text, archetype, palette_id, rough_comp_path, headshot_id, status) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'rendering')",
+            "prompt, tweak_note, overlay_text, archetype, palette_id, rough_comp_path, headshot_id, components_json, status) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'rendering')",
             (gen_id, project_id, parent_id, version, source_mode, engine, face_mode,
-             prompt, tweak_note, overlay_text, archetype, palette_id, str(rough_path or ""), headshot_id),
+             prompt, tweak_note, overlay_text, archetype, palette_id, str(rough_path or ""), headshot_id, json.dumps(components)),
         )
         conn.commit()
 
@@ -2499,13 +3091,21 @@ def start_render_job(payload: Dict[str, Any]) -> Dict[str, Any]:
                 )
                 if not hs_row:
                     hs_row = row_to_dict(conn.execute("SELECT * FROM thumb_assets WHERE kind='headshot' LIMIT 1").fetchone())
-                # Auto-pick the 2 most format-matched Golden Style crisp references first!
-                golden = rows_to_list(
-                    conn.execute(
-                        "SELECT * FROM thumb_library WHERE kind='mine' AND pinned=1 AND image_path != '' "
-                        "ORDER BY (CASE WHEN archetype = ? THEN 0 ELSE 1 END), ctr DESC, created_at ASC LIMIT 2",
-                        (archetype,),
-                    ).fetchall()
+
+                anchor_row = (
+                    row_to_dict(conn.execute("SELECT * FROM thumb_library WHERE id=?", (style_anchor_id,)).fetchone())
+                    if style_anchor_id else None
+                )
+                golden = (
+                    [anchor_row]
+                    if (anchor_row and anchor_row.get("image_path"))
+                    else rows_to_list(
+                        conn.execute(
+                            "SELECT * FROM thumb_library WHERE kind='mine' AND pinned=1 AND image_path != '' "
+                            "ORDER BY (CASE WHEN archetype = ? THEN 0 ELSE 1 END), ctr DESC, created_at ASC LIMIT 1",
+                            (archetype,),
+                        ).fetchall()
+                    )
                 )
                 comp_row = (
                     row_to_dict(conn.execute("SELECT * FROM thumb_library WHERE id=?", (competitor_id,)).fetchone())
@@ -2514,17 +3114,16 @@ def start_render_job(payload: Dict[str, Any]) -> Dict[str, Any]:
 
             hs_path = Path(hs_row["image_path"]) if hs_row and hs_row.get("image_path") else None
 
-            # Assemble multimodal references
+            # Assemble multimodal references cleanly
             refs: List[Tuple[str, Path]] = []
             if parent_row:
-                # For refinement, edit the previous clean plate (if clean_plate_lock) so face NEVER degrades!
                 prev_src = (
                     parent_row.get("clean_plate_path")
                     if (face_mode == "clean_plate_lock" and parent_row.get("clean_plate_path"))
                     else parent_row.get("image_path")
                 )
                 if prev_src and Path(prev_src).is_file():
-                    refs.append(("Previous Version to Refine (preserve untouched crisp areas)", Path(prev_src)))
+                    refs.append(("Previous Version to Refine (preserve untouched crisp areas & face)", Path(prev_src)))
             if rough_path and rough_path.is_file():
                 lbl = (
                     "Updated Manual Layout Sketch (rearrange/match this exact new spatial layout)"
@@ -2536,29 +3135,33 @@ def start_render_job(payload: Dict[str, Any]) -> Dict[str, Any]:
                 refs.append((extra_ref_label, extra_ref_path))
 
             if face_mode == "full_ai" and hs_path and hs_path.is_file():
-                refs.append(("Host Headshot (preserve exact likeness & clothes)", hs_path))
-            if logo_path_str and Path(logo_path_str).is_file():
-                refs.append(("Company Ticker Logo", Path(logo_path_str)))
+                refs.append(("Host Portrait (preserve Tevis's exact face, hair, stubble, blazer & calm expression)", hs_path))
             if foreground_path_str and Path(foreground_path_str).is_file():
-                refs.append(("Foreground Slide / Proof Ingredient", Path(foreground_path_str)))
-            for g in golden[:2]:
-                if g.get("image_path") and Path(g["image_path"]).is_file():
-                    ref_p = Path(g["image_path"])
-                    if face_mode in ("clean_plate_lock", "no_face"):
-                        ref_p = _make_faceless_style_ref(ref_p)
-                        refs.append((f"Typography & Dark Graphic Style Reference ONLY — DO NOT DRAW ANY PERSON ({g.get('title', '')})", ref_p))
-                    else:
-                        refs.append((f"Channel Crisp Golden Style Benchmark ({g.get('title', '')} — match crispness & dark contrast, zero grain)", ref_p))
-            if comp_row and comp_row.get("image_path") and Path(comp_row["image_path"]).is_file():
-                comp_p = Path(comp_row["image_path"])
-                if face_mode in ("clean_plate_lock", "no_face"):
-                    comp_p = _make_faceless_style_ref(comp_p)
-                refs.append(("Competitor Layout Inspiration (typography & graphic crispness only — NO PERSON)", comp_p))
+                refs.append(("Attached Focal Proof Image / Screenshot / Photo (integrate cleanly in upper-left)", Path(foreground_path_str)))
+            if logo_path_str and not hide_branding and Path(logo_path_str).is_file():
+                refs.append(("Official Company Logo (keep small & crisp)", Path(logo_path_str)))
 
-            # Fast local-only re-composite shortcut: user just swapped headshot/placement on an existing clean plate!
+            # Style anchor ONLY on fresh v1 (on surgical refinement, parent_row IS the anchor!)
+            if not parent_row:
+                for g in golden[:1]:
+                    if g and g.get("image_path") and Path(g["image_path"]).is_file():
+                        ref_p = Path(g["image_path"])
+                        if face_mode in ("clean_plate_lock", "no_face"):
+                            ref_p = _make_faceless_style_ref(ref_p)
+                            refs.append((f"Typography & Dark Contrast Style Anchor ONLY — DO NOT DRAW ANY PERSON ({g.get('title', '')})", ref_p))
+                        else:
+                            refs.append((f"Layout, Typography & Contrast Style Anchor ONLY — use Host Portrait for the person's face ({g.get('title', '')})", ref_p))
+                if comp_row and comp_row.get("image_path") and Path(comp_row["image_path"]).is_file():
+                    comp_p = Path(comp_row["image_path"])
+                    if face_mode in ("clean_plate_lock", "no_face"):
+                        comp_p = _make_faceless_style_ref(comp_p)
+                    refs.append(("Competitor Layout Inspiration (typography & graphic crispness only — NO PERSON)", comp_p))
+
+            model_used = ""
             if engine == "local_recomposite" and parent_row and parent_row.get("clean_plate_path") and Path(parent_row["clean_plate_path"]).exists():
                 clean_plate_out = Path(parent_row["clean_plate_path"])
                 final_out = GENERATIONS_DIR / f"{gen_id}.png"
+                model_used = "local_recomposite"
                 if hs_path and hs_path.exists():
                     composite_clean_plate_with_headshot(clean_plate_out, hs_path, final_out, headshot_placement, palette_id)
                 else:
@@ -2567,13 +3170,13 @@ def start_render_job(payload: Dict[str, Any]) -> Dict[str, Any]:
                 if engine == "openai":
                     api_key = keys.get("openai") or ""
                     if not api_key.startswith("sk-"):
-                        raise RuntimeError("No OpenAI API key set — add sk-... in Settings or use the 1-click ChatGPT Bridge button.")
-                    raw_bytes = _call_openai_gpt_image(prompt, refs, api_key)
+                        raise RuntimeError("No OpenAI API key set — add sk-... in Settings -> Linked LLMs, or use the 1-click ChatGPT Handoff button.")
+                    raw_bytes, model_used = _call_openai_gpt_image(prompt, refs, api_key, tier=openai_tier)
                 else:
                     api_key = keys.get("gemini") or ""
                     if not api_key:
                         raise RuntimeError("No Gemini API key configured in Settings -> Linked LLMs.")
-                    raw_bytes = _call_gemini_image_gen(prompt, refs, api_key)
+                    raw_bytes, model_used = _call_gemini_image_gen(prompt, refs, api_key)
 
                 if face_mode == "clean_plate_lock":
                     clean_plate_out = GENERATIONS_DIR / f"{gen_id}_clean_plate.png"
@@ -2590,8 +3193,8 @@ def start_render_job(payload: Dict[str, Any]) -> Dict[str, Any]:
 
             with with_db() as conn:
                 conn.execute(
-                    "UPDATE thumb_generations SET image_path=?, clean_plate_path=?, status='done', error_text='' WHERE id=?",
-                    (str(final_out), str(clean_plate_out or ""), gen_id),
+                    "UPDATE thumb_generations SET image_path=?, clean_plate_path=?, model_used=?, status='done', error_text='' WHERE id=?",
+                    (str(final_out), str(clean_plate_out or ""), model_used, gen_id),
                 )
                 conn.commit()
         except Exception as e:
@@ -2607,6 +3210,31 @@ def start_render_job(payload: Dict[str, Any]) -> Dict[str, Any]:
     return get_generation(gen_id)
 
 
+def start_dual_render_job(payload: Dict[str, Any]) -> Dict[str, Any]:
+    """Fire Gemini Nano Banana 3 AND OpenAI GPT Image 2.6 side-by-side from the exact same 5-component brief!"""
+    cfg = load_config()
+    keys = tlab._get_provider_keys(cfg)
+    req_engines = payload.get("engines")
+    if isinstance(req_engines, list) and req_engines:
+        engines = [str(e).strip().lower() for e in req_engines if str(e).strip().lower() in ("gemini", "openai")]
+    else:
+        engines = []
+        if keys.get("gemini"):
+            engines.append("gemini")
+        if (keys.get("openai") or "").startswith("sk-"):
+            engines.append("openai")
+        if not engines:
+            engines = ["gemini"]
+
+    gens = []
+    for eng in engines:
+        sub = dict(payload)
+        sub["engine"] = eng
+        sub["source_mode"] = payload.get("source_mode") or (f"dual_{eng}")
+        gens.append(start_render_job(sub))
+    return {"ok": True, "engines": engines, "generations": gens}
+
+
 def get_generation(gen_id: str) -> Dict[str, Any]:
     with with_db() as conn:
         row = row_to_dict(conn.execute("SELECT * FROM thumb_generations WHERE id=?", (gen_id,)).fetchone())
@@ -2615,6 +3243,7 @@ def get_generation(gen_id: str) -> Dict[str, Any]:
     if not row:
         return {"error": "Generation not found"}
     row["audit"] = _safe_json(row.get("audit_json"), {})
+    row["components"] = _safe_json(row.get("components_json"), {})
     return row
 
 
@@ -2690,6 +3319,9 @@ def stage_chatgpt_bridge(payload: Dict[str, Any], reveal: bool = True) -> Dict[s
         has_rough_comp=bool(payload.get("rough_comp_b64")),
         style_dna=get_style_dna(),
         tweak_note=(payload.get("tweak_note") or "").strip(),
+        components=payload.get("components") if isinstance(payload.get("components"), dict) else None,
+        title_brief=payload.get("title_brief") if isinstance(payload.get("title_brief"), dict) else None,
+        is_refinement=bool(payload.get("parent_id")),
     )
     (folder / "PROMPT.txt").write_text(prompt, encoding="utf-8")
 

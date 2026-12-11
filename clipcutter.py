@@ -7251,6 +7251,10 @@ def api_title_lab_pick_winner():
     title = (data.get("title") or "").strip()
     thumbnail_hook = (data.get("thumbnail_hook") or "").strip()
     mechanism = (data.get("mechanism") or "Title Lab Winner").strip()
+    archetype = (data.get("archetype") or mechanism).strip()
+    emotional_driver = (data.get("emotional_driver") or "").strip()
+    open_loop = (data.get("open_loop") or "").strip()
+    why_it_works = (data.get("why_it_works") or "").strip()
     project_id = (data.get("project_id") or "").strip()
     copy_clip = bool(data.get("copy", False))
 
@@ -7262,6 +7266,22 @@ def api_title_lab_pick_winner():
 
     with with_db() as conn:
         if race_id:
+            # Enrich missing brief fields from the saved title_races JSON if present
+            rrow = conn.execute("SELECT result_json FROM title_races WHERE id = ?", (race_id,)).fetchone()
+            if rrow and rrow["result_json"]:
+                try:
+                    rdata = json.loads(rrow["result_json"])
+                    for ln in (rdata.get("contenders") or []):
+                        for cand in (ln.get("titles") or []):
+                            if (cand.get("title") or "").strip().lower() == title.lower():
+                                thumbnail_hook = thumbnail_hook or (cand.get("thumbnail_hook") or "").strip()
+                                mechanism = mechanism or (cand.get("mechanism") or "").strip()
+                                why_it_works = why_it_works or (cand.get("why_it_works") or cand.get("why_tevis") or "").strip()
+                                emotional_driver = emotional_driver or (cand.get("emotional_driver") or "").strip()
+                                open_loop = open_loop or (cand.get("open_loop") or cand.get("curiosity_gap") or "").strip()
+                                break
+                except Exception:
+                    pass
             conn.execute(
                 "UPDATE title_races SET winner_contender = ?, winner_title = ?, winner_hook = ? WHERE id = ?",
                 (contender, title, thumbnail_hook, race_id),
@@ -7280,6 +7300,9 @@ def api_title_lab_pick_winner():
             existing_idx = next((i for i, t in enumerate(titles_list) if (t.get("title") or "").strip().lower() == title.lower()), -1)
             if existing_idx >= 0:
                 pkg["selected_title_idx"] = existing_idx
+                if thumbnail_hook:
+                    titles_list[existing_idx]["thumbnail_hook"] = thumbnail_hook
+                    pkg["titles"] = titles_list
             else:
                 new_entry = {
                     "title": title,
@@ -7290,6 +7313,27 @@ def api_title_lab_pick_winner():
                 titles_list.insert(0, new_entry)
                 pkg["titles"] = titles_list
                 pkg["selected_title_idx"] = 0
+
+            # Persist full Title Creative Brief for Thumbnail Studio hand-off!
+            pkg["title_locked"] = True
+            pkg["selected_title"] = title
+            pkg["selected_hook"] = thumbnail_hook
+            raw_brief = {
+                "locked_title": title,
+                "thumbnail_hook": thumbnail_hook,
+                "mechanism": mechanism,
+                "archetype": archetype,
+                "emotional_driver": emotional_driver,
+                "open_loop": open_loop,
+                "why_it_works": why_it_works,
+                "source": f"title_lab:{contender}",
+            }
+            pkg["title_brief"] = tstudio.derive_title_brief(
+                title=title,
+                ticker=proj.get("ticker") or "",
+                pkg={**pkg, "title_brief": raw_brief},
+                script_text=proj.get("script_text") or "",
+            )
             _producer_update(project_id, packaging_json=json.dumps(pkg), title=title)
             try:
                 pipe.update_checklist_item(project_id, "title", done=True, source="generated", label=title[:60], auto_advance=False)
@@ -7813,6 +7857,47 @@ def api_thumb_studio_delete_asset(asset_id):
     return jsonify(tstudio.delete_brand_asset(asset_id))
 
 
+@app.route("/api/thumb-studio/lock-title", methods=["POST"])
+def api_thumb_studio_lock_title():
+    """Lock a video title & persist its full Creative Brief onto the Producer card for Thumbnail Studio."""
+    data = request.json or {}
+    project_id = (data.get("project_id") or "").strip()
+    title = (data.get("title") or "").strip()
+    if not project_id or not title:
+        return jsonify({"error": "project_id and title are required"}), 400
+    proj = prod.get_project(project_id)
+    if not proj:
+        return jsonify({"error": "Project not found"}), 404
+    pkg = dict(proj.get("packaging") or {})
+    existing_brief = dict(pkg.get("title_brief") or {})
+    raw_brief = {
+        **existing_brief,
+        "locked_title": title,
+        "thumbnail_hook": (data.get("thumbnail_hook") if "thumbnail_hook" in data else existing_brief.get("thumbnail_hook", "")),
+        "archetype": (data.get("archetype") if "archetype" in data else existing_brief.get("archetype", "")),
+        "emotional_driver": (data.get("emotional_driver") if "emotional_driver" in data else existing_brief.get("emotional_driver", "")),
+        "open_loop": (data.get("open_loop") if "open_loop" in data else existing_brief.get("open_loop", "")),
+        "source": (data.get("source") or existing_brief.get("source") or "packaging_lock"),
+    }
+    if "hide_ticker_branding" in data:
+        raw_brief["hide_ticker_branding"] = bool(data.get("hide_ticker_branding"))
+    derived = tstudio.derive_title_brief(
+        title=title,
+        ticker=proj.get("ticker") or "",
+        pkg={**pkg, "title_brief": raw_brief},
+        script_text=proj.get("script_text") or "",
+    )
+    pkg["title_locked"] = True
+    pkg["selected_title"] = title
+    pkg["title_brief"] = derived
+    _producer_update(project_id, packaging_json=json.dumps(pkg), title=title)
+    try:
+        pipe.update_checklist_item(project_id, "title", done=True, source="manual", label=title[:60], auto_advance=False)
+    except Exception:
+        pass
+    return jsonify({"ok": True, "title_brief": derived, "project": prod.get_project(project_id)})
+
+
 @app.route("/api/thumb-studio/concept-race", methods=["POST"])
 def api_thumb_studio_concept_race():
     data = request.json or {}
@@ -7825,9 +7910,12 @@ def api_thumb_studio_concept_race():
         competitor_id=data.get("competitor_id", ""),
         contenders=data.get("contenders"),
         auto_render_top_picks=bool(data.get("auto_render_top_picks", True)),
-        face_mode=data.get("face_mode", "clean_plate_lock"),
+        face_mode=data.get("face_mode", "full_ai"),
         render_engine=data.get("render_engine", "gemini"),
         logo_path=data.get("logo_path", ""),
+        title_brief=data.get("title_brief"),
+        style_anchor_id=data.get("style_anchor_id", ""),
+        openai_tier=data.get("openai_tier", "flare"),
     )
     return jsonify(res)
 
@@ -7842,6 +7930,30 @@ def api_thumb_studio_get_race(race_id):
 def api_thumb_studio_render():
     data = request.json or {}
     res = tstudio.start_render_job(data)
+    return jsonify(res)
+
+
+@app.route("/api/thumb-studio/render-dual", methods=["POST"])
+def api_thumb_studio_render_dual():
+    data = request.json or {}
+    res = tstudio.start_dual_render_job(data)
+    return jsonify(res)
+
+
+@app.route("/api/thumb-studio/upload-focal", methods=["POST"])
+def api_thumb_studio_upload_focal():
+    """Upload a real screenshot/photo/quote image for Component 4 (Main Focal Point)."""
+    f = request.files.get("file")
+    if not f:
+        return jsonify({"error": "No image uploaded"}), 400
+    raw_bytes = f.read()
+    fname = f.filename or "focal.png"
+    res = tstudio.add_brand_asset(
+        kind="foreground",
+        image_bytes=raw_bytes,
+        filename=fname,
+        label=(request.form.get("label") or Path(fname).stem)[:64],
+    )
     return jsonify(res)
 
 

@@ -13,6 +13,7 @@ import {
   Kanban,
   LayoutGrid,
   Loader2,
+  Lock,
   MessageSquareText,
   Mic,
   Newspaper,
@@ -426,27 +427,31 @@ export function ProducerView({
     }
     setThumbRaceStarting(true)
     try {
-      // 1. Lock the title onto the card so Calendar, Packaging & Thumbnail Lab stay 100% synced
-      if (chosenTitle !== (current.title || '').trim()) {
-        const up = await api('PUT', `/api/pipeline/projects/${current.id}`, { title: chosenTitle })
-        if (up?.project) {
-          setCurrent(up.project)
-          setCardTitleDraft(up.project.title || chosenTitle)
-          setProjects((prev) => {
-            const next = prev.map((x) => (x.id === current.id ? { ...x, ...up.project } : x))
-            onProjectsChange?.(next)
-            return next
-          })
-        }
+      // 1. Lock the title & persist full Title Creative Brief onto the card so Calendar, Packaging & Thumbnail Lab stay 100% synced
+      const lockRes = await api('POST', '/api/thumb-studio/lock-title', {
+        project_id: current.id,
+        title: chosenTitle,
+        thumbnail_hook: activeHook || '',
+        source: 'packaging_lock',
+      })
+      if (lockRes?.project) {
+        setCurrent(lockRes.project)
+        setCardTitleDraft(lockRes.project.title || chosenTitle)
+        setProjects((prev) => {
+          const next = prev.map((x) => (x.id === current.id ? { ...x, ...lockRes.project } : x))
+          onProjectsChange?.(next)
+          return next
+        })
       }
-      // 2. Kick off Title-Locked 3-LLM Thumbnail Race in background while Tevis reviews 02 Description
+      // 2. Kick off Title-Locked 3-LLM Thumbnail Race in background (Full AI Studio Blend + Creative Brief) while Tevis reviews 02 Description
       const r = await api('POST', '/api/thumb-studio/concept-race', {
         project_id: current.id,
         ticker: current.ticker || '',
         title: chosenTitle,
         script_summary: current.script_text || current.pitch_text || '',
+        title_brief: lockRes?.title_brief || undefined,
         auto_render_top_picks: true,
-        face_mode: 'clean_plate_lock',
+        face_mode: 'full_ai',
         render_engine: 'gemini',
       })
       if (r?.error) {
@@ -2353,6 +2358,25 @@ export function ProducerView({
                   {/* TAB 3: THUMBNAIL + FINAL STAGE HANDOFF */}
                   {pkgTab === 'thumbnail' && (
                     <div className="space-y-4">
+                      {!(current.packaging?.title_locked || current.checklist?.title?.done || current.packaging?.title_brief?.locked_title) ? (
+                        <div className="rounded-[12px] border border-amber-500/40 bg-amber-500/[0.06] p-6 text-center space-y-3">
+                          <div className="inline-flex h-10 w-10 items-center justify-center rounded-full bg-amber-500/15 text-amber-400">
+                            <Lock className="h-5 w-5" />
+                          </div>
+                          <div className="space-y-1 max-w-md mx-auto">
+                            <h3 className="text-[14.5px] font-semibold text-[var(--ink)]">Lock Your Title First</h3>
+                            <p className="text-[12.5px] text-[var(--ink-secondary)]">
+                              The locked Title (plus its angle, open loop, and do-not-spoil brief) dictates the Thumbnail. Lock your Title in Step 01 first so Thumbnail Studio designs the exact complementary puzzle piece.
+                            </p>
+                          </div>
+                          <div className="flex items-center justify-center gap-2 pt-1">
+                            <Button variant="primary" size="sm" onClick={() => setPkgTab('title')}>
+                              Go to 01 Title &amp; Lock Brief
+                              <ArrowRight className="h-3.5 w-3.5" />
+                            </Button>
+                          </div>
+                        </div>
+                      ) : (
                       <div className="rounded-[12px] border border-[var(--border)] bg-[var(--surface)] p-5 space-y-3">
                         <div className="pb-2 border-b border-[var(--border)] flex items-start justify-between gap-3 flex-wrap">
                           <div>
@@ -2361,7 +2385,7 @@ export function ProducerView({
                               <h3 className="text-[14px] font-semibold text-[var(--ink)]">Thumbnail Lab &amp; CTR Review</h3>
                             </div>
                             <p className="text-[12px] text-[var(--ink-secondary)] mt-0.5">
-                              Paired live with your locked Title. Open Full Thumbnail Lab to generate concepts or drop a draft below for a 168px CTR audit.
+                              Paired live with your locked Title &amp; Creative Brief. Open Full Thumbnail Lab to cycle the 5 components and race Nano Banana 3 vs. OpenAI GPT Image 2.6.
                             </p>
                           </div>
                           {onOpenThumbnailLab && (
@@ -2372,6 +2396,23 @@ export function ProducerView({
                             </Button>
                           )}
                         </div>
+                        {current.packaging?.title_brief?.locked_title && (
+                          <div className="rounded-[8px] border border-emerald-500/25 bg-emerald-500/[0.04] px-3 py-2 text-[11.5px] flex items-center justify-between gap-3 flex-wrap">
+                            <div className="space-y-0.5">
+                              <div className="text-[var(--ink)] font-medium">
+                                Locked Brief: <span className="text-emerald-300">&ldquo;{current.packaging.title_brief.locked_title}&rdquo;</span>
+                              </div>
+                              <div className="text-[10.5px] text-[var(--ink-muted)]">
+                                {current.packaging.title_brief.emotional_driver}
+                                {current.packaging.title_brief.thumbnail_hook ? ` · Hook seed: ${current.packaging.title_brief.thumbnail_hook}` : ''}
+                                {current.packaging.title_brief.hide_ticker_branding ? ' · Mystery Mode (Hide Logo)' : ''}
+                              </div>
+                            </div>
+                            <Button variant="ghost" size="xs" onClick={() => setPkgTab('title')}>
+                              Change Title
+                            </Button>
+                          </div>
+                        )}
                         {thumbRace && (
                           <div className="rounded-[10px] border border-amber-400/35 bg-amber-500/[0.04] p-3.5 space-y-2.5">
                             <div className="flex items-center justify-between gap-2 flex-wrap">
@@ -2449,6 +2490,7 @@ export function ProducerView({
                           </Button>
                         </div>
                       </div>
+                      )}
 
                       {/* Explicit Manual Stage Transition Footer (Packaging -> Scheduled -> Distribute) */}
                       <div className="rounded-[12px] border border-teal-400/35 bg-teal-400/[0.06] p-4 flex items-center justify-between gap-4 flex-wrap">
