@@ -10408,6 +10408,9 @@ function pvMotionPollRender() {
 let pvExportMode = 'prevet_multitrack';
 let pvAutoOpenResolve = true;
 let pvExportMarkersEdl = false;
+let pvAutoPublishKit = localStorage.getItem('cc_exp_auto_pub') !== '0';
+let pvAutoMineShorts = localStorage.getItem('cc_exp_auto_shorts') !== '0';
+let pvAutoDraftXThread = localStorage.getItem('cc_exp_auto_xthread') !== '0';
 let pvLastResolveMsg = '';
 let pvColorFrameOffset = 0;
 
@@ -10604,18 +10607,33 @@ function pvRenderStep4Export() {
           <span style="font-family:var(--mono);color:#2DD4A8;font-weight:600;">${hasV2Track ? 'A4' : 'A3'}</span>
           <span style="color:var(--text-dim);">${esc(a3Summary)}</span>
         </div>
-        <div style="display:flex;gap:18px;flex-wrap:wrap;padding-top:8px;border-top:1px solid var(--border);color:var(--text-dim);font-size:11.5px;">
+        <div style="display:flex;gap:14px;flex-wrap:wrap;padding-top:8px;border-top:1px solid var(--border);color:var(--text-dim);font-size:11.5px;">
           <label style="display:inline-flex;align-items:center;gap:6px;cursor:pointer;">
             <input type="checkbox" ${pvAutoOpenResolve ? 'checked' : ''} onchange="pvAutoOpenResolve=this.checked;">
-            <span>Auto-open DaVinci Resolve on export (auto-imports on Studio)</span>
+            <span>Auto-open DaVinci Resolve</span>
           </label>
           <label style="display:inline-flex;align-items:center;gap:6px;cursor:pointer;" title="Optional: .fcpxml already includes timeline markers; only needed if you want Resolve Red/Yellow/Purple marker colors">
             <input type="checkbox" ${pvExportMarkersEdl ? 'checked' : ''} onchange="pvExportMarkersEdl=this.checked;">
-            <span>Also export color markers (.edl)</span>
+            <span>Color markers (.edl)</span>
           </label>
         </div>
-        <div style="font-size:11.5px;color:var(--text-dim);margin-top:8px;">
-          Exporting opens DaVinci Resolve, jumps to Producer Step 4 (Publish Kit), and starts generating titles &amp; description automatically.
+        <div style="display:flex;align-items:center;gap:14px;flex-wrap:wrap;padding:8px 10px;border-radius:8px;background:rgba(255,255,255,0.03);border:1px solid var(--border);font-size:11.5px;">
+          <span style="font-size:10.5px;font-weight:700;letter-spacing:0.05em;text-transform:uppercase;color:#F3CC7E;">Next Stage Auto-Prep:</span>
+          <label style="display:inline-flex;align-items:center;gap:6px;cursor:pointer;color:var(--text);">
+            <input type="checkbox" ${pvAutoPublishKit ? 'checked' : ''} onchange="pvAutoPublishKit=this.checked;try{localStorage.setItem('cc_exp_auto_pub',this.checked?'1':'0')}catch(e){}">
+            <span>Titles &amp; Description</span>
+          </label>
+          <label style="display:inline-flex;align-items:center;gap:6px;cursor:pointer;color:var(--text);" title="Reuses this Rough Cut's WhisperX transcript to mine & auto-render up to 2 vertical Shorts in the background">
+            <input type="checkbox" ${pvAutoMineShorts ? 'checked' : ''} onchange="pvAutoMineShorts=this.checked;try{localStorage.setItem('cc_exp_auto_shorts',this.checked?'1':'0')}catch(e){}">
+            <span>Mine 2 Shorts (bg)</span>
+          </label>
+          <label style="display:inline-flex;align-items:center;gap:6px;cursor:pointer;color:var(--text);" title="Drafts a companion X Thread with your best rendered motion slides attached in the background">
+            <input type="checkbox" ${pvAutoDraftXThread ? 'checked' : ''} onchange="pvAutoDraftXThread=this.checked;try{localStorage.setItem('cc_exp_auto_xthread',this.checked?'1':'0')}catch(e){}">
+            <span>Draft X Thread (bg)</span>
+          </label>
+        </div>
+        <div style="font-size:11.5px;color:var(--text-dim);">
+          Exporting opens DaVinci Resolve and advances directly to <strong>4. Packaging</strong> (01 Title &rarr; 02 Description &rarr; 03 Thumbnail) while your checked tasks run in the background for <strong>5. Distribute</strong>.
         </div>
       </div>
 
@@ -10643,7 +10661,7 @@ function pvRenderStep4Export() {
     </div>`;
 }
 
-function rcHandoffToProducerPublish(projectId, publishKitStarted, resolveMsg) {
+function rcHandoffToProducerPublish(projectId, publishKitStarted, resolveMsg, extra = {}) {
   if (!projectId) return;
   if (window.parent && window.parent !== window) {
     window.parent.postMessage({
@@ -10651,6 +10669,8 @@ function rcHandoffToProducerPublish(projectId, publishKitStarted, resolveMsg) {
       action: 'openProducerPublish',
       projectId,
       publishKitStarted: !!publishKitStarted,
+      shortsStarted: !!extra.shortsStarted,
+      xThreadStarted: !!extra.xThreadStarted,
       resolveMsg: resolveMsg || '',
     }, '*');
   } else if (typeof switchView === 'function' && typeof prodOpenProject === 'function') {
@@ -10668,7 +10688,7 @@ async function pvExportPrevet() {
     btn.disabled = true;
     btn.textContent = activeLook !== 'raw'
       ? `Rendering ${activeLook === 'look1' ? 'Look 1' : 'Look 2'} Color Grade & Exporting…`
-      : 'Exporting & Starting Publish Kit…';
+      : 'Exporting & Advancing to Packaging…';
   }
   try {
     let d = await api('POST', `/api/roughcut/jobs/${rcCurrentJobId}/export`, {
@@ -10676,7 +10696,9 @@ async function pvExportPrevet() {
       color_look: activeLook,
       auto_open_resolve: pvAutoOpenResolve,
       include_markers_edl: pvExportMarkersEdl,
-      auto_publish_kit: true,
+      auto_publish_kit: pvAutoPublishKit,
+      auto_mine_shorts: pvAutoMineShorts,
+      auto_draft_x_thread: pvAutoDraftXThread,
       async: true,
     });
     if (d.error) { toast(d.error); return; }
@@ -10707,7 +10729,10 @@ async function pvExportPrevet() {
     pvRenderStage();
     toast(pvLastResolveMsg);
     if (d.producer_project_id) {
-      rcHandoffToProducerPublish(d.producer_project_id, !!d.publish_kit_started, pvLastResolveMsg);
+      rcHandoffToProducerPublish(d.producer_project_id, !!d.publish_kit_started, pvLastResolveMsg, {
+        shortsStarted: !!d.shorts_mining_started,
+        xThreadStarted: !!d.x_thread_started,
+      });
     }
   } catch(e) {
     toast(`Export failed: ${(e && e.message) ? e.message : 'network error'}`);

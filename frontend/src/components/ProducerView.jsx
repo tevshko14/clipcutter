@@ -13,12 +13,14 @@ import {
   Kanban,
   LayoutGrid,
   Loader2,
+  MessageSquareText,
   Mic,
   Newspaper,
   Plus,
   RefreshCw,
   RotateCcw,
   Scissors,
+  Smartphone,
   Sparkles,
   Trash2,
   Undo2,
@@ -69,6 +71,8 @@ export function ProducerView({
   onOpenRoughcutStudio,
   onOpenTitleLab,
   onOpenThumbnailLab,
+  onOpenShortsStudio,
+  onOpenXThreads,
   onOpenTierSettings,
   onProjectsChange,
   externalDropEvent,
@@ -126,6 +130,18 @@ export function ProducerView({
   const [hashtags, setHashtags] = useState('')
   const [sponsors, setSponsors] = useState({ fiscal: true, kalshi: true, custom: '' })
   const [fullDescPreview, setFullDescPreview] = useState('')
+  const [thumbRace, setThumbRace] = useState(null)
+  const [thumbRaceStarting, setThumbRaceStarting] = useState(false)
+
+  // Step 5 Distribute (2 focused sub-tabs: 'shorts' | 'xthread' — zero bloat in Packaging!)
+  const [distTab, setDistTab] = useState('shorts')
+  const [distShorts, setDistShorts] = useState([])
+  const [distShortsLoading, setDistShortsLoading] = useState(false)
+  const [distShortsMining, setDistShortsMining] = useState(false)
+  const [distShortsTaskId, setDistShortsTaskId] = useState('')
+  const [distXItem, setDistXItem] = useState(null)
+  const [distXLoading, setDistXLoading] = useState(false)
+  const [distXDrafting, setDistXDrafting] = useState(false)
 
   const loadList = useCallback(async (syncDisk = false) => {
     const d = await api('GET', `/api/producer/projects${syncDisk ? '?sync=1' : ''}`)
@@ -189,6 +205,12 @@ export function ProducerView({
       setSponsors({ fiscal: true, kalshi: true, custom: '', ...(p.sponsors || {}) })
       setSelTitleIdx(typeof p.packaging?.selected_title_idx === 'number' ? p.packaging.selected_title_idx : 0)
       setPkgTab('title')
+      setThumbRace(null)
+      setDistTab('shorts')
+      setDistShorts([])
+      setDistXItem(null)
+      setDistShortsTaskId('')
+      setDistShortsMining(false)
       setDescIntro(p.packaging?.desc_intro || '')
       setHashtags(p.packaging?.hashtags || '')
       const ruleMap = {}
@@ -315,6 +337,178 @@ export function ProducerView({
     })()
     return () => { alive = false }
   }, [current?.id, step, descIntro, hashtags, sponsors])
+
+  // Load & poll Distribute stage assets (Shorts + X Thread scoped strictly to this card)
+  const loadDistributeData = useCallback(async (proj) => {
+    if (!proj?.id) return
+    setDistShortsLoading(true)
+    setDistXLoading(true)
+    try {
+      const [shRes, xRes] = await Promise.all([
+        api('GET', '/api/shorts/jobs?limit=60'),
+        api('GET', `/api/x-threads/projects/${proj.id}`),
+      ])
+      if (shRes?.jobs) {
+        const matched = shRes.jobs.filter((j) =>
+          (j.project_id && j.project_id === proj.id) ||
+          (proj.roughcut_job_id && j.source_id && j.source_id === proj.roughcut_job_id)
+        )
+        setDistShorts(matched)
+      }
+      if (xRes?.item) setDistXItem(xRes.item)
+      else setDistXItem(null)
+    } catch {}
+    finally {
+      setDistShortsLoading(false)
+      setDistXLoading(false)
+    }
+  }, [])
+
+  useEffect(() => {
+    if (step === 5 && current?.id) {
+      loadDistributeData(current)
+    }
+  }, [step, current?.id, loadDistributeData])
+
+  // Poll Distribute stage while Shorts mining/rendering or X Thread synthesizing
+  useEffect(() => {
+    if (step !== 5 || !current?.id) return
+    const anyShortBusy = distShortsMining || distShorts.some((s) => s.status === 'rendering' || s.status === 'mining')
+    const xBusy = distXDrafting || distXItem?.status === 'running'
+    if (!anyShortBusy && !xBusy) return
+    const t = setInterval(async () => {
+      if (distShortsTaskId) {
+        const tk = await api('GET', `/api/shorts/mine-tasks/${distShortsTaskId}`)
+        if (tk?.status === 'done' || tk?.status === 'error') {
+          setDistShortsMining(false)
+          setDistShortsTaskId('')
+        }
+      }
+      const [shRes, xRes] = await Promise.all([
+        api('GET', '/api/shorts/jobs?limit=60'),
+        api('GET', `/api/x-threads/projects/${current.id}`),
+      ])
+      if (shRes?.jobs) {
+        setDistShorts(shRes.jobs.filter((j) =>
+          (j.project_id && j.project_id === current.id) ||
+          (current.roughcut_job_id && j.source_id && j.source_id === current.roughcut_job_id)
+        ))
+      }
+      if (xRes?.item) {
+        setDistXItem(xRes.item)
+        if (xRes.item.status !== 'running') setDistXDrafting(false)
+      }
+    }, 2800)
+    return () => clearInterval(t)
+  }, [step, current?.id, current?.roughcut_job_id, distShorts, distShortsMining, distShortsTaskId, distXItem?.status, distXDrafting])
+
+  // Poll active Thumbnail Concept Race started from Packaging Step 01 -> 02 -> 03
+  useEffect(() => {
+    if (!thumbRace?.id) return
+    const provs = Object.values(thumbRace.providers || {})
+    const anyBusy =
+      thumbRace.status === 'running' ||
+      provs.some((p) => p?.status === 'running' || p?.gen?.status === 'rendering')
+    if (!anyBusy) return
+    const t = setInterval(async () => {
+      const d = await api('GET', `/api/thumb-studio/concept-races/${thumbRace.id}`)
+      if (d?.id) setThumbRace(d)
+    }, 2500)
+    return () => clearInterval(t)
+  }, [thumbRace])
+
+  async function handleLockTitleAndStartThumbnails(titleText) {
+    if (!current) return
+    const chosenTitle = (titleText || current.title || '').trim()
+    if (!chosenTitle) {
+      toast.error('Pick or enter a video title first')
+      return
+    }
+    setThumbRaceStarting(true)
+    try {
+      // 1. Lock the title onto the card so Calendar, Packaging & Thumbnail Lab stay 100% synced
+      if (chosenTitle !== (current.title || '').trim()) {
+        const up = await api('PUT', `/api/pipeline/projects/${current.id}`, { title: chosenTitle })
+        if (up?.project) {
+          setCurrent(up.project)
+          setCardTitleDraft(up.project.title || chosenTitle)
+          setProjects((prev) => {
+            const next = prev.map((x) => (x.id === current.id ? { ...x, ...up.project } : x))
+            onProjectsChange?.(next)
+            return next
+          })
+        }
+      }
+      // 2. Kick off Title-Locked 3-LLM Thumbnail Race in background while Tevis reviews 02 Description
+      const r = await api('POST', '/api/thumb-studio/concept-race', {
+        project_id: current.id,
+        ticker: current.ticker || '',
+        title: chosenTitle,
+        script_summary: current.script_text || current.pitch_text || '',
+        auto_render_top_picks: true,
+        face_mode: 'clean_plate_lock',
+        render_engine: 'gemini',
+      })
+      if (r?.error) {
+        toast.error(r.error)
+      } else if (r?.id) {
+        setThumbRace(r)
+        toast.success('Title locked · 3-LLM Thumbnail Race running in background while you finish Description!')
+      }
+      setPkgTab('description')
+    } finally {
+      setThumbRaceStarting(false)
+    }
+  }
+
+  async function handleMineDistributeShorts() {
+    if (!current?.roughcut_job_id) {
+      toast.error('Link or finish a Rough Cut first to mine Shorts from this video')
+      return
+    }
+    setDistShortsMining(true)
+    try {
+      const d = await api('POST', `/api/shorts/mine/roughcut/${current.roughcut_job_id}`, {
+        count: 2,
+        use_llm: true,
+        async: true,
+      })
+      if (d?.error) {
+        toast.error(d.error)
+        setDistShortsMining(false)
+        return
+      }
+      if (d?.task_id) setDistShortsTaskId(d.task_id)
+      toast.success('Mining 2 vertical Shorts from your clean cut transcript…')
+    } catch {
+      setDistShortsMining(false)
+    }
+  }
+
+  async function handleToggleShortPosted(shortJob, field) {
+    const nextVal = shortJob[field] ? 0 : 1
+    const d = await api('PUT', `/api/shorts/jobs/${shortJob.id}`, { [field]: nextVal })
+    if (d?.job) {
+      setDistShorts((prev) => prev.map((s) => (s.id === shortJob.id ? d.job : s)))
+    }
+  }
+
+  async function handleDraftDistributeXThread() {
+    if (!current?.id) return
+    setDistXDrafting(true)
+    try {
+      const d = await api('POST', `/api/x-threads/projects/${current.id}/synthesize`, {})
+      if (d?.error) {
+        toast.error(d.error)
+        setDistXDrafting(false)
+        return
+      }
+      if (d?.item) setDistXItem(d.item)
+      toast.success('Drafting X Thread with your rendered slides…')
+    } catch {
+      setDistXDrafting(false)
+    }
+  }
 
   // Handle native Finder drops routed from App shell
   useEffect(() => {
@@ -1163,13 +1357,14 @@ export function ProducerView({
                     [2, '2. Script & Slides'],
                     [3, '3. Cut'],
                     [4, '4. Packaging'],
+                    [5, '5. Distribute'],
                   ].map(([n, lbl]) => (
                     <button
                       key={n}
                       type="button"
                       onClick={() => setStep(n)}
                       className={cn(
-                        'px-2.5 py-1 rounded-[5px] text-[12px] cursor-pointer transition-colors whitespace-nowrap',
+                        'px-2 py-1 rounded-[5px] text-[11.5px] cursor-pointer transition-colors whitespace-nowrap',
                         step === n
                           ? 'bg-[var(--surface)] text-[var(--ink)] font-medium shadow-xs'
                           : 'text-[var(--ink-secondary)] hover:text-[var(--ink)]'
@@ -1909,7 +2104,7 @@ export function ProducerView({
                     <div className="min-w-0">
                       <div className="flex items-center gap-2 flex-wrap">
                         <span className="h-2 w-2 rounded-full bg-rose-500 shrink-0" />
-                        <h2 className="text-[14px] font-semibold text-[var(--ink)]">5. Packaging Studio</h2>
+                        <h2 className="text-[14px] font-semibold text-[var(--ink)]">4. Packaging Studio</h2>
                         <span className="font-mono-ui text-[10.5px] px-1.5 py-0.5 rounded bg-[var(--surface)] border border-[var(--border)] text-[var(--ink-secondary)]">
                           {current.ticker || 'VIDEO'}
                         </span>
@@ -2028,11 +2223,25 @@ export function ProducerView({
                           setProjects((prev) => prev.map((x) => (x.id === nextProj.id ? { ...x, ...nextProj } : x)))
                         }}
                       />
-                      <div className="flex items-center justify-end pt-3 border-t border-[var(--border)]">
-                        <Button variant="primary" size="sm" onClick={() => setPkgTab('description')}>
-                          Next: Description
-                          <ArrowRight className="h-3.5 w-3.5" />
-                        </Button>
+                      <div className="flex items-center justify-between gap-2 pt-3 border-t border-[var(--border)] flex-wrap">
+                        <span className="text-[11.5px] text-[var(--ink-muted)]">
+                          Locking your title starts the 3-LLM Thumbnail Race in the background while you review Description.
+                        </span>
+                        <div className="flex items-center gap-2">
+                          <Button variant="ghost" size="sm" onClick={() => setPkgTab('description')}>
+                            Skip to Description
+                          </Button>
+                          <Button
+                            variant="primary"
+                            size="sm"
+                            disabled={thumbRaceStarting}
+                            onClick={() => handleLockTitleAndStartThumbnails(activeTitle || current.title)}
+                          >
+                            {thumbRaceStarting ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Sparkles className="h-3.5 w-3.5" />}
+                            Lock Title &amp; Start Thumbnails
+                            <ArrowRight className="h-3.5 w-3.5" />
+                          </Button>
+                        </div>
                       </div>
                     </div>
                   )}
@@ -2111,7 +2320,23 @@ export function ProducerView({
                         <Button variant="ghost" size="sm" onClick={() => setPkgTab('title')}>
                           ← Back to Title
                         </Button>
-                        <div className="flex items-center gap-2">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          {thumbRace && (() => {
+                            const provs = Object.values(thumbRace.providers || {})
+                            const doneCnt = provs.filter((p) => p?.gen?.status === 'done').length
+                            const busy = thumbRace.status === 'running' || provs.some((p) => p?.status === 'running' || p?.gen?.status === 'rendering')
+                            return (
+                              <span className={cn(
+                                'inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-medium border',
+                                busy
+                                  ? 'border-amber-400/40 bg-amber-500/10 text-amber-300'
+                                  : 'border-emerald-500/40 bg-emerald-500/10 text-emerald-300'
+                              )}>
+                                {busy ? <Loader2 className="h-3 w-3 animate-spin" /> : <Check className="h-3 w-3" />}
+                                {busy ? `Thumbnails rendering (${doneCnt}/3)…` : `${doneCnt} Thumbnails ready`}
+                              </span>
+                            )
+                          })()}
                           <Button variant="secondary" size="sm" onClick={() => handleSavePackaging('')}>
                             <Copy className="h-3.5 w-3.5" />
                             Copy Description &amp; Save
@@ -2147,6 +2372,67 @@ export function ProducerView({
                             </Button>
                           )}
                         </div>
+                        {thumbRace && (
+                          <div className="rounded-[10px] border border-amber-400/35 bg-amber-500/[0.04] p-3.5 space-y-2.5">
+                            <div className="flex items-center justify-between gap-2 flex-wrap">
+                              <div className="flex items-center gap-2">
+                                <Sparkles className="h-3.5 w-3.5 text-amber-400" />
+                                <span className="text-[12.5px] font-semibold text-[var(--ink)]">
+                                  Title-Locked Concept Race (#1 Picks)
+                                </span>
+                                <span className="text-[11px] text-[var(--ink-muted)] truncate max-w-[320px]">
+                                  &ldquo;{thumbRace.title || activeTitle}&rdquo;
+                                </span>
+                              </div>
+                              {onOpenThumbnailLab && (
+                                <Button variant="ghost" size="xs" onClick={() => onOpenThumbnailLab(current.id)}>
+                                  Refine in Full Thumbnail Lab →
+                                </Button>
+                              )}
+                            </div>
+                            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                              {['claude', 'gemini', 'openai'].map((cid) => {
+                                const ps = thumbRace.providers?.[cid] || {}
+                                const gen = ps.gen || null
+                                const cname = cid === 'claude' ? 'Claude' : cid === 'gemini' ? 'Gemini' : 'ChatGPT'
+                                const topConcept = thumbRace.concepts?.[cid]?.concepts?.[0]
+                                return (
+                                  <div key={cid} className="rounded-[8px] border border-[var(--border)] bg-[var(--bg)] p-2 space-y-1.5">
+                                    <div className="flex items-center justify-between text-[11px]">
+                                      <span className="font-semibold text-[var(--ink)]">{cname}</span>
+                                      <span className="font-mono-ui text-[10px] text-[var(--ink-muted)]">
+                                        {gen?.status === 'done' ? 'Ready ✓' : (ps.status === 'running' || gen?.status === 'rendering') ? 'Rendering…' : (ps.status || 'idle')}
+                                      </span>
+                                    </div>
+                                    <div className="aspect-video rounded-[6px] overflow-hidden border border-[var(--border)] bg-black/50 flex items-center justify-center">
+                                      {gen?.status === 'done' && gen?.image_path ? (
+                                        <img
+                                          src={`/api/thumb-studio/file?path=${encodeURIComponent(gen.image_path)}`}
+                                          alt={gen.overlay_text || cname}
+                                          className="w-full h-full object-cover"
+                                        />
+                                      ) : gen?.status === 'error' || ps.status === 'error' ? (
+                                        <span className="text-[10.5px] text-rose-400 px-2 text-center">
+                                          {gen?.error_text || ps.error || 'Render failed'}
+                                        </span>
+                                      ) : (
+                                        <div className="flex items-center gap-1.5 text-[11px] text-[var(--ink-muted)]">
+                                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                                          {ps.status === 'running' ? 'Designing…' : 'Rendering…'}
+                                        </div>
+                                      )}
+                                    </div>
+                                    {topConcept && (
+                                      <div className="text-[10.5px] text-[var(--ink-secondary)] truncate">
+                                        <strong className="text-[var(--ink)]">{topConcept.overlay_line1} {topConcept.overlay_line2}</strong>
+                                      </div>
+                                    )}
+                                  </div>
+                                )
+                              })}
+                            </div>
+                          </div>
+                        )}
                         <ThumbnailLab
                           key={current.id}
                           project={current}
@@ -2164,12 +2450,12 @@ export function ProducerView({
                         </div>
                       </div>
 
-                      {/* Explicit Manual Stage Transition Footer (Packaging -> Scheduled -> Published) */}
+                      {/* Explicit Manual Stage Transition Footer (Packaging -> Scheduled -> Distribute) */}
                       <div className="rounded-[12px] border border-teal-400/35 bg-teal-400/[0.06] p-4 flex items-center justify-between gap-4 flex-wrap">
                         <div className="min-w-0">
-                          <div className="text-[13.5px] font-semibold text-[var(--ink)]">Ready to Schedule on YouTube?</div>
+                          <div className="text-[13.5px] font-semibold text-[var(--ink)]">YouTube Package Ready?</div>
                           <div className="text-[12px] text-[var(--ink-secondary)] mt-0.5">
-                            Packaging stays in <strong>5. Packaging</strong> until you manually click below to advance to <strong>6. Scheduled</strong> (or <strong>7. Published</strong>).
+                            Schedule your YouTube upload, or continue directly to <strong>5. Distribute</strong> for your Shorts &amp; X Thread.
                           </div>
                         </div>
                         <div className="flex items-center gap-2 min-w-0 flex-wrap">
@@ -2178,16 +2464,360 @@ export function ProducerView({
                           </Button>
                           <Button variant="primary" size="sm" onClick={() => handleSavePackaging('scheduled')}>
                             <CalendarCheck className="h-3.5 w-3.5" />
-                            Continue → Mark Scheduled
+                            Mark Scheduled
+                          </Button>
+                          <Button variant="secondary" size="sm" onClick={() => setStep(5)}>
+                            Next: 5. Distribute
                             <ArrowRight className="h-3.5 w-3.5" />
                           </Button>
                           {current.stage !== 'published' && (
                             <Button variant="ghost" size="sm" onClick={() => handleSavePackaging('published')}>
                               <Check className="h-3.5 w-3.5" />
-                              Mark Live (Published)
+                              Mark Published
                             </Button>
                           )}
                         </div>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* ═══ STEP 5: DISTRIBUTE — 2 FOCUSED SUB-TABS (01 SHORTS · 02 X THREAD) ═══ */}
+              {step === 5 && (
+                <div className="max-w-[1040px] mx-auto px-5 py-5 space-y-4">
+                  {/* Compact Distribute Stage Header */}
+                  <div className="flex items-center justify-between gap-3 rounded-[12px] border border-indigo-400/35 bg-indigo-500/[0.05] px-4 py-3 flex-wrap">
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className="h-2 w-2 rounded-full bg-indigo-400 shrink-0" />
+                        <h2 className="text-[14px] font-semibold text-[var(--ink)]">5. Distribute · Shorts &amp; X Thread</h2>
+                        <span className="font-mono-ui text-[10.5px] px-1.5 py-0.5 rounded bg-[var(--surface)] border border-[var(--border)] text-[var(--ink-secondary)]">
+                          {current.ticker || 'VIDEO'}
+                        </span>
+                      </div>
+                      <p className="mt-0.5 text-[11.5px] text-[var(--ink-muted)]">
+                        Repurpose this finished video into vertical Shorts (YT / IG / TikTok) and a launch X Thread with your rendered slides — kept cleanly separate from Packaging.
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <Button variant="ghost" size="xs" onClick={() => setStep(4)}>
+                        ← Back to Packaging
+                      </Button>
+                      <Button variant="secondary" size="xs" onClick={() => loadDistributeData(current)}>
+                        <RefreshCw className="h-3 w-3" /> Refresh
+                      </Button>
+                    </div>
+                  </div>
+
+                  {/* 2 Clean Distribute Sub-Tabs: 01 Shorts · 02 X Thread */}
+                  <div className="grid grid-cols-2 gap-2 rounded-[11px] border border-[var(--border)] bg-[var(--surface-subtle)] p-1.5">
+                    {[
+                      {
+                        id: 'shorts',
+                        num: '01',
+                        label: 'Vertical Shorts',
+                        done: distShorts.some((s) => s.status === 'ready'),
+                        hint: distShortsMining
+                          ? 'Mining Shorts from cut…'
+                          : distShorts.length
+                            ? `${distShorts.length} Short${distShorts.length > 1 ? 's' : ''} ready`
+                            : 'Mine 2 Shorts from clean cut',
+                      },
+                      {
+                        id: 'xthread',
+                        num: '02',
+                        label: 'X Launch Thread',
+                        done: distXItem?.status === 'ready' && (distXItem?.strategy?.posts || []).length > 0,
+                        hint: (distXDrafting || distXItem?.status === 'running')
+                          ? 'Drafting thread…'
+                          : distXItem?.status === 'ready'
+                            ? `${(distXItem?.strategy?.posts || []).length} posts drafted`
+                            : 'Draft launch thread + slides',
+                      },
+                    ].map((t) => {
+                      const active = distTab === t.id
+                      return (
+                        <button
+                          key={t.id}
+                          type="button"
+                          onClick={() => setDistTab(t.id)}
+                          className={cn(
+                            'flex items-center justify-between gap-2 rounded-[8px] px-3.5 py-2.5 text-left transition-all cursor-pointer border',
+                            active
+                              ? 'bg-[var(--surface)] border-indigo-400/50 shadow-2xs'
+                              : 'border-transparent hover:bg-[var(--surface-hover)]'
+                          )}
+                        >
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            <span
+                              className={cn(
+                                'font-mono-ui text-[10.5px] font-bold px-1.5 py-0.5 rounded shrink-0',
+                                active
+                                  ? 'bg-indigo-500/20 text-indigo-300'
+                                  : t.done
+                                    ? 'bg-emerald-500/15 text-emerald-400'
+                                    : 'bg-[var(--surface)] text-[var(--ink-muted)]'
+                              )}
+                            >
+                              {t.num}
+                            </span>
+                            <div className="min-w-0">
+                              <div className={cn('text-[13px] font-semibold truncate', active ? 'text-[var(--ink)]' : 'text-[var(--ink-secondary)]')}>
+                                {t.label}
+                              </div>
+                              <div className="text-[10.5px] text-[var(--ink-muted)] truncate">{t.hint}</div>
+                            </div>
+                          </div>
+                          {t.done && (
+                            <span className="h-5 w-5 rounded-full bg-emerald-500/15 border border-emerald-500/40 text-emerald-400 inline-flex items-center justify-center shrink-0">
+                              <Check className="h-3 w-3" />
+                            </span>
+                          )}
+                        </button>
+                      )
+                    })}
+                  </div>
+
+                  {/* DISTRIBUTE TAB 1: VERTICAL SHORTS */}
+                  {distTab === 'shorts' && (
+                    <div className="rounded-[12px] border border-[var(--border)] bg-[var(--surface)] p-5 space-y-4">
+                      <div className="flex items-center justify-between gap-3 flex-wrap pb-2 border-b border-[var(--border)]">
+                        <div>
+                          <div className="flex items-center gap-2">
+                            <Smartphone className="h-4 w-4 text-indigo-400" />
+                            <h3 className="text-[14px] font-semibold text-[var(--ink)]">Shorts from This Video</h3>
+                          </div>
+                          <p className="text-[12px] text-[var(--ink-secondary)] mt-0.5">
+                            Reuses your Rough Cut&apos;s clean WhisperX transcript (zero re-transcription, outtakes already stripped).
+                          </p>
+                        </div>
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <Button
+                            variant="primary"
+                            size="xs"
+                            disabled={distShortsMining || !current.roughcut_job_id}
+                            onClick={handleMineDistributeShorts}
+                          >
+                            {distShortsMining ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Sparkles className="h-3.5 w-3.5" />}
+                            {distShortsMining ? 'Mining Shorts…' : (distShorts.length ? 'Mine 2 More Shorts' : 'Mine 2 Shorts from Cut')}
+                          </Button>
+                          {onOpenShortsStudio && (
+                            <Button variant="secondary" size="xs" onClick={onOpenShortsStudio}>
+                              Open Full Shorts Studio →
+                            </Button>
+                          )}
+                        </div>
+                      </div>
+
+                      {distShortsLoading && !distShorts.length ? (
+                        <div className="py-10 flex items-center justify-center gap-2 text-[12.5px] text-[var(--ink-muted)]">
+                          <Loader2 className="h-4 w-4 animate-spin" /> Loading Shorts…
+                        </div>
+                      ) : distShorts.length === 0 ? (
+                        <div className="rounded-[10px] border border-dashed border-[var(--border-strong)] bg-[var(--surface-subtle)] p-6 text-center space-y-2">
+                          <div className="text-[13px] font-medium text-[var(--ink)]">
+                            {current.roughcut_job_id
+                              ? 'No Shorts mined from this video yet'
+                              : 'Link or finish a Rough Cut to mine Shorts from this video'}
+                          </div>
+                          <p className="text-[12px] text-[var(--ink-muted)] max-w-md mx-auto">
+                            Click <strong>Mine 2 Shorts from Cut</strong> above (or leave <em>Mine 2 Shorts</em> checked on Resolve Export) to automatically extract, direct, and render standalone vertical clips.
+                          </p>
+                        </div>
+                      ) : (
+                        <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+                          {distShorts.map((sh) => (
+                            <div key={sh.id} className="rounded-[10px] border border-[var(--border)] bg-[var(--bg)] p-3.5 space-y-2.5">
+                              <div className="flex items-start justify-between gap-2">
+                                <div className="min-w-0">
+                                  <div className="text-[13px] font-semibold text-[var(--ink)] leading-snug line-clamp-2">
+                                    {sh.title || 'Untitled Short'}
+                                  </div>
+                                  <div className="mt-1 flex items-center gap-1.5 flex-wrap">
+                                    <span className={cn(
+                                      'font-mono-ui text-[10px] px-1.5 py-0.5 rounded border',
+                                      sh.status === 'ready'
+                                        ? 'border-emerald-500/40 bg-emerald-500/12 text-emerald-300'
+                                        : sh.status === 'error'
+                                          ? 'border-rose-500/40 bg-rose-500/12 text-rose-300'
+                                          : 'border-amber-400/40 bg-amber-500/12 text-amber-300'
+                                    )}>
+                                      {sh.status === 'ready' ? 'Rendered ✓' : sh.status}
+                                    </span>
+                                    <span className="font-mono-ui text-[10px] text-[var(--ink-muted)]">{sh.layout || 'presenter_cutout'}</span>
+                                  </div>
+                                </div>
+                                {onOpenShortsStudio && (
+                                  <Button variant="ghost" size="xs" onClick={onOpenShortsStudio}>
+                                    Edit →
+                                  </Button>
+                                )}
+                              </div>
+                              {sh.status === 'ready' && sh.output_mp4_path && (
+                                <video
+                                  controls
+                                  preload="metadata"
+                                  src={`/api/shorts/jobs/${sh.id}/video`}
+                                  className="w-full max-h-[260px] rounded-[8px] bg-black border border-[var(--border)]"
+                                />
+                              )}
+                              <div className="flex items-center justify-between gap-2 pt-1.5 border-t border-[var(--border)] text-[11px]">
+                                <span className="text-[var(--ink-muted)]">Posted:</span>
+                                <div className="flex items-center gap-2">
+                                  {[
+                                    ['posted_yt', 'YT'],
+                                    ['posted_ig', 'IG'],
+                                    ['posted_tt', 'TikTok'],
+                                  ].map(([fld, lbl]) => (
+                                    <button
+                                      key={fld}
+                                      type="button"
+                                      onClick={() => handleToggleShortPosted(sh, fld)}
+                                      className={cn(
+                                        'px-2 py-0.5 rounded-full border text-[10.5px] font-medium cursor-pointer transition-colors',
+                                        sh[fld]
+                                          ? 'border-emerald-500/45 bg-emerald-500/15 text-emerald-300'
+                                          : 'border-[var(--border)] bg-[var(--surface)] text-[var(--ink-muted)] hover:text-[var(--ink)]'
+                                      )}
+                                    >
+                                      {sh[fld] ? `✓ ${lbl}` : lbl}
+                                    </button>
+                                  ))}
+                                </div>
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+
+                      <div className="flex items-center justify-end pt-2 border-t border-[var(--border)]">
+                        <Button variant="primary" size="sm" onClick={() => setDistTab('xthread')}>
+                          Next: 02 X Thread
+                          <ArrowRight className="h-3.5 w-3.5" />
+                        </Button>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* DISTRIBUTE TAB 2: X LAUNCH THREAD */}
+                  {distTab === 'xthread' && (
+                    <div className="rounded-[12px] border border-[var(--border)] bg-[var(--surface)] p-5 space-y-4">
+                      <div className="flex items-center justify-between gap-3 flex-wrap pb-2 border-b border-[var(--border)]">
+                        <div>
+                          <div className="flex items-center gap-2">
+                            <MessageSquareText className="h-4 w-4 text-indigo-400" />
+                            <h3 className="text-[14px] font-semibold text-[var(--ink)]">X Launch Thread &amp; Attached Slides</h3>
+                          </div>
+                          <p className="text-[12px] text-[var(--ink-secondary)] mt-0.5">
+                            Companion thread paired with your rendered motion slides — ready to post when the YouTube video goes live.
+                          </p>
+                        </div>
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <Button
+                            variant="primary"
+                            size="xs"
+                            disabled={distXDrafting || distXItem?.status === 'running'}
+                            onClick={handleDraftDistributeXThread}
+                          >
+                            {(distXDrafting || distXItem?.status === 'running')
+                              ? <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                              : <Sparkles className="h-3.5 w-3.5" />}
+                            {(distXDrafting || distXItem?.status === 'running')
+                              ? 'Drafting Thread…'
+                              : distXItem?.status === 'ready'
+                                ? 'Regenerate Thread'
+                                : 'Draft X Thread'}
+                          </Button>
+                          {onOpenXThreads && (
+                            <Button variant="secondary" size="xs" onClick={onOpenXThreads}>
+                              Open Full Thread Library →
+                            </Button>
+                          )}
+                        </div>
+                      </div>
+
+                      {distXLoading && !distXItem ? (
+                        <div className="py-10 flex items-center justify-center gap-2 text-[12.5px] text-[var(--ink-muted)]">
+                          <Loader2 className="h-4 w-4 animate-spin" /> Loading X Thread…
+                        </div>
+                      ) : distXItem?.status === 'running' ? (
+                        <div className="py-10 flex items-center justify-center gap-2 text-[12.5px] text-[var(--ink-secondary)]">
+                          <Loader2 className="h-4 w-4 animate-spin text-indigo-400" /> Synthesizing X Thread &amp; matching best rendered slides…
+                        </div>
+                      ) : (distXItem?.strategy?.posts || []).length === 0 ? (
+                        <div className="rounded-[10px] border border-dashed border-[var(--border-strong)] bg-[var(--surface-subtle)] p-6 text-center space-y-2">
+                          <div className="text-[13px] font-medium text-[var(--ink)]">No X Thread drafted for this video yet</div>
+                          <p className="text-[12px] text-[var(--ink-muted)] max-w-md mx-auto">
+                            Click <strong>Draft X Thread</strong> above (or leave <em>Draft X Thread</em> checked on Resolve Export) to build a companion thread automatically once the card reaches Packaging.
+                          </p>
+                        </div>
+                      ) : (
+                        <div className="space-y-3">
+                          <div className="flex items-center justify-between gap-2 flex-wrap">
+                            <span className="text-[11.5px] text-[var(--ink-muted)]">
+                              {(distXItem.strategy.posts || []).length} post{(distXItem.strategy.posts || []).length > 1 ? 's' : ''} ready
+                              {distXItem.scheduled_for ? ` · Suggested: ${distXItem.scheduled_for}` : ''}
+                            </span>
+                            <Button
+                              variant="secondary"
+                              size="xs"
+                              onClick={() => {
+                                const allTxt = (distXItem.strategy.posts || [])
+                                  .map((p, idx) => `${idx + 1}/ ${(p.text || p.body || '').trim()}`)
+                                  .join('\n\n')
+                                navigator.clipboard?.writeText(allTxt)
+                                toast.success('Copied full X Thread to clipboard')
+                              }}
+                            >
+                              <Copy className="h-3 w-3" /> Copy Full Thread
+                            </Button>
+                          </div>
+                          {(distXItem.strategy.posts || []).map((post, idx) => {
+                            const txt = (post.text || post.body || '').trim()
+                            return (
+                              <div key={idx} className="rounded-[9px] border border-[var(--border)] bg-[var(--bg)] p-3.5 space-y-2">
+                                <div className="flex items-center justify-between gap-2">
+                                  <span className="font-mono-ui text-[10.5px] font-semibold text-indigo-300">
+                                    Post {idx + 1} / {(distXItem.strategy.posts || []).length}
+                                  </span>
+                                  <Button
+                                    variant="ghost"
+                                    size="xs"
+                                    onClick={() => {
+                                      navigator.clipboard?.writeText(txt)
+                                      toast.success(`Copied Post ${idx + 1}`)
+                                    }}
+                                  >
+                                    <Copy className="h-3 w-3" /> Copy
+                                  </Button>
+                                </div>
+                                <div className="text-[12.5px] text-[var(--ink)] whitespace-pre-wrap leading-relaxed">{txt}</div>
+                                {post.slide_filename && (
+                                  <div className="pt-1">
+                                    <img
+                                      src={`/api/x-threads/projects/${current.id}/slide/${encodeURIComponent(post.slide_filename)}`}
+                                      alt={post.slide_filename}
+                                      className="max-h-[160px] rounded-[7px] border border-[var(--border)] object-contain bg-black"
+                                    />
+                                  </div>
+                                )}
+                              </div>
+                            )
+                          })}
+                        </div>
+                      )}
+
+                      <div className="flex items-center justify-between gap-2 pt-2 border-t border-[var(--border)]">
+                        <Button variant="ghost" size="sm" onClick={() => setDistTab('shorts')}>
+                          ← Back to 01 Shorts
+                        </Button>
+                        {current.stage !== 'published' && (
+                          <Button variant="primary" size="sm" onClick={() => handleSavePackaging('published')}>
+                            <Check className="h-3.5 w-3.5" />
+                            Mark Video Published
+                          </Button>
+                        )}
                       </div>
                     </div>
                   )}

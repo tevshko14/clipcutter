@@ -170,10 +170,14 @@ export default function App() {
       if (m.action === 'openProducerPublish' && m.projectId) {
         setStudioRefreshNonce((n) => n + 1)
         jumpToProducer(m.projectId, 4)
+        const bgJobs = []
+        if (m.publishKitStarted) bgJobs.push('Titles & Description')
+        if (m.shortsStarted) bgJobs.push('2 Shorts')
+        if (m.xThreadStarted) bgJobs.push('X Thread')
         toast.success(m.resolveMsg || 'Exported timeline to DaVinci Resolve', {
-          description: m.publishKitStarted
-            ? 'Generating titles & YouTube description in Producer Step 4…'
-            : 'Opened Producer Step 4 (Publish Kit)',
+          description: bgJobs.length
+            ? `Advanced to 4. Packaging · Running in background: ${bgJobs.join(' + ')}`
+            : 'Advanced to 4. Packaging (01 Title → 02 Description → 03 Thumbnail)',
         })
       } else if (m.action === 'openStudioCard' && m.projectId) {
         setStudioRefreshNonce((n) => n + 1)
@@ -397,6 +401,8 @@ export default function App() {
               onOpenRoughcutStudio={openRoughcutForCard}
               onOpenTitleLab={() => navigate('titlelab')}
               onOpenThumbnailLab={(pid) => { setThumbLabProjectId(pid || selectedProjectId || ''); navigate('thumblab') }}
+              onOpenShortsStudio={() => { setShortsSubView('studio'); navigate('shorts') }}
+              onOpenXThreads={() => navigate('xthreads')}
               onOpenTierSettings={() => navigate('settings', { action: 'switchView', view: 'settings', focusSection: 'tiers' })}
               onProjectsChange={setProjects}
               externalDropEvent={producerDropEvt}

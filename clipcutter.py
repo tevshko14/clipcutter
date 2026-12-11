@@ -4986,6 +4986,8 @@ def _run_roughcut_export_core(job_id: str, data: dict, task_id: str = "") -> tup
     auto_open_resolve = bool(data.get("auto_open_resolve", True))
     include_markers_edl = bool(data.get("include_markers_edl", mode == "dual_track"))
     auto_publish_kit = bool(data.get("auto_publish_kit", True))
+    auto_mine_shorts = bool(data.get("auto_mine_shorts", False))
+    auto_draft_x_thread = bool(data.get("auto_draft_x_thread", False))
 
     with with_db() as conn:
         job = row_to_dict(conn.execute("SELECT * FROM roughcut_jobs WHERE id = ?", (job_id,)).fetchone())
@@ -5092,25 +5094,43 @@ def _run_roughcut_export_core(job_id: str, data: dict, task_id: str = "") -> tup
 
     producer_project_id = ""
     publish_kit_started = False
-    if auto_publish_kit:
+    shorts_mining_started = False
+    shorts_task_id = ""
+    x_thread_started = False
+    try:
+        proj = _find_or_create_producer_for_roughcut(job, analysis)
+        if proj and proj.get("id"):
+            producer_project_id = proj["id"]
+            if auto_publish_kit and not proj.get("busy"):
+                phase4_summary = ""
+                try:
+                    phase4_summary = vis.build_phase4_summary(
+                        analysis.get("units", []),
+                        timeline,
+                        int(analysis.get("script_sentence_count", 0)),
+                    )
+                except Exception as e:
+                    log.warning("Could not build phase4 summary on export: %s", e)
+                prod.start_publish_kit_worker(producer_project_id, phase4_summary=phase4_summary)
+                publish_kit_started = True
+    except Exception as e:
+        log.warning("Auto-publish handoff after Resolve export failed: %s", e)
+
+    if auto_mine_shorts:
         try:
-            proj = _find_or_create_producer_for_roughcut(job, analysis)
-            if proj and proj.get("id"):
-                producer_project_id = proj["id"]
-                if not proj.get("busy"):
-                    phase4_summary = ""
-                    try:
-                        phase4_summary = vis.build_phase4_summary(
-                            analysis.get("units", []),
-                            timeline,
-                            int(analysis.get("script_sentence_count", 0)),
-                        )
-                    except Exception as e:
-                        log.warning("Could not build phase4 summary on export: %s", e)
-                    prod.start_publish_kit_worker(producer_project_id, phase4_summary=phase4_summary)
-                    publish_kit_started = True
+            task_info = shorts_eng.start_mine_shorts_task("roughcut", job_id, count=2, use_llm=True)
+            if isinstance(task_info, dict) and task_info.get("task_id"):
+                shorts_mining_started = True
+                shorts_task_id = str(task_info["task_id"])
         except Exception as e:
-            log.warning("Auto-publish handoff after Resolve export failed: %s", e)
+            log.warning("Auto-mine Shorts on Resolve export skipped: %s", e)
+
+    if auto_draft_x_thread and producer_project_id:
+        try:
+            xthreads_eng.start_synthesize_worker(producer_project_id)
+            x_thread_started = True
+        except Exception as e:
+            log.warning("Auto-draft X Thread on Resolve export skipped: %s", e)
 
     return {
         "ok": True,
@@ -5123,6 +5143,9 @@ def _run_roughcut_export_core(job_id: str, data: dict, task_id: str = "") -> tup
         "resolve": resolve_info,
         "producer_project_id": producer_project_id,
         "publish_kit_started": publish_kit_started,
+        "shorts_mining_started": shorts_mining_started,
+        "shorts_task_id": shorts_task_id,
+        "x_thread_started": x_thread_started,
         "clip_count": timeline.get("clip_count", 0),
         "visual_count": sum(1 for v in placements if v.get("enabled")),
         "kept_duration": timeline.get("kept_duration", 0),
