@@ -384,8 +384,16 @@ TYPO_ANCHOR_D_PATH = Path(__file__).resolve().parent / "brand_assets" / "typo_an
 # Tevis's 5 Cyclable Thumbnail Building Blocks (Long-Form YouTube Standard)
 COMPONENT_OPTIONS: Dict[str, Any] = {
     "background_modes": [
-        {"id": "topic_scene", "label": "Topic Scene", "desc": "Darkened cinematic scene tied to the video (e.g., AI data center, glowing circuit board, launchpad)"},
-        {"id": "dark_studio", "label": "Dark Studio", "desc": "Deep near-black/navy subtle grid or studio gradient so the chart, text, and face pop"},
+        {"id": "dark_grid", "label": "Dark Grid", "desc": "Deep near-black obsidian/navy with subtle 6% editorial grid — #1 default for charts, docs, and clean graphics"},
+        {"id": "topic_scene", "label": "Topic Bokeh (Dark)", "desc": "Deeply darkened f/1.4 bokeh topic scene (55-65% near-black shadows) so foreground text & face pop cleanly"},
+        {"id": "studio_mood", "label": "Studio Spotlight", "desc": "Minimal dark cinema studio with subtle harmonized directional spotlight — clean zero-distraction fallback"},
+    ],
+    "topic_scene_presets": [
+        {"id": "auto", "label": "Auto from Script", "prompt": ""},
+        {"id": "data_center", "label": "AI Data Center", "prompt": "Deeply darkened AI GPU data center server corridor with heavy f/1.4 bokeh and faint distant rack LED pinpoints"},
+        {"id": "silicon_circuit", "label": "Silicon / Circuit", "prompt": "Deeply darkened macro semiconductor wafer & circuit board bokeh receding into near-black shadows"},
+        {"id": "space_launchpad", "label": "Space / Launchpad", "prompt": "Deeply darkened night rocket launchpad / orbital horizon with heavy shallow bokeh and subtle atmospheric light"},
+        {"id": "macro_fed", "label": "Macro / Wall St", "prompt": "Deeply darkened institutional marble/trading-floor bokeh receding into near-black shadows"},
     ],
     "pop_glows": [
         {"id": "harmonized", "label": "Auto-Harmonized Rim", "desc": "Rim glow along cheek/hair/shoulders matched strictly to the background & verdict palette"},
@@ -1790,8 +1798,9 @@ PART 2: TEVIS'S 5 VISUAL BUILDING BLOCKS (LONG-FORM DNA)
 Every concept MUST explicitly design all 5 building blocks with STRICT COLOR HARMONY (background lighting hue + headshot rim glow + accent color belong to ONE cohesive palette):
 
 1. BACKGROUND (background_mode + background_desc + palette_id):
-   - "topic_scene": Darkened, cinematic, high-contrast depth-of-field scene tied to the video (e.g., dark server/data center corridor with subtle green light, glowing dark circuit board, launchpad)
-   - "dark_studio": Deep near-black / dark navy subtle grid or studio gradient so foreground chart, text, and face pop cleanly
+   - "dark_grid": Deep near-black navy/obsidian studio with razor-thin faint 6% editorial gridlines fading to pure near-black edges — PRIMARY #1 choice whenever using a chart, document, or clean graphic proof!
+   - "topic_scene": Deeply darkened (55%-65% near-black shadows!) cinematic f/1.4 shallow-bokeh scene tied specifically to the video topic (e.g. AI GPU data center racks, silicon circuit board, rocket launchpad) so foreground text & face pop cleanly with ZERO background distraction.
+   - "studio_mood": Clean minimal cinema-black studio with subtle harmonized directional spotlight (zero objects, generic fallback when neither grid nor topic scene fits).
    - palette_id choices: royal_navy_gold | micron_tech_blue | sofi_teal | bullish_emerald | crash_crimson | obsidian_minimal
 
 2. HEADSHOT + POP GLOW (headshot_id + headshot_emotion + face_position + pop_glow):
@@ -1957,12 +1966,18 @@ def _normalize_concepts(
 
         # Normalize Tevis's 5 Building Blocks cleanly
         bg_mode = (c.get("background_mode") or "").strip().lower()
+        if bg_mode == "dark_studio":
+            bg_mode = "dark_grid"
         if bg_mode not in valid_bg_modes:
-            bg_mode = "dark_studio" if prop_t in ("crash_cliff_chart", "v_dip_chart", "support_level_chart", "cutoff_line_chart") else "topic_scene"
+            bg_mode = "dark_grid" if prop_t in ("crash_cliff_chart", "v_dip_chart", "support_level_chart", "cutoff_line_chart", "calendar", "sec_filing") else "topic_scene"
         bg_desc = (c.get("background_desc") or "").strip() or (
-            "Deep dark navy studio backdrop with faint subtle gridlines"
-            if bg_mode == "dark_studio"
-            else (c.get("composition_brief") or "Dark atmospheric topic-relevant studio background")[:160]
+            "Deep near-black obsidian navy backdrop with faint subtle 6% editorial gridlines"
+            if bg_mode == "dark_grid"
+            else (
+                "Pure dark cinema studio with subtle harmonized directional spotlight"
+                if bg_mode == "studio_mood"
+                else (c.get("composition_brief") or "Deeply darkened f/1.4 bokeh topic-relevant scene (60% near-black shadows)")[:160]
+            )
         )
         pop_glow = (c.get("pop_glow") or "harmonized").strip().lower()
         if pop_glow not in valid_glows:
@@ -2963,13 +2978,25 @@ HARD RULES:
     if not text_lines_spec:
         text_lines_spec.append('   - Line 1 (top): "WATCH THIS"')
 
-    # Component 1: Background
-    bg_rule = (
-        f"Darkened, moody, cinematic topic-relevant background ({bg_desc or 'subtle out-of-focus dark scene tied to the video'}) "
-        f"graded deeply into {pal['bg_deep']} so foreground elements pop with 40%+ near-black contrast."
-        if bg_mode == "topic_scene"
-        else f"Deep near-black/dark studio backdrop ({pal['bg_deep']} fading to subtle spotlit {pal['bg_center']} behind the focal zone) with faint crisp 6% editorial gridlines — zero clutter."
-    )
+    # Component 1: Background (Locked Component 2 — Dark Grid | Darker Topic Bokeh | Studio Spotlight)
+    if bg_mode == "dark_studio":
+        bg_mode = "dark_grid"
+    if bg_mode == "topic_scene":
+        bg_rule = (
+            f"DEEPLY DARKENED CINEMATIC TOPIC BOKEH (BG-B): Atmospheric topic-relevant scene ({bg_desc or 'subtle out-of-focus dark scene tied directly to the video'}) "
+            f"shot with heavy f/1.4 shallow depth-of-field bokeh and pushed DARK into deep near-black shadows (55%-65% near-black {pal['bg_deep']} + heavy dark vignette behind the left text zone) "
+            f"so foreground typography, focal point, and portrait POP dramatically with ZERO background distraction."
+        )
+    elif bg_mode == "studio_mood":
+        bg_rule = (
+            f"MINIMAL STUDIO SPOTLIGHT (BG-D): Pure dark cinema studio backdrop ({pal['bg_deep']} outer edges, zero literal room or objects) "
+            f"with a subtle, clean directional volumetric spotlight harmonized to {pal['name']} ({pal['bg_center']}) — understated, zero distraction, zero film grain."
+        )
+    else:
+        bg_rule = (
+            f"DARK STUDIO + SUBTLE 6% EDITORIAL GRID (BG-A): Deep near-black obsidian/navy studio backdrop ({pal['bg_deep']} fading gently to subtle {pal['bg_center']} radial glow behind center) "
+            f"with razor-thin faint 6% editorial gridlines fading smoothly into pure near-black outer edges — ultra-clean, zero scene objects, built for crisp charts & graphics."
+        )
 
     # Component 4: Main Focal Point
     focal_zone = "UPPER-RIGHT" if face_pos == "left" else ("FLANKING LEFT & RIGHT" if face_pos == "center" else "UPPER-LEFT (~52% width x 50% height, sitting cleanly above the bottom-left text with balanced breathing room)")

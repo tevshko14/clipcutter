@@ -41,8 +41,16 @@ const SURGICAL_CHIPS = [
 
 const FALLBACK_COMPONENT_OPTIONS = {
   background_modes: [
-    { id: 'topic_scene', label: 'Topic Scene', desc: 'Darkened cinematic scene tied to the video (data center, circuit board, launchpad)' },
-    { id: 'dark_studio', label: 'Dark Studio', desc: 'Deep near-black/navy subtle grid or studio gradient' },
+    { id: 'dark_grid', label: 'Dark Grid', desc: 'Deep near-black obsidian/navy with subtle 6% grid — #1 for charts & graphics' },
+    { id: 'topic_scene', label: 'Topic Bokeh', desc: 'Deeply darkened f/1.4 bokeh scene tied to the video (data center, silicon, launchpad)' },
+    { id: 'studio_mood', label: 'Studio Mood', desc: 'Clean minimal cinema-black studio with subtle harmonized directional spotlight' },
+  ],
+  topic_scene_presets: [
+    { id: 'auto', label: 'Auto', prompt: '' },
+    { id: 'data_center', label: 'AI Data Center', prompt: 'Deeply darkened AI GPU data center server corridor with heavy f/1.4 bokeh and faint distant rack LEDs' },
+    { id: 'silicon_circuit', label: 'Silicon / Chip', prompt: 'Deeply darkened macro semiconductor wafer & circuit board bokeh receding into near-black shadows' },
+    { id: 'space_launchpad', label: 'Space / Launch', prompt: 'Deeply darkened night rocket launchpad horizon with heavy shallow bokeh' },
+    { id: 'macro_fed', label: 'Macro / Wall St', prompt: 'Deeply darkened institutional trading-floor bokeh receding into near-black shadows' },
   ],
   pop_glows: [
     { id: 'harmonized', label: 'Auto-Harmonized Rim' },
@@ -96,7 +104,7 @@ const FALLBACK_COMPONENT_OPTIONS = {
 }
 
 const DEFAULT_COMPONENTS = {
-  background: { mode: 'topic_scene', description: 'Darkened cinematic scene tied directly to the video topic', palette_id: 'royal_navy_gold' },
+  background: { mode: 'dark_grid', description: 'Deep near-black navy studio with faint 6% editorial gridlines', palette_id: 'royal_navy_gold' },
   headshot: { headshot_id: '', emotion: 'serious', position: 'right', pop_glow: 'harmonized' },
   text: { line1: '', line2: '', highlight_mode: 'red_box', highlight_color: 'red', box_shape: 'sharp_rect', text_finish: 'clean_matte', highlight_word: '', placement: 'bottom_left' },
   focal_point: { type: 'topic_visual', description: '', hide_branding: false, source_image_path: '' },
@@ -1041,21 +1049,34 @@ export function ThumbnailStudioView({
           <div className={cn('grid grid-cols-1 lg:grid-cols-12 gap-4', !isTitleLocked && 'opacity-50 pointer-events-none select-none')}>
             {/* LEFT COLUMN (5 cols): TEVIS'S 5 THUMBNAIL BUILDING BLOCKS */}
             <div className="lg:col-span-5 space-y-3">
-              {/* COMPONENT 1: BACKGROUND */}
+              {/* COMPONENT 1: BACKGROUND (LOCKED COMPONENT 2: DARK GRID | DARKER TOPIC BOKEH | STUDIO SPOTLIGHT) */}
               <div className="rounded-[10px] border border-[var(--border)] bg-[var(--surface)] p-3.5 space-y-2.5">
                 <div className="flex items-center justify-between gap-2 flex-wrap">
                   <span className="text-[11.5px] font-semibold uppercase tracking-wide text-[var(--ink)] whitespace-nowrap">
-                    1 · Background
+                    1 · Background <span className="text-[10px] font-mono-ui text-emerald-300 font-normal normal-case">· Locked</span>
                   </span>
                   <div className="inline-flex rounded-[7px] border border-[var(--border)] bg-[var(--bg)] p-0.5 shrink-0">
                     {(componentOptions.background_modes || FALLBACK_COMPONENT_OPTIONS.background_modes).map((m) => (
                       <button
                         key={m.id}
                         type="button"
-                        onClick={() => setComp((prev) => ({ ...prev, background: { ...prev.background, mode: m.id } }))}
+                        onClick={() => setComp((prev) => ({
+                          ...prev,
+                          background: {
+                            ...prev.background,
+                            mode: m.id,
+                            description: m.id === 'dark_grid'
+                              ? 'Deep near-black obsidian navy with faint 6% editorial gridlines'
+                              : m.id === 'studio_mood'
+                                ? 'Minimal dark cinema studio with subtle harmonized directional spotlight'
+                                : prev.background.description,
+                          },
+                        }))}
                         className={cn(
                           'px-2 py-0.5 rounded-[5px] text-[11px] font-medium whitespace-nowrap transition-colors',
-                          comp.background.mode === m.id ? 'bg-rose-500/20 text-rose-300' : 'text-[var(--ink-muted)] hover:text-[var(--ink)]'
+                          (comp.background.mode === 'dark_studio' ? 'dark_grid' : comp.background.mode) === m.id
+                            ? 'bg-rose-500/20 text-rose-300'
+                            : 'text-[var(--ink-muted)] hover:text-[var(--ink)]'
                         )}
                       >
                         {m.label}
@@ -1063,10 +1084,30 @@ export function ThumbnailStudioView({
                     ))}
                   </div>
                 </div>
+                {comp.background.mode === 'topic_scene' && (
+                  <div className="flex items-center gap-1 flex-wrap">
+                    <span className="text-[10px] uppercase tracking-wide text-[var(--ink-muted)] mr-0.5">Scene</span>
+                    {(componentOptions.topic_scene_presets || FALLBACK_COMPONENT_OPTIONS.topic_scene_presets).map((sp) => (
+                      <button
+                        key={sp.id}
+                        type="button"
+                        onClick={() => setComp((prev) => ({ ...prev, background: { ...prev.background, description: sp.prompt || prev.background.description } }))}
+                        className={cn(
+                          'px-2 py-0.5 rounded-[6px] border text-[10.5px] whitespace-nowrap transition-all',
+                          sp.prompt && comp.background.description === sp.prompt
+                            ? 'border-rose-400 bg-rose-500/15 text-rose-300'
+                            : 'border-[var(--border)] bg-[var(--bg)] text-[var(--ink-muted)] hover:text-[var(--ink)]'
+                        )}
+                      >
+                        {sp.label}
+                      </button>
+                    ))}
+                  </div>
+                )}
                 <Input
                   value={comp.background.description}
                   onChange={(e) => setComp((prev) => ({ ...prev, background: { ...prev.background, description: e.target.value } }))}
-                  placeholder={comp.background.mode === 'topic_scene' ? 'e.g. Dark glowing AI data center corridor / green circuit board' : 'e.g. Deep near-black navy studio with faint 6% gridlines'}
+                  placeholder={comp.background.mode === 'topic_scene' ? 'e.g. Deeply darkened AI data center corridor (heavy bokeh)' : comp.background.mode === 'studio_mood' ? 'Subtle harmonized directional studio spotlight' : 'Deep near-black navy with faint 6% editorial gridlines'}
                   className="h-8 text-[12px]"
                 />
                 <div className="flex items-center gap-1.5 flex-wrap">
