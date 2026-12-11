@@ -977,6 +977,31 @@ export function TitleLabView({
                 placeholder="e.g. Mention I bought $50K"
                 className="text-[12.5px]"
               />
+              <div className="mt-1.5 flex items-center gap-1 flex-wrap">
+                {[
+                  ['2-Beat Twist', 'Use Tevis 2-beat ellipsis contrast (... Until / But There is a CATCH / Something Is NOT Adding Up)'],
+                  ['Personal Stake', 'Lead with first-person investor conviction (I am BUYING / I BOUGHT / I TRIMMED)'],
+                  ['Date / Urgency', 'Anchor around a concrete date, earnings catalyst, or BEFORE 2027 urgency'],
+                  ['Short & Punchy', 'Keep under 54 characters, ultra-direct and conversational'],
+                ].map(([lbl, steer]) => {
+                  const active = angleHint === steer
+                  return (
+                    <button
+                      key={lbl}
+                      type="button"
+                      onClick={() => setAngleHint(active ? '' : steer)}
+                      className={cn(
+                        'rounded-full border px-2 py-0.5 text-[10px] cursor-pointer transition-colors',
+                        active
+                          ? 'border-amber-400/55 bg-amber-500/15 text-amber-300 font-medium'
+                          : 'border-[var(--border)] bg-[var(--surface-subtle)] text-[var(--ink-muted)] hover:text-[var(--ink)]'
+                      )}
+                    >
+                      + {lbl}
+                    </button>
+                  )
+                })}
+              </div>
             </div>
           </div>
 
@@ -1206,15 +1231,21 @@ export function TitleLabView({
               dot: 'bg-violet-500',
             }
           } else if (okLanes.length > 0) {
+            // Rank across each contender's top 2 picks (small +2 tiebreaker for the LLM's own #1 pick)
+            // so the cleanest, cliché-free, highest-scoring Tevis-voice title wins Top Recommendation!
             const ranked = okLanes
-              .map((lane) => ({
-                item: lane.recommended_title || (lane.titles || [])[0],
-                laneId: lane.id,
-                sourceName: `${lane.name}'s #1 Pick`,
-                dot: contenderAccent(lane.id).dot,
-              }))
+              .flatMap((lane) => {
+                const list = (lane.titles || []).slice(0, 2)
+                return list.map((item, idx) => ({
+                  item,
+                  laneId: lane.id,
+                  sourceName: idx === 0 ? `${lane.name}'s #1 Pick` : `${lane.name}'s Pick #2`,
+                  dot: contenderAccent(lane.id).dot,
+                  effScore: Number(item?.score || 0) + (idx === 0 ? 2 : 0),
+                }))
+              })
               .filter((x) => x.item)
-              .sort((a, b) => Number(b.item.score || 0) - Number(a.item.score || 0))
+              .sort((a, b) => b.effScore - a.effScore)
             topPick = ranked[0] || null
           }
           const totalCandidates = okLanes.reduce((sum, l) => sum + (l.titles || []).length, 0)

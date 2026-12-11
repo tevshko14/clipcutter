@@ -101,11 +101,11 @@ _URGENCY_RE = re.compile(
     re.I,
 )
 _SKIN_RE = re.compile(
-    r"(?:\$\d+[kKmMbB]|\b(?:i bought|i just bought|i sold|what i bought|what i sold|i'm buying|i'm doubling down|my portfolio|my biggest|i'm selling|all in)\b)",
+    r"(?:\$\d+[kKmMbB]|\b(?:i bought|i just bought|i sold|i trimmed|what i bought|what i sold|i'm buying|i'm doubling down|my portfolio|my biggest|my 10 predictions|my predictions|grading my|i'm selling|all in)\b)",
     re.I,
 )
 _TENSION_RE = re.compile(
-    r"\b(?:collapsed|crash|crashed|warning|catch|not adding up|complicated|problem|debt|cancels|delayed|blew up|pivots|short|trap|mispriced|overlooked|risk|hidden|real reason|insane discounts|wrong|pain|selling|danger|red flag|brutal)\b",
+    r"\b(?:collapsed|crash|crashed|warning|catch|not adding up|complicated|problem|debt|cancels|delayed|delay|blew up|pivots|short|trap|mispriced|overlooked|risk|hidden|insane discounts|wrong|pain|selling|danger|red flag|brutal|dilution|panic|shakeout|exposed|weakness|trouble|mistake|unlocks|losers)\b",
     re.I,
 )
 _EXCLUSIVE_RE = re.compile(
@@ -113,7 +113,19 @@ _EXCLUSIVE_RE = re.compile(
     re.I,
 )
 _MACRO_WRAPPER_RE = re.compile(
-    r"\b(?:these stocks|this stock|my buys|what i sold|what i bought|insane discounts|5 stocks|3 stocks|ai stocks|the market|wall street|billionaire|selling end|big ai trade|my portfolio|biggest opportunity)\b",
+    r"\b(?:these stocks|this stock|my buys|what i sold|what i bought|insane discounts|5 stocks|3 stocks|ai stocks|ai semiconductor|the market|stock market|wall street|billionaire|selling end|big ai trade|my portfolio|biggest opportunity)\b",
+    re.I,
+)
+_AI_CLICHE_RE = re.compile(
+    r"\b(?:you cannot ignore|you can't ignore|wall street misses|wall street is missing|massive reality check|reality check|what nobody is talking about|nobody is talking about|the real reason|what investors need to know|everything changes|game changer|buckle up|here'?s why it matters|is huge \w+ next)\b",
+    re.I,
+)
+_TWIST_STRUCTURE_RE = re.compile(
+    r"(?:\.\.\.|…)\s*(?:until|but|now|here'?s|something|i bought|i trimmed|i sold|grading|and|yet|before)\b",
+    re.I,
+)
+_HISTORICAL_YEAR_CTX_RE = re.compile(
+    r"\b(?:last year|since 20\d\d|from 20\d\d|202[0-5] levels|grading my 20\d\d)\b",
     re.I,
 )
 
@@ -445,6 +457,83 @@ def _count_emphasis_caps(title: str, ticker: str = "") -> List[str]:
     return out
 
 
+def _load_tevis_recent_approved_titles(
+    exclude_topic: str = "",
+    exclude_ticker: str = "",
+    limit: int = 10,
+) -> List[Dict[str, str]]:
+    """Pull Tevis's recent published/scheduled titles across OTHER tickers so Title Lab learns his real voice without ticker/topic anchoring."""
+    out: List[Dict[str, str]] = []
+    seen: set = set()
+    ex_low = (exclude_topic or "").strip().lower()
+    ex_tk = (exclude_ticker or "").strip().upper()
+    ex_words = re.findall(r"[a-z0-9']+", ex_low)
+    ex_trigrams = {
+        " ".join(ex_words[i:i + 3])
+        for i in range(max(0, len(ex_words) - 2))
+    }
+
+    def _conflicts_with_exclude(ttl_low: str) -> bool:
+        if not ex_low:
+            return False
+        if ex_low in ttl_low or ttl_low in ex_low:
+            return True
+        if ex_trigrams:
+            t_words = re.findall(r"[a-z0-9']+", ttl_low)
+            for i in range(max(0, len(t_words) - 2)):
+                if " ".join(t_words[i:i + 3]) in ex_trigrams:
+                    return True
+        return False
+
+    try:
+        from cc_db import with_db
+        with with_db() as conn:
+            rows = conn.execute(
+                "SELECT ticker, title, stage FROM producer_projects "
+                "WHERE stage IN ('published', 'scheduled') AND TRIM(COALESCE(title, '')) != '' "
+                "ORDER BY COALESCE(NULLIF(target_date, ''), updated_at) DESC LIMIT ?",
+                (limit * 3,),
+            ).fetchall()
+            for r in rows:
+                ttl = str(r["title"] or "").strip()
+                tk = str(r["ticker"] or "").strip().upper()
+                if len(ttl) < 18:
+                    continue
+                if ex_tk and tk == ex_tk:
+                    continue
+                if _conflicts_with_exclude(ttl.lower()):
+                    continue
+                key = ttl.lower()
+                if key in seen:
+                    continue
+                seen.add(key)
+                out.append({"ticker": tk, "title": ttl})
+                if len(out) >= limit:
+                    break
+            if len(out) < limit:
+                r2 = conn.execute(
+                    "SELECT ticker, winner_title FROM title_races "
+                    "WHERE TRIM(COALESCE(winner_title, '')) != '' ORDER BY created_at DESC LIMIT ?",
+                    (limit * 2,),
+                ).fetchall()
+                for r in r2:
+                    ttl = str(r["winner_title"] or "").strip()
+                    tk = str(r["ticker"] or "").strip().upper()
+                    if len(ttl) < 18 or ttl.lower() in seen:
+                        continue
+                    if ex_tk and tk == ex_tk:
+                        continue
+                    if _conflicts_with_exclude(ttl.lower()):
+                        continue
+                    seen.add(ttl.lower())
+                    out.append({"ticker": tk, "title": ttl})
+                    if len(out) >= limit:
+                        break
+    except Exception:
+        pass
+    return out
+
+
 def score_title_against_playbook(
     title: str,
     ticker: str = "",
@@ -550,22 +639,39 @@ def score_title_against_playbook(
         score -= 6
         checks.append({"label": "Low Hook Mechanism", "status": "warn", "detail": "Add urgency date, personal stake, or asymmetric tension"})
 
-    # 5. Anti-Cheerleading Filter
+    # 5. Anti-Cheerleading + Generic AI Cliché + Stale Year Filters
     if _CHEERLEADING_RE.search(t):
         score -= 18
         checks.append({"label": "Bull Hype Drag (-27.5%)", "status": "fail", "detail": "Flip pure cheerleading into mispricing or personal capital"})
 
-    # 6. Mobile Feed Length (38–68 chars sweet spot)
+    cliche_m = _AI_CLICHE_RE.search(t)
+    if cliche_m:
+        score -= 18
+        checks.append({"label": "Generic AI Cliché", "status": "fail", "detail": f"Avoid robotic YouTube cliché '{cliche_m.group(0)}' — use Tevis's grounded voice"})
+
+    cur_year = datetime.now().year
+    mentioned_years = [int(y) for y in re.findall(r"\b(202\d)\b", t)]
+    stale_years = [y for y in mentioned_years if y < cur_year]
+    if stale_years and not _HISTORICAL_YEAR_CTX_RE.search(t):
+        score -= 25
+        checks.append({"label": f"Stale Year ({stale_years[0]})", "status": "fail", "detail": f"Current year is {cur_year} — never cite {stale_years[0]} as current/future"})
+
+    # 5b. Reward Tevis's signature 2-beat ellipsis/contrast twist rhythm
+    if _TWIST_STRUCTURE_RE.search(t):
+        score += 7
+        checks.append({"label": "Tevis 2-Beat Twist", "status": "pass", "detail": "Matches Tevis's signature contrast pivot (... Until / But / Now / I BOUGHT)"})
+
+    # 6. Mobile Feed Length (36–72 chars sweet spot — matches Tevis's real 50-72ch published hits)
     clen = len(t)
-    if 36 <= clen <= 68:
+    if 36 <= clen <= 72:
         score += 4
-        checks.append({"label": f"{clen} chars (Mobile OK)", "status": "pass", "detail": "Zero truncation on YouTube mobile feed"})
-    elif 69 <= clen <= 82:
+        checks.append({"label": f"{clen} chars (Mobile OK)", "status": "pass", "detail": "Matches Tevis's real published sweet spot (36–72 chars)"})
+    elif 73 <= clen <= 84:
         score -= 3
-        checks.append({"label": f"{clen} chars (Slightly Long)", "status": "warn", "detail": "Aim <=68 chars so tail isn't cut off on mobile"})
+        checks.append({"label": f"{clen} chars (Slightly Long)", "status": "warn", "detail": "Aim <=72 chars so tail stays crisp on mobile"})
     else:
         score -= 10
-        checks.append({"label": f"{clen} chars (Length Risk)", "status": "fail", "detail": "Ideal title length is 38–68 characters"})
+        checks.append({"label": f"{clen} chars (Length Risk)", "status": "fail", "detail": "Ideal title length is 36–72 characters"})
 
     score = max(15, min(100, int(round(score))))
     grade = "S" if score >= 90 else "A" if score >= 82 else "B" if score >= 72 else "C" if score >= 60 else "D"
@@ -787,13 +893,37 @@ def build_title_race_prompt(
     angle_block = f"\nEXTRA CREATIVE DIRECTION FROM TEVIS:\n{angle_hint.strip()}\n" if (angle_hint or "").strip() else ""
     runtime_line = f"- Edited Video Runtime: {runtime_min:.1f} min\n" if runtime_min and runtime_min > 0 else ""
 
+    now_dt = datetime.now()
+    today_label = now_dt.strftime("%B %d, %Y")
+    cur_year = now_dt.year
+    next_year = cur_year + 1
+
+    recent_approved = _load_tevis_recent_approved_titles(
+        exclude_topic=topic_clean,
+        exclude_ticker=ti.get("ticker") or "",
+        limit=6,
+    )
+    recent_approved_block = ""
+    if recent_approved:
+        ra_lines = "\n".join(f"  - [{r['ticker']}] \"{r['title']}\"" for r in recent_approved)
+        recent_approved_block = (
+            "\nTEVIS'S RECENT REAL PUBLISHED TITLES (LIVE TASTE CALIBRATION — MATCH THIS EXACT VOICE, CADENCE & SHARPNESS):\n"
+            f"{ra_lines}\n"
+            "NOTICE TEVIS'S REAL SIGNATURE DNA ABOVE:\n"
+            "  • 2-Beat Tension Twist (`[Shock / Catalyst / Panic]... [Sharp Contrarian Twist / Math / Personal Stake]`) — punchy contrast pivot instead of flat news headlines.\n"
+            "  • Direct, human, investor-to-investor tone (never Wall Street pundit essays, never generic YouTube clickbait).\n"
+            "  • Clean parenthetical ticker/scope tail when helpful, e.g. `(NBIS)`, `(MU Stock)`, `(10 Predictions)`.\n"
+        )
+
     return f"""You are the Head YouTube Packaging Strategist for "Fundamentals of Investing" (hosted by Tevis, @FunOfInvesting — a grounded, institutional-yet-conversational stock & AI investing channel).
 
-Generate {count} genuinely original, high-CTR YouTube titles that sound 100% like TEVIS (never generic bro-clickbait, never stiff AI essays), come directly from the actual facts & tension inside this video's spoken hook and script, and respect the channel analytics below.
+TODAY'S DATE: {today_label} (Current Year = {cur_year}; Next Year = {next_year}). STRICTLY NEVER write stale years like {cur_year - 1} unless explicitly referencing a past event!
+
+Generate {count} genuinely original, high-CTR YouTube titles that sound 100% like TEVIS (matching the cadence and sharpness of his real recent published titles below), come directly from the actual facts & tension inside this video's spoken hook and script, and respect the channel analytics below.
 
 VIDEO BRIEF (PULLED FROM TEVIS'S EDITED VIDEO):
 - Primary Ticker / Category: {ti['ticker']}
-{topic_line}{runtime_line}{angle_block}{hook_block}{script_block}
+{topic_line}{runtime_line}{angle_block}{hook_block}{script_block}{recent_approved_block}
 COMPREHENSIVE CHANNEL ANALYTICS INTELLIGENCE ({bm['total_videos_analyzed']:,} LONG-FORM UPLOADS ANALYZED):
 - Detected Growth Tier: {ti['tier']}
 - MANDATORY TICKER vs. MACRO WRAPPER RULE: {ti['headline_rule']}
@@ -802,20 +932,21 @@ COMPREHENSIVE CHANNEL ANALYTICS INTELLIGENCE ({bm['total_videos_analyzed']:,} LO
 - Empirical Channel A/B Lift Findings (Audience Data — NOT Templates to Copy):
   • Declarative Open Loop vs. Question (?): +59.6% median views lift (12,868 vs 8,061)
   • 2–3 Punchy ALL-CAPS Words vs. 0–1 or 4+: +25.6% to +52% median lift (13,010 vs 10,361)
-  • Urgency / Calendar Trigger ("Watch Before Tuesday", "Watch For THIS Date"): +47% lift (7.13% CTR)
-  • Personal Skin-in-the-Game ("I Just Bought $XXK...", "What I SOLD & BOUGHT"): 7.94%–8.65% CTR
+  • Urgency / Calendar Trigger ("Watch Before Tuesday", "BEFORE {next_year}"): +47% lift (7.13% CTR)
+  • Personal Skin-in-the-Game ("I'm BUYING...", "I TRIMMED...", "I BOUGHT MORE"): 7.94%–8.65% CTR
   • Cold Ticker (Tier 5: META, RDDT, AVGO, UBER, etc.) wrapped in Broad Macro/Portfolio frame vs. Solo Ticker: ~3.0x views & CTR lift (e.g. META 4.6k solo -> 13.8k & 15.6% CTR wrapped)
   • Passive "Should You Buy / Time To Buy?" Questions: -41% median drag (4.94% CTR) — BANNED
   • Pure Bullish Cheerleading ("IS BACK", "Fires BACK", "Price Target"): -27.5% median drag — BANNED
 {tk_lines}
 
 STRICT PACKAGING REQUIREMENTS:
-1. ORIGINAL ANGLES ONLY (ZERO ANCHORING): Derive every title directly from the raw facts, numbers, risks, executive quotes, or plot twists in Tevis's Opening Hook & Edited Script above. Never copy, echo, or lightly reword any example title, past video title, or recycled clickbait cliché template.
-2. GENUINE STRUCTURAL DIVERSITY: Make each of the {count} options attack a genuinely different focal point & sentence structure from the video (e.g., surprising financial math/unit economics, a hidden risk/bottleneck/lawsuit, an executive revelation or timeline catalyst, a contrarian Wall Street mispricing, or direct investor stakes) — never reuse the same title skeleton twice.
-3. OBEY THE TIER RULE: Respect the Ticker-in-Title vs. Macro Wrapper rule above (Tier 1/2 lead with ticker; Tier 5 hide ticker into curiosity/macro wrapper; Tier 4 require personal $XXK stake or systemic threat + give Macro wrapper options).
-4. DECLARATIVE OPEN LOOP + 2–3 ALL-CAPS WORDS: Capitalize exactly 2–3 high-impact emphasis words (excluding ticker symbols/acronyms). Never 4+. Zero passive "Should You Buy?" questions.
-5. MOBILE LENGTH: Target 42–66 characters so the hook never truncates on mobile YouTube. Pair each title with a 2–4 word complementary thumbnail hook that NEVER repeats the title words.
-6. YOUR OWN AUTHENTIC #1 PICK: Choose whichever single original angle YOU genuinely judge has the highest scroll-stopping CTR and click-to-watch retention payoff for this specific video — do not default to the safest generic headline.
+1. SOUND LIKE TEVIS (ZERO GENERIC AI CLICKBAIT): Match the crisp, grounded, conversational 2-beat contrast & personal-stake rhythm of Tevis's recent published titles above. STRICTLY BANNED robotic phrases: "You CANNOT Ignore", "Wall Street MISSES", "Massive Reality CHECK", "The REAL Reason", "What Nobody Is Talking About", "What Investors Need to Know", "Game Changer", "Everything Changes", "Buckle Up".
+2. ORIGINAL ANGLES ONLY (ZERO ANCHORING) — GROUNDED IN THIS VIDEO'S EXACT HOOK & NUMBERS: Derive every title directly from the real catalyst, numbers, panic, mispricing, or personal move inside Tevis's Opening Hook & Edited Script above. NEVER copy or recycle old video topics — invent fresh angles for THIS video.
+3. GENUINE STRUCTURAL DIVERSITY (AT LEAST 2 TEVIS 2-BEAT TWISTS): Across the {count} options, include at least 2 crisp 2-beat ellipsis/contrast titles (`[Catalyst / Panic]... [Twist / Math / Catch / Personal Action]`), 1 personal-conviction or deadline angle (if Tevis has a real stance in the script), and 1–2 distinct contrarian or unit-economics angles — never repeat the same phrasing skeleton twice.
+4. OBEY THE TIER RULE: Respect the Ticker-in-Title vs. Macro Wrapper rule above (Tier 1/2 lead with company/ticker; Tier 5 hide ticker into curiosity/macro wrapper; Tier 4 require personal stake or systemic threat + give Macro wrapper options).
+5. DECLARATIVE OPEN LOOP + 2–3 ALL-CAPS WORDS: Capitalize exactly 2–3 high-impact emphasis words (excluding ticker symbols/acronyms). Never 4+. Zero passive "Should You Buy?" questions.
+6. MOBILE LENGTH & THUMBNAIL SYNERGY: Target 42–70 characters. Pair each title with a 2–4 word complementary thumbnail hook that DOUBLES DOWN on the title's exact stance/promise (never contradicts it!).
+7. YOUR OWN AUTHENTIC #1 PICK: Choose whichever single title Tevis himself would genuinely publish right now — sharp, human, zero fluff, maximum scroll-stop curiosity.
 
 VOICE & TONE REFERENCE ONLY — PAST CHANNEL WINNERS (DO NOT copy, remix, or reuse these phrasing templates):
 {winners_lines}
@@ -1598,24 +1729,37 @@ def synthesize_best_hybrid_titles(
     if not entries:
         raise ValueError("Run at least one LLM contender before synthesizing hybrids.")
 
+    now_dt = datetime.now()
+    recent_approved = _load_tevis_recent_approved_titles(
+        exclude_topic=topic,
+        exclude_ticker=ti.get("ticker") or "",
+        limit=8,
+    )
+    ra_block = ""
+    if recent_approved:
+        ra_block = "\nTEVIS'S RECENT REAL PUBLISHED TITLES (MATCH THIS VOICE & SHARPNESS):\n" + "\n".join(
+            f"  - [{r['ticker']}] \"{r['title']}\"" for r in recent_approved
+        ) + "\n"
+
     prompt = f"""You are Tevis's Chief YouTube Packaging Editor for "Fundamentals of Investing".
+TODAY'S DATE: {now_dt.strftime('%B %d, %Y')} (Current Year = {now_dt.year}; never use stale years like {now_dt.year - 1}).
 
 Multiple LLMs just raced to write titles for this video:
 - Ticker / Category: {ti['ticker']} ({ti['tier']})
 - Mandatory Framing Rule: {ti['headline_rule']}
 - Topic: {topic}
-
+{ra_block}
 CONTENDER SUBMISSIONS (with Playbook Scores):
 {chr(10).join(entries)}
 
 TASK:
 Synthesize the **Top 3 Ultimate Titles** for Tevis to A/B test on YouTube:
-- #1: The single highest-CTR **Lead Title** (fusing the best hook/tension/clarity across contenders)
+- #1: The single highest-CTR **Lead Title** that sounds 100% like Tevis (sharp 2-beat contrast twist or personal conviction, zero generic AI clickbait)
 - #2: The best **Alternative Angle** (e.g. if #1 leads with ticker, make #2 a high-curiosity Macro/Portfolio wrapper or personal-stake angle)
 - #3: A sharp **Urgency / Contrarian Wildcard**
 
 STRICT RULES:
-- 42–66 characters, declarative open loop (NO passive "Should You Buy?" questions), exactly 2–3 ALL-CAPS emphasis words (excluding ticker), zero cheerleading, authentic Tevis voice.
+- 42–70 characters, declarative open loop (NO passive "Should You Buy?" questions), exactly 2–3 ALL-CAPS emphasis words (excluding ticker), zero cheerleading, ZERO generic AI clichés ("You CANNOT Ignore", "Wall Street MISSES", "Reality CHECK", "The REAL Reason"), authentic Tevis voice.
 - Return ONLY valid JSON:
 {{
   "verdict_summary": "2-sentence comparison of which LLM nailed Tevis's voice best and why these 3 win",
