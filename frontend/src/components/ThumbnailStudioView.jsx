@@ -398,13 +398,13 @@ export function ThumbnailStudioView({
       .filter(Boolean)
   }, [comp.text.line1, comp.text.line2])
 
-  function applyConceptToComponents(c) {
-    if (!c) return
+  function applyConceptToComponents(c, { renderNow = true } = {}) {
+    if (!c) return null
     setSelectedConceptId(c.id || '')
     const cc = c.components || {}
     const next = {
       background: {
-        mode: cc.background?.mode || 'dark_studio',
+        mode: cc.background?.mode === 'dark_studio' ? 'dark_grid' : (cc.background?.mode || 'dark_grid'),
         description: cc.background?.description || c.composition_brief || '',
         palette_id: cc.background?.palette_id || c.palette_id || 'royal_navy_gold',
       },
@@ -442,11 +442,18 @@ export function ThumbnailStudioView({
       },
     }
     setComp(next)
-    if (c._gen?.id) {
+    if (c._gen?.id && c._gen?.status === 'done') {
       setActiveGenId(c._gen.id)
       setDualCompareIds([])
+      toast.success(`Loaded "${c.concept_title}"`)
+      return next
     }
-    toast.success(`Loaded "${c.concept_title}" into the 5-Component Director`)
+    if (renderNow) {
+      handleRender({ mode: 'dual', parentGen: null, compOverride: next })
+    } else {
+      toast.success(`Loaded "${c.concept_title}" into the 5 Building Blocks`)
+    }
+    return next
   }
 
   function selectGeneration(g) {
@@ -528,30 +535,31 @@ export function ThumbnailStudioView({
     }
   }
 
-  function buildRenderPayload({ parentGen = null, engine = 'gemini', customNote = '' } = {}) {
+  function buildRenderPayload({ parentGen = null, engine = 'gemini', customNote = '', compOverride = null } = {}) {
+    const activeComp = compOverride || comp
     const isRef = Boolean(parentGen)
-    const autoDiff = isRef ? buildComponentDiffSummary(parentGen?.components, comp) : ''
+    const autoDiff = isRef ? buildComponentDiffSummary(parentGen?.components, activeComp) : ''
     const mergedTweak = [autoDiff, (customNote || '').trim()].filter(Boolean).join('\n')
-    const hideBrand = Boolean(comp.focal_point.hide_branding)
+    const hideBrand = Boolean(activeComp.focal_point.hide_branding)
     return {
       project_id: selectedProjectId,
       parent_id: parentGen?.id || '',
       source_mode: isRef ? `refine_${engine}` : `director_${engine}`,
       engine,
       openai_tier: openaiTier,
-      face_mode: comp.headshot.position === 'none' ? 'no_face' : faceMode,
-      palette_id: comp.background.palette_id || 'royal_navy_gold',
-      archetype: comp.focal_point.type === 'document_quote' ? 'filing_zoom' : comp.focal_point.type === 'chart_cliff' ? 'chart_shock' : 'face_stat',
-      overlay_line1: (comp.text.line1 || '').trim().toUpperCase(),
-      overlay_line2: (comp.text.line2 || '').trim().toUpperCase(),
-      proof_idea: comp.focal_point.description || '',
-      composition_brief: comp.background.description || '',
+      face_mode: activeComp.headshot.position === 'none' ? 'no_face' : faceMode,
+      palette_id: activeComp.background.palette_id || 'royal_navy_gold',
+      archetype: activeComp.focal_point.type === 'document_quote' ? 'filing_zoom' : activeComp.focal_point.type === 'chart_cliff' ? 'chart_shock' : 'face_stat',
+      overlay_line1: (activeComp.text.line1 || '').trim().toUpperCase(),
+      overlay_line2: (activeComp.text.line2 || '').trim().toUpperCase(),
+      proof_idea: activeComp.focal_point.description || '',
+      composition_brief: activeComp.background.description || '',
       tweak_note: mergedTweak,
-      headshot_id: comp.headshot.headshot_id || headshots[0]?.id || '',
-      foreground_path: comp.focal_point.source_image_path || '',
+      headshot_id: activeComp.headshot.headshot_id || headshots[0]?.id || '',
+      foreground_path: activeComp.focal_point.source_image_path || '',
       logo_path: hideBrand ? '' : (videoCtx?.logo_path || ''),
       style_anchor_id: styleAnchorId,
-      components: comp,
+      components: activeComp,
       title_brief: titleBrief || {
         locked_title: titleDraft.trim(),
         ticker: tickerDraft.trim().toUpperCase(),
@@ -560,7 +568,7 @@ export function ThumbnailStudioView({
     }
   }
 
-  async function handleRender({ mode = 'dual', parentGen = null, customNote = '' } = {}) {
+  async function handleRender({ mode = 'dual', parentGen = null, customNote = '', compOverride = null } = {}) {
     const hasTitle = Boolean((titleBrief?.locked_title || titleDraft || '').trim())
     if (!hasTitle) {
       toast.error('Lock your Title first before rendering')
@@ -571,7 +579,7 @@ export function ThumbnailStudioView({
       if (mode === 'dual') {
         const targetEngines = engines.openai_image_ready ? ['gemini', 'openai'] : ['gemini']
         const d = await api('POST', '/api/thumb-studio/render-dual', {
-          ...buildRenderPayload({ parentGen, engine: 'dual', customNote }),
+          ...buildRenderPayload({ parentGen, engine: 'dual', customNote, compOverride }),
           engines: targetEngines,
         })
         if (d?.error) {
@@ -592,7 +600,7 @@ export function ThumbnailStudioView({
           )
         }
       } else {
-        const d = await api('POST', '/api/thumb-studio/render', buildRenderPayload({ parentGen, engine: mode, customNote }))
+        const d = await api('POST', '/api/thumb-studio/render', buildRenderPayload({ parentGen, engine: mode, customNote, compOverride }))
         if (d?.error) {
           toast.error(d.error)
           return
@@ -843,7 +851,8 @@ export function ThumbnailStudioView({
   const pinnedWinners = winners.filter((w) => w.pinned && w.image_path)
 
   return (
-    <div className="max-w-[1440px] mx-auto px-4 py-4 space-y-4">
+    <div className="h-full w-full overflow-y-auto">
+    <div className="max-w-[1440px] mx-auto px-4 py-4 pb-16 space-y-4">
       {/* TOP BAR: Video Card Picker + 2 Clean Tabs + Engine Status */}
       <div className="flex items-center justify-between gap-3 flex-wrap pb-3 border-b border-[var(--border)]">
         <div className="flex items-center gap-3 flex-wrap min-w-0">
@@ -998,48 +1007,75 @@ export function ThumbnailStudioView({
                 const lbl = cid === 'claude' ? 'Claude' : cid === 'gemini' ? 'Gemini' : 'ChatGPT'
                 const selected = c && selectedConceptId === c.id
                 return (
-                  <button
+                  <div
                     key={cid}
-                    type="button"
-                    disabled={!c}
-                    onClick={() => c && applyConceptToComponents(c)}
+                    onClick={() => c && !rendering && applyConceptToComponents(c, { renderNow: true })}
                     className={cn(
-                      'text-left rounded-[10px] border p-3 transition-all space-y-1.5',
+                      'text-left rounded-[10px] border p-3 transition-all space-y-2 flex flex-col justify-between',
+                      c ? 'cursor-pointer' : 'opacity-70',
                       selected
                         ? 'border-rose-400 bg-rose-500/[0.08] ring-1 ring-rose-400/40'
                         : 'border-[var(--border)] bg-[var(--surface)] hover:border-[var(--ink-muted)]'
                     )}
                   >
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-[11px] font-semibold text-[var(--ink)]">{lbl} Concept</span>
+                    <div className="space-y-1.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[11px] font-semibold text-[var(--ink)]">{lbl} Concept</span>
+                        {c ? (
+                          <span className="text-[10px] font-mono-ui px-1.5 py-0.5 rounded bg-[var(--bg)] border border-[var(--border)] text-amber-300">
+                            {puzzleRoleLabel(c.puzzle_role, componentOptions)}
+                          </span>
+                        ) : (
+                          <span className="inline-flex items-center gap-1 text-[10.5px] text-[var(--ink-muted)]">
+                            {prov.status === 'error' ? 'Error' : <><Loader2 className="h-3 w-3 animate-spin" /> Designing…</>}
+                          </span>
+                        )}
+                      </div>
                       {c ? (
-                        <span className="text-[10px] font-mono-ui px-1.5 py-0.5 rounded bg-[var(--bg)] border border-[var(--border)] text-amber-300">
-                          {puzzleRoleLabel(c.puzzle_role, componentOptions)}
-                        </span>
+                        <>
+                          <div className="text-[13px] font-bold tracking-tight text-[var(--ink)]">
+                            &ldquo;{`${c.overlay_line1 || ''} ${c.overlay_line2 || ''}`.trim()}&rdquo;
+                          </div>
+                          <div className="text-[11px] text-[var(--ink-secondary)] line-clamp-2">
+                            {c.loop_check || c.why_click}
+                          </div>
+                          <div className="text-[10px] text-[var(--ink-muted)] truncate">
+                            Focal: {c.proof_idea || c.focal_type}
+                          </div>
+                        </>
                       ) : (
-                        <span className="inline-flex items-center gap-1 text-[10.5px] text-[var(--ink-muted)]">
-                          {prov.status === 'error' ? 'Error' : <><Loader2 className="h-3 w-3 animate-spin" /> Designing…</>}
-                        </span>
+                        <div className="text-[11px] text-[var(--ink-muted)]">
+                          {prov.error || 'Building complementary puzzle piece from your locked Title Brief…'}
+                        </div>
                       )}
                     </div>
-                    {c ? (
-                      <>
-                        <div className="text-[13px] font-bold tracking-tight text-[var(--ink)]">
-                          &ldquo;{`${c.overlay_line1 || ''} ${c.overlay_line2 || ''}`.trim()}&rdquo;
-                        </div>
-                        <div className="text-[11px] text-[var(--ink-secondary)] line-clamp-2">
-                          {c.loop_check || c.why_click}
-                        </div>
-                        <div className="text-[10px] text-[var(--ink-muted)] truncate">
-                          Focal: {c.proof_idea || c.focal_type}
-                        </div>
-                      </>
-                    ) : (
-                      <div className="text-[11px] text-[var(--ink-muted)]">
-                        {prov.error || 'Building complementary puzzle piece from your locked Title Brief…'}
+                    {c && (
+                      <div className="flex items-center justify-between gap-1.5 pt-1.5 border-t border-[var(--border)]/60">
+                        <Button
+                          variant="primary"
+                          size="xs"
+                          disabled={rendering}
+                          onClick={(e) => {
+                            e.stopPropagation()
+                            applyConceptToComponents(c, { renderNow: true })
+                          }}
+                        >
+                          <Sparkles className="h-3 w-3" />
+                          {c._gen?.status === 'done' ? 'View Render' : 'Render Concept →'}
+                        </Button>
+                        <Button
+                          variant="ghost"
+                          size="xs"
+                          onClick={(e) => {
+                            e.stopPropagation()
+                            applyConceptToComponents(c, { renderNow: false })
+                          }}
+                        >
+                          Load Only
+                        </Button>
                       </div>
                     )}
-                  </button>
+                  </div>
                 )
               })}
             </div>
@@ -1546,6 +1582,15 @@ export function ThumbnailStudioView({
                     )}
                   </div>
                   <div className="flex items-center gap-1.5 flex-wrap">
+                    <Button
+                      variant="primary"
+                      size="xs"
+                      disabled={rendering}
+                      onClick={() => handleRender({ mode: 'dual', parentGen: null })}
+                    >
+                      {rendering ? <Loader2 className="h-3 w-3 animate-spin" /> : <Sparkles className="h-3 w-3" />}
+                      {engines.openai_image_ready ? 'Render Both' : 'Render Now'}
+                    </Button>
                     <div className="inline-flex rounded-[7px] border border-[var(--border)] bg-[var(--bg)] p-0.5">
                       <button
                         type="button"
@@ -1938,6 +1983,7 @@ export function ThumbnailStudioView({
           </div>
         </div>
       )}
+    </div>
     </div>
   )
 }
