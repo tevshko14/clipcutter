@@ -275,10 +275,10 @@ export function ShortsStudioView({
   }, [])
 
   // Handle "Send to Shorts" handoff from legacy Clips / History tabs
-  const convertClipToShorts = useCallback(async (clipId, note = '', count = 2) => {
+  const convertClipToShorts = useCallback(async (clipId, note = '', count = 0) => {
     if (!clipId) return
     const key = `clip:${clipId}`
-    setBusyMap((m) => ({ ...m, [key]: 'Mining (Gemini Flash)…' }))
+    setBusyMap((m) => ({ ...m, [key]: 'Analyzing script & mining (Auto)…' }))
     try {
       const start = await api('POST', `/api/shorts/mine/clip/${clipId}`, { count, use_llm: true, async: true })
       if (start.error) {
@@ -292,10 +292,10 @@ export function ShortsStudioView({
         toast.error(res.error)
         return
       }
-      toast.success(`Mined ${res.count || 0} Short${res.count === 1 ? '' : 's'} from "${note || 'Livestream Clip'}"`, {
-        description: res.is_multi_host
+      toast.success(`AI found ${res.count || 0} Short${res.count === 1 ? '' : 's'} in "${note || 'Livestream Clip'}"`, {
+        description: res.editorial_decision || (res.is_multi_host
           ? '2-host stream detected · Dual-Host Stack + DeepFilterNet3 enabled'
-          : `Powered by ${res.engine || 'Gemini Flash'} · DeepFilterNet3`,
+          : `Powered by ${res.engine || 'Gemini Flash'} · Script-driven Auto mode`),
       })
       await loadAll(true)
       if (res.jobs?.[0]?.id) {
@@ -317,14 +317,14 @@ export function ShortsStudioView({
     if (!pendingClipConvert?.clipId) return
     const { clipId, note } = pendingClipConvert
     if (onPendingClipHandled) onPendingClipHandled()
-    convertClipToShorts(clipId, note, 2)
+    convertClipToShorts(clipId, note, 0)
   }, [pendingClipConvert, onPendingClipHandled, convertClipToShorts])
 
   const mineFromRoughcut = async (rcJob) => {
     const key = `rc:${rcJob.id}`
-    setBusyMap((m) => ({ ...m, [key]: 'Mining (Gemini Flash)…' }))
+    setBusyMap((m) => ({ ...m, [key]: 'Reading full script (Auto)…' }))
     try {
-      const start = await api('POST', `/api/shorts/mine/roughcut/${rcJob.id}`, { count: 3, use_llm: true, async: true })
+      const start = await api('POST', `/api/shorts/mine/roughcut/${rcJob.id}`, { count: 0, use_llm: true, async: true })
       if (start.error) {
         toast.error(start.error)
         return
@@ -336,8 +336,8 @@ export function ShortsStudioView({
         toast.error(res.error)
         return
       }
-      toast.success(`Mined ${res.count || 0} Shorts from ${rcJob.ticker || rcJob.title}`, {
-        description: `Engine: ${res.engine || 'Gemini Flash'} — opening in Shorts Studio`,
+      toast.success(`AI found ${res.count || 0} Short${res.count === 1 ? '' : 's'} in ${rcJob.ticker || rcJob.title}`, {
+        description: res.editorial_decision || `Engine: ${res.engine || 'Gemini Flash'} — opening in Shorts Studio`,
       })
       await loadAll(true)
       if (res.jobs?.[0]?.id) {
@@ -467,7 +467,7 @@ export function ShortsStudioView({
         project_id: compProjectId,
         ticker: compTicker.trim().toUpperCase(),
         title: compTitle.trim(),
-        count: 3,
+        count: 0,
         use_llm: true,
         async: true,
       })
@@ -1110,7 +1110,7 @@ export function ShortsStudioView({
           className="flex items-center gap-1.5 rounded-[7px] bg-[var(--cta-bg)] px-3.5 py-2 text-[12.5px] font-medium text-[var(--cta-ink)] hover:bg-[var(--cta-hover)] disabled:opacity-45 cursor-pointer"
         >
           {busyMsg ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Wand2 className="h-3.5 w-3.5" />}
-          <span>{busyMsg || 'Mine 3–5 Shorts →'}</span>
+          <span>{busyMsg || 'Mine Shorts (Auto) →'}</span>
         </button>
       </div>
     )

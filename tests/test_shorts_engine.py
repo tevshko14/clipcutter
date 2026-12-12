@@ -904,6 +904,13 @@ class TestShortsPackagingAndCoverM3(unittest.TestCase):
         self.assertIn("2-Pass Story V3", res["engine"])
         self.assertGreaterEqual(res["jobs"][0]["spec"]["duration_est_sec"], 60.0)
 
+        # 5. Dynamic script-driven Auto count scales ceiling naturally with source length (0/None = Auto)
+        self.assertEqual(self.shorts._compute_dynamic_short_ceiling(150.0, 0), (1, True))
+        self.assertEqual(self.shorts._compute_dynamic_short_ceiling(300.0, 0), (2, True))
+        self.assertEqual(self.shorts._compute_dynamic_short_ceiling(720.0, None), (4, True))
+        self.assertEqual(self.shorts._compute_dynamic_short_ceiling(14400.0, 0), (12, True))
+        self.assertEqual(self.shorts._compute_dynamic_short_ceiling(720.0, 3), (3, False))
+
 
 if __name__ == "__main__":
     unittest.main()

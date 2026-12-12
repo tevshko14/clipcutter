@@ -5161,7 +5161,7 @@ def _run_roughcut_export_core(job_id: str, data: dict, task_id: str = "") -> tup
 
     if auto_mine_shorts:
         try:
-            task_info = shorts_eng.start_mine_shorts_task("roughcut", job_id, count=2, use_llm=True)
+            task_info = shorts_eng.start_mine_shorts_task("roughcut", job_id, count=0, use_llm=True)
             if isinstance(task_info, dict) and task_info.get("task_id"):
                 shorts_mining_started = True
                 shorts_task_id = str(task_info["task_id"])
@@ -8716,11 +8716,22 @@ def api_shorts_job_detail(short_id):
     return jsonify({"ok": True, "job": updated})
 
 
+def _parse_short_mine_count(raw_val) -> int:
+    """Return 0 for script-driven Auto mode (default), or clamped 1..12 when an explicit cap is supplied."""
+    if raw_val is None or raw_val == "" or str(raw_val).strip().lower() == "auto":
+        return 0
+    try:
+        n = int(raw_val)
+        return 0 if n <= 0 else max(1, min(12, n))
+    except (TypeError, ValueError):
+        return 0
+
+
 @app.route("/api/shorts/mine/roughcut/<job_id>", methods=["POST"])
 def api_shorts_mine_roughcut(job_id):
-    """Mine 3-5 standalone vertical Shorts from an analyzed Studio Rough Cut job."""
+    """Dynamically mine standalone vertical Shorts from an analyzed Studio Rough Cut job."""
     data = request.get_json(silent=True) or {}
-    count = max(1, min(6, int(data.get("count") or 3)))
+    count = _parse_short_mine_count(data.get("count"))
     use_llm = bool(data.get("use_llm", True))
     if bool(data.get("async", False)):
         return jsonify(shorts_eng.start_mine_shorts_task("roughcut", job_id, count=count, use_llm=use_llm))
@@ -8736,9 +8747,9 @@ def api_shorts_mine_roughcut(job_id):
 
 @app.route("/api/shorts/mine/clip/<clip_id>", methods=["POST"])
 def api_shorts_mine_clip(clip_id):
-    """Mine 2-4 standalone vertical Shorts from a 5-min Livestream Clip (WhisperX 20ms + active-speaker + DeepFilterNet3)."""
+    """Dynamically mine standalone vertical Shorts from a Livestream Clip (WhisperX 20ms + active-speaker + DeepFilterNet3)."""
     data = request.get_json(silent=True) or {}
-    count = max(1, min(5, int(data.get("count") or 2)))
+    count = _parse_short_mine_count(data.get("count"))
     use_llm = bool(data.get("use_llm", True))
     if bool(data.get("async", False)):
         return jsonify(shorts_eng.start_mine_shorts_task("clip", clip_id, count=count, use_llm=use_llm))
@@ -8802,7 +8813,7 @@ def api_shorts_mine_video():
     vp = resolve_user_path(raw_path)
     if not os.path.isfile(vp):
         return jsonify({"error": f"Video file not found: {vp}"}), 404
-    count = max(1, min(6, int(data.get("count") or 3)))
+    count = _parse_short_mine_count(data.get("count"))
     use_llm = bool(data.get("use_llm", True))
     if bool(data.get("async", False)):
         return jsonify(shorts_eng.start_mine_shorts_task("edited_video", vp, count=count, use_llm=use_llm))

@@ -461,15 +461,40 @@ def _ensure_no_dangling_opener_pronoun(
 
 # ---------- Story Editor V3 (2-Pass Complete-Arc Architect: Chronological Thesis First, 55-75s Sweet Spot) ----------
 
+def _compute_dynamic_short_ceiling(total_source_sec: float, requested_count: Optional[int]) -> Tuple[int, bool]:
+    """Return (max_shorts_ceiling, is_auto_mode). `count <= 0` or None activates 100% script-driven dynamic count."""
+    try:
+        req = int(requested_count) if requested_count is not None else 0
+    except (TypeError, ValueError):
+        req = 0
+    if req > 0:
+        return max(1, min(12, req)), False
+    # Dynamic Auto mode: generous length-aware ceiling so AI decides purely from script quality (0, 1, 2, ... up to ceiling)
+    mins = max(0.0, float(total_source_sec) / 60.0)
+    if mins < 3.0:
+        return 1, True
+    if mins < 7.0:
+        return 2, True
+    if mins < 16.0:
+        return 4, True
+    if mins < 35.0:
+        return 6, True
+    if mins < 75.0:
+        return 9, True
+    return 12, True
+
+
 def _build_miner_prompt(
     units: List[Dict[str, Any]],
     ticker: str,
     topic: str,
-    count: int,
+    count: Optional[int],
     is_multi_host: bool,
     source_kind: str,
+    id_offset: int = 0,
+    chapter_label: str = "",
 ) -> str:
-    """Pass 1 Story Selector V3: decoupled pure script editing (ZERO graphics JSON bloat), modeled on Tevis's complete 55-72s thesis mini-essay style."""
+    """Pass 1 Story Selector V3: decoupled pure script editing (ZERO graphics JSON bloat), dynamically sized from script quality."""
     kept = [u for u in units if u.get("keep", True) and (u.get("text") or "").strip()]
     lines = []
     total_source_sec = 0.0
@@ -479,31 +504,34 @@ def _build_miner_prompt(
         dur = max(0.2, e - s)
         total_source_sec += dur
         flag = " [META-AVOID]" if u.get("has_meta") or META_TALK_RE.search(u["text"]) else ""
-        lines.append(f"[S{idx}] ({dur:4.1f}s){flag} {u['text'].strip()}")
+        lines.append(f"[S{id_offset + idx}] ({dur:4.1f}s){flag} {u['text'].strip()}")
     transcript_block = "\n".join(lines)[:24000]
 
     default_layout = "dual_host_stack" if is_multi_host else "presenter_cutout"
-    if total_source_sec < 380:
+    max_shorts, is_auto = _compute_dynamic_short_ceiling(total_source_sec, count)
+    scope_note = f" ({chapter_label})" if chapter_label else ""
+
+    if is_auto:
         qty_rule = (
-            f"This is a short {total_source_sec / 60:.1f}-minute clip. "
-            "QUALITY OVER QUOTA: ONLY output a Short if there is a COMPLETE, high-conviction 52–74s story with a real payoff! "
-            "If only 1 topic has enough clean material without rambling, output ONLY 1 definitive Short. "
-            "NEVER chop one story into 2–3 overlapping 35s fragments!"
+            f"DYNAMIC SCRIPT-DRIVEN QUANTITY (NO HARD QUOTA — {total_source_sec / 60:.1f} min{scope_note}): "
+            "Read the ENTIRE transcript below and decide purely from the script how many genuinely compelling, "
+            "completely self-contained 55–74s Shorts actually exist here! "
+            f"You may output 1, 2, or up to {max_shorts} distinct Shorts — OR output an empty list `[]` if this section is pure banter/Q&A with no standalone thesis. "
+            "NEVER pad a weak fragment just to hit a number, and NEVER skip a genuinely distinct high-conviction thesis!"
         )
-        max_shorts = min(count, 2)
     else:
         qty_rule = (
-            f"This is a {total_source_sec / 60:.1f}-minute video. "
-            f"Output 1 to {count} completely distinct, ZERO-OVERLAP Shorts from different sections/theses of the video."
+            f"This transcript is {total_source_sec / 60:.1f} minutes{scope_note}. "
+            f"Output ONLY as many genuinely distinct, ZERO-OVERLAP complete Shorts as the script truly supports (up to max {max_shorts}; "
+            "output 1 if only 1 real standalone thesis exists — NEVER chop one story into overlapping 35s fragments!)."
         )
-        max_shorts = count
 
     return f"""You are the Senior Short-Form Story Editor for Tevis ("Fundamentals of Investing", @FunOfInvesting).
 Current calendar year: 2026 (NEVER backdate recent news to 2025 unless explicitly spoken as 2025).
 Your ONLY job in Pass 1 is STORY SELECTION & SENTENCE-LEVEL EDITING (ZERO graphics or visual beats — pure story editing!).
 
 SOURCE: {source_kind} | Primary Ticker: {ticker or 'Detect from transcript'} | Topic: {topic or 'Investing breakdown'}
-QUANTITY RULE: {qty_rule} (max {max_shorts} Shorts).
+QUANTITY RULE: {qty_rule}
 DEFAULT LAYOUT: "{default_layout}"
 
 TEVIS'S GOLD-STANDARD SHORT ARCHITECTURE (MODEL THIS EXACT FEEL):
@@ -558,8 +586,20 @@ def _build_script_doctor_prompt(
     ticker: str,
 ) -> str:
     """Pass 2 Senior Script Doctor V3: reads the actual stitched spoken script out loud, expands skimpy <50s drafts, fixes weak openers/fragments."""
+    if len(kept_units) > 280:
+        needed_ids = set()
+        for d in drafts:
+            for sid in (d.get("hook_ids") or []) + (d.get("body_ids") or []):
+                if isinstance(sid, int):
+                    for k in range(max(0, sid - 10), min(len(kept_units), sid + 12)):
+                        needed_ids.add(k)
+        ref_indices = sorted(needed_ids)[:280]
+    else:
+        ref_indices = list(range(len(kept_units)))
+
     ref_lines = []
-    for idx, u in enumerate(kept_units[:280]):
+    for idx in ref_indices:
+        u = kept_units[idx]
         dur = max(0.2, float(u.get("end", 0.0)) - float(u.get("start", 0.0)))
         flag = " [META-AVOID]" if u.get("has_meta") or META_TALK_RE.search(u.get("text") or "") else ""
         ref_lines.append(f"[S{idx}] ({dur:4.1f}s){flag} {u['text'].strip()}")
@@ -884,13 +924,17 @@ def _heuristic_mine_shorts(
     units: List[Dict[str, Any]],
     ticker: str,
     topic: str,
-    count: int = 3,
+    count: Optional[int] = 0,
     is_multi_host: bool = False,
 ) -> List[Dict[str, Any]]:
-    """Deterministic offline fallback: scores non-overlapping 35-55s windows by numeric & conviction density."""
+    """Deterministic offline fallback: scores non-overlapping 55-74s windows by numeric & conviction density."""
     kept = [u for u in units if u.get("keep", True) and (u.get("text") or "").strip()]
     if not kept:
         return []
+    total_sec = sum(max(0.0, float(u.get("end", 0.0)) - float(u.get("start", 0.0))) for u in kept)
+    max_picks, is_auto = _compute_dynamic_short_ceiling(total_sec, count)
+    if is_auto:
+        max_picks = min(max_picks, 4)
 
     # Build candidate complete-sentence contiguous windows (~56-74s raw so complete arcs beat 35s fragments!)
     cands: List[Tuple[float, float, float, str, int, int]] = []
@@ -980,7 +1024,7 @@ def _heuristic_mine_shorts(
             ],
             "optional_voice_hook": "",
         })
-        if len(picked) >= count:
+        if len(picked) >= max_picks:
             break
     return picked
 
@@ -1099,32 +1143,68 @@ def mine_shorts_from_units(
     project_id: str = "",
     ticker: str = "",
     topic: str = "",
-    count: int = 3,
+    count: Optional[int] = 0,
     is_multi_host: bool = False,
     clean_voice: bool = False,
     use_llm: bool = True,
 ) -> Dict[str, Any]:
-    """Core dual-source miner: produces 1-5 complete, non-overlapping, sentence-snapped Short jobs stored in `short_jobs`."""
-    count = max(1, min(6, int(count or 3)))
+    """Core dual-source miner: dynamically decides how many complete, non-overlapping Shorts the script genuinely supports (Auto when count=0/None)."""
+    kept_units = [u for u in (units or []) if u.get("keep", True) and (u.get("text") or "").strip()]
+    total_source_sec = sum(max(0.0, float(u.get("end", 0.0)) - float(u.get("start", 0.0))) for u in kept_units)
+    max_shorts, is_auto = _compute_dynamic_short_ceiling(total_source_sec, count)
+
     raw_shorts: List[Dict[str, Any]] = []
+    editorial_notes: List[str] = []
     engine_used = "heuristic-miner"
 
-    if use_llm:
-        kept_units = [u for u in (units or []) if u.get("keep", True) and (u.get("text") or "").strip()]
-        prompt = _build_miner_prompt(kept_units, ticker, topic, count, is_multi_host, source_kind)
-        llm_data, model_lbl = _call_short_miner_llm(prompt, units=kept_units)
-        if llm_data and llm_data.get("shorts"):
-            raw_shorts = llm_data["shorts"]
-            engine_used = model_lbl
+    if use_llm and kept_units:
+        # Full-recording coverage: for long streams (>260 sentences), scan chronological 220-sentence chapters so NOTHING past minute 20 is missed!
+        if len(kept_units) > 260:
+            chunk_size = 220
+            chunks: List[Tuple[int, List[Dict[str, Any]]]] = [
+                (offset, kept_units[offset : offset + chunk_size])
+                for offset in range(0, min(len(kept_units), chunk_size * 10), chunk_size)
+            ]
+            total_ch = len(chunks)
+            per_ch_cap = 0 if is_auto else max(1, (max_shorts + total_ch - 1) // total_ch)
+            for ch_idx, (offset, ch_units) in enumerate(chunks, 1):
+                ch_prompt = _build_miner_prompt(
+                    ch_units,
+                    ticker,
+                    topic,
+                    per_ch_cap,
+                    is_multi_host,
+                    source_kind,
+                    id_offset=offset,
+                    chapter_label=f"Part {ch_idx}/{total_ch}",
+                )
+                ch_data, ch_model = _call_short_miner_llm(ch_prompt, units=kept_units)
+                if ch_data:
+                    if ch_model:
+                        engine_used = ch_model
+                    ed = str(ch_data.get("editorial_decision") or "").strip()
+                    if ed:
+                        editorial_notes.append(f"Part {ch_idx}: {ed}")
+                    if isinstance(ch_data.get("shorts"), list):
+                        raw_shorts.extend(ch_data["shorts"])
+        else:
+            prompt = _build_miner_prompt(kept_units, ticker, topic, 0 if is_auto else max_shorts, is_multi_host, source_kind)
+            llm_data, model_lbl = _call_short_miner_llm(prompt, units=kept_units)
+            if llm_data and llm_data.get("shorts"):
+                raw_shorts = llm_data["shorts"]
+                engine_used = model_lbl
+                ed = str(llm_data.get("editorial_decision") or "").strip()
+                if ed:
+                    editorial_notes.append(ed)
 
-            # Pass 2 Senior Script Doctor (runs ONLY when Pass 1 returned V3 sentence-ID drafts `hook_ids`/`body_ids` on real transcripts)
+        if raw_shorts:
             has_v3_ids = any(
                 isinstance(x, dict) and (isinstance(x.get("hook_ids"), list) or isinstance(x.get("body_ids"), list))
                 for x in raw_shorts
             )
             if has_v3_ids and len(kept_units) >= 6:
                 drafts_for_doctor: List[Dict[str, Any]] = []
-                for item in raw_shorts[:count]:
+                for item in raw_shorts[:max_shorts]:
                     if not isinstance(item, dict):
                         continue
                     d_segs = _extract_raw_segments(item, units=kept_units, all_words=all_words)
@@ -1148,19 +1228,19 @@ def mine_shorts_from_units(
                         p2_data, p2_model = _call_short_miner_llm(p2_prompt, units=kept_units)
                         if p2_data and isinstance(p2_data.get("shorts"), list) and p2_data["shorts"]:
                             raw_shorts = p2_data["shorts"]
-                            engine_used = f"{p2_model or model_lbl} (2-Pass Story V3)"
+                            engine_used = f"{p2_model or engine_used} (2-Pass Story V3)"
                     except Exception as e:
                         log.info("Short miner Pass 2 Script Doctor skipped (keeping Pass 1 drafts): %s", str(e)[:120])
 
     if not raw_shorts:
-        raw_shorts = _heuristic_mine_shorts(units, ticker, topic, count=count, is_multi_host=is_multi_host)
+        raw_shorts = _heuristic_mine_shorts(units, ticker, topic, count=0 if is_auto else max_shorts, is_multi_host=is_multi_host)
 
     created_jobs: List[Dict[str, Any]] = []
     accepted_spans: List[List[Dict[str, Any]]] = []
 
     def _try_accept(item_list: List[Dict[str, Any]]):
         for item in item_list:
-            if len(created_jobs) >= count:
+            if len(created_jobs) >= max_shorts:
                 break
             norm = _normalize_mined_short(
                 item,
@@ -1175,7 +1255,6 @@ def mine_shorts_from_units(
             if not norm:
                 continue
             cand_segs = (norm.get("spec") or {}).get("segments") or []
-            # Strict zero-duplication gate: NEVER create overlapping Shorts repeating the same paragraph!
             if any(_spans_overlap_ratio(cand_segs, prev) > 0.20 for prev in accepted_spans):
                 log.info("Short miner skipped overlapping duplicate %r (>20%% overlap with earlier Short)", norm.get("title"))
                 continue
@@ -1194,15 +1273,16 @@ def mine_shorts_from_units(
 
     _try_accept(raw_shorts)
 
-    # Guarantee we never silently return 0 Shorts when LLM output had unparseable segments
     if not created_jobs and units:
-        fallback_items = _heuristic_mine_shorts(units, ticker, topic, count=count, is_multi_host=is_multi_host)
+        fallback_items = _heuristic_mine_shorts(units, ticker, topic, count=0 if is_auto else max_shorts, is_multi_host=is_multi_host)
         engine_used = f"{engine_used} -> heuristic-fallback" if engine_used != "heuristic-miner" else "heuristic-miner"
         _try_accept(fallback_items)
 
     return {
         "ok": True,
         "engine": engine_used,
+        "count_mode": "auto" if is_auto else "fixed",
+        "editorial_decision": " | ".join(editorial_notes)[:420],
         "is_multi_host": is_multi_host,
         "count": len(created_jobs),
         "jobs": created_jobs,
@@ -1211,10 +1291,10 @@ def mine_shorts_from_units(
 
 def mine_shorts_from_roughcut(
     job_id: str,
-    count: int = 3,
+    count: Optional[int] = 0,
     use_llm: bool = True,
 ) -> Dict[str, Any]:
-    """Mine 3-5 standalone vertical Shorts directly from an analyzed Studio Rough Cut job (zero re-transcription)."""
+    """Dynamically mine standalone vertical Shorts directly from an analyzed Studio Rough Cut job (zero re-transcription)."""
     with with_db() as conn:
         job = row_to_dict(conn.execute("SELECT * FROM roughcut_jobs WHERE id = ?", (job_id,)).fetchone())
         proj = row_to_dict(
@@ -1302,7 +1382,7 @@ def mine_shorts_from_video_file(
     project_id: str = "",
     ticker: str = "",
     topic: str = "",
-    count: int = 3,
+    count: Optional[int] = 0,
     use_llm: bool = True,
 ) -> Dict[str, Any]:
     """Mine Shorts directly from a finished edited MP4 (e.g. final DaVinci Resolve export) using WhisperX 20ms."""
@@ -1382,10 +1462,10 @@ def ensure_clip_whisperx_words(clip_id: str) -> Tuple[str, List[Dict[str, Any]],
 
 def mine_shorts_from_clip(
     clip_id: str,
-    count: int = 2,
+    count: Optional[int] = 0,
     use_llm: bool = True,
 ) -> Dict[str, Any]:
-    """Mine 2-4 standalone Shorts from a 5-min Livestream Clip (WhisperX 20ms + active-speaker multi-host check + DeepFilterNet3)."""
+    """Dynamically mine standalone Shorts from a Livestream Clip (WhisperX 20ms + active-speaker multi-host check + DeepFilterNet3)."""
     import cc_face as face_tracker
 
     with with_db() as conn:
@@ -2006,7 +2086,7 @@ _RENDER_EXEC_LOCK = threading.Lock()
 def start_mine_shorts_task(
     source_kind: str,
     target_id: str,
-    count: int = 3,
+    count: Optional[int] = 0,
     use_llm: bool = True,
 ) -> Dict[str, Any]:
     """Run Shorts mining in a serialized background queue (prevents Numba/MLX multi-thread SIGABRT & WKWebView 60s timeout)."""
@@ -2117,7 +2197,9 @@ def start_mine_shorts_task(
 
                 task["status"] = "done"
                 task["result"] = res
-                task["message"] = f"Mined & directed {len(res.get('jobs') or [])} Shorts ({res.get('engine', 'AI')})"
+                n_found = len(res.get("jobs") or [])
+                mode_tag = "Auto" if res.get("count_mode") == "auto" else "Fixed"
+                task["message"] = f"AI found & directed {n_found} Short{'' if n_found == 1 else 's'} ({mode_tag} · {res.get('engine', 'AI')})"
         except Exception as e:
             log.warning("Background Short mine (%s:%s) failed: %s", source_kind, target_id, e)
             task["status"] = "error"

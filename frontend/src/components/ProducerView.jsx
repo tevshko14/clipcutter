@@ -474,7 +474,7 @@ export function ProducerView({
     setDistShortsMining(true)
     try {
       const d = await api('POST', `/api/shorts/mine/roughcut/${current.roughcut_job_id}`, {
-        count: 2,
+        count: 0,
         use_llm: true,
         async: true,
       })
@@ -484,7 +484,7 @@ export function ProducerView({
         return
       }
       if (d?.task_id) setDistShortsTaskId(d.task_id)
-      toast.success('Mining 2 vertical Shorts from your clean cut transcript…')
+      toast.success('Scanning full script & dynamically mining vertical Shorts…')
     } catch {
       setDistShortsMining(false)
     }
@@ -2471,7 +2471,7 @@ export function ProducerView({
                           ? 'Mining Shorts from cut…'
                           : distShorts.length
                             ? `${distShorts.length} Short${distShorts.length > 1 ? 's' : ''} ready`
-                            : 'Mine 2 Shorts from clean cut',
+                            : 'Auto-mine Shorts from clean cut',
                       },
                       {
                         id: 'xthread',
@@ -2549,7 +2549,7 @@ export function ProducerView({
                             onClick={handleMineDistributeShorts}
                           >
                             {distShortsMining ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Sparkles className="h-3.5 w-3.5" />}
-                            {distShortsMining ? 'Mining Shorts…' : (distShorts.length ? 'Mine 2 More Shorts' : 'Mine 2 Shorts from Cut')}
+                            {distShortsMining ? 'Mining Shorts…' : (distShorts.length ? 'Re-Mine Shorts (Auto)' : 'Mine Shorts (Auto)')}
                           </Button>
                           {onOpenShortsStudio && (
                             <Button variant="secondary" size="xs" onClick={onOpenShortsStudio}>
@@ -2571,7 +2571,7 @@ export function ProducerView({
                               : 'Link or finish a Rough Cut to mine Shorts from this video'}
                           </div>
                           <p className="text-[12px] text-[var(--ink-muted)] max-w-md mx-auto">
-                            Click <strong>Mine 2 Shorts from Cut</strong> above (or leave <em>Mine 2 Shorts</em> checked on Resolve Export) to automatically extract, direct, and render standalone vertical clips.
+                            Click <strong>Mine Shorts (Auto)</strong> above (or leave <em>Auto-mine Shorts</em> checked on Resolve Export) so AI reads your entire script and extracts only the genuinely strong standalone vertical clips.
                           </p>
                         </div>
                       ) : (
