@@ -67,7 +67,7 @@ const FALLBACK_COMPONENT_OPTIONS = {
   box_shapes: [
     { id: 'sharp_rect', label: 'Sharp Box' },
     { id: 'soft_gradient', label: 'Soft Gradient' },
-    { id: 'tannor_skew_dual', label: 'Tannor Dual' },
+    { id: 'tannor_skew_dual', label: 'Angled Dual' },
     { id: 'none', label: 'No Box' },
   ],
   text_finishes: [
@@ -164,7 +164,10 @@ function getComponentDiffBadges(prevComp, nextComp) {
   const nextTxt = `${n.text?.line1 || ''} ${n.text?.line2 || ''}`.trim()
   if (prevTxt !== nextTxt) badges.push(`Text: "${nextTxt}"`)
   if ((p.text?.highlight_color || '') !== (n.text?.highlight_color || '')) badges.push(`Color: ${n.text?.highlight_color || 'red'}`)
-  if ((p.text?.box_shape || '') !== (n.text?.box_shape || '')) badges.push(`Box: ${(n.text?.box_shape || 'sharp_rect').replace('_', ' ')}`)
+  if ((p.text?.box_shape || '') !== (n.text?.box_shape || '')) {
+    const bs = n.text?.box_shape || 'sharp_rect'
+    badges.push(`Box: ${bs === 'tannor_skew_dual' ? 'Angled Dual' : bs.replace(/_/g, ' ')}`)
+  }
   if ((p.text?.text_finish || '') !== (n.text?.text_finish || '')) badges.push(`Finish: ${(n.text?.text_finish || 'clean_matte').replace('_', ' ')}`)
   if ((p.text?.highlight_word || '') !== (n.text?.highlight_word || '')) badges.push(`Word: ${n.text?.highlight_word || ''}`)
 

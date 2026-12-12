@@ -439,15 +439,32 @@ class TestThumbnailStudio(unittest.TestCase):
         self.assertIn("SOFT GRADIENT HIGHLIGHT PLATE", prompt_green)
         self.assertIn("METALLIC SHIMMER & LUMINOUS GLOW FINISH", prompt_green)
 
-        comps_tannor = dict(comps)
-        comps_tannor["text"] = {"line1": "IN", "line2": "2027?!", "highlight_color": "yellow", "box_shape": "tannor_skew_dual", "text_finish": "clean_matte", "highlight_word": "2027?!"}
-        prompt_tannor = self.ts._build_render_prompt(
+        comps_angled = dict(comps)
+        comps_angled["text"] = {"line1": "IN", "line2": "2027?!", "highlight_color": "yellow", "box_shape": "tannor_skew_dual", "text_finish": "clean_matte", "highlight_word": "2027?!"}
+        prompt_angled = self.ts._build_render_prompt(
             overlay_line1="IN", overlay_line2="2027?!", stat_badge="", palette_id="sofi_teal",
             archetype="face_stat", proof_idea="SoFi banner", composition_brief="",
-            face_mode="full_ai", has_rough_comp=False, style_dna={}, components=comps_tannor,
+            face_mode="full_ai", has_rough_comp=False, style_dna={}, components=comps_angled,
         )
-        self.assertIn("TANNOR-STYLE ANGLED SKEWED DUAL-BOX", prompt_tannor)
-        self.assertIn("PURE BLACK (#0A0D12)", prompt_tannor)
+        self.assertIn("ANGLED SKEWED DUAL-BOX", prompt_angled)
+        self.assertNotIn("TANNOR", prompt_angled)
+        self.assertIn("PURE BLACK (#0A0D12)", prompt_angled)
+
+        # Hide Ticker/Logo on Cliff Chart MUST explicitly ban substitute candlestick/corner icons
+        prompt_no_badge = self.ts._build_render_prompt(
+            overlay_line1="WATCH", overlay_line2="THIS", stat_badge="", palette_id="crash_crimson",
+            archetype="chart_shock", proof_idea="Red cliff drop", composition_brief="",
+            face_mode="full_ai", has_rough_comp=False, style_dna={},
+            components={
+                "background": {"mode": "dark_grid", "description": "", "palette_id": "crash_crimson"},
+                "headshot": {"position": "right", "pop_glow": "back_glow_halo"},
+                "text": {"line1": "WATCH", "line2": "THIS", "highlight_color": "red", "box_shape": "sharp_rect", "text_finish": "clean_matte", "highlight_word": "THIS"},
+                "focal_point": {"type": "chart_cliff", "description": "Red cliff drop", "hide_branding": True},
+                "accessories": {"circle": False, "arrow": False, "emoji": "", "note": ""},
+            },
+        )
+        self.assertIn("ZERO candlestick icons", prompt_no_badge)
+        self.assertNotIn("flat ticker/brand icon top-left", prompt_no_badge)
 
         # Surgical refinement mode preserves parent image
         prompt_v2 = self.ts._build_render_prompt(

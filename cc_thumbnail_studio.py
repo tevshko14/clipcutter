@@ -409,7 +409,7 @@ COMPONENT_OPTIONS: Dict[str, Any] = {
     "box_shapes": [
         {"id": "sharp_rect", "label": "Sharp Box", "desc": "Straight upright sharp-cornered solid rectangle hugging ONLY 1 key word inline"},
         {"id": "soft_gradient", "label": "Soft Gradient", "desc": "Smooth rounded-corner gradient highlight plate with gentle feathered edge glow"},
-        {"id": "tannor_skew_dual", "label": "Tannor Dual", "desc": "Angled skewed overlapping white setup tag + bold tilted color trapezoid banner (black text)"},
+        {"id": "tannor_skew_dual", "label": "Angled Dual", "desc": "Angled skewed overlapping white setup tag + bold tilted color trapezoid banner (black text)"},
         {"id": "none", "label": "No Box", "desc": "Clean unboxed typography (two-tone color or pure white — pairs great with Metallic Glow)"},
     ],
     "text_finishes": [
@@ -2891,11 +2891,11 @@ def _build_render_prompt(
             f'with a gentle feathered {col_glow} edge glow blending smoothly into the dark backdrop (NO harsh flat sharp box corners). '
             f'STRICT CONTRAST LAW: Render "{hl_word}" inside this {hl_color} plate in {col_text_contrast} letters! All other words remain crisp white.'
         )
-    elif box_shape == "tannor_skew_dual":
+    elif box_shape in ("tannor_skew_dual", "angled_dual"):
         setup_word = l1 or "IN"
         payoff_word = l2 or hl_word or "2027?!"
         box_rule = (
-            f'TANNOR-STYLE ANGLED SKEWED DUAL-BOX: Tilt/skew the Option D typography ~4 degrees upward to the right with dynamic angled trapezoid/parallelogram boxes: '
+            f'ANGLED SKEWED DUAL-BOX: Tilt/skew the Option D typography ~4 degrees upward to the right with dynamic angled trapezoid/parallelogram boxes: '
             f'(a) Compact overlapping sharp white skewed tag on "{setup_word}" with PURE BLACK (#0A0D12) letters tucked cleanly at top-left overlapping the main banner; '
             f'(b) Bold angled skewed {col_hex} trapezoid banner on "{payoff_word}" with {col_text_contrast} Option D letters inside and crisp dark drop shadow!'
         )
@@ -3011,17 +3011,26 @@ HARD RULES:
     if focal_type == "text_only":
         focal_type = "brand_banner"
     focal_zone = "UPPER-RIGHT" if face_pos == "left" else ("FLANKING LEFT & RIGHT" if face_pos == "center" else "UPPER-LEFT (~52% width x 50% height, sitting cleanly above the bottom-left text with balanced breathing room)")
+    chart_icon_clause = (
+        " Leave the upper-left corner above the price line COMPLETELY EMPTY & CLEAN dark grid — STRICTLY ZERO icons, ZERO candlestick symbols, ZERO corner badges!"
+        if hide_branding
+        else " Paired with one crisp flat ticker/brand icon top-left sized clearly for 168px mobile."
+    )
     focal_type_notes = {
-        "brand_banner": "FP-A LOCKED LARGE BRAND BANNER (ZERO CHART): Render ONE large, unmistakable mobile-legible company pill banner or bold wordmark (~42%-46% width, ~14% height) upper-left sized for effortless 168px phone reading. STRICTLY ZERO stock chart and ZERO filler props!",
-        "chart_cliff": "FP-B LOCKED BORDERLESS CLIFF CHART: Render a sharp glowing red stock/crypto price line trending up from left then plunging vertically off a cliff directly over the faint 6% background grid (STRICTLY NO hard rectangular chart box border to break through!), staying 100% cleanly ABOVE the lower-left headline, paired with one crisp flat ticker/brand icon top-left sized clearly for 168px mobile.",
+        "brand_banner": (
+            "FP-A LOCKED CLEAN EDITORIAL (BRANDING HIDDEN): ZERO company name, ZERO ticker, ZERO substitute icon or candlestick badge — let the bold typography, portrait, and moody background carry 100% of the frame."
+            if hide_branding
+            else "FP-A LOCKED LARGE BRAND BANNER (ZERO CHART): Render ONE large, unmistakable mobile-legible company pill banner or bold wordmark (~42%-46% width, ~14% height) upper-left sized for effortless 168px phone reading. STRICTLY ZERO stock chart and ZERO filler props!"
+        ),
+        "chart_cliff": f"FP-B LOCKED BORDERLESS CLIFF CHART: Render a sharp glowing red stock/crypto price line trending up from left then plunging vertically off a cliff directly over the faint 6% background grid (STRICTLY NO hard rectangular chart box border to break through!), staying 100% cleanly ABOVE the lower-left headline.{chart_icon_clause}",
         "mystery_object": "FP-C LOCKED MYSTERY UNBRANDED ? PROP: Render a dramatic, razor-sharp 3D dark matte-black & brushed-metal unbranded topic prop (e.g. slightly angled AI semiconductor processor chip or sealed dossier card) with harmonized underglow and a MASSIVE crisp pure-white '?' centered cleanly on top. STRICT DO-NOT-SPOIL: ZERO company name, ticker, or logo anywhere!",
         "document_quote": "FP-D LOCKED CATALYST CALENDAR / FILING CARD: Render a clean, high-contrast slightly tilted dark-header crisp white catalyst calendar page (bold month header + huge readable day number) OR crisp SEC filing / testimony quote card with bright highlight — sized for effortless 168px mobile reading with ZERO tiny unreadable clutter. ANTI-REDUNDANCY: Complement the bottom-left headline rather than duplicating identical wording.",
-        "chart_dip": "BORDERLESS DIP / LEVEL CHART: Render a crisp glowing price line integrated directly over the faint 6% background grid (STRICTLY NO rectangular chart box border!) showing a clear dip/turning point staying 100% cleanly above the lower-left headline.",
+        "chart_dip": f"BORDERLESS DIP / LEVEL CHART: Render a crisp glowing price line integrated directly over the faint 6% background grid (STRICTLY NO rectangular chart box border!) showing a clear dip/turning point staying 100% cleanly above the lower-left headline.{chart_icon_clause}",
         "ceo_or_photo": "Cleanly integrated real uploaded photo, screenshot, or CEO cutout from the attached reference image, color-graded smoothly into the dark scene.",
         "topic_visual": "ONE cohesive, uncluttered high-impact visual directly illustrating this specific topic (e.g. bold glowing metric/stat visual, hardware prop, or clean dark-glass card) — STRICTLY DO NOT draw an unrelated generic falling stock chart!",
     }
     branding_rule = (
-        " STRICT DO-NOT-SPOIL RULE: DO NOT draw any company name, stock ticker, or official brand logo anywhere on the thumbnail!"
+        " STRICT DO-NOT-SPOIL & ZERO-BADGE RULE: DO NOT draw any company name, stock ticker, brand logo, OR substitute generic finance icon anywhere on the thumbnail (STRICTLY ZERO candlestick icons, ZERO corner badges, ZERO dollar icons — leave empty corner space clean dark background)!"
         if hide_branding
         else " MOBILE-LEGIBLE BRANDING RULE: If showing the company wordmark/logo banner, make it LARGE, crisp, and bold (spanning ~40%-46% of the thumbnail width, ~12%-14% height) so it is effortlessly readable at 168px mobile width — NEVER a tiny unreadable watermark!"
     )
