@@ -135,6 +135,48 @@ function puzzleRoleLabel(roleId, options) {
   return found ? found.label : (roleId || 'Complementary Angle').replace(/_/g, ' ')
 }
 
+function getComponentDiffBadges(prevComp, nextComp) {
+  if (!prevComp || !Object.keys(prevComp).length) return []
+  const badges = []
+  const p = prevComp || {}
+  const n = nextComp || {}
+  const pBg = p.background?.mode === 'dark_studio' ? 'dark_grid' : (p.background?.mode || '')
+  const nBg = n.background?.mode === 'dark_studio' ? 'dark_grid' : (n.background?.mode || '')
+  if (pBg !== nBg) badges.push(`BG: ${nBg.replace('_', ' ')}`)
+  else if ((p.background?.description || '') !== (n.background?.description || '')) badges.push('BG scene edited')
+  if ((p.background?.palette_id || '') !== (n.background?.palette_id || '')) badges.push(`Palette: ${(n.background?.palette_id || '').split('_')[0]}`)
+
+  if ((p.headshot?.headshot_id || '') !== (n.headshot?.headshot_id || '')) badges.push('Headshot swapped')
+  if ((p.headshot?.pop_glow || '') !== (n.headshot?.pop_glow || '')) badges.push(`Glow: ${(n.headshot?.pop_glow || '').replace('_', ' ')}`)
+  if ((p.headshot?.position || '') !== (n.headshot?.position || '')) badges.push(`Face: ${n.headshot?.position || 'right'}`)
+
+  const prevTxt = `${p.text?.line1 || ''} ${p.text?.line2 || ''}`.trim()
+  const nextTxt = `${n.text?.line1 || ''} ${n.text?.line2 || ''}`.trim()
+  if (prevTxt !== nextTxt) badges.push(`Text: "${nextTxt}"`)
+  if ((p.text?.highlight_color || '') !== (n.text?.highlight_color || '')) badges.push(`Color: ${n.text?.highlight_color || 'red'}`)
+  if ((p.text?.box_shape || '') !== (n.text?.box_shape || '')) badges.push(`Box: ${(n.text?.box_shape || 'sharp_rect').replace('_', ' ')}`)
+  if ((p.text?.text_finish || '') !== (n.text?.text_finish || '')) badges.push(`Finish: ${(n.text?.text_finish || 'clean_matte').replace('_', ' ')}`)
+  if ((p.text?.highlight_word || '') !== (n.text?.highlight_word || '')) badges.push(`Word: ${n.text?.highlight_word || ''}`)
+
+  if ((p.focal_point?.type || '') !== (n.focal_point?.type || '')) badges.push(`Focal: ${(n.focal_point?.type || '').replace('_', ' ')}`)
+  else if ((p.focal_point?.description || '') !== (n.focal_point?.description || '')) badges.push('Focal edited')
+  if ((p.focal_point?.source_image_path || '') !== (n.focal_point?.source_image_path || '')) badges.push('Focal photo changed')
+  if (Boolean(p.focal_point?.hide_branding) !== Boolean(n.focal_point?.hide_branding)) badges.push(n.focal_point?.hide_branding ? 'Hide Logo: ON' : 'Show Logo')
+
+  if (
+    Boolean(p.accessories?.circle) !== Boolean(n.accessories?.circle) ||
+    Boolean(p.accessories?.arrow) !== Boolean(n.accessories?.arrow) ||
+    (p.accessories?.emoji || '') !== (n.accessories?.emoji || '')
+  ) {
+    const bits = []
+    if (n.accessories?.circle) bits.push('Circle')
+    if (n.accessories?.arrow) bits.push('Arrow')
+    if (n.accessories?.emoji) bits.push(n.accessories.emoji)
+    badges.push(bits.length ? `Accessories: ${bits.join('+')}` : 'Accessories: Off')
+  }
+  return badges
+}
+
 function buildComponentDiffSummary(prevComp, nextComp) {
   const diffs = []
   const p = prevComp || {}
@@ -397,6 +439,11 @@ export function ThumbnailStudioView({
       .split(/\s+/)
       .filter(Boolean)
   }, [comp.text.line1, comp.text.line2])
+
+  const pendingDiffBadges = useMemo(() => {
+    if (!activeGen || activeGen.status !== 'done') return []
+    return getComponentDiffBadges(activeGen.components, comp)
+  }, [activeGen, comp])
 
   function applyConceptToComponents(c, { renderNow = true } = {}) {
     if (!c) return null
@@ -1583,13 +1630,15 @@ export function ThumbnailStudioView({
                   </div>
                   <div className="flex items-center gap-1.5 flex-wrap">
                     <Button
-                      variant="primary"
+                      variant={activeGen?.status === 'done' ? 'secondary' : 'primary'}
                       size="xs"
                       disabled={rendering}
                       onClick={() => handleRender({ mode: 'dual', parentGen: null })}
                     >
                       {rendering ? <Loader2 className="h-3 w-3 animate-spin" /> : <Sparkles className="h-3 w-3" />}
-                      {engines.openai_image_ready ? 'Render Both' : 'Render Now'}
+                      {activeGen?.status === 'done'
+                        ? 'New Fresh Render'
+                        : (engines.openai_image_ready ? 'Render Both' : 'Render Now')}
                     </Button>
                     <div className="inline-flex rounded-[7px] border border-[var(--border)] bg-[var(--bg)] p-0.5">
                       <button
@@ -1731,6 +1780,53 @@ export function ThumbnailStudioView({
                   </div>
                 )}
               </div>
+
+              {/* LIVE MODULAR DIFF BANNER (Lights up whenever you change a component on the left while viewing a render!) */}
+              {activeGen?.status === 'done' && pendingDiffBadges.length > 0 && (
+                <div className="rounded-[10px] border border-amber-400/50 bg-amber-500/[0.08] px-3.5 py-2.5 flex items-center justify-between gap-3 flex-wrap">
+                  <div className="space-y-1 min-w-0">
+                    <div className="text-[11.5px] font-semibold text-amber-200 flex items-center gap-1.5">
+                      <Wand2 className="h-3.5 w-3.5 text-amber-400 shrink-0" />
+                      {pendingDiffBadges.length} modular change{pendingDiffBadges.length === 1 ? '' : 's'} queued for v{activeGen.version || 1}
+                    </div>
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      {pendingDiffBadges.map((b, i) => (
+                        <span key={i} className="px-1.5 py-0.5 rounded bg-black/40 border border-amber-400/30 text-[10.5px] font-mono-ui text-amber-100">
+                          {b}
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <Button
+                      variant="ghost"
+                      size="xs"
+                      onClick={() => selectGeneration(activeGen)}
+                    >
+                      Reset
+                    </Button>
+                    <Button
+                      variant="primary"
+                      size="xs"
+                      disabled={rendering}
+                      onClick={() => handleRender({ mode: 'gemini', parentGen: activeGen, customNote: tweakNote })}
+                    >
+                      {rendering ? <Loader2 className="h-3 w-3 animate-spin" /> : <Sparkles className="h-3 w-3" />}
+                      Apply Changes to v{activeGen.version || 1} →
+                    </Button>
+                    {engines.openai_image_ready && (
+                      <Button
+                        variant="secondary"
+                        size="xs"
+                        disabled={rendering}
+                        onClick={() => handleRender({ mode: 'openai', parentGen: activeGen, customNote: tweakNote })}
+                      >
+                        via GPT 2.6
+                      </Button>
+                    )}
+                  </div>
+                </div>
+              )}
 
               {/* SURGICAL CROSS-MODEL ITERATION PANEL */}
               {activeGen?.status === 'done' && (
