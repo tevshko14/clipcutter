@@ -116,6 +116,9 @@ def _sanitize_slug(raw: str, fallback: str = "SHORT") -> str:
     return cleaned[:40] or fallback
 
 
+VALID_SHORT_LIFECYCLE_STAGES = ("active", "scheduled", "posted", "archived")
+
+
 def _hydrate_short_row(row: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
     if not row:
         return None
@@ -126,6 +129,10 @@ def _hydrate_short_row(row: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]
     out["posted_yt"] = bool(out.get("posted_yt"))
     out["posted_ig"] = bool(out.get("posted_ig"))
     out["posted_tt"] = bool(out.get("posted_tt"))
+    ls = str(out.get("lifecycle_stage") or "").strip().lower()
+    if ls not in VALID_SHORT_LIFECYCLE_STAGES:
+        ls = "posted" if (out["posted_yt"] and out["posted_ig"] and out["posted_tt"]) else "active"
+    out["lifecycle_stage"] = ls
     return out
 
 
@@ -135,6 +142,7 @@ def list_short_jobs(
     source_kind: str = "",
     source_id: str = "",
     project_id: str = "",
+    lifecycle_stage: str = "",
     limit: int = 80,
 ) -> List[Dict[str, Any]]:
     clauses: List[str] = []
@@ -148,6 +156,9 @@ def list_short_jobs(
     if project_id:
         clauses.append("project_id = ?")
         params.append(project_id)
+    if lifecycle_stage and lifecycle_stage.strip().lower() in VALID_SHORT_LIFECYCLE_STAGES:
+        clauses.append("COALESCE(NULLIF(lifecycle_stage, ''), 'active') = ?")
+        params.append(lifecycle_stage.strip().lower())
     where = (" WHERE " + " AND ".join(clauses)) if clauses else ""
     lim = max(1, min(500, int(limit or 80)))
     params.append(lim)
@@ -207,7 +218,7 @@ def update_short_job(short_id: str, **fields: Any) -> Optional[Dict[str, Any]]:
         "title", "ticker", "layout", "matting_mode", "status", "progress",
         "status_message", "error_text", "spec_json", "packaging_json",
         "render_meta_json", "output_mp4_path", "fcpxml_path", "srt_path",
-        "posted_yt", "posted_ig", "posted_tt",
+        "posted_yt", "posted_ig", "posted_tt", "lifecycle_stage",
     }
     updates: Dict[str, Any] = {}
     for k, v in fields.items():
@@ -221,6 +232,10 @@ def update_short_job(short_id: str, **fields: Any) -> Optional[Dict[str, Any]]:
             updates["packaging_json"] = json.dumps(v)
         elif k == "render_meta" and isinstance(v, dict):
             updates["render_meta_json"] = json.dumps(v)
+        elif k == "lifecycle_stage":
+            ls = str(v or "active").strip().lower()
+            if ls in VALID_SHORT_LIFECYCLE_STAGES:
+                updates["lifecycle_stage"] = ls
         elif k in allowed:
             updates[k] = int(bool(v)) if k.startswith("posted_") else v
     if not updates:

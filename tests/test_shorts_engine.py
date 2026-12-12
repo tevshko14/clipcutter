@@ -911,6 +911,19 @@ class TestShortsPackagingAndCoverM3(unittest.TestCase):
         self.assertEqual(self.shorts._compute_dynamic_short_ceiling(14400.0, 0), (12, True))
         self.assertEqual(self.shorts._compute_dynamic_short_ceiling(720.0, 3), (3, False))
 
+        # 6. Lifecycle stage triage (active -> scheduled -> posted -> archived) & API filter
+        j = self.shorts.create_short_job(source_kind="clip", source_id="life_1", ticker="NVDA", title="Lifecycle Test")
+        self.assertEqual(j["lifecycle_stage"], "active")
+        r_upd = self.client.put(f"/api/shorts/jobs/{j['id']}", json={"lifecycle_stage": "scheduled"})
+        self.assertEqual(r_upd.status_code, 200)
+        self.assertEqual(r_upd.get_json()["job"]["lifecycle_stage"], "scheduled")
+        r_act = self.client.get("/api/shorts/jobs?lifecycle_stage=active").get_json()["jobs"]
+        r_sch = self.client.get("/api/shorts/jobs?lifecycle_stage=scheduled").get_json()["jobs"]
+        self.assertFalse(any(x["id"] == j["id"] for x in r_act))
+        self.assertTrue(any(x["id"] == j["id"] for x in r_sch))
+        self.shorts.update_short_job(j["id"], lifecycle_stage="archived")
+        self.assertEqual(self.shorts.get_short_job(j["id"])["lifecycle_stage"], "archived")
+
 
 if __name__ == "__main__":
     unittest.main()

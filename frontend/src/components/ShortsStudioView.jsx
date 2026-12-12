@@ -1,10 +1,12 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react'
 import { toast } from 'sonner'
 import {
+  Archive,
   ArrowUpDown,
   Calendar,
   Check,
   CheckCircle2,
+  Clock,
   Copy,
   Download,
   Film,
@@ -17,6 +19,7 @@ import {
   Play,
   Plus,
   RefreshCw,
+  RotateCcw,
   Scissors,
   Search,
   Smartphone,
@@ -145,6 +148,7 @@ export function ShortsStudioView({
   const [covHeadshotId, setCovHeadshotId] = useState('')
   const [covSparkline, setCovSparkline] = useState(false)
   const [ytDescDraft, setYtDescDraft] = useState('')
+  const [lifecycleFilter, setLifecycleFilter] = useState('active') // 'active' | 'scheduled' | 'posted' | 'archived'
   const [dirtyMap, setDirtyMap] = useState({})
 
   const pollRef = useRef(null)
@@ -162,8 +166,9 @@ export function ShortsStudioView({
       if (jRes.ok) {
         const list = jRes.jobs || []
         setJobs(list)
-        if (onJobsCountChange) onJobsCountChange(list.length)
-        setSelectedId((prev) => (prev && list.some((x) => x.id === prev) ? prev : list[0]?.id || null))
+        const activeList = list.filter((x) => (x.lifecycle_stage || 'active') === 'active')
+        if (onJobsCountChange) onJobsCountChange(activeList.length)
+        setSelectedId((prev) => (prev && list.some((x) => x.id === prev) ? prev : (activeList[0]?.id || list[0]?.id || null)))
       }
       if (sRes.ok) {
         setSources({
@@ -755,18 +760,87 @@ export function ShortsStudioView({
     if (res.error) toast.error(res.error)
   }
 
-  const deleteSelected = async () => {
-    if (!selectedJob) return
-    const res = await api('DELETE', `/api/shorts/jobs/${selectedJob.id}`)
+  // Keep sidebar active count badge synced whenever jobs mutate
+  useEffect(() => {
+    if (onJobsCountChange) {
+      onJobsCountChange(jobs.filter((x) => (x.lifecycle_stage || 'active') === 'active').length)
+    }
+  }, [jobs, onJobsCountChange])
+
+  const setJobLifecycle = async (jobObj, nextStage, extraFields = {}) => {
+    if (!jobObj?.id) return
+    const prevStage = jobObj.lifecycle_stage || 'active'
+    const payload = { lifecycle_stage: nextStage, ...extraFields }
+    const res = await api('PUT', `/api/shorts/jobs/${jobObj.id}`, payload)
     if (res.error) {
       toast.error(res.error)
       return
     }
-    toast.success('Short job deleted')
-    const nextList = jobs.filter((j) => j.id !== selectedJob.id)
-    setJobs(nextList)
-    setSelectedId(nextList[0]?.id || null)
-    if (onJobsCountChange) onJobsCountChange(nextList.length)
+    const updatedJob = res.job || { ...jobObj, ...payload }
+    const nextJobs = jobs.map((j) => (j.id === jobObj.id ? updatedJob : j))
+    setJobs(nextJobs)
+
+    // Smoothly advance selection when this Short leaves the active view
+    if (selectedId === jobObj.id && nextStage !== lifecycleFilter) {
+      const remaining = nextJobs.filter((j) => {
+        const st = j.lifecycle_stage || 'active'
+        const matchLife = st === lifecycleFilter
+        const matchSrc = sourceFilter === 'all' ? true : j.source_kind === sourceFilter
+        return matchLife && matchSrc
+      })
+      setSelectedId(remaining[0]?.id || null)
+    }
+
+    const stageLabel =
+      nextStage === 'scheduled'
+        ? 'Moved to Scheduled'
+        : nextStage === 'posted'
+        ? 'Marked as Posted'
+        : nextStage === 'archived'
+        ? 'Archived Short'
+        : 'Restored to Active'
+
+    toast.success(stageLabel, {
+      description: jobObj.title || 'Short',
+      action: prevStage !== nextStage
+        ? {
+            label: 'Undo',
+            onClick: async () => {
+              const undoRes = await api('PUT', `/api/shorts/jobs/${jobObj.id}`, { lifecycle_stage: prevStage })
+              if (undoRes?.job) {
+                setJobs((cur) => cur.map((j) => (j.id === jobObj.id ? undoRes.job : j)))
+                setSelectedId(jobObj.id)
+              }
+            },
+          }
+        : undefined,
+    })
+  }
+
+  const deleteJobById = async (jobObj) => {
+    if (!jobObj?.id) return
+    const res = await api('DELETE', `/api/shorts/jobs/${jobObj.id}`)
+    if (res.error) {
+      toast.error(res.error)
+      return
+    }
+    const nextJobs = jobs.filter((j) => j.id !== jobObj.id)
+    setJobs(nextJobs)
+    if (selectedId === jobObj.id) {
+      const remaining = nextJobs.filter((j) => {
+        const st = j.lifecycle_stage || 'active'
+        const matchLife = st === lifecycleFilter
+        const matchSrc = sourceFilter === 'all' ? true : j.source_kind === sourceFilter
+        return matchLife && matchSrc
+      })
+      setSelectedId(remaining[0]?.id || null)
+    }
+    toast.success('Short deleted')
+  }
+
+  const deleteSelected = async () => {
+    if (!selectedJob) return
+    await deleteJobById(selectedJob)
   }
 
   const runVoiceHook = async () => {
@@ -922,7 +996,18 @@ export function ShortsStudioView({
     updateSpecField({ beats })
   }
 
-  const filteredJobs = jobs.filter((j) => (sourceFilter === 'all' ? true : j.source_kind === sourceFilter))
+  const lifecycleCounts = {
+    active: jobs.filter((j) => (j.lifecycle_stage || 'active') === 'active').length,
+    scheduled: jobs.filter((j) => (j.lifecycle_stage || 'active') === 'scheduled').length,
+    posted: jobs.filter((j) => (j.lifecycle_stage || 'active') === 'posted').length,
+    archived: jobs.filter((j) => (j.lifecycle_stage || 'active') === 'archived').length,
+  }
+
+  const filteredJobs = jobs.filter((j) => {
+    const ls = j.lifecycle_stage || 'active'
+    if (ls !== lifecycleFilter) return false
+    return sourceFilter === 'all' ? true : j.source_kind === sourceFilter
+  })
 
   // Distinct show names (ordered by most recent clip first) + date-range & sort logic
   const showNames = Array.from(new Set(sources.clips.map((c) => c.show_title).filter(Boolean)))
@@ -1162,7 +1247,7 @@ export function ShortsStudioView({
             >
               <Smartphone className="h-3.5 w-3.5" />
               <span>Shorts Studio</span>
-              <span className="font-mono-ui text-[10.5px] opacity-70">{jobs.length}</span>
+              <span className="font-mono-ui text-[10.5px] opacity-70">{lifecycleCounts.active}</span>
             </button>
             <button
               type="button"
@@ -1483,9 +1568,42 @@ export function ShortsStudioView({
       ) : (
         /* ==================== VIEW B: SHORTS STUDIO WORKBENCH ==================== */
         <div className="grid flex-1 min-h-0 grid-cols-[248px_316px_1fr] overflow-hidden">
-          {/* LEFT RAIL: Shorts Queue */}
+          {/* LEFT RAIL: Shorts Queue (Active / Scheduled / Posted / Archived Phases) */}
           <aside className="flex min-h-0 flex-col border-r border-[var(--border)] bg-[var(--surface-subtle)]">
-            <div className="flex items-center justify-between gap-2 border-b border-[var(--border)] px-3 py-2.5">
+            {/* Lifecycle Phase Filter Tabs */}
+            <div className="grid grid-cols-4 gap-0.5 border-b border-[var(--border)] px-2 py-2 text-[10.5px]">
+              {[
+                { id: 'active', lbl: 'Active', cnt: lifecycleCounts.active },
+                { id: 'scheduled', lbl: 'Sched', cnt: lifecycleCounts.scheduled },
+                { id: 'posted', lbl: 'Posted', cnt: lifecycleCounts.posted },
+                { id: 'archived', lbl: 'Arch', cnt: lifecycleCounts.archived },
+              ].map((t) => (
+                <button
+                  key={t.id}
+                  type="button"
+                  onClick={() => {
+                    setLifecycleFilter(t.id)
+                    const inTab = jobs.filter((j) => (j.lifecycle_stage || 'active') === t.id && (sourceFilter === 'all' || j.source_kind === sourceFilter))
+                    if (inTab.length && !inTab.some((x) => x.id === selectedId)) {
+                      setSelectedId(inTab[0].id)
+                    } else if (!inTab.length) {
+                      setSelectedId(null)
+                    }
+                  }}
+                  className={cn(
+                    'flex items-center justify-center gap-1 rounded-[5px] py-1 px-1 cursor-pointer transition-colors',
+                    lifecycleFilter === t.id
+                      ? 'bg-[var(--surface-active)] text-[var(--ink)] font-semibold border border-[var(--border-strong)]'
+                      : 'text-[var(--ink-muted)] hover:text-[var(--ink)] border border-transparent'
+                  )}
+                >
+                  <span>{t.lbl}</span>
+                  <span className="font-mono-ui text-[9.5px] opacity-70">{t.cnt}</span>
+                </button>
+              ))}
+            </div>
+
+            <div className="flex items-center justify-between gap-2 border-b border-[var(--border)] px-3 py-2">
               <div className="flex gap-1 text-[11px]">
                 {[
                   { id: 'all', lbl: 'All' },
@@ -1521,26 +1639,62 @@ export function ShortsStudioView({
             <div className="flex-1 overflow-y-auto p-2 space-y-1.5">
               {filteredJobs.length === 0 ? (
                 <div className="rounded-[10px] border border-dashed border-[var(--border-strong)] p-4 text-center">
-                  <p className="text-[12px] text-[var(--ink-secondary)]">No Shorts in queue yet.</p>
-                  <button
-                    type="button"
-                    onClick={() => onSubViewChange && onSubViewChange('library')}
-                    className="mt-2.5 inline-flex items-center gap-1 rounded-[7px] bg-[var(--cta-bg)] px-3 py-1.5 text-[11.5px] font-medium text-[var(--cta-ink)] cursor-pointer"
-                  >
-                    <Library className="h-3 w-3" />
-                    <span>Open Clips Library</span>
-                  </button>
+                  <p className="text-[12px] text-[var(--ink-secondary)]">
+                    {lifecycleFilter === 'active'
+                      ? 'All caught up — no active Shorts in queue.'
+                      : `No ${lifecycleFilter} Shorts yet.`}
+                  </p>
+                  {lifecycleFilter === 'active' ? (
+                    <button
+                      type="button"
+                      onClick={() => onSubViewChange && onSubViewChange('library')}
+                      className="mt-2.5 inline-flex items-center gap-1 rounded-[7px] bg-[var(--cta-bg)] px-3 py-1.5 text-[11.5px] font-medium text-[var(--cta-ink)] cursor-pointer"
+                    >
+                      <Library className="h-3 w-3" />
+                      <span>Open Clips Library</span>
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setLifecycleFilter('active')}
+                      className="mt-2 inline-flex items-center gap-1 rounded-[7px] border border-[var(--border-strong)] bg-[var(--surface)] px-2.5 py-1 text-[11px] text-[var(--ink-secondary)] hover:text-[var(--ink)] cursor-pointer"
+                    >
+                      Back to Active ({lifecycleCounts.active})
+                    </button>
+                  )}
                 </div>
               ) : (
                 filteredJobs.map((j) => {
                   const active = j.id === selectedId
+                  const ls = j.lifecycle_stage || 'active'
+                  const phaseLabel =
+                    ls === 'scheduled'
+                      ? 'Scheduled'
+                      : ls === 'posted'
+                      ? 'Posted'
+                      : ls === 'archived'
+                      ? 'Archived'
+                      : j.status === 'rendering'
+                      ? `${Math.round(j.progress || 0)}%`
+                      : j.status === 'ready'
+                      ? 'Ready'
+                      : j.status === 'error'
+                      ? 'Error'
+                      : 'Proposal'
                   return (
-                    <button
+                    <div
                       key={j.id}
-                      type="button"
                       onClick={() => setSelectedId(j.id)}
+                      role="button"
+                      tabIndex={0}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault()
+                          setSelectedId(j.id)
+                        }
+                      }}
                       className={cn(
-                        'w-full rounded-[9px] border p-2.5 text-left cursor-pointer transition-colors',
+                        'group relative w-full rounded-[9px] border p-2.5 text-left cursor-pointer transition-colors',
                         active
                           ? 'bg-[var(--surface)] border-[var(--border-strong)] shadow-2xs'
                           : 'bg-transparent border-transparent hover:bg-[var(--surface-hover)]'
@@ -1550,20 +1704,78 @@ export function ShortsStudioView({
                         <span className="font-mono-ui text-[10.5px] font-semibold text-amber-400">
                           {j.ticker || j.source_kind.toUpperCase()}
                         </span>
-                        <span
-                          className={cn(
-                            'rounded-full px-1.5 py-0.5 text-[9.5px] font-medium uppercase',
-                            j.status === 'ready'
-                              ? 'bg-emerald-500/15 text-emerald-400'
-                              : j.status === 'rendering'
-                              ? 'bg-amber-500/15 text-amber-400'
-                              : j.status === 'error'
-                              ? 'bg-red-500/15 text-red-400'
-                              : 'bg-[var(--surface-hover)] text-[var(--ink-muted)]'
-                          )}
-                        >
-                          {j.status === 'rendering' ? `${Math.round(j.progress || 0)}%` : j.status}
-                        </span>
+                        <div className="flex items-center gap-1">
+                          <div
+                            className="hidden group-hover:flex items-center gap-0.5"
+                            onClick={(e) => e.stopPropagation()}
+                          >
+                            {ls === 'active' ? (
+                              <>
+                                <button
+                                  type="button"
+                                  title="Mark Scheduled (removes from Active)"
+                                  onClick={() => setJobLifecycle(j, 'scheduled')}
+                                  className="rounded p-1 text-[var(--ink-muted)] hover:bg-sky-500/15 hover:text-sky-300 cursor-pointer"
+                                >
+                                  <Clock className="h-3 w-3" />
+                                </button>
+                                <button
+                                  type="button"
+                                  title="Mark Posted (removes from Active)"
+                                  onClick={() => setJobLifecycle(j, 'posted')}
+                                  className="rounded p-1 text-[var(--ink-muted)] hover:bg-emerald-500/15 hover:text-emerald-300 cursor-pointer"
+                                >
+                                  <Check className="h-3 w-3" />
+                                </button>
+                                <button
+                                  type="button"
+                                  title="Archive (skip / hide from Active)"
+                                  onClick={() => setJobLifecycle(j, 'archived')}
+                                  className="rounded p-1 text-[var(--ink-muted)] hover:bg-amber-500/15 hover:text-amber-300 cursor-pointer"
+                                >
+                                  <Archive className="h-3 w-3" />
+                                </button>
+                              </>
+                            ) : (
+                              <button
+                                type="button"
+                                title="Restore to Active queue"
+                                onClick={() => setJobLifecycle(j, 'active')}
+                                className="rounded p-1 text-[var(--ink-muted)] hover:bg-emerald-500/15 hover:text-emerald-300 cursor-pointer"
+                              >
+                                <RotateCcw className="h-3 w-3" />
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              title="Delete Short permanently"
+                              onClick={() => deleteJobById(j)}
+                              className="rounded p-1 text-[var(--ink-muted)] hover:bg-red-500/15 hover:text-red-400 cursor-pointer"
+                            >
+                              <Trash2 className="h-3 w-3" />
+                            </button>
+                          </div>
+                          <span
+                            className={cn(
+                              'group-hover:hidden rounded-full px-1.5 py-0.5 text-[9.5px] font-medium uppercase',
+                              ls === 'scheduled'
+                                ? 'bg-sky-500/15 text-sky-400'
+                                : ls === 'posted'
+                                ? 'bg-emerald-500/15 text-emerald-400'
+                                : ls === 'archived'
+                                ? 'bg-[var(--surface-hover)] text-[var(--ink-muted)]'
+                                : j.status === 'ready'
+                                ? 'bg-emerald-500/15 text-emerald-400'
+                                : j.status === 'rendering'
+                                ? 'bg-amber-500/15 text-amber-400'
+                                : j.status === 'error'
+                                ? 'bg-red-500/15 text-red-400'
+                                : 'bg-indigo-500/15 text-indigo-300'
+                            )}
+                          >
+                            {phaseLabel}
+                          </span>
+                        </div>
                       </div>
                       <div className="mt-1 text-[12.5px] font-medium text-[var(--ink)] line-clamp-2 leading-snug">
                         {j.title || 'Untitled Short'}
@@ -1576,7 +1788,7 @@ export function ShortsStudioView({
                           <span className={j.posted_tt ? 'text-emerald-400 font-semibold' : 'opacity-40'}>TT</span>
                         </span>
                       </div>
-                    </button>
+                    </div>
                   )
                 })
               )}
@@ -1775,27 +1987,108 @@ export function ShortsStudioView({
                     </button>
                   </div>
 
-                  {/* Posted Cross-Platform Checklist */}
-                  <div className="flex items-center justify-between rounded-[8px] border border-[var(--border)] bg-[var(--surface)] px-2.5 py-2 text-[11px]">
-                    <span className="text-[var(--ink-muted)] font-medium">Posted:</span>
-                    <div className="flex items-center gap-2.5">
-                      {[
-                        { key: 'posted_yt', label: 'YT' },
-                        { key: 'posted_ig', label: 'IG' },
-                        { key: 'posted_tt', label: 'TT' },
-                      ].map((pl) => (
-                        <label key={pl.key} className="flex items-center gap-1 cursor-pointer select-none">
-                          <input
-                            type="checkbox"
-                            checked={!!selectedJob[pl.key]}
-                            onChange={(e) => patchSelected({ [pl.key]: e.target.checked ? 1 : 0 }, true)}
-                            className="accent-emerald-500 cursor-pointer"
-                          />
-                          <span className={selectedJob[pl.key] ? 'text-emerald-400 font-semibold' : 'text-[var(--ink-secondary)]'}>
-                            {pl.label}
-                          </span>
-                        </label>
-                      ))}
+                  {/* Posted Cross-Platform Checklist + Lifecycle Triage Bar */}
+                  <div className="rounded-[8px] border border-[var(--border)] bg-[var(--surface)] p-2.5 space-y-2 text-[11px]">
+                    <div className="flex items-center justify-between">
+                      <span className="text-[var(--ink-muted)] font-medium">Posted:</span>
+                      <div className="flex items-center gap-2.5">
+                        {[
+                          { key: 'posted_yt', label: 'YT' },
+                          { key: 'posted_ig', label: 'IG' },
+                          { key: 'posted_tt', label: 'TT' },
+                        ].map((pl) => (
+                          <label key={pl.key} className="flex items-center gap-1 cursor-pointer select-none">
+                            <input
+                              type="checkbox"
+                              checked={!!selectedJob[pl.key]}
+                              onChange={(e) => {
+                                const nextVal = e.target.checked ? 1 : 0
+                                const nextFlags = {
+                                  posted_yt: pl.key === 'posted_yt' ? !!nextVal : !!selectedJob.posted_yt,
+                                  posted_ig: pl.key === 'posted_ig' ? !!nextVal : !!selectedJob.posted_ig,
+                                  posted_tt: pl.key === 'posted_tt' ? !!nextVal : !!selectedJob.posted_tt,
+                                }
+                                if (nextFlags.posted_yt && nextFlags.posted_ig && nextFlags.posted_tt && (selectedJob.lifecycle_stage || 'active') === 'active') {
+                                  setJobLifecycle(selectedJob, 'posted', { [pl.key]: nextVal })
+                                } else {
+                                  patchSelected({ [pl.key]: nextVal }, true)
+                                }
+                              }}
+                              className="accent-emerald-500 cursor-pointer"
+                            />
+                            <span className={selectedJob[pl.key] ? 'text-emerald-400 font-semibold' : 'text-[var(--ink-secondary)]'}>
+                              {pl.label}
+                            </span>
+                          </label>
+                        ))}
+                      </div>
+                    </div>
+
+                    {/* 1-Click Lifecycle Phase Actions (clears from Active queue!) */}
+                    <div className="flex items-center gap-1.5 pt-1.5 border-t border-[var(--border)]">
+                      {(selectedJob.lifecycle_stage || 'active') === 'active' ? (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => setJobLifecycle(selectedJob, 'scheduled')}
+                            className="flex-1 inline-flex items-center justify-center gap-1 rounded-[6px] border border-sky-500/35 bg-sky-500/10 px-2 py-1 text-[10.5px] font-medium text-sky-300 hover:bg-sky-500/20 cursor-pointer"
+                            title="Mark as Scheduled and remove from Active queue"
+                          >
+                            <Clock className="h-3 w-3" /> Scheduled
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setJobLifecycle(selectedJob, 'posted')}
+                            className="flex-1 inline-flex items-center justify-center gap-1 rounded-[6px] border border-emerald-500/35 bg-emerald-500/10 px-2 py-1 text-[10.5px] font-medium text-emerald-300 hover:bg-emerald-500/20 cursor-pointer"
+                            title="Mark as Posted and remove from Active queue"
+                          >
+                            <Check className="h-3 w-3" /> Posted
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setJobLifecycle(selectedJob, 'archived')}
+                            className="inline-flex items-center justify-center gap-1 rounded-[6px] border border-[var(--border-strong)] bg-[var(--surface-subtle)] px-2 py-1 text-[10.5px] text-[var(--ink-secondary)] hover:text-amber-300 cursor-pointer"
+                            title="Archive (not posting / hide from Active)"
+                          >
+                            <Archive className="h-3 w-3" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={deleteSelected}
+                            className="inline-flex items-center justify-center rounded-[6px] border border-[var(--border-strong)] bg-[var(--surface-subtle)] px-2 py-1 text-[10.5px] text-[var(--ink-secondary)] hover:text-red-400 cursor-pointer"
+                            title="Delete Short permanently"
+                          >
+                            <Trash2 className="h-3 w-3" />
+                          </button>
+                        </>
+                      ) : (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => setJobLifecycle(selectedJob, 'active')}
+                            className="flex-1 inline-flex items-center justify-center gap-1 rounded-[6px] border border-emerald-500/35 bg-emerald-500/10 px-2 py-1 text-[10.5px] font-medium text-emerald-300 hover:bg-emerald-500/20 cursor-pointer"
+                          >
+                            <RotateCcw className="h-3 w-3" /> Restore to Active
+                          </button>
+                          {(selectedJob.lifecycle_stage || 'active') === 'scheduled' && (
+                            <button
+                              type="button"
+                              onClick={() => setJobLifecycle(selectedJob, 'posted')}
+                              className="flex-1 inline-flex items-center justify-center gap-1 rounded-[6px] border border-emerald-500/35 bg-emerald-500/10 px-2 py-1 text-[10.5px] font-medium text-emerald-300 hover:bg-emerald-500/20 cursor-pointer"
+                            >
+                              <Check className="h-3 w-3" /> Mark Posted
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={deleteSelected}
+                            className="inline-flex items-center justify-center rounded-[6px] border border-[var(--border-strong)] bg-[var(--surface-subtle)] px-2 py-1 text-[10.5px] text-[var(--ink-secondary)] hover:text-red-400 cursor-pointer"
+                            title="Delete Short permanently"
+                          >
+                            <Trash2 className="h-3 w-3" />
+                          </button>
+                        </>
+                      )}
                     </div>
                   </div>
                 </div>

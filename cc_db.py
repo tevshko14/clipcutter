@@ -407,6 +407,7 @@ def init_db():
             posted_yt INTEGER DEFAULT 0,
             posted_ig INTEGER DEFAULT 0,
             posted_tt INTEGER DEFAULT 0,
+            lifecycle_stage TEXT DEFAULT 'active',
             created_at TEXT DEFAULT CURRENT_TIMESTAMP,
             updated_at TEXT DEFAULT CURRENT_TIMESTAMP
         );
@@ -449,6 +450,7 @@ def init_db():
         "ALTER TABLE thumb_library ADD COLUMN recipe_json TEXT DEFAULT '{}'",
         "ALTER TABLE thumb_generations ADD COLUMN components_json TEXT DEFAULT '{}'",
         "ALTER TABLE thumb_generations ADD COLUMN model_used TEXT DEFAULT ''",
+        "ALTER TABLE short_jobs ADD COLUMN lifecycle_stage TEXT DEFAULT 'active'",
     ]:
         try:
             conn.execute(prod_mig)

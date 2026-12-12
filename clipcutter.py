@@ -8645,11 +8645,13 @@ def api_shorts_jobs():
         source_kind = (request.args.get("source_kind") or "").strip()
         source_id = (request.args.get("source_id") or "").strip()
         project_id = (request.args.get("project_id") or "").strip()
+        lifecycle_stage = (request.args.get("lifecycle_stage") or "").strip()
         limit = int(request.args.get("limit") or 80)
         jobs = shorts_eng.list_short_jobs(
             source_kind=source_kind,
             source_id=source_id,
             project_id=project_id,
+            lifecycle_stage=lifecycle_stage,
             limit=limit,
         )
         return jsonify({"ok": True, "jobs": jobs})
@@ -8705,7 +8707,7 @@ def api_shorts_job_detail(short_id):
     data = request.get_json(silent=True) or {}
     allowed = {
         "title", "ticker", "layout", "matting_mode", "spec", "packaging",
-        "posted_yt", "posted_ig", "posted_tt", "status", "status_message",
+        "posted_yt", "posted_ig", "posted_tt", "lifecycle_stage", "status", "status_message",
     }
     fields = {k: v for k, v in data.items() if k in allowed}
     if "layout" in fields and fields["layout"] not in short_video.VALID_SHORT_LAYOUTS:
