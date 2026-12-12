@@ -8790,7 +8790,7 @@ def api_shorts_import_edited():
     raw_path = str(data.get("video_path") or "").strip()
     if not raw_path:
         return jsonify({"error": "Provide video_path to your edited Short MP4."}), 400
-    vp = resolve_user_path(raw_path)
+    vp = str(resolve_user_path(raw_path))
     if not os.path.isfile(vp):
         return jsonify({"error": f"Video file not found: {vp}"}), 404
     kwargs = dict(
@@ -8816,24 +8816,37 @@ def api_shorts_import_edited():
 
 @app.route("/api/shorts/mine/video", methods=["POST"])
 def api_shorts_mine_video():
-    """Mine Shorts directly from a finished edited MP4 (e.g. final DaVinci Resolve render)."""
+    """Mine Shorts directly from a raw livestream or finished edited video (.mp4/.mov/.mkv)."""
     data = request.get_json(silent=True) or {}
     raw_path = str(data.get("video_path") or "").strip()
     if not raw_path:
-        return jsonify({"error": "Provide video_path to the finished edited MP4."}), 400
-    vp = resolve_user_path(raw_path)
+        return jsonify({"error": "Provide video_path to the raw livestream or video file."}), 400
+    vp = str(resolve_user_path(raw_path))
     if not os.path.isfile(vp):
         return jsonify({"error": f"Video file not found: {vp}"}), 404
     count = _parse_short_mine_count(data.get("count"))
     use_llm = bool(data.get("use_llm", True))
+    project_id = str(data.get("project_id") or "").strip()
+    ticker = str(data.get("ticker") or "").strip().upper()
+    topic = str(data.get("title") or "").strip()
     if bool(data.get("async", False)):
-        return jsonify(shorts_eng.start_mine_shorts_task("edited_video", vp, count=count, use_llm=use_llm))
+        return jsonify(
+            shorts_eng.start_mine_shorts_task(
+                "edited_video",
+                vp,
+                count=count,
+                use_llm=use_llm,
+                project_id=project_id,
+                ticker=ticker,
+                topic=topic,
+            )
+        )
     try:
         res = shorts_eng.mine_shorts_from_video_file(
             vp,
-            project_id=str(data.get("project_id") or ""),
-            ticker=str(data.get("ticker") or ""),
-            topic=str(data.get("title") or ""),
+            project_id=project_id,
+            ticker=ticker,
+            topic=topic,
             count=count,
             use_llm=use_llm,
         )

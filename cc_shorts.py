@@ -2167,18 +2167,22 @@ _RENDER_EXEC_LOCK = threading.Lock()
 
 def start_mine_shorts_task(
     source_kind: str,
-    target_id: str,
+    target_id: str | Path,
     count: Optional[int] = 0,
     use_llm: bool = True,
+    project_id: str = "",
+    ticker: str = "",
+    topic: str = "",
 ) -> Dict[str, Any]:
     """Run Shorts mining in a serialized background queue (prevents Numba/MLX multi-thread SIGABRT & WKWebView 60s timeout)."""
+    target_id_str = str(target_id)
     with _MINE_TASKS_LOCK:
         # Deduplicate repeated clicks on the same source while it is still queued or running
         for existing in _MINE_TASKS.values():
             if (
                 existing.get("status") == "running"
                 and existing.get("source_kind") == source_kind
-                and existing.get("target_id") == target_id
+                and existing.get("target_id") == target_id_str
             ):
                 return {
                     "ok": True,
@@ -2195,7 +2199,7 @@ def start_mine_shorts_task(
         tid = f"mine_{uuid.uuid4().hex[:10]}"
         running_msg = (
             "Transcribing & mining Shorts (Gemini Flash + auto-fallback)…"
-            if source_kind == "clip"
+            if source_kind in ("clip", "edited_video")
             else "Mining standalone Shorts (Gemini Flash + auto-fallback)…"
         )
         init_msg = (
@@ -2206,7 +2210,7 @@ def start_mine_shorts_task(
         task: Dict[str, Any] = {
             "task_id": tid,
             "source_kind": source_kind,
-            "target_id": target_id,
+            "target_id": target_id_str,
             "status": "running",
             "message": init_msg,
             "started_at": time.time(),
@@ -2223,11 +2227,19 @@ def start_mine_shorts_task(
 
                 task["message"] = running_msg
                 if source_kind == "clip":
-                    res = mine_shorts_from_clip(target_id, count=count, use_llm=use_llm)
+                    res = mine_shorts_from_clip(target_id_str, count=count, use_llm=use_llm)
                 elif source_kind == "edited_video":
-                    res = mine_shorts_from_video_file(target_id, count=count, use_llm=use_llm, progress_cb=_prog)
+                    res = mine_shorts_from_video_file(
+                        target_id_str,
+                        project_id=project_id,
+                        ticker=ticker,
+                        topic=topic,
+                        count=count,
+                        use_llm=use_llm,
+                        progress_cb=_prog,
+                    )
                 else:
-                    res = mine_shorts_from_roughcut(target_id, count=count, use_llm=use_llm)
+                    res = mine_shorts_from_roughcut(target_id_str, count=count, use_llm=use_llm)
 
                 # Option A Auto-Pipeline:
                 # 1) Auto-run AI Shorts Producer & Visual Director on EVERY mined Short (~3-5s each via Gemini Flash)

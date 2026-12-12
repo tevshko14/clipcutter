@@ -992,6 +992,21 @@ class TestShortsPackagingAndCoverM3(unittest.TestCase):
         self.assertLessEqual(durs[-1], 175.0)
         self.assertTrue(any("chapter" in m.lower() or "script doctor" in m.lower() for m in progress_msgs))
 
+        # 8. Async /api/shorts/mine/video -> /api/shorts/mine-tasks/<tid> JSON serialization (never PosixPath 500)
+        with tempfile.TemporaryDirectory() as td_raw:
+            fake_vid = Path(td_raw) / "raw_stream_test.mp4"
+            fake_vid.write_bytes(b"\x00" * 64)
+            with patch.object(self.shorts, "mine_shorts_from_video_file", return_value={"ok": True, "count": 0, "jobs": []}):
+                r_start = self.client.post(
+                    "/api/shorts/mine/video",
+                    json={"video_path": str(fake_vid), "count": 0, "use_llm": False, "async": True},
+                )
+                self.assertEqual(r_start.status_code, 200)
+                tid = r_start.get_json()["task_id"]
+                r_poll = self.client.get(f"/api/shorts/mine-tasks/{tid}")
+                self.assertEqual(r_poll.status_code, 200)
+                self.assertIsInstance(r_poll.get_json().get("target_id"), str)
+
 
 if __name__ == "__main__":
     unittest.main()
