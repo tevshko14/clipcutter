@@ -552,8 +552,9 @@ YOUTUBE SHORTS + INSTAGRAM REELS ALGORITHM PLAYBOOK (MANDATORY):
 1. COLD AUDIENCE FIRST: Strangers decide in SECOND 0–1 whether to watch or swipe.
    - Start on the sharpest claim, number, or quote (NO slow intro, NO "welcome back", NO "so I decided to make that one of my predictions of saying...").
    - If the opening seconds ramble before the real hook, set `keep_window.start_sec` to the exact second the real hook starts!
-2. TIGHT, COMPLETE 45–58s STORY ARC (ZERO FLUFF, COMPLETE PAYOFF):
-   - Keep the full Hook → Setup → Proof → Closing arc tight and dense (45–58s sweet spot — NEVER chop off the closing payoff!).
+2. COMPLETE 52–75s STORY ARC (NEVER STARVE CONTEXT TO 30–40s!):
+   - Keep the full Hook → Mechanism/Context → Proof → Closing Synthesis arc intact (55–72s sweet spot — Tevis prefers trimming 5–10s in DaVinci Resolve over receiving a thin 30–40s clip that loses context!).
+   - NEVER use `keep_window` to slash a rich 55–72s Short down to 30–40s; only trim genuine dead rambling at the very start/end.
    - Every visual beat must use exact numbers, dates, and quotes spoken in the transcript below (current calendar year is 2026; NEVER backdate recent events to 2025!).
 3. SINGLE IDEA + CLEAN PAYOFF:
    - State the ONE core thesis (`core_thesis`) and ONE clean resolution (`payoff_line`).
@@ -575,7 +576,7 @@ DYNAMIC WORD-SYNCED VISUAL CUE SHEET ({target_beats} BEATS — 1 FRESH VISUAL EV
 - NEVER use the same template twice in a row! (If two stats appear back-to-back, combine them into one `short_bars_compare` or `short_checklist_save` card instead of two `short_stat_punch` cards!)
 - Pull EVERY number, quote, ticker, and bullet strictly from what Tevis actually says below (zero invented stats).
 - Every beat MUST include `trigger_phrase`: 2–5 VERBATIM consecutive words from the transcript below marking the exact moment that graphic should pop in!
-- Include at least ONE `short_stock_trace` when discussing a specific public stock ticker.
+- Include `short_stock_trace` ONLY when Tevis actually discusses stock price action, a rally/drop, valuation, or chart movement (do NOT force an unrelated stock chart during pure 10-K/contract/business-model explanations — use `short_stat_punch`, `short_bars_compare`, or `short_checklist_save` instead!).
 - Available templates & exact `props`:
   - `short_quote_card`: {{"ticker":"SOFI","kicker":"CEO SOUNDBITE","speaker":"Anthony Noto","role":"CEO","quote":"Short verbatim quote","highlightPhrase":"key words"}}
   - `short_stat_punch`: {{"ticker":"SOFI","kicker":"ANNUALIZED REVENUE","headline":"At 1M Subscribers","prefix":"$","statNumber":120,"suffix":"M","statUnit":"Per Year","sentiment":"gold|bullish|bearish"}}

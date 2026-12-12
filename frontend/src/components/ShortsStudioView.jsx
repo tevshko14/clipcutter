@@ -2116,9 +2116,24 @@ export function ShortsStudioView({
                           <div className="flex flex-wrap items-center justify-between gap-2">
                             <div className="flex flex-wrap items-center gap-2">
                               <h3 className="text-[12.5px] font-semibold">Spoken Script, Captions &amp; Clip Bounds</h3>
-                              <span className="font-mono-ui rounded bg-[var(--surface-subtle)] border border-[var(--border)] px-1.5 py-0.5 text-[10.5px] text-[var(--ink-secondary)]">
-                                {Number(selectedJob.spec?.duration_est_sec || selectedJob.render_meta?.duration_sec || 0).toFixed(1)}s
-                              </span>
+                              {(() => {
+                                const durSec = Number(selectedJob.spec?.duration_est_sec || selectedJob.render_meta?.duration_sec || 0)
+                                return (
+                                  <>
+                                    <span className="font-mono-ui rounded bg-[var(--surface-subtle)] border border-[var(--border)] px-1.5 py-0.5 text-[10.5px] text-[var(--ink-secondary)]">
+                                      {durSec.toFixed(1)}s
+                                    </span>
+                                    {durSec > 60.0 && (
+                                      <span
+                                        title="Complete-arc Short slightly over 60s — trim a few seconds in DaVinci Resolve if posting to strict 60s Reels/Shorts"
+                                        className="font-mono-ui rounded bg-amber-500/15 border border-amber-500/30 px-1.5 py-0.5 text-[10.5px] text-amber-300"
+                                      >
+                                        Trim ~{Math.ceil(durSec - 59)}s in Resolve
+                                      </span>
+                                    )}
+                                  </>
+                                )
+                              })()}
                               {selectedJob.spec?.redline && (
                                 <span className="font-mono-ui rounded bg-emerald-500/15 px-1.5 py-0.5 text-[10.5px] text-emerald-400">
                                   {selectedJob.spec.tightened_mode

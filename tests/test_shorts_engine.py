@@ -831,6 +831,79 @@ class TestShortsPackagingAndCoverM3(unittest.TestCase):
         remapped = self.shorts.remap_words_for_segments(bleed_words, clamped)
         self.assertEqual([w["word"] for w in remapped], ["trillion."])
 
+    def test_story_editor_v3_pronoun_guard_filler_trim_and_complete_arc(self):
+        """Regression test for Story Editor V3: lowercase-period merge, leading filler trim, pronoun guard, and 55-75s complete arc."""
+        from unittest.mock import patch
+
+        # 1. Spurious WhisperX lowercase period ("entity. would be") MUST NOT split a sentence; collapsed <0.12s glitch dropped
+        v2_words = [
+            {"word": "The", "start": 0.0, "end": 0.2},
+            {"word": "combined", "start": 0.25, "end": 0.7},
+            {"word": "entity.", "start": 0.75, "end": 1.1},
+            {"word": "would", "start": 1.15, "end": 1.4},
+            {"word": "be", "start": 1.45, "end": 1.6},
+            {"word": "worth", "start": 1.65, "end": 1.9},
+            {"word": "trillions.", "start": 1.95, "end": 2.6},
+            # Collapsed <0.12s alignment glitch (4 words in 0.05s) -> must be dropped!
+            {"word": "and", "start": 4.90, "end": 4.91},
+            {"word": "twenty", "start": 4.91, "end": 4.92},
+            {"word": "six", "start": 4.92, "end": 4.93},
+            {"word": "percent", "start": 4.93, "end": 4.95},
+            {"word": "SpaceX", "start": 7.0, "end": 7.5},
+            {"word": "and", "start": 7.55, "end": 7.7},
+            {"word": "Tesla.", "start": 7.75, "end": 8.2},
+            {"word": "Their", "start": 8.5, "end": 8.8},
+            {"word": "merger", "start": 8.85, "end": 9.2},
+            {"word": "talks", "start": 9.25, "end": 9.6},
+            {"word": "collapsed.", "start": 9.65, "end": 10.3},
+        ]
+        v2_units = self.shorts._words_to_sentence_units(v2_words)
+        self.assertEqual(len(v2_units), 3)
+        self.assertIn("entity. would be worth trillions.", v2_units[0]["text"])
+        self.assertNotIn("twenty six", " ".join(u["text"] for u in v2_units))
+
+        # 2. Pronoun guard: opening on "Their merger talks collapsed." auto-prepends "SpaceX and Tesla."
+        segs = self.shorts._extract_raw_segments({"hook_ids": [2], "body_ids": []}, units=v2_units, all_words=v2_words)
+        self.assertEqual(len(segs), 1)
+        self.assertLessEqual(segs[0]["start"], 7.0)
+        self.assertGreaterEqual(segs[0]["end"], 10.3)
+
+        # 3. Leading filler trim strips "So" off t=0.0s cleanly
+        filler_words = [
+            {"word": "So", "start": 10.0, "end": 10.3},
+            {"word": "Nvidia", "start": 10.4, "end": 10.9},
+            {"word": "announced", "start": 11.0, "end": 11.5},
+            {"word": "a", "start": 11.55, "end": 11.65},
+            {"word": "new", "start": 11.7, "end": 12.0},
+            {"word": "framework.", "start": 12.05, "end": 12.8},
+        ]
+        trimmed_seg, trimmed_txt = self.shorts._trim_leading_filler_start({"start": 9.95, "end": 12.9, "role": "story"}, filler_words)
+        self.assertEqual(trimmed_txt, "So")
+        self.assertGreaterEqual(trimmed_seg["start"], 10.35)
+
+        # 4. 2-Pass Story Editor V3 preserves complete 62s arc (>60s OK for Resolve trim; never starved to 35s!)
+        long_units = [
+            {"uid": i, "start": i * 8.0, "end": i * 8.0 + 7.6, "text": f"Nvidia thesis sentence number {i} explains full AI ownership.", "keep": True}
+            for i in range(10)
+        ]
+        p1_resp = {"shorts": [{"title": "Draft", "ticker": "NVDA", "hook_ids": [0], "body_ids": [1, 2, 3]}]}
+        p2_resp = {"doctor_fixes": ["Expanded to complete 64s arc"], "shorts": [{"title": "Will Nvidia Stop Selling GPUs?", "ticker": "NVDA", "hook_ids": [0], "body_ids": [1, 2, 3, 4, 5, 6, 7]}]}
+        with patch.object(self.shorts, "_call_short_miner_llm", side_effect=[(p1_resp, "gemini-3.5-flash"), (p2_resp, "gemini-3.5-flash")]):
+            res = self.shorts.mine_shorts_from_units(
+                source_kind="roughcut",
+                source_id="rc_v3_test",
+                source_video="/tmp/fake.mp4",
+                units=long_units,
+                all_words=[],
+                ticker="NVDA",
+                topic="NVDA Ownership Framework",
+                count=2,
+                use_llm=True,
+            )
+        self.assertEqual(res["count"], 1)
+        self.assertIn("2-Pass Story V3", res["engine"])
+        self.assertGreaterEqual(res["jobs"][0]["spec"]["duration_est_sec"], 60.0)
+
 
 if __name__ == "__main__":
     unittest.main()

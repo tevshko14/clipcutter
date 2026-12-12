@@ -319,46 +319,147 @@ def _is_sentence_terminal(word_txt: str, next_word_txt: str = "") -> bool:
     return True
 
 
+LEADING_FILLER_PHRASES: List[Tuple[str, ...]] = [
+    ("so", "now", "let's"),
+    ("now", "keep", "in", "mind", "that"),
+    ("now", "keep", "in", "mind"),
+    ("keep", "in", "mind", "that"),
+    ("so", "that's", "the", "high", "level", "news", "around"),
+    ("that's", "the", "high", "level", "news", "around"),
+    ("so", "that's", "what", "happened", "with"),
+    ("and", "once", "the", "applicable", "guarantees", "become", "effective"),
+    ("once", "the", "applicable", "guarantees", "become", "effective"),
+    ("and", "as", "we", "know"),
+    ("as", "we", "know"),
+    ("well", "look"),
+    ("so", "look"),
+    ("and", "so"),
+    ("so",),
+    ("now",),
+    ("and",),
+    ("well",),
+    ("um",),
+    ("uh",),
+]
+
+META_TALK_RE = re.compile(
+    r"\b(?:in this video|later on the stream|on the stream|thanks for watching|thank you for watching|"
+    r"let me see if i can find|subscribe to the channel|hit the like button|in the comments below|"
+    r"welcome back to the channel)\b",
+    re.I,
+)
+
+DANGLING_OPENER_RE = re.compile(r"^(?:their|they|them|this|that|these|those|it|its|he|she|his|her)\b", re.I)
+
+
 def _words_to_sentence_units(words: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
-    """Group word timestamps into TRUE complete spoken sentences (never splitting mid-sentence at arbitrary walls)."""
+    """Group word timestamps into TRUE complete spoken sentences (V2: merges WhisperX spurious lowercase periods, drops alignment glitches & filler ticks)."""
     cleaned = _strip_whisper_hallucinations(words or [])
+    filtered = []
+    for w in cleaned:
+        txt = (w.get("word") or "").strip()
+        if txt:
+            filtered.append({"word": txt, "start": float(w["start"]), "end": float(w["end"])})
+
     units: List[Dict[str, Any]] = []
     cur: List[Dict[str, Any]] = []
-    for idx, w in enumerate(cleaned):
-        txt = (w.get("word") or "").strip()
-        if not txt:
-            continue
-        if cur:
-            gap = float(w["start"]) - float(cur[-1]["end"])
-            dur = float(w["end"]) - float(cur[0]["start"])
-            prev_word = cur[-1]["word"].strip()
-            prev_end = _is_sentence_terminal(prev_word, txt)
-            # Break ONLY on genuine sentence end, long speaker pause (>=1.15s), or extreme unpunctuated run-on (>=22s on pause/comma)
-            long_runon_break = dur >= 22.0 and (gap >= 0.28 or prev_word.endswith((",", ";", "—", "-")))
-            if (prev_end and len(cur) >= 3) or gap >= 1.15 or long_runon_break:
-                units.append({
-                    "uid": len(units),
-                    "start": round(float(cur[0]["start"]), 3),
-                    "end": round(float(cur[-1]["end"]), 3),
-                    "text": " ".join(x["word"].strip() for x in cur),
-                    "keep": True,
-                    "words": list(cur),
-                })
-                cur = []
-        cur.append({"word": txt, "start": float(w["start"]), "end": float(w["end"])})
-    if cur:
+
+    def _flush() -> None:
+        nonlocal cur
+        if not cur:
+            return
+        text = " ".join(x["word"] for x in cur).strip()
+        dur = float(cur[-1]["end"]) - float(cur[0]["start"])
+        norm = re.sub(r"[^a-z0-9\s]+", "", text.lower()).strip()
+        if not norm or norm in ("bye", "so", "um", "uh", "yeah", "okay", "ok"):
+            cur = []
+            return
+        # Drop collapsed WhisperX alignment glitches (4+ words squeezed into <0.12s)
+        if len(cur) >= 4 and dur < 0.12:
+            cur = []
+            return
         units.append({
             "uid": len(units),
             "start": round(float(cur[0]["start"]), 3),
             "end": round(float(cur[-1]["end"]), 3),
-            "text": " ".join(x["word"].strip() for x in cur),
+            "text": text,
             "keep": True,
             "words": list(cur),
+            "has_meta": bool(META_TALK_RE.search(text)),
         })
+        cur = []
+
+    for w in filtered:
+        txt = w["word"]
+        if cur:
+            gap = float(w["start"]) - float(cur[-1]["end"])
+            dur = float(w["end"]) - float(cur[0]["start"])
+            prev_word = cur[-1]["word"]
+            # WhisperX occasionally drops a spurious period before a lowercase continuation ("entity. would be")
+            next_starts_lower = bool(txt and txt[0].islower() and not txt.startswith(("i'", "i ")))
+            punct_end = _is_sentence_terminal(prev_word, txt) and not next_starts_lower
+            pause_break = gap >= 2.0 or (gap >= 1.15 and not next_starts_lower and len(cur) >= 4)
+            long_runon = dur >= 20.0 and (gap >= 0.30 or prev_word.endswith((",", ";", "—", "-")))
+            if (punct_end and len(cur) >= 3) or pause_break or long_runon:
+                _flush()
+        cur.append(w)
+    _flush()
     return units
 
 
-# ---------- Narrative Arc & Hook Miner (4-Act Story Architect + Deterministic Fallback) ----------
+def _trim_leading_filler_start(seg: Dict[str, Any], all_words: List[Dict[str, Any]]) -> Tuple[Dict[str, Any], str]:
+    """Trim weak leading filler phrases ('So', 'Now keep in mind that', 'Well look') cleanly off t=0.0s."""
+    if not all_words:
+        return seg, ""
+    s0, s1 = float(seg["start"]), float(seg["end"])
+    sw = [
+        w for w in all_words
+        if 0.5 * (float(w["start"]) + float(w["end"])) >= s0
+        and 0.5 * (float(w["start"]) + float(w["end"])) <= s1
+    ]
+    sw.sort(key=lambda x: float(x["start"]))
+    if len(sw) < 4:
+        return seg, ""
+    norm = [re.sub(r"[^a-z0-9']+", "", (w.get("word") or "").lower()) for w in sw[:9]]
+    for phrase in LEADING_FILLER_PHRASES:
+        plen = len(phrase)
+        if len(sw) - plen >= 3 and tuple(norm[:plen]) == phrase:
+            new_start = max(s0, float(sw[plen]["start"]) - 0.04)
+            if new_start < s1 - 0.8:
+                out = dict(seg)
+                out["start"] = round(new_start, 3)
+                return out, " ".join(str(w.get("word") or "") for w in sw[:plen])
+    return seg, ""
+
+
+def _ensure_no_dangling_opener_pronoun(
+    hook_ids: List[int],
+    body_ids: List[int],
+    kept_units: List[Dict[str, Any]],
+) -> Tuple[List[int], List[int]]:
+    """If sentence #1 opens with a dangling pronoun ('Their...', 'This...', 'It...'), prepend the immediately preceding context line."""
+    ordered = hook_ids if hook_ids else body_ids
+    if not ordered:
+        return hook_ids, body_ids
+    first_id = ordered[0]
+    if first_id <= 0 or first_id >= len(kept_units):
+        return hook_ids, body_ids
+    first_txt = (kept_units[first_id].get("text") or "").strip()
+    if not DANGLING_OPENER_RE.match(first_txt):
+        return hook_ids, body_ids
+    prev_id = first_id - 1
+    if prev_id in set(hook_ids) or prev_id in set(body_ids):
+        return hook_ids, body_ids
+    prev_u = kept_units[prev_id]
+    prev_dur = float(prev_u.get("end", 0.0)) - float(prev_u.get("start", 0.0))
+    if prev_u.get("has_meta") or prev_dur > 14.0:
+        return hook_ids, body_ids
+    if hook_ids:
+        return [prev_id] + hook_ids, body_ids
+    return hook_ids, [prev_id] + body_ids
+
+
+# ---------- Story Editor V3 (2-Pass Complete-Arc Architect: Chronological Thesis First, 55-75s Sweet Spot) ----------
 
 def _build_miner_prompt(
     units: List[Dict[str, Any]],
@@ -368,87 +469,149 @@ def _build_miner_prompt(
     is_multi_host: bool,
     source_kind: str,
 ) -> str:
+    """Pass 1 Story Selector V3: decoupled pure script editing (ZERO graphics JSON bloat), modeled on Tevis's complete 55-72s thesis mini-essay style."""
     kept = [u for u in units if u.get("keep", True) and (u.get("text") or "").strip()]
     lines = []
-    for idx, u in enumerate(kept[:240]):
+    total_source_sec = 0.0
+    for idx, u in enumerate(kept[:280]):
         s = float(u.get("start", 0.0))
         e = float(u.get("end", s))
-        lines.append(f"[S{idx}] ({s:6.1f}s - {e:6.1f}s) {u['text'].strip()}")
-    transcript_block = "\n".join(lines)[:20000]
+        dur = max(0.2, e - s)
+        total_source_sec += dur
+        flag = " [META-AVOID]" if u.get("has_meta") or META_TALK_RE.search(u["text"]) else ""
+        lines.append(f"[S{idx}] ({dur:4.1f}s){flag} {u['text'].strip()}")
+    transcript_block = "\n".join(lines)[:24000]
 
     default_layout = "dual_host_stack" if is_multi_host else "presenter_cutout"
-    layout_guidance = (
-        "This is a 2-host split-screen livestream. Prefer 'dual_host_stack' for banter/debates or 'full_bleed_cutaway' when one host delivers a solo monologue."
-        if is_multi_host
-        else "This is a solo studio recording. Prefer 'presenter_cutout' (virtual green screen over slides/charts) or 'split_media_top' (top chart/clip + bottom Tevis) or 'full_bleed_cutaway'."
-    )
+    if total_source_sec < 380:
+        qty_rule = (
+            f"This is a short {total_source_sec / 60:.1f}-minute clip. "
+            "QUALITY OVER QUOTA: ONLY output a Short if there is a COMPLETE, high-conviction 52–74s story with a real payoff! "
+            "If only 1 topic has enough clean material without rambling, output ONLY 1 definitive Short. "
+            "NEVER chop one story into 2–3 overlapping 35s fragments!"
+        )
+        max_shorts = min(count, 2)
+    else:
+        qty_rule = (
+            f"This is a {total_source_sec / 60:.1f}-minute video. "
+            f"Output 1 to {count} completely distinct, ZERO-OVERLAP Shorts from different sections/theses of the video."
+        )
+        max_shorts = count
 
-    return f"""You are a top-1% finance YouTube Shorts / Reels / TikTok executive story producer for Tevis ("Fundamentals of Investing").
+    return f"""You are the Senior Short-Form Story Editor for Tevis ("Fundamentals of Investing", @FunOfInvesting).
 Current calendar year: 2026 (NEVER backdate recent news to 2025 unless explicitly spoken as 2025).
+Your ONLY job in Pass 1 is STORY SELECTION & SENTENCE-LEVEL EDITING (ZERO graphics or visual beats — pure story editing!).
 
-TASK: Architect UP TO {count} COMPLETE, SELF-CONTAINED vertical Shorts from the numbered sentences below.
-- Source type: {source_kind} | Primary Ticker: {ticker or 'Detect from transcript'} | Topic: {topic or 'Investing breakdown'}
-- Layout rule: {layout_guidance} (default: "{default_layout}")
+SOURCE: {source_kind} | Primary Ticker: {ticker or 'Detect from transcript'} | Topic: {topic or 'Investing breakdown'}
+QUANTITY RULE: {qty_rule} (max {max_shorts} Shorts).
+DEFAULT LAYOUT: "{default_layout}"
 
-MANDATORY 4-ACT STORY FRAMEWORK (EVERY SHORT MUST HAVE A COMPLETE ARC):
-1. ACT 1 — HOOK (0–5s): Start on a COMPLETE, scroll-stopping thesis, tension, or shocking number.
-   - You MAY pull 1 punchy payoff sentence forward as `act: "hook"` (cold open) followed by `act: "body"`, OR start on the sharpest complete opening sentence.
-   - NEVER start mid-sentence or with a dangling pronoun ("And that's why they...") without immediate context.
-2. ACT 2 — CONTEXT / STAKES (5–15s): Clearly name the company/ticker and why it matters right now.
-3. ACT 3 — PROOF / BODY (15–46s): 1 to 2 cohesive sentence blocks delivering the concrete numbers, catalysts, or thesis logic — skip meandering tangents or verbal repetition.
-4. ACT 4 — PAYOFF / CLOSING (46–58s): MUST end on a COMPLETE, satisfying landing sentence (a clear verdict, valuation takeaway, or closing punchline).
-   - NEVER end on a cliffhanger setup phrase (e.g., "there's three assumptions here...", "remains focused on their...", "represents a...").
+TEVIS'S GOLD-STANDARD SHORT ARCHITECTURE (MODEL THIS EXACT FEEL):
+1. **COMPLETE CHRONOLOGICAL MINI-ESSAY FIRST (GOLD STANDARD):**
+   - Tevis's strongest Shorts flow **naturally in chronological order** without jarring out-of-order audio jumps:
+     a) **Thesis Opener (`hook_ids`, 1–2 sentences):** Start on a clean, self-contained, high-stakes thesis headline naming the company and what changed (e.g., *"Nvidia announced a framework under which they intend to retain ownership of fully integrated AI systems..."*).
+     b) **Mechanism & Concrete Stakes (`body_ids`, strictly ascending):** Keep the connective tissue that explains HOW it works, the contrast (*"Traditionally... However, under this proposed model..."*), concrete numbers, and investor risks/upside.
+     c) **Decisive Closing Synthesis (final sentence of `body_ids`):** Land on a complete, big-picture investor takeaway or prediction — NEVER cut off mid-thought or on a setup cliffhanger!
+   - ONLY pull a later sentence forward as a cold-open `hook_ids` if the chronological start is truly boring AND the pulled sentence is 100% standalone with the company named (NEVER open on a dangling pronoun like `"Their..."` or `"This..."`).
+   - BANNED OPENERS: Never open with `"As of October 25th..."`, `"We got some news..."`, `"Let's look at the markets..."`, or any `[META-AVOID]` sentence.
 
-LENGTH & ZERO-DUPLICATION RULES (CRITICAL):
-- TARGET LENGTH: Select **54 to 68 seconds of RAW sentences** per Short so that after dead-air & filler tightening the final Short lands cleanly at **48 to 58 seconds** (do NOT output skimpy 30–35s fragments when a rich 55s story exists!).
-- QUALITY OVER QUANTITY: A 5-minute clip often contains **1 killer, complete 52–58s Short** (or 2 ONLY if there are two genuinely distinct, non-overlapping sub-topics).
-- ZERO OVERLAPPING PARAGRAPHS: NEVER reuse the same sentence IDs or repeat the same paragraph across two Shorts! Output 1 complete A+ Short instead of 2–3 overlapping fragments.
-- SELECT BY SENTENCE IDs (`unit_ranges`): Pick exact `[S#]` indices from the numbered transcript below (`start_id` to `end_id`, inclusive) so every Short starts and ends cleanly on COMPLETE sentences (max 3 ranges per Short so cuts feel smooth, never jarring).
+2. **COMPLETE-STORY LENGTH RULE (CRITICAL — DO NOT STARVE CLIPS TO 30–40s!):**
+   - **TARGET LENGTH: 55 to 72 seconds** (sum of `(X.Xs)` across `hook_ids + body_ids`; allow up to **76s** if the complete thesis needs it!).
+   - **CRITICAL CREATOR PREFERENCE:** Tevis would **MUCH RATHER** receive a rich, complete **60–72s** Short (where he can trim 5–10s in DaVinci Resolve if needed) than a starved **30–40s** fragment that misses context or skips the explanation!
+   - NEVER throw away key setup, mechanism, or closing synthesis just to force a clip under 58s.
 
-VISUAL BEATS (relative to Short timeline starting at 0.0s):
-Include 3 to 5 timed `beats` per Short using ONLY these templates:
-- `short_stock_trace`: props={{"ticker":"NBIS","companyName":"Nebius","timeframe":"1Y","headline":"Short 4-6 word headline","callout":"Key level"}}
-- `short_stat_punch`: props={{"ticker":"SOFI","kicker":"KEY METRIC","headline":"Short label","prefix":"$","statNumber":80,"suffix":"","statUnit":"Per Share","sentiment":"gold|bullish|bearish"}}
-- `short_bars_compare`: props={{"mode":"compare","ticker":"NBIS","kicker":"THEN VS NOW","title":"What Changed","leftTitle":"THEN","leftValue":"$1B","leftBullets":["..."],"rightTitle":"NOW","rightValue":"$5B","rightBullets":["..."],"sentiment":"bullish"}}
-- `short_quote_card`: props={{"ticker":"SOFI","kicker":"CEO SOUNDBITE","speaker":"Name","role":"CEO","quote":"Short quote","highlightPhrase":"key words"}}
+3. **ZERO OVERLAP & ZERO JUNK:**
+   - Every sentence in `body_ids` MUST be in **STRICTLY ASCENDING ORDER** and NEVER duplicate any ID in `hook_ids`.
+   - Different Shorts MUST share **ZERO** overlapping sentence IDs.
+   - Skip tangents, orphan 1-word fragments, and every `[META-AVOID]` sentence.
 
 NUMBERED COMPLETE-SENTENCE TRANSCRIPT:
 \"\"\"
 {transcript_block}
 \"\"\"
 
-Return ONLY valid JSON (no markdown fences, no commentary) with 1 to {count} distinct, ZERO-OVERLAP Shorts (titles <=45 chars, zero emojis) using this EXACT JSON shape:
+Return ONLY valid JSON (no markdown fences, no commentary) using this EXACT shape:
 {{
+  "editorial_decision": "1-2 sentences explaining how many complete Shorts exist and any weak topics intentionally skipped",
   "shorts": [
     {{
-      "title": "Short Punchy Title",
-      "ticker": "TSLA",
-      "hook_line": "Exact opening hook sentence from the transcript",
+      "title": "Curiosity / tension Short title (<=45 chars, zero emojis)",
+      "ticker": "NVDA",
+      "story_angle": "1-sentence core thesis/tension",
+      "recommended_layout": "{default_layout}",
+      "hook_ids": [10],
+      "body_ids": [11, 12, 13, 14, 15, 16, 17],
       "why_standalone": "1-sentence reason this works standalone",
       "narrative_arc": {{
-        "hook": "1-line summary of the 0-5s hook",
-        "body": "1-line summary of the proof/body",
-        "closing": "1-line summary of the closing payoff sentence"
-      }},
-      "recommended_layout": "{default_layout}",
-      "unit_ranges": [
-        {{"start_id": 4, "end_id": 18, "act": "story"}}
-      ],
-      "segments": [
-        {{"start": 12.5, "end": 68.0, "role": "story"}}
-      ],
-      "banner": {{
-        "ticker": "TSLA",
-        "kicker": "KEY BREAKDOWN",
-        "headline": "SHORT UPPERCASE BANNER",
-        "badge": "CATALYST",
-        "sentiment": "gold"
-      }},
-      "beats": [
-        {{"start": 0.0, "end": 18.0, "kind": "motion", "template": "short_stock_trace", "props": {{"ticker": "TSLA", "timeframe": "1Y", "headline": "Short headline", "callout": "Key level"}}}},
-        {{"start": 18.0, "end": 36.0, "kind": "motion", "template": "short_stat_punch", "props": {{"ticker": "TSLA", "kicker": "KEY METRIC", "headline": "Metric label", "prefix": "$", "statNumber": 10, "suffix": "B", "statUnit": "Target", "sentiment": "bullish"}}}}
-      ],
-      "optional_voice_hook": ""
+        "hook": "1-line summary of the opening thesis",
+        "body": "1-line summary of the mechanism & proof",
+        "closing": "1-line summary of the investor payoff"
+      }}
+    }}
+  ]
+}}"""
+
+
+def _build_script_doctor_prompt(
+    drafts: List[Dict[str, Any]],
+    kept_units: List[Dict[str, Any]],
+    ticker: str,
+) -> str:
+    """Pass 2 Senior Script Doctor V3: reads the actual stitched spoken script out loud, expands skimpy <50s drafts, fixes weak openers/fragments."""
+    ref_lines = []
+    for idx, u in enumerate(kept_units[:280]):
+        dur = max(0.2, float(u.get("end", 0.0)) - float(u.get("start", 0.0)))
+        flag = " [META-AVOID]" if u.get("has_meta") or META_TALK_RE.search(u.get("text") or "") else ""
+        ref_lines.append(f"[S{idx}] ({dur:4.1f}s){flag} {u['text'].strip()}")
+    ref_block = "\n".join(ref_lines)[:22000]
+
+    draft_blocks = []
+    for i, d in enumerate(drafts, 1):
+        draft_blocks.append(
+            f"SHORT #{i}: \"{d.get('title', '')}\" (est={d.get('raw_dur', 0.0):.1f}s | hook_ids={d.get('hook_ids', [])} | body_ids={d.get('body_ids', [])})\n"
+            f"  SPOKEN SCRIPT: {d.get('stitched_text', '')}"
+        )
+
+    return f"""You are a Senior YouTube Shorts Script Doctor auditing {len(drafts)} drafted Shorts for Tevis ({ticker or 'Markets'}).
+
+Read each draft's SPOKEN SCRIPT out loud as a cold viewer scrolling YouTube Shorts / Reels / TikTok and FIX every flaw:
+1. **TOO-SHORT EXPANSION CHECK (CRITICAL):**
+   - Tevis explicitly prefers a **complete 55–72s Short** (even slightly over 60s, up to 76s, so he can trim 5s in DaVinci Resolve if needed) over a thin **30–45s** clip!
+   - If ANY draft is **under 52s** AND adjacent on-topic sentences exist in the source transcript below (adding context, numbers, contrast, or a fuller investor takeaway), **EXPAND `body_ids`** so the actual sum of `(X.Xs)` across `hook_ids + body_ids` lands in the **55–74s** sweet spot!
+   - Always sum the `(X.Xs)` numbers of your final `hook_ids + body_ids` — NEVER drift above **76s** (cut redundant mid-story repetition while keeping the complete opening, mechanism, and closing verdict intact).
+2. **CHRONOLOGICAL FLOW & HOOK AUDIT (0–5s):**
+   - Prefer clean chronological order starting on a self-contained, high-stakes thesis headline naming the company (no awkward out-of-order audio jumps unless genuinely needed).
+   - NEVER start with a dangling pronoun (`"Their..."`, `"This..."`, `"It..."`) without naming the company in sentence #1.
+   - NEVER start on a dry date/meta opener (`"As of October 25th..."`, `"In this video..."`).
+3. **FRAGMENT, META & ZERO-OVERLAP AUDIT:**
+   - Remove any broken/orphan fragment or `[META-AVOID]` line.
+   - Keep `body_ids` STRICTLY ASCENDING and NEVER duplicate any ID from `hook_ids` or across different Shorts.
+
+DRAFTS TO AUDIT:
+{chr(10).join(draft_blocks)}
+
+FULL SOURCE SENTENCES:
+\"\"\"
+{ref_block}
+\"\"\"
+
+Return ONLY valid JSON (no markdown fences, no commentary):
+{{
+  "doctor_fixes": ["Short bullet of each improvement made"],
+  "shorts": [
+    {{
+      "title": "Final sharp title (<=45 chars, zero emojis)",
+      "ticker": "{ticker or 'MARKET'}",
+      "story_angle": "1-sentence core thesis",
+      "recommended_layout": "presenter_cutout",
+      "hook_ids": [10],
+      "body_ids": [11, 12, 13, 14, 15, 16, 17],
+      "why_standalone": "1-sentence reason this works standalone",
+      "narrative_arc": {{
+        "hook": "Opening thesis",
+        "body": "Mechanism & concrete proof",
+        "closing": "Closing investor payoff"
+      }}
     }}
   ]
 }}"""
@@ -474,14 +637,62 @@ def _unit_clamped_bounds(kept_units: List[Dict[str, Any]], i0: int, i1: int) -> 
 def _extract_raw_segments(
     raw: Dict[str, Any],
     units: Optional[List[Dict[str, Any]]] = None,
+    all_words: Optional[List[Dict[str, Any]]] = None,
 ) -> List[Dict[str, Any]]:
-    """Extract clean segment spans from an LLM Short dict, prioritizing exact sentence-ID `unit_ranges` and snapping floats to complete sentences."""
+    """Extract clean segment spans from an LLM Short dict, prioritizing V3 `hook_ids`/`body_ids`, then `unit_ranges`, then snapped float timestamps."""
     kept_units = [u for u in (units or []) if u.get("keep", True) and (u.get("text") or "").strip()]
     clean_segs: List[Dict[str, Any]] = []
 
-    # 1. Preferred path: exact sentence-index ranges (`unit_ranges`) -> mathematically impossible to cut mid-sentence!
+    # 0. V3 Primary Path: exact sentence-ID arrays (`hook_ids` + strictly ascending `body_ids`) with automatic pronoun guard!
+    raw_hids = raw.get("hook_ids")
+    raw_bids = raw.get("body_ids")
+    if (isinstance(raw_hids, list) or isinstance(raw_bids, list)) and kept_units:
+        max_uid = len(kept_units) - 1
+        hook_ids: List[int] = []
+        for x in (raw_hids or []):
+            try:
+                xi = int(x)
+                if 0 <= xi <= max_uid and xi not in hook_ids:
+                    hook_ids.append(xi)
+            except (TypeError, ValueError):
+                continue
+        body_set = set(hook_ids)
+        body_ids_raw: List[int] = []
+        for x in (raw_bids or []):
+            try:
+                xi = int(x)
+                if 0 <= xi <= max_uid and xi not in body_set:
+                    body_set.add(xi)
+                    body_ids_raw.append(xi)
+            except (TypeError, ValueError):
+                continue
+        body_ids = sorted(body_ids_raw)
+        hook_ids, body_ids = _ensure_no_dangling_opener_pronoun(hook_ids, body_ids, kept_units)
+        ordered = [(sid, "hook") for sid in hook_ids] + [(sid, "body") for sid in body_ids]
+        if ordered:
+            r0 = r1 = role = None
+            for sid, r in ordered:
+                if r0 is None:
+                    r0 = r1 = sid
+                    role = r
+                elif sid == r1 + 1:
+                    r1 = sid
+                    if r != role:
+                        role = "story"
+                else:
+                    t0, t1 = _unit_clamped_bounds(kept_units, r0, r1)
+                    if t1 > t0 + 0.35:
+                        clean_segs.append({"start": t0, "end": t1, "role": role})
+                    r0 = r1 = sid
+                    role = r
+            if r0 is not None:
+                t0, t1 = _unit_clamped_bounds(kept_units, r0, r1)
+                if t1 > t0 + 0.35:
+                    clean_segs.append({"start": t0, "end": t1, "role": role})
+
+    # 1. Legacy Path: exact sentence-index ranges (`unit_ranges`) -> mathematically impossible to cut mid-sentence!
     raw_ur = raw.get("unit_ranges") or raw.get("sentence_ranges") or []
-    if isinstance(raw_ur, list) and kept_units:
+    if not clean_segs and isinstance(raw_ur, list) and kept_units:
         for r in raw_ur[:4]:
             if not isinstance(r, dict):
                 continue
@@ -556,6 +767,10 @@ def _extract_raw_segments(
             merged[-1]["end"] = round(max(merged[-1]["end"], seg["end"]), 3)
         else:
             merged.append(dict(seg))
+
+    # Word-level leading filler trim off t=0.0s ("So...", "Now keep in mind that...")
+    if merged and all_words:
+        merged[0], _trimmed = _trim_leading_filler_start(merged[0], all_words)
     return merged
 
 
@@ -579,10 +794,10 @@ def _extend_short_segments_to_target(
     segs: List[Dict[str, Any]],
     units: List[Dict[str, Any]],
     occupied_spans: List[List[Dict[str, Any]]],
-    min_raw_sec: float = 46.0,
-    max_raw_sec: float = 64.0,
+    min_raw_sec: float = 56.0,
+    max_raw_sec: float = 76.0,
 ) -> List[Dict[str, Any]]:
-    """If a mined Short is too short (<46s raw), cleanly extend by 1-3 complete contiguous sentences without overlapping other Shorts."""
+    """If a mined Short is too short (<56s raw), cleanly extend by complete contiguous sentences (up to 76s) without overlapping other Shorts."""
     kept_units = [u for u in (units or []) if u.get("keep", True) and (u.get("text") or "").strip()]
     if not segs or not kept_units:
         return segs
@@ -594,7 +809,9 @@ def _extend_short_segments_to_target(
     # Find the sentence unit matching the end of the final segment and walk forward cleanly
     last_end = float(out[-1]["end"])
     for ui, u in enumerate(kept_units):
-        if cur_dur >= min_raw_sec + 6.0:
+        if cur_dur >= min_raw_sec + 8.0:
+            break
+        if u.get("has_meta"):
             break
         us, ue = float(u["start"]), float(u["end"])
         if us < last_end - 0.25:
@@ -675,12 +892,12 @@ def _heuristic_mine_shorts(
     if not kept:
         return []
 
-    # Build candidate complete-sentence contiguous windows (~50-64s raw -> ~46-58s tightened)
+    # Build candidate complete-sentence contiguous windows (~56-74s raw so complete arcs beat 35s fragments!)
     cands: List[Tuple[float, float, float, str, int, int]] = []
     for i in range(len(kept)):
         t0 = float(kept[i]["start"])
         j = i
-        while j + 1 < len(kept) and (float(kept[j + 1]["end"]) - t0) <= 64.0:
+        while j + 1 < len(kept) and (float(kept[j + 1]["end"]) - t0) <= 74.0:
             j += 1
         t1 = float(kept[j]["end"])
         dur = t1 - t0
@@ -690,8 +907,8 @@ def _heuristic_mine_shorts(
         nums = len(re.findall(r"(?:\$\d|\d+%|\d+\s*(?:billion|million|trillion|x\b))", txt, re.I))
         hooks = len(re.findall(r"\b(?:bought|sold|ceo|earnings|mispriced|discount|crash|growth|backlog|margin|deal|short|merger)\b", txt, re.I))
         tk_bonus = 3.0 if (ticker and ticker.lower() in txt.lower()) else 0.0
-        # Prefer complete 50-62s raw arcs so tightened duration hits 46-58s
-        dur_score = 5.0 if 50.0 <= dur <= 64.0 else (3.0 if dur >= 40.0 else 0.5)
+        # Prefer complete 55-74s raw arcs (Tevis prefers trimming >60s in Resolve over thin 30-40s clips)
+        dur_score = 6.0 if 55.0 <= dur <= 74.0 else (3.5 if dur >= 46.0 else 0.5)
         score = nums * 2.2 + hooks * 1.5 + tk_bonus + dur_score
         cands.append((score, t0, t1, txt, i, j))
 
@@ -786,18 +1003,18 @@ def _normalize_mined_short(
     if layout not in sv.VALID_SHORT_LAYOUTS:
         layout = "dual_host_stack" if is_multi_host else "presenter_cutout"
 
-    clean_segs = _extract_raw_segments(raw, units=units)
+    clean_segs = _extract_raw_segments(raw, units=units, all_words=all_words)
     if not clean_segs:
         return {}
 
-    # Extend skimpy (<46s raw) segments cleanly to complete sentence boundaries when continuation sentences exist
+    # Extend skimpy (<56s raw) segments cleanly to complete sentence boundaries when continuation sentences exist
     if units:
         clean_segs = _extend_short_segments_to_target(
             clean_segs,
             units,
             occupied_spans=occupied_spans or [],
-            min_raw_sec=46.0,
-            max_raw_sec=64.0,
+            min_raw_sec=56.0,
+            max_raw_sec=76.0,
         )
 
     total_dur = round(sum(s["end"] - s["start"] for s in clean_segs), 2)
@@ -893,11 +1110,47 @@ def mine_shorts_from_units(
     engine_used = "heuristic-miner"
 
     if use_llm:
-        prompt = _build_miner_prompt(units, ticker, topic, count, is_multi_host, source_kind)
-        llm_data, model_lbl = _call_short_miner_llm(prompt, units=units)
+        kept_units = [u for u in (units or []) if u.get("keep", True) and (u.get("text") or "").strip()]
+        prompt = _build_miner_prompt(kept_units, ticker, topic, count, is_multi_host, source_kind)
+        llm_data, model_lbl = _call_short_miner_llm(prompt, units=kept_units)
         if llm_data and llm_data.get("shorts"):
             raw_shorts = llm_data["shorts"]
             engine_used = model_lbl
+
+            # Pass 2 Senior Script Doctor (runs ONLY when Pass 1 returned V3 sentence-ID drafts `hook_ids`/`body_ids` on real transcripts)
+            has_v3_ids = any(
+                isinstance(x, dict) and (isinstance(x.get("hook_ids"), list) or isinstance(x.get("body_ids"), list))
+                for x in raw_shorts
+            )
+            if has_v3_ids and len(kept_units) >= 6:
+                drafts_for_doctor: List[Dict[str, Any]] = []
+                for item in raw_shorts[:count]:
+                    if not isinstance(item, dict):
+                        continue
+                    d_segs = _extract_raw_segments(item, units=kept_units, all_words=all_words)
+                    if not d_segs:
+                        continue
+                    d_words = remap_words_for_segments(all_words, d_segs) if all_words else []
+                    stitched_txt = " ".join(str(w.get("word") or "") for w in d_words).strip()
+                    if not stitched_txt:
+                        ids_all = [int(i) for i in (item.get("hook_ids") or []) + (item.get("body_ids") or []) if isinstance(i, int) and 0 <= i < len(kept_units)]
+                        stitched_txt = " ".join(kept_units[i]["text"] for i in ids_all)
+                    drafts_for_doctor.append({
+                        "title": item.get("title", ""),
+                        "hook_ids": item.get("hook_ids") or [],
+                        "body_ids": item.get("body_ids") or [],
+                        "raw_dur": round(sum(max(0.0, s["end"] - s["start"]) for s in d_segs), 1),
+                        "stitched_text": stitched_txt,
+                    })
+                if drafts_for_doctor:
+                    try:
+                        p2_prompt = _build_script_doctor_prompt(drafts_for_doctor, kept_units, ticker)
+                        p2_data, p2_model = _call_short_miner_llm(p2_prompt, units=kept_units)
+                        if p2_data and isinstance(p2_data.get("shorts"), list) and p2_data["shorts"]:
+                            raw_shorts = p2_data["shorts"]
+                            engine_used = f"{p2_model or model_lbl} (2-Pass Story V3)"
+                    except Exception as e:
+                        log.info("Short miner Pass 2 Script Doctor skipped (keeping Pass 1 drafts): %s", str(e)[:120])
 
     if not raw_shorts:
         raw_shorts = _heuristic_mine_shorts(units, ticker, topic, count=count, is_multi_host=is_multi_host)
@@ -984,6 +1237,9 @@ def mine_shorts_from_roughcut(
         if u.get("keep"):
             all_words.extend(u.get("words") or [])
 
+    # Rebuild clean V2 complete-sentence units from kept words when available (fixes WhisperX lowercase period splits & alignment glitches)
+    story_units = _words_to_sentence_units(all_words) if len(all_words) >= 12 else units
+
     # Strictly intersect mined segments against Rough Cut's final kept timeline so ZERO outtakes slip through!
     import cc_shorts_director as sdir
 
@@ -995,7 +1251,7 @@ def mine_shorts_from_roughcut(
         try:
             import cc_motion as mot
 
-            ticker = mot.detect_primary_stock_ticker([u for u in units if u.get("keep")], topic) or ""
+            ticker = mot.detect_primary_stock_ticker([u for u in story_units if u.get("keep")], topic) or ""
         except Exception:
             pass
 
@@ -1003,7 +1259,7 @@ def mine_shorts_from_roughcut(
         source_kind="roughcut",
         source_id=job_id,
         source_video=src_vid,
-        units=units,
+        units=story_units,
         all_words=all_words,
         project_id=proj["id"] if proj else "",
         ticker=ticker,
