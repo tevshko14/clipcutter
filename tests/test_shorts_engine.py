@@ -1007,6 +1007,39 @@ class TestShortsPackagingAndCoverM3(unittest.TestCase):
                 self.assertEqual(r_poll.status_code, 200)
                 self.assertIsInstance(r_poll.get_json().get("target_id"), str)
 
+        # 9. Multi-segment stitch must preserve real non-silent audio across all segments (regression for -91 dB silence bug)
+        import re
+        import cc_short_video as sv
+
+        with tempfile.TemporaryDirectory() as td_aud:
+            src_tone = Path(td_aud) / "tone_src.mp4"
+            stitched_out = Path(td_aud) / "stitched_out.mp4"
+            subprocess.run(
+                [
+                    "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
+                    "-f", "lavfi", "-i", "color=c=#112233:s=320x180:r=30:d=5",
+                    "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=5",
+                    "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "128k",
+                    str(src_tone),
+                ],
+                check=True,
+            )
+            out_p, dur_s, out_info = sv._extract_stitched_source(
+                src_tone,
+                [{"start": 0.5, "end": 1.8}, {"start": 3.0, "end": 4.2}],
+                stitched_out,
+            )
+            self.assertTrue(out_info.get("has_audio"))
+            self.assertGreaterEqual(dur_s, 2.3)
+            vol_proc = subprocess.run(
+                ["ffmpeg", "-hide_banner", "-i", str(out_p), "-af", "volumedetect", "-f", "null", "-"],
+                capture_output=True,
+                text=True,
+            )
+            m_mean = re.search(r"mean_volume:\s*(-?\d+(?:\.\d+)?)\s*dB", vol_proc.stderr)
+            self.assertIsNotNone(m_mean, f"volumedetect missing: {vol_proc.stderr[:200]}")
+            self.assertGreater(float(m_mean.group(1)), -25.0)
+
 
 if __name__ == "__main__":
     unittest.main()

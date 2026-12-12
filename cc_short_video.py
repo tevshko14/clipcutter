@@ -26,6 +26,7 @@ import tempfile
 import threading
 import time
 import urllib.request
+import uuid
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
@@ -311,10 +312,12 @@ def _extract_stitched_source(
 
     out_mp4.parent.mkdir(parents=True, exist_ok=True)
     # Smart stage cache: reuse already-stitched CFR source when source file, segments & clean_voice match!
+    # v2: per-segment fast-seek (-ss/-t -i) eliminates FFmpeg concat audio buffer starvation & -91 dB silence on long livestreams.
     try:
         st_stat = src_p.stat()
         key_blob = json.dumps(
             {
+                "v": 2,
                 "src": str(src_p.resolve()),
                 "sz": st_stat.st_size,
                 "mt": int(st_stat.st_mtime),
@@ -328,52 +331,104 @@ def _extract_stitched_source(
         cached_mp4 = out_mp4.parent / f"stitched_{stitch_sig}.mp4"
         if cached_mp4.is_file() and cached_mp4.stat().st_size > 10_000:
             c_info = _probe_media(cached_mp4)
-            if float(c_info.get("duration") or 0) > 0.2:
+            if float(c_info.get("duration") or 0) > 0.2 and (not info.get("has_audio") or c_info.get("has_audio")):
                 return cached_mp4, float(c_info["duration"]), c_info
         target_mp4 = cached_mp4
     except Exception:
         target_mp4 = out_mp4
 
     v_enc = _h264_encode_args(bitrate="14M", crf="16")
-    if len(segs) == 1:
-        t0, t1 = segs[0]
-        dur = t1 - t0
-        cmd = [
-            "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
-            "-ss", f"{t0:.3f}", "-t", f"{dur:.3f}", "-i", str(src_p),
-            "-r", str(fps), *v_enc,
-            "-c:a", "aac", "-b:a", "256k", "-ar", "48000", "-ac", "2",
-            "-movflags", "+faststart",
-            str(target_mp4),
-        ]
+    has_audio = bool(info.get("has_audio", True))
+
+    def _stitch_batch(batch_segs: List[Tuple[float, float]], dest_mp4: Path) -> None:
+        if len(batch_segs) == 1:
+            t0, t1 = batch_segs[0]
+            dur = max(0.05, t1 - t0)
+            cmd = [
+                "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
+                "-ss", f"{t0:.3f}", "-t", f"{dur:.3f}", "-i", str(src_p),
+                "-r", str(fps), *v_enc,
+            ]
+            if has_audio:
+                cmd += ["-c:a", "aac", "-b:a", "256k", "-ar", "48000", "-ac", "2"]
+            else:
+                cmd += ["-an"]
+            cmd += ["-movflags", "+faststart", str(dest_mp4)]
+        else:
+            # Fast-seek each segment independently (-ss/-t before each -i) so 2-4 hour livestreams
+            # never decode from t=0 or starve FFmpeg's concat filter audio buffers into silence!
+            inputs: List[str] = []
+            f_parts: List[str] = []
+            concat_in: List[str] = []
+            for idx, (t0, t1) in enumerate(batch_segs):
+                seg_d = max(0.05, t1 - t0)
+                fade_d = min(0.015, seg_d * 0.25)
+                fade_out_st = max(0.0, seg_d - fade_d)
+                inputs += ["-ss", f"{t0:.3f}", "-t", f"{seg_d:.3f}", "-i", str(src_p)]
+                f_parts.append(f"[{idx}:v]fps={fps},setpts=PTS-STARTPTS[v{idx}]")
+                if has_audio:
+                    # Smooth 15ms audio micro-ramps eliminate clicks/pops across tightened pause & filler cuts
+                    f_parts.append(
+                        f"[{idx}:a]aresample=48000:async=1:first_pts=0,aformat=channel_layouts=stereo,"
+                        f"asetpts=PTS-STARTPTS,"
+                        f"afade=t=in:st=0:d={fade_d:.3f},afade=t=out:st={fade_out_st:.3f}:d={fade_d:.3f}[a{idx}]"
+                    )
+                    concat_in.append(f"[v{idx}][a{idx}]")
+                else:
+                    concat_in.append(f"[v{idx}]")
+            if has_audio:
+                f_parts.append(f"{''.join(concat_in)}concat=n={len(batch_segs)}:v=1:a=1[vout][aout]")
+                map_args = ["-map", "[vout]", "-map", "[aout]", "-c:a", "aac", "-b:a", "256k", "-ar", "48000", "-ac", "2"]
+            else:
+                f_parts.append(f"{''.join(concat_in)}concat=n={len(batch_segs)}:v=1:a=0[vout]")
+                map_args = ["-map", "[vout]", "-an"]
+            cmd = [
+                "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
+                *inputs,
+                "-filter_complex", ";".join(f_parts),
+                *map_args,
+                *v_enc,
+                "-movflags", "+faststart",
+                str(dest_mp4),
+            ]
+        res = subprocess.run(cmd, capture_output=True, text=True)
+        if res.returncode != 0 or not dest_mp4.is_file():
+            raise RuntimeError(f"Segment stitch failed: {(res.stderr or '')[:260]}")
+
+    if len(segs) <= 20:
+        _stitch_batch(segs, target_mp4)
     else:
-        f_parts = []
-        concat_in = []
-        for idx, (t0, t1) in enumerate(segs):
-            seg_d = max(0.05, t1 - t0)
-            fade_d = min(0.015, seg_d * 0.25)
-            fade_out_st = max(0.0, seg_d - fade_d)
-            f_parts.append(f"[0:v]trim=start={t0:.3f}:end={t1:.3f},setpts=PTS-STARTPTS,fps={fps}[v{idx}]")
-            # Smooth 15ms audio micro-ramps eliminate clicks/pops across tightened pause & filler cuts
-            f_parts.append(
-                f"[0:a]atrim=start={t0:.3f}:end={t1:.3f},asetpts=PTS-STARTPTS,"
-                f"afade=t=in:st=0:d={fade_d:.3f},afade=t=out:st={fade_out_st:.3f}:d={fade_d:.3f}[a{idx}]"
+        # For heavily tightened Shorts with >20 micro-cuts, stitch in fast-seeked batches of 20 then stream-copy concat
+        part_files: List[Path] = []
+        concat_txt = out_mp4.parent / f"stitch_concat_{uuid.uuid4().hex[:8]}.txt"
+        try:
+            for b_idx, start_i in enumerate(range(0, len(segs), 20)):
+                p_mp4 = out_mp4.parent / f"stitch_part_{uuid.uuid4().hex[:6]}_{b_idx:02d}.mp4"
+                _stitch_batch(segs[start_i : start_i + 20], p_mp4)
+                part_files.append(p_mp4)
+            concat_txt.write_text(
+                "\n".join(f"file '{str(p.resolve()).replace(chr(39), chr(39) + chr(92) + chr(39) + chr(39))}'" for p in part_files) + "\n",
+                encoding="utf-8",
             )
-            concat_in.append(f"[v{idx}][a{idx}]")
-        f_parts.append(f"{''.join(concat_in)}concat=n={len(segs)}:v=1:a=1[vout][aout]")
-        cmd = [
-            "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
-            "-i", str(src_p),
-            "-filter_complex", ";".join(f_parts),
-            "-map", "[vout]", "-map", "[aout]",
-            *v_enc,
-            "-c:a", "aac", "-b:a", "256k", "-ar", "48000", "-ac", "2",
-            "-movflags", "+faststart",
-            str(target_mp4),
-        ]
-    res = subprocess.run(cmd, capture_output=True, text=True)
-    if res.returncode != 0 or not target_mp4.is_file():
-        raise RuntimeError(f"Segment stitch failed: {(res.stderr or '')[:260]}")
+            c_cmd = [
+                "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
+                "-f", "concat", "-safe", "0", "-i", str(concat_txt),
+                "-c", "copy", "-movflags", "+faststart",
+                str(target_mp4),
+            ]
+            c_res = subprocess.run(c_cmd, capture_output=True, text=True)
+            if c_res.returncode != 0 or not target_mp4.is_file():
+                raise RuntimeError(f"Batch segment concat failed: {(c_res.stderr or '')[:260]}")
+        finally:
+            for pf in part_files:
+                try:
+                    pf.unlink(missing_ok=True)
+                except OSError:
+                    pass
+            try:
+                concat_txt.unlink(missing_ok=True)
+            except OSError:
+                pass
 
     if clean_voice:
         try:
