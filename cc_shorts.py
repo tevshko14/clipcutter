@@ -530,7 +530,7 @@ def _build_miner_prompt(
         qty_rule = (
             f"DYNAMIC SCRIPT-DRIVEN QUANTITY (NO HARD QUOTA — {total_source_sec / 60:.1f} min{scope_note}): "
             "Read the ENTIRE transcript below and decide purely from the script how many genuinely compelling, "
-            "completely self-contained 55–74s Shorts actually exist here! "
+            "completely self-contained Shorts actually exist here! "
             f"You may output 1, 2, or up to {max_shorts} distinct Shorts — OR output an empty list `[]` if this section is pure banter/Q&A with no standalone thesis. "
             "NEVER pad a weak fragment just to hit a number, and NEVER skip a genuinely distinct high-conviction thesis!"
         )
@@ -558,10 +558,12 @@ TEVIS'S GOLD-STANDARD SHORT ARCHITECTURE (MODEL THIS EXACT FEEL):
    - ONLY pull a later sentence forward as a cold-open `hook_ids` if the chronological start is truly boring AND the pulled sentence is 100% standalone with the company named (NEVER open on a dangling pronoun like `"Their..."` or `"This..."`).
    - BANNED OPENERS: Never open with `"As of October 25th..."`, `"We got some news..."`, `"Let's look at the markets..."`, or any `[META-AVOID]` sentence.
 
-2. **COMPLETE-STORY LENGTH RULE (CRITICAL — DO NOT STARVE CLIPS TO 30–40s!):**
-   - **TARGET LENGTH: 55 to 72 seconds** (sum of `(X.Xs)` across `hook_ids + body_ids`; allow up to **76s** if the complete thesis needs it!).
-   - **CRITICAL CREATOR PREFERENCE:** Tevis would **MUCH RATHER** receive a rich, complete **60–72s** Short (where he can trim 5–10s in DaVinci Resolve if needed) than a starved **30–40s** fragment that misses context or skips the explanation!
-   - NEVER throw away key setup, mechanism, or closing synthesis just to force a clip under 58s.
+2. **COMPLETE-STORY LENGTH RULE (UP TO 3 MINUTES — 50s TO 165s ALLOWED!):**
+   - **ALL THREE PLATFORMS (YouTube Shorts, Instagram Reels, TikTok) NOW ALLOW UP TO 3 MINUTES (180s) WITH ZERO PENALTY!**
+   - **TARGET LENGTH: 50 to 150 seconds** (`0:50–2:30`, hard max **170s** — let every thesis breathe naturally!).
+   - A punchy single-stat catalyst can land cleanly at **55–80s**, while a deeper multi-step valuation, merger, or earnings thesis should breathe fully at **90–150s (1.5 to 2.5 minutes)**!
+   - **CRITICAL CREATOR PREFERENCE:** Tevis would **MUCH RATHER** receive a rich, complete **90–140s** story (with full context & reasoning) than a starved **30–40s** fragment that skips the explanation!
+   - NEVER throw away key setup, mechanism, numbers, or closing synthesis just to squeeze under 60 seconds.
 
 3. **ZERO OVERLAP & ZERO JUNK:**
    - Every sentence in `body_ids` MUST be in **STRICTLY ASCENDING ORDER** and NEVER duplicate any ID in `hook_ids`.
@@ -630,10 +632,11 @@ def _build_script_doctor_prompt(
     return f"""You are a Senior YouTube Shorts Script Doctor auditing {len(drafts)} drafted Shorts for Tevis ({ticker or 'Markets'}).
 
 Read each draft's SPOKEN SCRIPT out loud as a cold viewer scrolling YouTube Shorts / Reels / TikTok and FIX every flaw:
-1. **TOO-SHORT EXPANSION CHECK (CRITICAL):**
-   - Tevis explicitly prefers a **complete 55–72s Short** (even slightly over 60s, up to 76s, so he can trim 5s in DaVinci Resolve if needed) over a thin **30–45s** clip!
-   - If ANY draft is **under 52s** AND adjacent on-topic sentences exist in the source transcript below (adding context, numbers, contrast, or a fuller investor takeaway), **EXPAND `body_ids`** so the actual sum of `(X.Xs)` across `hook_ids + body_ids` lands in the **55–74s** sweet spot!
-   - Always sum the `(X.Xs)` numbers of your final `hook_ids + body_ids` — NEVER drift above **76s** (cut redundant mid-story repetition while keeping the complete opening, mechanism, and closing verdict intact).
+1. **COMPLETE-STORY LENGTH AUDIT (UP TO 3-MINUTE PLATFORM LIMIT!):**
+   - YouTube Shorts, Instagram Reels, and TikTok ALL allow up to **3 minutes (180s)** with zero penalty!
+   - Ideal duration is **55–150s** (1 to 2.5 minutes — let deep financial theses breathe naturally, strictly **<= 172s**!).
+   - If ANY draft is **under 50s** AND adjacent on-topic sentences exist in the source transcript below (adding context, numbers, contrast, or a fuller investor takeaway), **EXPAND `body_ids`** so the complete story lands cleanly in **55–150s**!
+   - Only trim sentences if a draft exceeds **172s** OR contains genuine repetitive rambling — ALWAYS preserve the complete opening thesis, mechanism, and closing verdict intact!
 2. **CHRONOLOGICAL FLOW & HOOK AUDIT (0–5s):**
    - Prefer clean chronological order starting on a self-contained, high-stakes thesis headline naming the company (no awkward out-of-order audio jumps unless genuinely needed).
    - NEVER start with a dangling pronoun (`"Their..."`, `"This..."`, `"It..."`) without naming the company in sentence #1.
@@ -849,10 +852,10 @@ def _extend_short_segments_to_target(
     segs: List[Dict[str, Any]],
     units: List[Dict[str, Any]],
     occupied_spans: List[List[Dict[str, Any]]],
-    min_raw_sec: float = 56.0,
-    max_raw_sec: float = 76.0,
+    min_raw_sec: float = 55.0,
+    max_raw_sec: float = 165.0,
 ) -> List[Dict[str, Any]]:
-    """If a mined Short is too short (<56s raw), cleanly extend by complete contiguous sentences (up to 76s) without overlapping other Shorts."""
+    """If a mined Short is too short (<55s raw), cleanly extend by complete contiguous sentences (up to 165s / <3m) without overlapping other Shorts."""
     kept_units = [u for u in (units or []) if u.get("keep", True) and (u.get("text") or "").strip()]
     if not segs or not kept_units:
         return segs
@@ -951,12 +954,12 @@ def _heuristic_mine_shorts(
     if is_auto:
         max_picks = min(max_picks, 4)
 
-    # Build candidate complete-sentence contiguous windows (~56-74s raw so complete arcs beat 35s fragments!)
+    # Build candidate complete-sentence contiguous windows (~60-120s raw — all 3 platforms allow up to 3 minutes!)
     cands: List[Tuple[float, float, float, str, int, int]] = []
     for i in range(len(kept)):
         t0 = float(kept[i]["start"])
         j = i
-        while j + 1 < len(kept) and (float(kept[j + 1]["end"]) - t0) <= 74.0:
+        while j + 1 < len(kept) and (float(kept[j + 1]["end"]) - t0) <= 120.0:
             j += 1
         t1 = float(kept[j]["end"])
         dur = t1 - t0
@@ -966,8 +969,7 @@ def _heuristic_mine_shorts(
         nums = len(re.findall(r"(?:\$\d|\d+%|\d+\s*(?:billion|million|trillion|x\b))", txt, re.I))
         hooks = len(re.findall(r"\b(?:bought|sold|ceo|earnings|mispriced|discount|crash|growth|backlog|margin|deal|short|merger)\b", txt, re.I))
         tk_bonus = 3.0 if (ticker and ticker.lower() in txt.lower()) else 0.0
-        # Prefer complete 55-74s raw arcs (Tevis prefers trimming >60s in Resolve over thin 30-40s clips)
-        dur_score = 6.0 if 55.0 <= dur <= 74.0 else (3.5 if dur >= 46.0 else 0.5)
+        dur_score = 6.0 if 55.0 <= dur <= 125.0 else (3.5 if dur >= 46.0 else 0.5)
         score = nums * 2.2 + hooks * 1.5 + tk_bonus + dur_score
         cands.append((score, t0, t1, txt, i, j))
 
@@ -1066,14 +1068,14 @@ def _normalize_mined_short(
     if not clean_segs:
         return {}
 
-    # Extend skimpy (<56s raw) segments cleanly to complete sentence boundaries when continuation sentences exist
+    # Extend skimpy (<55s raw) segments cleanly to complete sentence boundaries when continuation sentences exist (up to 165s / <3m)
     if units:
         clean_segs = _extend_short_segments_to_target(
             clean_segs,
             units,
             occupied_spans=occupied_spans or [],
-            min_raw_sec=56.0,
-            max_raw_sec=76.0,
+            min_raw_sec=55.0,
+            max_raw_sec=165.0,
         )
 
     total_dur = round(sum(s["end"] - s["start"] for s in clean_segs), 2)
@@ -1162,8 +1164,11 @@ def mine_shorts_from_units(
     is_multi_host: bool = False,
     clean_voice: bool = False,
     use_llm: bool = True,
+    progress_cb: Optional[Callable[[str], None]] = None,
 ) -> Dict[str, Any]:
-    """Core dual-source miner: dynamically decides how many complete, non-overlapping Shorts the script genuinely supports (Auto when count=0/None)."""
+    """Core dual-source miner: dynamically scans 100% of any recording (from 4-min clips to 4-hour streams) for complete 50-165s Shorts."""
+    from concurrent.futures import ThreadPoolExecutor
+
     kept_units = [u for u in (units or []) if u.get("keep", True) and (u.get("text") or "").strip()]
     total_source_sec = sum(max(0.0, float(u.get("end", 0.0)) - float(u.get("start", 0.0))) for u in kept_units)
     max_shorts, is_auto = _compute_dynamic_short_ceiling(total_source_sec, count)
@@ -1173,16 +1178,24 @@ def mine_shorts_from_units(
     engine_used = "heuristic-miner"
 
     if use_llm and kept_units:
-        # Full-recording coverage: for long streams (>260 sentences), scan chronological 220-sentence chapters so NOTHING past minute 20 is missed!
+        # Full-recording coverage: for long streams (>260 sentences), scan overlapping 240-sentence chapters IN PARALLEL (zero stories missed at chapter seams!)
         if len(kept_units) > 260:
-            chunk_size = 220
-            chunks: List[Tuple[int, List[Dict[str, Any]]]] = [
-                (offset, kept_units[offset : offset + chunk_size])
-                for offset in range(0, min(len(kept_units), chunk_size * 10), chunk_size)
-            ]
+            chunk_size = 240
+            stride = 220  # 20-sentence overlap so a 2-min story straddling a chapter seam is never cut in half!
+            chunks: List[Tuple[int, List[Dict[str, Any]]]] = []
+            off = 0
+            while off < len(kept_units) and len(chunks) < 20:
+                chunks.append((off, kept_units[off : off + chunk_size]))
+                if off + chunk_size >= len(kept_units):
+                    break
+                off += stride
             total_ch = len(chunks)
             per_ch_cap = 0 if is_auto else max(1, (max_shorts + total_ch - 1) // total_ch)
-            for ch_idx, (offset, ch_units) in enumerate(chunks, 1):
+            if progress_cb:
+                progress_cb(f"Scanning {total_ch} chapters across {total_source_sec / 60:.0f}-min recording in parallel (Gemini Flash)…")
+
+            def _scan_chapter(args: Tuple[int, int, List[Dict[str, Any]]]) -> Tuple[int, Optional[Dict[str, Any]], str]:
+                ch_idx, offset, ch_units = args
                 ch_prompt = _build_miner_prompt(
                     ch_units,
                     ticker,
@@ -1194,6 +1207,13 @@ def mine_shorts_from_units(
                     chapter_label=f"Part {ch_idx}/{total_ch}",
                 )
                 ch_data, ch_model = _call_short_miner_llm(ch_prompt, units=kept_units)
+                return ch_idx, ch_data, ch_model
+
+            ch_tasks = [(i + 1, off_i, u_i) for i, (off_i, u_i) in enumerate(chunks)]
+            with ThreadPoolExecutor(max_workers=min(4, total_ch)) as pool:
+                results = list(pool.map(_scan_chapter, ch_tasks))
+            results.sort(key=lambda r: r[0])
+            for ch_idx, ch_data, ch_model in results:
                 if ch_data:
                     if ch_model:
                         engine_used = ch_model
@@ -1203,6 +1223,8 @@ def mine_shorts_from_units(
                     if isinstance(ch_data.get("shorts"), list):
                         raw_shorts.extend(ch_data["shorts"])
         else:
+            if progress_cb:
+                progress_cb("Reading full script for standalone 50–165s Shorts (Gemini Flash)…")
             prompt = _build_miner_prompt(kept_units, ticker, topic, 0 if is_auto else max_shorts, is_multi_host, source_kind)
             llm_data, model_lbl = _call_short_miner_llm(prompt, units=kept_units)
             if llm_data and llm_data.get("shorts"):
@@ -1213,39 +1235,67 @@ def mine_shorts_from_units(
                     editorial_notes.append(ed)
 
         if raw_shorts:
+            # Pre-deduplicate overlapping chapter candidates before Pass 2 Script Doctor!
+            deduped_raw: List[Dict[str, Any]] = []
+            seen_spans: List[List[Dict[str, Any]]] = []
+            for item in raw_shorts:
+                if not isinstance(item, dict):
+                    continue
+                d_segs = _extract_raw_segments(item, units=kept_units, all_words=all_words)
+                if not d_segs:
+                    continue
+                if any(_spans_overlap_ratio(d_segs, sp) > 0.20 for sp in seen_spans):
+                    continue
+                seen_spans.append(d_segs)
+                deduped_raw.append(item)
+            if deduped_raw:
+                raw_shorts = deduped_raw
+
             has_v3_ids = any(
                 isinstance(x, dict) and (isinstance(x.get("hook_ids"), list) or isinstance(x.get("body_ids"), list))
                 for x in raw_shorts
             )
             if has_v3_ids and len(kept_units) >= 6:
-                drafts_for_doctor: List[Dict[str, Any]] = []
-                for item in raw_shorts[:max_shorts]:
-                    if not isinstance(item, dict):
+                if progress_cb:
+                    progress_cb(f"Script Doctor auditing {min(len(raw_shorts), max_shorts)} candidate Shorts…")
+                # Batch Pass 2 Script Doctor in clean groups of up to 5 Shorts so long 2h streams get thorough auditing!
+                doctored_all: List[Dict[str, Any]] = []
+                batch_sz = 5
+                capped_raw = raw_shorts[:max_shorts]
+                for b0 in range(0, len(capped_raw), batch_sz):
+                    batch_items = capped_raw[b0 : b0 + batch_sz]
+                    drafts_for_doctor: List[Dict[str, Any]] = []
+                    for item in batch_items:
+                        d_segs = _extract_raw_segments(item, units=kept_units, all_words=all_words)
+                        if not d_segs:
+                            continue
+                        d_words = remap_words_for_segments(all_words, d_segs) if all_words else []
+                        stitched_txt = " ".join(str(w.get("word") or "") for w in d_words).strip()
+                        if not stitched_txt:
+                            ids_all = [int(i) for i in (item.get("hook_ids") or []) + (item.get("body_ids") or []) if isinstance(i, int) and 0 <= i < len(kept_units)]
+                            stitched_txt = " ".join(kept_units[i]["text"] for i in ids_all)
+                        drafts_for_doctor.append({
+                            "title": item.get("title", ""),
+                            "hook_ids": item.get("hook_ids") or [],
+                            "body_ids": item.get("body_ids") or [],
+                            "raw_dur": round(sum(max(0.0, s["end"] - s["start"]) for s in d_segs), 1),
+                            "stitched_text": stitched_txt,
+                        })
+                    if not drafts_for_doctor:
                         continue
-                    d_segs = _extract_raw_segments(item, units=kept_units, all_words=all_words)
-                    if not d_segs:
-                        continue
-                    d_words = remap_words_for_segments(all_words, d_segs) if all_words else []
-                    stitched_txt = " ".join(str(w.get("word") or "") for w in d_words).strip()
-                    if not stitched_txt:
-                        ids_all = [int(i) for i in (item.get("hook_ids") or []) + (item.get("body_ids") or []) if isinstance(i, int) and 0 <= i < len(kept_units)]
-                        stitched_txt = " ".join(kept_units[i]["text"] for i in ids_all)
-                    drafts_for_doctor.append({
-                        "title": item.get("title", ""),
-                        "hook_ids": item.get("hook_ids") or [],
-                        "body_ids": item.get("body_ids") or [],
-                        "raw_dur": round(sum(max(0.0, s["end"] - s["start"]) for s in d_segs), 1),
-                        "stitched_text": stitched_txt,
-                    })
-                if drafts_for_doctor:
                     try:
                         p2_prompt = _build_script_doctor_prompt(drafts_for_doctor, kept_units, ticker)
                         p2_data, p2_model = _call_short_miner_llm(p2_prompt, units=kept_units)
                         if p2_data and isinstance(p2_data.get("shorts"), list) and p2_data["shorts"]:
-                            raw_shorts = p2_data["shorts"]
+                            doctored_all.extend(p2_data["shorts"])
                             engine_used = f"{p2_model or engine_used} (2-Pass Story V3)"
+                        else:
+                            doctored_all.extend(batch_items)
                     except Exception as e:
-                        log.info("Short miner Pass 2 Script Doctor skipped (keeping Pass 1 drafts): %s", str(e)[:120])
+                        log.info("Short miner Pass 2 Script Doctor batch skipped: %s", str(e)[:120])
+                        doctored_all.extend(batch_items)
+                if doctored_all:
+                    raw_shorts = doctored_all
 
     if not raw_shorts:
         raw_shorts = _heuristic_mine_shorts(units, ticker, topic, count=0 if is_auto else max_shorts, is_multi_host=is_multi_host)
@@ -1399,13 +1449,15 @@ def mine_shorts_from_video_file(
     topic: str = "",
     count: Optional[int] = 0,
     use_llm: bool = True,
+    progress_cb: Optional[Callable[[str], None]] = None,
 ) -> Dict[str, Any]:
-    """Mine Shorts directly from a finished edited MP4 (e.g. final DaVinci Resolve export) using WhisperX 20ms."""
+    """Mine Shorts directly from ANY raw or finished MP4/MOV/MKV (including 2-4 hour livestreams!) using GPU mlx-whisper + cached words."""
+    import cc_face as face_tracker
     import cc_short_video as sv
 
     vid_p = Path(video_path)
     if not vid_p.is_file():
-        raise FileNotFoundError(f"Edited video not found: {vid_p}")
+        raise FileNotFoundError(f"Video file not found: {vid_p}")
 
     cache_json = vid_p.with_name(f"{vid_p.stem}.words.json")
     words: List[Dict[str, Any]] = []
@@ -1414,9 +1466,13 @@ def mine_shorts_from_video_file(
             cached = json.loads(cache_json.read_text(encoding="utf-8"))
             if isinstance(cached, dict) and cached.get("words"):
                 words = cached["words"]
+                if progress_cb:
+                    progress_cb(f"Loaded cached transcript ({len(words)} words) — scanning chapters…")
         except Exception:
             pass
     if not words:
+        if progress_cb:
+            progress_cb(f"Transcribing {vid_p.name} on Apple Silicon GPU (mlx-whisper — cached for future runs)…")
         wdir = SHORTS_CACHE_DIR / f"vid_align_{uuid.uuid4().hex[:8]}"
         wdir.mkdir(parents=True, exist_ok=True)
         words, backend = sv.align_short_transcript(vid_p, wdir, initial_prompt=topic or ticker, fast_mine=True)
@@ -1424,6 +1480,14 @@ def mine_shorts_from_video_file(
             cache_json.write_text(json.dumps({"backend": backend, "words": words}), encoding="utf-8")
         except OSError:
             pass
+
+    # Quick 10s check for 2-host split-screen livestreams (e.g. Bootleg Weekly)
+    is_multi_host = False
+    try:
+        tr = face_tracker.track_video_face_crop(str(vid_p), sample_fps=1.0, max_duration_sec=10.0)
+        is_multi_host = bool(tr.get("is_multi_host"))
+    except Exception:
+        pass
 
     units = _words_to_sentence_units(words)
     return mine_shorts_from_units(
@@ -1436,9 +1500,10 @@ def mine_shorts_from_video_file(
         ticker=ticker,
         topic=topic or vid_p.stem,
         count=count,
-        is_multi_host=False,
-        clean_voice=False,
+        is_multi_host=is_multi_host,
+        clean_voice=is_multi_host,
         use_llm=use_llm,
+        progress_cb=progress_cb,
     )
 
 
@@ -2153,11 +2218,14 @@ def start_mine_shorts_task(
     def _worker():
         try:
             with _MINE_EXEC_LOCK:
+                def _prog(msg: str) -> None:
+                    task["message"] = msg
+
                 task["message"] = running_msg
                 if source_kind == "clip":
                     res = mine_shorts_from_clip(target_id, count=count, use_llm=use_llm)
                 elif source_kind == "edited_video":
-                    res = mine_shorts_from_video_file(target_id, count=count, use_llm=use_llm)
+                    res = mine_shorts_from_video_file(target_id, count=count, use_llm=use_llm, progress_cb=_prog)
                 else:
                     res = mine_shorts_from_roughcut(target_id, count=count, use_llm=use_llm)
 
@@ -2198,8 +2266,13 @@ def start_mine_shorts_task(
                     directed_jobs.sort(key=_job_score, reverse=True)
                     res["jobs"] = directed_jobs
 
+                    # Smart Auto-Render Cap: for huge multi-hour streams finding 4+ proposals, auto-render ONLY #1 top-scored Short
+                    # so we don't saturate GPU with 8 simultaneous renders — all others stay ready in Active queue for 1-click Render/Archive!
+                    max_auto_renders = 1 if len(directed_jobs) >= 4 else 2
                     auto_rendered_ids: List[str] = []
                     for rank, j in enumerate(directed_jobs):
+                        if len(auto_rendered_ids) >= max_auto_renders:
+                            break
                         jid = j.get("id")
                         sc = _job_score(j)
                         if jid and (rank == 0 or sc >= 80):

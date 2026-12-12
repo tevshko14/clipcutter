@@ -924,6 +924,74 @@ class TestShortsPackagingAndCoverM3(unittest.TestCase):
         self.shorts.update_short_job(j["id"], lifecycle_stage="archived")
         self.assertEqual(self.shorts.get_short_job(j["id"])["lifecycle_stage"], "archived")
 
+        # 7. Multi-chapter 2-hour livestream scan + 3-minute Short window (e.g. ~120s arc preserved intact)
+        stream_units = [
+            {
+                "uid": i,
+                "start": i * 10.0,
+                "end": i * 10.0 + 9.5,
+                "text": f"Livestream analysis point {i} covering NVDA margins and AI demand.",
+                "keep": True,
+            }
+            for i in range(520)  # ~86 minutes => 3 overlapping 240-sentence chapters
+        ]
+
+        def _fake_chapter_llm(prompt, *args, **kwargs):
+            if "SCRIPT DOCTOR" in prompt.upper() or "PASS 2" in prompt.upper():
+                # Keep the 120s arc intact in Pass 2
+                return (
+                    {
+                        "doctor_fixes": ["Preserved complete 2m arc under 3m limit"],
+                        "shorts": [
+                            {
+                                "title": "Why Nvidia Data Center Demand Is Accelerating",
+                                "ticker": "NVDA",
+                                "hook_ids": [10],
+                                "body_ids": list(range(11, 23)),
+                            },
+                            {
+                                "title": "Meta CapEx Guidance Breakdown",
+                                "ticker": "META",
+                                "hook_ids": [260],
+                                "body_ids": list(range(261, 270)),
+                            },
+                        ],
+                    },
+                    "gemini-3.5-flash",
+                )
+            # Pass 1 chapter responses (pick IDs present in that chapter)
+            if "[S10]" in prompt:
+                return (
+                    {"shorts": [{"title": "NVDA Deep Dive", "ticker": "NVDA", "hook_ids": [10], "body_ids": list(range(11, 23))}]},
+                    "gemini-3.5-flash",
+                )
+            if "[S260]" in prompt:
+                return (
+                    {"shorts": [{"title": "META CapEx", "ticker": "META", "hook_ids": [260], "body_ids": list(range(261, 270))}]},
+                    "gemini-3.5-flash",
+                )
+            return ({"shorts": []}, "gemini-3.5-flash")
+
+        progress_msgs = []
+        with patch.object(self.shorts, "_call_short_miner_llm", side_effect=_fake_chapter_llm):
+            sres = self.shorts.mine_shorts_from_units(
+                source_kind="edited_video",
+                source_id="stream_2hr_test",
+                source_video="/tmp/fake_2hr_stream.mp4",
+                units=stream_units,
+                all_words=[],
+                ticker="",
+                topic="Power Hour Livestream",
+                count=0,
+                use_llm=True,
+                progress_cb=lambda m: progress_msgs.append(m),
+            )
+        self.assertEqual(sres["count"], 2)
+        durs = sorted([j["spec"]["duration_est_sec"] for j in sres["jobs"]])
+        self.assertGreaterEqual(durs[-1], 115.0)
+        self.assertLessEqual(durs[-1], 175.0)
+        self.assertTrue(any("chapter" in m.lower() or "script doctor" in m.lower() for m in progress_msgs))
+
 
 if __name__ == "__main__":
     unittest.main()

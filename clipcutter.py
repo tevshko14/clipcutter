@@ -2862,7 +2862,16 @@ def api_snipcut_pick_file():
             if result and len(result) > 0:
                 return jsonify({"path": result[0]})
             return jsonify({"path": None, "cancelled": True})
-        return jsonify({"error": "No window available"}), 500
+        # Browser-tab fallback: open macOS Finder file dialog via AppleScript
+        r_osa = subprocess.run(
+            ["osascript", "-e", 'POSIX path of (choose file with prompt "Select Video / Livestream Recording")'],
+            capture_output=True,
+            text=True,
+            timeout=120,
+        )
+        if r_osa.returncode == 0 and r_osa.stdout.strip():
+            return jsonify({"path": r_osa.stdout.strip()})
+        return jsonify({"path": None, "cancelled": True})
     except Exception as e:
         return jsonify({"error": str(e)[:200]}), 500
 

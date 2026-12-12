@@ -536,7 +536,7 @@ def _build_shorts_director_prompt(
     timed_transcript: str,
     is_multi_host: bool = False,
 ) -> str:
-    target_beats = max(5, min(10, int(round(max(18.0, total_dur) / 5.5))))
+    target_beats = max(5, min(14, int(round(max(18.0, total_dur) / 7.5))))
     analytics_block = _load_channel_shorts_analytics_snippet()
     return f"""You are the Executive Shorts Producer & Lead Motion Graphics Director for "Fundamentals of Investing" (@FunOfInvesting), hosted by Tevis.
 Think like a seasoned human short-form producer directing a breakout YouTube Short, Instagram Reel, and TikTok simultaneously.
@@ -552,9 +552,10 @@ YOUTUBE SHORTS + INSTAGRAM REELS ALGORITHM PLAYBOOK (MANDATORY):
 1. COLD AUDIENCE FIRST: Strangers decide in SECOND 0–1 whether to watch or swipe.
    - Start on the sharpest claim, number, or quote (NO slow intro, NO "welcome back", NO "so I decided to make that one of my predictions of saying...").
    - If the opening seconds ramble before the real hook, set `keep_window.start_sec` to the exact second the real hook starts!
-2. COMPLETE 52–75s STORY ARC (NEVER STARVE CONTEXT TO 30–40s!):
-   - Keep the full Hook → Mechanism/Context → Proof → Closing Synthesis arc intact (55–72s sweet spot — Tevis prefers trimming 5–10s in DaVinci Resolve over receiving a thin 30–40s clip that loses context!).
-   - NEVER use `keep_window` to slash a rich 55–72s Short down to 30–40s; only trim genuine dead rambling at the very start/end.
+2. COMPLETE 50–165s STORY ARC (ALL 3 PLATFORMS ALLOW UP TO 3 MINUTES!):
+   - YouTube Shorts, Instagram Reels, and TikTok ALL allow up to 3 minutes (180s) with zero penalty!
+   - Keep the full Hook → Mechanism/Context → Proof → Closing Synthesis arc intact (50–150s natural breathing room — NEVER slash a rich 90–140s story back under 60s!).
+   - NEVER use `keep_window` to chop a complete story down to 30–40s; only trim genuine dead rambling at the very start/end.
    - Every visual beat must use exact numbers, dates, and quotes spoken in the transcript below (current calendar year is 2026; NEVER backdate recent events to 2025!).
 3. SINGLE IDEA + CLEAN PAYOFF:
    - State the ONE core thesis (`core_thesis`) and ONE clean resolution (`payoff_line`).

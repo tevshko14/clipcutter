@@ -261,14 +261,14 @@ export function ShortsStudioView({
 
   const pollMineTask = useCallback(async (taskId, busyKey, label) => {
     const startTs = Date.now()
-    while (Date.now() - startTs < 360_000) {
+    while (Date.now() - startTs < 1_200_000) {
       await new Promise((r) => setTimeout(r, 1200))
       const st = await api('GET', `/api/shorts/mine-tasks/${taskId}`)
       if (st.error) throw new Error(st.error)
       if (st.status === 'running') {
         const secs = Math.max(1, Math.round(st.elapsed_sec || (Date.now() - startTs) / 1000))
-        const queued = typeof st.message === 'string' && st.message.startsWith('Queued')
-        setBusyMap((m) => ({ ...m, [busyKey]: queued ? `${st.message.split('—')[0].trim()} (${secs}s)…` : `${label} (${secs}s)…` }))
+        const liveMsg = typeof st.message === 'string' && st.message.trim() ? st.message.trim() : label
+        setBusyMap((m) => ({ ...m, [busyKey]: `${liveMsg} (${secs}s)…` }))
         continue
       }
       if (st.status === 'error') {
@@ -461,13 +461,30 @@ export function ShortsStudioView({
     }
   }
 
+  const pickRawVideoFile = async () => {
+    try {
+      const r = await api('POST', '/api/snipcut/pick-file', {})
+      if (r?.path) {
+        setCompPath(r.path)
+        if (!compTitle.trim()) {
+          const base = r.path.split('/').pop()?.replace(/\.[^.]+$/, '')?.replace(/[_-]+/g, ' ')?.trim()
+          if (base) setCompTitle(base)
+        }
+      } else if (r?.error && !/cancel/i.test(r.error)) {
+        toast.error(r.error)
+      }
+    } catch (err) {
+      toast.error(err?.message || 'Could not open Finder picker — paste the file path directly.')
+    }
+  }
+
   const mineFromEditedVideo = async () => {
     if (!compPath.trim()) {
-      toast.error('Paste the path to your finished edited MP4 (e.g. DaVinci Resolve export)')
+      toast.error('Select or paste the path to your raw livestream or video file (.mp4 / .mov / .mkv)')
       return
     }
     const key = 'edited_vid'
-    setBusyMap((m) => ({ ...m, [key]: 'Aligning & mining Shorts…' }))
+    setBusyMap((m) => ({ ...m, [key]: 'Transcribing & scanning full video…' }))
     try {
       const start = await api('POST', '/api/shorts/mine/video', {
         video_path: compPath.trim(),
@@ -482,12 +499,16 @@ export function ShortsStudioView({
         toast.error(start.error)
         return
       }
-      const res = start.task_id ? await pollMineTask(start.task_id, key, 'Mining Edited Video') : start
+      const res = start.task_id ? await pollMineTask(start.task_id, key, 'Mining Raw Video') : start
       if (res.error) {
         toast.error(res.error)
         return
       }
-      toast.success(`Mined & directed ${res.count || 0} Shorts from edited video!`)
+      toast.success(`AI found ${res.count || 0} Short${res.count === 1 ? '' : 's'} in video!`, {
+        description: res.editorial_decision || (res.is_multi_host
+          ? '2-host stream detected · Dual-Host Stack + DeepFilterNet3 enabled'
+          : `Powered by ${res.engine || 'Gemini Flash'} · 50s–2m45s (<3m) window`),
+      })
       setCompPath('')
       await loadAll(true)
       if (res.jobs?.[0]?.id) {
@@ -1286,7 +1307,7 @@ export function ShortsStudioView({
                 { id: 'all', label: 'All', count: sources.clips.length + sources.roughcuts.length, icon: Layers },
                 { id: 'clips', label: 'Livestream Clips', count: sources.clips.length, icon: Film },
                 { id: 'roughcuts', label: 'Studio Long-Form', count: sources.roughcuts.length, icon: Scissors },
-                { id: 'companion', label: 'Import Companion Short', count: null, icon: Upload },
+                { id: 'companion', label: 'Raw Video / Livestream', count: null, icon: Upload },
               ].map((t) => {
                 const Icon = t.icon
                 return (
@@ -1415,7 +1436,7 @@ export function ShortsStudioView({
                     <Scissors className="mx-auto h-8 w-8 text-[var(--ink-muted)] mb-2" />
                     <div className="text-[14px] font-medium">No analyzed Rough Cuts found yet</div>
                     <p className="mt-1 text-[12.5px] text-[var(--ink-secondary)]">
-                      Analyze any studio video in <strong>Rough Cut</strong> and you can mine 3–5 standalone Shorts here with zero re-transcription.
+                      Analyze any studio video in <strong>Rough Cut</strong> and AI will dynamically mine every complete-arc Short (50s–2m45s) with zero re-transcription.
                     </p>
                   </div>
                 ) : (
@@ -1424,28 +1445,37 @@ export function ShortsStudioView({
               </div>
             )}
 
-            {/* Sub-tab 3: Import Companion Short Recording */}
+            {/* Sub-tab 3: Mine Raw Video / Livestream or Import Companion Short */}
             {libTab === 'companion' && (
               <div className="mx-auto max-w-2xl surface-card rounded-[12px] p-6 space-y-4">
                 <div>
-                  <h2 className="text-[15px] font-semibold">Import Recorded Companion Short (50s Take or Green Screen)</h2>
+                  <h2 className="text-[15px] font-semibold">Mine Raw Livestream / Video File — or Import Companion Short</h2>
                   <p className="mt-1 text-[12.5px] text-[var(--ink-secondary)]">
-                    Drop or paste your freshly recorded studio clip. Link a Producer Project to automatically attach its
-                    Companion Short script &amp; ticker, then pick <strong>AI Virtual Green Screen</strong> or <strong>Physical Chroma Key</strong>.
+                    Drop any raw recording — including <strong>2–4 hour livestreams</strong> (<code>.mp4</code>, <code>.mov</code>, <code>.mkv</code>) — and AI transcribes once on M4 GPU, scans the full timeline in parallel chapters, and extracts standalone <strong>50s–2m45s (&lt;3 min)</strong> Shorts automatically.
                   </p>
                 </div>
 
                 <div className="space-y-3">
                   <div>
                     <label className="block text-[11.5px] font-medium text-[var(--ink-secondary)] mb-1">
-                      Recorded Video Path (.mp4 / .mov)
+                      Raw Livestream / Video Path (.mp4 / .mov / .mkv)
                     </label>
-                    <input
-                      value={compPath}
-                      onChange={(e) => setCompPath(e.target.value)}
-                      placeholder="/Users/Tevis_1/Movies/sofi_companion_short.mp4"
-                      className="h-9 w-full rounded-[8px] border border-[var(--border-strong)] bg-[var(--surface-subtle)] px-3 text-[12.5px]"
-                    />
+                    <div className="flex items-center gap-2">
+                      <input
+                        value={compPath}
+                        onChange={(e) => setCompPath(e.target.value)}
+                        placeholder="/Users/Tevis_1/Movies/power_hour_2hr_livestream.mp4"
+                        className="h-9 flex-1 rounded-[8px] border border-[var(--border-strong)] bg-[var(--surface-subtle)] px-3 text-[12.5px]"
+                      />
+                      <button
+                        type="button"
+                        onClick={pickRawVideoFile}
+                        className="flex h-9 shrink-0 items-center gap-1.5 rounded-[8px] border border-[var(--border-strong)] bg-[var(--surface)] px-3 text-[12px] font-medium text-[var(--ink)] hover:bg-[var(--surface-hover)] cursor-pointer"
+                      >
+                        <FolderOpen className="h-3.5 w-3.5" />
+                        <span>Browse…</span>
+                      </button>
+                    </div>
                   </div>
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -1545,19 +1575,19 @@ export function ShortsStudioView({
                     type="button"
                     disabled={!!busyMap.edited_vid}
                     onClick={mineFromEditedVideo}
-                    title="Run WhisperX + AI Shorts Producer on a finished edited DaVinci Resolve MP4 to mine 3-5 Shorts"
-                    className="flex items-center gap-1.5 rounded-[8px] border border-amber-500/40 bg-amber-500/10 px-3.5 py-2 text-[12.5px] font-medium text-amber-400 hover:bg-amber-500/15 disabled:opacity-45 cursor-pointer"
+                    title="Transcribe on M4 GPU & scan full recording (supports 2–4 hr raw livestreams) to dynamically extract standalone 50s–2m45s (<3 min) Shorts"
+                    className="flex items-center gap-1.5 rounded-[8px] bg-[var(--cta-bg)] px-4 py-2 text-[13px] font-medium text-[var(--cta-ink)] hover:bg-[var(--cta-hover)] disabled:opacity-45 cursor-pointer"
                   >
-                    {busyMap.edited_vid ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Wand2 className="h-3.5 w-3.5" />}
-                    <span>{busyMap.edited_vid || 'Mine Shorts from Finished MP4'}</span>
+                    {busyMap.edited_vid ? <Loader2 className="h-4 w-4 animate-spin" /> : <Wand2 className="h-4 w-4" />}
+                    <span>{busyMap.edited_vid || 'Mine Shorts from Raw Video / Livestream (Auto)'}</span>
                   </button>
                   <button
                     type="button"
                     disabled={!!busyMap.companion}
                     onClick={createCompanionJob}
-                    className="flex items-center gap-2 rounded-[8px] bg-[var(--cta-bg)] px-4 py-2 text-[13px] font-medium text-[var(--cta-ink)] hover:bg-[var(--cta-hover)] disabled:opacity-45 cursor-pointer"
+                    className="flex items-center gap-1.5 rounded-[8px] border border-[var(--border-strong)] bg-[var(--surface)] px-3.5 py-2 text-[12.5px] font-medium text-[var(--ink)] hover:bg-[var(--surface-hover)] disabled:opacity-45 cursor-pointer"
                   >
-                    {busyMap.companion ? <Loader2 className="h-4 w-4 animate-spin" /> : <Plus className="h-4 w-4" />}
+                    {busyMap.companion ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Plus className="h-3.5 w-3.5" />}
                     <span>Import 50s Companion Short</span>
                   </button>
                 </div>
@@ -2438,17 +2468,28 @@ export function ShortsStudioView({
                               <h3 className="text-[12.5px] font-semibold">Spoken Script, Captions &amp; Clip Bounds</h3>
                               {(() => {
                                 const durSec = Number(selectedJob.spec?.duration_est_sec || selectedJob.render_meta?.duration_sec || 0)
+                                const fmtDur = durSec >= 60.0
+                                  ? `${Math.floor(durSec / 60)}m ${Math.round(durSec % 60)}s (${durSec.toFixed(0)}s)`
+                                  : `${durSec.toFixed(1)}s`
                                 return (
                                   <>
                                     <span className="font-mono-ui rounded bg-[var(--surface-subtle)] border border-[var(--border)] px-1.5 py-0.5 text-[10.5px] text-[var(--ink-secondary)]">
-                                      {durSec.toFixed(1)}s
+                                      {fmtDur}
                                     </span>
-                                    {durSec > 60.0 && (
+                                    {durSec >= 60.0 && durSec <= 175.0 && (
                                       <span
-                                        title="Complete-arc Short slightly over 60s — trim a few seconds in DaVinci Resolve if posting to strict 60s Reels/Shorts"
+                                        title="Valid under the 3-minute limit on YouTube Shorts, Instagram Reels, and TikTok"
+                                        className="font-mono-ui rounded bg-emerald-500/15 border border-emerald-500/30 px-1.5 py-0.5 text-[10.5px] text-emerald-300"
+                                      >
+                                        &lt;3m OK
+                                      </span>
+                                    )}
+                                    {durSec > 175.0 && (
+                                      <span
+                                        title="Over the 3-minute platform cap — trim a few seconds to stay under 3m for YT Shorts / IG / TikTok"
                                         className="font-mono-ui rounded bg-amber-500/15 border border-amber-500/30 px-1.5 py-0.5 text-[10.5px] text-amber-300"
                                       >
-                                        Trim ~{Math.ceil(durSec - 59)}s in Resolve
+                                        Trim ~{Math.ceil(durSec - 172)}s (&lt;3m cap)
                                       </span>
                                     )}
                                   </>
