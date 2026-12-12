@@ -483,6 +483,7 @@ class TestThumbnailStudio(unittest.TestCase):
         focal_ids = [f["id"] for f in boot["component_options"]["focal_types"]]
         self.assertEqual(focal_ids[:4], ["brand_banner", "chart_cliff", "mystery_object", "document_quote"])
         self.assertEqual(len(boot["studio_packs"]["backdrops"]), 4)
+        self.assertEqual(len(boot["studio_packs"]["grids"]), 4)
         self.assertEqual(len(boot["studio_packs"]["props"]), 3)
 
         prompt_fpa = self.ts._build_render_prompt(

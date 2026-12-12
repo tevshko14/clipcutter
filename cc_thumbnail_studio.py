@@ -389,6 +389,13 @@ STUDIO_BACKDROP_PACK: List[Dict[str, str]] = [
     {"id": "macro_fed", "label": "Macro / Wall St", "file": "bg_bokeh_macro.png"},
 ]
 
+STUDIO_GRID_PACK: List[Dict[str, str]] = [
+    {"id": "grid_obsidian", "label": "Obsidian Grid", "file": "bg_grid_obsidian.png"},
+    {"id": "grid_royal_navy", "label": "Royal Navy", "file": "bg_grid_royal_navy.png"},
+    {"id": "grid_perspective", "label": "3D Horizon", "file": "bg_grid_perspective.png"},
+    {"id": "grid_dot_beam", "label": "Dot Matrix", "file": "bg_grid_dot_beam.png"},
+]
+
 STUDIO_PROP_PACK: List[Dict[str, str]] = [
     {"id": "prop_mystery_chip", "label": "3D ? AI Chip", "focal_type": "mystery_object", "file": "prop_mystery_chip.png"},
     {"id": "prop_sec_filing", "label": "SEC Form 10-Q", "focal_type": "document_quote", "file": "prop_sec_filing.png"},
@@ -402,12 +409,17 @@ def _list_studio_packs() -> Dict[str, List[Dict[str, str]]]:
         p = STUDIO_PACKS_DIR / item["file"]
         if p.is_file():
             backdrops.append({**item, "image_path": str(p)})
+    grids = []
+    for item in STUDIO_GRID_PACK:
+        p = STUDIO_PACKS_DIR / item["file"]
+        if p.is_file():
+            grids.append({**item, "image_path": str(p)})
     props = []
     for item in STUDIO_PROP_PACK:
         p = STUDIO_PACKS_DIR / item["file"]
         if p.is_file():
             props.append({**item, "image_path": str(p)})
-    return {"backdrops": backdrops, "props": props}
+    return {"backdrops": backdrops, "grids": grids, "props": props}
 
 # Tevis's 5 Cyclable Thumbnail Building Blocks (Long-Form YouTube Standard)
 COMPONENT_OPTIONS: Dict[str, Any] = {

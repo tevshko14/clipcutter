@@ -102,11 +102,11 @@ const FALLBACK_COMPONENT_OPTIONS = {
 }
 
 const DEFAULT_COMPONENTS = {
-  background: { mode: 'dark_grid', description: 'Deep near-black navy studio with faint 6% editorial gridlines', palette_id: 'royal_navy_gold' },
+  background: { mode: 'dark_grid', grid_id: 'grid_obsidian', description: 'Deep near-black navy studio with faint 6% editorial gridlines', palette_id: 'royal_navy_gold' },
   headshot: { headshot_id: '', emotion: 'serious', position: 'right', pop_glow: 'back_glow_halo' },
   text: { line1: '', line2: '', highlight_mode: 'red_box', highlight_color: 'red', box_shape: 'sharp_rect', text_finish: 'clean_matte', highlight_word: '', placement: 'bottom_left' },
-  focal_point: { type: 'brand_banner', description: '', hide_branding: false, source_image_path: '' },
-  accessories: { circle: false, arrow: false, emoji: '', note: '' },
+  focal_point: { type: 'brand_banner', description: '', hide_branding: false, source_image_path: '', chart_style: 'line', chart_trend: 'down', chart_zone: 'none', chart_zone_label: '' },
+  accessories: { circle: false, arrow: false, underline: false, highlighter: false, stat_pill: false, stat_text: '-54%', stat_color: 'red', verdict_stamp: false, stamp_text: 'LEAKED!', stamp_style: 'ink', red_x: false, vs_badge: false, emoji: '', color: 'white', note: '' },
   narrative: { puzzle_role: 'complete_story', loop_check: '' },
 }
 
@@ -258,7 +258,7 @@ export function ThumbnailStudioView({
   const [winners, setWinners] = useState([])
   const [headshots, setHeadshots] = useState([])
   const [foregrounds, setForegrounds] = useState([])
-  const [studioPacks, setStudioPacks] = useState({ backdrops: [], props: [] })
+  const [studioPacks, setStudioPacks] = useState({ backdrops: [], grids: [], props: [] })
   const [wordmarkBannerUri, setWordmarkBannerUri] = useState('')
   const [generations, setGenerations] = useState([])
   const [races, setRaces] = useState([])
@@ -325,7 +325,7 @@ export function ThumbnailStudioView({
         const hsList = d.headshots || []
         setHeadshots(hsList)
         setForegrounds(d.foregrounds || [])
-        setStudioPacks(d.studio_packs || { backdrops: [], props: [] })
+        setStudioPacks(d.studio_packs || { backdrops: [], grids: [], props: [] })
         setGenerations(d.generations || [])
         setRaces(d.races || [])
         setEngines(d.engines || {})
@@ -532,8 +532,13 @@ export function ThumbnailStudioView({
         description: cc.focal_point?.description || c.proof_idea || '',
         hide_branding: Boolean(cc.focal_point?.hide_branding || c.hide_branding || titleBrief?.hide_ticker_branding || cc.focal_point?.type === 'mystery_object'),
         source_image_path: cc.focal_point?.source_image_path || comp.focal_point.source_image_path || '',
+        chart_style: cc.focal_point?.chart_style || 'line',
+        chart_trend: cc.focal_point?.chart_trend || (cc.focal_point?.type === 'chart_dip' ? 'v' : 'down'),
+        chart_zone: cc.focal_point?.chart_zone || 'none',
+        chart_zone_label: cc.focal_point?.chart_zone_label || '',
       },
       accessories: {
+        ...DEFAULT_COMPONENTS.accessories,
         circle: cc.accessories?.circle ?? false,
         arrow: cc.accessories?.arrow ?? false,
         emoji: cc.accessories?.emoji || '',
@@ -1365,6 +1370,37 @@ export function ThumbnailStudioView({
                     ))}
                   </div>
                 </div>
+                {(comp.background.mode === 'dark_grid' || comp.background.mode === 'dark_studio') && (
+                  <div className="flex items-center gap-1 flex-wrap">
+                    <span className="text-[10px] uppercase tracking-wide text-[var(--ink-muted)] mr-0.5">Grid</span>
+                    {[
+                      { id: 'grid_obsidian', label: 'Obsidian' },
+                      { id: 'grid_royal_navy', label: 'Royal Navy' },
+                      { id: 'grid_perspective', label: '3D Horizon' },
+                      { id: 'grid_dot_beam', label: 'Dot Matrix' },
+                    ].map((gp) => (
+                      <button
+                        key={gp.id}
+                        type="button"
+                        onClick={() => setComp((prev) => ({
+                          ...prev,
+                          background: {
+                            ...prev.background,
+                            grid_id: gp.id,
+                          },
+                        }))}
+                        className={cn(
+                          'px-2 py-0.5 rounded-[6px] border text-[10.5px] whitespace-nowrap transition-all',
+                          (comp.background.grid_id || 'grid_obsidian') === gp.id
+                            ? 'border-rose-400 bg-rose-500/15 text-rose-300'
+                            : 'border-[var(--border)] bg-[var(--bg)] text-[var(--ink-muted)] hover:text-[var(--ink)]'
+                        )}
+                      >
+                        {gp.label}
+                      </button>
+                    ))}
+                  </div>
+                )}
                 {comp.background.mode === 'topic_scene' && (
                   <div className="flex items-center gap-1 flex-wrap">
                     <span className="text-[10px] uppercase tracking-wide text-[var(--ink-muted)] mr-0.5">Scene</span>
@@ -1656,6 +1692,7 @@ export function ThumbnailStudioView({
                             ...prev.focal_point,
                             type: ft.id,
                             hide_branding: ft.id === 'mystery_object' ? true : prev.focal_point.hide_branding,
+                            chart_trend: ft.id === 'chart_dip' ? 'v' : ft.id === 'chart_cliff' ? 'down' : (prev.focal_point.chart_trend || 'down'),
                             // Clear stale mismatched prop image & description when switching focal archetype!
                             source_image_path: changedType && ft.id !== 'ceo_or_photo' ? '' : prev.focal_point.source_image_path,
                             description: changedType ? '' : prev.focal_point.description,
@@ -1673,6 +1710,90 @@ export function ThumbnailStudioView({
                     </button>
                   ))}
                 </div>
+                {(normalizeFocalType(comp.focal_point.type) === 'chart_cliff' || normalizeFocalType(comp.focal_point.type) === 'chart_dip') && (
+                  <div className="rounded-[8px] border border-[var(--border)] bg-[var(--bg)] p-2.5 space-y-2">
+                    <div className="flex items-center gap-1 flex-wrap">
+                      <span className="text-[10px] uppercase tracking-wide text-[var(--ink-muted)] w-[44px] shrink-0">Style</span>
+                      {[
+                        { id: 'line', label: 'Line Chart' },
+                        { id: 'candlestick', label: 'Candlestick' },
+                      ].map((cs) => (
+                        <button
+                          key={cs.id}
+                          type="button"
+                          onClick={() => setComp((prev) => ({ ...prev, focal_point: { ...prev.focal_point, chart_style: cs.id } }))}
+                          className={cn(
+                            'px-2 py-0.5 rounded-[5px] border text-[10.5px] font-medium transition-all',
+                            (comp.focal_point.chart_style || 'line') === cs.id
+                              ? 'border-emerald-400 bg-emerald-500/15 text-emerald-300'
+                              : 'border-[var(--border)] text-[var(--ink-muted)] hover:text-[var(--ink)]'
+                          )}
+                        >
+                          {cs.label}
+                        </button>
+                      ))}
+                    </div>
+                    <div className="flex items-center gap-1 flex-wrap">
+                      <span className="text-[10px] uppercase tracking-wide text-[var(--ink-muted)] w-[44px] shrink-0">Trend</span>
+                      {[
+                        { id: 'down', label: 'Downtrend / Cliff' },
+                        { id: 'up', label: 'Uptrend' },
+                        { id: 'v', label: 'V-Shape' },
+                      ].map((ct) => (
+                        <button
+                          key={ct.id}
+                          type="button"
+                          onClick={() => setComp((prev) => ({ ...prev, focal_point: { ...prev.focal_point, chart_trend: ct.id } }))}
+                          className={cn(
+                            'px-2 py-0.5 rounded-[5px] border text-[10.5px] font-medium transition-all',
+                            (comp.focal_point.chart_trend || (normalizeFocalType(comp.focal_point.type) === 'chart_dip' ? 'v' : 'down')) === ct.id
+                              ? 'border-rose-400 bg-rose-500/15 text-rose-300'
+                              : 'border-[var(--border)] text-[var(--ink-muted)] hover:text-[var(--ink)]'
+                          )}
+                        >
+                          {ct.label}
+                        </button>
+                      ))}
+                    </div>
+                    <div className="flex items-center gap-1 flex-wrap">
+                      <span className="text-[10px] uppercase tracking-wide text-[var(--ink-muted)] w-[44px] shrink-0">Zone</span>
+                      {[
+                        { id: 'none', label: 'None' },
+                        { id: 'target_ring', label: 'Target Ring (5A)' },
+                        { id: 'support_band', label: 'Support Band (5B)' },
+                      ].map((cz) => (
+                        <button
+                          key={cz.id}
+                          type="button"
+                          onClick={() => setComp((prev) => ({
+                            ...prev,
+                            focal_point: {
+                              ...prev.focal_point,
+                              chart_zone: cz.id,
+                              chart_zone_label: cz.id === 'support_band' ? 'SUPPORT' : cz.id === 'target_ring' ? 'BUY ZONE' : '',
+                            },
+                          }))}
+                          className={cn(
+                            'px-2 py-0.5 rounded-[5px] border text-[10.5px] font-medium transition-all',
+                            (comp.focal_point.chart_zone || 'none') === cz.id
+                              ? 'border-amber-400 bg-amber-500/15 text-amber-300'
+                              : 'border-[var(--border)] text-[var(--ink-muted)] hover:text-[var(--ink)]'
+                          )}
+                        >
+                          {cz.label}
+                        </button>
+                      ))}
+                      {(comp.focal_point.chart_zone === 'target_ring' || comp.focal_point.chart_zone === 'support_band') && (
+                        <Input
+                          value={comp.focal_point.chart_zone_label || ''}
+                          onChange={(e) => setComp((prev) => ({ ...prev, focal_point: { ...prev.focal_point, chart_zone_label: e.target.value.toUpperCase() } }))}
+                          placeholder="BUY ZONE"
+                          className="h-6 w-[96px] text-[10.5px] font-bold uppercase px-1.5"
+                        />
+                      )}
+                    </div>
+                  </div>
+                )}
                 <div className="flex items-center gap-1.5">
                   <Input
                     value={comp.focal_point.description}
@@ -1776,66 +1897,131 @@ export function ThumbnailStudioView({
                 )}
               </div>
 
-              {/* COMPONENT 5: ACCESSORIES (LOCKED EARNED A->B) */}
+              {/* COMPONENT 5: ACCESSORIES (ALL 8 LOCKED STUDIO ACCESSORIES) */}
               <div className="rounded-[10px] border border-[var(--border)] bg-[var(--surface)] p-3.5 space-y-2.5">
-                <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center justify-between gap-2 flex-wrap">
                   <span className="text-[11.5px] font-semibold uppercase tracking-wide text-[var(--ink)]">
-                    5 · Accessories <span className="text-[10px] font-mono-ui text-emerald-300 font-normal normal-case">· Earned A→B</span>
+                    5 · Accessories <span className="text-[10px] font-mono-ui text-emerald-300 font-normal normal-case">· 8 Locked</span>
                   </span>
+                  <div className="inline-flex items-center gap-1">
+                    {[
+                      { id: 'white', bg: '#FFFFFF' },
+                      { id: 'red', bg: '#F62222' },
+                      { id: 'yellow', bg: '#FACC15' },
+                      { id: 'green', bg: '#22C55E' },
+                    ].map((ac) => (
+                      <button
+                        key={ac.id}
+                        type="button"
+                        title={`Accessory color: ${ac.id}`}
+                        onClick={() => setComp((prev) => ({ ...prev, accessories: { ...prev.accessories, color: ac.id } }))}
+                        className={cn(
+                          'h-4 w-4 rounded-full border-2 transition-transform',
+                          (comp.accessories.color || 'white') === ac.id ? 'border-white scale-110' : 'border-transparent opacity-60 hover:opacity-100'
+                        )}
+                        style={{ backgroundColor: ac.bg }}
+                      />
+                    ))}
+                  </div>
                 </div>
                 <div className="flex items-center gap-1.5 flex-wrap">
-                  <button
-                    type="button"
-                    onClick={() => setComp((prev) => ({ ...prev, accessories: { ...prev.accessories, circle: !prev.accessories.circle } }))}
-                    className={cn(
-                      'px-2.5 py-1 rounded-[6px] border text-[11px] font-medium',
-                      comp.accessories.circle ? 'border-rose-400 bg-rose-500/15 text-rose-300' : 'border-[var(--border)] bg-[var(--bg)] text-[var(--ink-muted)]'
-                    )}
-                  >
-                    ○ Hand-Drawn Circle
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setComp((prev) => ({ ...prev, accessories: { ...prev.accessories, arrow: !prev.accessories.arrow } }))}
-                    className={cn(
-                      'px-2.5 py-1 rounded-[6px] border text-[11px] font-medium',
-                      comp.accessories.arrow ? 'border-rose-400 bg-rose-500/15 text-rose-300' : 'border-[var(--border)] bg-[var(--bg)] text-[var(--ink-muted)]'
-                    )}
-                  >
-                    ↗ Curved Arrow
-                  </button>
+                  {[
+                    { key: 'circle', label: '○ Circle' },
+                    { key: 'arrow', label: '↗ Arrow' },
+                    { key: 'underline', label: '═ Underline' },
+                    { key: 'highlighter', label: '▬ Highlighter' },
+                    { key: 'stat_pill', label: '🏷 Stat Pill' },
+                    { key: 'verdict_stamp', label: '📌 Stamp' },
+                    { key: 'red_x', label: '✕ Red X' },
+                    { key: 'vs_badge', label: '⚡ VS' },
+                  ].map((item) => (
+                    <button
+                      key={item.key}
+                      type="button"
+                      onClick={() => setComp((prev) => ({
+                        ...prev,
+                        accessories: { ...prev.accessories, [item.key]: !prev.accessories[item.key] },
+                      }))}
+                      className={cn(
+                        'px-2 py-1 rounded-[6px] border text-[10.5px] font-medium transition-all',
+                        comp.accessories[item.key]
+                          ? 'border-rose-400 bg-rose-500/15 text-rose-300'
+                          : 'border-[var(--border)] bg-[var(--bg)] text-[var(--ink-muted)] hover:text-[var(--ink)]'
+                      )}
+                    >
+                      {item.label}
+                    </button>
+                  ))}
                   <select
                     value={comp.accessories.emoji || ''}
                     onChange={(e) => setComp((prev) => ({ ...prev, accessories: { ...prev.accessories, emoji: e.target.value } }))}
-                    className="h-7 rounded-[6px] border border-[var(--border)] bg-[var(--bg)] px-2 text-[11px] text-[var(--ink)]"
+                    className="h-7 rounded-[6px] border border-[var(--border)] bg-[var(--bg)] px-2 text-[10.5px] text-[var(--ink)]"
                   >
                     {(componentOptions.emojis || FALLBACK_COMPONENT_OPTIONS.emojis).map((em) => (
                       <option key={em || 'none'} value={em}>{em ? `Emoji: ${em}` : 'No Emoji'}</option>
                     ))}
                   </select>
-                  {(comp.accessories.circle || comp.accessories.arrow) && (
-                    <div className="inline-flex items-center gap-1 ml-1">
-                      {[
-                        { id: 'white', bg: '#FFFFFF' },
-                        { id: 'red', bg: '#F62222' },
-                        { id: 'yellow', bg: '#FACC15' },
-                        { id: 'green', bg: '#22C55E' },
-                      ].map((ac) => (
-                        <button
-                          key={ac.id}
-                          type="button"
-                          title={`Brush color: ${ac.id}`}
-                          onClick={() => setComp((prev) => ({ ...prev, accessories: { ...prev.accessories, color: ac.id } }))}
-                          className={cn(
-                            'h-5 w-5 rounded-full border-2 transition-transform',
-                            (comp.accessories.color || 'white') === ac.id ? 'border-white scale-110' : 'border-transparent opacity-65 hover:opacity-100'
-                          )}
-                          style={{ backgroundColor: ac.bg }}
-                        />
-                      ))}
-                    </div>
-                  )}
                 </div>
+
+                {/* Inline Editor: #3 Tilted Rounded Stat Pill */}
+                {comp.accessories.stat_pill && (
+                  <div className="flex items-center gap-1.5 flex-wrap rounded-[7px] border border-[var(--border)] bg-[var(--bg)] px-2 py-1.5">
+                    <span className="text-[10px] uppercase tracking-wide text-[var(--ink-muted)]">Stat Pill</span>
+                    <Input
+                      value={comp.accessories.stat_text ?? '-54%'}
+                      onChange={(e) => setComp((prev) => ({ ...prev, accessories: { ...prev.accessories, stat_text: e.target.value.toUpperCase() } }))}
+                      placeholder="-54%"
+                      className="h-6 w-[88px] text-[11px] font-bold uppercase px-1.5"
+                    />
+                    {['red', 'green', 'yellow', 'white'].map((sc) => (
+                      <button
+                        key={sc}
+                        type="button"
+                        onClick={() => setComp((prev) => ({ ...prev, accessories: { ...prev.accessories, stat_color: sc } }))}
+                        className={cn(
+                          'px-1.5 py-0.5 rounded text-[10px] capitalize border',
+                          (comp.accessories.stat_color || 'red') === sc
+                            ? 'border-rose-400 bg-rose-500/15 text-rose-300'
+                            : 'border-[var(--border)] text-[var(--ink-muted)]'
+                        )}
+                      >
+                        {sc}
+                      </button>
+                    ))}
+                  </div>
+                )}
+
+                {/* Inline Editor: #4 Editorial Verdict Stamp (4A Ink | 4B Dark-Backed) */}
+                {comp.accessories.verdict_stamp && (
+                  <div className="flex items-center gap-1.5 flex-wrap rounded-[7px] border border-[var(--border)] bg-[var(--bg)] px-2 py-1.5">
+                    <span className="text-[10px] uppercase tracking-wide text-[var(--ink-muted)]">Stamp</span>
+                    <Input
+                      value={comp.accessories.stamp_text ?? 'LEAKED!'}
+                      onChange={(e) => setComp((prev) => ({ ...prev, accessories: { ...prev.accessories, stamp_text: e.target.value.toUpperCase() } }))}
+                      placeholder="LEAKED!"
+                      className="h-6 w-[104px] text-[11px] font-bold uppercase px-1.5"
+                    />
+                    {[
+                      { id: 'ink', label: 'Ink (4A)' },
+                      { id: 'dark_backed', label: 'Dark-Backed (4B)' },
+                    ].map((st) => (
+                      <button
+                        key={st.id}
+                        type="button"
+                        onClick={() => setComp((prev) => ({ ...prev, accessories: { ...prev.accessories, stamp_style: st.id } }))}
+                        className={cn(
+                          'px-1.5 py-0.5 rounded text-[10px] border',
+                          (comp.accessories.stamp_style || 'ink') === st.id
+                            ? 'border-rose-400 bg-rose-500/15 text-rose-300'
+                            : 'border-[var(--border)] text-[var(--ink-muted)]'
+                        )}
+                      >
+                        {st.label}
+                      </button>
+                    ))}
+                  </div>
+                )}
+
                 {(comp.accessories.circle || comp.accessories.arrow || comp.accessories.emoji) && (
                   <div className="space-y-1">
                     {comp.accessories.arrow && (
