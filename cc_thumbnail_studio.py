@@ -380,6 +380,34 @@ PRIVATE_OR_NON_ETF_TICKERS = {"SPCX", "SPACEX", "ANTHROPIC", "OPENAI", "STRIPE",
 
 # Permanent face-free Option D Typography Reference Swatch (locks chunky modern athletic grotesque across every render)
 TYPO_ANCHOR_D_PATH = Path(__file__).resolve().parent / "brand_assets" / "typo_anchor_D_swatch.png"
+STUDIO_PACKS_DIR = Path(__file__).resolve().parent / "brand_assets" / "studio_packs"
+
+STUDIO_BACKDROP_PACK: List[Dict[str, str]] = [
+    {"id": "data_center", "label": "AI Data Center", "file": "bg_bokeh_datacenter.png"},
+    {"id": "silicon_circuit", "label": "Silicon / Chip", "file": "bg_bokeh_silicon.png"},
+    {"id": "space_launchpad", "label": "Space / Launch", "file": "bg_bokeh_space.png"},
+    {"id": "macro_fed", "label": "Macro / Wall St", "file": "bg_bokeh_macro.png"},
+]
+
+STUDIO_PROP_PACK: List[Dict[str, str]] = [
+    {"id": "prop_mystery_chip", "label": "3D ? AI Chip", "focal_type": "mystery_object", "file": "prop_mystery_chip.png"},
+    {"id": "prop_sec_filing", "label": "SEC Form 10-Q", "focal_type": "document_quote", "file": "prop_sec_filing.png"},
+    {"id": "prop_catalyst_calendar", "label": "Catalyst Card", "focal_type": "document_quote", "file": "prop_catalyst_calendar.png"},
+]
+
+
+def _list_studio_packs() -> Dict[str, List[Dict[str, str]]]:
+    backdrops = []
+    for item in STUDIO_BACKDROP_PACK:
+        p = STUDIO_PACKS_DIR / item["file"]
+        if p.is_file():
+            backdrops.append({**item, "image_path": str(p)})
+    props = []
+    for item in STUDIO_PROP_PACK:
+        p = STUDIO_PACKS_DIR / item["file"]
+        if p.is_file():
+            props.append({**item, "image_path": str(p)})
+    return {"backdrops": backdrops, "props": props}
 
 # Tevis's 5 Cyclable Thumbnail Building Blocks (Long-Form YouTube Standard)
 COMPONENT_OPTIONS: Dict[str, Any] = {
@@ -845,6 +873,7 @@ def get_studio_bootstrap(project_id: str = "") -> Dict[str, Any]:
         "headshots": [a for a in assets if a["kind"] == "headshot"],
         "backgrounds": [a for a in assets if a["kind"] == "background"],
         "foregrounds": [a for a in assets if a["kind"] in ("foreground", "ceo")],
+        "studio_packs": _list_studio_packs(),
         "generations": gens,
         "races": races,
         "video_context": video_ctx,
@@ -4082,16 +4111,91 @@ def save_direct_canvas_generation(payload: Dict[str, Any]) -> Dict[str, Any]:
     palette_id = (payload.get("palette_id") or "royal_navy_gold").strip()
     face_mode = (payload.get("face_mode") or "clean_plate_lock").strip()
     headshot_id = (payload.get("headshot_id") or "").strip()
+    components = payload.get("components") if isinstance(payload.get("components"), dict) else {}
 
     with with_db() as conn:
+        next_v = 1
+        if project_id:
+            row_v = conn.execute(
+                "SELECT COALESCE(MAX(version), 0) FROM thumb_generations WHERE project_id = ?",
+                (project_id,),
+            ).fetchone()
+            next_v = int(row_v[0] or 0) + 1
         conn.execute(
-            "INSERT INTO thumb_generations (id, project_id, version, source_mode, engine, face_mode, "
-            "overlay_text, archetype, palette_id, image_path, headshot_id, status) "
-            "VALUES (?, ?, 1, 'direct_canvas', 'direct_studio', ?, ?, ?, ?, ?, ?, 'done')",
-            (gen_id, project_id, face_mode, overlay_text, archetype, palette_id, str(final_out), headshot_id),
+            "INSERT INTO thumb_generations (id, project_id, version, source_mode, engine, model_used, face_mode, "
+            "overlay_text, archetype, palette_id, image_path, headshot_id, components_json, status) "
+            "VALUES (?, ?, ?, 'direct_canvas', 'direct_studio', 'direct_canvas_1280', ?, ?, ?, ?, ?, ?, ?, 'done')",
+            (gen_id, project_id, next_v, face_mode, overlay_text, archetype, palette_id, str(final_out), headshot_id, json.dumps(components)),
         )
         conn.commit()
     return get_generation(gen_id)
+
+
+def generate_ai_focal_prop(
+    prompt: str,
+    label: str = "",
+    remove_bg: bool = True,
+) -> Dict[str, Any]:
+    """Generate ONE isolated crisp 3D/editorial focal prop via Nano Banana 3 + local SAM 2.1 transparent cutout."""
+    clean_prompt = (prompt or "").strip()
+    if not clean_prompt:
+        return {"error": "Describe the focal prop to generate first"}
+    cfg = load_config()
+    api_key = tlab._get_provider_keys(cfg).get("gemini") or ""
+    if not api_key:
+        return {"error": "Gemini API key required to generate AI focal props"}
+
+    prop_prompt = (
+        f"ONE single isolated ultra-crisp YouTube finance thumbnail focal object/prop centered cleanly on a PURE SOLID UNIFORM STUDIO BACKGROUND (pure white #FFFFFF for dark objects, or pure dark navy #040814 for white documents/papers): "
+        f"{clean_prompt}. "
+        "Clean studio product lighting, sharp readable details at 168px mobile scale, subtle dynamic angle. "
+        "STRICTLY ZERO people, ZERO faces, ZERO background clutter, ZERO extra random objects, ZERO gibberish text."
+    )
+    try:
+        raw_bytes, model_used = _call_gemini_image_gen(prop_prompt, [], api_key)
+    except Exception as e:
+        return {"error": f"AI prop generation failed: {e}"}
+
+    try:
+        im = Image.open(io.BytesIO(raw_bytes)).convert("RGBA")
+    except Exception as e:
+        return {"error": f"Could not decode generated prop image: {e}"}
+
+    out_im = im
+    cutout_engine = "none"
+    if remove_bg:
+        try:
+            cut_im, meta = cutout.sam2_cutout_pil(im, mode="auto", trim=True)
+            if cut_im is not None:
+                out_im = cut_im
+                cutout_engine = str(meta.get("engine") or "sam2")
+        except Exception as e:
+            log.warning("SAM 2 focal prop cutout skipped: %s", e)
+
+    w, h = out_im.size
+    if max(w, h) > 960:
+        sc = 960.0 / max(w, h)
+        out_im = out_im.resize((int(w * sc), int(h * sc)), Image.LANCZOS)
+
+    aid = f"fp_{uuid.uuid4().hex[:8]}"
+    dest = FOREGROUNDS_DIR / f"{aid}.png"
+    out_im.save(dest, "PNG", optimize=True)
+    clean_lbl = (label or clean_prompt[:34]).strip()
+    meta_out = {
+        "ai_prop": True,
+        "prompt": clean_prompt,
+        "model_used": model_used,
+        "cutout_engine": cutout_engine,
+    }
+    with with_db() as conn:
+        conn.execute(
+            "INSERT INTO thumb_assets (id, kind, label, emotion, direction, image_path, meta_json) "
+            "VALUES (?, 'foreground', ?, 'ai_prop', 'center', ?, ?)",
+            (aid, clean_lbl, str(dest), json.dumps(meta_out)),
+        )
+        conn.commit()
+        row = _annotate_asset_row(row_to_dict(conn.execute("SELECT * FROM thumb_assets WHERE id=?", (aid,)).fetchone()))
+    return {"ok": True, "asset": row, "model_used": model_used, "cutout_engine": cutout_engine}
 
 
 def start_batch_variant_race(payload: Dict[str, Any]) -> Dict[str, Any]:

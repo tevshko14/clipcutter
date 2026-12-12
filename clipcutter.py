@@ -7474,6 +7474,7 @@ def _thumb_studio_allowed_path(raw_path: str):
     neon_dir = tlab._neon_dir().resolve()
     allowed_roots = [
         APP_DIR.resolve(),
+        (Path(__file__).resolve().parent / "brand_assets").resolve(),
         neon_dir,
         (Path.home() / "Desktop").resolve(),
     ]
@@ -7998,6 +7999,18 @@ def api_thumb_studio_upload_focal():
         label=(request.form.get("label") or Path(fname).stem)[:64],
     )
     return jsonify(res)
+
+
+@app.route("/api/thumb-studio/generate-focal-prop", methods=["POST"])
+def api_thumb_studio_generate_focal_prop():
+    """Generate an isolated transparent PNG focal prop via Nano Banana 3 + SAM 2.1 for the Live Canvas."""
+    data = request.json or {}
+    res = tstudio.generate_ai_focal_prop(
+        prompt=str(data.get("prompt") or ""),
+        label=str(data.get("label") or ""),
+        remove_bg=bool(data.get("remove_bg", True)),
+    )
+    return jsonify(res), (400 if res.get("error") else 200)
 
 
 @app.route("/api/thumb-studio/generations/<gen_id>", methods=["GET", "DELETE"])

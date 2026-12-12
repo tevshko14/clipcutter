@@ -482,6 +482,8 @@ class TestThumbnailStudio(unittest.TestCase):
         self.assertEqual(glow_ids, ["back_glow_halo", "neutral_backlight", "none"])
         focal_ids = [f["id"] for f in boot["component_options"]["focal_types"]]
         self.assertEqual(focal_ids[:4], ["brand_banner", "chart_cliff", "mystery_object", "document_quote"])
+        self.assertEqual(len(boot["studio_packs"]["backdrops"]), 4)
+        self.assertEqual(len(boot["studio_packs"]["props"]), 3)
 
         prompt_fpa = self.ts._build_render_prompt(
             overlay_line1="$45B", overlay_line2="DILUTED?", stat_badge="", palette_id="crash_crimson",

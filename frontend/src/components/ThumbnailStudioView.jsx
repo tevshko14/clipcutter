@@ -12,6 +12,7 @@ import {
   Lock,
   Palette,
   RefreshCw,
+  RotateCcw,
   Send,
   ShieldCheck,
   Sparkles,
@@ -130,6 +131,7 @@ function fileUrl(path) {
 function engineLabel(gen) {
   if (!gen) return ''
   const m = (gen.model_used || '').toLowerCase()
+  if (m.includes('direct_canvas')) return 'Direct 1280×720'
   if (m.includes('sunburst')) return 'GPT Image 2.6 Sunburst'
   if (m.includes('flare')) return 'GPT Image 2.6 Flare'
   if (m.includes('gpt-image')) return 'GPT Image'
@@ -255,6 +257,9 @@ export function ThumbnailStudioView({
   const [componentOptions, setComponentOptions] = useState(FALLBACK_COMPONENT_OPTIONS)
   const [winners, setWinners] = useState([])
   const [headshots, setHeadshots] = useState([])
+  const [foregrounds, setForegrounds] = useState([])
+  const [studioPacks, setStudioPacks] = useState({ backdrops: [], props: [] })
+  const [wordmarkBannerUri, setWordmarkBannerUri] = useState('')
   const [generations, setGenerations] = useState([])
   const [races, setRaces] = useState([])
   const [engines, setEngines] = useState({})
@@ -277,6 +282,8 @@ export function ThumbnailStudioView({
   const [faceMode, setFaceMode] = useState('full_ai')
   const [openaiTier, setOpenaiTier] = useState('flare')
   const [uploadingFocal, setUploadingFocal] = useState(false)
+  const [generatingProp, setGeneratingProp] = useState(false)
+  const [savingDirect, setSavingDirect] = useState(false)
   const [showSlidePicker, setShowSlidePicker] = useState(false)
 
   // Stage, Live Interactive Blueprint, Dual-Model Comparison & Surgical Iteration state
@@ -317,6 +324,8 @@ export function ThumbnailStudioView({
         setWinners(d.winners || [])
         const hsList = d.headshots || []
         setHeadshots(hsList)
+        setForegrounds(d.foregrounds || [])
+        setStudioPacks(d.studio_packs || { backdrops: [], props: [] })
         setGenerations(d.generations || [])
         setRaces(d.races || [])
         setEngines(d.engines || {})
@@ -390,6 +399,24 @@ export function ThumbnailStudioView({
       loadBootstrap(selectedProjectId, true)
     }
   }, [syncKey])
+
+  // Fetch crisp real SVG company wordmark banner whenever ticker changes
+  const activeTicker = (tickerDraft || videoCtx?.ticker || '').trim().toUpperCase()
+  useEffect(() => {
+    let alive = true
+    if (!activeTicker) {
+      setWordmarkBannerUri('')
+      return () => { alive = false }
+    }
+    api('GET', `/api/thumb-studio/wordmark/${encodeURIComponent(activeTicker)}`)
+      .then((d) => {
+        if (alive && d?.ok) {
+          setWordmarkBannerUri(d.svg_banner_uri || d.svg_color_uri || d.svg_white_uri || '')
+        }
+      })
+      .catch(() => {})
+    return () => { alive = false }
+  }, [activeTicker])
 
   // Poll while any concept race or generation is running/rendering
   const anyGenRendering = useMemo(
@@ -780,6 +807,103 @@ export function ThumbnailStudioView({
     }
   }
 
+  function handleResetAll() {
+    const keepHide = Boolean(titleBrief?.hide_ticker_branding)
+    setComp({
+      ...DEFAULT_COMPONENTS,
+      background: { ...DEFAULT_COMPONENTS.background },
+      headshot: {
+        ...DEFAULT_COMPONENTS.headshot,
+        headshot_id: headshots[0]?.id || '',
+      },
+      text: { ...DEFAULT_COMPONENTS.text },
+      focal_point: {
+        ...DEFAULT_COMPONENTS.focal_point,
+        type: keepHide ? 'mystery_object' : 'brand_banner',
+        hide_branding: keepHide,
+      },
+      accessories: { ...DEFAULT_COMPONENTS.accessories },
+      narrative: { ...DEFAULT_COMPONENTS.narrative },
+    })
+    setLayoutRects(DEFAULT_LAYOUT_RECTS)
+    setTweakNote('')
+    setSelectedConceptId('')
+    setDualCompareIds([])
+    setStageView('live')
+    toast.success('Reset canvas & all 5 components to a clean slate')
+  }
+
+  async function handleGenerateFocalProp() {
+    const prompt = (comp.focal_point.description || '').trim()
+    if (!prompt) {
+      toast.error('Describe the focal prop to generate first (e.g. "NVIDIA Form 10-Q with yellow highlight")')
+      return
+    }
+    setGeneratingProp(true)
+    try {
+      const d = await api('POST', '/api/thumb-studio/generate-focal-prop', {
+        prompt,
+        label: prompt.slice(0, 32),
+        remove_bg: true,
+      })
+      if (d?.error) {
+        toast.error(d.error)
+        return
+      }
+      if (d?.asset?.image_path) {
+        setForegrounds((prev) => [d.asset, ...prev])
+        setComp((prev) => ({
+          ...prev,
+          focal_point: {
+            ...prev.focal_point,
+            source_image_path: d.asset.image_path,
+          },
+        }))
+        setStageView('live')
+        toast.success(`Generated transparent AI prop "${d.asset.label}" & saved to your Props Shelf!`)
+      }
+    } finally {
+      setGeneratingProp(false)
+    }
+  }
+
+  async function handleDirectSaveCanvas() {
+    if (!liveCanvasRef.current?.capturePngDataUrl) {
+      toast.error('Switch to Live Canvas first to save directly')
+      return
+    }
+    setSavingDirect(true)
+    try {
+      const dataUrl = await liveCanvasRef.current.capturePngDataUrl()
+      if (!dataUrl) {
+        toast.error('Could not capture 1280×720 canvas')
+        return
+      }
+      const d = await api('POST', '/api/thumb-studio/direct-save', {
+        project_id: selectedProjectId,
+        image_b64: dataUrl,
+        overlay_line1: (comp.text.line1 || '').trim().toUpperCase(),
+        overlay_line2: (comp.text.line2 || '').trim().toUpperCase(),
+        archetype: comp.focal_point.type === 'document_quote' ? 'filing_zoom' : comp.focal_point.type === 'chart_cliff' ? 'chart_shock' : 'face_stat',
+        palette_id: comp.background.palette_id || 'royal_navy_gold',
+        face_mode: comp.headshot.position === 'none' ? 'no_face' : 'direct_canvas',
+        headshot_id: comp.headshot.headshot_id || headshots[0]?.id || '',
+        components: comp,
+      })
+      if (d?.error) {
+        toast.error(d.error)
+        return
+      }
+      setGenerations((prev) => [d, ...prev])
+      setActiveGenId(d.id)
+      setDualCompareIds([])
+      setStageView('render')
+      toast.success(`Saved exact 1280×720 thumbnail v${d.version || 1} — ready to Export or Lock Final!`)
+    } finally {
+      setSavingDirect(false)
+    }
+  }
+
   async function handleImportExternalGen(e) {
     const file = e.target.files?.[0]
     if (!file) return
@@ -996,7 +1120,7 @@ export function ThumbnailStudioView({
           )}
         </div>
 
-        <div className="flex items-center gap-2.5 flex-wrap">
+        <div className="flex items-center gap-2 flex-wrap">
           <div className="hidden md:flex items-center gap-1.5 text-[11px]">
             <span className={cn('px-2 py-0.5 rounded-full border font-mono-ui', engines.gemini_image_ready ? 'border-emerald-500/35 bg-emerald-500/10 text-emerald-300' : 'border-[var(--border)] text-[var(--ink-muted)]')}>
               {engines.gemini_image_label || 'Nano Banana 3'} {engines.gemini_image_ready ? '●' : '○'}
@@ -1005,6 +1129,11 @@ export function ThumbnailStudioView({
               {engines.openai_image_label || 'GPT Image 2.6'} {engines.openai_image_ready ? '●' : 'Handoff'}
             </span>
           </div>
+          {tab === 'studio' && (
+            <Button variant="ghost" size="xs" onClick={handleResetAll} title="Reset all 5 building blocks and canvas layout to a clean slate">
+              <RotateCcw className="h-3 w-3" /> Reset All
+            </Button>
+          )}
           <SegmentedControl value={tab} onChange={setTab} options={STUDIO_TABS} />
         </div>
       </div>
@@ -1243,10 +1372,17 @@ export function ThumbnailStudioView({
                       <button
                         key={sp.id}
                         type="button"
-                        onClick={() => setComp((prev) => ({ ...prev, background: { ...prev.background, description: sp.prompt || prev.background.description } }))}
+                        onClick={() => setComp((prev) => ({
+                          ...prev,
+                          background: {
+                            ...prev.background,
+                            backdrop_id: sp.id === 'auto' ? '' : sp.id,
+                            description: sp.prompt || prev.background.description,
+                          },
+                        }))}
                         className={cn(
                           'px-2 py-0.5 rounded-[6px] border text-[10.5px] whitespace-nowrap transition-all',
-                          sp.prompt && comp.background.description === sp.prompt
+                          (comp.background.backdrop_id ? comp.background.backdrop_id === sp.id : (sp.prompt && comp.background.description === sp.prompt))
                             ? 'border-rose-400 bg-rose-500/15 text-rose-300'
                             : 'border-[var(--border)] bg-[var(--bg)] text-[var(--ink-muted)] hover:text-[var(--ink)]'
                         )}
@@ -1512,14 +1648,20 @@ export function ThumbnailStudioView({
                     <button
                       key={ft.id}
                       type="button"
-                      onClick={() => setComp((prev) => ({
-                        ...prev,
-                        focal_point: {
-                          ...prev.focal_point,
-                          type: ft.id,
-                          hide_branding: ft.id === 'mystery_object' ? true : prev.focal_point.hide_branding,
-                        },
-                      }))}
+                      onClick={() => setComp((prev) => {
+                        const changedType = normalizeFocalType(prev.focal_point.type) !== ft.id
+                        return {
+                          ...prev,
+                          focal_point: {
+                            ...prev.focal_point,
+                            type: ft.id,
+                            hide_branding: ft.id === 'mystery_object' ? true : prev.focal_point.hide_branding,
+                            // Clear stale mismatched prop image & description when switching focal archetype!
+                            source_image_path: changedType && ft.id !== 'ceo_or_photo' ? '' : prev.focal_point.source_image_path,
+                            description: changedType ? '' : prev.focal_point.description,
+                          },
+                        }
+                      })}
                       className={cn(
                         'px-2 py-1 rounded-[6px] border text-[10.5px] font-medium truncate transition-all',
                         normalizeFocalType(comp.focal_point.type) === ft.id
@@ -1531,12 +1673,64 @@ export function ThumbnailStudioView({
                     </button>
                   ))}
                 </div>
-                <Input
-                  value={comp.focal_point.description}
-                  onChange={(e) => setComp((prev) => ({ ...prev, focal_point: { ...prev.focal_point, description: e.target.value } }))}
-                  placeholder="Describe focal visual (e.g. Sharp red cliff drop chart + small flat BTC icon, or glowing '?' chip)…"
-                  className="h-8 text-[12px]"
-                />
+                <div className="flex items-center gap-1.5">
+                  <Input
+                    value={comp.focal_point.description}
+                    onChange={(e) => setComp((prev) => ({ ...prev, focal_point: { ...prev.focal_point, description: e.target.value } }))}
+                    placeholder="Describe a custom prop (e.g. NVIDIA 10-Q with yellow $518B highlight)…"
+                    className="h-8 text-[12px] flex-1"
+                  />
+                  <Button
+                    variant="secondary"
+                    size="xs"
+                    disabled={generatingProp || !comp.focal_point.description.trim()}
+                    onClick={handleGenerateFocalProp}
+                    title="Generate an isolated transparent PNG prop via Nano Banana 3 + SAM 2.1 and place it on the Live Canvas"
+                    className="shrink-0 h-8"
+                  >
+                    {generatingProp ? <Loader2 className="h-3 w-3 animate-spin" /> : <Sparkles className="h-3 w-3 text-amber-300" />}
+                    AI Prop
+                  </Button>
+                </div>
+                {/* Reusable Studio Props Shelf (Built-In Cutouts + Saved AI Props) */}
+                {((studioPacks?.props?.length || 0) > 0 || foregrounds.some((f) => f.emotion === 'ai_prop')) && (
+                  <div className="space-y-1">
+                    <div className="text-[10px] uppercase tracking-wide text-[var(--ink-muted)]">Reusable Transparent Props (Click to Place)</div>
+                    <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
+                      {[
+                        ...(studioPacks?.props || []),
+                        ...foregrounds.filter((f) => f.emotion === 'ai_prop').slice(0, 8),
+                      ].map((pr) => {
+                        const active = comp.focal_point.source_image_path === pr.image_path
+                        return (
+                          <button
+                            key={pr.id}
+                            type="button"
+                            title={pr.label}
+                            onClick={() => {
+                              setComp((prev) => ({
+                                ...prev,
+                                focal_point: {
+                                  ...prev.focal_point,
+                                  type: pr.focal_type || prev.focal_point.type,
+                                  source_image_path: pr.image_path,
+                                },
+                              }))
+                              setStageView('live')
+                            }}
+                            className={cn(
+                              'flex flex-col items-center gap-0.5 p-1 rounded-[7px] border shrink-0 w-[68px] bg-[#0a0f1c] transition-all',
+                              active ? 'border-emerald-400 ring-1 ring-emerald-400/40' : 'border-[var(--border)] hover:border-[var(--ink-muted)]'
+                            )}
+                          >
+                            <img src={fileUrl(pr.image_path)} alt={pr.label} className="h-9 w-12 object-contain" />
+                            <span className="text-[9px] text-[var(--ink-secondary)] truncate w-full text-center">{pr.label}</span>
+                          </button>
+                        )
+                      })}
+                    </div>
+                  </div>
+                )}
                 <div className="flex items-center gap-2 flex-wrap">
                   <input ref={focalFileInputRef} type="file" accept="image/*" className="hidden" onChange={handleUploadFocalFile} />
                   <Button variant="secondary" size="xs" disabled={uploadingFocal} onClick={() => focalFileInputRef.current?.click()}>
@@ -1619,6 +1813,28 @@ export function ThumbnailStudioView({
                       <option key={em || 'none'} value={em}>{em ? `Emoji: ${em}` : 'No Emoji'}</option>
                     ))}
                   </select>
+                  {(comp.accessories.circle || comp.accessories.arrow) && (
+                    <div className="inline-flex items-center gap-1 ml-1">
+                      {[
+                        { id: 'white', bg: '#FFFFFF' },
+                        { id: 'red', bg: '#F62222' },
+                        { id: 'yellow', bg: '#FACC15' },
+                        { id: 'green', bg: '#22C55E' },
+                      ].map((ac) => (
+                        <button
+                          key={ac.id}
+                          type="button"
+                          title={`Brush color: ${ac.id}`}
+                          onClick={() => setComp((prev) => ({ ...prev, accessories: { ...prev.accessories, color: ac.id } }))}
+                          className={cn(
+                            'h-5 w-5 rounded-full border-2 transition-transform',
+                            (comp.accessories.color || 'white') === ac.id ? 'border-white scale-110' : 'border-transparent opacity-65 hover:opacity-100'
+                          )}
+                          style={{ backgroundColor: ac.bg }}
+                        />
+                      ))}
+                    </div>
+                  )}
                 </div>
                 {(comp.accessories.circle || comp.accessories.arrow || comp.accessories.emoji) && (
                   <div className="space-y-1">
@@ -1733,6 +1949,18 @@ export function ThumbnailStudioView({
                     )}
                   </div>
                   <div className="flex items-center gap-1.5 flex-wrap">
+                    {stageView === 'live' && (
+                      <Button
+                        variant="secondary"
+                        size="xs"
+                        disabled={savingDirect}
+                        onClick={handleDirectSaveCanvas}
+                        title="Save this exact 1280×720 Live Canvas straight into Version History ($0, 0.1s, zero AI drift)"
+                      >
+                        {savingDirect ? <Loader2 className="h-3 w-3 animate-spin" /> : <Download className="h-3 w-3 text-emerald-300" />}
+                        Save 1280×720 Direct
+                      </Button>
+                    )}
                     <Button
                       variant="primary"
                       size="xs"
@@ -1741,7 +1969,7 @@ export function ThumbnailStudioView({
                     >
                       {rendering ? <Loader2 className="h-3 w-3 animate-spin" /> : <Sparkles className="h-3 w-3" />}
                       {stageView === 'live'
-                        ? (engines.openai_image_ready ? 'Polish Layout (Both)' : 'Polish This Layout →')
+                        ? (engines.openai_image_ready ? 'AI Polish (Both)' : 'AI Polish Pass →')
                         : 'New Fresh Render'}
                     </Button>
                     <div className="inline-flex rounded-[7px] border border-[var(--border)] bg-[var(--bg)] p-0.5">
@@ -1799,7 +2027,9 @@ export function ThumbnailStudioView({
                     comp={comp}
                     palette={palettes.find((p) => p.id === comp.background.palette_id) || palettes[0]}
                     headshotAsset={headshots.find((h) => h.id === comp.headshot.headshot_id) || headshots[0]}
-                    ticker={tickerDraft || videoCtx?.ticker || ''}
+                    ticker={activeTicker}
+                    wordmarkBannerUri={wordmarkBannerUri}
+                    studioPacks={studioPacks}
                     rects={layoutRects}
                     onRectsChange={setLayoutRects}
                     previewMode={previewMode}
