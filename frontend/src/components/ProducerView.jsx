@@ -35,7 +35,7 @@ import { Button, Input, Select, StatusDot, Tag, Textarea, ToggleSwitch } from '@
 import { StagePillSelect } from '@/components/ui/StagePillSelect'
 import { TickerBadge } from '@/components/ui/TickerBadge'
 import { KalshiAdToggle } from '@/components/ui/KalshiAdBadge'
-import { ThumbnailLab } from '@/components/ThumbnailLab'
+import { ThumbnailStudioView } from '@/components/ThumbnailStudioView'
 import { TitleLabView } from '@/components/TitleLabView'
 import { ALL_STAGE_OPTIONS, KanbanBoard, stageDisplayLabel } from '@/components/KanbanBoard'
 import { formatPrettyDate } from '@/lib/stages'
@@ -2103,7 +2103,7 @@ export function ProducerView({
 
               {/* ═══ STEP 4: UNIFIED PACKAGING STUDIO — 3 CLEAN SUB-TABS (1. TITLE · 2. DESCRIPTION · 3. THUMBNAIL) ═══ */}
               {step === 4 && (
-                <div className="max-w-[1040px] mx-auto px-5 py-5 space-y-4">
+                <div className={cn(pkgTab === 'thumbnail' ? 'max-w-[1440px]' : 'max-w-[1040px]', 'mx-auto px-5 py-5 space-y-4')}>
                   {/* Compact Packaging Stage Header */}
                   <div className="flex items-center justify-between gap-3 rounded-[12px] border border-rose-500/35 bg-rose-500/[0.05] px-4 py-3 flex-wrap">
                     <div className="min-w-0">
@@ -2377,112 +2377,19 @@ export function ProducerView({
                           </div>
                         </div>
                       ) : (
-                      <div className="rounded-[12px] border border-[var(--border)] bg-[var(--surface)] p-5 space-y-3">
-                        <div className="pb-2 border-b border-[var(--border)] flex items-start justify-between gap-3 flex-wrap">
-                          <div>
-                            <div className="flex items-center gap-2">
-                              <span className="font-mono-ui text-[11px] font-bold px-1.5 py-0.5 rounded bg-rose-500/15 text-rose-400">03</span>
-                              <h3 className="text-[14px] font-semibold text-[var(--ink)]">Thumbnail Lab &amp; CTR Review</h3>
-                            </div>
-                            <p className="text-[12px] text-[var(--ink-secondary)] mt-0.5">
-                              Paired live with your locked Title &amp; Creative Brief. Open Full Thumbnail Lab to cycle the 5 components and race Nano Banana 3 vs. OpenAI GPT Image 2.6.
-                            </p>
-                          </div>
-                          {onOpenThumbnailLab && (
-                            <Button variant="primary" size="xs" onClick={() => onOpenThumbnailLab(current.id)}>
-                              <Sparkles className="h-3.5 w-3.5" />
-                              Open Full Thumbnail Lab
-                              <ArrowRight className="h-3.5 w-3.5" />
-                            </Button>
-                          )}
-                        </div>
-                        {current.packaging?.title_brief?.locked_title && (
-                          <div className="rounded-[8px] border border-emerald-500/25 bg-emerald-500/[0.04] px-3 py-2 text-[11.5px] flex items-center justify-between gap-3 flex-wrap">
-                            <div className="space-y-0.5">
-                              <div className="text-[var(--ink)] font-medium">
-                                Locked Brief: <span className="text-emerald-300">&ldquo;{current.packaging.title_brief.locked_title}&rdquo;</span>
-                              </div>
-                              <div className="text-[10.5px] text-[var(--ink-muted)]">
-                                {current.packaging.title_brief.emotional_driver}
-                                {current.packaging.title_brief.thumbnail_hook ? ` · Hook seed: ${current.packaging.title_brief.thumbnail_hook}` : ''}
-                                {current.packaging.title_brief.hide_ticker_branding ? ' · Mystery Mode (Hide Logo)' : ''}
-                              </div>
-                            </div>
-                            <Button variant="ghost" size="xs" onClick={() => setPkgTab('title')}>
-                              Change Title
-                            </Button>
-                          </div>
-                        )}
-                        {thumbRace && (
-                          <div className="rounded-[10px] border border-amber-400/35 bg-amber-500/[0.04] p-3.5 space-y-2.5">
-                            <div className="flex items-center justify-between gap-2 flex-wrap">
-                              <div className="flex items-center gap-2">
-                                <Sparkles className="h-3.5 w-3.5 text-amber-400" />
-                                <span className="text-[12.5px] font-semibold text-[var(--ink)]">
-                                  Title-Locked Concept Race (#1 Picks)
-                                </span>
-                                <span className="text-[11px] text-[var(--ink-muted)] truncate max-w-[320px]">
-                                  &ldquo;{thumbRace.title || activeTitle}&rdquo;
-                                </span>
-                              </div>
-                              {onOpenThumbnailLab && (
-                                <Button variant="ghost" size="xs" onClick={() => onOpenThumbnailLab(current.id)}>
-                                  Refine in Full Thumbnail Lab →
-                                </Button>
-                              )}
-                            </div>
-                            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-                              {['claude', 'gemini', 'openai'].map((cid) => {
-                                const ps = thumbRace.providers?.[cid] || {}
-                                const gen = ps.gen || null
-                                const cname = cid === 'claude' ? 'Claude' : cid === 'gemini' ? 'Gemini' : 'ChatGPT'
-                                const topConcept = thumbRace.concepts?.[cid]?.concepts?.[0]
-                                return (
-                                  <div key={cid} className="rounded-[8px] border border-[var(--border)] bg-[var(--bg)] p-2 space-y-1.5">
-                                    <div className="flex items-center justify-between text-[11px]">
-                                      <span className="font-semibold text-[var(--ink)]">{cname}</span>
-                                      <span className="font-mono-ui text-[10px] text-[var(--ink-muted)]">
-                                        {gen?.status === 'done' ? 'Ready ✓' : (ps.status === 'running' || gen?.status === 'rendering') ? 'Rendering…' : (ps.status || 'idle')}
-                                      </span>
-                                    </div>
-                                    <div className="aspect-video rounded-[6px] overflow-hidden border border-[var(--border)] bg-black/50 flex items-center justify-center">
-                                      {gen?.status === 'done' && gen?.image_path ? (
-                                        <img
-                                          src={`/api/thumb-studio/file?path=${encodeURIComponent(gen.image_path)}`}
-                                          alt={gen.overlay_text || cname}
-                                          className="w-full h-full object-cover"
-                                        />
-                                      ) : gen?.status === 'error' || ps.status === 'error' ? (
-                                        <span className="text-[10.5px] text-rose-400 px-2 text-center">
-                                          {gen?.error_text || ps.error || 'Render failed'}
-                                        </span>
-                                      ) : (
-                                        <div className="flex items-center gap-1.5 text-[11px] text-[var(--ink-muted)]">
-                                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                                          {ps.status === 'running' ? 'Designing…' : 'Rendering…'}
-                                        </div>
-                                      )}
-                                    </div>
-                                    {topConcept && (
-                                      <div className="text-[10.5px] text-[var(--ink-secondary)] truncate">
-                                        <strong className="text-[var(--ink)]">{topConcept.overlay_line1} {topConcept.overlay_line2}</strong>
-                                      </div>
-                                    )}
-                                  </div>
-                                )
-                              })}
-                            </div>
-                          </div>
-                        )}
-                        <ThumbnailLab
+                      <div className="rounded-[12px] border border-[var(--border)] bg-[var(--surface)] p-4 space-y-4">
+                        <ThumbnailStudioView
                           key={current.id}
-                          project={current}
-                          activeTitle={activeTitle}
-                          activeHook={activeHook}
+                          embedded
+                          projects={projects}
+                          initialProjectId={current.id}
+                          syncKey={`${current.id}:${current.packaging?.title_brief?.locked_title || activeTitle || ''}`}
                           onProjectUpdated={(nextProj) => {
-                            setCurrent(nextProj)
+                            if (!nextProj) return
+                            setCurrent((prev) => ({ ...(prev || {}), ...nextProj }))
                             setProjects((prev) => prev.map((x) => (x.id === nextProj.id ? { ...x, ...nextProj } : x)))
                           }}
+                          onOpenTitleLab={() => setPkgTab('title')}
                         />
                         <div className="flex items-center justify-start pt-2 border-t border-[var(--border)]">
                           <Button variant="ghost" size="sm" onClick={() => setPkgTab('description')}>

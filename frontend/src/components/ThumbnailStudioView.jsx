@@ -239,6 +239,8 @@ export function ThumbnailStudioView({
   initialProjectId = null,
   onProjectUpdated,
   onOpenTitleLab,
+  embedded = false,
+  syncKey = '',
 }) {
   const [tab, setTab] = useState('studio')
   const [selectedProjectId, setSelectedProjectId] = useState(initialProjectId || '')
@@ -370,6 +372,12 @@ export function ThumbnailStudioView({
     setEditingLockedTitle(false)
     loadBootstrap(selectedProjectId)
   }, [selectedProjectId])
+
+  useEffect(() => {
+    if (syncKey && selectedProjectId) {
+      loadBootstrap(selectedProjectId, true)
+    }
+  }, [syncKey])
 
   // Poll while any concept race or generation is running/rendering
   const anyGenRendering = useMemo(
@@ -914,34 +922,39 @@ export function ThumbnailStudioView({
 
   const pinnedWinners = winners.filter((w) => w.pinned && w.image_path)
 
-  return (
-    <div className="h-full w-full overflow-y-auto">
-    <div className="max-w-[1440px] mx-auto px-4 py-4 pb-16 space-y-4">
-      {/* TOP BAR: Video Card Picker + 2 Clean Tabs + Engine Status */}
+  const content = (
+    <div className={cn(embedded ? 'w-full space-y-4' : 'max-w-[1440px] mx-auto px-4 py-4 pb-16 space-y-4')}>
+      {/* TOP BAR: Video Card Picker (standalone only) + 2 Clean Tabs + Engine Status */}
       <div className="flex items-center justify-between gap-3 flex-wrap pb-3 border-b border-[var(--border)]">
         <div className="flex items-center gap-3 flex-wrap min-w-0">
           <div className="flex items-center gap-2">
-            <span className="h-7 w-7 rounded-[8px] bg-rose-500/15 border border-rose-500/30 text-rose-400 inline-flex items-center justify-center">
-              <ImageIcon className="h-4 w-4" />
-            </span>
+            {embedded ? (
+              <span className="font-mono-ui text-[11px] font-bold px-1.5 py-0.5 rounded bg-rose-500/15 text-rose-400">03</span>
+            ) : (
+              <span className="h-7 w-7 rounded-[8px] bg-rose-500/15 border border-rose-500/30 text-rose-400 inline-flex items-center justify-center">
+                <ImageIcon className="h-4 w-4" />
+              </span>
+            )}
             <div>
               <h1 className="text-[15px] font-semibold text-[var(--ink)] leading-tight">Thumbnail Studio</h1>
               <p className="text-[11px] text-[var(--ink-muted)]">Title Brief → 5 Building Blocks → Nano Banana 3 &amp; GPT Image 2.6</p>
             </div>
           </div>
 
-          <select
-            value={selectedProjectId}
-            onChange={(e) => setSelectedProjectId(e.target.value)}
-            className="h-8 max-w-[300px] rounded-[8px] border border-[var(--border)] bg-[var(--surface)] px-2.5 text-[12px] text-[var(--ink)] focus:outline-none focus:border-rose-400"
-          >
-            <option value="">Scratchpad (No Video Card)</option>
-            {projects.map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.ticker ? `[${p.ticker}] ` : ''}{p.title || p.id}
-              </option>
-            ))}
-          </select>
+          {!embedded && (
+            <select
+              value={selectedProjectId}
+              onChange={(e) => setSelectedProjectId(e.target.value)}
+              className="h-8 max-w-[300px] rounded-[8px] border border-[var(--border)] bg-[var(--surface)] px-2.5 text-[12px] text-[var(--ink)] focus:outline-none focus:border-rose-400"
+            >
+              <option value="">Scratchpad (No Video Card)</option>
+              {projects.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.ticker ? `[${p.ticker}] ` : ''}{p.title || p.id}
+                </option>
+              ))}
+            </select>
+          )}
         </div>
 
         <div className="flex items-center gap-2.5 flex-wrap">
@@ -2111,6 +2124,8 @@ export function ThumbnailStudioView({
         </div>
       )}
     </div>
-    </div>
   )
+
+  if (embedded) return content
+  return <div className="h-full w-full overflow-y-auto">{content}</div>
 }
