@@ -460,6 +460,59 @@ class TestThumbnailStudio(unittest.TestCase):
         self.assertIn("SURGICAL THUMBNAIL REVISION", prompt_v2)
         self.assertIn("Add ? after CRYPTO", prompt_v2)
 
+        # Locked Components 3 (HS-C Back-Glow Halo), 4 (FP-A..D), and 5 (Earned A->B Accessories)
+        glow_ids = [g["id"] for g in boot["component_options"]["pop_glows"]]
+        self.assertEqual(glow_ids, ["back_glow_halo", "neutral_backlight", "none"])
+        focal_ids = [f["id"] for f in boot["component_options"]["focal_types"]]
+        self.assertEqual(focal_ids[:4], ["brand_banner", "chart_cliff", "mystery_object", "document_quote"])
+
+        prompt_fpa = self.ts._build_render_prompt(
+            overlay_line1="$45B", overlay_line2="DILUTED?", stat_badge="", palette_id="crash_crimson",
+            archetype="face_stat", proof_idea="Large lime NEBIUS banner", composition_brief="",
+            face_mode="full_ai", has_rough_comp=False, style_dna={},
+            components={
+                "background": {"mode": "topic_scene", "description": "Dark AI server racks", "palette_id": "crash_crimson"},
+                "headshot": {"position": "right", "pop_glow": "back_glow_halo"},
+                "text": {"line1": "$45B", "line2": "DILUTED?", "highlight_color": "red", "box_shape": "sharp_rect", "text_finish": "clean_matte", "highlight_word": "DILUTED?"},
+                "focal_point": {"type": "brand_banner", "description": "Large lime NEBIUS pill banner", "hide_branding": False},
+                "accessories": {"circle": False, "arrow": False, "emoji": "", "note": ""},
+            },
+        )
+        self.assertIn("back-glow halo (HS-C)", prompt_fpa)
+        self.assertIn("FP-A LOCKED LARGE BRAND BANNER", prompt_fpa)
+        self.assertIn("5. ACCESSORIES (LOCKED CLEAN): NONE", prompt_fpa)
+
+        prompt_fpb = self.ts._build_render_prompt(
+            overlay_line1="AI BREAKS", overlay_line2="CRYPTO?", stat_badge="", palette_id="crash_crimson",
+            archetype="chart_shock", proof_idea="Red cliff drop + flat BTC icon", composition_brief="",
+            face_mode="full_ai", has_rough_comp=False, style_dna={},
+            components={
+                "background": {"mode": "dark_grid", "description": "", "palette_id": "crash_crimson"},
+                "headshot": {"position": "right", "pop_glow": "back_glow_halo"},
+                "text": {"line1": "AI BREAKS", "line2": "CRYPTO?", "highlight_color": "none", "box_shape": "none", "text_finish": "clean_matte"},
+                "focal_point": {"type": "chart_cliff", "description": "Red cliff drop + flat BTC icon", "hide_branding": False},
+                "accessories": {"circle": True, "arrow": True, "emoji": "", "note": "Circle peak + arrow from headline"},
+            },
+        )
+        self.assertIn("FP-B LOCKED BORDERLESS CLIFF CHART", prompt_fpb)
+        self.assertIn("STARTING FROM ABOVE THE LOWER-LEFT HEADLINE", prompt_fpb)
+        self.assertIn("STRICT A->B CONNECTION", prompt_fpb)
+
+        prompt_fpd = self.ts._build_render_prompt(
+            overlay_line1="WATCH THIS", overlay_line2="DATE?", stat_badge="", palette_id="royal_navy_gold",
+            archetype="filing_zoom", proof_idea="DECEMBER 9 calendar", composition_brief="",
+            face_mode="full_ai", has_rough_comp=False, style_dna={},
+            components={
+                "background": {"mode": "dark_grid", "description": "", "palette_id": "royal_navy_gold"},
+                "headshot": {"position": "right", "pop_glow": "back_glow_halo"},
+                "text": {"line1": "WATCH THIS", "line2": "DATE?", "highlight_color": "yellow", "box_shape": "sharp_rect", "text_finish": "clean_matte", "highlight_word": "DATE?"},
+                "focal_point": {"type": "document_quote", "description": "DECEMBER 9 calendar", "hide_branding": False},
+                "accessories": {"circle": True, "arrow": True, "emoji": "", "note": "Circle 9"},
+            },
+        )
+        self.assertIn("FP-D LOCKED CATALYST CALENDAR / FILING CARD", prompt_fpd)
+        self.assertIn("ANTI-REDUNDANCY", prompt_fpd)
+
 
 if __name__ == "__main__":
     unittest.main()

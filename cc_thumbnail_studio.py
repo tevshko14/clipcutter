@@ -396,13 +396,9 @@ COMPONENT_OPTIONS: Dict[str, Any] = {
         {"id": "macro_fed", "label": "Macro / Wall St", "prompt": "Deeply darkened institutional marble/trading-floor bokeh receding into near-black shadows"},
     ],
     "pop_glows": [
-        {"id": "harmonized", "label": "Auto-Harmonized Rim", "desc": "Rim glow along cheek/hair/shoulders matched strictly to the background & verdict palette"},
-        {"id": "cool_blue", "label": "Cool Blue Rim", "desc": "Crisp cool cyan-blue studio rim glow behind dark blazer"},
-        {"id": "emerald_green", "label": "Emerald Green Rim", "desc": "Bullish emerald-green atmospheric backlight & rim glow"},
-        {"id": "crimson_red", "label": "Crimson Red Rim", "desc": "Warning crimson rim glow matched to red chart/box"},
-        {"id": "warm_gold", "label": "Warm Gold Rim", "desc": "Subtle warm gold/amber editorial rim separation"},
-        {"id": "studio_white", "label": "Soft White Spotlight", "desc": "Clean subtle studio white ambient spotlight behind head/shoulders"},
-        {"id": "none", "label": "Clean Dark", "desc": "No colored halo — pure front studio key light on dark backdrop"},
+        {"id": "back_glow_halo", "label": "Back-Glow Halo (Default)", "desc": "HS-C Locked: rich smooth atmospheric colored back-glow halo behind head & dark blazer harmonized to the palette for crisp foreground contrast"},
+        {"id": "neutral_backlight", "label": "Neutral Backlight", "desc": "Clean subtle cool-white studio backlight directly behind head & shoulders without color tint"},
+        {"id": "none", "label": "Clean Dark", "desc": "Pure front studio key light on dark backdrop (no back-glow halo)"},
     ],
     "highlight_colors": [
         {"id": "red", "label": "Red (White Text)", "desc": "Crimson (#E62020) highlight with crisp WHITE text inside"},
@@ -428,13 +424,13 @@ COMPONENT_OPTIONS: Dict[str, Any] = {
         {"id": "pure_white", "label": "Pure White", "desc": "Massive crisp white caps with heavy dark shadow and ZERO box"},
     ],
     "focal_types": [
-        {"id": "topic_visual", "label": "Topic Metaphor / Stat", "desc": "Visual directly tied to the story (e.g. $45B funding gap, printing shares, AI chip, datacenter) — NEVER a random chart!"},
-        {"id": "chart_cliff", "label": "Price Drop Chart", "desc": "ONLY when the video is actually about a stock price crash/selloff (borderless faint grid, curve stays cleanly inside zone)"},
-        {"id": "chart_dip", "label": "Dip / Level Chart", "desc": "ONLY when the video is about a specific entry price / technical level / rebound"},
-        {"id": "document_quote", "label": "Doc / Quote / Calendar", "desc": "Crisp SEC filing, testimony quote with yellow highlight, or catalyst date card"},
-        {"id": "mystery_object", "label": "Mystery ? Prop", "desc": "Unbranded hardware/card with giant bold '?' (when the title hides the stock ticker!)"},
-        {"id": "ceo_or_photo", "label": "Photo / CEO Subject", "desc": "Real attached screenshot, CEO portrait, or public-figure visual focus"},
-        {"id": "text_only", "label": "Big Logo + Text Only", "desc": "Large mobile-legible brand banner + massive chunky headline + moody topic scene (zero unnecessary props)"},
+        {"id": "brand_banner", "label": "Brand Banner", "desc": "FP-A Locked: large mobile-legible company pill/wordmark banner upper-left (ZERO stock chart — ideal for dilution/earnings/news theses)"},
+        {"id": "chart_cliff", "label": "Cliff Chart", "desc": "FP-B Locked: borderless glowing red price-drop line on faint 6% grid + crisp flat ticker icon (ONLY when price crash is the story)"},
+        {"id": "mystery_object", "label": "Mystery ? Prop", "desc": "FP-C Locked: razor-sharp 3D unbranded dark hardware/chip/card with massive crisp white '?' + zero ticker/logo branding"},
+        {"id": "document_quote", "label": "Calendar / Filing", "desc": "FP-D Locked: high-contrast tilted catalyst calendar card or highlighted SEC filing/quote sized for 168px mobile"},
+        {"id": "chart_dip", "label": "Dip / Level Chart", "desc": "Borderless glowing stock price line on faint 6% grid showing a clean dip or entry level"},
+        {"id": "ceo_or_photo", "label": "Photo / CEO", "desc": "Real uploaded screenshot, CEO portrait, or public-figure focal cutout graded cleanly into the scene"},
+        {"id": "topic_visual", "label": "Topic / Stat", "desc": "One uncluttered story-specific stat or topic visual (NEVER a random unrelated stock chart)"},
     ],
     "puzzle_roles": [
         {"id": "complete_story", "label": "Complete the Story", "desc": "Title holds emotion/premise -> Thumbnail reveals the specific catalyst or subject"},
@@ -1807,7 +1803,7 @@ Every concept MUST explicitly design all 5 building blocks with STRICT COLOR HAR
    - Available Real Headshots (pick exact headshot_id):
 {hs_lines}
    - Default position: "right" (huge chest-up portrait right ~42%, head near top border, dark blazer/shirt, CALM / SERIOUS / SKEPTICAL direct gaze — STRICTLY NO exaggerated YouTube shock/O-face, NO creepy grin!). Use "center" only for dramatic symmetrical concepts (e.g. 2027 WINNERS/LOSERS).
-   - pop_glow choices: harmonized | cool_blue | emerald_green | crimson_red | warm_gold | studio_white | none
+   - pop_glow choices (HS-C Locked): back_glow_halo (DEFAULT — smooth atmospheric colored back-glow halo behind head & dark blazer harmonized to palette for strong contrast) | neutral_backlight | none
 
 3. TEXT / HOOK (overlay_line1 + overlay_line2 + highlight_mode + highlight_word):
    - Anchored MASSIVE in the BOTTOM-LEFT (upright chunky bold sans-serif — Impact/Montserrat Black feel, NEVER overly skinny/compressed tall letters!).
@@ -1821,18 +1817,18 @@ Every concept MUST explicitly design all 5 building blocks with STRICT COLOR HAR
 
 4. MAIN FOCAL POINT (focal_type + proof_idea + hide_branding) — STRICT RHYME & REASON COHERENCE LAW:
    - EVERY visual object MUST directly illustrate THIS SPECIFIC STORY — STRICTLY FORBIDDEN to slap a generic falling red stock chart onto a video that isn't about a stock price crash!
-     * Dilution / Capex / Financing -> Use "topic_visual" (e.g. giant "$45B" cash-gap visual, SEC dilution filing, or clean large company banner + "text_only") — DO NOT use a falling stock chart!
-     * Actual Stock Price Crash / Buy-the-Dip Price Level -> Use "chart_cliff" or "chart_dip" (ONLY when price action IS the story!).
-     * CEO / Testimony / Interview / Scandal -> Use "ceo_or_photo" or "document_quote" (photo + yellow-highlighted quote).
-     * Hidden / Unnamed Stock -> Use "mystery_object" (unbranded glowing '?' chip/card + hide_branding=true).
-     * Strong Short Thesis -> "text_only" with a LARGE mobile-legible company banner + moody topic scene often beats cluttered props!
-   - LARGE MOBILE-LEGIBLE LOGO RULE: Whenever hide_branding=false and a company logo/banner is shown, make it LARGE and unmistakable at 168px mobile width (bold series banner or wide clean wordmark spanning 35-45% width — NEVER a tiny floating watermark!).
-   - focal_type choices: topic_visual | chart_cliff | chart_dip | document_quote | mystery_object | ceo_or_photo | text_only
+     * Non-Chart Thesis / Dilution / Capex / Earnings -> Use "brand_banner" (FP-A: large unmistakable mobile-legible company banner spanning 40-46% width + moody topic scene, ZERO chart!) or "topic_visual".
+     * Actual Stock Price Crash / Buy-the-Dip Price Level -> Use "chart_cliff" (FP-B: borderless glowing red cliff line on BG-A dark grid + flat ticker icon) or "chart_dip" (ONLY when price action IS the story!).
+     * Hidden / Unnamed Stock -> Use "mystery_object" (FP-C: dramatic 3D unbranded dark chip/prop with massive crisp white '?' + hide_branding=true).
+     * Catalyst Date / SEC Filing / Testimony -> Use "document_quote" (FP-D: tilted high-contrast calendar page like "DECEMBER 9" or highlighted filing card — ANTI-REDUNDANCY LAW: NEVER echo the exact same date or words verbatim in both the calendar/card AND the bottom-left headline; e.g., pair a "DECEMBER 9" calendar with "WATCH THIS / DATE?" or "BIGGEST / CATALYST?").
+     * CEO / Interview / Scandal -> Use "ceo_or_photo" (photo cutout graded cleanly into scene).
+   - LARGE MOBILE-LEGIBLE LOGO RULE: Whenever hide_branding=false and a company logo/banner is shown, make it LARGE and unmistakable at 168px mobile width (bold pill banner or wide clean wordmark spanning 40-46% width — NEVER a tiny floating watermark!).
+   - focal_type choices: brand_banner | chart_cliff | mystery_object | document_quote | chart_dip | ceo_or_photo | topic_visual
 
 5. ACCESSORIES (accessories object: circle, arrow, emoji, note) — EARNED A->B RULE ONLY:
    - DEFAULT BOTH circle=false AND arrow=false! Only enable them when they have an OBVIOUS visual job:
-     * circle=true ONLY when highlighting ONE specific turning point, date, or person's face.
-     * arrow=true ONLY when the arrow physically connects Element A -> Element B (e.g. from the circled person's face to the testimony quote, or from the headline up to the circled chart turning point). STRICTLY BANNED to draw a floating arrow coming from empty dark space!
+     * circle=true ONLY when highlighting ONE specific turning point, calendar date, or person's face (imperfect hand-drawn white or crimson oval).
+     * arrow=true ONLY when the curved white arrow PHYSICALLY CONNECTS Element A -> Element B (starting cleanly from ABOVE THE LOWER-LEFT HEADLINE or circled subject and landing right on the circled focal target). STRICTLY BANNED to draw a floating arrow coming from empty dark space!
      * emoji ("" default — use only when it truly adds punch).
 
 TEVIS'S REFERENCE LIBRARY & ANALYTICS:
@@ -1864,12 +1860,12 @@ Output ONLY valid JSON matching the exact schema:
       "headshot_id": "exact id from list",
       "headshot_emotion": "calm | serious | skeptical | confident",
       "face_position": "right | center | left | none",
-      "pop_glow": "harmonized | cool_blue | emerald_green | crimson_red | warm_gold | studio_white | none",
+      "pop_glow": "back_glow_halo | neutral_backlight | none",
       "overlay_line1": "1-2 words MAX",
       "overlay_line2": "1-2 words MAX (1-3 words TOTAL across both lines)",
       "highlight_mode": "red_box | green_box | gold_box | two_tone | pure_white",
       "highlight_word": "Single key word to box or color (e.g. GOOD or HERE? or 2027)",
-      "focal_type": "chart_cliff | chart_dip | document_quote | mystery_object | ceo_or_photo | text_only",
+      "focal_type": "brand_banner | chart_cliff | mystery_object | document_quote | chart_dip | ceo_or_photo | topic_visual",
       "hide_branding": false,
       "logo_mode": "white | color | banner | pill | hide",
       "accessories": {{"circle": true, "arrow": true, "emoji": "", "note": "Imperfect hand-drawn white circle on cliff peak + curved white arrow pointing to circle"}},
@@ -1979,9 +1975,13 @@ def _normalize_concepts(
                 else (c.get("composition_brief") or "Deeply darkened f/1.4 bokeh topic-relevant scene (60% near-black shadows)")[:160]
             )
         )
-        pop_glow = (c.get("pop_glow") or "harmonized").strip().lower()
+        pop_glow = (c.get("pop_glow") or "back_glow_halo").strip().lower()
+        if pop_glow in ("harmonized", "cool_blue", "emerald_green", "crimson_red", "warm_gold"):
+            pop_glow = "back_glow_halo"
+        elif pop_glow == "studio_white":
+            pop_glow = "neutral_backlight"
         if pop_glow not in valid_glows:
-            pop_glow = "harmonized"
+            pop_glow = "back_glow_halo"
         hl_mode = (c.get("highlight_mode") or "").strip().lower()
         if hl_mode not in valid_hl_modes:
             if t_style == "minimal_editorial":
@@ -1997,6 +1997,8 @@ def _normalize_concepts(
             l1_words = [w for w in l1.split() if w]
             hl_word = l2_words[-1] if l2_words else (l1_words[-1] if l1_words else "")
         focal_type = (c.get("focal_type") or "").strip().lower()
+        if focal_type == "text_only":
+            focal_type = "brand_banner"
         if focal_type not in valid_focal:
             if hide_branding:
                 focal_type = "mystery_object"
@@ -2009,7 +2011,7 @@ def _normalize_concepts(
             elif arch == "ceo_confrontation":
                 focal_type = "ceo_or_photo"
             elif prop_t == "none":
-                focal_type = "text_only"
+                focal_type = "brand_banner"
             else:
                 focal_type = "topic_visual"
         raw_acc = c.get("accessories") if isinstance(c.get("accessories"), dict) else {}
@@ -2787,16 +2789,23 @@ def _call_openai_gpt_image(
 # ---------- Stage B & C: 5-Component Render + Cross-Model Surgical Refinement ----------
 
 def _describe_pop_glow(pop_glow: str, pal: Dict[str, Any]) -> str:
+    # Locked Component 3 (HS-C): Atmospheric Color-Harmonized Back-Glow Halo behind head & dark blazer for crisp contrast.
+    default_halo = (
+        f"rich smooth atmospheric colored back-glow halo (HS-C) radiating softly behind Tevis's head and dark-blazer shoulders, "
+        f"harmonized strictly to the thumbnail's accent palette ({pal['name']} / {pal['accent']}) for strong foreground contrast and clean dark-blazer separation (ZERO hard white sticker outline)"
+    )
     m = {
-        "harmonized": f"subtle color-harmonized rim glow along hair, cheek, and blazer shoulders matching the {pal['name']} palette ({pal['accent']}) so lighting feels 100% unified with the background",
-        "cool_blue": "crisp cool cyan-blue studio rim glow (#38BDF8) cleanly separating dark blazer and hair from the dark backdrop",
-        "emerald_green": "crisp emerald-green rim glow (#22C55E) along blazer shoulders and cheek matching the green scene lighting",
-        "crimson_red": "dramatic subtle crimson rim glow (#EF4444) along shoulders and cheek harmonized with the warning palette",
-        "warm_gold": "warm editorial gold rim glow (#E3AD5B) separating dark blazer from deep studio shadows",
-        "studio_white": "clean soft white ambient studio spotlight directly behind head and shoulders for crisp separation",
-        "none": "clean front studio key light with pure dark studio backdrop behind shoulders (no colored rim glow)",
+        "back_glow_halo": default_halo,
+        "harmonized": default_halo,
+        "cool_blue": "rich smooth atmospheric cool cyan-blue back-glow halo (#38BDF8) behind head and dark-blazer shoulders for strong contrast",
+        "emerald_green": "rich smooth atmospheric emerald-green back-glow halo (#22C55E) behind head and dark-blazer shoulders for strong contrast",
+        "crimson_red": "rich smooth atmospheric crimson-red back-glow halo (#EF4444) behind head and dark-blazer shoulders for strong contrast",
+        "warm_gold": "rich smooth atmospheric warm amber-gold back-glow halo (#E3AD5B) behind head and dark-blazer shoulders for strong contrast",
+        "neutral_backlight": "clean subtle cool-white studio backlight directly behind head and shoulders for crisp dark-blazer separation without color tint",
+        "studio_white": "clean subtle cool-white studio backlight directly behind head and shoulders for crisp dark-blazer separation without color tint",
+        "none": "clean front studio key light with pure dark studio backdrop behind shoulders (no back-glow halo)",
     }
-    return m.get((pop_glow or "harmonized").lower(), m["harmonized"])
+    return m.get((pop_glow or "back_glow_halo").lower(), default_halo)
 
 
 def _build_render_prompt(
@@ -2839,12 +2848,12 @@ def _build_render_prompt(
         l1_words = [w for w in l1.split() if w]
         hl_word = l2_words[-1] if l2_words else (l1_words[-1] if l1_words else "")
 
-    bg_mode = (bg_c.get("mode") or "dark_studio").strip().lower()
+    bg_mode = (bg_c.get("mode") or "dark_grid").strip().lower()
     bg_desc = (bg_c.get("description") or "").strip()
     face_pos = (hs_c.get("position") or "right").strip().lower()
     hs_emotion = (hs_c.get("emotion") or "serious, calm, direct").strip()
-    pop_glow = (hs_c.get("pop_glow") or "harmonized").strip().lower()
-    focal_type = (foc_c.get("type") or "topic_visual").strip().lower()
+    pop_glow = (hs_c.get("pop_glow") or "back_glow_halo").strip().lower()
+    focal_type = (foc_c.get("type") or "brand_banner").strip().lower()
     focal_desc = (foc_c.get("description") or proof_idea or "").strip()
     hide_branding = bool(foc_c.get("hide_branding")) or bool(brief.get("hide_ticker_branding"))
 
@@ -2998,39 +3007,41 @@ HARD RULES:
             f"with razor-thin faint 6% editorial gridlines fading smoothly into pure near-black outer edges — ultra-clean, zero scene objects, built for crisp charts & graphics."
         )
 
-    # Component 4: Main Focal Point
+    # Component 4: Main Focal Point (Locked 4 Proven Archetypes FP-A..D + Photo/Topic)
+    if focal_type == "text_only":
+        focal_type = "brand_banner"
     focal_zone = "UPPER-RIGHT" if face_pos == "left" else ("FLANKING LEFT & RIGHT" if face_pos == "center" else "UPPER-LEFT (~52% width x 50% height, sitting cleanly above the bottom-left text with balanced breathing room)")
     focal_type_notes = {
-        "topic_visual": "ONE cohesive, uncluttered high-impact visual directly illustrating this specific topic (e.g. monumental glowing stat/metric, clean dark-glass filing/capex card, or bold brand banner) — DO NOT draw an unrelated generic falling stock chart!",
-        "chart_cliff": "Clean borderless faint 6% dark grid integrated directly into the background (STRICTLY NO hard white rectangle box border!) with a sharp red price line staying 100% cleanly within the upper-left area — NEVER breaking outside a border or colliding with text below.",
-        "chart_dip": "Clean borderless faint 6% dark grid integrated directly into the background (NO hard box border!) with a crisp price line & clear turning point staying 100% cleanly inside the upper-left zone.",
-        "document_quote": "Crisp white/dark testimony card, SEC filing snippet, or tilted calendar with bright yellow marker highlight on the key phrase — large enough to read at phone scale.",
-        "mystery_object": "Dramatic glowing 3D unbranded object (e.g. dark silicon processor chip or sealed card) with a bold crisp white '?' centerpiece.",
-        "ceo_or_photo": "Cleanly integrated real photo/CEO cutout from the attached reference image, color-graded smoothly into the dark scene.",
-        "text_only": "NO chart, NO extra cards — let a LARGE mobile-legible company wordmark/banner (if branding is shown), monumental typography, portrait, and moody topic background carry 100% of the impact.",
+        "brand_banner": "FP-A LOCKED LARGE BRAND BANNER (ZERO CHART): Render ONE large, unmistakable mobile-legible company pill banner or bold wordmark (~42%-46% width, ~14% height) upper-left sized for effortless 168px phone reading. STRICTLY ZERO stock chart and ZERO filler props!",
+        "chart_cliff": "FP-B LOCKED BORDERLESS CLIFF CHART: Render a sharp glowing red stock/crypto price line trending up from left then plunging vertically off a cliff directly over the faint 6% background grid (STRICTLY NO hard rectangular chart box border to break through!), staying 100% cleanly ABOVE the lower-left headline, paired with one crisp flat ticker/brand icon top-left sized clearly for 168px mobile.",
+        "mystery_object": "FP-C LOCKED MYSTERY UNBRANDED ? PROP: Render a dramatic, razor-sharp 3D dark matte-black & brushed-metal unbranded topic prop (e.g. slightly angled AI semiconductor processor chip or sealed dossier card) with harmonized underglow and a MASSIVE crisp pure-white '?' centered cleanly on top. STRICT DO-NOT-SPOIL: ZERO company name, ticker, or logo anywhere!",
+        "document_quote": "FP-D LOCKED CATALYST CALENDAR / FILING CARD: Render a clean, high-contrast slightly tilted dark-header crisp white catalyst calendar page (bold month header + huge readable day number) OR crisp SEC filing / testimony quote card with bright highlight — sized for effortless 168px mobile reading with ZERO tiny unreadable clutter. ANTI-REDUNDANCY: Complement the bottom-left headline rather than duplicating identical wording.",
+        "chart_dip": "BORDERLESS DIP / LEVEL CHART: Render a crisp glowing price line integrated directly over the faint 6% background grid (STRICTLY NO rectangular chart box border!) showing a clear dip/turning point staying 100% cleanly above the lower-left headline.",
+        "ceo_or_photo": "Cleanly integrated real uploaded photo, screenshot, or CEO cutout from the attached reference image, color-graded smoothly into the dark scene.",
+        "topic_visual": "ONE cohesive, uncluttered high-impact visual directly illustrating this specific topic (e.g. bold glowing metric/stat visual, hardware prop, or clean dark-glass card) — STRICTLY DO NOT draw an unrelated generic falling stock chart!",
     }
     branding_rule = (
         " STRICT DO-NOT-SPOIL RULE: DO NOT draw any company name, stock ticker, or official brand logo anywhere on the thumbnail!"
         if hide_branding
-        else " MOBILE-LEGIBLE BRANDING RULE: If showing the company wordmark/logo banner, make it LARGE, crisp, and bold (spanning ~35%-45% of the thumbnail width, ~11%-14% height) so it is effortlessly readable at 168px mobile width — NEVER a tiny unreadable watermark!"
+        else " MOBILE-LEGIBLE BRANDING RULE: If showing the company wordmark/logo banner, make it LARGE, crisp, and bold (spanning ~40%-46% of the thumbnail width, ~12%-14% height) so it is effortlessly readable at 168px mobile width — NEVER a tiny unreadable watermark!"
     )
     focal_block = (
         f"4. MAIN FOCAL POINT ({focal_zone}): {focal_desc or focal_type_notes.get(focal_type, 'Clean high-contrast visual proof')}. "
         f"Visual execution: {focal_type_notes.get(focal_type, '')}{branding_rule}"
     )
 
-    # Component 5: Accessories — STRICT A->B EARNED RULE (Zero floating arrows from thin air!)
+    # Component 5: Accessories — LOCKED EARNED A->B RULE (Zero floating arrows from thin air!)
     acc_parts = []
     if acc_c.get("circle"):
-        acc_parts.append("one slightly imperfect hand-drawn white or red oval circle tightly framing ONE specific focal detail (turning point, date, or person)")
+        acc_parts.append("one slightly imperfect hand-drawn white or crimson-red oval circle tightly framing ONE specific focal detail (the exact chart cliff peak, the catalyst calendar date, or a person's face)")
     if acc_c.get("arrow"):
-        acc_parts.append("one clean curved arrow that PHYSICALLY CONNECTS Element A to Element B (e.g., starting cleanly from the headline or circled subject and landing right on the target — STRICTLY FORBIDDEN to draw a floating arrow starting from empty dark space!)")
+        acc_parts.append("ONE crisp curved white arrow STARTING FROM ABOVE THE LOWER-LEFT HEADLINE (or from the circled subject) and pointing cleanly up into the circled focal target — STRICT A->B CONNECTION, NEVER a floating arrow coming from empty dark space!")
     if acc_c.get("emoji"):
         acc_parts.append(f"subtle crisp placement of the emoji {acc_c.get('emoji')} near the focal tension")
     if acc_parts:
-        acc_block = f"5. ACCESSORIES: Include {' + '.join(acc_parts)}. {acc_c.get('note') or ''}".strip()
+        acc_block = f"5. ACCESSORIES (LOCKED EARNED A->B): Include {' + '.join(acc_parts)}. {acc_c.get('note') or ''}".strip()
     else:
-        acc_block = "5. ACCESSORIES: NONE (clean, uncluttered composition — STRICTLY ZERO arrows, ZERO circles, ZERO emojis)."
+        acc_block = "5. ACCESSORIES (LOCKED CLEAN): NONE (clean, uncluttered composition — STRICTLY ZERO arrows, ZERO circles, ZERO emojis)."
 
     rough_rule = (
         "LAYOUT REFERENCE: Follow the spatial placement of the Rough Composition reference image and elevate it into an ultra-crisp pro YouTube thumbnail.\n"

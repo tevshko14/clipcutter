@@ -32,11 +32,11 @@ const STUDIO_TABS = [
 ]
 
 const SURGICAL_CHIPS = [
-  { id: 'circle_arrow', label: '+ Circle & Arrow', note: 'Add a slightly imperfect hand-drawn white circle around the exact focal turning point and a crisp curved white arrow pointing to it.' },
+  { id: 'circle_arrow', label: '+ Circle & A→B Arrow', note: 'Add one slightly imperfect hand-drawn white circle around the exact focal turning point and ONE crisp curved white arrow starting from above the lower-left headline and pointing up into the circle (strict A->B connection).' },
   { id: 'calmer_face', label: 'Calmer Expression', note: 'Tone down Tevis\'s facial expression to a calmer, serious, natural direct stare (less animated, keep exact face likeness).' },
-  { id: 'text_spacing', label: 'Bigger Text / Fix Spacing', note: 'Make the bottom-left headline 15% larger with uniform letter spacing and crisp punctuation (no squished question mark).' },
-  { id: 'harmonize', label: 'Harmonize Rim Glow', note: 'Match the rim lighting glow along Tevis\'s hair, cheek, and shoulders strictly to the background and accent color palette.' },
-  { id: 'darker_contrast', label: 'Darker Crisp Contrast', note: 'Darken the outer background field to 45% near-black with zero grain so the focal point, text, and face pop cleanly at 168px mobile width.' },
+  { id: 'text_spacing', label: 'Bigger Text / Fix Spacing', note: 'Make the bottom-left headline 15% larger with equal row height, uniform letter spacing, and crisp punctuation (no squished question mark).' },
+  { id: 'harmonize', label: 'Boost Back-Glow Halo', note: 'Strengthen the smooth atmospheric colored back-glow halo (HS-C) behind Tevis\'s head and dark blazer harmonized strictly to the accent palette for strong contrast.' },
+  { id: 'darker_contrast', label: 'Darker Crisp Contrast', note: 'Darken the outer background field to 60% near-black shadows with zero grain so the focal point, text, and face pop cleanly at 168px mobile width.' },
 ]
 
 const FALLBACK_COMPONENT_OPTIONS = {
@@ -53,12 +53,8 @@ const FALLBACK_COMPONENT_OPTIONS = {
     { id: 'macro_fed', label: 'Macro / Wall St', prompt: 'Deeply darkened institutional trading-floor bokeh receding into near-black shadows' },
   ],
   pop_glows: [
-    { id: 'harmonized', label: 'Auto-Harmonized Rim' },
-    { id: 'cool_blue', label: 'Cool Blue Rim' },
-    { id: 'emerald_green', label: 'Emerald Green Rim' },
-    { id: 'crimson_red', label: 'Crimson Red Rim' },
-    { id: 'warm_gold', label: 'Warm Gold Rim' },
-    { id: 'studio_white', label: 'Soft White Spotlight' },
+    { id: 'back_glow_halo', label: 'Back-Glow Halo (Default)' },
+    { id: 'neutral_backlight', label: 'Neutral Backlight' },
     { id: 'none', label: 'Clean Dark' },
   ],
   highlight_colors: [
@@ -85,13 +81,13 @@ const FALLBACK_COMPONENT_OPTIONS = {
     { id: 'pure_white', label: 'Pure White' },
   ],
   focal_types: [
-    { id: 'topic_visual', label: 'Topic / Stat' },
-    { id: 'chart_cliff', label: 'Price Drop' },
-    { id: 'chart_dip', label: 'Dip / Level' },
-    { id: 'document_quote', label: 'Doc / Quote' },
+    { id: 'brand_banner', label: 'Brand Banner' },
+    { id: 'chart_cliff', label: 'Cliff Chart' },
     { id: 'mystery_object', label: 'Mystery ? Prop' },
+    { id: 'document_quote', label: 'Calendar / Filing' },
+    { id: 'chart_dip', label: 'Dip / Level' },
     { id: 'ceo_or_photo', label: 'Photo / CEO' },
-    { id: 'text_only', label: 'Logo + Text' },
+    { id: 'topic_visual', label: 'Topic / Stat' },
   ],
   puzzle_roles: [
     { id: 'complete_story', label: 'Complete the Story' },
@@ -105,11 +101,24 @@ const FALLBACK_COMPONENT_OPTIONS = {
 
 const DEFAULT_COMPONENTS = {
   background: { mode: 'dark_grid', description: 'Deep near-black navy studio with faint 6% editorial gridlines', palette_id: 'royal_navy_gold' },
-  headshot: { headshot_id: '', emotion: 'serious', position: 'right', pop_glow: 'harmonized' },
+  headshot: { headshot_id: '', emotion: 'serious', position: 'right', pop_glow: 'back_glow_halo' },
   text: { line1: '', line2: '', highlight_mode: 'red_box', highlight_color: 'red', box_shape: 'sharp_rect', text_finish: 'clean_matte', highlight_word: '', placement: 'bottom_left' },
-  focal_point: { type: 'topic_visual', description: '', hide_branding: false, source_image_path: '' },
+  focal_point: { type: 'brand_banner', description: '', hide_branding: false, source_image_path: '' },
   accessories: { circle: false, arrow: false, emoji: '', note: '' },
   narrative: { puzzle_role: 'complete_story', loop_check: '' },
+}
+
+function normalizePopGlow(val) {
+  const v = (val || 'back_glow_halo').toLowerCase()
+  if (v === 'none') return 'none'
+  if (v === 'neutral_backlight' || v === 'studio_white') return 'neutral_backlight'
+  return 'back_glow_halo'
+}
+
+function normalizeFocalType(val) {
+  const v = (val || 'brand_banner').toLowerCase()
+  if (v === 'text_only') return 'brand_banner'
+  return v
 }
 
 function fileUrl(path) {
@@ -147,7 +156,7 @@ function getComponentDiffBadges(prevComp, nextComp) {
   if ((p.background?.palette_id || '') !== (n.background?.palette_id || '')) badges.push(`Palette: ${(n.background?.palette_id || '').split('_')[0]}`)
 
   if ((p.headshot?.headshot_id || '') !== (n.headshot?.headshot_id || '')) badges.push('Headshot swapped')
-  if ((p.headshot?.pop_glow || '') !== (n.headshot?.pop_glow || '')) badges.push(`Glow: ${(n.headshot?.pop_glow || '').replace('_', ' ')}`)
+  if (normalizePopGlow(p.headshot?.pop_glow) !== normalizePopGlow(n.headshot?.pop_glow)) badges.push(`Glow: ${normalizePopGlow(n.headshot?.pop_glow).replace(/_/g, ' ')}`)
   if ((p.headshot?.position || '') !== (n.headshot?.position || '')) badges.push(`Face: ${n.headshot?.position || 'right'}`)
 
   const prevTxt = `${p.text?.line1 || ''} ${p.text?.line2 || ''}`.trim()
@@ -158,7 +167,7 @@ function getComponentDiffBadges(prevComp, nextComp) {
   if ((p.text?.text_finish || '') !== (n.text?.text_finish || '')) badges.push(`Finish: ${(n.text?.text_finish || 'clean_matte').replace('_', ' ')}`)
   if ((p.text?.highlight_word || '') !== (n.text?.highlight_word || '')) badges.push(`Word: ${n.text?.highlight_word || ''}`)
 
-  if ((p.focal_point?.type || '') !== (n.focal_point?.type || '')) badges.push(`Focal: ${(n.focal_point?.type || '').replace('_', ' ')}`)
+  if (normalizeFocalType(p.focal_point?.type) !== normalizeFocalType(n.focal_point?.type)) badges.push(`Focal: ${normalizeFocalType(n.focal_point?.type).replace(/_/g, ' ')}`)
   else if ((p.focal_point?.description || '') !== (n.focal_point?.description || '')) badges.push('Focal edited')
   if ((p.focal_point?.source_image_path || '') !== (n.focal_point?.source_image_path || '')) badges.push('Focal photo changed')
   if (Boolean(p.focal_point?.hide_branding) !== Boolean(n.focal_point?.hide_branding)) badges.push(n.focal_point?.hide_branding ? 'Hide Logo: ON' : 'Show Logo')
@@ -459,7 +468,7 @@ export function ThumbnailStudioView({
         headshot_id: cc.headshot?.headshot_id || c.headshot_id || headshots[0]?.id || '',
         emotion: cc.headshot?.emotion || c.headshot_emotion || 'serious',
         position: cc.headshot?.position || c.face_position || 'right',
-        pop_glow: cc.headshot?.pop_glow || 'harmonized',
+        pop_glow: normalizePopGlow(cc.headshot?.pop_glow),
       },
       text: {
         line1: (cc.text?.line1 ?? c.overlay_line1 ?? '').toUpperCase(),
@@ -472,9 +481,9 @@ export function ThumbnailStudioView({
         placement: cc.text?.placement || 'bottom_left',
       },
       focal_point: {
-        type: cc.focal_point?.type || 'topic_visual',
+        type: normalizeFocalType(cc.focal_point?.type || 'brand_banner'),
         description: cc.focal_point?.description || c.proof_idea || '',
-        hide_branding: Boolean(cc.focal_point?.hide_branding || c.hide_branding || titleBrief?.hide_ticker_branding),
+        hide_branding: Boolean(cc.focal_point?.hide_branding || c.hide_branding || titleBrief?.hide_ticker_branding || cc.focal_point?.type === 'mystery_object'),
         source_image_path: cc.focal_point?.source_image_path || comp.focal_point.source_image_path || '',
       },
       accessories: {
@@ -510,9 +519,17 @@ export function ThumbnailStudioView({
     if (g.components && Object.keys(g.components).length > 0) {
       setComp((prev) => ({
         background: { ...prev.background, ...(g.components.background || {}) },
-        headshot: { ...prev.headshot, ...(g.components.headshot || {}) },
+        headshot: {
+          ...prev.headshot,
+          ...(g.components.headshot || {}),
+          pop_glow: normalizePopGlow(g.components.headshot?.pop_glow ?? prev.headshot.pop_glow),
+        },
         text: { ...prev.text, ...(g.components.text || {}) },
-        focal_point: { ...prev.focal_point, ...(g.components.focal_point || {}) },
+        focal_point: {
+          ...prev.focal_point,
+          ...(g.components.focal_point || {}),
+          type: normalizeFocalType(g.components.focal_point?.type ?? prev.focal_point.type),
+        },
         accessories: { ...prev.accessories, ...(g.components.accessories || {}) },
         narrative: { ...prev.narrative, ...(g.components.narrative || {}) },
       }))
@@ -1215,11 +1232,11 @@ export function ThumbnailStudioView({
                 </div>
               </div>
 
-              {/* COMPONENT 2: HEADSHOT + POP GLOW */}
+              {/* COMPONENT 2: HEADSHOT + POP GLOW (LOCKED HS-C BACK-GLOW HALO) */}
               <div className="rounded-[10px] border border-[var(--border)] bg-[var(--surface)] p-3.5 space-y-2.5">
                 <div className="flex items-center justify-between gap-2 flex-wrap">
                   <span className="text-[11.5px] font-semibold uppercase tracking-wide text-[var(--ink)] whitespace-nowrap">
-                    2 · Headshot + Pop
+                    2 · Headshot + Pop <span className="text-[10px] font-mono-ui text-emerald-300 font-normal normal-case">· Locked</span>
                   </span>
                   <div className="flex items-center gap-1.5 shrink-0">
                     <Button variant="ghost" size="xs" onClick={cycleNextHeadshot} disabled={!headshots.length}>
@@ -1416,11 +1433,11 @@ export function ThumbnailStudioView({
                 )}
               </div>
 
-              {/* COMPONENT 4: MAIN FOCAL POINT */}
+              {/* COMPONENT 4: MAIN FOCAL POINT (LOCKED 4 ARCHETYPES FP-A..D) */}
               <div className="rounded-[10px] border border-[var(--border)] bg-[var(--surface)] p-3.5 space-y-2.5">
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-[11.5px] font-semibold uppercase tracking-wide text-[var(--ink)]">
-                    4 · Main Focal Point (Upper-Left)
+                    4 · Main Focal Point <span className="text-[10px] font-mono-ui text-emerald-300 font-normal normal-case">· Locked</span>
                   </span>
                   <label className="inline-flex items-center gap-1.5 text-[11px] text-[var(--ink-secondary)] cursor-pointer">
                     <input
@@ -1437,10 +1454,17 @@ export function ThumbnailStudioView({
                     <button
                       key={ft.id}
                       type="button"
-                      onClick={() => setComp((prev) => ({ ...prev, focal_point: { ...prev.focal_point, type: ft.id } }))}
+                      onClick={() => setComp((prev) => ({
+                        ...prev,
+                        focal_point: {
+                          ...prev.focal_point,
+                          type: ft.id,
+                          hide_branding: ft.id === 'mystery_object' ? true : prev.focal_point.hide_branding,
+                        },
+                      }))}
                       className={cn(
                         'px-2 py-1 rounded-[6px] border text-[10.5px] font-medium truncate transition-all',
-                        comp.focal_point.type === ft.id
+                        normalizeFocalType(comp.focal_point.type) === ft.id
                           ? 'border-rose-400 bg-rose-500/15 text-rose-300'
                           : 'border-[var(--border)] bg-[var(--bg)] text-[var(--ink-muted)] hover:text-[var(--ink)]'
                       )}
@@ -1500,11 +1524,11 @@ export function ThumbnailStudioView({
                 )}
               </div>
 
-              {/* COMPONENT 5: ACCESSORIES */}
+              {/* COMPONENT 5: ACCESSORIES (LOCKED EARNED A->B) */}
               <div className="rounded-[10px] border border-[var(--border)] bg-[var(--surface)] p-3.5 space-y-2.5">
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-[11.5px] font-semibold uppercase tracking-wide text-[var(--ink)]">
-                    5 · Accessories (Eye-Magnets)
+                    5 · Accessories <span className="text-[10px] font-mono-ui text-emerald-300 font-normal normal-case">· Earned A→B</span>
                   </span>
                 </div>
                 <div className="flex items-center gap-1.5 flex-wrap">
@@ -1539,12 +1563,19 @@ export function ThumbnailStudioView({
                   </select>
                 </div>
                 {(comp.accessories.circle || comp.accessories.arrow || comp.accessories.emoji) && (
-                  <Input
-                    value={comp.accessories.note}
-                    onChange={(e) => setComp((prev) => ({ ...prev, accessories: { ...prev.accessories, note: e.target.value } }))}
-                    placeholder="Where to point (e.g. Circle top of cliff drop + white curved arrow pointing to it)"
-                    className="h-8 text-[11.5px]"
-                  />
+                  <div className="space-y-1">
+                    {comp.accessories.arrow && (
+                      <div className="text-[10.5px] text-[var(--ink-muted)]">
+                        A→B rule: arrow starts cleanly above the lower-left headline and points up into the circled target.
+                      </div>
+                    )}
+                    <Input
+                      value={comp.accessories.note}
+                      onChange={(e) => setComp((prev) => ({ ...prev, accessories: { ...prev.accessories, note: e.target.value } }))}
+                      placeholder="Where to point (e.g. Circle cliff peak + white curved arrow from headline up to circle)"
+                      className="h-8 text-[11.5px]"
+                    />
+                  </div>
                 )}
               </div>
 
