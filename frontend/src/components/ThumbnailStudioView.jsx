@@ -1736,8 +1736,10 @@ export function ThumbnailStudioView({
                     <div className="flex items-center gap-1 flex-wrap">
                       <span className="text-[10px] uppercase tracking-wide text-[var(--ink-muted)] w-[44px] shrink-0">Trend</span>
                       {[
-                        { id: 'down', label: 'Downtrend / Cliff' },
+                        { id: 'down', label: 'Downtrend' },
+                        { id: 'steep_down', label: 'Steep Crash' },
                         { id: 'up', label: 'Uptrend' },
+                        { id: 'steep_up', label: 'Rocket Surge' },
                         { id: 'v', label: 'V-Shape' },
                       ].map((ct) => (
                         <button

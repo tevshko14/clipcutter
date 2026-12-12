@@ -240,26 +240,45 @@ function mulberry32(seed) {
 
 function buildProChartData(trend = 'down') {
   const N = 84
-  const rng = mulberry32(trend === 'up' ? 42019 : trend === 'v' ? 99123 : 77311)
+  const seedMap = {
+    down: 77311,
+    up: 42019,
+    v: 99123,
+    steep_down: 51827,
+    steep_up: 63409,
+  }
+  const rng = mulberry32(seedMap[trend] || 77311)
 
   const macroAnchors = {
     down: [
       [0.0, 0.56], [0.15, 0.50], [0.27, 0.54], [0.42, 0.36],
-      [0.54, 0.40], [0.64, 0.16], [0.71, 0.56], [0.78, 0.50],
-      [0.86, 0.78], [0.93, 0.76], [1.0, 0.88],
+      [0.54, 0.40], [0.64, 0.14], [0.71, 0.58], [0.78, 0.51],
+      [0.86, 0.80], [0.93, 0.77], [1.0, 0.90],
     ],
     up: [
-      [0.0, 0.80], [0.16, 0.74], [0.28, 0.78], [0.40, 0.68],
-      [0.52, 0.71], [0.64, 0.52], [0.75, 0.42], [0.87, 0.25],
-      [1.0, 0.10],
+      [0.0, 0.84], [0.16, 0.78], [0.28, 0.82], [0.40, 0.70],
+      [0.52, 0.73], [0.64, 0.52], [0.75, 0.40], [0.87, 0.24],
+      [1.0, 0.08],
     ],
     v: [
-      [0.0, 0.22], [0.14, 0.40], [0.26, 0.54], [0.38, 0.72],
-      [0.48, 0.84], [0.56, 0.74], [0.68, 0.54], [0.80, 0.34],
-      [0.90, 0.22], [1.0, 0.11],
+      [0.0, 0.20], [0.14, 0.38], [0.26, 0.54], [0.38, 0.72],
+      [0.48, 0.88], [0.56, 0.76], [0.68, 0.54], [0.80, 0.32],
+      [0.90, 0.20], [1.0, 0.09],
+    ],
+    // Straight dramatic cliff drop from top-left straight down to bottom-right
+    steep_down: [
+      [0.0, 0.09], [0.12, 0.14], [0.20, 0.11], [0.29, 0.28],
+      [0.37, 0.24], [0.48, 0.48], [0.56, 0.43], [0.68, 0.68],
+      [0.76, 0.62], [0.88, 0.84], [1.0, 0.93],
+    ],
+    // Straight volatile moonshot line surging from bottom-left to top-right
+    steep_up: [
+      [0.0, 0.92], [0.12, 0.86], [0.20, 0.89], [0.31, 0.71],
+      [0.39, 0.75], [0.51, 0.51], [0.59, 0.56], [0.71, 0.31],
+      [0.79, 0.36], [0.90, 0.15], [1.0, 0.07],
     ],
   }[trend] || [
-    [0.0, 0.56], [0.64, 0.16], [1.0, 0.88],
+    [0.0, 0.56], [0.64, 0.16], [1.0, 0.90],
   ]
 
   function interpMacro(t) {
@@ -274,35 +293,45 @@ function buildProChartData(trend = 'down') {
     return macroAnchors[macroAnchors.length - 1][1]
   }
 
-  // Generate 84 realistic price ticks with subtle micro-volatility
+  // Generate 84 realistic price ticks (higher volatility on steep_down / steep_up)
+  const volAmp = (trend === 'steep_down' || trend === 'steep_up') ? 0.088 : 0.055
   const pts = []
   let jitter = 0
   for (let i = 0; i < N; i++) {
     const t = i / (N - 1)
     const base = interpMacro(t)
-    jitter = jitter * 0.42 + (rng() - 0.5) * 0.055
-    const y = Math.max(0.06, Math.min(0.92, base + jitter))
-    const vol = 0.14 + rng() * 0.72 + (trend === 'down' && t > 0.62 && t < 0.78 ? 0.35 : 0)
-    pts.push({ x: t, y, vol: Math.min(1, vol) })
+    jitter = jitter * 0.38 + (rng() - 0.5) * volAmp
+    const y = Math.max(0.05, Math.min(0.94, base + jitter))
+    pts.push({ x: t, y })
   }
 
-  // Key turning point (for 5A target ring / 5B support band)
+  // Key turning point for 5A Target Ring
   let pivotIdx = Math.floor(N * 0.48)
   if (trend === 'down') {
-    // Peak right before cliff crash
     let bestY = 1
     for (let i = Math.floor(N * 0.5); i < Math.floor(N * 0.72); i++) {
       if (pts[i].y < bestY) { bestY = pts[i].y; pivotIdx = i }
     }
+  } else if (trend === 'steep_down') {
+    pivotIdx = Math.floor(N * 0.22)
   } else if (trend === 'v') {
-    // Exact trough bottom
     let maxY = 0
     for (let i = Math.floor(N * 0.36); i < Math.floor(N * 0.60); i++) {
       if (pts[i].y > maxY) { maxY = pts[i].y; pivotIdx = i }
     }
+  } else if (trend === 'steep_up') {
+    pivotIdx = Math.floor(N * 0.56)
   } else {
-    // Breakout shelf around 52%
     pivotIdx = Math.floor(N * 0.52)
+  }
+
+  // Dedicated lower support pivot for 5B Support Band so SUPPORT sits on a real floor
+  let supportIdx = pivotIdx
+  if (trend === 'down' || trend === 'steep_down') {
+    let maxY = 0
+    for (let i = Math.floor(N * 0.72); i < Math.floor(N * 0.94); i++) {
+      if (pts[i].y > maxY) { maxY = pts[i].y; supportIdx = i }
+    }
   }
 
   // Build 42 realistic OHLC candlesticks paired 2-to-1 from the 84 ticks
@@ -312,11 +341,11 @@ function buildProChartData(trend = 'down') {
     const p1 = pts[Math.min(N - 1, i + 2)]
     const o = p0.y
     const c = p1.y
-    const wickUp = 0.018 + rng() * 0.042
-    const wickDn = 0.018 + rng() * 0.042
+    const wickUp = 0.02 + rng() * 0.045
+    const wickDn = 0.02 + rng() * 0.045
     const h = Math.max(0.03, Math.min(o, c) - wickUp)
-    const l = Math.min(0.95, Math.max(o, c) + wickDn)
-    const up = c <= o // remember SVG y=0 is top (higher price!)
+    const l = Math.min(0.96, Math.max(o, c) + wickDn)
+    const up = c <= o
     candles.push({
       x: (p0.x + p1.x) * 0.5,
       o,
@@ -324,11 +353,10 @@ function buildProChartData(trend = 'down') {
       h,
       l,
       up,
-      vol: Math.max(p0.vol, p1.vol),
     })
   }
 
-  return { pts, candles, pivot: pts[pivotIdx], pivotIdx }
+  return { pts, candles, pivot: pts[pivotIdx], pivotIdx, supportPivot: pts[supportIdx] }
 }
 
 /**
@@ -628,68 +656,56 @@ export const ThumbnailLiveCanvas = forwardRef(function ThumbnailLiveCanvas(
         ctx.restore()
       }
     } else if (isChartFocal) {
-      const { pts, candles, pivot, pivotIdx } = chartData
+      const { pts, candles, pivot, pivotIdx, supportPivot } = chartData
+      const activePivot = chartZone === 'support_band' ? supportPivot : pivot
       const padL = fw * 0.02
       const padR = fw * 0.03
       const padT = fh * 0.06
-      const padB = fh * 0.14
+      const padB = fh * 0.06
       const cw = fw - padL - padR
       const ch = fh - padT - padB
       const toX = (xn) => fx + padL + xn * cw
       const toY = (yn) => fy + padT + yn * ch
-
-      // Subtle bottom volume bars
-      ctx.save()
-      const volBaseY = fy + fh - fh * 0.02
-      const maxVolH = fh * 0.15
-      candles.forEach((c) => {
-        const vx = toX(c.x)
-        const vh = c.vol * maxVolH
-        ctx.fillStyle = c.up ? 'rgba(34,197,94,0.22)' : 'rgba(255,59,48,0.22)'
-        ctx.fillRect(vx - 3, volBaseY - vh, 6, vh)
-      })
-      ctx.restore()
+      const isBullish = chartTrend === 'up' || chartTrend === 'steep_up'
 
       // Optional 5B Shaded Support Band behind chart
       if (chartZone === 'support_band') {
-        const py = toY(pivot.y)
-        const bandH = Math.max(36, fh * 0.17)
+        const py = toY(activePivot.y)
+        const bandH = Math.max(34, Math.min(64, fh * 0.16))
+        const bandTop = Math.min(fy + fh - bandH - 4, Math.max(fy + 4, py - bandH * 0.25))
         ctx.save()
         ctx.fillStyle = 'rgba(34,197,94,0.18)'
-        ctx.fillRect(fx + padL, py - bandH * 0.18, cw, bandH)
+        ctx.fillRect(fx + padL, bandTop, cw, bandH)
         ctx.strokeStyle = 'rgba(34,197,94,0.75)'
         ctx.lineWidth = 2.5
         ctx.beginPath()
-        ctx.moveTo(fx + padL, py - bandH * 0.18)
-        ctx.lineTo(fx + padL + cw, py - bandH * 0.18)
+        ctx.moveTo(fx + padL, bandTop)
+        ctx.lineTo(fx + padL + cw, bandTop)
         ctx.stroke()
         ctx.restore()
       }
 
       if (chartStyle === 'candlestick') {
-        const barW = Math.max(4, Math.min(11, (cw / candles.length) * 0.56))
+        const barW = Math.max(4, Math.min(12, (cw / candles.length) * 0.58))
         candles.forEach((c) => {
           const cx = toX(c.x)
           const col = c.up ? '#22C55E' : '#FF3B30'
           ctx.save()
           ctx.strokeStyle = col
           ctx.fillStyle = col
-          ctx.lineWidth = 2
+          ctx.lineWidth = 2.2
           ctx.shadowColor = col
           ctx.shadowBlur = 10
-          // Wick
           ctx.beginPath()
           ctx.moveTo(cx, toY(c.h))
           ctx.lineTo(cx, toY(c.l))
           ctx.stroke()
-          // Body
           const yTop = Math.min(toY(c.o), toY(c.c))
           const bodyH = Math.max(4, Math.abs(toY(c.c) - toY(c.o)))
           ctx.fillRect(cx - barW / 2, yTop, barW, bodyH)
           ctx.restore()
         })
       } else {
-        // Pro Line Chart with glowing area fade (two-tone red->green for V-shape!)
         const drawSegment = (segPts, strokeCol, areaRGBA) => {
           if (segPts.length < 2) return
           ctx.save()
@@ -698,9 +714,9 @@ export const ThumbnailLiveCanvas = forwardRef(function ThumbnailLiveCanvas(
           ag.addColorStop(1, 'rgba(0,0,0,0)')
           ctx.fillStyle = ag
           ctx.beginPath()
-          ctx.moveTo(toX(segPts[0].x), fy + fh - fh * 0.02)
+          ctx.moveTo(toX(segPts[0].x), fy + fh - padB * 0.25)
           segPts.forEach((p) => ctx.lineTo(toX(p.x), toY(p.y)))
-          ctx.lineTo(toX(segPts[segPts.length - 1].x), fy + fh - fh * 0.02)
+          ctx.lineTo(toX(segPts[segPts.length - 1].x), fy + fh - padB * 0.25)
           ctx.closePath()
           ctx.fill()
           ctx.restore()
@@ -724,7 +740,7 @@ export const ThumbnailLiveCanvas = forwardRef(function ThumbnailLiveCanvas(
         if (chartTrend === 'v') {
           drawSegment(pts.slice(0, pivotIdx + 1), '#FF3B30', 'rgba(255,59,48,0.28)')
           drawSegment(pts.slice(pivotIdx), '#22C55E', 'rgba(34,197,94,0.32)')
-        } else if (chartTrend === 'up') {
+        } else if (isBullish) {
           drawSegment(pts, '#22C55E', 'rgba(34,197,94,0.32)')
         } else {
           drawSegment(pts, '#FF3B30', 'rgba(255,59,48,0.32)')
@@ -741,10 +757,10 @@ export const ThumbnailLiveCanvas = forwardRef(function ThumbnailLiveCanvas(
         ctx.restore()
       }
 
-      // Optional 5A Target Ring OR 5B Support Label Pill snapped onto pivot
+      // Optional 5A Target Ring OR 5B Support Label Pill snapped cleanly onto pivot
       if (chartZone === 'target_ring' || chartZone === 'support_band') {
-        const px = toX(pivot.x)
-        const py = toY(pivot.y)
+        const px = toX(activePivot.x)
+        const py = toY(activePivot.y)
         const pillColor = chartZone === 'support_band' ? '#22C55E' : '#FACC15'
 
         ctx.save()
@@ -756,10 +772,9 @@ export const ThumbnailLiveCanvas = forwardRef(function ThumbnailLiveCanvas(
           ctx.shadowBlur = 12
           ctx.beginPath()
           ctx.moveTo(fx + padL, py)
-          ctx.lineTo(fx + padL + cw - 110, py)
+          ctx.lineTo(fx + padL + cw - 114, py)
           ctx.stroke()
           ctx.setLineDash([])
-          // Glowing Target Ring
           ctx.beginPath()
           ctx.arc(px, py, 16, 0, Math.PI * 2)
           ctx.lineWidth = 4
@@ -781,13 +796,12 @@ export const ThumbnailLiveCanvas = forwardRef(function ThumbnailLiveCanvas(
           ctx.stroke()
         }
 
-        // Inline BUY ZONE / SUPPORT pill on right edge of line
         ctx.font = `900 28px ${OPTION_D_FONT}`
         const tm = ctx.measureText(chartZoneLabel)
         const pillW = Math.max(106, tm.width + 26)
         const pillH = 38
         const pillX = fx + padL + cw - pillW
-        const pillY = chartZone === 'support_band' ? py + 6 : py - pillH / 2
+        const pillY = Math.min(fy + fh - pillH - 6, Math.max(fy + 6, py - pillH / 2))
         ctx.shadowColor = 'rgba(0,0,0,0.7)'
         ctx.shadowBlur = 14
         ctx.fillStyle = pillColor
@@ -1316,11 +1330,15 @@ export const ThumbnailLiveCanvas = forwardRef(function ThumbnailLiveCanvas(
   const longestRow = Math.max(...rows.map((r) => r.length), 5)
   const textCqw = Math.max(4.4, Math.min((txtRect.w / Math.max(4, longestRow * 0.46)) * 0.96, (txtRect.h / Math.max(1, rows.length * 1.05)) * 0.54))
 
-  // SVG chart coordinate helper (420x220 viewBox)
-  const SVG_W = 420
-  const SVG_H = 220
-  const svgX = (xn) => 8 + xn * (SVG_W - 20)
-  const svgY = (yn) => 12 + yn * (SVG_H - 40)
+  // Dynamic 1:1 pixel-aspect SVG coordinate space so expanding/resizing NEVER stretches circles or strokes!
+  const SVG_W = Math.max(240, Math.round((focRect.w / 100) * 1280))
+  const SVG_H = Math.max(140, Math.round((focRect.h / 100) * 720))
+  const svgPadX = Math.round(SVG_W * 0.025)
+  const svgPadY = Math.round(SVG_H * 0.06)
+  const svgX = (xn) => svgPadX + xn * (SVG_W - svgPadX * 2)
+  const svgY = (yn) => svgPadY + yn * (SVG_H - svgPadY * 2)
+  const isBullishChart = chartTrend === 'up' || chartTrend === 'steep_up'
+  const activeSvgPivot = chartZone === 'support_band' ? chartData.supportPivot : chartData.pivot
 
   const stageMarkup = (
     <div
@@ -1455,7 +1473,7 @@ export const ThumbnailLiveCanvas = forwardRef(function ThumbnailLiveCanvas(
             ) : null
           ) : isChartFocal ? (
             <div className="relative w-full h-full">
-              <svg viewBox={`0 0 ${SVG_W} ${SVG_H}`} className="w-full h-full overflow-visible" preserveAspectRatio="none">
+              <svg viewBox={`0 0 ${SVG_W} ${SVG_H}`} className="w-full h-full overflow-visible" preserveAspectRatio="xMidYMid meet">
                 <defs>
                   <linearGradient id="ccAreaRed" x1="0" y1="0" x2="0" y2="1">
                     <stop offset="0%" stopColor="#FF3B30" stopOpacity="0.34" />
@@ -1466,64 +1484,52 @@ export const ThumbnailLiveCanvas = forwardRef(function ThumbnailLiveCanvas(
                     <stop offset="100%" stopColor="#22C55E" stopOpacity="0" />
                   </linearGradient>
                   <filter id="ccChartGlow" x="-20%" y="-20%" width="140%" height="140%">
-                    <feGaussianBlur stdDeviation="3.5" result="blur" />
+                    <feGaussianBlur stdDeviation="5" result="blur" />
                     <feMerge><feMergeNode in="blur" /><feMergeNode in="SourceGraphic" /></feMerge>
                   </filter>
                 </defs>
 
-                {/* Subtle bottom TradingView volume ticks */}
-                {chartData.candles.map((c, idx) => {
-                  const vx = svgX(c.x)
-                  const vh = c.vol * 32
+                {/* 5B Shaded Support Band behind curve (1:1 aspect, never stretched) */}
+                {chartZone === 'support_band' && (() => {
+                  const bandH = Math.max(36, Math.min(68, Math.round(SVG_H * 0.17)))
+                  const bandTop = Math.min(SVG_H - bandH - 4, Math.max(4, svgY(activeSvgPivot.y) - bandH * 0.25))
                   return (
-                    <rect
-                      key={`v_${idx}`}
-                      x={vx - 1.8}
-                      y={SVG_H - 4 - vh}
-                      width="3.6"
-                      height={vh}
-                      fill={c.up ? 'rgba(34,197,94,0.24)' : 'rgba(255,59,48,0.24)'}
-                    />
+                    <>
+                      <rect
+                        x={svgPadX}
+                        y={bandTop}
+                        width={SVG_W - svgPadX * 2}
+                        height={bandH}
+                        fill="rgba(34,197,94,0.18)"
+                      />
+                      <line
+                        x1={svgPadX}
+                        y1={bandTop}
+                        x2={SVG_W - svgPadX}
+                        y2={bandTop}
+                        stroke="rgba(34,197,94,0.78)"
+                        strokeWidth="2.5"
+                      />
+                    </>
                   )
-                })}
+                })()}
 
-                {/* 5B Shaded Support Band behind curve */}
-                {chartZone === 'support_band' && (
-                  <>
-                    <rect
-                      x="8"
-                      y={svgY(chartData.pivot.y) - 6}
-                      width={SVG_W - 20}
-                      height="36"
-                      fill="rgba(34,197,94,0.18)"
-                    />
-                    <line
-                      x1="8"
-                      y1={svgY(chartData.pivot.y) - 6}
-                      x2={SVG_W - 12}
-                      y2={svgY(chartData.pivot.y) - 6}
-                      stroke="rgba(34,197,94,0.75)"
-                      strokeWidth="1.8"
-                    />
-                  </>
-                )}
-
-                {chartStyle === 'candlestick' ? (
-                  chartData.candles.map((c, idx) => {
+                {chartStyle === 'candlestick' ? (() => {
+                  const candleW = Math.max(4.5, Math.min(12, ((SVG_W - svgPadX * 2) / chartData.candles.length) * 0.56))
+                  return chartData.candles.map((c, idx) => {
                     const cx = svgX(c.x)
                     const col = c.up ? '#22C55E' : '#FF3B30'
                     const yTop = Math.min(svgY(c.o), svgY(c.c))
-                    const bh = Math.max(3, Math.abs(svgY(c.c) - svgY(c.o)))
+                    const bh = Math.max(4, Math.abs(svgY(c.c) - svgY(c.o)))
                     return (
                       <g key={`c_${idx}`} filter="url(#ccChartGlow)">
-                        <line x1={cx} y1={svgY(c.h)} x2={cx} y2={svgY(c.l)} stroke={col} strokeWidth="1.6" />
-                        <rect x={cx - 3.2} y={yTop} width="6.4" height={bh} rx="0.8" fill={col} />
+                        <line x1={cx} y1={svgY(c.h)} x2={cx} y2={svgY(c.l)} stroke={col} strokeWidth="2.2" />
+                        <rect x={cx - candleW / 2} y={yTop} width={candleW} height={bh} rx="1" fill={col} />
                       </g>
                     )
                   })
-                ) : chartTrend === 'v' ? (
+                })() : chartTrend === 'v' ? (
                   <>
-                    {/* Left Red Selloff Half */}
                     <polygon
                       points={`${svgX(chartData.pts[0].x)},${SVG_H - 4} ${chartData.pts.slice(0, chartData.pivotIdx + 1).map((p) => `${svgX(p.x).toFixed(1)},${svgY(p.y).toFixed(1)}`).join(' ')} ${svgX(chartData.pts[chartData.pivotIdx].x)},${SVG_H - 4}`}
                       fill="url(#ccAreaRed)"
@@ -1532,12 +1538,11 @@ export const ThumbnailLiveCanvas = forwardRef(function ThumbnailLiveCanvas(
                       points={chartData.pts.slice(0, chartData.pivotIdx + 1).map((p) => `${svgX(p.x).toFixed(1)},${svgY(p.y).toFixed(1)}`).join(' ')}
                       fill="none"
                       stroke="#FF3B30"
-                      strokeWidth="3.8"
+                      strokeWidth="5.8"
                       strokeLinecap="round"
                       strokeLinejoin="round"
                       filter="url(#ccChartGlow)"
                     />
-                    {/* Right Green Rebound Half */}
                     <polygon
                       points={`${svgX(chartData.pts[chartData.pivotIdx].x)},${SVG_H - 4} ${chartData.pts.slice(chartData.pivotIdx).map((p) => `${svgX(p.x).toFixed(1)},${svgY(p.y).toFixed(1)}`).join(' ')} ${svgX(chartData.pts[chartData.pts.length - 1].x)},${SVG_H - 4}`}
                       fill="url(#ccAreaGreen)"
@@ -1546,7 +1551,7 @@ export const ThumbnailLiveCanvas = forwardRef(function ThumbnailLiveCanvas(
                       points={chartData.pts.slice(chartData.pivotIdx).map((p) => `${svgX(p.x).toFixed(1)},${svgY(p.y).toFixed(1)}`).join(' ')}
                       fill="none"
                       stroke="#22C55E"
-                      strokeWidth="3.8"
+                      strokeWidth="5.8"
                       strokeLinecap="round"
                       strokeLinejoin="round"
                       filter="url(#ccChartGlow)"
@@ -1554,7 +1559,7 @@ export const ThumbnailLiveCanvas = forwardRef(function ThumbnailLiveCanvas(
                     <circle
                       cx={svgX(chartData.pts[chartData.pts.length - 1].x)}
                       cy={svgY(chartData.pts[chartData.pts.length - 1].y)}
-                      r="4.2"
+                      r="5.8"
                       fill="#FFFFFF"
                       filter="url(#ccChartGlow)"
                     />
@@ -1563,13 +1568,13 @@ export const ThumbnailLiveCanvas = forwardRef(function ThumbnailLiveCanvas(
                   <>
                     <polygon
                       points={`${svgX(chartData.pts[0].x)},${SVG_H - 4} ${chartData.pts.map((p) => `${svgX(p.x).toFixed(1)},${svgY(p.y).toFixed(1)}`).join(' ')} ${svgX(chartData.pts[chartData.pts.length - 1].x)},${SVG_H - 4}`}
-                      fill={chartTrend === 'up' ? 'url(#ccAreaGreen)' : 'url(#ccAreaRed)'}
+                      fill={isBullishChart ? 'url(#ccAreaGreen)' : 'url(#ccAreaRed)'}
                     />
                     <polyline
                       points={chartData.pts.map((p) => `${svgX(p.x).toFixed(1)},${svgY(p.y).toFixed(1)}`).join(' ')}
                       fill="none"
-                      stroke={chartTrend === 'up' ? '#22C55E' : '#FF3B30'}
-                      strokeWidth="3.8"
+                      stroke={isBullishChart ? '#22C55E' : '#FF3B30'}
+                      strokeWidth="5.8"
                       strokeLinecap="round"
                       strokeLinejoin="round"
                       filter="url(#ccChartGlow)"
@@ -1577,39 +1582,39 @@ export const ThumbnailLiveCanvas = forwardRef(function ThumbnailLiveCanvas(
                     <circle
                       cx={svgX(chartData.pts[chartData.pts.length - 1].x)}
                       cy={svgY(chartData.pts[chartData.pts.length - 1].y)}
-                      r="4.2"
+                      r="5.8"
                       fill="#FFFFFF"
                       filter="url(#ccChartGlow)"
                     />
                   </>
                 )}
 
-                {/* 5A Glowing Dashed Line + Target Ring */}
+                {/* 5A Glowing Dashed Line + Perfect Circular Target Ring */}
                 {chartZone === 'target_ring' && (
                   <g filter="url(#ccChartGlow)">
                     <line
-                      x1="8"
-                      y1={svgY(chartData.pivot.y)}
-                      x2={SVG_W - 96}
-                      y2={svgY(chartData.pivot.y)}
+                      x1={svgPadX}
+                      y1={svgY(activeSvgPivot.y)}
+                      x2={SVG_W - svgPadX - 114}
+                      y2={svgY(activeSvgPivot.y)}
                       stroke="#FACC15"
-                      strokeWidth="2.4"
-                      strokeDasharray="8 6"
+                      strokeWidth="3.5"
+                      strokeDasharray="12 9"
                     />
-                    <circle cx={svgX(chartData.pivot.x)} cy={svgY(chartData.pivot.y)} r="11" fill="none" stroke="#FACC15" strokeWidth="2.6" />
-                    <circle cx={svgX(chartData.pivot.x)} cy={svgY(chartData.pivot.y)} r="4.6" fill="#FFFFFF" />
+                    <circle cx={svgX(activeSvgPivot.x)} cy={svgY(activeSvgPivot.y)} r="16" fill="none" stroke="#FACC15" strokeWidth="4" />
+                    <circle cx={svgX(activeSvgPivot.x)} cy={svgY(activeSvgPivot.y)} r="7" fill="#FFFFFF" />
                   </g>
                 )}
 
-                {/* 5B Pivot Dot */}
+                {/* 5B Perfect Circular Pivot Dot */}
                 {chartZone === 'support_band' && (
                   <circle
-                    cx={svgX(chartData.pivot.x)}
-                    cy={svgY(chartData.pivot.y)}
-                    r="5.5"
+                    cx={svgX(activeSvgPivot.x)}
+                    cy={svgY(activeSvgPivot.y)}
+                    r="8"
                     fill="#FFFFFF"
                     stroke="#22C55E"
-                    strokeWidth="2.6"
+                    strokeWidth="4"
                     filter="url(#ccChartGlow)"
                   />
                 )}
@@ -1619,7 +1624,7 @@ export const ThumbnailLiveCanvas = forwardRef(function ThumbnailLiveCanvas(
               {(chartZone === 'target_ring' || chartZone === 'support_band') && (
                 <span
                   style={{
-                    top: `${((svgY(chartData.pivot.y) / SVG_H) * 100) + (chartZone === 'support_band' ? 2 : -7)}%`,
+                    top: `${Math.min(88, Math.max(6, ((svgY(activeSvgPivot.y) / SVG_H) * 100) - 6))}%`,
                     backgroundColor: chartZone === 'support_band' ? '#22C55E' : '#FACC15',
                     color: '#070A0F',
                     fontFamily: OPTION_D_FONT,
