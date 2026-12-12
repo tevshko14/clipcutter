@@ -143,7 +143,8 @@ export function ShortsStudioView({
   const [covSentiment, setCovSentiment] = useState('bull')
   const [covPalette, setCovPalette] = useState('royal_navy_gold')
   const [covHeadshotId, setCovHeadshotId] = useState('')
-  const [covSparkline, setCovSparkline] = useState(true)
+  const [covSparkline, setCovSparkline] = useState(false)
+  const [ytDescDraft, setYtDescDraft] = useState('')
   const [dirtyMap, setDirtyMap] = useState({})
 
   const pollRef = useRef(null)
@@ -242,6 +243,7 @@ export function ShortsStudioView({
     setCovPalette(cb.recommended_palette || (selectedJob.ticker === 'SOFI' ? 'sofi_teal' : 'royal_navy_gold'))
     setVoiceHookText(selectedJob.spec?.voice_hook?.text || selectedJob.spec?.optional_voice_hook || '')
     setCustomTitleInput(pkg.youtube_shorts?.best_title || selectedJob.title || '')
+    setYtDescDraft(pkg.youtube_shorts?.description || '')
     setCustomTitleScore(null)
     if (selectedJob.output_mp4_path) {
       setPreviewMode('video')
@@ -804,6 +806,9 @@ export function ShortsStudioView({
         return
       }
       setJobs((prev) => prev.map((j) => (j.id === selectedJob.id ? res.job : j)))
+      if (res.packaging?.youtube_shorts?.description) {
+        setYtDescDraft(res.packaging.youtube_shorts.description)
+      }
       const cb = res.packaging?.cover_brief || {}
       if (cb.headline) setCovHeadline(cb.headline)
       if (cb.kicker) setCovKicker(cb.kicker)
@@ -816,9 +821,9 @@ export function ShortsStudioView({
     }
   }
 
-  const runCoverRender = async (targetPreview = 'cover45') => {
+  const runCoverRender = async (targetPreview = 'cover916', { aiPolish = false } = {}) => {
     if (!selectedJob) return
-    setBusyMap((m) => ({ ...m, cover: true }))
+    setBusyMap((m) => ({ ...m, cover: aiPolish ? 'ai' : 'local' }))
     try {
       const res = await api('POST', `/api/shorts/jobs/${selectedJob.id}/cover`, {
         headline: covHeadline.trim(),
@@ -828,6 +833,7 @@ export function ShortsStudioView({
         palette_id: covPalette,
         headshot_id: covHeadshotId,
         include_sparkline: covSparkline,
+        ai_polish: aiPolish,
       })
       if (res.error) {
         toast.error(res.error)
@@ -836,7 +842,11 @@ export function ShortsStudioView({
       setJobs((prev) => prev.map((j) => (j.id === selectedJob.id ? res.job : j)))
       setCoverNonce((n) => n + 1)
       setPreviewMode(targetPreview)
-      toast.success(`9:16 + IG 4:5 Cover rendered in ${res.cover?.elapsed_sec || 0.4}s!`)
+      toast.success(
+        aiPolish
+          ? `AI-Polished 9:16 + IG 4:5 Cover ready (${res.cover?.engine || 'Nano Banana 3'})!`
+          : `Studio 9:16 + IG 4:5 Cover rendered in ${res.cover?.elapsed_sec || 0.3}s!`
+      )
     } finally {
       setBusyMap((m) => ({ ...m, cover: false }))
     }
@@ -2072,6 +2082,23 @@ export function ShortsStudioView({
                             />
                             <span className="text-[var(--ink-secondary)]">DeepFilterNet3 Studio Voice Polish</span>
                           </label>
+
+                          <label
+                            className="flex items-center gap-1.5 text-[11.5px] cursor-pointer select-none"
+                            title="Pins a crisp Subscribe / @FunOfInvesting badge over the bottom-left OBS name-tag cutout region"
+                          >
+                            <input
+                              type="checkbox"
+                              checked={
+                                selectedJob.spec?.show_subscribe_badge !== undefined
+                                  ? !!selectedJob.spec.show_subscribe_badge
+                                  : (selectedJob.layout === 'presenter_cutout' || selectedJob.layout === 'split_media_top')
+                              }
+                              onChange={(e) => updateSpecField({ show_subscribe_badge: e.target.checked })}
+                              className="accent-red-500 cursor-pointer"
+                            />
+                            <span className="text-[var(--ink-secondary)]">Cover OBS Name Tag (Subscribe Badge)</span>
+                          </label>
                         </div>
                       </div>
 
@@ -2651,13 +2678,14 @@ export function ShortsStudioView({
                               <h3 className="text-[13px] font-semibold text-red-400">YouTube Shorts</h3>
                               <button
                                 type="button"
-                                onClick={() => copyText(selectedJob.packaging.youtube_shorts.description, 'YT Description')}
-                                className="flex items-center gap-1 text-[11.5px] text-[var(--ink-secondary)] hover:text-[var(--ink)] cursor-pointer"
+                                onClick={() => copyText(ytDescDraft || selectedJob.packaging.youtube_shorts.description, 'YT Shorts Description')}
+                                className="flex items-center gap-1 rounded-[6px] border border-[var(--border-strong)] bg-[var(--surface-subtle)] px-2.5 py-1 text-[11px] font-medium text-[var(--ink)] hover:bg-[var(--surface-hover)] cursor-pointer"
                               >
-                                <Copy className="h-3 w-3" /> Copy Desc
+                                <Copy className="h-3 w-3" /> Copy Description
                               </button>
                             </div>
                             <div className="space-y-1.5">
+                              <div className="text-[11px] font-medium text-[var(--ink-muted)]">Title Options</div>
                               {(selectedJob.packaging.youtube_shorts.titles || []).map((t, idx) => (
                                 <div
                                   key={idx}
@@ -2687,9 +2715,36 @@ export function ShortsStudioView({
                                 </div>
                               ))}
                             </div>
-                            <pre className="whitespace-pre-wrap rounded-[7px] bg-[var(--surface-subtle)] p-2.5 text-[11.5px] text-[var(--ink-secondary)] font-sans">
-                              {selectedJob.packaging.youtube_shorts.description}
-                            </pre>
+                            <div className="space-y-1.5">
+                              <div className="flex items-center justify-between">
+                                <label className="text-[11px] font-medium text-[var(--ink-muted)]">
+                                  YouTube Shorts Description (Editable)
+                                </label>
+                                <span className="font-mono-ui text-[10px] text-[var(--ink-muted)]">
+                                  {(ytDescDraft || '').length} chars
+                                </span>
+                              </div>
+                              <textarea
+                                value={ytDescDraft}
+                                onChange={(e) => setYtDescDraft(e.target.value)}
+                                onBlur={() => {
+                                  if (selectedJob.packaging?.youtube_shorts) {
+                                    patchSelected({
+                                      packaging: {
+                                        ...selectedJob.packaging,
+                                        youtube_shorts: {
+                                          ...selectedJob.packaging.youtube_shorts,
+                                          description: ytDescDraft,
+                                        },
+                                      },
+                                    })
+                                  }
+                                }}
+                                rows={4}
+                                placeholder="YouTube Shorts description with hook, key stat, Subscribe CTA & #Shorts hashtags…"
+                                className="w-full rounded-[7px] border border-[var(--border-strong)] bg-[var(--surface-subtle)] p-2.5 text-[12px] leading-relaxed text-[var(--ink)] focus:outline-none focus:border-red-400/60"
+                              />
+                            </div>
                             <div className="flex items-center justify-between gap-2 rounded-[7px] border border-[var(--border)] bg-[var(--surface-subtle)] px-3 py-2 text-[11.5px]">
                               <span className="truncate">
                                 <strong className="text-[var(--ink)]">Pinned Comment:</strong>{' '}
@@ -2763,9 +2818,9 @@ export function ShortsStudioView({
                       <div className="surface-card rounded-[11px] p-4 space-y-3">
                         <div className="flex items-center justify-between">
                           <div>
-                            <h3 className="text-[13px] font-semibold">9:16 Vertical Cover Studio ($0 · Local PIL + SAM 2)</h3>
+                            <h3 className="text-[13px] font-semibold">9:16 Vertical Cover Studio (Option D + Nano Banana 3 Polish)</h3>
                             <p className="text-[11px] text-[var(--ink-muted)]">
-                              Generates 1080×1920 cover + exact 1080×1350 Instagram 4:5 profile grid crop with safe-zone audit.
+                              Instant Option D full-width metallic + vivid box cover over real bokeh backdrop — plus 1-click Nano Banana 3 cinematic polish.
                             </p>
                           </div>
                           {selectedJob.packaging?.cover?.audit && (
@@ -2878,15 +2933,27 @@ export function ShortsStudioView({
                             <span className="text-[var(--ink-secondary)]">Include live 6M Yahoo Finance Sparkline</span>
                           </label>
 
-                          <button
-                            type="button"
-                            disabled={!!busyMap.cover}
-                            onClick={runCoverRender}
-                            className="flex items-center gap-1.5 rounded-[8px] bg-[var(--cta-bg)] px-4 py-2 text-[12.5px] font-medium text-[var(--cta-ink)] hover:bg-[var(--cta-hover)] disabled:opacity-45 cursor-pointer"
-                          >
-                            {busyMap.cover ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <ImageIcon className="h-3.5 w-3.5" />}
-                            <span>Render 9:16 + IG 4:5 Cover</span>
-                          </button>
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <button
+                              type="button"
+                              disabled={!!busyMap.cover}
+                              onClick={() => runCoverRender('cover916', { aiPolish: false })}
+                              className="flex items-center gap-1.5 rounded-[8px] border border-[var(--border-strong)] bg-[var(--surface-subtle)] px-3.5 py-2 text-[12px] font-medium text-[var(--ink)] hover:bg-[var(--surface-hover)] disabled:opacity-45 cursor-pointer"
+                            >
+                              {busyMap.cover === 'local' ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <ImageIcon className="h-3.5 w-3.5" />}
+                              <span>Instant Studio Cover ($0)</span>
+                            </button>
+                            <button
+                              type="button"
+                              disabled={!!busyMap.cover}
+                              onClick={() => runCoverRender('cover916', { aiPolish: true })}
+                              className="flex items-center gap-1.5 rounded-[8px] bg-[var(--cta-bg)] px-4 py-2 text-[12.5px] font-medium text-[var(--cta-ink)] hover:bg-[var(--cta-hover)] disabled:opacity-45 cursor-pointer"
+                              title="Uses your Option D cover blueprint + exact headshot to generate a cinematic 9:16 cover via Nano Banana 3"
+                            >
+                              {busyMap.cover === 'ai' ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Sparkles className="h-3.5 w-3.5" />}
+                              <span>{busyMap.cover === 'ai' ? 'Polishing 9:16 Cover…' : 'AI Polish Cover (Nano Banana 3)'}</span>
+                            </button>
+                          </div>
                         </div>
                       </div>
 

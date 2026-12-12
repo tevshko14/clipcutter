@@ -2668,8 +2668,13 @@ OPENAI_IMAGE_MODELS_SUNBURST: Tuple[str, ...] = (
 )
 
 
-def _call_gemini_image_gen(prompt: str, ref_images: List[Tuple[str, Path]], api_key: str) -> Tuple[bytes, str]:
-    """Call Gemini Nano Banana 3 (1K 16:9) with automatic fallback chain; returns (image_bytes, model_used)."""
+def _call_gemini_image_gen(
+    prompt: str,
+    ref_images: List[Tuple[str, Path]],
+    api_key: str,
+    aspect_ratio: str = "16:9",
+) -> Tuple[bytes, str]:
+    """Call Gemini Nano Banana 3 (1K 16:9 or 9:16) with automatic fallback chain; returns (image_bytes, model_used)."""
     parts: List[Dict[str, Any]] = []
     for label, p in ref_images:
         if not p or not p.exists():
@@ -2686,7 +2691,7 @@ def _call_gemini_image_gen(prompt: str, ref_images: List[Tuple[str, Path]], api_
         "generationConfig": {
             "responseModalities": ["IMAGE", "TEXT"],
             "imageConfig": {
-                "aspectRatio": "16:9",
+                "aspectRatio": aspect_ratio or "16:9",
                 "imageSize": "1K",
             },
         },
@@ -4269,17 +4274,24 @@ IG_45_TOP = (SHORT_COVER_H - IG_45_H) // 2       # 285 px
 IG_45_BOTTOM = IG_45_TOP + IG_45_H               # 1635 px
 
 
+BARLOW_CONDENSED_BLACK_TTF = (
+    Path(__file__).resolve().parent / "frontend" / "src" / "assets" / "fonts" / "BarlowCondensed-Black.ttf"
+)
+
+
 def _load_display_font(size: int, condensed: bool = True) -> ImageFont.ImageFont:
-    """Load crisp broadcast display TrueType font on macOS with safe fallback."""
+    """Load Option D Barlow Condensed Black first, with crisp broadcast TrueType fallbacks."""
+    barlow = str(BARLOW_CONDENSED_BLACK_TTF)
     candidates = (
         [
-            "/System/Library/Fonts/Supplemental/DIN Condensed Bold.ttf",
+            barlow,
             "/System/Library/Fonts/Supplemental/Impact.ttf",
+            "/System/Library/Fonts/Supplemental/DIN Condensed Bold.ttf",
             "/System/Library/Fonts/Supplemental/Arial Black.ttf",
-            "/System/Library/Fonts/Supplemental/Arial Bold.ttf",
         ]
         if condensed
         else [
+            barlow,
             "/System/Library/Fonts/Supplemental/DIN Alternate Bold.ttf",
             "/System/Library/Fonts/Supplemental/Arial Bold.ttf",
             "/System/Library/Fonts/Supplemental/Arial Black.ttf",
@@ -4295,16 +4307,18 @@ def _load_display_font(size: int, condensed: bool = True) -> ImageFont.ImageFont
 
 
 def _wrap_cover_headline(text: str, max_lines: int = 2) -> List[str]:
-    """Split a punchy 2-6 word cover headline into balanced display lines."""
+    """Split a punchy 2-6 word cover headline into a bold 2-row Option D stack (e.g. '$118B' / 'GUARANTEE')."""
     words = [w for w in (text or "").strip().upper().split() if w]
     if not words:
-        return ["MARKET SIGNAL"]
-    if len(words) <= 2 or max_lines <= 1:
-        if len(words) == 2 and len(" ".join(words)) > 11:
-            return [words[0], words[1]]
+        return ["MARKET", "SIGNAL"]
+    if len(words) == 1 or max_lines <= 1:
         return [" ".join(words)]
-
-    # Pick balanced split minimizing max line character length
+    if len(words) == 2:
+        # Always split 2 strong words into Monumental Row 1 (Chrome White) + Vivid Box Row 2 (Option D Cover DNA!)
+        return [words[0], words[1]]
+    # If word 1 is a hero number/stat ('$118B', '-54%', '2027?'), give it its own monumental top row!
+    if re.match(r"^[+-]?\$?\d", words[0]) and len(words) <= 3:
+        return [words[0], " ".join(words[1:])]
     best_split = 1
     best_cost = 10**9
     for i in range(1, len(words)):
@@ -4314,13 +4328,7 @@ def _wrap_cover_headline(text: str, max_lines: int = 2) -> List[str]:
         if cost < best_cost:
             best_cost = cost
             best_split = i
-    line1 = " ".join(words[:best_split])
-    line2 = " ".join(words[best_split:])
-    if len(line2) > 18 and max_lines >= 3 and len(words[best_split:]) >= 2:
-        rem = words[best_split:]
-        mid = max(1, len(rem) // 2)
-        return [line1, " ".join(rem[:mid]), " ".join(rem[mid:])]
-    return [line1, line2]
+    return [" ".join(words[:best_split]), " ".join(words[best_split:])]
 
 
 def _resolve_brand_headshot(headshot_id: str = "", headshot_path: str = "") -> Tuple[Optional[Path], str]:
@@ -4360,67 +4368,89 @@ def _resolve_brand_headshot(headshot_id: str = "", headshot_path: str = "") -> T
     return None, ""
 
 
-def _build_vertical_studio_bg(palette: Dict[str, Any], ticker: str = "") -> Image.Image:
-    """Create a rich 1080x1920 Royal Navy / Brand studio backdrop with radial light & editorial grid."""
+def _pick_vertical_bokeh_backdrop(ticker: str, headline: str, sentiment: str) -> Optional[Path]:
+    """Pick the best matching photorealistic BG-B bokeh studio backdrop for a vertical Short cover."""
+    tk = (ticker or "").upper()
+    hl = (headline or "").lower()
+    if tk in ("TSLA", "RKLB", "ASTS", "SPCX") or any(w in hl for w in ("space", "rocket", "launch", "orbit")):
+        cand = STUDIO_PACKS_DIR / "bg_bokeh_space.png"
+    elif tk in ("AMD", "AVGO", "MU", "TSM", "INTC", "ASML") or any(w in hl for w in ("chip", "silicon", "wafer", "semi")):
+        cand = STUDIO_PACKS_DIR / "bg_bokeh_silicon.png"
+    elif tk in ("SOFI", "JPM", "HOOD", "NU", "PYPL", "SPY", "QQQ") or any(w in hl for w in ("fed", "rate", "bank", "macro", "wall st")):
+        cand = STUDIO_PACKS_DIR / "bg_bokeh_macro.png"
+    else:
+        cand = STUDIO_PACKS_DIR / "bg_bokeh_datacenter.png"
+    if cand.is_file():
+        return cand
+    for item in STUDIO_BACKDROP_PACK:
+        p = STUDIO_PACKS_DIR / item["file"]
+        if p.is_file():
+            return p
+    return None
+
+
+def _build_vertical_studio_bg(
+    palette: Dict[str, Any],
+    ticker: str = "",
+    headline: str = "",
+    sentiment: str = "neutral",
+    accent_rgb: Optional[Tuple[int, int, int]] = None,
+) -> Image.Image:
+    """Create a cinematic 1080x1920 vertical bokeh studio backdrop (real BG-B depth + deep black top typography floor + color-matched lower glow)."""
+    import numpy as np
+
     W, H = SHORT_COVER_W, SHORT_COVER_H
-    c_deep = _hex_to_rgb(palette["bg_deep"])
-    c_mid = _hex_to_rgb(palette["bg_center"])
-    c_acc = _hex_to_rgb(palette["accent"])
+    c_acc = accent_rgb or _hex_to_rgb(palette["accent"])
+    bokeh_p = _pick_vertical_bokeh_backdrop(ticker, headline, sentiment)
 
-    sw, sh = 180, 320
-    base = Image.new("RGB", (sw, sh), c_deep)
-    px = base.load()
-    cx, cy = sw * 0.50, sh * 0.44
-    max_d = (sw * 0.78) ** 2 + (sh * 0.58) ** 2
-    for y in range(sh):
-        dy2 = (y - cy) ** 2
-        for x in range(sw):
-            d = ((x - cx) ** 2 + dy2) / max_d
-            t = max(0.0, 1.0 - min(1.0, d ** 0.85))
-            r = int(c_deep[0] + (c_mid[0] - c_deep[0]) * t)
-            g = int(c_deep[1] + (c_mid[1] - c_deep[1]) * t)
-            b = int(c_deep[2] + (c_mid[2] - c_deep[2]) * t)
-            px[x, y] = (r, g, b)
+    if bokeh_p and bokeh_p.is_file():
+        bg_im = Image.open(bokeh_p).convert("RGB")
+        # Crop center vertical slice & resize cleanly to 1080x1920 so bokeh perspective fills the lower half behind Tevis
+        bw, bh = bg_im.size
+        target_ratio = W / float(H)
+        crop_w = min(bw, int(round(bh * target_ratio)))
+        x0 = (bw - crop_w) // 2
+        bg_crop = bg_im.crop((x0, 0, x0 + crop_w, bh)).resize((W, H), Image.LANCZOS)
+        # Subtle palette color grade so green/crimson/gold/blue backdrops harmonize with the Option D box!
+        arr = np.asarray(bg_crop, dtype=np.float32)
+        luma = (0.299 * arr[:, :, 0] + 0.587 * arr[:, :, 1] + 0.114 * arr[:, :, 2]) / 255.0
+        tint = np.zeros_like(arr)
+        tint[:, :, 0] = luma * c_acc[0] * 1.25
+        tint[:, :, 1] = luma * c_acc[1] * 1.25
+        tint[:, :, 2] = luma * c_acc[2] * 1.25
+        # Blend 55% original bokeh + 45% harmonized color grade, darkened cleanly for high foreground pop
+        blended = np.clip((arr * 0.45 + tint * 0.55) * 0.78, 0, 255).astype(np.uint8)
+        canvas = Image.fromarray(blended, "RGB").convert("RGBA")
+    else:
+        c_deep = _hex_to_rgb(palette["bg_deep"])
+        canvas = Image.new("RGBA", (W, H), (*c_deep, 255))
 
-    canvas = base.resize((W, H), Image.BICUBIC).convert("RGBA")
-    overlay = Image.new("RGBA", (W, H), (0, 0, 0, 0))
-    draw = ImageDraw.Draw(overlay)
+    # Smooth full-height cinema lighting envelope (pure deep obsidian at top y=0..820 behind text, luminous corridor glow behind shoulders y=920..1620, dark edges)
+    yy = np.linspace(0.0, 1.0, H, dtype=np.float32)[:, None]
+    # Top darkness veil: strong near-black (alpha ~240) across y=0..760, smooth cosine transition into bokeh corridor at y=860..1180
+    top_dark = np.clip((0.56 - yy) / 0.24, 0.0, 1.0)
+    top_dark = 0.5 * (1.0 - np.cos(np.pi * top_dark))
+    dark_alpha = (top_dark * 238.0).astype(np.uint8)
+    veil_arr = np.zeros((H, W, 4), dtype=np.uint8)
+    veil_arr[:, :, 0] = 3
+    veil_arr[:, :, 1] = 5
+    veil_arr[:, :, 2] = 9
+    veil_arr[:, :, 3] = np.broadcast_to(dark_alpha, (H, W))
+    canvas = Image.alpha_composite(canvas, Image.fromarray(veil_arr, "RGBA"))
 
-    # Subtle institutional studio grid
-    for gx in range(0, W, 72):
-        draw.line([(gx, 0), (gx, H)], fill=(255, 255, 255, 10), width=1)
-    for gy in range(0, H, 72):
-        draw.line([(0, gy), (W, gy)], fill=(255, 255, 255, 10), width=1)
+    # Harmonized atmospheric back-glow behind Tevis's head/shoulders (y ~ 1180)
+    xx = np.linspace(-1.0, 1.0, W, dtype=np.float32)[None, :]
+    yg = (yy - 0.63) / 0.28
+    rad = np.sqrt((xx / 0.78) ** 2 + yg ** 2)
+    glow_w = np.clip(1.0 - rad, 0.0, 1.0) ** 1.7
+    glow_arr = np.zeros((H, W, 4), dtype=np.uint8)
+    glow_arr[:, :, 0] = c_acc[0]
+    glow_arr[:, :, 1] = c_acc[1]
+    glow_arr[:, :, 2] = c_acc[2]
+    glow_arr[:, :, 3] = (glow_w * 115.0).astype(np.uint8)
+    canvas = Image.alpha_composite(canvas, Image.fromarray(glow_arr, "RGBA"))
 
-    # Subtle diagonal editorial light beams
-    draw.polygon([(260, 0), (490, 0), (190, H), (-40, H)], fill=(*c_acc, 16))
-    draw.polygon([(740, 0), (960, 0), (660, H), (440, H)], fill=(*c_acc, 12))
-    overlay = overlay.filter(ImageFilter.GaussianBlur(radius=6))
-
-    # Faint architectural watermark in upper bleed band (adds polish in full 9:16 without crowding 4:5)
-    if ticker:
-        wm_layer = Image.new("RGBA", (W, H), (0, 0, 0, 0))
-        wm_draw = ImageDraw.Draw(wm_layer)
-        wm_font = _load_display_font(230, condensed=True)
-        wm_txt = f"${ticker.upper()}"
-        wb = wm_draw.textbbox((0, 0), wm_txt, font=wm_font)
-        ww = wb[2] - wb[0]
-        wm_draw.text(((W - ww) // 2, 42), wm_txt, font=wm_font, fill=(*c_acc, 24))
-        overlay = Image.alpha_composite(overlay, wm_layer)
-
-    # Top and bottom depth vignette
-    vig = Image.new("RGBA", (W, H), (0, 0, 0, 0))
-    vd = ImageDraw.Draw(vig)
-    for step in range(40):
-        alpha_top = int(95 * (1.0 - step / 40.0))
-        vd.rectangle([0, step * 7, W, (step + 1) * 7], fill=(2, 5, 18, alpha_top))
-        alpha_bot = int(145 * (1.0 - step / 40.0))
-        y0 = H - (step + 1) * 9
-        vd.rectangle([0, y0, W, y0 + 9], fill=(2, 5, 18, alpha_bot))
-
-    comp = Image.alpha_composite(canvas, overlay)
-    comp = Image.alpha_composite(comp, vig)
-    return comp
+    return canvas
 
 
 def _draw_mini_sparkline_card(
@@ -4516,6 +4546,55 @@ def _draw_safe_zone_guide(cover_img: Image.Image, out_path: Path) -> Path:
     return out_path
 
 
+def _draw_metallic_text(
+    canvas: Image.Image,
+    text: str,
+    font: ImageFont.ImageFont,
+    center_x: int,
+    top_y: int,
+) -> Tuple[int, int, int, int]:
+    """Render chunky Option D silver-chrome metallic gradient text with crisp 3D dark extrusion shadow."""
+    import numpy as np
+
+    tmp = ImageDraw.Draw(canvas)
+    bb = tmp.textbbox((0, 0), text, font=font)
+    tw, th = max(1, bb[2] - bb[0]), max(1, bb[3] - bb[1])
+    pad = 28
+    mw, mh = tw + pad * 2, th + pad * 2
+
+    # Build crisp alpha glyph mask
+    mask = Image.new("L", (mw, mh), 0)
+    md = ImageDraw.Draw(mask)
+    md.text((pad - bb[0], pad - bb[1]), text, font=font, fill=255)
+
+    # Vertical silver-chrome gradient fill (#FFFFFF -> #EEF2F7 -> #9CA8B8 -> #DCE4EE)
+    grad = np.zeros((mh, mw, 4), dtype=np.uint8)
+    ys = np.linspace(0.0, 1.0, mh, dtype=np.float32)
+    r_c = np.interp(ys, [0.0, 0.32, 0.62, 0.85, 1.0], [255, 245, 168, 224, 150]).astype(np.uint8)
+    g_c = np.interp(ys, [0.0, 0.32, 0.62, 0.85, 1.0], [255, 248, 178, 232, 160]).astype(np.uint8)
+    b_c = np.interp(ys, [0.0, 0.32, 0.62, 0.85, 1.0], [255, 252, 194, 242, 178]).astype(np.uint8)
+    grad[:, :, 0] = r_c[:, None]
+    grad[:, :, 1] = g_c[:, None]
+    grad[:, :, 2] = b_c[:, None]
+    grad[:, :, 3] = np.asarray(mask, dtype=np.uint8)
+
+    dx = center_x - tw // 2 - pad
+    dy = top_y - pad
+
+    # 3D dark extrusion + ambient drop shadow
+    sh_layer = Image.new("RGBA", canvas.size, (0, 0, 0, 0))
+    sh_mask = mask.filter(ImageFilter.GaussianBlur(radius=10))
+    sh_layer.paste(Image.new("RGBA", (mw, mh), (0, 0, 0, 225)), (dx, dy + 11), sh_mask)
+    canvas.alpha_composite(sh_layer)
+
+    fg_layer = Image.new("RGBA", canvas.size, (0, 0, 0, 0))
+    fg_layer.paste(Image.fromarray(grad, "RGBA"), (dx, dy))
+    canvas.alpha_composite(fg_layer)
+
+    x0 = center_x - tw // 2
+    return (x0, top_y, x0 + tw, top_y + th)
+
+
 def render_short_cover_916(
     *,
     headline: str,
@@ -4526,17 +4605,19 @@ def render_short_cover_916(
     palette_id: str = "royal_navy_gold",
     headshot_id: str = "",
     headshot_path: str = "",
-    include_sparkline: bool = True,
+    include_sparkline: bool = False,
+    ai_polish: bool = False,
     out_dir: Optional[str | Path] = None,
     stem: str = "",
     render_guide: bool = True,
     render_ig45_crop: bool = True,
 ) -> Dict[str, Any]:
-    """Render a broadcast-grade 1080x1920 Vertical Cover PNG locally ($0, <0.4s) locked to IG 4:5 safe zones."""
+    """Render a high-impact 1080x1920 Vertical Cover (Option D full-width chrome + vivid box + bokeh backdrop + studio headshot, plus optional 1-click Nano Banana 3 AI Polish)."""
     t0 = time.time()
     W, H = SHORT_COVER_W, SHORT_COVER_H
     pal = PALETTE_BY_ID.get(palette_id) or BRAND_PALETTES[0]
     tk = re.sub(r"[^A-Za-z0-9.]+", "", (ticker or "").strip().upper())[:10]
+
     def _font_safe(s: str) -> str:
         return (
             (s or "")
@@ -4551,9 +4632,23 @@ def render_short_cover_916(
         )
 
     clean_hl = " ".join(_font_safe(headline or "MARKET SIGNAL").strip().upper().split())
-    clean_kicker = _font_safe(kicker or (f"{tk} BREAKDOWN" if tk else "FUNDAMENTALS OF INVESTING")).strip().upper()[:30]
+    clean_kicker = _font_safe(kicker or "").strip().upper()[:30]
     clean_stat = _font_safe(stat_badge or "").strip().upper()[:22]
     sent = (sentiment or "neutral").strip().lower()
+
+    # High-contrast Option D box color rules (Red -> White, Neon Green -> Pure Black, Gold -> Pure Black)
+    if sent == "bull" or tk == "NVDA":
+        box_rgb = (102, 232, 24) if tk == "NVDA" else (34, 211, 94)
+        box_fg = (7, 10, 15, 255)
+        glow_rgb = (68, 224, 52)
+    elif sent == "bear":
+        box_rgb = (230, 32, 32)
+        box_fg = (255, 255, 255, 255)
+        glow_rgb = (238, 42, 42)
+    else:
+        box_rgb = (250, 204, 21)
+        box_fg = (7, 10, 15, 255)
+        glow_rgb = _hex_to_rgb(pal["accent"])
 
     dest_dir = Path(out_dir) if out_dir else SHORT_COVERS_DIR
     dest_dir.mkdir(parents=True, exist_ok=True)
@@ -4563,11 +4658,10 @@ def render_short_cover_916(
     cover_ig45_path = dest_dir / f"{safe_stem}_cover_ig45.png"
     cover_guide_path = dest_dir / f"{safe_stem}_cover_guide.png"
 
-    canvas = _build_vertical_studio_bg(pal, ticker=tk)
-    c_acc = _hex_to_rgb(pal["accent"])
-    c_acc_hi = _hex_to_rgb(pal["accent_bright"])
+    # 1. Cinematic Real Bokeh Backdrop (deep obsidian top floor + color-matched bokeh corridor behind Tevis)
+    canvas = _build_vertical_studio_bg(pal, ticker=tk, headline=clean_hl, sentiment=sent, accent_rgb=glow_rgb)
 
-    # 1. Headshot Layer FIRST (lower 60% of frame so shoulders ground cleanly to y=1920 & head sits inside IG 4:5)
+    # 2. Large Front-Facing Studio Headshot + Vivid Harmonized Back-Glow Halo (y = 820..1920, flush to bottom!)
     hs_path, hs_label = _resolve_brand_headshot(headshot_id=headshot_id, headshot_path=headshot_path)
     hs_bbox: Optional[List[int]] = None
     if hs_path and hs_path.is_file():
@@ -4577,32 +4671,29 @@ def render_short_cover_916(
         if bbox:
             fg = fg.crop(bbox)
         fw, fh = fg.size
-        # Target height spans y ~ 830..1920 (~1090px tall) so eyes sit right in the middle of IG 4:5
-        target_h = 1090
+        target_h = 1110
         target_w = max(1, int(round(fw * (target_h / max(1, fh)))))
-        if target_w > int(W * 1.15):
-            target_w = int(W * 1.15)
+        if target_w > int(W * 1.18):
+            target_w = int(W * 1.18)
             target_h = max(1, int(round(fh * (target_w / max(1, fw)))))
         fg_resized = fg.resize((target_w, target_h), Image.LANCZOS)
         hx = (W - target_w) // 2
-        hy = H - target_h  # Flush to bottom edge -> zero floating blazer!
+        hy = H - target_h
 
         alpha = fg_resized.split()[3]
-        rim_rgb = tuple(pal.get("rim_rgb") or (120, 175, 255))
-
-        # Ambient studio rim separation glow
+        # Vivid harmonized rim-separation halo (HS-C)
         rim = Image.new("RGBA", (W, H), (0, 0, 0, 0))
         rim_mask = Image.new("L", (W, H), 0)
-        rim_mask.paste(alpha, (hx, hy - 4))
-        rim_mask = rim_mask.filter(ImageFilter.GaussianBlur(radius=18))
-        rim.paste(Image.new("RGBA", (W, H), (*rim_rgb, 75)), (0, 0), rim_mask)
+        rim_mask.paste(alpha, (hx, hy - 6))
+        rim_mask = rim_mask.filter(ImageFilter.GaussianBlur(radius=28))
+        rim.paste(Image.new("RGBA", (W, H), (*glow_rgb, 115)), (0, 0), rim_mask)
 
-        # Natural drop shadow
+        # Grounded drop shadow
         sh = Image.new("RGBA", (W, H), (0, 0, 0, 0))
         sh_mask = Image.new("L", (W, H), 0)
-        sh_mask.paste(alpha, (hx, hy + 14))
+        sh_mask.paste(alpha, (hx, hy + 16))
         sh_mask = sh_mask.filter(ImageFilter.GaussianBlur(radius=24))
-        sh.paste(Image.new("RGBA", (W, H), (2, 5, 16, 175)), (0, 0), sh_mask)
+        sh.paste(Image.new("RGBA", (W, H), (0, 0, 0, 200)), (0, 0), sh_mask)
 
         fg_layer = Image.new("RGBA", (W, H), (0, 0, 0, 0))
         fg_layer.paste(fg_resized, (hx, hy))
@@ -4612,128 +4703,157 @@ def render_short_cover_916(
         canvas = Image.alpha_composite(canvas, fg_layer)
         hs_bbox = [hx, hy, hx + target_w, hy + target_h]
 
-    # Seamless top-down dark scrim from y=0..860 (zero hard horizontal seam at y=285!)
-    import numpy as np
-    scrim = Image.new("RGBA", (W, H), (0, 0, 0, 0))
-    scrim_h = 860
-    yy = np.linspace(0.0, 1.0, scrim_h, dtype=np.float32)
-    # Smooth cosine ease-out: gentle depth across top bleed & typography, fading cleanly to 0 before face
-    a_col = (112.0 * (0.5 * (1.0 + np.cos(np.pi * yy))) ** 1.25).astype(np.uint8)
-    scrim_arr = np.zeros((scrim_h, W, 4), dtype=np.uint8)
-    scrim_arr[:, :, 0] = 3
-    scrim_arr[:, :, 1] = 7
-    scrim_arr[:, :, 2] = 24
-    scrim_arr[:, :, 3] = a_col[:, None]
-    scrim.paste(Image.fromarray(scrim_arr, "RGBA"), (0, 0))
-    canvas = Image.alpha_composite(canvas, scrim)
-
-    # 2. Top Safe-Zone Header Bar (y = 334..418 — strictly inside IG 4:5 y >= 285)
+    # 3. Clean Top Brand Anchor Row (y = 296..364 — strictly inside IG 4:5 y >= 285!)
     ui_layer = Image.new("RGBA", (W, H), (0, 0, 0, 0))
     draw = ImageDraw.Draw(ui_layer)
-    cursor_x = 64
-    top_y = 338
-
+    brand_y = 298
+    logo_im: Optional[Image.Image] = None
     if tk:
-        tk_font = _load_display_font(40, condensed=False)
-        tk_txt = f"${tk}"
-        tb = draw.textbbox((0, 0), tk_txt, font=tk_font)
-        tw, th = tb[2] - tb[0], tb[3] - tb[1]
-        pill_w = tw + 40
-        pill_h = 62
-        draw.rounded_rectangle(
-            [cursor_x, top_y, cursor_x + pill_w, top_y + pill_h],
-            radius=14,
-            fill=(*c_acc, 255),
-        )
-        draw.text(
-            (cursor_x + 20, top_y + (pill_h - th) // 2 - tb[1]),
-            tk_txt,
-            font=tk_font,
-            fill=(5, 11, 35, 255),
-        )
-        cursor_x += pill_w + 18
+        try:
+            import cc_motion as mot
 
-    k_font = _load_display_font(32, condensed=False)
-    kb = draw.textbbox((0, 0), clean_kicker, font=k_font)
-    kh = kb[3] - kb[1]
-    draw.text(
-        (cursor_x, top_y + (62 - kh) // 2 - kb[1]),
-        clean_kicker,
-        font=k_font,
-        fill=(226, 232, 240, 235),
-    )
+            lp = mot.fetch_ticker_logo(tk)
+            if lp and os.path.isfile(lp):
+                logo_im = Image.open(lp).convert("RGBA")
+                logo_im.thumbnail((68, 68), Image.LANCZOS)
+        except Exception:
+            logo_im = None
 
+    company_names = {
+        "NVDA": "NVIDIA",
+        "NBIS": "NEBIUS",
+        "TSLA": "TESLA",
+        "SOFI": "SoFi",
+        "AVGO": "BROADCOM",
+        "MU": "MICRON",
+        "AMD": "AMD",
+        "META": "META",
+        "GOOG": "GOOGLE",
+        "GOOGL": "GOOGLE",
+        "AMZN": "AMAZON",
+        "PLTR": "PALANTIR",
+    }
+    anchor_label = company_names.get(tk, f"${tk}" if tk else "")
+    if clean_kicker and anchor_label and anchor_label not in clean_kicker:
+        header_txt = f"{anchor_label}  |  {clean_kicker}" if len(clean_kicker) <= 18 else anchor_label
+    else:
+        header_txt = clean_kicker or anchor_label or "FUNDAMENTALS OF INVESTING"
+
+    hdr_font = _load_display_font(54, condensed=True)
+    hb = draw.textbbox((0, 0), header_txt, font=hdr_font)
+    hw_t, hh_t = hb[2] - hb[0], hb[3] - hb[1]
+    logo_w = (logo_im.width + 18) if logo_im else 0
+    total_hdr_w = logo_w + hw_t
+    start_hx = (W - total_hdr_w) // 2
+    if logo_im:
+        ui_layer.paste(logo_im, (start_hx, brand_y + max(0, (hh_t - logo_im.height) // 2)), logo_im)
+    draw.text((start_hx + logo_w - hb[0], brand_y - hb[1]), header_txt, font=hdr_font, fill=(248, 250, 252, 245))
     canvas = Image.alpha_composite(canvas, ui_layer)
 
     sparkline_pct: Optional[float] = None
     if include_sparkline and tk:
-        sparkline_pct = _draw_mini_sparkline_card(canvas, tk, x=W - 294, y=326, w=230, h=86, range_str="6mo")
+        sparkline_pct = _draw_mini_sparkline_card(canvas, tk, x=W - 266, y=292, w=210, h=76, range_str="6mo")
 
-    # 3. Monumental Auto-Fitted Headline (y = 434..760 — strictly inside IG 4:5 safe zone!)
+    # 4. Monumental Full-Width Option D 2-Row Hero Stack (y = 384..828 — 100% inside IG 4:5 safe zone!)
     lines = _wrap_cover_headline(clean_hl, max_lines=2)
-    max_w = W - 112  # 968px safe horizontal width (56px margin each side)
-    font_size = 186 if len(lines) == 1 else 166
-    hl_font = _load_display_font(font_size, condensed=True)
+    max_w = W - 88  # 992px ultra-bold full-width mobile punch!
     tmp_draw = ImageDraw.Draw(canvas)
-    while font_size > 72:
-        hl_font = _load_display_font(font_size, condensed=True)
-        widest = max((tmp_draw.textbbox((0, 0), ln, font=hl_font)[2] for ln in lines), default=0)
-        if widest <= max_w:
-            break
-        font_size -= 6
-
-    txt_layer = Image.new("RGBA", (W, H), (0, 0, 0, 0))
-    td = ImageDraw.Draw(txt_layer)
-    cur_y = 436
     min_x, min_y, max_x, max_y = W, H, 0, 0
-    for idx, ln in enumerate(lines):
-        bb = td.textbbox((0, 0), ln, font=hl_font)
-        lw, lh = bb[2] - bb[0], bb[3] - bb[1]
-        lx = (W - lw) // 2 - bb[0]
-        ly = cur_y - bb[1]
 
-        # Crisp drop shadow + subtle dark stroke for tiny-grid legibility
-        td.text((lx, ly + 9), ln, font=hl_font, fill=(2, 5, 18, 220))
-        color = (255, 255, 255, 255) if idx == 0 else (*c_acc_hi, 255)
-        td.text((lx, ly), ln, font=hl_font, fill=color, stroke_width=4, stroke_fill=(4, 8, 26, 225))
+    # Row 1: Giant Metallic Silver-Chrome Condensed Display Text (fills ~90% width just like hero cover!)
+    row1 = lines[0]
+    fs1 = 340 if len(row1) <= 6 else 256
+    f1 = _load_display_font(fs1, condensed=True)
+    while fs1 > 88:
+        f1 = _load_display_font(fs1, condensed=True)
+        bb1 = tmp_draw.textbbox((0, 0), row1, font=f1)
+        if (bb1[2] - bb1[0]) <= max_w and (bb1[3] - bb1[1]) <= 248:
+            break
+        fs1 -= 6
+    x0, y0, x1, y1 = _draw_metallic_text(canvas, row1, f1, W // 2, 376)
+    min_x, min_y, max_x, max_y = min(min_x, x0), min(min_y, y0), max(max_x, x1), max(max_y, y1)
 
-        min_x = min(min_x, (W - lw) // 2)
-        max_x = max(max_x, (W + lw) // 2)
-        min_y = min(min_y, cur_y)
-        max_y = max(max_y, cur_y + lh)
-        cur_y += lh + 16
+    # Row 2 (or Stat Badge fallback if 1-word headline): Full-Width Vivid Option D Highlight Box!
+    row2 = lines[1] if len(lines) > 1 else clean_stat
+    if row2:
+        box_layer = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+        bd = ImageDraw.Draw(box_layer)
+        fs2 = 216
+        f2 = _load_display_font(fs2, condensed=True)
+        inner_max_w = max_w - 64
+        while fs2 > 76:
+            f2 = _load_display_font(fs2, condensed=True)
+            bb2 = bd.textbbox((0, 0), row2, font=f2)
+            if (bb2[2] - bb2[0]) <= inner_max_w and (bb2[3] - bb2[1]) <= 176:
+                break
+            fs2 -= 6
+        bb2 = bd.textbbox((0, 0), row2, font=f2)
+        tw2, th2 = bb2[2] - bb2[0], bb2[3] - bb2[1]
+        pad_x = 34
+        pad_y = 20
+        box_w = min(W - 64, max(tw2 + pad_x * 2, int(W * 0.86)))
+        box_h = th2 + pad_y * 2
+        bx0 = (W - box_w) // 2
+        by0 = min(646, max(y1 + 22, 608))
+        # Subtle outer glow around the vivid highlight box
+        glow_box = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+        gbd = ImageDraw.Draw(glow_box)
+        gbd.rectangle([bx0 - 6, by0 - 6, bx0 + box_w + 6, by0 + box_h + 6], fill=(*box_rgb, 110))
+        glow_box = glow_box.filter(ImageFilter.GaussianBlur(radius=22))
+        canvas = Image.alpha_composite(canvas, glow_box)
 
-    # 4. Optional Stat Badge Pill directly under headline (keeps total text block <= y=855, 100% clear of face!)
-    if clean_stat:
-        st_font = _load_display_font(48, condensed=False)
-        sb = td.textbbox((0, 0), clean_stat, font=st_font)
-        sw, sh = sb[2] - sb[0], sb[3] - sb[1]
-        bw = sw + 58
-        bh = sh + 26
-        bx = (W - bw) // 2
-        by = cur_y + 12
-        badge_rgb = _hex_to_rgb(
-            pal["verdict_bull"] if sent == "bull" else (pal["verdict_box"] if sent == "bear" else pal["accent"])
-        )
-        badge_txt = (255, 255, 255, 255) if sent in ("bull", "bear") else (5, 11, 35, 255)
-        td.rounded_rectangle([bx, by + 6, bx + bw, by + bh + 6], radius=16, fill=(2, 5, 18, 180))
-        td.rounded_rectangle([bx, by, bx + bw, by + bh], radius=16, fill=(*badge_rgb, 255), outline=(255, 255, 255, 105), width=2)
-        td.text((bx + 29 - sb[0], by + 13 - sb[1]), clean_stat, font=st_font, fill=badge_txt)
-        max_y = max(max_y, by + bh)
+        bd.rectangle([bx0, by0 + 10, bx0 + box_w, by0 + box_h + 10], fill=(0, 0, 0, 175))
+        bd.rectangle([bx0, by0, bx0 + box_w, by0 + box_h], fill=(*box_rgb, 255))
+        tx2 = bx0 + (box_w - tw2) // 2 - bb2[0]
+        ty2 = by0 + (box_h - th2) // 2 - bb2[1]
+        bd.text((tx2, ty2), row2, font=f2, fill=box_fg)
+        canvas = Image.alpha_composite(canvas, box_layer)
+        min_x, min_y = min(min_x, bx0), min(min_y, by0)
+        max_x, max_y = max(max_x, bx0 + box_w), max(max_y, by0 + box_h)
 
-    # Keep Tevis's face & chin 100% unobstructed in IG 4:5! Place subtle channel signature cleanly in bottom 9:16 bleed.
-    brand_font = _load_display_font(24, condensed=False)
-    brand_txt = "FUNDAMENTALS OF INVESTING  |  @FUNOFINVESTING"
-    bbb = td.textbbox((0, 0), brand_txt, font=brand_font)
-    bw_b, bh_b = bbb[2] - bbb[0], bbb[3] - bbb[1]
-    px_b = (W - bw_b - 36) // 2
-    py_b = 1836
-    td.rounded_rectangle([px_b, py_b, px_b + bw_b + 36, py_b + bh_b + 16], radius=12, fill=(4, 10, 32, 185), outline=(*c_acc, 130), width=1)
-    td.text((px_b + 18 - bbb[0], py_b + 8 - bbb[1]), brand_txt, font=brand_font, fill=(240, 244, 248, 225))
-
-    final_rgba = Image.alpha_composite(canvas, txt_layer)
-    final_rgb = final_rgba.convert("RGB")
+    final_rgb = canvas.convert("RGB")
     final_rgb.save(cover_916_path, "PNG")
+
+    engine_used = "local-studio-v2"
+    # Optional 1-Click Nano Banana 3 Cinematic 9:16 AI Polish (uses our exact Studio Cover as layout blueprint + exact headshot as face lock!)
+    if ai_polish:
+        cfg = load_config()
+        keys = tlab._get_provider_keys(cfg)
+        gemini_key = keys.get("gemini") or ""
+        if gemini_key:
+            box_col_name = "vibrant neon green with pure black bold text" if (sent == "bull" or tk == "NVDA") else (
+                "vivid crimson red with pure white bold text" if sent == "bear" else "bright gold yellow with pure black bold text"
+            )
+            ai_prompt = (
+                "Create a museum-grade, ultra-high-CTR 9:16 vertical YouTube Shorts / Instagram Reels cover thumbnail "
+                "using Reference Image 1 (Spatial Blueprint) for exact composition and Reference Image 2 (Host Portrait) for 100% EXACT face identity.\n"
+                f"TOP BRAND HEADER: Crisp white minimalist company wordmark/logo for '{header_txt}' centered at the top.\n"
+                f"MASSIVE 2-ROW OPTION D TYPOGRAPHY (chunky condensed all-caps athletic grotesque, zero distortion):\n"
+                f"- Row 1: Giant full-width 3D brushed metallic silver-white '{row1}'.\n"
+                f"- Row 2: Giant full-width sharp upright box in {box_col_name} containing '{row2 or clean_stat}'.\n"
+                "LOWER HALF PORTRAIT: Place the exact man from Reference Image 2 front-facing in his dark navy blazer & black crewneck, "
+                "filling the lower 55% cleanly flush to the bottom edge. Keep his exact natural face likeness (no waxy AI repaint). "
+                "Add dramatic volumetric rim light on his hair & shoulders matching the deeply darkened cinematic f/1.4 bokeh background corridor behind him.\n"
+                "Keep all text cleanly centered in the upper-middle safe zone so both 9:16 and 4:5 Instagram crops look flawless. Zero extra clutter, zero tiny unreadable text."
+            )
+            refs: List[Tuple[str, Path]] = [("Spatial 9:16 Layout Blueprint", cover_916_path)]
+            if hs_path and hs_path.is_file():
+                refs.append(("Host Portrait — Preserve Exact Face Likeness", hs_path))
+            try:
+                img_bytes, model_used = _call_gemini_image_gen(ai_prompt, refs, gemini_key, aspect_ratio="9:16")
+                ai_im = Image.open(io.BytesIO(img_bytes)).convert("RGB")
+                # Fit cleanly to exact 1080x1920
+                aw, ah = ai_im.size
+                if (aw, ah) != (W, H):
+                    scale = max(W / float(aw), H / float(ah))
+                    nw, nh = int(round(aw * scale)), int(round(ah * scale))
+                    ai_im = ai_im.resize((nw, nh), Image.LANCZOS)
+                    ai_im = ai_im.crop(((nw - W) // 2, (nh - H) // 2, (nw - W) // 2 + W, (nh - H) // 2 + H))
+                final_rgb = ai_im
+                final_rgb.save(cover_916_path, "PNG")
+                engine_used = f"nano-banana-3 ({model_used})"
+            except Exception as e:
+                log.warning("Short cover Nano Banana 3 AI polish fallback to local studio v2: %s", str(e)[:160])
 
     ig45_str = ""
     if render_ig45_crop:
@@ -4746,7 +4866,6 @@ def render_short_cover_916(
         _draw_safe_zone_guide(final_rgb, cover_guide_path)
         guide_str = str(cover_guide_path)
 
-    # Deterministic IG 4:5 Safe-Zone Audit
     word_count = len(clean_hl.split())
     warnings: List[str] = []
     if word_count > 5:
@@ -4756,10 +4875,11 @@ def render_short_cover_916(
     if not hs_path:
         warnings.append("No Brand Kit headshot found — rendered typography-only cover.")
 
-    ig_45_safe = (min_y >= IG_45_TOP) and (max_y <= IG_45_BOTTOM) and (min_x >= 40) and (max_x <= W - 40)
+    ig_45_safe = (min_y >= IG_45_TOP) and (max_y <= IG_45_BOTTOM) and (min_x >= 24) and (max_x <= W - 24)
 
     return {
         "ok": True,
+        "engine": engine_used,
         "cover_916_path": str(cover_916_path),
         "cover_ig45_path": ig45_str,
         "cover_guide_path": guide_str,

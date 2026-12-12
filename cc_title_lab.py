@@ -2219,7 +2219,8 @@ def _heuristic_shorts_packaging(
             "titles": raw_titles,
             "description": (
                 f"{first_sent}\n\n"
-                f"Follow @FunOfInvesting for institutional-grade fundamental stock research.{lf_line}\n\n"
+                f"In this breakdown, we look at the real numbers behind {tk_label}{stat_frag} and what long-term investors should actually watch next.\n\n"
+                f"Subscribe to Fundamentals of Investing (@FunOfInvesting) for daily institutional-grade stock research.{lf_line}\n\n"
                 f"{yt_hash}"
             ),
             "pinned_comment": (
@@ -2288,7 +2289,7 @@ HISTORICAL SHORTS PLAYBOOK (from Tevis's 136-Short CSV audit):
 DELIVERABLES (return ONLY strict JSON matching schema):
 1. `youtube_shorts`:
    - `titles`: 3 punchy titles (24-56 chars each, NO emojis, NO Part 1/2/3, NO passive questions)
-   - `description`: 2-sentence hook + optional link + #Shorts + 2-3 topical hashtags
+   - `description`: Complete YouTube Shorts SEO description (3-4 crisp sentences summarizing the exact thesis & key numbers from the transcript + Subscribe to @FunOfInvesting CTA + optional full video link + #Shorts + 3-4 topical ticker/finance hashtags)
    - `pinned_comment`: Smart investor debate prompt driving replies
    - `tags`: 6-10 clean search tags
 2. `instagram_reels`:

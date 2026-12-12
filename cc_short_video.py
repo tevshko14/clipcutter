@@ -1181,6 +1181,76 @@ def _default_caption_y_for_layout(layout: str) -> int:
     return 1290      # Classic Shorts sweet spot (safely above YT/IG/TT bottom UI)
 
 
+def _render_channel_subscribe_badge_png(out_png: Path) -> Path:
+    """Render a sleek 460x118 branded Subscribe / @FunOfInvesting badge PNG covering the bottom-left OBS name-tag cutout region."""
+    from PIL import Image, ImageDraw, ImageFilter, ImageFont
+
+    W, H = 460, 118
+    pad = 12
+    im = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+
+    # Grounded drop shadow
+    sh = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    sd = ImageDraw.Draw(sh)
+    sd.rounded_rectangle([pad, pad + 4, W - pad, H - pad + 4], radius=24, fill=(0, 0, 0, 185))
+    sh = sh.filter(ImageFilter.GaussianBlur(radius=7))
+    im = Image.alpha_composite(im, sh)
+
+    # Dark obsidian glass pill body (100% opaque so zero OBS name-tag pixels can bleed through!)
+    pill = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    pd = ImageDraw.Draw(pill)
+    pd.rounded_rectangle(
+        [pad, pad, W - pad, H - pad],
+        radius=22,
+        fill=(9, 13, 24, 250),
+        outline=(255, 255, 255, 44),
+        width=2,
+    )
+
+    # Crisp YouTube Red Play Icon on left
+    ix0, iy0 = pad + 20, pad + 21
+    iw, ih = 74, 52
+    pd.rounded_rectangle([ix0, iy0, ix0 + iw, iy0 + ih], radius=14, fill=(230, 32, 32, 255))
+    # Sharp white centered play triangle
+    tri = [
+        (ix0 + 29, iy0 + 13),
+        (ix0 + 29, iy0 + ih - 13),
+        (ix0 + 53, iy0 + ih // 2),
+    ]
+    pd.polygon(tri, fill=(255, 255, 255, 255))
+
+    # Load Option D Barlow Condensed Black for SUBSCRIBE + clean sans for @FunOfInvesting
+    barlow = Path(__file__).resolve().parent / "frontend" / "src" / "assets" / "fonts" / "BarlowCondensed-Black.ttf"
+    font_sub = None
+    for fp in (str(barlow), "/System/Library/Fonts/Supplemental/Impact.ttf", "/System/Library/Fonts/Supplemental/Arial Bold.ttf"):
+        if os.path.isfile(fp):
+            try:
+                font_sub = ImageFont.truetype(fp, 44)
+                break
+            except Exception:
+                continue
+    font_sub = font_sub or ImageFont.load_default()
+
+    font_handle = None
+    for fp in ("/System/Library/Fonts/Supplemental/Arial Bold.ttf", "/System/Library/Fonts/Helvetica.ttc"):
+        if os.path.isfile(fp):
+            try:
+                font_handle = ImageFont.truetype(fp, 22)
+                break
+            except Exception:
+                continue
+    font_handle = font_handle or ImageFont.load_default()
+
+    tx = ix0 + iw + 20
+    pd.text((tx, pad + 12), "SUBSCRIBE", font=font_sub, fill=(255, 255, 255, 255))
+    pd.text((tx + 1, pad + 60), "@FunOfInvesting", font=font_handle, fill=(243, 204, 126, 240))
+
+    im = Image.alpha_composite(im, pill)
+    out_png.parent.mkdir(parents=True, exist_ok=True)
+    im.save(out_png, "PNG")
+    return out_png
+
+
 def compose_vertical_short(
     short_spec: Dict[str, Any],
     out_mp4: str | Path,
@@ -1561,6 +1631,18 @@ def compose_vertical_short(
             f_parts.append(
                 f"{v_chain}[{next_in}:v]overlay=0:0:enable='between(t,0,{banner_dur:.3f})':eof_action=pass{out_lbl}"
             )
+            v_chain = out_lbl
+            next_in += 1
+
+        # Overlay branded Subscribe / @FunOfInvesting badge over bottom-left OBS name-tag cutout blob (defaults ON for presenter_cutout & split_media_top)
+        default_sub_badge = layout in ("presenter_cutout", "split_media_top")
+        show_sub_badge = bool(short_spec.get("show_subscribe_badge", default_sub_badge))
+        if show_sub_badge:
+            badge_png = _render_channel_subscribe_badge_png(wdir / "subscribe_badge_overlay.png")
+            inputs += ["-i", str(badge_png)]
+            out_lbl = f"[vsub{next_in}]"
+            # Covers x=18..478, y=1758..1876 -> completely obscures bottom-left OBS name-tag artifact (x=30..405, y=1775..1868)
+            f_parts.append(f"{v_chain}[{next_in}:v]overlay=18:1758{out_lbl}")
             v_chain = out_lbl
             next_in += 1
 

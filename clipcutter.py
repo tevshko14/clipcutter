@@ -9090,7 +9090,8 @@ def api_shorts_cover(short_id):
             palette_id=str(data.get("palette_id") or ""),
             headshot_id=str(data.get("headshot_id") or ""),
             headshot_path=str(data.get("headshot_path") or ""),
-            include_sparkline=bool(data.get("include_sparkline", True)),
+            include_sparkline=bool(data.get("include_sparkline", False)),
+            ai_polish=bool(data.get("ai_polish", False)),
         )
         return jsonify(res)
     except FileNotFoundError as e:

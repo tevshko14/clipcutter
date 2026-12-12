@@ -2024,9 +2024,10 @@ def render_short_cover(
     palette_id: str = "",
     headshot_id: str = "",
     headshot_path: str = "",
-    include_sparkline: bool = True,
+    include_sparkline: bool = False,
+    ai_polish: bool = False,
 ) -> Dict[str, Any]:
-    """Render a 1080x1920 Vertical Cover (+ IG 4:5 center crop + Safe-Zone Guide) for a Short job."""
+    """Render a 1080x1920 Vertical Cover (+ IG 4:5 center crop + Safe-Zone Guide, with optional Nano Banana 3 AI Polish) for a Short job."""
     import cc_thumbnail_studio as tstudio
 
     job = get_short_job(short_id)
@@ -2058,6 +2059,7 @@ def render_short_cover(
         headshot_id=headshot_id,
         headshot_path=headshot_path,
         include_sparkline=include_sparkline,
+        ai_polish=ai_polish,
         out_dir=out_dir,
         stem=f"{slug}_{short_id[-4:]}",
         render_guide=True,
