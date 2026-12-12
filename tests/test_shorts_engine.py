@@ -148,6 +148,7 @@ class TestShortsPipelineM2(unittest.TestCase):
         cc_shorts.SHORTS_OUT_DIR = cls.tmp_root / "shorts_out"
         cc_shorts.SHORTS_CACHE_DIR = cls.tmp_root / "shorts_cache"
         cc_db.init_db()
+        cls.app.config["TESTING"] = True
         cls.client = cls.app.test_client()
 
     @classmethod
@@ -364,11 +365,12 @@ class TestShortsPipelineM2(unittest.TestCase):
         self.assertEqual(r_upd.get_json()["job"]["layout"], "split_media_top")
         self.assertEqual(r_upd.get_json()["job"]["posted_yt"], 1)
 
-        # 4. POST /api/shorts/jobs/<id>/export-fcpxml
+        # 4. POST /api/shorts/jobs/<id>/export-fcpxml (must NEVER launch DaVinci Resolve!)
         r_xml = self.client.post(f"/api/shorts/jobs/{short_id}/export-fcpxml")
         self.assertEqual(r_xml.status_code, 200)
         xml_res = r_xml.get_json()
         self.assertTrue(xml_res["ok"])
+        self.assertFalse((xml_res.get("resolve") or {}).get("opened", False))
         self.assertTrue(Path(xml_res["fcpxml_path"]).is_file())
         self.assertTrue(Path(xml_res["srt_path"]).is_file())
 
@@ -429,6 +431,7 @@ class TestShortsPackagingAndCoverM3(unittest.TestCase):
         cc_thumbnail_studio.SHORT_COVERS_DIR = cls.tmp_root / "short_covers"
         cc_thumbnail_studio.SHORT_COVERS_DIR.mkdir(parents=True, exist_ok=True)
         cc_db.init_db()
+        cls.app.config["TESTING"] = True
         cls.client = cls.app.test_client()
 
     @classmethod

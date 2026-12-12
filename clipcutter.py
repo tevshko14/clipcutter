@@ -4782,7 +4782,7 @@ def _open_in_davinci_resolve(fcpxml_path: str, srt_path: str = "", reveal_finder
     and reveals the exported .fcpxml in Finder so Cmd+Shift+I / drag-import takes 2 seconds.
     """
     res = {"opened": False, "auto_imported": False, "timeline_name": "", "message": ""}
-    if sys.platform != "darwin":
+    if sys.platform != "darwin" or app.config.get("TESTING"):
         return res
 
     app_path = Path("/Applications/DaVinci Resolve/DaVinci Resolve.app")
@@ -8995,20 +8995,29 @@ def api_shorts_render(short_id):
 
 @app.route("/api/shorts/jobs/<short_id>/export-fcpxml", methods=["POST"])
 def api_shorts_export_fcpxml(short_id):
-    """Generate or refresh non-destructive 1080x1920 DaVinci Resolve FCPXML + synced mobile SRT,
-    then reveal in Finder & hand off to DaVinci Resolve."""
+    """Generate or refresh non-destructive 1080x1920 FCPXML + synced mobile SRT & optionally reveal in Finder.
+    NEVER auto-launches DaVinci Resolve for Shorts."""
     data = request.get_json(silent=True) or {}
-    open_resolve = bool(data.get("open_resolve", True))
+    reveal_finder = bool(data.get("reveal_finder", True))
     try:
         res = shorts_eng.export_short_job_fcpxml(short_id)
-        resolve_info = {"opened": False, "auto_imported": False, "message": ""}
-        if open_resolve and not app.config.get("TESTING") and res.get("fcpxml_path"):
-            resolve_info = _open_in_davinci_resolve(
-                res["fcpxml_path"],
-                res.get("srt_path") or "",
-                reveal_finder=True,
-            )
-        res["resolve"] = resolve_info
+        revealed = False
+        if reveal_finder and sys.platform == "darwin" and not app.config.get("TESTING") and res.get("fcpxml_path"):
+            try:
+                subprocess.Popen(["open", "-R", str(res["fcpxml_path"])], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                revealed = True
+            except Exception:
+                pass
+        res["resolve"] = {
+            "opened": False,
+            "auto_imported": False,
+            "revealed": revealed,
+            "message": (
+                "Exported 9:16 .fcpxml + .srt and revealed in Finder."
+                if revealed
+                else "Exported 9:16 .fcpxml + .srt."
+            ),
+        }
         return jsonify(res)
     except FileNotFoundError as e:
         return jsonify({"error": str(e)}), 404

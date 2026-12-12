@@ -800,12 +800,12 @@ export function ShortsStudioView({
     if (!selectedJob) return
     setExportingXml(true)
     try {
-      const res = await api('POST', `/api/shorts/jobs/${selectedJob.id}/export-fcpxml`, { open_resolve: true })
+      const res = await api('POST', `/api/shorts/jobs/${selectedJob.id}/export-fcpxml`, { reveal_finder: true })
       if (res.error) {
         toast.error(res.error)
         return
       }
-      const msg = res?.resolve?.message || 'Exported 9:16 .fcpxml + .srt & revealed in Finder for DaVinci Resolve!'
+      const msg = res?.resolve?.message || 'Exported 9:16 .fcpxml + .srt and revealed in Finder.'
       toast.success(msg)
       if (res.job) setJobs((prev) => prev.map((j) => (j.id === selectedJob.id ? res.job : j)))
     } finally {
