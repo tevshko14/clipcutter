@@ -25,6 +25,7 @@ import { toast } from 'sonner'
 import { api, apiUpload } from '@/lib/api'
 import { cn } from '@/lib/utils'
 import { Button, Input, SegmentedControl, Tag } from '@/components/ui/primitives'
+import { ThumbnailLiveCanvas, DEFAULT_LAYOUT_RECTS, defaultRectsForFacePos } from '@/components/ThumbnailLiveCanvas'
 
 const STUDIO_TABS = [
   { value: 'studio', label: '1. Thumbnail Director' },
@@ -275,7 +276,9 @@ export function ThumbnailStudioView({
   const [uploadingFocal, setUploadingFocal] = useState(false)
   const [showSlidePicker, setShowSlidePicker] = useState(false)
 
-  // Stage, Dual-Model Comparison & Surgical Iteration state
+  // Stage, Live Interactive Blueprint, Dual-Model Comparison & Surgical Iteration state
+  const [stageView, setStageView] = useState('live') // 'live' | 'render'
+  const [layoutRects, setLayoutRects] = useState(DEFAULT_LAYOUT_RECTS)
   const [activeGenId, setActiveGenId] = useState('')
   const [dualCompareIds, setDualCompareIds] = useState([])
   const [previewMode, setPreviewMode] = useState('full') // 'full' | 'mobile'
@@ -295,6 +298,7 @@ export function ThumbnailStudioView({
   const [confirmDeleteHsId, setConfirmDeleteHsId] = useState('')
   const [syncingYt, setSyncingYt] = useState(false)
 
+  const liveCanvasRef = useRef(null)
   const focalFileInputRef = useRef(null)
   const importGenInputRef = useRef(null)
   const hsUploadInputRef = useRef(null)
@@ -348,9 +352,14 @@ export function ThumbnailStudioView({
 
         const projGens = pid ? (d.generations || []).filter((g) => g.project_id === pid) : (d.generations || [])
         if (projGens.length) {
-          setActiveGenId((cur) => (cur && projGens.some((g) => g.id === cur) ? cur : projGens[0].id))
+          const firstDone = projGens.find((g) => g.status === 'done') || projGens[0]
+          setActiveGenId((cur) => (cur && projGens.some((g) => g.id === cur) ? cur : firstDone.id))
+          if (!quiet) {
+            setStageView(projGens.some((g) => g.status === 'done') ? 'render' : 'live')
+          }
         } else {
           setActiveGenId('')
+          if (!quiet) setStageView('live')
         }
       }
     } catch (e) {
@@ -506,16 +515,19 @@ export function ThumbnailStudioView({
       },
     }
     setComp(next)
+    setLayoutRects(defaultRectsForFacePos(next.headshot.position || 'right'))
     if (c._gen?.id && c._gen?.status === 'done') {
       setActiveGenId(c._gen.id)
       setDualCompareIds([])
+      setStageView('render')
       toast.success(`Loaded "${c.concept_title}"`)
       return next
     }
     if (renderNow) {
       handleRender({ mode: 'dual', parentGen: null, compOverride: next })
     } else {
-      toast.success(`Loaded "${c.concept_title}" into the 5 Building Blocks`)
+      setStageView('live')
+      toast.success(`Loaded "${c.concept_title}" onto Live Canvas — drag/resize or click Polish!`)
     }
     return next
   }
@@ -524,6 +536,7 @@ export function ThumbnailStudioView({
     if (!g) return
     setActiveGenId(g.id)
     setDualCompareIds([])
+    setStageView(g.status === 'done' ? 'render' : 'live')
     if (g.components && Object.keys(g.components).length > 0) {
       setComp((prev) => ({
         background: { ...prev.background, ...(g.components.background || {}) },
@@ -607,7 +620,7 @@ export function ThumbnailStudioView({
     }
   }
 
-  function buildRenderPayload({ parentGen = null, engine = 'gemini', customNote = '', compOverride = null } = {}) {
+  function buildRenderPayload({ parentGen = null, engine = 'gemini', customNote = '', compOverride = null, roughCompB64 = '' } = {}) {
     const activeComp = compOverride || comp
     const isRef = Boolean(parentGen)
     const autoDiff = isRef ? buildComponentDiffSummary(parentGen?.components, activeComp) : ''
@@ -616,7 +629,7 @@ export function ThumbnailStudioView({
     return {
       project_id: selectedProjectId,
       parent_id: parentGen?.id || '',
-      source_mode: isRef ? `refine_${engine}` : `director_${engine}`,
+      source_mode: isRef ? `refine_${engine}` : (roughCompB64 ? `blueprint_${engine}` : `director_${engine}`),
       engine,
       openai_tier: openaiTier,
       face_mode: activeComp.headshot.position === 'none' ? 'no_face' : faceMode,
@@ -631,6 +644,7 @@ export function ThumbnailStudioView({
       foreground_path: activeComp.focal_point.source_image_path || '',
       logo_path: hideBrand ? '' : (videoCtx?.logo_path || ''),
       style_anchor_id: styleAnchorId,
+      rough_comp_b64: roughCompB64 || '',
       components: activeComp,
       title_brief: titleBrief || {
         locked_title: titleDraft.trim(),
@@ -640,7 +654,7 @@ export function ThumbnailStudioView({
     }
   }
 
-  async function handleRender({ mode = 'dual', parentGen = null, customNote = '', compOverride = null } = {}) {
+  async function handleRender({ mode = 'dual', parentGen = null, customNote = '', compOverride = null, includeBlueprint = false } = {}) {
     const hasTitle = Boolean((titleBrief?.locked_title || titleDraft || '').trim())
     if (!hasTitle) {
       toast.error('Lock your Title first before rendering')
@@ -648,10 +662,18 @@ export function ThumbnailStudioView({
     }
     setRendering(true)
     try {
+      let roughCompB64 = ''
+      if ((includeBlueprint || stageView === 'live') && !compOverride && liveCanvasRef.current?.capturePngDataUrl) {
+        try {
+          roughCompB64 = await liveCanvasRef.current.capturePngDataUrl()
+        } catch {
+          roughCompB64 = ''
+        }
+      }
       if (mode === 'dual') {
         const targetEngines = engines.openai_image_ready ? ['gemini', 'openai'] : ['gemini']
         const d = await api('POST', '/api/thumb-studio/render-dual', {
-          ...buildRenderPayload({ parentGen, engine: 'dual', customNote, compOverride }),
+          ...buildRenderPayload({ parentGen, engine: 'dual', customNote, compOverride, roughCompB64 }),
           engines: targetEngines,
         })
         if (d?.error) {
@@ -662,17 +684,20 @@ export function ThumbnailStudioView({
         if (created.length) {
           setGenerations((prev) => [...created, ...prev])
           setActiveGenId(created[0].id)
+          setStageView('render')
           if (created.length >= 2) setDualCompareIds(created.map((g) => g.id))
           else setDualCompareIds([])
           if (parentGen) setTweakNote('')
           toast.success(
-            created.length >= 2
-              ? 'Racing Nano Banana 3 vs. GPT Image 2.6 side-by-side…'
-              : 'Rendering with Gemini Nano Banana 3…'
+            roughCompB64
+              ? 'Polishing your Live Canvas layout with Nano Banana 3…'
+              : (created.length >= 2
+                ? 'Racing Nano Banana 3 vs. GPT Image 2.6 side-by-side…'
+                : 'Rendering with Gemini Nano Banana 3…')
           )
         }
       } else {
-        const d = await api('POST', '/api/thumb-studio/render', buildRenderPayload({ parentGen, engine: mode, customNote, compOverride }))
+        const d = await api('POST', '/api/thumb-studio/render', buildRenderPayload({ parentGen, engine: mode, customNote, compOverride, roughCompB64 }))
         if (d?.error) {
           toast.error(d.error)
           return
@@ -680,11 +705,14 @@ export function ThumbnailStudioView({
         setGenerations((prev) => [d, ...prev])
         setActiveGenId(d.id)
         setDualCompareIds([])
+        setStageView('render')
         if (parentGen) setTweakNote('')
         toast.success(
           parentGen
             ? `Running surgical v${d.version} refinement via ${mode === 'openai' ? 'GPT Image 2.6' : 'Nano Banana 3'}…`
-            : `Rendering via ${mode === 'openai' ? 'GPT Image 2.6' : 'Nano Banana 3'}…`
+            : (roughCompB64
+              ? `Polishing your Live Canvas layout via ${mode === 'openai' ? 'GPT Image 2.6' : 'Nano Banana 3'}…`
+              : `Rendering via ${mode === 'openai' ? 'GPT Image 2.6' : 'Nano Banana 3'}…`)
         )
       }
     } finally {
@@ -695,7 +723,15 @@ export function ThumbnailStudioView({
   async function handleStageChatGPTBridge() {
     setStagingBridge(true)
     try {
-      const payload = buildRenderPayload({ parentGen: activeGen, engine: 'openai', customNote: tweakNote })
+      let roughCompB64 = ''
+      if (stageView === 'live' && liveCanvasRef.current?.capturePngDataUrl) {
+        try {
+          roughCompB64 = await liveCanvasRef.current.capturePngDataUrl()
+        } catch {
+          roughCompB64 = ''
+        }
+      }
+      const payload = buildRenderPayload({ parentGen: stageView === 'render' ? activeGen : null, engine: 'openai', customNote: tweakNote, roughCompB64 })
       const d = await api('POST', '/api/thumb-studio/chatgpt-bridge', {
         ...payload,
         ticker: tickerDraft || videoCtx?.ticker || '',
@@ -1086,12 +1122,12 @@ export function ThumbnailStudioView({
                 return (
                   <div
                     key={cid}
-                    onClick={() => c && !rendering && applyConceptToComponents(c, { renderNow: true })}
+                    onClick={() => c && applyConceptToComponents(c, { renderNow: false })}
                     className={cn(
                       'text-left rounded-[10px] border p-3 transition-all space-y-2 flex flex-col justify-between',
                       c ? 'cursor-pointer' : 'opacity-70',
                       selected
-                        ? 'border-rose-400 bg-rose-500/[0.08] ring-1 ring-rose-400/40'
+                        ? 'border-emerald-400 bg-emerald-500/[0.08] ring-1 ring-emerald-400/40'
                         : 'border-[var(--border)] bg-[var(--surface)] hover:border-[var(--ink-muted)]'
                     )}
                   >
@@ -1129,6 +1165,16 @@ export function ThumbnailStudioView({
                     {c && (
                       <div className="flex items-center justify-between gap-1.5 pt-1.5 border-t border-[var(--border)]/60">
                         <Button
+                          variant="secondary"
+                          size="xs"
+                          onClick={(e) => {
+                            e.stopPropagation()
+                            applyConceptToComponents(c, { renderNow: false })
+                          }}
+                        >
+                          Preview on Canvas
+                        </Button>
+                        <Button
                           variant="primary"
                           size="xs"
                           disabled={rendering}
@@ -1138,17 +1184,7 @@ export function ThumbnailStudioView({
                           }}
                         >
                           <Sparkles className="h-3 w-3" />
-                          {c._gen?.status === 'done' ? 'View Render' : 'Render Concept →'}
-                        </Button>
-                        <Button
-                          variant="ghost"
-                          size="xs"
-                          onClick={(e) => {
-                            e.stopPropagation()
-                            applyConceptToComponents(c, { renderNow: false })
-                          }}
-                        >
-                          Load Only
+                          {c._gen?.status === 'done' ? 'View Render' : 'Polish Now →'}
                         </Button>
                       </div>
                     )}
@@ -1288,7 +1324,10 @@ export function ThumbnailStudioView({
                   })}
                   <button
                     type="button"
-                    onClick={() => setComp((prev) => ({ ...prev, headshot: { ...prev.headshot, position: 'none' } }))}
+                    onClick={() => {
+                      setComp((prev) => ({ ...prev, headshot: { ...prev.headshot, position: 'none' } }))
+                      setLayoutRects(defaultRectsForFacePos('none'))
+                    }}
                     className={cn(
                       'h-14 px-2.5 rounded-[8px] border text-[10.5px] font-medium shrink-0 transition-all',
                       comp.headshot.position === 'none'
@@ -1319,7 +1358,10 @@ export function ThumbnailStudioView({
                         <button
                           key={pos}
                           type="button"
-                          onClick={() => setComp((prev) => ({ ...prev, headshot: { ...prev.headshot, position: pos } }))}
+                          onClick={() => {
+                            setComp((prev) => ({ ...prev, headshot: { ...prev.headshot, position: pos } }))
+                            setLayoutRects(defaultRectsForFacePos(pos))
+                          }}
                           className={cn(
                             'h-8 rounded-[7px] border text-[11px] capitalize font-medium',
                             comp.headshot.position === pos
@@ -1653,19 +1695,34 @@ export function ThumbnailStudioView({
               </div>
             </div>
 
-            {/* RIGHT COLUMN (7 cols): DUAL-MODEL STAGE + SURGICAL CROSS-MODEL ITERATION + FILMSTRIP */}
-            <div className="lg:col-span-7 space-y-3">
+            {/* RIGHT COLUMN (7 cols, STICKY): LIVE INTERACTIVE CANVAS + AI POLISHED STAGE + FILMSTRIP */}
+            <div className="lg:col-span-7 lg:sticky lg:top-4 lg:self-start space-y-3">
               {/* ACTIVE PREVIEW STAGE */}
               <div className="rounded-[12px] border border-[var(--border)] bg-[var(--surface)] p-4 space-y-3">
                 <div className="flex items-center justify-between gap-2 flex-wrap">
-                  <div className="flex items-center gap-2">
-                    <span className="text-[12.5px] font-semibold text-[var(--ink)]">
-                      {dualPair.length >= 2
-                        ? 'Head-to-Head Starting Points'
-                        : activeGen
-                          ? `v${activeGen.version || 1} · ${engineLabel(activeGen)}`
-                          : 'Preview Stage'}
-                    </span>
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <div className="inline-flex rounded-[7px] border border-[var(--border)] bg-[var(--bg)] p-0.5">
+                      <button
+                        type="button"
+                        onClick={() => setStageView('live')}
+                        className={cn(
+                          'px-2.5 py-0.5 rounded-[5px] text-[11px] font-medium transition-colors',
+                          stageView === 'live' ? 'bg-emerald-500/20 text-emerald-300' : 'text-[var(--ink-muted)] hover:text-[var(--ink)]'
+                        )}
+                      >
+                        Live Canvas
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setStageView('render')}
+                        className={cn(
+                          'px-2.5 py-0.5 rounded-[5px] text-[11px] font-medium transition-colors',
+                          stageView === 'render' ? 'bg-rose-500/20 text-rose-300' : 'text-[var(--ink-muted)] hover:text-[var(--ink)]'
+                        )}
+                      >
+                        {activeGen ? `AI Render v${activeGen.version || 1}` : 'AI Render'}
+                      </button>
+                    </div>
                     {activeGen?.status === 'rendering' && (
                       <span className="inline-flex items-center gap-1 text-[11px] text-amber-300">
                         <Loader2 className="h-3 w-3 animate-spin" /> Rendering…
@@ -1674,15 +1731,15 @@ export function ThumbnailStudioView({
                   </div>
                   <div className="flex items-center gap-1.5 flex-wrap">
                     <Button
-                      variant={activeGen?.status === 'done' ? 'secondary' : 'primary'}
+                      variant="primary"
                       size="xs"
                       disabled={rendering}
-                      onClick={() => handleRender({ mode: 'dual', parentGen: null })}
+                      onClick={() => handleRender({ mode: 'dual', parentGen: null, includeBlueprint: stageView === 'live' })}
                     >
                       {rendering ? <Loader2 className="h-3 w-3 animate-spin" /> : <Sparkles className="h-3 w-3" />}
-                      {activeGen?.status === 'done'
-                        ? 'New Fresh Render'
-                        : (engines.openai_image_ready ? 'Render Both' : 'Render Now')}
+                      {stageView === 'live'
+                        ? (engines.openai_image_ready ? 'Polish Layout (Both)' : 'Polish This Layout →')
+                        : 'New Fresh Render'}
                     </Button>
                     <div className="inline-flex rounded-[7px] border border-[var(--border)] bg-[var(--bg)] p-0.5">
                       <button
@@ -1697,14 +1754,14 @@ export function ThumbnailStudioView({
                         onClick={() => setPreviewMode('mobile')}
                         className={cn('px-2 py-0.5 rounded-[5px] text-[11px]', previewMode === 'mobile' ? 'bg-[var(--surface)] text-[var(--ink)] font-medium' : 'text-[var(--ink-muted)]')}
                       >
-                        168px Mobile Feed
+                        168px Mobile
                       </button>
                     </div>
                     <input ref={importGenInputRef} type="file" accept="image/*" className="hidden" onChange={handleImportExternalGen} />
                     <Button variant="ghost" size="xs" disabled={importingExternal} onClick={() => importGenInputRef.current?.click()}>
                       <Upload className="h-3 w-3" /> Import PNG
                     </Button>
-                    {activeGen?.status === 'done' && (
+                    {stageView === 'render' && activeGen?.status === 'done' && (
                       <>
                         <Button variant="ghost" size="xs" onClick={() => handleToggleStar(activeGen)}>
                           <Star className={cn('h-3.5 w-3.5', activeGen.starred ? 'fill-amber-400 text-amber-400' : '')} />
@@ -1732,8 +1789,20 @@ export function ThumbnailStudioView({
                   </div>
                 </div>
 
-                {/* DUAL SIDE-BY-SIDE VIEW OR SINGLE LARGE PREVIEW */}
-                {dualPair.length >= 2 ? (
+                {/* LIVE INTERACTIVE 5-COMPONENT BLUEPRINT OR AI POLISHED RENDER */}
+                {stageView === 'live' ? (
+                  <ThumbnailLiveCanvas
+                    ref={liveCanvasRef}
+                    comp={comp}
+                    palette={palettes.find((p) => p.id === comp.background.palette_id) || palettes[0]}
+                    headshotAsset={headshots.find((h) => h.id === comp.headshot.headshot_id) || headshots[0]}
+                    ticker={tickerDraft || videoCtx?.ticker || ''}
+                    rects={layoutRects}
+                    onRectsChange={setLayoutRects}
+                    previewMode={previewMode}
+                    onResetLayout={() => setLayoutRects(defaultRectsForFacePos(comp.headshot.position || 'right'))}
+                  />
+                ) : dualPair.length >= 2 ? (
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     {dualPair.map((g) => (
                       <div key={g.id} className="rounded-[10px] border border-[var(--border)] bg-[var(--bg)] p-2 space-y-2">
@@ -1842,6 +1911,15 @@ export function ThumbnailStudioView({
                     </div>
                   </div>
                   <div className="flex items-center gap-1.5 shrink-0">
+                    {stageView === 'render' && (
+                      <Button
+                        variant="secondary"
+                        size="xs"
+                        onClick={() => setStageView('live')}
+                      >
+                        Preview Live Canvas
+                      </Button>
+                    )}
                     <Button
                       variant="ghost"
                       size="xs"
@@ -1853,7 +1931,7 @@ export function ThumbnailStudioView({
                       variant="primary"
                       size="xs"
                       disabled={rendering}
-                      onClick={() => handleRender({ mode: 'gemini', parentGen: activeGen, customNote: tweakNote })}
+                      onClick={() => handleRender({ mode: 'gemini', parentGen: activeGen, customNote: tweakNote, includeBlueprint: stageView === 'live' })}
                     >
                       {rendering ? <Loader2 className="h-3 w-3 animate-spin" /> : <Sparkles className="h-3 w-3" />}
                       Apply Changes to v{activeGen.version || 1} →

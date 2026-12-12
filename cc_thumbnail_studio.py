@@ -3044,7 +3044,8 @@ HARD RULES:
         acc_block = "5. ACCESSORIES (LOCKED CLEAN): NONE (clean, uncluttered composition — STRICTLY ZERO arrows, ZERO circles, ZERO emojis)."
 
     rough_rule = (
-        "LAYOUT REFERENCE: Follow the spatial placement of the Rough Composition reference image and elevate it into an ultra-crisp pro YouTube thumbnail.\n"
+        "LAYOUT BLUEPRINT (STRICT SPATIAL MATCH): Follow the EXACT positions, proportions, sizing, and relative placement of every element in the attached 'Rough Composition Layout' image "
+        "(headshot size/side, focal object placement/size, headline placement/box style, and exact circle/arrow locations) — elevate every element into photorealistic studio-lit YouTube polish while honoring this exact layout!\n"
         if has_rough_comp
         else ""
     )
