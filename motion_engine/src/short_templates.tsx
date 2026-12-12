@@ -4,6 +4,9 @@ import { useMotionTheme, withAlpha } from './theme';
 
 const toF = (sec: number, fps: number) => Math.max(0, Math.round(sec * fps));
 
+/* ── Context: Omit full-frame navy backdrop when rendering transparent floating cards ── */
+export const ShortTransparentContext = React.createContext<boolean>(false);
+
 /* ── Vertical Royal Navy & Brushed Gold Backdrop (Adapts to 1080x1920 & 1080x1100 Split) ── */
 export const VerticalBackdrop: React.FC<{
   glowX?: number;
@@ -11,9 +14,11 @@ export const VerticalBackdrop: React.FC<{
   glowColor?: string;
   glowIntensity?: number;
 }> = ({ glowX = 50, glowY = 22, glowColor, glowIntensity = 0.32 }) => {
+  const isTransparent = React.useContext(ShortTransparentContext);
   const frame = useCurrentFrame();
   const { width, height } = useVideoConfig();
   const BRAND = useMotionTheme();
+  if (isTransparent) return null;
   const accent = glowColor || BRAND.gold;
   const driftX = Math.sin(frame / 36) * 4;
   const driftY = Math.cos(frame / 44) * 3;

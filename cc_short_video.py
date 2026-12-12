@@ -1388,7 +1388,7 @@ def compose_vertical_short(
             b_dur = max(1.0, float(b.get("end", total_dur)) - float(b.get("start", 0.0)))
             if b_kind == "motion":
                 b_props = dict(b.get("props") or {})
-                if layout == "presenter_cutout":
+                if layout in ("presenter_cutout", "floating_card"):
                     b_props.setdefault("presenterSafe", True)
                 remotion_jobs.append({
                     "id": b["id"],
@@ -2268,8 +2268,10 @@ def render_short_layout_previews(
                     "canvas_height": 1080,
                     "props": dict(b_props),
                 })
-            # 3) Transparent 9:16 floating card still (floating_card)
+            # 3) Transparent 9:16 floating card still (floating_card — top-third presenterSafe card over live camera!)
             if "floating_card" in target_layouts:
+                p_float = dict(b_props)
+                p_float.setdefault("presenterSafe", True)
                 still_jobs.append({
                     "id": f"m{idx}_float",
                     "template": tpl,
@@ -2278,7 +2280,7 @@ def render_short_layout_previews(
                     "transparent": True,
                     "canvas_width": SHORT_W,
                     "canvas_height": SHORT_H,
-                    "props": dict(b_props),
+                    "props": p_float,
                 })
         if hook_banner_text:
             still_jobs.append({

@@ -10,6 +10,7 @@ import {
   ShortQuoteCardTemplate,
   ShortStatPunchTemplate,
   ShortStockTraceTemplate,
+  ShortTransparentContext,
   ShortVideoFrameTemplate,
 } from './short_templates';
 
@@ -72,17 +73,19 @@ export const DynamicShortClip: React.FC<ShortClipInputProps> = ({
 
   return (
     <MotionThemeProvider style={style}>
-      <div
-        style={{
-          position: 'relative',
-          width,
-          height,
-          background: isOverlay ? 'transparent' : resolvedTheme.bgNavy,
-          overflow: 'hidden',
-        }}
-      >
-        {isOverlay ? body : <SceneTransition transparent={false}>{body}</SceneTransition>}
-      </div>
+      <ShortTransparentContext.Provider value={isOverlay}>
+        <div
+          style={{
+            position: 'relative',
+            width,
+            height,
+            background: isOverlay ? 'transparent' : resolvedTheme.bgNavy,
+            overflow: 'hidden',
+          }}
+        >
+          {isOverlay ? body : <SceneTransition transparent={false}>{body}</SceneTransition>}
+        </div>
+      </ShortTransparentContext.Provider>
     </MotionThemeProvider>
   );
 };
