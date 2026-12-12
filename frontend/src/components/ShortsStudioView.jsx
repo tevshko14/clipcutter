@@ -9,12 +9,14 @@ import {
   Clock,
   Copy,
   Download,
+  Eye,
   Film,
   FolderOpen,
   Image as ImageIcon,
   Layers,
   Library,
   Loader2,
+  Maximize2,
   Mic,
   Play,
   Plus,
@@ -28,6 +30,7 @@ import {
   Upload,
   Video,
   Wand2,
+  X,
 } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { api, pollBgTask } from '@/lib/api'
@@ -150,6 +153,10 @@ export function ShortsStudioView({
   const [ytDescDraft, setYtDescDraft] = useState('')
   const [lifecycleFilter, setLifecycleFilter] = useState('active') // 'active' | 'scheduled' | 'posted' | 'archived'
   const [dirtyMap, setDirtyMap] = useState({})
+  const [layoutPreviews, setLayoutPreviews] = useState(null) // { cached, elapsed_sec, layouts, moments, previews: { [layout]: [...] } }
+  const [previewMomentIdx, setPreviewMomentIdx] = useState(0)
+  const [includeDualHostPreview, setIncludeDualHostPreview] = useState(false)
+  const [zoomPreview, setZoomPreview] = useState(null) // { layout, name, url, momentLabel }
 
   const pollRef = useRef(null)
   const saveTimerRef = useRef(null)
@@ -250,6 +257,17 @@ export function ShortsStudioView({
     setCustomTitleInput(pkg.youtube_shorts?.best_title || selectedJob.title || '')
     setYtDescDraft(pkg.youtube_shorts?.description || '')
     setCustomTitleScore(null)
+    setLayoutPreviews(null)
+    setPreviewMomentIdx(0)
+    setZoomPreview(null)
+    let cancelled = false
+    api('GET', `/api/shorts/jobs/${selectedJob.id}/layout-previews`)
+      .then((res) => {
+        if (!cancelled && res?.ok && res?.cached && res?.previews && Object.keys(res.previews).length > 0) {
+          setLayoutPreviews(res)
+        }
+      })
+      .catch(() => {})
     if (selectedJob.output_mp4_path) {
       setPreviewMode('video')
     } else if (pkg.cover?.cover_916_path) {
@@ -257,7 +275,46 @@ export function ShortsStudioView({
     } else {
       setPreviewMode('video')
     }
+    return () => {
+      cancelled = true
+    }
   }, [selectedJob?.id]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  const generateLayoutPreviews = async (includeDualOverride = null) => {
+    if (!selectedJob) return
+    const key = `layout_prev:${selectedJob.id}`
+    const incDual = includeDualOverride !== null ? includeDualOverride : includeDualHostPreview
+    setBusyMap((m) => ({ ...m, [key]: 'Rendering 3 frames per layout…' }))
+    try {
+      const start = await api('POST', `/api/shorts/jobs/${selectedJob.id}/layout-previews`, {
+        include_dual_host: incDual,
+        use_remotion: true,
+        async: true,
+      })
+      const res = await pollBgTask(start, (st) => {
+        if (st.message) setBusyMap((m) => ({ ...m, [key]: `${st.message} (${Math.round(st.elapsed_sec || 0)}s)` }))
+      })
+      if (res?.error) {
+        toast.error(res.error)
+        return
+      }
+      if (res?.previews) {
+        setLayoutPreviews(res)
+        setPreviewMomentIdx(0)
+        toast.success(`Generated ${res.moments?.length || 3} preview frames across ${Object.keys(res.previews).length} layouts in ${res.elapsed_sec || '?'}s`, {
+          description: 'Click any layout card below to select it before rendering the full Short.',
+        })
+      }
+    } catch (err) {
+      toast.error(err?.message || 'Failed to render layout preview frames')
+    } finally {
+      setBusyMap((m) => {
+        const next = { ...m }
+        delete next[key]
+        return next
+      })
+    }
+  }
 
   const pollMineTask = useCallback(async (taskId, busyKey, label) => {
     const startTs = Date.now()
@@ -2337,33 +2394,226 @@ export function ShortsStudioView({
                           </div>
                         </div>
 
-                        {/* 5 Visual Layout Switcher */}
-                        <div>
-                          <label className="block text-[11px] font-medium text-[var(--ink-muted)] mb-1.5">
-                            Vertical Visual Template
-                          </label>
-                          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
-                            {LAYOUT_OPTIONS.map((opt) => {
+                        {/* 5 Visual Layout Switcher + Multi-Layout Still Frame Comparison */}
+                        <div className="space-y-2.5">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <label className="text-[11px] font-medium text-[var(--ink-muted)]">
+                              Vertical Visual Template
+                            </label>
+                            <div className="flex flex-wrap items-center gap-2">
+                              <label
+                                title="Include Dual-Host Stack variant (for 2-person split-screen livestreams)"
+                                className="flex items-center gap-1 text-[10.5px] text-[var(--ink-muted)] cursor-pointer select-none"
+                              >
+                                <input
+                                  type="checkbox"
+                                  checked={includeDualHostPreview}
+                                  onChange={(e) => setIncludeDualHostPreview(e.target.checked)}
+                                  className="h-3 w-3 accent-amber-400 cursor-pointer"
+                                />
+                                <span>+ Dual-Host</span>
+                              </label>
+                              <button
+                                type="button"
+                                disabled={!!busyMap[`layout_prev:${selectedJob.id}`]}
+                                onClick={() => generateLayoutPreviews()}
+                                title="Render 3 real preview frames (Hook, Mid, Closing) for each layout in ~4 seconds so you can compare them side-by-side before full video render"
+                                className="flex items-center gap-1.5 rounded-[7px] border border-amber-400/45 bg-amber-500/12 px-2.5 py-1 text-[11px] font-medium text-amber-300 hover:bg-amber-500/20 disabled:opacity-45 cursor-pointer"
+                              >
+                                {busyMap[`layout_prev:${selectedJob.id}`] ? (
+                                  <Loader2 className="h-3 w-3 animate-spin" />
+                                ) : (
+                                  <Eye className="h-3 w-3" />
+                                )}
+                                <span>
+                                  {busyMap[`layout_prev:${selectedJob.id}`] ||
+                                    (layoutPreviews?.previews ? 'Refresh Layout Previews' : 'Compare Layouts (3 Frames Each)')}
+                                </span>
+                              </button>
+                            </div>
+                          </div>
+
+                          {/* Lockstep Hook / Mid / Closing Frame Switcher when previews are ready */}
+                          {layoutPreviews?.previews && Object.keys(layoutPreviews.previews).length > 0 && (
+                            <div className="flex flex-wrap items-center justify-between gap-2 rounded-[8px] border border-[var(--border)] bg-[var(--surface-subtle)] px-2.5 py-1.5">
+                              <div className="flex items-center gap-1">
+                                <span className="text-[10.5px] text-[var(--ink-muted)] mr-1">Inspect moment:</span>
+                                {(layoutPreviews.moments || []).map((m, i) => (
+                                  <button
+                                    key={m.idx ?? i}
+                                    type="button"
+                                    onClick={() => setPreviewMomentIdx(i)}
+                                    className={cn(
+                                      'rounded-[6px] px-2 py-0.5 text-[11px] font-medium cursor-pointer transition-colors',
+                                      previewMomentIdx === i
+                                        ? 'bg-amber-500/20 text-amber-300 border border-amber-400/40'
+                                        : 'text-[var(--ink-secondary)] hover:text-[var(--ink)] hover:bg-[var(--surface-hover)] border border-transparent'
+                                    )}
+                                  >
+                                    {m.label} ({m.t_local}s)
+                                  </button>
+                                ))}
+                              </div>
+                              <span className="text-[10px] text-[var(--ink-muted)]">
+                                Click any variant to select · Click expand to zoom
+                              </span>
+                            </div>
+                          )}
+
+                          <div
+                            className={cn(
+                              'grid gap-2.5',
+                              layoutPreviews?.previews && Object.keys(layoutPreviews.previews).length > 0
+                                ? 'grid-cols-2 lg:grid-cols-4'
+                                : 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-3'
+                            )}
+                          >
+                            {LAYOUT_OPTIONS.filter((opt) => {
+                              if (!layoutPreviews?.previews || Object.keys(layoutPreviews.previews).length === 0) return true
+                              // When visual previews are shown, hide dual_host_stack unless it has a preview or is currently selected
+                              if (opt.id === 'dual_host_stack' && !layoutPreviews.previews[opt.id] && selectedJob.layout !== opt.id) {
+                                return false
+                              }
+                              return true
+                            }).map((opt) => {
                               const active = selectedJob.layout === opt.id
+                              const frames = layoutPreviews?.previews?.[opt.id] || null
+                              const curFrame = frames ? (frames[previewMomentIdx] || frames[0]) : null
                               return (
-                                <button
+                                <div
                                   key={opt.id}
-                                  type="button"
+                                  role="button"
+                                  tabIndex={0}
                                   onClick={() => updateSpecField({ layout: opt.id }, { layout: opt.id })}
+                                  onKeyDown={(e) => {
+                                    if (e.key === 'Enter' || e.key === ' ') {
+                                      e.preventDefault()
+                                      updateSpecField({ layout: opt.id }, { layout: opt.id })
+                                    }
+                                  }}
                                   className={cn(
-                                    'rounded-[8px] border p-2.5 text-left cursor-pointer transition-colors',
+                                    'group relative rounded-[9px] border p-2 text-left cursor-pointer transition-all',
                                     active
-                                      ? 'border-amber-400/70 bg-amber-500/10'
+                                      ? 'border-amber-400/80 bg-amber-500/12 ring-1 ring-amber-400/40'
                                       : 'border-[var(--border)] bg-[var(--surface-subtle)] hover:border-[var(--border-strong)]'
                                   )}
                                 >
-                                  <div className="text-[12px] font-medium text-[var(--ink)]">{opt.name}</div>
+                                  {curFrame?.url && (
+                                    <div className="relative mb-2 overflow-hidden rounded-[6px] border border-[var(--border)] bg-black aspect-[9/16]">
+                                      <img
+                                        src={curFrame.url}
+                                        alt={`${opt.name} — ${curFrame.label}`}
+                                        className="h-full w-full object-cover"
+                                        loading="lazy"
+                                      />
+                                      <button
+                                        type="button"
+                                        title={`Zoom ${opt.name} (${curFrame.label})`}
+                                        onClick={(e) => {
+                                          e.stopPropagation()
+                                          setZoomPreview({
+                                            layout: opt.id,
+                                            name: opt.name,
+                                            frames,
+                                            idx: previewMomentIdx,
+                                          })
+                                        }}
+                                        className="absolute right-1.5 top-1.5 flex h-6 w-6 items-center justify-center rounded-full bg-black/70 text-white/90 opacity-0 group-hover:opacity-100 hover:bg-black transition-opacity cursor-pointer"
+                                      >
+                                        <Maximize2 className="h-3 w-3" />
+                                      </button>
+                                      {active && (
+                                        <span className="absolute left-1.5 top-1.5 flex items-center gap-0.5 rounded bg-amber-400 px-1.5 py-0.5 text-[9.5px] font-bold text-black">
+                                          <Check className="h-2.5 w-2.5" />
+                                          Selected
+                                        </span>
+                                      )}
+                                    </div>
+                                  )}
+                                  <div className="flex items-center justify-between gap-1">
+                                    <div className="text-[12px] font-medium text-[var(--ink)] leading-tight">{opt.name}</div>
+                                    {active && !curFrame?.url && (
+                                      <span className="rounded bg-amber-500/20 px-1.5 py-0.5 text-[9.5px] font-semibold text-amber-300">
+                                        Active
+                                      </span>
+                                    )}
+                                  </div>
                                   <div className="mt-0.5 text-[10.5px] text-[var(--ink-muted)] leading-snug">{opt.desc}</div>
-                                </button>
+                                </div>
                               )
                             })}
                           </div>
                         </div>
+
+                        {/* Click-to-Zoom Lightbox for Layout Preview Frames */}
+                        {zoomPreview && (
+                          <div
+                            onClick={() => setZoomPreview(null)}
+                            className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm"
+                          >
+                            <div
+                              onClick={(e) => e.stopPropagation()}
+                              className="flex max-h-[92vh] w-full max-w-md flex-col overflow-hidden rounded-[14px] border border-[var(--border-strong)] bg-[var(--surface)] shadow-2xl"
+                            >
+                              <div className="flex items-center justify-between border-b border-[var(--border)] px-4 py-2.5">
+                                <div>
+                                  <div className="text-[13px] font-semibold text-[var(--ink)]">{zoomPreview.name}</div>
+                                  <div className="text-[10.5px] text-[var(--ink-muted)]">
+                                    {(zoomPreview.frames?.[zoomPreview.idx] || zoomPreview.frames?.[0])?.label} ·{' '}
+                                    {(zoomPreview.frames?.[zoomPreview.idx] || zoomPreview.frames?.[0])?.t_local}s
+                                  </div>
+                                </div>
+                                <button
+                                  type="button"
+                                  onClick={() => setZoomPreview(null)}
+                                  className="rounded-md p-1 text-[var(--ink-muted)] hover:bg-[var(--surface-hover)] hover:text-[var(--ink)] cursor-pointer"
+                                >
+                                  <X className="h-4 w-4" />
+                                </button>
+                              </div>
+                              <div className="flex flex-1 min-h-0 items-center justify-center bg-black p-3">
+                                <img
+                                  src={(zoomPreview.frames?.[zoomPreview.idx] || zoomPreview.frames?.[0])?.url}
+                                  alt={zoomPreview.name}
+                                  className="max-h-[68vh] w-auto rounded-[8px] object-contain"
+                                />
+                              </div>
+                              <div className="flex items-center justify-between gap-2 border-t border-[var(--border)] px-4 py-2.5">
+                                <div className="flex items-center gap-1">
+                                  {(zoomPreview.frames || []).map((fr, i) => (
+                                    <button
+                                      key={fr.idx ?? i}
+                                      type="button"
+                                      onClick={() => {
+                                        setZoomPreview((z) => (z ? { ...z, idx: i } : null))
+                                        setPreviewMomentIdx(i)
+                                      }}
+                                      className={cn(
+                                        'rounded px-2 py-1 text-[11px] font-medium cursor-pointer',
+                                        zoomPreview.idx === i
+                                          ? 'bg-amber-500/20 text-amber-300 border border-amber-400/40'
+                                          : 'text-[var(--ink-secondary)] hover:bg-[var(--surface-hover)] border border-transparent'
+                                      )}
+                                    >
+                                      {fr.label}
+                                    </button>
+                                  ))}
+                                </div>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    updateSpecField({ layout: zoomPreview.layout }, { layout: zoomPreview.layout })
+                                    setZoomPreview(null)
+                                    toast.success(`Selected layout: ${zoomPreview.name}`)
+                                  }}
+                                  className="rounded-[7px] bg-[var(--cta-bg)] px-3 py-1.5 text-[11.5px] font-semibold text-[var(--cta-ink)] hover:bg-[var(--cta-hover)] cursor-pointer"
+                                >
+                                  Use This Layout
+                                </button>
+                              </div>
+                            </div>
+                          </div>
+                        )}
 
                         {/* Matting, Captions & Audio Toggles */}
                         <div className="flex flex-wrap items-center gap-3 pt-1">

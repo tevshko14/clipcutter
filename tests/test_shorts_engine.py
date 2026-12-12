@@ -1040,6 +1040,40 @@ class TestShortsPackagingAndCoverM3(unittest.TestCase):
             self.assertIsNotNone(m_mean, f"volumedetect missing: {vol_proc.stderr[:200]}")
             self.assertGreater(float(m_mean.group(1)), -25.0)
 
+            # 10. Multi-layout still frame previewer (3 frames x 4 layouts + Flask image serving)
+            pj = self.shorts.create_short_job(
+                source_kind="clip",
+                source_id="preview_test",
+                ticker="NVDA",
+                title="Layout Preview Test",
+                spec={
+                    "source_video": str(src_tone),
+                    "segments": [{"start": 0.2, "end": 4.5, "role": "story"}],
+                    "words": [{"word": "Nvidia", "start": 0.4, "end": 0.8}, {"word": "demand", "start": 0.9, "end": 1.3}],
+                    "beats": [{"id": "b1", "kind": "motion", "template": "short_stat_punch", "start": 0.0, "end": 4.0, "props": {"headline": "$118B"}}],
+                },
+            )
+            r_gen = self.client.post(
+                f"/api/shorts/jobs/{pj['id']}/layout-previews",
+                json={"use_remotion": False, "include_dual_host": True, "async": False},
+            )
+            self.assertEqual(r_gen.status_code, 200)
+            gdata = r_gen.get_json()
+            self.assertTrue(gdata["ok"])
+            self.assertEqual(len(gdata["moments"]), 3)
+            for lay in ("presenter_cutout", "split_media_top", "full_bleed_cutaway", "floating_card", "dual_host_stack"):
+                self.assertIn(lay, gdata["previews"])
+                self.assertEqual(len(gdata["previews"][lay]), 3)
+            # Cached GET returns immediately & preview image serves valid 540x960 JPEG
+            r_get = self.client.get(f"/api/shorts/jobs/{pj['id']}/layout-previews")
+            self.assertEqual(r_get.status_code, 200)
+            self.assertTrue(r_get.get_json()["cached"])
+            img_url = gdata["previews"]["presenter_cutout"][0]["url"]
+            r_jpg = self.client.get(img_url)
+            self.assertEqual(r_jpg.status_code, 200)
+            self.assertGreater(len(r_jpg.data), 2_000)
+            r_jpg.close()
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -17,7 +17,7 @@
 
 import readline from 'node:readline';
 import process from 'node:process';
-import { openBrowser, renderMedia, selectComposition } from '@remotion/renderer';
+import { openBrowser, renderMedia, renderStill, selectComposition } from '@remotion/renderer';
 
 const PREFIX = '__CC_BATCH__:';
 const RECYCLE_EVERY = 30;
@@ -92,31 +92,51 @@ async function renderOneClip(job) {
         logLevel: 'error',
       });
 
-      const opts = {
-        composition,
-        serveUrl,
-        outputLocation: job.outputLocation,
-        inputProps,
-        puppeteerInstance: br,
-        concurrency,
-        logLevel: 'error',
-        hardwareAcceleration: 'if-possible',
-      };
-
-      if (isOverlay) {
-        opts.codec = 'prores';
-        opts.proResProfile = '4444';
-        opts.pixelFormat = 'yuva444p10le';
-        opts.imageFormat = 'png';
+      if (job.still) {
+        const stillFrame = Math.max(
+          0,
+          Math.min(
+            Math.max(0, (composition.durationInFrames || 60) - 1),
+            Number.isFinite(Number(job.frame)) ? Math.round(Number(job.frame)) : 45
+          )
+        );
+        await renderStill({
+          composition,
+          serveUrl,
+          output: job.outputLocation,
+          inputProps,
+          puppeteerInstance: br,
+          frame: stillFrame,
+          imageFormat: 'png',
+          logLevel: 'error',
+        });
       } else {
-        opts.codec = 'h264';
-        opts.crf = 16;
-        opts.pixelFormat = 'yuv420p';
-        opts.imageFormat = 'jpeg';
-        opts.jpegQuality = 92;
-      }
+        const opts = {
+          composition,
+          serveUrl,
+          outputLocation: job.outputLocation,
+          inputProps,
+          puppeteerInstance: br,
+          concurrency,
+          logLevel: 'error',
+          hardwareAcceleration: 'if-possible',
+        };
 
-      await renderMedia(opts);
+        if (isOverlay) {
+          opts.codec = 'prores';
+          opts.proResProfile = '4444';
+          opts.pixelFormat = 'yuva444p10le';
+          opts.imageFormat = 'png';
+        } else {
+          opts.codec = 'h264';
+          opts.crf = 16;
+          opts.pixelFormat = 'yuv420p';
+          opts.imageFormat = 'jpeg';
+          opts.jpegQuality = 92;
+        }
+
+        await renderMedia(opts);
+      }
       renderedWithCurrentBrowser += 1;
       const elapsedSec = Math.round(((Date.now() - t0) / 1000) * 100) / 100;
       return { ok: true, elapsed_sec: elapsedSec, attempts: attempt };

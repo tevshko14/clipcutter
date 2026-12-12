@@ -2760,3 +2760,88 @@ def import_edited_short_video(
         "words_count": len(words),
         "message": f"Imported edited Short ({dur:.1f}s, {len(words)} words) — kept 100% of your Resolve cut!",
     }
+
+
+def _short_layout_preview_dir(short_id: str) -> Path:
+    return SHORTS_CACHE_DIR / short_id / "layout_previews"
+
+
+def _attach_preview_urls(short_id: str, manifest: Dict[str, Any]) -> Dict[str, Any]:
+    ts = int(manifest.get("generated_at") or time.time())
+    previews_out: Dict[str, List[Dict[str, Any]]] = {}
+    for layout, frames in (manifest.get("previews") or {}).items():
+        items = []
+        for f in (frames or []):
+            fname = str(f.get("filename") or "")
+            items.append({
+                "idx": f.get("idx", 0),
+                "label": f.get("label", ""),
+                "t_local": f.get("t_local", 0.0),
+                "filename": fname,
+                "url": f"/api/shorts/jobs/{short_id}/layout-preview/{fname}?v={ts}" if fname else "",
+            })
+        previews_out[layout] = items
+    return {
+        "ok": True,
+        "cached": True,
+        "generated_at": manifest.get("generated_at"),
+        "elapsed_sec": manifest.get("elapsed_sec", 0.0),
+        "layouts": manifest.get("layouts") or list(previews_out.keys()),
+        "moments": manifest.get("moments") or [],
+        "previews": previews_out,
+    }
+
+
+def get_short_layout_previews(short_id: str) -> Dict[str, Any]:
+    """Return cached multi-layout frame previews for a Short if already generated."""
+    pdir = _short_layout_preview_dir(short_id)
+    mfile = pdir / "manifest.json"
+    if not mfile.is_file():
+        return {"ok": True, "cached": False, "layouts": [], "moments": [], "previews": {}}
+    try:
+        manifest = json.loads(mfile.read_text(encoding="utf-8"))
+        # Verify at least one file still exists on disk
+        any_ok = any(
+            (pdir / str(f.get("filename") or "")).is_file()
+            for flist in (manifest.get("previews") or {}).values()
+            for f in (flist or [])
+        )
+        if not any_ok:
+            return {"ok": True, "cached": False, "layouts": [], "moments": [], "previews": {}}
+        return _attach_preview_urls(short_id, manifest)
+    except Exception:
+        return {"ok": True, "cached": False, "layouts": [], "moments": [], "previews": {}}
+
+
+def generate_short_layout_previews(
+    short_id: str,
+    *,
+    include_dual_host: bool = False,
+    use_remotion: bool = True,
+) -> Dict[str, Any]:
+    """Generate 3 real 9:16 preview frames (Hook / Mid / Closing) across all layout variants in ~3-5s."""
+    import cc_short_video as sv
+
+    job = get_short_job(short_id)
+    if not job:
+        raise FileNotFoundError(f"Short job not found: {short_id}")
+    spec = dict(job.get("spec") or {})
+    spec.setdefault("layout", job.get("layout") or "presenter_cutout")
+    spec.setdefault("matting_mode", job.get("matting_mode") or "rvm")
+    spec.setdefault("ticker", job.get("ticker") or "")
+    spec.setdefault("title", job.get("title") or "")
+    if not spec.get("hook_banner") and isinstance(spec.get("banner"), dict):
+        spec["hook_banner"] = str(spec["banner"].get("headline") or "").strip()
+
+    layouts = ["presenter_cutout", "split_media_top", "full_bleed_cutaway", "floating_card"]
+    if include_dual_host or bool(spec.get("is_multi_host")) or spec.get("layout") == "dual_host_stack":
+        layouts.append("dual_host_stack")
+
+    pdir = _short_layout_preview_dir(short_id)
+    manifest = sv.render_short_layout_previews(
+        spec,
+        pdir,
+        layouts=layouts,
+        use_remotion=use_remotion,
+    )
+    return _attach_preview_urls(short_id, manifest)

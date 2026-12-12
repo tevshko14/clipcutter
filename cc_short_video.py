@@ -1777,3 +1777,630 @@ def compose_vertical_short(
     finally:
         if owns_tmp:
             shutil.rmtree(wdir, ignore_errors=True)
+
+
+# ---------- Fast Multi-Layout Still Frame Previewer (Compare Layouts Before Full Render) ----------
+
+def render_short_remotion_stills(
+    jobs: List[Dict[str, Any]],
+    out_dir: Path,
+    motion_style: Optional[Dict[str, Any]] = None,
+) -> Dict[str, str]:
+    """Render 1-frame PNG stills of `DynamicShortClip` beats via warm Remotion worker (~0.35s/still)."""
+    import cc_motion as mot
+
+    if not jobs:
+        return {}
+    engine_dir = mot.find_motion_engine_dir()
+    if not engine_dir:
+        return {}
+
+    out_dir.mkdir(parents=True, exist_ok=True)
+    base_cmd, env = mot._build_remotion_runtime(engine_dir)
+    concurrency = mot._optimal_remotion_concurrency()
+
+    # Check cache first — skip bundling/Chrome entirely if all stills are already cached!
+    results: Dict[str, str] = {}
+    pending: List[Tuple[Dict[str, Any], Dict[str, Any], Path, int]] = []
+    for job in jobs:
+        jid = str(job["id"])
+        tpl = str(job.get("template") or "short_stat_punch")
+        if tpl not in VALID_SHORT_TEMPLATES:
+            tpl = "short_stat_punch"
+        is_overlay = bool(job.get("transparent")) or (tpl in OVERLAY_SHORT_TEMPLATES)
+        dur = max(1.5, min(12.0, float(job.get("duration_sec") or 4.5)))
+        cw = int(job.get("canvas_width") or SHORT_W)
+        ch = int(job.get("canvas_height") or SHORT_H)
+        frame_idx = int(job.get("frame", min(int(dur * SHORT_FPS) - 5, 48)))
+        props = _enrich_short_cue_props(tpl, job.get("props") or {})
+        input_props: Dict[str, Any] = {
+            "template": tpl,
+            "durationSec": round(dur, 3),
+            "transparent": is_overlay,
+            "canvasWidth": cw,
+            "canvasHeight": ch,
+            "props": props,
+        }
+        if motion_style:
+            input_props["style"] = motion_style
+        h = hashlib.sha1(json.dumps({"p": input_props, "f": frame_idx}, sort_keys=True).encode("utf-8")).hexdigest()[:10]
+        out_png = out_dir / f"still_{jid}_{tpl}_{h}.png"
+        if out_png.is_file() and out_png.stat().st_size > 2_000:
+            results[jid] = str(out_png)
+        else:
+            pending.append((job, input_props, out_png, frame_idx))
+
+    if not pending:
+        return results
+
+    tmp_b = Path(tempfile.mkdtemp(prefix="cc_short_still_b_"))
+    worker = None
+    try:
+        bres = subprocess.run(
+            base_cmd + ["bundle", "src/index.ts", f"--out-dir={tmp_b}"],
+            cwd=str(engine_dir),
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=120,
+        )
+        if bres.returncode != 0 or not (tmp_b / "index.html").is_file():
+            return results
+        batch_cmd = mot._build_node_batch_cmd(engine_dir, base_cmd, str(tmp_b), concurrency)
+        if not batch_cmd:
+            return results
+        worker = mot._PersistentRemotionWorker(batch_cmd, cwd=engine_dir, env=env)
+        if not worker.start(timeout=30.0):
+            return results
+
+        for job, input_props, out_png, frame_idx in pending:
+            jid = str(job["id"])
+            tmp_out = out_png.with_name(f"{out_png.stem}.rendering.png")
+            payload = {
+                "id": jid,
+                "compositionId": "DynamicShortClip",
+                "outputLocation": str(tmp_out),
+                "inputProps": input_props,
+                "still": True,
+                "frame": frame_idx,
+                "isOverlay": bool(input_props.get("transparent")),
+                "concurrency": concurrency,
+            }
+            st, _detail = worker.render_clip(payload, timeout=45.0)
+            if st == "ok" and tmp_out.is_file():
+                os.replace(tmp_out, out_png)
+                results[jid] = str(out_png)
+        return results
+    except Exception as e:
+        log.debug("Remotion still preview fallback: %s", e)
+        return results
+    finally:
+        if worker is not None:
+            worker.close()
+        shutil.rmtree(tmp_b, ignore_errors=True)
+
+
+def _map_local_time_to_source_time(t_local: float, segments: List[Dict[str, Any]], src_dur: float) -> float:
+    """Map a stitched Short timeline timestamp back to the exact timestamp in the original source video."""
+    if not segments:
+        return max(0.0, min(max(0.0, src_dur - 0.1), t_local))
+    cursor = 0.0
+    for seg in segments:
+        s0 = max(0.0, float(seg.get("start", 0.0)))
+        s1 = max(s0 + 0.05, float(seg.get("end", s0 + 0.05)))
+        seg_d = s1 - s0
+        if t_local <= cursor + seg_d or seg is segments[-1]:
+            offset = max(0.0, min(seg_d - 0.04, t_local - cursor))
+            return max(0.0, min(max(0.0, src_dur - 0.05) if src_dur > 0 else s1, s0 + offset))
+        cursor += seg_d
+    return max(0.0, float(segments[0].get("start", 0.0)))
+
+
+def _extract_single_frame_rgb(src_video: Path, t_sec: float) -> Optional[np.ndarray]:
+    """Fast-seek extract 1 RGB frame from any video (even 2-4h livestreams) in ~0.08s."""
+    from PIL import Image
+
+    with tempfile.NamedTemporaryFile(suffix=".png", delete=False) as tf:
+        tmp_png = Path(tf.name)
+    try:
+        cmd = [
+            "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
+            "-ss", f"{max(0.0, t_sec):.3f}", "-i", str(src_video),
+            "-vframes", "1", "-q:v", "2", str(tmp_png),
+        ]
+        res = subprocess.run(cmd, capture_output=True, text=True, timeout=20)
+        if res.returncode != 0 or not tmp_png.is_file() or tmp_png.stat().st_size < 100:
+            return None
+        with Image.open(tmp_png) as im:
+            return np.array(im.convert("RGB"))
+    finally:
+        try:
+            tmp_png.unlink(missing_ok=True)
+        except OSError:
+            pass
+
+
+def _matte_single_frames_rgba(
+    frames_rgb: List[np.ndarray],
+    crop_box: Tuple[int, int, int, int],
+    target_h: int = 860,
+    matting_mode: str = "rvm",
+) -> List[Any]:
+    """Run fast RVM MPS / ONNX / MediaPipe portrait matting on 1–3 still frames (~0.25s total)."""
+    from PIL import Image
+
+    cx, cy, cw, ch = crop_box
+    out_h = max(360, int(target_h) - (int(target_h) % 2))
+    out_w = max(320, int(round(out_h * (cw / float(max(1, ch))))))
+    out_w -= out_w % 2
+
+    side_fade = np.ones((out_h, out_w), dtype=np.float32)
+    edge_px = 14
+    ramp = np.linspace(0.0, 1.0, edge_px, dtype=np.float32)
+    side_fade[:, :edge_px] *= ramp[None, :]
+    side_fade[:, -edge_px:] *= ramp[::-1][None, :]
+
+    rvm_mps_model = None
+    rvm_mps_dev = None
+    rvm_sess = None
+    mode = (matting_mode or "rvm").strip().lower()
+    if mode != "chromakey":
+        try:
+            rvm_mps_model, rvm_mps_dev = _get_rvm_mps_model()
+        except Exception:
+            rvm_mps_model = None
+        if rvm_mps_model is None:
+            try:
+                rvm_sess, _ = _get_rvm_session()
+            except Exception:
+                rvm_sess = None
+
+    ds_val = float(min(1.0, 512.0 / float(max(out_w, out_h))))
+    results: List[Any] = []
+    for rgb_full in frames_rgb:
+        crop = rgb_full[cy : cy + ch, cx : cx + cw]
+        crop_im = Image.fromarray(crop).resize((out_w, out_h), Image.Resampling.LANCZOS)
+        rgb = np.array(crop_im)
+        rgba: Optional[np.ndarray] = None
+
+        if rvm_mps_model is not None:
+            try:
+                import torch as _torch  # type: ignore
+
+                side_fade_t = _torch.from_numpy(side_fade).to(device=rvm_mps_dev, dtype=_torch.float32)
+                src_t = (
+                    _torch.from_numpy(rgb)
+                    .to(device=rvm_mps_dev, dtype=_torch.float32)
+                    .permute(2, 0, 1)
+                    .unsqueeze(0)
+                    .mul_(1.0 / 255.0)
+                )
+                r1 = r2 = r3 = r4 = None
+                with _torch.no_grad():
+                    # 3 quick warm-up passes lock RVM's recurrent state for crisp hair edges on stills
+                    for _ in range(3):
+                        fgr_t, pha_t, r1, r2, r3, r4 = rvm_mps_model(src_t, r1, r2, r3, r4, ds_val)
+                    pha_2d_t = pha_t[0, 0].clamp_(0.0, 1.0)
+                    pha_2d_t = _torch.where(pha_2d_t < 0.07, _torch.zeros_like(pha_2d_t), pha_2d_t)
+                    pha_2d_t = ((pha_2d_t - 0.05) / 0.90).clamp_(0.0, 1.0) * side_fade_t
+                    rgba_t = _torch.cat(
+                        [
+                            (fgr_t[0].permute(1, 2, 0).clamp_(0.0, 1.0) * 255.0),
+                            (pha_2d_t.unsqueeze(-1) * 255.0),
+                        ],
+                        dim=-1,
+                    ).to(_torch.uint8)
+                    rgba = rgba_t.cpu().numpy()
+            except Exception:
+                rgba = None
+        elif rvm_sess is not None:
+            try:
+                src_in = (rgb.astype(np.float32) / 255.0).transpose(2, 0, 1)[None, ...]
+                ds_ratio = np.array([ds_val], dtype=np.float32)
+                r1 = np.zeros((1, 1, 1, 1), dtype=np.float32)
+                r2 = np.zeros((1, 1, 1, 1), dtype=np.float32)
+                r3 = np.zeros((1, 1, 1, 1), dtype=np.float32)
+                r4 = np.zeros((1, 1, 1, 1), dtype=np.float32)
+                for _ in range(3):
+                    fgr, pha, r1, r2, r3, r4 = rvm_sess.run(
+                        None,
+                        {"src": src_in, "r1i": r1, "r2i": r2, "r3i": r3, "r4i": r4, "downsample_ratio": ds_ratio},
+                    )
+                fgr_u8 = np.clip(fgr[0].transpose(1, 2, 0) * 255.0, 0, 255).astype(np.uint8)
+                pha_2d = np.clip(pha[0, 0], 0.0, 1.0)
+                pha_2d[pha_2d < 0.07] = 0.0
+                pha_2d = np.clip((pha_2d - 0.05) / 0.90, 0.0, 1.0) * side_fade
+                alpha_u8 = np.clip(pha_2d * 255.0, 0, 255).astype(np.uint8)
+                rgba = np.dstack([fgr_u8, alpha_u8])
+            except Exception:
+                rgba = None
+
+        if rgba is None:
+            # Soft elliptical bust fallback if neither MPS nor ONNX is available
+            yy, xx = np.ogrid[:out_h, :out_w]
+            mask = (((xx - out_w * 0.5) / (out_w * 0.45)) ** 2 + ((yy - out_h * 0.58) / (out_h * 0.52)) ** 2) <= 1.0
+            alpha_u8 = (mask.astype(np.float32) * side_fade * 255.0).astype(np.uint8)
+            rgba = np.dstack([rgb, alpha_u8])
+        results.append(Image.fromarray(rgba, "RGBA"))
+    return results
+
+
+def _draw_preview_caption_strip(canvas_rgba: Any, text_words: List[str], caption_y: int) -> Any:
+    """Overlay a faithful preview of our kinetic caption strip at the exact safe-zone Y."""
+    from PIL import Image, ImageDraw, ImageFilter, ImageFont
+
+    words = [w.strip().upper() for w in (text_words or []) if w.strip()][:4]
+    if not words:
+        words = ["WATCH", "THIS", "KEY", "LEVEL"]
+
+    barlow = Path(__file__).resolve().parent / "frontend" / "src" / "assets" / "fonts" / "BarlowCondensed-Black.ttf"
+    font = None
+    for fp in (str(barlow), "/System/Library/Fonts/Supplemental/Impact.ttf", "/System/Library/Fonts/Supplemental/Arial Bold.ttf"):
+        if os.path.isfile(fp):
+            try:
+                font = ImageFont.truetype(fp, 74)
+                break
+            except Exception:
+                continue
+    font = font or ImageFont.load_default()
+
+    overlay = Image.new("RGBA", canvas_rgba.size, (0, 0, 0, 0))
+    od = ImageDraw.Draw(overlay)
+    highlight_idx = min(len(words) - 1, 1)
+
+    widths = []
+    gap = 18
+    for w in words:
+        bb = od.textbbox((0, 0), w, font=font)
+        widths.append(bb[2] - bb[0])
+    total_w = sum(widths) + gap * max(0, len(words) - 1)
+    # Soft dark backdrop pill for legibility
+    cy = caption_y + 115
+    sh = Image.new("RGBA", canvas_rgba.size, (0, 0, 0, 0))
+    sd = ImageDraw.Draw(sh)
+    sd.rounded_rectangle(
+        [SHORT_W // 2 - total_w // 2 - 34, cy - 18, SHORT_W // 2 + total_w // 2 + 34, cy + 92],
+        radius=22,
+        fill=(6, 10, 20, 165),
+    )
+    sh = sh.filter(ImageFilter.GaussianBlur(radius=6))
+    canvas_rgba = Image.alpha_composite(canvas_rgba, sh)
+
+    x = (SHORT_W - total_w) // 2
+    for idx, (w, ww) in enumerate(zip(words, widths)):
+        fill = (243, 204, 126, 255) if idx == highlight_idx else (255, 255, 255, 255)
+        od.text((x + 3, cy + 4), w, font=font, fill=(0, 0, 0, 220))
+        od.text((x, cy), w, font=font, fill=fill, stroke_width=3, stroke_fill=(8, 12, 22, 240))
+        x += ww + gap
+
+    return Image.alpha_composite(canvas_rgba, overlay)
+
+
+def _crop_cover_rgba(rgb_arr: np.ndarray, target_w: int, target_h: int, cx_norm: float = 0.5) -> Any:
+    """Face-centered cover crop of an RGB frame to (target_w, target_h) RGBA PIL Image."""
+    from PIL import Image
+
+    sh, sw = rgb_arr.shape[:2]
+    target_ar = target_w / float(max(1, target_h))
+    src_ar = sw / float(max(1, sh))
+    if src_ar > target_ar:
+        cw = int(round(sh * target_ar))
+        ch = sh
+        x0 = int(round(cx_norm * sw - cw * 0.5))
+        x0 = max(0, min(sw - cw, x0))
+        y0 = 0
+    else:
+        cw = sw
+        ch = int(round(sw / target_ar))
+        x0 = 0
+        y0 = max(0, (sh - ch) // 3)
+    crop = rgb_arr[y0 : y0 + ch, x0 : x0 + cw]
+    return Image.fromarray(crop).resize((target_w, target_h), Image.Resampling.LANCZOS).convert("RGBA")
+
+
+def _fallback_navy_card(w: int, h: int, title: str = "", ticker: str = "", transparent: bool = False) -> Any:
+    """Clean branded Royal Navy backdrop/card fallback if Remotion still is skipped/offline."""
+    from PIL import Image, ImageDraw, ImageFont
+
+    im = Image.new("RGBA", (w, h), (0, 0, 0, 0) if transparent else (8, 17, 34, 255))
+    d = ImageDraw.Draw(im)
+    if not transparent:
+        # Subtle grid lines
+        for gx in range(0, w, 90):
+            d.line([(gx, 0), (gx, h)], fill=(255, 255, 255, 10), width=1)
+        for gy in range(0, h, 90):
+            d.line([(0, gy), (w, gy)], fill=(255, 255, 255, 10), width=1)
+    card_y0 = 150 if h <= 1100 else 275
+    card_y1 = min(h - 90, card_y0 + 540)
+    d.rounded_rectangle([72, card_y0, w - 72, card_y1], radius=28, fill=(14, 24, 46, 232), outline=(227, 173, 91, 160), width=3)
+    barlow = Path(__file__).resolve().parent / "frontend" / "src" / "assets" / "fonts" / "BarlowCondensed-Black.ttf"
+    f_big = ImageFont.truetype(str(barlow), 76) if barlow.is_file() else ImageFont.load_default()
+    f_sm = ImageFont.truetype(str(barlow), 42) if barlow.is_file() else ImageFont.load_default()
+    if ticker:
+        d.text((116, card_y0 + 44), f"${ticker}", font=f_sm, fill=(227, 173, 91, 255))
+    lbl = (title or "KEY INSIGHT")[:34].upper()
+    d.text((116, card_y0 + 120), lbl, font=f_big, fill=(255, 255, 255, 255))
+    return im
+
+
+def render_short_layout_previews(
+    short_spec: Dict[str, Any],
+    out_dir: str | Path,
+    layouts: Optional[List[str]] = None,
+    use_remotion: bool = True,
+) -> Dict[str, Any]:
+    """Generate 3 real 9:16 preview frames (Hook / Mid / Closing) for each layout variant in ~3-5 seconds.
+
+    Lets Tevis visually compare `Virtual Green Screen`, `Split-Screen Media`, `Full-Bleed Cutaway`,
+    `Floating Proof Card` (and `Dual-Host Stack`) side-by-side BEFORE committing to a full video render!
+    """
+    from PIL import Image, ImageDraw
+    import cc_face as face_tracker
+
+    t0 = time.time()
+    out_p = Path(out_dir)
+    out_p.mkdir(parents=True, exist_ok=True)
+
+    src_video = Path(str(short_spec.get("source_video") or ""))
+    if not src_video.is_file():
+        raise FileNotFoundError(f"Source video not found: {src_video}")
+
+    info = _probe_media(src_video)
+    src_w, src_h = int(info["width"] or 1920), int(info["height"] or 1080)
+    src_dur = float(info["duration"] or 0.0)
+    segments = short_spec.get("segments") or []
+    total_dur = sum(max(0.05, float(s.get("end", 0)) - float(s.get("start", 0))) for s in segments) if segments else min(src_dur, 60.0)
+    total_dur = max(3.0, total_dur)
+
+    is_multi_host = bool(short_spec.get("is_multi_host"))
+    if layouts:
+        target_layouts = [l for l in layouts if l in VALID_SHORT_LAYOUTS]
+    else:
+        target_layouts = ["presenter_cutout", "split_media_top", "full_bleed_cutaway", "floating_card"]
+        if is_multi_host or str(short_spec.get("layout") or "") == "dual_host_stack":
+            target_layouts.append("dual_host_stack")
+
+    # Pick 3 meaningful moments: Hook (early), Mid-Story (middle), Closing (late)
+    beats = short_spec.get("beats") or []
+    moment_specs = [
+        {"idx": 0, "label": "Hook", "t_local": min(2.6, total_dur * 0.14)},
+        {"idx": 1, "label": "Mid", "t_local": total_dur * 0.48},
+        {"idx": 2, "label": "Closing", "t_local": max(min(total_dur - 2.5, total_dur * 0.82), total_dur * 0.65)},
+    ]
+
+    # Map each moment to its matching beat (if any) & extract source video frames
+    frames_rgb: List[np.ndarray] = []
+    moment_beats: List[Optional[Dict[str, Any]]] = []
+    moment_words: List[List[str]] = []
+    all_words = short_spec.get("words") or []
+
+    for m in moment_specs:
+        t_loc = m["t_local"]
+        t_src = _map_local_time_to_source_time(t_loc, segments, src_dur)
+        m["t_src"] = round(t_src, 2)
+        rgb = _extract_single_frame_rgb(src_video, t_src)
+        if rgb is None:
+            rgb = np.full((src_h, src_w, 3), 18, dtype=np.uint8)
+        frames_rgb.append(rgb)
+
+        # Find beat active at t_loc (or nearest beat)
+        matched_b = None
+        for b in beats:
+            if float(b.get("start", 0)) <= t_loc <= float(b.get("end", 0)):
+                matched_b = b
+                break
+        if matched_b is None and beats:
+            matched_b = beats[min(len(beats) - 1, m["idx"])]
+        moment_beats.append(matched_b)
+
+        # Grab ~4 spoken words around t_loc for authentic caption preview
+        w_slice = [
+            str(w.get("word") or "")
+            for w in all_words
+            if (t_loc - 0.5) <= float(w.get("start", -99)) <= (t_loc + 1.4)
+        ]
+        moment_words.append(w_slice[:4])
+
+    # Detect speaker face center on Frame 0 (or default 0.5)
+    face_probe: Dict[str, Any] = {"detected": False, "cx": 0.5}
+    try:
+        if hasattr(face_tracker, "detect_faces_in_frame"):
+            import cv2  # type: ignore
+
+            bgr0 = cv2.cvtColor(frames_rgb[0], cv2.COLOR_RGB2BGR)
+            faces = face_tracker.detect_faces_in_frame(bgr0)
+            if faces:
+                f0 = faces[0]
+                face_probe = {"detected": True, "cx": float(f0.get("cx", 0.5))}
+        else:
+            face_probe = face_tracker.probe_video_speaker_face(src_video, num_samples=2)
+    except Exception:
+        pass
+    cx_norm = float(face_probe.get("cx", 0.5)) if face_probe.get("detected") else 0.5
+
+    # Matte presenter bust for the 3 frames (~0.25s total on MPS) if presenter_cutout is included
+    matted_busts: List[Any] = []
+    if "presenter_cutout" in target_layouts:
+        crop_box = _compute_presenter_bust_crop(frames_rgb[0].shape[1], frames_rgb[0].shape[0], face_probe, aspect_w_over_h=0.92)
+        matted_busts = _matte_single_frames_rgba(
+            frames_rgb,
+            crop_box,
+            target_h=844,
+            matting_mode=str(short_spec.get("matting_mode") or "rvm"),
+        )
+
+    # Render Remotion still PNGs for our 3 moments in ONE fast batch!
+    still_jobs: List[Dict[str, Any]] = []
+    stills_dir = out_p / "remotion_stills"
+    ticker = str(short_spec.get("ticker") or "")
+    title = str(short_spec.get("title") or "")
+    hook_banner_text = str(short_spec.get("hook_banner") or "").strip()
+
+    if use_remotion:
+        for idx, b in enumerate(moment_beats):
+            if not b or str(b.get("kind") or "motion").lower() != "motion":
+                continue
+            tpl = str(b.get("template") or "short_stat_punch")
+            b_props = dict(b.get("props") or {})
+            # 1) Full 9:16 presenterSafe still (presenter_cutout + full_bleed_cutaway)
+            if any(l in target_layouts for l in ("presenter_cutout", "full_bleed_cutaway")):
+                p_safe = dict(b_props)
+                p_safe.setdefault("presenterSafe", True)
+                still_jobs.append({
+                    "id": f"m{idx}_full",
+                    "template": tpl,
+                    "duration_sec": 4.5,
+                    "frame": 48,
+                    "transparent": False,
+                    "canvas_width": SHORT_W,
+                    "canvas_height": SHORT_H,
+                    "props": p_safe,
+                })
+            # 2) Top 1080x1080 square still (split_media_top)
+            if "split_media_top" in target_layouts:
+                still_jobs.append({
+                    "id": f"m{idx}_sq",
+                    "template": tpl,
+                    "duration_sec": 4.5,
+                    "frame": 48,
+                    "transparent": False,
+                    "canvas_width": SHORT_W,
+                    "canvas_height": 1080,
+                    "props": dict(b_props),
+                })
+            # 3) Transparent 9:16 floating card still (floating_card)
+            if "floating_card" in target_layouts:
+                still_jobs.append({
+                    "id": f"m{idx}_float",
+                    "template": tpl,
+                    "duration_sec": 4.5,
+                    "frame": 48,
+                    "transparent": True,
+                    "canvas_width": SHORT_W,
+                    "canvas_height": SHORT_H,
+                    "props": dict(b_props),
+                })
+        if hook_banner_text:
+            still_jobs.append({
+                "id": "hook_banner",
+                "template": "short_hook_banner",
+                "duration_sec": 4.5,
+                "frame": 30,
+                "transparent": True,
+                "canvas_width": SHORT_W,
+                "canvas_height": 360,
+                "props": {"headline": hook_banner_text, "ticker": ticker, "subtitle": ""},
+            })
+
+    rendered_stills = render_short_remotion_stills(still_jobs, stills_dir) if still_jobs else {}
+
+    # Load Subscribe badge once if needed
+    badge_im = None
+    try:
+        bp = _render_channel_subscribe_badge_png(out_p / "subscribe_badge_preview.png")
+        badge_im = Image.open(bp).convert("RGBA")
+    except Exception:
+        badge_im = None
+
+    banner_im = None
+    if rendered_stills.get("hook_banner") and Path(rendered_stills["hook_banner"]).is_file():
+        try:
+            banner_im = Image.open(rendered_stills["hook_banner"]).convert("RGBA")
+        except Exception:
+            banner_im = None
+
+    def _load_still_or_fallback(key: str, w: int, h: int, transparent: bool = False) -> Any:
+        fp = rendered_stills.get(key)
+        if fp and Path(fp).is_file():
+            try:
+                return Image.open(fp).convert("RGBA").resize((w, h), Image.Resampling.LANCZOS)
+            except Exception:
+                pass
+        return _fallback_navy_card(w, h, title=title, ticker=ticker, transparent=transparent)
+
+    # Composite 3 frames per layout & save crisp 540x960 JPEGs
+    previews_by_layout: Dict[str, List[Dict[str, Any]]] = {}
+    for layout in target_layouts:
+        default_sub = layout in ("presenter_cutout", "split_media_top")
+        show_sub = bool(short_spec.get("show_subscribe_badge", default_sub))
+        cap_y = _default_caption_y_for_layout(layout)
+        frames_out: List[Dict[str, Any]] = []
+
+        for idx, m in enumerate(moment_specs):
+            rgb = frames_rgb[idx]
+            if layout == "presenter_cutout":
+                canvas = _load_still_or_fallback(f"m{idx}_full", SHORT_W, SHORT_H, transparent=False)
+                if idx < len(matted_busts):
+                    bust = matted_busts[idx]
+                    px = max(0, (SHORT_W - bust.width) // 2)
+                    py = SHORT_H - bust.height
+                    canvas.alpha_composite(bust, (px, py))
+            elif layout == "split_media_top":
+                canvas = Image.new("RGBA", (SHORT_W, SHORT_H), (8, 17, 34, 255))
+                top_im = _load_still_or_fallback(f"m{idx}_sq", SHORT_W, 1080, transparent=False)
+                bot_im = _crop_cover_rgba(rgb, SHORT_W, 840, cx_norm=cx_norm)
+                canvas.alpha_composite(top_im, (0, 0))
+                canvas.alpha_composite(bot_im, (0, 1080))
+                cd = ImageDraw.Draw(canvas)
+                cd.rectangle([0, 1078, SHORT_W, 1082], fill=(227, 173, 91, 255))
+            elif layout == "dual_host_stack":
+                canvas = Image.new("RGBA", (SHORT_W, SHORT_H), (8, 17, 34, 255))
+                sh_f, sw_f = rgb.shape[:2]
+                half_w = sw_f // 2
+                card_w, card_h = 1020, 720
+                top_h = _crop_cover_rgba(rgb[:, :half_w], card_w, card_h, cx_norm=0.5)
+                bot_h = _crop_cover_rgba(rgb[:, half_w:], card_w, card_h, cx_norm=0.5)
+                canvas.alpha_composite(top_h, ((SHORT_W - card_w) // 2, 220))
+                canvas.alpha_composite(bot_h, ((SHORT_W - card_w) // 2, 1010))
+                cd = ImageDraw.Draw(canvas)
+                cd.rectangle([(SHORT_W - card_w) // 2, 220, (SHORT_W + card_w) // 2, 220 + card_h], outline=(227, 173, 91, 200), width=4)
+                cd.rectangle([(SHORT_W - card_w) // 2, 1010, (SHORT_W + card_w) // 2, 1010 + card_h], outline=(227, 173, 91, 140), width=3)
+            elif layout == "floating_card":
+                canvas = _crop_cover_rgba(rgb, SHORT_W, SHORT_H, cx_norm=cx_norm)
+                fl_im = _load_still_or_fallback(f"m{idx}_float", SHORT_W, SHORT_H, transparent=True)
+                canvas.alpha_composite(fl_im, (0, 0))
+            else:  # full_bleed_cutaway
+                # Show face-tracked full-bleed speaker on Hook & Closing, and full-bleed motion cutaway on Mid!
+                if idx == 1 and moment_beats[idx] is not None:
+                    canvas = _load_still_or_fallback(f"m{idx}_full", SHORT_W, SHORT_H, transparent=False)
+                else:
+                    canvas = _crop_cover_rgba(rgb, SHORT_W, SHORT_H, cx_norm=cx_norm)
+
+            # Hook Top Context Banner on Frame 0
+            if idx == 0 and banner_im is not None:
+                canvas.alpha_composite(banner_im, (0, 0))
+
+            # Subscribe badge over bottom-left OBS name-tag when enabled
+            if show_sub and badge_im is not None:
+                canvas.alpha_composite(badge_im, (18, 1758))
+
+            # Authentic sample kinetic caption at layout's exact safe-zone Y
+            canvas = _draw_preview_caption_strip(canvas, moment_words[idx], cap_y)
+
+            # Save crisp 540x960 preview JPEG
+            fname = f"preview_{layout}_f{idx}.jpg"
+            fpath = out_p / fname
+            canvas.convert("RGB").resize((540, 960), Image.Resampling.LANCZOS).save(fpath, "JPEG", quality=88, optimize=True)
+            frames_out.append({
+                "idx": idx,
+                "label": m["label"],
+                "t_local": round(m["t_local"], 1),
+                "filename": fname,
+                "path": str(fpath),
+            })
+
+        previews_by_layout[layout] = frames_out
+
+    manifest = {
+        "ok": True,
+        "generated_at": time.time(),
+        "elapsed_sec": round(time.time() - t0, 2),
+        "layouts": target_layouts,
+        "moments": [{"idx": m["idx"], "label": m["label"], "t_local": round(m["t_local"], 1)} for m in moment_specs],
+        "previews": previews_by_layout,
+    }
+    try:
+        (out_p / "manifest.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
+    except OSError:
+        pass
+    return manifest

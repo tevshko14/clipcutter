@@ -8886,6 +8886,50 @@ def api_shorts_direct(short_id):
         return jsonify({"error": str(e)}), 400
 
 
+@app.route("/api/shorts/jobs/<short_id>/layout-previews", methods=["GET", "POST"])
+def api_shorts_layout_previews(short_id):
+    """GET cached layout preview frames or POST to generate 3 real preview frames per layout before full render."""
+    if request.method == "GET":
+        return jsonify(shorts_eng.get_short_layout_previews(short_id))
+    data = request.get_json(silent=True) or {}
+    include_dual = bool(data.get("include_dual_host", False))
+    use_remotion = bool(data.get("use_remotion", True))
+    if bool(data.get("async", False)):
+        return _start_bg_task(
+            f"layout_previews:{short_id}",
+            "Rendering 3 preview frames per layout variant…",
+            lambda _tid: shorts_eng.generate_short_layout_previews(
+                short_id,
+                include_dual_host=include_dual,
+                use_remotion=use_remotion,
+            ),
+        )
+    try:
+        res = shorts_eng.generate_short_layout_previews(
+            short_id,
+            include_dual_host=include_dual,
+            use_remotion=use_remotion,
+        )
+        return jsonify(res)
+    except FileNotFoundError as e:
+        return jsonify({"error": str(e)}), 404
+    except Exception as e:
+        log.warning("Short layout previews failed for %s: %s", short_id, e)
+        return jsonify({"error": str(e)}), 400
+
+
+@app.route("/api/shorts/jobs/<short_id>/layout-preview/<path:filename>", methods=["GET"])
+def api_shorts_layout_preview_image(short_id, filename):
+    """Serve a generated 9:16 layout comparison preview JPEG."""
+    safe_name = os.path.basename(str(filename or ""))
+    if not safe_name or not safe_name.endswith((".jpg", ".jpeg", ".png")):
+        return jsonify({"error": "Invalid preview filename"}), 400
+    fp = shorts_eng._short_layout_preview_dir(short_id) / safe_name
+    if not fp.is_file():
+        return jsonify({"error": "Preview frame not found"}), 404
+    return send_file(str(fp), mimetype="image/jpeg")
+
+
 @app.route("/api/shorts/jobs/<short_id>/tighten", methods=["POST"])
 def api_shorts_tighten(short_id):
     """Non-destructively toggle a Short between Tightened Cut (pauses/fillers trimmed) and Original Uncut."""
