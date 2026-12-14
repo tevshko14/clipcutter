@@ -2634,14 +2634,28 @@ export function ShortsStudioView({
                           )}
 
                           <div className="flex items-center gap-1.5 text-[11.5px]">
+                            <span className="text-[var(--ink-muted)]">Grade:</span>
+                            <select
+                              value={selectedJob.spec?.color_look || 'look1'}
+                              onChange={(e) => updateSpecField({ color_look: e.target.value })}
+                              title="Studio Color Grade applied to both layout previews and full 9:16 renders (Look 1 default)"
+                              className="h-7 rounded-[6px] border border-[var(--border-strong)] bg-[var(--surface-subtle)] px-2 text-[11.5px]"
+                            >
+                              <option value="look1">Look 1 · Clean (Default)</option>
+                              <option value="look2">Look 2 · Rich Studio</option>
+                              <option value="raw">Raw (Off)</option>
+                            </select>
+                          </div>
+
+                          <div className="flex items-center gap-1.5 text-[11.5px]">
                             <span className="text-[var(--ink-muted)]">Captions:</span>
                             <select
-                              value={selectedJob.spec?.caption_style || 'gold_box'}
+                              value={selectedJob.spec?.caption_style === 'bold_white' ? 'clean_bold' : (selectedJob.spec?.caption_style || 'clean_bold')}
                               onChange={(e) => updateSpecField({ caption_style: e.target.value })}
                               className="h-7 rounded-[6px] border border-[var(--border-strong)] bg-[var(--surface-subtle)] px-2 text-[11.5px]"
                             >
-                              <option value="gold_box">Royal Gold Highlight (WhisperX)</option>
-                              <option value="bold_white">Bold White Kinetic</option>
+                              <option value="clean_bold">Clean Plain Text + Shadow (Default)</option>
+                              <option value="gold_box">Royal Gold Box</option>
                               <option value="off">Off (Clean Video)</option>
                             </select>
                           </div>

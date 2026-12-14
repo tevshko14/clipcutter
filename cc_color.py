@@ -66,7 +66,7 @@ def _get_grade_lock(key: str) -> threading.Lock:
 LUTS_DIR = APP_DIR / "luts"
 LUTS_DIR.mkdir(parents=True, exist_ok=True)
 
-DEFAULT_COLOR_LOOK = "look2"
+DEFAULT_COLOR_LOOK = "look1"
 
 COLOR_LOOKS: Dict[str, Dict[str, Any]] = {
     "raw": {
@@ -320,6 +320,19 @@ def generate_color_preview_jpg(
 
 
 # ---------- FFmpeg Filter & Hardware Graded MP4 Render (Long-Form + Shorts) ----------
+
+def grade_rgb_array(rgb_u8: np.ndarray, look_id: str) -> np.ndarray:
+    """Fast in-memory Look 1 / Look 2 grade for uint8 HxWx3 RGB arrays (used by Shorts layout frame previews)."""
+    lid = normalize_look_id(look_id)
+    if lid == "raw":
+        return rgb_u8
+    spec = COLOR_LOOKS[lid]
+    arr = rgb_u8.astype(np.float32) / 255.0
+    arr = _transform_rgb_array(arr, spec)
+    arr = _apply_luma_clarity(arr, amount=float(spec["unsharp_luma"]), mid_detail=float(spec["mid_detail"]))
+    arr = _apply_vignette(arr, strength=float(spec["vignette_strength"]))
+    return np.clip(arr * 255.0, 0, 255).astype(np.uint8)
+
 
 def ffmpeg_color_filter(look_id: str) -> str:
     """Return fast FFmpeg `-vf` filter chain applying `.cube` LUT (trilinear) + luma clarity.

@@ -1432,7 +1432,7 @@ export const ShortCaptionsLayerTemplate: React.FC<{ props: Record<string, any> }
   const isCompactStrip = Boolean(props.compactStrip) || height <= 420;
   const rawWords: WordTiming[] = Array.isArray(props.words) ? props.words : [];
   const captionY = Number(props.captionY ?? 1290); // 3-platform safe zone (above YT/IG/TT bottom chrome)
-  const captionStyle = String(props.captionStyle || 'gold_box'); // 'gold_box' | 'clean_bold'
+  const captionStyle = String(props.captionStyle || 'clean_bold'); // 'clean_bold' (default) | 'gold_box'
   const fontSize = Number(props.fontSize ?? 64);
   const maxWords = Math.max(2, Math.min(5, Number(props.maxWordsPerLine ?? 3)));
   const maxChars = Math.max(14, Math.min(28, Number(props.maxCharsPerLine ?? 20)));

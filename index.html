@@ -10416,8 +10416,8 @@ let pvColorFrameOffset = 0;
 
 function pvGetActiveColorLook() {
   const m = (rcCurrentJob && rcCurrentJob.motion) || {};
-  const lid = String(m.color_look || 'look2').toLowerCase();
-  return (lid === 'raw' || lid === 'look1' || lid === 'look2') ? lid : 'look2';
+  const lid = String(m.color_look || 'look1').toLowerCase();
+  return (lid === 'raw' || lid === 'look1' || lid === 'look2') ? lid : 'look1';
 }
 
 function pvColorPreviewUrl(lookId) {

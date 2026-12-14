@@ -1077,6 +1077,13 @@ class TestShortsPackagingAndCoverM3(unittest.TestCase):
             self.assertGreater(len(r_jpg.data), 2_000)
             r_jpg.close()
 
+            # 11. Studio Color Grade defaults to Look 1 across long-form & Shorts, and new Shorts default to clean_bold captions
+            import cc_color as color_eng
+
+            self.assertEqual(color_eng.DEFAULT_COLOR_LOOK, "look1")
+            self.assertEqual(sres["jobs"][0]["spec"].get("color_look"), "look1")
+            self.assertEqual(sres["jobs"][0]["spec"].get("caption_style"), "clean_bold")
+
 
 if __name__ == "__main__":
     unittest.main()

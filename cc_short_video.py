@@ -293,13 +293,18 @@ def _extract_stitched_source(
     out_mp4: Path,
     fps: int = SHORT_FPS,
     clean_voice: bool = False,
+    color_look: str = "look1",
 ) -> Tuple[Path, float, Dict[str, Any]]:
-    """Trim and/or stitch one or more [start, end] segments into a clean 30fps CFR source MP4."""
+    """Trim and/or stitch one or more [start, end] segments into a clean 30fps CFR graded source MP4."""
+    import cc_color as color_eng
+
     src_p = Path(source_video)
     if not src_p.is_file():
         raise FileNotFoundError(f"Source video not found: {src_p}")
     info = _probe_media(src_p)
     src_dur = float(info["duration"] or 0.0)
+    look_id = color_eng.normalize_look_id(color_look or color_eng.DEFAULT_COLOR_LOOK)
+    vf_color = color_eng.ffmpeg_color_filter(look_id) if look_id != "raw" else ""
 
     segs = []
     for s in (segments or []):
@@ -311,19 +316,20 @@ def _extract_stitched_source(
         segs = [(0.0, min(src_dur, 60.0) if src_dur > 0 else 30.0)]
 
     out_mp4.parent.mkdir(parents=True, exist_ok=True)
-    # Smart stage cache: reuse already-stitched CFR source when source file, segments & clean_voice match!
-    # v2: per-segment fast-seek (-ss/-t -i) eliminates FFmpeg concat audio buffer starvation & -91 dB silence on long livestreams.
+    # Smart stage cache: reuse already-stitched CFR source when source file, segments, color_look & clean_voice match!
+    # v3: applies Studio Color Grade (Look 1 default) cleanly in the same single-pass stitch (zero extra encode pass).
     try:
         st_stat = src_p.stat()
         key_blob = json.dumps(
             {
-                "v": 2,
+                "v": 3,
                 "src": str(src_p.resolve()),
                 "sz": st_stat.st_size,
                 "mt": int(st_stat.st_mtime),
                 "segs": [[round(a, 3), round(b, 3)] for a, b in segs],
                 "fps": fps,
                 "clean": bool(clean_voice),
+                "look": look_id,
             },
             sort_keys=True,
         )
@@ -347,8 +353,10 @@ def _extract_stitched_source(
             cmd = [
                 "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
                 "-ss", f"{t0:.3f}", "-t", f"{dur:.3f}", "-i", str(src_p),
-                "-r", str(fps), *v_enc,
             ]
+            if vf_color:
+                cmd += ["-vf", vf_color]
+            cmd += ["-r", str(fps), *v_enc]
             if has_audio:
                 cmd += ["-c:a", "aac", "-b:a", "256k", "-ar", "48000", "-ac", "2"]
             else:
@@ -360,12 +368,13 @@ def _extract_stitched_source(
             inputs: List[str] = []
             f_parts: List[str] = []
             concat_in: List[str] = []
+            color_suffix = f",{vf_color}" if vf_color else ""
             for idx, (t0, t1) in enumerate(batch_segs):
                 seg_d = max(0.05, t1 - t0)
                 fade_d = min(0.015, seg_d * 0.25)
                 fade_out_st = max(0.0, seg_d - fade_d)
                 inputs += ["-ss", f"{t0:.3f}", "-t", f"{seg_d:.3f}", "-i", str(src_p)]
-                f_parts.append(f"[{idx}:v]fps={fps},setpts=PTS-STARTPTS[v{idx}]")
+                f_parts.append(f"[{idx}:v]fps={fps},setpts=PTS-STARTPTS{color_suffix}[v{idx}]")
                 if has_audio:
                     # Smooth 15ms audio micro-ramps eliminate clicks/pops across tightened pause & filler cuts
                     f_parts.append(
@@ -1336,7 +1345,8 @@ def compose_vertical_short(
     source_video = short_spec.get("source_video") or ""
     segments = short_spec.get("segments")
     clean_voice = bool(short_spec.get("clean_voice", False))
-    caption_style = str(short_spec.get("caption_style") or "gold_box").strip().lower()
+    color_look = str(short_spec.get("color_look") or "look1").strip().lower()
+    caption_style = str(short_spec.get("caption_style") or "clean_bold").strip().lower()
     caption_y = int(short_spec.get("caption_y") or _default_caption_y_for_layout(layout))
     banner = short_spec.get("banner")
     beats = [dict(b, id=str(b.get("id") or f"b{i+1}")) for i, b in enumerate(short_spec.get("beats") or [])]
@@ -1349,15 +1359,16 @@ def compose_vertical_short(
     wdir.mkdir(parents=True, exist_ok=True)
 
     try:
-        # 1. Trim / stitch clean 30fps CFR spoken source track
+        # 1. Trim / stitch clean 30fps CFR spoken source track (with Studio Color Grade — Look 1 default)
         if progress_cb:
-            progress_cb(5.0, "Preparing 30fps spoken source segment…")
+            progress_cb(5.0, f"Preparing 30fps spoken source ({color_look})…")
         stitched_src, total_dur, _src_info = _extract_stitched_source(
             source_video,
             segments=segments,
             out_mp4=wdir / "stitched_source.mp4",
             fps=SHORT_FPS,
             clean_voice=clean_voice,
+            color_look=color_look,
         )
 
         # 2. Word-level 20ms WhisperX timestamps (reuse supplied words or run locally)
@@ -2025,9 +2036,17 @@ def _matte_single_frames_rgba(
     return results
 
 
-def _draw_preview_caption_strip(canvas_rgba: Any, text_words: List[str], caption_y: int) -> Any:
+def _draw_preview_caption_strip(
+    canvas_rgba: Any,
+    text_words: List[str],
+    caption_y: int,
+    caption_style: str = "clean_bold",
+) -> Any:
     """Overlay a faithful preview of our kinetic caption strip at the exact safe-zone Y."""
     from PIL import Image, ImageDraw, ImageFilter, ImageFont
+
+    if caption_style == "off":
+        return canvas_rgba
 
     words = [w.strip().upper() for w in (text_words or []) if w.strip()][:4]
     if not words:
@@ -2054,23 +2073,32 @@ def _draw_preview_caption_strip(canvas_rgba: Any, text_words: List[str], caption
         bb = od.textbbox((0, 0), w, font=font)
         widths.append(bb[2] - bb[0])
     total_w = sum(widths) + gap * max(0, len(words) - 1)
-    # Soft dark backdrop pill for legibility
     cy = caption_y + 115
-    sh = Image.new("RGBA", canvas_rgba.size, (0, 0, 0, 0))
-    sd = ImageDraw.Draw(sh)
-    sd.rounded_rectangle(
-        [SHORT_W // 2 - total_w // 2 - 34, cy - 18, SHORT_W // 2 + total_w // 2 + 34, cy + 92],
-        radius=22,
-        fill=(6, 10, 20, 165),
-    )
-    sh = sh.filter(ImageFilter.GaussianBlur(radius=6))
-    canvas_rgba = Image.alpha_composite(canvas_rgba, sh)
+
+    # Only draw the boxed pill when explicitly using legacy `gold_box`; default `clean_bold` is plain text + crisp shadow!
+    if caption_style == "gold_box":
+        sh = Image.new("RGBA", canvas_rgba.size, (0, 0, 0, 0))
+        sd = ImageDraw.Draw(sh)
+        sd.rounded_rectangle(
+            [SHORT_W // 2 - total_w // 2 - 34, cy - 18, SHORT_W // 2 + total_w // 2 + 34, cy + 92],
+            radius=22,
+            fill=(5, 9, 32, 200),
+            outline=(227, 173, 91, 110),
+            width=2,
+        )
+        sh = sh.filter(ImageFilter.GaussianBlur(radius=3))
+        canvas_rgba = Image.alpha_composite(canvas_rgba, sh)
 
     x = (SHORT_W - total_w) // 2
     for idx, (w, ww) in enumerate(zip(words, widths)):
-        fill = (243, 204, 126, 255) if idx == highlight_idx else (255, 255, 255, 255)
-        od.text((x + 3, cy + 4), w, font=font, fill=(0, 0, 0, 220))
-        od.text((x, cy), w, font=font, fill=fill, stroke_width=3, stroke_fill=(8, 12, 22, 240))
+        is_hi = idx == highlight_idx
+        if is_hi and caption_style == "gold_box":
+            od.rounded_rectangle([x - 10, cy - 4, x + ww + 10, cy + 78], radius=12, fill=(243, 204, 126, 255))
+            od.text((x, cy), w, font=font, fill=(5, 11, 47, 255))
+        else:
+            fill = (243, 204, 126, 255) if is_hi else (255, 255, 255, 255)
+            od.text((x + 4, cy + 6), w, font=font, fill=(0, 0, 0, 235))
+            od.text((x, cy), w, font=font, fill=fill, stroke_width=4, stroke_fill=(6, 10, 20, 245))
         x += ww + gap
 
     return Image.alpha_composite(canvas_rgba, overlay)
@@ -2135,6 +2163,7 @@ def render_short_layout_previews(
     `Floating Proof Card` (and `Dual-Host Stack`) side-by-side BEFORE committing to a full video render!
     """
     from PIL import Image, ImageDraw
+    import cc_color as color_eng
     import cc_face as face_tracker
 
     t0 = time.time()
@@ -2144,6 +2173,9 @@ def render_short_layout_previews(
     src_video = Path(str(short_spec.get("source_video") or ""))
     if not src_video.is_file():
         raise FileNotFoundError(f"Source video not found: {src_video}")
+
+    color_look = color_eng.normalize_look_id(str(short_spec.get("color_look") or color_eng.DEFAULT_COLOR_LOOK))
+    caption_style = str(short_spec.get("caption_style") or "clean_bold").strip().lower()
 
     info = _probe_media(src_video)
     src_w, src_h = int(info["width"] or 1920), int(info["height"] or 1080)
@@ -2181,6 +2213,11 @@ def render_short_layout_previews(
         rgb = _extract_single_frame_rgb(src_video, t_src)
         if rgb is None:
             rgb = np.full((src_h, src_w, 3), 18, dtype=np.uint8)
+        elif color_look != "raw":
+            try:
+                rgb = color_eng.grade_rgb_array(rgb, color_look)
+            except Exception:
+                pass
         frames_rgb.append(rgb)
 
         # Find beat active at t_loc (or nearest beat)
@@ -2376,8 +2413,8 @@ def render_short_layout_previews(
             if show_sub and badge_im is not None:
                 canvas.alpha_composite(badge_im, (18, 1758))
 
-            # Authentic sample kinetic caption at layout's exact safe-zone Y
-            canvas = _draw_preview_caption_strip(canvas, moment_words[idx], cap_y)
+            # Authentic sample kinetic caption at layout's exact safe-zone Y (respecting clean_bold vs gold_box vs off)
+            canvas = _draw_preview_caption_strip(canvas, moment_words[idx], cap_y, caption_style=caption_style)
 
             # Save crisp 540x960 preview JPEG
             fname = f"preview_{layout}_f{idx}.jpg"

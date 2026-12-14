@@ -4935,7 +4935,7 @@ def _find_or_create_producer_for_roughcut(job: dict, analysis: dict) -> dict:
 @app.route("/api/roughcut/jobs/<job_id>/color-preview", methods=["GET"])
 def api_roughcut_color_preview(job_id):
     """Serve a fast cached preview frame of this exact Rough Cut video with `raw`, `look1`, or `look2` applied."""
-    look = color_eng.normalize_look_id(request.args.get("look") or "look2")
+    look = color_eng.normalize_look_id(request.args.get("look") or color_eng.DEFAULT_COLOR_LOOK)
     t_arg = request.args.get("t", "").strip()
     with with_db() as conn:
         job = row_to_dict(conn.execute("SELECT * FROM roughcut_jobs WHERE id = ?", (job_id,)).fetchone())
