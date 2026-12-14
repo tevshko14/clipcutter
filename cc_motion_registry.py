@@ -951,6 +951,28 @@ TEMPLATE_REGISTRY: list[dict] = [
             "footerNote": "Fundamentals of Investing · Geographic Breakdown",
         },
     },
+    {
+        "id": "text_behind_head_hook",
+        "label": "Text Behind Head Hook (RVM Depth)",
+        "category": "overlays",
+        "category_label": "Overlays",
+        "transparent": True,
+        "specialty": True,
+        "director_selectable": True,
+        "default_cap": 2,
+        "default_duration_sec": 3.0,
+        "preview_frame": 36,
+        "when_ai_uses": "High-impact 2.5–3.5s cold-open hook or major thesis reveal placing giant bold typography behind Tevis's head.",
+        "prompt_spec": (
+            '"text_behind_head_hook" (SPECIALTY — 2.5-3.5s giant bold masthead behind Tevis\'s head via RVM depth cutout; max 1-2 per video on intro hook or huge reveal):\n'
+            '   props: {"text": "$118B RISK", "subtext": "NVIDIA FILING", "accent": "gold"}'
+        ),
+        "sample_props": {
+            "text": "$118B RISK",
+            "subtext": "NVIDIA 10-Q DISCLOSURE",
+            "accent": "gold",
+        },
+    },
 ]
 
 TEMPLATE_BY_ID: dict[str, dict] = {t["id"]: t for t in TEMPLATE_REGISTRY}

@@ -1155,3 +1155,112 @@ export const TickerBugOverlayTemplate: React.FC<{ props: Record<string, any> }> 
     </div>
   );
 };
+
+/* ── 32. TEXT BEHIND HEAD HOOK (1920x1080 Giant Masthead Layer Sandwiched Behind Speaker via RVM) ── */
+export const TextBehindHeadHookTemplate: React.FC<{ props: Record<string, any> }> = ({ props }) => {
+  const BRAND = useMotionTheme();
+  const spring = BRAND.spring;
+  const frame = useCurrentFrame();
+  const { fps, durationInFrames } = useVideoConfig();
+
+  const rawText = String(props.text || props.headline || 'WATCH THIS').trim().toUpperCase();
+  const subtext = String(props.subtext || props.kicker || '').trim().toUpperCase();
+  const accentKey = String(props.accent || 'white').toLowerCase();
+
+  const palette: Record<string, { grad: string; glow: string; tagBg: string; tagText: string }> = {
+    gold: {
+      grad: 'linear-gradient(180deg, #FFF3C4 0%, #F5C451 54%, #B87D1E 100%)',
+      glow: 'rgba(243, 196, 81, 0.45)',
+      tagBg: 'rgba(243, 196, 81, 0.20)',
+      tagText: '#F5C451',
+    },
+    red: {
+      grad: 'linear-gradient(180deg, #FFE4E6 0%, #FB7185 45%, #E11D48 100%)',
+      glow: 'rgba(225, 29, 72, 0.48)',
+      tagBg: 'rgba(225, 29, 72, 0.22)',
+      tagText: '#FDA4AF',
+    },
+    green: {
+      grad: 'linear-gradient(180deg, #DCFCE7 0%, #4ADE80 50%, #16A34A 100%)',
+      glow: 'rgba(34, 197, 94, 0.45)',
+      tagBg: 'rgba(34, 197, 94, 0.20)',
+      tagText: '#86EFAC',
+    },
+    white: {
+      grad: 'linear-gradient(180deg, #FFFFFF 0%, #E2E8F0 65%, #94A3B8 100%)',
+      glow: 'rgba(255, 255, 255, 0.36)',
+      tagBg: 'rgba(15, 23, 42, 0.72)',
+      tagText: '#F3CC7E',
+    },
+  };
+  const pal = palette[accentKey] || palette.white;
+
+  const fontSize = Math.max(168, Math.min(340, Math.round(2700 / Math.max(5.5, rawText.length))));
+  const pop = spring({ frame, fps, config: { damping: 14, stiffness: 185, mass: 0.78 } });
+  const exitStart = Math.max(12, durationInFrames - 12);
+  const exitOp = interpolate(frame, [exitStart, durationInFrames], [1, 0], {
+    extrapolateLeft: 'clamp',
+    extrapolateRight: 'clamp',
+  });
+  const driftScale = interpolate(frame, [0, Math.max(1, durationInFrames)], [0.98, 1.03], {
+    extrapolateLeft: 'clamp',
+    extrapolateRight: 'clamp',
+  });
+
+  return (
+    <div
+      style={{
+        position: 'relative',
+        width: 1920,
+        height: 1080,
+        background: 'transparent',
+        overflow: 'hidden',
+        display: 'flex',
+        flexDirection: 'column',
+        alignItems: 'center',
+        justifyContent: 'flex-start',
+        paddingTop: 112,
+        opacity: exitOp,
+      }}
+    >
+      {subtext ? (
+        <div
+          style={{
+            marginBottom: 14,
+            padding: '8px 24px',
+            borderRadius: 999,
+            background: pal.tagBg,
+            border: `2px solid ${withAlpha(pal.tagText, 0.55)}`,
+            fontFamily: BRAND.fontMono,
+            fontSize: 24,
+            fontWeight: 900,
+            letterSpacing: '0.16em',
+            color: pal.tagText,
+            transform: `translateY(${interpolate(pop, [0, 1], [-22, 0])}px)`,
+          }}
+        >
+          {subtext}
+        </div>
+      ) : null}
+      <div
+        style={{
+          fontFamily: BRAND.fontDisplay,
+          fontSize,
+          fontWeight: 900,
+          lineHeight: 0.88,
+          letterSpacing: '-0.025em',
+          textAlign: 'center',
+          backgroundImage: pal.grad,
+          WebkitBackgroundClip: 'text',
+          WebkitTextFillColor: 'transparent',
+          color: '#FFFFFF',
+          whiteSpace: 'nowrap',
+          transform: `translateY(${interpolate(pop, [0, 1], [54, 0])}px) scale(${interpolate(pop, [0, 1], [0.85, 1]) * driftScale})`,
+          filter: `drop-shadow(0 18px 40px rgba(0,0,0,0.78)) drop-shadow(0 0 38px ${pal.glow})`,
+        }}
+      >
+        {rawText}
+      </div>
+    </div>
+  );
+};

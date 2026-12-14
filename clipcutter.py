@@ -8886,6 +8886,63 @@ def api_shorts_direct(short_id):
         return jsonify({"error": str(e)}), 400
 
 
+@app.route("/api/glossary", methods=["GET", "PUT", "POST"])
+def api_finance_glossary():
+    """GET or update the persistent Channel Finance Whisper Glossary (layered on top of WhisperX)."""
+    import cc_glossary as glossary
+
+    if request.method == "GET":
+        entries = glossary.load_glossary()
+        return jsonify({
+            "ok": True,
+            "entries": entries,
+            "initial_prompt_preview": glossary.build_whisper_initial_prompt(),
+        })
+    data = request.get_json(silent=True) or {}
+    if data.get("reset"):
+        entries = glossary.reset_glossary()
+        return jsonify({"ok": True, "entries": entries, "reset": True})
+    if "entries" in data and isinstance(data["entries"], list):
+        entries = glossary.save_glossary(data["entries"])
+        return jsonify({"ok": True, "entries": entries})
+    # Convenience single-entry add: { canonical, aliases }
+    canon = str(data.get("canonical") or "").strip()
+    if not canon:
+        return jsonify({"error": "Provide entries[] or canonical term"}), 400
+    entries = glossary.load_glossary()
+    raw_al = data.get("aliases") or []
+    if isinstance(raw_al, str):
+        raw_al = [x.strip() for x in raw_al.split(",") if x.strip()]
+    updated = [e for e in entries if e["canonical"].lower() != canon.lower()]
+    updated.insert(0, {"canonical": canon, "aliases": raw_al})
+    entries = glossary.save_glossary(updated)
+    return jsonify({"ok": True, "entries": entries})
+
+
+@app.route("/api/shorts/jobs/<short_id>/apply-glossary", methods=["POST"])
+def api_shorts_apply_glossary(short_id):
+    """Apply the Channel Finance Glossary to an existing Short's words/title without re-transcribing."""
+    import cc_glossary as glossary
+
+    job = shorts_eng.get_short_job(short_id)
+    if not job:
+        return jsonify({"error": "Short job not found"}), 404
+    spec = dict(job.get("spec") or {})
+    words = spec.get("words") or []
+    fixed_words, fixes = glossary.apply_glossary_to_words(words)
+    new_title = glossary.apply_glossary_to_text(job.get("title") or "")
+    spec["words"] = fixed_words
+    if isinstance(spec.get("banner"), dict) and spec["banner"].get("headline"):
+        spec["banner"] = dict(spec["banner"], headline=glossary.apply_glossary_to_text(spec["banner"]["headline"]).upper())
+    upd = shorts_eng.update_short_job(short_id, title=new_title, spec=spec)
+    return jsonify({
+        "ok": True,
+        "fixes": fixes,
+        "title_changed": new_title != (job.get("title") or ""),
+        "job": upd,
+    })
+
+
 @app.route("/api/shorts/jobs/<short_id>/layout-previews", methods=["GET", "POST"])
 def api_shorts_layout_previews(short_id):
     """GET cached layout preview frames or POST to generate 3 real preview frames per layout before full render."""

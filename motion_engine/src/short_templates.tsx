@@ -1554,3 +1554,637 @@ export const ShortCaptionsLayerTemplate: React.FC<{ props: Record<string, any> }
     </div>
   );
 };
+
+
+/* ── 10. Text Behind Head Hook (Transparent 1080x1920 Layer Sandwiched Between Camera & RVM Presenter) ── */
+export const ShortTextBehindHeadTemplate: React.FC<{ props: Record<string, any> }> = ({ props }) => {
+  const frame = useCurrentFrame();
+  const { fps, width, height, durationInFrames } = useVideoConfig();
+  const BRAND = useMotionTheme();
+
+  const rawText = String(props.text || props.headline || 'WATCH THIS').trim().toUpperCase();
+  const subtext = String(props.subtext || props.kicker || '').trim().toUpperCase();
+  const accentKey = String(props.accent || 'white').toLowerCase();
+
+  const palette: Record<string, { grad: string; glow: string; tagBg: string; tagText: string }> = {
+    gold: {
+      grad: 'linear-gradient(180deg, #FFF3C4 0%, #F5C451 54%, #B87D1E 100%)',
+      glow: 'rgba(243, 196, 81, 0.45)',
+      tagBg: 'rgba(243, 196, 81, 0.18)',
+      tagText: '#F5C451',
+    },
+    red: {
+      grad: 'linear-gradient(180deg, #FFE4E6 0%, #FB7185 45%, #E11D48 100%)',
+      glow: 'rgba(225, 29, 72, 0.48)',
+      tagBg: 'rgba(225, 29, 72, 0.22)',
+      tagText: '#FDA4AF',
+    },
+    green: {
+      grad: 'linear-gradient(180deg, #DCFCE7 0%, #4ADE80 50%, #16A34A 100%)',
+      glow: 'rgba(34, 197, 94, 0.45)',
+      tagBg: 'rgba(34, 197, 94, 0.20)',
+      tagText: '#86EFAC',
+    },
+    white: {
+      grad: 'linear-gradient(180deg, #FFFFFF 0%, #E2E8F0 65%, #94A3B8 100%)',
+      glow: 'rgba(255, 255, 255, 0.36)',
+      tagBg: 'rgba(15, 23, 42, 0.72)',
+      tagText: '#F3CC7E',
+    },
+  };
+  const pal = palette[accentKey] || palette.white;
+
+  // Split into 1 or 2 punchy lines and size aggressively to span cleanly behind presenter's head
+  const words = rawText.split(/\s+/).filter(Boolean);
+  let lines: string[] = [rawText];
+  if (rawText.length > 10 && words.length >= 2) {
+    const mid = Math.ceil(words.length / 2);
+    lines = [words.slice(0, mid).join(' '), words.slice(mid).join(' ')];
+  }
+  const longest = Math.max(...lines.map((l) => l.length), 4);
+  const fontSize = Math.max(124, Math.min(255, Math.round((width * 1.48) / Math.max(4.5, longest))));
+
+  const pop = BRAND.spring({ frame, fps, config: { damping: 14, stiffness: 190, mass: 0.75 } });
+  const exitStart = Math.max(12, durationInFrames - 10);
+  const exitOp = interpolate(frame, [exitStart, durationInFrames], [1, 0], {
+    extrapolateLeft: 'clamp',
+    extrapolateRight: 'clamp',
+  });
+  const driftScale = interpolate(frame, [0, Math.max(1, durationInFrames)], [0.98, 1.035], {
+    extrapolateLeft: 'clamp',
+    extrapolateRight: 'clamp',
+  });
+
+  return (
+    <div
+      style={{
+        position: 'relative',
+        width,
+        height,
+        background: 'transparent',
+        display: 'flex',
+        flexDirection: 'column',
+        alignItems: 'center',
+        justifyContent: 'flex-start',
+        paddingTop: Math.round(height * 0.145),
+        opacity: exitOp,
+      }}
+    >
+      {subtext ? (
+        <div
+          style={{
+            marginBottom: 16,
+            padding: '10px 26px',
+            borderRadius: 999,
+            background: pal.tagBg,
+            border: `2px solid ${withAlpha(pal.tagText, 0.55)}`,
+            fontFamily: BRAND.fontMono,
+            fontSize: 28,
+            fontWeight: 900,
+            letterSpacing: '0.16em',
+            color: pal.tagText,
+            transform: `translateY(${interpolate(pop, [0, 1], [-24, 0])}px)`,
+            opacity: interpolate(pop, [0, 0.5, 1], [0, 0.9, 1]),
+          }}
+        >
+          {subtext}
+        </div>
+      ) : null}
+
+      <div
+        style={{
+          display: 'flex',
+          flexDirection: 'column',
+          alignItems: 'center',
+          transform: `translateY(${interpolate(pop, [0, 1], [54, 0])}px) scale(${interpolate(pop, [0, 1], [0.84, 1]) * driftScale})`,
+          filter: `drop-shadow(0 16px 38px rgba(0,0,0,0.78)) drop-shadow(0 0 36px ${pal.glow})`,
+        }}
+      >
+        {lines.map((ln, idx) => (
+          <div
+            key={idx}
+            style={{
+              fontFamily: BRAND.fontDisplay,
+              fontSize,
+              fontWeight: 900,
+              lineHeight: 0.88,
+              letterSpacing: '-0.025em',
+              textAlign: 'center',
+              backgroundImage: pal.grad,
+              WebkitBackgroundClip: 'text',
+              WebkitTextFillColor: 'transparent',
+              color: '#FFFFFF',
+              padding: '0 24px',
+              whiteSpace: 'nowrap',
+            }}
+          >
+            {ln}
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+};
+
+
+/* ── 11. Before / After Slider Reveal (Expected vs Actual, Bull vs Bear, 2025 vs 2026) ── */
+export const ShortSliderRevealTemplate: React.FC<{ props: Record<string, any> }> = ({ props }) => {
+  const frame = useCurrentFrame();
+  const { fps, width, height } = useVideoConfig();
+  const BRAND = useMotionTheme();
+
+  const isSquare = height <= 1150;
+  const isPresenterSafe = !isSquare && Boolean(props.presenterSafe);
+  const ticker = String(props.ticker || '').toUpperCase();
+  const kicker = String(props.kicker || 'BEFORE VS. AFTER').toUpperCase();
+  const leftLabel = String(props.leftLabel || props.beforeLabel || 'EXPECTED').toUpperCase();
+  const leftValue = String(props.leftValue || props.beforeValue || '$2.10');
+  const leftSub = String(props.leftSub || props.beforeSub || 'Wall Street consensus');
+  const rightLabel = String(props.rightLabel || props.afterLabel || 'ACTUAL').toUpperCase();
+  const rightValue = String(props.rightValue || props.afterValue || '$2.85');
+  const rightSub = String(props.rightSub || props.afterSub || 'Reported beat');
+  const verdict = String(props.verdict || props.takeaway || '').trim();
+  const sentiment = String(props.sentiment || 'bull').toLowerCase();
+  const rightAccent = sentiment === 'bear' ? BRAND.bearish : BRAND.bullish;
+
+  // Crisp gold divider sweeps from 85% -> 14% -> settles cleanly at 50% split so BOTH sides read effortlessly!
+  const sweep1 = interpolate(frame, [8, 42], [0.84, 0.16], {
+    extrapolateLeft: 'clamp',
+    extrapolateRight: 'clamp',
+    easing: Easing.inOut(Easing.cubic),
+  });
+  const settle = interpolate(frame, [46, 74], [0.16, 0.50], {
+    extrapolateLeft: 'clamp',
+    extrapolateRight: 'clamp',
+    easing: Easing.out(Easing.cubic),
+  });
+  const splitPct = frame < 46 ? sweep1 : settle;
+
+  const cardH = isSquare ? 680 : isPresenterSafe ? 610 : 880;
+  const topPad = isSquare ? 82 : isPresenterSafe ? 268 : 300;
+  const enter = BRAND.spring({ frame, fps, config: { damping: 16, stiffness: 165 } });
+
+  return (
+    <div style={{ position: 'relative', width, height, overflow: 'hidden' }}>
+      <VerticalBackdrop glowX={50} glowY={isPresenterSafe ? 25 : 42} glowColor={rightAccent} glowIntensity={0.28} />
+      <div
+        style={{
+          position: 'relative',
+          zIndex: 2,
+          padding: `${topPad}px 56px 0`,
+          display: 'flex',
+          flexDirection: 'column',
+          gap: 22,
+          transform: `translateY(${interpolate(enter, [0, 1], [32, 0])}px)`,
+          opacity: interpolate(enter, [0, 0.4, 1], [0, 0.9, 1]),
+        }}
+      >
+        <ShortHeaderBar kicker={kicker} ticker={ticker} badge="SLIDER REVEAL" accent={BRAND.gold} />
+
+        <div
+          style={{
+            position: 'relative',
+            width: '100%',
+            height: cardH,
+            borderRadius: 30,
+            overflow: 'hidden',
+            border: `2px solid ${withAlpha(BRAND.gold, 0.42)}`,
+            boxShadow: '0 24px 64px rgba(0,0,0,0.62)',
+          }}
+        >
+          {/* Right / After Layer (Full Width Underneath) */}
+          <div
+            style={{
+              position: 'absolute',
+              inset: 0,
+              background: `linear-gradient(155deg, ${withAlpha(rightAccent, 0.24)} 0%, #071429 68%, #040B1B 100%)`,
+              display: 'flex',
+              flexDirection: 'column',
+              alignItems: 'flex-end',
+              justifyContent: 'center',
+              padding: '44px 48px',
+              textAlign: 'right',
+            }}
+          >
+            <div
+              style={{
+                padding: '8px 18px',
+                borderRadius: 10,
+                background: withAlpha(rightAccent, 0.22),
+                border: `1.5px solid ${withAlpha(rightAccent, 0.72)}`,
+                fontFamily: BRAND.fontMono,
+                fontSize: 24,
+                fontWeight: 900,
+                color: rightAccent,
+                letterSpacing: '0.1em',
+              }}
+            >
+              {rightLabel}
+            </div>
+            <div
+              style={{
+                marginTop: 18,
+                fontFamily: BRAND.fontDisplay,
+                fontSize: isSquare || isPresenterSafe ? 122 : 148,
+                fontWeight: 900,
+                lineHeight: 0.94,
+                color: '#FFFFFF',
+                textShadow: `0 8px 34px ${withAlpha(rightAccent, 0.45)}`,
+              }}
+            >
+              {rightValue}
+            </div>
+            <div
+              style={{
+                marginTop: 14,
+                maxWidth: 420,
+                fontFamily: BRAND.fontSans,
+                fontSize: 28,
+                fontWeight: 700,
+                color: '#CBD5E1',
+                lineHeight: 1.25,
+              }}
+            >
+              {rightSub}
+            </div>
+          </div>
+
+          {/* Left / Before Layer (Clipped by Animated Gold Slider) */}
+          <div
+            style={{
+              position: 'absolute',
+              inset: 0,
+              clipPath: `inset(0 ${Math.round((1 - splitPct) * 1000) / 10}% 0 0)`,
+              background: 'linear-gradient(155deg, rgba(148,163,184,0.18) 0%, #0A1328 65%, #050918 100%)',
+              display: 'flex',
+              flexDirection: 'column',
+              alignItems: 'flex-start',
+              justifyContent: 'center',
+              padding: '44px 48px',
+              textAlign: 'left',
+            }}
+          >
+            <div
+              style={{
+                padding: '8px 18px',
+                borderRadius: 10,
+                background: 'rgba(148,163,184,0.16)',
+                border: '1.5px solid rgba(148,163,184,0.5)',
+                fontFamily: BRAND.fontMono,
+                fontSize: 24,
+                fontWeight: 900,
+                color: '#CBD5E1',
+                letterSpacing: '0.1em',
+              }}
+            >
+              {leftLabel}
+            </div>
+            <div
+              style={{
+                marginTop: 18,
+                fontFamily: BRAND.fontDisplay,
+                fontSize: isSquare || isPresenterSafe ? 122 : 148,
+                fontWeight: 900,
+                lineHeight: 0.94,
+                color: '#E2E8F0',
+              }}
+            >
+              {leftValue}
+            </div>
+            <div
+              style={{
+                marginTop: 14,
+                maxWidth: 420,
+                fontFamily: BRAND.fontSans,
+                fontSize: 28,
+                fontWeight: 700,
+                color: '#94A3B8',
+                lineHeight: 1.25,
+              }}
+            >
+              {leftSub}
+            </div>
+          </div>
+
+          {/* Glowing Brushed-Gold Vertical Slider Handle */}
+          <div
+            style={{
+              position: 'absolute',
+              top: 0,
+              bottom: 0,
+              left: `${splitPct * 100}%`,
+              width: 5,
+              transform: 'translateX(-50%)',
+              background: BRAND.goldBright,
+              boxShadow: `0 0 24px ${BRAND.goldBright}, 0 0 48px ${withAlpha(BRAND.gold, 0.7)}`,
+            }}
+          >
+            <div
+              style={{
+                position: 'absolute',
+                top: '50%',
+                left: '50%',
+                transform: 'translate(-50%, -50%)',
+                width: 56,
+                height: 56,
+                borderRadius: 999,
+                background: '#050B2F',
+                border: `3.5px solid ${BRAND.goldBright}`,
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                fontFamily: BRAND.fontMono,
+                fontSize: 24,
+                fontWeight: 900,
+                color: BRAND.goldBright,
+                boxShadow: '0 8px 24px rgba(0,0,0,0.8)',
+              }}
+            >
+              ⇄
+            </div>
+          </div>
+        </div>
+
+        {verdict ? (
+          <div
+            style={{
+              padding: '16px 26px',
+              borderRadius: 18,
+              background: 'rgba(6, 12, 34, 0.85)',
+              border: `1.5px solid ${withAlpha(BRAND.gold, 0.36)}`,
+              fontFamily: BRAND.fontSans,
+              fontSize: 28,
+              fontWeight: 800,
+              color: '#F8FAFC',
+              textAlign: 'center',
+            }}
+          >
+            {verdict}
+          </div>
+        ) : null}
+      </div>
+    </div>
+  );
+};
+
+
+/* ── 12. Rolling Big-Number Metric Odometer Counter ── */
+export const ShortMetricCounterTemplate: React.FC<{ props: Record<string, any> }> = ({ props }) => {
+  const frame = useCurrentFrame();
+  const { fps, width, height } = useVideoConfig();
+  const BRAND = useMotionTheme();
+
+  const isSquare = height <= 1150;
+  const isPresenterSafe = !isSquare && Boolean(props.presenterSafe);
+  const ticker = String(props.ticker || '').toUpperCase();
+  const kicker = String(props.kicker || 'KEY METRIC').toUpperCase();
+  const label = String(props.label || props.title || 'Annual Run Rate');
+  const sublabel = String(props.sublabel || props.context || '');
+  const prefix = String(props.prefix ?? '');
+  const suffix = String(props.suffix ?? '');
+  const fromVal = Number.isFinite(Number(props.fromValue)) ? Number(props.fromValue) : 0;
+  const toVal = Number.isFinite(Number(props.toValue)) ? Number(props.toValue) : 100;
+  const decimals = Number.isFinite(Number(props.decimals)) ? Math.max(0, Math.min(2, Number(props.decimals))) : (Number.isInteger(toVal) ? 0 : 1);
+  const sentiment = String(props.sentiment || 'gold').toLowerCase();
+  const accent = sentiment === 'bull' ? BRAND.bullish : sentiment === 'bear' ? BRAND.bearish : BRAND.goldBright;
+
+  const progress = interpolate(frame, [6, 52], [0, 1], {
+    extrapolateLeft: 'clamp',
+    extrapolateRight: 'clamp',
+    easing: Easing.out(Easing.exp),
+  });
+  const currentNum = fromVal + (toVal - fromVal) * progress;
+  const formatted = decimals > 0 ? currentNum.toFixed(decimals) : Math.round(currentNum).toLocaleString('en-US');
+  const displayStr = `${prefix}${formatted}${suffix}`;
+
+  const landBump = frame >= 48
+    ? BRAND.spring({ frame: frame - 48, fps, config: { damping: 12, stiffness: 260, mass: 0.6 } })
+    : 0;
+  const numScale = 1 + interpolate(landBump, [0, 0.5, 1], [0, 0.06, 0]);
+  const topPad = isSquare ? 88 : isPresenterSafe ? 270 : 340;
+
+  return (
+    <div style={{ position: 'relative', width, height, overflow: 'hidden' }}>
+      <VerticalBackdrop glowX={50} glowY={isPresenterSafe ? 28 : 44} glowColor={accent} glowIntensity={0.34} />
+      <div
+        style={{
+          position: 'relative',
+          zIndex: 2,
+          padding: `${topPad}px 58px 0`,
+          display: 'flex',
+          flexDirection: 'column',
+          gap: 24,
+        }}
+      >
+        <ShortHeaderBar kicker={kicker} ticker={ticker} accent={accent} />
+
+        <div
+          style={{
+            borderRadius: 30,
+            padding: isSquare || isPresenterSafe ? '42px 40px' : '64px 48px',
+            background: 'linear-gradient(160deg, rgba(10, 19, 46, 0.92) 0%, rgba(5, 10, 26, 0.96) 100%)',
+            border: `2px solid ${withAlpha(accent, 0.52)}`,
+            boxShadow: `0 26px 64px rgba(0,0,0,0.62), 0 0 44px ${withAlpha(accent, 0.16)}`,
+            display: 'flex',
+            flexDirection: 'column',
+            alignItems: 'center',
+            textAlign: 'center',
+          }}
+        >
+          <div
+            style={{
+              fontFamily: BRAND.fontDisplay,
+              fontSize: displayStr.length > 7 ? 132 : 178,
+              fontWeight: 900,
+              lineHeight: 0.95,
+              color: accent,
+              fontVariantNumeric: 'tabular-nums',
+              transform: `scale(${numScale})`,
+              textShadow: `0 10px 36px ${withAlpha(accent, 0.48)}`,
+            }}
+          >
+            {displayStr}
+          </div>
+
+          {/* Animated Progress Meter */}
+          <div
+            style={{
+              marginTop: 26,
+              width: '86%',
+              height: 14,
+              borderRadius: 999,
+              background: 'rgba(255,255,255,0.10)',
+              overflow: 'hidden',
+            }}
+          >
+            <div
+              style={{
+                width: `${Math.round(progress * 100)}%`,
+                height: '100%',
+                borderRadius: 999,
+                background: `linear-gradient(90deg, ${withAlpha(accent, 0.7)}, ${accent})`,
+                boxShadow: `0 0 18px ${accent}`,
+              }}
+            />
+          </div>
+
+          <div
+            style={{
+              marginTop: 26,
+              fontFamily: BRAND.fontSans,
+              fontSize: 38,
+              fontWeight: 900,
+              color: '#FFFFFF',
+              lineHeight: 1.18,
+            }}
+          >
+            {label}
+          </div>
+
+          {sublabel ? (
+            <div
+              style={{
+                marginTop: 10,
+                fontFamily: BRAND.fontSans,
+                fontSize: 26,
+                fontWeight: 600,
+                color: '#94A3B8',
+                lineHeight: 1.3,
+              }}
+            >
+              {sublabel}
+            </div>
+          ) : null}
+        </div>
+      </div>
+    </div>
+  );
+};
+
+
+/* ── 13. Institutional Thesis Verdict Stamp (High-Conviction Slam Card) ── */
+export const ShortVerdictStampTemplate: React.FC<{ props: Record<string, any> }> = ({ props }) => {
+  const frame = useCurrentFrame();
+  const { fps, width, height } = useVideoConfig();
+  const BRAND = useMotionTheme();
+
+  const isSquare = height <= 1150;
+  const isPresenterSafe = !isSquare && Boolean(props.presenterSafe);
+  const ticker = String(props.ticker || '').toUpperCase();
+  const kicker = String(props.kicker || 'THE VERDICT').toUpperCase();
+  const stamp = String(props.stamp || props.verdict || 'MISPRICED').toUpperCase();
+  const headline = String(props.headline || props.title || '');
+  const bullets: string[] = Array.isArray(props.bullets)
+    ? props.bullets.map((b: any) => String(b || '').trim()).filter(Boolean).slice(0, 3)
+    : [];
+  const sentiment = String(props.sentiment || 'gold').toLowerCase();
+  const accent = sentiment === 'bull' ? BRAND.bullish : sentiment === 'bear' ? BRAND.bearish : BRAND.goldBright;
+
+  // Stamp slams cleanly onto canvas at frame 8..22
+  const slam = BRAND.spring({ frame: Math.max(0, frame - 8), fps, config: { damping: 12, stiffness: 290, mass: 0.7 } });
+  const stampScale = interpolate(slam, [0, 1], [1.95, 1.0]);
+  const stampOp = interpolate(frame, [6, 13], [0, 1], { extrapolateLeft: 'clamp', extrapolateRight: 'clamp' });
+  const topPad = isSquare ? 82 : isPresenterSafe ? 268 : 330;
+
+  return (
+    <div style={{ position: 'relative', width, height, overflow: 'hidden' }}>
+      <VerticalBackdrop glowX={50} glowY={isPresenterSafe ? 28 : 42} glowColor={accent} glowIntensity={0.32} />
+      <div
+        style={{
+          position: 'relative',
+          zIndex: 2,
+          padding: `${topPad}px 56px 0`,
+          display: 'flex',
+          flexDirection: 'column',
+          gap: 24,
+        }}
+      >
+        <ShortHeaderBar kicker={kicker} ticker={ticker} accent={accent} />
+
+        <div
+          style={{
+            borderRadius: 30,
+            padding: isSquare || isPresenterSafe ? '38px 40px' : '56px 46px',
+            background: 'linear-gradient(160deg, rgba(11, 20, 46, 0.94) 0%, rgba(5, 10, 26, 0.97) 100%)',
+            border: `2px solid ${withAlpha(accent, 0.44)}`,
+            boxShadow: '0 24px 64px rgba(0,0,0,0.65)',
+            display: 'flex',
+            flexDirection: 'column',
+            alignItems: 'center',
+            gap: 24,
+          }}
+        >
+          {/* Tilted Institutional Stamp */}
+          <div
+            style={{
+              padding: '16px 42px',
+              borderRadius: 18,
+              border: `6px solid ${accent}`,
+              background: withAlpha(accent, 0.14),
+              boxShadow: `0 0 42px ${withAlpha(accent, 0.36)}`,
+              transform: `rotate(-4.5deg) scale(${stampScale})`,
+              opacity: stampOp,
+            }}
+          >
+            <div
+              style={{
+                fontFamily: BRAND.fontDisplay,
+                fontSize: stamp.length > 12 ? 78 : 104,
+                fontWeight: 900,
+                letterSpacing: '0.04em',
+                lineHeight: 0.96,
+                color: accent,
+                textAlign: 'center',
+              }}
+            >
+              {stamp}
+            </div>
+          </div>
+
+          {headline ? (
+            <div
+              style={{
+                fontFamily: BRAND.fontSans,
+                fontSize: 34,
+                fontWeight: 900,
+                color: '#FFFFFF',
+                textAlign: 'center',
+                lineHeight: 1.2,
+              }}
+            >
+              {headline}
+            </div>
+          ) : null}
+
+          {bullets.length > 0 ? (
+            <div style={{ width: '100%', display: 'flex', flexDirection: 'column', gap: 12 }}>
+              {bullets.map((b, i) => {
+                const bp = BRAND.spring({ frame: Math.max(0, frame - (18 + i * 7)), fps, config: { damping: 16, stiffness: 190 } });
+                return (
+                  <div
+                    key={i}
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: 14,
+                      padding: '12px 18px',
+                      borderRadius: 14,
+                      background: 'rgba(255,255,255,0.05)',
+                      borderLeft: `4px solid ${accent}`,
+                      transform: `translateX(${interpolate(bp, [0, 1], [-22, 0])}px)`,
+                      opacity: interpolate(bp, [0, 0.5, 1], [0, 0.85, 1]),
+                    }}
+                  >
+                    <span style={{ fontFamily: BRAND.fontSans, fontSize: 26, fontWeight: 700, color: '#E2E8F0', lineHeight: 1.25 }}>
+                      {b}
+                    </span>
+                  </div>
+                );
+              })}
+            </div>
+          ) : null}
+        </div>
+      </div>
+    </div>
+  );
+};

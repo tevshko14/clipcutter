@@ -581,6 +581,9 @@ DYNAMIC WORD-SYNCED VISUAL CUE SHEET ({target_beats} BEATS — 1 FRESH VISUAL EV
 - Available templates & exact `props`:
   - `short_quote_card`: {{"ticker":"SOFI","kicker":"CEO SOUNDBITE","speaker":"Anthony Noto","role":"CEO","quote":"Short verbatim quote","highlightPhrase":"key words"}}
   - `short_stat_punch`: {{"ticker":"SOFI","kicker":"ANNUALIZED REVENUE","headline":"At 1M Subscribers","prefix":"$","statNumber":120,"suffix":"M","statUnit":"Per Year","sentiment":"gold|bullish|bearish"}}
+  - `short_metric_counter`: {{"ticker":"NVDA","kicker":"ROLLING METRIC","label":"OpenAI Guarantee Exposure","sublabel":"Disclosed in 10-Q filing","prefix":"$","fromValue":0,"toValue":118,"suffix":"B","decimals":0,"sentiment":"gold|bull|bear"}} (USE for big dramatic numbers that pop with an odometer roll!)
+  - `short_slider_reveal`: {{"ticker":"SOFI","kicker":"BEFORE VS. AFTER","leftLabel":"EXPECTED","leftValue":"$2.10","leftSub":"Consensus estimate","rightLabel":"ACTUAL","rightValue":"$2.85","rightSub":"Reported beat","verdict":"35% beat on accelerating demand","sentiment":"bull|bear"}} (USE whenever comparing Expected vs Actual, Bull vs Bear, or Then vs Now!)
+  - `short_verdict_stamp`: {{"ticker":"NBIS","kicker":"THE VERDICT","stamp":"MISPRICED","headline":"Why the drawdown misses the backlog","bullets":["Contracted capacity already sold out","Margin expansion ahead of schedule"],"sentiment":"bull|bear|gold"}} (USE ONCE near the closing payoff to slam home the conviction!)
   - `short_stock_trace`: {{"ticker":"SOFI","companyName":"SoFi","timeframe":"1Y","headline":"Short 4-5 word chart title","callout":"Key level or catalyst"}}
   - `short_bars_compare`: {{"mode":"compare","ticker":"SOFI","kicker":"GROWTH TARGET","title":"Short title","leftTitle":"NOW","leftValue":"275K","leftBullets":["Short bullet 1","Short bullet 2"],"rightTitle":"2027 TARGET","rightValue":"1M","rightBullets":["Short bullet 1","Short bullet 2"],"sentiment":"bullish"}}
   - `short_checklist_save`: {{"ticker":"SOFI","kicker":"SAVE THIS BREAKDOWN","title":"Why It Matters","badge":"SAVE FOR LATER","sentiment":"gold|bullish","items":[{{"label":"Short point 1","metric":"$120M"}},{{"label":"Short point 2","metric":"4x"}},{{"label":"Short point 3","metric":"Prime Model"}}]}}
@@ -613,12 +616,17 @@ Return ONLY valid JSON using THESE EXACT TOP-LEVEL KEYS (no markdown fences, no 
     "sentiment": "gold",
     "exitSec": 3.5
   }},
+  "text_behind_head": {{
+    "text": "1-3 PUNCHY WORDS (e.g. $118B RISK, DILUTION?, NVIDIA)",
+    "subtext": "OPTIONAL 2-WORD TAG",
+    "accent": "white | gold | red | green"
+  }},
   "beats": [
     {{
       "trigger_phrase": "2-5 verbatim words from transcript",
       "start": 0.0,
       "duration_sec": 5.5,
-      "template": "short_quote_card | short_stat_punch | short_stock_trace | short_bars_compare | short_checklist_save",
+      "template": "short_quote_card | short_stat_punch | short_metric_counter | short_slider_reveal | short_verdict_stamp | short_stock_trace | short_bars_compare | short_checklist_save",
       "purpose": "Why this visual fires on this exact phrase",
       "props": {{}}
     }}
@@ -1011,12 +1019,24 @@ def direct_short_job(
         "beats_count": len(directed_beats),
     }
 
+    raw_tbh = ai_data.get("text_behind_head") if isinstance(ai_data.get("text_behind_head"), dict) else {}
+    prev_tbh = spec.get("text_behind_head") if isinstance(spec.get("text_behind_head"), dict) else {}
+    default_tbh_words = " ".join((banner.get("headline") or job.get("title") or "").split()[:2]).upper()
+    text_behind_head = {
+        "enabled": bool(prev_tbh.get("enabled", False)),
+        "text": str(prev_tbh.get("text") or raw_tbh.get("text") or default_tbh_words)[:22].upper(),
+        "subtext": str(prev_tbh.get("subtext") or raw_tbh.get("subtext") or banner.get("kicker") or "")[:24].upper(),
+        "accent": str(prev_tbh.get("accent") or raw_tbh.get("accent") or "white").lower(),
+        "duration_sec": float(prev_tbh.get("duration_sec") or 2.5),
+    }
+
     spec.update({
         "segments": active_segs,
         "words": active_words,
         "duration_est_sec": total_dur,
         "layout": new_layout,
         "banner": banner,
+        "text_behind_head": text_behind_head,
         "beats": all_beats,
         "producer_brief": producer_brief,
         "tightened_mode": bool(tight_info),

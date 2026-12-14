@@ -30,6 +30,7 @@ import {
   PortfolioAllocationTemplate,
   RiskAlertOverlayTemplate,
   ScenarioProjectorTemplate,
+  TextBehindHeadHookTemplate,
   TickerBugOverlayTemplate,
   ValuationLadderTemplate,
   WaterfallBridgeTemplate,
@@ -161,6 +162,9 @@ export const DynamicMotionClip: React.FC<MotionClipInputProps> = ({
       break;
     case 'geo_map_story':
       body = <GeoMapStoryTemplate props={props} />;
+      break;
+    case 'text_behind_head_hook':
+      body = <TextBehindHeadHookTemplate props={props} />;
       break;
     default:
       body = <StatHeroTemplate props={props} />;

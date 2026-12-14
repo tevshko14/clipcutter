@@ -69,12 +69,17 @@ VALID_SHORT_TEMPLATES = {
     "short_checklist_save",
     "short_video_frame",
     "short_captions_layer",
+    "short_text_behind_head",
+    "short_slider_reveal",
+    "short_metric_counter",
+    "short_verdict_stamp",
 }
 
 OVERLAY_SHORT_TEMPLATES = {
     "short_hook_banner",
     "short_video_frame",
     "short_captions_layer",
+    "short_text_behind_head",
 }
 
 _RVM_LOCK = threading.Lock()
@@ -470,8 +475,10 @@ def align_short_transcript(
     + full-clip wav2vec2 alignment). Final 45s Short renders still use 20ms precision.
     """
     import cc_align as aligner
+    import cc_glossary as glossary
     import cc_roughcut as rc
 
+    prompt_seed = glossary.build_whisper_initial_prompt(initial_prompt)
     wav_path = str(work_dir / "short_16k.wav")
     rc.extract_audio_16k(str(video_path), wav_path)
 
@@ -487,7 +494,7 @@ def align_short_transcript(
                     language="en",
                     word_timestamps=True,
                     condition_on_previous_text=False,
-                    initial_prompt=initial_prompt or None,
+                    initial_prompt=prompt_seed or None,
                     verbose=False,
                 )
             words: List[Dict[str, Any]] = []
@@ -504,6 +511,9 @@ def align_short_transcript(
                         "end": round(max(ws + 0.04, we), 3),
                     })
             if words:
+                words, n_fix = glossary.apply_glossary_to_words(words)
+                if n_fix:
+                    log.info("Finance glossary auto-corrected %d term(s) in fast transcript", n_fix)
                 return words, "mlx-whisper (small-fast)"
         except Exception as e:
             log.info("Fast single-pass mlx-whisper fell back to standard aligner: %s", e)
@@ -519,7 +529,7 @@ def align_short_transcript(
         audio_info,
         chunks,
         model_size=model_size,
-        initial_prompt=initial_prompt,
+        initial_prompt=prompt_seed,
     )
     if not fast_mine:
         try:
@@ -538,6 +548,9 @@ def align_short_transcript(
                     "start": round(float(w.get("start", 0.0)), 3),
                     "end": round(float(w.get("end", w.get("start", 0.0) + 0.12)), 3),
                 })
+    words, n_fix = glossary.apply_glossary_to_words(words)
+    if n_fix:
+        log.info("Finance glossary auto-corrected %d term(s) while preserving 20ms WhisperX timing", n_fix)
     return words, backend
 
 
@@ -1096,11 +1109,13 @@ def _build_beat_reel(
     rendered_motion_map: Dict[str, str],
     fallback_video: Optional[Path] = None,
     fps: int = SHORT_FPS,
+    whip_pan: bool = False,
 ) -> Tuple[Path, List[Dict[str, Any]]]:
     """Assemble a continuous target_w x target_h video reel covering [0..total_dur] from timed beats.
 
-    Returns (reel_mp4_path, audio_insert_events) where audio_insert_events lists any external video
-    beats with `audio_mode` in ('featured_clip', 'ducked').
+    When `whip_pan=True` and there are 2..16 slices, bridges consecutive visual beats with a subtle
+    160ms directional `smoothleft` wipe while padding each pre-transition slice by +0.16s so total
+    duration and 20ms WhisperX caption sync remain 100% exact.
     """
     sorted_beats = sorted(
         [b for b in (beats or []) if float(b.get("end", 0)) > float(b.get("start", 0)) + 0.1],
@@ -1124,11 +1139,18 @@ def _build_beat_reel(
     if not slices:
         slices = [(0.0, total_dur, None)]
 
+    use_whip = bool(whip_pan) and 2 <= len(slices) <= 16 and all((s1 - s0) >= 0.45 for s0, s1, _ in slices)
+    xfade_d = 0.16 if use_whip else 0.0
+
     part_paths: List[Path] = []
+    slice_durs: List[float] = []
     audio_events: List[Dict[str, Any]] = []
 
     for idx, (s0, s1, beat) in enumerate(slices):
-        dur = max(0.1, s1 - s0)
+        base_dur = max(0.1, s1 - s0)
+        # Pad non-final slices by xfade_d so the 160ms xfade overlap yields exact total_dur!
+        dur = base_dur + (xfade_d if (use_whip and idx < len(slices) - 1) else 0.0)
+        slice_durs.append(base_dur)
         p_out = work_dir / f"reel_part_{idx:03d}.mp4"
         if beat is None or str(beat.get("kind") or "").lower() == "camera":
             if fallback_video and fallback_video.is_file():
@@ -1174,6 +1196,37 @@ def _build_beat_reel(
         shutil.copy2(part_paths[0], reel_out)
         return reel_out, audio_events
 
+    if use_whip:
+        try:
+            xf_inputs: List[str] = []
+            for p in part_paths:
+                xf_inputs += ["-i", str(p)]
+            xf_parts: List[str] = [f"[{i}:v]fps={fps},format=yuv420p,settb=AVTB[s{i}]" for i in range(len(part_paths))]
+            prev_lbl = "[s0]"
+            acc_offset = 0.0
+            for i in range(1, len(part_paths)):
+                acc_offset += slice_durs[i - 1]
+                out_lbl = f"[xf{i}]" if i < len(part_paths) - 1 else "[vout]"
+                xf_parts.append(
+                    f"{prev_lbl}[s{i}]xfade=transition=smoothleft:duration={xfade_d:.3f}:offset={max(0.05, acc_offset):.3f}{out_lbl}"
+                )
+                prev_lbl = out_lbl
+            xf_cmd = [
+                "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
+                *xf_inputs,
+                "-filter_complex", ";".join(xf_parts),
+                "-map", "[vout]",
+                *_h264_encode_args(bitrate="14M", crf="17"),
+                "-an",
+                str(reel_out),
+            ]
+            xf_res = subprocess.run(xf_cmd, capture_output=True, text=True)
+            if xf_res.returncode == 0 and reel_out.is_file() and reel_out.stat().st_size > 10_000:
+                return reel_out, audio_events
+            log.info("Whip-pan xfade fell back to clean concat: %s", (xf_res.stderr or "")[:160])
+        except Exception as xe:
+            log.info("Whip-pan xfade fallback: %s", xe)
+
     list_txt = work_dir / f"concat_{target_w}x{target_h}.txt"
     list_txt.write_text(
         "\n".join(f"file '{str(p.resolve()).replace(chr(39), chr(39) + chr(92) + chr(39) + chr(39))}'" for p in part_paths),
@@ -1190,6 +1243,158 @@ def _build_beat_reel(
     if res.returncode != 0 or not reel_out.is_file():
         raise RuntimeError(f"Beat reel concat failed: {(res.stderr or '')[:240]}")
     return reel_out, audio_events
+
+
+def composite_text_behind_head_intro(
+    camera_mp4: Path,
+    text_overlay_mov: Path,
+    out_mp4: Path,
+    duration_sec: float = 2.5,
+    matting_mode: str = "rvm",
+) -> bool:
+    """Composite a 3-layer Text Behind Head depth clip (Camera -> Giant Text -> Full-Frame RVM Keyed Presenter).
+
+    Works on BOTH 9:16 Shorts (1080x1920) AND 16:9 Long-Form (1920x1080)!
+    Only runs RVM matting on the short `duration_sec` (~75 frames -> ~1.1s on M4 MPS GPU).
+    """
+    import cv2  # type: ignore
+
+    if not camera_mp4.is_file() or not text_overlay_mov.is_file():
+        return False
+
+    info = _probe_media(camera_mp4)
+    w, h = int(info["width"] or SHORT_W), int(info["height"] or SHORT_H)
+    fps = float(info["fps"] or SHORT_FPS)
+    dur = max(0.5, min(float(info["duration"] or duration_sec), float(duration_sec)))
+
+    work_dir = out_mp4.parent
+    trim_cam = work_dir / f"tbh_cam_trim_{uuid.uuid4().hex[:6]}.mp4"
+    fg_alpha = work_dir / f"tbh_fg_alpha_{uuid.uuid4().hex[:6]}.mov"
+
+    try:
+        # 1. Trim exact opening clip matching text duration
+        r_tr = subprocess.run(
+            [
+                "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
+                "-ss", "0", "-t", f"{dur:.3f}", "-i", str(camera_mp4),
+                "-r", str(int(round(fps))), *_h264_encode_args(bitrate="14M", crf="16"),
+                "-an", str(trim_cam),
+            ],
+            capture_output=True, text=True,
+        )
+        if r_tr.returncode != 0 or not trim_cam.is_file():
+            return False
+
+        # 2. Full-frame RVM PyTorch MPS / ONNX portrait matting (~75 frames -> ~1s)
+        rvm_mps_model = None
+        rvm_mps_dev = None
+        rvm_sess = None
+        try:
+            rvm_mps_model, rvm_mps_dev = _get_rvm_mps_model()
+        except Exception:
+            rvm_mps_model = None
+        if rvm_mps_model is None:
+            try:
+                rvm_sess, _ = _get_rvm_session()
+            except Exception:
+                rvm_sess = None
+        if rvm_mps_model is None and rvm_sess is None:
+            return False
+
+        cap = cv2.VideoCapture(str(trim_cam))
+        enc = subprocess.Popen(
+            [
+                "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
+                "-f", "rawvideo", "-pix_fmt", "rgba", "-s", f"{w}x{h}", "-r", f"{fps:.3f}", "-i", "pipe:0",
+                *_prores_alpha_encode_args(), "-an", str(fg_alpha),
+            ],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.PIPE,
+        )
+        ds_val = float(min(1.0, 512.0 / float(max(w, h))))
+        mps_rec: List[Any] = [None, None, None, None]
+        torch_mod = None
+        if rvm_mps_model is not None:
+            import torch as _torch  # type: ignore
+
+            torch_mod = _torch
+        else:
+            r1 = np.zeros((1, 1, 1, 1), dtype=np.float32)
+            r2 = np.zeros((1, 1, 1, 1), dtype=np.float32)
+            r3 = np.zeros((1, 1, 1, 1), dtype=np.float32)
+            r4 = np.zeros((1, 1, 1, 1), dtype=np.float32)
+            ds_ratio = np.array([ds_val], dtype=np.float32)
+
+        written = 0
+        try:
+            while True:
+                ok, bgr = cap.read()
+                if not ok or bgr is None:
+                    break
+                if bgr.shape[1] != w or bgr.shape[0] != h:
+                    bgr = cv2.resize(bgr, (w, h), interpolation=cv2.INTER_AREA)
+                rgb = cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
+                if rvm_mps_model is not None and torch_mod is not None:
+                    with torch_mod.no_grad():
+                        src_t = (
+                            torch_mod.from_numpy(rgb)
+                            .to(device=rvm_mps_dev, dtype=torch_mod.float32)
+                            .permute(2, 0, 1).unsqueeze(0).mul_(1.0 / 255.0)
+                        )
+                        fgr_t, pha_t, mps_rec[0], mps_rec[1], mps_rec[2], mps_rec[3] = rvm_mps_model(
+                            src_t, mps_rec[0], mps_rec[1], mps_rec[2], mps_rec[3], ds_val
+                        )
+                        pha_2d_t = pha_t[0, 0].clamp_(0.0, 1.0)
+                        pha_2d_t = torch_mod.where(pha_2d_t < 0.08, torch_mod.zeros_like(pha_2d_t), pha_2d_t)
+                        pha_2d_t = ((pha_2d_t - 0.06) / 0.88).clamp_(0.0, 1.0)
+                        rgba_t = torch_mod.cat(
+                            [(fgr_t[0].permute(1, 2, 0).clamp_(0.0, 1.0) * 255.0), (pha_2d_t.unsqueeze(-1) * 255.0)],
+                            dim=-1,
+                        ).to(torch_mod.uint8)
+                        rgba = rgba_t.cpu().numpy()
+                else:
+                    src_in = (rgb.astype(np.float32) / 255.0).transpose(2, 0, 1)[None, ...]
+                    fgr, pha, r1, r2, r3, r4 = rvm_sess.run(
+                        None, {"src": src_in, "r1i": r1, "r2i": r2, "r3i": r3, "r4i": r4, "downsample_ratio": ds_ratio}
+                    )
+                    fgr_u8 = np.clip(fgr[0].transpose(1, 2, 0) * 255.0, 0, 255).astype(np.uint8)
+                    pha_2d = np.clip(pha[0, 0], 0.0, 1.0)
+                    pha_2d[pha_2d < 0.08] = 0.0
+                    pha_2d = np.clip((pha_2d - 0.06) / 0.88, 0.0, 1.0)
+                    rgba = np.dstack([fgr_u8, np.clip(pha_2d * 255.0, 0, 255).astype(np.uint8)])
+                assert enc.stdin is not None
+                enc.stdin.write(rgba.tobytes())
+                written += 1
+        finally:
+            cap.release()
+            if enc.stdin:
+                enc.stdin.close()
+            enc.wait()
+        if written < 2 or not fg_alpha.is_file():
+            return False
+
+        # 3. 3-Layer Depth Composite: Camera -> Text Behind Head -> RVM Keyed Presenter on Top!
+        r_comp = subprocess.run(
+            [
+                "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
+                "-i", str(trim_cam),
+                "-i", str(text_overlay_mov),
+                "-i", str(fg_alpha),
+                "-filter_complex", "[0:v][1:v]overlay=0:0:shortest=1[mid];[mid][2:v]overlay=0:0:shortest=1,format=yuv420p[vout]",
+                "-map", "[vout]",
+                *_h264_encode_args(bitrate="14M", crf="16"),
+                "-an", str(out_mp4),
+            ],
+            capture_output=True, text=True,
+        )
+        return r_comp.returncode == 0 and out_mp4.is_file()
+    finally:
+        for p in (trim_cam, fg_alpha):
+            try:
+                p.unlink(missing_ok=True)
+            except OSError:
+                pass
 
 
 # ---------- 2-Host Split-Screen Reframer (Bootleg Weekly / Guest Livestreams) ----------
@@ -1428,9 +1633,28 @@ def compose_vertical_short(
                     },
                 })
 
-        # Compact 1080x360 5-second Top Context Banner (sits cleanly at y=92 above presenterSafe cards at y=268 -> zero overlap!)
+        # Optional 0-2.5s "Text Behind Head" Hook Layer (Camera -> Giant Text -> Full-Frame RVM Keyed Presenter!)
+        tbh_cfg = short_spec.get("text_behind_head") if isinstance(short_spec.get("text_behind_head"), dict) else {}
+        tbh_enabled = bool(tbh_cfg.get("enabled")) and bool(str(tbh_cfg.get("text") or "").strip())
+        tbh_dur = min(total_dur, max(1.4, min(4.0, float(tbh_cfg.get("duration_sec") or 2.5)))) if tbh_enabled else 0.0
+        if tbh_enabled:
+            remotion_jobs.append({
+                "id": "_tbh_overlay",
+                "template": "short_text_behind_head",
+                "duration_sec": tbh_dur,
+                "transparent": True,
+                "canvas_width": SHORT_W,
+                "canvas_height": SHORT_H,
+                "props": {
+                    "text": str(tbh_cfg.get("text") or "").strip(),
+                    "subtext": str(tbh_cfg.get("subtext") or "").strip(),
+                    "accent": str(tbh_cfg.get("accent") or "white").strip().lower(),
+                },
+            })
+
+        # Compact 1080x360 5-second Top Context Banner (skip overlapping banner during TBH hook if TBH is enabled!)
         banner_dur = 0.0
-        if isinstance(banner, dict) and (banner.get("headline") or banner.get("kicker") or banner.get("ticker")):
+        if not tbh_enabled and isinstance(banner, dict) and (banner.get("headline") or banner.get("kicker") or banner.get("ticker")):
             b_exit = float(banner.get("exitSec") or 4.8)
             banner_dur = min(total_dur, max(1.5, b_exit + 0.45))
             remotion_jobs.append({
@@ -1478,6 +1702,8 @@ def compose_vertical_short(
         audio_events: List[Dict[str, Any]] = []
         base_video = wdir / "base_1080x1920.mp4"
 
+        use_whip_pan = bool(short_spec.get("whip_pan", True))
+
         if layout == "presenter_cutout":
             # Layer 0: Full-bleed 1080x1920 motion / chart / B-roll reel
             if progress_cb:
@@ -1491,6 +1717,7 @@ def compose_vertical_short(
                 rendered_motion_map=rendered_map,
                 fallback_video=None,
                 fps=SHORT_FPS,
+                whip_pan=use_whip_pan,
             )
 
             # Layer 1: Keyed presenter foreground (cached across banner/caption/beat re-renders -> 0s on tweaks!)
@@ -1660,10 +1887,45 @@ def compose_vertical_short(
                     rendered_motion_map=rendered_map,
                     fallback_video=cam_916,
                     fps=SHORT_FPS,
+                    whip_pan=use_whip_pan,
                 )
                 shutil.copy2(reel_v, base_video)
             else:
                 shutil.copy2(cam_916, base_video)
+
+        # 4b. Optional 0-2.5s Text Behind Head Depth Hook (Layer 0: Graded Camera -> Layer 1: Giant Text -> Layer 2: RVM Keyed Tevis!)
+        tbh_mov = rendered_map.get("_tbh_overlay")
+        if tbh_enabled and tbh_mov and Path(tbh_mov).is_file():
+            try:
+                if progress_cb:
+                    progress_cb(83.0, "Compositing 2.5s Text Behind Head depth hook (RVM GPU)…")
+                tbh_cam = wdir / "tbh_cam_916.mp4"
+                face_tracker.reframe_video_to_916(stitched_src, tbh_cam, sample_fps=2.0, out_w=SHORT_W, out_h=SHORT_H)
+                tbh_intro = wdir / "tbh_intro_916.mp4"
+                ok_tbh = composite_text_behind_head_intro(
+                    tbh_cam,
+                    Path(tbh_mov),
+                    tbh_intro,
+                    duration_sec=tbh_dur,
+                    matting_mode=matting_mode,
+                )
+                if ok_tbh and tbh_intro.is_file():
+                    merged_base = wdir / "base_with_tbh.mp4"
+                    r_tbh = subprocess.run(
+                        [
+                            "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
+                            "-i", str(base_video), "-i", str(tbh_intro),
+                            "-filter_complex", f"[0:v][1:v]overlay=0:0:enable='between(t,0,{tbh_dur:.3f})':eof_action=pass,format=yuv420p[vout]",
+                            "-map", "[vout]",
+                            *_h264_encode_args(bitrate="14M", crf="16"),
+                            "-an", str(merged_base),
+                        ],
+                        capture_output=True, text=True,
+                    )
+                    if r_tbh.returncode == 0 and merged_base.is_file():
+                        os.replace(merged_base, base_video)
+            except Exception as te:
+                log.warning("Shorts Text Behind Head hook skipped: %s", te)
 
         # 5. Composite External Video Chrome Badges + Kinetic Captions / Top Context Banner + Audio Mix
         if progress_cb:
@@ -2319,7 +2581,24 @@ def render_short_layout_previews(
                     "canvas_height": SHORT_H,
                     "props": p_float,
                 })
-        if hook_banner_text:
+        tbh_cfg = short_spec.get("text_behind_head") if isinstance(short_spec.get("text_behind_head"), dict) else {}
+        tbh_enabled = bool(tbh_cfg.get("enabled")) and bool(str(tbh_cfg.get("text") or "").strip())
+        if tbh_enabled:
+            still_jobs.append({
+                "id": "tbh_hook",
+                "template": "short_text_behind_head",
+                "duration_sec": 2.5,
+                "frame": 28,
+                "transparent": True,
+                "canvas_width": SHORT_W,
+                "canvas_height": SHORT_H,
+                "props": {
+                    "text": str(tbh_cfg.get("text") or "").strip(),
+                    "subtext": str(tbh_cfg.get("subtext") or "").strip(),
+                    "accent": str(tbh_cfg.get("accent") or "white").strip().lower(),
+                },
+            })
+        elif hook_banner_text:
             still_jobs.append({
                 "id": "hook_banner",
                 "template": "short_hook_banner",
@@ -2332,6 +2611,33 @@ def render_short_layout_previews(
             })
 
     rendered_stills = render_short_remotion_stills(still_jobs, stills_dir) if still_jobs else {}
+
+    # Pre-compute 1-frame full-bleed 9:16 RVM foreground matte for Frame 0 when Text Behind Head is active!
+    tbh_cfg = short_spec.get("text_behind_head") if isinstance(short_spec.get("text_behind_head"), dict) else {}
+    tbh_enabled = bool(tbh_cfg.get("enabled")) and bool(str(tbh_cfg.get("text") or "").strip())
+    tbh_text_im = None
+    tbh_fg_im = None
+    if tbh_enabled and frames_rgb:
+        if rendered_stills.get("tbh_hook") and Path(rendered_stills["tbh_hook"]).is_file():
+            try:
+                tbh_text_im = Image.open(rendered_stills["tbh_hook"]).convert("RGBA").resize((SHORT_W, SHORT_H), Image.Resampling.LANCZOS)
+            except Exception:
+                tbh_text_im = None
+        if tbh_text_im is None:
+            # Fast PIL fallback if Remotion still was skipped in offline mode
+            tbh_text_im = _fallback_navy_card(SHORT_W, SHORT_H, title=str(tbh_cfg.get("text") or ""), ticker="", transparent=True)
+        try:
+            full_cam0 = np.array(_crop_cover_rgba(frames_rgb[0], SHORT_W, SHORT_H, cx_norm=cx_norm).convert("RGB"))
+            tbh_fg_list = _matte_single_frames_rgba(
+                [full_cam0],
+                (0, 0, SHORT_W, SHORT_H),
+                target_h=SHORT_H,
+                matting_mode=str(short_spec.get("matting_mode") or "rvm"),
+            )
+            if tbh_fg_list:
+                tbh_fg_im = tbh_fg_list[0].resize((SHORT_W, SHORT_H), Image.Resampling.LANCZOS)
+        except Exception:
+            tbh_fg_im = None
 
     # Load Subscribe badge once if needed
     badge_im = None
@@ -2405,8 +2711,14 @@ def render_short_layout_previews(
                 else:
                     canvas = _crop_cover_rgba(rgb, SHORT_W, SHORT_H, cx_norm=cx_norm)
 
-            # Hook Top Context Banner on Frame 0
-            if idx == 0 and banner_im is not None:
+            # Frame 0 Text Behind Head 3-layer depth override (Camera -> Giant Text Behind Head -> RVM Keyed Presenter!)
+            if idx == 0 and tbh_enabled and tbh_text_im is not None and layout != "dual_host_stack":
+                canvas = _crop_cover_rgba(rgb, SHORT_W, SHORT_H, cx_norm=cx_norm)
+                canvas.alpha_composite(tbh_text_im, (0, 0))
+                if tbh_fg_im is not None:
+                    canvas.alpha_composite(tbh_fg_im, (0, 0))
+            # Hook Top Context Banner on Frame 0 (when Text Behind Head is not active)
+            elif idx == 0 and banner_im is not None:
                 canvas.alpha_composite(banner_im, (0, 0))
 
             # Subscribe badge over bottom-left OBS name-tag when enabled

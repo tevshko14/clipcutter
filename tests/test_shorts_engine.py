@@ -37,7 +37,7 @@ class TestShortsEngineM1(unittest.TestCase):
         self.assertEqual(set(st["layouts"]), set(sv.VALID_SHORT_LAYOUTS))
         self.assertEqual(len(st["layouts"]), 5)
         self.assertEqual(set(st["templates"]), sv.VALID_SHORT_TEMPLATES)
-        self.assertEqual(len(st["templates"]), 9)
+        self.assertEqual(len(st["templates"]), 13)
 
     def test_safe_zone_caption_y_bounds(self):
         for layout in sv.VALID_SHORT_LAYOUTS:
@@ -1083,6 +1083,32 @@ class TestShortsPackagingAndCoverM3(unittest.TestCase):
             self.assertEqual(color_eng.DEFAULT_COLOR_LOOK, "look1")
             self.assertEqual(sres["jobs"][0]["spec"].get("color_look"), "look1")
             self.assertEqual(sres["jobs"][0]["spec"].get("caption_style"), "clean_bold")
+
+            # 12. Finance Whisper Glossary preserves 20ms timestamps while fixing EnScale/Navius/Core Weave/Cap Ex
+            import cc_glossary as glossary
+
+            raw_words = [
+                {"word": "EnScale", "start": 1.0, "end": 1.4},
+                {"word": "and", "start": 1.45, "end": 1.6},
+                {"word": "Core", "start": 1.65, "end": 1.9},
+                {"word": "Weave", "start": 1.92, "end": 2.25},
+                {"word": "boost", "start": 2.3, "end": 2.6},
+                {"word": "Navius's", "start": 2.65, "end": 3.05},
+                {"word": "cap", "start": 3.1, "end": 3.3},
+                {"word": "ex.", "start": 3.32, "end": 3.55},
+            ]
+            fixed_w, n_fix = glossary.apply_glossary_to_words(raw_words)
+            self.assertGreaterEqual(n_fix, 4)
+            self.assertEqual([w["word"] for w in fixed_w], ["Nscale", "and", "CoreWeave", "boost", "Nebius's", "CapEx."])
+            self.assertEqual(fixed_w[2]["start"], 1.65)
+            self.assertEqual(fixed_w[2]["end"], 2.25)
+
+            # 13. New Shorts Remotion templates registered + Text Behind Head preview renders cleanly
+            for ntpl in ("short_text_behind_head", "short_slider_reveal", "short_metric_counter", "short_verdict_stamp"):
+                self.assertIn(ntpl, sv.VALID_SHORT_TEMPLATES)
+            r_gl = self.client.get("/api/glossary")
+            self.assertEqual(r_gl.status_code, 200)
+            self.assertGreater(len(r_gl.get_json()["entries"]), 20)
 
 
 if __name__ == "__main__":

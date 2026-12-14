@@ -432,14 +432,35 @@ def transcribe_chunks(
     """
     if _TRANSCRIBE_LOCK.locked() and progress_cb:
         progress_cb(1.0, "Queued behind active Whisper GPU transcription…")
+    try:
+        import cc_glossary as glossary
+
+        eff_prompt = glossary.build_whisper_initial_prompt(initial_prompt)
+    except Exception:
+        glossary = None
+        eff_prompt = initial_prompt
     with _TRANSCRIBE_LOCK:
-        return _transcribe_chunks_locked(
+        out_chunks, backend = _transcribe_chunks_locked(
             audio_info,
             chunks,
             model_size=model_size,
-            initial_prompt=initial_prompt,
+            initial_prompt=eff_prompt,
             progress_cb=progress_cb,
         )
+    if glossary is not None:
+        total_fixes = 0
+        for c in out_chunks:
+            if c.get("words"):
+                fixed_w, nf = glossary.apply_glossary_to_words(c["words"])
+                if nf:
+                    c["words"] = fixed_w
+                    c["text"] = " ".join(str(w.get("word") or "").strip() for w in fixed_w if str(w.get("word") or "").strip())
+                    total_fixes += nf
+            elif c.get("text"):
+                c["text"] = glossary.apply_glossary_to_text(c["text"])
+        if total_fixes:
+            log.info("Finance glossary auto-corrected %d term(s) in Rough Cut transcript", total_fixes)
+    return out_chunks, backend
 
 
 def _transcribe_chunks_locked(

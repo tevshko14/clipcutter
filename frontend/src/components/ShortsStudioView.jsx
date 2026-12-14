@@ -66,6 +66,9 @@ const LAYOUT_OPTIONS = [
 const BEAT_TEMPLATES = [
   { id: 'short_stock_trace', label: 'Live Stock Trace (Yahoo)' },
   { id: 'short_stat_punch', label: 'Stat Punch Card' },
+  { id: 'short_metric_counter', label: 'Rolling Metric Counter (Odometer)' },
+  { id: 'short_slider_reveal', label: 'Before / After Slider Reveal' },
+  { id: 'short_verdict_stamp', label: 'Thesis Verdict Stamp' },
   { id: 'short_bars_compare', label: 'Comparison Bars' },
   { id: 'short_quote_card', label: 'CEO / Source Quote' },
   { id: 'short_checklist_save', label: 'Saveable 3-Bullet Card (IG/YT)' },
@@ -157,6 +160,10 @@ export function ShortsStudioView({
   const [previewMomentIdx, setPreviewMomentIdx] = useState(0)
   const [includeDualHostPreview, setIncludeDualHostPreview] = useState(false)
   const [zoomPreview, setZoomPreview] = useState(null) // { layout, name, url, momentLabel }
+  const [showGlossaryModal, setShowGlossaryModal] = useState(false)
+  const [glossaryEntries, setGlossaryEntries] = useState([])
+  const [newGlossCanon, setNewGlossCanon] = useState('')
+  const [newGlossAliases, setNewGlossAliases] = useState('')
 
   const pollRef = useRef(null)
   const saveTimerRef = useRef(null)
@@ -313,6 +320,59 @@ export function ShortsStudioView({
         delete next[key]
         return next
       })
+    }
+  }
+
+  const openGlossaryModal = async () => {
+    setShowGlossaryModal(true)
+    try {
+      const r = await api('GET', '/api/glossary')
+      if (r?.ok && Array.isArray(r.entries)) setGlossaryEntries(r.entries)
+    } catch {}
+  }
+
+  const addGlossaryTerm = async () => {
+    const canon = newGlossCanon.trim()
+    if (!canon) return
+    try {
+      const r = await api('POST', '/api/glossary', { canonical: canon, aliases: newGlossAliases })
+      if (r?.ok && Array.isArray(r.entries)) {
+        setGlossaryEntries(r.entries)
+        setNewGlossCanon('')
+        setNewGlossAliases('')
+        toast.success(`Added "${canon}" to Finance Whisper Glossary`)
+      }
+    } catch (err) {
+      toast.error(err?.message || 'Could not save glossary term')
+    }
+  }
+
+  const removeGlossaryTerm = async (canonical) => {
+    const next = glossaryEntries.filter((e) => e.canonical !== canonical)
+    setGlossaryEntries(next)
+    try {
+      await api('PUT', '/api/glossary', { entries: next })
+    } catch {}
+  }
+
+  const applyGlossaryToSelected = async () => {
+    if (!selectedJob) return
+    try {
+      const r = await api('POST', `/api/shorts/jobs/${selectedJob.id}/apply-glossary`, {})
+      if (r?.error) {
+        toast.error(r.error)
+        return
+      }
+      if (r?.job) {
+        setJobs((prev) => prev.map((j) => (j.id === selectedJob.id ? r.job : j)))
+      }
+      if ((r?.fixes || 0) > 0 || r?.title_changed) {
+        toast.success(`Fixed ${r.fixes || 0} caption term${r.fixes === 1 ? '' : 's'}${r.title_changed ? ' + title' : ''} (20ms timing preserved)`)
+      } else {
+        toast.info('All finance terms in this Short already match your glossary!')
+      }
+    } catch (err) {
+      toast.error(err?.message || 'Glossary apply failed')
     }
   }
 
@@ -2686,7 +2746,106 @@ export function ShortsStudioView({
                             />
                             <span className="text-[var(--ink-secondary)]">Cover OBS Name Tag (Subscribe Badge)</span>
                           </label>
+
+                          <label
+                            className="flex items-center gap-1.5 text-[11.5px] cursor-pointer select-none"
+                            title="Adds a subtle 160ms directional whip-pan glide between consecutive visual beats & cutaways (exact caption sync preserved)"
+                          >
+                            <input
+                              type="checkbox"
+                              checked={selectedJob.spec?.whip_pan !== undefined ? !!selectedJob.spec.whip_pan : true}
+                              onChange={(e) => updateSpecField({ whip_pan: e.target.checked })}
+                              className="accent-amber-400 cursor-pointer"
+                            />
+                            <span className="text-[var(--ink-secondary)]">Whip-Pan Cuts (160ms)</span>
+                          </label>
                         </div>
+                      </div>
+
+                      {/* Text Behind Head (0-2.5s RVM Depth Scroll-Stopper Hook) */}
+                      <div className="surface-card rounded-[11px] p-4 space-y-2.5">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <label className="flex items-center gap-2 text-[12.5px] font-semibold cursor-pointer select-none">
+                            <input
+                              type="checkbox"
+                              checked={!!selectedJob.spec?.text_behind_head?.enabled}
+                              onChange={(e) => {
+                                const prev = selectedJob.spec?.text_behind_head || {}
+                                const fallbackTxt = (prev.text || (selectedJob.spec?.banner?.headline || selectedJob.title || '').split(/\s+/).slice(0, 2).join(' ')).toUpperCase()
+                                updateSpecField({
+                                  text_behind_head: {
+                                    ...prev,
+                                    enabled: e.target.checked,
+                                    text: fallbackTxt,
+                                    subtext: prev.subtext || selectedJob.spec?.banner?.kicker || '',
+                                    accent: prev.accent || 'white',
+                                    duration_sec: prev.duration_sec || 2.5,
+                                  },
+                                })
+                              }}
+                              className="accent-amber-400 cursor-pointer"
+                            />
+                            <span>0–2.5s Text Behind Head Hook (RVM Depth)</span>
+                          </label>
+                          <span className="text-[11px] text-[var(--ink-muted)]">
+                            Giant bold title behind your head · Previews live in Compare Layouts
+                          </span>
+                        </div>
+                        {selectedJob.spec?.text_behind_head?.enabled && (
+                          <div className="grid grid-cols-1 sm:grid-cols-4 gap-2">
+                            <input
+                              value={selectedJob.spec?.text_behind_head?.text || ''}
+                              onChange={(e) =>
+                                updateSpecField(
+                                  {
+                                    text_behind_head: {
+                                      ...(selectedJob.spec?.text_behind_head || { enabled: true }),
+                                      text: e.target.value.toUpperCase(),
+                                    },
+                                  },
+                                  {},
+                                  400
+                                )
+                              }
+                              placeholder="1–3 WORDS (e.g. $118B RISK)"
+                              className="h-8 sm:col-span-2 rounded-[7px] border border-[var(--border-strong)] bg-[var(--surface-subtle)] px-2.5 text-[12px] font-semibold tracking-wide"
+                            />
+                            <input
+                              value={selectedJob.spec?.text_behind_head?.subtext || ''}
+                              onChange={(e) =>
+                                updateSpecField(
+                                  {
+                                    text_behind_head: {
+                                      ...(selectedJob.spec?.text_behind_head || { enabled: true }),
+                                      subtext: e.target.value.toUpperCase(),
+                                    },
+                                  },
+                                  {},
+                                  400
+                                )
+                              }
+                              placeholder="Eyebrow tag (optional)"
+                              className="h-8 rounded-[7px] border border-[var(--border-strong)] bg-[var(--surface-subtle)] px-2.5 text-[12px]"
+                            />
+                            <select
+                              value={selectedJob.spec?.text_behind_head?.accent || 'white'}
+                              onChange={(e) =>
+                                updateSpecField({
+                                  text_behind_head: {
+                                    ...(selectedJob.spec?.text_behind_head || { enabled: true }),
+                                    accent: e.target.value,
+                                  },
+                                })
+                              }
+                              className="h-8 rounded-[7px] border border-[var(--border-strong)] bg-[var(--surface-subtle)] px-2 text-[11.5px]"
+                            >
+                              <option value="white">Chrome White</option>
+                              <option value="gold">Royal Gold</option>
+                              <option value="red">Alert Crimson</option>
+                              <option value="green">Bull Emerald</option>
+                            </select>
+                          </div>
+                        )}
                       </div>
 
                       {/* Top Context Banner (Solves Missing Context in 0-3s) */}
@@ -2782,6 +2941,22 @@ export function ShortsStudioView({
                                   {editingCaptions ? 'Close Caption Editor' : 'Edit Captions (~12s re-burn)'}
                                 </button>
                               )}
+                              <button
+                                type="button"
+                                onClick={applyGlossaryToSelected}
+                                title="Auto-fix finance tickers & company names (Nscale, Nebius, CoreWeave, SoFi, CapEx…) while preserving 20ms WhisperX timing"
+                                className="rounded-[5px] border border-emerald-500/35 bg-emerald-500/10 px-2 py-0.5 text-[10.5px] font-medium text-emerald-300 hover:bg-emerald-500/20 cursor-pointer"
+                              >
+                                Fix Finance Terms
+                              </button>
+                              <button
+                                type="button"
+                                onClick={openGlossaryModal}
+                                title="Edit your Channel Finance Whisper Glossary (used automatically on all future Shorts & Long-Form transcripts)"
+                                className="rounded-[5px] border border-[var(--border-strong)] bg-[var(--surface-subtle)] px-2 py-0.5 text-[10.5px] font-medium text-[var(--ink-secondary)] hover:text-[var(--ink)] cursor-pointer"
+                              >
+                                Glossary
+                              </button>
                               {(selectedJob.spec?.redline?.tokens || []).length > 0 && (
                                 <button
                                   type="button"
@@ -3581,6 +3756,78 @@ export function ShortsStudioView({
               </>
             )}
           </main>
+        </div>
+      )}
+      {/* Finance Whisper Glossary Modal */}
+      {showGlossaryModal && (
+        <div
+          onClick={() => setShowGlossaryModal(false)}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="flex max-h-[85vh] w-full max-w-xl flex-col overflow-hidden rounded-[14px] border border-[var(--border-strong)] bg-[var(--surface)] shadow-2xl"
+          >
+            <div className="flex items-center justify-between border-b border-[var(--border)] px-4 py-3">
+              <div>
+                <h3 className="text-[14px] font-semibold text-[var(--ink)]">Channel Finance Whisper Glossary</h3>
+                <p className="text-[11px] text-[var(--ink-muted)]">
+                  Layered on top of WhisperX (preserves 20ms timing). Auto-fixes tickers &amp; names across Shorts &amp; Long-Form.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowGlossaryModal(false)}
+                className="rounded-md p-1 text-[var(--ink-muted)] hover:bg-[var(--surface-hover)] hover:text-[var(--ink)] cursor-pointer"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="border-b border-[var(--border)] bg-[var(--surface-subtle)] p-3 flex flex-wrap gap-2">
+              <input
+                value={newGlossCanon}
+                onChange={(e) => setNewGlossCanon(e.target.value)}
+                placeholder="Correct term (e.g. Nscale)"
+                className="h-8 flex-1 min-w-[140px] rounded-[7px] border border-[var(--border-strong)] bg-[var(--surface)] px-2.5 text-[12px]"
+              />
+              <input
+                value={newGlossAliases}
+                onChange={(e) => setNewGlossAliases(e.target.value)}
+                placeholder="Whisper mishearings, comma-separated (e.g. enscale, en scale)"
+                className="h-8 flex-[1.6] min-w-[200px] rounded-[7px] border border-[var(--border-strong)] bg-[var(--surface)] px-2.5 text-[12px]"
+              />
+              <button
+                type="button"
+                onClick={addGlossaryTerm}
+                className="h-8 rounded-[7px] bg-[var(--cta-bg)] px-3 text-[12px] font-semibold text-[var(--cta-ink)] hover:bg-[var(--cta-hover)] cursor-pointer"
+              >
+                Add
+              </button>
+            </div>
+            <div className="flex-1 overflow-y-auto p-3 space-y-1.5">
+              {glossaryEntries.map((e) => (
+                <div
+                  key={e.canonical}
+                  className="flex items-center justify-between gap-2 rounded-[8px] border border-[var(--border)] bg-[var(--surface-subtle)] px-3 py-1.5"
+                >
+                  <div className="min-w-0">
+                    <span className="text-[12.5px] font-semibold text-[var(--ink)]">{e.canonical}</span>
+                    {e.aliases?.length > 0 && (
+                      <span className="ml-2 text-[11px] text-[var(--ink-muted)]">← {e.aliases.join(', ')}</span>
+                    )}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => removeGlossaryTerm(e.canonical)}
+                    title={`Remove ${e.canonical}`}
+                    className="rounded p-1 text-[var(--ink-muted)] hover:bg-red-500/15 hover:text-red-300 cursor-pointer"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              ))}
+            </div>
+          </div>
         </div>
       )}
     </div>

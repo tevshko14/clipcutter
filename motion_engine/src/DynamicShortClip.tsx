@@ -7,10 +7,14 @@ import {
   ShortChecklistSaveTemplate,
   ShortExhibitFrameTemplate,
   ShortHookBannerTemplate,
+  ShortMetricCounterTemplate,
   ShortQuoteCardTemplate,
+  ShortSliderRevealTemplate,
   ShortStatPunchTemplate,
   ShortStockTraceTemplate,
+  ShortTextBehindHeadTemplate,
   ShortTransparentContext,
+  ShortVerdictStampTemplate,
   ShortVideoFrameTemplate,
 } from './short_templates';
 
@@ -36,7 +40,8 @@ export const DynamicShortClip: React.FC<ShortClipInputProps> = ({
     transparent ||
     template === 'short_hook_banner' ||
     template === 'short_video_frame' ||
-    template === 'short_captions_layer';
+    template === 'short_captions_layer' ||
+    template === 'short_text_behind_head';
 
   let body: React.ReactNode = null;
   switch (template) {
@@ -66,6 +71,18 @@ export const DynamicShortClip: React.FC<ShortClipInputProps> = ({
       break;
     case 'short_checklist_save':
       body = <ShortChecklistSaveTemplate props={props} />;
+      break;
+    case 'short_text_behind_head':
+      body = <ShortTextBehindHeadTemplate props={props} />;
+      break;
+    case 'short_slider_reveal':
+      body = <ShortSliderRevealTemplate props={props} />;
+      break;
+    case 'short_metric_counter':
+      body = <ShortMetricCounterTemplate props={props} />;
+      break;
+    case 'short_verdict_stamp':
+      body = <ShortVerdictStampTemplate props={props} />;
       break;
     default:
       body = <ShortStatPunchTemplate props={props} />;
