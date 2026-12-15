@@ -75,14 +75,14 @@ export default function App() {
     document.documentElement.classList.toggle('dark', theme === 'dark')
     localStorage.setItem('cc_theme', theme)
     if (legacyRef.current?.contentWindow) {
-      legacyRef.current.contentWindow.postMessage({ source: 'cc-shell', action: 'setTheme', theme }, '*')
+      legacyRef.current.contentWindow.postMessage({ source: 'cc-shell', action: 'setTheme', theme }, window.location.origin)
     }
   }, [theme])
 
   const sendLegacy = useCallback((msg) => {
     const win = legacyRef.current?.contentWindow
     if (win && legacyReadyRef.current) {
-      win.postMessage({ source: 'cc-shell', ...msg }, '*')
+      win.postMessage({ source: 'cc-shell', ...msg }, window.location.origin)
     } else {
       pendingLegacyMsg.current = msg
     }
@@ -166,7 +166,8 @@ export default function App() {
   useEffect(() => {
     const onMsg = (ev) => {
       const m = ev.data || {}
-      if (m.source !== 'cc-legacy') return
+      if (ev.origin !== window.location.origin || !legacyRef.current ||
+          ev.source !== legacyRef.current.contentWindow || m.source !== 'cc-legacy') return
       if (m.action === 'openProducerPublish' && m.projectId) {
         setStudioRefreshNonce((n) => n + 1)
         jumpToProducer(m.projectId, 4)

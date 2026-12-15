@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react'
 import { toast } from 'sonner'
+import { replaceCaptionText } from '@/lib/replaceCaptionText'
 import {
   Archive,
   ArrowUpDown,
@@ -34,6 +35,7 @@ import {
 } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { api, pollBgTask } from '@/lib/api'
+import { createShortSaves } from '@/lib/shortSaves'
 
 const LAYOUT_OPTIONS = [
   {
@@ -167,7 +169,11 @@ export function ShortsStudioView({
   const [newGlossAliases, setNewGlossAliases] = useState('')
 
   const pollRef = useRef(null)
-  const saveTimerRef = useRef(null)
+  const [saves] = useState(() => createShortSaves(async (id, fields) => {
+    const res = await api('PUT', `/api/shorts/jobs/${id}`, fields)
+    if (!res?.ok) throw new Error(res?.error || 'Could not save Short')
+  }, err => toast.error(err.message || 'Could not save Short')))
+  useEffect(() => () => { void saves.flushAll() }, [saves])
   const previewVideoRef = useRef(null)
 
   const loadAll = useCallback(async (quiet = false) => {
@@ -647,6 +653,7 @@ export function ShortsStudioView({
   const runAiProducer = async () => {
     if (!selectedJob) return
     const targetId = selectedJob.id
+    if (!(await saves.flush(targetId))) return
     const key = `dir:${targetId}`
     setBusyMap((m) => ({ ...m, [key]: 'Directing ($0 Claude CLI)…' }))
     try {
@@ -717,18 +724,8 @@ export function ShortsStudioView({
   const applyCaptionFindReplace = () => {
     const q = findText.trim()
     if (!q) return
-    const esc = q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-    const re = new RegExp(esc, 'gi')
-    let hits = 0
-    setCaptionDraftWords((prev) =>
-      prev.map((w) => {
-        if (re.test(w.word)) {
-          hits += 1
-          return { ...w, word: w.word.replace(new RegExp(esc, 'gi'), replaceText) }
-        }
-        return w
-      })
-    )
+    const { words, hits } = replaceCaptionText(captionDraftWords, q, replaceText)
+    if (hits) setCaptionDraftWords(words)
     if (hits > 0) toast.success(`Replaced ${hits} word(s) — click Save & Fast Re-Burn to apply`)
     else toast.error(`No caption words matched "${q}"`)
   }
@@ -736,6 +733,7 @@ export function ShortsStudioView({
   const saveCaptionWords = async (alsoRerender = true) => {
     if (!selectedJob) return
     const targetId = selectedJob.id
+    if (!(await saves.flush(targetId))) return
     setSavingCaptions(true)
     try {
       const cleaned = captionDraftWords.filter((w) => String(w.word || '').trim().length > 0)
@@ -766,6 +764,7 @@ export function ShortsStudioView({
   const adjustClipBounds = async ({ deltaStart = 0, deltaEnd = 0, finishSentence = false }) => {
     if (!selectedJob) return
     const targetId = selectedJob.id
+    if (!(await saves.flush(targetId))) return
     setAdjustingBounds(true)
     try {
       const res = await api('POST', `/api/shorts/jobs/${targetId}/adjust-bounds`, {
@@ -793,6 +792,7 @@ export function ShortsStudioView({
   const toggleTightenMode = async (tighten) => {
     if (!selectedJob) return
     const targetId = selectedJob.id
+    if (!(await saves.flush(targetId))) return
     const res = await api('POST', `/api/shorts/jobs/${targetId}/tighten`, { tighten })
     if (res.error) {
       toast.error(res.error)
@@ -815,24 +815,9 @@ export function ShortsStudioView({
       setDirtyMap((d) => ({ ...d, [targetId]: true }))
     }
 
-    const doSave = async () => {
-      const res = await api('PUT', `/api/shorts/jobs/${targetId}`, fields)
-      if (res.error) {
-        toast.error(res.error)
-        return null
-      }
-      if (!quiet) toast.success('Short settings saved')
-      return res.job
-    }
-
-    if (debounceMs > 0) {
-      if (saveTimerRef.current) clearTimeout(saveTimerRef.current)
-      saveTimerRef.current = setTimeout(() => {
-        void doSave()
-      }, debounceMs)
-      return null
-    }
-    return await doSave()
+    const saved = await saves.save(targetId, fields, debounceMs)
+    if (saved && !quiet) toast.success('Short settings saved')
+    return saved
   }
 
   const updateSpecField = async (patchObj, topPatch = {}, debounceMs = 0) => {
@@ -844,14 +829,18 @@ export function ShortsStudioView({
   const startRender = async () => {
     if (!selectedJob) return
     const targetId = selectedJob.id
-    setDirtyMap((d) => ({ ...d, [targetId]: false }))
+    if (!(await saves.flush(targetId))) return
     const res = await api('POST', `/api/shorts/jobs/${targetId}/render`, { also_export_fcpxml: true })
     if (res.error) {
       toast.error(res.error)
       return
     }
+    setDirtyMap((d) => ({ ...d, [targetId]: false }))
     toast.success('Rendering 1080×1920 MP4 + DaVinci Resolve 9:16 FCPXML…')
-    setJobs((prev) => prev.map((j) => (j.id === targetId ? res.job : j)))
+    setJobs((prev) => prev.map((j) => j.id !== targetId ? j : {
+      ...j, status: res.job.status, progress: res.job.progress, status_message: res.job.status_message,
+      error_text: res.job.error_text,
+    }))
   }
 
   const [exportingXml, setExportingXml] = useState(false)
@@ -859,6 +848,7 @@ export function ShortsStudioView({
 
   const exportResolveXml = async () => {
     if (!selectedJob) return
+    if (!(await saves.flush(selectedJob.id))) return
     setExportingXml(true)
     try {
       const res = await api('POST', `/api/shorts/jobs/${selectedJob.id}/export-fcpxml`, { reveal_finder: true })
@@ -953,6 +943,7 @@ export function ShortsStudioView({
 
   const deleteJobById = async (jobObj) => {
     if (!jobObj?.id) return
+    if (!(await saves.flush(jobObj.id))) return
     const res = await api('DELETE', `/api/shorts/jobs/${jobObj.id}`)
     if (res.error) {
       toast.error(res.error)

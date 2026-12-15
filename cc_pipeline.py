@@ -422,7 +422,9 @@ def auto_publish_due_scheduled(
     flipped: List[str] = []
     for pid in due_ids:
         try:
-            sync_stage_everywhere("published", project_id=pid)
+            result = sync_stage_everywhere("published", project_id=pid, scheduled_as_of=today)
+            if result.get("skipped"):
+                continue
             flipped.append(pid)
             log.info("Auto-published scheduled card %s (schedule date <= %s)", pid, today)
         except Exception as e:
@@ -435,6 +437,7 @@ def sync_stage_everywhere(
     project_id: str = "",
     roughcut_id: str = "",
     cascade_checklist: bool = True,
+    scheduled_as_of: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Atomically update stage across Producer project, linked Rough Cut job, and linked Planner slot.
     When advancing forward, also cascades prior checklist steps so progress stays in sync with stage.
@@ -444,6 +447,20 @@ def sync_stage_everywhere(
         raise ValueError(f"Invalid stage: {stage}")
 
     with with_db() as conn:
+        if scheduled_as_of is not None:
+            # The user can reschedule, pause or move a card after the initial scan.
+            conn.execute("BEGIN IMMEDIATE")
+            card = row_to_dict(conn.execute(
+                "SELECT * FROM producer_projects WHERE id=?", (project_id,)
+            ).fetchone()) or {}
+            try:
+                due = date.fromisoformat((card.get("target_date") or "").strip()[:10])
+                today = date.fromisoformat(scheduled_as_of)
+            except ValueError:
+                return {"skipped": True}
+            if (st != "published" or (card.get("stage") or "").strip().lower() != "scheduled"
+                    or due > today or (card.get("auto_publish_paused_on") or "").strip()[:10] == scheduled_as_of):
+                return {"skipped": True}
         # Resolve cross-links if only one ID was passed
         if project_id and not roughcut_id:
             row = row_to_dict(conn.execute("SELECT roughcut_job_id FROM producer_projects WHERE id = ?", (project_id,)).fetchone())

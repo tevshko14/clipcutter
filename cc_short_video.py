@@ -877,25 +877,21 @@ _SHORT_REMOTION_BUNDLE_LOCK = threading.Lock()
 
 
 def _short_remotion_src_fingerprint(engine_dir: Path) -> str:
-    """Deterministic fingerprint of motion_engine/src/*.ts(x) + package.json for safe persistent bundle reuse."""
-    entries: List[str] = []
-    src_dir = engine_dir / "src"
-    if src_dir.is_dir():
-        for p in sorted(src_dir.rglob("*")):
-            if p.is_file() and p.suffix.lower() in (".ts", ".tsx", ".css", ".json"):
-                try:
-                    st = p.stat()
-                    entries.append(f"{p.relative_to(engine_dir)}:{st.st_size}:{st.st_mtime_ns}")
-                except OSError:
-                    continue
-    pkg = engine_dir / "package.json"
-    if pkg.is_file():
-        try:
-            st = pkg.stat()
-            entries.append(f"package.json:{st.st_size}:{st.st_mtime_ns}")
-        except OSError:
-            pass
-    return hashlib.sha1("\n".join(entries).encode("utf-8")).hexdigest()[:16]
+    """Hash sources, not mtimes. Copied builds and restored timestamps are common."""
+    digest = hashlib.sha256()
+    paths = [engine_dir / f for f in ("package.json", "package-lock.json", "remotion.config.ts",
+                                     "batch_render.mjs", "node_modules/remotion/package.json")]
+    paths.extend(sorted((engine_dir / "src").rglob("*")))
+    for path in paths:
+        if path.is_file():
+            digest.update(str(path.relative_to(engine_dir)).encode("utf-8") + b"\0")
+            digest.update(hashlib.sha256(path.read_bytes()).digest())
+    return digest.hexdigest()[:16]
+
+
+def _short_asset_key(version, props, frame=None):
+    payload = json.dumps([version, props, frame], sort_keys=True).encode("utf-8")
+    return hashlib.sha256(payload).hexdigest()[:16]
 
 
 def _get_cached_short_remotion_bundle(
@@ -963,6 +959,7 @@ def render_short_remotion_clips(
     results: Dict[str, str] = {}
     pending: List[Tuple[str, str, float, bool, Dict[str, Any], Path, str]] = []
 
+    version = _short_remotion_src_fingerprint(engine_dir)
     # 1. Cache-first pre-check: skip Webpack bundling & headless Chrome completely on 100% cache hit!
     for job in jobs:
         jid = str(job["id"])
@@ -987,7 +984,7 @@ def render_short_remotion_clips(
             input_props["style"] = motion_style
 
         ext = ".mov" if is_overlay else ".mp4"
-        h = hashlib.sha1(json.dumps(input_props, sort_keys=True).encode("utf-8")).hexdigest()[:10]
+        h = _short_asset_key(version, input_props)
         out_file = out_dir / f"short_{jid}_{tpl}_{h}{ext}"
         if out_file.is_file() and out_file.stat().st_size > 10_000:
             results[jid] = str(out_file)
@@ -1734,6 +1731,22 @@ def _render_channel_subscribe_badge_png(out_png: Path) -> Path:
     return out_png
 
 
+def _publish_short(cmd, output):
+    """Keep the last completed Short intact until its replacement passes a probe."""
+    tmp = output.with_name(f".{output.stem}.{uuid.uuid4().hex}.mp4")
+    try:
+        res = subprocess.run([*cmd[:-1], str(tmp)], capture_output=True, text=True)
+        if res.returncode != 0 or not tmp.is_file() or not tmp.stat().st_size:
+            raise RuntimeError(f"Final 9:16 Short render failed: {(res.stderr or '')[:320]}")
+        info = _probe_media(tmp)
+        if (info["width"], info["height"]) != (SHORT_W, SHORT_H) or info["duration"] <= 0:
+            raise RuntimeError("Final Short did not pass the duration and dimensions check.")
+        os.replace(tmp, output)
+        return info
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
 def compose_vertical_short(
     short_spec: Dict[str, Any],
     out_mp4: str | Path,
@@ -2292,11 +2305,7 @@ def compose_vertical_short(
             "-shortest",
             str(out_p),
         ]
-        res = subprocess.run(final_cmd, capture_output=True, text=True)
-        if res.returncode != 0 or not out_p.is_file():
-            raise RuntimeError(f"Final 9:16 Short render failed: {(res.stderr or '')[:320]}")
-
-        out_info = _probe_media(out_p)
+        out_info = _publish_short(final_cmd, out_p)
         elapsed = time.time() - t0
         if progress_cb:
             progress_cb(100.0, f"Short ready ({round(out_p.stat().st_size / (1024 * 1024), 1)} MB in {elapsed:.1f}s)")
@@ -2310,6 +2319,9 @@ def compose_vertical_short(
             "file_size_mb": round(out_p.stat().st_size / (1024 * 1024), 2),
             "words_count": len(words or []),
             "align_backend": align_backend,
+            "caption_strip": str(cap_mov) if cap_mov and Path(cap_mov).is_file() else "",
+            "caption_strip_y": caption_strip_y,
+            "base_video_path": str(base_video) if base_video and Path(base_video).is_file() else "",
             "matting": matting_meta,
             "beats_rendered": len(beats),
             "elapsed_sec": round(elapsed, 2),
@@ -2339,6 +2351,7 @@ def render_short_remotion_stills(
     base_cmd, env = mot._build_remotion_runtime(engine_dir)
     concurrency = mot._optimal_remotion_concurrency()
 
+    version = _short_remotion_src_fingerprint(engine_dir)
     # Check cache first — skip bundling/Chrome entirely if all stills are already cached!
     results: Dict[str, str] = {}
     pending: List[Tuple[Dict[str, Any], Dict[str, Any], Path, int]] = []
@@ -2363,7 +2376,7 @@ def render_short_remotion_stills(
         }
         if motion_style:
             input_props["style"] = motion_style
-        h = hashlib.sha1(json.dumps({"p": input_props, "f": frame_idx}, sort_keys=True).encode("utf-8")).hexdigest()[:10]
+        h = _short_asset_key(version, input_props, frame_idx)
         out_png = out_dir / f"still_{jid}_{tpl}_{h}.png"
         if out_png.is_file() and out_png.stat().st_size > 2_000:
             results[jid] = str(out_png)

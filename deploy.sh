@@ -14,6 +14,7 @@ for arg in "$@"; do
   case "$arg" in
     --skip-tests) SKIP_TESTS=1 ;;
     --check-only) CHECK_ONLY=1 ;;
+    *) printf 'Unknown option %s\n' "$arg" >&2; exit 64 ;;
   esac
 done
 
@@ -132,8 +133,18 @@ osascript -e 'quit app "ClipCutter"' 2>/dev/null || true
 sleep 1.2
 open -a /Applications/ClipCutter.app
 
+check_clipcutter_health() {
+  curl -fsS --connect-timeout 1 --max-time 5 "http://127.0.0.1:5557$1" 2>/dev/null |
+    python3 -c 'import json, sys
+try:
+    data = json.load(sys.stdin)
+    sys.exit(0 if isinstance(data, dict) and data.get("ok") is True else 1)
+except (ValueError, OSError):
+    sys.exit(1)'
+}
+
 for _ in $(seq 1 30); do
-  if curl -sS http://127.0.0.1:5557/api/shorts/status >/dev/null 2>&1 && curl -sS http://127.0.0.1:5557/api/system/storage >/dev/null 2>&1; then
+  if check_clipcutter_health /api/shorts/status && check_clipcutter_health /api/system/storage; then
     echo "============================================================"
     echo " ✓ ClipCutter deployed, verified & healthy on :5557!"
     echo "============================================================"
@@ -142,5 +153,5 @@ for _ in $(seq 1 30); do
   sleep 0.5
 done
 
-echo "ERROR: ClipCutter did not respond on :5557 within 15s"
+echo "ERROR: ClipCutter did not respond on :5557 after 30 health attempts"
 exit 1

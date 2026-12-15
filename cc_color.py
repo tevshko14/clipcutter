@@ -390,7 +390,7 @@ def _run_ffmpeg_with_progress(
     proc = subprocess.Popen(
         full_cmd,
         stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
+        stderr=subprocess.STDOUT, errors="replace",
         text=True,
         bufsize=1,
     )
@@ -400,7 +400,11 @@ def _run_ffmpeg_with_progress(
     last_emit = 0.0
     try:
         assert proc.stdout is not None
+        # Drain diagnostics and progress together so FFmpeg can always advance.
+        from collections import deque
+        recent = deque(maxlen=48)
         for line in proc.stdout:
+            recent.append(line[-512:])
             if cancel_event and cancel_event.is_set():
                 proc.terminate()
                 try:
@@ -425,10 +429,12 @@ def _run_ffmpeg_with_progress(
                                 progress_cb(pct, eta)
                             except Exception:
                                 pass
-        stderr_txt = proc.stderr.read() if proc.stderr else ""
+        stderr_txt = "".join(recent)
         rc = proc.wait()
         return rc, stderr_txt
     finally:
+        if proc.stdout:
+            proc.stdout.close()
         with _ACTIVE_PROCS_LOCK:
             _ACTIVE_GRADE_PROCS.discard(proc)
 
@@ -525,6 +531,10 @@ def render_graded_video_if_needed(
                 cmd_sw, total_sec, out_key, lid,
                 progress_cb=progress_cb, cancel_event=cancel_event, low_priority=low_priority,
             )
+            if rc2 == -2:
+                tmp_mp4.unlink(missing_ok=True)
+                _GRADE_PROGRESS[out_key] = {"status": "cancelled", "pct": 0, "eta_sec": None, "look_id": lid}
+                raise RuntimeError("Color grade cancelled")
             if rc2 != 0 or not tmp_mp4.is_file():
                 tmp_mp4.unlink(missing_ok=True)
                 _GRADE_PROGRESS[out_key] = {"status": "error", "pct": 0, "eta_sec": None, "look_id": lid}
@@ -587,6 +597,8 @@ def start_background_prebake(src_video: str | Path, look_id: str) -> Dict[str, A
 
     out_mp4 = _graded_output_path(src_p, lid)
     if out_mp4.is_file() and out_mp4.stat().st_size > 50_000:
+        # A cached selection also supersedes a different, still-running grade.
+        cancel_background_prebake(src_p)
         return {"status": "done", "pct": 100, "cached": True, "look_id": lid}
 
     src_key = str(src_p.resolve())

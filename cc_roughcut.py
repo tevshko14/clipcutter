@@ -222,9 +222,13 @@ def ensure_cfr(
 
     cmd += ["-movflags", "+faststart", "-progress", "pipe:1", out_path]
 
-    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, errors="replace", text=True)
     assert proc.stdout is not None
+    # Drain diagnostics and progress together so FFmpeg can always advance.
+    from collections import deque
+    recent = deque(maxlen=48)
     for line in proc.stdout:
+        recent.append(line[-512:])
         line = line.strip()
         if line.startswith("out_time_us=") and progress_cb:
             try:
@@ -232,9 +236,10 @@ def ensure_cfr(
                 progress_cb(pct)
             except ValueError:
                 pass
+    proc.stdout.close()
     proc.wait()
     if proc.returncode != 0:
-        err = proc.stderr.read() if proc.stderr else ""
+        err = "".join(recent)
         if os.path.exists(out_path):
             os.remove(out_path)
         raise RuntimeError(f"Media prep (CFR/sync) failed: {err[-300:]}")

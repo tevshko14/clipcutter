@@ -159,6 +159,36 @@ import zipfile
 
 app = Flask(__name__)
 
+# The desktop shell and the Vite proxy both serve the UI and API on one origin.
+_LOCAL_HOSTS = {"127.0.0.1:5557", "localhost:5557", "127.0.0.1:5173", "localhost:5173", "[::1]:5173"}
+
+
+@app.before_request
+def _check_desktop_origin():
+    host = request.host.lower()
+    if host not in _LOCAL_HOSTS and not (app.testing and host == "localhost"):
+        return jsonify(error="Unexpected local host"), 403
+    origin = request.headers.get("Origin")
+    if origin is not None and origin != "http://" + host:
+        return jsonify(error="Use the ClipCutter window"), 403
+    # Includes same-site requests from a different local port. Native tools
+    # without Fetch Metadata still work. This is a browser boundary only.
+    if request.headers.get("Sec-Fetch-Site", "none") not in {"same-origin", "none"}:
+        return jsonify(error="Cross-origin request refused"), 403
+    if not origin and request.method not in {"GET", "HEAD", "OPTIONS"} and not app.testing:
+        # Require proof of a same-origin UI for writes on older webviews.
+        if request.headers.get("Sec-Fetch-Site") != "same-origin":
+            return jsonify(error="Missing local origin"), 403
+
+
+@app.after_request
+def _desktop_headers(response):
+    response.headers["X-Frame-Options"] = "SAMEORIGIN"
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    if request.path.startswith("/api/"):
+        response.headers.setdefault("Cache-Control", "no-store")
+    return response
+
 # ---------- Clip Workers ----------
 
 _URL_RE = re.compile(r'https?://\S+')
@@ -699,9 +729,13 @@ def snipcut_convert_cfr(input_path: str, output_path: str, job_id: str, target_f
         "-c:a", "copy", "-movflags", "+faststart",
         "-progress", "pipe:1", "-y", output_path,
     ]
-    process = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True)
+    process = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, errors="replace", universal_newlines=True)
 
+    # Drain diagnostics and progress together so FFmpeg can always advance.
+    from collections import deque
+    recent = deque(maxlen=48)
     for line in process.stdout:
+        recent.append(line[-512:])
         line = line.strip()
         if line.startswith("out_time_us="):
             try:
@@ -711,15 +745,37 @@ def snipcut_convert_cfr(input_path: str, output_path: str, job_id: str, target_f
                     _snipcut_update(job_id, cfr_progress=pct)
             except (ValueError, ZeroDivisionError):
                 pass
+    process.stdout.close()
     process.wait()
     if process.returncode != 0:
-        stderr = process.stderr.read() if process.stderr else "Unknown"
+        stderr = "".join(recent)
         if os.path.exists(output_path):
             os.remove(output_path)
         raise RuntimeError(f"FFmpeg CFR conversion failed: {stderr[-300:]}")
 
     _snipcut_update(job_id, cfr_progress=100.0, cfr_output_path=output_path)
     return output_path, target_fps
+
+
+def _snipcut_checkpoint(candidate, source):
+    """Do not promote an interrupted conversion or an older recording to done."""
+    if not candidate:
+        return None
+    p = Path(candidate)
+    try:
+        if not p.is_file() or p.is_symlink() or p.stat().st_mtime_ns < Path(source).stat().st_mtime_ns:
+            return None
+        src = snipcut_probe(str(source))
+        prior = snipcut_probe(str(p))
+        if prior["is_vfr"] or prior["duration"] <= 0 or prior["fps"] <= 0:
+            return None
+        if abs(prior["duration"] - src["duration"]) > 0.5:
+            return None
+        if (prior["width"], prior["height"]) != (src["width"], src["height"]):
+            return None
+        return round(prior["fps"])
+    except (OSError, RuntimeError, ValueError, KeyError):
+        return None
 
 
 def snipcut_process(job_id: str):
@@ -747,15 +803,16 @@ def snipcut_process(job_id: str):
         else:
             log.info("SnipCut: resuming — probe data exists (%.0fs)", job["duration_seconds"])
 
-        # ── CFR convert (skip if output file already exists) ──
-        if job["cfr_output_path"] and os.path.exists(job["cfr_output_path"]):
-            log.info("SnipCut: CFR file already exists, skipping conversion")
-            output_fps = job.get("output_fps") or 30
-        elif os.path.exists(cfr_output):
-            log.info("SnipCut: found existing CFR file on disk, recording in DB")
-            output_fps = job.get("output_fps") or 30
-            _snipcut_update(job_id, cfr_output_path=cfr_output, cfr_progress=100.0)
+        # Do not overwrite an unverified sibling. A fresh path preserves it for review.
+        for candidate in dict.fromkeys((job.get("cfr_output_path"), cfr_output)):
+            fps = _snipcut_checkpoint(candidate, input_path)
+            if fps:
+                _snipcut_update(job_id, cfr_output_path=candidate, cfr_progress=100.0, output_fps=fps)
+                break
         else:
+            if os.path.lexists(cfr_output):
+                p = Path(cfr_output)
+                cfr_output = str(p.with_name(f"{p.stem}_{uuid.uuid4().hex[:10]}{p.suffix}"))
             _snipcut_update(job_id, status="processing")
             cfr_output, output_fps = snipcut_convert_cfr(input_path, cfr_output, job_id)
             _snipcut_update(job_id, output_fps=output_fps)
@@ -768,12 +825,12 @@ def snipcut_process(job_id: str):
 
 # ---------- Flask Routes ----------
 
-def _find_ui_dist() -> Path:
+def _find_ui_dist() -> Path | None:
     for base in [Path(__file__).resolve().parent, Path.cwd(), APP_DIR]:
         cand = base / "ui_dist"
         if (cand / "index.html").exists():
             return cand
-    return Path("")
+    return None
 
 
 @app.route("/")
@@ -792,7 +849,7 @@ def ui_assets(filename):
     if not ui_dir:
         return "Asset not found", 404
     target = (ui_dir / "ui_assets" / filename).resolve()
-    if not str(target).startswith(str((ui_dir / "ui_assets").resolve())) or not target.is_file():
+    if not target.is_relative_to((ui_dir / "ui_assets").resolve()) or not target.is_file():
         return "Asset not found", 404
     return send_file(target)
 
@@ -812,10 +869,32 @@ def api_check():
 
 # -- Config --
 
+def _public_settings(config):
+    public = {}
+    configured = {}
+    for key, value in config.items():
+        if key == "api_key" or key.endswith("_api_key"):
+            configured[key] = bool(value)
+        else:
+            public[key] = value
+    public["configured_keys"] = configured
+    return public
+
+
+def _update_secret(config, data, key):
+    # A blank draft never erases a saved key. Clearing is explicit.
+    value = (data.get(key) or "").strip()
+    clear = data.get("clear_keys")
+    if value:
+        config[key] = value
+    elif isinstance(clear, list) and key in clear:
+        config[key] = ""
+
+
 @app.route("/api/config", methods=["GET"])
 def api_get_config():
     config = load_config()
-    config.pop("api_key", None)  # legacy key may linger in old config files
+    config = _public_settings(config)
     config["default_content_tiers"] = get_default_content_tiers()
     config["default_motion_style"] = get_default_motion_style()
     config["motion_presets"] = list_all_motion_presets(config)
@@ -871,16 +950,14 @@ def api_update_config():
         prov = (data["llm_editor_provider"] or "off").strip().lower()
         if prov in ("off", "agy", "gemini", "openai", "anthropic", "mlx"):
             config["llm_editor_provider"] = prov
-    if "llm_editor_api_key" in data:
-        config["llm_editor_api_key"] = (data["llm_editor_api_key"] or "").strip()
+    _update_secret(config, data, "llm_editor_api_key")
     if "llm_editor_model" in data:
         config["llm_editor_model"] = (data["llm_editor_model"] or "").strip()
     if "motion_director_provider" in data:
         mp = (data["motion_director_provider"] or "gemini").strip().lower()
         if mp in ("gemini", "openai", "anthropic"):
             config["motion_director_provider"] = mp
-    if "motion_director_api_key" in data:
-        config["motion_director_api_key"] = (data["motion_director_api_key"] or "").strip()
+    _update_secret(config, data, "motion_director_api_key")
     if "motion_director_model" in data:
         config["motion_director_model"] = (data["motion_director_model"] or "").strip()
     if "motion_density" in data:
@@ -901,7 +978,9 @@ def api_update_config():
         "title_lab_claude_model",
         "title_lab_openai_model",
     ):
-        if tl_field in data:
+        if tl_field.endswith("_api_key"):
+            _update_secret(config, data, tl_field)
+        elif tl_field in data:
             config[tl_field] = (data[tl_field] or "").strip()
     if "content_tiers" in data:
         config["content_tiers"] = normalize_content_tiers(data["content_tiers"])
@@ -912,7 +991,7 @@ def api_update_config():
     if "motion_custom_presets" in data:
         config["motion_custom_presets"] = normalize_custom_motion_presets(data["motion_custom_presets"])
     save_config(config)
-    resp_cfg = dict(config)
+    resp_cfg = _public_settings(config)
     resp_cfg["default_content_tiers"] = get_default_content_tiers()
     resp_cfg["default_motion_style"] = get_default_motion_style()
     resp_cfg["motion_presets"] = list_all_motion_presets(config)
@@ -2354,15 +2433,20 @@ def api_purge_session_undo(session_id):
 
 @app.route("/api/sessions/<session_id>", methods=["DELETE"])
 def api_delete_session(session_id):
-    conn = get_db()
-    try:
+    # Only remove a real session's own directory after the DB transaction succeeds.
+    session_dir = SESSIONS_DIR / session_id
+    if session_dir.is_symlink() or session_dir.resolve().parent != SESSIONS_DIR.resolve():
+        return jsonify(error="Invalid session directory"), 400
+    with with_db() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        if not conn.execute("SELECT 1 FROM sessions WHERE id=?", (session_id,)).fetchone():
+            return jsonify(error="Session not found"), 404
+        conn.execute("DELETE FROM suggestions WHERE session_id = ?", (session_id,))
         conn.execute("DELETE FROM clips WHERE session_id = ?", (session_id,))
+        conn.execute("UPDATE shows SET generated_session_id = '' WHERE generated_session_id = ?", (session_id,))
         conn.execute("DELETE FROM sessions WHERE id = ?", (session_id,))
         conn.commit()
-    finally:
-        conn.close()
-    session_dir = SESSIONS_DIR / session_id
-    if session_dir.exists():
+    if session_dir.is_dir():
         shutil.rmtree(session_dir, ignore_errors=True)
     return jsonify({"ok": True})
 
@@ -7407,9 +7491,7 @@ def api_title_lab_save_keys():
     data = request.json or {}
     cfg = load_config()
     for field in ("title_lab_gemini_api_key", "title_lab_anthropic_api_key", "title_lab_openai_api_key"):
-        if field in data:
-            val = (data.get(field) or "").strip()
-            cfg[field] = val
+        _update_secret(cfg, data, field)
     for field in ("title_lab_gemini_model", "title_lab_claude_model", "title_lab_openai_model"):
         if field in data and (data.get(field) or "").strip():
             cfg[field] = (data.get(field) or "").strip()
@@ -7487,7 +7569,7 @@ def _thumb_studio_allowed_path(raw_path: str):
         neon_dir,
         (Path.home() / "Desktop").resolve(),
     ]
-    if any(str(p).startswith(str(root)) for root in allowed_roots):
+    if any(p.is_relative_to(root) for root in allowed_roots):
         return p
     return None
 

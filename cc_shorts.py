@@ -1819,7 +1819,7 @@ def export_short_fcpxml(
     if v3_aid:
         ET.SubElement(
             main_clip, "asset-clip",
-            name="WhisperX Kinetic Captions & Banner",
+            name="WhisperX Kinetic Captions",
             ref=v3_aid,
             lane="2",
             offset="0s",
@@ -1869,6 +1869,41 @@ def _resolve_short_output_dir(job: Dict[str, Any]) -> Path:
     return SHORTS_OUT_DIR
 
 
+def _export_caption_asset(meta, out_mp4):
+    """Materialize the exact compact strip at the same position as the MP4."""
+    strip = meta.get("caption_strip")
+    if not strip:
+        return None
+    if not Path(strip).is_file():
+        raise FileNotFoundError("Caption strip missing. Render again before exporting.")
+    y = max(0, min(1620, int(meta["caption_strip_y"])))
+    path = out_mp4.with_name(f"{out_mp4.stem}_captions.mov")
+    tmp = path.with_name(f".{path.stem}_{uuid.uuid4().hex}.mov")
+    try:
+        res = subprocess.run(
+            ["ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error", "-i", str(strip),
+             "-vf", f"format=yuva444p10le,pad=1080:1920:0:{y}:color=black@0",
+             "-c:v", "prores_ks", "-profile:v", "4444", "-pix_fmt", "yuva444p10le",
+             "-an", str(tmp)], capture_output=True, text=True, timeout=1800,
+        )
+        if res.returncode or not tmp.is_file() or not tmp.stat().st_size:
+            raise RuntimeError("Caption track export failed: " + (res.stderr or "")[-250:])
+        os.replace(tmp, path)
+        return path
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
+def _resolve_xml_tracks(meta, out_mp4):
+    # Older renders and stale cache folders have no authoritative layer pair.
+    # Use the finished MP4, which already contains its captions.
+    base = meta.get("resolve_base")
+    track = meta.get("resolve_captions")
+    if base and Path(base).is_file() and (not track or Path(track).is_file()):
+        return Path(base), Path(track) if track else None
+    return out_mp4, None
+
+
 def render_short_job_sync(
     short_id: str,
     also_export_fcpxml: bool = True,
@@ -1912,11 +1947,9 @@ def render_short_job_sync(
 
         fcpxml_path = ""
         if also_export_fcpxml:
-            cap_cands = sorted((work_dir / "remotion_cache").glob("short__captions_overlay_*.mov"))
-            v3_cap = cap_cands[0] if cap_cands else None
-            # Build lossless V1/A1 Resolve base (clean unburned 1080x1920 video + final mixed/cleaned audio)
-            clean_base = work_dir / "base_1080x1920.mp4"
-            base_for_xml = out_mp4
+            # Build instant lossless V1/A1 Resolve base (-c copy ~0.2s); pad full-height ProRes 4444 captions LAZILY on explicit Resolve XML export so normal MP4 renders stay fast & lean!
+            clean_base_str = str(meta.get("base_video_path") or "").strip()
+            clean_base = Path(clean_base_str) if clean_base_str else (work_dir / "base_1080x1920.mp4")
             if clean_base.is_file():
                 clean_av = out_mp4.with_name(f"{out_mp4.stem}_clean_base_av.mp4")
                 r_mux = subprocess.run(
@@ -1931,13 +1964,15 @@ def render_short_job_sync(
                     capture_output=True, text=True,
                 )
                 if r_mux.returncode == 0 and clean_av.is_file():
-                    base_for_xml = clean_av
+                    meta["resolve_base"] = str(clean_av)
+                    meta["resolve_captions"] = ""
+            # Default XML references the finished MP4 (already has exact captions baked); explicit Resolve Export lazily materializes separate V2 alpha captions.
             fcpxml_path = export_short_fcpxml(
-                base_video_path=base_for_xml,
+                base_video_path=out_mp4,
                 duration_sec=float(meta.get("duration_sec") or 30.0),
                 out_fcpxml=out_mp4.with_suffix(".fcpxml"),
                 timeline_name=f"{job.get('title') or slug} (9:16 Short)",
-                v3_captions_mov=v3_cap,
+                v3_captions_mov=None,
             )
 
         updated = update_short_job(
@@ -1991,20 +2026,28 @@ def export_short_job_fcpxml(short_id: str) -> Dict[str, Any]:
     out_mp4_str = (job.get("output_mp4_path") or "").strip()
     out_mp4 = Path(out_mp4_str) if out_mp4_str and Path(out_mp4_str).is_file() else (out_dir / f"{slug}_{short_id[-4:]}.mp4")
 
-    work_dir = SHORTS_CACHE_DIR / short_id
-    clean_av = out_mp4.with_name(f"{out_mp4.stem}_clean_base_av.mp4")
-    if clean_av.is_file():
-        base_video = clean_av
-    elif out_mp4.is_file():
-        base_video = out_mp4
-    else:
+    # Lazily materialize the full-height 1080x1920 alpha caption track ONLY when explicitly exporting Resolve XML
+    if (
+        meta.get("resolve_base")
+        and Path(str(meta["resolve_base"])).is_file()
+        and meta.get("caption_strip")
+        and Path(str(meta["caption_strip"])).is_file()
+        and not (meta.get("resolve_captions") and Path(str(meta["resolve_captions"])).is_file())
+    ):
+        try:
+            mat_cap = _export_caption_asset(meta, out_mp4)
+            if mat_cap and mat_cap.is_file():
+                meta["resolve_captions"] = str(mat_cap)
+                update_short_job(short_id, render_meta=meta)
+        except Exception as e:
+            log.warning("Lazy Resolve caption track export skipped (using finished MP4): %s", e)
+
+    base_video, v3_cap = _resolve_xml_tracks(meta, out_mp4)
+    if not base_video.is_file():
         src_v = str(spec.get("source_video") or "").strip()
         if not src_v or not Path(src_v).is_file():
             raise FileNotFoundError("Render the Short or attach a valid source video before exporting FCPXML.")
         base_video = Path(src_v)
-
-    cap_cands = sorted((work_dir / "remotion_cache").glob("short__captions_overlay_*.mov")) if work_dir.is_dir() else []
-    v3_cap = cap_cands[0] if cap_cands else None
 
     dur_sec = float(meta.get("duration_sec") or 0.0)
     if dur_sec <= 0.1:
@@ -2381,21 +2424,40 @@ def get_mine_shorts_task(task_id: str) -> Optional[Dict[str, Any]]:
 
 def start_render_short_job(short_id: str, also_export_fcpxml: bool = True) -> Dict[str, Any]:
     """Kick off background render of a Short job."""
-    job = get_short_job(short_id)
-    if not job:
-        raise FileNotFoundError(f"Short job not found: {short_id}")
-    if job.get("status") == "rendering":
+    with with_db() as conn:
+        claim = conn.execute(
+            "UPDATE short_jobs SET status='rendering', progress=1.0, status_message=?, "
+            "error_text='', updated_at=CURRENT_TIMESTAMP WHERE id=? AND status != 'rendering'",
+            ("Queued for 9:16 render…", short_id),
+        )
+        conn.commit()
+    if not claim.rowcount:
+        job = get_short_job(short_id)
+        if not job:
+            raise FileNotFoundError(f"Short job not found: {short_id}")
         return {"ok": True, "job": job}
-    update_short_job(short_id, status="rendering", progress=1.0, status_message="Queued for 9:16 render…", error_text="")
+
+    def fail_if_active(exc):
+        with with_db() as conn:
+            conn.execute(
+                "UPDATE short_jobs SET status='error', error_text=?, status_message='Render failed', "
+                "updated_at=CURRENT_TIMESTAMP WHERE id=? AND status='rendering'",
+                (str(exc)[:400], short_id),
+            )
+            conn.commit()
 
     def _run():
         try:
             with _RENDER_EXEC_LOCK:
                 render_short_job_sync(short_id, also_export_fcpxml=also_export_fcpxml)
-        except Exception:
-            pass
+        except Exception as exc:
+            fail_if_active(exc)
 
-    threading.Thread(target=_run, daemon=True).start()
+    try:
+        threading.Thread(target=_run, daemon=True).start()
+    except Exception as exc:
+        fail_if_active(exc)
+        raise
     return {"ok": True, "job": get_short_job(short_id)}
 
 

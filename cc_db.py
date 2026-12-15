@@ -7,6 +7,7 @@ get_db() and close it themselves.
 
 import re
 import sqlite3
+import json
 import time
 from contextlib import contextmanager
 from pathlib import Path
@@ -458,6 +459,35 @@ def init_db():
             if "duplicate column name" not in str(e):
                 raise
     conn.commit()
+
+    # Called during single-instance startup, before launching any new workers.
+    for table, active in (
+        ("snipcut_jobs", ("queued", "probing", "processing")),
+        ("roughcut_jobs", ("queued", "probing", "cfr", "transcribing", "analyzing")),
+        ("clips", ("queued", "downloading", "exporting")),
+    ):
+        markers = ",".join("?" for _ in active)
+        detail = ", status_message='Interrupted on last close'" if table == "roughcut_jobs" else ""
+        conn.execute(
+            f"UPDATE {table} SET status='error', error_text=COALESCE(NULLIF(error_text,''), ?){detail} "
+            f"WHERE status IN ({markers})",
+            ("Interrupted when ClipCutter closed. Check source and retry.", *active),
+        )
+    for race in conn.execute("SELECT id, result_json FROM title_races WHERE result_json LIKE '%running%'").fetchall():
+        try:
+            snapshot = json.loads(race["result_json"])
+        except (ValueError, TypeError):
+            continue
+        if not isinstance(snapshot, dict) or snapshot.get("running") is not True:
+            continue
+        reason = "Title generation interrupted. Start a new race to retry."
+        snapshot.update(running=False, error=reason)
+        contenders = snapshot.get("contenders")
+        if isinstance(contenders, list):
+            for result in contenders:
+                if isinstance(result, dict) and result.get("status") == "running":
+                    result.update(status="error", error=reason)
+        conn.execute("UPDATE title_races SET result_json=? WHERE id=?", (json.dumps(snapshot), race["id"]))
 
     # Recover any Producer projects or Planner briefs left busy/generating from a prior quit/crash
     conn.execute(

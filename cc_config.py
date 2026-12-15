@@ -8,6 +8,8 @@ Single source of truth for:
 
 import copy
 import hashlib
+import os
+import tempfile
 import json
 import re
 from pathlib import Path
@@ -15,7 +17,7 @@ from pathlib import Path
 # ---------- Paths ----------
 
 APP_DIR = Path.home() / ".clipcutter"
-APP_DIR.mkdir(exist_ok=True)
+APP_DIR.mkdir(mode=0o700, exist_ok=True)
 DB_PATH = APP_DIR / "clipcutter.db"
 CONFIG_PATH = APP_DIR / "config.json"
 SESSIONS_DIR = APP_DIR / "sessions"
@@ -622,6 +624,9 @@ def classify_ticker_to_tier(ticker, tiers=None, tags=None):
 
 def load_config():
     if CONFIG_PATH.exists():
+        # Migrate existing ordinary files on first use. Never chmod a symlink.
+        if not CONFIG_PATH.is_symlink() and CONFIG_PATH.stat().st_mode & 0o077:
+            os.chmod(CONFIG_PATH, 0o600, follow_symlinks=False)
         try:
             with open(CONFIG_PATH) as f:
                 saved = json.load(f)
@@ -642,5 +647,17 @@ def load_config():
 
 
 def save_config(config):
-    with open(CONFIG_PATH, "w") as f:
-        json.dump(config, f, indent=2)
+    """Publish only a complete settings file, private from creation on macOS."""
+    path = Path(CONFIG_PATH)
+    tmp = None
+    try:
+        with tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=path.parent,
+                                         prefix=".settings-", delete=False) as f:
+            tmp = Path(f.name)
+            json.dump(config, f, indent=2)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, path)
+    finally:
+        if tmp is not None:
+            tmp.unlink(missing_ok=True)

@@ -961,6 +961,19 @@ def clear_error(project_id: str) -> Dict[str, Any]:
     return get_library_item(project_id) or {}
 
 
+def _save_rewrite_if_current(project_id, expected_json, strategy, conversation_id):
+    # Do not hold a write transaction across a slow model call.
+    with with_db() as conn:
+        result = conn.execute(
+            "UPDATE x_threads SET strategy_json=?, agy_conversation_id=?, updated_at=CURRENT_TIMESTAMP "
+            "WHERE project_id=? AND strategy_json IS ?",
+            (json.dumps(strategy, ensure_ascii=False), conversation_id, project_id, expected_json),
+        )
+        if result.rowcount != 1:
+            raise ValueError("Thread changed during rewrite. Refresh and retry. Your saved edits were kept.")
+        conn.commit()
+
+
 def rewrite_single_post(
     project_id: str,
     target: Any,
@@ -1064,11 +1077,7 @@ Return ONLY valid JSON matching the schema."""
         posts[post_idx]["text"] = new_text
         strategy["posts"] = posts
 
-    x_thread_update(
-        project_id,
-        strategy_json=json.dumps(strategy, ensure_ascii=False),
-        agy_conversation_id=new_cid or cid,
-    )
+    _save_rewrite_if_current(project_id, row.get("strategy_json"), strategy, new_cid or cid)
     return {
         "text": new_text,
         "note": str(structured.get("note") or "").strip(),

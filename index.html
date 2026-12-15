@@ -4806,7 +4806,7 @@ async function confirmRepull() {
 function sendClipToShortsStudio(clipId, note) {
   if (!clipId) return;
   if (window.parent && window.parent !== window) {
-    window.parent.postMessage({ source: 'cc-legacy', action: 'sendClipToShorts', clipId, note: note || '' }, '*');
+    window.parent.postMessage({ source: 'cc-legacy', action: 'sendClipToShorts', clipId, note: note || '' }, window.location.origin);
   } else {
     toast('Open ClipCutter shell to launch Shorts Studio for this clip');
   }
@@ -6481,7 +6481,7 @@ async function settingsSaveTiersOnly() {
     }
     try {
       if (window.parent && window.parent !== window) {
-        window.parent.postMessage({ source: 'cc-legacy', action: 'configUpdated', message: 'Content tiers saved' }, '*');
+        window.parent.postMessage({ source: 'cc-legacy', action: 'configUpdated', message: 'Content tiers saved' }, window.location.origin);
       }
     } catch (_) {}
     toast('Content tiers saved');
@@ -6524,6 +6524,33 @@ async function settingsCleanTempCaches() {
   settingsRefreshStorage();
 }
 
+function configureKeyDraft(id, key, configured) {
+  const input = $(id);
+  if (!input) return;
+  input.value = '';
+  input.dataset.key = key;
+  input.dataset.originalHint ??= input.placeholder;
+  input.placeholder = configured ? 'Saved · enter a new key to replace' : input.dataset.originalHint;
+  let clear = $(id + 'Clear');
+  if (!clear) {
+    const label = document.createElement('label');
+    clear = document.createElement('input');
+    clear.id = id + 'Clear';
+    clear.type = 'checkbox';
+    clear.style.width = 'auto';
+    label.append(clear, ' Remove saved key on Save');
+    input.after(label);
+  }
+  clear.checked = false;
+  clear.parentElement.hidden = !configured;
+}
+
+function keysToClear() {
+  return Array.from(document.querySelectorAll('input[type=password][data-key]'))
+    .filter(el => $(el.id + 'Clear')?.checked && !el.value.trim())
+    .map(el => el.dataset.key);
+}
+
 async function openSettings() {
   try {
     const config = await api('GET', '/api/config');
@@ -6541,17 +6568,17 @@ async function openSettings() {
     if ($('settingsTitleCardGap')) $('settingsTitleCardGap').value = config.title_card_gap_sec ?? 1.5;
     if ($('settingsTitleCardPhrases')) $('settingsTitleCardPhrases').value = config.title_card_phrases || '';
     if ($('settingsLlmProvider')) $('settingsLlmProvider').value = config.llm_editor_provider || 'off';
-    if ($('settingsLlmApiKey')) $('settingsLlmApiKey').value = config.llm_editor_api_key || '';
+    configureKeyDraft('settingsLlmApiKey', 'llm_editor_api_key', config.configured_keys?.llm_editor_api_key);
     if ($('settingsMotionProvider')) $('settingsMotionProvider').value = config.motion_director_provider || 'gemini';
     const rawMotionModel = config.motion_director_model || 'gemini-pro-latest';
     const normMotionModel = rawMotionModel === 'gemini-2.5-pro' ? 'gemini-pro-latest' : (rawMotionModel === 'gemini-2.5-flash' ? 'gemini-3.5-flash' : rawMotionModel);
     if ($('settingsMotionModel')) $('settingsMotionModel').value = normMotionModel;
-    if ($('settingsMotionApiKey')) $('settingsMotionApiKey').value = config.motion_director_api_key || '';
-    if ($('settingsTlClaudeKey')) $('settingsTlClaudeKey').value = config.title_lab_anthropic_api_key || '';
+    configureKeyDraft('settingsMotionApiKey', 'motion_director_api_key', config.configured_keys?.motion_director_api_key);
+    configureKeyDraft('settingsTlClaudeKey', 'title_lab_anthropic_api_key', config.configured_keys?.title_lab_anthropic_api_key);
     if ($('settingsTlClaudeModel')) $('settingsTlClaudeModel').value = config.title_lab_claude_model || 'claude-sonnet-4-5';
-    if ($('settingsTlOpenaiKey')) $('settingsTlOpenaiKey').value = config.title_lab_openai_api_key || '';
+    configureKeyDraft('settingsTlOpenaiKey', 'title_lab_openai_api_key', config.configured_keys?.title_lab_openai_api_key);
     if ($('settingsTlOpenaiModel')) $('settingsTlOpenaiModel').value = config.title_lab_openai_model || 'gpt-4.1';
-    if ($('settingsTlGeminiKey')) $('settingsTlGeminiKey').value = config.title_lab_gemini_api_key || '';
+    configureKeyDraft('settingsTlGeminiKey', 'title_lab_gemini_api_key', config.configured_keys?.title_lab_gemini_api_key);
     if ($('settingsTlGeminiModel')) $('settingsTlGeminiModel').value = config.title_lab_gemini_model || 'gemini-3.5-flash';
     settingsRefreshTitleLabStatus();
   } catch(e) {}
@@ -6628,6 +6655,7 @@ function closeSettings() {
 async function saveSettings() {
   try {
     const d = await api('PUT', '/api/config', {
+      clear_keys: keysToClear(),
       default_clip_window: parseInt($('settingsClipWindow').value) || 5,
       download_batch_size: parseInt($('settingsBatchSize').value) || 5,
       whisper_model: $('settingsWhisperModel').value,
@@ -6650,7 +6678,10 @@ async function saveSettings() {
       title_lab_gemini_model: $('settingsTlGeminiModel')?.value || 'gemini-3.5-flash',
       content_tiers: settingsContentTiers,
     });
+    if (d.error || !d.config) { toast(d.error || 'Settings not saved'); return; }
     if (d.config) {
+      document.querySelectorAll('input[type=password][data-key]').forEach(el =>
+        configureKeyDraft(el.id, el.dataset.key, d.config.configured_keys?.[el.dataset.key]));
       rcApplyTitleCardBadge(d.config);
       if (Array.isArray(d.config.content_tiers)) {
         settingsContentTiers = _cloneTiers(d.config.content_tiers);
@@ -6659,7 +6690,7 @@ async function saveSettings() {
     }
     try {
       if (window.parent && window.parent !== window) {
-        window.parent.postMessage({ source: 'cc-legacy', action: 'configUpdated' }, '*');
+        window.parent.postMessage({ source: 'cc-legacy', action: 'configUpdated' }, window.location.origin);
       }
     } catch (_) {}
     settingsRefreshTitleLabStatus();
@@ -6817,7 +6848,7 @@ function rcOpenStudioCard(projectId) {
   if (!projectId) return;
   try {
     if (window.parent && window.parent !== window) {
-      window.parent.postMessage({ source: 'cc-legacy', action: 'openStudioCard', projectId }, '*');
+      window.parent.postMessage({ source: 'cc-legacy', action: 'openStudioCard', projectId }, window.location.origin);
       return;
     }
   } catch (e) {}
@@ -6826,7 +6857,7 @@ function rcOpenStudioCard(projectId) {
 function rcNotifyCardUpdated(projectId, message) {
   try {
     if (window.parent && window.parent !== window) {
-      window.parent.postMessage({ source: 'cc-legacy', action: 'cardUpdated', projectId: projectId || '', message: message || '' }, '*');
+      window.parent.postMessage({ source: 'cc-legacy', action: 'cardUpdated', projectId: projectId || '', message: message || '' }, window.location.origin);
     }
   } catch (e) {}
 }
@@ -8874,11 +8905,12 @@ function pvMotionEditInBuilder(cueId) {
   try {
     if (window.parent && window.parent !== window) {
       window.parent.postMessage({
+        source: 'cc-legacy',
         action: 'editMotionCueInBuilder',
         jobId: rcCurrentJobId,
         videoFilename: rcCurrentJob.video_filename || rcCurrentJobId,
         cue,
-      }, '*');
+      }, window.location.origin);
       return;
     }
   } catch (e) {}
@@ -9970,7 +10002,7 @@ async function pvMotionFixYear(cueId, oldYear, newYear) {
 function pvMotionOpenStudio() {
   try {
     if (window.parent && window.parent !== window) {
-      window.parent.postMessage({ source: 'cc-legacy', action: 'openMotionStudio' }, '*');
+      window.parent.postMessage({ source: 'cc-legacy', action: 'openMotionStudio' }, window.location.origin);
       return;
     }
   } catch (_) {}
@@ -10673,7 +10705,7 @@ function rcHandoffToProducerPublish(projectId, publishKitStarted, resolveMsg, ex
       shortsStarted: !!extra.shortsStarted,
       xThreadStarted: !!extra.xThreadStarted,
       resolveMsg: resolveMsg || '',
-    }, '*');
+    }, window.location.origin);
   } else if (typeof switchView === 'function' && typeof prodOpenProject === 'function') {
     switchView('producer');
     prodStep = 4;
@@ -13273,7 +13305,7 @@ async function planSyncExperimentTracker() {
   }
   window.addEventListener('message', (ev) => {
     const m = ev.data || {};
-    if (m.source !== 'cc-shell') return;
+    if (ev.origin !== window.location.origin || ev.source !== window.parent || m.source !== 'cc-shell') return;
     if (m.action === 'setTheme' && m.theme) applyEmbedTheme(m.theme);
     if (m.action === 'switchView' && m.view) {
       switchView(m.view);
