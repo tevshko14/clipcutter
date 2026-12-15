@@ -1723,6 +1723,8 @@ export const ShortSliderRevealTemplate: React.FC<{ props: Record<string, any> }>
   const cardH = isSquare ? 680 : isPresenterSafe ? 610 : 880;
   const topPad = isSquare ? 82 : isPresenterSafe ? 268 : 300;
   const enter = BRAND.spring({ frame, fps, config: { damping: 16, stiffness: 165 } });
+  const maxValLen = Math.max(leftValue.length, rightValue.length, 4);
+  const valFontSize = maxValLen <= 4 ? (isSquare || isPresenterSafe ? 106 : 118) : maxValLen <= 6 ? (isSquare || isPresenterSafe ? 82 : 92) : (isSquare || isPresenterSafe ? 66 : 74);
 
   return (
     <div style={{ position: 'relative', width, height, overflow: 'hidden' }}>
@@ -1752,7 +1754,7 @@ export const ShortSliderRevealTemplate: React.FC<{ props: Record<string, any> }>
             boxShadow: '0 24px 64px rgba(0,0,0,0.62)',
           }}
         >
-          {/* Right / After Layer (Full Width Underneath) */}
+          {/* Right / After Layer (Full Width Underneath — content aligned cleanly inside right 44% half) */}
           <div
             style={{
               position: 'absolute',
@@ -1762,7 +1764,7 @@ export const ShortSliderRevealTemplate: React.FC<{ props: Record<string, any> }>
               flexDirection: 'column',
               alignItems: 'flex-end',
               justifyContent: 'center',
-              padding: '44px 48px',
+              padding: '40px 36px 40px 54%',
               textAlign: 'right',
             }}
           >
@@ -1773,7 +1775,7 @@ export const ShortSliderRevealTemplate: React.FC<{ props: Record<string, any> }>
                 background: withAlpha(rightAccent, 0.22),
                 border: `1.5px solid ${withAlpha(rightAccent, 0.72)}`,
                 fontFamily: BRAND.fontMono,
-                fontSize: 24,
+                fontSize: 22,
                 fontWeight: 900,
                 color: rightAccent,
                 letterSpacing: '0.1em',
@@ -1785,11 +1787,12 @@ export const ShortSliderRevealTemplate: React.FC<{ props: Record<string, any> }>
               style={{
                 marginTop: 18,
                 fontFamily: BRAND.fontDisplay,
-                fontSize: isSquare || isPresenterSafe ? 122 : 148,
+                fontSize: valFontSize,
                 fontWeight: 900,
-                lineHeight: 0.94,
+                lineHeight: 0.96,
                 color: '#FFFFFF',
                 textShadow: `0 8px 34px ${withAlpha(rightAccent, 0.45)}`,
+                whiteSpace: 'nowrap',
               }}
             >
               {rightValue}
@@ -1797,9 +1800,8 @@ export const ShortSliderRevealTemplate: React.FC<{ props: Record<string, any> }>
             <div
               style={{
                 marginTop: 14,
-                maxWidth: 420,
                 fontFamily: BRAND.fontSans,
-                fontSize: 28,
+                fontSize: 24,
                 fontWeight: 700,
                 color: '#CBD5E1',
                 lineHeight: 1.25,
@@ -1809,7 +1811,7 @@ export const ShortSliderRevealTemplate: React.FC<{ props: Record<string, any> }>
             </div>
           </div>
 
-          {/* Left / Before Layer (Clipped by Animated Gold Slider) */}
+          {/* Left / Before Layer (Clipped by Animated Gold Slider — content aligned cleanly inside left 44% half) */}
           <div
             style={{
               position: 'absolute',
@@ -1820,7 +1822,7 @@ export const ShortSliderRevealTemplate: React.FC<{ props: Record<string, any> }>
               flexDirection: 'column',
               alignItems: 'flex-start',
               justifyContent: 'center',
-              padding: '44px 48px',
+              padding: '40px 54% 40px 36px',
               textAlign: 'left',
             }}
           >
@@ -1831,7 +1833,7 @@ export const ShortSliderRevealTemplate: React.FC<{ props: Record<string, any> }>
                 background: 'rgba(148,163,184,0.16)',
                 border: '1.5px solid rgba(148,163,184,0.5)',
                 fontFamily: BRAND.fontMono,
-                fontSize: 24,
+                fontSize: 22,
                 fontWeight: 900,
                 color: '#CBD5E1',
                 letterSpacing: '0.1em',
@@ -1843,10 +1845,11 @@ export const ShortSliderRevealTemplate: React.FC<{ props: Record<string, any> }>
               style={{
                 marginTop: 18,
                 fontFamily: BRAND.fontDisplay,
-                fontSize: isSquare || isPresenterSafe ? 122 : 148,
+                fontSize: valFontSize,
                 fontWeight: 900,
-                lineHeight: 0.94,
+                lineHeight: 0.96,
                 color: '#E2E8F0',
+                whiteSpace: 'nowrap',
               }}
             >
               {leftValue}
@@ -1854,9 +1857,8 @@ export const ShortSliderRevealTemplate: React.FC<{ props: Record<string, any> }>
             <div
               style={{
                 marginTop: 14,
-                maxWidth: 420,
                 fontFamily: BRAND.fontSans,
-                fontSize: 28,
+                fontSize: 24,
                 fontWeight: 700,
                 color: '#94A3B8',
                 lineHeight: 1.25,
