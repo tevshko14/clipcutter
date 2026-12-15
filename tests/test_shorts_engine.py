@@ -1135,6 +1135,19 @@ class TestShortsPackagingAndCoverM3(unittest.TestCase):
             self.assertGreaterEqual(final_bot, 320)
             self.assertLessEqual(final_bot, 355)
 
+            # 16. Zero-tradeoff Shorts re-render speedups: cache-first Remotion (0s), persistent bundle fingerprint, TBH trim + single-pass composite
+            import cc_motion as _mot
+            eng_dir = _mot.find_motion_engine_dir()
+            if eng_dir:
+                fp1 = sv._short_remotion_src_fingerprint(eng_dir)
+                fp2 = sv._short_remotion_src_fingerprint(eng_dir)
+                self.assertEqual(len(fp1), 16)
+                self.assertEqual(fp1, fp2)
+            self.assertNotIn("base_with_tbh.mp4", sv_py)
+            self.assertIn("tbh_src_trim_", sv_py)
+            self.assertIn("base_presenter_", sv_py)
+            self.assertIn("_get_cached_short_remotion_bundle", sv_py)
+
 
 if __name__ == "__main__":
     unittest.main()

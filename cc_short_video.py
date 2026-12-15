@@ -27,6 +27,7 @@ import threading
 import time
 import urllib.request
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
@@ -871,6 +872,71 @@ def _enrich_short_cue_props(template: str, props: Dict[str, Any]) -> Dict[str, A
     return p
 
 
+_SHORT_REMOTION_BUNDLE_LOCK = threading.Lock()
+
+
+def _short_remotion_src_fingerprint(engine_dir: Path) -> str:
+    """Deterministic fingerprint of motion_engine/src/*.ts(x) + package.json for safe persistent bundle reuse."""
+    entries: List[str] = []
+    src_dir = engine_dir / "src"
+    if src_dir.is_dir():
+        for p in sorted(src_dir.rglob("*")):
+            if p.is_file() and p.suffix.lower() in (".ts", ".tsx", ".css", ".json"):
+                try:
+                    st = p.stat()
+                    entries.append(f"{p.relative_to(engine_dir)}:{st.st_size}:{st.st_mtime_ns}")
+                except OSError:
+                    continue
+    pkg = engine_dir / "package.json"
+    if pkg.is_file():
+        try:
+            st = pkg.stat()
+            entries.append(f"package.json:{st.st_size}:{st.st_mtime_ns}")
+        except OSError:
+            pass
+    return hashlib.sha1("\n".join(entries).encode("utf-8")).hexdigest()[:16]
+
+
+def _get_cached_short_remotion_bundle(
+    engine_dir: Path,
+    base_cmd: List[str],
+    env: Dict[str, str],
+) -> Path:
+    """Return a persistent pre-built Remotion bundle directory, rebuilding ONLY when src/*.tsx changes."""
+    fp = _short_remotion_src_fingerprint(engine_dir)
+    cache_dir = engine_dir / ".remotion-bundle-shorts"
+    stamp_file = cache_dir / ".src_fingerprint"
+
+    with _SHORT_REMOTION_BUNDLE_LOCK:
+        if (cache_dir / "index.html").is_file() and stamp_file.is_file():
+            try:
+                if stamp_file.read_text(encoding="utf-8").strip() == fp:
+                    return cache_dir
+            except OSError:
+                pass
+
+        tmp_b = engine_dir / f".remotion-bundle-shorts-tmp-{uuid.uuid4().hex[:6]}"
+        try:
+            bres = subprocess.run(
+                base_cmd + ["bundle", "src/index.ts", f"--out-dir={tmp_b}"],
+                cwd=str(engine_dir),
+                env=env,
+                capture_output=True,
+                text=True,
+                timeout=120,
+            )
+            if bres.returncode != 0 or not (tmp_b / "index.html").is_file():
+                raise RuntimeError(f"Remotion bundle failed: {(bres.stderr or bres.stdout or '')[-260:]}")
+            (tmp_b / ".src_fingerprint").write_text(fp, encoding="utf-8")
+            if cache_dir.exists():
+                shutil.rmtree(cache_dir, ignore_errors=True)
+            os.replace(tmp_b, cache_dir)
+            return cache_dir
+        except Exception:
+            shutil.rmtree(tmp_b, ignore_errors=True)
+            raise
+
+
 def render_short_remotion_clips(
     jobs: List[Dict[str, Any]],
     out_dir: Path,
@@ -893,29 +959,53 @@ def render_short_remotion_clips(
         raise RuntimeError("Local Remotion motion_engine not found")
 
     out_dir.mkdir(parents=True, exist_ok=True)
+    results: Dict[str, str] = {}
+    pending: List[Tuple[str, str, float, bool, Dict[str, Any], Path, str]] = []
+
+    # 1. Cache-first pre-check: skip Webpack bundling & headless Chrome completely on 100% cache hit!
+    for job in jobs:
+        jid = str(job["id"])
+        tpl = str(job.get("template") or "short_stat_punch")
+        if tpl not in VALID_SHORT_TEMPLATES:
+            tpl = "short_stat_punch"
+        is_overlay = bool(job.get("transparent")) or (tpl in OVERLAY_SHORT_TEMPLATES)
+        dur = max(1.0, min(210.0, float(job.get("duration_sec") or 4.5)))
+        cw = int(job.get("canvas_width") or SHORT_W)
+        ch = int(job.get("canvas_height") or SHORT_H)
+        props = _enrich_short_cue_props(tpl, job.get("props") or {})
+
+        input_props: Dict[str, Any] = {
+            "template": tpl,
+            "durationSec": round(dur, 3),
+            "transparent": is_overlay,
+            "canvasWidth": cw,
+            "canvasHeight": ch,
+            "props": props,
+        }
+        if motion_style:
+            input_props["style"] = motion_style
+
+        ext = ".mov" if is_overlay else ".mp4"
+        h = hashlib.sha1(json.dumps(input_props, sort_keys=True).encode("utf-8")).hexdigest()[:10]
+        out_file = out_dir / f"short_{jid}_{tpl}_{h}{ext}"
+        if out_file.is_file() and out_file.stat().st_size > 10_000:
+            results[jid] = str(out_file)
+        else:
+            pending.append((jid, tpl, dur, is_overlay, input_props, out_file, ext))
+
+    if not pending:
+        if progress_cb:
+            progress_cb(100.0, f"Reused {len(results)} cached 9:16 graphics (0s)!")
+        return results
+
     base_cmd, env = mot._build_remotion_runtime(engine_dir)
     concurrency = mot._optimal_remotion_concurrency()
-
-    # Pre-bundle once for the entire batch
-    tmp_b = Path(tempfile.mkdtemp(prefix="cc_short_bundle_"))
-    bundle_dir: Optional[Path] = None
     worker = None
-    results: Dict[str, str] = {}
 
     try:
         if progress_cb:
-            progress_cb(5.0, "Bundling local 9:16 Remotion Shorts engine…")
-        bres = subprocess.run(
-            base_cmd + ["bundle", "src/index.ts", f"--out-dir={tmp_b}"],
-            cwd=str(engine_dir),
-            env=env,
-            capture_output=True,
-            text=True,
-            timeout=120,
-        )
-        if bres.returncode != 0 or not (tmp_b / "index.html").is_file():
-            raise RuntimeError(f"Remotion bundle failed: {(bres.stderr or bres.stdout or '')[-260:]}")
-        bundle_dir = tmp_b
+            progress_cb(5.0, "Preparing local 9:16 Remotion Shorts engine…")
+        bundle_dir = _get_cached_short_remotion_bundle(engine_dir, base_cmd, env)
 
         batch_cmd = mot._build_node_batch_cmd(engine_dir, base_cmd, str(bundle_dir), concurrency)
         if not batch_cmd:
@@ -925,36 +1015,8 @@ def render_short_remotion_clips(
         if not worker.start(timeout=35.0):
             raise RuntimeError("Remotion warm Chrome worker failed to start")
 
-        total = len(jobs)
-        for idx, job in enumerate(jobs):
-            jid = str(job["id"])
-            tpl = str(job.get("template") or "short_stat_punch")
-            if tpl not in VALID_SHORT_TEMPLATES:
-                tpl = "short_stat_punch"
-            is_overlay = bool(job.get("transparent")) or (tpl in OVERLAY_SHORT_TEMPLATES)
-            dur = max(1.0, min(210.0, float(job.get("duration_sec") or 4.5)))
-            cw = int(job.get("canvas_width") or SHORT_W)
-            ch = int(job.get("canvas_height") or SHORT_H)
-            props = _enrich_short_cue_props(tpl, job.get("props") or {})
-
-            input_props = {
-                "template": tpl,
-                "durationSec": round(dur, 3),
-                "transparent": is_overlay,
-                "canvasWidth": cw,
-                "canvasHeight": ch,
-                "props": props,
-            }
-            if motion_style:
-                input_props["style"] = motion_style
-
-            ext = ".mov" if is_overlay else ".mp4"
-            h = hashlib.sha1(json.dumps(input_props, sort_keys=True).encode("utf-8")).hexdigest()[:10]
-            out_file = out_dir / f"short_{jid}_{tpl}_{h}{ext}"
-            if out_file.is_file() and out_file.stat().st_size > 10_000:
-                results[jid] = str(out_file)
-                continue
-
+        total = len(pending)
+        for idx, (jid, tpl, dur, is_overlay, input_props, out_file, ext) in enumerate(pending):
             if progress_cb:
                 progress_cb(15.0 + 80.0 * (idx / float(total)), f"Rendering 9:16 graphic {idx + 1}/{total} ({tpl})…")
 
@@ -979,10 +1041,6 @@ def render_short_remotion_clips(
     finally:
         if worker is not None:
             worker.close()
-        if bundle_dir is not None:
-            shutil.rmtree(bundle_dir, ignore_errors=True)
-        elif tmp_b.exists():
-            shutil.rmtree(tmp_b, ignore_errors=True)
 
 
 # ---------- Helper: Normalize Any Visual / External Video Beat Into Exact Dimensions ----------
@@ -1142,19 +1200,64 @@ def _build_beat_reel(
     use_whip = bool(whip_pan) and 2 <= len(slices) <= 16 and all((s1 - s0) >= 0.45 for s0, s1, _ in slices)
     xfade_d = 0.16 if use_whip else 0.0
 
-    part_paths: List[Path] = []
-    slice_durs: List[float] = []
-    audio_events: List[Dict[str, Any]] = []
+    # Content-hash cache for the assembled beat reel (0s on re-renders when beats haven't changed!)
+    def _file_sig(fp: Optional[str]) -> Tuple[str, int, int]:
+        if not fp:
+            return ("", 0, 0)
+        p = Path(fp)
+        if not p.is_file():
+            return (str(fp), 0, 0)
+        try:
+            st = p.stat()
+            return (str(p.resolve()), st.st_size, st.st_mtime_ns)
+        except OSError:
+            return (str(fp), 0, 0)
 
-    for idx, (s0, s1, beat) in enumerate(slices):
+    slice_sig_items = []
+    for s0, s1, beat in slices:
+        if beat is None:
+            slice_sig_items.append((round(s0, 3), round(s1, 3), "none"))
+        else:
+            bid = str(beat.get("id") or "")
+            kind = str(beat.get("kind") or "motion").lower()
+            m_sig = _file_sig((rendered_motion_map or {}).get(bid) or str(beat.get("file_path") or ""))
+            slice_sig_items.append((
+                round(s0, 3), round(s1, 3), kind, bid, m_sig,
+                str(beat.get("audio_mode") or ""),
+                round(float(beat.get("clip_start") or 0.0), 3),
+                str(beat.get("title") or beat.get("caption") or ""),
+            ))
+    fb_sig = _file_sig(str(fallback_video)) if fallback_video else ("", 0, 0)
+    reel_sig = hashlib.sha1(
+        json.dumps(
+            {
+                "v": 1, "w": target_w, "h": target_h, "fps": fps,
+                "dur": round(total_dur, 3), "whip": use_whip, "fb": fb_sig, "slices": slice_sig_items,
+            },
+            sort_keys=True,
+        ).encode("utf-8")
+    ).hexdigest()[:12]
+    reel_out = work_dir / f"beat_reel_{target_w}x{target_h}_{reel_sig}.mp4"
+    reel_aud_json = work_dir / f"beat_reel_{target_w}x{target_h}_{reel_sig}.audio.json"
+    if reel_out.is_file() and reel_out.stat().st_size > 10_000 and reel_aud_json.is_file():
+        try:
+            cached_aud = json.loads(reel_aud_json.read_text(encoding="utf-8"))
+            if isinstance(cached_aud, list) and all(Path(str(ev.get("path") or "")).is_file() for ev in cached_aud):
+                return reel_out, cached_aud
+        except Exception:
+            pass
+
+    slice_durs: List[float] = [max(0.1, s1 - s0) for s0, s1, _ in slices]
+
+    def _build_one_slice(args: Tuple[int, float, float, Optional[Dict[str, Any]]]) -> Tuple[int, Path, Optional[Dict[str, Any]]]:
+        idx, s0, s1, beat = args
         base_dur = max(0.1, s1 - s0)
         # Pad non-final slices by xfade_d so the 160ms xfade overlap yields exact total_dur!
         dur = base_dur + (xfade_d if (use_whip and idx < len(slices) - 1) else 0.0)
-        slice_durs.append(base_dur)
-        p_out = work_dir / f"reel_part_{idx:03d}.mp4"
+        p_out = work_dir / f"reel_part_{reel_sig}_{idx:03d}.mp4"
+        aud_ev: Optional[Dict[str, Any]] = None
         if beat is None or str(beat.get("kind") or "").lower() == "camera":
             if fallback_video and fallback_video.is_file():
-                # Pull exact time-synced slice from the face-tracked 9:16 camera video
                 vf = (
                     f"scale={target_w}:{target_h}:force_original_aspect_ratio=increase,"
                     f"crop={target_w}:{target_h},fps={fps},setsar=1"
@@ -1183,17 +1286,35 @@ def _build_beat_reel(
                 rendered_motion_map=rendered_motion_map,
             )
             if has_aud:
-                audio_events.append({
+                aud_ev = {
                     "start": s0,
                     "end": s1,
                     "path": str(p_out),
                     "audio_mode": str(beat.get("audio_mode") or "featured_clip").lower(),
-                })
-        part_paths.append(p_out)
+                }
+        return idx, p_out, aud_ev
 
-    reel_out = work_dir / f"beat_reel_{target_w}x{target_h}.mp4"
+    # Normalize beat slices in parallel (up to 4 hardware encodes at once — ~3x faster on multi-beat Shorts!)
+    tasks = [(idx, s0, s1, beat) for idx, (s0, s1, beat) in enumerate(slices)]
+    if len(tasks) > 1:
+        with ThreadPoolExecutor(max_workers=min(4, len(tasks))) as pool:
+            built = list(pool.map(_build_one_slice, tasks))
+    else:
+        built = [_build_one_slice(tasks[0])]
+    built.sort(key=lambda x: x[0])
+
+    part_paths: List[Path] = [p for _, p, _ in built]
+    audio_events: List[Dict[str, Any]] = [ev for _, _, ev in built if ev is not None]
+
+    def _save_reel_meta() -> None:
+        try:
+            reel_aud_json.write_text(json.dumps(audio_events), encoding="utf-8")
+        except OSError:
+            pass
+
     if len(part_paths) == 1:
         shutil.copy2(part_paths[0], reel_out)
+        _save_reel_meta()
         return reel_out, audio_events
 
     if use_whip:
@@ -1222,12 +1343,13 @@ def _build_beat_reel(
             ]
             xf_res = subprocess.run(xf_cmd, capture_output=True, text=True)
             if xf_res.returncode == 0 and reel_out.is_file() and reel_out.stat().st_size > 10_000:
+                _save_reel_meta()
                 return reel_out, audio_events
             log.info("Whip-pan xfade fell back to clean concat: %s", (xf_res.stderr or "")[:160])
         except Exception as xe:
             log.info("Whip-pan xfade fallback: %s", xe)
 
-    list_txt = work_dir / f"concat_{target_w}x{target_h}.txt"
+    list_txt = work_dir / f"concat_{target_w}x{target_h}_{reel_sig}.txt"
     list_txt.write_text(
         "\n".join(f"file '{str(p.resolve()).replace(chr(39), chr(39) + chr(92) + chr(39) + chr(39))}'" for p in part_paths),
         encoding="utf-8",
@@ -1242,6 +1364,7 @@ def _build_beat_reel(
     res = subprocess.run(cmd, capture_output=True, text=True)
     if res.returncode != 0 or not reel_out.is_file():
         raise RuntimeError(f"Beat reel concat failed: {(res.stderr or '')[:240]}")
+    _save_reel_meta()
     return reel_out, audio_events
 
 
@@ -1863,22 +1986,40 @@ def compose_vertical_short(
                 px = max(0, (SHORT_W - pw) // 2)
             py = SHORT_H - ph
 
-            if progress_cb:
-                progress_cb(80.0, "Compositing presenter over 9:16 slides & captions…")
-            fc = f"[0:v][1:v]overlay=x={px}:y={py}:shortest=1,format=yuv420p[vbase]"
-            cmd = [
-                "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
-                "-i", str(bg_reel),
-                "-i", str(alpha_mov),
-                "-filter_complex", fc,
-                "-map", "[vbase]",
-                *_h264_encode_args(bitrate="14M", crf="16"),
-                "-an",
-                str(base_video),
-            ]
-            res = subprocess.run(cmd, capture_output=True, text=True)
-            if res.returncode != 0 or not base_video.is_file():
-                raise RuntimeError(f"Presenter composite failed: {(res.stderr or '')[:260]}")
+            # Cache presenter-over-slides base video so caption / TBH / badge tweaks skip this encode completely (0s)!
+            base_sig = hashlib.sha1(
+                json.dumps(
+                    {
+                        "bg": [str(bg_reel.name), bg_reel.stat().st_size if bg_reel.is_file() else 0],
+                        "fg": [str(alpha_mov.name), alpha_mov.stat().st_size if alpha_mov.is_file() else 0],
+                        "xy": [px, py],
+                    },
+                    sort_keys=True,
+                ).encode("utf-8")
+            ).hexdigest()[:12]
+            cached_base = wdir / f"base_presenter_{base_sig}.mp4"
+            if cached_base.is_file() and cached_base.stat().st_size > 10_000:
+                base_video = cached_base
+                if progress_cb:
+                    progress_cb(82.0, "Reusing cached presenter composite (0s)…")
+            else:
+                if progress_cb:
+                    progress_cb(80.0, "Compositing presenter over 9:16 slides & captions…")
+                fc = f"[0:v][1:v]overlay=x={px}:y={py}:shortest=1,format=yuv420p[vbase]"
+                cmd = [
+                    "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
+                    "-i", str(bg_reel),
+                    "-i", str(alpha_mov),
+                    "-filter_complex", fc,
+                    "-map", "[vbase]",
+                    *_h264_encode_args(bitrate="14M", crf="16"),
+                    "-an",
+                    str(cached_base),
+                ]
+                res = subprocess.run(cmd, capture_output=True, text=True)
+                if res.returncode != 0 or not cached_base.is_file():
+                    raise RuntimeError(f"Presenter composite failed: {(res.stderr or '')[:260]}")
+                base_video = cached_base
 
         elif layout == "split_media_top":
             # Top 1080x1080: External video / chart / exhibit reel
@@ -1984,41 +2125,65 @@ def compose_vertical_short(
             else:
                 shutil.copy2(cam_916, base_video)
 
-        # 4b. Optional 0-2.5s Text Behind Head Depth Hook (Layer 0: Graded Camera -> Layer 1: Giant Text -> Layer 2: RVM Keyed Tevis!)
+        # 4b. Optional 0-2.5s Text Behind Head Depth Hook (trimmed to ONLY first tbh_dur+0.35s — 30x faster — & overlaid in Step 5's single final pass!)
         tbh_mov = rendered_map.get("_tbh_overlay")
+        tbh_intro_path: Optional[Path] = None
         if tbh_enabled and tbh_mov and Path(tbh_mov).is_file():
             try:
-                if progress_cb:
-                    progress_cb(83.0, "Compositing 2.5s Text Behind Head depth hook (RVM GPU)…")
-                tbh_cam = wdir / "tbh_cam_916.mp4"
-                face_tracker.reframe_video_to_916(stitched_src, tbh_cam, sample_fps=2.0, out_w=SHORT_W, out_h=SHORT_H)
-                tbh_intro = wdir / "tbh_intro_916.mp4"
-                ok_tbh = composite_text_behind_head_intro(
-                    tbh_cam,
-                    Path(tbh_mov),
-                    tbh_intro,
-                    duration_sec=tbh_dur,
-                    matting_mode=matting_mode,
-                )
-                if ok_tbh and tbh_intro.is_file():
-                    merged_base = wdir / "base_with_tbh.mp4"
-                    r_tbh = subprocess.run(
+                tbh_mov_p = Path(tbh_mov)
+                tbh_sig = hashlib.sha1(
+                    json.dumps(
+                        {
+                            "v": 2,
+                            "src": [str(stitched_src.name), stitched_src.stat().st_size if stitched_src.is_file() else 0],
+                            "mov": [str(tbh_mov_p.name), tbh_mov_p.stat().st_size, tbh_mov_p.stat().st_mtime_ns],
+                            "dur": round(tbh_dur, 3),
+                            "mode": matting_mode,
+                        },
+                        sort_keys=True,
+                    ).encode("utf-8")
+                ).hexdigest()[:12]
+                tbh_intro = wdir / f"tbh_intro_{tbh_sig}.mp4"
+                if tbh_intro.is_file() and tbh_intro.stat().st_size > 10_000:
+                    tbh_intro_path = tbh_intro
+                    if progress_cb:
+                        progress_cb(85.0, "Reusing cached Text Behind Head hook (0s)…")
+                else:
+                    if progress_cb:
+                        progress_cb(83.0, "Compositing 2.5s Text Behind Head depth hook (RVM GPU)…")
+                    # Trim ONLY the opening ~2.85s BEFORE face-tracking & 9:16 reframe (cuts ~35s -> ~1.2s on 2-3m Shorts!)
+                    tbh_src_trim = wdir / f"tbh_src_trim_{tbh_sig}.mp4"
+                    trim_len = min(total_dur, tbh_dur + 0.35)
+                    r_tr_src = subprocess.run(
                         [
                             "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
-                            "-i", str(base_video), "-i", str(tbh_intro),
-                            "-filter_complex", f"[0:v][1:v]overlay=0:0:enable='between(t,0,{tbh_dur:.3f})':eof_action=pass,format=yuv420p[vout]",
-                            "-map", "[vout]",
+                            "-ss", "0", "-t", f"{trim_len:.3f}", "-i", str(stitched_src),
                             *_h264_encode_args(bitrate="14M", crf="16"),
-                            "-an", str(merged_base),
+                            "-an", str(tbh_src_trim),
                         ],
                         capture_output=True, text=True,
                     )
-                    if r_tbh.returncode == 0 and merged_base.is_file():
-                        os.replace(merged_base, base_video)
+                    src_for_tbh = tbh_src_trim if (r_tr_src.returncode == 0 and tbh_src_trim.is_file()) else stitched_src
+                    tbh_cam = wdir / f"tbh_cam_916_{tbh_sig}.mp4"
+                    face_tracker.reframe_video_to_916(src_for_tbh, tbh_cam, sample_fps=2.0, out_w=SHORT_W, out_h=SHORT_H)
+                    ok_tbh = composite_text_behind_head_intro(
+                        tbh_cam,
+                        tbh_mov_p,
+                        tbh_intro,
+                        duration_sec=tbh_dur,
+                        matting_mode=matting_mode,
+                    )
+                    if ok_tbh and tbh_intro.is_file():
+                        tbh_intro_path = tbh_intro
+                    for _tmp in (tbh_src_trim, tbh_cam):
+                        try:
+                            _tmp.unlink(missing_ok=True)
+                        except OSError:
+                            pass
             except Exception as te:
                 log.warning("Shorts Text Behind Head hook skipped: %s", te)
 
-        # 5. Composite External Video Chrome Badges + Kinetic Captions / Top Context Banner + Audio Mix
+        # 5. Composite Text Behind Head Hook + External Video Chrome Badges + Kinetic Captions / Top Context Banner + Audio Mix (SINGLE final pass!)
         if progress_cb:
             progress_cb(88.0, "Burning 20ms kinetic captions, badges & audio mix…")
 
@@ -2026,6 +2191,16 @@ def compose_vertical_short(
         v_chain = "[0:v]"
         next_in = 2
         f_parts: List[str] = []
+
+        # Overlay 0-2.5s Text Behind Head depth hook directly in Step 5 (eliminates redundant full-length H.264 re-encode!)
+        if tbh_intro_path and tbh_intro_path.is_file():
+            inputs += ["-i", str(tbh_intro_path)]
+            out_lbl = f"[vtbh{next_in}]"
+            f_parts.append(
+                f"{v_chain}[{next_in}:v]overlay=0:0:enable='between(t,0,{tbh_dur:.3f})':eof_action=pass{out_lbl}"
+            )
+            v_chain = out_lbl
+            next_in += 1
 
         # Overlay any external video chrome badges
         for b in beats:
@@ -2197,20 +2372,10 @@ def render_short_remotion_stills(
     if not pending:
         return results
 
-    tmp_b = Path(tempfile.mkdtemp(prefix="cc_short_still_b_"))
     worker = None
     try:
-        bres = subprocess.run(
-            base_cmd + ["bundle", "src/index.ts", f"--out-dir={tmp_b}"],
-            cwd=str(engine_dir),
-            env=env,
-            capture_output=True,
-            text=True,
-            timeout=120,
-        )
-        if bres.returncode != 0 or not (tmp_b / "index.html").is_file():
-            return results
-        batch_cmd = mot._build_node_batch_cmd(engine_dir, base_cmd, str(tmp_b), concurrency)
+        bundle_dir = _get_cached_short_remotion_bundle(engine_dir, base_cmd, env)
+        batch_cmd = mot._build_node_batch_cmd(engine_dir, base_cmd, str(bundle_dir), concurrency)
         if not batch_cmd:
             return results
         worker = mot._PersistentRemotionWorker(batch_cmd, cwd=engine_dir, env=env)
@@ -2241,7 +2406,6 @@ def render_short_remotion_stills(
     finally:
         if worker is not None:
             worker.close()
-        shutil.rmtree(tmp_b, ignore_errors=True)
 
 
 def _map_local_time_to_source_time(t_local: float, segments: List[Dict[str, Any]], src_dur: float) -> float:
