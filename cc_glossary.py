@@ -265,7 +265,56 @@ def apply_glossary_to_words(
         out.append(item)
         i += 1
 
-    return out, fixes
+    out, num_fixes = merge_split_financial_tokens(out)
+    return out, fixes + num_fixes
+
+
+_CURRENCY_PREFIX_RE = re.compile(r"^[+\-~]?[$€£]$")
+_SPLIT_DEC_NEXT_RE = re.compile(r"^\.?\d+(?:[%kmbtx]|bps)?[.,?!:;]?$", re.I)
+_LEADING_DEC_RE = re.compile(r"^\.\d+(?:[%kmbtx]|bps)?[.,?!:;]?$", re.I)
+_DETACHED_NUM_SUFFIX_RE = re.compile(r"^(?:%|bps|[kmbtx])[.,?!:;]?$", re.I)
+
+
+def merge_split_financial_tokens(words: List[Dict[str, Any]]) -> Tuple[List[Dict[str, Any]], int]:
+    """Rejoin WhisperX-split financial tokens so '$1.' + '.53', '$' + '1.53', '40' + '%',
+    '$100,' + '000', or '$118' + 'B' stay atomic and never break across caption lines."""
+    if not words:
+        return [], 0
+    merged: List[Dict[str, Any]] = []
+    fixes = 0
+    for w in words:
+        txt = str(w.get("word") or "").strip()
+        if not txt:
+            continue
+        t_start = float(w.get("start", 0.0))
+        t_end = float(w.get("end", t_start + 0.08))
+        if merged:
+            prev = merged[-1]
+            p_txt = str(prev.get("word") or "").strip()
+            gap = t_start - float(prev.get("end", 0.0))
+            if gap <= 0.45:
+                joined: Optional[str] = None
+                if _CURRENCY_PREFIX_RE.match(p_txt) and txt[0].isdigit():
+                    joined = f"{p_txt}{txt}"
+                elif re.search(r"\d\.$", p_txt) and _SPLIT_DEC_NEXT_RE.match(txt):
+                    joined = f"{p_txt}{txt[1:] if txt.startswith('.') else txt}"
+                elif re.search(r"\d$", p_txt) and (txt == "." or _LEADING_DEC_RE.match(txt)):
+                    joined = f"{p_txt}{txt}"
+                elif (re.search(r"\d,$", p_txt) and re.match(r"^\d{3}(?:[.,?!:;]|[%kmbtx])?$", txt, re.I)) or (
+                    re.search(r"\d$", p_txt) and re.match(r"^,\d{3}", txt)
+                ):
+                    joined = f"{p_txt}{txt}"
+                elif re.search(r"\d$", p_txt) and _DETACHED_NUM_SUFFIX_RE.match(txt):
+                    joined = f"{p_txt}{txt}"
+                if joined is not None:
+                    prev["word"] = joined
+                    prev["end"] = round(max(float(prev.get("end", t_end)), t_end), 3)
+                    fixes += 1
+                    continue
+        item = dict(w)
+        item["word"] = txt
+        merged.append(item)
+    return merged, fixes
 
 
 def apply_glossary_to_text(text: str, entries: Optional[List[Dict[str, Any]]] = None) -> str:

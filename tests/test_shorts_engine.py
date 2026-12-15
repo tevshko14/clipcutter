@@ -1149,6 +1149,42 @@ class TestShortsPackagingAndCoverM3(unittest.TestCase):
             self.assertIn("base_presenter_", sv_py)
             self.assertIn("_get_cached_short_remotion_bundle", sv_py)
 
+            # 17. Split financial numbers, currency signs, decimals & percentages stay atomic across caption lines
+            split_num_words = [
+                {"word": "EPS", "start": 0.0, "end": 0.2},
+                {"word": "$1.", "start": 0.25, "end": 0.45},
+                {"word": ".53", "start": 0.48, "end": 0.72},
+                {"word": "up", "start": 0.8, "end": 0.95},
+                {"word": "13", "start": 1.0, "end": 1.15},
+                {"word": ".", "start": 1.16, "end": 1.19},
+                {"word": "6", "start": 1.2, "end": 1.32},
+                {"word": "%", "start": 1.33, "end": 1.45},
+                {"word": "with", "start": 1.5, "end": 1.65},
+                {"word": "$", "start": 1.7, "end": 1.78},
+                {"word": "118", "start": 1.8, "end": 2.0},
+                {"word": "B", "start": 2.02, "end": 2.15},
+                {"word": "in", "start": 2.2, "end": 2.3},
+                {"word": "2026.", "start": 2.35, "end": 2.65},
+                {"word": "Here", "start": 2.75, "end": 2.95},
+            ]
+            merged_nums, n_num_fixes = glossary.merge_split_financial_tokens(split_num_words)
+            self.assertGreaterEqual(n_num_fixes, 5)
+            self.assertEqual(
+                [w["word"] for w in merged_nums],
+                ["EPS", "$1.53", "up", "13.6%", "with", "$118B", "in", "2026.", "Here"],
+            )
+            self.assertEqual(merged_nums[1]["start"], 0.25)
+            self.assertEqual(merged_nums[1]["end"], 0.72)
+            # SRT export must never break "$1.53" or "13.6%" across cue lines
+            import cc_shorts as _sh
+            srt_test = Path(self._tmp.name) / "num_captions.srt"
+            _sh.export_short_srt(split_num_words, srt_test)
+            srt_txt = srt_test.read_text(encoding="utf-8")
+            self.assertIn("$1.53", srt_txt)
+            self.assertIn("13.6%", srt_txt)
+            self.assertIn("$118B", srt_txt)
+            self.assertNotIn("$1.\n", srt_txt)
+
 
 if __name__ == "__main__":
     unittest.main()

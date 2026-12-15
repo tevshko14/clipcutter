@@ -1666,13 +1666,26 @@ def _fmt_srt_time(sec: float) -> str:
 
 def export_short_srt(words: List[Dict[str, Any]], out_srt: str | Path, max_words: int = 3) -> str:
     """Export crisp 2-4 word mobile-paced .srt captions from 20ms WhisperX words."""
+    try:
+        from cc_glossary import merge_split_financial_tokens
+
+        words, _ = merge_split_financial_tokens(list(words or []))
+    except Exception:
+        pass
     cues: List[List[Dict[str, Any]]] = []
     cur: List[Dict[str, Any]] = []
     for w in (words or []):
         txt = (w.get("word") or "").strip()
         if not txt:
             continue
-        if cur and (len(cur) >= max_words or (float(w["start"]) - float(cur[-1]["end"])) > 0.42 or cur[-1]["word"].endswith((".", "?", "!"))):
+        is_num_unit = bool(
+            cur
+            and re.search(r"\d", cur[-1]["word"])
+            and not cur[-1]["word"].endswith((".", "?", "!"))
+            and re.match(r"^(?:percent|billion|million|trillion|thousand|dollars?|cents?|bps|basis|points?)[.,?!:;]?$", txt, re.I)
+            and (float(w["start"]) - float(cur[-1]["end"])) <= 0.35
+        )
+        if cur and not is_num_unit and (len(cur) >= max_words or (float(w["start"]) - float(cur[-1]["end"])) > 0.42 or cur[-1]["word"].endswith((".", "?", "!"))):
             cues.append(cur)
             cur = []
         cur.append({"word": txt, "start": float(w["start"]), "end": float(w["end"])})

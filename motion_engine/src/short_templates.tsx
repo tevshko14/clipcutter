@@ -1679,32 +1679,114 @@ function classifyWordAccent(word: string, gold: string, bullish: string, bearish
   return gold;
 }
 
+const _CURRENCY_PREFIX_RE = /^[+\-~]?[$€£]$/;
+const _SPLIT_DEC_NEXT_RE = /^\.?\d+(?:[%kmbtxKMBTX]|bps)?[.,?!:;]?$/i;
+const _LEADING_DEC_RE = /^\.\d+(?:[%kmbtxKMBTX]|bps)?[.,?!:;]?$/i;
+const _DETACHED_NUM_SUFFIX_RE = /^(?:%|bps|[kmbtx])[.,?!:;]?$/i;
+const _SPOKEN_NUM_UNIT_RE = /^(?:percent|billion|million|trillion|thousand|dollars?|cents?|bps|basis|points?)[.,?!:;]?$/i;
+
+/**
+ * Merge Whisper/WhisperX-split financial tokens so numbers, decimals, currency prefixes,
+ * and percentages NEVER break across caption lines (e.g. "$1." + ".53" -> "$1.53",
+ * "$" + "1.53" -> "$1.53", "40" + "%" -> "40%", "$100," + "000" -> "$100,000").
+ */
+function normalizeCaptionWords(words: WordTiming[]): WordTiming[] {
+  const out: WordTiming[] = [];
+  for (let i = 0; i < words.length; i++) {
+    const raw = words[i];
+    const txt = String(raw.word || '').trim();
+    if (!txt) continue;
+    const start = Number(raw.start);
+    const end = Number(raw.end);
+
+    if (out.length > 0) {
+      const prev = out[out.length - 1];
+      const pTxt = prev.word;
+      const gap = start - prev.end;
+      if (gap <= 0.45) {
+        // 1. Standalone currency/sign prefix + numeric token: "$" + "1.53" -> "$1.53"
+        if (_CURRENCY_PREFIX_RE.test(pTxt) && /^\d/.test(txt)) {
+          prev.word = `${pTxt}${txt}`;
+          prev.end = Math.max(prev.end, end);
+          continue;
+        }
+        // 2. Split decimal where prev ends with digit + "." and next is digits/decimal: "$1." + ".53" or "$1." + "53" -> "$1.53"
+        if (/\d\.$/.test(pTxt) && _SPLIT_DEC_NEXT_RE.test(txt)) {
+          prev.word = `${pTxt}${txt.startsWith('.') ? txt.slice(1) : txt}`;
+          prev.end = Math.max(prev.end, end);
+          continue;
+        }
+        // 3. Split decimal where prev ends with digit and next is "." or ".<digits>": "$1" + "." + "53" or "$1" + ".53" -> "$1.53"
+        if (/\d$/.test(pTxt) && (txt === '.' || _LEADING_DEC_RE.test(txt))) {
+          prev.word = `${pTxt}${txt}`;
+          prev.end = Math.max(prev.end, end);
+          continue;
+        }
+        // 4. Split comma-grouped thousands: "$100," + "000" or "$100" + ",000" -> "$100,000"
+        if ((/\d,$/.test(pTxt) && /^\d{3}(?:[.,?!:;]|[%kmbtxKMBTX])?$/.test(txt)) || (/\d$/.test(pTxt) && /^,\d{3}/.test(txt))) {
+          prev.word = `${pTxt}${txt}`;
+          prev.end = Math.max(prev.end, end);
+          continue;
+        }
+        // 5. Detached percentage / magnitude suffix: "40" + "%" -> "40%", "$118" + "B" -> "$118B"
+        if (/\d$/.test(pTxt) && _DETACHED_NUM_SUFFIX_RE.test(txt)) {
+          prev.word = `${pTxt}${txt}`;
+          prev.end = Math.max(prev.end, end);
+          continue;
+        }
+      }
+    }
+    out.push({ word: txt, start, end });
+  }
+  return out;
+}
+
 function groupWordsIntoCaptionLines(words: WordTiming[], maxWords = 3, maxChars = 20): WordTiming[][] {
+  const cleanWords = normalizeCaptionWords(words);
   const lines: WordTiming[][] = [];
   let cur: WordTiming[] = [];
   let curChars = 0;
 
-  for (let i = 0; i < words.length; i++) {
-    const w = words[i];
-    const txt = String(w.word || '').trim();
-    if (!txt) continue;
+  for (let i = 0; i < cleanWords.length; i++) {
+    const w = cleanWords[i];
+    const txt = w.word;
     const prev = cur.length > 0 ? cur[cur.length - 1] : null;
     const gap = prev ? w.start - prev.end : 0;
     const nextChars = curChars + (cur.length ? 1 : 0) + txt.length;
 
+    // Keep number + spoken unit together on the same line (e.g. "$118" + "billion", "40" + "percent")
+    const isNumberUnitPair =
+      Boolean(prev && /\d/.test(prev.word) && !/[.?!]$/.test(prev.word) && _SPOKEN_NUM_UNIT_RE.test(txt) && gap <= 0.35);
+
     const shouldBreak =
       cur.length > 0 &&
+      !isNumberUnitPair &&
       (cur.length >= maxWords ||
         nextChars > maxChars ||
         gap > 0.42 ||
         (prev && /[.?!]$/.test(prev.word.trim())));
 
     if (shouldBreak) {
-      lines.push(cur);
-      cur = [];
-      curChars = 0;
+      // Avoid stranding a bare number at the end of a line when the very next token is its spoken unit
+      const nextTok = i + 1 < cleanWords.length ? cleanWords[i + 1] : null;
+      if (
+        cur.length >= 2 &&
+        /\d/.test(prev!.word) &&
+        !/[.?!]$/.test(prev!.word) &&
+        _SPOKEN_NUM_UNIT_RE.test(txt)
+      ) {
+        const carried = cur.pop()!;
+        lines.push(cur);
+        cur = [carried];
+        curChars = carried.word.length;
+      } else {
+        lines.push(cur);
+        cur = [];
+        curChars = 0;
+      }
+      void nextTok;
     }
-    cur.push({ word: txt, start: Number(w.start), end: Number(w.end) });
+    cur.push({ word: txt, start: w.start, end: w.end });
     curChars += (cur.length > 1 ? 1 : 0) + txt.length;
   }
   if (cur.length > 0) lines.push(cur);
@@ -1830,6 +1912,7 @@ export const ShortCaptionsLayerTemplate: React.FC<{ props: Record<string, any> }
                         : '0 4px 0 rgba(0,0,0,0.95), 0 8px 22px rgba(0,0,0,0.92), -2px -2px 0 rgba(0,0,0,0.92), 2px -2px 0 rgba(0,0,0,0.92), -2px 2px 0 rgba(0,0,0,0.92), 2px 2px 0 rgba(0,0,0,0.92)',
                     transform: `scale(${scale})`,
                     display: 'inline-block',
+                    whiteSpace: 'nowrap',
                   }}
                 >
                   {w.word}
