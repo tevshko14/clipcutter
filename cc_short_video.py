@@ -932,7 +932,7 @@ def render_short_remotion_clips(
             if tpl not in VALID_SHORT_TEMPLATES:
                 tpl = "short_stat_punch"
             is_overlay = bool(job.get("transparent")) or (tpl in OVERLAY_SHORT_TEMPLATES)
-            dur = max(1.0, min(95.0, float(job.get("duration_sec") or 4.5)))
+            dur = max(1.0, min(210.0, float(job.get("duration_sec") or 4.5)))
             cw = int(job.get("canvas_width") or SHORT_W)
             ch = int(job.get("canvas_height") or SHORT_H)
             props = _enrich_short_cue_props(tpl, job.get("props") or {})
@@ -1979,7 +1979,7 @@ def compose_vertical_short(
         if cap_mov and Path(cap_mov).is_file():
             inputs += ["-i", cap_mov]
             out_lbl = "[vfinal]"
-            f_parts.append(f"{v_chain}[{next_in}:v]overlay=0:{caption_strip_y}:shortest=1,format=yuv420p{out_lbl}")
+            f_parts.append(f"{v_chain}[{next_in}:v]overlay=0:{caption_strip_y}:eof_action=pass,format=yuv420p{out_lbl}")
             v_chain = out_lbl
             next_in += 1
         else:

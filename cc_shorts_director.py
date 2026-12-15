@@ -792,7 +792,7 @@ def resolve_directed_beats(
     cursor = 0.0
     prev_tpl = ""
 
-    for idx, b in enumerate(raw_beats[:10]):
+    for idx, b in enumerate(raw_beats[:18]):
         if not isinstance(b, dict):
             continue
         tpl = str(b.get("template") or "short_stat_punch").strip()

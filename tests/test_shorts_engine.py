@@ -1110,6 +1110,14 @@ class TestShortsPackagingAndCoverM3(unittest.TestCase):
             self.assertEqual(r_gl.status_code, 200)
             self.assertGreater(len(r_gl.get_json()["entries"]), 20)
 
+            # 14. Shorts >= 95s (up to 3 min / 180s) must never be truncated by legacy 95s Remotion/caption caps
+            root_tsx = (Path(__file__).resolve().parents[1] / "motion_engine" / "src" / "Root.tsx").read_text(encoding="utf-8")
+            sv_py = (Path(__file__).resolve().parents[1] / "cc_short_video.py").read_text(encoding="utf-8")
+            self.assertIn("Math.min(210.0", root_tsx)
+            self.assertIn("min(210.0,", sv_py)
+            self.assertNotIn("overlay=0:{caption_strip_y}:shortest=1", sv_py)
+            self.assertIn("overlay=0:{caption_strip_y}:eof_action=pass", sv_py)
+
 
 if __name__ == "__main__":
     unittest.main()

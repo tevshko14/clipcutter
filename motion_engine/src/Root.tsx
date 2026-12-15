@@ -63,7 +63,7 @@ export const RemotionRoot: React.FC = () => {
         }}
         calculateMetadata={({ props }) => {
           const p = props as unknown as ShortClipInputProps;
-          const dur = Math.max(1.0, Math.min(95.0, Number(p.durationSec || 5.0)));
+          const dur = Math.max(1.0, Math.min(210.0, Number(p.durationSec || 5.0)));
           const w = Math.max(360, Math.min(2160, Math.round(Number(p.canvasWidth || 1080))));
           const h = Math.max(360, Math.min(2160, Math.round(Number(p.canvasHeight || 1920))));
           return {
