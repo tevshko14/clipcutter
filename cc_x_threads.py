@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import threading
 import uuid
 from datetime import datetime
@@ -106,6 +107,18 @@ X_THREAD_SCHEMA: Dict[str, Any] = {
             "type": "array",
             "items": {"type": "string"},
         },
+        "hook_variants": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "angle_tag": {"type": "string"},
+                    "hook_text": {"type": "string"},
+                    "why_it_works": {"type": "string"},
+                },
+                "required": ["angle_tag", "hook_text", "why_it_works"],
+            },
+        },
         "visual_picks": {
             "type": "array",
             "items": {
@@ -144,12 +157,109 @@ X_THREAD_SCHEMA: Dict[str, Any] = {
         "priority_level",
         "catalyst_tag",
         "main_points",
+        "hook_variants",
         "visual_picks",
         "posts",
         "reply_plug",
         "engagement_playbook",
     ],
 }
+
+
+# ---------- 4-Part High-Converting X Hook Scorecard ----------
+
+_X_NUMBER_RE = re.compile(
+    r"(?:\$\s?\d[\d,.]*\s*[KMBTkmbt]?|\b\d+(?:\.\d+)?\s*(?:%|x\b|X\b|B\b|M\b|K\b|T\b|bps|MW|GW|billion|million|trillion|thousand|shares|quarters|months|years|days|weeks)\b|\b\d{1,3}(?:,\d{3})+\b)",
+    re.I,
+)
+_X_CLOCK_RE = re.compile(
+    r"\b(?:202[4-9]|203\d|Q[1-4](?:\s*'?\d{2,4})?|next\s+\d+\s+(?:days|weeks|months|quarters|years)|"
+    r"last\s+\d+\s+(?:days|weeks|months|quarters|years)|past\s+\d+\s+(?:days|weeks|months|years)|"
+    r"by\s+20\d\d|within\s+\d+|over\s+the\s+next|this\s+(?:week|month|quarter|year)|"
+    r"today|tomorrow|yesterday|tonight|earnings|lock-?up|10-?Q|10-?K|8-?K|FOMC|"
+    r"Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|"
+    r"Sep(?:tember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?|pre-?market|after\s+hours|\d+\s*(?:days|weeks|months|years)\s+(?:ago|out|left|away))\b",
+    re.I,
+)
+_X_CLICK_REASON_RE = re.compile(
+    r"(?:\?|:\s*$|\b(?:why|how|what|here'?s|missed|missing|wrong|backwards|catch|trap|mistake|real\s+story|"
+    r"actually|nobody|most\s+investors|wall\s+street|consensus|math|breakdown|risk|asymmetry|hidden|"
+    r"thread|look\s+closer|matters|ignores?|underestimat\w+|overlook\w+|mispric\w+|truth)\b)",
+    re.I | re.M,
+)
+_X_SLOP_PHRASES = [
+    ("let's dive in", 'Avoid cliché "Let\'s dive in"'),
+    ("here's what you need to know", 'Avoid generic "Here\'s what you need to know"'),
+    ("buckle up", 'Avoid hype filler "Buckle up"'),
+    ("fast forward to today", 'Avoid LLM cliché "Fast forward to today"'),
+    ("game changer", 'Avoid hype buzzword "game changer"'),
+    ("a thread", 'Drop "a thread" label — let the hook pull readers in'),
+]
+_X_EMOJI_SPAM_RE = re.compile(r"[🔥🚨🧵👇🚀💥🤯💰⚡]")
+
+
+def score_x_hook(text: str) -> Dict[str, Any]:
+    """Deterministic 4-Part X Hook Scorecard:
+      1. Real Concrete Number ($118B, 40%, 3x, 10M, etc.)
+      2. Short Punchy Opening Line (<= 115 chars)
+      3. Explicit Reason to Read / Curiosity Gap (contradiction, catch, math, ?)
+      4. Concrete Clock / Timeframe / Catalyst (Q3, 2027, 10-Q, next 90 days, earnings)
+    Plus anti-slop discipline (penalizes AI clichés & emoji spam).
+    """
+    raw = (text or "").strip()
+    if not raw:
+        return {
+            "score": 0,
+            "grade": "weak",
+            "first_line_chars": 0,
+            "checks": [
+                {"id": "real_number", "label": "Concrete Number", "passed": False},
+                {"id": "short_first_line", "label": "Punchy Opener", "passed": False},
+                {"id": "click_reason", "label": "Reason to Read", "passed": False},
+                {"id": "timeframe_clock", "label": "Clock / Horizon", "passed": False},
+            ],
+            "slop_warnings": [],
+        }
+
+    # Evaluate the opening hook block (first ~320 chars so long-form essays judge the scroll-stopper)
+    hook_window = raw[:360]
+    first_line = next((ln.strip() for ln in raw.splitlines() if ln.strip()), raw)
+    first_line_chars = len(first_line)
+
+    has_number = bool(_X_NUMBER_RE.search(hook_window))
+    short_opener = 18 <= first_line_chars <= 115
+    has_click_reason = bool(_X_CLICK_REASON_RE.search(hook_window))
+    has_clock = bool(_X_CLOCK_RE.search(hook_window))
+
+    lower = hook_window.lower()
+    slop_warnings: List[str] = []
+    for phrase, msg in _X_SLOP_PHRASES:
+        if phrase in lower:
+            slop_warnings.append(msg)
+    if len(_X_EMOJI_SPAM_RE.findall(hook_window)) >= 2:
+        slop_warnings.append("Too many hype emojis — keep Tevis's clean institutional tone")
+
+    raw_score = (
+        (25 if has_number else 0)
+        + (25 if short_opener else 0)
+        + (25 if has_click_reason else 0)
+        + (25 if has_clock else 0)
+        - (15 if slop_warnings else 0)
+    )
+    score = max(0, min(100, raw_score))
+    grade = "strong" if score >= 75 else ("solid" if score >= 50 else "weak")
+    return {
+        "score": score,
+        "grade": grade,
+        "first_line_chars": first_line_chars,
+        "checks": [
+            {"id": "real_number", "label": "Concrete Number", "passed": has_number},
+            {"id": "short_first_line", "label": "Punchy Opener", "passed": short_opener},
+            {"id": "click_reason", "label": "Reason to Read", "passed": has_click_reason},
+            {"id": "timeframe_clock", "label": "Clock / Horizon", "passed": has_clock},
+        ],
+        "slop_warnings": slop_warnings,
+    }
 
 
 # ---------- Helpers: Slides & Source Context ----------
@@ -345,6 +455,13 @@ def _enrich_project_item(proj: Dict[str, Any], x_row: Optional[Dict[str, Any]]) 
                 strat.get("visual_picks") or [],
                 slides,
             )
+        # Always compute live 4-Part Hook Scorecard on Post 1 & hook_variants (even for existing drafts)
+        first_txt = str((strat["posts"][0] or {}).get("text") or "") if isinstance(strat["posts"][0], dict) else ""
+        strat["hook_audit"] = score_x_hook(first_txt)
+        if isinstance(strat.get("hook_variants"), list):
+            for hv in strat["hook_variants"]:
+                if isinstance(hv, dict) and hv.get("hook_text"):
+                    hv["hook_audit"] = score_x_hook(str(hv.get("hook_text") or ""))
     pkg = proj.get("packaging") or {}
     titles = pkg.get("titles") or []
     rec_title = ""
@@ -540,7 +657,21 @@ Act as an elite FinTwit content strategist & ghostwriter for @FunOfInvesting:
 1. Decide WHETHER this video works best as a Standalone Long-Form X Post (X Premium) OR a Tight 4–7 Post Thread, and give a crisp justification for why that format wins for this thesis.
 2. Synthesize the 3–5 sharpest main points (core thesis, concrete numbers, catalyst, strongest counterargument/risk).
 3. Pick the 1–2 strongest rendered slides from AVAILABLE RENDERED SLIDES ON DISK to attach for visual stopping power. Put exact matching filenames into each post's `attachments` array (e.g. `["05_Dec9_Buyback_Unlock_Float_Math.png"]`, or `[]` if that post has no image).
-4. Write every post verbatim in Tevis's authentic voice — plus a natural, non-spammy self-reply plugging the full YouTube video (never put external links in Post 1 so X does not throttle reach).
+4. Engineer **3 distinct, high-converting Opening Hook Variants** in `hook_variants[]` using the **4-PART VIRAL X HOOK ENGINE** below, then lead Post 1 with the single sharpest hook.
+5. Write every post verbatim in Tevis's authentic voice — plus a natural, non-spammy self-reply plugging the full YouTube video (never put external links in Post 1 so X does not throttle reach).
+
+4-PART HIGH-CONVERTING X HOOK ENGINE (MANDATORY FOR POST 1 & ALL 3 `hook_variants`):
+Every opening hook MUST hit all 4 levers without sounding clickbaity:
+  1. REAL CONCRETE NUMBER: Lead with a verified dollar figure, %, multiple, share count, or filing stat from the script (`$118B`, `40%`, `3.2x`, `1M`).
+  2. ONE SHORT PUNCHY FIRST LINE: Line 1 MUST be <= 105 characters so it hits like a headline in the feed before the line break.
+  3. EXPLICIT REASON TO READ: Create a crisp curiosity/stakes gap (a contradiction, hidden catch, mispriced math, or why consensus is reading the headline backwards).
+  4. A CLOCK / TIMEFRAME / CATALYST: Anchor a real horizon or date (`in Q3`, `by 2027`, `over the next 12 months`, `before earnings`, `in this 10-Q`).
+
+REQUIRED `hook_variants[]` (EXACTLY 3 DISTINCT ANGLES):
+  - Variant 1 (`angle_tag: "Contradiction Twist"`): Challenges consensus or shows why investors are panicking/celebrating for the wrong reason.
+  - Variant 2 (`angle_tag: "Hard-Number Take"`): Leads with the single sharpest verified number from the script/filing and translates it into plain-English reality.
+  - Variant 3 (`angle_tag: "Catalyst Clock"`): Anchors the thesis to an upcoming date, quarter, filing, or multi-year clock investors are overlooking.
+Each `hook_text` must be ready to drop directly into Post 1 (`<= 260 chars` if `thread`, or a crisp 2–3 line scroll-stopping opener if `long_form`).
 
 {format_instruction}
 
@@ -705,6 +836,24 @@ def start_synthesize_worker(
                 raise RuntimeError("X Producer returned no post copy — click Retry to run again.")
             clean_posts = _resolve_post_attachments(clean_posts, structured.get("visual_picks") or [], slides)
             structured["posts"] = clean_posts
+
+            # Normalize 3 selectable opening hook variants + deterministic 4-Part Hook Scorecard
+            raw_hooks = structured.get("hook_variants") or []
+            clean_hooks: List[Dict[str, Any]] = []
+            for h_idx, hv in enumerate(raw_hooks[:4]):
+                if not isinstance(hv, dict):
+                    continue
+                htxt = str(hv.get("hook_text") or "").strip()
+                if not htxt:
+                    continue
+                clean_hooks.append({
+                    "angle_tag": str(hv.get("angle_tag") or f"Angle {h_idx + 1}").strip()[:40],
+                    "hook_text": htxt,
+                    "why_it_works": str(hv.get("why_it_works") or "").strip(),
+                    "hook_audit": score_x_hook(htxt),
+                })
+            structured["hook_variants"] = clean_hooks
+            structured["hook_audit"] = score_x_hook(clean_posts[0]["text"])
 
             # Preserve existing x_status if already scheduled_x or posted_x; otherwise set draft_ready
             cur_x = _ensure_x_row(project_id)

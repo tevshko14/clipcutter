@@ -925,6 +925,10 @@ STRICT CREATIVE RULES:
 4. Keep durations comfortable and readable ({dur_lo}s to {dur_hi}s each — give viewers time to absorb charts, stats, and bullet cards!) and NEVER overlap two cues (leave at least 1.0s gap between `end_sec` of one cue and `start_sec` of the next).
 5. Do NOT place a graphic over the "without further ado / let's get into the news" transition (Tevis's animated Title Card automatically sits there).
 6. Use exact `start_sec` and `end_sec` matching the timestamps in brackets `[start - end]` below.
+7. ANTI-SLOP / BROADCAST TASTE GUARDRAILS (NEVER):
+   - NEVER use cliché AI hype kickers ("GAME CHANGER", "UNLEASHED", "REVOLUTIONARY", "MIND-BLOWN", "INSANE") — write crisp institutional finance labels ("CAPEX RUN-RATE", "10-Q DISCLOSURE", "VALUATION RESET", "MARGIN INFLECTION").
+   - NEVER cram walls of prose or 3 unrelated claims onto one slide — 1 clear focal takeaway per graphic, max 6–9 words per bullet, crisp tabular numbers.
+   - NEVER invent unverified filler stats, guessed percentages, or generic decorative filler just to populate a template; if a point is qualitative, use qualitative templates (`thesis_split`, `quote_card`, `news_callout`, `timeline_milestones`).
 
 AVAILABLE TEMPLATES & EXACT `props` SCHEMA:
 {template_catalog_block}

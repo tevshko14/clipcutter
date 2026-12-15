@@ -588,6 +588,12 @@ DYNAMIC WORD-SYNCED VISUAL CUE SHEET ({target_beats} BEATS — 1 FRESH VISUAL EV
   - `short_bars_compare`: {{"mode":"compare","ticker":"SOFI","kicker":"GROWTH TARGET","title":"Short title","leftTitle":"NOW","leftValue":"275K","leftBullets":["Short bullet 1","Short bullet 2"],"rightTitle":"2027 TARGET","rightValue":"1M","rightBullets":["Short bullet 1","Short bullet 2"],"sentiment":"bullish"}}
   - `short_checklist_save`: {{"ticker":"SOFI","kicker":"SAVE THIS BREAKDOWN","title":"Why It Matters","badge":"SAVE FOR LATER","sentiment":"gold|bullish","items":[{{"label":"Short point 1","metric":"$120M"}},{{"label":"Short point 2","metric":"4x"}},{{"label":"Short point 3","metric":"Prime Model"}}]}}
 
+ANTI-SLOP / BROADCAST TASTE GUARDRAILS (NEVER):
+- NEVER use hype/AI-slop kickers or stamps ("GAME CHANGER", "INSANE", "MIND BLOWN", "UNLEASHED", "REVOLUTIONARY") — use sharp institutional finance language ("10-Q FILING", "MISPRICED", "CAPEX SHOCK", "THE CATCH", "REAL RISK").
+- NEVER overcrowd cards: keep headlines <= 5 words, bullets <= 7 words, and `text_behind_head.text` strictly 1–3 punchy words (never a full sentence).
+- NEVER fire back-to-back identical templates or force a stock chart when Tevis is explaining business mechanics/contracts instead of price action.
+- NEVER invent numbers, prices, dates, or quotes not spoken verbatim in the transcript below.
+
 TIMESTAMPED SPOKEN TRANSCRIPT (0.00s to {total_dur:.2f}s):
 \"\"\"
 {timed_transcript}

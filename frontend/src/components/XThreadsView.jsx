@@ -41,6 +41,76 @@ const PRIORITY_RANK = { urgent: 0, high: 1, normal: 2, evergreen: 3 }
 const PRIORITY_TONE = { urgent: 'danger', high: 'warn', normal: 'info', evergreen: 'ok' }
 const STAGE_RANK = { packaging: 0, scheduled: 1, published: 2 }
 
+const X_NUMBER_RE = /(?:\$\s?\d[\d,.]*\s*[KMBTkmbt]?|\b\d+(?:\.\d+)?\s*(?:%|x\b|X\b|B\b|M\b|K\b|T\b|bps|MW|GW|billion|million|trillion|thousand|shares|quarters|months|years|days|weeks)\b|\b\d{1,3}(?:,\d{3})+\b)/i
+const X_CLOCK_RE = /\b(?:202[4-9]|203\d|Q[1-4](?:\s*'?\d{2,4})?|next\s+\d+\s+(?:days|weeks|months|quarters|years)|last\s+\d+\s+(?:days|weeks|months|quarters|years)|past\s+\d+\s+(?:days|weeks|months|years)|by\s+20\d\d|within\s+\d+|over\s+the\s+next|this\s+(?:week|month|quarter|year)|today|tomorrow|yesterday|tonight|earnings|lock-?up|10-?Q|10-?K|8-?K|FOMC|Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:tember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?|pre-?market|after\s+hours|\d+\s*(?:days|weeks|months|years)\s+(?:ago|out|left|away))\b/i
+const X_CLICK_REASON_RE = /(?:\?|:\s*$|\b(?:why|how|what|here'?s|missed|missing|wrong|backwards|catch|trap|mistake|real\s+story|actually|nobody|most\s+investors|wall\s+street|consensus|math|breakdown|risk|asymmetry|hidden|thread|look\s+closer|matters|ignores?|underestimat\w+|overlook\w+|mispric\w+|truth)\b)/im
+const X_SLOP_PHRASES = [
+  ["let's dive in", 'Avoid cliché "Let\'s dive in"'],
+  ["here's what you need to know", 'Avoid generic "Here\'s what you need to know"'],
+  ['buckle up', 'Avoid hype filler "Buckle up"'],
+  ['fast forward to today', 'Avoid LLM cliché "Fast forward to today"'],
+  ['game changer', 'Avoid hype buzzword "game changer"'],
+  ['a thread', 'Drop "a thread" label'],
+]
+const X_EMOJI_SPAM_RE = /[🔥🚨🧵👇🚀💥🤯💰⚡]/g
+
+/** Live client-side mirror of `cc_x_threads.score_x_hook` for instant feedback as Tevis edits Post 1. */
+function scoreXHookLive(text) {
+  const raw = (text || '').trim()
+  if (!raw) {
+    return {
+      score: 0,
+      grade: 'weak',
+      first_line_chars: 0,
+      checks: [
+        { id: 'real_number', label: 'Concrete Number', passed: false },
+        { id: 'short_first_line', label: 'Punchy Opener', passed: false },
+        { id: 'click_reason', label: 'Reason to Read', passed: false },
+        { id: 'timeframe_clock', label: 'Clock / Horizon', passed: false },
+      ],
+      slop_warnings: [],
+    }
+  }
+  const win = raw.slice(0, 360)
+  const firstLine = raw.split(/\r?\n/).map((l) => l.trim()).find(Boolean) || raw
+  const firstLineChars = firstLine.length
+  const hasNumber = X_NUMBER_RE.test(win)
+  const shortOpener = firstLineChars >= 18 && firstLineChars <= 115
+  const hasClickReason = X_CLICK_REASON_RE.test(win)
+  const hasClock = X_CLOCK_RE.test(win)
+  const lower = win.toLowerCase()
+  const slopWarnings = []
+  for (const [phrase, msg] of X_SLOP_PHRASES) {
+    if (lower.includes(phrase)) slopWarnings.push(msg)
+  }
+  const emojiMatches = win.match(X_EMOJI_SPAM_RE) || []
+  if (emojiMatches.length >= 2) slopWarnings.push('Trim hype emojis for clean institutional voice')
+  const score = Math.max(
+    0,
+    Math.min(
+      100,
+      (hasNumber ? 25 : 0) +
+        (shortOpener ? 25 : 0) +
+        (hasClickReason ? 25 : 0) +
+        (hasClock ? 25 : 0) -
+        (slopWarnings.length ? 15 : 0)
+    )
+  )
+  const grade = score >= 75 ? 'strong' : score >= 50 ? 'solid' : 'weak'
+  return {
+    score,
+    grade,
+    first_line_chars: firstLineChars,
+    checks: [
+      { id: 'real_number', label: 'Concrete Number', passed: hasNumber },
+      { id: 'short_first_line', label: 'Punchy Opener', passed: shortOpener },
+      { id: 'click_reason', label: 'Reason to Read', passed: hasClickReason },
+      { id: 'timeframe_clock', label: 'Clock / Horizon', passed: hasClock },
+    ],
+    slop_warnings: slopWarnings,
+  }
+}
+
 function copyToClipboard(text, msg = 'Copied to clipboard') {
   if (!text) return
   if (navigator.clipboard && navigator.clipboard.writeText) {
@@ -458,6 +528,30 @@ export function XThreadsView({
       const posts = item?.x_thread?.strategy?.posts
       if (Array.isArray(posts)) persistPatch(item.project_id, { posts })
     }
+  }
+
+  const handleApplyHookVariant = (item, hookText) => {
+    const cleanHook = (hookText || '').trim()
+    if (!cleanHook) return
+    const strat = item?.x_thread?.strategy || {}
+    const posts = Array.isArray(strat.posts) ? strat.posts.map((p) => ({ ...p })) : []
+    if (!posts.length) return
+    const recFmt = item?.x_thread?.recommended_format || strat.recommended_format || 'thread'
+    if (recFmt === 'long_form') {
+      const cur = (posts[0].text || '').trim()
+      const splitIdx = cur.indexOf('\n\n')
+      posts[0].text = splitIdx > 0 ? `${cleanHook}\n\n${cur.slice(splitIdx + 2).trimStart()}` : cleanHook
+    } else {
+      posts[0].text = cleanHook
+    }
+    setItems((prev) =>
+      prev.map((it) =>
+        it.project_id === item.project_id
+          ? { ...it, x_thread: { ...(it.x_thread || {}), strategy: { ...(it.x_thread?.strategy || {}), posts } } }
+          : it
+      )
+    )
+    persistPatch(item.project_id, { posts }, { toastMsg: 'Applied opening hook to Post 1' })
   }
 
   const handleTogglePostSlide = (item, postIdx, filename) => {
@@ -944,6 +1038,7 @@ export function XThreadsView({
                 onCopyFull={copyFullThread}
                 onPostTextChange={handlePostTextChange}
                 onPostBlur={handlePostBlur}
+                onApplyHookVariant={handleApplyHookVariant}
                 onTogglePostSlide={handleTogglePostSlide}
                 onReplyTextChange={handleReplyTextChange}
                 onReplyBlur={handleReplyBlur}
@@ -1019,6 +1114,7 @@ function DetailStudio({
   onCopyFull,
   onPostTextChange,
   onPostBlur,
+  onApplyHookVariant,
   onTogglePostSlide,
   onReplyTextChange,
   onReplyBlur,
@@ -1035,6 +1131,9 @@ function DetailStudio({
   const isThread = recFmt === 'thread'
   const posts = Array.isArray(strat.posts) ? strat.posts : []
   const mainPoints = Array.isArray(strat.main_points) ? strat.main_points : []
+  const hookVariants = Array.isArray(strat.hook_variants) ? strat.hook_variants.filter((h) => h && h.hook_text) : []
+  const post1Text = posts[0]?.text || ''
+  const liveHookAudit = useMemo(() => scoreXHookLive(post1Text), [post1Text])
 
   const replyKey = `${item.project_id}:reply`
   const isRewritingReply = !!rewritingMap[replyKey]
@@ -1336,6 +1435,134 @@ function DetailStudio({
             </div>
           )}
 
+          {/* 3.5. 4-Part Hook Scorecard + Selectable Opening Hook Variants */}
+          <div className="surface-card rounded-[12px] p-4 sm:p-5 space-y-3 min-w-0 overflow-hidden">
+            <div className="flex flex-wrap items-center justify-between gap-2 min-w-0">
+              <div className="flex items-center gap-2 min-w-0 flex-wrap">
+                <h3 className="text-[13px] font-semibold text-[var(--ink)]">
+                  Post 1 Hook Scorecard
+                </h3>
+                <span
+                  className={cn(
+                    'inline-flex items-center rounded-full border px-2 py-0.5 font-mono-ui text-[11px] font-semibold tabular-nums',
+                    liveHookAudit.grade === 'strong'
+                      ? 'border-emerald-500/35 bg-emerald-500/12 text-emerald-400'
+                      : liveHookAudit.grade === 'solid'
+                        ? 'border-amber-500/35 bg-amber-500/12 text-amber-400'
+                        : 'border-rose-500/35 bg-rose-500/12 text-rose-400'
+                  )}
+                >
+                  {liveHookAudit.score}/100
+                </span>
+                <span className="font-mono-ui text-[11px] text-[var(--ink-muted)] tabular-nums">
+                  Line 1: {liveHookAudit.first_line_chars}ch
+                </span>
+              </div>
+              <Button
+                size="xs"
+                variant="ghost"
+                disabled={!!rewritingMap[`${item.project_id}:0`]}
+                onClick={() =>
+                  onAskAiPost(
+                    item,
+                    0,
+                    'Rewrite Post 1 using the 4-Part X Hook Engine: (1) lead with a verified concrete number from the script, (2) keep Line 1 punchy and under 105 characters, (3) give an explicit curiosity/contradiction reason to keep reading, and (4) anchor a real clock, date, filing, or timeframe. Zero hype or emojis.'
+                  )
+                }
+              >
+                <Sparkles className="h-3 w-3" />
+                <span>Upgrade Hook (4-Part)</span>
+              </Button>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-1.5">
+              {liveHookAudit.checks.map((c) => (
+                <span
+                  key={c.id}
+                  className={cn(
+                    'inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-medium',
+                    c.passed
+                      ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300'
+                      : 'border-[var(--border)] bg-[var(--surface-subtle)] text-[var(--ink-muted)]'
+                  )}
+                >
+                  <span>{c.passed ? '✓' : '○'}</span>
+                  <span>{c.label}</span>
+                </span>
+              ))}
+              {liveHookAudit.slop_warnings.map((w, wi) => (
+                <span
+                  key={wi}
+                  className="inline-flex items-center gap-1 rounded-full border border-rose-500/35 bg-rose-500/10 px-2.5 py-0.5 text-[11px] font-medium text-rose-300"
+                >
+                  <span>!</span>
+                  <span>{w}</span>
+                </span>
+              ))}
+            </div>
+
+            {hookVariants.length > 0 && (
+              <div className="pt-2 border-t border-[var(--border)] space-y-2">
+                <div className="text-[11.5px] font-medium text-[var(--ink-secondary)]">
+                  3 Selectable Opening Hooks (click to swap into Post 1):
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                  {hookVariants.slice(0, 3).map((hv, hi) => {
+                    const hScore = scoreXHookLive(hv.hook_text)
+                    const isActive =
+                      post1Text.trim().startsWith((hv.hook_text || '').trim().slice(0, 60)) &&
+                      (hv.hook_text || '').trim().length > 0
+                    return (
+                      <div
+                        key={hi}
+                        className={cn(
+                          'flex flex-col justify-between gap-2 rounded-[10px] border p-2.5 transition-colors min-w-0',
+                          isActive
+                            ? 'border-emerald-500/45 bg-emerald-500/[0.06]'
+                            : 'border-[var(--border)] bg-[var(--surface-subtle)] hover:border-[var(--border-strong)]'
+                        )}
+                      >
+                        <div className="space-y-1.5 min-w-0">
+                          <div className="flex items-center justify-between gap-1.5">
+                            <span className="inline-flex items-center rounded bg-sky-500/15 border border-sky-400/30 px-1.5 py-0.5 text-[10px] font-semibold text-sky-300 truncate">
+                              {hv.angle_tag || `Hook ${hi + 1}`}
+                            </span>
+                            <span className="font-mono-ui text-[10.5px] font-semibold text-[var(--ink-secondary)] tabular-nums shrink-0">
+                              {hScore.score}/100
+                            </span>
+                          </div>
+                          <p className="text-[12px] leading-[1.42] text-[var(--ink)] whitespace-pre-line break-words">
+                            {hv.hook_text}
+                          </p>
+                          {hv.why_it_works && (
+                            <p className="text-[10.5px] leading-snug text-[var(--ink-muted)] break-words">
+                              {hv.why_it_works}
+                            </p>
+                          )}
+                        </div>
+                        <Button
+                          size="xs"
+                          variant={isActive ? 'secondary' : 'primary'}
+                          className="w-full justify-center"
+                          onClick={() => onApplyHookVariant(item, hv.hook_text)}
+                        >
+                          {isActive ? (
+                            <>
+                              <Check className="h-3 w-3 text-emerald-400" />
+                              <span>Active in Post 1</span>
+                            </>
+                          ) : (
+                            <span>Use in Post 1</span>
+                          )}
+                        </Button>
+                      </div>
+                    )
+                  })}
+                </div>
+              </div>
+            )}
+          </div>
+
           {/* 4. Authentic X-Formatted Live Thread / Post Preview */}
           <div className="surface-card rounded-[14px] overflow-hidden min-w-0">
             <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 border-b border-[var(--border)] bg-[var(--surface-subtle)] min-w-0">
@@ -1564,6 +1791,12 @@ function DetailStudio({
 
                           <div className="flex flex-wrap items-center gap-1 pl-1">
                             {[
+                              ...(idx === 0
+                                ? [{
+                                    label: '4-Part Hook',
+                                    prompt: 'Rewrite Post 1 using the 4-Part X Hook Engine: concrete verified number, short punchy first line under 105 chars, clear contradiction/reason to read, and a real clock/timeframe. Zero hype or emojis.',
+                                  }]
+                                : []),
                               { label: 'Tighter', prompt: 'Tighten this post by ~20% while keeping every concrete number and core insight.' },
                               { label: 'Punchier', prompt: 'Make the opening line sharper and more scroll-stopping in Tevis voice without hype or clickbait.' },
                               { label: 'More conversational', prompt: 'Rewrite to sound more like Tevis thinking out loud to a smart friend — zero essay phrasing.' },

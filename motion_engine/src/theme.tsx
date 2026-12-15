@@ -115,10 +115,36 @@ export interface SpringPresetSpec {
 }
 
 export const SPRING_PRESETS: Record<string, SpringPresetSpec> = {
-  institutional: { id: 'institutional', dampingScale: 1.0, stiffnessScale: 1.0, speedScale: 1.0 },
-  snappy: { id: 'snappy', dampingScale: 0.9, stiffnessScale: 1.38, speedScale: 1.15 },
-  editorial: { id: 'editorial', dampingScale: 1.22, stiffnessScale: 0.82, speedScale: 0.88 },
+  // Calibrated broadcast-grade settle: crisp deceleration, zero rubbery wobble
+  institutional: { id: 'institutional', dampingScale: 1.14, stiffnessScale: 1.12, speedScale: 1.04 },
+  snappy: { id: 'snappy', dampingScale: 0.96, stiffnessScale: 1.42, speedScale: 1.18 },
+  editorial: { id: 'editorial', dampingScale: 1.28, stiffnessScale: 0.86, speedScale: 0.90 },
+  broadcast_impact: { id: 'broadcast_impact', dampingScale: 0.86, stiffnessScale: 1.56, speedScale: 1.12 },
 };
+
+/**
+ * Broadcast-grade easing curves & deterministic pacing helpers.
+ * Keeps motion sharp, intentional, and free of generic linear or rubbery AI feel.
+ */
+export const MOTION_CURVES = {
+  broadcastDecel: Easing.bezier(0.16, 1, 0.3, 1),
+  easeOutExpo: Easing.bezier(0.19, 1, 0.22, 1),
+  easeOutQuint: Easing.bezier(0.22, 1, 0.36, 1),
+  easeInOutQuart: Easing.bezier(0.76, 0, 0.24, 1),
+};
+
+export function staggerDelayFrames(index: number, stepFrames = 4): number {
+  return Math.max(0, Math.round(index * stepFrames));
+}
+
+export function smoothEnter(frame: number, startFrame = 0, durationFrames = 14): number {
+  const dur = Math.max(1, durationFrames);
+  return interpolate(frame, [startFrame, startFrame + dur], [0, 1], {
+    extrapolateLeft: 'clamp',
+    extrapolateRight: 'clamp',
+    easing: MOTION_CURVES.broadcastDecel,
+  });
+}
 
 export const DEFAULT_MOTION_STYLE: Required<Omit<MotionStyleConfig, 'colors'>> & { colors: MotionColorTokens } = {
   preset_id: 'royal_navy_gold',
@@ -306,7 +332,7 @@ export function resolveMotionTheme(style?: Partial<MotionStyleConfig> | null): R
         config: {
           damping: (config.damping ?? 16) * springSpec.dampingScale,
           stiffness: (config.stiffness ?? 135) * springSpec.stiffnessScale,
-          mass: config.mass ?? 1,
+          mass: config.mass ?? 0.92,
           overshootClamping: config.overshootClamping,
         },
       });

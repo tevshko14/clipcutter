@@ -1272,9 +1272,16 @@ export function ThumbnailStudioView({
                       <div className="flex items-center justify-between gap-2">
                         <span className="text-[11px] font-semibold text-[var(--ink)]">{lbl} Concept</span>
                         {c ? (
-                          <span className="text-[10px] font-mono-ui px-1.5 py-0.5 rounded bg-[var(--bg)] border border-[var(--border)] text-amber-300">
-                            {puzzleRoleLabel(c.puzzle_role, componentOptions)}
-                          </span>
+                          <div className="flex items-center gap-1 flex-wrap justify-end">
+                            {c.outlier_format_label && (
+                              <span className="text-[9.5px] font-mono-ui px-1.5 py-0.5 rounded bg-sky-500/12 border border-sky-400/35 text-sky-300">
+                                {c.outlier_format_label}
+                              </span>
+                            )}
+                            <span className="text-[10px] font-mono-ui px-1.5 py-0.5 rounded bg-[var(--bg)] border border-[var(--border)] text-amber-300">
+                              {puzzleRoleLabel(c.puzzle_role, componentOptions)}
+                            </span>
+                          </div>
                         ) : (
                           <span className="inline-flex items-center gap-1 text-[10.5px] text-[var(--ink-muted)]">
                             {prov.status === 'error' ? 'Error' : <><Loader2 className="h-3 w-3 animate-spin" /> Designing…</>}

@@ -533,6 +533,65 @@ class TestThumbnailStudio(unittest.TestCase):
         self.assertIn("FP-D LOCKED CATALYST CALENDAR / FILING CARD", prompt_fpd)
         self.assertIn("ANTI-REDUNDANCY", prompt_fpd)
 
+    def test_10_x_research_upgrades_packs_1_2_3(self):
+        import cc_motion as cm
+        import cc_shorts_director as sd
+        import cc_title_lab as tl
+        import cc_x_threads as xt
+
+        # Pack 1A: 12 Finance Outlier Thumbnail Formats + normalization
+        self.assertEqual(len(self.ts.FINANCE_THUMBNAIL_FORMATS), 12)
+        hs = self.ts.get_studio_bootstrap()["headshots"]
+        norm = self.ts._normalize_concepts(
+            {
+                "concepts": [
+                    {
+                        "concept_title": "Test Angle",
+                        "outlier_format": "dashboard_receipt",
+                        "overlay_line1": "$118B",
+                        "overlay_line2": "CATCH?",
+                        "puzzle_role": "complete_story",
+                    }
+                ]
+            },
+            "Nvidia's Hidden Risk",
+            hs,
+            "claude",
+        )
+        self.assertEqual(norm["concepts"][0]["outlier_format"], "dashboard_receipt")
+        self.assertEqual(norm["concepts"][0]["outlier_format_label"], "Dashboard Receipt")
+
+        # Pack 1B: Contradiction Hook & 50-char Mobile Truncation in Title Lab prompt
+        title_prompt = tl.build_title_race_prompt(
+            topic="NVDA Q3 Breakdown",
+            ticker="NVDA",
+            script_excerpt="Nvidia disclosed $118B in guarantees.",
+            philosophy_id="concise",
+        )
+        self.assertIn("Contradiction", title_prompt)
+        self.assertIn("<= 50 characters", title_prompt)
+
+        # Pack 2: Anti-Slop broadcast guardrails in Long-Form & Shorts AI Directors
+        lf_prompt = cm.build_director_prompt([{"start": 0.0, "end": 12.0, "keep": True, "text": "Nvidia revenue hit 35 billion."}])
+        self.assertIn("ANTI-SLOP", lf_prompt)
+        sh_prompt = sd._build_shorts_director_prompt(
+            ticker="NVDA", title="NVDA Test", total_dur=45.0, timed_transcript="[0.0s] Nvidia disclosed $118B."
+        )
+        self.assertIn("ANTI-SLOP", sh_prompt)
+
+        # Pack 3: X Threads 4-Part Hook Scorecard + hook_variants schema
+        self.assertIn("hook_variants", xt.X_THREAD_SCHEMA["properties"])
+        strong = xt.score_x_hook(
+            "Nvidia quietly buried a $118B risk in its Q3 10-Q.\n\nMost investors missed the catch — here's the math before 2027:"
+        )
+        self.assertEqual(strong["score"], 100)
+        self.assertEqual(strong["grade"], "strong")
+        self.assertTrue(all(c["passed"] for c in strong["checks"]))
+
+        sloppy = xt.score_x_hook("Let's dive in! 🔥🚨 This is a huge game changer for the market right now and everyone needs to read this very long rambling opening sentence that never ends.")
+        self.assertLess(sloppy["score"], 50)
+        self.assertTrue(len(sloppy["slop_warnings"]) >= 2)
+
 
 if __name__ == "__main__":
     unittest.main()

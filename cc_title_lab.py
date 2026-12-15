@@ -1060,6 +1060,8 @@ GOVERNING EDITORIAL PLAYBOOK — {phil['label'].upper()}
 
 TASK & OUTPUT FORMAT:
 Generate {count} genuinely distinct YouTube title + thumbnail packages for THIS specific video by applying Step A through Step D of the Playbook above (different stories/angles across the four required angle families + fear/greed lenses, NEVER wording permutations).
+- Include at least ONE **Contradiction Hook** angle where it fits the facts (pair an extreme positive/milestone with an unexpected negative/twist so the viewer instantly asks "Wait, why?!", e.g. "[Company] Just Landed a $20B Backlog — So Why Won't Institutions Buy It?").
+- Keep titles punchy & mobile-safe (aim <= 50 characters whenever possible so mobile feeds never truncate the twist).
 - Mark `"recommended": true` on ONLY your single strongest #1 lead pick (and `"recommended": false` on the other options), and place your #1 recommended title first in the array.
 - Return ONLY valid JSON matching this exact structure (no markdown fences, no commentary outside JSON):
 {{
@@ -1133,6 +1135,7 @@ STRICT PACKAGING REQUIREMENTS (BUILD ACROSS TEVIS'S EXACT 4 STRATEGIC ANGLES):
 2. ORIGINAL ANGLES ONLY (ZERO ANCHORING) — GROUNDED IN THIS VIDEO'S EXACT HOOK & NUMBERS: Derive every title directly from the real catalyst, numbers, panic, mispricing, or personal move inside Tevis's Opening Hook & Edited Script above. NEVER copy or recycle old video topics — invent fresh angles for THIS video.
 3. COVER ALL 4 OF TEVIS'S MENTAL ANGLES ACROSS THE {count} OPTIONS (ONE SHARP OPTION PER ANGLE):
    - **Angle A — Open-Ended Title + Thumbnail Story Split (Ambiguity = Clicks):** Ultra-tight 24–45 char title that withholds the specific catalyst/topic (e.g. "[Company] Investors Are WRONG..." or "[Company] Just Changed EVERYTHING...") paired with a `thumbnail_hook` that reveals the missing half (e.g. "DILUTION FEARS" or "$45B MATH").
+   - **Bonus Angle — Contradiction Twist (Instant "Wait, Why?!" Open Loop):** Pair a strong positive/milestone with an unexpected negative or refusal (e.g. "[Company] Hit Record Revenue — So Why Is Wall Street Selling?" or "The Cheapest AI Stock on Earth — Nobody Will Touch It"). Aim <= 50 characters so mobile never truncates the twist!
    - **Angle B — Investor Sentiment / Premise Challenge (`?!`):** Challenge the crowd's reaction with a strong emotional word + `?!` — posing the question instead of giving away the answer (e.g. "[Company] [Fear] MISGUIDED?!").
    - **Angle C — Forward Mechanism / Timeline (`WILL` / `WHEN` / `HOW` / `WHY`):** Open a clean curiosity loop around what happens next, when it hits, how it works, or what to watch out for (e.g. "WILL [Company] ... Again...", "HOW [Company] Actually ...").
    - **Angle D — Personal Action / Skin-in-the-Game:** First-person investor play ("What I'M Doing With My [Ticker] WHEN...", "I'm BUYING This ... BEFORE {next_year}").

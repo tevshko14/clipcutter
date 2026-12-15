@@ -1761,6 +1761,23 @@ def _load_channel_packaging_analytics_snippet(max_chars: int = 900) -> str:
         return ""
 
 
+FINANCE_THUMBNAIL_FORMATS: List[Dict[str, str]] = [
+    {"id": "dashboard_receipt", "label": "Dashboard Receipt", "desc": "Host face + crisp terminal/filing metric card with one unmistakable dollar figure"},
+    {"id": "two_graphs", "label": "The Two Graphs", "desc": "Contrast flat/falling chart vs surging curve to visualize divergence instantly"},
+    {"id": "red_to_green", "label": "Red-to-Green Split", "desc": "Stark crimson-to-emerald visual turnaround showing fear flipping to upside"},
+    {"id": "economics_of", "label": "The Economics Of…", "desc": "Clean labelled breakdown diagram teasing the hidden business model math"},
+    {"id": "you_are_here", "label": "You Are Here Curve", "desc": "Cycle/bell curve with a sharp 'YOU ARE HERE' arrow pointing to the inflection"},
+    {"id": "countdown_chart", "label": "2026→2030 Countdown", "desc": "Forward multi-year catalyst timeline turning a thesis into a dated prediction"},
+    {"id": "then_vs_now", "label": "Then vs. Now Split", "desc": "Side-by-side two-era contrast showing what fundamentally changed"},
+    {"id": "spotlight_verdict", "label": "Spotlight + 1 Verdict", "desc": "Single dramatic focal object (chip, filing, logo) paired with one bold verdict word"},
+    {"id": "ceo_quote_face", "label": "CEO Face + Quote", "desc": "Recognizable CEO portrait + tight 2-3 word quote hook"},
+    {"id": "converging_graph", "label": "Converging Graph", "desc": "Two diverging or crossing trendlines tagged with competing company logos"},
+    {"id": "its_over", "label": "'It's Over' Winner", "desc": "One dominant giant logo overshadowing smaller rival logos"},
+    {"id": "breaking_news", "label": "Breaking Alert Bar", "desc": "Crisp broadcast news-bar strip framing an urgent market catalyst"},
+]
+FINANCE_FORMAT_MAP: Dict[str, Dict[str, str]] = {f["id"]: f for f in FINANCE_THUMBNAIL_FORMATS}
+
+
 def _build_concept_race_prompt(
     title: str,
     ticker: str,
@@ -1879,6 +1896,20 @@ TEVIS'S REFERENCE LIBRARY & ANALYTICS:
 CREATIVE DIRECTION FOR THIS CONTENDER:
 {contender_angle or 'Produce 2 genuinely different high-CTR concepts using DIFFERENT puzzle_roles and DIFFERENT focal_types, weigh them against the Locked Title Brief, and put your #1 Pick FIRST (index 0).'}
 
+PROVEN FINANCE OUTLIER THUMBNAIL FORMATS (pick ONE distinct `outlier_format` per concept — never repeat the same format across concepts):
+  - dashboard_receipt: Host face + crisp terminal/filing metric card with one massive dollar figure
+  - two_graphs: Flat/falling line vs surging line showing instant valuation/business divergence
+  - red_to_green: Stark crimson-to-emerald turnaround framing fear flipping to opportunity
+  - economics_of: Clean labelled breakdown diagram teasing hidden business-model math
+  - you_are_here: Cycle/bell curve with a sharp "YOU ARE HERE" arrow at the inflection point
+  - countdown_chart: Forward multi-year catalyst timeline (2026->2030) turning thesis into dated prediction
+  - then_vs_now: Side-by-side two-era contrast showing what fundamentally changed
+  - spotlight_verdict: Single dramatic lit focal object (chip, filing, logo) + 1 bold verdict word
+  - ceo_quote_face: Recognizable CEO portrait + tight 2-3 word verbatim quote hook
+  - converging_graph: Two crossing/diverging lines tagged with competing company logos
+  - its_over: One giant dominant company logo overshadowing smaller rival logos
+  - breaking_news: Crisp broadcast alert strip framing an urgent market shift
+
 Output ONLY valid JSON matching the exact schema:
 {{
   "strategy_note": "1-sentence thumbnail psychology takeaway tied to the Locked Title Brief",
@@ -1889,6 +1920,7 @@ Output ONLY valid JSON matching the exact schema:
   "concepts": [
     {{
       "concept_title": "Short concept name",
+      "outlier_format": "dashboard_receipt | two_graphs | red_to_green | economics_of | you_are_here | countdown_chart | then_vs_now | spotlight_verdict | ceo_quote_face | converging_graph | its_over | breaking_news",
       "puzzle_role": "complete_story | binary_question | concrete_stakes | double_down | visual_anchor",
       "loop_check": "Title says X -> Thumbnail adds Y -> Viewer still must click to learn Z",
       "archetype": "chart_shock | face_stat | filing_zoom | big_stat_hero | ceo_confrontation | split_versus | no_face_editorial",
@@ -2120,10 +2152,26 @@ def _normalize_concepts(
 
         overlap = _check_title_overlap(title, full_ov)
         word_cnt = len(full_ov.split())
+        raw_fmt = str(c.get("outlier_format") or "").strip().lower()
+        fmt_info = FINANCE_FORMAT_MAP.get(raw_fmt)
+        if not fmt_info:
+            # Infer cleanest matching outlier format from focal/archetype if LLM omitted it
+            if focal_type in ("chart_cliff", "chart_dip"):
+                fmt_info = FINANCE_FORMAT_MAP["two_graphs"]
+            elif focal_type == "ceo_or_photo":
+                fmt_info = FINANCE_FORMAT_MAP["ceo_quote_face"]
+            elif focal_type == "document_quote":
+                fmt_info = FINANCE_FORMAT_MAP["dashboard_receipt"]
+            elif focal_type == "mystery_object":
+                fmt_info = FINANCE_FORMAT_MAP["spotlight_verdict"]
+            else:
+                fmt_info = FINANCE_FORMAT_MAP["spotlight_verdict"]
         out.append({
             "id": f"{provider}_{idx}_{uuid.uuid4().hex[:5]}",
             "provider": provider,
             "concept_title": (c.get("concept_title") or f"Concept {idx+1}").strip(),
+            "outlier_format": fmt_info["id"],
+            "outlier_format_label": fmt_info["label"],
             "puzzle_role": puzzle_role,
             "loop_check": loop_check,
             "archetype": arch,

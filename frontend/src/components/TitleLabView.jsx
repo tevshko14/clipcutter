@@ -1027,6 +1027,7 @@ export function TitleLabView({
               <div className="mt-1.5 flex items-center gap-1 flex-wrap">
                 {[
                   ['Open Split', 'Make an ultra-tight ambiguous title (24-40 chars) that withholds the specific catalyst so the Thumbnail finishes the story (e.g. "Nebius Investors Are WRONG..." + Thumb "DILUTION FEARS")'],
+                  ['Contradiction Twist', 'Use the Contradiction Hook: pair an extreme positive/milestone with an unexpected negative or refusal so viewers immediately ask "Wait, why?!" (keep <= 50 chars for mobile, e.g. "Record $20B Backlog — So Why Is Nobody Buying?")'],
                   ['Sentiment ?!', 'Challenge investor sentiment with a sharp emotional premise question (?!) without giving away the answer (e.g. "Nebius Dilution Panic MISGUIDED?!")'],
                   ['WILL / HOW / WHEN', 'Pose an open-ended forward mechanism loop using WILL, WHEN, HOW, or WHY (e.g. "WILL Nebius Dilute Again...")'],
                   ['My Move / Fear', 'Lead with either my personal investor move ("What I am Doing With My Position WHEN...") OR a raw news/fear callout ("...?! NOT GOOD")'],
@@ -1573,7 +1574,25 @@ export function TitleLabView({
                                               Thumb: {t.thumbnail_hook}
                                             </span>
                                           )}
-                                          <span className="font-mono-ui text-[10.5px] text-[var(--ink-muted)]">{t.char_len}ch</span>
+                                          <span
+                                            title={
+                                              (t.char_len || 0) <= 50
+                                                ? 'Mobile-safe length (<=50 chars — zero feed truncation)'
+                                                : (t.char_len || 0) <= 62
+                                                  ? 'Slightly long (51–62 chars — may trim last word on narrow mobile screens)'
+                                                  : 'Over 62 chars — likely truncated on mobile feeds; tighten if possible'
+                                            }
+                                            className={cn(
+                                              'font-mono-ui text-[10px] px-1.5 py-0.5 rounded border',
+                                              (t.char_len || 0) <= 50
+                                                ? 'bg-emerald-500/12 border-emerald-500/35 text-emerald-300'
+                                                : (t.char_len || 0) <= 62
+                                                  ? 'bg-amber-500/12 border-amber-500/35 text-amber-300'
+                                                  : 'bg-red-500/12 border-red-500/35 text-red-300'
+                                            )}
+                                          >
+                                            {t.char_len}ch {(t.char_len || 0) <= 50 ? '· Mobile OK' : (t.char_len || 0) <= 62 ? '· Tight' : '· Long'}
+                                          </span>
                                         </div>
                                         <div className={cn('text-[13.5px] leading-snug text-[var(--ink)]', isRec ? 'font-semibold' : 'font-medium')}>
                                           {t.title}
