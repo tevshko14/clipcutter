@@ -63,6 +63,7 @@ VALID_SHORT_LAYOUTS = (
 VALID_SHORT_TEMPLATES = {
     "short_hook_banner",
     "short_stock_trace",
+    "short_drawdown_chart",
     "short_stat_punch",
     "short_bars_compare",
     "short_exhibit_frame",
@@ -845,7 +846,7 @@ def _enrich_short_cue_props(template: str, props: Dict[str, Any]) -> Dict[str, A
     import mimetypes
 
     p = dict(props or {})
-    if template == "short_stock_trace":
+    if template in ("short_stock_trace", "short_drawdown_chart"):
         pts = p.get("pricePoints")
         if not (isinstance(pts, list) and len(pts) >= 4):
             tk = str(p.get("ticker") or "SOFI").strip().upper()

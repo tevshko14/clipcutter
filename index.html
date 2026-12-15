@@ -8951,9 +8951,10 @@ function pvGetOptSlotTranscript(slot) {
 function _pvMotionSummaryText(c) {
   const p = c.props || {};
   if (c.template === 'media_showcase') return `${p.sourcePill || 'EXHIBIT'}${p.headline ? ' · ' + p.headline : ''}`;
-  if (c.template === 'stock_price_trace') {
+  if (c.template === 'stock_price_trace' || c.template === 'stock_drawdown_chart') {
     const tk = String(p.ticker || 'STOCK').replace(/^\$/, '');
-    return `$${tk} (${p.timeframe || '1Y'})${p.companyName ? ' · ' + p.companyName : ''}`;
+    const kind = c.template === 'stock_drawdown_chart' ? 'Drawdown ' : '';
+    return `${kind}$${tk} (${p.timeframe || '1Y'})${p.companyName ? ' · ' + p.companyName : ''}`;
   }
   if (c.template === 'lower_third_stat') {
     const tk = p.ticker ? `$${String(p.ticker).replace(/^\$/, '')}` : '';

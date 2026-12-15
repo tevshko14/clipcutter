@@ -15,6 +15,7 @@ import {
   QuoteHighlightTemplate,
   RevenueBarsTemplate,
   StatHeroTemplate,
+  StockDrawdownChartTemplate,
   StockPriceTraceTemplate,
   TimelineMilestonesTemplate,
   TimeRewindTemplate,
@@ -102,6 +103,9 @@ export const DynamicMotionClip: React.FC<MotionClipInputProps> = ({
       break;
     case 'stock_price_trace':
       body = <StockPriceTraceTemplate props={props} />;
+      break;
+    case 'stock_drawdown_chart':
+      body = <StockDrawdownChartTemplate props={props} />;
       break;
     case 'lower_third_stat':
       body = <LowerThirdStatTemplate props={props} />;

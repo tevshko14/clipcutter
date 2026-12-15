@@ -920,7 +920,7 @@ PACING TARGET:
 {reserved_block}{upgrade_block}
 STRICT CREATIVE RULES:
 1. Pull EVERY graphic directly from what Tevis actually says — exact tickers, exact dollar amounts, percentages, dates, quotes, and business catalysts. Never invent fake numbers or stale years (remember: today is {ref_date_str}, current year is {cur_year}).
-2. MANDATORY STOCK PRICE CHART RULE: Whenever this video discusses a publicly traded stock/company (e.g. NVDA, NBIS, MU, SMCI, SOFI, PLTR, GOOGL, TSLA, AAPL, MSFT, META, AMZN, AMD, etc.), you MUST include at least ONE `"stock_price_trace"` cue for the primary stock ticker! Choose `"timeframe"` (`"1M"`, `"3M"`, `"6M"`, `"YTD"`, `"1Y"`, or `"5Y"`) matching the discussion context (default `"1Y"`). ClipCutter automatically fetches real Yahoo Finance price history + the company logo.
+2. MANDATORY STOCK PRICE CHART RULE: Whenever this video discusses a publicly traded stock/company (e.g. NVDA, NBIS, MU, SMCI, SOFI, PLTR, GOOGL, TSLA, AAPL, MSFT, META, AMZN, AMD, etc.), you MUST include at least ONE `"stock_price_trace"` cue for the primary stock ticker! Choose `"timeframe"` (`"1M"`, `"3M"`, `"6M"`, `"YTD"`, `"1Y"`, or `"5Y"`) matching the discussion context (default `"1Y"`). ClipCutter automatically fetches real Yahoo Finance price history + the company logo. **DRAWDOWN RULE:** Whenever Tevis discusses a stock being down, off its highs, crashing, selling off, or in a pullback/drawdown (e.g., "down 40%", "cut in half", "in a drawdown"), actively use `"stock_drawdown_chart"` (our branded underwater % off-peak chart with real Yahoo Finance history) instead of repeating plain price charts!
 3. NEVER use the same template twice in a row. Actively mix full-screen graphics with Talking-Head Window frames (`pip_stat_frame`, `pip_chart_frame`, `pip_bullets_frame` — where Tevis talks live inside a sleek gold-framed window surrounded by animated charts/stats/bullets!) and lightweight transparent overlays (`lower_third_stat`, `checklist_overlay`, `drawdown_overlay`) so Tevis stays connected on camera while keeping high visual momentum.
 4. Keep durations comfortable and readable ({dur_lo}s to {dur_hi}s each — give viewers time to absorb charts, stats, and bullet cards!) and NEVER overlap two cues (leave at least 1.0s gap between `end_sec` of one cue and `start_sec` of the next).
 5. Do NOT place a graphic over the "without further ado / let's get into the news" transition (Tevis's animated Title Card automatically sits there).
@@ -1234,9 +1234,9 @@ def normalize_and_enrich_cues(
                 break
         if collides or (e - s) < 2.2:
             continue
-        # Enrich stock_price_trace, pip_chart_frame & catalyst_chart with real Yahoo Finance price curves + logos!
+        # Enrich stock_price_trace, stock_drawdown_chart, pip_chart_frame & catalyst_chart with real Yahoo Finance price curves + logos!
         has_real = False
-        if tpl in ("catalyst_chart", "stock_price_trace", "pip_chart_frame") and props.get("ticker"):
+        if tpl in ("catalyst_chart", "stock_price_trace", "stock_drawdown_chart", "pip_chart_frame") and props.get("ticker"):
             tk = re.sub(r"[^A-Za-z0-9.\-^]", "", str(props["ticker"]).strip().upper())
             props["ticker"] = tk
             tf = normalize_timeframe(str(props.get("timeframe") or "1Y"))
@@ -1261,7 +1261,7 @@ def normalize_and_enrich_cues(
                         logo_p = fetch_ticker_logo(tk)
                         if logo_p:
                             props["logoPath"] = logo_p
-            elif tpl in ("stock_price_trace", "pip_chart_frame"):
+            elif tpl in ("stock_price_trace", "stock_drawdown_chart", "pip_chart_frame"):
                 props["timeframe"] = tf
                 props["exchange"] = normalize_exchange_name(str(props.get("exchange") or ""))
         elif tpl == "ticker_bug_overlay" and props.get("ticker") and not props.get("price"):
@@ -3203,7 +3203,7 @@ def render_motion_cues_batch(
                 staged_file = stage_root / stage_name
                 shutil.copy2(img_path, staged_file)
                 render_props["stageFile"] = f"stage/{stage_name}"
-            elif cue["template"] in ("stock_price_trace", "pip_chart_frame"):
+            elif cue["template"] in ("stock_price_trace", "stock_drawdown_chart", "pip_chart_frame"):
                 logo_path = (render_props.get("logoPath") or "").strip()
                 if not logo_path and render_props.get("ticker"):
                     logo_path = fetch_ticker_logo(str(render_props["ticker"]))

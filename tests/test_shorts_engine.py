@@ -37,7 +37,8 @@ class TestShortsEngineM1(unittest.TestCase):
         self.assertEqual(set(st["layouts"]), set(sv.VALID_SHORT_LAYOUTS))
         self.assertEqual(len(st["layouts"]), 5)
         self.assertEqual(set(st["templates"]), sv.VALID_SHORT_TEMPLATES)
-        self.assertEqual(len(st["templates"]), 13)
+        self.assertEqual(len(st["templates"]), 14)
+        self.assertIn("short_drawdown_chart", sv.VALID_SHORT_TEMPLATES)
 
     def test_safe_zone_caption_y_bounds(self):
         for layout in sv.VALID_SHORT_LAYOUTS:
@@ -1104,7 +1105,7 @@ class TestShortsPackagingAndCoverM3(unittest.TestCase):
             self.assertEqual(fixed_w[2]["end"], 2.25)
 
             # 13. New Shorts Remotion templates registered + Text Behind Head preview renders cleanly
-            for ntpl in ("short_text_behind_head", "short_slider_reveal", "short_metric_counter", "short_verdict_stamp"):
+            for ntpl in ("short_text_behind_head", "short_slider_reveal", "short_metric_counter", "short_verdict_stamp", "short_drawdown_chart"):
                 self.assertIn(ntpl, sv.VALID_SHORT_TEMPLATES)
             r_gl = self.client.get("/api/glossary")
             self.assertEqual(r_gl.status_code, 200)

@@ -5,6 +5,7 @@ import {
   ShortBarsCompareTemplate,
   ShortCaptionsLayerTemplate,
   ShortChecklistSaveTemplate,
+  ShortDrawdownChartTemplate,
   ShortExhibitFrameTemplate,
   ShortHookBannerTemplate,
   ShortMetricCounterTemplate,
@@ -50,6 +51,9 @@ export const DynamicShortClip: React.FC<ShortClipInputProps> = ({
       break;
     case 'short_stock_trace':
       body = <ShortStockTraceTemplate props={props} />;
+      break;
+    case 'short_drawdown_chart':
+      body = <ShortDrawdownChartTemplate props={props} />;
       break;
     case 'short_stat_punch':
       body = <ShortStatPunchTemplate props={props} />;

@@ -557,6 +557,294 @@ export const ShortStockTraceTemplate: React.FC<{ props: Record<string, any> }> =
   );
 };
 
+/* ── 2b. Live Yahoo Finance Underwater Drawdown Chart (Vertical 9:16 / Split / PresenterSafe) ── */
+export const ShortDrawdownChartTemplate: React.FC<{ props: Record<string, any> }> = ({ props }) => {
+  const frame = useCurrentFrame();
+  const { fps, width, height } = useVideoConfig();
+  const BRAND = useMotionTheme();
+
+  const isCompact = height < 1400; // Top-half split-screen (1080x1080)
+  const presenterSafe = Boolean(props.presenterSafe && !isCompact);
+
+  const ticker = String(props.ticker || 'HOOD').replace(/^\$/, '').toUpperCase();
+  const companyName = String(props.companyName || ticker);
+  const timeframe = String(props.timeframe || '1Y').toUpperCase();
+  const headline = String(props.headline || `${companyName} Drawdown`);
+  const callout = String(props.callout || '');
+
+  const rawPoints: number[] =
+    Array.isArray(props.pricePoints) && props.pricePoints.length >= 4
+      ? props.pricePoints.map((n: any) => Number(n)).filter((n: number) => Number.isFinite(n))
+      : [88, 96, 108, 124, 138, 146, 134, 118, 122, 104, 92, 81, 76, 86];
+
+  let runningPeak = rawPoints[0] || 1;
+  const ddSeries = rawPoints.map((price) => {
+    if (price > runningPeak) runningPeak = price;
+    const ddPct = runningPeak > 0 ? ((price - runningPeak) / runningPeak) * 100 : 0;
+    return { price, peak: runningPeak, ddPct: Math.min(0, ddPct) };
+  });
+
+  const periodPeak = Math.max(...rawPoints);
+  const latestPrice = rawPoints[rawPoints.length - 1];
+  let maxDdIdx = 0;
+  for (let i = 1; i < ddSeries.length; i++) {
+    if (ddSeries[i].ddPct < ddSeries[maxDdIdx].ddPct) maxDdIdx = i;
+  }
+  const maxDdPct = ddSeries[maxDdIdx].ddPct;
+
+  const absMax = Math.abs(maxDdPct);
+  const yFloor =
+    absMax <= 16 ? -20 :
+    absMax <= 26 ? -30 :
+    absMax <= 40 ? -45 :
+    absMax <= 54 ? -60 :
+    absMax <= 70 ? -75 :
+    absMax <= 85 ? -90 : -100;
+
+  const accent = BRAND.bearish;
+  const enter = BRAND.spring({ frame, fps, config: { damping: 16, stiffness: 140 } });
+  const traceP = interpolate(frame, [toF(0.2, fps), toF(1.65, fps)], [0, 1], {
+    extrapolateLeft: 'clamp',
+    extrapolateRight: 'clamp',
+    easing: Easing.out(Easing.cubic),
+  });
+
+  const curIdxFloat = traceP * (ddSeries.length - 1);
+  const curIdx = Math.min(ddSeries.length - 1, Math.floor(curIdxFloat));
+  const frac = curIdxFloat - curIdx;
+  const curDdPct =
+    curIdx < ddSeries.length - 1
+      ? ddSeries[curIdx].ddPct + (ddSeries[curIdx + 1].ddPct - ddSeries[curIdx].ddPct) * frac
+      : ddSeries[ddSeries.length - 1].ddPct;
+
+  const chartW = width - 136;
+  const chartH = isCompact ? 390 : presenterSafe ? 360 : 580;
+  const padX = 28;
+  const plotTop = 36;
+  const plotBot = chartH - 36;
+  const plotH = plotBot - plotTop;
+
+  const coords = useMemo(() => {
+    return ddSeries.map((d, i) => {
+      const x = padX + (i / Math.max(1, ddSeries.length - 1)) * (chartW - padX * 2);
+      const normDepth = Math.min(1, Math.max(0, d.ddPct / yFloor));
+      const y = plotTop + normDepth * plotH;
+      return { x, y, ddPct: d.ddPct };
+    });
+  }, [ddSeries, chartW, plotH, yFloor]);
+
+  const activeCoords = coords.slice(0, curIdx + 1);
+  if (curIdx < coords.length - 1 && frac > 0.001) {
+    const a = coords[curIdx];
+    const b = coords[curIdx + 1];
+    activeCoords.push({
+      x: a.x + (b.x - a.x) * frac,
+      y: a.y + (b.y - a.y) * frac,
+      ddPct: curDdPct,
+    });
+  }
+  const linePath = activeCoords.map((pt, i) => `${i === 0 ? 'M' : 'L'} ${pt.x.toFixed(1)} ${pt.y.toFixed(1)}`).join(' ');
+  const head = activeCoords[activeCoords.length - 1] || coords[0];
+  const areaPath =
+    activeCoords.length >= 2
+      ? `M ${activeCoords[0].x.toFixed(1)} ${plotTop.toFixed(1)} ${activeCoords
+          .map((pt) => `L ${pt.x.toFixed(1)} ${pt.y.toFixed(1)}`)
+          .join(' ')} L ${head.x.toFixed(1)} ${plotTop.toFixed(1)} Z`
+      : '';
+
+  const troughPt = coords[maxDdIdx];
+  const showTrough = Math.abs(maxDdPct) >= 4.0 && curIdxFloat >= maxDdIdx - 0.1;
+  const troughPinX = Math.max(padX + 95, Math.min(chartW - padX - 95, troughPt.x));
+  const troughPinY = troughPt.y > plotBot - 52 ? Math.max(plotTop + 34, troughPt.y - 32) : troughPt.y + 34;
+
+  const topPad = isCompact ? 62 : presenterSafe ? 256 : 206;
+
+  return (
+    <div style={{ position: 'absolute', inset: 0, overflow: 'hidden' }}>
+      <VerticalBackdrop glowX={52} glowY={isCompact ? 38 : 26} glowColor={accent} glowIntensity={0.3} />
+
+      <div
+        style={{
+          position: 'absolute',
+          left: 52,
+          right: 52,
+          top: topPad,
+          display: 'flex',
+          flexDirection: 'column',
+          gap: isCompact ? 18 : 22,
+          opacity: interpolate(enter, [0, 0.35, 1], [0, 0.95, 1]),
+          transform: `translateY(${interpolate(enter, [0, 1], [24, 0])}px)`,
+        }}
+      >
+        <ShortHeaderBar kicker={companyName} ticker={ticker} badge={`${timeframe} DRAWDOWN`} accent={accent} />
+
+        {/* Headline + Rolling Drawdown % Hero */}
+        <div style={{ display: 'flex', alignItems: 'flex-end', justifyContent: 'space-between', gap: 16 }}>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 6, minWidth: 0 }}>
+            <div
+              style={{
+                fontFamily: BRAND.fontDisplay,
+                fontSize: isCompact ? 40 : 46,
+                fontWeight: 900,
+                color: '#FFFFFF',
+                lineHeight: 1.08,
+                letterSpacing: '-0.025em',
+              }}
+            >
+              {headline}
+            </div>
+            <div style={{ fontFamily: BRAND.fontMono, fontSize: 20, fontWeight: 700, color: BRAND.goldBright }}>
+              PEAK ${periodPeak.toFixed(periodPeak >= 100 ? 0 : 2)} → ${latestPrice.toFixed(latestPrice >= 100 ? 0 : 2)}
+            </div>
+          </div>
+
+          <div style={{ textAlign: 'right', flexShrink: 0, fontVariantNumeric: 'tabular-nums' }}>
+            <div
+              style={{
+                fontFamily: BRAND.fontMono,
+                fontSize: isCompact ? 56 : 66,
+                fontWeight: 900,
+                color: accent,
+                lineHeight: 1.0,
+                letterSpacing: '-0.03em',
+                textShadow: `0 6px 26px ${withAlpha(accent, 0.45)}`,
+              }}
+            >
+              {curDdPct.toFixed(1)}%
+            </div>
+            <div
+              style={{
+                marginTop: 6,
+                display: 'inline-block',
+                padding: '4px 12px',
+                borderRadius: 9,
+                background: withAlpha(accent, 0.18),
+                border: `1.5px solid ${withAlpha(accent, 0.65)}`,
+                fontFamily: BRAND.fontMono,
+                fontSize: 19,
+                fontWeight: 800,
+                color: '#FDA4AF',
+                letterSpacing: '0.06em',
+              }}
+            >
+              OFF {timeframe} HIGH
+            </div>
+          </div>
+        </div>
+
+        {/* Underwater Drawdown Chart Surface */}
+        <div
+          style={{
+            borderRadius: 26,
+            background: 'rgba(8, 13, 38, 0.92)',
+            border: `2px solid ${withAlpha(BRAND.gold, 0.4)}`,
+            boxShadow: `0 24px 60px rgba(2, 4, 18, 0.72), inset 0 1px 0 rgba(255,255,255,0.08)`,
+            padding: '16px 16px 14px 16px',
+            position: 'relative',
+          }}
+        >
+          <svg width={chartW} height={chartH} viewBox={`0 0 ${chartW} ${chartH}`} style={{ display: 'block', overflow: 'visible' }}>
+            <defs>
+              <linearGradient id="shortDdFill" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stopColor={accent} stopOpacity="0.14" />
+                <stop offset="55%" stopColor={accent} stopOpacity="0.38" />
+                <stop offset="100%" stopColor={accent} stopOpacity="0.58" />
+              </linearGradient>
+              <filter id="shortDdGlow" x="-20%" y="-20%" width="140%" height="140%">
+                <feGaussianBlur stdDeviation="5" result="blur" />
+                <feMerge>
+                  <feMergeNode in="blur" />
+                  <feMergeNode in="SourceGraphic" />
+                </feMerge>
+              </filter>
+            </defs>
+
+            {/* 0% Gold Waterline + Negative % Gridlines */}
+            {[0, 1 / 3, 2 / 3, 1].map((r, i) => {
+              const gy = plotTop + r * plotH;
+              const v = Math.round(r * yFloor);
+              const isZero = v === 0;
+              return (
+                <g key={i}>
+                  <line
+                    x1={padX}
+                    y1={gy}
+                    x2={chartW - padX}
+                    y2={gy}
+                    stroke={isZero ? BRAND.gold : 'rgba(154, 168, 199, 0.16)'}
+                    strokeWidth={isZero ? '2.5' : '1.5'}
+                    strokeDasharray={isZero ? '10 6' : '6 8'}
+                    opacity={isZero ? 0.9 : 1}
+                  />
+                  <text
+                    x={padX}
+                    y={gy - 8}
+                    fill={isZero ? BRAND.goldBright : 'rgba(154, 168, 199, 0.68)'}
+                    fontFamily={BRAND.fontMono}
+                    fontSize="18"
+                    fontWeight={isZero ? '800' : '700'}
+                  >
+                    {isZero ? '0% PEAK' : `${v}%`}
+                  </text>
+                </g>
+              );
+            })}
+
+            {areaPath ? <path d={areaPath} fill="url(#shortDdFill)" /> : null}
+            {linePath ? (
+              <path
+                d={linePath}
+                fill="none"
+                stroke={accent}
+                strokeWidth="7"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                filter="url(#shortDdGlow)"
+              />
+            ) : null}
+
+            {/* Max Drawdown Trough Marker */}
+            {showTrough ? (
+              <g>
+                <circle cx={troughPt.x} cy={troughPt.y} r="9" fill={BRAND.bgDeep} stroke={BRAND.goldBright} strokeWidth="3.5" />
+                <g transform={`translate(${troughPinX}, ${troughPinY})`}>
+                  <rect x="-92" y="-18" width="184" height="34" rx="9" fill="rgba(5, 11, 47, 0.95)" stroke={accent} strokeWidth="1.8" />
+                  <text x="0" y="5" textAnchor="middle" fill="#FFFFFF" fontFamily={BRAND.fontMono} fontSize="16" fontWeight="800">
+                    MAX {maxDdPct.toFixed(1)}%
+                  </text>
+                </g>
+              </g>
+            ) : null}
+
+            {/* Leading Tracer */}
+            <circle cx={head.x} cy={head.y} r="15" fill={withAlpha(accent, 0.32)} />
+            <circle cx={head.x} cy={head.y} r="8" fill="#FFFFFF" stroke={accent} strokeWidth="4" />
+          </svg>
+
+          {/* Bottom Callout + Branding Strip */}
+          <div
+            style={{
+              marginTop: 8,
+              padding: '0 12px',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: 12,
+            }}
+          >
+            <span style={{ fontFamily: BRAND.fontSans, fontSize: 22, fontWeight: 700, color: BRAND.goldBright }}>
+              {callout || `Max Drawdown: ${maxDdPct.toFixed(1)}%`}
+            </span>
+            <span style={{ fontFamily: BRAND.fontMono, fontSize: 16, fontWeight: 700, color: BRAND.textMuted }}>
+              FUNDAMENTALS OF INVESTING
+            </span>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};
+
 /* ── 3. SHORT STAT PUNCH (Big Kinetic Number + Supporting Proof Tiles) ── */
 export const ShortStatPunchTemplate: React.FC<{ props: Record<string, any> }> = ({ props }) => {
   const frame = useCurrentFrame();

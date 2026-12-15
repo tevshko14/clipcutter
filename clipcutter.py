@@ -1313,7 +1313,7 @@ def api_motion_custom_ai_fill():
     out_props = dict(result.get("props") or {})
 
     # Auto-enrich with live Yahoo prices if AI picked a stock chart for a public ticker!
-    if out_tpl in ("stock_price_trace", "pip_chart_frame", "catalyst_chart") and out_props.get("ticker") and not out_props.get("pricePoints"):
+    if out_tpl in ("stock_price_trace", "stock_drawdown_chart", "pip_chart_frame", "catalyst_chart") and out_props.get("ticker") and not out_props.get("pricePoints"):
         tk = re.sub(r"[^A-Za-z0-9.\-^]", "", str(out_props["ticker"]).upper())
         tf = mot.normalize_timeframe(str(out_props.get("timeframe") or "1Y"))
         try:
@@ -1388,7 +1388,7 @@ def _run_custom_motion_render_sync(data: dict) -> dict:
     props = dict(data.get("props") or {})
     # Strip any huge client-side data URI logo before Remotion render (use local cached logoPath if available)
     props.pop("logoDataUri", None)
-    if tpl in ("stock_price_trace", "pip_chart_frame", "catalyst_chart") and props.get("ticker"):
+    if tpl in ("stock_price_trace", "stock_drawdown_chart", "pip_chart_frame", "catalyst_chart") and props.get("ticker"):
         tk = re.sub(r"[^A-Za-z0-9.\-^]", "", str(props["ticker"]).upper())
         props["ticker"] = tk
         if not props.get("logoPath"):
@@ -1583,7 +1583,7 @@ def _update_roughcut_cue_sync(data: dict) -> dict:
     dur = max(3.0, min(16.0, float(data.get("duration_sec") or target.get("duration_sec") or 6.5)))
     label = str(data.get("label") or target.get("label") or mot.TEMPLATE_LABELS.get(tpl, tpl)).strip()[:72]
 
-    if tpl in ("stock_price_trace", "pip_chart_frame", "catalyst_chart") and props.get("ticker"):
+    if tpl in ("stock_price_trace", "stock_drawdown_chart", "pip_chart_frame", "catalyst_chart") and props.get("ticker"):
         tk = re.sub(r"[^A-Za-z0-9.\-^]", "", str(props["ticker"]).upper())
         props["ticker"] = tk
         if not props.get("logoPath"):

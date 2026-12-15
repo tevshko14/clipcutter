@@ -372,7 +372,8 @@ class TestStorageAndHevcAlpha(unittest.TestCase):
         )
         pro_overlays = ("pip_versus_frame", "risk_alert_overlay", "ticker_bug_overlay", "text_behind_head_hook")
         editorial_1 = ("geo_map_story",)
-        self.assertEqual(len(mot.VALID_TEMPLATES), 33)
+        self.assertEqual(len(mot.VALID_TEMPLATES), 34)
+        self.assertIn("stock_drawdown_chart", mot.VALID_TEMPLATES)
         self.assertIn("lower_third_stat", mot.OVERLAY_TEMPLATES)
         for p_tpl in pip_3 + pro_overlays:
             self.assertIn(p_tpl, mot.OVERLAY_TEMPLATES)
@@ -1624,8 +1625,8 @@ class TestTitleLabArena(unittest.TestCase):
         import cc_config as cfg_mod
         import clipcutter as cc
 
-        # 1. Registry completeness: all 33 templates have sample_props, category, label, trigger copy
-        self.assertEqual(len(mot.TEMPLATE_REGISTRY), 33)
+        # 1. Registry completeness: all 34 templates have sample_props, category, label, trigger copy
+        self.assertEqual(len(mot.TEMPLATE_REGISTRY), 34)
         self.assertIn("geo_map_story", mot.TEMPLATE_BY_ID)
         for entry in mot.TEMPLATE_REGISTRY:
             self.assertIn(entry["id"], mot.VALID_TEMPLATES)
@@ -1674,7 +1675,7 @@ class TestTitleLabArena(unittest.TestCase):
                 self.assertEqual(rg.status_code, 200)
                 dg = rg.get_json()
                 self.assertTrue(dg["ok"])
-                self.assertEqual(len(dg["templates"]), 33)
+                self.assertEqual(len(dg["templates"]), 34)
                 self.assertGreaterEqual(len(dg["presets"]), 4)
                 self.assertEqual(dg["style"]["preset_id"], "royal_navy_gold")
 

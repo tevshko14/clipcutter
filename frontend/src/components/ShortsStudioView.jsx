@@ -65,6 +65,7 @@ const LAYOUT_OPTIONS = [
 
 const BEAT_TEMPLATES = [
   { id: 'short_stock_trace', label: 'Live Stock Trace (Yahoo)' },
+  { id: 'short_drawdown_chart', label: 'Live Drawdown Chart (Yahoo)' },
   { id: 'short_stat_punch', label: 'Stat Punch Card' },
   { id: 'short_metric_counter', label: 'Rolling Metric Counter (Odometer)' },
   { id: 'short_slider_reveal', label: 'Before / After Slider Reveal' },
@@ -3252,13 +3253,13 @@ export function ShortsStudioView({
                                         updateBeat(idx, {
                                           props: {
                                             ...(b.props || {}),
-                                            ...(b.template === 'short_stock_trace'
+                                            ...((b.template === 'short_stock_trace' || b.template === 'short_drawdown_chart')
                                               ? { ticker: e.target.value.toUpperCase() }
                                               : { value: e.target.value }),
                                           },
                                         })
                                       }
-                                      placeholder={b.template === 'short_stock_trace' ? 'Ticker (e.g. SOFI)' : 'Big Metric (e.g. +40%)'}
+                                      placeholder={(b.template === 'short_stock_trace' || b.template === 'short_drawdown_chart') ? 'Ticker (e.g. HOOD)' : 'Big Metric (e.g. +40%)'}
                                       className="h-7 rounded border border-[var(--border-strong)] bg-[var(--surface)] px-2 text-[11.5px]"
                                     />
                                     <input

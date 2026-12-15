@@ -39,3 +39,4 @@ frontend/node_modules/
 motion_engine/node_modules/
 motion_engine/out/
 motion_engine/public/stage/
+motion_engine/.remotion-bundle*

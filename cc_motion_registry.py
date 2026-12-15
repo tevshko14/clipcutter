@@ -72,6 +72,31 @@ TEMPLATE_REGISTRY: list[dict] = [
         },
     },
     {
+        "id": "stock_drawdown_chart",
+        "label": "Live Stock Drawdown Chart (Yahoo Finance)",
+        "category": "core",
+        "category_label": "Charts & Cards",
+        "transparent": False,
+        "specialty": False,
+        "director_selectable": True,
+        "default_cap": None,
+        "default_duration_sec": 7.0,
+        "preview_frame": 96,
+        "when_ai_uses": "Whenever a stock is down off its highs, in a pullback, selloff, or drawdown — shows authentic 0% peak-to-trough underwater drawdown instead of a plain price line.",
+        "prompt_spec": (
+            '"stock_drawdown_chart" (Full-screen live Yahoo Finance UNDERWATER DRAWDOWN CHART — 0% gold peak waterline, crimson underwater fill, rolling % off high & max drawdown trough pin + company logo — USE INSTEAD OF or alongside stock_price_trace whenever discussing a stock that is down, off its highs, in a pullback, selloff, or drawdown!):\n'
+            '   props: {"ticker": "HOOD", "companyName": "Robinhood Markets", "timeframe": "1Y"}'
+        ),
+        "sample_props": {
+            "ticker": "HOOD",
+            "companyName": "Robinhood Markets, Inc.",
+            "exchange": "NASDAQ",
+            "timeframe": "1Y",
+            "pricePoints": [88.0, 96.5, 108.2, 124.0, 138.4, 146.2, 134.0, 118.5, 122.4, 104.2, 92.8, 81.0, 76.2, 86.4],
+            "dateLabels": ["Q1 '26", "Mid '26", "Latest"],
+        },
+    },
+    {
         "id": "revenue_bars",
         "label": "Animated Financial Bar Chart",
         "category": "core",
