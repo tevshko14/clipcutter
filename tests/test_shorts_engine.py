@@ -1118,6 +1118,23 @@ class TestShortsPackagingAndCoverM3(unittest.TestCase):
             self.assertNotIn("overlay=0:{caption_strip_y}:shortest=1", sv_py)
             self.assertIn("overlay=0:{caption_strip_y}:eof_action=pass", sv_py)
 
+            # 15. Text Behind Head auto-aligns to presenter hairline (~22% subtle overlap, >=75% readable above hair)
+            import numpy as _np
+
+            fg_mask = _np.zeros((1920, 1080), dtype=_np.uint8)
+            fg_mask[300:1920, 260:820] = 255
+            txt_mask = _np.zeros((1920, 1080), dtype=_np.uint8)
+            txt_mask[280:460, 100:980] = 255  # 180px tall headline starting too low
+            head_y = sv._detect_head_top_y_from_alpha(fg_mask)
+            self.assertEqual(head_y, 300)
+            dy = sv._compute_tbh_head_offset_y(head_y, txt_mask, 1920, overlap_ratio=0.22)
+            # Final text bottom (460 + dy) should tuck only ~40px behind head_y=300 (never covering >30% of text!)
+            final_bot = 460 + dy
+            final_top = 280 + dy
+            self.assertGreaterEqual(final_top, 65)
+            self.assertGreaterEqual(final_bot, 320)
+            self.assertLessEqual(final_bot, 355)
+
 
 if __name__ == "__main__":
     unittest.main()

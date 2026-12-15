@@ -1195,7 +1195,7 @@ export const TextBehindHeadHookTemplate: React.FC<{ props: Record<string, any> }
   };
   const pal = palette[accentKey] || palette.white;
 
-  const fontSize = Math.max(168, Math.min(340, Math.round(2700 / Math.max(5.5, rawText.length))));
+  const fontSize = Math.max(156, Math.min(310, Math.round(2500 / Math.max(5.5, rawText.length))));
   const pop = spring({ frame, fps, config: { damping: 14, stiffness: 185, mass: 0.78 } });
   const exitStart = Math.max(12, durationInFrames - 12);
   const exitOp = interpolate(frame, [exitStart, durationInFrames], [1, 0], {
@@ -1219,7 +1219,7 @@ export const TextBehindHeadHookTemplate: React.FC<{ props: Record<string, any> }
         flexDirection: 'column',
         alignItems: 'center',
         justifyContent: 'flex-start',
-        paddingTop: 112,
+        paddingTop: 64,
         opacity: exitOp,
       }}
     >

@@ -1594,7 +1594,7 @@ export const ShortTextBehindHeadTemplate: React.FC<{ props: Record<string, any> 
   };
   const pal = palette[accentKey] || palette.white;
 
-  // Split into 1 or 2 punchy lines and size aggressively to span cleanly behind presenter's head
+  // Split into 1 or 2 punchy lines and size cleanly to span behind presenter's head without clipping edges
   const words = rawText.split(/\s+/).filter(Boolean);
   let lines: string[] = [rawText];
   if (rawText.length > 10 && words.length >= 2) {
@@ -1602,7 +1602,7 @@ export const ShortTextBehindHeadTemplate: React.FC<{ props: Record<string, any> 
     lines = [words.slice(0, mid).join(' '), words.slice(mid).join(' ')];
   }
   const longest = Math.max(...lines.map((l) => l.length), 4);
-  const fontSize = Math.max(124, Math.min(255, Math.round((width * 1.48) / Math.max(4.5, longest))));
+  const fontSize = Math.max(114, Math.min(220, Math.round((width * 1.38) / Math.max(4.8, longest))));
 
   const pop = BRAND.spring({ frame, fps, config: { damping: 14, stiffness: 190, mass: 0.75 } });
   const exitStart = Math.max(12, durationInFrames - 10);
@@ -1610,7 +1610,7 @@ export const ShortTextBehindHeadTemplate: React.FC<{ props: Record<string, any> 
     extrapolateLeft: 'clamp',
     extrapolateRight: 'clamp',
   });
-  const driftScale = interpolate(frame, [0, Math.max(1, durationInFrames)], [0.98, 1.035], {
+  const driftScale = interpolate(frame, [0, Math.max(1, durationInFrames)], [0.98, 1.03], {
     extrapolateLeft: 'clamp',
     extrapolateRight: 'clamp',
   });
@@ -1626,24 +1626,25 @@ export const ShortTextBehindHeadTemplate: React.FC<{ props: Record<string, any> 
         flexDirection: 'column',
         alignItems: 'center',
         justifyContent: 'flex-start',
-        paddingTop: Math.round(height * 0.145),
+        paddingTop: Math.round(height * 0.08),
         opacity: exitOp,
       }}
     >
       {subtext ? (
         <div
           style={{
-            marginBottom: 16,
-            padding: '10px 26px',
+            marginBottom: 12,
+            padding: '7px 22px',
             borderRadius: 999,
             background: pal.tagBg,
-            border: `2px solid ${withAlpha(pal.tagText, 0.55)}`,
+            border: `2px solid ${withAlpha(pal.tagText, 0.6)}`,
             fontFamily: BRAND.fontMono,
-            fontSize: 28,
+            fontSize: 24,
             fontWeight: 900,
             letterSpacing: '0.16em',
             color: pal.tagText,
-            transform: `translateY(${interpolate(pop, [0, 1], [-24, 0])}px)`,
+            boxShadow: '0 8px 24px rgba(0,0,0,0.55)',
+            transform: `translateY(${interpolate(pop, [0, 1], [-18, 0])}px)`,
             opacity: interpolate(pop, [0, 0.5, 1], [0, 0.9, 1]),
           }}
         >
@@ -1656,8 +1657,8 @@ export const ShortTextBehindHeadTemplate: React.FC<{ props: Record<string, any> 
           display: 'flex',
           flexDirection: 'column',
           alignItems: 'center',
-          transform: `translateY(${interpolate(pop, [0, 1], [54, 0])}px) scale(${interpolate(pop, [0, 1], [0.84, 1]) * driftScale})`,
-          filter: `drop-shadow(0 16px 38px rgba(0,0,0,0.78)) drop-shadow(0 0 36px ${pal.glow})`,
+          transform: `translateY(${interpolate(pop, [0, 1], [44, 0])}px) scale(${interpolate(pop, [0, 1], [0.86, 1]) * driftScale})`,
+          filter: `drop-shadow(0 12px 30px rgba(0,0,0,0.92)) drop-shadow(0 0 32px ${pal.glow})`,
         }}
       >
         {lines.map((ln, idx) => (
@@ -1667,14 +1668,14 @@ export const ShortTextBehindHeadTemplate: React.FC<{ props: Record<string, any> 
               fontFamily: BRAND.fontDisplay,
               fontSize,
               fontWeight: 900,
-              lineHeight: 0.88,
+              lineHeight: 0.9,
               letterSpacing: '-0.025em',
               textAlign: 'center',
               backgroundImage: pal.grad,
               WebkitBackgroundClip: 'text',
               WebkitTextFillColor: 'transparent',
               color: '#FFFFFF',
-              padding: '0 24px',
+              padding: '0 28px',
               whiteSpace: 'nowrap',
             }}
           >

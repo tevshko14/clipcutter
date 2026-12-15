@@ -1245,6 +1245,82 @@ def _build_beat_reel(
     return reel_out, audio_events
 
 
+def _detect_head_top_y_from_alpha(fg_alpha_u8: Any) -> Optional[int]:
+    """Return pixel Y of the top crown of the presenter's head from an RVM alpha mask (H x W uint8)."""
+    if fg_alpha_u8 is None or getattr(fg_alpha_u8, "ndim", 0) != 2:
+        return None
+    h, w = fg_alpha_u8.shape
+    if h < 16 or w < 16:
+        return None
+    x0, x1 = int(w * 0.16), int(w * 0.84)
+    band = fg_alpha_u8[:, x0:x1]
+    min_cols = max(8, int(round((x1 - x0) * 0.04)))
+    row_counts = np.count_nonzero(band >= 140, axis=1)
+    ys = np.where(row_counts >= min_cols)[0]
+    if ys.size == 0:
+        return None
+    return int(ys[0])
+
+
+def _compute_tbh_head_offset_y(
+    head_top_y: Optional[int],
+    text_alpha_u8: Any,
+    canvas_h: int,
+    overlap_ratio: float = 0.22,
+) -> int:
+    """Compute vertical pixel shift `dy` so Text Behind Head stays ~78% readable above the hair
+    while tucking ONLY the bottom ~22% behind the presenter's crown (magazine-cover 3D depth)."""
+    if head_top_y is None or text_alpha_u8 is None or getattr(text_alpha_u8, "ndim", 0) != 2:
+        return 0
+    # Use high alpha threshold (>=140) so soft outer drop-shadows don't distort true letter bounds
+    row_has_ink = np.max(text_alpha_u8, axis=1) >= 140
+    ys = np.where(row_has_ink)[0]
+    if ys.size < 8:
+        return 0
+    text_top_y = int(ys[0])
+    text_bot_y = int(ys[-1])
+
+    # Isolate the bottom contiguous band (the giant headline, ignoring any small subtext pill above it)
+    headline_top_y = text_top_y
+    for y in range(text_bot_y, text_top_y, -1):
+        if not row_has_ink[y]:
+            headline_top_y = y + 1
+            break
+    headline_h = max(32, text_bot_y - headline_top_y)
+
+    # Tuck only ~22% of the giant headline height (clamped 22..52px) behind the top of the head
+    overlap_px = int(round(max(20.0, min(52.0, headline_h * overlap_ratio))))
+    desired_bot_y = int(head_top_y) + overlap_px
+    dy = desired_bot_y - text_bot_y
+
+    # Never clip the top of the text/subtext off the top safe margin of the frame
+    min_top_y = int(round(canvas_h * 0.036))
+    if text_top_y + dy < min_top_y:
+        dy = min_top_y - text_top_y
+    return int(dy)
+
+
+def _probe_mov_alpha_frame(mov_path: Path, w: int, h: int, at_sec: float = 0.75) -> Optional[Any]:
+    """Extract a single RGBA frame's alpha channel (H x W uint8) from an alpha-encoded MOV via FFmpeg."""
+    try:
+        r = subprocess.run(
+            [
+                "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
+                "-ss", f"{max(0.0, at_sec):.2f}", "-i", str(mov_path),
+                "-vframes", "1", "-f", "rawvideo", "-pix_fmt", "rgba", "pipe:1",
+            ],
+            capture_output=True,
+            timeout=15,
+        )
+        expected = w * h * 4
+        if r.returncode == 0 and len(r.stdout) >= expected:
+            arr = np.frombuffer(r.stdout[:expected], dtype=np.uint8).reshape((h, w, 4))
+            return arr[:, :, 3]
+    except Exception:
+        pass
+    return None
+
+
 def composite_text_behind_head_intro(
     camera_mp4: Path,
     text_overlay_mov: Path,
@@ -1327,6 +1403,7 @@ def composite_text_behind_head_intro(
             ds_ratio = np.array([ds_val], dtype=np.float32)
 
         written = 0
+        head_top_samples: List[int] = []
         try:
             while True:
                 ok, bgr = cap.read()
@@ -1363,6 +1440,10 @@ def composite_text_behind_head_intro(
                     pha_2d[pha_2d < 0.08] = 0.0
                     pha_2d = np.clip((pha_2d - 0.06) / 0.88, 0.0, 1.0)
                     rgba = np.dstack([fgr_u8, np.clip(pha_2d * 255.0, 0, 255).astype(np.uint8)])
+                if written < 18 and (written % 2 == 0):
+                    ht = _detect_head_top_y_from_alpha(rgba[:, :, 3])
+                    if ht is not None:
+                        head_top_samples.append(ht)
                 assert enc.stdin is not None
                 enc.stdin.write(rgba.tobytes())
                 written += 1
@@ -1374,14 +1455,23 @@ def composite_text_behind_head_intro(
         if written < 2 or not fg_alpha.is_file():
             return False
 
-        # 3. 3-Layer Depth Composite: Camera -> Text Behind Head -> RVM Keyed Presenter on Top!
+        # Auto-align text vertically to the presenter's actual hairline (~22% subtle overlap behind hair, ~78% crisp & readable above!)
+        text_dy = 0
+        if head_top_samples:
+            med_head_y = int(round(float(np.median(head_top_samples))))
+            text_alpha = _probe_mov_alpha_frame(text_overlay_mov, w, h, at_sec=min(0.85, dur * 0.45))
+            if text_alpha is not None:
+                text_dy = _compute_tbh_head_offset_y(med_head_y, text_alpha, h, overlap_ratio=0.22)
+                log.info("Text Behind Head auto-align: head_top_y=%d -> text_dy=%+d px", med_head_y, text_dy)
+
+        # 3. 3-Layer Depth Composite: Camera -> Auto-Aligned Text Behind Head -> RVM Keyed Presenter on Top!
         r_comp = subprocess.run(
             [
                 "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
                 "-i", str(trim_cam),
                 "-i", str(text_overlay_mov),
                 "-i", str(fg_alpha),
-                "-filter_complex", "[0:v][1:v]overlay=0:0:shortest=1[mid];[mid][2:v]overlay=0:0:shortest=1,format=yuv420p[vout]",
+                "-filter_complex", f"[0:v][1:v]overlay=0:{text_dy}:shortest=1[mid];[mid][2:v]overlay=0:0:shortest=1,format=yuv420p[vout]",
                 "-map", "[vout]",
                 *_h264_encode_args(bitrate="14M", crf="16"),
                 "-an", str(out_mp4),
@@ -1649,6 +1739,7 @@ def compose_vertical_short(
                     "text": str(tbh_cfg.get("text") or "").strip(),
                     "subtext": str(tbh_cfg.get("subtext") or "").strip(),
                     "accent": str(tbh_cfg.get("accent") or "white").strip().lower(),
+                    "layoutV": 2,
                 },
             })
 
@@ -2596,6 +2687,7 @@ def render_short_layout_previews(
                     "text": str(tbh_cfg.get("text") or "").strip(),
                     "subtext": str(tbh_cfg.get("subtext") or "").strip(),
                     "accent": str(tbh_cfg.get("accent") or "white").strip().lower(),
+                    "layoutV": 2,
                 },
             })
         elif hook_banner_text:
@@ -2711,10 +2803,19 @@ def render_short_layout_previews(
                 else:
                     canvas = _crop_cover_rgba(rgb, SHORT_W, SHORT_H, cx_norm=cx_norm)
 
-            # Frame 0 Text Behind Head 3-layer depth override (Camera -> Giant Text Behind Head -> RVM Keyed Presenter!)
+            # Frame 0 Text Behind Head 3-layer depth override (Camera -> Auto-Aligned Giant Text -> RVM Keyed Presenter!)
             if idx == 0 and tbh_enabled and tbh_text_im is not None and layout != "dual_host_stack":
                 canvas = _crop_cover_rgba(rgb, SHORT_W, SHORT_H, cx_norm=cx_norm)
-                canvas.alpha_composite(tbh_text_im, (0, 0))
+                tbh_dy = 0
+                if tbh_fg_im is not None:
+                    head_y = _detect_head_top_y_from_alpha(np.array(tbh_fg_im.split()[3]))
+                    tbh_dy = _compute_tbh_head_offset_y(head_y, np.array(tbh_text_im.split()[3]), SHORT_H, overlap_ratio=0.22)
+                if tbh_dy != 0:
+                    shifted_tbh = Image.new("RGBA", (SHORT_W, SHORT_H), (0, 0, 0, 0))
+                    shifted_tbh.paste(tbh_text_im, (0, tbh_dy))
+                    canvas.alpha_composite(shifted_tbh, (0, 0))
+                else:
+                    canvas.alpha_composite(tbh_text_im, (0, 0))
                 if tbh_fg_im is not None:
                     canvas.alpha_composite(tbh_fg_im, (0, 0))
             # Hook Top Context Banner on Frame 0 (when Text Behind Head is not active)
