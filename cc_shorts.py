@@ -348,6 +348,8 @@ LEADING_FILLER_PHRASES: List[Tuple[str, ...]] = [
     ("as", "we", "know"),
     ("well", "look"),
     ("so", "look"),
+    ("and", "overall"),
+    ("overall",),
     ("and", "so"),
     ("so",),
     ("now",),
@@ -474,7 +476,130 @@ def _ensure_no_dangling_opener_pronoun(
     return hook_ids, [prev_id] + body_ids
 
 
-# ---------- Story Editor V3 (2-Pass Complete-Arc Architect: Chronological Thesis First, 55-75s Sweet Spot) ----------
+# ---------- Story Editor V4 (Tevis Opinion-Backed Take Engine: 4-Beat Formula + Claude Executive Kill Gate) ----------
+
+SHORT_QUALITY_MIN_SCORE = 74
+
+_FALLBACK_SHORTS_PHILOSOPHY = """TEVIS'S 4-BEAT OPINION-BACKED SHORT FORMULA ("Fundamentals of Investing"):
+1. WHO / WHAT / WHERE (Clear Catalyst in Sentence #1): Immediately name the specific company/ticker and the concrete news, filing, metric shift, or sharp question. ZERO pre-topic banter (tax jokes, greetings, housekeeping), ZERO "we talked yesterday" / "overall..." / "Oh yes, so okay...", ZERO unanchored questions ("What's the core thesis?" without naming the stock). Skip dry long-form news-anchor setup paragraphs if the real hook/contrast sits 2-4 sentences later.
+2. WHY IT MATTERS (Data & Mechanism): Anchor the point in concrete numbers, multiples, revenue shifts, SEC filings, or business-model contrast.
+3. TEVIS'S TAKE (NON-NEGOTIABLE CORE — Opinion / Judgment / "Where We Go From Here"): Every Short MUST include Tevis's actual opinion, pushback, conviction, or forward-looking prediction. Pure news-headline recitation with ZERO opinion from Tevis = INSTANT KILL.
+4. TOPIC-PURE COMPLETE LANDING: Never cut off before Tevis finishes explaining his main point and lands his closing verdict (40s to 165s / <3m all allowed!). The INSTANT his verdict lands and he pivots to another stock, another viewer's chat question, or banter, STOP HARD — NEVER glue unrelated topics together just to pad duration."""
+
+_TOPIC_SHIFT_OPENER_RE = re.compile(
+    r"^(?:next\s+question|another\s+question|moving\s+on|let'?s\s+(?:talk|look|move|switch)\s+(?:about|at|to|on)|"
+    r"do\s+you\s+think|what\s+do\s+you\s+think|should\s+(?:we|i)\s+(?:buy|sell|hold)|"
+    r"is\s+[a-z]+\s+down\s+because|how\s+much\s+of\s+a\s+headwind|can'?t\s+do\s+my\s+taxes|"
+    r"thank\s+you\s+for\s+the\s+super\s*chat|appreciate\s+the\s+super\s*chat)\b",
+    re.I,
+)
+
+_TRAILING_CONJUNCTION_RE = re.compile(
+    r"\b(?:and|but|or|because|so|which|that|where|when|while|if|as|than|to|of|for|with|in|on)\s*$",
+    re.I,
+)
+
+_KNOWN_FINANCE_ENTITIES = (
+    "nvidia", "nvda", "nebius", "nbis", "sofi", "robinhood", "hood", "coreweave",
+    "tesla", "tsla", "spacex", "apple", "aapl", "amazon", "amzn", "google", "googl",
+    "meta", "microsoft", "msft", "broadcom", "avgo", "palantir", "pltr", "amd",
+    "dell", "affirm", "apld", "applied digital", "nscale", "micron", "tsmc", "asml",
+    "credo", "crdo", "bitmine", "bmnr", "rocket lab", "rklb", "ondas", "onds", "iren",
+    "federal reserve", "fed", "bitcoin", "ethereum", "crypto", "openai", "anthropic",
+)
+
+_STOPWORDS_SIMPLE = {
+    "the", "a", "an", "and", "or", "but", "if", "so", "to", "of", "in", "on", "at",
+    "for", "with", "is", "are", "was", "were", "be", "been", "being", "it", "its",
+    "this", "that", "these", "those", "they", "them", "their", "we", "our", "you",
+    "your", "i", "my", "me", "he", "she", "his", "her", "as", "by", "from", "have",
+    "has", "had", "do", "does", "did", "will", "would", "could", "should", "can",
+    "just", "like", "really", "very", "more", "most", "some", "about", "into", "out",
+    "up", "down", "now", "then", "here", "there", "what", "when", "where", "why", "how",
+    "not", "no", "yes", "yeah", "okay", "ok", "well", "think", "going", "gonna", "actually",
+}
+
+
+def _load_shorts_philosophy_rules() -> str:
+    """Load Tevis's editable Shorts philosophy doc from NeonProject/brand_engine if available."""
+    try:
+        cfg = load_config()
+        nd = Path(str(cfg.get("neon_project_dir") or "/Users/Tevis_1/Claude Projects/NeonProject"))
+        doc = nd / "brand_engine" / "Tevis_Shorts_Philosophy.md"
+        if doc.is_file():
+            txt = doc.read_text(encoding="utf-8", errors="ignore").strip()
+            if len(txt) >= 200:
+                return txt[:5500]
+    except Exception:
+        pass
+    return _FALLBACK_SHORTS_PHILOSOPHY
+
+
+def _clean_words_for_mining(words: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """Run Channel Finance Glossary + broken-number merging BEFORE sentence splitting & LLM mining."""
+    if not words:
+        return []
+    try:
+        import cc_glossary as gl
+
+        cleaned, _hits = gl.apply_glossary_to_words(words)
+        if cleaned:
+            return cleaned
+    except Exception as e:
+        log.debug("Pre-mine glossary cleanup skipped: %s", e)
+    return list(words)
+
+
+def _fmt_mmss(sec: float) -> str:
+    s = max(0, int(round(float(sec or 0.0))))
+    return f"{s // 60:02d}:{s % 60:02d}"
+
+
+def _format_units_for_miner(
+    units: List[Dict[str, Any]],
+    indices: Optional[List[int]] = None,
+    id_offset: int = 0,
+    max_chars: int = 24000,
+    show_pause_cues: bool = True,
+) -> Tuple[str, float]:
+    """Render numbered transcript lines with [S{id}], MM:SS timestamp, duration, and optional [PAUSE] topic-shift cues (for livestreams)."""
+    if indices is None:
+        indices = list(range(len(units)))
+    lines: List[str] = []
+    total_sec = 0.0
+    prev_end: Optional[float] = None
+    prev_idx: Optional[int] = None
+    for idx in indices:
+        if idx < 0 or idx >= len(units):
+            continue
+        u = units[idx]
+        s = float(u.get("start", 0.0))
+        e = float(u.get("end", s))
+        dur = max(0.2, e - s)
+        total_sec += dur
+        if show_pause_cues and prev_end is not None and prev_idx is not None and idx == prev_idx + 1:
+            gap = s - prev_end
+            if gap >= 1.8:
+                lines.append(f"--- [PAUSE {gap:.1f}s — POSSIBLE TOPIC/Q&A SHIFT] ---")
+        flag = " [META-AVOID]" if u.get("has_meta") or META_TALK_RE.search(u.get("text") or "") else ""
+        lines.append(f"[S{id_offset + idx}] ({_fmt_mmss(s)} · {dur:4.1f}s){flag} {(u.get('text') or '').strip()}")
+        prev_end = e
+        prev_idx = idx
+    return "\n".join(lines)[:max_chars], total_sec
+
+
+def _extract_first_last_spoken_sentences(words: List[Dict[str, Any]], fallback_text: str = "") -> Tuple[str, str]:
+    """Return (literal_first_sentence, literal_last_sentence) from spoken words so UI & auditor see exact audio bounds."""
+    full = " ".join(str(w.get("word") or "").strip() for w in (words or []) if str(w.get("word") or "").strip()).strip()
+    if not full:
+        full = (fallback_text or "").strip()
+    if not full:
+        return "", ""
+    sents = [s.strip() for s in re.split(r"(?<=[.?!])\s+(?=[A-Z0-9$])", full) if s.strip()]
+    if not sents:
+        return full[:220], full[-220:]
+    return sents[0][:240], sents[-1][:240]
+
 
 def _compute_dynamic_short_ceiling(total_source_sec: float, requested_count: Optional[int]) -> Tuple[int, bool]:
     """Return (max_shorts_ceiling, is_auto_mode). `count <= 0` or None activates 100% script-driven dynamic count."""
@@ -509,66 +634,56 @@ def _build_miner_prompt(
     id_offset: int = 0,
     chapter_label: str = "",
 ) -> str:
-    """Pass 1 Story Selector V3: decoupled pure script editing (ZERO graphics JSON bloat), dynamically sized from script quality."""
+    """Pass 1 Story Hunter V4: hunts strictly for single-topic, opinion-backed mini-analyses matching Tevis's exact taste."""
     kept = [u for u in units if u.get("keep", True) and (u.get("text") or "").strip()]
-    lines = []
-    total_source_sec = 0.0
-    for idx, u in enumerate(kept[:280]):
-        s = float(u.get("start", 0.0))
-        e = float(u.get("end", s))
-        dur = max(0.2, e - s)
-        total_source_sec += dur
-        flag = " [META-AVOID]" if u.get("has_meta") or META_TALK_RE.search(u["text"]) else ""
-        lines.append(f"[S{id_offset + idx}] ({dur:4.1f}s){flag} {u['text'].strip()}")
-    transcript_block = "\n".join(lines)[:24000]
+    is_rc = str(source_kind or "").strip().lower() == "roughcut"
+    transcript_block, total_source_sec = _format_units_for_miner(
+        kept[:280], id_offset=id_offset, max_chars=24000, show_pause_cues=not is_rc
+    )
 
     default_layout = "dual_host_stack" if is_multi_host else "presenter_cutout"
     max_shorts, is_auto = _compute_dynamic_short_ceiling(total_source_sec, count)
     scope_note = f" ({chapter_label})" if chapter_label else ""
+    philosophy_block = _load_shorts_philosophy_rules()
 
     if is_auto:
         qty_rule = (
-            f"DYNAMIC SCRIPT-DRIVEN QUANTITY (NO HARD QUOTA — {total_source_sec / 60:.1f} min{scope_note}): "
-            "Read the ENTIRE transcript below and decide purely from the script how many genuinely compelling, "
-            "completely self-contained Shorts actually exist here! "
-            f"You may output 1, 2, or up to {max_shorts} distinct Shorts — OR output an empty list `[]` if this section is pure banter/Q&A with no standalone thesis. "
-            "NEVER pad a weak fragment just to hit a number, and NEVER skip a genuinely distinct high-conviction thesis!"
+            f"STRICT QUALITY OVER QUANTITY ({total_source_sec / 60:.1f} min{scope_note}): "
+            "Read the ENTIRE transcript and select ONLY genuinely strong, standalone, opinion-backed takes! "
+            f"Output anywhere from 0 up to {max_shorts} Shorts — returning `[]` is GREAT if this section is pure banter, Q&A housekeeping, or dry news reading with no opinion from Tevis. "
+            "NEVER pad a weak fragment or glue two topics together just to return more Shorts!"
         )
     else:
         qty_rule = (
             f"This transcript is {total_source_sec / 60:.1f} minutes{scope_note}. "
-            f"Output ONLY as many genuinely distinct, ZERO-OVERLAP complete Shorts as the script truly supports (up to max {max_shorts}; "
-            "output 1 if only 1 real standalone thesis exists — NEVER chop one story into overlapping 35s fragments!)."
+            f"Output ONLY genuinely strong, ZERO-OVERLAP, opinion-backed takes (up to max {max_shorts}; "
+            "output 0 or 1 if the transcript only contains 0 or 1 real take — NEVER invent weak clips or mix two topics!)."
         )
 
-    return f"""You are the Senior Short-Form Story Editor for Tevis ("Fundamentals of Investing", @FunOfInvesting).
+    return f"""You are the Senior Short-Form Producer for Tevis ("Fundamentals of Investing", @FunOfInvesting).
 Current calendar year: 2026 (NEVER backdate recent news to 2025 unless explicitly spoken as 2025).
-Your ONLY job in Pass 1 is STORY SELECTION & SENTENCE-LEVEL EDITING (ZERO graphics or visual beats — pure story editing!).
+Your ONLY job in Pass 1 is FINDING TEVIS'S SHARPEST OPINION-BACKED TAKES & EXACT SENTENCE BOUNDARIES (ZERO graphics JSON!).
 
 SOURCE: {source_kind} | Primary Ticker: {ticker or 'Detect from transcript'} | Topic: {topic or 'Investing breakdown'}
 QUANTITY RULE: {qty_rule}
 DEFAULT LAYOUT: "{default_layout}"
 
-TEVIS'S GOLD-STANDARD SHORT ARCHITECTURE (MODEL THIS EXACT FEEL):
-1. **COMPLETE CHRONOLOGICAL MINI-ESSAY FIRST (GOLD STANDARD):**
-   - Tevis's strongest Shorts flow **naturally in chronological order** without jarring out-of-order audio jumps:
-     a) **Thesis Opener (`hook_ids`, 1–2 sentences):** Start on a clean, self-contained, high-stakes thesis headline naming the company and what changed (e.g., *"Nvidia announced a framework under which they intend to retain ownership of fully integrated AI systems..."*).
-     b) **Mechanism & Concrete Stakes (`body_ids`, strictly ascending):** Keep the connective tissue that explains HOW it works, the contrast (*"Traditionally... However, under this proposed model..."*), concrete numbers, and investor risks/upside.
-     c) **Decisive Closing Synthesis (final sentence of `body_ids`):** Land on a complete, big-picture investor takeaway or prediction — NEVER cut off mid-thought or on a setup cliffhanger!
-   - ONLY pull a later sentence forward as a cold-open `hook_ids` if the chronological start is truly boring AND the pulled sentence is 100% standalone with the company named (NEVER open on a dangling pronoun like `"Their..."` or `"This..."`).
-   - BANNED OPENERS: Never open with `"As of October 25th..."`, `"We got some news..."`, `"Let's look at the markets..."`, or any `[META-AVOID]` sentence.
+{philosophy_block}
 
-2. **COMPLETE-STORY LENGTH RULE (UP TO 3 MINUTES — 50s TO 165s ALLOWED!):**
-   - **ALL THREE PLATFORMS (YouTube Shorts, Instagram Reels, TikTok) NOW ALLOW UP TO 3 MINUTES (180s) WITH ZERO PENALTY!**
-   - **TARGET LENGTH: 50 to 150 seconds** (`0:50–2:30`, hard max **170s** — let every thesis breathe naturally!).
-   - A punchy single-stat catalyst can land cleanly at **55–80s**, while a deeper multi-step valuation, merger, or earnings thesis should breathe fully at **90–150s (1.5 to 2.5 minutes)**!
-   - **CRITICAL CREATOR PREFERENCE:** Tevis would **MUCH RATHER** receive a rich, complete **90–140s** story (with full context & reasoning) than a starved **30–40s** fragment that skips the explanation!
-   - NEVER throw away key setup, mechanism, numbers, or closing synthesis just to squeeze under 60 seconds.
-
-3. **ZERO OVERLAP & ZERO JUNK:**
-   - Every sentence in `body_ids` MUST be in **STRICTLY ASCENDING ORDER** and NEVER duplicate any ID in `hook_ids`.
-   - Different Shorts MUST share **ZERO** overlapping sentence IDs.
-   - Skip tangents, orphan 1-word fragments, and every `[META-AVOID]` sentence.
+CRITICAL BOUNDARY & SELECTION RULES (ZERO EXCEPTIONS):
+1. **MUST HAVE TEVIS'S OPINION / TAKE ("WHERE WE GO FROM HERE"):**
+   - Every Short MUST contain Tevis's clear opinion, judgment, contrarian pushback, or forward-looking prediction backed by data/news.
+   - If Tevis ONLY reads a headline or earnings press release without giving his own take, **SKIP IT**.
+2. **EXACT START — SKIP ALL BANTER & THROAT-CLEARING:**
+   - Sentence #1 (`hook_ids[0]`) MUST immediately name the company/topic and the news/question at stake.
+   - NEVER include pre-topic chat banter (tax jokes, greetings, pronunciation stumbles like "Oh yes, so okay..."), `"we talked yesterday..."`, `"overall..."`, or an unanchored `"What's the core thesis?"` without naming the stock.
+   - In recorded studio videos, SKIP dry news-anchor setup paragraphs if the real high-stakes contrast/thesis starts 2–4 sentences later!
+3. **EXACT END — COMPLETE THE THOUGHT, NEVER CROSS A TOPIC BOUNDARY:**
+   - Let Tevis finish explaining his reasoning and land his closing opinion/verdict (38s to 165s / <3 min all allowed — NEVER cut off before he gets to his main point!).
+   - The INSTANT he finishes his verdict and switches to another ticker, reads the next viewer's chat question, or jokes with chat, **STOP HARD** — even if the Short is 42s!
+4. **ZERO OVERLAP & STRICT ORDER:**
+   - `body_ids` MUST be strictly ascending, NEVER duplicate `hook_ids`, and different Shorts MUST share ZERO sentence IDs.
+   - Prefer clean chronological flow (`hook_ids` immediately followed by `body_ids`). Never include `[META-AVOID]` lines.
 
 NUMBERED COMPLETE-SENTENCE TRANSCRIPT:
 \"\"\"
@@ -577,20 +692,22 @@ NUMBERED COMPLETE-SENTENCE TRANSCRIPT:
 
 Return ONLY valid JSON (no markdown fences, no commentary) using this EXACT shape:
 {{
-  "editorial_decision": "1-2 sentences explaining how many complete Shorts exist and any weak topics intentionally skipped",
+  "editorial_decision": "1-2 sentences explaining which opinion-backed takes cleared the bar and what banter/dry-recap sections were skipped",
   "shorts": [
     {{
       "title": "Curiosity / tension Short title (<=45 chars, zero emojis)",
       "ticker": "NVDA",
-      "story_angle": "1-sentence core thesis/tension",
+      "take_summary": "1-sentence statement of Tevis's actual opinion / forward call in this clip",
+      "story_angle": "Who/What happened + Why it matters + Tevis's take",
       "recommended_layout": "{default_layout}",
       "hook_ids": [10],
-      "body_ids": [11, 12, 13, 14, 15, 16, 17],
-      "why_standalone": "1-sentence reason this works standalone",
+      "body_ids": [11, 12, 13, 14, 15, 16],
+      "initial_score": 86,
+      "why_standalone": "1-sentence reason a cold viewer immediately understands the news, data, and Tevis's take",
       "narrative_arc": {{
-        "hook": "1-line summary of the opening thesis",
-        "body": "1-line summary of the mechanism & proof",
-        "closing": "1-line summary of the investor payoff"
+        "hook": "Who/what happened (opening catalyst)",
+        "body": "Why it matters (data & mechanism)",
+        "closing": "Tevis's take / where we go from here"
       }}
     }}
   ]
@@ -601,74 +718,110 @@ def _build_script_doctor_prompt(
     drafts: List[Dict[str, Any]],
     kept_units: List[Dict[str, Any]],
     ticker: str,
+    source_kind: str = "",
 ) -> str:
-    """Pass 2 Senior Script Doctor V3: reads the actual stitched spoken script out loud, expands skimpy <50s drafts, fixes weak openers/fragments."""
-    if len(kept_units) > 280:
-        needed_ids = set()
-        for d in drafts:
-            for sid in (d.get("hook_ids") or []) + (d.get("body_ids") or []):
-                if isinstance(sid, int):
-                    for k in range(max(0, sid - 10), min(len(kept_units), sid + 12)):
-                        needed_ids.add(k)
-        ref_indices = sorted(needed_ids)[:280]
-    else:
-        ref_indices = list(range(len(kept_units)))
+    """Pass 2 Executive Shorts Producer & Script Doctor V4: inspects BEFORE/DRAFT/AFTER context, trims throat-clearing, completes cut-off thoughts, stops hard at topic boundaries, and KILLS weak/no-take clips."""
+    philosophy_block = _load_shorts_philosophy_rules()
+    show_pauses = str(source_kind or "").strip().lower() != "roughcut"
 
-    ref_lines = []
-    for idx in ref_indices:
-        u = kept_units[idx]
-        dur = max(0.2, float(u.get("end", 0.0)) - float(u.get("start", 0.0)))
-        flag = " [META-AVOID]" if u.get("has_meta") or META_TALK_RE.search(u.get("text") or "") else ""
-        ref_lines.append(f"[S{idx}] ({dur:4.1f}s){flag} {u['text'].strip()}")
-    ref_block = "\n".join(ref_lines)[:22000]
-
-    draft_blocks = []
+    draft_blocks: List[str] = []
     for i, d in enumerate(drafts, 1):
+        hids = [int(x) for x in (d.get("hook_ids") or []) if isinstance(x, int) and 0 <= x < len(kept_units)]
+        bids = [int(x) for x in (d.get("body_ids") or []) if isinstance(x, int) and 0 <= x < len(kept_units)]
+        all_ids = hids + bids
+        if not all_ids:
+            continue
+        min_id = min(all_ids)
+        max_id = max(all_ids)
+        before_ids = list(range(max(0, min_id - 10), min_id))
+        after_ids = list(range(max_id + 1, min(len(kept_units), max_id + 13)))
+
+        before_txt, _ = _format_units_for_miner(kept_units, indices=before_ids, max_chars=2800, show_pause_cues=show_pauses) if before_ids else ("(Start of recording)", 0.0)
+        draft_txt, draft_spoken_sec = _format_units_for_miner(kept_units, indices=all_ids, max_chars=5200, show_pause_cues=show_pauses)
+        after_txt, _ = _format_units_for_miner(kept_units, indices=after_ids, max_chars=3200, show_pause_cues=show_pauses) if after_ids else ("(End of recording)", 0.0)
+
+        est_dur = draft_spoken_sec if not show_pauses else float(d.get("raw_dur", 0.0))
+        first_line = kept_units[all_ids[0]].get("text", "").strip()
+        last_line = kept_units[all_ids[-1]].get("text", "").strip()
         draft_blocks.append(
-            f"SHORT #{i}: \"{d.get('title', '')}\" (est={d.get('raw_dur', 0.0):.1f}s | hook_ids={d.get('hook_ids', [])} | body_ids={d.get('body_ids', [])})\n"
-            f"  SPOKEN SCRIPT: {d.get('stitched_text', '')}"
+            f"================ CANDIDATE #{i}: \"{d.get('title', '')}\" ================\n"
+            f"Ticker: {d.get('ticker') or ticker or 'MARKET'} | Est Spoken Dur: {est_dur:.1f}s | hook_ids={hids} | body_ids={bids}\n"
+            f"Claimed Take: {d.get('take_summary') or d.get('story_angle') or '(none given)'}\n"
+            f"LITERAL FIRST SPOKEN LINE: \"{first_line}\"\n"
+            f"LITERAL LAST SPOKEN LINE:  \"{last_line}\"\n"
+            f"--- BEFORE CONTEXT (DO NOT INCLUDE BANTER; use ONLY if opener missed essential Who/What context) ---\n{before_txt}\n"
+            f"--- CURRENT DRAFT SENTENCES ---\n{draft_txt}\n"
+            f"--- AFTER CONTEXT (EXTEND ONLY if Tevis hasn't finished his main point/verdict; STOP HARD before any new ticker/chat question/banter!) ---\n{after_txt}"
         )
 
-    return f"""You are a Senior YouTube Shorts Script Doctor auditing {len(drafts)} drafted Shorts for Tevis ({ticker or 'Markets'}).
+    return f"""PASS 2 — EXECUTIVE SHORTS PRODUCER & SCRIPT DOCTOR for Tevis ("Fundamentals of Investing", {ticker or 'Markets'}).
 
-Read each draft's SPOKEN SCRIPT out loud as a cold viewer scrolling YouTube Shorts / Reels / TikTok and FIX every flaw:
-1. **COMPLETE-STORY LENGTH AUDIT (UP TO 3-MINUTE PLATFORM LIMIT!):**
-   - YouTube Shorts, Instagram Reels, and TikTok ALL allow up to **3 minutes (180s)** with zero penalty!
-   - Ideal duration is **55–150s** (1 to 2.5 minutes — let deep financial theses breathe naturally, strictly **<= 172s**!).
-   - If ANY draft is **under 50s** AND adjacent on-topic sentences exist in the source transcript below (adding context, numbers, contrast, or a fuller investor takeaway), **EXPAND `body_ids`** so the complete story lands cleanly in **55–150s**!
-   - Only trim sentences if a draft exceeds **172s** OR contains genuine repetitive rambling — ALWAYS preserve the complete opening thesis, mechanism, and closing verdict intact!
-2. **CHRONOLOGICAL FLOW & HOOK AUDIT (0–5s):**
-   - Prefer clean chronological order starting on a self-contained, high-stakes thesis headline naming the company (no awkward out-of-order audio jumps unless genuinely needed).
-   - NEVER start with a dangling pronoun (`"Their..."`, `"This..."`, `"It..."`) without naming the company in sentence #1.
-   - NEVER start on a dry date/meta opener (`"As of October 25th..."`, `"In this video..."`).
-3. **FRAGMENT, META & ZERO-OVERLAP AUDIT:**
-   - Remove any broken/orphan fragment or `[META-AVOID]` line.
-   - Keep `body_ids` STRICTLY ASCENDING and NEVER duplicate any ID from `hook_ids` or across different Shorts.
+You are the FINAL QUALITY GATE auditing {len(draft_blocks)} candidate Shorts.
+Tevis has told us his #1 pain point: **too many weak, rambling, multi-topic, or opinion-less takes are getting through.**
+Your job is to be RUTHLESS and SURGICAL. You are REWARDED for **KILLING** weak takes (returning 1–3 bangers is 10x better than returning 6 mediocre clips — and returning `shorts: []` is 100% valid if NONE clear the bar!).
 
-DRAFTS TO AUDIT:
+{philosophy_block}
+
+SURGICAL AUDIT CHECKLIST (RUN ON EVERY CANDIDATE):
+1. **KILL TEST FIRST (Set `verdict: "kill"` if ANY apply):**
+   - Does Tevis actually give an **opinion, judgment, or forward prediction** ("where we go from here")? If it's just dry news recitation with zero opinion -> **KILL**.
+   - Is it rambling banter, stream housekeeping, or missing essential context ("we talked yesterday", unanchored "What's the core thesis?" with no company mentioned even in BEFORE context)? -> **KILL**.
+   - Even after surgical trimming, is the take weak, generic, or forgettable (`score < {SHORT_QUALITY_MIN_SCORE}`)? -> **KILL**.
+2. **SURGICAL START TRIM (0–5s):**
+   - Read `LITERAL FIRST SPOKEN LINE` as a cold viewer scrolling TikTok/Reels/Shorts!
+   - **DROP** any leading sentences that are unrelated banter (taxes, greetings, chat jokes), stumbling ("Oh yes... so, okay..."), `"we talked yesterday"`, or dry long-form intro throat-clearing ("reported November operating metrics... funded customers up 7%") when a sharper, self-contained catalyst/contrast sentence sits right after it!
+   - If the opener starts with a dangling pronoun ("They", "It", "This") or unnamed question, pull in 1 clean setup sentence from `BEFORE CONTEXT` ONLY if it names the company without banter — otherwise KILL.
+3. **SMART THOUGHT COMPLETION + HARD TOPIC-BOUNDARY STOP:**
+   - Read `LITERAL LAST SPOKEN LINE` and `AFTER CONTEXT`:
+     - **If cut off early** before Tevis finishes explaining his data/reasoning or landing his opinion/verdict -> **EXTEND `body_ids`** using `AFTER CONTEXT` until the exact sentence where his verdict lands (up to 165s / <3 min is fine for a single deep thesis!).
+     - **If it bled past his verdict** into a new ticker, a new viewer chat question (e.g. "Should we buy APLD?", "Is Nebius down because...?"), or chat jokes (couch cushions, random stocks) -> **TRIM `body_ids`** cleanly right at his closing verdict sentence — even if the Short becomes 40–55s! NEVER pad with unrelated talk!
+     - If already >60s and the main opinion has landed cleanly, do NOT add fluff.
+4. **100-POINT SCORECARD (BE HONEST — DO NOT INFLATE SCORES):**
+   - `take_strength` (0–30): Clear opinion / pushback / "where we go from here" call from Tevis
+   - `catalyst_clarity` (0–20): Company + news/question crystal clear in sentence #1
+   - `data_backing` (0–20): Specific numbers, filings, multiples, or real business-model mechanics
+   - `topic_purity` (0–20): 100% single topic from first word to last word; clean finish; zero topic bleed
+   - `hook_punch` (0–10): Immediate scroll-stopping tension/clarity in first 3 seconds
+   - `score` = sum of all 5 (0–100). Anything `< {SHORT_QUALITY_MIN_SCORE}` MUST be placed in `killed`, NOT in `shorts`!
+5. **STRICT ID HYGIENE:**
+   - Keep `body_ids` strictly ascending, never duplicate any ID from `hook_ids`, never reuse IDs across different Shorts, never include `[META-AVOID]` lines.
+
+CANDIDATES TO AUDIT:
 {chr(10).join(draft_blocks)}
-
-FULL SOURCE SENTENCES:
-\"\"\"
-{ref_block}
-\"\"\"
 
 Return ONLY valid JSON (no markdown fences, no commentary):
 {{
-  "doctor_fixes": ["Short bullet of each improvement made"],
+  "doctor_fixes": ["Short concrete bullet of each trim, extension, or kill decision"],
+  "killed": [
+    {{
+      "title": "Rejected candidate title",
+      "score": 52,
+      "reason": "Concrete reason killed (e.g. Pure news readout with zero opinion from Tevis / Mixed W2 tax banter with SoFi)"
+    }}
+  ],
   "shorts": [
     {{
       "title": "Final sharp title (<=45 chars, zero emojis)",
       "ticker": "{ticker or 'MARKET'}",
-      "story_angle": "1-sentence core thesis",
+      "verdict": "keep",
+      "score": 88,
+      "score_breakdown": {{
+        "take_strength": 27,
+        "catalyst_clarity": 18,
+        "data_backing": 17,
+        "topic_purity": 18,
+        "hook_punch": 8
+      }},
+      "take_summary": "1-sentence distillation of Tevis's actual opinion / forward call",
+      "story_angle": "Who/What + Why it matters + Tevis's take",
       "recommended_layout": "presenter_cutout",
       "hook_ids": [10],
-      "body_ids": [11, 12, 13, 14, 15, 16, 17],
-      "why_standalone": "1-sentence reason this works standalone",
+      "body_ids": [11, 12, 13, 14, 15, 16],
+      "why_standalone": "1-sentence reason this stands completely on its own",
       "narrative_arc": {{
-        "hook": "Opening thesis",
-        "body": "Mechanism & concrete proof",
-        "closing": "Closing investor payoff"
+        "hook": "Opening Who/What catalyst",
+        "body": "Data & mechanism",
+        "closing": "Tevis's verdict / where we go from here"
       }}
     }}
   ]
@@ -848,34 +1001,93 @@ def _spans_overlap_ratio(segs_a: List[Dict[str, Any]], segs_b: List[Dict[str, An
     return min(1.0, ov / denom)
 
 
+def _extract_entities_lower(text: str) -> set:
+    low = (text or "").lower()
+    found = set()
+    for ent in _KNOWN_FINANCE_ENTITIES:
+        if re.search(rf"\b{re.escape(ent)}\b", low):
+            found.add(ent)
+    return found
+
+
+def _content_tokens_lower(text: str) -> set:
+    toks = set(re.findall(r"[a-z]{3,}", (text or "").lower()))
+    return toks - _STOPWORDS_SIMPLE
+
+
 def _extend_short_segments_to_target(
     segs: List[Dict[str, Any]],
     units: List[Dict[str, Any]],
     occupied_spans: List[List[Dict[str, Any]]],
-    min_raw_sec: float = 55.0,
+    min_raw_sec: float = 48.0,
     max_raw_sec: float = 165.0,
 ) -> List[Dict[str, Any]]:
-    """If a mined Short is too short (<55s raw), cleanly extend by complete contiguous sentences (up to 165s / <3m) without overlapping other Shorts."""
+    """Topic-pure thought completion: finishes cut-off thoughts (<50s or dangling clause) WITHOUT ever crossing a topic/Q&A boundary."""
     kept_units = [u for u in (units or []) if u.get("keep", True) and (u.get("text") or "").strip()]
     if not segs or not kept_units:
         return segs
     out = [dict(s) for s in segs]
     cur_dur = sum(max(0.0, float(s["end"]) - float(s["start"])) for s in out)
-    if cur_dur >= min_raw_sec:
+
+    # Collect existing spoken text & entities in this Short so we never bleed into an unrelated ticker/topic
+    cur_texts: List[str] = []
+    for seg in out:
+        s0, s1 = float(seg["start"]), float(seg["end"])
+        for u in kept_units:
+            um = 0.5 * (float(u["start"]) + float(u["end"]))
+            if s0 <= um <= s1:
+                cur_texts.append((u.get("text") or "").strip())
+    cur_joined = " ".join(cur_texts)
+    cur_entities = _extract_entities_lower(cur_joined)
+    cur_tokens = _content_tokens_lower(cur_joined)
+    last_text = cur_texts[-1] if cur_texts else ""
+    ends_mid_clause = bool(last_text and (_TRAILING_CONJUNCTION_RE.search(last_text) or not re.search(r"[.?!][\"')\]]*$", last_text)))
+
+    # If Short is already >= 60s and ends on a clean sentence, NEVER pad it further!
+    if cur_dur >= 60.0 and not ends_mid_clause:
+        return out
+    if cur_dur >= min_raw_sec and not ends_mid_clause:
         return out
 
-    # Find the sentence unit matching the end of the final segment and walk forward cleanly
     last_end = float(out[-1]["end"])
+    added_sentences = 0
+    max_extra_sentences = 1 if cur_dur >= 55.0 else 3
+
     for ui, u in enumerate(kept_units):
-        if cur_dur >= min_raw_sec + 8.0:
+        if added_sentences >= max_extra_sentences:
+            break
+        if cur_dur >= 60.0 and not ends_mid_clause:
             break
         if u.get("has_meta"):
             break
         us, ue = float(u["start"]), float(u["end"])
         if us < last_end - 0.25:
             continue
-        if us - last_end > 2.8:
+        gap = us - last_end
+        # A 1.25s+ pause in a livestream strongly signals a chat/topic shift -> STOP HARD!
+        if gap > (0.85 if ends_mid_clause and cur_dur >= 55.0 else 1.25):
             break
+        nxt_txt = (u.get("text") or "").strip()
+        if not nxt_txt:
+            continue
+        # Hard topic-shift & chat-question guards
+        if _TOPIC_SHIFT_OPENER_RE.match(nxt_txt):
+            break
+        nxt_entities = _extract_entities_lower(nxt_txt)
+        if nxt_entities and cur_entities and not (nxt_entities & cur_entities):
+            # Introduces a brand-new stock/company not discussed in this Short -> topic boundary!
+            break
+        if nxt_txt.endswith("?") and not ends_mid_clause and (not cur_entities or (nxt_entities and not (nxt_entities & cur_entities))):
+            # Viewer chat question starting a new subject -> never end a Short on an unanswered question!
+            break
+        # Require genuine lexical/pronoun continuity unless we're finishing a literal dangling clause
+        if not ends_mid_clause:
+            nxt_tokens = _content_tokens_lower(nxt_txt)
+            starts_continuation = bool(re.match(r"^(?:so|and|but|because|that|this|they|their|it|its|which|if|when|as|while|however|therefore|ultimately)\b", nxt_txt, re.I))
+            has_overlap = bool((nxt_tokens & cur_tokens) or (nxt_entities & cur_entities))
+            if not (has_overlap or starts_continuation):
+                break
+
         _, clamped_end = _unit_clamped_bounds(kept_units, ui, ui)
         add_dur = clamped_end - last_end
         if add_dur <= 0.1:
@@ -885,37 +1097,143 @@ def _extend_short_segments_to_target(
         cand_seg = [{"start": last_end, "end": clamped_end}]
         if any(_spans_overlap_ratio(cand_seg, occ) > 0.15 for occ in occupied_spans):
             break
+
         out[-1]["end"] = clamped_end
         last_end = out[-1]["end"]
         cur_dur += add_dur
+        added_sentences += 1
+        cur_entities |= nxt_entities
+        cur_tokens |= _content_tokens_lower(nxt_txt)
+        ends_mid_clause = bool(_TRAILING_CONJUNCTION_RE.search(nxt_txt) or not re.search(r"[.?!][\"')\]]*$", nxt_txt))
+        if cur_dur >= min_raw_sec and not ends_mid_clause:
+            break
     return out
 
 
-def _call_short_miner_llm(prompt: str, units: Optional[List[Dict[str, Any]]] = None) -> Tuple[Optional[Dict[str, Any]], str]:
-    """Call the fastest reliable LLM first (Gemini Flash API ~2s -> APIs -> Claude CLI -> Codex -> Neon CLI)."""
+def _call_shorts_gemini_json(
+    prompt: str,
+    api_key: str,
+    *,
+    models: List[str],
+    thinking_budget: int = 1024,
+    temperature: float = 0.30,
+    timeout_sec: int = 65,
+) -> Tuple[Dict[str, Any], str]:
+    """Dedicated Shorts Producer Gemini caller with real thinking enabled & disciplined editorial temperature."""
+    import urllib.error
+    import urllib.request
+    import cc_title_lab as tlab
+
+    seen: List[str] = []
+    last_err = "Gemini Shorts request failed"
+    for mdl in models:
+        if not mdl or mdl in seen:
+            continue
+        seen.append(mdl)
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{mdl}:generateContent?key={api_key}"
+        gen_cfg: Dict[str, Any] = {
+            "temperature": float(temperature),
+            "responseMimeType": "application/json",
+            "maxOutputTokens": 8192,
+        }
+        if "lite" not in mdl.lower() and thinking_budget > 0:
+            gen_cfg["thinkingConfig"] = {"thinkingBudget": int(thinking_budget)}
+        body = {"contents": [{"parts": [{"text": prompt}]}], "generationConfig": gen_cfg}
+        req = urllib.request.Request(
+            url,
+            data=json.dumps(body).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=timeout_sec) as resp:
+                data = json.loads(resp.read().decode("utf-8"))
+            parts = (((data.get("candidates") or [{}])[0].get("content") or {}).get("parts")) or []
+            text = "".join(p.get("text", "") for p in parts if not p.get("thought"))
+            parsed = tlab._extract_json_obj(text)
+            if parsed:
+                return parsed, f"Gemini ({mdl})"
+        except urllib.error.HTTPError as e:
+            err_body = e.read().decode("utf-8", errors="replace")[:200]
+            last_err = f"Gemini HTTP {e.code}: {err_body}"
+            if e.code in (401, 403):
+                raise RuntimeError(last_err)
+        except Exception as e:
+            last_err = str(e)
+    raise RuntimeError(last_err)
+
+
+def _call_short_miner_llm(
+    prompt: str,
+    units: Optional[List[Dict[str, Any]]] = None,
+    *,
+    tier: str = "discover",
+    allow_empty_shorts: bool = False,
+) -> Tuple[Optional[Dict[str, Any]], str]:
+    """2-tier Shorts Producer LLM router:
+    - `tier="editorial"` (Pass 2 Executive Producer / single-video discovery): Claude Paid Sub CLI -> Anthropic API -> OpenAI API -> Gemini Pro (thinking=2048) -> Gemini Flash (thinking=1024) -> Codex -> AGY.
+    - `tier="discover"` (parallel multi-chapter scan on long 2h streams): Gemini Flash (thinking=1024) -> Claude API -> OpenAI API -> Claude CLI -> Codex -> AGY.
+    """
     import cc_title_lab as tlab
 
     cfg = load_config()
     keys = tlab._get_provider_keys(cfg)
 
-    attempts: List[Tuple[str, Callable[[], Tuple[Dict[str, Any], str]]]] = []
-    # 1. Fast direct JSON APIs first (~2-5s instead of 60-90s CLI cold-starts)
-    if keys.get("gemini"):
-        attempts.append(("gemini", lambda: tlab._call_gemini_json(prompt, keys["gemini"], cfg.get("title_lab_gemini_model") or "gemini-3.5-flash")))
-    if keys.get("claude"):
-        attempts.append(("claude_api", lambda: tlab._call_anthropic_api_json(prompt, keys["claude"], cfg.get("title_lab_claude_model") or "claude-sonnet-4-5")))
-    if keys.get("openai"):
-        attempts.append(("openai_api", lambda: tlab._call_openai_api_json(prompt, keys["openai"], cfg.get("title_lab_openai_model") or "gpt-4.1")))
-    # 2. Local paid-subscription / Neon CLI fallbacks when API keys are absent or unavailable
     cbin = tlab._find_cli_bin("claude", [cfg.get("claude_bin") or ""])
-    if cbin and tlab._is_claude_cli_logged_in(cbin):
-        attempts.append(("claude_cli", lambda: tlab._call_claude_cli_json(prompt, SHORT_MINER_SCHEMA, cbin)))
+    claude_cli_ok = bool(cbin and tlab._is_claude_cli_logged_in(cbin))
     codex_bin = tlab._find_cli_bin("codex", [cfg.get("codex_bin") or ""])
-    if codex_bin and tlab._is_codex_cli_logged_in(codex_bin):
-        attempts.append(("codex_cli", lambda: tlab._call_codex_cli_json(prompt, codex_bin)))
+    codex_cli_ok = bool(codex_bin and tlab._is_codex_cli_logged_in(codex_bin))
     agy_bin = tlab._find_cli_bin("agy", [cfg.get("agy_bin") or ""])
-    if agy_bin:
-        attempts.append(("agy_cli", lambda: tlab._call_agy_json(prompt, SHORT_MINER_SCHEMA, agy_bin)))
+
+    attempts: List[Tuple[str, Callable[[], Tuple[Dict[str, Any], str]]]] = []
+    if tier == "editorial":
+        # Quality-first editorial brain: Claude Paid Sub / Sonnet first, then GPT-4.1, then Gemini Pro with thinking!
+        if claude_cli_ok:
+            attempts.append(("claude_cli", lambda: tlab._call_claude_cli_json(prompt, SHORT_MINER_SCHEMA, cbin, timeout_sec=95)))
+        if keys.get("claude"):
+            attempts.append(("claude_api", lambda: tlab._call_anthropic_api_json(prompt, keys["claude"], cfg.get("title_lab_claude_model") or "claude-sonnet-4-5")))
+        if keys.get("openai"):
+            attempts.append(("openai_api", lambda: tlab._call_openai_api_json(prompt, keys["openai"], cfg.get("title_lab_openai_model") or "gpt-4.1")))
+        if keys.get("gemini"):
+            attempts.append((
+                "gemini_pro",
+                lambda: _call_shorts_gemini_json(
+                    prompt,
+                    keys["gemini"],
+                    models=["gemini-pro-latest", "gemini-2.5-pro", cfg.get("title_lab_gemini_model") or "gemini-3.5-flash", "gemini-flash-latest"],
+                    thinking_budget=2048,
+                    temperature=0.25,
+                    timeout_sec=75,
+                ),
+            ))
+        if codex_cli_ok:
+            attempts.append(("codex_cli", lambda: tlab._call_codex_cli_json(prompt, codex_bin)))
+        if agy_bin:
+            attempts.append(("agy_cli", lambda: tlab._call_agy_json(prompt, SHORT_MINER_SCHEMA, agy_bin)))
+    else:
+        # Fast parallel chapter discovery with real thinking enabled (no zero-thinking hallucinations!)
+        if keys.get("gemini"):
+            attempts.append((
+                "gemini_think",
+                lambda: _call_shorts_gemini_json(
+                    prompt,
+                    keys["gemini"],
+                    models=[cfg.get("title_lab_gemini_model") or "gemini-3.5-flash", "gemini-2.5-flash", "gemini-flash-latest", "gemini-pro-latest"],
+                    thinking_budget=1024,
+                    temperature=0.35,
+                    timeout_sec=60,
+                ),
+            ))
+        if keys.get("claude"):
+            attempts.append(("claude_api", lambda: tlab._call_anthropic_api_json(prompt, keys["claude"], cfg.get("title_lab_claude_model") or "claude-sonnet-4-5")))
+        if keys.get("openai"):
+            attempts.append(("openai_api", lambda: tlab._call_openai_api_json(prompt, keys["openai"], cfg.get("title_lab_openai_model") or "gpt-4.1")))
+        if claude_cli_ok:
+            attempts.append(("claude_cli", lambda: tlab._call_claude_cli_json(prompt, SHORT_MINER_SCHEMA, cbin, timeout_sec=90)))
+        if codex_cli_ok:
+            attempts.append(("codex_cli", lambda: tlab._call_codex_cli_json(prompt, codex_bin)))
+        if agy_bin:
+            attempts.append(("agy_cli", lambda: tlab._call_agy_json(prompt, SHORT_MINER_SCHEMA, agy_bin)))
 
     for name, fn in attempts:
         try:
@@ -925,12 +1243,21 @@ def _call_short_miner_llm(prompt: str, units: Optional[List[Dict[str, Any]]] = N
             cand_list = data.get("shorts")
             if not isinstance(cand_list, list):
                 for alias in ("clips", "candidates", "items"):
-                    if isinstance(data.get(alias), list) and data[alias]:
+                    if isinstance(data.get(alias), list):
                         cand_list = data[alias]
                         data["shorts"] = cand_list
                         break
-            if isinstance(cand_list, list) and any(isinstance(x, dict) and _extract_raw_segments(x, units) for x in cand_list):
-                return data, model_lbl
+            if isinstance(cand_list, list):
+                has_valid = any(isinstance(x, dict) and _extract_raw_segments(x, units) for x in cand_list)
+                if has_valid:
+                    return data, model_lbl
+                # Intentional empty-list rejection (e.g. pure banter chapter or Pass 2 killed all weak candidates)
+                if allow_empty_shorts and len(cand_list) == 0 and (
+                    isinstance(data.get("killed"), list)
+                    or isinstance(data.get("doctor_fixes"), list)
+                    or bool(str(data.get("editorial_decision") or "").strip())
+                ):
+                    return data, model_lbl
             log.warning("Short miner provider %s returned JSON with 0 valid timed segments; falling through", name)
         except Exception as e:
             log.info("Short miner provider %s skipped: %s", name, str(e)[:140])
@@ -1068,19 +1395,54 @@ def _normalize_mined_short(
     if not clean_segs:
         return {}
 
-    # Extend skimpy (<55s raw) segments cleanly to complete sentence boundaries when continuation sentences exist (up to 165s / <3m)
+    # Topic-pure thought completion ONLY (finishes cut-off <48s thoughts or trailing clauses; never crosses topic shifts!)
     if units:
         clean_segs = _extend_short_segments_to_target(
             clean_segs,
             units,
             occupied_spans=occupied_spans or [],
-            min_raw_sec=55.0,
+            min_raw_sec=48.0,
             max_raw_sec=165.0,
         )
 
     total_dur = round(sum(s["end"] - s["start"] for s in clean_segs), 2)
     cleaned_all_words = _strip_whisper_hallucinations(all_words)
     remapped_words = remap_words_for_segments(cleaned_all_words, clean_segs)
+
+    # Derive literal spoken opener & closer sentences directly from audio words (or unit text fallback)
+    unit_fallback_txt = ""
+    if not remapped_words and units:
+        kept_u = [u for u in units if u.get("keep", True) and (u.get("text") or "").strip()]
+        u_parts: List[str] = []
+        for seg in clean_segs:
+            s0, s1 = float(seg["start"]), float(seg["end"])
+            for u in kept_u:
+                um = 0.5 * (float(u["start"]) + float(u["end"]))
+                if s0 <= um <= s1:
+                    u_parts.append((u.get("text") or "").strip())
+        unit_fallback_txt = " ".join(u_parts)
+    spoken_first, spoken_last = _extract_first_last_spoken_sentences(remapped_words, fallback_text=unit_fallback_txt)
+
+    # Parse editorial scorecard if supplied by Producer V4
+    raw_score = raw.get("score", raw.get("initial_score"))
+    editorial_score: Optional[int] = None
+    if raw_score is not None and raw_score != "":
+        try:
+            editorial_score = max(0, min(100, int(round(float(raw_score)))))
+        except (TypeError, ValueError):
+            editorial_score = None
+    raw_bd = raw.get("score_breakdown") if isinstance(raw.get("score_breakdown"), dict) else {}
+    score_breakdown: Dict[str, int] = {}
+    for bk in ("take_strength", "catalyst_clarity", "data_backing", "topic_purity", "hook_punch"):
+        if bk in raw_bd:
+            try:
+                score_breakdown[bk] = max(0, int(round(float(raw_bd[bk]))))
+            except (TypeError, ValueError):
+                pass
+    if editorial_score is None and score_breakdown:
+        editorial_score = max(0, min(100, sum(score_breakdown.values())))
+
+    take_summary = str(raw.get("take_summary") or raw.get("story_angle") or "").strip()
 
     raw_banner = raw.get("banner") if isinstance(raw.get("banner"), dict) else {}
     banner = {
@@ -1131,6 +1493,7 @@ def _normalize_mined_short(
         "ticker": tk,
         "layout": layout,
         "matting_mode": "rvm",
+        "editorial_score": editorial_score,
         "spec": {
             "source_video": source_video,
             "segments": clean_segs,
@@ -1143,12 +1506,33 @@ def _normalize_mined_short(
             "banner": banner,
             "beats": clean_beats,
             "words": remapped_words,
-            "hook_line": str(raw.get("hook_line") or "").strip(),
+            "hook_line": spoken_first or str(raw.get("hook_line") or "").strip(),
+            "closing_line": spoken_last,
+            "take_summary": take_summary,
+            "editorial_score": editorial_score,
+            "score_breakdown": score_breakdown,
             "why_standalone": str(raw.get("why_standalone") or "").strip(),
             "narrative_arc": raw.get("narrative_arc") if isinstance(raw.get("narrative_arc"), dict) else {},
             "optional_voice_hook": str(raw.get("optional_voice_hook") or "").strip(),
         },
     }
+
+
+def _passes_editorial_quality_gate(item: Dict[str, Any]) -> Tuple[bool, str, Optional[int]]:
+    """Enforce Pass 2 kill gate: reject explicit `verdict: kill` or scored takes below SHORT_QUALITY_MIN_SCORE."""
+    verdict = str(item.get("verdict") or "").strip().lower()
+    raw_score = item.get("score")
+    score_val: Optional[int] = None
+    if raw_score is not None and raw_score != "":
+        try:
+            score_val = max(0, min(100, int(round(float(raw_score)))))
+        except (TypeError, ValueError):
+            score_val = None
+    if verdict in ("kill", "reject", "drop", "skip"):
+        return False, str(item.get("kill_reason") or item.get("reason") or "Filtered by Executive Producer kill gate"), score_val
+    if score_val is not None and score_val < SHORT_QUALITY_MIN_SCORE:
+        return False, str(item.get("kill_reason") or f"Score {score_val}/100 below {SHORT_QUALITY_MIN_SCORE} quality bar"), score_val
+    return True, "", score_val
 
 
 def mine_shorts_from_units(
@@ -1167,7 +1551,7 @@ def mine_shorts_from_units(
     use_llm: bool = True,
     progress_cb: Optional[Callable[[str], None]] = None,
 ) -> Dict[str, Any]:
-    """Core dual-source miner: dynamically scans 100% of any recording (from 4-min clips to 4-hour streams) for complete 50-165s Shorts."""
+    """Core dual-source miner V4: Opinion-Backed Take Engine + Claude Executive Producer kill gate."""
     from concurrent.futures import ThreadPoolExecutor
 
     kept_units = [u for u in (units or []) if u.get("keep", True) and (u.get("text") or "").strip()]
@@ -1176,10 +1560,12 @@ def mine_shorts_from_units(
 
     raw_shorts: List[Dict[str, Any]] = []
     editorial_notes: List[str] = []
+    killed_takes: List[Dict[str, Any]] = []
     engine_used = "heuristic-miner"
+    llm_evaluated_source = False
 
     if use_llm and kept_units:
-        # Full-recording coverage: for long streams (>260 sentences), scan overlapping 240-sentence chapters IN PARALLEL (zero stories missed at chapter seams!)
+        # Full-recording coverage: for long streams (>260 sentences), scan overlapping 240-sentence chapters IN PARALLEL
         if len(kept_units) > 260:
             chunk_size = 240
             stride = 220  # 20-sentence overlap so a 2-min story straddling a chapter seam is never cut in half!
@@ -1193,7 +1579,7 @@ def mine_shorts_from_units(
             total_ch = len(chunks)
             per_ch_cap = 0 if is_auto else max(1, (max_shorts + total_ch - 1) // total_ch)
             if progress_cb:
-                progress_cb(f"Scanning {total_ch} chapters across {total_source_sec / 60:.0f}-min recording in parallel (Gemini Flash)…")
+                progress_cb(f"Pass 1: Scanning {total_ch} chapters across {total_source_sec / 60:.0f}-min recording for opinion-backed takes…")
 
             def _scan_chapter(args: Tuple[int, int, List[Dict[str, Any]]]) -> Tuple[int, Optional[Dict[str, Any]], str]:
                 ch_idx, offset, ch_units = args
@@ -1207,7 +1593,9 @@ def mine_shorts_from_units(
                     id_offset=offset,
                     chapter_label=f"Part {ch_idx}/{total_ch}",
                 )
-                ch_data, ch_model = _call_short_miner_llm(ch_prompt, units=kept_units)
+                ch_data, ch_model = _call_short_miner_llm(
+                    ch_prompt, units=kept_units, tier="discover", allow_empty_shorts=True
+                )
                 return ch_idx, ch_data, ch_model
 
             ch_tasks = [(i + 1, off_i, u_i) for i, (off_i, u_i) in enumerate(chunks)]
@@ -1216,6 +1604,7 @@ def mine_shorts_from_units(
             results.sort(key=lambda r: r[0])
             for ch_idx, ch_data, ch_model in results:
                 if ch_data:
+                    llm_evaluated_source = True
                     if ch_model:
                         engine_used = ch_model
                     ed = str(ch_data.get("editorial_decision") or "").strip()
@@ -1225,18 +1614,24 @@ def mine_shorts_from_units(
                         raw_shorts.extend(ch_data["shorts"])
         else:
             if progress_cb:
-                progress_cb("Reading full script for standalone 50–165s Shorts (Gemini Flash)…")
+                progress_cb("Pass 1: Hunting for opinion-backed takes (Claude / Executive Brain)…")
             prompt = _build_miner_prompt(kept_units, ticker, topic, 0 if is_auto else max_shorts, is_multi_host, source_kind)
-            llm_data, model_lbl = _call_short_miner_llm(prompt, units=kept_units)
-            if llm_data and llm_data.get("shorts"):
-                raw_shorts = llm_data["shorts"]
-                engine_used = model_lbl
+            # Single-video / clip fits in one pass -> use quality-first editorial brain directly!
+            llm_data, model_lbl = _call_short_miner_llm(
+                prompt, units=kept_units, tier="editorial", allow_empty_shorts=True
+            )
+            if llm_data:
+                llm_evaluated_source = True
+                if model_lbl:
+                    engine_used = model_lbl
+                if isinstance(llm_data.get("shorts"), list):
+                    raw_shorts = llm_data["shorts"]
                 ed = str(llm_data.get("editorial_decision") or "").strip()
                 if ed:
                     editorial_notes.append(ed)
 
         if raw_shorts:
-            # Pre-deduplicate overlapping chapter candidates before Pass 2 Script Doctor!
+            # Pre-deduplicate overlapping chapter candidates before Pass 2 Executive Producer!
             deduped_raw: List[Dict[str, Any]] = []
             seen_spans: List[List[Dict[str, Any]]] = []
             for item in raw_shorts:
@@ -1257,12 +1652,14 @@ def mine_shorts_from_units(
                 for x in raw_shorts
             )
             if has_v3_ids and len(kept_units) >= 6:
+                # Audit slightly more candidates than max_shorts so Pass 2 can kill weak ones and still surface the best!
+                audit_cap = min(len(raw_shorts), max(max_shorts + 4, 14))
                 if progress_cb:
-                    progress_cb(f"Script Doctor auditing {min(len(raw_shorts), max_shorts)} candidate Shorts…")
-                # Batch Pass 2 Script Doctor in clean groups of up to 5 Shorts so long 2h streams get thorough auditing!
+                    progress_cb(f"Pass 2: Executive Shorts Producer auditing & scoring {audit_cap} candidates (Claude)…")
                 doctored_all: List[Dict[str, Any]] = []
                 batch_sz = 5
-                capped_raw = raw_shorts[:max_shorts]
+                capped_raw = raw_shorts[:audit_cap]
+                p2_ran_cleanly = False
                 for b0 in range(0, len(capped_raw), batch_sz):
                     batch_items = capped_raw[b0 : b0 + batch_sz]
                     drafts_for_doctor: List[Dict[str, Any]] = []
@@ -1277,6 +1674,9 @@ def mine_shorts_from_units(
                             stitched_txt = " ".join(kept_units[i]["text"] for i in ids_all)
                         drafts_for_doctor.append({
                             "title": item.get("title", ""),
+                            "ticker": item.get("ticker", ""),
+                            "take_summary": item.get("take_summary", ""),
+                            "story_angle": item.get("story_angle", ""),
                             "hook_ids": item.get("hook_ids") or [],
                             "body_ids": item.get("body_ids") or [],
                             "raw_dur": round(sum(max(0.0, s["end"] - s["start"]) for s in d_segs), 1),
@@ -1285,21 +1685,55 @@ def mine_shorts_from_units(
                     if not drafts_for_doctor:
                         continue
                     try:
-                        p2_prompt = _build_script_doctor_prompt(drafts_for_doctor, kept_units, ticker)
-                        p2_data, p2_model = _call_short_miner_llm(p2_prompt, units=kept_units)
-                        if p2_data and isinstance(p2_data.get("shorts"), list) and p2_data["shorts"]:
-                            doctored_all.extend(p2_data["shorts"])
-                            engine_used = f"{p2_model or engine_used} (2-Pass Story V3)"
+                        p2_prompt = _build_script_doctor_prompt(drafts_for_doctor, kept_units, ticker, source_kind=source_kind)
+                        p2_data, p2_model = _call_short_miner_llm(
+                            p2_prompt, units=kept_units, tier="editorial", allow_empty_shorts=True
+                        )
+                        if p2_data and isinstance(p2_data.get("shorts"), list):
+                            p2_ran_cleanly = True
+                            if isinstance(p2_data.get("killed"), list):
+                                for k in p2_data["killed"]:
+                                    if isinstance(k, dict):
+                                        killed_takes.append({
+                                            "title": str(k.get("title") or "Untitled").strip()[:80],
+                                            "score": k.get("score"),
+                                            "reason": str(k.get("reason") or "Did not clear Shorts quality bar").strip()[:180],
+                                        })
+                            if isinstance(p2_data.get("doctor_fixes"), list) and p2_data["doctor_fixes"]:
+                                editorial_notes.append("; ".join(str(x) for x in p2_data["doctor_fixes"][:3]))
+                            for cand in p2_data["shorts"]:
+                                if not isinstance(cand, dict):
+                                    continue
+                                ok_q, k_reason, k_score = _passes_editorial_quality_gate(cand)
+                                if not ok_q:
+                                    killed_takes.append({
+                                        "title": str(cand.get("title") or "Untitled").strip()[:80],
+                                        "score": k_score,
+                                        "reason": k_reason[:180],
+                                    })
+                                    continue
+                                doctored_all.append(cand)
+                            engine_used = f"{p2_model or engine_used} (2-Pass Producer V4)"
                         else:
                             doctored_all.extend(batch_items)
                     except Exception as e:
-                        log.info("Short miner Pass 2 Script Doctor batch skipped: %s", str(e)[:120])
+                        log.info("Short miner Pass 2 Executive Producer batch skipped: %s", str(e)[:120])
                         doctored_all.extend(batch_items)
-                if doctored_all:
+                if p2_ran_cleanly:
+                    raw_shorts = doctored_all
+                elif doctored_all:
                     raw_shorts = doctored_all
 
-    if not raw_shorts:
+    # Only fall back to offline heuristic when NO LLM evaluated the transcript (offline / error / use_llm=False)
+    if not raw_shorts and not llm_evaluated_source:
         raw_shorts = _heuristic_mine_shorts(units, ticker, topic, count=0 if is_auto else max_shorts, is_multi_host=is_multi_host)
+
+    # Rank strongest takes first when scored!
+    if raw_shorts and any(isinstance(x, dict) and x.get("score") is not None for x in raw_shorts):
+        raw_shorts.sort(
+            key=lambda x: float(x.get("score") or x.get("initial_score") or 0) if isinstance(x, dict) else 0.0,
+            reverse=True,
+        )
 
     created_jobs: List[Dict[str, Any]] = []
     accepted_spans: List[List[Dict[str, Any]]] = []
@@ -1308,6 +1742,14 @@ def mine_shorts_from_units(
         for item in item_list:
             if len(created_jobs) >= max_shorts:
                 break
+            ok_q, k_reason, k_score = _passes_editorial_quality_gate(item)
+            if not ok_q:
+                killed_takes.append({
+                    "title": str(item.get("title") or "Untitled").strip()[:80],
+                    "score": k_score,
+                    "reason": k_reason[:180],
+                })
+                continue
             norm = _normalize_mined_short(
                 item,
                 source_video=source_video,
@@ -1325,6 +1767,8 @@ def mine_shorts_from_units(
                 log.info("Short miner skipped overlapping duplicate %r (>20%% overlap with earlier Short)", norm.get("title"))
                 continue
             accepted_spans.append(cand_segs)
+            spec_with_engine = dict(norm["spec"])
+            spec_with_engine["editorial_engine"] = engine_used
             job = create_short_job(
                 source_kind=source_kind,
                 source_id=source_id,
@@ -1333,22 +1777,30 @@ def mine_shorts_from_units(
                 title=norm["title"],
                 layout=norm["layout"],
                 matting_mode=norm["matting_mode"],
-                spec=norm["spec"],
+                spec=spec_with_engine,
             )
             created_jobs.append(job)
 
     _try_accept(raw_shorts)
 
-    if not created_jobs and units:
+    # Heuristic fallback ONLY if LLM failed to produce usable timed segments (never when LLM intentionally filtered everything out!)
+    if not created_jobs and units and not (llm_evaluated_source and (killed_takes or editorial_notes)):
         fallback_items = _heuristic_mine_shorts(units, ticker, topic, count=0 if is_auto else max_shorts, is_multi_host=is_multi_host)
         engine_used = f"{engine_used} -> heuristic-fallback" if engine_used != "heuristic-miner" else "heuristic-miner"
         _try_accept(fallback_items)
+
+    summary_note = " | ".join(editorial_notes)[:420]
+    if killed_takes:
+        prefix = f"Kept {len(created_jobs)} strong take(s), filtered out {len(killed_takes)} weak/no-opinion clip(s)."
+        summary_note = f"{prefix} {summary_note}".strip()[:460]
 
     return {
         "ok": True,
         "engine": engine_used,
         "count_mode": "auto" if is_auto else "fixed",
-        "editorial_decision": " | ".join(editorial_notes)[:420],
+        "editorial_decision": summary_note,
+        "killed_count": len(killed_takes),
+        "killed_takes": killed_takes[:20],
         "is_multi_host": is_multi_host,
         "count": len(created_jobs),
         "jobs": created_jobs,
@@ -1382,6 +1834,9 @@ def mine_shorts_from_roughcut(
     for u in units:
         if u.get("keep"):
             all_words.extend(u.get("words") or [])
+
+    # Apply Channel Finance Glossary + broken-number merge BEFORE mining so tickers & numbers are spotless!
+    all_words = _clean_words_for_mining(all_words)
 
     # Rebuild clean V2 complete-sentence units from kept words when available (fixes WhisperX lowercase period splits & alignment glitches)
     story_units = _words_to_sentence_units(all_words) if len(all_words) >= 12 else units
@@ -1428,6 +1883,11 @@ def mine_shorts_from_roughcut(
             spec["words"] = ti["tight_words"] or remap_words_for_segments(all_words, spec["segments"])
             spec["duration_est_sec"] = ti["tight_dur_sec"]
             spec["tightened_mode"] = True
+            sp_first, sp_last = _extract_first_last_spoken_sentences(spec["words"])
+            if sp_first:
+                spec["hook_line"] = sp_first
+            if sp_last:
+                spec["closing_line"] = sp_last
             spec["redline"] = {
                 "raw_dur_sec": ti["raw_dur_sec"],
                 "tight_dur_sec": ti["tight_dur_sec"],
@@ -1468,7 +1928,7 @@ def mine_shorts_from_video_file(
             if isinstance(cached, dict) and cached.get("words"):
                 words = cached["words"]
                 if progress_cb:
-                    progress_cb(f"Loaded cached transcript ({len(words)} words) — scanning chapters…")
+                    progress_cb(f"Loaded cached transcript ({len(words)} words) — cleaning finance terms & scanning…")
         except Exception:
             pass
     if not words:
@@ -1481,6 +1941,9 @@ def mine_shorts_from_video_file(
             cache_json.write_text(json.dumps({"backend": backend, "words": words}), encoding="utf-8")
         except OSError:
             pass
+
+    # Clean Whisper finance mishearings (SoFi, Nebius, 10-Q, SpaceX, $1.53) BEFORE sentence splitting & LLM mining!
+    words = _clean_words_for_mining(words)
 
     # Quick 10s check for 2-host split-screen livestreams (e.g. Bootleg Weekly)
     is_multi_host = False
@@ -1555,6 +2018,7 @@ def mine_shorts_from_clip(
         raise FileNotFoundError(f"Clip not found: {clip_id}")
 
     src, words, _backend = ensure_clip_whisperx_words(clip_id)
+    words = _clean_words_for_mining(words)
     units = _words_to_sentence_units(words)
 
     # Quick 10s MediaPipe check to see if this livestream clip is a 2-host split-screen (e.g. Bootleg Weekly)

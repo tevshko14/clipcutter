@@ -1464,7 +1464,7 @@ def _call_anthropic_api_json(prompt: str, api_key: str, model: str = "claude-son
     return parsed, f"Claude ({model})"
 
 
-def _call_claude_cli_json(prompt: str, schema: Dict[str, Any], claude_bin: str) -> Tuple[Dict[str, Any], str]:
+def _call_claude_cli_json(prompt: str, schema: Dict[str, Any], claude_bin: str, timeout_sec: int = 50) -> Tuple[Dict[str, Any], str]:
     cmd = [
         claude_bin,
         "-p",
@@ -1474,6 +1474,7 @@ def _call_claude_cli_json(prompt: str, schema: Dict[str, Any], claude_bin: str) 
         "--strict-mcp-config",
         "--mcp-config", '{"mcpServers":{}}',
     ]
+    eff_timeout = max(20, int(timeout_sec or 50))
     try:
         res = subprocess.run(
             cmd,
@@ -1482,10 +1483,10 @@ def _call_claude_cli_json(prompt: str, schema: Dict[str, Any], claude_bin: str) 
             cwd=tempfile.gettempdir(),
             capture_output=True,
             text=True,
-            timeout=50,
+            timeout=eff_timeout,
         )
     except subprocess.TimeoutExpired:
-        raise RuntimeError("Claude CLI timed out after 50s")
+        raise RuntimeError(f"Claude CLI timed out after {eff_timeout}s")
     raw = (res.stdout or "").strip()
     outer = _extract_json_obj(raw)
     if outer and outer.get("is_error"):

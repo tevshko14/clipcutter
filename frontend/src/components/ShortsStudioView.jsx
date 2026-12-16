@@ -1824,9 +1824,29 @@ export function ShortsStudioView({
                       )}
                     >
                       <div className="flex items-center justify-between gap-1.5">
-                        <span className="font-mono-ui text-[10.5px] font-semibold text-amber-400">
-                          {j.ticker || j.source_kind.toUpperCase()}
-                        </span>
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          <span className="font-mono-ui text-[10.5px] font-semibold text-amber-400 truncate">
+                            {j.ticker || j.source_kind.toUpperCase()}
+                          </span>
+                          {Number.isFinite(Number(j.spec?.editorial_score)) && Number(j.spec?.editorial_score) > 0 && (
+                            <span
+                              title={`Producer Take Score: ${j.spec.editorial_score}/100${j.spec?.take_summary ? ` — ${j.spec.take_summary}` : ''}`}
+                              className={cn(
+                                'font-mono-ui rounded px-1 py-0.2 text-[9.5px] font-bold',
+                                Number(j.spec.editorial_score) >= 85
+                                  ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30'
+                                  : 'bg-amber-500/20 text-amber-300 border border-amber-500/30'
+                              )}
+                            >
+                              {j.spec.editorial_score}
+                            </span>
+                          )}
+                          {Number(j.spec?.duration_est_sec || 0) > 0 && (
+                            <span className="font-mono-ui text-[9.5px] text-[var(--ink-muted)]">
+                              {fmtDur(j.spec.duration_est_sec)}
+                            </span>
+                          )}
+                        </div>
                         <div className="flex items-center gap-1">
                           <div
                             className="hidden group-hover:flex items-center gap-0.5"
@@ -2930,6 +2950,67 @@ export function ShortsStudioView({
                               ))}
                             </div>
                           </div>
+
+                          {/* Producer V4 Take Brief: Instant 3-second sanity check (Score + Tevis's Take + Literal Opener & Closer) */}
+                          {(selectedJob.spec?.take_summary || selectedJob.spec?.editorial_score || selectedJob.spec?.hook_line || selectedJob.spec?.closing_line) && (
+                            <div className="rounded-[8px] border border-amber-500/20 bg-amber-500/[0.04] px-3 py-2.5 space-y-1.5 text-[11.5px]">
+                              <div className="flex flex-wrap items-center justify-between gap-2">
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  <span className="text-[10px] font-semibold uppercase tracking-wider text-amber-400">
+                                    Producer Take Brief
+                                  </span>
+                                  {Number.isFinite(Number(selectedJob.spec?.editorial_score)) && Number(selectedJob.spec?.editorial_score) > 0 && (
+                                    <span
+                                      className={cn(
+                                        'font-mono-ui rounded px-1.5 py-0.5 text-[10px] font-bold',
+                                        Number(selectedJob.spec.editorial_score) >= 85
+                                          ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30'
+                                          : 'bg-amber-500/20 text-amber-300 border border-amber-500/30'
+                                      )}
+                                    >
+                                      {selectedJob.spec.editorial_score}/100
+                                    </span>
+                                  )}
+                                </div>
+                                {selectedJob.spec?.score_breakdown && Object.keys(selectedJob.spec.score_breakdown).length > 0 && (
+                                  <div className="flex flex-wrap items-center gap-1.5 font-mono-ui text-[9.5px] text-[var(--ink-muted)]">
+                                    {selectedJob.spec.score_breakdown.take_strength != null && (
+                                      <span>Take {selectedJob.spec.score_breakdown.take_strength}/30</span>
+                                    )}
+                                    {selectedJob.spec.score_breakdown.catalyst_clarity != null && (
+                                      <span>· Catalyst {selectedJob.spec.score_breakdown.catalyst_clarity}/20</span>
+                                    )}
+                                    {selectedJob.spec.score_breakdown.data_backing != null && (
+                                      <span>· Data {selectedJob.spec.score_breakdown.data_backing}/20</span>
+                                    )}
+                                    {selectedJob.spec.score_breakdown.topic_purity != null && (
+                                      <span>· Purity {selectedJob.spec.score_breakdown.topic_purity}/20</span>
+                                    )}
+                                  </div>
+                                )}
+                              </div>
+                              {selectedJob.spec?.take_summary && (
+                                <p className="text-[12px] text-[var(--ink)] leading-snug">
+                                  <span className="font-semibold text-amber-300">Take: </span>
+                                  {selectedJob.spec.take_summary}
+                                </p>
+                              )}
+                              <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 pt-0.5 text-[11px] text-[var(--ink-secondary)]">
+                                {selectedJob.spec?.hook_line && (
+                                  <div className="rounded bg-[var(--surface-subtle)] px-2 py-1 border border-[var(--border)]">
+                                    <span className="text-[9.5px] font-semibold uppercase tracking-wide text-emerald-400 mr-1">Opens:</span>
+                                    <span className="line-clamp-2">&ldquo;{selectedJob.spec.hook_line}&rdquo;</span>
+                                  </div>
+                                )}
+                                {selectedJob.spec?.closing_line && (
+                                  <div className="rounded bg-[var(--surface-subtle)] px-2 py-1 border border-[var(--border)]">
+                                    <span className="text-[9.5px] font-semibold uppercase tracking-wide text-sky-400 mr-1">Ends:</span>
+                                    <span className="line-clamp-2">&ldquo;{selectedJob.spec.closing_line}&rdquo;</span>
+                                  </div>
+                                )}
+                              </div>
+                            </div>
+                          )}
 
                           {/* Trim / Extend Start & End WITHOUT regenerating beats! */}
                           {(selectedJob.spec?.segments || []).length > 0 && (

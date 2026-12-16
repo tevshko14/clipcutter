@@ -905,7 +905,7 @@ class TestShortsPackagingAndCoverM3(unittest.TestCase):
                 use_llm=True,
             )
         self.assertEqual(res["count"], 1)
-        self.assertIn("2-Pass Story V3", res["engine"])
+        self.assertIn("2-Pass Producer V4", res["engine"])
         self.assertGreaterEqual(res["jobs"][0]["spec"]["duration_est_sec"], 60.0)
 
         # 5. Dynamic script-driven Auto count scales ceiling naturally with source length (0/None = Auto)
@@ -1184,6 +1184,168 @@ class TestShortsPackagingAndCoverM3(unittest.TestCase):
             self.assertIn("13.6%", srt_txt)
             self.assertIn("$118B", srt_txt)
             self.assertNotIn("$1.\n", srt_txt)
+
+    def test_shorts_producer_v4_opinion_take_kill_gate_and_topic_purity(self):
+        """Regression test for Shorts Producer V4: glossary pre-clean, topic-pure completion, Pass 2 kill gate & scorecard."""
+        from unittest.mock import patch
+
+        # 1. Pre-mine glossary cleanup fixes real Whisper livestream mishearings ("SOFA", "Nevis", "tank queue")
+        raw_words = [
+            {"word": "SOFA", "start": 0.0, "end": 0.4},
+            {"word": "and", "start": 0.45, "end": 0.6},
+            {"word": "Nevis", "start": 0.65, "end": 1.0},
+            {"word": "filed", "start": 1.05, "end": 1.3},
+            {"word": "their", "start": 1.35, "end": 1.5},
+            {"word": "tank", "start": 1.55, "end": 1.8},
+            {"word": "queue.", "start": 1.85, "end": 2.1},
+        ]
+        cleaned_words = self.shorts._clean_words_for_mining(raw_words)
+        joined_clean = " ".join(w["word"] for w in cleaned_words)
+        self.assertIn("SoFi", joined_clean)
+        self.assertIn("Nebius", joined_clean)
+        self.assertIn("10-Q", joined_clean)
+
+        # 2. Topic-pure extension NEVER bleeds a finished 42s SoFi answer into an adjacent APLD/Nvidia chat Q&A
+        mixed_units = [
+            {"uid": 0, "start": 0.0, "end": 22.0, "text": "Affirm is moving into banking, how much of a headwind is that for SoFi? I do not think it is a headwind at all.", "keep": True},
+            {"uid": 1, "start": 22.4, "end": 42.0, "text": "SoFi spent years scaling eight products around SoFi Plus and competitors will take years to match that ecosystem.", "keep": True},
+            {"uid": 2, "start": 42.5, "end": 55.0, "text": "Should we buy more APLD right now because Nvidia data centers are down?", "keep": True},
+            {"uid": 3, "start": 55.5, "end": 70.0, "text": "Google and Meta breakup fears always hit big tech.", "keep": True},
+        ]
+        segs_stop = self.shorts._extend_short_segments_to_target(
+            [{"start": 0.0, "end": 42.0, "role": "story"}],
+            mixed_units,
+            occupied_spans=[],
+            min_raw_sec=48.0,
+        )
+        self.assertLessEqual(segs_stop[0]["end"], 42.2)
+
+        # 3. Topic-pure extension DOES finish a cut-off 38s SoFi thought when the very next sentence continues SoFi's verdict
+        cont_units = [
+            {"uid": 0, "start": 0.0, "end": 20.0, "text": "SoFi trades at a compressed multiple even though revenue grew 35%.", "keep": True},
+            {"uid": 1, "start": 20.4, "end": 38.0, "text": "Their SoFi Plus flywheel keeps customer acquisition costs falling.", "keep": True},
+            {"uid": 2, "start": 38.5, "end": 49.0, "text": "Therefore I think SoFi gets re-rated significantly higher once institutions anticipate rate cuts.", "keep": True},
+        ]
+        segs_cont = self.shorts._extend_short_segments_to_target(
+            [{"start": 0.0, "end": 38.0, "role": "story"}],
+            cont_units,
+            occupied_spans=[],
+            min_raw_sec=48.0,
+        )
+        self.assertGreaterEqual(segs_cont[0]["end"], 48.8)
+
+        # 4. Pass 2 Executive Producer kill gate drops low-score/killed takes, sorts by score desc, and populates literal opener/closer
+        test_units = [
+            {"uid": i, "start": i * 10.0, "end": i * 10.0 + 9.0, "text": f"Robinhood metric point {i} shows prediction markets replaced $148M crypto drop.", "keep": True}
+            for i in range(22)
+        ]
+        test_words = []
+        for u in test_units:
+            t0 = u["start"]
+            for wi, tok in enumerate(u["text"].split()):
+                test_words.append({"word": tok, "start": round(t0 + wi * 0.4, 2), "end": round(t0 + wi * 0.4 + 0.35, 2)})
+
+        p1 = {
+            "editorial_decision": "Found 3 candidates",
+            "shorts": [
+                {"title": "Dry Fed News Readout", "ticker": "MARKET", "hook_ids": [0], "body_ids": [1, 2]},
+                {"title": "HOOD Valuation Compression", "ticker": "HOOD", "hook_ids": [4], "body_ids": [5, 6, 7]},
+                {"title": "HOOD $148M Crypto Replaced", "ticker": "HOOD", "hook_ids": [9], "body_ids": [10, 11, 12, 13]},
+            ],
+        }
+        p2 = {
+            "doctor_fixes": ["Killed dry Fed readout; ranked $148M prediction-market swap #1"],
+            "killed": [{"title": "Dry Fed News Readout", "score": 48, "reason": "Pure news readout with zero opinion from Tevis"}],
+            "shorts": [
+                {
+                    "title": "HOOD Valuation Compression",
+                    "ticker": "HOOD",
+                    "verdict": "keep",
+                    "score": 81,
+                    "score_breakdown": {"take_strength": 24, "catalyst_clarity": 16, "data_backing": 17, "topic_purity": 16, "hook_punch": 8},
+                    "take_summary": "Multiple fell from 51x to 31x while estimates rose — risk is largely priced in.",
+                    "hook_ids": [4],
+                    "body_ids": [5, 6, 7],
+                },
+                {
+                    "title": "HOOD $148M Crypto Replaced",
+                    "ticker": "HOOD",
+                    "verdict": "keep",
+                    "score": 92,
+                    "score_breakdown": {"take_strength": 28, "catalyst_clarity": 19, "data_backing": 19, "topic_purity": 18, "hook_punch": 8},
+                    "take_summary": "Prediction markets replaced $148M in lost crypto revenue nearly dollar-for-dollar.",
+                    "hook_ids": [9],
+                    "body_ids": [10, 11, 12, 13],
+                },
+                {
+                    "title": "Sneaky Weak Take",
+                    "ticker": "HOOD",
+                    "verdict": "keep",
+                    "score": 65,  # Below 74 bar -> MUST be killed by Python gate!
+                    "hook_ids": [0],
+                    "body_ids": [1],
+                },
+            ],
+        }
+        p2_prompts_seen = []
+
+        def _mock_v4_llm(prompt, *args, **kwargs):
+            if "EXECUTIVE SHORTS PRODUCER" in prompt.upper():
+                p2_prompts_seen.append(prompt)
+                return p2, "Claude (Paid Sub CLI)"
+            return p1, "Claude (Paid Sub CLI)"
+
+        with patch.object(self.shorts, "_call_short_miner_llm", side_effect=_mock_v4_llm):
+            res = self.shorts.mine_shorts_from_units(
+                source_kind="roughcut",
+                source_id="v4_gate_test",
+                source_video="/tmp/fake.mp4",
+                units=test_units,
+                all_words=test_words,
+                ticker="HOOD",
+                topic="HOOD Breakdown",
+                count=0,
+                use_llm=True,
+            )
+        self.assertEqual(res["count"], 2)
+        self.assertEqual(res["killed_count"], 2)  # 1 explicit killed + 1 below-74 gate
+        # Highest score (92) MUST be sorted first!
+        self.assertEqual(res["jobs"][0]["title"], "HOOD $148M Crypto Replaced")
+        self.assertEqual(res["jobs"][0]["spec"]["editorial_score"], 92)
+        self.assertIn("Prediction markets", res["jobs"][0]["spec"]["take_summary"])
+        self.assertTrue(res["jobs"][0]["spec"]["hook_line"].startswith("Robinhood metric point 9"))
+        self.assertTrue(len(res["jobs"][0]["spec"]["closing_line"]) > 10)
+        # Pass 2 prompt MUST include BEFORE/AFTER surgical context & literal first/last line
+        self.assertTrue(p2_prompts_seen)
+        self.assertIn("BEFORE CONTEXT", p2_prompts_seen[0])
+        self.assertIn("AFTER CONTEXT", p2_prompts_seen[0])
+        self.assertIn("LITERAL FIRST SPOKEN LINE", p2_prompts_seen[0])
+
+        # 5. If Pass 2 kills ALL candidates, return 0 jobs cleanly (NEVER dump heuristic fallback junk!)
+        p2_kill_all = {
+            "doctor_fixes": ["Killed all weak banter candidates"],
+            "killed": [{"title": "Dry Fed News Readout", "score": 44, "reason": "No opinion from Tevis"}],
+            "shorts": [],
+        }
+        with patch.object(
+            self.shorts,
+            "_call_short_miner_llm",
+            side_effect=[(p1, "Claude (Paid Sub CLI)"), (p2_kill_all, "Claude (Paid Sub CLI)")],
+        ):
+            res_zero = self.shorts.mine_shorts_from_units(
+                source_kind="clip",
+                source_id="v4_kill_all",
+                source_video="/tmp/fake.mp4",
+                units=test_units,
+                all_words=test_words,
+                ticker="HOOD",
+                topic="Banter Stream",
+                count=0,
+                use_llm=True,
+            )
+        self.assertEqual(res_zero["count"], 0)
+        self.assertGreaterEqual(res_zero["killed_count"], 1)
+        self.assertNotIn("heuristic-fallback", res_zero["engine"])
 
 
 if __name__ == "__main__":
