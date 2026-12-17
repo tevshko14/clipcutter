@@ -35,6 +35,8 @@ from xml.etree import ElementTree as ET
 
 import numpy as np
 
+from cc_log import log
+
 # ---------- Constants & Dictionaries ----------
 
 STOPWORDS = {
