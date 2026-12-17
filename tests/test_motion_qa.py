@@ -2139,6 +2139,30 @@ class TestTitleLabArena(unittest.TestCase):
         # F23 MeasuredType rejected (superseded by G05 directly in ShortTextBehindHeadTemplate)
         self.assertFalse((src / "MeasuredType.tsx").exists())
 
+    def test_unrendered_motion_gate_and_override_modal(self):
+        """Verify Step 3 -> Step 4 and Resolve exports block with an explicit override modal when enabled motion cues are unrendered."""
+        html = (Path(__file__).resolve().parent.parent / "index.html").read_text(encoding="utf-8")
+        # Modal markup + core helper & handlers
+        for token in (
+            'id="unrenderedMotionModal"',
+            'id="unrenderedMotionRenderBtn"',
+            'id="unrenderedMotionOverrideBtn"',
+            "function _rcGetUnrenderedMotionInfo(job)",
+            "function _rcOpenUnrenderedMotionModal(context, onOverride)",
+            "function rcConfirmUnrenderedMotionOverride()",
+            "function rcTriggerMotionRenderFromModal()",
+            'id="pvMotionFooterRenderBtn"',
+            'id="pvMotionContinueBtn"',
+        ):
+            self.assertIn(token, html, f"Missing expected unrendered-motion gate token: {token}")
+
+        # Verify all 3 bypass paths (pvGoStep(4), pvExportPrevet, rcExportResolve) check needsRender & support bypassMotionGate
+        self.assertIn("_rcOpenUnrenderedMotionModal('step4', () => pvGoStep(4, { bypassMotionGate: true }))", html)
+        self.assertIn("_rcOpenUnrenderedMotionModal('export_prevet', () => pvExportPrevet({ bypassMotionGate: true }))", html)
+        self.assertIn("_rcOpenUnrenderedMotionModal('export_studio', () => rcExportResolve({ bypassMotionGate: true }))", html)
+        # Ensure awaiting_asset placeholder slots are excluded from unrendered cue counts
+        self.assertIn("c.status !== 'awaiting_asset'", html)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
