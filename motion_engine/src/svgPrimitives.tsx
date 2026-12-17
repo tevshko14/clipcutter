@@ -16,12 +16,9 @@ export function formatMoney(value: number, currency?: unknown): string {
   return `${cur} ${num}`;
 }
 
-export function computeExitOpacity(frame: number, durationInFrames: number, fadeFrames = 10): number {
-  const start = Math.max(8, durationInFrames - fadeFrames);
-  return interpolate(frame, [start, durationInFrames], [1, 0], {
-    extrapolateLeft: 'clamp',
-    extrapolateRight: 'clamp',
-  });
+export function computeExitOpacity(_frame: number, _durationInFrames: number, _fadeFrames = 10): number {
+  // Hold final frame at 100% opacity so clips never dissolve away when extended/dragged in DaVinci Resolve.
+  return 1;
 }
 
 export function useSvgKit() {
@@ -151,7 +148,6 @@ export function useSvgKit() {
       </defs>
       <rect width={width} height={height} fill={b.bgNavy} />
       <rect width={width} height={height} fill={'url(#' + id + 'sky)'} />
-      <path d={'M0 0H' + width} stroke={gold} strokeWidth={18} opacity=".92" />
     </g>
   );
 

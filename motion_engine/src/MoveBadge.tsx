@@ -15,10 +15,8 @@ export const MoveBadge:React.FC<{props:Record<string,any>}>=({props:p})=>{
   const accent=flat?b.textMuted:b.isPaper?(up?'#007456':'#ab283f'):(up?b.bullish:'#ff797d');
   const side=String(p.overlaySide||'right').toLowerCase()==='left'?-1:1;
   const open=f(.005,.16), reveal=f(.09,.245), settle=f(.185,.34);
-  const exitProgress = interpolate(frame, [Math.max(12, durationInFrames - 11), durationInFrames], [0, 1], {
-    easing: Easing.in(Easing.cubic), extrapolateLeft: 'clamp', extrapolateRight: 'clamp',
-  });
-  const vis = open * (1 - exitProgress);
+  const exitProgress = 0;
+  const vis = open;
   const pad = Math.max(0, Math.min(72, Number(b.safeAreaPadding || 0)));
   const kicker=String(p.pill || 'PRICE MOVE').toUpperCase();
   const title=String(p.leftLabel||'');

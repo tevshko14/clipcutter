@@ -2535,7 +2535,21 @@ def export_fcpxml(
         # Keep exact sequence duration matching the built spine
         sequence.set("duration", _fcpx_time(max(1, tl_cursor), fps_num, fps_den))
 
-        # Map remaining visual aids onto V3 (or V2 if single-track) in post-cut coordinates.
+        # Build contiguous kept-speech runs across clip_els so visuals can align/extend cleanly
+        # to V1 jump cuts without EVER crossing into a V2 outtake <gap> or Title Card break.
+        clip_runs: list[tuple[int, int, list[tuple[int, int]]]] = []  # (run_start, run_end, [(cut_tl, clip_idx), ...])
+        clip_to_run: dict[int, int] = {}
+        for c_idx, (hc, _hel, h_tl_off) in enumerate(clip_els):
+            c_end = h_tl_off + hc["duration_frames"]
+            if not clip_runs or h_tl_off != clip_runs[-1][1]:
+                clip_runs.append((h_tl_off, c_end, [(h_tl_off, c_idx)]))
+            else:
+                rs, _re, r_cuts = clip_runs[-1]
+                r_cuts.append((h_tl_off, c_idx))
+                clip_runs[-1] = (rs, c_end, r_cuts)
+            clip_to_run[c_idx] = len(clip_runs) - 1
+
+        # Map remaining visual aids onto V2 in post-cut coordinates.
         # Match by MAXIMUM frame overlap across [vf_s, vf_e] so cues starting 1-2 frames before
         # a trimmed clip's start_frame snap cleanly into that clip instead of dropping or flashing 0.03s!
         mapped_vis = []
@@ -2578,50 +2592,106 @@ def export_fcpxml(
                 continue
 
             hc, h_el, h_tl_off = best_host
+            host_idx = clip_els.index(best_host)
+            run_idx = clip_to_run[host_idx]
+            _run_start, run_end, _r_cuts = clip_runs[run_idx]
             clamped_src = max(hc["start_frame"], min(hc["end_frame"] - 1, vf_s))
             tl_pos = h_tl_off + (clamped_src - hc["start_frame"])
-            # When V2 gaps exist, clamp visual duration strictly within its host clip so gaps never bridge!
-            max_dur = (hc["end_frame"] - clamped_src) if (v2_deferred_spans or is_prevet_mt) else max(1, tl_cursor - tl_pos)
+
+            abs_v_path = os.path.abspath(v["file_path"])
+            _aid_chk, is_vid_v, _aud_chk = img_asset_ids[abs_v_path]
+            nat_max_f: Optional[int] = None
+            if is_vid_v:
+                nat_dur_v = float(v.get("native_duration_sec") or v.get("duration_sec") or (v["end_sec"] - v["start_sec"]))
+                nat_max_f = max(1, _quantize_frame(nat_dur_v, fps_num, fps_den))
+
+            # Clamp within the current contiguous kept-speech run (never bridging into a V2 outtake <gap>)
+            max_dur = max(1, run_end - tl_pos)
+            if nat_max_f is not None:
+                max_dur = min(max_dur, nat_max_f)
+            init_dur_f = max(1, min(dur_f, max_dur))
             mapped_vis.append({
                 "v": v, "hc": hc, "h_el": h_el,
-                "host_idx": clip_els.index(best_host),
+                "host_idx": host_idx,
+                "run_idx": run_idx,
                 "tl_pos": tl_pos,
-                "dur_f": max(1, min(dur_f, max_dur)),
+                "dur_f": init_dur_f,
+                "orig_dur_f": init_dur_f,
+                "nat_max_f": nat_max_f,
                 "child_off_f": clamped_src,
                 "is_pip": _is_pip_cutout_visual(v),
             })
 
-        # Smart V2 Cut-Bridge Snapping: if a non-PiP full-screen graphic starts within 0..1.0s AFTER a
-        # contiguous V1 jump cut, automatically pull its start 0.35s earlier so it bridges over the cut invisibly!
+        # Smart V1 Cut-Boundary Snapping (2.0s window for BOTH Start & End):
+        # Pass 1 (Start Snap): If a non-PiP graphic starts within 0..2.0s AFTER a V1 cut inside the same
+        # contiguous speech run (never snapping back to 00:00), pull its start flush onto the cut so it
+        # masks the jump cut automatically instead of popping in a second or two late.
         mapped_vis.sort(key=lambda x: x["tl_pos"])
-        bridge_lead_f = int(round(0.35 * fps))
-        bridge_window_f = int(round(1.0 * fps))
+        cut_snap_window_f = int(round(2.0 * fps))
         for idx_m, item in enumerate(mapped_vis):
             if item.get("is_pip"):
                 continue
-            hi = int(item.get("host_idx", -1))
-            if hi <= 0 or hi >= len(clip_els):
+            run_idx = int(item.get("run_idx", -1))
+            if run_idx < 0 or run_idx >= len(clip_runs):
                 continue
-            hc, _h_el, h_tl_off = clip_els[hi]
-            prev_c, prev_el, prev_tl_off = clip_els[hi - 1]
-            # Only bridge contiguous V1 cuts (never bridge over a V2 outtake <gap> or Title Card break!)
-            if prev_tl_off + prev_c["duration_frames"] != h_tl_off:
+            _rs, run_end, r_cuts = clip_runs[run_idx]
+            cur_pos = item["tl_pos"]
+            # Find nearest preceding V1 cut (cut_tl > 0) within 2.0s before cur_pos
+            prev_cuts = [(cut_tl, c_idx) for cut_tl, c_idx in r_cuts if cut_tl > 0 and 0 < (cur_pos - cut_tl) <= cut_snap_window_f]
+            if not prev_cuts:
                 continue
-            after_cut_f = item["tl_pos"] - h_tl_off
-            if 0 <= after_cut_f <= bridge_window_f and prev_c["duration_frames"] >= bridge_lead_f + 4:
-                new_tl_pos = h_tl_off - bridge_lead_f
-                # Ensure pulling earlier doesn't collide with the previous visual
-                if idx_m > 0:
-                    prev_vis_end = mapped_vis[idx_m - 1]["tl_pos"] + mapped_vis[idx_m - 1]["dur_f"]
-                    if new_tl_pos < prev_vis_end + 2:
-                        continue
-                shift_f = item["tl_pos"] - new_tl_pos
-                item["h_el"] = prev_el
-                item["hc"] = prev_c
-                item["host_idx"] = hi - 1
-                item["child_off_f"] = prev_c["end_frame"] - bridge_lead_f
-                item["tl_pos"] = new_tl_pos
-                item["dur_f"] = item["dur_f"] + shift_f
+            snap_cut_tl, snap_c_idx = max(prev_cuts, key=lambda x: x[0])
+            # Never collide with the previous visual
+            if idx_m > 0:
+                prev_vis_end = mapped_vis[idx_m - 1]["tl_pos"] + mapped_vis[idx_m - 1]["dur_f"]
+                if snap_cut_tl < prev_vis_end + 2:
+                    continue
+            shift_f = cur_pos - snap_cut_tl
+            new_dur_f = item["dur_f"] + shift_f
+            max_allowed = run_end - snap_cut_tl
+            if item["nat_max_f"] is not None:
+                max_allowed = min(max_allowed, item["nat_max_f"])
+            new_dur_f = max(1, min(new_dur_f, max_allowed))
+            snap_c, snap_el, _snap_off = clip_els[snap_c_idx]
+            item["hc"] = snap_c
+            item["h_el"] = snap_el
+            item["host_idx"] = snap_c_idx
+            item["child_off_f"] = snap_c["start_frame"]
+            item["tl_pos"] = snap_cut_tl
+            item["dur_f"] = new_dur_f
+
+        # Pass 2 (End Snap): If a non-PiP graphic ends within 2.0s of a V1 cut inside the same contiguous run,
+        # prefer extending cleanly forward to that cut (using the frozen tail handle) so it exits right on the cut;
+        # otherwise trim slightly earlier onto a cut right before its end if it keeps >= 3.0s & >= 70% of duration.
+        mapped_vis.sort(key=lambda x: x["tl_pos"])
+        min_trim_dur_f = int(round(3.0 * fps))
+        for idx_m, item in enumerate(mapped_vis):
+            if item.get("is_pip"):
+                continue
+            run_idx = int(item.get("run_idx", -1))
+            if run_idx < 0 or run_idx >= len(clip_runs):
+                continue
+            _rs, run_end, r_cuts = clip_runs[run_idx]
+            cur_pos = item["tl_pos"]
+            cur_end = cur_pos + item["dur_f"]
+            next_limit = (mapped_vis[idx_m + 1]["tl_pos"] - 2) if idx_m + 1 < len(mapped_vis) else run_end
+            hard_max_end = min(run_end, next_limit)
+            if item["nat_max_f"] is not None:
+                hard_max_end = min(hard_max_end, cur_pos + item["nat_max_f"])
+
+            end_boundaries = [cut_tl for cut_tl, _ in r_cuts if cut_tl > cur_pos] + [run_end]
+            # 2a. Prefer extending end forward onto a V1 cut within 0..2.0s after cur_end
+            fwd_cuts = [b for b in end_boundaries if 0 < (b - cur_end) <= cut_snap_window_f and b <= hard_max_end]
+            if fwd_cuts:
+                snap_end = min(fwd_cuts)
+                item["dur_f"] = max(1, snap_end - cur_pos)
+                continue
+            # 2b. Otherwise, trim end slightly back onto a V1 cut within 0..2.0s before cur_end (safely)
+            min_keep_f = max(min_trim_dur_f, int(round(0.70 * item["orig_dur_f"])))
+            bwd_cuts = [b for b in end_boundaries if 0 < (cur_end - b) <= cut_snap_window_f and (b - cur_pos) >= min_keep_f]
+            if bwd_cuts:
+                snap_end = max(bwd_cuts)
+                item["dur_f"] = max(1, snap_end - cur_pos)
 
         # Prevent consecutive visuals from overlapping
         mapped_vis.sort(key=lambda x: x["tl_pos"])

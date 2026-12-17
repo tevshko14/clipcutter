@@ -7,7 +7,7 @@ type Observation = {period:string; a:number; b:number};
 export const IndexedComparison: React.FC<{props:Record<string,any>}> = ({props:p}) => {
   const frame = useCurrentFrame();
   const {durationInFrames} = useVideoConfig();
-  const exitOp = interpolate(frame, [Math.max(12, durationInFrames - 10), durationInFrames], [1, 0], { extrapolateLeft: 'clamp', extrapolateRight: 'clamp' });
+  const exitOp = 1;
   const rows:Observation[] = Array.isArray(p.observations)?p.observations:[];
   const valid = rows.length>=2 && rows.length<=24 && rows.every(r=>r && r.period && Number.isFinite(r.a)
     && Number.isFinite(r.b) && r.a>0 && r.b>0) && new Set(rows.map(r=>r.period)).size===rows.length;

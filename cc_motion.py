@@ -2273,7 +2273,7 @@ def _cue_hash(cue: dict, motion_style: Optional[dict] = None) -> str:
         "props": props,
         "img_sig": img_sig,
         "sfx_v": 3,
-        "handle_v": 2,
+        "handle_v": 3,
     }
     if isinstance(motion_style, dict) and not is_default_motion_style(motion_style):
         payload_obj["style_sig"] = motion_style_signature(motion_style)

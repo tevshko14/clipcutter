@@ -228,18 +228,6 @@ const ClassicShortHookBannerTemplate: React.FC<{ props: Record<string, any> }> =
           position: 'relative',
         }}
       >
-        {/* Top brushed gold highlight bar */}
-        <div
-          style={{
-            position: 'absolute',
-            left: 0,
-            right: 0,
-            top: 0,
-            height: 4,
-            background: `linear-gradient(90deg, ${BRAND.goldBright}, ${accent}, transparent)`,
-          }}
-        />
-
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
             {ticker ? (

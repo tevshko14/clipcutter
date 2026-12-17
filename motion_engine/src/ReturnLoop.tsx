@@ -19,7 +19,7 @@ export const ReturnLoop:React.FC<{props:Record<string,any>}>=({props:p})=>{
   const group:Node[]=Array.isArray(p.nodes)?p.nodes.filter((v:unknown)=>v&&typeof v==='object').slice(0,4):[];
   const n=group.length, sweep=360/Math.max(2,n);
   const colors=b.isPaper?['#975920','#007363','#254b9c','#904965']:[b.goldBright,b.bullish,b.goldMid,b.bearish];
-  const exitOp = interpolate(frame, [Math.max(12, durationInFrames - 12), durationInFrames], [1, 0], { extrapolateLeft: 'clamp', extrapolateRight: 'clamp' });
+  const exitOp = 1;
   const ink=b.text, dim=b.textMuted;
   const title=String(p.title||'How the cycle works'), note=String(p.cycleNote||'');
   const kicker=String(p.kicker||'BUSINESS CYCLE').toUpperCase().trim().split(/\s+/);

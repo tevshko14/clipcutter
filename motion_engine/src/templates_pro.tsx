@@ -1240,11 +1240,7 @@ export const TextBehindHeadHookTemplate: React.FC<{ props: Record<string, any> }
 
   const fontSize = Math.max(156, Math.min(310, Math.round(2500 / Math.max(5.5, rawText.length))));
   const pop = spring({ frame, fps, config: { damping: 14, stiffness: 185, mass: 0.78 } });
-  const exitStart = Math.max(12, durationInFrames - 12);
-  const exitOp = interpolate(frame, [exitStart, durationInFrames], [1, 0], {
-    extrapolateLeft: 'clamp',
-    extrapolateRight: 'clamp',
-  });
+  const exitOp = 1;
   const driftScale = interpolate(frame, [0, Math.max(1, durationInFrames)], [0.98, 1.03], {
     extrapolateLeft: 'clamp',
     extrapolateRight: 'clamp',

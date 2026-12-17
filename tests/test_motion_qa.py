@@ -2121,7 +2121,7 @@ class TestTitleLabArena(unittest.TestCase):
             self.assertIn("classic", vids, f"Missing classic fallback on {tid}")
         self.assertIn("indexed", [v["id"] for v in by_id["price_vs_fundamentals"]["variants"]])
 
-        # Shared svgPrimitives + all 28 new/revised components carry viewBox and broadcast exit fade
+        # Shared svgPrimitives + all 28 new/revised components carry viewBox and hold final frame cleanly (no exit dissolve)
         src = Path(__file__).resolve().parent.parent / "motion_engine" / "src"
         self.assertTrue((src / "svgPrimitives.tsx").is_file())
         self.assertTrue((src / "priceInput.tsx").is_file())
@@ -2132,12 +2132,131 @@ class TestTitleLabArena(unittest.TestCase):
         ):
             txt = (src / fname).read_text(encoding="utf-8")
             self.assertIn("viewBox", txt, f"{fname} missing viewBox")
-            self.assertTrue("exitOp" in txt or "exitProgress" in txt, f"{fname} missing exit fade")
         # ExactCounter portrait center fixed from 529/531 -> 540
         ec_txt = (src / "ExactCounter.tsx").read_text(encoding="utf-8")
         self.assertIn("translate(540 494)", ec_txt)
         # F23 MeasuredType rejected (superseded by G05 directly in ShortTextBehindHeadTemplate)
         self.assertFalse((src / "MeasuredType.tsx").exists())
+
+    def test_no_top_yellow_strip_no_exit_fade_and_v1_cut_snapping(self):
+        """Verify: (1) top yellow strips removed from all slides, (2) no exit dissolve so dragged tails hold crisp, (3) V1 cut-boundary snapping within 2.0s."""
+        import cc_roughcut as rc
+
+        src = Path(__file__).resolve().parent.parent / "motion_engine" / "src"
+        # 1. Zero top yellow/gold strips across svgPrimitives, PairedChange, short_templates, theme
+        svg_prim = (src / "svgPrimitives.tsx").read_text(encoding="utf-8")
+        self.assertNotIn("M0 0H", svg_prim, "Top gold strip must be removed from svgPrimitives backdrop")
+        paired = (src / "PairedChange.tsx").read_text(encoding="utf-8")
+        self.assertNotIn("M0 0H1920V14H0Z", paired, "Top gold strip must be removed from PairedChange")
+        shorts_tsx = (src / "short_templates.tsx").read_text(encoding="utf-8")
+        self.assertNotIn("Top brushed gold highlight bar", shorts_tsx)
+        theme_tsx = (src / "theme.tsx").read_text(encoding="utf-8")
+        self.assertNotIn('<rect x="56" y="30" width="90" height="5" fill={theme.gold} />', theme_tsx)
+
+        # 2. Hold final frame at full opacity (no exit dissolve/slide-out) so dragged tails in Resolve stay crisp
+        self.assertIn("return 1;", svg_prim)
+        self.assertNotIn("interpolate(frame, [start, durationInFrames], [1, 0]", svg_prim)
+        for fname in ("PairedChange.tsx", "RewindDial.tsx", "MarkedEdition.tsx", "ReturnLoop.tsx", "IndexedComparison.tsx", "templates_pro.tsx"):
+            txt = (src / fname).read_text(encoding="utf-8")
+            self.assertIn("const exitOp = 1;", txt, f"{fname} must hold final frame at exitOp = 1")
+            self.assertNotIn("durationInFrames - 12), durationInFrames], [1, 0]", txt)
+            self.assertNotIn("durationInFrames - 10), durationInFrames], [1, 0]", txt)
+        mb_txt = (src / "MoveBadge.tsx").read_text(encoding="utf-8")
+        self.assertIn("const exitProgress = 0;", mb_txt)
+
+        # 3. Resolve FCPXML V1 Cut-Boundary Snapping within 2.0s (Start & End)
+        with tempfile.TemporaryDirectory() as td:
+            td_p = Path(td)
+            src_vid = td_p / "src.mp4"
+            g_start = td_p / "g_start.mov"
+            g_end_ext = td_p / "g_end_ext.mov"
+            g_end_trim = td_p / "g_end_trim.mov"
+            g_intro = td_p / "g_intro.mov"
+            for p in (src_vid, g_start, g_end_ext, g_end_trim, g_intro):
+                p.write_bytes(b"fake")
+
+            vinfo = {
+                "fps": 30.0, "fps_num": 30, "fps_den": 1, "width": 1920, "height": 1080,
+                "duration": 120.0, "has_audio": True, "audio_rate": 48000, "audio_channels": 2,
+            }
+            # 4 contiguous V1 clips:
+            # Clip 0: tl 0..10s   (src 0..300)
+            # Clip 1: tl 10..22s  (src 360..720)   <- V1 cut at tl=10s (300f)
+            # Clip 2: tl 22..36s  (src 780..1200)  <- V1 cut at tl=22s (660f)
+            # Clip 3: tl 36..52s  (src 1260..1740) <- V1 cut at tl=36s (1080f)
+            tl = {
+                "fps": 30.0, "fps_num": 30, "fps_den": 1, "total_frames": 1560,
+                "kept_duration": 52.0, "raw_duration": 120.0, "cut_pct": 56.7, "clip_count": 4,
+                "clips": [
+                    {"index": 0, "start": 0.0, "end": 10.0, "raw_start": 0.0, "raw_end": 10.0,
+                     "start_frame": 0, "end_frame": 300, "duration_frames": 300, "label": "C0"},
+                    {"index": 1, "start": 12.0, "end": 24.0, "raw_start": 12.0, "raw_end": 24.0,
+                     "start_frame": 360, "end_frame": 720, "duration_frames": 360, "label": "C1"},
+                    {"index": 2, "start": 26.0, "end": 40.0, "raw_start": 26.0, "raw_end": 40.0,
+                     "start_frame": 780, "end_frame": 1200, "duration_frames": 420, "label": "C2"},
+                    {"index": 3, "start": 42.0, "end": 58.0, "raw_start": 42.0, "raw_end": 58.0,
+                     "start_frame": 1260, "end_frame": 1740, "duration_frames": 480, "label": "C3"},
+                ],
+            }
+            visuals = [
+                # g_intro: starts at src 1.2s (tl 1.2s) -> must NOT snap back to 00:00!
+                {
+                    "id": "v0", "kind": "motion_graphic", "media_type": "video",
+                    "file_path": str(g_intro), "filename": "g_intro.mov", "width": 1920, "height": 1080,
+                    "enabled": True, "start_sec": 1.2, "end_sec": 5.2, "duration_sec": 4.0,
+                    "native_duration_sec": 14.0, "fps_num": 30, "fps_den": 1, "has_audio": False,
+                },
+                # g_start: starts at src 13.5s (tl 11.5s, 1.5s AFTER V1 cut at 10.0s!) -> should snap start to tl 10.0s!
+                # Ends at tl 16.5s (far from 22s cut) -> dur becomes 6.5s.
+                {
+                    "id": "v1", "kind": "motion_graphic", "media_type": "video",
+                    "file_path": str(g_start), "filename": "g_start.mov", "width": 1920, "height": 1080,
+                    "enabled": True, "start_sec": 13.5, "end_sec": 18.5, "duration_sec": 5.0,
+                    "native_duration_sec": 15.0, "fps_num": 30, "fps_den": 1, "has_audio": False,
+                },
+                # g_end_ext: starts at src 19.0s (tl 17.0s, far from 10s cut), ends at tl 20.6s (1.4s BEFORE V1 cut at 22.0s)
+                # -> should extend end forward onto the 22.0s cut (dur = 5.0s)!
+                {
+                    "id": "v2", "kind": "motion_graphic", "media_type": "video",
+                    "file_path": str(g_end_ext), "filename": "g_end_ext.mov", "width": 1920, "height": 1080,
+                    "enabled": True, "start_sec": 19.0, "end_sec": 22.6, "duration_sec": 3.6,
+                    "native_duration_sec": 13.6, "fps_num": 30, "fps_den": 1, "has_audio": False,
+                },
+                # g_end_trim: starts at src 34.0s (tl 30.0s), dur 7.0s -> raw end tl 37.0s (1.0s AFTER V1 cut at 36.0s)
+                # -> should trim end back cleanly onto the 36.0s cut (dur = 6.0s >= 70% of 7.0s)!
+                {
+                    "id": "v3", "kind": "motion_graphic", "media_type": "video",
+                    "file_path": str(g_end_trim), "filename": "g_end_trim.mov", "width": 1920, "height": 1080,
+                    "enabled": True, "start_sec": 34.0, "end_sec": 41.0, "duration_sec": 7.0,
+                    "native_duration_sec": 17.0, "fps_num": 30, "fps_den": 1, "has_audio": False,
+                },
+            ]
+            out_xml = td_p / "cut_snap.fcpxml"
+            rc.export_fcpxml(str(src_vid), vinfo, tl, str(out_xml), mode="prevet_multitrack", units=[], visuals=visuals, prevet_data={})
+
+            root = ET.parse(out_xml).getroot()
+            by_name = {}
+            for parent_clip in root.findall(".//spine/asset-clip"):
+                p_tl = _fcpx_dur_sec(parent_clip.attrib["offset"])
+                p_src = _fcpx_dur_sec(parent_clip.attrib["start"])
+                for child in parent_clip.findall("asset-clip"):
+                    if child.attrib.get("lane") == "1" and child.attrib.get("ref") != "r2v":
+                        c_off = _fcpx_dur_sec(child.attrib["offset"])
+                        c_dur = _fcpx_dur_sec(child.attrib["duration"])
+                        tl_s = p_tl + (c_off - p_src)
+                        by_name[child.attrib["name"]] = (round(tl_s, 3), round(tl_s + c_dur, 3), round(c_dur, 3))
+
+            # g_intro must stay at 1.2s (not snapped to 00:00)
+            self.assertAlmostEqual(by_name["g_intro"][0], 1.2, places=2, msg=f"g_intro wrongly snapped to 0: {by_name}")
+            # g_start must snap start from 11.5s -> 10.0s (exact V1 cut!) and preserve end at 16.5s
+            self.assertAlmostEqual(by_name["g_start"][0], 10.0, places=2, msg=f"g_start did not snap onto 10s cut: {by_name}")
+            self.assertAlmostEqual(by_name["g_start"][1], 16.5, places=2, msg=f"g_start end drifted: {by_name}")
+            # g_end_ext must extend end from 20.6s -> 22.0s (exact V1 cut!)
+            self.assertAlmostEqual(by_name["g_end_ext"][0], 17.0, places=2, msg=f"g_end_ext start drifted: {by_name}")
+            self.assertAlmostEqual(by_name["g_end_ext"][1], 22.0, places=2, msg=f"g_end_ext did not snap end to 22s cut: {by_name}")
+            # g_end_trim must trim end from 37.0s -> 36.0s (exact V1 cut!)
+            self.assertAlmostEqual(by_name["g_end_trim"][0], 30.0, places=2, msg=f"g_end_trim start drifted: {by_name}")
+            self.assertAlmostEqual(by_name["g_end_trim"][1], 36.0, places=2, msg=f"g_end_trim did not snap end to 36s cut: {by_name}")
 
     def test_unrendered_motion_gate_and_override_modal(self):
         """Verify Step 3 -> Step 4 and Resolve exports block with an explicit override modal when enabled motion cues are unrendered."""

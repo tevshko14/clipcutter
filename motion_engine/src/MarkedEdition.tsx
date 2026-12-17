@@ -30,7 +30,7 @@ export const MarkedEdition:React.FC<{props:Record<string,any>}>=({props:p})=>{
     const handle = delayRender('MarkedEdition-fonts');
     document.fonts.ready.then(() => { setFontsReady(true); continueRender(handle); }).catch(() => { setFontsReady(true); continueRender(handle); });
   }, [fontsReady]);
-  const exitOp = interpolate(frame, [Math.max(12, durationInFrames - 12), durationInFrames], [1, 0], { extrapolateLeft: 'clamp', extrapolateRight: 'clamp' });
+  const exitOp = 1;
   const time=frame/Math.min(6*fps,durationInFrames);
   const f=(x:number,y:number)=>interpolate(time,[x,y],[0,1],{extrapolateLeft:'clamp',extrapolateRight:'clamp',easing:Easing.inOut(Easing.cubic)});
   const tidy=(x:unknown)=>String(x??'').replace(/\s+/g,' ').trim();

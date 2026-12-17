@@ -35,11 +35,10 @@ export const PairedChange:React.FC<{props:Record<string,any>}>=({props:p})=>{
   const origin=hasNegative?(hasPositive?875:1405):345;
   const length=hasNegative&&hasPositive?530:1060;
   const head=f(0,.13), reveal=f(.115,.34);
-  const exitOp = interpolate(frame, [Math.max(12, durationInFrames - 12), durationInFrames], [1, 0], { extrapolateLeft: 'clamp', extrapolateRight: 'clamp' });
+  const exitOp = 1;
   const hasAttemptedObs = Array.isArray(p.observations) ? p.observations.length > 0 : p.observations != null;
   return <svg viewBox="0 0 1920 1080" width="1920" height="1080" style={{display:'block',fontFamily:b.fontSans,opacity:exitOp}}>
     <rect width="1920" height="1080" fill={b.bgNavy}/>
-    <path d="M0 0H1920V14H0Z" fill={gold}/>
     <g transform={`translate(0 ${(1-head)*40})`} opacity={head}>
       <rect x="108" y="82" width="56" height="10" fill={b.bullish}/>
       <rect x="108" y="103" width="38" height="10" fill={gold}/>

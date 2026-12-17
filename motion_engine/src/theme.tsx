@@ -467,7 +467,6 @@ export const StageBackdrop: React.FC<{
         >
           <line x1="56" y1="30" x2="1864" y2="30" stroke={theme.text} strokeWidth="1.5" />
           <line x1="56" y1="1050" x2="1864" y2="1050" stroke={theme.text} strokeWidth="1.5" />
-          <rect x="56" y="30" width="90" height="5" fill={theme.gold} />
         </svg>
 
         {showRibbon && (
