@@ -80,24 +80,24 @@ const BEAT_TEMPLATES = [
 
 const SHORT_BEAT_VARIANTS = {
   short_stock_trace: [
-    { id: '', label: 'Classic Trace' },
-    { id: 'portrait-trace', label: 'Portrait Trace (F18)' },
+    { id: '', label: 'Portrait Trace (Default)' },
+    { id: 'classic', label: 'Classic Trace' },
   ],
   short_stat_punch: [
-    { id: '', label: 'Classic Stat Punch' },
-    { id: 'portrait-stat', label: 'Portrait Stat (F19)' },
+    { id: '', label: 'Portrait Stat (Default)' },
+    { id: 'classic', label: 'Classic Stat Punch' },
   ],
   short_quote_card: [
-    { id: '', label: 'Classic Quote' },
-    { id: 'spoken-quote', label: 'Spoken Quote (F21)' },
+    { id: '', label: 'Spoken Quote (Default)' },
+    { id: 'classic', label: 'Classic Quote' },
   ],
   short_slider_reveal: [
-    { id: '', label: 'Classic Slider' },
-    { id: 'result-split', label: 'Result Split (F24)' },
+    { id: '', label: 'Result Split (Default)' },
+    { id: 'classic', label: 'Classic Slider' },
   ],
   short_metric_counter: [
-    { id: '', label: 'Classic Odometer' },
-    { id: 'exact-counter', label: 'Exact Counter (F25)' },
+    { id: '', label: 'Exact Counter (Default)' },
+    { id: 'classic', label: 'Classic Odometer' },
   ],
 }
 

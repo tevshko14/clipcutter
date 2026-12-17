@@ -66,6 +66,7 @@ TEMPLATE_REGISTRY: list[dict] = [
             "ticker": "NBIS",
             "companyName": "Nebius Group N.V.",
             "exchange": "NASDAQ",
+            "currency": "USD",
             "timeframe": "1Y",
             "pricePoints": [21.4, 24.8, 23.1, 29.5, 34.2, 31.0, 38.6, 44.5, 41.2, 48.9, 55.4, 52.1, 61.8, 68.4],
             "dateLabels": ["Q1 '25", "Mid '25", "Latest"],
@@ -204,6 +205,7 @@ TEMPLATE_REGISTRY: list[dict] = [
         "sample_props": {
             "ticker": "NBIS",
             "companyName": "Nebius Group",
+            "currency": "USD",
             "headline": "Same Price, Vastly Larger Backlog",
             "priceBadge": "$68 / sh",
             "pinLabel": "Breakout Zone",
@@ -850,6 +852,7 @@ TEMPLATE_REGISTRY: list[dict] = [
         "sample_props": {
             "ticker": "MU",
             "companyName": "Micron Technology",
+            "currency": "USD",
             "timeframe": "1Y",
             "headline": "HBM4 Supercycle Repricing",
             "badge": "1Y LIVE CHART",
@@ -1001,92 +1004,91 @@ TEMPLATE_REGISTRY: list[dict] = [
 ]
 
 TEMPLATE_VARIANTS: dict[str, list[dict[str, str]]] = {
-    # Motion-Five approved redesigns (R01, R02, R05 promoted to default with classic escape hatch; R03/A03 & R04 selectable)
+    # All upgraded motion graphics default to the new design (`""`), with `classic` preserved as optional fallback.
     "time_rewind": [
-        {"id": "", "label": "Rewind Dial (Default · R01)"},
+        {"id": "", "label": "Rewind Dial (Default)"},
         {"id": "classic", "label": "Classic Ticket"},
     ],
     "news_callout": [
-        {"id": "", "label": "Marked Edition (Default · R02)"},
+        {"id": "", "label": "Marked Edition (Default)"},
         {"id": "classic", "label": "Classic Browser Card"},
     ],
     "drawdown_overlay": [
-        {"id": "", "label": "Move Badge Overlay (Default · R05)"},
+        {"id": "", "label": "Move Badge Overlay (Default)"},
         {"id": "classic", "label": "Classic Mini-Chart"},
     ],
     "price_vs_fundamentals": [
-        {"id": "", "label": "Classic Divergence"},
-        {"id": "paired-change", "label": "Paired Change / Thesis (R03)"},
+        {"id": "", "label": "Paired Change / Thesis (Default)"},
         {"id": "indexed", "label": "Indexed Two-Series (A03)"},
+        {"id": "classic", "label": "Classic Divergence"},
     ],
     "ecosystem_flywheel": [
-        {"id": "", "label": "Linear Supply-Chain Cards"},
-        {"id": "return-loop", "label": "Return Loop Flywheel (R04)"},
+        {"id": "", "label": "Return Loop Flywheel (Default)"},
+        {"id": "classic", "label": "Classic Linear Cards"},
     ],
-    # Motion-25 landscape refinements (all opt-in via props.variant, sharing svgPrimitives.tsx)
     "stock_price_trace": [
-        {"id": "", "label": "Classic Price Trace"},
-        {"id": "observed-trace", "label": "Observed Trace (F01)"},
+        {"id": "", "label": "Observed Trace (Default)"},
+        {"id": "classic", "label": "Classic Price Trace"},
     ],
     "timeline_milestones": [
-        {"id": "", "label": "Classic Timeline"},
-        {"id": "moving-milestone", "label": "Moving Milestone (F02)"},
+        {"id": "", "label": "Moving Milestone (Default)"},
+        {"id": "classic", "label": "Classic Timeline"},
     ],
     "verdict_gauge": [
-        {"id": "", "label": "Classic Gauge"},
-        {"id": "conviction-bands", "label": "Conviction Bands (F03)"},
+        {"id": "", "label": "Conviction Bands (Default)"},
+        {"id": "classic", "label": "Classic Gauge"},
     ],
     "catalyst_chart": [
-        {"id": "", "label": "Classic Catalyst Chart"},
-        {"id": "event-pins", "label": "Dated Event Pins (F04)"},
+        {"id": "", "label": "Dated Event Pins (Default)"},
+        {"id": "classic", "label": "Classic Catalyst Chart"},
     ],
     "stat_hero": [
-        {"id": "", "label": "Classic Stat Hero"},
-        {"id": "filing-counter", "label": "Filing Counter (F05)"},
+        {"id": "", "label": "Filing Counter (Default)"},
+        {"id": "classic", "label": "Classic Stat Hero"},
     ],
     "agenda_roadmap": [
-        {"id": "", "label": "Classic Roadmap"},
-        {"id": "chapter-index", "label": "Chapter Index (F06)"},
+        {"id": "", "label": "Chapter Index (Default)"},
+        {"id": "classic", "label": "Classic Roadmap"},
     ],
     "metric_compare": [
-        {"id": "", "label": "Classic Metric Compare"},
-        {"id": "aligned-change", "label": "Aligned Change (F07)"},
+        {"id": "", "label": "Aligned Change (Default)"},
+        {"id": "classic", "label": "Classic Metric Compare"},
     ],
     "bull_bear_matrix": [
-        {"id": "", "label": "Classic Bull vs. Bear"},
-        {"id": "paired-theses", "label": "Paired Theses (F08)"},
+        {"id": "", "label": "Paired Theses (Default)"},
+        {"id": "classic", "label": "Classic Bull vs. Bear"},
     ],
     "valuation_ladder": [
-        {"id": "", "label": "Classic Peer Table"},
-        {"id": "column-focus", "label": "Column Focus (F09)"},
+        {"id": "", "label": "Column Focus (Default)"},
+        {"id": "classic", "label": "Classic Peer Table"},
     ],
     "scenario_projector": [
-        {"id": "", "label": "Classic Scenarios"},
-        {"id": "equal-cases", "label": "Equal Cases (F10)"},
+        {"id": "", "label": "Equal Cases (Default)"},
+        {"id": "classic", "label": "Classic Scenarios"},
     ],
     "exec_quote_card": [
-        {"id": "", "label": "Classic Quote Card"},
-        {"id": "speaker-first", "label": "Speaker First (F11)"},
+        {"id": "", "label": "Speaker First (Default)"},
+        {"id": "classic", "label": "Classic Quote Card"},
     ],
     "checklist_overlay": [
-        {"id": "", "label": "Classic Checklist"},
-        {"id": "active-check", "label": "Active Check (F12)"},
+        {"id": "", "label": "Active Check (Default)"},
+        {"id": "classic", "label": "Classic Checklist"},
     ],
     "ticker_bug_overlay": [
-        {"id": "", "label": "Classic Ticker Bug"},
-        {"id": "period-bug", "label": "Period Bug (F13)"},
+        {"id": "", "label": "Period Bug (Default)"},
+        {"id": "classic", "label": "Classic Ticker Bug"},
     ],
     "pip_chart_frame": [
-        {"id": "", "label": "Classic PiP Chart"},
-        {"id": "dated-pip", "label": "Dated PiP (F14)"},
+        {"id": "", "label": "Dated PiP (Default)"},
+        {"id": "classic", "label": "Classic PiP Chart"},
     ],
     "pip_versus_frame": [
-        {"id": "", "label": "Classic PiP Versus"},
-        {"id": "paired-pip", "label": "Paired PiP (F15)"},
+        {"id": "", "label": "Paired PiP (Default)"},
+        {"id": "classic", "label": "Classic PiP Versus"},
     ],
     "geo_map_story": [
-        {"id": "", "label": "Classic Route Map"},
-        {"id": "map-key", "label": "Numbered Map Key (F16)"},
+        {"id": "", "label": "Numbered Map Key (Default)"},
+        {"id": "classic", "label": "Classic Route Map"},
     ],
 }
 

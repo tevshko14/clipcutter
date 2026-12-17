@@ -2107,23 +2107,19 @@ class TestTitleLabArena(unittest.TestCase):
         valid_cats = {"core", "editorial", "pro", "overlay"}
         self.assertEqual(sum(1 for t in catalog if t["category"] in valid_cats), 34)
 
-        # Motion-five R01-R05 + A03 + 16 landscape motion-25 variants registered cleanly in catalog
+        # All 21 upgraded landscape templates default to the new design ("") with "classic" fallback (plus "indexed" on price_vs_fundamentals)
         by_id = {t["id"]: t for t in catalog}
-        for tid, expected_var in [
-            ("time_rewind", "classic"),
-            ("news_callout", "classic"),
-            ("drawdown_overlay", "classic"),
-            ("price_vs_fundamentals", "paired-change"),
-            ("price_vs_fundamentals", "indexed"),
-            ("ecosystem_flywheel", "return-loop"),
-            ("stock_price_trace", "observed-trace"),
-            ("catalyst_chart", "event-pins"),
-            ("metric_compare", "aligned-change"),
-            ("checklist_overlay", "active-check"),
-            ("pip_chart_frame", "dated-pip"),
-        ]:
+        for tid in (
+            "time_rewind", "news_callout", "drawdown_overlay", "price_vs_fundamentals", "ecosystem_flywheel",
+            "stock_price_trace", "timeline_milestones", "verdict_gauge", "catalyst_chart", "stat_hero",
+            "agenda_roadmap", "metric_compare", "bull_bear_matrix", "valuation_ladder", "scenario_projector",
+            "exec_quote_card", "checklist_overlay", "ticker_bug_overlay", "pip_chart_frame", "pip_versus_frame",
+            "geo_map_story",
+        ):
             vids = [v["id"] for v in (by_id[tid].get("variants") or [])]
-            self.assertIn(expected_var, vids, f"Missing variant {expected_var!r} on {tid}")
+            self.assertIn("", vids, f"Missing default variant on {tid}")
+            self.assertIn("classic", vids, f"Missing classic fallback on {tid}")
+        self.assertIn("indexed", [v["id"] for v in by_id["price_vs_fundamentals"]["variants"]])
 
         # Shared svgPrimitives + all 28 new/revised components carry viewBox and broadcast exit fade
         src = Path(__file__).resolve().parent.parent / "motion_engine" / "src"

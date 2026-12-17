@@ -13,7 +13,7 @@ const toF = (sec: number, fps: number) => Math.round(sec * fps);
 import { PairedTheses } from './PairedTheses';
 
 export const BullBearMatrixTemplate: React.FC<{ props: Record<string, any> }> = ({ props }) => {
-  return props?.variant === 'paired-theses' ? <PairedTheses props={props} /> : <ClassicBullBearMatrixTemplate props={props} />;
+  return props?.variant === 'classic' ? <ClassicBullBearMatrixTemplate props={props} /> : <PairedTheses props={props} />;
 };
 
 const ClassicBullBearMatrixTemplate: React.FC<{ props: Record<string, any> }> = ({ props }) => {
@@ -165,7 +165,7 @@ const ClassicBullBearMatrixTemplate: React.FC<{ props: Record<string, any> }> = 
 import { ColumnFocus } from './ColumnFocus';
 
 export const ValuationLadderTemplate: React.FC<{ props: Record<string, any> }> = ({ props }) => {
-  return props?.variant === 'column-focus' ? <ColumnFocus props={props} /> : <ClassicValuationLadderTemplate props={props} />;
+  return props?.variant === 'classic' ? <ClassicValuationLadderTemplate props={props} /> : <ColumnFocus props={props} />;
 };
 
 const ClassicValuationLadderTemplate: React.FC<{ props: Record<string, any> }> = ({ props }) => {
@@ -449,7 +449,7 @@ export const WaterfallBridgeTemplate: React.FC<{ props: Record<string, any> }> =
 import { EqualCases } from './EqualCases';
 
 export const ScenarioProjectorTemplate: React.FC<{ props: Record<string, any> }> = ({ props }) => {
-  return props?.variant === 'equal-cases' ? <EqualCases props={props} /> : <ClassicScenarioProjectorTemplate props={props} />;
+  return props?.variant === 'classic' ? <ClassicScenarioProjectorTemplate props={props} /> : <EqualCases props={props} />;
 };
 
 const ClassicScenarioProjectorTemplate: React.FC<{ props: Record<string, any> }> = ({ props }) => {
@@ -561,9 +561,9 @@ const ClassicScenarioProjectorTemplate: React.FC<{ props: Record<string, any> }>
 import { ReturnLoop } from './ReturnLoop';
 
 export const EcosystemFlywheelTemplate: React.FC<{ props: Record<string, any> }> = ({ props }) =>
-  props?.variant === 'return-loop'
-    ? <ReturnLoop props={props} />
-    : <ClassicEcosystemFlywheelTemplate props={props} />;
+  props?.variant === 'classic'
+    ? <ClassicEcosystemFlywheelTemplate props={props} />
+    : <ReturnLoop props={props} />;
 
 const ClassicEcosystemFlywheelTemplate: React.FC<{ props: Record<string, any> }> = ({ props }) => {
   const BRAND = useMotionTheme();
@@ -924,7 +924,7 @@ export const PortfolioAllocationTemplate: React.FC<{ props: Record<string, any> 
 import { SpeakerFirst } from './SpeakerFirst';
 
 export const ExecQuoteCardTemplate: React.FC<{ props: Record<string, any> }> = ({ props }) => {
-  return props?.variant === 'speaker-first' ? <SpeakerFirst props={props} /> : <ClassicExecQuoteCardTemplate props={props} />;
+  return props?.variant === 'classic' ? <ClassicExecQuoteCardTemplate props={props} /> : <SpeakerFirst props={props} />;
 };
 
 const ClassicExecQuoteCardTemplate: React.FC<{ props: Record<string, any> }> = ({ props }) => {
@@ -1026,7 +1026,7 @@ const ClassicExecQuoteCardTemplate: React.FC<{ props: Record<string, any> }> = (
 import { PairedPip } from './PairedPip';
 
 export const PipVersusFrameTemplate: React.FC<{ props: Record<string, any> }> = ({ props }) => {
-  return props?.variant === 'paired-pip' ? <PairedPip props={props} /> : <ClassicPipVersusFrameTemplate props={props} />;
+  return props?.variant === 'classic' ? <ClassicPipVersusFrameTemplate props={props} /> : <PairedPip props={props} />;
 };
 
 const ClassicPipVersusFrameTemplate: React.FC<{ props: Record<string, any> }> = ({ props }) => {
@@ -1151,7 +1151,7 @@ export const RiskAlertOverlayTemplate: React.FC<{ props: Record<string, any> }> 
 import { PeriodBug } from './PeriodBug';
 
 export const TickerBugOverlayTemplate: React.FC<{ props: Record<string, any> }> = ({ props }) => {
-  return props?.variant === 'period-bug' ? <PeriodBug props={props} /> : <ClassicTickerBugOverlayTemplate props={props} />;
+  return props?.variant === 'classic' ? <ClassicTickerBugOverlayTemplate props={props} /> : <PeriodBug props={props} />;
 };
 
 const ClassicTickerBugOverlayTemplate: React.FC<{ props: Record<string, any> }> = ({ props }) => {

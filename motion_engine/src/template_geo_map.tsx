@@ -201,7 +201,7 @@ const DEFAULT_STOPS: GeoStop[] = [
 import { MapKey } from './MapKey';
 
 export const GeoMapStoryTemplate: React.FC<{ props: Record<string, any> }> = ({ props }) => {
-  return props?.variant === 'map-key' ? <MapKey props={props} land={LANDMASSES} /> : <ClassicGeoMapStoryTemplate props={props} />;
+  return props?.variant === 'classic' ? <ClassicGeoMapStoryTemplate props={props} /> : <MapKey props={props} land={LANDMASSES} />;
 };
 
 const ClassicGeoMapStoryTemplate: React.FC<{ props: Record<string, any> }> = ({ props }) => {

@@ -8,7 +8,7 @@ const toF = (sec: number, fps: number) => Math.max(0, Math.round(sec * fps));
 import { FilingCounter } from './FilingCounter';
 
 export const StatHeroTemplate: React.FC<{ props: Record<string, any> }> = ({ props }) => {
-  return props?.variant === 'filing-counter' ? <FilingCounter props={props} /> : <ClassicStatHeroTemplate props={props} />;
+  return props?.variant === 'classic' ? <ClassicStatHeroTemplate props={props} /> : <FilingCounter props={props} />;
 };
 
 const ClassicStatHeroTemplate: React.FC<{ props: Record<string, any> }> = ({ props }) => {
@@ -197,7 +197,7 @@ const ClassicStatHeroTemplate: React.FC<{ props: Record<string, any> }> = ({ pro
 import { ActiveCheck } from './ActiveCheck';
 
 export const ChecklistOverlayTemplate: React.FC<{ props: Record<string, any> }> = ({ props }) => {
-  return props?.variant === 'active-check' ? <ActiveCheck props={props} /> : <ClassicChecklistOverlayTemplate props={props} />;
+  return props?.variant === 'classic' ? <ClassicChecklistOverlayTemplate props={props} /> : <ActiveCheck props={props} />;
 };
 
 const ClassicChecklistOverlayTemplate: React.FC<{ props: Record<string, any> }> = ({ props }) => {
@@ -500,7 +500,7 @@ export const QuoteHighlightTemplate: React.FC<{ props: Record<string, any> }> = 
 import { EventPins } from './EventPins';
 
 export const CatalystChartTemplate: React.FC<{ props: Record<string, any> }> = ({ props }) => {
-  return props?.variant === 'event-pins' ? <EventPins props={props} /> : <ClassicCatalystChartTemplate props={props} />;
+  return props?.variant === 'classic' ? <ClassicCatalystChartTemplate props={props} /> : <EventPins props={props} />;
 };
 
 const ClassicCatalystChartTemplate: React.FC<{ props: Record<string, any> }> = ({ props }) => {
@@ -924,9 +924,9 @@ const ClassicDrawdownOverlayTemplate: React.FC<{ props: Record<string, any> }> =
 import { PairedChange } from './PairedChange';
 
 export const PriceVsFundamentalsTemplate: React.FC<{ props: Record<string, any> }> = ({ props }) =>
-  props?.variant === 'paired-change'
-    ? <PairedChange props={props} />
-    : <ClassicPriceVsFundamentalsTemplate props={props} />;
+  props?.variant === 'classic'
+    ? <ClassicPriceVsFundamentalsTemplate props={props} />
+    : <PairedChange props={props} />;
 
 const ClassicPriceVsFundamentalsTemplate: React.FC<{ props: Record<string, any> }> = ({ props }) => {
   const BRAND = useMotionTheme();
@@ -1025,7 +1025,7 @@ const ClassicPriceVsFundamentalsTemplate: React.FC<{ props: Record<string, any> 
 import { ChapterIndex } from './ChapterIndex';
 
 export const AgendaRoadmapTemplate: React.FC<{ props: Record<string, any> }> = ({ props }) => {
-  return props?.variant === 'chapter-index' ? <ChapterIndex props={props} /> : <ClassicAgendaRoadmapTemplate props={props} />;
+  return props?.variant === 'classic' ? <ClassicAgendaRoadmapTemplate props={props} /> : <ChapterIndex props={props} />;
 };
 
 const ClassicAgendaRoadmapTemplate: React.FC<{ props: Record<string, any> }> = ({ props }) => {
@@ -1091,7 +1091,7 @@ const ClassicAgendaRoadmapTemplate: React.FC<{ props: Record<string, any> }> = (
 import { AlignedChange } from './AlignedChange';
 
 export const MetricCompareTemplate: React.FC<{ props: Record<string, any> }> = ({ props }) => {
-  return props?.variant === 'aligned-change' ? <AlignedChange props={props} /> : <ClassicMetricCompareTemplate props={props} />;
+  return props?.variant === 'classic' ? <ClassicMetricCompareTemplate props={props} /> : <AlignedChange props={props} />;
 };
 
 const ClassicMetricCompareTemplate: React.FC<{ props: Record<string, any> }> = ({ props }) => {
@@ -1385,7 +1385,7 @@ export const MediaShowcaseTemplate: React.FC<{ props: Record<string, any> }> = (
 import { ObservedTrace } from './ObservedTrace';
 
 export const StockPriceTraceTemplate: React.FC<{ props: Record<string, any> }> = ({ props }) => {
-  return props?.variant === 'observed-trace' ? <ObservedTrace props={props} /> : <ClassicStockPriceTraceTemplate props={props} />;
+  return props?.variant === 'classic' ? <ClassicStockPriceTraceTemplate props={props} /> : <ObservedTrace props={props} />;
 };
 
 const ClassicStockPriceTraceTemplate: React.FC<{ props: Record<string, any> }> = ({ props }) => {
@@ -2609,7 +2609,7 @@ export const RevenueBarsTemplate: React.FC<{ props: Record<string, any> }> = ({ 
 import { MovingMilestone } from './MovingMilestone';
 
 export const TimelineMilestonesTemplate: React.FC<{ props: Record<string, any> }> = ({ props }) => {
-  return props?.variant === 'moving-milestone' ? <MovingMilestone props={props} /> : <ClassicTimelineMilestonesTemplate props={props} />;
+  return props?.variant === 'classic' ? <ClassicTimelineMilestonesTemplate props={props} /> : <MovingMilestone props={props} />;
 };
 
 const ClassicTimelineMilestonesTemplate: React.FC<{ props: Record<string, any> }> = ({ props }) => {
@@ -2784,7 +2784,7 @@ const ClassicTimelineMilestonesTemplate: React.FC<{ props: Record<string, any> }
 import { ConvictionBands } from './ConvictionBands';
 
 export const VerdictGaugeTemplate: React.FC<{ props: Record<string, any> }> = ({ props }) => {
-  return props?.variant === 'conviction-bands' ? <ConvictionBands props={props} /> : <ClassicVerdictGaugeTemplate props={props} />;
+  return props?.variant === 'classic' ? <ClassicVerdictGaugeTemplate props={props} /> : <ConvictionBands props={props} />;
 };
 
 const ClassicVerdictGaugeTemplate: React.FC<{ props: Record<string, any> }> = ({ props }) => {
@@ -3312,7 +3312,7 @@ export const PipStatFrameTemplate: React.FC<{ props: any }> = ({ props }) => {
 import { DatedPip } from './DatedPip';
 
 export const PipChartFrameTemplate: React.FC<{ props: any }> = ({ props }) => {
-  return props?.variant === 'dated-pip' ? <DatedPip props={props} /> : <ClassicPipChartFrameTemplate props={props} />;
+  return props?.variant === 'classic' ? <ClassicPipChartFrameTemplate props={props} /> : <DatedPip props={props} />;
 };
 
 const ClassicPipChartFrameTemplate: React.FC<{ props: any }> = ({ props }) => {

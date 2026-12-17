@@ -163,7 +163,7 @@ import { ConciseHook } from './ConciseHook';
 
 export const ShortHookBannerTemplate: React.FC<{ props: Record<string, any> }> = ({ props }) => {
   const transparent = React.useContext(ShortTransparentContext);
-  return props?.variant === 'concise-hook' ? <ConciseHook props={props} transparent={transparent} /> : <ClassicShortHookBannerTemplate props={props} />;
+  return props?.variant === 'classic' ? <ClassicShortHookBannerTemplate props={props} /> : <ConciseHook props={props} transparent={transparent} />;
 };
 
 const ClassicShortHookBannerTemplate: React.FC<{ props: Record<string, any> }> = ({ props }) => {
@@ -325,7 +325,7 @@ import { PortraitTrace } from './PortraitTrace';
 
 export const ShortStockTraceTemplate: React.FC<{ props: Record<string, any> }> = ({ props }) => {
   const transparent = React.useContext(ShortTransparentContext);
-  return props?.variant === 'portrait-trace' ? <PortraitTrace props={props} transparent={transparent} /> : <ClassicShortStockTraceTemplate props={props} />;
+  return props?.variant === 'classic' ? <ClassicShortStockTraceTemplate props={props} /> : <PortraitTrace props={props} transparent={transparent} />;
 };
 
 const ClassicShortStockTraceTemplate: React.FC<{ props: Record<string, any> }> = ({ props }) => {
@@ -866,7 +866,7 @@ import { PortraitStat } from './PortraitStat';
 
 export const ShortStatPunchTemplate: React.FC<{ props: Record<string, any> }> = ({ props }) => {
   const transparent = React.useContext(ShortTransparentContext);
-  return props?.variant === 'portrait-stat' ? <PortraitStat props={props} transparent={transparent} /> : <ClassicShortStatPunchTemplate props={props} />;
+  return props?.variant === 'classic' ? <ClassicShortStatPunchTemplate props={props} /> : <PortraitStat props={props} transparent={transparent} />;
 };
 
 const ClassicShortStatPunchTemplate: React.FC<{ props: Record<string, any> }> = ({ props }) => {
@@ -1342,7 +1342,7 @@ import { SpokenQuote } from './SpokenQuote';
 
 export const ShortQuoteCardTemplate: React.FC<{ props: Record<string, any> }> = ({ props }) => {
   const transparent = React.useContext(ShortTransparentContext);
-  return props?.variant === 'spoken-quote' ? <SpokenQuote props={props} transparent={transparent} /> : <ClassicShortQuoteCardTemplate props={props} />;
+  return props?.variant === 'classic' ? <ClassicShortQuoteCardTemplate props={props} /> : <SpokenQuote props={props} transparent={transparent} />;
 };
 
 const ClassicShortQuoteCardTemplate: React.FC<{ props: Record<string, any> }> = ({ props }) => {
@@ -1464,7 +1464,7 @@ import { ContrastStrip } from './ContrastStrip';
 
 export const ShortVideoFrameTemplate: React.FC<{ props: Record<string, any> }> = ({ props }) => {
   const transparent = React.useContext(ShortTransparentContext);
-  return props?.variant === 'contrast-strip' ? <ContrastStrip props={props} transparent={transparent} /> : <ClassicShortVideoFrameTemplate props={props} />;
+  return props?.variant === 'classic' ? <ClassicShortVideoFrameTemplate props={props} /> : <ContrastStrip props={props} transparent={transparent} />;
 };
 
 const ClassicShortVideoFrameTemplate: React.FC<{ props: Record<string, any> }> = ({ props }) => {
@@ -2109,7 +2109,7 @@ import { ResultSplit } from './ResultSplit';
 
 export const ShortSliderRevealTemplate: React.FC<{ props: Record<string, any> }> = ({ props }) => {
   const transparent = React.useContext(ShortTransparentContext);
-  return props?.variant === 'result-split' ? <ResultSplit props={props} transparent={transparent} /> : <ClassicShortSliderRevealTemplate props={props} />;
+  return props?.variant === 'classic' ? <ClassicShortSliderRevealTemplate props={props} /> : <ResultSplit props={props} transparent={transparent} />;
 };
 
 const ClassicShortSliderRevealTemplate: React.FC<{ props: Record<string, any> }> = ({ props }) => {
@@ -2359,7 +2359,7 @@ import { ExactCounter } from './ExactCounter';
 
 export const ShortMetricCounterTemplate: React.FC<{ props: Record<string, any> }> = ({ props }) => {
   const transparent = React.useContext(ShortTransparentContext);
-  return props?.variant === 'exact-counter' ? <ExactCounter props={props} transparent={transparent} /> : <ClassicShortMetricCounterTemplate props={props} />;
+  return props?.variant === 'classic' ? <ClassicShortMetricCounterTemplate props={props} /> : <ExactCounter props={props} transparent={transparent} />;
 };
 
 const ClassicShortMetricCounterTemplate: React.FC<{ props: Record<string, any> }> = ({ props }) => {
