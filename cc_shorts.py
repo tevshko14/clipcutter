@@ -3387,3 +3387,336 @@ def generate_short_layout_previews(
         use_remotion=use_remotion,
     )
     return _attach_preview_urls(short_id, manifest)
+
+
+# ---------- Descript-Style Text-Based Script Cut Editor (Sentence & Word-Level Cut / Restore) ----------
+
+def _project_short_words_to_source_time(
+    short_words: List[Dict[str, Any]],
+    segments: List[Dict[str, Any]],
+) -> List[Dict[str, Any]]:
+    """Fallback when parent source transcript is unavailable: map local Short words back to source-video timestamps."""
+    if not short_words:
+        return []
+    segs = [
+        {"start": float(s.get("start", 0.0)), "end": float(s.get("end", 0.0))}
+        for s in (segments or [])
+        if float(s.get("end", 0.0)) > float(s.get("start", 0.0))
+    ]
+    if not segs:
+        return [
+            {"word": str(w.get("word") or "").strip(), "start": round(float(w.get("start", 0.0)), 3), "end": round(float(w.get("end", 0.0)), 3)}
+            for w in short_words
+            if str(w.get("word") or "").strip()
+        ]
+    # Build cumulative timeline map: local_offset -> (seg_start, seg_dur)
+    ranges: List[Tuple[float, float, float]] = []
+    acc = 0.0
+    for seg in segs:
+        d = seg["end"] - seg["start"]
+        ranges.append((acc, acc + d, seg["start"]))
+        acc += d
+    out: List[Dict[str, Any]] = []
+    for w in short_words:
+        txt = str(w.get("word") or "").strip()
+        if not txt:
+            continue
+        ws = float(w.get("start", 0.0))
+        we = float(w.get("end", ws + 0.1))
+        mid = 0.5 * (ws + we)
+        mapped = None
+        for r0, r1, seg_s in ranges:
+            if mid <= r1 + 0.05:
+                src_s = seg_s + max(0.0, ws - r0)
+                src_e = seg_s + max(0.04, we - r0)
+                mapped = {"word": txt, "start": round(src_s, 3), "end": round(src_e, 3)}
+                break
+        if mapped is None:
+            r0, _r1, seg_s = ranges[-1]
+            mapped = {"word": txt, "start": round(seg_s + max(0.0, ws - r0), 3), "end": round(seg_s + max(0.04, we - r0), 3)}
+        out.append(mapped)
+    out.sort(key=lambda x: float(x["start"]))
+    return out
+
+
+def _load_script_editor_source_words(job: Dict[str, Any]) -> Tuple[List[Dict[str, Any]], List[Tuple[float, float]], bool]:
+    """Return (source_words_sorted, kept_spans, has_full_parent_context) for Descript-style script cut editing."""
+    import cc_shorts_director as sdir
+
+    spec = dict(job.get("spec") or {})
+    segs = [
+        {"start": float(s.get("start", 0.0)), "end": float(s.get("end", 0.0))}
+        for s in (spec.get("segments") or [])
+        if float(s.get("end", 0.0)) > float(s.get("start", 0.0))
+    ]
+    source_words, kept_spans = sdir._load_source_words_and_kept_spans(job)
+    has_parent = bool(source_words)
+    if not source_words:
+        source_words = _project_short_words_to_source_time(spec.get("words") or [], segs)
+    cleaned = _strip_whisper_hallucinations(source_words)
+    cleaned = [
+        {
+            "word": str(w.get("word") or "").strip(),
+            "start": round(float(w.get("start", 0.0)), 3),
+            "end": round(max(float(w.get("start", 0.0)) + 0.02, float(w.get("end", 0.0))), 3),
+        }
+        for w in cleaned
+        if str(w.get("word") or "").strip()
+    ]
+    cleaned.sort(key=lambda x: (x["start"], x["end"]))
+    return cleaned, kept_spans, has_parent
+
+
+def _word_mid_in_segments(w: Dict[str, Any], segs: List[Dict[str, Any]]) -> bool:
+    mid = 0.5 * (float(w["start"]) + float(w["end"]))
+    for seg in segs:
+        if float(seg["start"]) - 0.02 <= mid <= float(seg["end"]) + 0.02:
+            return True
+    return False
+
+
+def get_short_script_editor(
+    short_id: str,
+    *,
+    pad_before: int = 12,
+    pad_after: int = 12,
+) -> Dict[str, Any]:
+    """Build Descript-style sentence & word-level script editor payload showing kept, cut-in-between, before & after context."""
+    job = get_short_job(short_id)
+    if not job:
+        raise FileNotFoundError(f"Short job not found: {short_id}")
+
+    spec = dict(job.get("spec") or {})
+    segs = [
+        {"start": float(s.get("start", 0.0)), "end": float(s.get("end", 0.0))}
+        for s in (spec.get("segments") or [])
+        if float(s.get("end", 0.0)) > float(s.get("start", 0.0))
+    ]
+    source_words, _kept_spans, has_parent = _load_script_editor_source_words(job)
+    if not source_words:
+        return {
+            "ok": True,
+            "short_id": short_id,
+            "has_parent_context": False,
+            "total_sentences": 0,
+            "sentences": [],
+            "kept_dur_sec": float(spec.get("duration_est_sec") or 0.0),
+            "has_more_before": False,
+            "has_more_after": False,
+        }
+
+    # Assign stable `wid` index to every word BEFORE grouping into sentences
+    indexed_words = [dict(w, wid=i) for i, w in enumerate(source_words)]
+    units = _words_to_sentence_units(indexed_words)
+    # Re-attach exact `wid` onto each unit's words by sequential pointer (1:1 order-preserving)
+    w_ptr = 0
+    enriched_units: List[Dict[str, Any]] = []
+    for u in units:
+        u_words: List[Dict[str, Any]] = []
+        for uw in (u.get("words") or []):
+            while w_ptr < len(indexed_words) and indexed_words[w_ptr]["start"] < float(uw["start"]) - 0.015:
+                w_ptr += 1
+            matched_wid = w_ptr if w_ptr < len(indexed_words) else None
+            if matched_wid is not None:
+                w_obj = indexed_words[matched_wid]
+                u_words.append({
+                    "wid": matched_wid,
+                    "word": w_obj["word"],
+                    "start": w_obj["start"],
+                    "end": w_obj["end"],
+                    "kept": _word_mid_in_segments(w_obj, segs) if segs else True,
+                })
+                w_ptr += 1
+        if not u_words:
+            continue
+        kept_cnt = sum(1 for x in u_words if x["kept"])
+        state = "kept" if kept_cnt == len(u_words) else ("partial" if kept_cnt > 0 else "cut")
+        enriched_units.append({
+            "sid": len(enriched_units),
+            "start": u_words[0]["start"],
+            "end": u_words[-1]["end"],
+            "dur": round(max(0.1, u_words[-1]["end"] - u_words[0]["start"]), 2),
+            "state": state,
+            "kept_count": kept_cnt,
+            "total_words": len(u_words),
+            "words": u_words,
+        })
+
+    if not enriched_units:
+        return {
+            "ok": True,
+            "short_id": short_id,
+            "has_parent_context": has_parent,
+            "total_sentences": 0,
+            "sentences": [],
+            "kept_dur_sec": float(spec.get("duration_est_sec") or 0.0),
+            "has_more_before": False,
+            "has_more_after": False,
+        }
+
+    kept_sids = [u["sid"] for u in enriched_units if u["kept_count"] > 0]
+    first_kept = kept_sids[0] if kept_sids else 0
+    last_kept = kept_sids[-1] if kept_sids else (len(enriched_units) - 1)
+
+    pb = max(0, min(200, int(pad_before)))
+    pa = max(0, min(200, int(pad_after)))
+    win_start = max(0, first_kept - pb)
+    win_end = min(len(enriched_units) - 1, last_kept + pa)
+
+    out_sentences: List[Dict[str, Any]] = []
+    for u in enriched_units[win_start : win_end + 1]:
+        sid = u["sid"]
+        region = "before" if sid < first_kept else ("after" if sid > last_kept else "inside")
+        out_sentences.append({**u, "region": region})
+
+    return {
+        "ok": True,
+        "short_id": short_id,
+        "has_parent_context": has_parent,
+        "total_sentences": len(enriched_units),
+        "total_source_words": len(indexed_words),
+        "first_kept_sid": first_kept,
+        "last_kept_sid": last_kept,
+        "window_start_sid": win_start,
+        "window_end_sid": win_end,
+        "has_more_before": win_start > 0,
+        "has_more_after": win_end < len(enriched_units) - 1,
+        "kept_dur_sec": round(sum(max(0.0, s["end"] - s["start"]) for s in segs), 2) if segs else float(spec.get("duration_est_sec") or 0.0),
+        "sentences": out_sentences,
+    }
+
+
+def apply_short_script_cuts(
+    short_id: str,
+    *,
+    kept_wids: Optional[List[int]] = None,
+    also_rerender: bool = False,
+) -> Dict[str, Any]:
+    """Re-clip a Short's exact source segments & synced captions from Tevis's word/sentence-level script cuts."""
+    import cc_shorts_director as sdir
+
+    job = get_short_job(short_id)
+    if not job:
+        raise FileNotFoundError(f"Short job not found: {short_id}")
+
+    source_words, kept_spans, _has_parent = _load_script_editor_source_words(job)
+    if not source_words:
+        raise ValueError("No source transcript words available for this Short.")
+
+    max_wid = len(source_words) - 1
+    clean_wids = sorted({
+        int(w) for w in (kept_wids or [])
+        if isinstance(w, (int, float, str)) and str(w).lstrip("-").isdigit() and 0 <= int(w) <= max_wid
+    })
+    if not clean_wids:
+        raise ValueError("Keep at least 1 word or sentence in the Short before saving.")
+
+    # Group kept word IDs into contiguous runs (every skipped wid becomes a real audio/video cut!)
+    runs: List[Tuple[int, int]] = []
+    r0 = r1 = clean_wids[0]
+    for wid in clean_wids[1:]:
+        if wid == r1 + 1:
+            r1 = wid
+        else:
+            runs.append((r0, r1))
+            r0 = r1 = wid
+    runs.append((r0, r1))
+
+    # Convert each word run into non-bleeding source-time [t0, t1] segment bounds
+    new_segs: List[Dict[str, Any]] = []
+    for i0, i1 in runs:
+        raw_s = float(source_words[i0]["start"])
+        raw_e = float(source_words[i1]["end"])
+        t0 = max(0.0, raw_s - 0.05)
+        if i0 > 0:
+            prev_e = float(source_words[i0 - 1]["end"])
+            if prev_e < raw_s:
+                t0 = max(t0, 0.5 * (prev_e + raw_s))
+            else:
+                t0 = raw_s
+        t1 = raw_e + 0.12
+        if i1 + 1 < len(source_words):
+            nxt_s = float(source_words[i1 + 1]["start"])
+            if nxt_s > raw_e:
+                t1 = min(t1, 0.5 * (raw_e + nxt_s))
+            else:
+                t1 = raw_e
+        if t1 <= t0 + 0.04:
+            t1 = t0 + 0.08
+        new_segs.append({"start": round(t0, 3), "end": round(t1, 3), "role": "story"})
+
+    # For Studio Rough Cuts, strictly intersect against kept_spans so deleted camera retakes stay 100% excluded!
+    if kept_spans:
+        guarded = sdir.clip_segments_to_kept_spans(new_segs, kept_spans)
+        if guarded:
+            new_segs = guarded
+
+    if not new_segs:
+        raise ValueError("Selected words produced no valid video segments.")
+
+    new_dur = round(sum(max(0.0, float(s["end"]) - float(s["start"])) for s in new_segs), 2)
+    new_words = remap_words_for_segments(source_words, new_segs)
+    if not new_words:
+        # Ultra-short single-word edge case: build direct timeline from selected source_words
+        acc = 0.0
+        for s in new_segs:
+            d = float(s["end"]) - float(s["start"])
+            for wid in clean_wids:
+                w = source_words[wid]
+                mid = 0.5 * (float(w["start"]) + float(w["end"]))
+                if float(s["start"]) - 0.05 <= mid <= float(s["end"]) + 0.05:
+                    new_words.append({
+                        "word": w["word"],
+                        "start": round(acc + max(0.0, float(w["start"]) - float(s["start"])), 3),
+                        "end": round(acc + min(d, max(0.04, float(w["end"]) - float(s["start"]))), 3),
+                    })
+            acc += d
+
+    spec = dict(job.get("spec") or {})
+    old_dur = round(float(spec.get("duration_est_sec") or 0.0), 2)
+
+    # Preserve existing directed visual beats cleanly scaled/clamped to new_dur!
+    beats = [dict(b) for b in (spec.get("beats") or [])]
+    if beats and new_dur > 0.5:
+        if old_dur > 0.5 and abs(new_dur - old_dur) > 1.5:
+            scale = new_dur / old_dur
+            for b in beats:
+                bs = round(max(0.0, float(b.get("start", 0.0)) * scale), 2)
+                be = round(min(new_dur, max(bs + 1.0, float(b.get("end", new_dur)) * scale)), 2)
+                b["start"] = bs
+                b["end"] = be
+        motion_beats = [b for b in beats if str(b.get("kind") or "motion").lower() != "video"]
+        if motion_beats:
+            motion_beats[-1]["end"] = round(max(float(motion_beats[-1].get("start", 0.0)) + 0.8, new_dur), 2)
+        beats = [b for b in beats if float(b.get("end", 0.0)) > float(b.get("start", 0.0)) + 0.4]
+
+    sp_first, sp_last = _extract_first_last_spoken_sentences(new_words)
+    spec["segments"] = new_segs
+    spec["original_segments"] = [dict(s) for s in new_segs]
+    spec["words"] = new_words
+    spec["duration_est_sec"] = new_dur
+    spec["beats"] = beats
+    spec["tightened_mode"] = False
+    if sp_first:
+        spec["hook_line"] = sp_first
+    if sp_last:
+        spec["closing_line"] = sp_last
+    if isinstance(spec.get("banner"), dict):
+        spec["banner"] = dict(spec["banner"], exitSec=min(float(spec["banner"].get("exitSec") or 4.8), new_dur))
+
+    updated = update_short_job(short_id, spec=spec)
+    if also_rerender:
+        start_render_short_job(short_id, also_export_fcpxml=True)
+        updated = get_short_job(short_id)
+
+    return {
+        "ok": True,
+        "old_dur_sec": old_dur,
+        "new_dur_sec": new_dur,
+        "segments_count": len(new_segs),
+        "kept_words_count": len(new_words),
+        "rerender_started": bool(also_rerender),
+        "message": f"Applied custom script cuts ({old_dur:.1f}s → {new_dur:.1f}s · {len(new_segs)} clip{'s' if len(new_segs) != 1 else ''})"
+        + (" — re-rendering now!" if also_rerender else ""),
+        "job": updated,
+    }

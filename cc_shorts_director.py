@@ -859,9 +859,20 @@ def resolve_directed_beats(
 # ---------- 5. Main Orchestrator (`direct_short_job`) ----------
 
 def _load_source_words_and_kept_spans(job: Dict[str, Any]) -> Tuple[List[Dict[str, Any]], List[Tuple[float, float]]]:
-    """Load full source-time WhisperX words & kept timeline spans for a Short job."""
+    """Load full source-time WhisperX words & kept timeline spans for a Short job (supports roughcut, clip, edited_video, companion)."""
     source_kind = (job.get("source_kind") or "").strip()
     source_id = (job.get("source_id") or "").strip()
+    spec = job.get("spec") if isinstance(job.get("spec"), dict) else {}
+
+    def _clean(wlist: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+        if not wlist:
+            return []
+        try:
+            import cc_shorts as sh
+
+            return sh._clean_words_for_mining(wlist)
+        except Exception:
+            return wlist
 
     if source_kind == "roughcut" and source_id:
         with with_db() as conn:
@@ -873,7 +884,7 @@ def _load_source_words_and_kept_spans(job: Dict[str, Any]) -> Tuple[List[Dict[st
             for u in (analysis.get("units") or []):
                 if u.get("keep"):
                     all_words.extend(u.get("words") or [])
-            return all_words, kept_spans
+            return _clean(all_words), kept_spans
 
     if source_kind == "clip" and source_id:
         try:
@@ -884,9 +895,23 @@ def _load_source_words_and_kept_spans(job: Dict[str, Any]) -> Tuple[List[Dict[st
             if cached_align.is_file():
                 cached_words = _safe_json(cached_align.read_text(encoding="utf-8"), {}).get("words") or []
                 if cached_words:
-                    return cached_words, []
+                    return _clean(cached_words), []
             _, words, _ = sh.ensure_clip_whisperx_words(source_id)
-            return words, []
+            return _clean(words), []
+        except Exception:
+            pass
+
+    # Support raw / edited videos & companion Shorts via sibling `<stem>.words.json` cache
+    src_v = str(spec.get("source_video") or "").strip()
+    if src_v:
+        try:
+            vid_p = Path(src_v)
+            words_json = vid_p.with_name(f"{vid_p.stem}.words.json")
+            if words_json.is_file():
+                cached = _safe_json(words_json.read_text(encoding="utf-8"), {})
+                wlist = cached.get("words") if isinstance(cached, dict) else []
+                if wlist:
+                    return _clean(wlist), []
         except Exception:
             pass
 

@@ -9118,6 +9118,48 @@ def api_shorts_adjust_bounds(short_id):
         return jsonify({"error": str(e)}), 400
 
 
+@app.route("/api/shorts/jobs/<short_id>/script-editor", methods=["GET"])
+def api_shorts_script_editor(short_id):
+    """Return full Descript-style sentence & word-level script with cut/kept state + before/after source context."""
+    try:
+        pad_before = int(request.args.get("pad_before", 12))
+        pad_after = int(request.args.get("pad_after", 12))
+    except (TypeError, ValueError):
+        pad_before, pad_after = 12, 12
+    try:
+        res = shorts_eng.get_short_script_editor(
+            short_id,
+            pad_before=pad_before,
+            pad_after=pad_after,
+        )
+        return jsonify(res)
+    except FileNotFoundError as e:
+        return jsonify({"error": str(e)}), 404
+    except Exception as e:
+        return jsonify({"error": str(e)}), 400
+
+
+@app.route("/api/shorts/jobs/<short_id>/apply-script-cuts", methods=["POST"])
+def api_shorts_apply_script_cuts(short_id):
+    """Re-clip a Short's exact segments & synced captions from Tevis's sentence/word-level cuts & optional re-render."""
+    data = request.get_json(silent=True) or {}
+    kept_wids = data.get("kept_wids")
+    also_rerender = bool(data.get("also_rerender", False))
+    if not isinstance(kept_wids, list):
+        return jsonify({"error": "kept_wids array is required"}), 400
+    try:
+        res = shorts_eng.apply_short_script_cuts(
+            short_id,
+            kept_wids=kept_wids,
+            also_rerender=also_rerender,
+        )
+        return jsonify(res)
+    except FileNotFoundError as e:
+        return jsonify({"error": str(e)}), 404
+    except Exception as e:
+        return jsonify({"error": str(e)}), 400
+
+
 @app.route("/api/shorts/jobs/<short_id>/render", methods=["POST"])
 def api_shorts_render(short_id):
     """Start background 1080x1920 MP4 + optional Resolve FCPXML + SRT render for a Short job."""

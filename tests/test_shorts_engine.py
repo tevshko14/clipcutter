@@ -1347,6 +1347,106 @@ class TestShortsPackagingAndCoverM3(unittest.TestCase):
         self.assertGreaterEqual(res_zero["killed_count"], 1)
         self.assertNotIn("heuristic-fallback", res_zero["engine"])
 
+    def test_descript_script_cut_editor_sentence_and_word_reclip(self):
+        """Verify Descript-style Script Cut Editor: before/inside/after context, mid-cut restore & part-of-sentence word cuts."""
+        import json
+        from cc_db import with_db
+
+        # Seed a parent Rough Cut with 5 sentences (S0 before, S1 kept, S2 cut in middle, S3 kept, S4 after)
+        rc_sentences = [
+            (0.0, "Intro housekeeping before the real thesis."),
+            (5.0, "Robinhood lost $148M in crypto revenue this quarter."),
+            (11.0, "Meanwhile prediction markets exploded $146M higher."),
+            (17.0, "Honestly I think this swap makes Robinhood way stronger."),
+            (23.0, "Thanks for watching subscribe below."),
+        ]
+        rc_units = []
+        for idx, (t0, txt) in enumerate(rc_sentences):
+            wlist = []
+            cur_t = t0
+            for tok in txt.split():
+                wlist.append({"word": tok, "start": round(cur_t, 3), "end": round(cur_t + 0.35, 3)})
+                cur_t += 0.42
+            rc_units.append({
+                "uid": idx,
+                "start": wlist[0]["start"],
+                "end": wlist[-1]["end"],
+                "text": txt,
+                "keep": True,
+                "words": wlist,
+            })
+
+        rc_id = "rc_script_ed_1"
+        with with_db() as conn:
+            conn.execute(
+                "INSERT INTO roughcut_jobs (id, video_path, analysis_json, status) VALUES (?, ?, ?, 'ready')",
+                (rc_id, "/tmp/fake_rc.mp4", json.dumps({"units": rc_units})),
+            )
+            conn.commit()
+
+        # Short initially keeps S1 (5.0..8.8) and S3 (17.0..21.2), skipping S0, S2 (middle!), and S4
+        job = self.shorts.create_short_job(
+            source_kind="roughcut",
+            source_id=rc_id,
+            ticker="HOOD",
+            title="HOOD Swap",
+            spec={
+                "source_video": "/tmp/fake_rc.mp4",
+                "segments": [
+                    {"start": rc_units[1]["start"] - 0.05, "end": rc_units[1]["end"] + 0.1, "role": "story"},
+                    {"start": rc_units[3]["start"] - 0.05, "end": rc_units[3]["end"] + 0.1, "role": "story"},
+                ],
+                "duration_est_sec": 8.0,
+                "beats": [{"id": "b1", "start": 0.0, "end": 8.0, "kind": "motion", "template": "short_stat_punch", "props": {}}],
+            },
+        )
+        sid = job["id"]
+
+        # 1. GET /api/shorts/jobs/<sid>/script-editor shows before/inside/after + cut middle sentence S2
+        r_get = self.client.get(f"/api/shorts/jobs/{sid}/script-editor?pad_before=5&pad_after=5")
+        self.assertEqual(r_get.status_code, 200)
+        ed = r_get.get_json()
+        self.assertTrue(ed["ok"])
+        self.assertTrue(ed["has_parent_context"])
+        sents = ed["sentences"]
+        # S4 ("Thanks for watching...") is stripped as Whisper hallucination or kept; verify S0..S3 regions & states!
+        by_text = { " ".join(w["word"] for w in s["words"]): s for s in sents }
+        s0 = [s for s in sents if "housekeeping" in " ".join(w["word"] for w in s["words"])][0]
+        s1 = [s for s in sents if "$148M" in " ".join(w["word"] for w in s["words"])][0]
+        s2 = [s for s in sents if "$146M" in " ".join(w["word"] for w in s["words"])][0]
+        s3 = [s for s in sents if "stronger." in " ".join(w["word"] for w in s["words"])][0]
+        self.assertEqual((s0["region"], s0["state"]), ("before", "cut"))
+        self.assertEqual((s1["region"], s1["state"]), ("inside", "kept"))
+        self.assertEqual((s2["region"], s2["state"]), ("inside", "cut"))
+        self.assertEqual((s3["region"], s3["state"]), ("inside", "kept"))
+
+        # 2. Restore S2 completely AND cut part of S3 ("Honestly") -> apply-script-cuts re-clips cleanly!
+        kept_wids = (
+            [w["wid"] for w in s1["words"]]
+            + [w["wid"] for w in s2["words"]]
+            + [w["wid"] for w in s3["words"] if w["word"] != "Honestly"]
+        )
+        r_apply = self.client.post(
+            f"/api/shorts/jobs/{sid}/apply-script-cuts",
+            json={"kept_wids": kept_wids, "also_rerender": False},
+        )
+        self.assertEqual(r_apply.status_code, 200)
+        res = r_apply.get_json()
+        self.assertTrue(res["ok"])
+        new_words = [w["word"] for w in (res["job"]["spec"].get("words") or [])]
+        self.assertIn("$146M", new_words)  # S2 restored!
+        self.assertNotIn("Honestly", new_words)  # Part of S3 surgically removed!
+        self.assertNotIn("housekeeping", new_words)  # S0 still cut!
+        self.assertIn("stronger.", new_words)
+
+        # 3. Reloading script-editor reflects S2=kept and S3=partial!
+        r_get2 = self.client.get(f"/api/shorts/jobs/{sid}/script-editor?pad_before=5&pad_after=5")
+        sents2 = r_get2.get_json()["sentences"]
+        s2_after = [s for s in sents2 if "$146M" in " ".join(w["word"] for w in s["words"])][0]
+        s3_after = [s for s in sents2 if "stronger." in " ".join(w["word"] for w in s["words"])][0]
+        self.assertEqual(s2_after["state"], "kept")
+        self.assertEqual(s3_after["state"], "partial")
+
 
 if __name__ == "__main__":
     unittest.main()

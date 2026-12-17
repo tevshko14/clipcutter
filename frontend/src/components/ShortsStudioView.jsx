@@ -700,14 +700,145 @@ export function ShortsStudioView({
   const [replaceText, setReplaceText] = useState('')
   const [savingCaptions, setSavingCaptions] = useState(false)
 
-  // Keep caption draft synced whenever user switches to a different Short
+  // Descript-style Text-Based Script Cut Editor (sentence & word-level Cut / Restore)
+  const [editingScriptCuts, setEditingScriptCuts] = useState(false)
+  const [loadingScriptEditor, setLoadingScriptEditor] = useState(false)
+  const [savingScriptCuts, setSavingScriptCuts] = useState(false)
+  const [scriptEditorData, setScriptEditorData] = useState(null)
+  const [keptWidSet, setKeptWidSet] = useState(() => new Set())
+  const [initialKeptWids, setInitialKeptWids] = useState([])
+  const [lastClickedWid, setLastClickedWid] = useState(null)
+  const [lastClickTargetKeep, setLastClickTargetKeep] = useState(false)
+  const [scriptPadBefore, setScriptPadBefore] = useState(12)
+  const [scriptPadAfter, setScriptPadAfter] = useState(12)
+  const [showContextLines, setShowContextLines] = useState(true)
+
+  // Keep caption & script cut drafts synced whenever user switches to a different Short
   useEffect(() => {
     setEditingCaptions(false)
     setEditingWordIdx(-1)
     setCaptionDraftWords([])
     setFindText('')
     setReplaceText('')
+    setEditingScriptCuts(false)
+    setScriptEditorData(null)
+    setKeptWidSet(new Set())
+    setInitialKeptWids([])
+    setLastClickedWid(null)
+    setScriptPadBefore(12)
+    setScriptPadAfter(12)
   }, [selectedJob?.id])
+
+  const loadScriptEditor = async (padBefore = 12, padAfter = 12, preserveSelection = false) => {
+    if (!selectedJob) return
+    const targetId = selectedJob.id
+    setLoadingScriptEditor(true)
+    try {
+      const res = await api('GET', `/api/shorts/jobs/${targetId}/script-editor?pad_before=${padBefore}&pad_after=${padAfter}`)
+      if (res.error) {
+        toast.error(res.error)
+        return
+      }
+      setScriptEditorData(res)
+      setScriptPadBefore(padBefore)
+      setScriptPadAfter(padAfter)
+      const serverKept = []
+      for (const s of (res.sentences || [])) {
+        for (const w of (s.words || [])) {
+          if (w.kept) serverKept.push(w.wid)
+        }
+      }
+      if (!preserveSelection) {
+        setKeptWidSet(new Set(serverKept))
+        setInitialKeptWids(serverKept)
+        setLastClickedWid(null)
+      }
+      setEditingCaptions(false)
+      setEditingScriptCuts(true)
+    } finally {
+      setLoadingScriptEditor(false)
+    }
+  }
+
+  const toggleSentenceKept = (sent, forceKeep = null) => {
+    const wids = (sent.words || []).map((w) => w.wid)
+    if (!wids.length) return
+    setKeptWidSet((prev) => {
+      const next = new Set(prev)
+      const keptCount = wids.filter((id) => next.has(id)).length
+      const targetKeep = forceKeep !== null ? forceKeep : keptCount < wids.length
+      for (const id of wids) {
+        if (targetKeep) next.add(id)
+        else next.delete(id)
+      }
+      return next
+    })
+    setLastClickedWid(null)
+  }
+
+  const toggleWordKept = (wid, shiftKey = false) => {
+    setKeptWidSet((prev) => {
+      const next = new Set(prev)
+      if (shiftKey && lastClickedWid !== null && scriptEditorData?.sentences?.length) {
+        const allWids = []
+        for (const s of scriptEditorData.sentences) {
+          for (const w of (s.words || [])) allWids.push(w.wid)
+        }
+        const i0 = allWids.indexOf(lastClickedWid)
+        const i1 = allWids.indexOf(wid)
+        if (i0 !== -1 && i1 !== -1) {
+          const lo = Math.min(i0, i1)
+          const hi = Math.max(i0, i1)
+          for (let k = lo; k <= hi; k++) {
+            if (lastClickTargetKeep) next.add(allWids[k])
+            else next.delete(allWids[k])
+          }
+          return next
+        }
+      }
+      const nextKeep = !next.has(wid)
+      if (nextKeep) next.add(wid)
+      else next.delete(wid)
+      setLastClickedWid(wid)
+      setLastClickTargetKeep(nextKeep)
+      return next
+    })
+  }
+
+  const applyScriptCuts = async (alsoRerender = false) => {
+    if (!selectedJob) return
+    const targetId = selectedJob.id
+    if (!(await saves.flush(targetId))) return
+    const keptArr = Array.from(keptWidSet).sort((a, b) => a - b)
+    if (keptArr.length === 0) {
+      toast.error('Keep at least one sentence or word before saving.')
+      return
+    }
+    setSavingScriptCuts(true)
+    try {
+      const res = await api('POST', `/api/shorts/jobs/${targetId}/apply-script-cuts`, {
+        kept_wids: keptArr,
+        also_rerender: alsoRerender,
+      })
+      if (res.error) {
+        toast.error(res.error)
+        return
+      }
+      if (res.job) {
+        setJobs((prev) => prev.map((j) => (j.id === targetId ? res.job : j)))
+        setDirtyMap((d) => ({ ...d, [targetId]: !alsoRerender && !!res.job.output_mp4_path }))
+      }
+      toast.success(res.message || 'Updated Short script cuts')
+      if (alsoRerender) {
+        setEditingScriptCuts(false)
+      } else {
+        // Refresh editor snapshot so initial baseline matches newly saved cuts
+        await loadScriptEditor(scriptPadBefore, scriptPadAfter, false)
+      }
+    } finally {
+      setSavingScriptCuts(false)
+    }
+  }
 
   const openCaptionEditor = () => {
     if (!selectedJob) return
@@ -716,6 +847,7 @@ export function ShortsStudioView({
       start: Number(w.start || 0),
       end: Number(w.end || 0),
     }))
+    setEditingScriptCuts(false)
     setCaptionDraftWords(ws)
     setEditingWordIdx(-1)
     setEditingCaptions(true)
@@ -2876,6 +3008,21 @@ export function ShortsStudioView({
                               )}
                             </div>
                             <div className="flex flex-wrap items-center gap-1.5">
+                              <button
+                                type="button"
+                                disabled={loadingScriptEditor}
+                                onClick={() => (editingScriptCuts ? setEditingScriptCuts(false) : loadScriptEditor(12, 12, false))}
+                                title="View full surrounding transcript, see cut/crossed-out sentences, cut or restore any sentence or phrase, and re-clip video"
+                                className={cn(
+                                  'inline-flex items-center gap-1 rounded-[5px] border px-2 py-0.5 text-[10.5px] font-semibold cursor-pointer transition-colors',
+                                  editingScriptCuts
+                                    ? 'border-amber-400/60 bg-amber-500/25 text-amber-200'
+                                    : 'border-amber-500/45 bg-amber-500/12 text-amber-300 hover:bg-amber-500/22'
+                                )}
+                              >
+                                {loadingScriptEditor ? <Loader2 className="h-3 w-3 animate-spin" /> : <Scissors className="h-3 w-3" />}
+                                <span>{editingScriptCuts ? 'Close Script Cut Editor' : 'Edit Script Cuts'}</span>
+                              </button>
                               {(selectedJob.spec?.words || []).length > 0 && (
                                 <button
                                   type="button"
@@ -3068,8 +3215,243 @@ export function ShortsStudioView({
                             </div>
                           )}
 
-                          {/* Inline Caption Word Editor OR Read-Only Transcript / Redline */}
-                          {editingCaptions ? (
+                          {/* Descript-Style Script Cut Editor OR Inline Caption Word Editor OR Read-Only Transcript / Redline */}
+                          {editingScriptCuts && scriptEditorData ? (
+                            (() => {
+                              const allSents = scriptEditorData.sentences || []
+                              // Estimate live duration from kept words' spans cleanly
+                              let estSec = 0
+                              let keptSentCount = 0
+                              let cutInsideCount = 0
+                              const keptWordList = []
+                              for (const s of allSents) {
+                                const kw = (s.words || []).filter((w) => keptWidSet.has(w.wid))
+                                if (kw.length > 0) keptSentCount += 1
+                                else if (s.region === 'inside') cutInsideCount += 1
+                                for (const w of kw) keptWordList.push(w)
+                              }
+                              for (let i = 0; i < keptWordList.length; i++) {
+                                const w = keptWordList[i]
+                                const d = Math.max(0.06, Number(w.end || 0) - Number(w.start || 0))
+                                estSec += d
+                                if (i > 0) {
+                                  const prev = keptWordList[i - 1]
+                                  if (w.wid === prev.wid + 1) {
+                                    const gap = Math.max(0, Number(w.start || 0) - Number(prev.end || 0))
+                                    estSec += Math.min(gap, 1.2)
+                                  }
+                                }
+                              }
+                              const hasChanges = (() => {
+                                if (keptWidSet.size !== initialKeptWids.length) return true
+                                for (const id of initialKeptWids) {
+                                  if (!keptWidSet.has(id)) return true
+                                }
+                                return false
+                              })()
+                              const visibleSents = showContextLines
+                                ? allSents
+                                : allSents.filter((s) => s.region === 'inside' || (s.words || []).some((w) => keptWidSet.has(w.wid)))
+
+                              return (
+                                <div className="space-y-2.5 rounded-[9px] border border-amber-500/35 bg-[var(--surface-subtle)] p-3">
+                                  {/* Sticky Header Controls */}
+                                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border)] pb-2">
+                                    <div className="space-y-0.5">
+                                      <div className="flex flex-wrap items-center gap-1.5">
+                                        <span className="text-[11.5px] font-semibold text-amber-300">
+                                          Text-Based Script Cut Editor
+                                        </span>
+                                        <span className="font-mono-ui rounded bg-[var(--surface)] border border-[var(--border)] px-1.5 py-0.5 text-[10.5px] text-[var(--ink)]">
+                                          ~{fmtDur(estSec)}
+                                        </span>
+                                        <span className="font-mono-ui text-[10px] text-emerald-400">
+                                          {keptSentCount} kept
+                                        </span>
+                                        {cutInsideCount > 0 && (
+                                          <span className="font-mono-ui text-[10px] text-red-400/90">
+                                            · {cutInsideCount} cut inside
+                                          </span>
+                                        )}
+                                        {hasChanges && (
+                                          <span className="rounded bg-amber-500/20 px-1.5 py-0.5 text-[9.5px] font-semibold text-amber-300">
+                                            Unsaved edits
+                                          </span>
+                                        )}
+                                      </div>
+                                      <p className="text-[10.5px] text-[var(--ink-muted)]">
+                                        Click a sentence pill to cut/restore the whole sentence · Click any word (or <strong>Shift+Click</strong> a range) to cut/restore part of a sentence.
+                                      </p>
+                                    </div>
+                                    <div className="flex flex-wrap items-center gap-1.5">
+                                      {scriptEditorData.has_parent_context && (
+                                        <button
+                                          type="button"
+                                          onClick={() => setShowContextLines((v) => !v)}
+                                          className="rounded-[5px] border border-[var(--border-strong)] bg-[var(--surface)] px-2 py-1 text-[10.5px] text-[var(--ink-secondary)] hover:text-[var(--ink)] cursor-pointer"
+                                        >
+                                          {showContextLines ? 'Hide Before/After' : 'Show Before/After'}
+                                        </button>
+                                      )}
+                                      {hasChanges && (
+                                        <button
+                                          type="button"
+                                          onClick={() => {
+                                            setKeptWidSet(new Set(initialKeptWids))
+                                            setLastClickedWid(null)
+                                          }}
+                                          className="inline-flex items-center gap-1 rounded-[5px] border border-[var(--border-strong)] bg-[var(--surface)] px-2 py-1 text-[10.5px] text-[var(--ink-secondary)] hover:text-[var(--ink)] cursor-pointer"
+                                        >
+                                          <RotateCcw className="h-3 w-3" />
+                                          <span>Reset</span>
+                                        </button>
+                                      )}
+                                      <button
+                                        type="button"
+                                        disabled={savingScriptCuts || keptWidSet.size === 0}
+                                        onClick={() => applyScriptCuts(false)}
+                                        className="rounded-[5px] border border-[var(--border-strong)] bg-[var(--surface)] px-2.5 py-1 text-[11px] font-medium text-[var(--ink)] hover:bg-[var(--surface-hover)] disabled:opacity-45 cursor-pointer"
+                                      >
+                                        {savingScriptCuts ? 'Saving…' : 'Save Cuts'}
+                                      </button>
+                                      <button
+                                        type="button"
+                                        disabled={savingScriptCuts || keptWidSet.size === 0}
+                                        onClick={() => applyScriptCuts(true)}
+                                        className="inline-flex items-center gap-1 rounded-[5px] bg-amber-500 px-2.5 py-1 text-[11px] font-semibold text-slate-950 hover:bg-amber-400 disabled:opacity-45 cursor-pointer"
+                                      >
+                                        {savingScriptCuts ? <Loader2 className="h-3 w-3 animate-spin" /> : <Scissors className="h-3 w-3" />}
+                                        <span>Save &amp; Re-Render</span>
+                                      </button>
+                                    </div>
+                                  </div>
+
+                                  {/* Load Earlier Context Button */}
+                                  {showContextLines && scriptEditorData.has_more_before && (
+                                    <button
+                                      type="button"
+                                      disabled={loadingScriptEditor}
+                                      onClick={() => loadScriptEditor(scriptPadBefore + 15, scriptPadAfter, true)}
+                                      className="w-full rounded-[6px] border border-dashed border-[var(--border-strong)] bg-[var(--surface)] py-1.5 text-[10.5px] font-medium text-[var(--ink-secondary)] hover:text-[var(--ink)] hover:border-amber-400/50 cursor-pointer"
+                                    >
+                                      {loadingScriptEditor ? 'Loading earlier sentences…' : '↑ Load 15 earlier sentences from source transcript'}
+                                    </button>
+                                  )}
+
+                                  {/* Scrollable Sentence + Word Script List */}
+                                  <div className="max-h-[400px] overflow-y-auto space-y-1.5 pr-1">
+                                    {visibleSents.map((sent, idx) => {
+                                      const prevRegion = idx > 0 ? visibleSents[idx - 1].region : null
+                                      const showDivider = sent.region !== prevRegion && showContextLines && scriptEditorData.has_parent_context
+                                      const wordsArr = sent.words || []
+                                      const keptCnt = wordsArr.filter((w) => keptWidSet.has(w.wid)).length
+                                      const isAllKept = keptCnt === wordsArr.length && wordsArr.length > 0
+                                      const isPartial = keptCnt > 0 && keptCnt < wordsArr.length
+                                      const isAllCut = keptCnt === 0
+
+                                      return (
+                                        <React.Fragment key={sent.sid}>
+                                          {showDivider && (
+                                            <div className="flex items-center gap-2 pt-1.5 pb-0.5 text-[9.5px] font-semibold uppercase tracking-wider text-[var(--ink-muted)]">
+                                              <div className="h-px flex-1 bg-[var(--border)]" />
+                                              <span className={sent.region === 'inside' ? 'text-emerald-400' : 'text-[var(--ink-muted)]'}>
+                                                {sent.region === 'before'
+                                                  ? 'Trimmed Before Start (click to restore)'
+                                                  : sent.region === 'inside'
+                                                  ? 'Short Script (crossed-out = cut)'
+                                                  : 'Trimmed After End (click to extend)'}
+                                              </span>
+                                              <div className="h-px flex-1 bg-[var(--border)]" />
+                                            </div>
+                                          )}
+
+                                          <div
+                                            className={cn(
+                                              'group flex items-start gap-2 rounded-[7px] border-l-2 px-2.5 py-1.5 transition-colors',
+                                              isAllKept
+                                                ? 'border-l-emerald-400 bg-[var(--bg)] border border-[var(--border)]'
+                                                : isPartial
+                                                ? 'border-l-amber-400 bg-[var(--bg)] border border-amber-500/30'
+                                                : 'border-l-transparent bg-[var(--surface)]/50 border border-transparent hover:border-[var(--border)]'
+                                            )}
+                                          >
+                                            {/* Left gutter: Sentence Cut/Restore Pill + Timestamp */}
+                                            <div className="flex shrink-0 flex-col items-start gap-0.5 pt-0.5 w-[72px]">
+                                              <div className="flex items-center gap-1">
+                                                <button
+                                                  type="button"
+                                                  onClick={() => toggleSentenceKept(sent, isAllKept ? false : true)}
+                                                  title={isAllKept ? 'Cut entire sentence' : isPartial ? 'Restore all words in this sentence' : 'Restore entire sentence'}
+                                                  className={cn(
+                                                    'rounded px-1.5 py-0.5 text-[9.5px] font-semibold uppercase tracking-wide cursor-pointer transition-colors',
+                                                    isAllKept
+                                                      ? 'bg-emerald-500/20 text-emerald-300 hover:bg-red-500/25 hover:text-red-300'
+                                                      : isPartial
+                                                      ? 'bg-amber-500/20 text-amber-300 hover:bg-emerald-500/25 hover:text-emerald-300'
+                                                      : 'bg-[var(--surface-active)] text-[var(--ink-muted)] hover:bg-emerald-500/20 hover:text-emerald-300'
+                                                  )}
+                                                >
+                                                  {isAllKept ? 'Keep' : isPartial ? `${keptCnt}/${wordsArr.length}` : 'Cut'}
+                                                </button>
+                                                {isPartial && (
+                                                  <button
+                                                    type="button"
+                                                    onClick={() => toggleSentenceKept(sent, false)}
+                                                    title="Cut entire sentence"
+                                                    className="rounded p-0.5 text-[var(--ink-muted)] hover:bg-red-500/20 hover:text-red-300 cursor-pointer"
+                                                  >
+                                                    <X className="h-2.5 w-2.5" />
+                                                  </button>
+                                                )}
+                                              </div>
+                                              <span className="font-mono-ui text-[9px] text-[var(--ink-muted)]">
+                                                {fmtDur(sent.start)} · {sent.dur}s
+                                              </span>
+                                            </div>
+
+                                            {/* Interactive Word Tokens (click any word or Shift-click a range!) */}
+                                            <div className="flex-1 flex flex-wrap items-baseline gap-x-1 gap-y-0.5 text-[12.5px] leading-relaxed select-none">
+                                              {wordsArr.map((w) => {
+                                                const wKept = keptWidSet.has(w.wid)
+                                                return (
+                                                  <button
+                                                    key={w.wid}
+                                                    type="button"
+                                                    onClick={(e) => toggleWordKept(w.wid, e.shiftKey)}
+                                                    title={`${wKept ? 'Click to cut' : 'Click to restore'} "${w.word}" (${fmtDur(w.start)}) · Shift+Click for range`}
+                                                    className={cn(
+                                                      'rounded-[3px] px-0.5 py-0 transition-colors cursor-pointer text-left',
+                                                      wKept
+                                                        ? 'text-[var(--ink)] hover:bg-red-500/20 hover:text-red-200 hover:line-through'
+                                                        : 'text-[var(--ink-muted)]/60 line-through decoration-red-400/60 hover:bg-emerald-500/20 hover:text-emerald-200 hover:no-underline'
+                                                    )}
+                                                  >
+                                                    {w.word}
+                                                  </button>
+                                                )
+                                              })}
+                                            </div>
+                                          </div>
+                                        </React.Fragment>
+                                      )
+                                    })}
+                                  </div>
+
+                                  {/* Load Later Context Button */}
+                                  {showContextLines && scriptEditorData.has_more_after && (
+                                    <button
+                                      type="button"
+                                      disabled={loadingScriptEditor}
+                                      onClick={() => loadScriptEditor(scriptPadBefore, scriptPadAfter + 15, true)}
+                                      className="w-full rounded-[6px] border border-dashed border-[var(--border-strong)] bg-[var(--surface)] py-1.5 text-[10.5px] font-medium text-[var(--ink-secondary)] hover:text-[var(--ink)] hover:border-amber-400/50 cursor-pointer"
+                                    >
+                                      {loadingScriptEditor ? 'Loading later sentences…' : '↓ Load 15 later sentences from source transcript'}
+                                    </button>
+                                  )}
+                                </div>
+                              )
+                            })()
+                          ) : editingCaptions ? (
                             <div className="space-y-2.5 rounded-[8px] border border-sky-500/30 bg-[var(--surface-subtle)] p-3">
                               <div className="flex flex-wrap items-center justify-between gap-2">
                                 <span className="text-[11px] text-[var(--ink-secondary)]">
