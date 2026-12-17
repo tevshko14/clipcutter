@@ -5,7 +5,13 @@ import { BRAND as DEFAULT_BRAND, GlassPill, StageBackdrop, useMotionTheme, withA
 const toF = (sec: number, fps: number) => Math.max(0, Math.round(sec * fps));
 
 /* ── 1. STAT HERO (3D Fanned Report Stack OR Big Kinetic Metric Counter) ── */
+import { FilingCounter } from './FilingCounter';
+
 export const StatHeroTemplate: React.FC<{ props: Record<string, any> }> = ({ props }) => {
+  return props?.variant === 'filing-counter' ? <FilingCounter props={props} /> : <ClassicStatHeroTemplate props={props} />;
+};
+
+const ClassicStatHeroTemplate: React.FC<{ props: Record<string, any> }> = ({ props }) => {
   const BRAND = useMotionTheme();
   const spring = BRAND.spring;
   const frame = useCurrentFrame();
@@ -18,7 +24,7 @@ export const StatHeroTemplate: React.FC<{ props: Record<string, any> }> = ({ pro
   const suffix = String(props.suffix || '');
   const statNumber = Number(props.statNumber ?? 100);
   const statUnit = String(props.statUnit || '');
-  const decimals = Number(props.decimals ?? (Number.isInteger(statNumber) ? 0 : 1));
+  const decimals = Math.min(12, Math.max(0, Math.trunc(Number(props.decimals ?? (Number.isInteger(statNumber) ? 0 : 1))) || 0));
   const sentiment = String(props.sentiment || 'gold'); // 'gold' | 'bullish' | 'bearish'
 
   const enter = spring({ frame, fps, config: { damping: 16, stiffness: 120 } });
@@ -31,7 +37,7 @@ export const StatHeroTemplate: React.FC<{ props: Record<string, any> }> = ({ pro
   const curVal = interpolate(frame, [toF(0.75, fps), toF(1.5, fps)], [0, statNumber], {
     extrapolateLeft: 'clamp',
     extrapolateRight: 'clamp',
-    easing: Easing.out(Easing.exp),
+    easing: Easing.out(Easing.poly(5)),
   });
   const numPop = spring({ frame: frame - toF(0.7, fps), fps, config: { damping: 15, stiffness: 140 } });
   const unitPop = spring({ frame: frame - toF(1.1, fps), fps, config: { damping: 16, stiffness: 130 } });
@@ -188,7 +194,13 @@ export const StatHeroTemplate: React.FC<{ props: Record<string, any> }> = ({ pro
 };
 
 /* ── 2. CHECKLIST OVERLAY (Transparent Floating Glass Card over V1 Talking Head!) ── */
+import { ActiveCheck } from './ActiveCheck';
+
 export const ChecklistOverlayTemplate: React.FC<{ props: Record<string, any> }> = ({ props }) => {
+  return props?.variant === 'active-check' ? <ActiveCheck props={props} /> : <ClassicChecklistOverlayTemplate props={props} />;
+};
+
+const ClassicChecklistOverlayTemplate: React.FC<{ props: Record<string, any> }> = ({ props }) => {
   const BRAND = useMotionTheme();
   const spring = BRAND.spring;
   const frame = useCurrentFrame();
@@ -280,7 +292,14 @@ export const ChecklistOverlayTemplate: React.FC<{ props: Record<string, any> }> 
 };
 
 /* ── 3. NEWS HEADLINE CALLOUT (Source Pill + Blurred Article + Magnified Highlight Lens) ── */
-export const NewsCalloutTemplate: React.FC<{ props: Record<string, any> }> = ({ props }) => {
+import { MarkedEdition } from './MarkedEdition';
+
+export const NewsCalloutTemplate: React.FC<{ props: Record<string, any> }> = ({ props }) =>
+  props?.variant === 'classic'
+    ? <ClassicNewsCalloutTemplate props={props} />
+    : <MarkedEdition props={props} />;
+
+const ClassicNewsCalloutTemplate: React.FC<{ props: Record<string, any> }> = ({ props }) => {
   const BRAND = useMotionTheme();
   const spring = BRAND.spring;
   const frame = useCurrentFrame();
@@ -478,7 +497,13 @@ export const QuoteHighlightTemplate: React.FC<{ props: Record<string, any> }> = 
 };
 
 /* ── 5. CATALYST CHART (Real Yahoo Finance Stock Curve + Stacked Catalyst Cards!) ── */
+import { EventPins } from './EventPins';
+
 export const CatalystChartTemplate: React.FC<{ props: Record<string, any> }> = ({ props }) => {
+  return props?.variant === 'event-pins' ? <EventPins props={props} /> : <ClassicCatalystChartTemplate props={props} />;
+};
+
+const ClassicCatalystChartTemplate: React.FC<{ props: Record<string, any> }> = ({ props }) => {
   const BRAND = useMotionTheme();
   const spring = BRAND.spring;
   const frame = useCurrentFrame();
@@ -698,7 +723,14 @@ export const CatalystChartTemplate: React.FC<{ props: Record<string, any> }> = (
 };
 
 /* ── 6. TIME REWIND (Date Reel + Stock Entry Ticket) ── */
-export const TimeRewindTemplate: React.FC<{ props: Record<string, any> }> = ({ props }) => {
+import { RewindDial } from './RewindDial';
+
+export const TimeRewindTemplate: React.FC<{ props: Record<string, any> }> = ({ props }) =>
+  props?.variant === 'classic'
+    ? <ClassicTimeRewindTemplate props={props} />
+    : <RewindDial props={props} />;
+
+const ClassicTimeRewindTemplate: React.FC<{ props: Record<string, any> }> = ({ props }) => {
   const BRAND = useMotionTheme();
   const spring = BRAND.spring;
   const frame = useCurrentFrame();
@@ -766,7 +798,7 @@ export const TimeRewindTemplate: React.FC<{ props: Record<string, any> }> = ({ p
             width: 820,
             padding: '34px 48px',
             borderRadius: 30,
-            background: `linear-gradient(155deg, rgba(18, 24, 64, 0.95) 0%, ${withAlpha(BRAND.bgCard, 0.98)} 100%)`,
+            background: BRAND.isPaper ? BRAND.panelGradient : `linear-gradient(155deg, rgba(18, 24, 64, 0.95) 0%, ${withAlpha(BRAND.bgCard, 0.98)} 100%)`,
             border: `2.2px solid ${BRAND.gold}`,
             boxShadow: `0 0 54px ${withAlpha(BRAND.gold, 0.28)}, 0 30px 70px rgba(2,4,18,0.8)`,
             display: 'flex',
@@ -815,7 +847,14 @@ export const TimeRewindTemplate: React.FC<{ props: Record<string, any> }> = ({ p
 };
 
 /* ── 7. DRAWDOWN / ALERT OVERLAY (Transparent ProRes 4444 Mini-Chart over V1!) ── */
-export const DrawdownOverlayTemplate: React.FC<{ props: Record<string, any> }> = ({ props }) => {
+import { MoveBadge } from './MoveBadge';
+
+export const DrawdownOverlayTemplate: React.FC<{ props: Record<string, any> }> = ({ props }) =>
+  props?.variant === 'classic'
+    ? <ClassicDrawdownOverlayTemplate props={props} />
+    : <MoveBadge props={props} />;
+
+const ClassicDrawdownOverlayTemplate: React.FC<{ props: Record<string, any> }> = ({ props }) => {
   const BRAND = useMotionTheme();
   const spring = BRAND.spring;
   const frame = useCurrentFrame();
@@ -882,7 +921,14 @@ export const DrawdownOverlayTemplate: React.FC<{ props: Record<string, any> }> =
 };
 
 /* ── 8. PRICE VS FUNDAMENTALS DIVERGENCE CHART ── */
-export const PriceVsFundamentalsTemplate: React.FC<{ props: Record<string, any> }> = ({ props }) => {
+import { PairedChange } from './PairedChange';
+
+export const PriceVsFundamentalsTemplate: React.FC<{ props: Record<string, any> }> = ({ props }) =>
+  props?.variant === 'paired-change'
+    ? <PairedChange props={props} />
+    : <ClassicPriceVsFundamentalsTemplate props={props} />;
+
+const ClassicPriceVsFundamentalsTemplate: React.FC<{ props: Record<string, any> }> = ({ props }) => {
   const BRAND = useMotionTheme();
   const spring = BRAND.spring;
   const frame = useCurrentFrame();
@@ -962,7 +1008,7 @@ export const PriceVsFundamentalsTemplate: React.FC<{ props: Record<string, any> 
                 <line x1="1180" y1="106" x2="1180" y2="416" stroke={BRAND.gold} strokeWidth="3" strokeDasharray="7 6" />
                 <circle cx="1180" cy="92" r="11" fill={BRAND.bullish} stroke={BRAND.bgNavy} strokeWidth="3" />
                 <circle cx="1180" cy="430" r="10" fill="#8a9ec2" stroke={BRAND.bgNavy} strokeWidth="3" />
-                <rect x="850" y="226" width="286" height="76" rx="16" fill="${withAlpha(BRAND.bgCard, 0.96)}" stroke={BRAND.gold} strokeWidth="2" />
+                <rect x="850" y="226" width="286" height="76" rx="16" fill={withAlpha(BRAND.bgCard, 0.96)} stroke={BRAND.gold} strokeWidth="2" />
                 <text x="993" y="260" textAnchor="middle" fill={BRAND.goldBright} fontSize="23" fontWeight="800" fontFamily={BRAND.fontSans}>{gapTitle}</text>
                 <text x="993" y="286" textAnchor="middle" fill={BRAND.text} fontSize="18" fontWeight="500" fontFamily={BRAND.fontSans}>{gapSub}</text>
                 <text x="1180" y="478" textAnchor="middle" fill="#ffffff" fontSize="22" fontWeight="700" fontFamily={BRAND.fontSans}>Today</text>
@@ -976,7 +1022,13 @@ export const PriceVsFundamentalsTemplate: React.FC<{ props: Record<string, any> 
 };
 
 /* ── 9. AGENDA ROADMAP ("In This Video" 3-Part Gold & Navy Cards) ── */
+import { ChapterIndex } from './ChapterIndex';
+
 export const AgendaRoadmapTemplate: React.FC<{ props: Record<string, any> }> = ({ props }) => {
+  return props?.variant === 'chapter-index' ? <ChapterIndex props={props} /> : <ClassicAgendaRoadmapTemplate props={props} />;
+};
+
+const ClassicAgendaRoadmapTemplate: React.FC<{ props: Record<string, any> }> = ({ props }) => {
   const BRAND = useMotionTheme();
   const spring = BRAND.spring;
   const frame = useCurrentFrame();
@@ -1009,7 +1061,7 @@ export const AgendaRoadmapTemplate: React.FC<{ props: Record<string, any> }> = (
                 flex: 1,
                 height: 410,
                 borderRadius: 28,
-                background: `linear-gradient(155deg, rgba(18, 24, 64, 0.94) 0%, ${withAlpha(BRAND.bgCard, 0.98)} 100%)`,
+                background: BRAND.isPaper ? BRAND.panelGradient : `linear-gradient(155deg, rgba(18, 24, 64, 0.94) 0%, ${withAlpha(BRAND.bgCard, 0.98)} 100%)`,
                 border: `2px solid ${BRAND.gold}`,
                 boxShadow: `0 0 38px ${withAlpha(BRAND.gold, 0.22)}, 0 24px 56px rgba(2,4,18,0.78)`,
                 padding: '44px 36px',
@@ -1036,7 +1088,13 @@ export const AgendaRoadmapTemplate: React.FC<{ props: Record<string, any> }> = (
 };
 
 /* ── 10. METRIC COMPARE (Bull vs Bear / Then vs Now / Stock A vs Stock B) ── */
+import { AlignedChange } from './AlignedChange';
+
 export const MetricCompareTemplate: React.FC<{ props: Record<string, any> }> = ({ props }) => {
+  return props?.variant === 'aligned-change' ? <AlignedChange props={props} /> : <ClassicMetricCompareTemplate props={props} />;
+};
+
+const ClassicMetricCompareTemplate: React.FC<{ props: Record<string, any> }> = ({ props }) => {
   const BRAND = useMotionTheme();
   const spring = BRAND.spring;
   const frame = useCurrentFrame();
@@ -1095,7 +1153,7 @@ export const MetricCompareTemplate: React.FC<{ props: Record<string, any> }> = (
             flex: 1,
             height: 680,
             borderRadius: 30,
-            background: `linear-gradient(165deg, rgba(22, 28, 72, 0.95) 0%, ${withAlpha(BRAND.bgCard, 0.98)} 100%)`,
+            background: BRAND.isPaper ? BRAND.panelGradient : `linear-gradient(165deg, rgba(22, 28, 72, 0.95) 0%, ${withAlpha(BRAND.bgCard, 0.98)} 100%)`,
             border: `2.5px solid ${BRAND.gold}`,
             boxShadow: `0 0 46px ${withAlpha(BRAND.gold, 0.28)}, 0 26px 64px rgba(2,4,18,0.8)`,
             padding: '54px 48px',
@@ -1287,7 +1345,7 @@ export const MediaShowcaseTemplate: React.FC<{ props: Record<string, any> }> = (
             right: 96,
             height: 86,
             borderRadius: 18,
-            background: `linear-gradient(95deg, ${withAlpha(BRAND.bgCard, 0.94)} 0%, rgba(8, 13, 46, 0.92) 100%)`,
+            background: BRAND.isPaper ? BRAND.panelGradient : `linear-gradient(95deg, ${withAlpha(BRAND.bgCard, 0.94)} 0%, rgba(8, 13, 46, 0.92) 100%)`,
             border: `1.5px solid rgba(227, 173, 91, 0.42)`,
             boxShadow: '0 14px 36px rgba(2, 4, 18, 0.72)',
             display: 'flex',
@@ -1324,7 +1382,13 @@ export const MediaShowcaseTemplate: React.FC<{ props: Record<string, any> }> = (
 };
 
 /* ── 12. STOCK PRICE TRACE (Signature Live Yahoo Finance Price Trace + Company Logo + Rolling Return) ── */
+import { ObservedTrace } from './ObservedTrace';
+
 export const StockPriceTraceTemplate: React.FC<{ props: Record<string, any> }> = ({ props }) => {
+  return props?.variant === 'observed-trace' ? <ObservedTrace props={props} /> : <ClassicStockPriceTraceTemplate props={props} />;
+};
+
+const ClassicStockPriceTraceTemplate: React.FC<{ props: Record<string, any> }> = ({ props }) => {
   const BRAND = useMotionTheme();
   const spring = BRAND.spring;
   const frame = useCurrentFrame();
@@ -1690,7 +1754,7 @@ export const StockPriceTraceTemplate: React.FC<{ props: Record<string, any> }> =
                   width="220"
                   height="38"
                   rx="10"
-                  fill="${withAlpha(BRAND.bgCard, 0.94)}"
+                  fill={withAlpha(BRAND.bgCard, 0.94)}
                   stroke={BRAND.gold}
                   strokeWidth="1.6"
                 />
@@ -1724,7 +1788,7 @@ export const StockPriceTraceTemplate: React.FC<{ props: Record<string, any> }> =
             }}
           >
             {dateLabels.map((lbl, idx) => (
-              <span key={idx} style={{ color: idx === dateLabels.length - 1 ? '#FFFFFF' : '#8B9BC0' }}>
+              <span key={idx} style={{ color: idx === dateLabels.length - 1 ? BRAND.text : BRAND.textMuted }}>
                 {lbl}
               </span>
             ))}
@@ -1745,7 +1809,7 @@ export const StockPriceTraceTemplate: React.FC<{ props: Record<string, any> }> =
             letterSpacing: '0.06em',
           }}
         >
-          <span>MARKET DATA: YAHOO FINANCE ({timeframe})</span>
+          <span>{String(props.priceSource || 'Supplied series')} · {timeframe}</span>
           <span style={{ color: BRAND.gold, fontWeight: 700 }}>FUNDAMENTALS OF INVESTING</span>
         </div>
       </div>
@@ -2194,7 +2258,7 @@ export const StockDrawdownChartTemplate: React.FC<{ props: Record<string, any> }
             }}
           >
             {dateLabels.map((lbl, idx) => (
-              <span key={idx} style={{ color: idx === dateLabels.length - 1 ? '#FFFFFF' : '#8B9BC0' }}>
+              <span key={idx} style={{ color: idx === dateLabels.length - 1 ? BRAND.text : BRAND.textMuted }}>
                 {lbl}
               </span>
             ))}
@@ -2215,7 +2279,7 @@ export const StockDrawdownChartTemplate: React.FC<{ props: Record<string, any> }
             letterSpacing: '0.06em',
           }}
         >
-          <span>UNDERWATER DRAWDOWN: YAHOO FINANCE ({timeframe})</span>
+          <span>{String(props.priceSource || 'Supplied series')} · {timeframe} drawdown</span>
           <span style={{ color: BRAND.gold, fontWeight: 700 }}>FUNDAMENTALS OF INVESTING</span>
         </div>
       </div>
@@ -2542,7 +2606,13 @@ export const RevenueBarsTemplate: React.FC<{ props: Record<string, any> }> = ({ 
 };
 
 /* ── 15. TIMELINE MILESTONES (Animated Horizontal Catalyst Timeline) ── */
+import { MovingMilestone } from './MovingMilestone';
+
 export const TimelineMilestonesTemplate: React.FC<{ props: Record<string, any> }> = ({ props }) => {
+  return props?.variant === 'moving-milestone' ? <MovingMilestone props={props} /> : <ClassicTimelineMilestonesTemplate props={props} />;
+};
+
+const ClassicTimelineMilestonesTemplate: React.FC<{ props: Record<string, any> }> = ({ props }) => {
   const BRAND = useMotionTheme();
   const spring = BRAND.spring;
   const frame = useCurrentFrame();
@@ -2656,7 +2726,7 @@ export const TimelineMilestonesTemplate: React.FC<{ props: Record<string, any> }
                       width: '100%',
                       minHeight: 248,
                       borderRadius: 22,
-                      background: 'linear-gradient(160deg, rgba(22, 29, 74, 0.92) 0%, rgba(9, 14, 48, 0.96) 100%)',
+                      background: BRAND.isPaper ? BRAND.panelGradient : 'linear-gradient(160deg, rgba(22, 29, 74, 0.92) 0%, rgba(9, 14, 48, 0.96) 100%)',
                       border: `1.8px solid ${dotCol}66`,
                       boxShadow: '0 18px 44px rgba(2, 4, 18, 0.65)',
                       padding: '28px 26px',
@@ -2697,7 +2767,7 @@ export const TimelineMilestonesTemplate: React.FC<{ props: Record<string, any> }
                       {ev.title}
                     </div>
                     {ev.subtitle ? (
-                      <div style={{ fontSize: 20, color: '#B4C2DC', lineHeight: 1.45 }}>{ev.subtitle}</div>
+                      <div style={{ fontSize: 20, color: BRAND.isPaper ? BRAND.textMuted : '#B4C2DC', lineHeight: 1.45 }}>{ev.subtitle}</div>
                     ) : null}
                   </div>
                 </div>
@@ -2711,7 +2781,13 @@ export const TimelineMilestonesTemplate: React.FC<{ props: Record<string, any> }
 };
 
 /* ── 16. VERDICT GAUGE (Animated Conviction / Valuation Semicircle Meter) ── */
+import { ConvictionBands } from './ConvictionBands';
+
 export const VerdictGaugeTemplate: React.FC<{ props: Record<string, any> }> = ({ props }) => {
+  return props?.variant === 'conviction-bands' ? <ConvictionBands props={props} /> : <ClassicVerdictGaugeTemplate props={props} />;
+};
+
+const ClassicVerdictGaugeTemplate: React.FC<{ props: Record<string, any> }> = ({ props }) => {
   const BRAND = useMotionTheme();
   const spring = BRAND.spring;
   const frame = useCurrentFrame();
@@ -3233,7 +3309,13 @@ export const PipStatFrameTemplate: React.FC<{ props: any }> = ({ props }) => {
 /* ============================================================================
  * TEMPLATE 18: Talking-Head Window + Live Stock Chart (`pip_chart_frame`)
  * ============================================================================ */
+import { DatedPip } from './DatedPip';
+
 export const PipChartFrameTemplate: React.FC<{ props: any }> = ({ props }) => {
+  return props?.variant === 'dated-pip' ? <DatedPip props={props} /> : <ClassicPipChartFrameTemplate props={props} />;
+};
+
+const ClassicPipChartFrameTemplate: React.FC<{ props: any }> = ({ props }) => {
   const BRAND = useMotionTheme();
   const spring = BRAND.spring;
   const frame = useCurrentFrame();
@@ -3303,7 +3385,7 @@ export const PipChartFrameTemplate: React.FC<{ props: any }> = ({ props }) => {
       maskId="pip_chart_mask"
       ticker={ticker}
       kicker={badge}
-      footerNote={`Source: Yahoo Finance (${timeframe}) · ${companyName}`}
+      footerNote={`${String(props.priceSource || 'Supplied series')} (${timeframe}) · ${companyName}`}
       accentColor={lineCol}
     >
       {/* Header: Logo + Price + Change */}

@@ -28,7 +28,9 @@ export const VerticalBackdrop: React.FC<{
       style={{
         position: 'absolute',
         inset: 0,
-        background: `linear-gradient(168deg, ${BRAND.bgNavy} 0%, #040926 52%, ${BRAND.bgDeep} 100%)`,
+        // Vertical cards use white headings on dark panels. Keep a dark canvas
+        // under those headings even when the parent selects a paper preset.
+        background: BRAND.isPaper ? '#091229' : `linear-gradient(168deg, ${BRAND.bgNavy} 0%, #040926 52%, ${BRAND.bgDeep} 100%)`,
         overflow: 'hidden',
       }}
     >
@@ -157,7 +159,14 @@ const ShortHeaderBar: React.FC<{
 };
 
 /* ── 1. SHORT HOOK BANNER (Transparent Top Safe-Zone Context Header) ── */
+import { ConciseHook } from './ConciseHook';
+
 export const ShortHookBannerTemplate: React.FC<{ props: Record<string, any> }> = ({ props }) => {
+  const transparent = React.useContext(ShortTransparentContext);
+  return props?.variant === 'concise-hook' ? <ConciseHook props={props} transparent={transparent} /> : <ClassicShortHookBannerTemplate props={props} />;
+};
+
+const ClassicShortHookBannerTemplate: React.FC<{ props: Record<string, any> }> = ({ props }) => {
   const frame = useCurrentFrame();
   const { fps, width, durationInFrames } = useVideoConfig();
   const BRAND = useMotionTheme();
@@ -312,7 +321,14 @@ export const ShortHookBannerTemplate: React.FC<{ props: Record<string, any> }> =
 };
 
 /* ── 2. SHORT STOCK TRACE (Live Yahoo Finance Animated Vertical Chart) ── */
+import { PortraitTrace } from './PortraitTrace';
+
 export const ShortStockTraceTemplate: React.FC<{ props: Record<string, any> }> = ({ props }) => {
+  const transparent = React.useContext(ShortTransparentContext);
+  return props?.variant === 'portrait-trace' ? <PortraitTrace props={props} transparent={transparent} /> : <ClassicShortStockTraceTemplate props={props} />;
+};
+
+const ClassicShortStockTraceTemplate: React.FC<{ props: Record<string, any> }> = ({ props }) => {
   const frame = useCurrentFrame();
   const { fps, width, height } = useVideoConfig();
   const BRAND = useMotionTheme();
@@ -325,7 +341,7 @@ export const ShortStockTraceTemplate: React.FC<{ props: Record<string, any> }> =
   const timeframe = String(props.timeframe || '1Y').toUpperCase();
   const headline = String(props.headline || `${companyName} Price Action`);
   const callout = String(props.callout || '');
-  const sourceNote = String(props.source || 'Yahoo Finance · Market Data');
+  const sourceNote = String(props.priceSource || props.source || 'Supplied series');
 
   const rawPoints: number[] =
     Array.isArray(props.pricePoints) && props.pricePoints.length >= 4
@@ -846,9 +862,16 @@ export const ShortDrawdownChartTemplate: React.FC<{ props: Record<string, any> }
 };
 
 /* ── 3. SHORT STAT PUNCH (Big Kinetic Number + Supporting Proof Tiles) ── */
+import { PortraitStat } from './PortraitStat';
+
 export const ShortStatPunchTemplate: React.FC<{ props: Record<string, any> }> = ({ props }) => {
+  const transparent = React.useContext(ShortTransparentContext);
+  return props?.variant === 'portrait-stat' ? <PortraitStat props={props} transparent={transparent} /> : <ClassicShortStatPunchTemplate props={props} />;
+};
+
+const ClassicShortStatPunchTemplate: React.FC<{ props: Record<string, any> }> = ({ props }) => {
   const frame = useCurrentFrame();
-  const { fps, height } = useVideoConfig();
+  const { fps, height, durationInFrames } = useVideoConfig();
   const BRAND = useMotionTheme();
 
   const isCompact = height < 1400;
@@ -860,7 +883,7 @@ export const ShortStatPunchTemplate: React.FC<{ props: Record<string, any> }> = 
   const prefix = String(props.prefix || '');
   const suffix = String(props.suffix || '');
   const statNumber = Number(props.statNumber ?? 55);
-  const decimals = Number(props.decimals ?? (Number.isInteger(statNumber) ? 0 : 1));
+  const decimals = Math.min(12, Math.max(0, Math.trunc(Number(props.decimals ?? (Number.isInteger(statNumber) ? 0 : 1))) || 0));
   const statUnit = String(props.statUnit || 'Below Peak Valuation');
   const sourceTag = String(props.sourceTag || '');
   const sentiment = String(props.sentiment || 'gold').toLowerCase();
@@ -873,10 +896,10 @@ export const ShortStatPunchTemplate: React.FC<{ props: Record<string, any> }> = 
 
   const enter = BRAND.spring({ frame, fps, config: { damping: 15, stiffness: 150 } });
   const numPop = BRAND.spring({ frame: frame - toF(0.18, fps), fps, config: { damping: 14, stiffness: 165 } });
-  const curVal = interpolate(frame, [toF(0.18, fps), toF(1.1, fps)], [0, statNumber], {
+  const curVal = interpolate(frame, [toF(0.18, fps), Math.min(toF(1.1, fps), Math.floor(durationInFrames * 0.68))], [0, statNumber], {
     extrapolateLeft: 'clamp',
     extrapolateRight: 'clamp',
-    easing: Easing.out(Easing.exp),
+    easing: Easing.out(Easing.poly(5)),
   });
 
   const displayNum =
@@ -1315,7 +1338,14 @@ export const ShortExhibitFrameTemplate: React.FC<{ props: Record<string, any> }>
 };
 
 /* ── 6. SHORT QUOTE CARD (Executive / Analyst Soundbite with Gold Highlighter Sweep) ── */
+import { SpokenQuote } from './SpokenQuote';
+
 export const ShortQuoteCardTemplate: React.FC<{ props: Record<string, any> }> = ({ props }) => {
+  const transparent = React.useContext(ShortTransparentContext);
+  return props?.variant === 'spoken-quote' ? <SpokenQuote props={props} transparent={transparent} /> : <ClassicShortQuoteCardTemplate props={props} />;
+};
+
+const ClassicShortQuoteCardTemplate: React.FC<{ props: Record<string, any> }> = ({ props }) => {
   const frame = useCurrentFrame();
   const { fps, height } = useVideoConfig();
   const BRAND = useMotionTheme();
@@ -1430,7 +1460,14 @@ export const ShortQuoteCardTemplate: React.FC<{ props: Record<string, any> }> = 
 };
 
 /* ── 7. SHORT VIDEO FRAME (Transparent Chrome Overlay for External Video Inserts) ── */
+import { ContrastStrip } from './ContrastStrip';
+
 export const ShortVideoFrameTemplate: React.FC<{ props: Record<string, any> }> = ({ props }) => {
+  const transparent = React.useContext(ShortTransparentContext);
+  return props?.variant === 'contrast-strip' ? <ContrastStrip props={props} transparent={transparent} /> : <ClassicShortVideoFrameTemplate props={props} />;
+};
+
+const ClassicShortVideoFrameTemplate: React.FC<{ props: Record<string, any> }> = ({ props }) => {
   const frame = useCurrentFrame();
   const { fps } = useVideoConfig();
   const BRAND = useMotionTheme();
@@ -1972,8 +2009,16 @@ export const ShortTextBehindHeadTemplate: React.FC<{ props: Record<string, any> 
     const mid = Math.ceil(words.length / 2);
     lines = [words.slice(0, mid).join(' '), words.slice(mid).join(' ')];
   }
-  const longest = Math.max(...lines.map((l) => l.length), 4);
-  const fontSize = Math.max(114, Math.min(220, Math.round((width * 1.38) / Math.max(4.8, longest))));
+  // Measure the selected typeface at a reference size. Reserve padding and the
+  // largest drift/pop scale so an edit cannot cut off the first or last glyph.
+  const fontSize = useMemo(() => {
+    const context = typeof document !== 'undefined'
+      ? document.createElement('canvas').getContext('2d') : null;
+    if (context) context.font = '900 100px ' + BRAND.fontDisplay;
+    const measure = (text: string) => context?.measureText(text).width ?? text.length * 100;
+    const widest = Math.max(1, ...lines.map(measure));
+    return Math.min(220, Math.max(1, Math.floor((width * 0.90 - 56) * 100 / widest)));
+  }, [rawText, BRAND.fontDisplay, width]);
 
   const pop = BRAND.spring({ frame, fps, config: { damping: 14, stiffness: 190, mass: 0.75 } });
   const exitStart = Math.max(12, durationInFrames - 10);
@@ -2060,7 +2105,14 @@ export const ShortTextBehindHeadTemplate: React.FC<{ props: Record<string, any> 
 
 
 /* ── 11. Before / After Slider Reveal (Expected vs Actual, Bull vs Bear, 2025 vs 2026) ── */
+import { ResultSplit } from './ResultSplit';
+
 export const ShortSliderRevealTemplate: React.FC<{ props: Record<string, any> }> = ({ props }) => {
+  const transparent = React.useContext(ShortTransparentContext);
+  return props?.variant === 'result-split' ? <ResultSplit props={props} transparent={transparent} /> : <ClassicShortSliderRevealTemplate props={props} />;
+};
+
+const ClassicShortSliderRevealTemplate: React.FC<{ props: Record<string, any> }> = ({ props }) => {
   const frame = useCurrentFrame();
   const { fps, width, height } = useVideoConfig();
   const BRAND = useMotionTheme();
@@ -2303,9 +2355,16 @@ export const ShortSliderRevealTemplate: React.FC<{ props: Record<string, any> }>
 
 
 /* ── 12. Rolling Big-Number Metric Odometer Counter ── */
+import { ExactCounter } from './ExactCounter';
+
 export const ShortMetricCounterTemplate: React.FC<{ props: Record<string, any> }> = ({ props }) => {
+  const transparent = React.useContext(ShortTransparentContext);
+  return props?.variant === 'exact-counter' ? <ExactCounter props={props} transparent={transparent} /> : <ClassicShortMetricCounterTemplate props={props} />;
+};
+
+const ClassicShortMetricCounterTemplate: React.FC<{ props: Record<string, any> }> = ({ props }) => {
   const frame = useCurrentFrame();
-  const { fps, width, height } = useVideoConfig();
+  const { fps, width, height, durationInFrames } = useVideoConfig();
   const BRAND = useMotionTheme();
 
   const isSquare = height <= 1150;
@@ -2322,17 +2381,18 @@ export const ShortMetricCounterTemplate: React.FC<{ props: Record<string, any> }
   const sentiment = String(props.sentiment || 'gold').toLowerCase();
   const accent = sentiment === 'bull' ? BRAND.bullish : sentiment === 'bear' ? BRAND.bearish : BRAND.goldBright;
 
-  const progress = interpolate(frame, [6, 52], [0, 1], {
+  const landAt = Math.min(52, Math.floor(durationInFrames * 0.68));
+  const progress = interpolate(frame, [6, landAt], [0, 1], {
     extrapolateLeft: 'clamp',
     extrapolateRight: 'clamp',
-    easing: Easing.out(Easing.exp),
+    easing: Easing.out(Easing.poly(5)),
   });
   const currentNum = fromVal + (toVal - fromVal) * progress;
   const formatted = decimals > 0 ? currentNum.toFixed(decimals) : Math.round(currentNum).toLocaleString('en-US');
   const displayStr = `${prefix}${formatted}${suffix}`;
 
-  const landBump = frame >= 48
-    ? BRAND.spring({ frame: frame - 48, fps, config: { damping: 12, stiffness: 260, mass: 0.6 } })
+  const landBump = frame >= landAt - 4
+    ? BRAND.spring({ frame: frame - (landAt - 4), fps, config: { damping: 12, stiffness: 260, mass: 0.6 } })
     : 0;
   const numScale = 1 + interpolate(landBump, [0, 0.5, 1], [0, 0.06, 0]);
   const topPad = isSquare ? 88 : isPresenterSafe ? 270 : 340;

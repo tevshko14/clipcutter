@@ -1,4 +1,5 @@
 import React from 'react';
+import { MissingPrice, priceInputMissing } from './priceInput';
 import {
   AgendaRoadmapTemplate,
   CatalystChartTemplate,
@@ -21,6 +22,7 @@ import {
   TimeRewindTemplate,
   VerdictGaugeTemplate,
 } from './templates';
+import { IndexedComparison } from './IndexedComparison';
 import {
   BullBearMatrixTemplate,
   ChapterBumperTemplate,
@@ -67,7 +69,9 @@ export const DynamicMotionClip: React.FC<MotionClipInputProps> = ({
     template === 'ticker_bug_overlay';
 
   let body: React.ReactNode = null;
-  switch (template) {
+  if (priceInputMissing(template, props)) {
+    body = <MissingPrice />;
+  } else switch (template) {
     case 'stat_hero':
       body = <StatHeroTemplate props={props} />;
       break;
@@ -90,7 +94,9 @@ export const DynamicMotionClip: React.FC<MotionClipInputProps> = ({
       body = <DrawdownOverlayTemplate props={props} />;
       break;
     case 'price_vs_fundamentals':
-      body = <PriceVsFundamentalsTemplate props={props} />;
+      body = props?.variant === 'indexed'
+        ? <IndexedComparison props={props} />
+        : <PriceVsFundamentalsTemplate props={props} />;
       break;
     case 'agenda_roadmap':
       body = <AgendaRoadmapTemplate props={props} />;

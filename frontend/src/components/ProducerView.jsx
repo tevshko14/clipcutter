@@ -88,6 +88,7 @@ export function ProducerView({
   const [current, setCurrent] = useState(null)
   const [step, setStep] = useState(0)
   const [loadingList, setLoadingList] = useState(true)
+  const [listFailed, setListFailed] = useState(false)
   const [viewMode, setViewMode] = useState(() => (initialStepHint !== null && initialStepHint !== undefined ? 'detail' : studioSubView || 'calendar')) // 'calendar' | 'board' | 'market_desk' | 'detail' | 'split'
   const [returnView, setReturnView] = useState('calendar')
   const [newTagText, setNewTagText] = useState('')
@@ -146,8 +147,14 @@ export function ProducerView({
 
   const loadList = useCallback(async (syncDisk = false) => {
     const d = await api('GET', `/api/producer/projects${syncDisk ? '?sync=1' : ''}`)
+      .catch(() => ({ error: 'Studio unavailable' }))
     setLoadingList(false)
-    if (d.error) { toast.error(d.error); return [] }
+    if (!Array.isArray(d?.projects) || d.error) {
+      setListFailed(true)
+      toast.error(d?.error || 'Could not load projects')
+      return null
+    }
+    setListFailed(false)
     const list = d.projects || []
     setProjects(list)
     setProdRoot(d.production_root || '')
@@ -254,7 +261,8 @@ export function ProducerView({
       } else if (Array.isArray(d?.dashboard?.content_tiers) && d.dashboard.content_tiers.length) {
         setContentTiers(d.dashboard.content_tiers)
       }
-    } catch {}
+      return Boolean(d?.dashboard && !d.error && !cfg?.error)
+    } catch { return false }
   }, [])
 
   useEffect(() => {
@@ -1155,7 +1163,10 @@ export function ProducerView({
             <Button
               variant="ghost"
               size="icon-xs"
-              onClick={() => Promise.all([loadList(true), loadDash()]).then(() => toast.success('Synced Studio & Production folder'))}
+              onClick={() => Promise.all([loadList(true), loadDash()]).then(([list, refreshed]) => {
+                if (list && refreshed) toast.success('Synced Studio & Production folder')
+                else if (list) toast.error('Projects loaded. Dashboard refresh failed.')
+              })}
               title="Sync Production Folder"
             >
               <RefreshCw className="h-3.5 w-3.5" />
@@ -1166,6 +1177,12 @@ export function ProducerView({
           </div>
         </header>
 
+        {listFailed && (
+          <div role="alert" className="flex items-center justify-between gap-3 px-4 py-2 text-xs bg-[var(--surface-subtle)]">
+            <span>{projects.length ? 'Could not refresh projects. Showing the last loaded list.' : 'Projects unavailable. Your schedule may be incomplete.'}</span>
+            <Button size="xs" onClick={() => loadList(true)}>Retry</Button>
+          </div>
+        )}
         {/* Active Studio Sub-View */}
         {viewMode === 'calendar' && (
           <WeeklyCalendarView
@@ -1206,7 +1223,7 @@ export function ProducerView({
             onToggleKalshiAd={handleToggleKalshiAd}
             onDeleteProject={handleDeleteProject}
             onOpenNewVideo={onOpenNewVideo}
-            onSyncDisk={() => loadList(true).then(() => toast.success('Synced Production folder'))}
+            onSyncDisk={() => loadList(true).then((list) => { if (list) toast.success('Synced Production folder') })}
             onOpenFolder={handleOpenFolder}
             onPromoteRoughcut={handlePromoteRoughcut}
             onRoughcutStage={handleRoughcutStage}
@@ -1250,7 +1267,7 @@ export function ProducerView({
             <Button variant="ghost" size="icon-xs" onClick={() => handleOpenFolder('')} title="Open Production Folder">
               <FolderOpen className="h-3.5 w-3.5" />
             </Button>
-            <Button variant="ghost" size="icon-xs" onClick={() => loadList(true).then(() => toast.success('Synced Production folder'))} title="Sync Production Folder">
+            <Button variant="ghost" size="icon-xs" onClick={() => loadList(true).then((list) => { if (list) toast.success('Synced Production folder') })} title="Sync Production Folder">
               <RefreshCw className="h-3.5 w-3.5" />
             </Button>
             <Button variant="primary" size="xs" onClick={() => onOpenNewVideo('card')}>
@@ -1317,7 +1334,7 @@ export function ProducerView({
           <>
             {/* Detail Top Bar (Back to Calendar/Board + Stage Tag + Target Date + Mark Published) */}
             <header className="flex min-h-[52px] shrink-0 items-center justify-between gap-3 border-b border-[var(--border)] px-5 py-2 bg-[var(--surface)] flex-wrap">
-              <div className="flex items-center gap-2.5 min-w-0">
+              <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5 min-w-0">
                 <Button variant="secondary" size="xs" onClick={() => setViewMode(returnView || 'calendar')}>
                   <ArrowLeft className="h-3.5 w-3.5" /> {returnView === 'board' ? 'Board' : 'Calendar'}
                 </Button>

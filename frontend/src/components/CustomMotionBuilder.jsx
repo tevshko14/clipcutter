@@ -116,7 +116,12 @@ export function CustomMotionBuilder({
   const [logoTicker, setLogoTicker] = useState('')
   const [uploadingLogo, setUploadingLogo] = useState(false)
   const [showLogoMgr, setShowLogoMgr] = useState(false)
-  const [lastRendered, setLastRendered] = useState(null)
+  const [renderResult, setRenderResult] = useState(null)
+  // Bind the result to the inputs at request time, even if the draft changes
+  // while rendering. A history item gets a fresh render on its first V3 insert.
+  const renderKey = JSON.stringify([tplId, label, durationSec, presetId, propsObj, style, presets])
+  const lastRendered = renderResult?.key === renderKey ? renderResult.item : null
+  const setLastRendered = (item) => setRenderResult(item ? { item, key: renderKey } : null)
   const [history, setHistory] = useState([])
   const [outDir, setOutDir] = useState('~/ClipCutter_Motion')
 
@@ -137,6 +142,7 @@ export function CustomMotionBuilder({
 
   const handleUpdateExistingRoughCutCue = async () => {
     if (!editingCueTarget?.jobId || !editingCueTarget?.cueId || !currentTpl) return
+    if (badSeries) return toast.error(seriesError)
     setUpdatingCue(true)
     try {
       const start = await api('POST', '/api/motion/custom/update-roughcut-cue', {
@@ -164,6 +170,12 @@ export function CustomMotionBuilder({
 
   const currentTpl = templateMap[tplId] || templates[0] || null
   const isChartTpl = CHART_TEMPLATES.has(tplId)
+  const minimumPoints = 4
+  const badSeries = isChartTpl && tplId !== 'ticker_bug_overlay' && (
+    !Array.isArray(propsObj?.pricePoints) || propsObj.pricePoints.length < minimumPoints ||
+    propsObj.pricePoints.some((v) => !['number', 'string'].includes(typeof v) || !Number.isFinite(Number(v)) || Number(v) <= 0)
+  )
+  const seriesError = `Enter at least ${minimumPoints} positive prices, or fetch data before rendering.`
 
   // Sync when caller switches template from Gallery Inspector -> Customize & Render
   useEffect(() => {
@@ -302,7 +314,10 @@ export function CustomMotionBuilder({
           exchange: d.exchange || prev.exchange || '',
           timeframe: d.timeframe || timeframeInput || '1Y',
           pricePoints: d.pricePoints || [],
+          priceSource: 'Yahoo Finance',
+          currency: d.currency || 'USD',
           dateLabels: d.dateLabels || [],
+          priceDates: d.priceDates || [],
         }
         if (d.logoPath) next.logoPath = d.logoPath
         if (d.logoDataUri) next.logoDataUri = d.logoDataUri
@@ -331,23 +346,23 @@ export function CustomMotionBuilder({
     setDatesCsv(datesStr)
     const nums = ptsStr
       .split(/[,\s]+/)
-      .map((x) => parseFloat(x.trim()))
-      .filter((n) => Number.isFinite(n))
+      .filter(Boolean)
+      .map((x) => Number(x))
     const lbls = datesStr
       .split(',')
       .map((x) => x.trim())
       .filter(Boolean)
-    if (nums.length >= 2) {
-      setPropsObj((prev) => {
-        const next = {
-          ...prev,
-          pricePoints: nums,
-          ...(lbls.length ? { dateLabels: lbls } : {}),
-        }
-        setRawJsonDraft(JSON.stringify(next, null, 2))
-        return next
-      })
-    }
+    // Always sync draft even on incomplete or erased input so stale points never survive.
+    setPropsObj((prev) => {
+      const next = {
+        ...prev,
+        priceSource: 'Custom series',
+        pricePoints: nums,
+        dateLabels: lbls,
+      }
+      setRawJsonDraft(JSON.stringify(next, null, 2))
+      return next
+    })
   }
 
   const loadSpaceXValuationPreset = () => {
@@ -359,6 +374,7 @@ export function CustomMotionBuilder({
       timeframe: '5Y',
       headline: 'SpaceX Private Valuation Trajectory ($B)',
       callout: '$350B Tender Valuation',
+      priceSource: 'Illustrative preset',
       pricePoints: [74, 100, 127, 137, 150, 180, 210, 350],
       dateLabels: ['2021', '2022', '2023', '2024', '2025'],
       logoPath: '',
@@ -407,6 +423,7 @@ export function CustomMotionBuilder({
 
   const handleRender = async (reveal = true) => {
     if (!currentTpl) return
+    if (badSeries) return toast.error(seriesError)
     setRendering(true)
     try {
       const start = await api('POST', '/api/motion/custom/render', {
@@ -438,6 +455,7 @@ export function CustomMotionBuilder({
       toast.error('Select a Rough Cut video first')
       return
     }
+    if (badSeries) return toast.error(seriesError)
     setSendingToRc(true)
     try {
       let item = lastRendered
@@ -496,7 +514,7 @@ export function CustomMotionBuilder({
     setPointsCsv(Array.isArray(np.pricePoints) ? np.pricePoints.join(', ') : '')
     setDatesCsv(Array.isArray(np.dateLabels) ? np.dateLabels.join(', ') : '')
     setRawJsonDraft(JSON.stringify(np, null, 2))
-    setLastRendered(item)
+    setLastRendered(null)
     toast.success(`Loaded "${item.label}" into editor`)
   }
 
@@ -565,6 +583,42 @@ export function CustomMotionBuilder({
               </option>
             ))}
           </select>
+
+          {Array.isArray(currentTpl?.variants) && currentTpl.variants.length > 1 && (
+            <div className="space-y-1">
+              <label className="block text-[10.5px] font-medium text-[var(--ink-muted)]">
+                Visual Variant
+              </label>
+              <div className="flex flex-wrap gap-1.5">
+                {currentTpl.variants.map((v) => {
+                  const active = String(propsObj?.variant || '') === v.id
+                  return (
+                    <button
+                      key={v.id || 'default'}
+                      type="button"
+                      onClick={() => {
+                        setPropsObj((prev) => {
+                          const next = { ...prev }
+                          if (v.id) next.variant = v.id
+                          else delete next.variant
+                          setRawJsonDraft(JSON.stringify(next, null, 2))
+                          return next
+                        })
+                      }}
+                      className={cn(
+                        'rounded-[6px] border px-2 py-1 text-[11px] font-medium cursor-pointer transition-colors',
+                        active
+                          ? 'border-amber-400/60 bg-amber-500/20 text-amber-200'
+                          : 'border-[var(--border-strong)] bg-[var(--surface-subtle)] text-[var(--ink-secondary)] hover:text-[var(--ink)]'
+                      )}
+                    >
+                      {v.label}
+                    </button>
+                  )
+                })}
+              </div>
+            </div>
+          )}
 
           <div className="grid grid-cols-[1fr_92px] gap-2">
             <div>
@@ -694,6 +748,7 @@ export function CustomMotionBuilder({
               <span>Custom / Private Company Data Points (for non-public stocks like SpaceX)</span>
             </button>
 
+            {badSeries && <p role="alert" className="text-xs text-amber-300">{seriesError}</p>}
             {showCustomPoints && (
               <div className="space-y-2 pt-1 border-t border-[var(--border)]">
                 <div>
@@ -986,7 +1041,7 @@ export function CustomMotionBuilder({
           </div>
         )}
         {/* Live 16:9 Remotion Preview */}
-        <div className="rounded-[12px] border border-[var(--border)] bg-[var(--surface)] overflow-hidden">
+        <div className="shrink-0 rounded-[12px] border border-[var(--border)] bg-[var(--surface)] overflow-hidden">
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border)] px-3.5 py-2">
             <div className="flex items-center gap-2 min-w-0">
               <Film className="h-3.5 w-3.5 text-amber-400 shrink-0" />

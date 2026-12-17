@@ -78,6 +78,29 @@ const BEAT_TEMPLATES = [
   { id: 'short_exhibit_frame', label: 'Chart / Slide Exhibit' },
 ]
 
+const SHORT_BEAT_VARIANTS = {
+  short_stock_trace: [
+    { id: '', label: 'Classic Trace' },
+    { id: 'portrait-trace', label: 'Portrait Trace (F18)' },
+  ],
+  short_stat_punch: [
+    { id: '', label: 'Classic Stat Punch' },
+    { id: 'portrait-stat', label: 'Portrait Stat (F19)' },
+  ],
+  short_quote_card: [
+    { id: '', label: 'Classic Quote' },
+    { id: 'spoken-quote', label: 'Spoken Quote (F21)' },
+  ],
+  short_slider_reveal: [
+    { id: '', label: 'Classic Slider' },
+    { id: 'result-split', label: 'Result Split (F24)' },
+  ],
+  short_metric_counter: [
+    { id: '', label: 'Classic Odometer' },
+    { id: 'exact-counter', label: 'Exact Counter (F25)' },
+  ],
+}
+
 function fmtDur(sec) {
   const s = Math.max(0, Math.round(Number(sec) || 0))
   const m = Math.floor(s / 60)
@@ -121,6 +144,7 @@ export function ShortsStudioView({
 
   const [selectedId, setSelectedId] = useState(null)
   const [sourceFilter, setSourceFilter] = useState('all')
+  const [compactPane, setCompactPane] = useState('Edit')
   const [rightTab, setRightTab] = useState('design') // 'design' | 'packaging' | 'cover'
   const [previewMode, setPreviewMode] = useState('video') // 'video' | 'cover916' | 'cover45' | 'coverGuide'
   const [coverNonce, setCoverNonce] = useState(0)
@@ -1829,9 +1853,19 @@ export function ShortsStudioView({
         </div>
       ) : (
         /* ==================== VIEW B: SHORTS STUDIO WORKBENCH ==================== */
-        <div className="grid flex-1 min-h-0 grid-cols-[248px_316px_1fr] overflow-hidden">
+        <>
+        <nav aria-label="Shorts workspace" className="flex shrink-0 gap-2 border-b border-[var(--border)] p-2 min-[1100px]:hidden">
+          {['Queue', 'Preview', 'Edit'].map((pane) => (
+            <button key={pane} type="button" aria-pressed={compactPane === pane}
+              onClick={() => setCompactPane(pane)}
+              className="flex-1 rounded-md py-1.5 text-xs cursor-pointer aria-pressed:bg-[var(--cta-bg)] aria-pressed:text-[var(--cta-ink)]">
+              {pane}
+            </button>
+          ))}
+        </nav>
+        <div className="grid flex-1 min-h-0 grid-cols-1 min-[1100px]:grid-cols-[248px_316px_minmax(0,1fr)] overflow-hidden">
           {/* LEFT RAIL: Shorts Queue (Simple Active / Done) */}
-          <aside className="flex min-h-0 flex-col border-r border-[var(--border)] bg-[var(--surface-subtle)]">
+          <aside className={cn("flex min-h-0 flex-col border-r border-[var(--border)] bg-[var(--surface-subtle)]", compactPane !== 'Queue' && 'max-[1100px]:hidden')}>
             {/* Simple 2-Tab Queue Filter */}
             <div className="grid grid-cols-2 gap-1 border-b border-[var(--border)] px-2.5 py-2 text-[11px]">
               {[
@@ -1939,13 +1973,14 @@ export function ShortsStudioView({
                   return (
                     <div
                       key={j.id}
-                      onClick={() => setSelectedId(j.id)}
+                      onClick={() => { setSelectedId(j.id); setCompactPane('Edit') }}
                       role="button"
                       tabIndex={0}
                       onKeyDown={(e) => {
                         if (e.key === 'Enter' || e.key === ' ') {
                           e.preventDefault()
                           setSelectedId(j.id)
+                          setCompactPane('Edit')
                         }
                       }}
                       className={cn(
@@ -2049,7 +2084,7 @@ export function ShortsStudioView({
           </aside>
 
           {/* CENTER STAGE: 9:16 Vertical Preview + Render Controls */}
-          <section className="flex min-h-0 flex-col items-center justify-between border-r border-[var(--border)] bg-[var(--bg)] p-4 overflow-y-auto">
+          <section className={cn("flex min-h-0 flex-col items-center justify-between border-r border-[var(--border)] bg-[var(--bg)] p-4 overflow-y-auto", compactPane !== 'Preview' && 'max-[1100px]:hidden')}>
             {!selectedJob ? (
               <div className="my-auto text-center text-[12.5px] text-[var(--ink-muted)] px-4">
                 Select a Short from the queue or convert a Livestream Clip in <strong>Clips Library</strong>.
@@ -2082,7 +2117,7 @@ export function ShortsStudioView({
                 </div>
 
                 {/* Phone Frame Preview — ALWAYS playable video (final 9:16 MP4 once ready, instant live source preview before!) */}
-                <div className="relative w-full max-w-[264px] aspect-[9/16] overflow-hidden rounded-[18px] border border-[var(--border-strong)] bg-[#050b2f] shadow-lg flex items-center justify-center">
+                <div className="relative w-full max-w-[264px] shrink-0 aspect-[9/16] overflow-hidden rounded-[18px] border border-[var(--border-strong)] bg-[#050b2f] shadow-lg flex items-center justify-center">
                   {previewMode === 'video' ? (
                     selectedJob.output_mp4_path && selectedJob.status === 'ready' ? (
                       <video
@@ -2325,7 +2360,7 @@ export function ShortsStudioView({
           </section>
 
           {/* RIGHT WORKBENCH: Design & Beats | 3-Platform Pack | 9:16 Cover Studio */}
-          <main className="flex min-h-0 flex-col overflow-hidden bg-[var(--bg)]">
+          <main className={cn("flex min-h-0 flex-col overflow-hidden bg-[var(--bg)]", compactPane !== 'Edit' && 'max-[1100px]:hidden')}>
             {!selectedJob ? (
               <div className="m-auto text-center p-8 max-w-md space-y-2">
                 <Smartphone className="mx-auto h-9 w-9 text-[var(--ink-muted)]" />
@@ -2346,7 +2381,7 @@ export function ShortsStudioView({
               <>
                 {/* Workbench Tabs */}
                 <div className="flex items-center justify-between border-b border-[var(--border)] bg-[var(--surface)] px-5 py-2">
-                  <div className="flex items-center gap-1.5">
+                  <div className="flex items-center gap-1.5 flex-wrap">
                     {[
                       { id: 'design', label: 'Design, Beats & Video Inserts', icon: Layers },
                       { id: 'packaging', label: '3-Platform Pack (YT · IG · TT)', icon: Sparkles },
@@ -2358,6 +2393,7 @@ export function ShortsStudioView({
                           key={t.id}
                           type="button"
                           onClick={() => setRightTab(t.id)}
+                          title={t.label}
                           className={cn(
                             'flex items-center gap-1.5 rounded-[7px] px-3 py-1.5 text-[12px] cursor-pointer transition-colors',
                             rightTab === t.id
@@ -2366,7 +2402,7 @@ export function ShortsStudioView({
                           )}
                         >
                           <Icon className="h-3.5 w-3.5" />
-                          <span>{t.label}</span>
+                          <span>{({design: 'Design', packaging: '3-Platform Pack', cover: 'Cover'})[t.id]}</span>
                         </button>
                       )
                     })}
@@ -3701,6 +3737,23 @@ export function ShortsStudioView({
                                         <option key={bt.id} value={bt.id}>{bt.label}</option>
                                       ))}
                                     </select>
+                                    {SHORT_BEAT_VARIANTS[b.template || 'short_stat_punch'] && (
+                                      <select
+                                        value={b.props?.variant || ''}
+                                        onChange={(e) => {
+                                          const nextProps = { ...(b.props || {}) }
+                                          if (e.target.value) nextProps.variant = e.target.value
+                                          else delete nextProps.variant
+                                          updateBeat(idx, { props: nextProps })
+                                        }}
+                                        title="Visual Variant"
+                                        className="h-7 rounded border border-amber-500/35 bg-[var(--surface)] px-2 text-[11px] text-amber-200"
+                                      >
+                                        {SHORT_BEAT_VARIANTS[b.template || 'short_stat_punch'].map((sv) => (
+                                          <option key={sv.id || 'default'} value={sv.id}>{sv.label}</option>
+                                        ))}
+                                      </select>
+                                    )}
                                     <input
                                       value={b.props?.ticker || b.props?.value || ''}
                                       onChange={(e) =>
@@ -4149,6 +4202,7 @@ export function ShortsStudioView({
             )}
           </main>
         </div>
+        </>
       )}
       {/* Finance Whisper Glossary Modal */}
       {showGlossaryModal && (

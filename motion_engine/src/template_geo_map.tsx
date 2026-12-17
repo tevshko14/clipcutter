@@ -198,7 +198,13 @@ const DEFAULT_STOPS: GeoStop[] = [
   },
 ];
 
+import { MapKey } from './MapKey';
+
 export const GeoMapStoryTemplate: React.FC<{ props: Record<string, any> }> = ({ props }) => {
+  return props?.variant === 'map-key' ? <MapKey props={props} land={LANDMASSES} /> : <ClassicGeoMapStoryTemplate props={props} />;
+};
+
+const ClassicGeoMapStoryTemplate: React.FC<{ props: Record<string, any> }> = ({ props }) => {
   const BRAND = useMotionTheme();
   const spring = BRAND.spring;
   const frame = useCurrentFrame();

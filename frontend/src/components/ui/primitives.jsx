@@ -121,10 +121,11 @@ export function SegmentedControl({ options, value, onChange, className }) {
   )
 }
 
-export function ToggleSwitch({ checked, onCheckedChange, label, id }) {
+export function ToggleSwitch({ checked, onCheckedChange, label, id, ariaLabel }) {
   return (
     <label htmlFor={id} className="inline-flex items-center gap-2 cursor-pointer select-none text-[12.5px] text-[var(--ink-secondary)] hover:text-[var(--ink)]">
       <SwitchPrimitive.Root
+        aria-label={ariaLabel}
         id={id}
         checked={!!checked}
         onCheckedChange={onCheckedChange}

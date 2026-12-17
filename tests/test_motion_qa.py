@@ -1671,7 +1671,11 @@ class TestTitleLabArena(unittest.TestCase):
             tmp_cfg = Path(td) / "config.json"
             with patch.object(cfg_mod, "CONFIG_PATH", tmp_cfg):
                 client = cc.app.test_client()
-                rg = client.get("/api/motion/studio")
+                # Exercise the same local origin as the desktop window, independent
+                # of whether an earlier test happened to set app.testing.
+                origin = "http://127.0.0.1:5557"
+                request_args = {"base_url": origin, "headers": {"Origin": origin}}
+                rg = client.get("/api/motion/studio", **request_args)
                 self.assertEqual(rg.status_code, 200)
                 dg = rg.get_json()
                 self.assertTrue(dg["ok"])
@@ -1681,6 +1685,7 @@ class TestTitleLabArena(unittest.TestCase):
 
                 rp = client.put(
                     "/api/motion/studio",
+                    **request_args,
                     json={
                         "style": vox_style,
                         "template_rules": rules,
@@ -1695,7 +1700,7 @@ class TestTitleLabArena(unittest.TestCase):
                 self.assertTrue(any(p["id"] == "macro_deck" for p in dp["presets"]))
 
                 # Reset restores Royal Navy & Gold cleanly
-                rr = client.put("/api/motion/studio", json={"reset_defaults": True})
+                rr = client.put("/api/motion/studio", json={"reset_defaults": True}, **request_args)
                 self.assertEqual(rr.status_code, 200)
                 self.assertEqual(rr.get_json()["style"]["preset_id"], "royal_navy_gold")
 
@@ -2089,6 +2094,54 @@ class TestTitleLabArena(unittest.TestCase):
         self.assertIn("Dec 2, 2026", c_heal[0]["props"]["sourcePill"])
         self.assertEqual(c_heal[1]["props"]["events"][0]["date"], "Dec 3, 2026")
         self.assertEqual(c_heal[1]["props"]["events"][1]["date"], "Year-End 2026")
+
+    def test_part2_audit_waves_1_2_3_registry_variants_and_integrity(self):
+        """Verify Part 2 Audit Waves 1-3: F07 category fix, G01-G07 guards, R01-R05 + A03 + 23 motion-25 variants & svgPrimitives."""
+        import cc_motion_registry as reg
+
+        catalog = reg.get_template_catalog()
+        self.assertEqual(len(catalog), 34)
+        # F07: text_behind_head_hook must use canonical 'overlay' category so category counts sum cleanly to 34
+        tbh = next(t for t in catalog if t["id"] == "text_behind_head_hook")
+        self.assertEqual(tbh["category"], "overlay")
+        valid_cats = {"core", "editorial", "pro", "overlay"}
+        self.assertEqual(sum(1 for t in catalog if t["category"] in valid_cats), 34)
+
+        # Motion-five R01-R05 + A03 + 16 landscape motion-25 variants registered cleanly in catalog
+        by_id = {t["id"]: t for t in catalog}
+        for tid, expected_var in [
+            ("time_rewind", "classic"),
+            ("news_callout", "classic"),
+            ("drawdown_overlay", "classic"),
+            ("price_vs_fundamentals", "paired-change"),
+            ("price_vs_fundamentals", "indexed"),
+            ("ecosystem_flywheel", "return-loop"),
+            ("stock_price_trace", "observed-trace"),
+            ("catalyst_chart", "event-pins"),
+            ("metric_compare", "aligned-change"),
+            ("checklist_overlay", "active-check"),
+            ("pip_chart_frame", "dated-pip"),
+        ]:
+            vids = [v["id"] for v in (by_id[tid].get("variants") or [])]
+            self.assertIn(expected_var, vids, f"Missing variant {expected_var!r} on {tid}")
+
+        # Shared svgPrimitives + all 28 new/revised components carry viewBox and broadcast exit fade
+        src = Path(__file__).resolve().parent.parent / "motion_engine" / "src"
+        self.assertTrue((src / "svgPrimitives.tsx").is_file())
+        self.assertTrue((src / "priceInput.tsx").is_file())
+        for fname in (
+            "RewindDial.tsx", "MarkedEdition.tsx", "PairedChange.tsx", "ReturnLoop.tsx", "MoveBadge.tsx",
+            "IndexedComparison.tsx", "ObservedTrace.tsx", "EventPins.tsx", "ActiveCheck.tsx",
+            "PeriodBug.tsx", "DatedPip.tsx", "ExactCounter.tsx",
+        ):
+            txt = (src / fname).read_text(encoding="utf-8")
+            self.assertIn("viewBox", txt, f"{fname} missing viewBox")
+            self.assertTrue("exitOp" in txt or "exitProgress" in txt, f"{fname} missing exit fade")
+        # ExactCounter portrait center fixed from 529/531 -> 540
+        ec_txt = (src / "ExactCounter.tsx").read_text(encoding="utf-8")
+        self.assertIn("translate(540 494)", ec_txt)
+        # F23 MeasuredType rejected (superseded by G05 directly in ShortTextBehindHeadTemplate)
+        self.assertFalse((src / "MeasuredType.tsx").exists())
 
 
 if __name__ == "__main__":

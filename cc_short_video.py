@@ -849,7 +849,9 @@ def _enrich_short_cue_props(template: str, props: Dict[str, Any]) -> Dict[str, A
     if template in ("short_stock_trace", "short_drawdown_chart"):
         pts = p.get("pricePoints")
         if not (isinstance(pts, list) and len(pts) >= 4):
-            tk = str(p.get("ticker") or "SOFI").strip().upper()
+            tk = str(p.get("ticker") or "").strip().upper()
+            if not tk:
+                return p
             tf = str(p.get("timeframe") or "1Y").strip().upper()
             try:
                 import cc_motion as mot
@@ -857,6 +859,13 @@ def _enrich_short_cue_props(template: str, props: Dict[str, Any]) -> Dict[str, A
                 hist = mot.fetch_ticker_history(tk, timeframe=tf)
                 if hist and len(hist.get("pricePoints") or []) >= 4:
                     p["pricePoints"] = hist["pricePoints"]
+                    p["priceSource"] = "Yahoo Finance"
+                    if hist.get("currency") and not p.get("currency"):
+                        p["currency"] = hist["currency"]
+                    if hist.get("dateLabels") and not p.get("dateLabels"):
+                        p["dateLabels"] = hist["dateLabels"]
+                    if hist.get("priceDates") and not p.get("priceDates"):
+                        p["priceDates"] = hist["priceDates"]
                     if not p.get("companyName"):
                         p["companyName"] = hist.get("companyName") or tk
             except Exception as e:

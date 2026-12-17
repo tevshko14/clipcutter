@@ -1339,7 +1339,7 @@ export function ThumbnailStudioView({
           )}
 
           {/* MAIN 2-COLUMN WORKSPACE: LEFT = 5 CYCLABLE COMPONENTS · RIGHT = DUAL-MODEL STAGE & ITERATION */}
-          <div className={cn('grid grid-cols-1 lg:grid-cols-12 gap-4', !isTitleLocked && 'opacity-50 pointer-events-none select-none')}>
+          <div inert={!isTitleLocked} className={cn('grid grid-cols-1 lg:grid-cols-12 gap-4', !isTitleLocked && 'opacity-50 pointer-events-none select-none')}>
             {/* LEFT COLUMN (5 cols): TEVIS'S 5 THUMBNAIL BUILDING BLOCKS */}
             <div className="lg:col-span-5 space-y-3">
               {/* COMPONENT 1: BACKGROUND (LOCKED COMPONENT 2: DARK GRID | DARKER TOPIC BOKEH | STUDIO SPOTLIGHT) */}

@@ -1399,6 +1399,11 @@ def api_motion_custom_ai_fill():
             yf = mot.fetch_ticker_history(tk, timeframe=tf)
             if yf and yf.get("pricePoints"):
                 out_props["pricePoints"] = yf["pricePoints"]
+                out_props["priceSource"] = "Yahoo Finance"
+                if yf.get("currency"):
+                    out_props["currency"] = yf["currency"]
+                if yf.get("priceDates"):
+                    out_props["priceDates"] = yf["priceDates"]
                 if yf.get("dateLabels"):
                     out_props["dateLabels"] = yf["dateLabels"]
                 if not out_props.get("companyName"):
@@ -1483,6 +1488,11 @@ def _run_custom_motion_render_sync(data: dict) -> dict:
             yf = mot.fetch_ticker_history(tk, timeframe=tf)
             if yf and yf.get("pricePoints"):
                 props["pricePoints"] = yf["pricePoints"]
+                props["priceSource"] = "Yahoo Finance"
+                if yf.get("currency"):
+                    props["currency"] = yf["currency"]
+                if yf.get("priceDates"):
+                    props["priceDates"] = yf["priceDates"]
                 if yf.get("dateLabels"):
                     props["dateLabels"] = yf["dateLabels"]
                 if not props.get("companyName"):
@@ -1677,6 +1687,11 @@ def _update_roughcut_cue_sync(data: dict) -> dict:
             yf = mot.fetch_ticker_history(tk, timeframe=tf)
             if yf and yf.get("pricePoints"):
                 props["pricePoints"] = yf["pricePoints"]
+                props["priceSource"] = "Yahoo Finance"
+                if yf.get("currency"):
+                    props["currency"] = yf["currency"]
+                if yf.get("priceDates"):
+                    props["priceDates"] = yf["priceDates"]
                 if yf.get("dateLabels"):
                     props["dateLabels"] = yf["dateLabels"]
 

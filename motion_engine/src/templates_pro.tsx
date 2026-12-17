@@ -10,7 +10,13 @@ const toF = (sec: number, fps: number) => Math.round(sec * fps);
  * ============================================================================ */
 
 /* ── 20. BULL VS. BEAR MATRIX (2-Column Institutional Scorecard) ── */
+import { PairedTheses } from './PairedTheses';
+
 export const BullBearMatrixTemplate: React.FC<{ props: Record<string, any> }> = ({ props }) => {
+  return props?.variant === 'paired-theses' ? <PairedTheses props={props} /> : <ClassicBullBearMatrixTemplate props={props} />;
+};
+
+const ClassicBullBearMatrixTemplate: React.FC<{ props: Record<string, any> }> = ({ props }) => {
   const BRAND = useMotionTheme();
   const spring = BRAND.spring;
   const frame = useCurrentFrame();
@@ -61,7 +67,7 @@ export const BullBearMatrixTemplate: React.FC<{ props: Record<string, any> }> = 
         <div style={{ flex: 1, display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 36, minHeight: 0 }}>
           {/* Bull Panel */}
           <div style={{
-            background: `linear-gradient(160deg, rgba(14, 34, 54, 0.94), ${withAlpha(BRAND.bgCard, 0.94)})`,
+            background: BRAND.isPaper ? BRAND.panelGradient : `linear-gradient(160deg, rgba(14, 34, 54, 0.94), ${withAlpha(BRAND.bgCard, 0.94)})`,
             borderRadius: 24,
             border: `1.5px solid ${withAlpha(BRAND.bullish, 0.42)}`,
             borderTop: `6px solid ${BRAND.bullish}`,
@@ -101,7 +107,7 @@ export const BullBearMatrixTemplate: React.FC<{ props: Record<string, any> }> = 
 
           {/* Bear Panel */}
           <div style={{
-            background: `linear-gradient(160deg, rgba(44, 16, 40, 0.92), ${withAlpha(BRAND.bgCard, 0.94)})`,
+            background: BRAND.isPaper ? BRAND.panelGradient : `linear-gradient(160deg, rgba(44, 16, 40, 0.92), ${withAlpha(BRAND.bgCard, 0.94)})`,
             borderRadius: 24,
             border: `1.5px solid ${withAlpha(BRAND.bearish, 0.42)}`,
             borderTop: `6px solid ${BRAND.bearish}`,
@@ -156,7 +162,13 @@ export const BullBearMatrixTemplate: React.FC<{ props: Record<string, any> }> = 
 };
 
 /* ── 21. VALUATION LADDER (Peer Comps & Multiples Table) ── */
+import { ColumnFocus } from './ColumnFocus';
+
 export const ValuationLadderTemplate: React.FC<{ props: Record<string, any> }> = ({ props }) => {
+  return props?.variant === 'column-focus' ? <ColumnFocus props={props} /> : <ClassicValuationLadderTemplate props={props} />;
+};
+
+const ClassicValuationLadderTemplate: React.FC<{ props: Record<string, any> }> = ({ props }) => {
   const BRAND = useMotionTheme();
   const spring = BRAND.spring;
   const frame = useCurrentFrame();
@@ -434,7 +446,13 @@ export const WaterfallBridgeTemplate: React.FC<{ props: Record<string, any> }> =
 };
 
 /* ── 23. SCENARIO PROJECTOR (Bear / Base / Bull Target & CAGR Cards) ── */
+import { EqualCases } from './EqualCases';
+
 export const ScenarioProjectorTemplate: React.FC<{ props: Record<string, any> }> = ({ props }) => {
+  return props?.variant === 'equal-cases' ? <EqualCases props={props} /> : <ClassicScenarioProjectorTemplate props={props} />;
+};
+
+const ClassicScenarioProjectorTemplate: React.FC<{ props: Record<string, any> }> = ({ props }) => {
   const BRAND = useMotionTheme();
   const spring = BRAND.spring;
   const frame = useCurrentFrame();
@@ -490,7 +508,7 @@ export const ScenarioProjectorTemplate: React.FC<{ props: Record<string, any> }>
               <div key={i} style={{
                 height: isBase ? 580 : 530,
                 borderRadius: 24,
-                background: isBase
+                background: BRAND.isPaper ? BRAND.panelGradient : isBase
                   ? `linear-gradient(165deg, rgba(24, 30, 74, 0.96), ${withAlpha(BRAND.bgCard, 0.96)})`
                   : `linear-gradient(165deg, ${withAlpha(BRAND.bgCard, 0.94)}, rgba(6, 10, 34, 0.94))`,
                 border: isBase ? `2.5px solid ${BRAND.goldBright}` : `1.5px solid ${accent}55`,
@@ -540,7 +558,14 @@ export const ScenarioProjectorTemplate: React.FC<{ props: Record<string, any> }>
 };
 
 /* ── 24. ECOSYSTEM FLYWHEEL (Supply Chain / Business Moat Flow) ── */
-export const EcosystemFlywheelTemplate: React.FC<{ props: Record<string, any> }> = ({ props }) => {
+import { ReturnLoop } from './ReturnLoop';
+
+export const EcosystemFlywheelTemplate: React.FC<{ props: Record<string, any> }> = ({ props }) =>
+  props?.variant === 'return-loop'
+    ? <ReturnLoop props={props} />
+    : <ClassicEcosystemFlywheelTemplate props={props} />;
+
+const ClassicEcosystemFlywheelTemplate: React.FC<{ props: Record<string, any> }> = ({ props }) => {
   const BRAND = useMotionTheme();
   const spring = BRAND.spring;
   const frame = useCurrentFrame();
@@ -578,7 +603,7 @@ export const EcosystemFlywheelTemplate: React.FC<{ props: Record<string, any> }>
               <React.Fragment key={i}>
                 <div style={{
                   flex: 1, height: 420, borderRadius: 24,
-                  background: `linear-gradient(160deg, ${withAlpha(BRAND.bgCard, 0.95)}, rgba(6, 11, 36, 0.95))`,
+                  background: BRAND.isPaper ? BRAND.panelGradient : `linear-gradient(160deg, ${withAlpha(BRAND.bgCard, 0.95)}, rgba(6, 11, 36, 0.95))`,
                   border: `1.8px solid ${acc}66`,
                   boxShadow: `0 24px 60px rgba(2,4,18,0.75), 0 0 28px ${acc}18`,
                   padding: '32px 28px', display: 'flex', flexDirection: 'column', justifyContent: 'space-between',
@@ -896,7 +921,13 @@ export const PortfolioAllocationTemplate: React.FC<{ props: Record<string, any> 
 };
 
 /* ── 28. EXECUTIVE / ANALYST SOUNDBITE CARD ── */
+import { SpeakerFirst } from './SpeakerFirst';
+
 export const ExecQuoteCardTemplate: React.FC<{ props: Record<string, any> }> = ({ props }) => {
+  return props?.variant === 'speaker-first' ? <SpeakerFirst props={props} /> : <ClassicExecQuoteCardTemplate props={props} />;
+};
+
+const ClassicExecQuoteCardTemplate: React.FC<{ props: Record<string, any> }> = ({ props }) => {
   const BRAND = useMotionTheme();
   const spring = BRAND.spring;
   const frame = useCurrentFrame();
@@ -931,7 +962,7 @@ export const ExecQuoteCardTemplate: React.FC<{ props: Record<string, any> }> = (
       <StageBackdrop glowX={50} glowY={95} glowIntensity={0.34} />
       <div style={{
         position: 'relative', zIndex: 2, width: 1580, borderRadius: 28,
-        background: `linear-gradient(155deg, ${withAlpha(BRAND.bgCard, 0.96)}, rgba(6, 10, 34, 0.96))`,
+        background: BRAND.isPaper ? BRAND.panelGradient : `linear-gradient(155deg, ${withAlpha(BRAND.bgCard, 0.96)}, rgba(6, 10, 34, 0.96))`,
         border: `2px solid ${withAlpha(BRAND.gold, 0.48)}`,
         boxShadow: `0 32px 84px rgba(2,4,18,0.82), 0 0 42px ${withAlpha(BRAND.gold, 0.14)}`,
         padding: '56px 72px', display: 'flex', flexDirection: 'column', gap: 36,
@@ -992,7 +1023,13 @@ export const ExecQuoteCardTemplate: React.FC<{ props: Record<string, any> }> = (
  * ============================================================================ */
 
 /* ── 29. PIP VERSUS FRAME (Talking-Head Window + Bull/Bear or Versus Scorecard) ── */
+import { PairedPip } from './PairedPip';
+
 export const PipVersusFrameTemplate: React.FC<{ props: Record<string, any> }> = ({ props }) => {
+  return props?.variant === 'paired-pip' ? <PairedPip props={props} /> : <ClassicPipVersusFrameTemplate props={props} />;
+};
+
+const ClassicPipVersusFrameTemplate: React.FC<{ props: Record<string, any> }> = ({ props }) => {
   const BRAND = useMotionTheme();
   const spring = BRAND.spring;
   const frame = useCurrentFrame();
@@ -1080,7 +1117,7 @@ export const RiskAlertOverlayTemplate: React.FC<{ props: Record<string, any> }> 
     <div style={{ position: 'relative', width: 1920, height: 1080, background: 'transparent', overflow: 'hidden', fontFamily: BRAND.fontSans }}>
       <div style={{
         position: 'absolute', ...(onRight ? { right: 72 } : { left: 72 }), bottom: 78, width: 760, borderRadius: 20,
-        background: `linear-gradient(105deg, ${withAlpha(BRAND.bgCard, 0.95)}, rgba(18, 16, 48, 0.92))`,
+        background: BRAND.isPaper ? BRAND.panelGradient : `linear-gradient(105deg, ${withAlpha(BRAND.bgCard, 0.95)}, rgba(18, 16, 48, 0.92))`,
         border: `2px solid ${col}99`,
         borderLeft: `8px solid ${col}`,
         boxShadow: `0 24px 62px rgba(2,4,18,0.82), 0 0 34px ${col}2a`,
@@ -1111,7 +1148,13 @@ export const RiskAlertOverlayTemplate: React.FC<{ props: Record<string, any> }> 
 };
 
 /* ── 31. TICKER BUG OVERLAY (Broadcast Corner Glass Pill) ── */
+import { PeriodBug } from './PeriodBug';
+
 export const TickerBugOverlayTemplate: React.FC<{ props: Record<string, any> }> = ({ props }) => {
+  return props?.variant === 'period-bug' ? <PeriodBug props={props} /> : <ClassicTickerBugOverlayTemplate props={props} />;
+};
+
+const ClassicTickerBugOverlayTemplate: React.FC<{ props: Record<string, any> }> = ({ props }) => {
   const BRAND = useMotionTheme();
   const spring = BRAND.spring;
   const frame = useCurrentFrame();

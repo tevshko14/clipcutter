@@ -120,7 +120,17 @@ function LazyThumbnailCard({
     >
       {/* 16:9 Live Vector Preview Frame */}
       <div
-        className="relative aspect-video w-full overflow-hidden border-b border-[var(--border)]"
+        role="button"
+        tabIndex={0}
+        aria-label={'Inspect ' + tpl.label}
+        aria-expanded={selected}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault()
+            onSelect(tpl.id)
+          }
+        }}
+        className="relative aspect-video w-full overflow-hidden border-b border-[var(--border)] focus-visible:outline-offset-[-3px]"
         style={tpl.transparent ? CHECKER_BG : { background: styleTokens?.colors?.bgNavy || '#050B2F' }}
       >
         {visible ? (
@@ -177,6 +187,7 @@ function LazyThumbnailCard({
                 title={tpl.enabled ? 'Enabled for AI Motion Director' : 'Disabled for AI Motion Director'}
               >
                 <ToggleSwitch
+                  ariaLabel={'Use ' + tpl.label + ' in AI Motion Director'}
                   checked={tpl.enabled}
                   onCheckedChange={(v) => onToggleEnabled(tpl.id, v)}
                 />
@@ -550,7 +561,7 @@ export function MotionStudioView({
       {mode === 'gallery' && (
         <div className="flex min-h-0 flex-1 overflow-hidden">
           {/* Left / Main Gallery Column */}
-          <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
+          <div className={cn('flex min-w-0 flex-1 flex-col overflow-hidden', selectedTemplate && 'max-lg:hidden')}>
             {/* Filter & Search Bar */}
             <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-[var(--border)] bg-[var(--surface-subtle)] px-4 py-2">
               <div className="flex flex-wrap items-center gap-1">
@@ -635,7 +646,7 @@ export function MotionStudioView({
 
           {/* Right Live Inspector Drawer (opens when a card is selected) */}
           {selectedTemplate && (
-            <aside className="flex w-[380px] xl:w-[440px] shrink-0 flex-col border-l border-[var(--border)] bg-[var(--surface)] overflow-hidden">
+            <aside aria-label="Template inspector" className="flex w-full lg:w-[380px] xl:w-[440px] shrink-0 flex-col border-l border-[var(--border)] bg-[var(--surface)] overflow-hidden">
               <div className="flex items-center justify-between gap-2 border-b border-[var(--border)] px-3.5 py-2.5">
                 <div className="min-w-0">
                   <div className="truncate text-[13.5px] font-semibold text-[var(--ink)]">
@@ -645,7 +656,7 @@ export function MotionStudioView({
                     {selectedTemplate.id} · {selectedTemplate.transparent ? 'HEVC Alpha .mov (+10s)' : 'H.264 .mp4 (+10s)'}
                   </div>
                 </div>
-                <Button variant="ghost" size="icon-xs" onClick={() => setSelectedId(null)}>
+                <Button variant="ghost" size="icon-xs" aria-label="Close inspector" onClick={() => setSelectedId(null)}>
                   <X className="h-4 w-4" />
                 </Button>
               </div>

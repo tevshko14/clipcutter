@@ -1,4 +1,5 @@
 import React from 'react';
+import { MissingPrice, priceInputMissing } from './priceInput';
 import { useVideoConfig } from 'remotion';
 import { MotionStyleConfig, MotionThemeProvider, resolveMotionTheme, SceneTransition } from './theme';
 import {
@@ -45,7 +46,9 @@ export const DynamicShortClip: React.FC<ShortClipInputProps> = ({
     template === 'short_text_behind_head';
 
   let body: React.ReactNode = null;
-  switch (template) {
+  if (priceInputMissing(template, props)) {
+    body = <MissingPrice />;
+  } else switch (template) {
     case 'short_hook_banner':
       body = <ShortHookBannerTemplate props={props} />;
       break;

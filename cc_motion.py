@@ -791,7 +791,12 @@ def fetch_ticker_history(
             pairs = [pairs[int(round(i * step))] for i in range(36)]
         pts = [p[1] for p in pairs]
         date_labels: list[str] = []
+        price_dates: list[str] = []
         if all(p[0] is not None for p in pairs):
+            price_dates = [
+                datetime.datetime.fromtimestamp(p[0], tz=datetime.timezone.utc).strftime("%Y-%m-%d")
+                for p in pairs
+            ]
             label_idxs = [int(round(i * (len(pairs) - 1) / 5.0)) for i in range(6)]
             date_labels = [
                 datetime.datetime.fromtimestamp(pairs[i][0], tz=datetime.timezone.utc).strftime(date_fmt)
@@ -801,9 +806,12 @@ def fetch_ticker_history(
             "ticker": sym,
             "companyName": meta.get("longName") or meta.get("shortName") or sym,
             "exchange": normalize_exchange_name(meta.get("exchangeName") or ""),
+            "currency": str(meta.get("currency") or "USD").strip().upper(),
             "timeframe": tf_label,
             "pricePoints": pts,
             "dateLabels": date_labels,
+            "priceDates": price_dates,
+            "priceSource": "Yahoo Finance",
             "latestPrice": round(float(meta.get("regularMarketPrice") or pts[-1]), 2),
         }
     except Exception as e:
@@ -1246,6 +1254,11 @@ def normalize_and_enrich_cues(
             yf = ticker_cache[cache_key]
             if yf:
                 props["pricePoints"] = yf["pricePoints"]
+                props["priceSource"] = "Yahoo Finance"
+                if yf.get("currency") and not props.get("currency"):
+                    props["currency"] = yf["currency"]
+                if yf.get("priceDates"):
+                    props["priceDates"] = yf["priceDates"]
                 has_real = True
                 if not props.get("companyName") or str(props["companyName"]).strip().upper() == tk:
                     props["companyName"] = yf["companyName"]
@@ -1733,7 +1746,10 @@ def ensure_mandatory_stock_price_trace(
         "exchange": yf.get("exchange") or "NASDAQ",
         "timeframe": yf.get("timeframe") or tf,
         "pricePoints": yf["pricePoints"],
+        "priceSource": "Yahoo Finance",
+        "currency": yf.get("currency") or "USD",
         "dateLabels": yf.get("dateLabels") or [],
+        "priceDates": yf.get("priceDates") or [],
     }
     if logo_p:
         props["logoPath"] = logo_p

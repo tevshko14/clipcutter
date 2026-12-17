@@ -332,7 +332,7 @@ TEMPLATE_REGISTRY: list[dict] = [
         "preview_frame": 96,
         "when_ai_uses": "Contrasting flat/falling stock price against rising earnings/revenue to illustrate a valuation discount.",
         "prompt_spec": (
-            '"price_vs_fundamentals" (Full-screen divergence chart showing flat/down price vs rising fundamentals — BEST when contrasting valuation disconnect / margin of safety / mispricing):\n'
+            '"price_vs_fundamentals" (Full-screen divergence / valuation disconnect — BEST when contrasting rising fundamentals vs flat/down stock price; optionally supply `variant: "paired-change"` or `"indexed"` plus paired `observations: [{period, a, b}]` when exact figures are spoken):\n'
             '   props: {"pill": "Conviction Check", "title": "Why Drawdowns Create Mispricing", "subtitle": "Business growth vs. stock price", "topSeries": "Business Fundamentals", "bottomSeries": "Stock Price", "gapTitle": "THE DISCOUNT GAP", "gapSub": "Bigger business, same price"}'
         ),
         "sample_props": {
@@ -979,7 +979,7 @@ TEMPLATE_REGISTRY: list[dict] = [
     {
         "id": "text_behind_head_hook",
         "label": "Text Behind Head Hook (RVM Depth)",
-        "category": "overlays",
+        "category": "overlay",
         "category_label": "Overlays",
         "transparent": True,
         "specialty": True,
@@ -1000,6 +1000,96 @@ TEMPLATE_REGISTRY: list[dict] = [
     },
 ]
 
+TEMPLATE_VARIANTS: dict[str, list[dict[str, str]]] = {
+    # Motion-Five approved redesigns (R01, R02, R05 promoted to default with classic escape hatch; R03/A03 & R04 selectable)
+    "time_rewind": [
+        {"id": "", "label": "Rewind Dial (Default · R01)"},
+        {"id": "classic", "label": "Classic Ticket"},
+    ],
+    "news_callout": [
+        {"id": "", "label": "Marked Edition (Default · R02)"},
+        {"id": "classic", "label": "Classic Browser Card"},
+    ],
+    "drawdown_overlay": [
+        {"id": "", "label": "Move Badge Overlay (Default · R05)"},
+        {"id": "classic", "label": "Classic Mini-Chart"},
+    ],
+    "price_vs_fundamentals": [
+        {"id": "", "label": "Classic Divergence"},
+        {"id": "paired-change", "label": "Paired Change / Thesis (R03)"},
+        {"id": "indexed", "label": "Indexed Two-Series (A03)"},
+    ],
+    "ecosystem_flywheel": [
+        {"id": "", "label": "Linear Supply-Chain Cards"},
+        {"id": "return-loop", "label": "Return Loop Flywheel (R04)"},
+    ],
+    # Motion-25 landscape refinements (all opt-in via props.variant, sharing svgPrimitives.tsx)
+    "stock_price_trace": [
+        {"id": "", "label": "Classic Price Trace"},
+        {"id": "observed-trace", "label": "Observed Trace (F01)"},
+    ],
+    "timeline_milestones": [
+        {"id": "", "label": "Classic Timeline"},
+        {"id": "moving-milestone", "label": "Moving Milestone (F02)"},
+    ],
+    "verdict_gauge": [
+        {"id": "", "label": "Classic Gauge"},
+        {"id": "conviction-bands", "label": "Conviction Bands (F03)"},
+    ],
+    "catalyst_chart": [
+        {"id": "", "label": "Classic Catalyst Chart"},
+        {"id": "event-pins", "label": "Dated Event Pins (F04)"},
+    ],
+    "stat_hero": [
+        {"id": "", "label": "Classic Stat Hero"},
+        {"id": "filing-counter", "label": "Filing Counter (F05)"},
+    ],
+    "agenda_roadmap": [
+        {"id": "", "label": "Classic Roadmap"},
+        {"id": "chapter-index", "label": "Chapter Index (F06)"},
+    ],
+    "metric_compare": [
+        {"id": "", "label": "Classic Metric Compare"},
+        {"id": "aligned-change", "label": "Aligned Change (F07)"},
+    ],
+    "bull_bear_matrix": [
+        {"id": "", "label": "Classic Bull vs. Bear"},
+        {"id": "paired-theses", "label": "Paired Theses (F08)"},
+    ],
+    "valuation_ladder": [
+        {"id": "", "label": "Classic Peer Table"},
+        {"id": "column-focus", "label": "Column Focus (F09)"},
+    ],
+    "scenario_projector": [
+        {"id": "", "label": "Classic Scenarios"},
+        {"id": "equal-cases", "label": "Equal Cases (F10)"},
+    ],
+    "exec_quote_card": [
+        {"id": "", "label": "Classic Quote Card"},
+        {"id": "speaker-first", "label": "Speaker First (F11)"},
+    ],
+    "checklist_overlay": [
+        {"id": "", "label": "Classic Checklist"},
+        {"id": "active-check", "label": "Active Check (F12)"},
+    ],
+    "ticker_bug_overlay": [
+        {"id": "", "label": "Classic Ticker Bug"},
+        {"id": "period-bug", "label": "Period Bug (F13)"},
+    ],
+    "pip_chart_frame": [
+        {"id": "", "label": "Classic PiP Chart"},
+        {"id": "dated-pip", "label": "Dated PiP (F14)"},
+    ],
+    "pip_versus_frame": [
+        {"id": "", "label": "Classic PiP Versus"},
+        {"id": "paired-pip", "label": "Paired PiP (F15)"},
+    ],
+    "geo_map_story": [
+        {"id": "", "label": "Classic Route Map"},
+        {"id": "map-key", "label": "Numbered Map Key (F16)"},
+    ],
+}
+
 TEMPLATE_BY_ID: dict[str, dict] = {t["id"]: t for t in TEMPLATE_REGISTRY}
 VALID_TEMPLATES: set[str] = set(TEMPLATE_BY_ID.keys())
 OVERLAY_TEMPLATES: set[str] = {t["id"] for t in TEMPLATE_REGISTRY if t["transparent"]}
@@ -1012,7 +1102,7 @@ DEFAULT_SPECIALTY_CAPS: dict[str, int] = {
 
 
 def get_template_catalog(template_rules: Optional[dict] = None) -> list[dict]:
-    """Return full template catalog enriched with effective enabled state & per-video caps."""
+    """Return full template catalog enriched with effective enabled state, caps & visual variants."""
     rules = template_rules if isinstance(template_rules, dict) else {}
     out: list[dict] = []
     for entry in TEMPLATE_REGISTRY:
@@ -1026,6 +1116,7 @@ def get_template_catalog(template_rules: Optional[dict] = None) -> list[dict]:
         item = copy.deepcopy(entry)
         item["enabled"] = enabled
         item["max_per_video"] = effective_cap
+        item["variants"] = copy.deepcopy(TEMPLATE_VARIANTS.get(tid, []))
         out.append(item)
     return out
 
