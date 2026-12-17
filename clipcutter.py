@@ -6910,15 +6910,12 @@ def _title_lab_leaderboard(conn) -> dict:
         "SELECT winner_contender, COUNT(*) AS cnt FROM title_races "
         "WHERE winner_contender != '' GROUP BY winner_contender"
     ).fetchall()
-    counts = {"claude": 0, "gemini": 0, "openai": 0, "hybrid": 0}
+    counts = {"claude": 0, "gemini": 0, "openai": 0, "hybrid": 0, "manual": 0}
     total = 0
     for r in rows:
         k = (r["winner_contender"] or "").strip().lower()
         c = int(r["cnt"] or 0)
-        if k in counts:
-            counts[k] = c
-        else:
-            counts[k] = c
+        counts[k] = c
         total += c
     return {"counts": counts, "total_picked": total}
 
@@ -7097,18 +7094,20 @@ def api_title_lab_load_source():
         with with_db() as conn:
             # Strict per-project isolation: NEVER fall back to another video's race just because it shares a ticker!
             rrow = row_to_dict(conn.execute(
-                "SELECT id, result_json, winner_title FROM title_races WHERE project_id = ? ORDER BY created_at DESC LIMIT 1",
+                "SELECT id, result_json, winner_contender, winner_title, winner_hook FROM title_races WHERE project_id = ? ORDER BY created_at DESC LIMIT 1",
                 (project_id,),
             ).fetchone())
         if rrow:
             try:
                 rjson = json.loads(rrow.get("result_json") or "{}")
-                if rjson.get("contenders"):
+                if rjson.get("contenders") or (rrow.get("winner_title") or "").strip():
                     latest_race = {
                         "race_id": rrow["id"],
-                        "race": rjson,
+                        "race": rjson if rjson.get("contenders") else None,
                         "running": bool(rjson.get("running")) or any(c.get("status") == "running" for c in (rjson.get("contenders") or [])),
+                        "winner_contender": rrow.get("winner_contender") or "",
                         "winner_title": rrow.get("winner_title") or "",
+                        "winner_hook": rrow.get("winner_hook") or "",
                     }
             except Exception:
                 pass
@@ -7146,18 +7145,20 @@ def api_title_lab_load_source():
         if linked_pid:
             with with_db() as conn:
                 rrow = row_to_dict(conn.execute(
-                    "SELECT id, result_json, winner_title FROM title_races WHERE project_id = ? ORDER BY created_at DESC LIMIT 1",
+                    "SELECT id, result_json, winner_contender, winner_title, winner_hook FROM title_races WHERE project_id = ? ORDER BY created_at DESC LIMIT 1",
                     (linked_pid,),
                 ).fetchone())
             if rrow:
                 try:
                     rjson = json.loads(rrow.get("result_json") or "{}")
-                    if rjson.get("contenders"):
+                    if rjson.get("contenders") or (rrow.get("winner_title") or "").strip():
                         rc_latest_race = {
                             "race_id": rrow["id"],
-                            "race": rjson,
+                            "race": rjson if rjson.get("contenders") else None,
                             "running": bool(rjson.get("running")) or any(c.get("status") == "running" for c in (rjson.get("contenders") or [])),
+                            "winner_contender": rrow.get("winner_contender") or "",
                             "winner_title": rrow.get("winner_title") or "",
+                            "winner_hook": rrow.get("winner_hook") or "",
                         }
                 except Exception:
                     pass
@@ -7407,6 +7408,8 @@ def api_title_lab_pick_winner():
     open_loop = (data.get("open_loop") or "").strip()
     why_it_works = (data.get("why_it_works") or "").strip()
     project_id = (data.get("project_id") or "").strip()
+    ticker = (data.get("ticker") or "").strip().upper()
+    topic = (data.get("topic") or "").strip()
     copy_clip = bool(data.get("copy", False))
 
     if not title:
@@ -7436,6 +7439,27 @@ def api_title_lab_pick_winner():
             conn.execute(
                 "UPDATE title_races SET winner_contender = ?, winner_title = ?, winner_hook = ? WHERE id = ?",
                 (contender, title, thumbnail_hook, race_id),
+            )
+            conn.commit()
+        else:
+            # Record direct/manual wins even if Tevis wrote his own title without running an LLM race first
+            race_id = uuid.uuid4().hex[:12]
+            if not ticker and project_id:
+                prow = conn.execute("SELECT ticker, title FROM producer_projects WHERE id = ?", (project_id,)).fetchone()
+                if prow:
+                    ticker = (prow["ticker"] or "").strip().upper()
+                    if not topic:
+                        topic = (prow["title"] or "").strip()
+            manual_res = {
+                "ticker": ticker,
+                "topic": topic or title,
+                "contenders": [],
+                "manual_entry": contender == "manual",
+            }
+            conn.execute(
+                "INSERT INTO title_races (id, project_id, ticker, topic, result_json, winner_contender, winner_title, winner_hook) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                (race_id, project_id, ticker, topic or title, json.dumps(manual_res), contender, title, thumbnail_hook),
             )
             conn.commit()
         leaderboard = _title_lab_leaderboard(conn)
@@ -7494,6 +7518,9 @@ def api_title_lab_pick_winner():
 
     return jsonify({
         "ok": True,
+        "race_id": race_id,
+        "winner_contender": contender,
+        "winner_title": title,
         "leaderboard": leaderboard,
         "recent_races": recent,
         "project": updated_project,

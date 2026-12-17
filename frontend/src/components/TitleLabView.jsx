@@ -13,6 +13,7 @@ import {
   LayoutGrid,
   List,
   Loader2,
+  PenLine,
   RefreshCw,
   Scissors,
   Sparkles,
@@ -40,10 +41,11 @@ function checkPillClass(status) {
 }
 
 function contenderAccent(cid) {
-  if (cid === 'claude') return { label: 'Claude', dot: 'bg-amber-500', ring: 'border-amber-500/30' }
-  if (cid === 'gemini') return { label: 'Gemini / Neon', dot: 'bg-sky-500', ring: 'border-sky-500/30' }
-  if (cid === 'openai') return { label: 'ChatGPT / OpenAI', dot: 'bg-emerald-500', ring: 'border-emerald-500/30' }
-  return { label: 'Hybrid', dot: 'bg-violet-500', ring: 'border-violet-500/30' }
+  if (cid === 'claude') return { label: 'Claude', short: 'Claude', dot: 'bg-amber-500', ring: 'border-amber-500/30' }
+  if (cid === 'gemini') return { label: 'Gemini / Neon', short: 'Gemini', dot: 'bg-sky-500', ring: 'border-sky-500/30' }
+  if (cid === 'openai') return { label: 'ChatGPT / OpenAI', short: 'ChatGPT', dot: 'bg-emerald-500', ring: 'border-emerald-500/30' }
+  if (cid === 'manual') return { label: 'Manual (Tevis)', short: 'Manual', dot: 'bg-rose-400', ring: 'border-rose-400/35' }
+  return { label: 'Hybrid', short: 'Hybrid', dot: 'bg-violet-500', ring: 'border-violet-500/30' }
 }
 
 export function TitleLabView({
@@ -75,7 +77,7 @@ export function TitleLabView({
   const [philosophyId, setPhilosophyId] = useState('')
   const [philosophyStats, setPhilosophyStats] = useState({})
   const [analytics, setAnalytics] = useState(null)
-  const [leaderboard, setLeaderboard] = useState({ counts: { claude: 0, gemini: 0, openai: 0, hybrid: 0 }, total_picked: 0 })
+  const [leaderboard, setLeaderboard] = useState({ counts: { claude: 0, gemini: 0, openai: 0, hybrid: 0, manual: 0 }, total_picked: 0 })
   const [recentRaces, setRecentRaces] = useState([])
   const [projects, setProjects] = useState([])
   const [roughcutJobs, setRoughcutJobs] = useState([])
@@ -87,6 +89,7 @@ export function TitleLabView({
   const [race, setRace] = useState(null)
   const [synthesis, setSynthesis] = useState(null)
   const [winnerTitle, setWinnerTitle] = useState('')
+  const [winnerContender, setWinnerContender] = useState('')
   const [racing, setRacing] = useState(false)
   const [synthesizing, setSynthesizing] = useState(false)
 
@@ -108,8 +111,10 @@ export function TitleLabView({
   const [showPastTitles, setShowPastTitles] = useState(false)
   const [showOtherOptions, setShowOtherOptions] = useState(false)
 
-  // Live Custom Title Scratchpad Scorer
+  // Live Custom / Manual Title Scratchpad Scorer
   const [customTitle, setCustomTitle] = useState('')
+  const [customHook, setCustomHook] = useState('')
+  const [customTweakedFrom, setCustomTweakedFrom] = useState('')
   const [customScore, setCustomScore] = useState(null)
 
   const loadStatus = useCallback(async () => {
@@ -161,7 +166,10 @@ export function TitleLabView({
     setRace(null)
     setSynthesis(null)
     setWinnerTitle('')
+    setWinnerContender('')
     setCustomTitle('')
+    setCustomHook('')
+    setCustomTweakedFrom('')
     setCustomScore(null)
     setShowOtherOptions(false)
     setPasteOpen({})
@@ -177,10 +185,15 @@ export function TitleLabView({
         if (d.script_excerpt) setScriptExcerpt(d.script_excerpt)
         if (d.runtime_min) setRuntimeMin(d.runtime_min)
         if (d.analytics) setAnalytics(d.analytics)
-        if (d.latest_race?.race) {
+        if (d.latest_race) {
           setRaceId(d.latest_race.race_id || '')
-          setRace(d.latest_race.race)
+          setRace(d.latest_race.race || null)
           setWinnerTitle(d.latest_race.winner_title || '')
+          setWinnerContender(d.latest_race.winner_contender || '')
+          if (d.latest_race.winner_contender === 'manual' && d.latest_race.winner_title) {
+            setCustomTitle(d.latest_race.winner_title)
+            setCustomHook(d.latest_race.winner_hook || '')
+          }
           setRacing(!!d.latest_race.running)
         }
       } catch {}
@@ -260,8 +273,11 @@ export function TitleLabView({
     setRace(null)
     setSynthesis(null)
     setWinnerTitle('')
+    setWinnerContender('')
     setRacing(false)
     setCustomTitle('')
+    setCustomHook('')
+    setCustomTweakedFrom('')
     setCustomScore(null)
     setAngleHint('')
     setShowOtherOptions(false)
@@ -282,10 +298,15 @@ export function TitleLabView({
       setScriptExcerpt(d.script_excerpt || '')
       setRuntimeMin(d.runtime_min || 0)
       if (d.analytics) setAnalytics(d.analytics)
-      if (d.latest_race?.race) {
+      if (d.latest_race) {
         setRaceId(d.latest_race.race_id || '')
-        setRace(d.latest_race.race)
+        setRace(d.latest_race.race || null)
         setWinnerTitle(d.latest_race.winner_title || '')
+        setWinnerContender(d.latest_race.winner_contender || '')
+        if (d.latest_race.winner_contender === 'manual' && d.latest_race.winner_title) {
+          setCustomTitle(d.latest_race.winner_title)
+          setCustomHook(d.latest_race.winner_hook || '')
+        }
         setRacing(!!d.latest_race.running)
       }
       toast.success(`Loaded ${d.ticker || d.source_label} — clean slate ready to race!`)
@@ -351,6 +372,7 @@ export function TitleLabView({
       setRaceId(d.race_id || '')
       setRace(d.race || null)
       setWinnerTitle('')
+      setWinnerContender('')
       if (d.race?.analytics) setAnalytics(d.race.analytics)
       if (d.leaderboard) setLeaderboard(d.leaderboard)
       if (d.recent_races) setRecentRaces(d.recent_races)
@@ -426,15 +448,19 @@ export function TitleLabView({
         open_loop: item.open_loop || item.curiosity_gap || '',
         why_it_works: item.why_it_works || item.why_tevis || item.why_winner || '',
         project_id: pid,
+        ticker: (race?.ticker || ticker || '').trim(),
+        topic: (race?.topic || topic || '').trim(),
         copy: true,
       })
       if (d.error) { toast.error(d.error); return }
+      if (d.race_id && !raceId) setRaceId(d.race_id)
       setWinnerTitle(item.title)
+      setWinnerContender(contenderId)
       if (d.leaderboard) setLeaderboard(d.leaderboard)
       if (d.recent_races) setRecentRaces(d.recent_races)
       if (d.project && onApplyToProject) {
         onApplyToProject(d.project)
-        toast.success('Applied winning title to Publish Kit & copied to clipboard!')
+        toast.success(`Applied ${contenderAccent(contenderId).short} title to Publish Kit & copied!`)
       } else {
         toast.success(`Winner saved (${contenderAccent(contenderId).label}) & copied to clipboard!`)
       }
@@ -514,9 +540,14 @@ export function TitleLabView({
       const d = await api('GET', `/api/title-lab/races/${rid}`)
       if (d.error) { toast.error(d.error); return }
       setRaceId(d.race_id)
-      setRace(d.race)
+      setRace((d.race && (d.race.contenders || []).length > 0) ? d.race : null)
       setSynthesis(d.synthesis || null)
       setWinnerTitle(d.winner_title || '')
+      setWinnerContender(d.winner_contender || '')
+      if (d.winner_contender === 'manual' && d.winner_title) {
+        setCustomTitle(d.winner_title)
+        setCustomHook(d.winner_hook || '')
+      }
       setTicker(d.race?.ticker || '')
       setTopic(d.race?.topic || '')
       if (d.race?.analytics) setAnalytics(d.race.analytics)
@@ -553,7 +584,10 @@ export function TitleLabView({
           <div className="flex items-center gap-2 flex-wrap">
             {/* Win-Rate Scoreboard Pill */}
             {leaderboard.total_picked > 0 && (
-              <div className="flex items-center gap-2 rounded-[8px] border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1 text-[11px] font-mono-ui text-[var(--ink-secondary)]">
+              <div
+                className="flex items-center gap-2 rounded-[8px] border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1 text-[11px] font-mono-ui text-[var(--ink-secondary)]"
+                title={`Total picked winners: ${leaderboard.total_picked} (Claude vs Gemini vs ChatGPT vs Hybrid vs Manual)`}
+              >
                 <Trophy className="h-3.5 w-3.5 text-amber-500" />
                 <span>Claude {leaderboard.counts?.claude || 0}</span>
                 <span>·</span>
@@ -566,6 +600,10 @@ export function TitleLabView({
                     <span>Hybrid {leaderboard.counts.hybrid}</span>
                   </>
                 )}
+                <span>·</span>
+                <span className={cn((leaderboard.counts?.manual || 0) > 0 ? 'text-rose-400 font-semibold' : '')}>
+                  Manual {leaderboard.counts?.manual || 0}
+                </span>
               </div>
             )}
             {!embedded && recentRaces.length > 0 && (
@@ -757,7 +795,11 @@ export function TitleLabView({
                         </span>
                       )}
                     </div>
-                    {r.winner_contender && <Tag tone="ok">Won: {r.winner_contender}</Tag>}
+                    {r.winner_contender && (
+                      <Tag tone={r.winner_contender === 'manual' ? 'warn' : 'ok'}>
+                        Won: {contenderAccent(r.winner_contender).short}
+                      </Tag>
+                    )}
                   </div>
                   <div className="text-[12px] text-[var(--ink-secondary)] truncate mt-0.5">{r.winner_title || r.topic}</div>
                 </button>
@@ -1414,7 +1456,15 @@ export function TitleLabView({
                       <Button variant="secondary" size="xs" onClick={() => handleCopyText(rec.title, 'Copied title!')}>
                         <Copy className="h-3 w-3" /> Copy
                       </Button>
-                      <Button variant="ghost" size="xs" onClick={() => setCustomTitle(rec.title)}>
+                      <Button
+                        variant="ghost"
+                        size="xs"
+                        onClick={() => {
+                          setCustomTitle(rec.title)
+                          setCustomHook(rec.thumbnail_hook || '')
+                          setCustomTweakedFrom(topPick.laneId)
+                        }}
+                      >
                         Tweak
                       </Button>
                       {(race?.philosophy_id || '').startsWith('expanded') && !racing && (
@@ -1615,7 +1665,15 @@ export function TitleLabView({
                                         <Button variant="ghost" size="xs" onClick={() => handleCopyText(t.title, 'Copied title!')}>
                                           <Copy className="h-3 w-3" /> Copy
                                         </Button>
-                                        <Button variant="ghost" size="xs" onClick={() => setCustomTitle(t.title)}>
+                                        <Button
+                                          variant="ghost"
+                                          size="xs"
+                                          onClick={() => {
+                                            setCustomTitle(t.title)
+                                            setCustomHook(t.thumbnail_hook || '')
+                                            setCustomTweakedFrom(lane.id)
+                                          }}
+                                        >
                                           Tweak
                                         </Button>
                                         <Button
@@ -1687,48 +1745,123 @@ export function TitleLabView({
           )
         })()}
 
-        {/* Live Scratchpad Title Scorer */}
-        <div className="rounded-[12px] border border-[var(--border)] bg-[var(--surface)] p-4 space-y-2.5">
-          <div className="flex items-center justify-between gap-2 flex-wrap">
-            <div className="flex items-center gap-2">
-              <Sparkles className="h-3.5 w-3.5 text-[var(--ink-secondary)]" />
-              <span className="text-[12.5px] font-semibold text-[var(--ink)]">Live Playbook Title Tester</span>
-              <span className="text-[11.5px] text-[var(--ink-muted)]">Edit or write your own title to score it in real time</span>
-            </div>
-            {customScore && (
-              <div className="flex items-center gap-2">
-                <Tag tone={scoreTone(customScore.score)}>{customScore.score}/100 ({customScore.grade})</Tag>
-                <Button variant="secondary" size="xs" onClick={() => handleCopyText(customTitle, 'Copied custom title!')}>
-                  <Copy className="h-3 w-3" /> Copy
-                </Button>
-                {embedded && project && (
-                  <Button
-                    variant="primary"
-                    size="xs"
-                    onClick={() => handlePickWinner({ title: customTitle, thumbnail_hook: '', mechanism: 'Custom Edited' }, 'hybrid', true)}
-                  >
-                    Use in Publish Kit
-                  </Button>
+        {/* Manual Title & Live Playbook Scorer (tracks Manual wins vs Claude / Gemini / ChatGPT / Hybrid) */}
+        {(() => {
+          const trimmedManual = customTitle.trim()
+          const isManualWinner = Boolean(trimmedManual && winnerTitle === trimmedManual && winnerContender === 'manual')
+          const isHybridWinner = Boolean(trimmedManual && winnerTitle === trimmedManual && winnerContender === 'hybrid')
+          const charLen = trimmedManual.length
+          return (
+            <div className={cn(
+              'rounded-[12px] border p-4 space-y-3',
+              isManualWinner
+                ? 'border-rose-400/50 bg-rose-500/[0.06]'
+                : 'border-[var(--border)] bg-[var(--surface)]'
+            )}>
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <PenLine className="h-3.5 w-3.5 text-rose-400" />
+                  <span className="text-[12.5px] font-semibold text-[var(--ink)]">Manual Title · Write Your Own</span>
+                  <span className="text-[11.5px] text-[var(--ink-muted)]">
+                    Didn&apos;t pick an LLM suggestion? Enter your own title to score it live and log a Manual win on the scoreboard.
+                  </span>
+                  {isManualWinner && (
+                    <Tag tone="ok">Manual Winner Logged</Tag>
+                  )}
+                </div>
+                {trimmedManual && (
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    <span
+                      className={cn(
+                        'font-mono-ui text-[10px] px-1.5 py-0.5 rounded border',
+                        charLen <= 50
+                          ? 'bg-emerald-500/12 border-emerald-500/35 text-emerald-300'
+                          : charLen <= 62
+                            ? 'bg-amber-500/12 border-amber-500/35 text-amber-300'
+                            : 'bg-red-500/12 border-red-500/35 text-red-300'
+                      )}
+                    >
+                      {charLen}ch {charLen <= 50 ? '· Mobile OK' : charLen <= 62 ? '· Tight' : '· Long'}
+                    </span>
+                    {customScore && (
+                      <Tag tone={scoreTone(customScore.score)}>{customScore.score}/100 ({customScore.grade})</Tag>
+                    )}
+                  </div>
                 )}
               </div>
-            )}
-          </div>
-          <Input
-            value={customTitle}
-            onChange={(e) => setCustomTitle(e.target.value)}
-            placeholder="Type or click 'Tweak' on any generated title to fine-tune CAPS, tension, and mobile length…"
-            className="text-[13px]"
-          />
-          {customScore && (
-            <div className="flex flex-wrap gap-1.5">
-              {(customScore.checks || []).map((ck, ci) => (
-                <span key={ci} className={cn('text-[10.5px] px-2 py-0.5 rounded border', checkPillClass(ck.status))} title={ck.detail}>
-                  {ck.label}
-                </span>
-              ))}
+
+              <div className="grid grid-cols-1 md:grid-cols-[1fr_220px] gap-2">
+                <Input
+                  value={customTitle}
+                  onChange={(e) => {
+                    const val = e.target.value
+                    setCustomTitle(val)
+                    if (!val.trim()) setCustomTweakedFrom('')
+                  }}
+                  placeholder="Write your own manual title here (or click 'Tweak' on any LLM pick above)…"
+                  className="text-[13px]"
+                />
+                <Input
+                  value={customHook}
+                  onChange={(e) => setCustomHook(e.target.value)}
+                  placeholder="Optional thumb hook (2–3 words)"
+                  className="text-[12px] font-mono-ui"
+                />
+              </div>
+
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <div className="flex flex-wrap gap-1.5 items-center min-w-0">
+                  {customScore && (customScore.checks || []).map((ck, ci) => (
+                    <span key={ci} className={cn('text-[10.5px] px-2 py-0.5 rounded border', checkPillClass(ck.status))} title={ck.detail}>
+                      {ck.label}
+                    </span>
+                  ))}
+                  {customTweakedFrom && trimmedManual && (
+                    <span className="text-[10.5px] text-[var(--ink-muted)] italic">
+                      Tweaked from {contenderAccent(customTweakedFrom).short}
+                    </span>
+                  )}
+                </div>
+
+                {trimmedManual && (
+                  <div className="flex items-center gap-1.5 shrink-0 flex-wrap">
+                    <Button variant="secondary" size="xs" onClick={() => handleCopyText(trimmedManual, 'Copied manual title!')}>
+                      <Copy className="h-3 w-3" /> Copy
+                    </Button>
+                    {customTweakedFrom && (
+                      <Button
+                        variant={isHybridWinner ? 'secondary' : 'ghost'}
+                        size="xs"
+                        onClick={() => handlePickWinner(
+                          { title: trimmedManual, thumbnail_hook: customHook.trim(), mechanism: `Tweaked from ${contenderAccent(customTweakedFrom).short}` },
+                          'hybrid',
+                          !!(embedded && project)
+                        )}
+                      >
+                        {isHybridWinner ? <Check className="h-3 w-3" /> : <Sparkles className="h-3 w-3" />}
+                        {isHybridWinner ? 'Saved as Hybrid' : 'Log as Hybrid'}
+                      </Button>
+                    )}
+                    <Button
+                      variant={isManualWinner ? 'secondary' : 'primary'}
+                      size="xs"
+                      onClick={() => handlePickWinner(
+                        { title: trimmedManual, thumbnail_hook: customHook.trim(), mechanism: 'Manual Title (Tevis)' },
+                        'manual',
+                        !!(embedded && project)
+                      )}
+                    >
+                      {isManualWinner ? <Check className="h-3 w-3" /> : <Trophy className="h-3 w-3" />}
+                      {embedded && project
+                        ? (isManualWinner ? 'Applied (Manual)' : 'Use Manual Title')
+                        : (isManualWinner ? 'Manual Winner Logged' : 'Pick as Manual Winner')}
+                    </Button>
+                  </div>
+                )}
+              </div>
             </div>
-          )}
-        </div>
+          )
+        })()}
       </div>
     </div>
   )

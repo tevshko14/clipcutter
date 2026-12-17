@@ -544,6 +544,7 @@ class TestTitleLabArena(unittest.TestCase):
         import clipcutter as cc
 
         cc.init_db()
+        cc.app.config["TESTING"] = True
         client = cc.app.test_client()
         r1 = client.get("/api/title-lab/status")
         self.assertEqual(r1.status_code, 200, r1.get_data(as_text=True))
@@ -697,6 +698,7 @@ class TestTitleLabArena(unittest.TestCase):
         import clipcutter as cc
 
         cc.init_db()
+        cc.app.config["TESTING"] = True
         client = cc.app.test_client()
         created = client.post(
             "/api/pipeline/cards",
@@ -747,6 +749,7 @@ class TestTitleLabArena(unittest.TestCase):
         import clipcutter as cc
 
         cc.init_db()
+        cc.app.config["TESTING"] = True
         client = cc.app.test_client()
         created = client.post(
             "/api/pipeline/cards",
@@ -821,6 +824,7 @@ class TestTitleLabArena(unittest.TestCase):
         import clipcutter as cc
 
         cc.init_db()
+        cc.app.config["TESTING"] = True
         client = cc.app.test_client()
 
         with tempfile.TemporaryDirectory() as td:
@@ -866,6 +870,7 @@ class TestTitleLabArena(unittest.TestCase):
         import clipcutter as cc
 
         cc.init_db()
+        cc.app.config["TESTING"] = True
         client = cc.app.test_client()
 
         with tempfile.TemporaryDirectory() as td:
@@ -1051,6 +1056,7 @@ class TestTitleLabArena(unittest.TestCase):
         import clipcutter as cc
 
         cc.init_db()
+        cc.app.config["TESTING"] = True
         client = cc.app.test_client()
         created = client.post("/api/pipeline/cards", json={"ticker": "PKGQA", "title": "Packaging Stage QA", "stage": "packaging"})
         pid = created.get_json()["project"]["id"]
@@ -1133,6 +1139,7 @@ class TestTitleLabArena(unittest.TestCase):
 
         # 5. Flask /api/title-lab/load-source & /api/title-lab/preview-prompt never leak project.title
         cc.init_db()
+        cc.app.config["TESTING"] = True
         client = cc.app.test_client()
         created = client.post(
             "/api/pipeline/cards",
@@ -1401,6 +1408,7 @@ class TestTitleLabArena(unittest.TestCase):
         import clipcutter as cc
 
         cc.init_db()
+        cc.app.config["TESTING"] = True
         client = cc.app.test_client()
         today = date.today()
         today_iso = today.isoformat()
@@ -1744,6 +1752,7 @@ class TestTitleLabArena(unittest.TestCase):
         self.assertTrue(st["available"], f"SAM 2 unavailable: {st}")
 
         cc.init_db()
+        cc.app.config["TESTING"] = True
         client = cc.app.test_client()
         r_st = client.get("/api/media/cutout/status")
         self.assertEqual(r_st.status_code, 200)
@@ -2281,6 +2290,64 @@ class TestTitleLabArena(unittest.TestCase):
         self.assertIn("_rcOpenUnrenderedMotionModal('export_studio', () => rcExportResolve({ bypassMotionGate: true }))", html)
         # Ensure awaiting_asset placeholder slots are excluded from unrendered cue counts
         self.assertIn("c.status !== 'awaiting_asset'", html)
+
+    def test_title_lab_manual_winner_and_scoreboard_tracking(self):
+        """Verify Manual titles can be logged as winners (with or without a prior LLM race) and tracked on the leaderboard."""
+        import clipcutter as cc
+
+        cc.init_db()
+        cc.app.config["TESTING"] = True
+        client = cc.app.test_client()
+        created_race_ids = []
+        created_pid = ""
+        try:
+            st0 = client.get("/api/title-lab/status").get_json()
+            self.assertIn("manual", st0["leaderboard"]["counts"])
+            base_manual = int(st0["leaderboard"]["counts"]["manual"])
+
+            c_res = client.post("/api/pipeline/cards", json={"ticker": "MANQA", "title": "Manual QA Card", "stage": "packaging"})
+            self.assertEqual(c_res.status_code, 200)
+            created_pid = c_res.get_json()["project"]["id"]
+
+            # 1. Direct manual title pick WITHOUT running an LLM race first
+            r1 = client.post(
+                "/api/title-lab/pick-winner",
+                json={
+                    "race_id": "",
+                    "contender": "manual",
+                    "title": "Why Wall Street MISSED This $10B Shift",
+                    "thumbnail_hook": "$10B SHIFT",
+                    "mechanism": "Manual Title (Tevis)",
+                    "project_id": created_pid,
+                    "ticker": "MANQA",
+                    "topic": "Manual QA test",
+                    "copy": False,
+                },
+            )
+            self.assertEqual(r1.status_code, 200, r1.get_data(as_text=True))
+            d1 = r1.get_json()
+            self.assertTrue(d1["ok"])
+            self.assertTrue(d1["race_id"], "Direct manual pick must create a persisted title_races row")
+            created_race_ids.append(d1["race_id"])
+            self.assertEqual(d1["winner_contender"], "manual")
+            self.assertEqual(d1["leaderboard"]["counts"]["manual"], base_manual + 1)
+            self.assertEqual(d1["project"]["packaging"]["selected_title"], "Why Wall Street MISSED This $10B Shift")
+            self.assertEqual(d1["project"]["packaging"]["title_brief"]["source"], "title_lab:manual")
+
+            # 2. Loading source for the project restores the manual winner even with zero LLM contenders
+            ls = client.post("/api/title-lab/load-source", json={"project_id": created_pid}).get_json()
+            self.assertIsNotNone(ls.get("latest_race"))
+            self.assertEqual(ls["latest_race"]["winner_contender"], "manual")
+            self.assertEqual(ls["latest_race"]["winner_title"], "Why Wall Street MISSED This $10B Shift")
+            self.assertEqual(ls["latest_race"]["winner_hook"], "$10B SHIFT")
+        finally:
+            if created_race_ids:
+                with cc.with_db() as conn:
+                    for rid in created_race_ids:
+                        conn.execute("DELETE FROM title_races WHERE id = ?", (rid,))
+                    conn.commit()
+            if created_pid:
+                client.delete(f"/api/producer/projects/{created_pid}")
 
 
 if __name__ == "__main__":
