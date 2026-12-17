@@ -1756,6 +1756,58 @@ def _publish_short(cmd, output):
         tmp.unlink(missing_ok=True)
 
 
+def _enforce_intro_and_beat_non_overlap(
+    beats: List[Dict[str, Any]],
+    *,
+    intro_hold_sec: float,
+    total_dur: float,
+    extend_final_to_end: bool = True,
+) -> List[Dict[str, Any]]:
+    """Guarantee ZERO graphic overlap with the opening Hook Banner / Text Behind Head and ZERO beat-to-beat overlap."""
+    hold = max(0.0, min(float(intro_hold_sec or 0.0), max(0.0, total_dur - 1.5)))
+    raw = sorted(
+        [dict(b) for b in (beats or []) if float(b.get("end", 0.0)) > float(b.get("start", 0.0)) + 0.1],
+        key=lambda b: float(b.get("start", 0.0)),
+    )
+    if not raw:
+        return []
+
+    cleaned: List[Dict[str, Any]] = []
+    for idx, b in enumerate(raw):
+        bs = max(0.0, float(b.get("start", 0.0)))
+        be = min(total_dur, float(b.get("end", total_dur)))
+        if hold > 0.05 and bs < hold:
+            if be > hold + 1.2:
+                bs = hold
+            elif not cleaned:
+                next_s = float(raw[idx + 1].get("start", total_dur)) if idx + 1 < len(raw) else total_dur
+                avail = min(total_dur, next_s) - hold
+                if avail >= 1.8:
+                    bs = hold
+                    be = min(total_dur, next_s, hold + max(3.0, min(5.5, be - float(b.get("start", 0.0)))))
+                else:
+                    continue
+            else:
+                continue
+
+        if cleaned and bs < float(cleaned[-1]["end"]):
+            prev_s = float(cleaned[-1]["start"])
+            if bs - prev_s >= 1.2:
+                cleaned[-1]["end"] = round(bs, 2)
+            else:
+                bs = float(cleaned[-1]["end"])
+
+        if be <= bs + 0.8:
+            continue
+        b["start"] = round(bs, 2)
+        b["end"] = round(be, 2)
+        cleaned.append(b)
+
+    if cleaned and extend_final_to_end and float(cleaned[-1]["end"]) < total_dur - 0.15:
+        cleaned[-1]["end"] = round(total_dur, 2)
+    return cleaned
+
+
 def compose_vertical_short(
     short_spec: Dict[str, Any],
     out_mp4: str | Path,
@@ -1835,6 +1887,33 @@ def compose_vertical_short(
         remotion_jobs: List[Dict[str, Any]] = []
         split_top_h = 1080  # Top 1080x1080 square media zone in split_media_top
 
+        # Optional 0-2.5s "Text Behind Head" Hook Layer (Camera -> Giant Text -> Full-Frame RVM Keyed Presenter!)
+        tbh_cfg = short_spec.get("text_behind_head") if isinstance(short_spec.get("text_behind_head"), dict) else {}
+        tbh_enabled = bool(tbh_cfg.get("enabled")) and bool(str(tbh_cfg.get("text") or "").strip())
+        tbh_dur = min(total_dur, max(1.4, min(4.0, float(tbh_cfg.get("duration_sec") or 2.5)))) if tbh_enabled else 0.0
+
+        # Compact 1080x380 Top Context Banner (skip overlapping banner during TBH hook if TBH is enabled!)
+        banner_enabled = (
+            not tbh_enabled
+            and isinstance(banner, dict)
+            and bool(banner.get("headline") or banner.get("kicker") or banner.get("ticker"))
+            and total_dur > 4.2
+        )
+        banner_dur = 0.0
+        b_exit_clamped = 0.0
+        if banner_enabled:
+            b_exit_clamped = max(2.0, min(3.6, float(banner.get("exitSec") or 3.4)))
+            banner_dur = min(total_dur, b_exit_clamped + 0.25)
+
+        # Guarantee Beat #1 NEVER collides underneath the opening Hook Banner or Text Behind Head!
+        intro_hold_sec = tbh_dur if tbh_enabled else (banner_dur if banner_enabled else 0.0)
+        beats = _enforce_intro_and_beat_non_overlap(
+            beats,
+            intro_hold_sec=intro_hold_sec,
+            total_dur=total_dur,
+            extend_final_to_end=(layout in ("presenter_cutout", "split_media_top")),
+        )
+
         for b in beats:
             b_kind = str(b.get("kind") or "motion").lower()
             b_dur = max(1.0, float(b.get("end", total_dur)) - float(b.get("start", 0.0)))
@@ -1869,10 +1948,6 @@ def compose_vertical_short(
                     },
                 })
 
-        # Optional 0-2.5s "Text Behind Head" Hook Layer (Camera -> Giant Text -> Full-Frame RVM Keyed Presenter!)
-        tbh_cfg = short_spec.get("text_behind_head") if isinstance(short_spec.get("text_behind_head"), dict) else {}
-        tbh_enabled = bool(tbh_cfg.get("enabled")) and bool(str(tbh_cfg.get("text") or "").strip())
-        tbh_dur = min(total_dur, max(1.4, min(4.0, float(tbh_cfg.get("duration_sec") or 2.5)))) if tbh_enabled else 0.0
         if tbh_enabled:
             remotion_jobs.append({
                 "id": "_tbh_overlay",
@@ -1889,11 +1964,7 @@ def compose_vertical_short(
                 },
             })
 
-        # Compact 1080x360 5-second Top Context Banner (skip overlapping banner during TBH hook if TBH is enabled!)
-        banner_dur = 0.0
-        if not tbh_enabled and isinstance(banner, dict) and (banner.get("headline") or banner.get("kicker") or banner.get("ticker")):
-            b_exit = float(banner.get("exitSec") or 4.8)
-            banner_dur = min(total_dur, max(1.5, b_exit + 0.45))
+        if banner_enabled:
             remotion_jobs.append({
                 "id": "_banner_overlay",
                 "template": "short_hook_banner",
@@ -1901,7 +1972,7 @@ def compose_vertical_short(
                 "transparent": True,
                 "canvas_width": SHORT_W,
                 "canvas_height": 380,
-                "props": {**banner, "topY": int(banner.get("topY") or 92)},
+                "props": {**banner, "exitSec": b_exit_clamped, "topY": int(banner.get("topY") or 92)},
             })
 
         # Compact 1080x300 WhisperX 20ms Kinetic Caption Strip (6.4x fewer pixels than full 1080x1920, identical React styling!)

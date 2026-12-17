@@ -1447,6 +1447,71 @@ class TestShortsPackagingAndCoverM3(unittest.TestCase):
         self.assertEqual(s2_after["state"], "kept")
         self.assertEqual(s3_after["state"], "partial")
 
+    def test_shorts_intro_banner_non_overlap_and_context_first_opening(self):
+        """Verify Shorts beat #1 never overlaps the opening Hook Banner/TBH AND mid-analysis openers pull preceding premise context."""
+        import cc_short_video as sv
+        import cc_shorts as sh
+        import cc_shorts_director as sdir
+
+        # 1. _enforce_intro_and_beat_non_overlap pushes Beat #1 cleanly past banner_dur (3.45s) with zero beat overlaps
+        raw_beats = [
+            {"id": "b1", "start": 0.0, "end": 6.0, "kind": "motion", "template": "short_stat_punch"},
+            {"id": "b2", "start": 5.5, "end": 12.0, "kind": "motion", "template": "short_bars_compare"},
+            {"id": "b3", "start": 12.0, "end": 18.0, "kind": "motion", "template": "short_verdict_stamp"},
+        ]
+        cleaned = sv._enforce_intro_and_beat_non_overlap(
+            raw_beats,
+            intro_hold_sec=3.45,
+            total_dur=20.0,
+            extend_final_to_end=True,
+        )
+        self.assertEqual(len(cleaned), 3)
+        self.assertGreaterEqual(cleaned[0]["start"], 3.45, f"Beat 1 overlapped intro banner: {cleaned}")
+        self.assertLessEqual(cleaned[0]["end"], cleaned[1]["start"], f"Beat 1 overlapped Beat 2: {cleaned}")
+        self.assertEqual(cleaned[-1]["end"], 20.0)
+
+        # Case 1b: Beat #1 completely inside the intro banner window gets cleanly shifted past hold when room exists
+        short_b1 = [
+            {"id": "b1", "start": 0.0, "end": 3.2, "kind": "motion", "template": "short_stat_punch"},
+            {"id": "b2", "start": 9.0, "end": 16.0, "kind": "motion", "template": "short_bars_compare"},
+        ]
+        cleaned_b = sv._enforce_intro_and_beat_non_overlap(short_b1, intro_hold_sec=3.45, total_dur=18.0)
+        self.assertEqual(len(cleaned_b), 2)
+        self.assertEqual(cleaned_b[0]["start"], 3.45)
+        self.assertLessEqual(cleaned_b[0]["end"], cleaned_b[1]["start"])
+
+        # 2. Director resolve_directed_beats honors intro_hold_sec so Beat 1 never starts at 0.0s behind banner
+        words = [
+            {"word": "Nvidia", "start": 0.1, "end": 0.4},
+            {"word": "gave", "start": 0.4, "end": 0.6},
+            {"word": "Amazon", "start": 0.6, "end": 1.0},
+            {"word": "receivables", "start": 4.2, "end": 4.8},
+            {"word": "hit", "start": 4.8, "end": 5.0},
+            {"word": "81B", "start": 5.0, "end": 5.4},
+        ]
+        directed = sdir.resolve_directed_beats(
+            [
+                {"trigger_phrase": "Nvidia gave Amazon", "start": 0.0, "duration_sec": 5.0, "template": "short_stat_punch", "props": {}},
+                {"trigger_phrase": "receivables hit 81B", "start": 4.2, "duration_sec": 5.0, "template": "short_bars_compare", "props": {}},
+            ],
+            words=words,
+            total_dur=15.0,
+            fallback_ticker="NVDA",
+            intro_hold_sec=3.45,
+        )
+        self.assertGreaterEqual(directed[0]["start"], 3.45, f"Directed beat 1 overlapped banner: {directed}")
+        self.assertLessEqual(directed[0]["end"], directed[1]["start"])
+
+        # 3. Context-first guard prepends the premise sentence when draft opens mid-analysis ("When you look at...")
+        units = [
+            {"start": 0.0, "end": 4.5, "text": "Nvidia gave Amazon a full year to pay their deal and Meta 90 days to pay back their deal.", "has_meta": False},
+            {"start": 4.6, "end": 9.2, "text": "When you look at accounts receivable growing to $81 billion, here is why that matters.", "has_meta": False},
+            {"start": 9.3, "end": 14.0, "text": "In my view this financing flexibility locks hyperscalers into CUDA for years.", "has_meta": False},
+        ]
+        h_ids, b_ids = sh._ensure_no_dangling_opener_pronoun([1], [2], units)
+        self.assertEqual(h_ids, [0, 1], f"Expected premise sentence 0 prepended before mid-analysis opener: {h_ids}")
+        self.assertEqual(b_ids, [2])
+
 
 if __name__ == "__main__":
     unittest.main()

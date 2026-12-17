@@ -366,7 +366,13 @@ META_TALK_RE = re.compile(
     re.I,
 )
 
-DANGLING_OPENER_RE = re.compile(r"^(?:their|they|them|this|that|these|those|it|its|he|she|his|her)\b", re.I)
+DANGLING_OPENER_RE = re.compile(
+    r"^(?:their|they|them|this|that|these|those|it|its|he|she|his|her|"
+    r"so\s+(?:when|what\s+this|basically|if\s+you)|"
+    r"(?:and\s+)?(?:that'?s\s+why|which\s+means|because\s+of\s+this|on\s+top\s+of\s+that)|"
+    r"(?:now\s+)?(?:when|if)\s+you\s+look\s+at)\b",
+    re.I,
+)
 
 
 def _words_to_sentence_units(words: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
@@ -481,8 +487,8 @@ def _ensure_no_dangling_opener_pronoun(
 SHORT_QUALITY_MIN_SCORE = 74
 
 _FALLBACK_SHORTS_PHILOSOPHY = """TEVIS'S 4-BEAT OPINION-BACKED SHORT FORMULA ("Fundamentals of Investing"):
-1. WHO / WHAT / WHERE (Clear Catalyst in Sentence #1): Immediately name the specific company/ticker and the concrete news, filing, metric shift, or sharp question. ZERO pre-topic banter (tax jokes, greetings, housekeeping), ZERO "we talked yesterday" / "overall..." / "Oh yes, so okay...", ZERO unanchored questions ("What's the core thesis?" without naming the stock). Skip dry long-form news-anchor setup paragraphs if the real hook/contrast sits 2-4 sentences later.
-2. WHY IT MATTERS (Data & Mechanism): Anchor the point in concrete numbers, multiples, revenue shifts, SEC filings, or business-model contrast.
+1. CONTEXT-FIRST PREMISE IN SENTENCES 1–2 (WHO / WHAT / WHERE BEFORE ANALYSIS): The first 1–2 sentences MUST clearly state what happened / what this Short is about (the concrete company, deal, news, or filing premise — e.g., "Nvidia gave Amazon a full year to pay for their deal and Meta 90 days to pay back their deal") BEFORE jumping into the analysis! NEVER start halfway through a topic straight on the analysis where a cold viewer has no context and clicks away. Only skip true non-topic fluff (greetings, "welcome back", chat/tax banter, housekeeping, verbal stumbles like "Oh yes, so okay...").
+2. WHY IT MATTERS (Data & Mechanism): Immediately after establishing the 1–2 sentence premise, anchor the analysis in concrete numbers, multiples, revenue shifts, SEC filings, or business-model contrast.
 3. TEVIS'S TAKE (NON-NEGOTIABLE CORE — Opinion / Judgment / "Where We Go From Here"): Every Short MUST include Tevis's actual opinion, pushback, conviction, or forward-looking prediction. Pure news-headline recitation with ZERO opinion from Tevis = INSTANT KILL.
 4. TOPIC-PURE COMPLETE LANDING: Never cut off before Tevis finishes explaining his main point and lands his closing verdict (40s to 165s / <3m all allowed!). The INSTANT his verdict lands and he pivots to another stock, another viewer's chat question, or banter, STOP HARD — NEVER glue unrelated topics together just to pad duration."""
 
@@ -674,10 +680,10 @@ CRITICAL BOUNDARY & SELECTION RULES (ZERO EXCEPTIONS):
 1. **MUST HAVE TEVIS'S OPINION / TAKE ("WHERE WE GO FROM HERE"):**
    - Every Short MUST contain Tevis's clear opinion, judgment, contrarian pushback, or forward-looking prediction backed by data/news.
    - If Tevis ONLY reads a headline or earnings press release without giving his own take, **SKIP IT**.
-2. **EXACT START — SKIP ALL BANTER & THROAT-CLEARING:**
-   - Sentence #1 (`hook_ids[0]`) MUST immediately name the company/topic and the news/question at stake.
-   - NEVER include pre-topic chat banter (tax jokes, greetings, pronunciation stumbles like "Oh yes, so okay..."), `"we talked yesterday..."`, `"overall..."`, or an unanchored `"What's the core thesis?"` without naming the stock.
-   - In recorded studio videos, SKIP dry news-anchor setup paragraphs if the real high-stakes contrast/thesis starts 2–4 sentences later!
+2. **EXACT START — CONTEXT-FIRST PREMISE (1–2 SETUP SENTENCES BEFORE ANALYSIS):**
+   - The first 1–2 sentences (`hook_ids`) MUST clearly state **what this Short is about** — naming the company/ticker and the concrete event, deal, or catalyst (e.g., *"Nvidia gave Amazon a full year to pay their deal and Meta 90 days to pay back their deal"*) **BEFORE** going into the analysis!
+   - **NEVER start mid-topic** straight on an analysis sentence (*"When you look at receivables..."*, *"So what this tells us..."*) where a cold viewer has no idea what deal or catalyst Tevis is analyzing!
+   - Only skip genuine non-topic fluff: greetings, `"welcome back"`, pre-topic chat banter (tax jokes, housekeeping), verbal stumbles (`"Oh yes, so okay..."`), `"we talked yesterday..."`, or unanchored questions without naming the stock.
 3. **EXACT END — COMPLETE THE THOUGHT, NEVER CROSS A TOPIC BOUNDARY:**
    - Let Tevis finish explaining his reasoning and land his closing opinion/verdict (38s to 165s / <3 min all allowed — NEVER cut off before he gets to his main point!).
    - The INSTANT he finishes his verdict and switches to another ticker, reads the next viewer's chat question, or jokes with chat, **STOP HARD** — even if the Short is 42s!
@@ -733,10 +739,10 @@ def _build_script_doctor_prompt(
             continue
         min_id = min(all_ids)
         max_id = max(all_ids)
-        before_ids = list(range(max(0, min_id - 10), min_id))
+        before_ids = list(range(max(0, min_id - 12), min_id))
         after_ids = list(range(max_id + 1, min(len(kept_units), max_id + 13)))
 
-        before_txt, _ = _format_units_for_miner(kept_units, indices=before_ids, max_chars=2800, show_pause_cues=show_pauses) if before_ids else ("(Start of recording)", 0.0)
+        before_txt, _ = _format_units_for_miner(kept_units, indices=before_ids, max_chars=3200, show_pause_cues=show_pauses) if before_ids else ("(Start of recording)", 0.0)
         draft_txt, draft_spoken_sec = _format_units_for_miner(kept_units, indices=all_ids, max_chars=5200, show_pause_cues=show_pauses)
         after_txt, _ = _format_units_for_miner(kept_units, indices=after_ids, max_chars=3200, show_pause_cues=show_pauses) if after_ids else ("(End of recording)", 0.0)
 
@@ -749,7 +755,7 @@ def _build_script_doctor_prompt(
             f"Claimed Take: {d.get('take_summary') or d.get('story_angle') or '(none given)'}\n"
             f"LITERAL FIRST SPOKEN LINE: \"{first_line}\"\n"
             f"LITERAL LAST SPOKEN LINE:  \"{last_line}\"\n"
-            f"--- BEFORE CONTEXT (DO NOT INCLUDE BANTER; use ONLY if opener missed essential Who/What context) ---\n{before_txt}\n"
+            f"--- BEFORE CONTEXT (DO NOT INCLUDE BANTER; MUST PREPEND 1-2 CLEAN PREMISE SENTENCES IF DRAFT STARTED MID-TOPIC!) ---\n{before_txt}\n"
             f"--- CURRENT DRAFT SENTENCES ---\n{draft_txt}\n"
             f"--- AFTER CONTEXT (EXTEND ONLY if Tevis hasn't finished his main point/verdict; STOP HARD before any new ticker/chat question/banter!) ---\n{after_txt}"
         )
@@ -767,10 +773,12 @@ SURGICAL AUDIT CHECKLIST (RUN ON EVERY CANDIDATE):
    - Does Tevis actually give an **opinion, judgment, or forward prediction** ("where we go from here")? If it's just dry news recitation with zero opinion -> **KILL**.
    - Is it rambling banter, stream housekeeping, or missing essential context ("we talked yesterday", unanchored "What's the core thesis?" with no company mentioned even in BEFORE context)? -> **KILL**.
    - Even after surgical trimming, is the take weak, generic, or forgettable (`score < {SHORT_QUALITY_MIN_SCORE}`)? -> **KILL**.
-2. **SURGICAL START TRIM (0–5s):**
+2. **CONTEXT-FIRST OPENING AUDIT (CRITICAL — DO NOT START MID-TOPIC!):**
    - Read `LITERAL FIRST SPOKEN LINE` as a cold viewer scrolling TikTok/Reels/Shorts!
-   - **DROP** any leading sentences that are unrelated banter (taxes, greetings, chat jokes), stumbling ("Oh yes... so, okay..."), `"we talked yesterday"`, or dry long-form intro throat-clearing ("reported November operating metrics... funded customers up 7%") when a sharper, self-contained catalyst/contrast sentence sits right after it!
-   - If the opener starts with a dangling pronoun ("They", "It", "This") or unnamed question, pull in 1 clean setup sentence from `BEFORE CONTEXT` ONLY if it names the company without banter — otherwise KILL.
+   - **CHECK FOR MISSING PREMISE / MID-TOPIC START:** Does the draft jump straight into analysis (*"When you look at receivables..."*, *"So what this means..."*) without first telling the viewer **what happened / what this Short is about** (e.g., *"Nvidia gave Amazon a full year to pay and Meta 90 days..."*)?
+     - If `BEFORE CONTEXT` contains the 1–2 clean setup/premise sentences that establish the concrete news, deal, or catalyst (with zero banter/greetings), **PREPEND those 1–2 sentences to `hook_ids`** so viewers get crystal-clear context in the first 1–2 sentences BEFORE the analysis!
+   - **DROP** ONLY true non-topic fluff at the start: greetings (`"Welcome back"`), unrelated chat banter (taxes, jokes, housekeeping), stumbling (`"Oh yes... so, okay..."`), or `"we talked yesterday"`.
+   - If the opener starts with a dangling pronoun (`"They"`, `"It"`, `"This"`) or unnamed question AND `BEFORE CONTEXT` has no clean setup sentence naming the company/premise -> **KILL**.
 3. **SMART THOUGHT COMPLETION + HARD TOPIC-BOUNDARY STOP:**
    - Read `LITERAL LAST SPOKEN LINE` and `AFTER CONTEXT`:
      - **If cut off early** before Tevis finishes explaining his data/reasoning or landing his opinion/verdict -> **EXTEND `body_ids`** using `AFTER CONTEXT` until the exact sentence where his verdict lands (up to 165s / <3 min is fine for a single deep thesis!).

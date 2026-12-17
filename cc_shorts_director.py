@@ -562,7 +562,8 @@ YOUTUBE SHORTS + INSTAGRAM REELS ALGORITHM PLAYBOOK (MANDATORY):
 4. SHARE & SAVE FACTOR (IG Reels):
    - Include at least ONE saveable breakdown card (`short_checklist_save` or `short_bars_compare`) summarizing the key numbers/takeaways viewers would screenshot or send to a friend.
 5. LOOP & DISCOVERY:
-   - Make the topic unmistakable in the 0–3.5s Top Context Banner (`banner.headline` 3–6 words, `banner.exitSec: 3.5`).
+   - Make the topic unmistakable in the 0–3.2s Top Context Banner (`banner.headline` 3–6 words, `banner.exitSec: 3.2`).
+   - NEVER schedule Beat #1 before `3.4s`! The opening 0.0s–3.4s is reserved exclusively for the Top Context Banner so no motion graphic EVER overlaps behind the banner.
    - Evaluate whether the final line loops cleanly back to the opening hook (`loop_note`).
 
 CHOOSE THE BEST VISUAL FORMAT (`recommended_layout` + clear 1-sentence `layout_rationale`):
@@ -631,7 +632,7 @@ Return ONLY valid JSON using THESE EXACT TOP-LEVEL KEYS (no markdown fences, no 
   "beats": [
     {{
       "trigger_phrase": "2-5 verbatim words from transcript",
-      "start": 0.0,
+      "start": 3.45,
       "duration_sec": 5.5,
       "template": "short_quote_card | short_stat_punch | short_metric_counter | short_slider_reveal | short_verdict_stamp | short_stock_trace | short_drawdown_chart | short_bars_compare | short_checklist_save",
       "purpose": "Why this visual fires on this exact phrase",
@@ -780,8 +781,9 @@ def resolve_directed_beats(
     words: List[Dict[str, Any]],
     total_dur: float,
     fallback_ticker: str = "",
+    intro_hold_sec: float = 0.0,
 ) -> List[Dict[str, Any]]:
-    """Anchor every directed beat to exact WhisperX word onset, prevent duplicates & guarantee zero overlaps."""
+    """Anchor every directed beat to exact WhisperX word onset, prevent duplicates & guarantee zero overlaps (including with the opening Hook Banner)."""
     import cc_short_video as sv
 
     if not raw_beats:
@@ -789,8 +791,9 @@ def resolve_directed_beats(
 
     resolved: List[Dict[str, Any]] = []
     n = len(raw_beats)
-    default_step = max(3.2, total_dur / float(max(1, n)))
-    cursor = 0.0
+    hold = max(0.0, min(float(intro_hold_sec or 0.0), max(0.0, total_dur - 2.0)))
+    default_step = max(3.2, max(3.2, total_dur - hold) / float(max(1, n)))
+    cursor = hold
     prev_tpl = ""
 
     for idx, b in enumerate(raw_beats[:18]):
@@ -813,12 +816,12 @@ def resolve_directed_beats(
         prev_tpl = tpl
 
         trig = str(b.get("trigger_phrase") or "").strip()
-        hint_start = float(b.get("start") if b.get("start") is not None else idx * default_step)
+        hint_start = float(b.get("start") if b.get("start") is not None else hold + idx * default_step)
         matched_t, hit = match_trigger_phrase_to_words(trig, words, min_t=cursor, fallback_t=max(cursor, hint_start))
 
-        # Keep Beat 1 anchored cleanly at 0.0s so there is zero blank frame at the start
+        # Anchor Beat 1 cleanly right after intro_hold_sec (banner / TBH) so graphics NEVER overlap at the start!
         if idx == 0:
-            start_t = 0.0
+            start_t = hold
         else:
             start_t = max(cursor, matched_t)
             # Only pull an UNMATCHED fallback beat closer — NEVER pull a verified spoken
@@ -996,6 +999,36 @@ def direct_short_job(
             is_multi_host=is_multi_host,
         )
 
+    raw_ban = ai_data.get("banner") if isinstance(ai_data.get("banner"), dict) else {}
+    prev_ban = spec.get("banner") if isinstance(spec.get("banner"), dict) else {}
+    banner = {
+        "ticker": str(raw_ban.get("ticker") or prev_ban.get("ticker") or job.get("ticker") or "").replace("$", "").upper(),
+        "kicker": str(raw_ban.get("kicker") or prev_ban.get("kicker") or "KEY BREAKDOWN").upper()[:30],
+        "headline": str(raw_ban.get("headline") or prev_ban.get("headline") or job.get("title") or "").upper()[:46],
+        "badge": str(raw_ban.get("badge") or prev_ban.get("badge") or "").upper()[:20],
+        "sentiment": str(raw_ban.get("sentiment") or "gold").lower(),
+        "enterSec": 0.0,
+        "exitSec": min(3.6, max(2.0, min(float(raw_ban.get("exitSec") or 3.2), max(2.0, total_dur)))),
+    }
+
+    raw_tbh = ai_data.get("text_behind_head") if isinstance(ai_data.get("text_behind_head"), dict) else {}
+    prev_tbh = spec.get("text_behind_head") if isinstance(spec.get("text_behind_head"), dict) else {}
+    default_tbh_words = " ".join((banner.get("headline") or job.get("title") or "").split()[:2]).upper()
+    text_behind_head = {
+        "enabled": bool(prev_tbh.get("enabled", False)),
+        "text": str(prev_tbh.get("text") or raw_tbh.get("text") or default_tbh_words)[:22].upper(),
+        "subtext": str(prev_tbh.get("subtext") or raw_tbh.get("subtext") or banner.get("kicker") or "")[:24].upper(),
+        "accent": str(prev_tbh.get("accent") or raw_tbh.get("accent") or "white").lower(),
+        "duration_sec": float(prev_tbh.get("duration_sec") or 2.5),
+    }
+
+    # Reserve the intro window for TBH or Top Context Banner so Beat #1 NEVER overlaps behind the banner!
+    intro_hold_sec = (
+        float(text_behind_head["duration_sec"])
+        if (text_behind_head.get("enabled") and text_behind_head.get("text"))
+        else (min(total_dur, float(banner["exitSec"]) + 0.25) if (banner.get("headline") or banner.get("kicker")) and total_dur > 4.2 else 0.0)
+    )
+
     # Step 4: Resolve Word-Synced Visual Beats (exact WhisperX trigger_phrase anchoring, zero overlaps!)
     # Preserve any user-added external video inserts so re-directing never wipes user B-roll clips!
     user_video_beats = [b for b in (spec.get("beats") or []) if str(b.get("kind") or "").lower() == "video"]
@@ -1004,6 +1037,7 @@ def direct_short_job(
         words=active_words,
         total_dur=total_dur,
         fallback_ticker=job.get("ticker") or "",
+        intro_hold_sec=intro_hold_sec,
     )
     all_beats = directed_beats + user_video_beats
 
@@ -1024,18 +1058,6 @@ def direct_short_job(
 
     new_layout = rec_layout if auto_apply_layout else (job.get("layout") or rec_layout)
 
-    raw_ban = ai_data.get("banner") if isinstance(ai_data.get("banner"), dict) else {}
-    prev_ban = spec.get("banner") if isinstance(spec.get("banner"), dict) else {}
-    banner = {
-        "ticker": str(raw_ban.get("ticker") or prev_ban.get("ticker") or job.get("ticker") or "").replace("$", "").upper(),
-        "kicker": str(raw_ban.get("kicker") or prev_ban.get("kicker") or "KEY BREAKDOWN").upper()[:30],
-        "headline": str(raw_ban.get("headline") or prev_ban.get("headline") or job.get("title") or "").upper()[:46],
-        "badge": str(raw_ban.get("badge") or prev_ban.get("badge") or "").upper()[:20],
-        "sentiment": str(raw_ban.get("sentiment") or "gold").lower(),
-        "enterSec": 0.0,
-        "exitSec": min(float(raw_ban.get("exitSec") or 3.6), max(2.0, total_dur)),
-    }
-
     producer_brief = {
         "engine": engine_used,
         "core_thesis": str(ai_data.get("core_thesis") or "").strip(),
@@ -1049,17 +1071,6 @@ def direct_short_job(
         "outtakes_guarded": bool(kept_spans),
         "tightened": bool(tight_info),
         "beats_count": len(directed_beats),
-    }
-
-    raw_tbh = ai_data.get("text_behind_head") if isinstance(ai_data.get("text_behind_head"), dict) else {}
-    prev_tbh = spec.get("text_behind_head") if isinstance(spec.get("text_behind_head"), dict) else {}
-    default_tbh_words = " ".join((banner.get("headline") or job.get("title") or "").split()[:2]).upper()
-    text_behind_head = {
-        "enabled": bool(prev_tbh.get("enabled", False)),
-        "text": str(prev_tbh.get("text") or raw_tbh.get("text") or default_tbh_words)[:22].upper(),
-        "subtext": str(prev_tbh.get("subtext") or raw_tbh.get("subtext") or banner.get("kicker") or "")[:24].upper(),
-        "accent": str(prev_tbh.get("accent") or raw_tbh.get("accent") or "white").lower(),
-        "duration_sec": float(prev_tbh.get("duration_sec") or 2.5),
     }
 
     spec.update({
