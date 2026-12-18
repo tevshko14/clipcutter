@@ -415,6 +415,18 @@ def init_db():
         CREATE INDEX IF NOT EXISTS idx_short_jobs_source
             ON short_jobs(source_kind, source_id, created_at DESC);
 
+        CREATE TABLE IF NOT EXISTS short_reference_blueprints (
+            id TEXT PRIMARY KEY,
+            title TEXT DEFAULT '',
+            source_url TEXT DEFAULT '',
+            source_path TEXT DEFAULT '',
+            duration_sec REAL DEFAULT 0,
+            contact_sheet_path TEXT DEFAULT '',
+            blueprint_json TEXT DEFAULT '{}',
+            active INTEGER DEFAULT 0,
+            created_at TEXT DEFAULT CURRENT_TIMESTAMP
+        );
+
         CREATE TABLE IF NOT EXISTS x_threads (
             id TEXT PRIMARY KEY,
             project_id TEXT UNIQUE NOT NULL,

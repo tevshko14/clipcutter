@@ -25,8 +25,11 @@ import {
   RotateCcw,
   Scissors,
   Search,
+  ShieldAlert,
+  ShieldCheck,
   Smartphone,
   Sparkles,
+  Star,
   Trash2,
   Upload,
   Video,
@@ -192,6 +195,18 @@ export function ShortsStudioView({
   const [newGlossCanon, setNewGlossCanon] = useState('')
   const [newGlossAliases, setNewGlossAliases] = useState('')
 
+  // Automated 9-Frame Visual QA + Reference Short Blueprints (Viral Swipe File)
+  const [runningVisualQa, setRunningVisualQa] = useState(false)
+  const [showVisualQaModal, setShowVisualQaModal] = useState(false)
+  const [visualQaNonce, setVisualQaNonce] = useState(0)
+  const [showRefModal, setShowRefModal] = useState(false)
+  const [references, setReferences] = useState([])
+  const [refUrlInput, setRefUrlInput] = useState('')
+  const [refPathInput, setRefPathInput] = useState('')
+  const [refTitleInput, setRefTitleInput] = useState('')
+  const [analyzingRef, setAnalyzingRef] = useState(false)
+  const [expandedRefSheetId, setExpandedRefSheetId] = useState(null)
+
   const pollRef = useRef(null)
   const [saves] = useState(() => createShortSaves(async (id, fields) => {
     const res = await api('PUT', `/api/shorts/jobs/${id}`, fields)
@@ -203,10 +218,11 @@ export function ShortsStudioView({
   const loadAll = useCallback(async (quiet = false) => {
     if (!quiet) setLoading(true)
     try {
-      const [jRes, sRes, stRes] = await Promise.all([
+      const [jRes, sRes, stRes, rRes] = await Promise.all([
         api('GET', '/api/shorts/jobs'),
         api('GET', '/api/shorts/sources'),
         api('GET', '/api/shorts/status'),
+        api('GET', '/api/shorts/references').catch(() => ({ ok: false })),
       ])
       if (jRes.ok) {
         const list = jRes.jobs || []
@@ -225,6 +241,7 @@ export function ShortsStudioView({
         })
       }
       if (stRes.ok) setEngineStatus(stRes)
+      if (rRes?.ok && Array.isArray(rRes.references)) setReferences(rRes.references)
     } finally {
       if (!quiet) setLoading(false)
     }
@@ -1488,6 +1505,81 @@ export function ShortsStudioView({
     )
   }
 
+  async function runVisualQaCheck() {
+    if (!selectedJob) return
+    setRunningVisualQa(true)
+    try {
+      const res = await api('POST', `/api/shorts/jobs/${selectedJob.id}/visual-qa`, { use_vision: true })
+      if (!res?.ok) throw new Error(res?.error || 'Visual QA check failed')
+      if (res.job) {
+        setJobs((prev) => prev.map((j) => (j.id === res.job.id ? res.job : j)))
+      }
+      setVisualQaNonce((n) => n + 1)
+      setShowVisualQaModal(true)
+      const vqa = res.visual_qa || {}
+      if (vqa.status === 'pass') toast.success(`Visual QA passed (${vqa.score}/100)`)
+      else toast.warning(`Visual QA flagged ${(vqa.issues || []).length} issue(s) (${vqa.score}/100)`)
+    } catch (e) {
+      toast.error(e.message || 'Visual QA failed')
+    } finally {
+      setRunningVisualQa(false)
+    }
+  }
+
+  async function analyzeReferenceShort() {
+    const url = refUrlInput.trim()
+    const video_path = refPathInput.trim()
+    if (!url && !video_path) {
+      toast.error('Paste a YouTube Shorts / IG Reel / TikTok URL or a local MP4 path first')
+      return
+    }
+    setAnalyzingRef(true)
+    try {
+      const res = await api('POST', '/api/shorts/references/analyze', {
+        url,
+        video_path,
+        title: refTitleInput.trim(),
+        use_llm: true,
+        transcribe: true,
+      })
+      if (!res?.ok) throw new Error(res?.error || 'Reference analysis failed')
+      if (Array.isArray(res.references)) setReferences(res.references)
+      setRefUrlInput('')
+      setRefPathInput('')
+      setRefTitleInput('')
+      toast.success(`Analyzed reference blueprint: ${res.reference?.title || 'Saved'}`)
+    } catch (e) {
+      toast.error(e.message || 'Reference analysis failed')
+    } finally {
+      setAnalyzingRef(false)
+    }
+  }
+
+  async function toggleReferenceActive(refItem) {
+    try {
+      const nextActive = !refItem.active
+      const res = await api('POST', `/api/shorts/references/${refItem.id}/activate`, { active: nextActive })
+      if (!res?.ok) throw new Error(res?.error || 'Could not update reference blueprint')
+      if (Array.isArray(res.references)) setReferences(res.references)
+      toast.success(nextActive ? `Shorts Director now models pacing after "${refItem.title}"` : 'Cleared active reference blueprint')
+    } catch (e) {
+      toast.error(e.message || 'Failed to update reference blueprint')
+    }
+  }
+
+  async function deleteReferenceItem(refItem) {
+    try {
+      const res = await api('DELETE', `/api/shorts/references/${refItem.id}`)
+      if (!res?.ok) throw new Error(res?.error || 'Could not delete reference')
+      if (Array.isArray(res.references)) setReferences(res.references)
+      toast.success('Removed reference blueprint')
+    } catch (e) {
+      toast.error(e.message || 'Delete failed')
+    }
+  }
+
+  const activeReference = references.find((r) => r.active) || null
+
   // ---------- RENDER ----------
   return (
     <div className="flex h-full w-full flex-col overflow-hidden bg-[var(--bg)] text-[var(--ink)]">
@@ -1541,6 +1633,24 @@ export function ShortsStudioView({
               <span className="font-mono-ui text-[10.5px] opacity-70">{sources.clips.length + sources.roughcuts.length}</span>
             </button>
           </div>
+
+          <button
+            type="button"
+            onClick={() => setShowRefModal(true)}
+            title="Analyze viral finance Shorts/Reels into reusable pacing & visual-beat blueprints for the Shorts Director"
+            className={cn(
+              'flex items-center gap-1.5 h-8 rounded-[7px] border px-2.5 text-[12px] cursor-pointer transition-colors',
+              activeReference
+                ? 'border-amber-500/45 bg-amber-500/12 text-amber-300 font-medium'
+                : 'border-[var(--border-strong)] bg-[var(--surface-subtle)] text-[var(--ink-secondary)] hover:text-[var(--ink)]'
+            )}
+          >
+            <Star className={cn('h-3.5 w-3.5', activeReference && 'fill-amber-400 text-amber-400')} />
+            <span>{activeReference ? `Ref: ${activeReference.title.slice(0, 18)}` : 'Reference Blueprints'}</span>
+            {references.length > 0 && (
+              <span className="font-mono-ui text-[10.5px] opacity-75">{references.length}</span>
+            )}
+          </button>
 
           <button
             type="button"
@@ -2274,6 +2384,62 @@ export function ShortsStudioView({
                       <span>Open Folder</span>
                     </button>
                   </div>
+
+                  {/* Automated 9-Frame Contact Sheet + Visual Defect QA Strip */}
+                  {selectedJob.output_mp4_path && (() => {
+                    const vqa = selectedJob.render_meta?.visual_qa || null
+                    const vStatus = vqa?.status || ''
+                    const vIssues = Array.isArray(vqa?.issues) ? vqa.issues : []
+                    return (
+                      <div className={cn(
+                        'rounded-[8px] border p-2 text-[11px] space-y-1.5',
+                        vStatus === 'fail'
+                          ? 'border-red-500/40 bg-red-500/10'
+                          : vStatus === 'warn'
+                            ? 'border-amber-500/40 bg-amber-500/10'
+                            : vStatus === 'pass'
+                              ? 'border-emerald-500/35 bg-emerald-500/8'
+                              : 'border-[var(--border)] bg-[var(--surface)]'
+                      )}>
+                        <div className="flex items-center justify-between gap-1.5">
+                          <div className="flex items-center gap-1.5 min-w-0">
+                            {vStatus === 'pass' ? (
+                              <ShieldCheck className="h-3.5 w-3.5 text-emerald-400 shrink-0" />
+                            ) : (
+                              <ShieldAlert className={cn('h-3.5 w-3.5 shrink-0', vStatus === 'fail' ? 'text-red-400' : vStatus === 'warn' ? 'text-amber-400' : 'text-[var(--ink-muted)]')} />
+                            )}
+                            <span className="font-semibold truncate text-[var(--ink)]">
+                              {vqa
+                                ? (vStatus === 'pass' ? `Visual QA ${vqa.score}/100` : `Visual QA ${vqa.score}/100 · ${vIssues.length} issue${vIssues.length === 1 ? '' : 's'}`)
+                                : '9-Frame Visual QA'}
+                            </span>
+                          </div>
+                          <div className="flex items-center gap-1 shrink-0">
+                            {vqa?.contact_sheet_path && (
+                              <button
+                                type="button"
+                                onClick={() => setShowVisualQaModal(true)}
+                                className="rounded px-1.5 py-0.5 text-[10.5px] border border-[var(--border-strong)] bg-[var(--surface)] text-[var(--ink)] hover:bg-[var(--surface-hover)] cursor-pointer"
+                              >
+                                Inspect 9 Frames
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              disabled={runningVisualQa || selectedJob.status === 'rendering'}
+                              onClick={runVisualQaCheck}
+                              className="rounded px-1.5 py-0.5 text-[10.5px] border border-[var(--border-strong)] bg-[var(--surface)] text-[var(--ink-secondary)] hover:text-[var(--ink)] disabled:opacity-45 cursor-pointer"
+                            >
+                              {runningVisualQa ? 'Checking…' : (vqa ? 'Re-Check' : 'Run QA')}
+                            </button>
+                          </div>
+                        </div>
+                        {vqa?.summary && (
+                          <p className="text-[10.5px] text-[var(--ink-secondary)] leading-snug line-clamp-2">{vqa.summary}</p>
+                        )}
+                      </div>
+                    )
+                  })()}
 
                   {/* Posted Cross-Platform Checklist + Lifecycle Triage Bar */}
                   <div className="rounded-[8px] border border-[var(--border)] bg-[var(--surface)] p-2.5 space-y-2 text-[11px]">
@@ -4272,6 +4438,306 @@ export function ShortsStudioView({
                   </button>
                 </div>
               ))}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* 9-Frame Contact Sheet & Visual Defect QA Modal */}
+      {showVisualQaModal && selectedJob && (() => {
+        const vqa = selectedJob.render_meta?.visual_qa || null
+        const vIssues = Array.isArray(vqa?.issues) ? vqa.issues : []
+        return (
+          <div
+            onClick={() => setShowVisualQaModal(false)}
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm"
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="flex max-h-[90vh] w-full max-w-4xl flex-col overflow-hidden rounded-[14px] border border-[var(--border-strong)] bg-[var(--surface)] shadow-2xl"
+            >
+              <div className="flex items-center justify-between gap-3 border-b border-[var(--border)] px-4 py-3">
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2">
+                    <h3 className="text-[14px] font-semibold text-[var(--ink)]">9-Frame Short Visual QA</h3>
+                    {vqa && (
+                      <span className={cn(
+                        'font-mono-ui text-[11px] font-semibold px-2 py-0.5 rounded-full border',
+                        vqa.status === 'pass'
+                          ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300'
+                          : vqa.status === 'fail'
+                            ? 'border-red-500/40 bg-red-500/15 text-red-300'
+                            : 'border-amber-500/40 bg-amber-500/15 text-amber-300'
+                      )}>
+                        {vqa.score}/100 · {vqa.status?.toUpperCase()}
+                      </span>
+                    )}
+                    {vqa?.vision_used && (
+                      <span className="font-mono-ui text-[10px] text-[var(--ink-muted)]">Vision: {vqa.vision_model}</span>
+                    )}
+                  </div>
+                  <p className="text-[11.5px] text-[var(--ink-secondary)] mt-0.5 truncate">
+                    {vqa?.summary || 'Samples 9 timestamps across intro, banner handoff, body beats & ending.'}
+                  </p>
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    disabled={runningVisualQa}
+                    onClick={runVisualQaCheck}
+                    className="h-7 rounded-[7px] border border-[var(--border-strong)] bg-[var(--surface-subtle)] px-2.5 text-[11.5px] text-[var(--ink)] hover:bg-[var(--surface-hover)] disabled:opacity-45 cursor-pointer"
+                  >
+                    {runningVisualQa ? 'Running QA…' : 'Re-Run QA'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setShowVisualQaModal(false)}
+                    className="rounded-md p-1 text-[var(--ink-muted)] hover:bg-[var(--surface-hover)] hover:text-[var(--ink)] cursor-pointer"
+                  >
+                    <X className="h-4 w-4" />
+                  </button>
+                </div>
+              </div>
+
+              <div className="flex-1 overflow-y-auto p-4 grid grid-cols-1 lg:grid-cols-[1.35fr_1fr] gap-4">
+                <div className="rounded-[10px] border border-[var(--border)] bg-[#050B20] overflow-hidden flex items-center justify-center">
+                  {vqa?.contact_sheet_path ? (
+                    <img
+                      src={`/api/shorts/jobs/${selectedJob.id}/visual-qa/sheet?n=${visualQaNonce}&ts=${encodeURIComponent(vqa.checked_at || '')}`}
+                      alt="9-frame contact sheet"
+                      className="w-full h-auto block"
+                    />
+                  ) : (
+                    <div className="p-8 text-[12px] text-[var(--ink-muted)]">Click Re-Run QA to generate the 9-frame sheet.</div>
+                  )}
+                </div>
+
+                <div className="space-y-3">
+                  <div className="flex items-center justify-between text-[11.5px] font-semibold text-[var(--ink)]">
+                    <span>Detected Issues ({vIssues.length})</span>
+                    {vqa && (
+                      <span className={cn('font-mono-ui text-[10.5px]', vqa.audio_ok ? 'text-emerald-400' : 'text-red-400')}>
+                        {vqa.audio_ok ? `Audio OK${vqa.mean_volume_db != null ? ` (${vqa.mean_volume_db} dB)` : ''}` : 'Audio Missing/Silent!'}
+                      </span>
+                    )}
+                  </div>
+
+                  {vIssues.length === 0 ? (
+                    <div className="rounded-[9px] border border-emerald-500/35 bg-emerald-500/10 p-3 text-[12px] text-emerald-200">
+                      Zero defects flagged across all 9 frames — intro handoff, contrast, audio, and safe zones look clean.
+                    </div>
+                  ) : (
+                    <div className="space-y-2">
+                      {vIssues.map((it, idx) => (
+                        <div
+                          key={idx}
+                          className={cn(
+                            'rounded-[9px] border p-2.5 space-y-1 text-[11.5px]',
+                            it.severity === 'fail'
+                              ? 'border-red-500/40 bg-red-500/10'
+                              : 'border-amber-500/40 bg-amber-500/10'
+                          )}
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="font-mono-ui text-[10.5px] font-semibold uppercase text-[var(--ink)]">
+                              {it.timestamp || '0:00.0'} · {(it.category || 'visual').replace(/_/g, ' ')}
+                            </span>
+                            <span className={cn('font-mono-ui text-[10px] uppercase', it.severity === 'fail' ? 'text-red-300' : 'text-amber-300')}>
+                              {it.severity}
+                            </span>
+                          </div>
+                          <div className="text-[var(--ink)] leading-snug">{it.description}</div>
+                          {it.fix && <div className="text-[11px] text-[var(--ink-secondary)]">Fix: {it.fix}</div>}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </div>
+            </div>
+          </div>
+        )
+      })()}
+
+      {/* Reference Short Blueprints Modal (`rea-video`-style Viral Shorts Swipe Library) */}
+      {showRefModal && (
+        <div
+          onClick={() => setShowRefModal(false)}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="flex max-h-[88vh] w-full max-w-4xl flex-col overflow-hidden rounded-[14px] border border-[var(--border-strong)] bg-[var(--surface)] shadow-2xl"
+          >
+            <div className="flex items-center justify-between gap-3 border-b border-[var(--border)] px-4 py-3">
+              <div>
+                <h3 className="text-[14px] font-semibold text-[var(--ink)]">Reference Short Blueprints · Viral Swipe Analyzer</h3>
+                <p className="text-[11.5px] text-[var(--ink-secondary)]">
+                  Drop in any viral finance Short/Reel URL or local MP4 → extracts shot-cut cadence, hook timing &amp; 9-frame blueprint → activate one to tune the Shorts Director.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowRefModal(false)}
+                className="rounded-md p-1 text-[var(--ink-muted)] hover:bg-[var(--surface-hover)] hover:text-[var(--ink)] cursor-pointer"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            {/* Analyze Input Bar */}
+            <div className="border-b border-[var(--border)] bg-[var(--surface-subtle)] p-3.5 space-y-2">
+              <div className="grid grid-cols-1 md:grid-cols-[1.4fr_1fr_180px] gap-2">
+                <input
+                  value={refUrlInput}
+                  onChange={(e) => setRefUrlInput(e.target.value)}
+                  placeholder="YouTube Shorts / IG Reel / TikTok URL (via yt-dlp)…"
+                  className="h-8 rounded-[7px] border border-[var(--border-strong)] bg-[var(--surface)] px-2.5 text-[12px] text-[var(--ink)]"
+                />
+                <input
+                  value={refPathInput}
+                  onChange={(e) => setRefPathInput(e.target.value)}
+                  placeholder="Or local .mp4/.mov path…"
+                  className="h-8 rounded-[7px] border border-[var(--border-strong)] bg-[var(--surface)] px-2.5 text-[12px] font-mono-ui text-[var(--ink)]"
+                />
+                <input
+                  value={refTitleInput}
+                  onChange={(e) => setRefTitleInput(e.target.value)}
+                  placeholder="Optional label"
+                  className="h-8 rounded-[7px] border border-[var(--border-strong)] bg-[var(--surface)] px-2.5 text-[12px] text-[var(--ink)]"
+                />
+              </div>
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] text-[var(--ink-muted)]">
+                  Runs local FFmpeg scene-cut detection + 9-frame contact sheet + Whisper WPM + Vision blueprint.
+                </span>
+                <button
+                  type="button"
+                  disabled={analyzingRef || (!refUrlInput.trim() && !refPathInput.trim())}
+                  onClick={analyzeReferenceShort}
+                  className="inline-flex items-center gap-1.5 h-8 rounded-[7px] bg-[var(--cta-bg)] px-3.5 text-[12px] font-semibold text-[var(--cta-ink)] hover:bg-[var(--cta-hover)] disabled:opacity-45 cursor-pointer"
+                >
+                  {analyzingRef ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Sparkles className="h-3.5 w-3.5" />}
+                  <span>{analyzingRef ? 'Analyzing Reference…' : 'Analyze Reference Short'}</span>
+                </button>
+              </div>
+            </div>
+
+            {/* Saved Blueprints List */}
+            <div className="flex-1 overflow-y-auto p-4 space-y-3">
+              {references.length === 0 ? (
+                <div className="rounded-[10px] border border-dashed border-[var(--border-strong)] p-8 text-center text-[12px] text-[var(--ink-muted)]">
+                  No reference blueprints saved yet. Paste a viral finance Short URL or local MP4 above to reverse-engineer its hook &amp; pacing DNA.
+                </div>
+              ) : (
+                references.map((ref) => {
+                  const bp = ref.blueprint || {}
+                  const sheetOpen = expandedRefSheetId === ref.id
+                  return (
+                    <div
+                      key={ref.id}
+                      className={cn(
+                        'rounded-[10px] border p-3.5 space-y-2.5',
+                        ref.active
+                          ? 'border-amber-500/50 bg-amber-500/[0.06]'
+                          : 'border-[var(--border)] bg-[var(--surface-subtle)]'
+                      )}
+                    >
+                      <div className="flex items-start justify-between gap-3 flex-wrap">
+                        <div className="min-w-0 space-y-1">
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <span className="text-[13px] font-semibold text-[var(--ink)]">{ref.title}</span>
+                            {ref.active && (
+                              <span className="font-mono-ui text-[10px] font-semibold px-2 py-0.5 rounded-full bg-amber-500/20 border border-amber-500/45 text-amber-300">
+                                ACTIVE DIRECTOR STYLE
+                              </span>
+                            )}
+                            <span className="font-mono-ui text-[10.5px] px-1.5 py-0.5 rounded border border-[var(--border)] bg-[var(--surface)] text-[var(--ink-secondary)]">
+                              {bp.hook_type || 'Reference'}
+                            </span>
+                          </div>
+                          <div className="flex items-center gap-2.5 flex-wrap font-mono-ui text-[10.5px] text-[var(--ink-muted)]">
+                            <span>{Math.round(ref.duration_sec || 0)}s</span>
+                            <span>·</span>
+                            <span>{bp.cut_count ?? 0} cuts ({bp.avg_shot_sec ?? 0}s avg shot)</span>
+                            <span>·</span>
+                            <span>{bp.cuts_first_5s ?? 0} cuts in first 5s</span>
+                            {bp.words_per_min > 0 && <><span>·</span><span>{bp.words_per_min} WPM</span></>}
+                            <span>·</span>
+                            <span className="text-amber-300">Beat every ~{bp.beat_cadence_sec ?? 4.2}s</span>
+                            <span>·</span>
+                            <span>Layout: {bp.recommended_layout || 'presenter_cutout'}</span>
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          {ref.has_sheet && (
+                            <button
+                              type="button"
+                              onClick={() => setExpandedRefSheetId(sheetOpen ? null : ref.id)}
+                              className="h-7 rounded-[6px] border border-[var(--border-strong)] bg-[var(--surface)] px-2 text-[11px] text-[var(--ink-secondary)] hover:text-[var(--ink)] cursor-pointer"
+                            >
+                              {sheetOpen ? 'Hide 9 Frames' : '9-Frame Sheet'}
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => toggleReferenceActive(ref)}
+                            className={cn(
+                              'h-7 rounded-[6px] border px-2.5 text-[11px] font-medium cursor-pointer',
+                              ref.active
+                                ? 'border-amber-500/45 bg-amber-500/20 text-amber-200 hover:bg-amber-500/30'
+                                : 'border-emerald-500/40 bg-emerald-500/12 text-emerald-300 hover:bg-emerald-500/20'
+                            )}
+                          >
+                            {ref.active ? 'Deactivate' : 'Use in Director'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => deleteReferenceItem(ref)}
+                            title="Delete reference blueprint"
+                            className="h-7 w-7 inline-flex items-center justify-center rounded-[6px] border border-[var(--border)] text-[var(--ink-muted)] hover:bg-red-500/15 hover:text-red-300 cursor-pointer"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                      </div>
+
+                      {bp.opening_hook_text && (
+                        <div className="rounded-[7px] border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1.5 text-[11.5px] text-[var(--ink-secondary)]">
+                          <span className="font-mono-ui text-[10px] uppercase text-[var(--ink-muted)] mr-1.5">0–5s Hook:</span>
+                          “{bp.opening_hook_text}”
+                        </div>
+                      )}
+
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5 text-[11.5px]">
+                        <div className="space-y-1">
+                          <div className="text-[10.5px] font-semibold uppercase tracking-[0.05em] text-[var(--ink-muted)]">Why It Retains</div>
+                          {(bp.why_it_retains || []).map((w, i) => (
+                            <div key={i} className="text-[var(--ink-secondary)]">• {w}</div>
+                          ))}
+                        </div>
+                        <div className="space-y-1">
+                          <div className="text-[10.5px] font-semibold uppercase tracking-[0.05em] text-[var(--ink-muted)]">Director Pacing Rules</div>
+                          {(bp.director_directives || []).map((d, i) => (
+                            <div key={i} className="text-[var(--ink)]">→ {d}</div>
+                          ))}
+                        </div>
+                      </div>
+
+                      {sheetOpen && ref.has_sheet && (
+                        <div className="rounded-[8px] border border-[var(--border)] bg-[#050B20] overflow-hidden">
+                          <img
+                            src={`/api/shorts/references/${ref.id}/sheet`}
+                            alt={`Reference sheet ${ref.title}`}
+                            className="w-full max-w-[680px] mx-auto block"
+                          />
+                        </div>
+                      )}
+                    </div>
+                  )
+                })
+              )}
             </div>
           </div>
         </div>

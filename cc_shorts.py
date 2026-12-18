@@ -2460,6 +2460,20 @@ def render_short_job_sync(
                 v3_captions_mov=None,
             )
 
+        # Automated 9-Frame Contact Sheet + Visual Defect QA ("watch its own work" before Tevis previews!)
+        try:
+            import cc_shorts_qa as sqa
+
+            _cb(96.0, "Running 9-frame Visual QA check…")
+            meta["visual_qa"] = sqa.run_short_visual_qa(
+                out_mp4,
+                spec=spec,
+                work_dir=work_dir,
+                use_vision=True,
+            )
+        except Exception as qae:
+            log.debug("Auto Shorts Visual QA skipped for %s: %s", short_id, qae)
+
         updated = update_short_job(
             short_id,
             status="ready",
@@ -2476,6 +2490,30 @@ def render_short_job_sync(
         log.exception("Short render failed for %s", short_id)
         update_short_job(short_id, status="error", error_text=str(e)[:400], status_message=f"Failed: {str(e)[:120]}")
         raise
+
+
+def run_visual_qa_for_short_job(short_id: str, *, use_vision: bool = True) -> Dict[str, Any]:
+    """Run (or re-run) 9-frame contact sheet Visual QA on an already-rendered Short job and persist into render_meta."""
+    import cc_shorts_qa as sqa
+
+    job = get_short_job(short_id)
+    if not job:
+        raise FileNotFoundError(f"Short job not found: {short_id}")
+    mp4 = str(job.get("output_mp4_path") or "").strip()
+    if not mp4 or not Path(mp4).is_file():
+        raise FileNotFoundError("Render the 9:16 Short MP4 first before running Visual QA.")
+    work_dir = SHORTS_CACHE_DIR / short_id
+    work_dir.mkdir(parents=True, exist_ok=True)
+    qa_res = sqa.run_short_visual_qa(
+        mp4,
+        spec=job.get("spec") if isinstance(job.get("spec"), dict) else {},
+        work_dir=work_dir,
+        use_vision=use_vision,
+    )
+    meta = dict(job.get("render_meta") or {})
+    meta["visual_qa"] = qa_res
+    updated = update_short_job(short_id, render_meta=meta)
+    return {"ok": True, "visual_qa": qa_res, "job": updated}
 
 
 def prune_shorts_cache(max_dirs: int = 10, keep_id: str = "") -> int:

@@ -1512,6 +1512,167 @@ class TestShortsPackagingAndCoverM3(unittest.TestCase):
         self.assertEqual(h_ids, [0, 1], f"Expected premise sentence 0 prepended before mid-analysis opener: {h_ids}")
         self.assertEqual(b_ids, [2])
 
+    def test_shorts_visual_qa_contact_sheet_and_reference_blueprint_analyzer(self):
+        """Verify 9-frame Shorts Visual QA (deterministic audit + sheet + routes) & Reference Blueprint Analyzer."""
+        import cc_shorts_qa as sqa
+        import cc_shorts_director as sdir
+
+        with tempfile.TemporaryDirectory() as td:
+            td_p = Path(td)
+            # 1. Build a clean 1080x1920 6s test video with bright non-blank pattern + 440Hz sine audio
+            clean_mp4 = td_p / "clean_short.mp4"
+            subprocess.run(
+                [
+                    "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
+                    "-f", "lavfi", "-i", "testsrc2=size=1080x1920:rate=30:duration=6",
+                    "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=6",
+                    "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p",
+                    "-c:a", "aac", "-b:a", "96k", str(clean_mp4),
+                ],
+                check=True,
+            )
+
+            # Verify contact sheet generation (3x3 grid PNG + 9 frame stats)
+            sheet_p = td_p / "clean_sheet.png"
+            sres = sqa.generate_9frame_contact_sheet(clean_mp4, sheet_p)
+            self.assertTrue(sres["ok"])
+            self.assertTrue(sheet_p.is_file())
+            self.assertGreater(sheet_p.stat().st_size, 5_000)
+            self.assertEqual(len(sres["timestamps"]), 9)
+            self.assertEqual(len(sres["frame_stats"]), 9)
+
+            # Verify clean Short passes deterministic Visual QA cleanly
+            clean_spec = {
+                "banner": {"headline": "NVIDIA $81B", "exitSec": 3.2},
+                "beats": [{"id": "b1", "start": 3.4, "end": 6.0, "kind": "motion", "template": "short_stat_punch"}],
+                "caption_y": 1350,
+                "words": [
+                    {"word": "Nvidia", "start": 0.1, "end": 0.5},
+                    {"word": "$81B", "start": 0.6, "end": 1.1},
+                ],
+            }
+            qa_clean = sqa.run_short_visual_qa(clean_mp4, spec=clean_spec, work_dir=td_p / "qa_clean", use_vision=False)
+            self.assertTrue(qa_clean["ok"])
+            self.assertEqual(qa_clean["status"], "pass", f"Clean short should pass QA: {qa_clean}")
+            self.assertTrue(qa_clean["audio_ok"])
+            self.assertGreaterEqual(qa_clean["score"], 90)
+            self.assertEqual(qa_clean["issues"], [])
+
+            # 2. Build a broken 1080x1920 silent all-black video + defective spec -> catches every deterministic defect
+            bad_mp4 = td_p / "bad_short.mp4"
+            subprocess.run(
+                [
+                    "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
+                    "-f", "lavfi", "-i", "color=c=black:s=1080x1920:r=30:d=5",
+                    "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p",
+                    str(bad_mp4),
+                ],
+                check=True,
+            )
+            bad_spec = {
+                "banner": {"headline": "OVERLAP TEST", "exitSec": 3.4},
+                "beats": [{"id": "b1", "start": 0.0, "end": 4.5, "kind": "motion", "template": "short_stat_punch"}],
+                "caption_y": 1700,
+                "words": [{"word": "$", "start": 0.2, "end": 0.3}, {"word": "1.53", "start": 0.35, "end": 0.7}],
+            }
+            qa_bad = sqa.run_short_visual_qa(bad_mp4, spec=bad_spec, work_dir=td_p / "qa_bad", use_vision=False)
+            self.assertTrue(qa_bad["ok"])
+            self.assertEqual(qa_bad["status"], "fail")
+            self.assertFalse(qa_bad["audio_ok"])
+            cats = {i["category"] for i in qa_bad["issues"]}
+            self.assertIn("audio", cats)
+            self.assertIn("blank_frame", cats)
+            self.assertIn("overlap", cats)
+            self.assertIn("safe_zone", cats)
+            self.assertIn("caption_break", cats)
+
+            # 3. Verify Flask Visual QA routes on a rendered Short job
+            job = self.shorts.create_short_job(
+                source_kind="clip",
+                source_id="qa_route_test",
+                ticker="NVDA",
+                title="QA Route Short",
+                spec=clean_spec,
+            )
+            self.shorts.update_short_job(job["id"], status="done", output_mp4_path=str(clean_mp4))
+            r_qa = self.client.post(f"/api/shorts/jobs/{job['id']}/visual-qa", json={"use_vision": False})
+            self.assertEqual(r_qa.status_code, 200, r_qa.get_data(as_text=True))
+            qa_body = r_qa.get_json()
+            self.assertTrue(qa_body["ok"])
+            self.assertEqual(qa_body["visual_qa"]["status"], "pass")
+            r_img = self.client.get(f"/api/shorts/jobs/{job['id']}/visual-qa/sheet")
+            self.assertEqual(r_img.status_code, 200)
+            self.assertEqual(r_img.data[:8], b"\x89PNG\r\n\x1a\n")
+            r_img.close()
+
+            # 4. Reference Short Blueprint Analyzer (local MP4 with 2 hard scene cuts -> analyze -> activate -> director prompt -> delete)
+            ref_mp4 = td_p / "ref_cuts.mp4"
+            subprocess.run(
+                [
+                    "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
+                    "-f", "lavfi", "-i", "color=c=#0A2540:s=360x640:r=30:d=2",
+                    "-f", "lavfi", "-i", "color=c=#E3AD5B:s=360x640:r=30:d=2",
+                    "-f", "lavfi", "-i", "color=c=#DC2626:s=360x640:r=30:d=2",
+                    "-filter_complex", "[0:v][1:v][2:v]concat=n=3:v=1:a=0[v]",
+                    "-map", "[v]", "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p",
+                    str(ref_mp4),
+                ],
+                check=True,
+            )
+            orig_refs_dir = sqa.REFS_CACHE_DIR
+            sqa.REFS_CACHE_DIR = td_p / "refs_cache"
+            try:
+                r_an = self.client.post(
+                    "/api/shorts/references/analyze",
+                    json={
+                        "video_path": str(ref_mp4),
+                        "title": "Fast-Cut Finance Reference",
+                        "use_llm": False,
+                        "transcribe": False,
+                    },
+                )
+                self.assertEqual(r_an.status_code, 200, f"Analyze failed: {r_an.get_data(as_text=True)}")
+                an_data = r_an.get_json()
+                self.assertTrue(an_data["ok"])
+                ref = an_data["reference"]
+                ref_id = ref["id"]
+                self.assertEqual(ref["title"], "Fast-Cut Finance Reference")
+                self.assertTrue(ref["has_sheet"])
+                self.assertGreaterEqual(ref["blueprint"]["cut_count"], 2)
+                self.assertGreaterEqual(ref["blueprint"]["cuts_first_5s"], 2)
+
+                # Sheet route serves valid PNG
+                r_rsheet = self.client.get(f"/api/shorts/references/{ref_id}/sheet")
+                self.assertEqual(r_rsheet.status_code, 200)
+                self.assertEqual(r_rsheet.data[:8], b"\x89PNG\r\n\x1a\n")
+                r_rsheet.close()
+
+                # Activate blueprint -> Shorts Director prompt includes its pacing & title!
+                r_act = self.client.post(f"/api/shorts/references/{ref_id}/activate", json={"active": True})
+                self.assertEqual(r_act.status_code, 200)
+                self.assertTrue(r_act.get_json()["reference"]["active"])
+
+                r_list = self.client.get("/api/shorts/references").get_json()
+                self.assertEqual(len(r_list["references"]), 1)
+                self.assertTrue(r_list["references"][0]["active"])
+
+                dir_prompt = sdir._build_shorts_director_prompt(
+                    ticker="NVDA",
+                    title="NVDA Receivables",
+                    total_dur=45.0,
+                    timed_transcript="[0.1s] Nvidia gave Amazon a full year to pay.",
+                )
+                self.assertIn("ACTIVE REFERENCE SHORT BLUEPRINT", dir_prompt)
+                self.assertIn("Fast-Cut Finance Reference", dir_prompt)
+
+                # Delete removes DB row and cached folder cleanly
+                r_del = self.client.delete(f"/api/shorts/references/{ref_id}")
+                self.assertEqual(r_del.status_code, 200)
+                self.assertEqual(self.client.get("/api/shorts/references").get_json()["references"], [])
+                self.assertFalse((sqa.REFS_CACHE_DIR / ref_id).exists())
+            finally:
+                sqa.REFS_CACHE_DIR = orig_refs_dir
+
 
 if __name__ == "__main__":
     unittest.main()

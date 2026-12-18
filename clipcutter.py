@@ -9425,6 +9425,107 @@ def api_shorts_score_title():
     return jsonify({"ok": True, **tlab.score_short_title(title, ticker=ticker)})
 
 
+@app.route("/api/shorts/jobs/<short_id>/visual-qa", methods=["POST"])
+def api_shorts_visual_qa(short_id):
+    """Run (or re-run) automated 9-frame Contact Sheet + Visual Defect QA on a rendered Short."""
+    data = request.get_json(silent=True) or {}
+    use_vision = bool(data.get("use_vision", True))
+    try:
+        res = shorts_eng.run_visual_qa_for_short_job(short_id, use_vision=use_vision)
+        return jsonify(res)
+    except FileNotFoundError as e:
+        return jsonify({"error": str(e)}), 404
+    except Exception as e:
+        log.warning("Shorts Visual QA failed for %s: %s", short_id, e)
+        return jsonify({"error": str(e)}), 400
+
+
+@app.route("/api/shorts/jobs/<short_id>/visual-qa/sheet", methods=["GET"])
+def api_shorts_visual_qa_sheet(short_id):
+    """Serve the rendered 3x3 9-frame Visual QA contact sheet PNG."""
+    job = shorts_eng.get_short_job(short_id)
+    if not job:
+        return jsonify({"error": "Short job not found"}), 404
+    vqa = (job.get("render_meta") or {}).get("visual_qa") or {}
+    fp = str(vqa.get("contact_sheet_path") or "").strip()
+    if not fp or not os.path.isfile(fp):
+        return jsonify({"error": "Visual QA contact sheet not generated yet"}), 404
+    return send_file(fp, mimetype="image/png", conditional=True)
+
+
+@app.route("/api/shorts/references", methods=["GET"])
+def api_shorts_references_list():
+    """List saved Reference Short Blueprints (Viral Shorts Swipe Library)."""
+    import cc_shorts_qa as sqa
+
+    return jsonify({"ok": True, "references": sqa.list_reference_blueprints()})
+
+
+@app.route("/api/shorts/references/analyze", methods=["POST"])
+def api_shorts_references_analyze():
+    """Analyze a viral reference Short (URL via yt-dlp or local video path) into a reusable pacing/visual Blueprint."""
+    import cc_shorts_qa as sqa
+
+    data = request.get_json(silent=True) or {}
+    url = str(data.get("url") or "").strip()
+    video_path = str(data.get("video_path") or "").strip()
+    title = str(data.get("title") or "").strip()
+    use_llm = bool(data.get("use_llm", True))
+    transcribe = bool(data.get("transcribe", True))
+    try:
+        res = sqa.analyze_reference_short(
+            url=url,
+            video_path=video_path,
+            title=title,
+            use_llm=use_llm,
+            transcribe=transcribe,
+        )
+        return jsonify({**res, "references": sqa.list_reference_blueprints()})
+    except FileNotFoundError as e:
+        return jsonify({"error": str(e)}), 404
+    except Exception as e:
+        log.warning("Reference Short analysis failed: %s", e)
+        return jsonify({"error": str(e)}), 400
+
+
+@app.route("/api/shorts/references/<ref_id>/activate", methods=["POST"])
+def api_shorts_references_activate(ref_id):
+    """Toggle a Reference Short Blueprint active so Shorts Director models beat cadence & hook pacing after it."""
+    import cc_shorts_qa as sqa
+
+    data = request.get_json(silent=True) or {}
+    active = bool(data.get("active", True))
+    rec = sqa.set_active_reference_blueprint(ref_id, active=active)
+    if not rec:
+        return jsonify({"error": "Reference blueprint not found"}), 404
+    return jsonify({"ok": True, "reference": rec, "references": sqa.list_reference_blueprints()})
+
+
+@app.route("/api/shorts/references/<ref_id>", methods=["DELETE"])
+def api_shorts_references_delete(ref_id):
+    """Delete a saved Reference Short Blueprint."""
+    import cc_shorts_qa as sqa
+
+    ok = sqa.delete_reference_blueprint(ref_id)
+    if not ok:
+        return jsonify({"error": "Reference blueprint not found"}), 404
+    return jsonify({"ok": True, "references": sqa.list_reference_blueprints()})
+
+
+@app.route("/api/shorts/references/<ref_id>/sheet", methods=["GET"])
+def api_shorts_references_sheet(ref_id):
+    """Serve a Reference Short Blueprint's 9-frame contact sheet PNG."""
+    import cc_shorts_qa as sqa
+
+    rec = sqa.get_reference_blueprint(ref_id)
+    if not rec:
+        return jsonify({"error": "Reference blueprint not found"}), 404
+    fp = str(rec.get("contact_sheet_path") or "").strip()
+    if not fp or not os.path.isfile(fp):
+        return jsonify({"error": "Reference contact sheet not found"}), 404
+    return send_file(fp, mimetype="image/png", conditional=True)
+
+
 @app.route("/api/shorts/jobs/<short_id>/reveal", methods=["POST"])
 def api_shorts_reveal(short_id):
     """Reveal the rendered Short MP4 / FCPXML / Cover output folder in macOS Finder."""

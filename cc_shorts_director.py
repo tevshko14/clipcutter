@@ -538,6 +538,13 @@ def _build_shorts_director_prompt(
 ) -> str:
     target_beats = max(5, min(14, int(round(max(18.0, total_dur) / 7.5))))
     analytics_block = _load_channel_shorts_analytics_snippet()
+    ref_blueprint_block = ""
+    try:
+        import cc_shorts_qa as sqa
+
+        ref_blueprint_block = sqa.get_active_reference_blueprint_prompt_block()
+    except Exception:
+        ref_blueprint_block = ""
     return f"""You are the Executive Shorts Producer & Lead Motion Graphics Director for "Fundamentals of Investing" (@FunOfInvesting), hosted by Tevis.
 Think like a seasoned human short-form producer directing a breakout YouTube Short, Instagram Reel, and TikTok simultaneously.
 
@@ -546,7 +553,7 @@ CONTEXT:
 - Working Title: {title or 'Vertical Short'}
 - Current Tightened Clip Length: {total_dur:.1f}s
 - Multi-Host Split-Screen Livestream: {'YES' if is_multi_host else 'NO'}
-{analytics_block}
+{analytics_block}{ref_blueprint_block}
 
 YOUTUBE SHORTS + INSTAGRAM REELS ALGORITHM PLAYBOOK (MANDATORY):
 1. COLD AUDIENCE FIRST: Strangers decide in SECOND 0–1 whether to watch or swipe.
