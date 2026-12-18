@@ -207,6 +207,11 @@ export function ShortsStudioView({
   const [analyzingRef, setAnalyzingRef] = useState(false)
   const [expandedRefSheetId, setExpandedRefSheetId] = useState(null)
 
+  // Import Already-Edited Short confirmation modal (Keep Exact Cuts vs Let AI Producer Cut Further)
+  const [showImportEditedModal, setShowImportEditedModal] = useState(false)
+  const [importAllowAiCuts, setImportAllowAiCuts] = useState(false)
+  const [importAutoRender, setImportAutoRender] = useState(false)
+
   const pollRef = useRef(null)
   const [saves] = useState(() => createShortSaves(async (id, fields) => {
     const res = await api('PUT', `/api/shorts/jobs/${id}`, fields)
@@ -583,21 +588,42 @@ export function ShortsStudioView({
     }
   }
 
-  const importEditedShortKeepCut = async () => {
+  const openImportEditedModal = () => {
     if (!compPath.trim()) {
-      toast.error('Paste the path to your already-edited Short MP4 from DaVinci Resolve')
+      toast.error('Select or paste the path to your already-edited Short MP4 from DaVinci Resolve')
       return
     }
+    setImportAllowAiCuts(false)
+    setImportAutoRender(false)
+    setShowImportEditedModal(true)
+  }
+
+  const importEditedShortKeepCut = async (opts = {}) => {
+    if (!compPath.trim()) {
+      toast.error('Select or paste the path to your already-edited Short MP4 from DaVinci Resolve')
+      return
+    }
+    const allowAiCuts = Boolean(opts.allowAiCuts ?? importAllowAiCuts)
+    const autoRender = Boolean(opts.autoRender ?? importAutoRender)
+    setShowImportEditedModal(false)
     const key = 'import_edited'
-    setBusyMap((m) => ({ ...m, [key]: 'Aligning & directing (keeping exact cut)…' }))
+    setBusyMap((m) => ({
+      ...m,
+      [key]: allowAiCuts
+        ? 'Aligning, tightening cuts & directing…'
+        : 'Aligning & directing (keeping exact cuts)…',
+    }))
     try {
       const start = await api('POST', '/api/shorts/import-edited', {
         video_path: compPath.trim(),
         project_id: compProjectId,
         ticker: compTicker.trim().toUpperCase(),
         title: compTitle.trim(),
+        layout: compLayout,
+        matting_mode: compMatting,
+        allow_ai_cuts: allowAiCuts,
         auto_direct: true,
-        auto_render: true,
+        auto_render: autoRender,
         use_llm: true,
         async: true,
       })
@@ -608,7 +634,12 @@ export function ShortsStudioView({
         toast.error(res.error)
         return
       }
-      toast.success(res.message || 'Imported edited Short — 100% of your Resolve cut preserved!')
+      toast.success(
+        res.message ||
+          (allowAiCuts
+            ? 'Imported edited Short & tightened via AI Producer!'
+            : 'Imported edited Short — 100% of your Resolve cuts preserved!')
+      )
       setCompPath('')
       await loadAll(true)
       if (res.job?.id) {
@@ -1930,12 +1961,12 @@ export function ShortsStudioView({
                   <button
                     type="button"
                     disabled={!!busyMap.import_edited}
-                    onClick={importEditedShortKeepCut}
-                    title="Import an already-edited 15-90s Resolve Short WITHOUT cutting/mining — adds WhisperX captions + AI motion graphics on top of your exact edit"
+                    onClick={openImportEditedModal}
+                    title="Bypass mining and import an already-edited DaVinci Resolve clip (up to 3 min) straight into Shorts Studio for 9:16 + captions + motion graphics"
                     className="flex items-center gap-1.5 rounded-[8px] border border-emerald-500/45 bg-emerald-500/12 px-3.5 py-2 text-[12.5px] font-medium text-emerald-300 hover:bg-emerald-500/20 disabled:opacity-45 cursor-pointer"
                   >
                     {busyMap.import_edited ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Sparkles className="h-3.5 w-3.5" />}
-                    <span>{busyMap.import_edited || 'Import Edited Short (Keep Cut)'}</span>
+                    <span>{busyMap.import_edited || 'Import Edited Short'}</span>
                   </button>
                   <button
                     type="button"
@@ -4738,6 +4769,115 @@ export function ShortsStudioView({
                   )
                 })
               )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ==================== IMPORT ALREADY-EDITED SHORT CHOICE MODAL ==================== */}
+      {showImportEditedModal && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4"
+          onClick={() => setShowImportEditedModal(false)}
+        >
+          <div
+            className="w-full max-w-[540px] rounded-[14px] border border-[var(--border-strong)] bg-[var(--surface)] shadow-2xl overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between border-b border-[var(--border)] px-5 py-3.5">
+              <div>
+                <div className="text-[14px] font-semibold text-[var(--ink)]">
+                  Import Already-Edited Short
+                </div>
+                <div className="text-[11.5px] text-[var(--ink-muted)] mt-0.5 truncate max-w-[440px]">
+                  {compPath.split('/').pop() || compPath}
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowImportEditedModal(false)}
+                className="h-7 w-7 inline-flex items-center justify-center rounded-[6px] text-[var(--ink-muted)] hover:bg-[var(--surface-hover)] hover:text-[var(--ink)] cursor-pointer"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="p-5 space-y-3.5">
+              <div className="text-[12.5px] font-medium text-[var(--ink)]">
+                Should the AI Producer cut this footage further?
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setImportAllowAiCuts(false)}
+                className={`w-full text-left rounded-[10px] border p-3.5 transition-colors cursor-pointer ${
+                  !importAllowAiCuts
+                    ? 'border-emerald-500/60 bg-emerald-500/10'
+                    : 'border-[var(--border-strong)] bg-[var(--surface-subtle)] hover:bg-[var(--surface-hover)]'
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[13px] font-semibold text-[var(--ink)]">
+                    No — Keep My Exact Cuts (9:16 & Motion Graphics Only)
+                  </span>
+                  <span className="rounded-[4px] bg-emerald-500/20 px-1.5 py-0.5 text-[10px] font-mono-ui text-emerald-300">
+                    Recommended
+                  </span>
+                </div>
+                <div className="mt-1 text-[11.5px] text-[var(--ink-secondary)]">
+                  Bypasses mining and preserves 100% of your DaVinci Resolve edit (0:00 → end). Aligns 20ms captions, directs word-synced motion graphics, and jumps straight into Shorts Studio.
+                </div>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setImportAllowAiCuts(true)}
+                className={`w-full text-left rounded-[10px] border p-3.5 transition-colors cursor-pointer ${
+                  importAllowAiCuts
+                    ? 'border-[#E3AD5B]/70 bg-[#E3AD5B]/10'
+                    : 'border-[var(--border-strong)] bg-[var(--surface-subtle)] hover:bg-[var(--surface-hover)]'
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[13px] font-semibold text-[var(--ink)]">
+                    Yes — Let AI Producer Tighten & Trim Further
+                  </span>
+                  <span className="rounded-[4px] bg-[var(--surface-hover)] px-1.5 py-0.5 text-[10px] font-mono-ui text-[var(--ink-muted)]">
+                    Optional
+                  </span>
+                </div>
+                <div className="mt-1 text-[11.5px] text-[var(--ink-secondary)]">
+                  Trims dead air, pauses, and filler words before directing motion graphics. Your full uncut timeline stays saved so you can toggle back anytime.
+                </div>
+              </button>
+
+              <label className="flex items-center gap-2.5 pt-1 text-[12px] text-[var(--ink-secondary)] cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={importAutoRender}
+                  onChange={(e) => setImportAutoRender(e.target.checked)}
+                  className="h-3.5 w-3.5 rounded accent-[#E3AD5B]"
+                />
+                <span>Auto-start 9:16 MP4 render immediately (leave unchecked to review layout & graphics in Studio first)</span>
+              </label>
+            </div>
+
+            <div className="flex items-center justify-end gap-2 border-t border-[var(--border)] px-5 py-3 bg-[var(--surface-subtle)]">
+              <button
+                type="button"
+                onClick={() => setShowImportEditedModal(false)}
+                className="rounded-[7px] border border-[var(--border-strong)] px-3 py-1.5 text-[12px] font-medium text-[var(--ink-secondary)] hover:bg-[var(--surface-hover)] cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() => importEditedShortKeepCut({ allowAiCuts: importAllowAiCuts, autoRender: importAutoRender })}
+                className="flex items-center gap-1.5 rounded-[7px] bg-emerald-500 px-4 py-1.5 text-[12.5px] font-semibold text-[#06131F] hover:bg-emerald-400 cursor-pointer"
+              >
+                <Sparkles className="h-3.5 w-3.5" />
+                <span>{importAutoRender ? 'Import & Render 9:16 MP4' : 'Import & Open in Shorts Studio'}</span>
+              </button>
             </div>
           </div>
         </div>

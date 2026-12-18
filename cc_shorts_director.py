@@ -911,6 +911,18 @@ def _load_source_words_and_kept_spans(job: Dict[str, Any]) -> Tuple[List[Dict[st
         except Exception:
             pass
 
+    if source_kind == "edited_short" and source_id:
+        try:
+            import cc_shorts as sh
+
+            cached_align = sh.SHORTS_CACHE_DIR / f"edited_align_{source_id}" / "aligned_words.json"
+            if cached_align.is_file():
+                cached_words = _safe_json(cached_align.read_text(encoding="utf-8"), {}).get("words") or []
+                if cached_words:
+                    return _clean(cached_words), []
+        except Exception:
+            pass
+
     # Support raw / edited videos & companion Shorts via sibling `<stem>.words.json` cache
     src_v = str(spec.get("source_video") or "").strip()
     if src_v:

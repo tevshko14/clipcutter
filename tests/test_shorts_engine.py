@@ -1673,6 +1673,98 @@ class TestShortsPackagingAndCoverM3(unittest.TestCase):
             finally:
                 sqa.REFS_CACHE_DIR = orig_refs_dir
 
+    def test_import_edited_short_keep_cuts_vs_ai_tighten(self):
+        """Regression test for POST /api/shorts/import-edited (hashlib/lock/align fix + Keep Exact Cuts vs AI Tighten)."""
+        from unittest.mock import patch
+        import cc_short_video as sv
+
+        with tempfile.TemporaryDirectory() as td:
+            td_p = Path(td)
+            edited_mp4 = td_p / "davinci_edited_short.mp4"
+            subprocess.run(
+                [
+                    "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
+                    "-f", "lavfi", "-i", "color=c=#0A2540:s=1920x1080:r=30:d=8",
+                    "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=8",
+                    "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p",
+                    "-c:a", "aac", "-b:a", "96k", str(edited_mp4),
+                ],
+                check=True,
+            )
+
+            # Fake aligned transcript with a long 2.5s dead pause + finance term ("Navius") so both modes are tested cleanly
+            fake_words = [
+                {"word": "Navius", "start": 0.2, "end": 0.7},
+                {"word": "grew", "start": 0.75, "end": 1.1},
+                {"word": "revenue", "start": 1.15, "end": 1.65},
+                {"word": "100%.", "start": 1.7, "end": 2.1},
+                # 2.5s dead pause from 2.1 -> 4.6
+                {"word": "Um", "start": 4.6, "end": 4.85},
+                {"word": "this", "start": 4.9, "end": 5.2},
+                {"word": "is", "start": 5.25, "end": 5.45},
+                {"word": "huge.", "start": 5.5, "end": 6.1},
+            ]
+
+            with patch.object(sv, "align_short_transcript", return_value=(fake_words, "mock-20ms")):
+                # 1. Default mode: Keep My Exact Cuts (allow_ai_cuts=False, auto_render=False)
+                r_keep = self.client.post(
+                    "/api/shorts/import-edited",
+                    json={
+                        "video_path": str(edited_mp4),
+                        "ticker": "NBIS",
+                        "title": "Nebius Edited Cut",
+                        "layout": "full_bleed_cutaway",
+                        "matting_mode": "chromakey",
+                        "allow_ai_cuts": False,
+                        "auto_direct": True,
+                        "auto_render": False,
+                        "use_llm": False,
+                        "async": False,
+                    },
+                )
+                self.assertEqual(r_keep.status_code, 200, r_keep.get_data(as_text=True))
+                d_keep = r_keep.get_json()
+                self.assertTrue(d_keep["ok"])
+                self.assertFalse(d_keep["allow_ai_cuts"])
+                j_keep = d_keep["job"]
+                self.assertEqual(j_keep["layout"], "full_bleed_cutaway")
+                self.assertEqual(j_keep["matting_mode"], "chromakey")
+                # Exact full cut preserved: 1 segment [0.0, ~8.0], zero cuts, finance glossary applied ("Nebius")
+                segs_keep = j_keep["spec"]["segments"]
+                self.assertEqual(len(segs_keep), 1)
+                self.assertEqual(segs_keep[0]["start"], 0.0)
+                self.assertGreaterEqual(segs_keep[0]["end"], 7.9)
+                self.assertFalse(j_keep["spec"]["tightened_mode"])
+                self.assertTrue(j_keep["spec"]["keep_full_cut"])
+                self.assertEqual(j_keep["spec"]["words"][0]["word"], "Nebius")
+                self.assertGreaterEqual(len(j_keep["spec"].get("beats") or []), 1)
+
+                # 2. Optional mode: Let AI Producer Tighten & Trim Further (allow_ai_cuts=True)
+                r_ai = self.client.post(
+                    "/api/shorts/import-edited",
+                    json={
+                        "video_path": str(edited_mp4),
+                        "ticker": "NBIS",
+                        "title": "Nebius AI Tightened",
+                        "layout": "presenter_cutout",
+                        "allow_ai_cuts": True,
+                        "auto_direct": True,
+                        "auto_render": False,
+                        "use_llm": False,
+                        "async": False,
+                    },
+                )
+                self.assertEqual(r_ai.status_code, 200, r_ai.get_data(as_text=True))
+                d_ai = r_ai.get_json()
+                self.assertTrue(d_ai["ok"])
+                self.assertTrue(d_ai["allow_ai_cuts"])
+                j_ai = d_ai["job"]
+                self.assertTrue(j_ai["spec"]["tightened_mode"])
+                self.assertLess(j_ai["spec"]["duration_est_sec"], 7.5)
+                # Original uncut segment still preserved for non-destructive toggle back!
+                self.assertEqual(len(j_ai["spec"]["original_segments"]), 1)
+                self.assertGreaterEqual(j_ai["spec"]["original_segments"][0]["end"], 7.9)
+
 
 if __name__ == "__main__":
     unittest.main()

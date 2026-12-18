@@ -8909,7 +8909,7 @@ def api_shorts_mine_task_status(task_id):
 
 @app.route("/api/shorts/import-edited", methods=["POST"])
 def api_shorts_import_edited():
-    """Import an already-edited DaVinci Resolve Short MP4 (keeps 100% of user's exact cuts, adds captions & motion)."""
+    """Import an already-edited DaVinci Resolve Short MP4 straight into Shorts Studio (optional AI tightening)."""
     data = request.get_json(silent=True) or {}
     raw_path = str(data.get("video_path") or "").strip()
     if not raw_path:
@@ -8917,19 +8917,27 @@ def api_shorts_import_edited():
     vp = str(resolve_user_path(raw_path))
     if not os.path.isfile(vp):
         return jsonify({"error": f"Video file not found: {vp}"}), 404
+    allow_ai_cuts = bool(data.get("allow_ai_cuts", False))
     kwargs = dict(
         project_id=str(data.get("project_id") or "").strip(),
         ticker=str(data.get("ticker") or "").strip().upper(),
         title=str(data.get("title") or "").strip(),
         layout=str(data.get("layout") or "presenter_cutout").strip(),
+        matting_mode=str(data.get("matting_mode") or "rvm").strip(),
+        allow_ai_cuts=allow_ai_cuts,
         auto_direct=bool(data.get("auto_direct", True)),
-        auto_render=bool(data.get("auto_render", True)),
+        auto_render=bool(data.get("auto_render", False)),
         use_llm=bool(data.get("use_llm", True)),
     )
     if bool(data.get("async", False)):
+        msg = (
+            "Aligning WhisperX captions, letting AI Producer tighten cuts & directing motion graphics…"
+            if allow_ai_cuts
+            else "Aligning WhisperX captions & directing motion graphics (keeping 100% of your exact cuts)…"
+        )
         return _start_bg_task(
             "import_edited_short",
-            "Aligning WhisperX captions & directing motion graphics (keeping your exact cut)…",
+            msg,
             lambda _tid: shorts_eng.import_edited_short_video(vp, **kwargs),
         )
     try:

@@ -16,6 +16,7 @@ Connects BOTH source pipelines into `cc_short_video.compose_vertical_short`:
 
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 import os
@@ -3237,15 +3238,19 @@ def import_edited_short_video(
     ticker: str = "",
     title: str = "",
     layout: str = "presenter_cutout",
+    matting_mode: str = "rvm",
+    allow_ai_cuts: bool = False,
     auto_direct: bool = True,
-    auto_render: bool = True,
+    auto_render: bool = False,
     use_llm: bool = True,
 ) -> Dict[str, Any]:
-    """Import an ALREADY-EDITED DaVinci Resolve Short MP4, preserving 100% of the user's exact cuts.
+    """Import an ALREADY-EDITED DaVinci Resolve Short MP4 directly into Shorts Studio (bypasses mining).
 
-    Unlike `mine_shorts_from_video_file` (which carves 3 Shorts out of a 15-minute video), this keeps
-    the ENTIRE clip `[0.0, duration]` untouched (`tighten_script=False`), runs WhisperX 20ms word alignment,
-    runs the AI Visual Director to attach word-synced 9:16 motion graphics, and queues the 9:16 render.
+    - When `allow_ai_cuts=False` (default): keeps 100% of the user's exact cuts `[0.0, duration]` untouched,
+      runs WhisperX 20ms word alignment + Finance Glossary cleanup, runs the AI Visual Director to attach
+      word-synced 9:16 motion graphics, and opens straight in Shorts Studio.
+    - When `allow_ai_cuts=True`: lets the AI Producer tighten dead air/fillers while preserving
+      `original_segments` so the user can toggle back to uncut anytime.
     """
     import cc_short_video as sv
     import cc_shorts_director as sdir
@@ -3272,29 +3277,39 @@ def import_edited_short_video(
             words = []
 
     if not words:
-        with _TRANSCRIBE_EXEC_LOCK:
-            words, _ = sv._align_words_for_clip(vp, align_dir)
+        with _MINE_EXEC_LOCK:
+            words, _backend = sv.align_short_transcript(
+                vp,
+                align_dir,
+                initial_prompt=(title or ticker or vp.stem),
+                fast_mine=False,
+            )
         if words:
+            words = _clean_words_for_mining(words)
             try:
-                cached_json.write_text(json.dumps({"words": words}), encoding="utf-8")
+                cached_json.write_text(json.dumps({"backend": _backend, "words": words}), encoding="utf-8")
             except Exception:
                 pass
+    else:
+        words = _clean_words_for_mining(words)
 
     clean_title = (title or vp.stem.replace("_", " ").replace("-", " ").strip()).strip()[:90]
     clean_ticker = re.sub(r"[^A-Za-z0-9.\-]", "", (ticker or "").strip().upper().lstrip("$"))
     use_layout = layout if layout in sv.VALID_SHORT_LAYOUTS else "presenter_cutout"
+    use_matting = matting_mode if matting_mode in ("rvm", "chromakey", "mediapipe") else "rvm"
 
     segs = [{"start": 0.0, "end": dur, "role": "story"}]
     spec = {
         "source_video": str(vp),
         "segments": segs,
-        "original_segments": segs,
-        "tightened_mode": False,
-        "keep_full_cut": True,
+        "original_segments": [dict(s) for s in segs],
+        "tightened_mode": bool(allow_ai_cuts),
+        "keep_full_cut": not bool(allow_ai_cuts),
+        "allow_ai_cuts": bool(allow_ai_cuts),
         "words": words,
         "duration_est_sec": dur,
         "layout": use_layout,
-        "matting_mode": "rvm",
+        "matting_mode": use_matting,
         "color_look": "look1",
         "caption_style": "clean_bold",
         "clean_voice": False,
@@ -3317,7 +3332,7 @@ def import_edited_short_video(
         title=clean_title,
         ticker=clean_ticker,
         layout=use_layout,
-        matting_mode="rvm",
+        matting_mode=use_matting,
         spec=spec,
     )
     sid = job["id"]
@@ -3327,8 +3342,8 @@ def import_edited_short_video(
             sdir.direct_short_job(
                 sid,
                 use_llm=use_llm,
-                auto_apply_layout=True,
-                tighten_script=False,  # CRITICAL: preserve 100% of Tevis's Resolve jump cuts!
+                auto_apply_layout=False,  # Respect the layout selected on import (AI suggestion stays in brief)
+                tighten_script=bool(allow_ai_cuts),
             )
             job = get_short_job(sid) or job
         except Exception as e:
@@ -3341,12 +3356,27 @@ def import_edited_short_video(
         except Exception as e:
             log.warning("Auto-render on imported edited Short %s skipped: %s", sid, e)
 
+    final_dur = float((job.get("spec") or {}).get("duration_est_sec") or dur)
+    if allow_ai_cuts:
+        saved = max(0.0, round(dur - final_dur, 1))
+        msg = (
+            f"Imported edited Short ({dur:.1f}s -> {final_dur:.1f}s, saved {saved:.1f}s via AI Producer) "
+            f"with {len(words)} aligned words & motion graphics!"
+        )
+    else:
+        msg = (
+            f"Imported edited Short ({dur:.1f}s, {len(words)} words) — kept 100% of your exact cuts "
+            f"& directed motion graphics!"
+        )
+
     return {
         "ok": True,
         "job": job,
-        "duration_sec": dur,
+        "duration_sec": final_dur,
+        "source_duration_sec": dur,
+        "allow_ai_cuts": bool(allow_ai_cuts),
         "words_count": len(words),
-        "message": f"Imported edited Short ({dur:.1f}s, {len(words)} words) — kept 100% of your Resolve cut!",
+        "message": msg,
     }
 
 
