@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react'
+import React, { useState, useEffect, useCallback, useRef } from 'react'
 import {
   Archive,
   Award,
@@ -21,6 +21,7 @@ import {
   Terminal,
   Trophy,
   Wand2,
+  X,
   Zap,
 } from 'lucide-react'
 import { toast } from 'sonner'
@@ -116,13 +117,50 @@ export function TitleLabView({
   const [customHook, setCustomHook] = useState('')
   const [customTweakedFrom, setCustomTweakedFrom] = useState('')
   const [customScore, setCustomScore] = useState(null)
+  const [tweakPulse, setTweakPulse] = useState(false)
+  const manualCardRef = useRef(null)
+  const manualInputRef = useRef(null)
+  const tweakTimerRef = useRef(null)
 
-  const loadStatus = useCallback(async () => {
+  const handleTweakTitle = useCallback((titleText, thumbHook = '', sourceLaneId = '') => {
+    const clean = String(titleText || '').trim()
+    if (!clean) return
+    setCustomTitle(clean)
+    setCustomHook(String(thumbHook || '').trim())
+    setCustomTweakedFrom(sourceLaneId || '')
+    setTweakPulse(true)
+    if (tweakTimerRef.current) clearTimeout(tweakTimerRef.current)
+    tweakTimerRef.current = setTimeout(() => setTweakPulse(false), 1800)
+    toast.info(`Loaded into Title Editor — tweak & save below`)
+    requestAnimationFrame(() => {
+      manualCardRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+      setTimeout(() => {
+        const el = manualInputRef.current || manualCardRef.current?.querySelector('input')
+        if (el && typeof el.focus === 'function') {
+          el.focus({ preventScroll: true })
+          try {
+            const len = clean.length
+            el.setSelectionRange(len, len)
+          } catch {}
+        }
+      }, 120)
+    })
+  }, [])
+
+  useEffect(() => () => {
+    if (tweakTimerRef.current) clearTimeout(tweakTimerRef.current)
+  }, [])
+
+  const loadStatus = useCallback(async (notify = false) => {
     try {
       const d = await api('GET', '/api/title-lab/status')
       if (d.ok) {
         const list = d.contenders || []
         setContenderStatuses(list)
+        if (notify) {
+          const readyCnt = list.filter((c) => c.ready).length
+          toast.success(`LLM status refreshed (${readyCnt}/${list.length} ready)`)
+        }
         if (Array.isArray(d.philosophies) && d.philosophies.length) {
           setPhilosophies(d.philosophies)
           const defId = d.default_philosophy_id || d.philosophies[0].id
@@ -636,7 +674,7 @@ export function TitleLabView({
               <KeyRound className="h-3.5 w-3.5" />
               Linked LLMs ({contenderStatuses.filter((c) => c.ready).length}/3)
             </Button>
-            <Button variant="ghost" size="icon-xs" onClick={loadStatus} title="Refresh LLM Status">
+            <Button variant="ghost" size="icon-xs" onClick={() => loadStatus(true)} title="Refresh LLM Status">
               <RefreshCw className="h-3.5 w-3.5" />
             </Button>
           </div>
@@ -1337,6 +1375,9 @@ export function TitleLabView({
                       <Button variant="secondary" size="xs" onClick={() => handleCopyText(w.title, 'Title copied!')}>
                         <Copy className="h-3 w-3" /> Copy
                       </Button>
+                      <Button variant="ghost" size="xs" onClick={() => handleTweakTitle(w.title, w.thumbnail_hook || '', 'hybrid')}>
+                        <PenLine className="h-3 w-3" /> Tweak
+                      </Button>
                       <Button
                         variant={isWinner ? 'secondary' : 'primary'}
                         size="xs"
@@ -1488,13 +1529,9 @@ export function TitleLabView({
                       <Button
                         variant="ghost"
                         size="xs"
-                        onClick={() => {
-                          setCustomTitle(rec.title)
-                          setCustomHook(rec.thumbnail_hook || '')
-                          setCustomTweakedFrom(topPick.laneId)
-                        }}
+                        onClick={() => handleTweakTitle(rec.title, rec.thumbnail_hook || '', topPick.laneId)}
                       >
-                        Tweak
+                        <PenLine className="h-3 w-3" /> Tweak
                       </Button>
                       {(race?.philosophy_id || '').startsWith('expanded') && !racing && (
                         <Button
@@ -1716,13 +1753,9 @@ export function TitleLabView({
                                         <Button
                                           variant="ghost"
                                           size="xs"
-                                          onClick={() => {
-                                            setCustomTitle(t.title)
-                                            setCustomHook(t.thumbnail_hook || '')
-                                            setCustomTweakedFrom(lane.id)
-                                          }}
+                                          onClick={() => handleTweakTitle(t.title, t.thumbnail_hook || '', lane.id)}
                                         >
-                                          Tweak
+                                          <PenLine className="h-3 w-3" /> Tweak
                                         </Button>
                                         <Button
                                           variant={isWinner ? 'secondary' : 'primary'}
@@ -1800,18 +1833,29 @@ export function TitleLabView({
           const isHybridWinner = Boolean(trimmedManual && winnerTitle === trimmedManual && winnerContender === 'hybrid')
           const charLen = trimmedManual.length
           return (
-            <div className={cn(
-              'rounded-[12px] border p-4 space-y-3',
-              isManualWinner
-                ? 'border-rose-400/50 bg-rose-500/[0.06]'
-                : 'border-[var(--border)] bg-[var(--surface)]'
-            )}>
+            <div
+              ref={manualCardRef}
+              className={cn(
+                'rounded-[12px] border p-4 space-y-3 transition-all duration-300',
+                tweakPulse
+                  ? 'border-amber-400 bg-amber-500/[0.10] ring-2 ring-amber-400/60 shadow-lg'
+                  : isManualWinner
+                    ? 'border-rose-400/50 bg-rose-500/[0.06]'
+                    : 'border-[var(--border)] bg-[var(--surface)]'
+              )}
+            >
               <div className="flex items-center justify-between gap-2 flex-wrap">
                 <div className="flex items-center gap-2 flex-wrap">
-                  <PenLine className="h-3.5 w-3.5 text-rose-400" />
-                  <span className="text-[12.5px] font-semibold text-[var(--ink)]">Manual Title · Write Your Own</span>
+                  <PenLine className={cn('h-3.5 w-3.5', tweakPulse ? 'text-amber-300' : 'text-rose-400')} />
+                  <span className="text-[12.5px] font-semibold text-[var(--ink)]">
+                    {customTweakedFrom && trimmedManual
+                      ? `Tweaking ${contenderAccent(customTweakedFrom).short} Title`
+                      : 'Manual Title · Write Your Own'}
+                  </span>
                   <span className="text-[11.5px] text-[var(--ink-muted)]">
-                    Didn&apos;t pick an LLM suggestion? Enter your own title to score it live and log a Manual win on the scoreboard.
+                    {customTweakedFrom && trimmedManual
+                      ? 'Edit below for live Playbook scoring, then save as Hybrid or Manual.'
+                      : 'Didn\u2019t pick an LLM suggestion? Enter your own title to score it live and log a Manual win on the scoreboard.'}
                   </span>
                   {isManualWinner && (
                     <Tag tone="ok">Manual Winner Logged</Tag>
@@ -1819,6 +1863,14 @@ export function TitleLabView({
                 </div>
                 {trimmedManual && (
                   <div className="flex items-center gap-1.5 flex-wrap">
+                    <button
+                      type="button"
+                      onClick={() => { setCustomTitle(''); setCustomHook(''); setCustomTweakedFrom(''); setCustomScore(null) }}
+                      title="Clear title editor"
+                      className="inline-flex items-center gap-0.5 text-[10.5px] text-[var(--ink-muted)] hover:text-[var(--ink)] px-1.5 py-0.5 rounded border border-[var(--border)] cursor-pointer"
+                    >
+                      <X className="h-3 w-3" /> Clear
+                    </button>
                     <span
                       className={cn(
                         'font-mono-ui text-[10px] px-1.5 py-0.5 rounded border',
@@ -1858,6 +1910,7 @@ export function TitleLabView({
 
               <div className="grid grid-cols-1 md:grid-cols-[1fr_220px] gap-2">
                 <Input
+                  ref={manualInputRef}
                   value={customTitle}
                   onChange={(e) => {
                     const val = e.target.value
