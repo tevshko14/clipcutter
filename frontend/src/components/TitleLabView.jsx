@@ -575,6 +575,23 @@ export function TitleLabView({
               {bm?.csv_loaded && (
                 <Tag tone="ok">{bm.total_videos_analyzed.toLocaleString()} uploads · P50 {Math.round(bm.median_views / 100) / 10}k</Tag>
               )}
+              <span
+                title="Channel scorecard: Thu / Sat / Sun uploads drive +106.5% median views vs Mon/Wed; 2027 study: 18–35m+ thrives on TV while 6–10m sits in no-man's land"
+                className={cn(
+                  'hidden sm:inline-flex items-center gap-1 rounded-[6px] border px-2 py-0.5 font-mono-ui text-[10.5px]',
+                  runtimeMin >= 6 && runtimeMin <= 10.5
+                    ? 'border-amber-500/40 bg-amber-500/12 text-amber-300'
+                    : runtimeMin >= 18
+                      ? 'border-emerald-500/35 bg-emerald-500/10 text-emerald-300'
+                      : 'border-[var(--border)] bg-[var(--surface)] text-[var(--ink-muted)]'
+                )}
+              >
+                {runtimeMin >= 6 && runtimeMin <= 10.5
+                  ? `⚠️ ${runtimeMin}m Dead Zone (expand 18m+ or cut <3m Short) · Prime: Thu/Sat/Sun`
+                  : runtimeMin >= 18
+                    ? `✓ ${runtimeMin}m TV-Ready Deep Dive · Prime: Thu/Sat/Sun (+106%)`
+                    : 'Prime Days: Thu / Sat / Sun (+106.5%)'}
+              </span>
             </div>
             <p className="text-[12px] text-[var(--ink-secondary)] mt-0.5">
               Fed with your Channel Analytics Playbook, 5-Tier Ticker vs. Macro Wrapper rules, and top-performing titles.
@@ -1421,6 +1438,18 @@ export function TitleLabView({
                       )}
                     </div>
                     <div className="flex items-center gap-2">
+                      {rec.word_count ? (
+                        <span className={cn(
+                          'font-mono-ui text-[10.5px] px-1.5 py-0.5 rounded border',
+                          rec.word_count >= 5 && rec.word_count <= 9
+                            ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300'
+                            : rec.word_count >= 12
+                              ? 'bg-amber-500/10 border-amber-500/30 text-amber-300'
+                              : 'bg-[var(--surface-subtle)] border-[var(--border)] text-[var(--ink-muted)]'
+                        )} title="2027 Finance outlier sweet spot: 6–9 words">
+                          {rec.word_count}w
+                        </span>
+                      ) : null}
                       {rec.char_len && <span className="font-mono-ui text-[10.5px] text-[var(--ink-muted)]">{rec.char_len}ch</span>}
                       <Tag tone={scoreTone(rec.score)}>{rec.score}/100 ({rec.grade})</Tag>
                     </div>
@@ -1643,6 +1672,25 @@ export function TitleLabView({
                                           >
                                             {t.char_len}ch {(t.char_len || 0) <= 50 ? '· Mobile OK' : (t.char_len || 0) <= 62 ? '· Tight' : '· Long'}
                                           </span>
+                                          {(() => {
+                                            const wc = t.word_count || (t.title || '').trim().split(/\s+/).filter(Boolean).length
+                                            if (!wc) return null
+                                            return (
+                                              <span
+                                                title="2027 Finance outlier word-count sweet spot: 6–9 words"
+                                                className={cn(
+                                                  'font-mono-ui text-[10px] px-1.5 py-0.5 rounded border',
+                                                  wc >= 5 && wc <= 9
+                                                    ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300'
+                                                    : wc >= 12
+                                                      ? 'bg-amber-500/10 border-amber-500/30 text-amber-300'
+                                                      : 'bg-[var(--surface-subtle)] border-[var(--border)] text-[var(--ink-muted)]'
+                                                )}
+                                              >
+                                                {wc}w
+                                              </span>
+                                            )
+                                          })()}
                                         </div>
                                         <div className={cn('text-[13.5px] leading-snug text-[var(--ink)]', isRec ? 'font-semibold' : 'font-medium')}>
                                           {t.title}
@@ -1783,6 +1831,24 @@ export function TitleLabView({
                     >
                       {charLen}ch {charLen <= 50 ? '· Mobile OK' : charLen <= 62 ? '· Tight' : '· Long'}
                     </span>
+                    {(() => {
+                      const wc = customTitle.trim().split(/\s+/).filter((w) => /[A-Za-z0-9]/.test(w)).length
+                      return (
+                        <span
+                          title="2027 Finance outlier word-count sweet spot: 6–9 words"
+                          className={cn(
+                            'font-mono-ui text-[10px] px-1.5 py-0.5 rounded border',
+                            wc >= 5 && wc <= 9
+                              ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300'
+                              : wc >= 12
+                                ? 'bg-amber-500/10 border-amber-500/30 text-amber-300'
+                                : 'bg-[var(--surface-subtle)] border-[var(--border)] text-[var(--ink-muted)]'
+                          )}
+                        >
+                          {wc}w {wc >= 5 && wc <= 9 ? '· Sweet Spot' : wc >= 12 ? '· Wordy' : ''}
+                        </span>
+                      )
+                    })()}
                     {customScore && (
                       <Tag tone={scoreTone(customScore.score)}>{customScore.score}/100 ({customScore.grade})</Tag>
                     )}

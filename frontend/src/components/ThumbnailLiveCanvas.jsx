@@ -20,6 +20,7 @@ export const ACCESSORY_COLORS = {
 
 export const DEFAULT_LAYOUT_RECTS = {
   headshot: { x: 54, y: 4, w: 46, h: 96, flipX: false },
+  second_face: { x: 2, y: 12, w: 36, h: 88, flipX: false },
   focal: { x: 4, y: 5, w: 48, h: 44 },
   text: { x: 4, y: 53, w: 50, h: 40 },
   circle: { x: 28, y: 8, w: 16, h: 20, rot: -6 },
@@ -33,29 +34,32 @@ export const DEFAULT_LAYOUT_RECTS = {
   emoji: { x: 44, y: 40, w: 10, h: 16 },
 }
 
-export function defaultRectsForFacePos(pos = 'right') {
+export function defaultRectsForFacePos(pos = 'right', textPlacement = 'bottom_left') {
+  const topText = textPlacement === 'top_left'
   if (pos === 'left') {
     return {
       ...DEFAULT_LAYOUT_RECTS,
       headshot: { x: 0, y: 4, w: 46, h: 96, flipX: false },
-      focal: { x: 48, y: 5, w: 48, h: 44 },
-      text: { x: 48, y: 53, w: 48, h: 40 },
+      second_face: { x: 60, y: 12, w: 36, h: 88, flipX: true },
+      focal: topText ? { x: 48, y: 47, w: 48, h: 45 } : { x: 48, y: 5, w: 48, h: 44 },
+      text: topText ? { x: 48, y: 5, w: 48, h: 38 } : { x: 48, y: 53, w: 48, h: 40 },
       circle: { x: 74, y: 8, w: 16, h: 20, rot: -6 },
       arrow: { x: 66, y: 31, w: 15, h: 22, rot: 0, flipX: false },
-      underline: { x: 48, y: 89, w: 28, h: 8, rot: -1.5 },
+      underline: { x: 48, y: topText ? 42 : 89, w: 28, h: 8, rot: -1.5 },
       highlighter: { x: 54, y: 24, w: 28, h: 9, rot: -2 },
       stat_pill: { x: 76, y: 8, w: 18, h: 14, rot: -4 },
       verdict_stamp: { x: 56, y: 14, w: 26, h: 15, rot: -6 },
       red_x: { x: 74, y: 14, w: 14, h: 22, rot: 0 },
-      vs_badge: { x: 66, y: 18, w: 12, h: 18, rot: 0 },
+      vs_badge: { x: 44, y: 38, w: 12, h: 18, rot: 0 },
     }
   }
   if (pos === 'center') {
     return {
       ...DEFAULT_LAYOUT_RECTS,
       headshot: { x: 28, y: 8, w: 44, h: 92, flipX: false },
-      focal: { x: 4, y: 8, w: 28, h: 36 },
-      text: { x: 6, y: 58, w: 88, h: 36 },
+      second_face: { x: 2, y: 14, w: 34, h: 86, flipX: false },
+      focal: topText ? { x: 4, y: 50, w: 28, h: 38 } : { x: 4, y: 8, w: 28, h: 36 },
+      text: topText ? { x: 6, y: 4, w: 88, h: 34 } : { x: 6, y: 58, w: 88, h: 36 },
       circle: { x: 12, y: 12, w: 14, h: 18, rot: -6 },
       arrow: { x: 18, y: 34, w: 14, h: 20, rot: 0, flipX: false },
     }
@@ -63,13 +67,18 @@ export function defaultRectsForFacePos(pos = 'right') {
   if (pos === 'none') {
     return {
       ...DEFAULT_LAYOUT_RECTS,
-      focal: { x: 12, y: 5, w: 76, h: 44 },
-      text: { x: 8, y: 54, w: 84, h: 38 },
+      focal: topText ? { x: 12, y: 48, w: 76, h: 45 } : { x: 12, y: 5, w: 76, h: 44 },
+      text: topText ? { x: 8, y: 5, w: 84, h: 38 } : { x: 8, y: 54, w: 84, h: 38 },
       circle: { x: 58, y: 10, w: 16, h: 20, rot: -6 },
       arrow: { x: 46, y: 32, w: 15, h: 22, rot: 0, flipX: false },
     }
   }
-  return { ...DEFAULT_LAYOUT_RECTS }
+  return {
+    ...DEFAULT_LAYOUT_RECTS,
+    focal: topText ? { x: 4, y: 47, w: 48, h: 45 } : DEFAULT_LAYOUT_RECTS.focal,
+    text: topText ? { x: 4, y: 5, w: 50, h: 38 } : DEFAULT_LAYOUT_RECTS.text,
+    underline: topText ? { x: 4, y: 42, w: 28, h: 8, rot: -1.5 } : DEFAULT_LAYOUT_RECTS.underline,
+  }
 }
 
 function fileUrl(path) {
@@ -373,6 +382,7 @@ export const ThumbnailLiveCanvas = forwardRef(function ThumbnailLiveCanvas(
     comp,
     palette,
     headshotAsset,
+    secondFaceAsset = null,
     ticker = '',
     wordmarkBannerUri = '',
     studioPacks = null,
@@ -415,6 +425,8 @@ export const ThumbnailLiveCanvas = forwardRef(function ThumbnailLiveCanvas(
   const chartZone = foc.chart_zone || 'none' // 'none' | 'target_ring' (5A) | 'support_band' (5B)
   const chartZoneLabel = (foc.chart_zone_label || (chartZone === 'support_band' ? 'SUPPORT' : 'BUY ZONE')).toUpperCase()
   const hideBranding = Boolean(foc.hide_branding)
+  const blurLabel = (foc.blur_label || 'REDACTED').trim().toUpperCase() || 'REDACTED'
+  const blurColorSpec = getStatPillSpec(foc.blur_color || 'red')
   const brand = getBrandBannerColors(ticker)
 
   const chartData = useMemo(() => buildProChartData(chartTrend), [chartTrend])
@@ -596,6 +608,36 @@ export const ThumbnailLiveCanvas = forwardRef(function ThumbnailLiveCanvas(
           ctx.drawImage(im, 0, 0, dw, dh)
         } else {
           ctx.drawImage(im, dx, dy, dw, dh)
+        }
+        ctx.restore()
+      }
+    }
+
+    // 2b. Optional 2nd Face / CEO Reaction Cutout (Multi-Face 2027 Lift)
+    if (secondFaceAsset?.image_path) {
+      const sr = rects.second_face || DEFAULT_LAYOUT_RECTS.second_face
+      const sx = (sr.x / 100) * W
+      const sy = (sr.y / 100) * H
+      const sw = (sr.w / 100) * W
+      const sh = (sr.h / 100) * H
+      const sim = await loadImg(fileUrl(secondFaceAsset.image_path))
+      if (sim) {
+        const scale = Math.min(sw / sim.width, sh / sim.height)
+        const dw = sim.width * scale
+        const dh = sim.height * scale
+        const dx = sx + (sw - dw) * 0.5
+        const dy = sy + (sh - dh)
+        ctx.save()
+        ctx.filter = 'contrast(1.06) saturate(1.03)'
+        ctx.shadowColor = 'rgba(0,0,0,0.78)'
+        ctx.shadowBlur = 26
+        ctx.shadowOffsetY = 8
+        if (sr.flipX) {
+          ctx.translate(dx + dw, dy)
+          ctx.scale(-1, 1)
+          ctx.drawImage(sim, 0, 0, dw, dh)
+        } else {
+          ctx.drawImage(sim, dx, dy, dw, dh)
         }
         ctx.restore()
       }
@@ -829,6 +871,65 @@ export const ThumbnailLiveCanvas = forwardRef(function ThumbnailLiveCanvas(
         ctx.fillText(ticker.toUpperCase(), fx + 72, fy + 28)
         ctx.restore()
       }
+    } else if (focalType === 'blurred_ticker') {
+      // Curiosity Blur / Redacted Ticker & Buy-Order Card (2027 Blur Lift for Tier-3/Tier-5 Wrappers)
+      const cx0 = fx + fw * 0.03
+      const cy0 = fy + fh * 0.08
+      const cw0 = fw * 0.94
+      const ch0 = fh * 0.84
+      ctx.save()
+      ctx.shadowColor = 'rgba(0,0,0,0.78)'
+      ctx.shadowBlur = 28
+      ctx.fillStyle = 'rgba(8,14,28,0.92)'
+      ctx.strokeStyle = 'rgba(255,255,255,0.18)'
+      ctx.lineWidth = 2.5
+      ctx.beginPath()
+      ctx.roundRect(cx0, cy0, cw0, ch0, 18)
+      ctx.fill()
+      ctx.stroke()
+      ctx.restore()
+
+      // Blurred brokerage/ticker content inside card
+      ctx.save()
+      ctx.beginPath()
+      ctx.roundRect(cx0 + 6, cy0 + 6, cw0 - 12, ch0 - 12, 14)
+      ctx.clip()
+      ctx.filter = 'blur(9px)'
+      ctx.fillStyle = '#22C55E'
+      ctx.beginPath()
+      ctx.roundRect(cx0 + 24, cy0 + 22, cw0 * 0.36, 44, 22)
+      ctx.fill()
+      ctx.fillStyle = '#070A0F'
+      ctx.font = `900 28px ${OPTION_D_FONT}`
+      ctx.fillText(ticker ? `$${ticker.toUpperCase()}` : '$XXXX', cx0 + 44, cy0 + 53)
+      ctx.fillStyle = '#E2E8F0'
+      ctx.font = `800 34px ${OPTION_D_FONT}`
+      ctx.fillText('BUY ORDER · +42.8% TARGET', cx0 + 24, cy0 + ch0 * 0.56)
+      ctx.fillStyle = '#22C55E'
+      ctx.font = `900 42px ${OPTION_D_FONT}`
+      ctx.fillText('$142.50  ▲  STRONG BUY', cx0 + 24, cy0 + ch0 * 0.82)
+      ctx.restore()
+
+      // Razor-sharp unblurred centered REDACTED / ? pill stamp
+      ctx.save()
+      ctx.translate(cx0 + cw0 * 0.5, cy0 + ch0 * 0.52)
+      ctx.rotate(-0.07)
+      ctx.font = `900 ${Math.round(Math.min(54, ch0 * 0.28))}px ${OPTION_D_FONT}`
+      const bm = ctx.measureText(blurLabel)
+      const bw = Math.min(cw0 * 0.86, Math.max(150, bm.width + 52))
+      const bh = Math.min(ch0 * 0.42, 76)
+      ctx.shadowColor = 'rgba(0,0,0,0.85)'
+      ctx.shadowBlur = 22
+      ctx.fillStyle = blurColorSpec.bg
+      ctx.beginPath()
+      ctx.roundRect(-bw / 2, -bh / 2, bw, bh, 10)
+      ctx.fill()
+      ctx.shadowBlur = 0
+      ctx.fillStyle = blurColorSpec.fg
+      ctx.textAlign = 'center'
+      ctx.textBaseline = 'middle'
+      ctx.fillText(blurLabel, 0, 2)
+      ctx.restore()
     } else if (focalType === 'topic_visual') {
       const st = parseStatHighlight(foc.description, ticker)
       ctx.save()
@@ -1260,9 +1361,9 @@ export const ThumbnailLiveCanvas = forwardRef(function ThumbnailLiveCanvas(
 
     return canvas.toDataURL('image/png')
   }, [
-    bgMode, backdropPath, gridPath, pal, hsPos, headshotAsset, popGlow, rects, foc,
+    bgMode, backdropPath, gridPath, pal, hsPos, headshotAsset, secondFaceAsset, popGlow, rects, foc,
     activeFocalImagePath, focalType, isChartFocal, chartData, chartStyle, chartTrend,
-    chartZone, chartZoneLabel, hideBranding, wordmarkBannerUri, brand, ticker,
+    chartZone, chartZoneLabel, hideBranding, blurLabel, blurColorSpec, wordmarkBannerUri, brand, ticker,
     line1, line2, hlColor, boxShape, textFinish, hlSpec, hlWord,
     acc, accColorKey, accColorHex, statPillSpec, statPillText, stampText, stampStyle,
   ])
@@ -1281,6 +1382,7 @@ export const ThumbnailLiveCanvas = forwardRef(function ThumbnailLiveCanvas(
   })()
 
   const hsRect = rects.headshot || DEFAULT_LAYOUT_RECTS.headshot
+  const sfRect = rects.second_face || DEFAULT_LAYOUT_RECTS.second_face
   const focRect = rects.focal || DEFAULT_LAYOUT_RECTS.focal
   const txtRect = rects.text || DEFAULT_LAYOUT_RECTS.text
   const cirRect = rects.circle || DEFAULT_LAYOUT_RECTS.circle
@@ -1434,6 +1536,27 @@ export const ThumbnailLiveCanvas = forwardRef(function ThumbnailLiveCanvas(
             'z-10'
           )}
         </>
+      )}
+
+      {/* LAYER 2B: OPTIONAL 2ND FACE / CEO REACTION CUTOUT (MULTI-FACE LIFT) */}
+      {secondFaceAsset?.image_path && (
+        renderLayerFrame(
+          'second_face',
+          sfRect,
+          <div className="w-full h-full flex items-end justify-center pointer-events-none">
+            <img
+              src={fileUrl(secondFaceAsset.image_path)}
+              alt={secondFaceAsset.label || '2nd Face'}
+              draggable={false}
+              style={{
+                transform: sfRect.flipX ? 'scaleX(-1)' : undefined,
+                filter: 'contrast(1.06) saturate(1.03) drop-shadow(0 12px 24px rgba(0,0,0,0.78))',
+              }}
+              className="max-w-full max-h-full object-contain object-bottom"
+            />
+          </div>,
+          'z-10'
+        )
       )}
 
       {/* LAYER 3: MAIN FOCAL POINT (SAM 2.1 PROPS / SVG WORDMARK / MODULAR 2x3 PRO STOCK CHARTS) */}
@@ -1644,6 +1767,37 @@ export const ThumbnailLiveCanvas = forwardRef(function ThumbnailLiveCanvas(
                   {ticker.toUpperCase()}
                 </span>
               )}
+            </div>
+          ) : focalType === 'blurred_ticker' ? (
+            <div className="relative w-[94%] h-[86%] rounded-[14px] border border-white/20 bg-[#080E1C]/92 shadow-2xl overflow-hidden flex items-center justify-center">
+              {/* Intentionally gaussian-blurred brokerage/ticker details */}
+              <div className="absolute inset-0 p-4 flex flex-col justify-between blur-[7px] opacity-90 select-none">
+                <div className="inline-flex items-center gap-2">
+                  <span className="px-3 py-1 rounded-full bg-emerald-500 text-black font-black text-[18px] tracking-wide" style={{ fontFamily: OPTION_D_FONT }}>
+                    {ticker ? `$${ticker.toUpperCase()}` : '$XXXX'}
+                  </span>
+                  <span className="text-slate-300 text-[13px] font-bold">MARKET ORDER</span>
+                </div>
+                <div className="text-slate-200 font-black tracking-tight leading-none" style={{ fontFamily: OPTION_D_FONT, fontSize: 'clamp(14px, 3cqw, 28px)' }}>
+                  BUY TARGET · +42.8% UPSIDE
+                </div>
+                <div className="text-emerald-400 font-black tracking-tight leading-none" style={{ fontFamily: OPTION_D_FONT, fontSize: 'clamp(18px, 4cqw, 36px)' }}>
+                  $142.50 ▲ STRONG BUY
+                </div>
+              </div>
+              {/* Razor-sharp unblurred centered REDACTED / ? stamp */}
+              <div
+                style={{
+                  backgroundColor: blurColorSpec.bg,
+                  color: blurColorSpec.fg,
+                  fontFamily: OPTION_D_FONT,
+                  fontSize: 'clamp(16px, 4.4cqw, 44px)',
+                  transform: 'rotate(-4deg)',
+                }}
+                className="relative z-10 px-5 py-1.5 rounded-[8px] font-black uppercase tracking-tight leading-none shadow-[0_10px_28px_rgba(0,0,0,0.85)]"
+              >
+                {blurLabel}
+              </div>
             </div>
           ) : (
             <div
@@ -1989,10 +2143,14 @@ export const ThumbnailLiveCanvas = forwardRef(function ThumbnailLiveCanvas(
           )}
         </div>
         <div className="flex items-center gap-1 shrink-0">
-          {selectedLayer === 'headshot' && (
+          {(selectedLayer === 'headshot' || selectedLayer === 'second_face') && (
             <button
               type="button"
-              onClick={() => nudgeLayer('headshot', { flipX: !hsRect.flipX })}
+              onClick={() =>
+                nudgeLayer(selectedLayer, {
+                  flipX: !(selectedLayer === 'second_face' ? sfRect.flipX : hsRect.flipX),
+                })
+              }
               className="px-2 py-0.5 rounded border border-[var(--border)] text-[var(--ink-secondary)] hover:text-[var(--ink)] inline-flex items-center gap-1"
             >
               <FlipHorizontal2 className="h-3 w-3" /> Flip Face

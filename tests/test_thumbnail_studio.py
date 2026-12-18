@@ -592,6 +592,63 @@ class TestThumbnailStudio(unittest.TestCase):
         self.assertLess(sloppy["score"], 50)
         self.assertTrue(len(sloppy["slop_warnings"]) >= 2)
 
+    def test_11_2027_outlier_net_new_additions(self):
+        """Verify 100% net-new 2027 outlier upgrades in Title Lab & Thumbnail Studio (zero removals!)."""
+        import cc_title_lab as tl
+        import cc_thumbnail_studio as ts
+
+        # 1. Title Lab: word_count, Finance 6-9w sweet spot, First-Person (+30%), standalone Suspense Ellipsis (...)
+        res = tl.score_title_against_playbook("I Read Nvidia's 10-Q Filing...", ticker="NVDA")
+        self.assertEqual(res["word_count"], 5)
+        labels = [c["label"] for c in res["checks"]]
+        self.assertTrue(any("5w (Finance Sweet Spot)" in l for l in labels), f"Missing word-count check: {labels}")
+        self.assertTrue(any("First-Person (+30%)" in l for l in labels), f"Missing first-person check: {labels}")
+        self.assertTrue(any("Suspense Ellipsis" in l for l in labels), f"Missing ellipsis check: {labels}")
+
+        wordy = tl.score_title_against_playbook(
+            "Nvidia Just Announced Something Really Big Today That Every Single Retail Investor Needs To Watch Closely Now",
+            ticker="NVDA",
+        )
+        self.assertGreaterEqual(wordy["word_count"], 12)
+        self.assertTrue(any("Wordy" in c["label"] for c in wordy["checks"]))
+
+        # 2. Thumbnail Studio: strictly additive options (existing binary_question & 7 focal_types preserved!)
+        focal_ids = {x["id"] for x in ts.COMPONENT_OPTIONS["focal_types"]}
+        for orig in ("brand_banner", "chart_cliff", "mystery_object", "document_quote", "chart_dip", "ceo_or_photo", "topic_visual"):
+            self.assertIn(orig, focal_ids)
+        self.assertIn("blurred_ticker", focal_ids)
+
+        role_ids = {x["id"] for x in ts.COMPONENT_OPTIONS["puzzle_roles"]}
+        for orig in ("complete_story", "binary_question", "concrete_stakes", "double_down", "visual_anchor"):
+            self.assertIn(orig, role_ids)
+        self.assertIn("one_word_verdict", role_ids)
+        self.assertIn("curiosity_blur_loop", role_ids)
+
+        # 3. Concept normalization includes has_question & title_overlap_words without breaking existing fields
+        hs = ts.get_studio_bootstrap()["headshots"]
+        norm = ts._normalize_concepts(
+            {
+                "concepts": [
+                    {
+                        "concept_title": "Redacted Buy Loop",
+                        "focal_type": "blurred_ticker",
+                        "puzzle_role": "curiosity_blur_loop",
+                        "overlay_line1": "BUY",
+                        "overlay_line2": "HERE?",
+                        "headshot_emotion": "serious",
+                        "proof_idea": "Blurred brokerage order card",
+                    }
+                ]
+            },
+            "Why I Bought This AI Stock...",
+            hs,
+            "claude",
+        )
+        c0 = norm["concepts"][0]
+        self.assertEqual(c0["components"]["focal_point"]["type"], "blurred_ticker")
+        self.assertEqual(c0["puzzle_role"], "curiosity_blur_loop")
+        self.assertTrue(c0["has_question"])
+
 
 if __name__ == "__main__":
     unittest.main()

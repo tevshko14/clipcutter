@@ -104,6 +104,10 @@ _SKIN_RE = re.compile(
     r"(?:\$\d+[kKmMbB]|\b(?:i bought|i just bought|i sold|i trimmed|what i bought|what i sold|i'm buying|i'm doubling down|my portfolio|my biggest|my 10 predictions|my predictions|grading my|i'm selling|all in)\b)",
     re.I,
 )
+_FIRST_PERSON_RE = re.compile(
+    r"\b(?:i|i'm|i've|i'd|i'll|my|we|we're|we've)\b",
+    re.I,
+)
 _TENSION_RE = re.compile(
     r"\b(?:collapsed|crash|crashed|warning|catch|not adding up|complicated|problem|debt|cancels|delayed|delay|blew up|pivots|short|trap|mispriced|overlooked|risk|hidden|insane discounts|wrong|pain|selling|danger|red flag|brutal|dilution|panic|shakeout|exposed|weakness|trouble|mistake|unlocks|losers)\b",
     re.I,
@@ -550,7 +554,9 @@ def score_title_against_playbook(
     """Score any candidate YouTube title 0-100 against Tevis's real channel analytics playbook."""
     t = (title or "").strip()
     if not t:
-        return {"score": 0, "grade": "D", "caps_words": [], "char_len": 0, "checks": []}
+        return {"score": 0, "grade": "D", "caps_words": [], "char_len": 0, "word_count": 0, "checks": []}
+
+    word_count = len([w for w in re.split(r"\s+", t) if re.search(r"[A-Za-z0-9]", w)])
 
     ti = tier_info or classify_ticker_strategy(ticker)
     tk = ti.get("ticker") or (ticker or "").strip().upper()
@@ -643,6 +649,8 @@ def score_title_against_playbook(
         mechs.append("Urgency/Date (+47%)")
     if has_skin:
         mechs.append("Skin-in-Game (8%+ CTR)")
+    elif _FIRST_PERSON_RE.search(t):
+        mechs.append("First-Person (+30%)")
     if has_tension:
         mechs.append("Tension/Threat")
     if re.search(r"\([^)]{2,28}\)", t):
@@ -672,12 +680,15 @@ def score_title_against_playbook(
         score -= 25
         checks.append({"label": f"Stale Year ({stale_years[0]})", "status": "fail", "detail": f"Current year is {cur_year} — never cite {stale_years[0]} as current/future"})
 
-    # 5b. Reward Tevis's signature 2-beat ellipsis/contrast twist rhythm
+    # 5b. Reward Tevis's signature 2-beat ellipsis/contrast twist rhythm & standalone suspense ellipsis
     if _TWIST_STRUCTURE_RE.search(t):
         score += 7
         checks.append({"label": "Tevis 2-Beat Twist", "status": "pass", "detail": "Matches Tevis's signature contrast pivot (... Until / But / Now / I BOUGHT)"})
+    elif "..." in t or "…" in t:
+        score += 4
+        checks.append({"label": "Suspense Ellipsis (...)", "status": "pass", "detail": "Ellipsis is the #1 punctuation mark for creating an instant curiosity gap"})
 
-    # 6. Mobile Feed Length (24–72 chars sweet spot — rewards BOTH punchy 28-char open loops AND 65-char 2-beat twists!)
+    # 6. Mobile Feed Length (24–72 chars sweet spot) + Finance Word Count (6–9w sweet spot from 2027 outlier study)
     clen = len(t)
     if 24 <= clen <= 72:
         score += 5
@@ -689,6 +700,13 @@ def score_title_against_playbook(
         score -= 10
         checks.append({"label": f"{clen} chars (Length Risk)", "status": "fail", "detail": "Ideal title length is 24–72 characters"})
 
+    if 5 <= word_count <= 9:
+        score += 3
+        checks.append({"label": f"{word_count}w (Finance Sweet Spot)", "status": "pass", "detail": "2027 Finance outlier sweet spot is 6–9 words (fast scan, low friction)"})
+    elif word_count >= 12:
+        score -= 4
+        checks.append({"label": f"{word_count}w (Wordy)", "status": "warn", "detail": "12+ words adds scan friction — aim for 6–9 words where possible"})
+
     score = max(15, min(100, int(round(score))))
     grade = "S" if score >= 90 else "A" if score >= 82 else "B" if score >= 72 else "C" if score >= 60 else "D"
     return {
@@ -696,6 +714,7 @@ def score_title_against_playbook(
         "grade": grade,
         "caps_words": caps,
         "char_len": clen,
+        "word_count": word_count,
         "mechanisms": mechs,
         "checks": checks,
     }
@@ -1061,6 +1080,7 @@ GOVERNING EDITORIAL PLAYBOOK — {phil['label'].upper()}
 TASK & OUTPUT FORMAT:
 Generate {count} genuinely distinct YouTube title + thumbnail packages for THIS specific video by applying Step A through Step D of the Playbook above (different stories/angles across the four required angle families + fear/greed lenses, NEVER wording permutations).
 - Include at least ONE **Contradiction Hook** angle where it fits the facts (pair an extreme positive/milestone with an unexpected negative/twist so the viewer instantly asks "Wait, why?!", e.g. "[Company] Just Landed a $20B Backlog — So Why Won't Institutions Buy It?").
+- **2027 Outlier Benchmarks (105,509-video study):** Finance titles peak at **6–9 words**; **first-person protagonist** angles ("I Read...", "Why I'm...", "My Plan...") earn **+30% median views**; **ellipsis (`...`)** is the only punctuation mark linked to higher views; and **thumbnail_hook** must NEVER repeat words from the title (+25% lift; prefer 1–2 punchy declarative words over questions).
 - Keep titles punchy & mobile-safe (aim <= 50 characters whenever possible so mobile feeds never truncate the twist).
 - Mark `"recommended": true` on ONLY your single strongest #1 lead pick (and `"recommended": false` on the other options), and place your #1 recommended title first in the array.
 - Return ONLY valid JSON matching this exact structure (no markdown fences, no commentary outside JSON):
@@ -1125,7 +1145,8 @@ TEVIS'S CORE TITLE PHILOSOPHY (HOW TEVIS ACTUALLY THINKS — FOLLOW THIS PROCESS
   • ✓ BETTER (poses the premise as a tension question): "[Company] Dilution Panic MISGUIDED?!"
   • ★ BEST (splits the story across Title + Thumbnail — withhold the specific catalyst from the title so the Thumbnail completes the story!):
       Title: "[Company] Investors Are WRONG..."  |  Thumbnail: "DILUTION FEARS"
-- **SHORT & TIGHT BEATS WORDY (24–55 CHARS SWEET SPOT):** Strip out every filler word the thumbnail can carry instead! Never pad a killer 28–42 character hook with extra explanation.
+- **SHORT & TIGHT BEATS WORDY (6–9 WORDS / 24–55 CHARS SWEET SPOT):** Strip out every filler word the thumbnail can carry instead! Never pad a killer 28–42 character hook with extra explanation.
+- **2027 OUTLIER SIGNALS:** Include at least one grounded **first-person protagonist** option ("I Read...", "Why I'm...", "My Plan...") where truthful (+30% median views), use **ellipsis (`...`)** cleanly for suspense gaps, and ensure `thumbnail_hook` adds 1–2 NEW declarative words that never repeat the title (+25% lift).
 - **POSE SHARP PREMISE QUESTIONS — NOT PASSIVE ADVICE:**
   • BANNED passive advice questions: "Should You Buy X?", "Is It Time To Buy?"
   • ENCOURAGED tension/mechanism questions: `?!` premise challenges ("... MISGUIDED?!", "... NOT GOOD"), and open-ended `WILL` / `WHEN` / `HOW` / `WHY` curiosity loops ("WILL [Co] ... Again...", "HOW [Co] Funds $XXB...", "WHEN Does [Catalyst] Hit?").

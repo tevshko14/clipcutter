@@ -90,9 +90,12 @@ const FALLBACK_COMPONENT_OPTIONS = {
     { id: 'chart_dip', label: 'Dip / Level' },
     { id: 'ceo_or_photo', label: 'Photo / CEO' },
     { id: 'topic_visual', label: 'Topic / Stat' },
+    { id: 'blurred_ticker', label: 'Curiosity Blur' },
   ],
   puzzle_roles: [
     { id: 'complete_story', label: 'Complete the Story' },
+    { id: 'one_word_verdict', label: '1-Word Power Verdict' },
+    { id: 'curiosity_blur_loop', label: 'Curiosity Blur Loop' },
     { id: 'binary_question', label: 'Binary Gut Question' },
     { id: 'concrete_stakes', label: 'Concrete Stakes / Proof' },
     { id: 'double_down', label: 'Double Down on Play' },
@@ -103,11 +106,36 @@ const FALLBACK_COMPONENT_OPTIONS = {
 
 const DEFAULT_COMPONENTS = {
   background: { mode: 'dark_grid', grid_id: 'grid_obsidian', description: 'Deep near-black navy studio with faint 6% editorial gridlines', palette_id: 'royal_navy_gold' },
-  headshot: { headshot_id: '', emotion: 'serious', position: 'right', pop_glow: 'back_glow_halo' },
+  headshot: { headshot_id: '', second_face_id: '', emotion: 'serious', position: 'right', pop_glow: 'back_glow_halo' },
   text: { line1: '', line2: '', highlight_mode: 'red_box', highlight_color: 'red', box_shape: 'sharp_rect', text_finish: 'clean_matte', highlight_word: '', placement: 'bottom_left' },
-  focal_point: { type: 'brand_banner', description: '', hide_branding: false, source_image_path: '', chart_style: 'line', chart_trend: 'down', chart_zone: 'none', chart_zone_label: '' },
+  focal_point: { type: 'brand_banner', description: '', hide_branding: false, source_image_path: '', chart_style: 'line', chart_trend: 'down', chart_zone: 'none', chart_zone_label: '', blur_label: 'REDACTED', blur_color: 'red' },
   accessories: { circle: false, arrow: false, underline: false, highlighter: false, stat_pill: false, stat_text: '-54%', stat_color: 'red', verdict_stamp: false, stamp_text: 'LEAKED!', stamp_style: 'ink', red_x: false, vs_badge: false, emoji: '', color: 'white', note: '' },
   narrative: { puzzle_role: 'complete_story', loop_check: '' },
+}
+
+const OVERLAP_STOP_WORDS = new Set([
+  'THE', 'AND', 'FOR', 'THIS', 'THAT', 'WITH', 'FROM', 'INTO', 'ABOUT', 'YOUR', 'WHAT', 'WHEN',
+  'WILL', 'ARE', 'WAS', 'NOT', 'BUT', 'ALL', 'NOW', 'HOW', 'WHY', 'WHO', 'ITS', 'HAS', 'HAVE',
+  'STOCK', 'STOCKS', 'SHARE', 'SHARES',
+])
+
+function auditThumbnailPackaging(videoTitle = '', line1 = '', line2 = '') {
+  const rawThumb = `${line1 || ''} ${line2 || ''}`.trim()
+  const thumbWords = rawThumb.split(/\s+/).filter(Boolean)
+  const normTokens = (s) =>
+    (s || '')
+      .toUpperCase()
+      .replace(/[^A-Z0-9\s]/g, ' ')
+      .split(/\s+/)
+      .filter((w) => w.length >= 3 && !OVERLAP_STOP_WORDS.has(w))
+  const titleSet = new Set(normTokens(videoTitle))
+  const repeated = [...new Set(normTokens(rawThumb).filter((w) => titleSet.has(w)))]
+  return {
+    wordCount: thumbWords.length,
+    repeatedWords: repeated,
+    hasQuestion: rawThumb.includes('?'),
+    hasTitle: Boolean((videoTitle || '').trim()),
+  }
 }
 
 function normalizePopGlow(val) {
@@ -495,6 +523,17 @@ export function ThumbnailStudioView({
       .split(/\s+/)
       .filter(Boolean)
   }, [comp.text.line1, comp.text.line2])
+
+  const livePackagingAudit = useMemo(() => {
+    const activeTitle = (titleBrief?.locked_title || titleDraft || '').trim()
+    return auditThumbnailPackaging(activeTitle, comp.text.line1, comp.text.line2)
+  }, [titleBrief?.locked_title, titleDraft, comp.text.line1, comp.text.line2])
+
+  const setTextPlacementMode = useCallback((nextPlacement) => {
+    const mode = nextPlacement === 'top_left' ? 'top_left' : 'bottom_left'
+    setComp((prev) => ({ ...prev, text: { ...prev.text, placement: mode } }))
+    setLayoutRects(defaultRectsForFacePos(comp.headshot.position || 'right', mode))
+  }, [comp.headshot.position])
 
   const pendingDiffBadges = useMemo(() => {
     if (!activeGen || activeGen.status !== 'done') return []
@@ -1299,6 +1338,25 @@ export function ThumbnailStudioView({
                           <div className="text-[10px] text-[var(--ink-muted)] truncate">
                             Focal: {c.proof_idea || c.focal_type}
                           </div>
+                          {((c.title_overlap_words || []).length > 0 || c.has_question || (c.word_count > 0 && c.word_count <= 2)) && (
+                            <div className="flex flex-wrap gap-1 pt-0.5">
+                              {(c.title_overlap_words || []).length > 0 && (
+                                <span className="text-[9.5px] font-mono-ui px-1.5 py-0.5 rounded border border-amber-500/40 bg-amber-500/12 text-amber-300">
+                                  ⚠ Repeats: {c.title_overlap_words.slice(0, 2).join(', ')}
+                                </span>
+                              )}
+                              {c.has_question && (
+                                <span className="text-[9.5px] font-mono-ui px-1.5 py-0.5 rounded border border-amber-500/40 bg-amber-500/12 text-amber-300">
+                                  ⚠ Thumb ?
+                                </span>
+                              )}
+                              {c.word_count > 0 && c.word_count <= 2 && !c.has_question && (c.title_overlap_words || []).length === 0 && (
+                                <span className="text-[9.5px] font-mono-ui px-1.5 py-0.5 rounded border border-emerald-500/35 bg-emerald-500/10 text-emerald-300">
+                                  ✓ {c.word_count}w Zero Overlap
+                                </span>
+                              )}
+                            </div>
+                          )}
                         </>
                       ) : (
                         <div className="text-[11px] text-[var(--ink-muted)]">
@@ -1542,7 +1600,7 @@ export function ThumbnailStudioView({
                           type="button"
                           onClick={() => {
                             setComp((prev) => ({ ...prev, headshot: { ...prev.headshot, position: pos } }))
-                            setLayoutRects(defaultRectsForFacePos(pos))
+                            setLayoutRects(defaultRectsForFacePos(pos, comp.text.placement || 'bottom_left'))
                           }}
                           className={cn(
                             'h-8 rounded-[7px] border text-[11px] capitalize font-medium',
@@ -1556,6 +1614,36 @@ export function ThumbnailStudioView({
                       ))}
                     </div>
                   </div>
+                </div>
+                {/* Optional 2nd Face / CEO Reaction Cutout (2027 Multi-Face Lift) */}
+                <div className="pt-2 border-t border-[var(--border)]/60 flex items-center gap-2 flex-wrap">
+                  <span className="text-[10.5px] text-[var(--ink-muted)] shrink-0">2nd Face / CEO:</span>
+                  <select
+                    value={comp.headshot.second_face_id || ''}
+                    onChange={(e) => setComp((prev) => ({ ...prev, headshot: { ...prev.headshot, second_face_id: e.target.value } }))}
+                    className="flex-1 min-w-[140px] h-7 rounded-[6px] border border-[var(--border)] bg-[var(--bg)] px-2 text-[11px] text-[var(--ink)]"
+                  >
+                    <option value="">None (Single Face)</option>
+                    {headshots.map((hs) => (
+                      <option key={`sf_${hs.id}`} value={hs.id}>
+                        {hs.label || hs.emotion || 'Cutout'}
+                      </option>
+                    ))}
+                  </select>
+                  {comp.headshot.second_face_id && (
+                    <button
+                      type="button"
+                      onClick={() => setComp((prev) => ({ ...prev, accessories: { ...prev.accessories, vs_badge: !prev.accessories.vs_badge } }))}
+                      className={cn(
+                        'px-2 h-7 rounded-[6px] border text-[10.5px] font-semibold cursor-pointer',
+                        comp.accessories.vs_badge
+                          ? 'border-amber-400 bg-amber-500/20 text-amber-300'
+                          : 'border-[var(--border)] bg-[var(--bg)] text-[var(--ink-muted)] hover:text-[var(--ink)]'
+                      )}
+                    >
+                      {comp.accessories.vs_badge ? '✓ VS Badge' : '+ VS Badge'}
+                    </button>
+                  )}
                 </div>
               </div>
 
@@ -1647,7 +1735,67 @@ export function ThumbnailStudioView({
                       </button>
                     ))}
                   </div>
+                  <div className="flex items-center gap-1 flex-wrap">
+                    <span className="text-[10px] uppercase tracking-wide text-[var(--ink-muted)] w-[46px] shrink-0">Position</span>
+                    {[
+                      { id: 'bottom_left', label: 'Bottom (Classic)' },
+                      { id: 'top_left', label: 'Top (TV-Safe)' },
+                    ].map((tp) => (
+                      <button
+                        key={tp.id}
+                        type="button"
+                        onClick={() => setTextPlacementMode(tp.id)}
+                        title={tp.id === 'top_left' ? '2027 TV Browse layout: places headline at top above TV scroll fold and proof below' : 'Classic bottom-left Option D headline with proof upper-left'}
+                        className={cn(
+                          'px-2 py-0.5 rounded-[6px] border text-[10.5px] font-medium whitespace-nowrap transition-all',
+                          (comp.text.placement || 'bottom_left') === tp.id
+                            ? 'border-emerald-400 bg-emerald-500/15 text-emerald-300'
+                            : 'border-[var(--border)] bg-[var(--bg)] text-[var(--ink-muted)] hover:text-[var(--ink)]'
+                        )}
+                      >
+                        {tp.label}
+                      </button>
+                    ))}
+                  </div>
                 </div>
+                {/* Real-Time Title <-> Thumbnail 2027 Packaging Guardrail Strip */}
+                {livePackagingAudit.wordCount > 0 && (
+                  <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                    {livePackagingAudit.hasTitle && (
+                      livePackagingAudit.repeatedWords.length > 0 ? (
+                        <span
+                          title="2027 Study: Thumbnails with ZERO repeated title words earn +25% median views"
+                          className="text-[10px] font-mono-ui px-1.5 py-0.5 rounded border border-amber-500/45 bg-amber-500/12 text-amber-300"
+                        >
+                          ⚠ Repeats Title: {livePackagingAudit.repeatedWords.slice(0, 3).join(', ')}
+                        </span>
+                      ) : (
+                        <span
+                          title="Title and thumbnail split the job cleanly (+25% median views in 2027 study)"
+                          className="text-[10px] font-mono-ui px-1.5 py-0.5 rounded border border-emerald-500/35 bg-emerald-500/10 text-emerald-300"
+                        >
+                          ✓ Zero Title Overlap (+25%)
+                        </span>
+                      )
+                    )}
+                    {livePackagingAudit.wordCount <= 2 && !livePackagingAudit.hasQuestion && (
+                      <span
+                        title="2027 Study: 1–2 word declarative text beats multi-word phrases by +42%"
+                        className="text-[10px] font-mono-ui px-1.5 py-0.5 rounded border border-emerald-500/35 bg-emerald-500/10 text-emerald-300"
+                      >
+                        ✓ {livePackagingAudit.wordCount}-Word Punch (+42%)
+                      </span>
+                    )}
+                    {livePackagingAudit.hasQuestion && (
+                      <span
+                        title="2027 Study: Questions on thumbnails underperform declarative verdicts (advisory only)"
+                        className="text-[10px] font-mono-ui px-1.5 py-0.5 rounded border border-amber-500/45 bg-amber-500/12 text-amber-300"
+                      >
+                        ⚠ Thumb Question (?) — declarative verdict usually wins
+                      </span>
+                    )}
+                  </div>
+                )}
                 {(comp.text.highlight_color || 'red') !== 'none' && headlineWords.length > 0 && (
                   <div className="flex items-center gap-1.5 flex-wrap pt-0.5">
                     <span className="text-[10.5px] text-[var(--ink-muted)]">Highlight word:</span>
@@ -1717,6 +1865,52 @@ export function ThumbnailStudioView({
                     </button>
                   ))}
                 </div>
+                {normalizeFocalType(comp.focal_point.type) === 'blurred_ticker' && (
+                  <div className="rounded-[8px] border border-[var(--border)] bg-[var(--bg)] p-2.5 space-y-2">
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      <span className="text-[10px] uppercase tracking-wide text-[var(--ink-muted)] shrink-0">Stamp</span>
+                      {['REDACTED', 'MY #1 BUY', 'HIDDEN PICK', '?'].map((preset) => (
+                        <button
+                          key={preset}
+                          type="button"
+                          onClick={() => setComp((prev) => ({ ...prev, focal_point: { ...prev.focal_point, blur_label: preset } }))}
+                          className={cn(
+                            'px-2 py-0.5 rounded-[5px] border text-[10.5px] font-semibold',
+                            (comp.focal_point.blur_label || 'REDACTED') === preset
+                              ? 'border-rose-400 bg-rose-500/15 text-rose-300'
+                              : 'border-[var(--border)] text-[var(--ink-muted)] hover:text-[var(--ink)]'
+                          )}
+                        >
+                          {preset}
+                        </button>
+                      ))}
+                      <Input
+                        value={comp.focal_point.blur_label ?? 'REDACTED'}
+                        onChange={(e) => setComp((prev) => ({ ...prev, focal_point: { ...prev.focal_point, blur_label: e.target.value.toUpperCase() } }))}
+                        placeholder="REDACTED"
+                        className="h-6 w-[110px] text-[10.5px] font-bold uppercase"
+                      />
+                    </div>
+                    <div className="flex items-center gap-1 flex-wrap">
+                      <span className="text-[10px] uppercase tracking-wide text-[var(--ink-muted)] shrink-0">Accent</span>
+                      {['red', 'green', 'yellow', 'white'].map((col) => (
+                        <button
+                          key={col}
+                          type="button"
+                          onClick={() => setComp((prev) => ({ ...prev, focal_point: { ...prev.focal_point, blur_color: col } }))}
+                          className={cn(
+                            'px-2 py-0.5 rounded-[5px] border text-[10.5px] capitalize',
+                            (comp.focal_point.blur_color || 'red') === col
+                              ? 'border-emerald-400 bg-emerald-500/15 text-emerald-300 font-semibold'
+                              : 'border-[var(--border)] text-[var(--ink-muted)] hover:text-[var(--ink)]'
+                          )}
+                        >
+                          {col}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
                 {(normalizeFocalType(comp.focal_point.type) === 'chart_cliff' || normalizeFocalType(comp.focal_point.type) === 'chart_dip') && (
                   <div className="rounded-[8px] border border-[var(--border)] bg-[var(--bg)] p-2.5 space-y-2">
                     <div className="flex items-center gap-1 flex-wrap">
@@ -2183,6 +2377,24 @@ export function ThumbnailStudioView({
                         168px Mobile
                       </button>
                     </div>
+                    {stageView === 'live' && (
+                      <div className="inline-flex rounded-[7px] border border-[var(--border)] bg-[var(--bg)] p-0.5" title="1-click A/B flip between Classic Bottom-Left text and 2027 TV-Safe Top-Left text">
+                        <button
+                          type="button"
+                          onClick={() => setTextPlacementMode('bottom_left')}
+                          className={cn('px-2 py-0.5 rounded-[5px] text-[11px]', (comp.text.placement || 'bottom_left') !== 'top_left' ? 'bg-[var(--surface)] text-[var(--ink)] font-medium' : 'text-[var(--ink-muted)]')}
+                        >
+                          Text Bottom
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setTextPlacementMode('top_left')}
+                          className={cn('px-2 py-0.5 rounded-[5px] text-[11px]', comp.text.placement === 'top_left' ? 'bg-emerald-500/20 text-emerald-300 font-medium' : 'text-[var(--ink-muted)]')}
+                        >
+                          Text Top (TV)
+                        </button>
+                      </div>
+                    )}
                     <input ref={importGenInputRef} type="file" accept="image/*" className="hidden" onChange={handleImportExternalGen} />
                     <Button variant="ghost" size="xs" disabled={importingExternal} onClick={() => importGenInputRef.current?.click()}>
                       <Upload className="h-3 w-3" /> Import PNG
@@ -2222,13 +2434,14 @@ export function ThumbnailStudioView({
                     comp={comp}
                     palette={palettes.find((p) => p.id === comp.background.palette_id) || palettes[0]}
                     headshotAsset={headshots.find((h) => h.id === comp.headshot.headshot_id) || headshots[0]}
+                    secondFaceAsset={comp.headshot.second_face_id ? headshots.find((h) => h.id === comp.headshot.second_face_id) || null : null}
                     ticker={activeTicker}
                     wordmarkBannerUri={wordmarkBannerUri}
                     studioPacks={studioPacks}
                     rects={layoutRects}
                     onRectsChange={setLayoutRects}
                     previewMode={previewMode}
-                    onResetLayout={() => setLayoutRects(defaultRectsForFacePos(comp.headshot.position || 'right'))}
+                    onResetLayout={() => setLayoutRects(defaultRectsForFacePos(comp.headshot.position || 'right', comp.text.placement || 'bottom_left'))}
                   />
                 ) : dualPair.length >= 2 ? (
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">

@@ -471,9 +471,12 @@ COMPONENT_OPTIONS: Dict[str, Any] = {
         {"id": "chart_dip", "label": "Dip / Level Chart", "desc": "Borderless glowing stock price line on faint 6% grid showing a clean dip or entry level"},
         {"id": "ceo_or_photo", "label": "Photo / CEO", "desc": "Real uploaded screenshot, CEO portrait, or public-figure focal cutout graded cleanly into the scene"},
         {"id": "topic_visual", "label": "Topic / Stat", "desc": "One uncluttered story-specific stat or topic visual (NEVER a random unrelated stock chart)"},
+        {"id": "blurred_ticker", "label": "Curiosity Blur", "desc": "Redacted gaussian-blurred ticker/buy-order card with crisp '?' or REDACTED stamp — ideal for Tier-3 Wrappers & Cold Tickers (2027 blur lift)"},
     ],
     "puzzle_roles": [
         {"id": "complete_story", "label": "Complete the Story", "desc": "Title holds emotion/premise -> Thumbnail reveals the specific catalyst or subject"},
+        {"id": "one_word_verdict", "label": "1-Word Power Verdict", "desc": "Single ultra-bold declarative word (TRAPPED, DILUTED, EXPOSED, FAKE — +42% median lift over multi-word phrases)"},
+        {"id": "curiosity_blur_loop", "label": "Curiosity Blur Loop", "desc": "Withhold the ticker or key buy/sell number behind a redacted blur card so clicking closes the loop"},
         {"id": "binary_question", "label": "Binary Gut Question", "desc": "Title names event -> Thumbnail asks the 2-word investor verdict (PRICED IN?, FLOOR OR TRAP?, 2027 FIXED?)"},
         {"id": "concrete_stakes", "label": "Concrete Stakes / Proof", "desc": "Title announces shift -> Thumbnail puts the visceral number, doc, or chart cliff on screen"},
         {"id": "double_down", "label": "Double Down on Play", "desc": "Title states conviction/urgency -> Thumbnail amplifies the action/deadline without spoiling the open loop"},
@@ -2193,6 +2196,7 @@ def _normalize_concepts(
             "why_click": (c.get("why_click") or "").strip(),
             "word_count": word_cnt,
             "title_overlap_words": overlap,
+            "has_question": ("?" in full_ov),
             "components": components,
         })
     # Pin the LLM's #1 Recommended Pick at index 0 cleanly
