@@ -1,0 +1,16 @@
+{
+  "name": "clipcutter-wa-bridge",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Localhost-only WhatsApp Web (Baileys) bridge for ClipCutter Mod Alerts",
+  "scripts": {
+    "start": "node bridge.mjs"
+  },
+  "dependencies": {
+    "@hapi/boom": "^10.0.1",
+    "@whiskeysockets/baileys": "^6.7.16",
+    "pino": "^9.6.0",
+    "qrcode": "^1.5.4"
+  }
+}

@@ -41,7 +41,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
-from cc_config import APP_DIR, load_config, save_config
+from cc_config import APP_DIR, load_config, save_config, config_transaction
 from cc_db import row_to_dict, rows_to_list, with_db
 from cc_log import log
 import cc_cutout as cutout
@@ -796,6 +796,7 @@ def get_style_dna() -> Dict[str, Any]:
     return dict(cfg.get("thumbnail_style_dna") or {})
 
 
+@config_transaction
 def save_style_dna(dna: Dict[str, Any]) -> Dict[str, Any]:
     cfg = load_config()
     cur = dict(cfg.get("thumbnail_style_dna") or {})

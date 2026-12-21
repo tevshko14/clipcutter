@@ -1,4 +1,11 @@
 // One ordered writer per Short. A save failure retains the fields for the next flush.
+// `spec` is sent as a patch, so two queued edits to different spec keys must both survive.
+function mergeFields(older, newer) {
+  const merged = { ...older, ...newer }
+  if (older?.spec && newer?.spec) merged.spec = { ...older.spec, ...newer.spec }
+  return merged
+}
+
 export function createShortSaves(write, onError) {
   const jobs = new Map()
   function flush(id) {
@@ -13,7 +20,7 @@ export function createShortSaves(write, onError) {
         try {
           await write(id, batch)
         } catch (err) {
-          job.fields = { ...batch, ...job.fields }
+          job.fields = mergeFields(batch, job.fields)
           onError(err)
           return false
         }
@@ -28,7 +35,7 @@ export function createShortSaves(write, onError) {
   function save(id, fields, delay = 0) {
     const job = jobs.get(id) || {}
     jobs.set(id, job)
-    job.fields = { ...job.fields, ...fields }
+    job.fields = mergeFields(job.fields, fields)
     clearTimeout(job.timer)
     if (!delay) return flush(id)
     job.timer = setTimeout(() => flush(id), delay)

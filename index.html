@@ -1642,6 +1642,39 @@
     color: var(--accent-text);
     flex-shrink: 0;
   }
+  .show-series-pill {
+    font-family: var(--mono);
+    font-size: 9px;
+    font-weight: 700;
+    letter-spacing: 0.7px;
+    text-transform: uppercase;
+    padding: 2px 7px;
+    border-radius: 999px;
+    flex-shrink: 0;
+    border: 1px solid var(--border);
+    background: rgba(255, 255, 255, 0.04);
+    color: var(--text-dim);
+  }
+  .show-series-pill.ph {
+    color: #f3cc7e;
+    background: rgba(243, 204, 126, 0.12);
+    border-color: rgba(243, 204, 126, 0.35);
+  }
+  .show-series-pill.b4tb {
+    color: #7dd3fc;
+    background: rgba(56, 189, 248, 0.12);
+    border-color: rgba(56, 189, 248, 0.35);
+  }
+  .show-series-pill.bw {
+    color: #c4b5fd;
+    background: rgba(167, 139, 250, 0.12);
+    border-color: rgba(167, 139, 250, 0.35);
+  }
+  .show-series-pill.ff {
+    color: #6ee7b7;
+    background: rgba(16, 185, 129, 0.12);
+    border-color: rgba(16, 185, 129, 0.35);
+  }
   .show-row-date { font-family: var(--mono); font-size: 11px; color: #7c7c88; }
   .show-row-side { display: flex; align-items: center; gap: 14px; margin-left: auto; }
   .show-stats { display: flex; gap: 12px; flex-shrink: 0; }
@@ -1706,6 +1739,276 @@
     display: grid;
     grid-template-columns: 1fr 1fr;
     gap: 16px;
+  }
+
+  /* Elgato Prompter Chat Dock (Live Show tab) */
+  .prompter-card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 14px 16px;
+    margin-top: 18px;
+  }
+  .prompter-card.is-open {
+    border-color: rgba(16, 185, 129, 0.42);
+  }
+  .prompter-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    flex-wrap: wrap;
+  }
+  .prompter-title-wrap {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    min-width: 0;
+  }
+  .prompter-title {
+    font-size: 14px;
+    font-weight: 700;
+    letter-spacing: -0.2px;
+  }
+  .prompter-badge {
+    font-family: var(--mono);
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: 0.7px;
+    padding: 3px 8px;
+    border-radius: 999px;
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    color: var(--text-dim);
+    white-space: nowrap;
+  }
+  .prompter-badge.is-open {
+    color: #34d399;
+    background: rgba(16, 185, 129, 0.12);
+    border-color: rgba(16, 185, 129, 0.35);
+  }
+  .prompter-head-actions {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+  }
+  .prompter-body {
+    margin-top: 12px;
+    padding-top: 12px;
+    border-top: 1px solid var(--border);
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .prompter-url-row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+  }
+  .prompter-url-row input {
+    flex: 1 1 260px;
+    min-width: 180px;
+    font-family: var(--mono);
+    font-size: 12px;
+    padding: 8px 11px;
+  }
+  .prompter-quick-row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+  }
+  .prompter-controls {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+    padding-top: 4px;
+  }
+  .prompter-select {
+    font-family: var(--mono);
+    font-size: 11px;
+    padding: 5px 24px 5px 9px;
+    border-radius: 7px;
+    background: var(--input-bg);
+    border: 1px solid var(--border);
+    color: var(--text);
+    max-width: 220px;
+  }
+  .prompter-pill {
+    font-family: var(--mono);
+    font-size: 11px;
+    font-weight: 600;
+    padding: 5px 10px;
+    border-radius: 7px;
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    color: var(--text-dim);
+    cursor: pointer;
+    white-space: nowrap;
+    transition: all 0.12s;
+  }
+  .prompter-pill:hover {
+    color: var(--text);
+    border-color: var(--border-hover);
+  }
+  .prompter-pill.active {
+    background: rgba(243, 204, 126, 0.14);
+    border-color: rgba(243, 204, 126, 0.55);
+    color: #f3cc7e;
+  }
+  .prompter-stepper {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 2px 6px;
+    border-radius: 7px;
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    font-family: var(--mono);
+    font-size: 11px;
+    color: var(--text-dim);
+  }
+  .prompter-stepper button {
+    background: transparent;
+    border: none;
+    color: var(--text);
+    font-family: var(--mono);
+    font-size: 13px;
+    font-weight: 700;
+    cursor: pointer;
+    padding: 2px 5px;
+    line-height: 1;
+    border-radius: 4px;
+  }
+  .prompter-stepper button:hover {
+    background: rgba(255, 255, 255, 0.08);
+  }
+  .prompter-hint {
+    font-size: 11.5px;
+    color: var(--text-dimmer);
+    line-height: 1.45;
+  }
+
+  /* WhatsApp Mod Alerts Dock (Live Show tab) */
+  .wa-qr-box {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    flex-wrap: wrap;
+    padding: 12px;
+    border-radius: 10px;
+    background: var(--surface-2);
+    border: 1px solid rgba(243, 204, 126, 0.35);
+  }
+  .wa-qr-img {
+    width: 176px;
+    height: 176px;
+    border-radius: 8px;
+    background: #fff;
+    padding: 6px;
+    flex-shrink: 0;
+  }
+  .wa-qr-steps {
+    flex: 1 1 240px;
+    font-size: 12.5px;
+    color: var(--text-dim);
+    line-height: 1.6;
+  }
+  .wa-qr-steps strong { color: var(--text); }
+  .wa-stream-list {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .wa-stream-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 8px 10px;
+    border-radius: 8px;
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    font-size: 12px;
+  }
+  .wa-stream-meta {
+    min-width: 0;
+    flex: 1 1 auto;
+  }
+  .wa-stream-title {
+    font-weight: 600;
+    color: var(--text);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .wa-stream-sub {
+    font-family: var(--mono);
+    font-size: 10.5px;
+    color: var(--text-dimmer);
+    margin-top: 2px;
+  }
+  .wa-err {
+    font-size: 11.5px;
+    color: #f87171;
+    background: rgba(239, 68, 68, 0.08);
+    border: 1px solid rgba(239, 68, 68, 0.25);
+    border-radius: 7px;
+    padding: 6px 10px;
+  }
+  .wa-tpl-area {
+    width: 100%;
+    min-height: 78px;
+    font-family: var(--mono);
+    font-size: 11.5px;
+    padding: 8px 10px;
+    border-radius: 7px;
+    background: var(--input-bg);
+    border: 1px solid var(--border);
+    color: var(--text);
+    resize: vertical;
+  }
+
+  /* Auto-Live Show Strip (top of Live Show tab) */
+  .autolive-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    flex-wrap: wrap;
+    padding: 10px 14px;
+    margin-bottom: 16px;
+    border-radius: 10px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+  }
+  .autolive-bar.is-on {
+    border-color: rgba(16, 185, 129, 0.35);
+  }
+  .autolive-left {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+    min-width: 0;
+  }
+  .autolive-next {
+    font-size: 12px;
+    color: var(--text-dim);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    max-width: 380px;
+  }
+  .autolive-next strong { color: var(--text); }
+  .autolive-pills {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    flex-wrap: wrap;
   }
   @media (max-width: 620px) {
     .live-capture-grid { grid-template-columns: 1fr; }
@@ -4004,9 +4307,12 @@
 
   <!-- ══ LIVE SHOW VIEW ══ -->
   <div class="view active" id="view-live">
+    <div id="autoLiveBar"></div>
     <div id="liveContent">
       <div class="empty"><div class="empty-title">Loading…</div></div>
     </div>
+    <div id="prompterChatBar"></div>
+    <div id="whatsappAlertBar"></div>
   </div>
 
   <!-- ══ CLIPS VIEW ══ -->
@@ -4447,7 +4753,14 @@ let pollTimer = null;
 function esc(s) {
   const d = document.createElement('div');
   d.textContent = s;
-  return d.innerHTML;
+  // innerHTML leaves quotes alone, but most callers sit inside an attribute.
+  return d.innerHTML.replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+}
+
+// For a value inside a quoted JS string in an inline handler: onclick="f('${escJs(x)}')".
+// The browser decodes HTML entities before running the handler, so JS-escape first.
+function escJs(s) {
+  return esc(String(s ?? '').replace(/\\/g, '\\\\').replace(/'/g, "\\'").replace(/\r?\n/g, '\\n'));
 }
 
 function toast(msg, duration) {
@@ -4564,12 +4877,38 @@ async function loadSession(sessionId) {
   }
 }
 
+let autoShortsSessionId = null;     // session currently running -> auto-send to Shorts Studio when finished
+let autoShortsEnabled = (() => {
+  try { return localStorage.getItem('cc_live_auto_shorts') !== '0'; } catch (e) { return true; }
+})();
+const autoSentClipIds = new Set();
+
+function toggleLiveAutoShorts() {
+  autoShortsEnabled = !autoShortsEnabled;
+  try { localStorage.setItem('cc_live_auto_shorts', autoShortsEnabled ? '1' : '0'); } catch (e) {}
+  if (currentSessionId) loadSession(currentSessionId);
+}
+
 async function renderSession(session) {
   renderClips(session);
   maybeFinishMerge(session);
-  const active = (session.clips || []).some(c => ACTIVE_STATUSES.includes(c.status));
-  if (active) startPolling(session.id);
-  else stopPolling();
+  const clips = session.clips || [];
+  const active = clips.some(c => ACTIVE_STATUSES.includes(c.status));
+  if (active) {
+    startPolling(session.id);
+    return;
+  }
+  stopPolling();
+
+  // Auto-send finished Live Show clip(s) to Shorts Studio and navigate there
+  if (autoShortsEnabled && autoShortsSessionId === session.id) {
+    const newlyExported = clips.filter(c => c.status === 'exported' && !autoSentClipIds.has(c.id));
+    autoShortsSessionId = null;
+    if (newlyExported.length > 0) {
+      newlyExported.forEach(c => autoSentClipIds.add(c.id));
+      sendClipsToShortsStudio(newlyExported.map(c => ({ clipId: c.id, note: c.note || '' })));
+    }
+  }
 }
 
 // Human labels for the automatic pipeline: extract/download -> CFR export -> done
@@ -4595,7 +4934,8 @@ function renderClips(session) {
   let html = `<div class="clips-head">
     ${currentSessionShowId ? `<button class="btn-ghost btn-sm" onclick="backToShow()" style="flex:0 0 auto;">&larr; Show</button>` : ''}
     <span class="clips-head-title">${esc(session.video_title || 'Session')}</span>
-    <div style="display:flex;gap:8px;margin-left:auto;flex-shrink:0;">
+    <div style="display:flex;gap:8px;margin-left:auto;flex-shrink:0;flex-wrap:wrap;">
+      <button class="prompter-pill${autoShortsEnabled ? ' active' : ''}" onclick="toggleLiveAutoShorts()" title="Automatically send finished clips to Shorts Studio and jump there">&#10024; Auto &rarr; Shorts: ${autoShortsEnabled ? 'ON' : 'OFF'}</button>
       ${errorCount ? `<button class="btn-ghost btn-sm retry-all-btn" onclick="retryAllFailed('${session.id}')" style="flex:0 0 auto;" title="Retry every failed clip">&#8635; Retry ${errorCount} failed</button>` : ''}
       ${hasDupes ? `<button class="btn-ghost btn-sm" onclick="openMergeClipsModal()" style="flex:0 0 auto;" title="Collapse near-duplicate clips">&#8646; Merge nearby</button>` : ''}
       <button class="btn-ghost btn-sm" onclick="purgeSession('${session.id}')" style="flex:0 0 auto;" title="Trash clips not filed in the posted/ subfolder">&#128465; Purge</button>
@@ -4779,7 +5119,12 @@ function showUndoToast(label, onUndo) {
 async function retryClip(clipId) {
   await api('POST', `/api/clips/${clipId}/retry`);
   toast('Retrying clip');
-  if (currentSessionId) { startPolling(currentSessionId); loadSession(currentSessionId); }
+  if (currentSessionId) {
+    autoSentClipIds.delete(clipId);
+    autoShortsSessionId = currentSessionId;
+    startPolling(currentSessionId);
+    loadSession(currentSessionId);
+  }
 }
 
 // Retry every failed clip in the session in one shot — they tend to fail as a
@@ -4788,6 +5133,7 @@ async function retryAllFailed(sessionId) {
   const d = await api('POST', `/api/sessions/${sessionId}/retry-failed`);
   if (d.error) { toast(d.error); return; }
   toast(d.retried ? `Retrying ${d.retried} clip${d.retried === 1 ? '' : 's'}` : 'Nothing to retry');
+  if (d.retried) autoShortsSessionId = sessionId;
   startPolling(sessionId);
   loadSession(sessionId);
 }
@@ -4817,6 +5163,8 @@ async function confirmRepull() {
   const d = await api('POST', `/api/clips/${id}/repull`, {start_seconds: start, end_seconds: end});
   if (d.error) { toast(d.error); return; }
   toast('Re-pulling clip…');
+  autoSentClipIds.delete(id);
+  autoShortsSessionId = sid;
   startPolling(sid);
   loadSession(sid);
 }
@@ -4827,6 +5175,15 @@ function sendClipToShortsStudio(clipId, note) {
     window.parent.postMessage({ source: 'cc-legacy', action: 'sendClipToShorts', clipId, note: note || '' }, window.location.origin);
   } else {
     toast('Open ClipCutter shell to launch Shorts Studio for this clip');
+  }
+}
+
+function sendClipsToShortsStudio(clips) {
+  if (!Array.isArray(clips) || clips.length === 0) return;
+  if (window.parent && window.parent !== window) {
+    window.parent.postMessage({ source: 'cc-legacy', action: 'sendClipsToShorts', clips }, window.location.origin);
+  } else {
+    toast('Open ClipCutter shell to launch Shorts Studio');
   }
 }
 
@@ -5251,6 +5608,10 @@ function stopLiveTimer() {
 }
 
 async function loadLiveTab() {
+  loadAutoLiveState();
+  startAutoLiveUiSync();
+  loadPrompterState();
+  loadWaState();
   try {
     const d = await api('GET', '/api/shows');
     const shows = d.shows || [];
@@ -5264,6 +5625,628 @@ async function loadLiveTab() {
   } catch(e) {
     $('liveContent').innerHTML = '<div class="empty"><div class="empty-title">Failed to load shows</div></div>';
   }
+}
+
+// ── Elgato Prompter Chat (Live Show Dock) ──
+let prompterState = null;
+let prompterCollapsed = false;
+
+async function loadPrompterState() {
+  try {
+    const d = await api('GET', '/api/prompter-chat/status');
+    if (d && d.settings) {
+      prompterState = d;
+      renderPrompterBar();
+    }
+  } catch (e) {}
+}
+
+function renderPrompterBar() {
+  const host = $('prompterChatBar');
+  if (!host) return;
+  const st = prompterState || {
+    open: false,
+    current_url: '',
+    target_display: null,
+    displays: [],
+    settings: {
+      url: '', display_name: '', mirror_h: false, flip_v: false,
+      zoom: 135, margin_x: 5, pure_black: true, clean_mode: true,
+      auto_scroll: true, show_timer: true, on_top: true
+    }
+  };
+  const cfg = st.settings || {};
+  const displays = st.displays || [];
+  const target = st.target_display;
+  const targetLabel = target ? `${target.name} (${target.width}×${target.height})` : 'Auto display';
+  const showYt = (currentShow && (currentShow.youtube_url || '').trim()) || '';
+
+  // Preserve typed URL if user is actively editing the input
+  const existingInput = $('prompterUrlInput');
+  const urlVal = (existingInput && document.activeElement === existingInput)
+    ? existingInput.value
+    : (cfg.url || '');
+
+  const displayOpts = [
+    `<option value=""${!cfg.display_name ? ' selected' : ''}>Auto (${esc(targetLabel)})</option>`
+  ].concat(displays.map(d => {
+    const tag = d.is_prompter ? ' ★ Prompter' : (d.is_primary ? ' · Main' : '');
+    const sel = cfg.display_name && cfg.display_name.toLowerCase() === (d.name || '').toLowerCase() ? ' selected' : '';
+    return `<option value="${esc(d.name)}"${sel}>${esc(d.name)} (${d.width}×${d.height}${tag})</option>`;
+  })).join('');
+
+  host.innerHTML = `
+    <div class="prompter-card${st.open ? ' is-open' : ''}">
+      <div class="prompter-head">
+        <div class="prompter-title-wrap">
+          <span class="prompter-title">Elgato Prompter Chat</span>
+          <span class="prompter-badge${st.open ? ' is-open' : ''}">${st.open ? '● OPEN · ' + esc(target ? target.name : 'PROMPTER') : 'STANDBY · ' + esc(target ? target.name : 'NO DISPLAY')}</span>
+        </div>
+        <div class="prompter-head-actions">
+          ${st.open
+            ? `<button class="btn-ghost btn-sm" onclick="prompterSnap()" title="Snap full-screen onto selected Elgato Prompter display">Re-snap</button>
+               <button class="btn-ghost btn-sm" onclick="prompterReload()" title="Reload chat page">Reload</button>
+               <button class="btn-ghost btn-sm" onclick="prompterClose()" style="color:var(--red);">Close</button>`
+            : `<button class="btn-primary btn-sm" onclick="prompterOpen()" style="flex:0 0 auto;padding:7px 14px;">Open on Prompter</button>`
+          }
+          <button class="btn-ghost btn-sm" onclick="prompterCollapsed=!prompterCollapsed; renderPrompterBar();" style="padding:5px 9px;" title="Collapse or expand">${prompterCollapsed ? '&#9662;' : '&#9652;'}</button>
+        </div>
+      </div>
+      ${prompterCollapsed ? '' : `
+      <div class="prompter-body">
+        <div class="prompter-url-row">
+          <input type="text" id="prompterUrlInput" value="${esc(urlVal)}"
+            placeholder="Paste StreamYard Pop-Out Chat link (Comments → Pop-out → Copy link) or YouTube URL…"
+            onkeydown="if(event.key==='Enter')prompterOpen()">
+          <button class="btn-primary btn-sm" onclick="prompterPasteAndGo()" style="flex:0 0 auto;padding:8px 13px;" title="Read StreamYard Pop-Out Chat URL from clipboard and open on Elgato Prompter">Paste &amp; Go</button>
+          <button class="btn-ghost btn-sm" onclick="prompterOpen()" style="flex:0 0 auto;padding:8px 12px;">Load</button>
+        </div>
+        <div class="prompter-quick-row">
+          ${showYt
+            ? `<button class="btn-ghost btn-sm" onclick="prompterLoadYouTube()" style="font-size:11px;padding:5px 10px;color:#7dd3fc;border-color:rgba(125,211,252,0.35);">Use Show's YouTube Chat</button>`
+            : ''
+          }
+          <button class="btn-ghost btn-sm" onclick="prompterLoadStreamYard()" style="font-size:11px;padding:5px 10px;" title="Open StreamYard inside the Prompter window (sign in once — session stays saved)">Open StreamYard</button>
+          <button class="btn-ghost btn-sm" onclick="prompterLoadTest()" style="font-size:11px;padding:5px 10px;" title="Show calibration sample chat to check Mirror H / Flip V / Font size">Test Preview</button>
+          <span class="prompter-hint" style="margin-left:4px;">In StreamYard Studio: <strong>Comments &rarr; Pop-out &rarr; Copy link</strong>, then click <strong>Paste &amp; Go</strong>.</span>
+        </div>
+        <div class="prompter-controls">
+          <select id="prompterDisplaySelect" class="prompter-select" onchange="prompterSetDisplay(this.value)" title="Target monitor for Prompter Chat">
+            ${displayOpts}
+          </select>
+          <button class="prompter-pill" onclick="loadPrompterState()" title="Refresh connected displays">&#8635;</button>
+          <button class="prompter-pill${cfg.mirror_h ? ' active' : ''}" onclick="prompterToggle('mirror_h')" title="Flip text horizontally (left-to-right) for beamsplitter glass">Mirror H</button>
+          <button class="prompter-pill${cfg.flip_v ? ' active' : ''}" onclick="prompterToggle('flip_v')" title="Flip text vertically (top-to-bottom)">Flip V</button>
+          <span class="prompter-stepper" title="Chat font zoom (%)">
+            <span>Size</span>
+            <button type="button" onclick="prompterStep('zoom', -10)">&minus;</button>
+            <span>${cfg.zoom || 135}%</span>
+            <button type="button" onclick="prompterStep('zoom', 10)">+</button>
+          </span>
+          <span class="prompter-stepper" title="Left/right safe margins to keep eyes near camera lens">
+            <span>Margin</span>
+            <button type="button" onclick="prompterStep('margin_x', -2)">&minus;</button>
+            <span>${cfg.margin_x || 0}%</span>
+            <button type="button" onclick="prompterStep('margin_x', 2)">+</button>
+          </span>
+          <button class="prompter-pill${cfg.pure_black ? ' active' : ''}" onclick="prompterToggle('pure_black')" title="Pure #000 black background & high-contrast white text">Pure Black</button>
+          <button class="prompter-pill${cfg.clean_mode ? ' active' : ''}" onclick="prompterToggle('clean_mode')" title="Hide chat headers & message composer bars">Clean Chat</button>
+          <button class="prompter-pill${cfg.auto_scroll ? ' active' : ''}" onclick="prompterToggle('auto_scroll')" title="Keep newest comments scrolled into view">Auto-Scroll</button>
+          <button class="prompter-pill${cfg.show_timer ? ' active' : ''}" onclick="prompterToggle('show_timer')" title="Show Live Show timer pill on Prompter glass">Timer HUD</button>
+          <button class="prompter-pill${cfg.on_top ? ' active' : ''}" onclick="prompterToggle('on_top')" title="Keep Prompter Chat floating above other windows">On Top</button>
+        </div>
+      </div>`}
+    </div>`;
+}
+
+async function prompterOpen(explicitUrl) {
+  const input = $('prompterUrlInput');
+  const url = (typeof explicitUrl === 'string') ? explicitUrl : (input ? input.value.trim() : '');
+  const d = await api('POST', '/api/prompter-chat/open', { url });
+  if (d && d.error) { toast(d.error); return; }
+  prompterState = d;
+  renderPrompterBar();
+  const disp = d && d.target_display ? d.target_display.name : 'Prompter';
+  toast(`Prompter Chat opened on ${disp}`);
+}
+
+async function prompterPasteAndGo() {
+  const d = await api('POST', '/api/prompter-chat/paste-and-open', {});
+  if (d && d.error) { toast(d.error); return; }
+  prompterState = d;
+  renderPrompterBar();
+  toast('StreamYard chat loaded on Elgato Prompter');
+}
+
+async function prompterLoadYouTube() {
+  const yt = (currentShow && (currentShow.youtube_url || '').trim()) || '';
+  if (!yt) { toast('Add a YouTube URL to this show first'); return; }
+  const d = await api('POST', '/api/prompter-chat/youtube', { youtube_url: yt });
+  if (d && d.error) { toast(d.error); return; }
+  prompterState = d;
+  renderPrompterBar();
+  toast('YouTube Live Chat loaded on Prompter');
+}
+
+function prompterLoadStreamYard() {
+  prompterOpen('https://streamyard.com/dashboard');
+}
+
+function prompterLoadTest() {
+  prompterOpen('');
+}
+
+async function prompterClose() {
+  const d = await api('POST', '/api/prompter-chat/close', {});
+  if (d && d.settings) prompterState = d;
+  renderPrompterBar();
+}
+
+async function prompterReload() {
+  const d = await api('POST', '/api/prompter-chat/reload', {});
+  if (d && d.error) { toast(d.error); return; }
+  if (d && d.settings) prompterState = d;
+  renderPrompterBar();
+  toast('Prompter Chat reloaded');
+}
+
+async function prompterSnap() {
+  const d = await api('POST', '/api/prompter-chat/snap', {});
+  if (d && d.error) { toast(d.error); return; }
+  if (d && d.settings) prompterState = d;
+  renderPrompterBar();
+  toast('Snapped to Prompter display');
+}
+
+async function prompterToggle(key) {
+  const cur = (prompterState && prompterState.settings && prompterState.settings[key]) || false;
+  const d = await api('PUT', '/api/prompter-chat/settings', { [key]: !cur });
+  if (d && d.settings) prompterState = d;
+  renderPrompterBar();
+}
+
+async function prompterStep(key, delta) {
+  const cfg = (prompterState && prompterState.settings) || {};
+  const base = Number(cfg[key] ?? (key === 'zoom' ? 135 : 5));
+  const next = base + delta;
+  const d = await api('PUT', '/api/prompter-chat/settings', { [key]: next });
+  if (d && d.settings) prompterState = d;
+  renderPrompterBar();
+}
+
+async function prompterSetDisplay(displayName) {
+  const d = await api('PUT', '/api/prompter-chat/settings', { display_name: displayName });
+  if (d && d.settings) prompterState = d;
+  renderPrompterBar();
+}
+
+// ── WhatsApp Group Mod Alerts (Live Show Dock) ──
+let waState = null;
+let waCollapsed = false;
+let waPollTimer = null;
+let waPollMode = '';
+let waChecking = false;
+
+function stopWaPoll() {
+  if (waPollTimer) { clearInterval(waPollTimer); waPollTimer = null; waPollMode = ''; }
+}
+
+function ensureWaQrPoll() {
+  const st = waState && waState.state;
+  const hasCreds = Boolean(waState && waState.has_creds);
+  const fast = (st === 'qr' || st === 'connecting' || (st === 'disconnected' && hasCreds));
+  const desiredMode = fast ? 'fast' : (st === 'connected' ? 'slow' : '');
+  if (!desiredMode) { stopWaPoll(); return; }
+  if (waPollMode === desiredMode && waPollTimer) return;
+  stopWaPoll();
+  waPollMode = desiredMode;
+  waPollTimer = setInterval(() => loadWaState(true), fast ? 2200 : 20000);
+}
+
+async function loadWaState(silent) {
+  try {
+    const d = await api('GET', '/api/whatsapp/status');
+    if (d && d.settings) {
+      const prevState = waState && waState.state;
+      waState = d;
+      renderWaBar();
+      ensureWaQrPoll();
+      if (prevState && prevState !== 'connected' && d.state === 'connected') {
+        toast('WhatsApp linked! Pick your Moderator Group below.');
+        waRefreshGroups(true);
+      }
+    }
+  } catch (e) {
+    if (!silent) renderWaBar();
+  }
+}
+
+function renderWaBar() {
+  const host = $('whatsappAlertBar');
+  if (!host) return;
+  const st = waState || {
+    state: 'disconnected',
+    has_creds: false,
+    qr_data_url: '',
+    me: null,
+    groups: [],
+    settings: {
+      enabled: false,
+      channel_url: 'https://www.youtube.com/@Funofinvesting/streams',
+      group_jid: '',
+      group_name: '',
+      poll_interval_min: 5,
+      notify_upcoming: true,
+      notify_live_unscheduled: true,
+      template: ''
+    },
+    upcoming_streams: [],
+    recent_notifications: [],
+    last_check_at: '',
+    last_error: ''
+  };
+  const cfg = st.settings || {};
+  const isConnected = st.state === 'connected';
+  const isQr = st.state === 'qr';
+  const isConnecting = st.state === 'connecting';
+  const groups = st.groups || [];
+  const streams = st.upcoming_streams || [];
+
+  let badgeText = 'NOT LINKED';
+  let badgeClass = '';
+  if (isConnected) {
+    badgeText = cfg.enabled && cfg.group_jid
+      ? `● AUTO-NOTIFY ON · ${cfg.group_name || 'GROUP'}`
+      : '● CONNECTED · PAUSED';
+    badgeClass = ' is-open';
+  } else if (isQr) {
+    badgeText = 'SCAN QR TO LINK';
+  } else if (isConnecting) {
+    badgeText = 'CONNECTING…';
+  } else if (st.has_creds) {
+    badgeText = 'DISCONNECTED · SAVED LOGIN';
+  }
+
+  const groupOpts = [`<option value="">Select Moderator WhatsApp Group…</option>`]
+    .concat(groups.map(g => {
+      const sel = cfg.group_jid === g.jid ? ' selected' : '';
+      return `<option value="${esc(g.jid)}"${sel}>${esc(g.name)} (${g.participants || 0})</option>`;
+    })).join('');
+
+  const streamsHtml = streams.length > 0
+    ? `<div class="wa-stream-list">${streams.map(s => {
+        const badge = s.notified
+          ? `<span class="prompter-badge is-open">&#10003; Sent</span>`
+          : `<button class="btn-primary btn-sm" onclick="waNotifyStream('${escJs(s.video_id)}')" style="flex:0 0 auto;padding:5px 10px;font-size:11px;">Notify Mods</button>`;
+        const statusTag = s.live_status === 'is_live' ? 'LIVE NOW' : 'UPCOMING';
+        const whenTxt = s.scheduled_label ? ` · ${esc(s.scheduled_label)}` : '';
+        return `
+          <div class="wa-stream-row">
+            <div class="wa-stream-meta">
+              <div class="wa-stream-title">${esc(s.title)}</div>
+              <div class="wa-stream-sub">${statusTag}${whenTxt} · ${esc(s.video_id)}</div>
+            </div>
+            ${badge}
+          </div>`;
+      }).join('')}</div>`
+    : `<div class="prompter-hint">${st.last_check_at ? 'No upcoming or live streams detected on /streams right now.' : 'Click <strong>Check Streams</strong> to scan your YouTube /streams tab for scheduled broadcasts.'}</div>`;
+
+  const meLabel = st.me && st.me.id ? `Linked: +${esc(st.me.id)}${st.me.name ? ' (' + esc(st.me.name) + ')' : ''}` : '';
+
+  host.innerHTML = `
+    <div class="prompter-card${isConnected && cfg.enabled ? ' is-open' : ''}">
+      <div class="prompter-head">
+        <div class="prompter-title-wrap">
+          <span class="prompter-title">WhatsApp Mod Alerts</span>
+          <span class="prompter-badge${badgeClass}">${esc(badgeText)}</span>
+        </div>
+        <div class="prompter-head-actions">
+          ${isConnected
+            ? `<button class="btn-ghost btn-sm" onclick="waCheckNow(false)" ${waChecking ? 'disabled' : ''}>${waChecking ? 'Checking…' : 'Check Streams'}</button>
+               <button class="btn-ghost btn-sm" onclick="waSendTest()" title="Send a test alert to the selected Moderator Group">Send Test</button>`
+            : `<button class="btn-primary btn-sm" onclick="waConnect()" style="flex:0 0 auto;padding:7px 14px;">${isConnecting ? 'Starting…' : (st.has_creds ? 'Reconnect' : 'Link WhatsApp (QR)')}</button>`
+          }
+          <button class="btn-ghost btn-sm" onclick="waCollapsed=!waCollapsed; renderWaBar();" style="padding:5px 9px;" title="Collapse or expand">${waCollapsed ? '&#9662;' : '&#9652;'}</button>
+        </div>
+      </div>
+      ${waCollapsed ? '' : `
+      <div class="prompter-body">
+        ${st.last_error ? `<div class="wa-err">${esc(st.last_error)}</div>` : ''}
+        ${isQr && st.qr_data_url ? `
+          <div class="wa-qr-box">
+            <img class="wa-qr-img" src="${st.qr_data_url}" alt="WhatsApp QR Code">
+            <div class="wa-qr-steps">
+              <strong>Link your 2nd SIM number (recommended):</strong><br>
+              1. Install free <strong>WhatsApp Business</strong> on your phone and register your 2nd SIM.<br>
+              2. Add that number to your <strong>Moderator WhatsApp Group</strong>.<br>
+              3. Open WhatsApp Business &rarr; <strong>Linked Devices &rarr; Link a Device</strong> &rarr; scan this QR.<br>
+              <span style="color:var(--text-dimmer);">QR refreshes automatically until scanned.</span>
+            </div>
+          </div>` : ''}
+        ${!isConnected && !isQr ? `
+          <div class="prompter-hint">
+            Automatically detects every newly scheduled livestream on <strong>@Funofinvesting/streams</strong> and posts the title, scheduled time &amp; link to your Moderator WhatsApp Group while your Mac is awake. Click <strong>Link WhatsApp (QR)</strong> to pair your 2nd SIM via WhatsApp Business.
+          </div>` : ''}
+        <div class="prompter-controls">
+          <select id="waGroupSelect" class="prompter-select" onchange="waSelectGroup(this.value)" title="Target Moderator WhatsApp Group" style="max-width:260px;">
+            ${groupOpts}
+          </select>
+          <button class="prompter-pill" onclick="waRefreshGroups(false)" title="Refresh WhatsApp Groups">&#8635;</button>
+          <button class="prompter-pill${cfg.enabled ? ' active' : ''}" onclick="waToggle('enabled')" title="Automatically post new scheduled livestreams to the selected group">
+            ${cfg.enabled ? 'Auto-Notify: ON' : 'Auto-Notify: OFF'}
+          </button>
+          <select class="prompter-select" onchange="waSetInterval(this.value)" title="How often to check YouTube /streams" style="max-width:125px;">
+            ${[2, 5, 10, 15, 30].map(m => `<option value="${m}"${Number(cfg.poll_interval_min || 5) === m ? ' selected' : ''}>Every ${m}m</option>`).join('')}
+          </select>
+          <button class="prompter-pill${cfg.notify_upcoming ? ' active' : ''}" onclick="waToggle('notify_upcoming')" title="Notify when a new scheduled upcoming livestream appears">Upcoming</button>
+          <button class="prompter-pill${cfg.notify_live_unscheduled ? ' active' : ''}" onclick="waToggle('notify_live_unscheduled')" title="Also notify if you go live immediately without scheduling">Instant Live</button>
+        </div>
+        ${streamsHtml}
+        <details style="margin-top:2px;">
+          <summary style="font-size:11.5px;color:var(--text-dim);cursor:pointer;user-select:none;">Message template, channel URL &amp; account ${meLabel ? '· ' + meLabel : ''}</summary>
+          <div style="display:flex;flex-direction:column;gap:8px;margin-top:8px;">
+            <div class="prompter-url-row">
+              <input type="text" id="waChannelUrlInput" value="${esc(cfg.channel_url || '')}" placeholder="https://www.youtube.com/@Funofinvesting/streams">
+              <button class="btn-ghost btn-sm" onclick="waSaveTemplateAndUrl()" style="flex:0 0 auto;">Save</button>
+            </div>
+            <textarea id="waTemplateInput" class="wa-tpl-area" placeholder="Message template...">${esc(cfg.template || '')}</textarea>
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+              <span class="prompter-hint">Placeholders: <code>{title}</code>, <code>{when_line}</code>, <code>{when}</code>, <code>{url}</code>, <code>{status}</code></span>
+              <div style="display:flex;gap:6px;">
+                <button class="btn-ghost btn-sm" onclick="waSaveTemplateAndUrl()">Save Template</button>
+                <button class="btn-ghost btn-sm" onclick="waLogout()" style="color:var(--red);">Log Out / Switch Number</button>
+              </div>
+            </div>
+          </div>
+        </details>
+      </div>`}
+    </div>`;
+}
+
+async function waConnect() {
+  const d = await api('POST', '/api/whatsapp/connect', {});
+  if (d && d.error) { toast(d.error); }
+  if (d && d.settings) waState = d;
+  renderWaBar();
+  ensureWaQrPoll();
+  // Poll once shortly after to display QR image immediately
+  setTimeout(() => loadWaState(true), 1200);
+}
+
+async function waLogout() {
+  if (!confirm('Disconnect and forget this WhatsApp device so you can link a different number?')) return;
+  const d = await api('POST', '/api/whatsapp/logout', {});
+  if (d && d.settings) waState = d;
+  stopWaPoll();
+  renderWaBar();
+  toast('WhatsApp unlinked');
+}
+
+async function waRefreshGroups(silent) {
+  await loadWaState(true);
+  const d = await api('GET', '/api/whatsapp/groups');
+  if (d && d.ok && waState) {
+    waState.groups = d.groups || [];
+    renderWaBar();
+    if (!silent) toast(`Loaded ${(d.groups || []).length} WhatsApp group(s)`);
+  } else if (!silent && d && d.error) {
+    toast(d.error);
+  }
+}
+
+async function waSelectGroup(jid) {
+  const groups = (waState && waState.groups) || [];
+  const found = groups.find(g => g.jid === jid);
+  const d = await api('PUT', '/api/whatsapp/settings', {
+    group_jid: jid,
+    group_name: found ? found.name : ''
+  });
+  if (d && d.settings) waState = d;
+  renderWaBar();
+  if (found) toast(`Moderator group set: ${found.name}`);
+}
+
+async function waToggle(key) {
+  const cfg = (waState && waState.settings) || {};
+  const next = !cfg[key];
+  if (key === 'enabled' && next && !cfg.group_jid) {
+    toast('Pick your Moderator WhatsApp Group first');
+    return;
+  }
+  const d = await api('PUT', '/api/whatsapp/settings', { [key]: next });
+  if (d && d.settings) waState = d;
+  renderWaBar();
+}
+
+async function waSetInterval(val) {
+  const d = await api('PUT', '/api/whatsapp/settings', { poll_interval_min: Number(val) || 5 });
+  if (d && d.settings) waState = d;
+  renderWaBar();
+}
+
+async function waSaveTemplateAndUrl() {
+  const urlEl = $('waChannelUrlInput');
+  const tplEl = $('waTemplateInput');
+  const patch = {};
+  if (urlEl) patch.channel_url = urlEl.value.trim();
+  if (tplEl) patch.template = tplEl.value;
+  const d = await api('PUT', '/api/whatsapp/settings', patch);
+  if (d && d.settings) waState = d;
+  renderWaBar();
+  toast('WhatsApp alert settings saved');
+}
+
+async function waCheckNow(sendNew) {
+  waChecking = true;
+  renderWaBar();
+  try {
+    const d = await api('POST', '/api/whatsapp/check-now', { send_new: !!sendNew });
+    if (d && d.settings) waState = d;
+    if (d && d.scan_error) toast(d.scan_error);
+    else toast(`Found ${((d && d.upcoming_streams) || []).length} upcoming/live stream(s)`);
+  } finally {
+    waChecking = false;
+    renderWaBar();
+  }
+}
+
+async function waSendTest() {
+  const d = await api('POST', '/api/whatsapp/send-test', {});
+  if (d && d.error) { toast(d.error); return; }
+  toast('Test alert sent to your WhatsApp group!');
+}
+
+async function waNotifyStream(videoId) {
+  const streams = (waState && waState.upcoming_streams) || [];
+  const s = streams.find(x => x.video_id === videoId);
+  if (!s) return;
+  const d = await api('POST', '/api/whatsapp/notify-stream', {
+    video_id: s.video_id,
+    title: s.title,
+    url: s.url,
+    scheduled_ts: s.scheduled_ts || null,
+    live_status: s.live_status || 'is_upcoming'
+  });
+  if (d && d.error) { toast(d.error); return; }
+  if (d && d.settings) waState = d;
+  renderWaBar();
+  toast('Sent livestream link to Moderator WhatsApp Group!');
+}
+
+// ── Auto-Live Show Strip & Background Live-Switch Sync ──
+let autoLiveState = null;
+let autoLiveSyncing = false;
+let autoLiveUiTimer = null;
+let lastKnownLobbyIds = '';
+
+async function loadAutoLiveState() {
+  try {
+    const d = await api('GET', '/api/auto-live/status');
+    if (d && d.settings) {
+      autoLiveState = d;
+      renderAutoLiveBar();
+    }
+  } catch (e) {}
+}
+
+function renderAutoLiveBar() {
+  const host = $('autoLiveBar');
+  if (!host) return;
+  const st = autoLiveState || {
+    settings: { enabled: true, auto_stage: true, auto_end: true, auto_prompter: false },
+    upcoming_streams: []
+  };
+  const cfg = st.settings || {};
+  const upcoming = st.upcoming_streams || [];
+  const next = upcoming.find(x => x.live_status === 'is_live') || upcoming[0];
+
+  let nextHtml = `<span class="autolive-next">Watches <strong>@Funofinvesting/streams</strong> &amp; starts Live Show synced to YouTube</span>`;
+  if (next) {
+    const tag = next.live_status === 'is_live' ? 'LIVE NOW' : (next.scheduled_label || 'UPCOMING');
+    nextHtml = `<span class="autolive-next" title="${esc(next.title)}"><strong>${esc(tag)}:</strong> ${esc(next.title)}</span>`;
+  }
+
+  host.innerHTML = `
+    <div class="autolive-bar${cfg.enabled ? ' is-on' : ''}">
+      <div class="autolive-left">
+        <span class="prompter-badge${cfg.enabled ? ' is-open' : ''}">${cfg.enabled ? '● AUTO-LIVE ON' : 'AUTO-LIVE OFF'}</span>
+        ${nextHtml}
+      </div>
+      <div class="autolive-pills">
+        <button class="prompter-pill${cfg.enabled ? ' active' : ''}" onclick="autoLiveToggle('enabled')" title="Automatically start Live Show synced to YouTube's exact start time when you go live">Auto-Start</button>
+        <button class="prompter-pill${cfg.auto_stage ? ' active' : ''}" onclick="autoLiveToggle('auto_stage')" title="Automatically pre-create upcoming scheduled shows in your Shows list">Auto-Stage</button>
+        <button class="prompter-pill${cfg.auto_end ? ' active' : ''}" onclick="autoLiveToggle('auto_end')" title="Automatically end Live Show once YouTube confirms your broadcast ended">Auto-End</button>
+        <button class="prompter-pill${cfg.auto_prompter ? ' active' : ''}" onclick="autoLiveToggle('auto_prompter')" title="Automatically open YouTube Live Chat on your Elgato Prompter when going live">Auto-Prompter</button>
+        <button class="prompter-pill" onclick="autoLiveSyncNow()" ${autoLiveSyncing ? 'disabled' : ''} title="Check YouTube /streams right now">${autoLiveSyncing ? 'Syncing…' : '&#8635; Sync'}</button>
+      </div>
+    </div>`;
+}
+
+async function autoLiveToggle(key) {
+  const cfg = (autoLiveState && autoLiveState.settings) || {};
+  const d = await api('PUT', '/api/auto-live/settings', { [key]: !cfg[key] });
+  if (d && d.settings) {
+    autoLiveState = Object.assign({}, autoLiveState || {}, { settings: d.settings });
+    renderAutoLiveBar();
+  }
+}
+
+async function autoLiveSyncNow() {
+  autoLiveSyncing = true;
+  renderAutoLiveBar();
+  try {
+    const d = await api('POST', '/api/auto-live/sync', {});
+    if (d && d.settings) {
+      autoLiveState = Object.assign({}, autoLiveState || {}, d);
+      renderAutoLiveBar();
+    }
+    await pollAutoLiveShows(true);
+    const al = (d && d.autolive) || {};
+    if ((al.started || []).length > 0) toast(`Auto-started "${al.started[0].title}"!`);
+    else if ((al.staged || []).length > 0) toast(`Staged upcoming show: "${al.staged[0].title}"`);
+    else if ((al.ended || []).length > 0) toast(`Auto-ended "${al.ended[0].title}"`);
+    else toast('Synced with YouTube /streams');
+  } finally {
+    autoLiveSyncing = false;
+    renderAutoLiveBar();
+  }
+}
+
+function startAutoLiveUiSync() {
+  if (autoLiveUiTimer) return;
+  autoLiveUiTimer = setInterval(() => pollAutoLiveShows(false), 15000);
+}
+
+async function pollAutoLiveShows(forceRefresh) {
+  try {
+    const d = await api('GET', '/api/shows');
+    const shows = (d && d.shows) || [];
+    const liveShow = shows.find(s => s.state === 'live');
+    const dot = $('sbLiveDot');
+    if (dot) dot.classList.toggle('on', !!liveShow);
+
+    // Notify parent shell (React sidebar) if available
+    try {
+      if (window.parent && window.parent !== window) {
+        window.parent.postMessage({ source: 'cc-legacy', action: 'liveStatus', isLive: !!liveShow }, window.location.origin);
+      }
+    } catch (e) {}
+
+    // Only auto-switch views when the Live Show tab is active
+    const liveView = $('view-live');
+    if (!liveView || !liveView.classList.contains('active')) return;
+
+    // 1. A show just auto-started while we were on Lobby or Pre-Live
+    if (liveShow && (!currentShow || currentShow.id !== liveShow.id || currentShow.state !== 'live')) {
+      const wasSameShowPre = currentShow && currentShow.id === liveShow.id && currentShow.state === 'pre';
+      if (!currentShow || wasSameShowPre || forceRefresh) {
+        await openShow(liveShow.id);
+        toast(`🔴 Live Show auto-started: ${liveShow.title}`);
+        return;
+      }
+    }
+
+    // 2. Currently viewed live show just auto-ended
+    if (currentShow && currentShow.state === 'live') {
+      const fresh = shows.find(s => s.id === currentShow.id);
+      if (fresh && fresh.state === 'ended' && !liveEditingEntryId) {
+        await openShow(currentShow.id);
+        toast(`Show auto-ended: ${fresh.title}`);
+        return;
+      }
+    }
+
+    // 3. On the Lobby: refresh list if a new upcoming show was auto-staged (without disturbing active typing)
+    if (!currentShow) {
+      const sig = shows.map(s => `${s.id}:${s.state}:${s.timestamp_count}:${s.clip_count}`).join('|');
+      const activeId = document.activeElement && document.activeElement.id;
+      const typingNew = (activeId === 'newShowTitle' || activeId === 'newShowUrl');
+      if (!typingNew && (forceRefresh || (lastKnownLobbyIds && sig !== lastKnownLobbyIds))) {
+        renderLiveLobby(shows);
+      }
+      lastKnownLobbyIds = sig;
+    }
+  } catch (e) {}
 }
 
 // New Show series quick-pick. A series tag composes "<series> <today>" as the
@@ -5296,6 +6279,16 @@ function selectShowTag(tag) {
   }
 }
 
+function detectShowSeriesTag(title) {
+  const t = (title || '').toLowerCase();
+  if (t.includes('power hour')) return { label: 'Power Hour', cls: 'ph' };
+  if (/\bb4tb\b/.test(t) || t.includes('before the bell')) return { label: 'B4TB', cls: 'b4tb' };
+  if (t.includes('bootleg weekly')) return { label: 'Bootleg Weekly', cls: 'bw' };
+  if (t.includes('fiesta friday')) return { label: 'Fiesta Friday', cls: 'ff' };
+  if (t.includes('siesta saturday')) return { label: 'Siesta Saturday', cls: 'ff' };
+  return null;
+}
+
 function renderLiveLobby(shows) {
   stopLiveTimer();
   currentShow = null;
@@ -5306,11 +6299,13 @@ function renderLiveLobby(shows) {
       const date = showDateLabel(s);
       const dur = (s.started_at && s.ended_at) ? fmtHMS(showElapsed(s)) : '—';
       const isLive = s.state === 'live';
+      const series = detectShowSeriesTag(s.title);
       return `
         <div class="show-row${isLive ? ' is-live' : ''}" onclick="openShow('${s.id}')">
           <div class="show-row-main">
             <div class="show-row-title">
               <span>${esc(s.title)}</span>
+              ${series ? `<span class="show-series-pill ${series.cls}">${esc(series.label)}</span>` : ''}
               ${isLive ? '<span class="show-row-live">&#9679; LIVE</span>' : ''}
             </div>
             <div class="show-row-date">${date}${s.state === 'pre' ? ' · not started' : ''}</div>
@@ -5381,17 +6376,23 @@ function renderLiveLobby(shows) {
         <div class="field">
           <label>Show Title</label>
           <div class="series-tags">
+            <button type="button" class="series-tag" data-series="Power Hour" onclick="selectShowTag('Power Hour')">Power Hour</button>
+            <button type="button" class="series-tag" data-series="B4TB" onclick="selectShowTag('B4TB')">B4TB</button>
             <button type="button" class="series-tag" data-series="Bootleg Weekly" onclick="selectShowTag('Bootleg Weekly')">Bootleg Weekly</button>
             <button type="button" class="series-tag" data-series="Fiesta Friday" onclick="selectShowTag('Fiesta Friday')">Fiesta Friday</button>
             <button type="button" class="series-tag" data-series="other" onclick="selectShowTag('other')">Other</button>
           </div>
-          <input type="text" id="newShowTitle" placeholder="e.g. Fiesta Friday" onkeydown="if(event.key==='Enter')createShow()">
+          <input type="text" id="newShowTitle" placeholder="e.g. Power Hour" onkeydown="if(event.key==='Enter')createShow()">
           <div id="newShowPreview" class="series-preview" style="display:none;"></div>
         </div>
         <div class="field">
-          <label>YouTube URL <span style="color:var(--text-dimmer);">(optional)</span></label>
-          <input type="text" id="newShowUrl" placeholder="youtube.com/..." onkeydown="if(event.key==='Enter')createShow()">
-          <button type="button" class="btn-ghost btn-sm newshow-yt-btn" onclick="openYouTubeStreams()">&#8599; Open my YouTube streams</button>
+          <label>YouTube URL <span style="color:var(--text-dimmer);">(auto-filled on live)</span></label>
+          <input type="text" id="newShowUrl" placeholder="Auto-filled or pick below…" onkeydown="if(event.key==='Enter')createShow()">
+          <div style="display:flex;gap:6px;margin-top:8px;">
+            <button type="button" class="btn-ghost btn-sm" onclick="autoFillShowYoutube('new')" style="flex:1;font-size:11px;padding:7px 10px;color:#7dd3fc;border-color:rgba(125,211,252,0.35);">&#9889; Auto-Fill from YT</button>
+            <button type="button" class="btn-ghost btn-sm" onclick="openYouTubeStreams()" style="flex:0 0 auto;font-size:11px;padding:7px 9px;" title="Open @Funofinvesting/streams in browser">&#8599;</button>
+          </div>
+          <select id="newStreamPicker" class="prompter-select" style="display:none;width:100%;max-width:none;margin-top:6px;" onchange="pickYoutubeStreamOption('new', this.value)"></select>
         </div>
         <button class="btn-primary" onclick="createShow()">New show</button>
       </div>
@@ -5440,6 +6441,7 @@ function renderShow() {
   if (s.state === 'pre') renderShowPre();
   else if (s.state === 'live') renderShowLive();
   else renderShowEnded();
+  renderPrompterBar();
 }
 
 function renderShowPre() {
@@ -5460,9 +6462,13 @@ function renderShowPre() {
     <div class="live-newshow" style="margin-top:16px;">
       <div class="field">
         <label>YouTube URL</label>
-        <input type="text" id="showUrlInput" value="${esc(s.youtube_url || '')}" placeholder="https://www.youtube.com/watch?v=..."
-          onblur="saveShowUrl()" onkeydown="if(event.key==='Enter'){this.blur();}">
-        <div class="hint">Optional now — needed later only if you Get Clips from URL instead of a local file.</div>
+        <div style="display:flex;gap:6px;align-items:center;">
+          <input type="text" id="showUrlInput" value="${esc(s.youtube_url || '')}" placeholder="https://www.youtube.com/watch?v=..."
+            onblur="saveShowUrl()" onkeydown="if(event.key==='Enter'){this.blur();}" style="flex:1;">
+          <button type="button" class="btn-ghost btn-sm" onclick="autoFillShowYoutube('pre')" style="flex:0 0 auto;color:#7dd3fc;border-color:rgba(125,211,252,0.35);">&#9889; Auto-Fill</button>
+        </div>
+        <select id="preStreamPicker" class="prompter-select" style="display:none;width:100%;max-width:none;margin-top:8px;" onchange="pickYoutubeStreamOption('pre', this.value)"></select>
+        <div class="hint">Auto-Live attaches this automatically when your broadcast starts, or click Auto-Fill to grab it now.</div>
       </div>
     </div>
     <div style="text-align:center;margin-top:20px;">
@@ -5477,6 +6483,7 @@ async function saveShowUrl() {
   if (url === (currentShow.youtube_url || '')) return;
   await api('PUT', `/api/shows/${currentShow.id}`, {youtube_url: url});
   currentShow.youtube_url = url;
+  renderPrompterBar();
 }
 
 async function goLiveShow() {
@@ -5687,7 +6694,11 @@ function renderShowEnded() {
         </div>
       </div>
       <div id="clipsSourceUrl" style="display:${liveClipsSource === 'url' ? 'block' : 'none'};">
-        <input type="text" id="clipsUrlInput" value="${esc(s.youtube_url || '')}" placeholder="https://www.youtube.com/watch?v=..." style="font-size:12.5px;margin-bottom:16px;">
+        <div style="display:flex;gap:6px;align-items:center;margin-bottom:8px;">
+          <input type="text" id="clipsUrlInput" value="${esc(s.youtube_url || '')}" placeholder="https://www.youtube.com/watch?v=..." style="font-size:12.5px;flex:1;">
+          <button type="button" class="btn-ghost btn-sm" onclick="autoFillShowYoutube('clips')" style="flex:0 0 auto;color:#7dd3fc;border-color:rgba(125,211,252,0.35);">&#9889; Auto-Fill</button>
+        </div>
+        <select id="clipsStreamPicker" class="prompter-select" style="display:none;width:100%;max-width:none;margin-bottom:14px;" onchange="pickYoutubeStreamOption('clips', this.value)"></select>
       </div>
       ${tsCount > 0 ? `
       <label class="ts-gate${s.timestamps_added ? ' done' : ''}">
@@ -5715,6 +6726,71 @@ function renderShowEnded() {
 function setClipsSource(src) {
   liveClipsSource = src;
   renderShowEnded();
+  if (src === 'url' && currentShow && !(currentShow.youtube_url || '').trim()) {
+    autoFillShowYoutube('clips', true);
+  }
+}
+
+// ── Systematic YouTube Stream URL Auto-Fill & Picker ──
+let _ytStreamsListCache = [];
+
+async function autoFillShowYoutube(target, silent) {
+  let title = '';
+  let state = 'pre';
+  if (target === 'new') {
+    const isSeries = newShowSelectedTag && newShowSelectedTag !== 'other';
+    title = isSeries ? seriesTitle(newShowSelectedTag) : (($('newShowTitle') && $('newShowTitle').value) || '').trim();
+    state = 'pre';
+  } else if (currentShow) {
+    title = currentShow.title || '';
+    state = target === 'clips' ? 'ended' : (currentShow.state || 'pre');
+  }
+  if (!silent) toast('Scanning @Funofinvesting/streams…');
+  try {
+    const q = `?title=${encodeURIComponent(title)}&state=${encodeURIComponent(state)}${silent ? '' : '&refresh=1'}`;
+    const d = await api('GET', `/api/shows/youtube-streams${q}`);
+    const streams = (d && d.streams) || [];
+    _ytStreamsListCache = streams;
+    if (!streams.length) {
+      if (!silent) toast((d && d.error) || 'No streams found on @Funofinvesting/streams');
+      return;
+    }
+    // Opening a show fills this in unasked, so only accept a real title match then.
+    const best = d.best_match || (silent ? null : streams[0]);
+    const pickerId = target === 'new' ? 'newStreamPicker' : (target === 'pre' ? 'preStreamPicker' : 'clipsStreamPicker');
+    const picker = $(pickerId);
+    if (picker) {
+      picker.innerHTML = (best ? '' : '<option value="" selected disabled>Choose a stream…</option>') + streams.map(s => {
+        const tag = s.live_status === 'is_live' ? '[LIVE] ' : (s.live_status === 'is_upcoming' ? '[UPCOMING] ' : '[VOD] ');
+        const sel = best && s.url === best.url ? ' selected' : '';
+        return `<option value="${esc(s.url)}"${sel}>${tag}${esc(s.title)}</option>`;
+      }).join('');
+      picker.style.display = 'block';
+    }
+    if (best && best.url) {
+      await applyPickedYoutubeUrl(target, best.url, best.title, silent);
+    }
+  } catch (e) {
+    if (!silent) toast('Could not fetch YouTube streams');
+  }
+}
+
+async function pickYoutubeStreamOption(target, url) {
+  if (!url) return;
+  const found = _ytStreamsListCache.find(s => s.url === url);
+  await applyPickedYoutubeUrl(target, url, found ? found.title : '', false);
+}
+
+async function applyPickedYoutubeUrl(target, url, streamTitle, silent) {
+  const inputId = target === 'new' ? 'newShowUrl' : (target === 'pre' ? 'showUrlInput' : 'clipsUrlInput');
+  const inp = $(inputId);
+  if (inp) inp.value = url;
+  if ((target === 'pre' || target === 'clips') && currentShow && url !== (currentShow.youtube_url || '')) {
+    await api('PUT', `/api/shows/${currentShow.id}`, { youtube_url: url });
+    currentShow.youtube_url = url;
+    renderPrompterBar();
+  }
+  if (!silent) toast(`Matched: ${streamTitle || url}`);
 }
 
 async function pickShowClipsFile() {
@@ -5823,6 +6899,7 @@ async function runGetClips(mergeGroups) {
   toast(`${d.clip_count} clips started${merged > 0 ? ` · ${merged} merged` : ''}`);
   currentSessionId = d.session_id;
   currentSessionShowId = s.id;
+  autoShortsSessionId = d.session_id;
   switchView('clips');
   startPolling(d.session_id);
   loadSession(d.session_id);
@@ -5961,7 +7038,7 @@ function renderSnipcutJobCard(j) {
   } else if (j.status === 'done') {
     body = `
       <div style="display:flex;gap:8px;margin-top:10px;align-items:center;flex-wrap:wrap;">
-        ${j.cfr_output_path ? `<button class="btn-primary btn-sm" onclick="snipcutRevealFile('${(j.cfr_output_path).replace(/'/g, "\\'")}')" style="flex:0 0 auto;padding:8px 16px;" title="Reveal CFR file in Finder">&#128193; Reveal CFR</button>` : ''}
+        ${j.cfr_output_path ? `<button class="btn-primary btn-sm" onclick="snipcutRevealFile('${escJs(j.cfr_output_path)}')" style="flex:0 0 auto;padding:8px 16px;" title="Reveal CFR file in Finder">&#128193; Reveal CFR</button>` : ''}
       </div>`;
   } else {
     const cfrPct = j.cfr_progress || 0;
@@ -6360,7 +7437,7 @@ function renderSettingsTiers() {
     const chipsHtml = tks.map((tk) => `
       <span class="tier-chip" style="border-color:${hex}44;">
         <span>${esc(tk)}</span>
-        <button type="button" title="Remove ${esc(tk)}" onclick="settingsRemoveTierTicker(${idx}, '${esc(tk).replace(/'/g, "\\'")}')">×</button>
+        <button type="button" title="Remove ${esc(tk)}" onclick="settingsRemoveTierTicker(${idx}, '${escJs(tk)}')">×</button>
       </span>
     `).join('');
     const catchHint = t.is_catchall
@@ -6898,7 +7975,7 @@ function rcRenderLinkedCardBanner() {
       <span style="font-size:11.5px;color:var(--text-dim);">${hasPkg ? '&middot; Phase 3 folder auto-loaded &middot; Drop raw video &amp; click Analyze' : '&middot; Linked to card &middot; Starting Rough Cut updates stage to Editing'}</span>
     </div>
     <div style="display:flex;align-items:center;gap:6px;flex-shrink:0;">
-      <button class="btn-ghost btn-sm" onclick="rcOpenStudioCard('${esc(rcLinkedCard.projectId)}')" style="padding:4px 9px;font-size:11px;flex:0 0 auto;">&larr; Back to Card</button>
+      <button class="btn-ghost btn-sm" onclick="rcOpenStudioCard('${escJs(rcLinkedCard.projectId)}')" style="padding:4px 9px;font-size:11px;flex:0 0 auto;">&larr; Back to Card</button>
       <button class="btn-ghost btn-sm" onclick="rcClearLinkedCard()" style="padding:4px 8px;font-size:11px;flex:0 0 auto;" title="Unlink card">&times;</button>
     </div>`;
 }
@@ -6923,7 +8000,7 @@ function rcPrefillFromCard(payload) {
 function rcLinkedCardPillHtml(job) {
   const lp = job && job.linked_project;
   if (!lp || !lp.id) return '';
-  return `<button class="btn-ghost btn-sm" onclick="event.stopPropagation();rcOpenStudioCard('${esc(lp.id)}')" title="Open linked Studio Card: ${esc(lp.title || lp.ticker || '')}" style="flex:0 0 auto;padding:3px 9px;font-size:11px;display:inline-flex;align-items:center;gap:5px;border-color:rgba(139,92,246,0.45);background:rgba(139,92,246,0.12);color:#ddd6fe;">&larr; <span style="font-family:var(--mono);font-weight:700;">${esc(lp.ticker || 'CARD')}</span><span style="max-width:130px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(lp.title || 'Card')}</span></button>`;
+  return `<button class="btn-ghost btn-sm" onclick="event.stopPropagation();rcOpenStudioCard('${escJs(lp.id)}')" title="Open linked Studio Card: ${esc(lp.title || lp.ticker || '')}" style="flex:0 0 auto;padding:3px 9px;font-size:11px;display:inline-flex;align-items:center;gap:5px;border-color:rgba(139,92,246,0.45);background:rgba(139,92,246,0.12);color:#ddd6fe;">&larr; <span style="font-family:var(--mono);font-weight:700;">${esc(lp.ticker || 'CARD')}</span><span style="max-width:130px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(lp.title || 'Card')}</span></button>`;
 }
 
 async function rcCreateJob() {
@@ -7079,7 +8156,7 @@ async function rcLoadJobsList() {
                 <option value="published" ${st === 'published' ? 'selected' : ''}>Published</option>
                 <option value="archived" ${st === 'archived' ? 'selected' : ''}>Archived</option>
               </select>
-              ${j.cache_bytes >= 5 * 1024 * 1024 ? `<button class="btn-ghost btn-sm" onclick="rcFreeJobSpace('${j.id}', '${esc(j.video_filename || '').replace(/'/g, "\\'")}', '${esc(j.cache_size_label || '')}')" title="Manually clear temporary render cache after exporting your final YouTube video from DaVinci Resolve" style="flex:0 0 auto;font-size:10.5px;padding:3px 8px;color:#F3CC7E;border-color:rgba(227,173,91,0.38);">Free ${esc(j.cache_size_label || '')}</button>` : ''}
+              ${j.cache_bytes >= 5 * 1024 * 1024 ? `<button class="btn-ghost btn-sm" onclick="rcFreeJobSpace('${j.id}', '${escJs(j.video_filename || '')}', '${esc(j.cache_size_label || '')}')" title="Manually clear temporary render cache after exporting your final YouTube video from DaVinci Resolve" style="flex:0 0 auto;font-size:10.5px;padding:3px 8px;color:#F3CC7E;border-color:rgba(227,173,91,0.38);">Free ${esc(j.cache_size_label || '')}</button>` : ''}
               ${j.fcpxml_path ? '<span class="rc-pill green">FCPXML</span>' : ''}
               ${badge}
               <button class="show-row-x" onclick="rcDeleteJob('${j.id}')" title="Delete">&#10005;</button>
@@ -7728,6 +8805,7 @@ async function rcOnSettingChange() {
   rcCurrentJob.settings = d.settings;
   rcCurrentJob.timeline = d.timeline;
   rcCurrentJob.units = d.units;
+  if (d.prevet) rcCurrentJob.prevet = d.prevet;
   rcUpdateStudioStatsAndList();
 }
 
@@ -7742,6 +8820,7 @@ async function rcToggleUnit(uid) {
   if (d.error) { toast(d.error); return; }
   rcCurrentJob.timeline = d.timeline;
   rcCurrentJob.units = d.units;
+  if (d.prevet) rcCurrentJob.prevet = d.prevet;
   rcUpdateStudioStatsAndList();
 }
 
@@ -7752,6 +8831,7 @@ async function rcResetAuto() {
   rcCurrentJob.settings = d.settings;
   rcCurrentJob.timeline = d.timeline;
   rcCurrentJob.units = d.units;
+  if (d.prevet) rcCurrentJob.prevet = d.prevet;
   if (d.prevet) rcCurrentJob.prevet = d.prevet;
   rcRenderStudio(rcCurrentJob);
   toast('Reset to automatic cuts');
@@ -7908,7 +8988,7 @@ function rcRenderExportBanner() {
   if (!b || !rcCurrentJob) return;
   if (!rcCurrentJob.fcpxml_path) { b.innerHTML = ''; return; }
   const fname = rcCurrentJob.fcpxml_path.split('/').pop();
-  const safePath = rcCurrentJob.fcpxml_path.replace(/'/g, "\\'");
+  const safePath = escJs(rcCurrentJob.fcpxml_path);
   b.innerHTML = `
     <div class="rc-export-card">
       <div style="min-width:0;">
@@ -7961,6 +9041,22 @@ function rcMotionStillUrl(cueId, opts = {}) {
   return `/api/roughcut/jobs/${rcCurrentJob.id}/motion/still/${encodeURIComponent(cueId)}${qs.length ? '?' + qs.join('&') : ''}`;
 }
 
+function rcMotionBatchUrl(fmt = 'video') {
+  if (!rcCurrentJob) return '';
+  return `/api/roughcut/jobs/${rcCurrentJob.id}/motion/download-all?format=${encodeURIComponent(fmt)}`;
+}
+
+async function rcOpenMotionFolder() {
+  if (!rcCurrentJob) return;
+  try {
+    const r = await api('POST', `/api/roughcut/jobs/${rcCurrentJob.id}/motion/open-folder`);
+    if (r.error) toast(r.error, 'err');
+    else toast('Opened rendered motion graphics folder in Finder');
+  } catch (e) {
+    toast('Could not open folder: ' + (e.message || e), 'err');
+  }
+}
+
 function rcCloseMotionLightbox() {
   const el = $('rcSlideLightbox');
   if (el) el.remove();
@@ -7996,7 +9092,10 @@ function rcOpenMotionLightbox(cueId, mode = 'image') {
           <button class="btn-ghost btn-sm" onclick="rcOpenMotionLightbox('${c.id}', '${mode === 'video' ? 'image' : 'video'}')" style="flex:0 0 auto;">
             ${mode === 'video' ? '&#128444; View Still PNG' : '&#9654; Play Animated Clip'}
           </button>
-          <a href="${pngDlUrl}" download class="btn-primary btn-sm" style="flex:0 0 auto;text-decoration:none;background:linear-gradient(135deg,#CD9D4F,#E3AD5B);color:#050B2F;font-weight:700;border:none;padding:6px 12px;border-radius:7px;">
+          <a href="/api/roughcut/jobs/${rcCurrentJob.id}/motion/clip/${encodeURIComponent(c.id)}?download=1" download class="btn-primary btn-sm" style="flex:0 0 auto;text-decoration:none;background:linear-gradient(135deg,#CD9D4F,#E3AD5B);color:#050B2F;font-weight:700;border:none;padding:6px 12px;border-radius:7px;">
+            &#11015; Download Clip
+          </a>
+          <a href="${pngDlUrl}" download class="btn-ghost btn-sm" style="flex:0 0 auto;text-decoration:none;padding:6px 10px;border-color:rgba(227,173,91,0.45);color:#F3CC7E;">
             &#11015; Download PNG
           </a>
           ${alphaDlUrl ? `<a href="${alphaDlUrl}" download class="btn-ghost btn-sm" style="flex:0 0 auto;text-decoration:none;padding:6px 10px;">Transparent PNG</a>` : ''}
@@ -8139,6 +9238,13 @@ function rcUpdateStudioStatsAndList() {
             <div style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.06em;color:#F3CC7E;">
               Upgraded Slides &amp; AI Motion Graphics (${shownMotion.length} &middot; ${shownMotion.filter(m => m.hasMedia).length} ready to view/download)
             </div>
+            ${previewMotionCnt > 0 ? `
+              <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
+                <a href="${rcMotionBatchUrl('video')}" download class="rc-mini-btn restore" style="text-decoration:none;color:#F3CC7E;border-color:rgba(227,173,91,0.5);font-weight:600;padding:4px 9px;" title="Download all rendered .mov/.mp4 motion graphics as one ZIP">&#11015; All Clips (.zip)</a>
+                <a href="${rcMotionBatchUrl('png')}" download class="rc-mini-btn" style="text-decoration:none;padding:4px 9px;" title="Download all rendered 1920x1080 PNG stills as one ZIP">&#11015; All PNGs (.zip)</a>
+                <button class="rc-mini-btn" onclick="rcOpenMotionFolder()" style="padding:4px 9px;" title="Reveal local rendered graphics folder in Finder">&#128194; Open Folder</button>
+              </div>
+            ` : ''}
           </div>
           <div style="display:grid;grid-template-columns:repeat(auto-fill, minmax(220px, 1fr));gap:10px;">
             ${shownMotion.map(item => {
@@ -8205,7 +9311,7 @@ function rcUpdateStudioStatsAndList() {
         const safeId = v.id;
         const swapsHtml = (v.suggested_swaps || []).map(sp => {
           const sname = sp.split('/').pop();
-          const escP = sp.replace(/'/g, "\\'");
+          const escP = escJs(sp);
           return `<button class="rc-mini-btn restore" onclick="rcUpdateVisual({action:'update',id:'${safeId}',file_path:'${escP}'})" title="Swap with your Fiscal AI chart">Swap &rarr; ${esc(sname.slice(0, 26))}</button>`;
         }).join(' ');
         const extraOpts = extraAssets.length
@@ -8252,7 +9358,7 @@ function rcUpdateStudioStatsAndList() {
           <div style="font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:0.06em;color:var(--text-dimmer);">Your Extra Folder Images (${extraAssets.length} · Fiscal AI / Screenshots)</div>
           <div class="rc-extra-grid">
             ${extraAssets.map(ex => {
-              const escP = ex.path.replace(/'/g, "\\'");
+              const escP = escJs(ex.path);
               return `<div class="rc-extra-card">
                 <img src="${rcAssetUrl(ex.path)}" alt="${esc(ex.filename)}" loading="lazy">
                 <div style="font-size:11px;color:var(--text-dim);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${esc(ex.filename)}">${esc(ex.filename)}</div>
@@ -9317,6 +10423,17 @@ function pvRenderStep3Motion() {
               <button class="${(remCues.length > 0 || rs.running) ? 'btn-primary' : 'btn-ghost'} btn-sm" id="pvMotionRenderBtn" onclick="pvMotionStartRender()" ${rs.running || enCues.length === 0 ? 'disabled' : ''} style="flex:0 0 auto;padding:8px 18px;${(remCues.length > 0 || rs.running) ? 'background:linear-gradient(135deg,#CD9D4F,#E3AD5B);color:#050B2F;font-weight:700;border:none;' : 'border-color:rgba(45,212,168,0.45);color:#6ee7b7;'}">
                 ${renderBtnLabel}
               </button>
+              ${renCues.length > 0 && !rs.running ? `
+                <a href="${rcMotionBatchUrl('video')}" download class="btn-ghost btn-sm" style="flex:0 0 auto;text-decoration:none;padding:8px 12px;border-color:rgba(227,173,91,0.5);color:#F3CC7E;font-weight:600;" title="Download all ${renCues.length} rendered .mov/.mp4 motion graphics as one ZIP">
+                  &#11015; All Clips (.zip)
+                </a>
+                <a href="${rcMotionBatchUrl('png')}" download class="btn-ghost btn-sm" style="flex:0 0 auto;text-decoration:none;padding:8px 12px;" title="Download all ${renCues.length} rendered 1920x1080 PNG stills as one ZIP">
+                  &#11015; All PNGs (.zip)
+                </a>
+                <button class="btn-ghost btn-sm" onclick="rcOpenMotionFolder()" style="flex:0 0 auto;padding:8px 11px;" title="Open the rendered motion graphics folder in Finder">
+                  &#128194; Open Folder
+                </button>
+              ` : ''}
             ` : ''}
           </div>
         </div>
@@ -10675,7 +11792,7 @@ function pvRenderStep4Export() {
   const mTrack = motion.music_track || '';
   const hasExport = !!rcCurrentJob.fcpxml_path;
   const expFname = hasExport ? rcCurrentJob.fcpxml_path.split('/').pop() : '';
-  const safePath = hasExport ? rcCurrentJob.fcpxml_path.replace(/'/g, "\\'") : '';
+  const safePath = hasExport ? escJs(rcCurrentJob.fcpxml_path) : '';
 
   const v3Parts = [];
   if (renMotionCnt) v3Parts.push(`${renMotionCnt} Royal Navy & Gold AI Motion Graphic(s)`);
@@ -10829,7 +11946,7 @@ function pvRenderStep4Export() {
           ${clusters.length ? `<button class="btn-ghost btn-sm" onclick="pvStackIdx=${clusters.length - 1};pvGoStep(2)" style="flex:0 0 auto;">&larr; Takes</button>` : ''}
           <button class="btn-ghost btn-sm" onclick="pvGoStep(3)" style="flex:0 0 auto;">&larr; Motion Graphics (${renMotionCnt})</button>
           <button class="btn-ghost btn-sm" onclick="rcSetStudioMode('studio', 'visuals')" style="flex:0 0 auto;">Edit Visuals (${enVisCnt})</button>
-          ${(rcCurrentJob.cache_bytes || 0) >= 5 * 1024 * 1024 ? `<button class="btn-ghost btn-sm" onclick="rcFreeJobSpace('${rcCurrentJob.id}', '${esc(rcCurrentJob.video_filename || '').replace(/'/g, "\\'")}', '${esc(rcCurrentJob.cache_size_label || '')}')" title="Only clear after your final YouTube video has been exported from DaVinci Resolve" style="flex:0 0 auto;color:#F3CC7E;border-color:rgba(227,173,91,0.4);">Free Cache (${esc(rcCurrentJob.cache_size_label || '')})</button>` : ''}
+          ${(rcCurrentJob.cache_bytes || 0) >= 5 * 1024 * 1024 ? `<button class="btn-ghost btn-sm" onclick="rcFreeJobSpace('${rcCurrentJob.id}', '${escJs(rcCurrentJob.video_filename || '')}', '${esc(rcCurrentJob.cache_size_label || '')}')" title="Only clear after your final YouTube video has been exported from DaVinci Resolve" style="flex:0 0 auto;color:#F3CC7E;border-color:rgba(227,173,91,0.4);">Free Cache (${esc(rcCurrentJob.cache_size_label || '')})</button>` : ''}
         </div>
         <button class="btn-primary" id="pvExportBtn" onclick="pvExportPrevet()" style="flex:0 0 auto;padding:10px 22px;font-size:13.5px;">
           ${isMT ? 'Export Multi-Track Timeline to Resolve' : 'Export Clean Timeline to Resolve'} (.fcpxml + .srt)

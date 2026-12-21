@@ -152,14 +152,54 @@ def _int_to_words(n: int) -> str:
     return " ".join(_ONES[int(ch)] for ch in str(n))
 
 
+_ORDINAL_ONES = {
+    1: "FIRST", 2: "SECOND", 3: "THIRD", 4: "FOURTH", 5: "FIFTH",
+    6: "SIXTH", 7: "SEVENTH", 8: "EIGHTH", 9: "NINTH", 10: "TENTH",
+    11: "ELEVENTH", 12: "TWELFTH", 13: "THIRTEENTH", 14: "FOURTEENTH",
+    15: "FIFTEENTH", 16: "SIXTEENTH", 17: "SEVENTEENTH", 18: "EIGHTEENTH",
+    19: "NINETEENTH",
+}
+_ORDINAL_TENS = {
+    2: "TWENTIETH", 3: "THIRTIETH", 4: "FORTIETH", 5: "FIFTIETH",
+    6: "SIXTIETH", 7: "SEVENTIETH", 8: "EIGHTIETH", 9: "NINETIETH",
+}
+
+
+def _int_to_ordinal(n: int) -> str:
+    if n in _ORDINAL_ONES:
+        return _ORDINAL_ONES[n]
+    if 20 <= n < 100:
+        t, r = divmod(n, 10)
+        if r == 0:
+            return _ORDINAL_TENS[t]
+        return f"{_TENS[t]} {_ORDINAL_ONES[r]}"
+    return _int_to_words(n) + "TH"
+
+
 def _number_token_to_spoken(tok: str) -> str:
-    """Convert finance numerals like '$4.5B', '2027', '42%', 'Q4', '10-K' into spoken uppercase letters."""
+    """Convert finance numerals like '$4.5B.', '2027,', '42%.', '9th.', 'Q4', '10-K' into spoken uppercase letters."""
     s = tok.strip()
+    if not s:
+        return ""
+
+    # CRITICAL: strip outer punctuation (.,?!:;"'()[]{}) BEFORE inspecting %, $, B/M/K/T, decimals, or ordinals!
+    # Otherwise sentence-final tokens like "6%.", "5%,", "4.84%.", "$6,882.", "9th." fail symbol detection
+    # and wav2vec2 stops before "PERCENT" / "DOLLARS" / "BILLION", chopping the spoken word off at the cut!
+    s = re.sub(r"^[\"'(\[{\u201c\u2018]+", "", s)
+    s = re.sub(r"[.,?!:;\"')\]}\u201d\u2019]+$", "", s)
     if not s:
         return ""
 
     # Common finance symbols
     s = s.replace("&", " AND ")
+
+    is_neg = False
+    if s.startswith("-") and len(s) > 1 and (s[1].isdigit() or s[1] == "$"):
+        is_neg = True
+        s = s[1:]
+    elif s.startswith("+") and len(s) > 1 and (s[1].isdigit() or s[1] == "$"):
+        s = s[1:]
+
     has_pct = s.endswith("%")
     if has_pct:
         s = s[:-1]
@@ -167,16 +207,26 @@ def _number_token_to_spoken(tok: str) -> str:
     if has_dollar:
         s = s[1:]
 
-    # Expand magnitude suffixes attached to digits (e.g. 4.5B -> 4.5 BILLION)
+    # True English ordinals (e.g. 1st, 2nd, 3rd, 5th, 9th, 20th, 21st)
+    m_ord = re.match(r"^(\d{1,3})(?:st|nd|rd|th)$", s, re.I)
+    if m_ord and not has_pct and not has_dollar:
+        return _int_to_ordinal(int(m_ord.group(1)))
+
+    # Expand magnitude/unit suffixes attached to digits (e.g. 4.5B -> 4.5 BILLION, 50bps -> 50 BASIS POINTS, 15x -> 15 X)
     mag_suffix = ""
-    m_mag = re.match(r"^(\d[\d,]*(?:\.\d+)?)([kKmMbBtT])$", s)
-    if m_mag:
+    m_bps = re.match(r"^(\d[\d,]*(?:\.\d+)?)bps$", s, re.I)
+    m_mag = re.match(r"^(\d[\d,]*(?:\.\d+)?)([kKmMbBtTxX])$", s)
+    if m_bps:
+        s = m_bps.group(1)
+        mag_suffix = " BASIS POINTS"
+    elif m_mag:
         s = m_mag.group(1)
         mag_suffix = {
             "K": " THOUSAND",
             "M": " MILLION",
             "B": " BILLION",
             "T": " TRILLION",
+            "X": " X",
         }[m_mag.group(2).upper()]
 
     # Pure numeric or decimal (with optional commas)
@@ -188,6 +238,8 @@ def _number_token_to_spoken(tok: str) -> str:
         else:
             val = int(clean_num)
             spoken = _int_to_words(val) if val < 10_000_000_000 else " ".join(_ONES[int(d)] for d in clean_num[:8])
+        if is_neg:
+            spoken = "MINUS " + spoken
         if mag_suffix:
             spoken += mag_suffix
         if has_pct:
@@ -196,7 +248,7 @@ def _number_token_to_spoken(tok: str) -> str:
             spoken += " DOLLARS"
         return spoken
 
-    # Mixed alphanumeric (e.g. Q4, 10K, S&P500, 1st, 2nd, 3rd)
+    # Mixed alphanumeric (e.g. Q4, 10K, S&P500)
     parts: List[str] = []
     for seg in re.findall(r"[A-Za-z']+|\d+", s):
         if seg.isdigit():
@@ -205,6 +257,8 @@ def _number_token_to_spoken(tok: str) -> str:
         else:
             parts.append(seg.upper())
     out = " ".join(parts)
+    if is_neg and out:
+        out = "MINUS " + out
     if has_pct:
         out = (out + " PERCENT").strip()
     return out
@@ -503,35 +557,47 @@ def align_chunks(
     all_shifts: List[float] = []
     chunks_aligned = 0
 
-    for idx, c in enumerate(chunks):
-        words = c.get("words") or []
-        if not words:
-            continue
-        a0 = max(0, int(round(float(c["audio_start"]) * sr)))
-        a1 = min(len(raw), int(round(float(c["audio_end"]) * sr)))
-        seg_audio = raw[a0:a1]
-        try:
-            new_words, st = align_words_on_audio(
-                seg_audio,
-                words,
-                offset_sec=float(c["audio_start"]),
-                sr=sr,
-                model_id=model_id,
-            )
-            c["words"] = new_words
-            total_words += st.get("total", len(words))
-            total_aligned += st.get("aligned", 0)
-            total_zero_fixed += st.get("zero_dur_fixed", 0)
-            all_shifts.extend(st.get("shifts_ms") or [])
-            if st.get("aligned", 0) > 0:
-                chunks_aligned += 1
-        except Exception as e:
-            log.warning("WhisperX-CTC chunk %s skipped (%s); keeping Whisper timestamps", c.get("id"), e)
-            total_words += len(words)
+    import cc_gpu_mem as gpu_mem
 
-        if progress_cb and (idx % 4 == 0 or idx == total_chunks - 1):
-            pct = 5.0 + 95.0 * (idx + 1) / total_chunks
-            progress_cb(pct, f"Precision-aligning words {idx + 1}/{total_chunks} (20ms CTC)…")
+    try:
+        for idx, c in enumerate(chunks):
+            words = c.get("words") or []
+            if not words:
+                continue
+            a0 = max(0, int(round(float(c["audio_start"]) * sr)))
+            a1 = min(len(raw), int(round(float(c["audio_end"]) * sr)))
+            seg_audio = raw[a0:a1]
+            try:
+                new_words, st = align_words_on_audio(
+                    seg_audio,
+                    words,
+                    offset_sec=float(c["audio_start"]),
+                    sr=sr,
+                    model_id=model_id,
+                )
+                c["words"] = new_words
+                total_words += st.get("total", len(words))
+                total_aligned += st.get("aligned", 0)
+                total_zero_fixed += st.get("zero_dur_fixed", 0)
+                all_shifts.extend(st.get("shifts_ms") or [])
+                if st.get("aligned", 0) > 0:
+                    chunks_aligned += 1
+            except Exception as e:
+                log.warning("WhisperX-CTC chunk %s skipped (%s); keeping Whisper timestamps", c.get("id"), e)
+                total_words += len(words)
+
+            if idx % 20 == 19:
+                gpu_mem.clear_mps_cache()
+            if progress_cb and (idx % 4 == 0 or idx == total_chunks - 1):
+                pct = 5.0 + 95.0 * (idx + 1) / total_chunks
+                progress_cb(pct, f"Precision-aligning words {idx + 1}/{total_chunks} (20ms CTC)…")
+    finally:
+        # Release wav2vec2 weights + PyTorch MPS Metal cache back to macOS unified memory
+        with _LOCK:
+            _ALIGN_STATE["model"] = None
+            _ALIGN_STATE["processor"] = None
+            _ALIGN_STATE["loaded"] = False
+        gpu_mem.clear_mps_cache()
 
     elapsed = time.time() - t0
     shifts_arr = np.asarray(all_shifts, dtype=np.float64) if all_shifts else np.zeros(1, dtype=np.float64)

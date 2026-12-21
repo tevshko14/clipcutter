@@ -152,19 +152,44 @@ def detect_faces_in_rgb(rgb_np: np.ndarray) -> List[Dict[str, float]]:
     return faces
 
 
-def probe_video_speaker_face(video_path: str | Path, num_samples: int = 6) -> Dict[str, Any]:
+VALID_SPEAKER_FOCUS = ("auto", "left", "right")
+
+
+def normalize_speaker_focus(raw: Optional[str]) -> str:
+    val = str(raw or "auto").strip().lower()
+    return val if val in VALID_SPEAKER_FOCUS else "auto"
+
+
+def _filter_faces_by_focus(faces: List[Dict[str, float]], focus: str) -> List[Dict[str, float]]:
+    """Restrict detected faces to the left or right half of a 2-host split-screen when host lock is enabled."""
+    if not faces or focus == "auto":
+        return faces
+    if focus == "left":
+        return [f for f in faces if float(f.get("cx", 0.5)) < 0.52]
+    if focus == "right":
+        return [f for f in faces if float(f.get("cx", 0.5)) > 0.48]
+    return faces
+
+
+def probe_video_speaker_face(
+    video_path: str | Path,
+    num_samples: int = 6,
+    speaker_focus: str = "auto",
+) -> Dict[str, Any]:
     """Quickly sample frames across a video (~0.15s) to locate the speaker's face & safe overlay side."""
     import cv2  # type: ignore
 
+    focus = normalize_speaker_focus(speaker_focus)
+    default_cx = 0.25 if focus == "left" else (0.75 if focus == "right" else 0.5)
     t0 = time.time()
     p = Path(video_path)
     if not p.is_file():
-        return {"detected": False, "safe_overlay_side": "right", "error": f"Video not found: {p}"}
+        return {"detected": False, "cx": default_cx, "speaker_focus": focus, "safe_overlay_side": "right", "error": f"Video not found: {p}"}
 
     cap = cv2.VideoCapture(str(p))
     if not cap.isOpened():
         # Fallback: probe via ffmpeg frame extraction (handles ProRes / 10-bit HEVC OpenCV may miss)
-        return _probe_video_speaker_face_ffmpeg(p, num_samples=num_samples, t0=t0)
+        return _probe_video_speaker_face_ffmpeg(p, num_samples=num_samples, t0=t0, speaker_focus=focus)
 
     try:
         fps = float(cap.get(cv2.CAP_PROP_FPS) or 30.0)
@@ -187,7 +212,7 @@ def probe_video_speaker_face(video_path: str | Path, num_samples: int = 6) -> Di
                 sc = 640.0 / float(bgr.shape[1])
                 bgr = cv2.resize(bgr, (640, max(1, int(round(bgr.shape[0] * sc)))), interpolation=cv2.INTER_AREA)
             rgb = cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
-            faces = detect_faces_in_rgb(rgb)
+            faces = _filter_faces_by_focus(detect_faces_in_rgb(rgb), focus)
             if faces:
                 detected_boxes.append(faces[0])
     finally:
@@ -197,6 +222,9 @@ def probe_video_speaker_face(video_path: str | Path, num_samples: int = 6) -> Di
     if not detected_boxes:
         return {
             "detected": False,
+            "cx": default_cx,
+            "cy": 0.42,
+            "speaker_focus": focus,
             "samples": num_samples,
             "hits": 0,
             "safe_overlay_side": "right",
@@ -233,10 +261,18 @@ def probe_video_speaker_face(video_path: str | Path, num_samples: int = 6) -> Di
     }
 
 
-def _probe_video_speaker_face_ffmpeg(video_path: Path, num_samples: int, t0: float) -> Dict[str, Any]:
+def _probe_video_speaker_face_ffmpeg(
+    video_path: Path,
+    num_samples: int,
+    t0: float,
+    speaker_focus: str = "auto",
+) -> Dict[str, Any]:
     """FFmpeg fallback for codecs OpenCV cannot decode directly."""
     import io
     from PIL import Image
+
+    focus = normalize_speaker_focus(speaker_focus)
+    default_cx = 0.25 if focus == "left" else (0.75 if focus == "right" else 0.5)
 
     try:
         pr = subprocess.run(
@@ -268,12 +304,12 @@ def _probe_video_speaker_face_ffmpeg(video_path: Path, num_samples: int, t0: flo
             )
             if res.returncode == 0 and res.stdout:
                 with Image.open(io.BytesIO(res.stdout)) as im:
-                    faces = detect_faces_in_rgb(np.asarray(im.convert("RGB"), dtype=np.uint8))
+                    faces = _filter_faces_by_focus(detect_faces_in_rgb(np.asarray(im.convert("RGB"), dtype=np.uint8)), focus)
                 if faces:
                     detected_boxes.append(faces[0])
         elapsed = time.time() - t0
         if not detected_boxes:
-            return {"detected": False, "samples": num_samples, "hits": 0, "safe_overlay_side": "right", "video_size": [w, h], "duration_sec": round(dur, 2), "elapsed_sec": round(elapsed, 3)}
+            return {"detected": False, "cx": default_cx, "cy": 0.42, "speaker_focus": focus, "samples": num_samples, "hits": 0, "safe_overlay_side": "right", "video_size": [w, h], "duration_sec": round(dur, 2), "elapsed_sec": round(elapsed, 3)}
         med_cx = float(np.median([b["cx"] for b in detected_boxes]))
         med_cy = float(np.median([b["cy"] for b in detected_boxes]))
         return {
@@ -471,11 +507,13 @@ def track_video_face_crop(
     sample_fps: float = 2.5,
     max_duration_sec: Optional[float] = None,
     active_speaker_mode: bool = True,
+    speaker_focus: str = "auto",
     progress_cb: Optional[Callable[[float, str], None]] = None,
 ) -> Dict[str, Any]:
-    """Analyze a 16:9 video with MediaPipe FaceDetector + mouth-motion active-speaker scoring."""
+    """Analyze a 16:9 video with MediaPipe FaceDetector + mouth-motion active-speaker scoring (or locked Left/Right host focus)."""
     import cv2  # type: ignore
 
+    focus = normalize_speaker_focus(speaker_focus)
     t0 = time.time()
     p = Path(video_path)
     if not p.is_file():
@@ -510,7 +548,7 @@ def track_video_face_crop(
 
         raw_pts: List[Tuple[float, float]] = []
         raw_boxes: List[Optional[Dict[str, float]]] = []
-        last_cx = 0.5
+        last_cx = 0.25 if focus == "left" else (0.75 if focus == "right" else 0.5)
         hits = 0
         multi_face_hits = 0
         speaker_switches = 0
@@ -527,12 +565,13 @@ def track_video_face_crop(
                 sc = 640.0 / float(bgr.shape[1])
                 bgr = cv2.resize(bgr, (640, max(1, int(round(bgr.shape[0] * sc)))), interpolation=cv2.INTER_AREA)
             rgb = cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
-            faces = detect_faces_in_rgb(rgb)
+            all_faces = detect_faces_in_rgb(rgb)
+            if len(all_faces) >= 2:
+                multi_face_hits += 1
+            faces = _filter_faces_by_focus(all_faces, focus)
             if faces:
                 hits += 1
-                if len(faces) >= 2:
-                    multi_face_hits += 1
-                if active_speaker_mode:
+                if active_speaker_mode and focus == "auto":
                     best, active_slot, last_switch_t, did_sw = _select_active_speaker_face(
                         faces, rgb, speaker_tracks, float(t_sec), active_slot, last_switch_t
                     )
@@ -555,11 +594,20 @@ def track_video_face_crop(
     finally:
         cap.release()
 
+    # Clamp crop strictly inside chosen half on split-screen when speaker_focus is 'left' or 'right'
+    half_w = src_w // 2
+    if focus == "left" and crop_w <= half_w:
+        min_x_bound, max_x_bound = 0, max(0, half_w - crop_w)
+    elif focus == "right" and crop_w <= half_w:
+        min_x_bound, max_x_bound = min(max_x, half_w), max_x
+    else:
+        min_x_bound, max_x_bound = 0, max_x
+
     smoothed = _smooth_crop_track(raw_pts)
     track_px: List[Tuple[float, int]] = []
     for t_s, cx_norm in smoothed:
         x_px = int(round(cx_norm * src_w - crop_w * 0.5))
-        x_px = max(0, min(max_x, x_px))
+        x_px = max(min_x_bound, min(max_x_bound, x_px))
         track_px.append((t_s, x_px))
 
     keyframes = _compress_keyframes(track_px)
@@ -582,6 +630,7 @@ def track_video_face_crop(
         "faces_detected_pct": round(100.0 * hits / max(1, len(raw_pts)), 1),
         "multi_face_pct": multi_face_pct,
         "is_multi_host": multi_face_pct >= 35.0,
+        "speaker_focus": focus,
         "speaker_switches": speaker_switches,
         "keyframes": keyframes,
         "crop_x_expr": x_expr,
@@ -598,6 +647,7 @@ def reframe_video_to_916(
     out_h: int = 1920,
     max_duration_sec: Optional[float] = None,
     layout: str = "active_speaker",
+    speaker_focus: str = "auto",
     progress_cb: Optional[Callable[[float, str], None]] = None,
 ) -> Dict[str, Any]:
     """Export a 16:9 clip as a face-tracked 1080x1920 9:16 vertical Short MP4 via MediaPipe + FFmpeg.
@@ -633,7 +683,8 @@ def reframe_video_to_916(
         src,
         sample_fps=sample_fps,
         max_duration_sec=max_duration_sec,
-        active_speaker_mode=True,
+        active_speaker_mode=(normalize_speaker_focus(speaker_focus) == "auto"),
+        speaker_focus=speaker_focus,
         progress_cb=progress_cb,
     )
     cw, ch = track["crop_size"]

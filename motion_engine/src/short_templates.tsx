@@ -1710,10 +1710,21 @@ const _LEADING_DEC_RE = /^\.\d+(?:[%kmbtxKMBTX]|bps)?[.,?!:;]?$/i;
 const _DETACHED_NUM_SUFFIX_RE = /^(?:%|bps|[kmbtx])[.,?!:;]?$/i;
 const _SPOKEN_NUM_UNIT_RE = /^(?:percent|billion|million|trillion|thousand|dollars?|cents?|bps|basis|points?)[.,?!:;]?$/i;
 
+const _ATOMIC_BRAND_PAIRS: Array<[RegExp, RegExp, string]> = [
+  [/^click-?$/i, /^-?(?:house|houses|hows|how's|nows|now's)(?:'s|’s)?[.,?!:;]?$/i, 'ClickHouse'],
+  [/^core-?$/i, /^-?(?:weave|weaves|wave|waves|we've|weve|reef|reefs|wreath|leaf|eve|e)(?:'s|’s)?[.,?!:;]?$/i, 'CoreWeave'],
+  [/^cor-?$/i, /^-?(?:weave|weaves|wave|waves|reef|e)(?:'s|’s)?[.,?!:;]?$/i, 'CoreWeave'],
+  [/^neo-?$/i, /^-?clouds?(?:'s|’s)?[.,?!:;]?$/i, 'Neocloud'],
+  [/^cap-?$/i, /^-?ex[.,?!:;]?$/i, 'CapEx'],
+  [/^op-?$/i, /^-?ex[.,?!:;]?$/i, 'OpEx'],
+  [/^space-?$/i, /^-?x(?:'s|’s)?[.,?!:;]?$/i, 'SpaceX'],
+  [/^so-?$/i, /^-?fi(?:'s|’s)?[.,?!:;]?$/i, 'SoFi'],
+];
+
 /**
- * Merge Whisper/WhisperX-split financial tokens so numbers, decimals, currency prefixes,
- * and percentages NEVER break across caption lines (e.g. "$1." + ".53" -> "$1.53",
- * "$" + "1.53" -> "$1.53", "40" + "%" -> "40%", "$100," + "000" -> "$100,000").
+ * Merge Whisper/WhisperX-split financial tokens and compound brand names so numbers,
+ * decimals, currency prefixes, percentages, and terms like "ClickHouse" & "CoreWeave"
+ * NEVER break halfway across caption lines or 1-word pops!
  */
 function normalizeCaptionWords(words: WordTiming[]): WordTiming[] {
   const out: WordTiming[] = [];
@@ -1728,6 +1739,33 @@ function normalizeCaptionWords(words: WordTiming[]): WordTiming[] {
       const prev = out[out.length - 1];
       const pTxt = prev.word;
       const gap = start - prev.end;
+      if (gap <= 0.55) {
+        // 0. Atomic compound brand names (e.g. "Click" + "House" -> "ClickHouse", "Core" + "Weave's" -> "CoreWeave's")
+        let mergedBrand = false;
+        const pClean = pTxt.replace(/^[^A-Za-z0-9]+/, '');
+        const pLead = pTxt.slice(0, pTxt.length - pClean.length);
+        for (const [reA, reB, canon] of _ATOMIC_BRAND_PAIRS) {
+          if (reA.test(pClean) && reB.test(txt)) {
+            const trailMatch = txt.match(/([.,?!:;]+)$/);
+            const trail = trailMatch ? trailMatch[1] : '';
+            const body = trail ? txt.slice(0, -trail.length) : txt;
+            const poss = /(?:'s|’s)$/i.test(body) ? "'s" : '';
+            const pluralS = canon === 'Neocloud' && /s$/i.test(body) && !poss ? 's' : '';
+            prev.word = `${pLead}${canon}${pluralS}${poss}${trail}`;
+            prev.end = Math.max(prev.end, end);
+            mergedBrand = true;
+            break;
+          }
+        }
+        if (mergedBrand) continue;
+
+        // 0b. WhisperX split-hyphen words ("pre" + "-market" -> "pre-market", "Core-" + "Weave" -> "Core-Weave")
+        if ((txt.startsWith('-') && txt.length > 1) || (pTxt.endsWith('-') && pTxt.length > 1 && /^[A-Za-z0-9]/.test(txt))) {
+          prev.word = `${pTxt}${txt}`;
+          prev.end = Math.max(prev.end, end);
+          continue;
+        }
+      }
       if (gap <= 0.45) {
         // 1. Standalone currency/sign prefix + numeric token: "$" + "1.53" -> "$1.53"
         if (_CURRENCY_PREFIX_RE.test(pTxt) && /^\d/.test(txt)) {
@@ -1827,10 +1865,21 @@ export const ShortCaptionsLayerTemplate: React.FC<{ props: Record<string, any> }
   const isCompactStrip = Boolean(props.compactStrip) || height <= 420;
   const rawWords: WordTiming[] = Array.isArray(props.words) ? props.words : [];
   const captionY = Number(props.captionY ?? 1290); // 3-platform safe zone (above YT/IG/TT bottom chrome)
-  const captionStyle = String(props.captionStyle || 'clean_bold'); // 'clean_bold' (default) | 'gold_box'
-  const fontSize = Number(props.fontSize ?? 64);
-  const maxWords = Math.max(2, Math.min(5, Number(props.maxWordsPerLine ?? 3)));
-  const maxChars = Math.max(14, Math.min(28, Number(props.maxCharsPerLine ?? 20)));
+  const rawStyle = String(props.captionStyle || 'clean_bold').toLowerCase();
+  const captionStyle = rawStyle === 'bold_white' ? 'clean_bold' : rawStyle;
+  // Styles: 'word_cut' | 'clean_bold' | 'marker_sweep' | 'karaoke' | 'gold_box'
+  const isWordCut = captionStyle === 'word_cut';
+  const isMarker = captionStyle === 'marker_sweep';
+  const isKaraoke = captionStyle === 'karaoke';
+  const isGoldBox = captionStyle === 'gold_box';
+
+  const fontSize = Math.max(38, Math.min(92, Number(props.fontSize ?? (isWordCut ? 70 : 60))));
+  const defaultMaxWords = isWordCut ? 1 : 3;
+  const maxWords = Math.max(1, Math.min(5, Number(props.maxWordsPerLine ?? defaultMaxWords)));
+  const maxChars = Math.max(10, Math.min(30, Number(props.maxCharsPerLine ?? (isWordCut ? 14 : 22))));
+  // Generous word spacing & positive letter tracking so words never look squished together
+  const wordGapPx = Math.max(14, Math.min(48, Number(props.wordGap ?? 26)));
+  const letterSpacingEm = Math.max(0, Math.min(0.1, Number(props.letterSpacingEm ?? 0.025)));
   const banner = !isCompactStrip && props.banner && typeof props.banner === 'object' ? props.banner : null;
 
   const lines = useMemo(
@@ -1870,71 +1919,83 @@ export const ShortCaptionsLayerTemplate: React.FC<{ props: Record<string, any> }
         <div
           style={{
             position: 'absolute',
-            left: 80,
-            right: 80,
+            left: 72,
+            right: 72,
             ...(isCompactStrip ? { top: 0, bottom: 0 } : { top: captionY }),
             display: 'flex',
             justifyContent: 'center',
             alignItems: 'center',
-            transform: `translateY(${interpolate(linePop, [0, 1], [12, 0])}px) scale(${interpolate(linePop, [0, 1], [0.94, 1])})`,
+            transform: `translateY(${interpolate(linePop, [0, 1], [10, 0])}px) scale(${interpolate(linePop, [0, 1], [0.95, 1])})`,
           }}
         >
           <div
             style={{
-              maxWidth: 820,
+              maxWidth: 900,
               display: 'inline-flex',
               flexWrap: 'wrap',
               justifyContent: 'center',
               alignItems: 'center',
-              gap: '10px 14px',
-              padding: captionStyle === 'gold_box' ? '14px 24px' : '8px 16px',
+              rowGap: Math.round(wordGapPx * 0.55),
+              columnGap: wordGapPx,
+              padding: isGoldBox ? '16px 28px' : '10px 20px',
               borderRadius: 22,
-              background: captionStyle === 'gold_box' ? 'rgba(5, 9, 32, 0.78)' : 'transparent',
-              border: captionStyle === 'gold_box' ? '1.5px solid rgba(227, 173, 91, 0.38)' : 'none',
-              boxShadow: captionStyle === 'gold_box' ? '0 16px 40px rgba(0, 0, 0, 0.62)' : 'none',
+              background: isGoldBox ? 'rgba(5, 9, 32, 0.80)' : 'transparent',
+              border: isGoldBox ? '1.5px solid rgba(227, 173, 91, 0.42)' : 'none',
+              boxShadow: isGoldBox ? '0 16px 40px rgba(0, 0, 0, 0.62)' : 'none',
             }}
           >
             {activeLine.words.map((w, wi) => {
               const isActive = t >= w.start - 0.025 && t <= w.end + 0.06;
               const isSpoken = t >= w.start - 0.025;
-              const accent = classifyWordAccent(w.word, BRAND.goldBright, BRAND.bullish, BRAND.bearish);
+              const accent = isKaraoke
+                ? '#22C55E'
+                : isMarker
+                ? '#A78BFA'
+                : classifyWordAccent(w.word, BRAND.goldBright, BRAND.bullish, BRAND.bearish);
               const wPop = isActive
                 ? BRAND.spring({
                     frame: Math.max(0, Math.round((t - w.start) * fps)),
                     fps,
-                    config: { damping: 14, stiffness: 320, mass: 0.55 },
+                    config: { damping: 14, stiffness: 300, mass: 0.55 },
                   })
                 : 0;
-              const scale = isActive ? interpolate(wPop, [0, 1], [1.0, 1.09]) : 1.0;
+              const scale = isActive ? interpolate(wPop, [0, 1], [1.0, isWordCut ? 1.07 : 1.05]) : 1.0;
+
+              const hasPillBg = isActive && (isGoldBox || isMarker);
+              const pillBg = isMarker ? '#A78BFA' : accent;
+              const textColor = hasPillBg
+                ? '#070B1E'
+                : isWordCut
+                ? '#FFFFFF'
+                : isActive
+                ? accent
+                : isSpoken
+                ? '#FFFFFF'
+                : 'rgba(248, 250, 252, 0.82)';
+
+              const strokeShadow = hasPillBg
+                ? 'none'
+                : isWordCut
+                ? '0 4px 18px rgba(0,0,0,0.88), 0 2px 4px rgba(0,0,0,0.95)'
+                : isKaraoke
+                ? '0 5px 0 rgba(0,0,0,0.98), -3px -3px 0 rgba(0,0,0,0.95), 3px -3px 0 rgba(0,0,0,0.95), -3px 3px 0 rgba(0,0,0,0.95), 3px 3px 0 rgba(0,0,0,0.95), 0 10px 24px rgba(0,0,0,0.9)'
+                : '0 4px 0 rgba(0,0,0,0.92), 0 8px 22px rgba(0,0,0,0.88), -2px -2px 0 rgba(0,0,0,0.88), 2px -2px 0 rgba(0,0,0,0.88), -2px 2px 0 rgba(0,0,0,0.88), 2px 2px 0 rgba(0,0,0,0.88)';
 
               return (
                 <span
                   key={`${wi}_${w.start}`}
                   style={{
-                    fontFamily: BRAND.fontDisplay,
+                    fontFamily: isWordCut ? BRAND.fontSans : BRAND.fontDisplay,
                     fontSize,
-                    fontWeight: 900,
-                    textTransform: 'uppercase',
-                    letterSpacing: '-0.015em',
-                    lineHeight: 1.08,
-                    padding: isActive && captionStyle === 'gold_box' ? '3px 12px' : '0 2px',
-                    borderRadius: 12,
-                    background:
-                      isActive && captionStyle === 'gold_box'
-                        ? accent
-                        : 'transparent',
-                    color:
-                      isActive && captionStyle === 'gold_box'
-                        ? '#050B2F'
-                        : isActive
-                        ? accent
-                        : isSpoken
-                        ? '#FFFFFF'
-                        : 'rgba(248, 250, 252, 0.78)',
-                    textShadow:
-                      isActive && captionStyle === 'gold_box'
-                        ? 'none'
-                        : '0 4px 0 rgba(0,0,0,0.95), 0 8px 22px rgba(0,0,0,0.92), -2px -2px 0 rgba(0,0,0,0.92), 2px -2px 0 rgba(0,0,0,0.92), -2px 2px 0 rgba(0,0,0,0.92), 2px 2px 0 rgba(0,0,0,0.92)',
+                    fontWeight: isWordCut ? 800 : 900,
+                    textTransform: isWordCut ? 'none' : 'uppercase',
+                    letterSpacing: `${letterSpacingEm}em`,
+                    lineHeight: 1.24,
+                    padding: hasPillBg ? '4px 16px' : '2px 4px',
+                    borderRadius: isMarker ? 8 : 12,
+                    background: hasPillBg ? pillBg : 'transparent',
+                    color: textColor,
+                    textShadow: strokeShadow,
                     transform: `scale(${scale})`,
                     display: 'inline-block',
                     whiteSpace: 'nowrap',
@@ -2062,7 +2123,7 @@ export const ShortTextBehindHeadTemplate: React.FC<{ props: Record<string, any> 
           flexDirection: 'column',
           alignItems: 'center',
           transform: `translateY(${interpolate(pop, [0, 1], [44, 0])}px) scale(${interpolate(pop, [0, 1], [0.86, 1]) * driftScale})`,
-          filter: `drop-shadow(0 12px 30px rgba(0,0,0,0.92)) drop-shadow(0 0 32px ${pal.glow})`,
+          filter: `drop-shadow(0 8px 18px rgba(0,0,0,0.88)) drop-shadow(0 0 8px ${withAlpha(pal.tagText, 0.20)})`,
         }}
       >
         {lines.map((ln, idx) => (

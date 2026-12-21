@@ -22,6 +22,7 @@ YouTube Shorts & Instagram Reels algorithm playbooks with WhisperX 20ms precisio
 
 from __future__ import annotations
 
+import copy
 import json
 import re
 from pathlib import Path
@@ -462,6 +463,8 @@ SHORTS_DIRECTOR_SCHEMA: Dict[str, Any] = {
             "items": {
                 "type": "object",
                 "properties": {
+                    "kind": {"type": "string", "enum": ["motion", "image", "video"]},
+                    "asset_id": {"type": "string"},
                     "trigger_phrase": {"type": "string"},
                     "start": {"type": "number"},
                     "duration_sec": {"type": "number"},
@@ -469,7 +472,23 @@ SHORTS_DIRECTOR_SCHEMA: Dict[str, Any] = {
                     "purpose": {"type": "string"},
                     "props": {"type": "object"},
                 },
-                "required": ["trigger_phrase", "template", "duration_sec", "props"],
+                "required": ["trigger_phrase", "duration_sec"],
+            },
+        },
+        "suggested_slots": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "trigger_phrase": {"type": "string"},
+                    "start": {"type": "number"},
+                    "duration_sec": {"type": "number"},
+                    "title": {"type": "string"},
+                    "asset_hint": {"type": "string"},
+                    "suggested_template": {"type": "string"},
+                    "why": {"type": "string"},
+                },
+                "required": ["trigger_phrase", "title", "asset_hint"],
             },
         },
     },
@@ -528,6 +547,57 @@ def _load_channel_shorts_analytics_snippet(max_chars: int = 950) -> str:
         return ""
 
 
+VALID_MOTION_DENSITIES = ("light", "balanced", "high", "every_stat")
+
+MOTION_DENSITY_PROFILES: Dict[str, Dict[str, Any]] = {
+    "light": {
+        "label": "Light (Sparse)",
+        "sec_per_beat": 11.0,
+        "min_beats": 4,
+        "max_beats": 12,
+        "min_gap_sec": 4.0,
+        "max_beat_dur": 12.0,
+        "cap": 14,
+        "pace_label": "1 visual every 9–14 seconds (key anchor moments only)",
+    },
+    "balanced": {
+        "label": "Balanced (Standard)",
+        "sec_per_beat": 7.0,
+        "min_beats": 5,
+        "max_beats": 18,
+        "min_gap_sec": 2.6,
+        "max_beat_dur": 8.5,
+        "cap": 20,
+        "pace_label": "1 fresh visual every 5–8 seconds",
+    },
+    "high": {
+        "label": "High (Fast)",
+        "sec_per_beat": 4.2,
+        "min_beats": 8,
+        "max_beats": 30,
+        "min_gap_sec": 1.8,
+        "max_beat_dur": 5.5,
+        "cap": 32,
+        "pace_label": "1 fresh visual every 3–5 seconds (cover almost every key metric & claim)",
+    },
+    "every_stat": {
+        "label": "Every Stat (Rapid-Fire)",
+        "sec_per_beat": 2.8,
+        "min_beats": 10,
+        "max_beats": 42,
+        "min_gap_sec": 1.3,
+        "max_beat_dur": 4.5,
+        "cap": 45,
+        "pace_label": "EVERY spoken statistic, %, $, margin, beat/miss & guidance number gets its own beat (1 every 2–4s)",
+    },
+}
+
+
+def normalize_motion_density(raw: Optional[str]) -> str:
+    val = str(raw or "balanced").strip().lower()
+    return val if val in VALID_MOTION_DENSITIES else "balanced"
+
+
 def _build_shorts_director_prompt(
     *,
     ticker: str,
@@ -535,8 +605,40 @@ def _build_shorts_director_prompt(
     total_dur: float,
     timed_transcript: str,
     is_multi_host: bool = False,
+    motion_density: str = "balanced",
+    custom_assets: Optional[List[Dict[str, Any]]] = None,
+    research_notes: str = "",
+    custom_assets_only: bool = False,
 ) -> str:
-    target_beats = max(5, min(14, int(round(max(18.0, total_dur) / 7.5))))
+    density = normalize_motion_density(motion_density)
+    prof = MOTION_DENSITY_PROFILES[density]
+    target_beats = max(
+        prof["min_beats"],
+        min(prof["max_beats"], int(round(max(18.0, total_dur) / float(prof["sec_per_beat"])))),
+    )
+    if density == "every_stat":
+        density_rules = (
+            f"- **EVERY-STAT RAPID-FIRE MODE ({target_beats} BEATS — {prof['pace_label']}):**\n"
+            "- Give EVERY distinct spoken statistic, dollar figure, percentage, YoY growth number, margin comparison, cash flow figure, valuation multiple, and guidance target its OWN dedicated word-synced beat!\n"
+            "- DO NOT combine or skip separate spoken metrics into one card — fire a fresh graphic right on the spoken word for each statistic (alternate across `short_stat_punch`, `short_metric_counter`, `short_slider_reveal`, `short_bars_compare`, `short_drawdown_chart`, `short_checklist_save`, and `short_verdict_stamp` so consecutive cards stay visually varied!).\n"
+            "- Never leave a single graphic frozen on screen for more than ~5 seconds while Tevis keeps reading new numbers!"
+        )
+    elif density == "high":
+        density_rules = (
+            f"- **HIGH DENSITY MODE ({target_beats} BEATS — {prof['pace_label']}):**\n"
+            "- Give nearly every spoken statistic, comparison, and turning point its own dedicated word-synced beat.\n"
+            "- Alternate templates cleanly (`short_stat_punch`, `short_metric_counter`, `short_slider_reveal`, `short_bars_compare`, `short_drawdown_chart`, `short_checklist_save`, `short_verdict_stamp`) and avoid leaving any single graphic on screen longer than ~6–7 seconds."
+        )
+    elif density == "light":
+        density_rules = (
+            f"- **LIGHT DENSITY MODE ({target_beats} BEATS — {prof['pace_label']}):**\n"
+            "- Reserve graphics strictly for the biggest headline numbers, charts, and closing verdict so Tevis's talking head stays front and center."
+        )
+    else:
+        density_rules = (
+            f"- NEVER leave one graphic frozen for 15–60 seconds!\n"
+            "- NEVER use the same template twice in a row! (If two stats appear back-to-back, combine them into one `short_bars_compare` or `short_checklist_save` card instead of two `short_stat_punch` cards!)"
+        )
     analytics_block = _load_channel_shorts_analytics_snippet()
     ref_blueprint_block = ""
     try:
@@ -545,6 +647,43 @@ def _build_shorts_director_prompt(
         ref_blueprint_block = sqa.get_active_reference_blueprint_prompt_block()
     except Exception:
         ref_blueprint_block = ""
+
+    research_block = ""
+    clean_notes = str(research_notes or "").strip()
+    if clean_notes:
+        research_block = (
+            "\nRESEARCH & EXACT SCRIPT NOTES (SOURCE OF TRUTH FOR PRECISION):\n"
+            "- Tevis provided these exact script/research notes. If Tevis casually rounds a number while speaking on camera "
+            "(for example saying '6%' when the notes say '5.8%'), ALWAYS display the exact unrounded figure from these notes "
+            "on the motion graphic!\n"
+            f"\"\"\"\n{clean_notes[:3500]}\n\"\"\"\n"
+        )
+
+    assets_block = ""
+    valid_assets = [a for a in (custom_assets or []) if isinstance(a, dict) and a.get("id") and (a.get("path") or a.get("filename"))]
+    if valid_assets:
+        asset_lines = []
+        for a in valid_assets:
+            aid = str(a.get("id"))
+            akind = str(a.get("kind") or "image").lower()
+            fname = str(a.get("filename") or Path(str(a.get("path") or "")).name)
+            dur_txt = f" ({float(a['duration']):.1f}s)" if akind == "video" and a.get("duration") else ""
+            note_txt = f" — Cue note: {str(a.get('note')).strip()}" if str(a.get("note") or "").strip() else ""
+            asset_lines.append(f"  - id=\"{aid}\" | kind=\"{akind}\" | file=\"{fname}\"{dur_txt}{note_txt}")
+        assets_block = (
+            "\nATTACHED CUSTOM VISUAL ASSETS (MUST PLACE EVERY SINGLE ONE IN `beats`!):\n"
+            "- Tevis uploaded these custom charts, screenshots, or pre-made DaVinci motion graphics specifically for this Short.\n"
+            "- For EVERY asset below, emit a beat in `beats` with `\"kind\": \"image\"` or `\"video\"`, `\"asset_id\": \"<id>\"`, "
+            "`\"trigger_phrase\"` matching the exact spoken moment it illustrates best, `\"start\"`, `\"duration_sec\"` (use the video's natural length capped at 3–8s, or 3.5–5.5s for images), and `\"purpose\"`.\n"
+            + (
+                "- **CUSTOM ASSETS ONLY MODE:** Tevis already created all his motion graphics in Motion Graphic Studio. DO NOT emit any Remotion `motion` beats — emit ONLY his attached custom assets (`kind: 'video'|'image'` with `asset_id`) synced to the exact spoken phrases!\n"
+                if custom_assets_only
+                else "- Weave Remotion motion graphics cleanly around these custom asset beats with ZERO overlap.\n"
+            )
+            + "\n".join(asset_lines)
+            + "\n"
+        )
+
     return f"""You are the Executive Shorts Producer & Lead Motion Graphics Director for "Fundamentals of Investing" (@FunOfInvesting), hosted by Tevis.
 Think like a seasoned human short-form producer directing a breakout YouTube Short, Instagram Reel, and TikTok simultaneously.
 
@@ -553,6 +692,7 @@ CONTEXT:
 - Working Title: {title or 'Vertical Short'}
 - Current Tightened Clip Length: {total_dur:.1f}s
 - Multi-Host Split-Screen Livestream: {'YES' if is_multi_host else 'NO'}
+- Requested Motion Graphics Density: {prof['label']} ({target_beats} target beats)
 {analytics_block}{ref_blueprint_block}
 
 YOUTUBE SHORTS + INSTAGRAM REELS ALGORITHM PLAYBOOK (MANDATORY):
@@ -580,9 +720,8 @@ CHOOSE THE BEST VISUAL FORMAT (`recommended_layout` + clear 1-sentence `layout_r
 - `dual_host_stack` (Dual-Host Stack): BEST for 2-host livestreams (Bootleg Weekly debates/banter).
 - `floating_card` (Floating Proof Card): BEST for fast 15–28s hot takes needing lightweight transparent cards over Tevis's face.
 
-DYNAMIC WORD-SYNCED VISUAL CUE SHEET ({target_beats} BEATS — 1 FRESH VISUAL EVERY 3.5–6.5 SECONDS!):
-- NEVER leave one graphic frozen for 15–60 seconds!
-- NEVER use the same template twice in a row! (If two stats appear back-to-back, combine them into one `short_bars_compare` or `short_checklist_save` card instead of two `short_stat_punch` cards!)
+DYNAMIC WORD-SYNCED VISUAL CUE SHEET ({target_beats} BEATS — {prof['pace_label']}):
+{density_rules}
 - Pull EVERY number, quote, ticker, and bullet strictly from what Tevis actually says below (zero invented stats).
 - Every beat MUST include `trigger_phrase`: 2–5 VERBATIM consecutive words from the transcript below marking the exact moment that graphic should pop in!
 - Include `short_stock_trace` or `short_drawdown_chart` ONLY when Tevis actually discusses stock price action, a rally/drop, drawdown, valuation, or chart movement (do NOT force an unrelated stock chart during pure 10-K/contract/business-model explanations — use `short_stat_punch`, `short_bars_compare`, or `short_checklist_save` instead!). **WHEN A STOCK IS DOWN / IN A DRAWDOWN / SELLOFF / PULLBACK:** prefer `short_drawdown_chart` (our branded underwater % off-peak chart) over `short_stock_trace`!
@@ -601,7 +740,11 @@ ANTI-SLOP / BROADCAST TASTE GUARDRAILS (NEVER):
 - NEVER use hype/AI-slop kickers or stamps ("GAME CHANGER", "INSANE", "MIND BLOWN", "UNLEASHED", "REVOLUTIONARY") — use sharp institutional finance language ("10-Q FILING", "MISPRICED", "CAPEX SHOCK", "THE CATCH", "REAL RISK").
 - NEVER overcrowd cards: keep headlines <= 5 words, bullets <= 7 words, and `text_behind_head.text` strictly 1–3 punchy words (never a full sentence).
 - NEVER fire back-to-back identical templates or force a stock chart when Tevis is explaining business mechanics/contracts instead of price action.
-- NEVER invent numbers, prices, dates, or quotes not spoken verbatim in the transcript below.
+- NEVER invent numbers, prices, dates, or quotes not spoken verbatim in the transcript below (or explicitly supplied in Research & Exact Script Notes above).
+{research_block}{assets_block}
+SUGGESTED VISUAL AID SLOTS (`suggested_slots` — 2 TO 4 HIGH-IMPACT MOMENTS):
+- Just like Long-Form Studio's optional visual-aid callouts, identify 2 to 4 specific moments in this Short where dropping a custom chart, SEC filing screenshot, earnings slide, or pre-made DaVinci motion graphic would meaningfully elevate viewer retention or proof.
+- For each slot, provide `trigger_phrase` (2–5 verbatim words), `start`, `duration_sec` (3.0–6.0s), `title` (3–5 words), `asset_hint` (concrete 1-line suggestion like "10-Q gross margin table screenshot" or "DaVinci price-chart animation"), `suggested_template` (fallback Remotion template if Tevis wants ClipCutter to generate a graphic here instead), and `why` (1 crisp sentence).
 
 TIMESTAMPED SPOKEN TRANSCRIPT (0.00s to {total_dur:.2f}s):
 \"\"\"
@@ -638,12 +781,25 @@ Return ONLY valid JSON using THESE EXACT TOP-LEVEL KEYS (no markdown fences, no 
   }},
   "beats": [
     {{
+      "kind": "motion | image | video (default motion; use image/video with asset_id for attached custom assets)",
+      "asset_id": "ONLY set when placing an attached custom asset id",
       "trigger_phrase": "2-5 verbatim words from transcript",
       "start": 3.45,
       "duration_sec": 5.5,
       "template": "short_quote_card | short_stat_punch | short_metric_counter | short_slider_reveal | short_verdict_stamp | short_stock_trace | short_drawdown_chart | short_bars_compare | short_checklist_save",
       "purpose": "Why this visual fires on this exact phrase",
       "props": {{}}
+    }}
+  ],
+  "suggested_slots": [
+    {{
+      "trigger_phrase": "2-5 verbatim words from transcript",
+      "start": 14.2,
+      "duration_sec": 4.5,
+      "title": "3-5 word visual slot title",
+      "asset_hint": "Concrete chart, filing screenshot, or DaVinci graphic to drop here",
+      "suggested_template": "short_stat_punch | short_bars_compare | short_drawdown_chart | short_metric_counter | short_slider_reveal",
+      "why": "1 crisp sentence on why a visual aid here boosts proof/retention"
     }}
   ]
 }}"""
@@ -703,15 +859,16 @@ def _heuristic_direct_short(
     words: List[Dict[str, Any]],
     total_dur: float,
     is_multi_host: bool = False,
+    motion_density: str = "balanced",
 ) -> Dict[str, Any]:
     """Deterministic zero-latency AI Director fallback (used offline or in CI tests)."""
     tk = (ticker or "MARKET").upper()
     full_txt = " ".join(w.get("word", "") for w in words).strip()
     first_sent = re.split(r"(?<=[.?!])\s+", full_txt)[0][:110] if full_txt else title
 
-    # Pick 4-9 dynamic beats spaced every ~5.5s with alternating templates
-    n_beats = max(4, min(9, int(round(max(12.0, total_dur) / 5.5))))
-    slice_dur = max(3.5, total_dur / float(n_beats))
+    prof = MOTION_DENSITY_PROFILES[normalize_motion_density(motion_density)]
+    n_beats = max(prof["min_beats"], min(prof["max_beats"], int(round(max(12.0, total_dur) / float(prof["sec_per_beat"])))))
+    slice_dur = max(float(prof["min_gap_sec"]), total_dur / float(max(1, n_beats)))
     tpl_cycle = ["short_stock_trace", "short_stat_punch", "short_bars_compare", "short_quote_card", "short_checklist_save"]
     beats: List[Dict[str, Any]] = []
     for i in range(n_beats):
@@ -783,29 +940,160 @@ def _heuristic_direct_short(
     }
 
 
+def _asset_cue_keywords(asset: Dict[str, Any]) -> str:
+    """Build a short searchable phrase from an asset's cue note + filename stem."""
+    note = str(asset.get("note") or "").strip()
+    fname = Path(str(asset.get("filename") or asset.get("path") or "")).stem
+    fname_clean = re.sub(r"[_\-\.]+", " ", fname).strip()
+    return f"{note} {fname_clean}".strip()
+
+
+def _make_custom_asset_beat(
+    asset: Dict[str, Any],
+    *,
+    beat_id: str,
+    start_t: float,
+    end_t: float,
+    trigger_phrase: str = "",
+    trigger_matched: bool = False,
+    purpose: str = "",
+) -> Dict[str, Any]:
+    kind = str(asset.get("kind") or "image").strip().lower()
+    if kind not in ("video", "image"):
+        kind = "image"
+    path = str(asset.get("path") or asset.get("video_path") or asset.get("image_path") or "")
+    label = str(asset.get("filename") or (Path(path).name if path else "Custom Asset"))
+    fit = str(asset.get("fit") or "contain").strip().lower()
+    if fit not in ("contain", "cover"):
+        fit = "contain"
+    beat: Dict[str, Any] = {
+        "id": beat_id,
+        "start": round(float(start_t), 2),
+        "end": round(float(end_t), 2),
+        "kind": kind,
+        "asset_id": str(asset.get("id") or ""),
+        "fit": fit,
+        "source_label": label,
+        "preview_url": str(asset.get("preview_url") or ""),
+        "trigger_phrase": trigger_phrase,
+        "trigger_matched": bool(trigger_matched),
+        "purpose": purpose or str(asset.get("note") or f"Custom {kind}: {label}").strip(),
+    }
+    if kind == "video":
+        beat["video_path"] = path
+        beat["video_start"] = float(asset.get("video_start") or 0.0)
+        amode = str(asset.get("audio_mode") or "broll_muted").strip().lower()
+        beat["audio_mode"] = amode if amode in ("broll_muted", "featured_clip", "ducked") else "broll_muted"
+    else:
+        beat["image_path"] = path
+    return beat
+
+
 def resolve_directed_beats(
     raw_beats: List[Dict[str, Any]],
     words: List[Dict[str, Any]],
     total_dur: float,
     fallback_ticker: str = "",
     intro_hold_sec: float = 0.0,
+    motion_density: str = "balanced",
+    custom_assets: Optional[List[Dict[str, Any]]] = None,
+    custom_assets_only: bool = False,
 ) -> List[Dict[str, Any]]:
-    """Anchor every directed beat to exact WhisperX word onset, prevent duplicates & guarantee zero overlaps (including with the opening Hook Banner)."""
+    """Anchor every directed beat (motion + attached custom images/videos) to exact WhisperX word onset, prevent duplicates & guarantee zero overlaps."""
     import cc_short_video as sv
 
-    if not raw_beats:
+    asset_by_id: Dict[str, Dict[str, Any]] = {}
+    ordered_assets: List[Dict[str, Any]] = []
+    for a in (custom_assets or []):
+        if isinstance(a, dict) and a.get("id") and (a.get("path") or a.get("video_path") or a.get("image_path")):
+            aid = str(a["id"])
+            asset_by_id[aid] = a
+            ordered_assets.append(a)
+
+    if not raw_beats and not ordered_assets:
         return []
 
+    prof = MOTION_DENSITY_PROFILES[normalize_motion_density(motion_density)]
+    min_gap_sec = float(prof["min_gap_sec"])
+    max_beat_dur = float(prof["max_beat_dur"])
+    beat_cap = int(prof["cap"])
+
     resolved: List[Dict[str, Any]] = []
-    n = len(raw_beats)
+    used_asset_ids: set = set()
+    n = max(1, len(raw_beats))
     hold = max(0.0, min(float(intro_hold_sec or 0.0), max(0.0, total_dur - 2.0)))
-    default_step = max(3.2, max(3.2, total_dur - hold) / float(max(1, n)))
+    default_step = max(min_gap_sec, max(min_gap_sec, total_dur - hold) / float(n))
     cursor = hold
     prev_tpl = ""
 
-    for idx, b in enumerate(raw_beats[:18]):
+    for idx, b in enumerate(raw_beats[:beat_cap]):
         if not isinstance(b, dict):
             continue
+
+        aid = str(b.get("asset_id") or "").strip()
+        raw_kind = str(b.get("kind") or "motion").strip().lower()
+        matched_asset = asset_by_id.get(aid) if aid else None
+
+        trig = str(b.get("trigger_phrase") or "").strip()
+        hint_start = float(b.get("start") if b.get("start") is not None else hold + idx * default_step)
+        matched_t, hit = match_trigger_phrase_to_words(trig, words, min_t=cursor, fallback_t=max(cursor, hint_start))
+
+        # Anchor Beat 1 cleanly right after intro_hold_sec (banner / TBH) so graphics NEVER overlap at the start!
+        # In custom_assets_only mode, let a matched custom asset fire at its exact spoken trigger_phrase rather than forcing it to intro_hold_sec.
+        if idx == 0 and not (custom_assets_only and hit):
+            start_t = hold
+        else:
+            start_t = max(cursor, matched_t)
+            # Only pull an UNMATCHED fallback beat closer — NEVER pull a verified spoken
+            # WhisperX trigger earlier than when Tevis actually says that phrase!
+            if (not hit) and resolved and (start_t - resolved[-1]["start"]) > max(6.0, max_beat_dur + 1.5):
+                start_t = round(resolved[-1]["start"] + max(min_gap_sec + 1.0, default_step), 2)
+
+        if start_t >= total_dur - 0.8:
+            break
+
+        if matched_asset is not None and aid not in used_asset_ids:
+            nat_dur = float(matched_asset.get("duration") or 0.0)
+            default_asset_dur = nat_dur if (matched_asset.get("kind") == "video" and 1.2 <= nat_dur <= 15.0) else 4.5
+            want_dur = float(b.get("duration_sec") or default_asset_dur)
+            want_dur = max(1.5, min(max(max_beat_dur, default_asset_dur, 8.0), want_dur))
+            end_t = min(total_dur, round(start_t + want_dur, 2))
+            if resolved and float(resolved[-1]["end"]) > start_t:
+                resolved[-1]["end"] = round(start_t, 2)
+            resolved.append(
+                _make_custom_asset_beat(
+                    matched_asset,
+                    beat_id=f"b{len(resolved) + 1}",
+                    start_t=start_t,
+                    end_t=end_t,
+                    trigger_phrase=trig,
+                    trigger_matched=hit,
+                    purpose=str(b.get("purpose") or "").strip(),
+                )
+            )
+            used_asset_ids.add(aid)
+            prev_tpl = ""
+            cursor = round(start_t + min_gap_sec, 2)
+            continue
+
+        if custom_assets_only:
+            continue
+
+        if raw_kind in ("video", "image") and (b.get("video_path") or b.get("image_path") or b.get("file_path")):
+            want_dur = max(1.5, min(max(max_beat_dur, 10.0), float(b.get("duration_sec") or (float(b.get("end") or start_t + 4.5) - float(b.get("start") or start_t)))))
+            end_t = min(total_dur, round(start_t + want_dur, 2))
+            if resolved:
+                resolved[-1]["end"] = round(start_t, 2)
+            nb = dict(b)
+            nb["id"] = f"b{len(resolved) + 1}"
+            nb["start"] = round(start_t, 2)
+            nb["end"] = end_t
+            nb["kind"] = raw_kind
+            resolved.append(nb)
+            prev_tpl = ""
+            cursor = round(start_t + min_gap_sec, 2)
+            continue
+
         tpl = str(b.get("template") or "short_stat_punch").strip()
         if tpl not in sv.VALID_SHORT_TEMPLATES or tpl in sv.OVERLAY_SHORT_TEMPLATES:
             tpl = "short_stat_punch"
@@ -822,25 +1110,8 @@ def resolve_directed_beats(
                 tpl = "short_stat_punch"
         prev_tpl = tpl
 
-        trig = str(b.get("trigger_phrase") or "").strip()
-        hint_start = float(b.get("start") if b.get("start") is not None else hold + idx * default_step)
-        matched_t, hit = match_trigger_phrase_to_words(trig, words, min_t=cursor, fallback_t=max(cursor, hint_start))
-
-        # Anchor Beat 1 cleanly right after intro_hold_sec (banner / TBH) so graphics NEVER overlap at the start!
-        if idx == 0:
-            start_t = hold
-        else:
-            start_t = max(cursor, matched_t)
-            # Only pull an UNMATCHED fallback beat closer — NEVER pull a verified spoken
-            # WhisperX trigger earlier than when Tevis actually says that phrase!
-            if (not hit) and resolved and (start_t - resolved[-1]["start"]) > 9.0:
-                start_t = round(resolved[-1]["start"] + 6.5, 2)
-
-        if start_t >= total_dur - 1.2:
-            break
-
         want_dur = float(b.get("duration_sec") or default_step)
-        want_dur = max(3.0, min(8.5, want_dur))
+        want_dur = max(min_gap_sec, min(max_beat_dur, want_dur))
         end_t = min(total_dur, round(start_t + want_dur, 2))
 
         # Clamp previous beat's end strictly to this beat's start (zero overlap & continuous visual flow!)
@@ -848,7 +1119,7 @@ def resolve_directed_beats(
             resolved[-1]["end"] = round(start_t, 2)
 
         resolved.append({
-            "id": f"b{idx + 1}",
+            "id": f"b{len(resolved) + 1}",
             "start": round(start_t, 2),
             "end": end_t,
             "kind": "motion",
@@ -858,12 +1129,158 @@ def resolve_directed_beats(
             "purpose": str(b.get("purpose") or "").strip(),
             "props": props,
         })
-        cursor = round(start_t + 2.8, 2)
+        cursor = round(start_t + min_gap_sec, 2)
 
-    # Extend final beat cleanly to total_dur so the closing seconds never drop to an empty screen
-    if resolved:
+    # Guarantee EVERY uploaded custom asset gets placed even if the LLM omitted it or heuristic ran
+    unplaced = [a for a in ordered_assets if str(a["id"]) not in used_asset_ids]
+    if unplaced:
+        usable_span = max(2.0, total_dur - hold)
+        for u_idx, asset in enumerate(unplaced):
+            cue_txt = _asset_cue_keywords(asset)
+            fallback_t = hold + usable_span * (float(u_idx + 1) / float(len(unplaced) + 1))
+            matched_t, hit = match_trigger_phrase_to_words(cue_txt, words, min_t=hold, fallback_t=fallback_t)
+            start_t = max(hold, min(max(hold, total_dur - 2.0), matched_t))
+            nat_dur = float(asset.get("duration") or 0.0)
+            dur = nat_dur if (asset.get("kind") == "video" and 1.5 <= nat_dur <= 8.0) else 4.2
+            end_t = min(total_dur, round(start_t + dur, 2))
+            resolved.append(
+                _make_custom_asset_beat(
+                    asset,
+                    beat_id=f"u{u_idx + 1}",
+                    start_t=start_t,
+                    end_t=end_t,
+                    trigger_phrase=cue_txt[:60],
+                    trigger_matched=hit,
+                )
+            )
+        # Re-sort chronologically and normalize boundaries so ZERO beats ever overlap
+        resolved.sort(key=lambda x: (float(x.get("start", 0.0)), 0 if x.get("asset_id") else 1))
+        cleaned: List[Dict[str, Any]] = []
+        for item in resolved:
+            st = round(float(item.get("start", 0.0)), 2)
+            en = round(float(item.get("end", st + 3.0)), 2)
+            if cleaned:
+                prev = cleaned[-1]
+                # If two beats start practically on top of each other, keep the custom asset beat
+                if st - float(prev["start"]) < 0.85:
+                    if item.get("asset_id") and prev.get("asset_id"):
+                        # Both are uploads and every upload must appear: play the second right after.
+                        moved = round(float(prev["start"]) + 1.5, 2)
+                        if moved < total_dur - 0.8:
+                            item["start"] = moved
+                            item["end"] = min(total_dur, round(moved + max(1.5, en - st), 2))
+                            prev["end"] = moved
+                            cleaned.append(item)
+                        else:
+                            log.warning("No room left to place uploaded asset %s", item.get("asset_id"))
+                        continue
+                    if item.get("asset_id") and not prev.get("asset_id"):
+                        item["start"] = prev["start"]
+                        cleaned[-1] = item
+                    continue
+                if prev["end"] > st:
+                    prev["end"] = st
+            item["start"] = st
+            item["end"] = max(st + 0.8, min(total_dur, en))
+            cleaned.append(item)
+        resolved = cleaned
+        for i, item in enumerate(resolved):
+            item["id"] = f"b{i + 1}"
+
+    # Extend final beat cleanly to total_dur for AI motion reels (but keep custom_assets_only beats at their natural duration!)
+    if resolved and not custom_assets_only:
         resolved[-1]["end"] = round(total_dur, 2)
     return resolved
+
+
+_SLOT_CUE_RE = re.compile(
+    r"(\$|%|\b(?:billion|million|trillion|margin|margins|revenue|guidance|earnings|valuation|multiple|capex|backlog|growth|drawdown|rally|chart|filing|quarter|year|compare|versus|vs|profit|cash|debt)\b)",
+    re.I,
+)
+
+
+def resolve_suggested_visual_slots(
+    raw_slots: Optional[List[Dict[str, Any]]],
+    words: List[Dict[str, Any]],
+    total_dur: float,
+    *,
+    intro_hold_sec: float = 3.2,
+    fallback_ticker: str = "",
+) -> List[Dict[str, Any]]:
+    """Resolve AI-suggested visual-aid insertion points (with numeric/chart heuristic fallback)."""
+    import cc_short_video as sv
+
+    hold = max(0.0, min(float(intro_hold_sec or 0.0), max(0.0, total_dur - 2.0)))
+    resolved: List[Dict[str, Any]] = []
+
+    for idx, s in enumerate((raw_slots or [])[:6]):
+        if not isinstance(s, dict):
+            continue
+        trig = str(s.get("trigger_phrase") or "").strip()
+        hint_start = float(s.get("start") if s.get("start") is not None else hold + (idx + 1) * max(4.0, (total_dur - hold) / 4.0))
+        matched_t, hit = match_trigger_phrase_to_words(trig, words, min_t=hold, fallback_t=max(hold, hint_start))
+        start_t = round(max(hold, min(max(hold, total_dur - 1.5), matched_t)), 2)
+        dur = max(2.0, min(7.0, float(s.get("duration_sec") or 4.2)))
+        end_t = round(min(total_dur, start_t + dur), 2)
+        if any(abs(start_t - r["start"]) < 3.5 for r in resolved):
+            continue
+        tpl = str(s.get("suggested_template") or "short_stat_punch").strip()
+        if tpl not in sv.VALID_SHORT_TEMPLATES or tpl in sv.OVERLAY_SHORT_TEMPLATES:
+            tpl = "short_stat_punch"
+        resolved.append({
+            "id": f"slot_{len(resolved) + 1}",
+            "start": start_t,
+            "end": end_t,
+            "trigger_phrase": trig,
+            "trigger_matched": bool(hit),
+            "title": str(s.get("title") or "Visual Aid Moment").strip()[:52],
+            "asset_hint": str(s.get("asset_hint") or "Drop a chart, filing screenshot, or DaVinci graphic here").strip()[:140],
+            "suggested_template": tpl,
+            "why": str(s.get("why") or "Visual proof here strengthens the spoken claim.").strip()[:160],
+        })
+
+    # Heuristic fallback when LLM didn't return slots (or heuristic director ran)
+    if not resolved and words and total_dur >= 6.0:
+        last_t = hold - 6.0
+        tk = (fallback_ticker or "").upper()
+        for idx, w in enumerate(words):
+            wt = float(w.get("start") or 0.0)
+            if wt < hold or wt > total_dur - 2.2 or (wt - last_t) < 7.5:
+                continue
+            token = str(w.get("word") or "")
+            if not _SLOT_CUE_RE.search(token):
+                continue
+            snippet = " ".join(str(x.get("word") or "") for x in words[max(0, idx - 1):min(len(words), idx + 4)]).strip()
+            low = snippet.lower()
+            if any(k in low for k in ("drawdown", "drop", "selloff", "down", "chart", "rally")):
+                title = f"{tk or 'Stock'} Chart Proof".strip()
+                hint = "Drop a price/drawdown chart screenshot or DaVinci chart animation"
+                tpl = "short_drawdown_chart"
+            elif any(k in low for k in ("versus", "vs", "compare", "margin", "guidance")):
+                title = "Side-by-Side Comparison"
+                hint = "Drop an earnings slide, margin table, or custom comparison graphic"
+                tpl = "short_bars_compare"
+            else:
+                title = f"Proof Card: {token.strip('.,!?;:')[:18]}"
+                hint = "Drop a 10-Q/earnings screenshot or custom DaVinci stat graphic"
+                tpl = "short_stat_punch"
+            resolved.append({
+                "id": f"slot_{len(resolved) + 1}",
+                "start": round(wt, 2),
+                "end": round(min(total_dur, wt + 4.2), 2),
+                "trigger_phrase": snippet[:64],
+                "trigger_matched": True,
+                "title": title,
+                "asset_hint": hint,
+                "suggested_template": tpl,
+                "why": "Key metric/proof point spoken here — great spot for a visual aid.",
+            })
+            last_t = wt
+            if len(resolved) >= 4:
+                break
+
+    resolved.sort(key=lambda x: float(x["start"]))
+    return resolved[:5]
 
 
 # ---------- 5. Main Orchestrator (`direct_short_job`) ----------
@@ -946,6 +1363,8 @@ def direct_short_job(
     use_llm: bool = True,
     auto_apply_layout: bool = True,
     tighten_script: bool = True,
+    motion_density: Optional[str] = None,
+    custom_assets_only: Optional[bool] = None,
 ) -> Dict[str, Any]:
     """Run the full AI Shorts Producer & Visual Director on a Short job ($0 Claude CLI + WhisperX 20ms)."""
     import cc_short_video as sv
@@ -956,6 +1375,8 @@ def direct_short_job(
         raise FileNotFoundError(f"Short job not found: {short_id}")
 
     spec = dict(job.get("spec") or {})
+    spec_before = copy.deepcopy(spec)
+    density = normalize_motion_density(motion_density or spec.get("motion_density") or "balanced")
     # Preserve original un-tightened segments once so Tevis can toggle Tightened <-> Original non-destructively
     orig_segs = spec.get("original_segments") or spec.get("segments") or []
     if orig_segs and not spec.get("original_segments"):
@@ -994,12 +1415,22 @@ def direct_short_job(
     if not timed_txt:
         timed_txt = f"[0.00s - {total_dur:.2f}s] {spec.get('companion_script') or spec.get('hook_line') or job.get('title') or ''}"
 
+    custom_assets = spec.get("custom_assets") if isinstance(spec.get("custom_assets"), list) else []
+    research_notes = str(spec.get("research_notes") or "").strip()
+    only_custom = bool(spec.get("custom_assets_only")) if custom_assets_only is None else bool(custom_assets_only)
+    if only_custom and not custom_assets:
+        only_custom = False
+
     prompt = _build_shorts_director_prompt(
         ticker=job.get("ticker") or "",
         title=job.get("title") or "",
         total_dur=total_dur,
         timed_transcript=timed_txt,
         is_multi_host=is_multi_host,
+        motion_density=density,
+        custom_assets=custom_assets,
+        research_notes=research_notes,
+        custom_assets_only=only_custom,
     )
 
     ai_data: Optional[Dict[str, Any]] = None
@@ -1016,6 +1447,7 @@ def direct_short_job(
             words=active_words,
             total_dur=total_dur,
             is_multi_host=is_multi_host,
+            motion_density=density,
         )
 
     raw_ban = ai_data.get("banner") if isinstance(ai_data.get("banner"), dict) else {}
@@ -1049,25 +1481,48 @@ def direct_short_job(
     )
 
     # Step 4: Resolve Word-Synced Visual Beats (exact WhisperX trigger_phrase anchoring, zero overlaps!)
-    # Preserve any user-added external video inserts so re-directing never wipes user B-roll clips!
-    user_video_beats = [b for b in (spec.get("beats") or []) if str(b.get("kind") or "").lower() == "video"]
+    # Preserve any manually added external video/image inserts so re-directing never wipes user media!
     directed_beats = resolve_directed_beats(
         ai_data.get("beats") or [],
         words=active_words,
         total_dur=total_dur,
         fallback_ticker=job.get("ticker") or "",
         intro_hold_sec=intro_hold_sec,
+        motion_density=density,
+        custom_assets=custom_assets,
+        custom_assets_only=only_custom,
     )
-    all_beats = directed_beats + user_video_beats
+    placed_asset_ids = {str(b.get("asset_id") or "") for b in directed_beats if b.get("asset_id")}
+    user_media_beats = [
+        b for b in (spec.get("beats") or [])
+        if str(b.get("kind") or "").lower() in ("video", "image")
+        and (not b.get("asset_id") or str(b.get("asset_id")) not in placed_asset_ids)
+    ]
+    all_beats = directed_beats + user_media_beats
+
+    suggested_slots = resolve_suggested_visual_slots(
+        ai_data.get("suggested_slots") if isinstance(ai_data.get("suggested_slots"), list) else [],
+        words=active_words,
+        total_dur=total_dur,
+        intro_hold_sec=intro_hold_sec,
+        fallback_ticker=job.get("ticker") or "",
+    )
 
     # Normalize 5-Signal YT Shorts + IG Reels Algorithm Scorecard
     raw_sc = ai_data.get("algorithm_scores") if isinstance(ai_data.get("algorithm_scores"), dict) else {}
+
+    def _score_or(key: str, default: int) -> int:
+        try:
+            return int(float(raw_sc.get(key, default)))
+        except (TypeError, ValueError):  # the model sometimes returns null or "85/100"
+            return default
+
     scores = {
-        "swipe_hook": max(0, min(100, int(raw_sc.get("swipe_hook", 80)))),
-        "pacing_tightness": max(0, min(100, int(raw_sc.get("pacing_tightness", 82)))),
-        "single_idea_payoff": max(0, min(100, int(raw_sc.get("single_idea_payoff", 82)))),
-        "share_save_value": max(0, min(100, int(raw_sc.get("share_save_value", 84)))),
-        "loop_discovery": max(0, min(100, int(raw_sc.get("loop_discovery", 78)))),
+        "swipe_hook": max(0, min(100, _score_or("swipe_hook", 80))),
+        "pacing_tightness": max(0, min(100, _score_or("pacing_tightness", 82))),
+        "single_idea_payoff": max(0, min(100, _score_or("single_idea_payoff", 82))),
+        "share_save_value": max(0, min(100, _score_or("share_save_value", 84))),
+        "loop_discovery": max(0, min(100, _score_or("loop_discovery", 78))),
     }
     overall_score = int(round(sum(scores.values()) / float(len(scores))))
 
@@ -1090,6 +1545,7 @@ def direct_short_job(
         "outtakes_guarded": bool(kept_spans),
         "tightened": bool(tight_info),
         "beats_count": len(directed_beats),
+        "motion_density": density,
     }
 
     spec.update({
@@ -1100,6 +1556,9 @@ def direct_short_job(
         "banner": banner,
         "text_behind_head": text_behind_head,
         "beats": all_beats,
+        "suggested_slots": suggested_slots,
+        "custom_assets_only": only_custom,
+        "motion_density": density,
         "producer_brief": producer_brief,
         "tightened_mode": bool(tight_info),
         "optional_voice_hook": str(ai_data.get("optional_voice_hook") or spec.get("optional_voice_hook") or ""),
@@ -1114,7 +1573,9 @@ def direct_short_job(
             "tokens": tight_info["redline"][:450],
         }
 
-    updated = sh.update_short_job(short_id, layout=new_layout, spec=spec)
+    # The AI call takes up to a minute. Write only what it changed so edits made meanwhile survive.
+    changed = {k: v for k, v in spec.items() if k not in spec_before or spec_before[k] != v}
+    updated = sh.patch_short_job_spec(short_id, changed, layout=new_layout)
     return {
         "ok": True,
         "engine": engine_used,
@@ -1159,9 +1620,9 @@ def toggle_short_tightening(short_id: str, tighten: bool = True) -> Dict[str, An
     spec["duration_est_sec"] = tot
     # Re-resolve beat timings cleanly against the toggled word timeline
     if spec.get("beats"):
-        motion_b = [b for b in spec["beats"] if str(b.get("kind") or "motion").lower() != "video"]
-        vid_b = [b for b in spec["beats"] if str(b.get("kind") or "").lower() == "video"]
-        spec["beats"] = resolve_directed_beats(motion_b, words=words, total_dur=max(1.0, tot), fallback_ticker=job.get("ticker") or "") + vid_b
+        motion_b = [b for b in spec["beats"] if str(b.get("kind") or "motion").lower() not in ("video", "image")]
+        media_b = [b for b in spec["beats"] if str(b.get("kind") or "").lower() in ("video", "image")]
+        spec["beats"] = resolve_directed_beats(motion_b, words=words, total_dur=max(1.0, tot), fallback_ticker=job.get("ticker") or "", motion_density=str(spec.get("motion_density") or "balanced")) + media_b
 
     updated = sh.update_short_job(short_id, spec=spec)
     return {"ok": True, "tightened_mode": spec["tightened_mode"], "job": updated}

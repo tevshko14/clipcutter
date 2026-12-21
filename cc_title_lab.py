@@ -1387,8 +1387,8 @@ def _extract_json_obj(raw: str) -> Optional[Dict[str, Any]]:
     return None
 
 
-def _call_gemini_json(prompt: str, api_key: str, model: str = "gemini-3.5-flash") -> Tuple[Dict[str, Any], str]:
-    models = [model, "gemini-3.5-flash", "gemini-flash-latest", "gemini-pro-latest"]
+def _call_gemini_json(prompt: str, api_key: str, model: str = "gemini-2.5-flash") -> Tuple[Dict[str, Any], str]:
+    models = [model, "gemini-2.5-flash", "gemini-flash-latest", "gemini-pro-latest"]
     seen: List[str] = []
     last_err = "Gemini request failed"
     for mdl in models:
@@ -1399,7 +1399,7 @@ def _call_gemini_json(prompt: str, api_key: str, model: str = "gemini-3.5-flash"
         gen_cfg: Dict[str, Any] = {
             "temperature": 0.75,
             "responseMimeType": "application/json",
-            "maxOutputTokens": 4096,
+            "maxOutputTokens": 12288,
         }
         if "lite" not in mdl.lower():
             gen_cfg["thinkingConfig"] = {"thinkingBudget": 512 if "pro" in mdl.lower() else 0}
@@ -1409,13 +1409,14 @@ def _call_gemini_json(prompt: str, api_key: str, model: str = "gemini-3.5-flash"
             headers={"Content-Type": "application/json"}, method="POST",
         )
         try:
-            with urllib.request.urlopen(req, timeout=45) as resp:
+            with urllib.request.urlopen(req, timeout=60) as resp:
                 data = json.loads(resp.read().decode("utf-8"))
             parts = (((data.get("candidates") or [{}])[0].get("content") or {}).get("parts")) or []
             text = "".join(p.get("text", "") for p in parts if not p.get("thought"))
             parsed = _extract_json_obj(text)
             if parsed:
                 return parsed, f"Gemini ({mdl})"
+            last_err = f"Gemini ({mdl}) returned incomplete JSON"
         except urllib.error.HTTPError as e:
             err_body = e.read().decode("utf-8", errors="replace")[:200]
             last_err = f"Gemini HTTP {e.code}: {err_body}"

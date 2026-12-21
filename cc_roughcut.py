@@ -105,7 +105,7 @@ MLX_MODEL_REPOS = {
 
 DEFAULT_SETTINGS = {
     "pre_pad_ms": 85,
-    "post_pad_ms": 90,
+    "post_pad_ms": 115,
     "min_silence_ms": 720,
     "reorder_to_script": False,
     "audio_sync_ms": 300,  # +9 frames @ 30fps (StreamYard default; 0 = no shift)
@@ -204,6 +204,8 @@ def ensure_cfr(
             progress_cb(100.0)
         return out_path, probe_video(out_path)
 
+    # The result is reused whenever it exists, so an interrupted run must not leave one behind.
+    part_path = str(Path(out_path).with_name(f".{Path(out_path).stem}.{os.getpid()}-{threading.get_ident()}.part{p.suffix}"))
     duration_us = max(1.0, info["duration"] * 1_000_000)
     cmd = ["ffmpeg", "-y", "-i", input_path]
 
@@ -222,7 +224,7 @@ def ensure_cfr(
     else:
         cmd += ["-c:a", "copy"]
 
-    cmd += ["-movflags", "+faststart", "-progress", "pipe:1", out_path]
+    cmd += ["-movflags", "+faststart", "-progress", "pipe:1", part_path]
 
     proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, errors="replace", text=True)
     assert proc.stdout is not None
@@ -242,9 +244,10 @@ def ensure_cfr(
     proc.wait()
     if proc.returncode != 0:
         err = "".join(recent)
-        if os.path.exists(out_path):
-            os.remove(out_path)
+        if os.path.exists(part_path):
+            os.remove(part_path)
         raise RuntimeError(f"Media prep (CFR/sync) failed: {err[-300:]}")
+    os.replace(part_path, out_path)
 
     if progress_cb:
         progress_cb(100.0)
@@ -442,10 +445,11 @@ def transcribe_chunks(
     try:
         import cc_glossary as glossary
 
-        eff_prompt = glossary.build_whisper_initial_prompt(initial_prompt)
+        # Only use caller's explicit script prompt; never inject a 42-ticker list into every short audio chunk
+        eff_prompt = (initial_prompt or "").strip()
     except Exception:
         glossary = None
-        eff_prompt = initial_prompt
+        eff_prompt = (initial_prompt or "").strip()
     with _TRANSCRIBE_LOCK:
         out_chunks, backend = _transcribe_chunks_locked(
             audio_info,
@@ -490,10 +494,13 @@ def _transcribe_chunks_locked(
         mlx_whisper = None
 
     if mlx_whisper is not None:
+        import cc_gpu_mem as gpu_mem
+
         repo = MLX_MODEL_REPOS.get(model_size, MLX_MODEL_REPOS["small"])
         if progress_cb:
             progress_cb(2.0, f"Loading mlx-whisper ({model_size}) on GPU…")
         try:
+            gpu_mem.configure_mlx_limits(cache_limit_mb=256)
             for idx, c in enumerate(chunks):
                 a0 = int(c["audio_start"] * sr)
                 a1 = int(c["audio_end"] * sr)
@@ -525,6 +532,8 @@ def _transcribe_chunks_locked(
                         })
                 c["text"] = " ".join(texts).strip()
                 c["words"] = c_words
+                if idx % 10 == 9:
+                    gpu_mem.clear_mlx_cache()
                 if progress_cb and (idx % 3 == 0 or idx == total - 1):
                     pct = 5.0 + 95.0 * (idx + 1) / total
                     progress_cb(pct, f"Transcribing chunk {idx + 1}/{total} (GPU)…")
@@ -533,6 +542,8 @@ def _transcribe_chunks_locked(
             # Fall back cleanly to faster-whisper if mlx fails (e.g. offline first run)
             if progress_cb:
                 progress_cb(5.0, f"mlx-whisper unavailable ({str(e)[:60]}), using faster-whisper…")
+        finally:
+            gpu_mem.release_mlx_whisper()
 
     # Fallback: faster-whisper (CPU int8)
     from faster_whisper import WhisperModel  # type: ignore
@@ -544,19 +555,38 @@ def _transcribe_chunks_locked(
     except Exception:
         model = WhisperModel(model_size, device="cpu", compute_type="int8")
 
+    hotwords = ""
+    try:
+        import cc_glossary as _gl
+        hotwords = _gl.build_whisper_hotwords()
+    except Exception:
+        hotwords = ""
+
     for idx, c in enumerate(chunks):
         a0 = int(c["audio_start"] * sr)
         a1 = int(c["audio_end"] * sr)
         seg_audio = raw[a0:a1]
-        segs, _ = model.transcribe(
-            seg_audio,
-            language="en",
-            word_timestamps=True,
-            vad_filter=False,
-            condition_on_previous_text=False,
-            initial_prompt=initial_prompt or None,
-            beam_size=1,
-        )
+        try:
+            segs, _ = model.transcribe(
+                seg_audio,
+                language="en",
+                word_timestamps=True,
+                vad_filter=False,
+                condition_on_previous_text=False,
+                initial_prompt=initial_prompt or None,
+                hotwords=hotwords or None,
+                beam_size=1,
+            )
+        except TypeError:
+            segs, _ = model.transcribe(
+                seg_audio,
+                language="en",
+                word_timestamps=True,
+                vad_filter=False,
+                condition_on_previous_text=False,
+                initial_prompt=initial_prompt or None,
+                beam_size=1,
+            )
         c_words = []
         texts = []
         for seg in segs:
@@ -1466,29 +1496,74 @@ def analyze_roughcut(
 # ---------- 6. Fast Audio-Snapped Timeline Builder ----------
 
 def _snap_speech_start(db: np.ndarray, energy_thresh: float, t_word: float, t_min_bound: float) -> float:
+    """Expand a clip IN-point slightly backward ONLY if active speech is already underway before t_word.
+    NEVER walks forward past t_word (walking forward clips soft opening consonants like s/f/h/p/t/k).
+    """
     n_frames = len(db)
-    i_w = max(0, min(n_frames - 1, int(t_word * 100)))
-    i_lo = max(0, int(t_min_bound * 100))
+    i_w = max(0, min(n_frames - 1, int(round(t_word * 100))))
+    i_lo = max(0, min(i_w, int(round(t_min_bound * 100))))
     k = i_w
-    while k > i_lo and k > i_w - 25 and db[k - 1] > energy_thresh:
+    while k > i_lo and k > i_w - 28 and db[k - 1] > energy_thresh:
         k -= 1
-    if db[k] <= energy_thresh:
-        while k < n_frames - 1 and k < i_w + 25 and db[k] <= energy_thresh:
-            k += 1
-    return k / 100.0
+    return min(t_word, k / 100.0)
 
 
 def _snap_speech_end(db: np.ndarray, energy_thresh: float, t_word: float, t_max_bound: float) -> float:
+    """Expand a clip OUT-point forward across any remaining spoken tail (including stop-consonant closures
+    like the 40-90ms /p/ dip before 'percent' or trailing /t/, /k/, /s/ plosives).
+    NEVER walks backward before t_word (which clips final consonants and trailing words).
+    """
     n_frames = len(db)
-    i_w = max(0, min(n_frames - 1, int(t_word * 100)))
-    i_hi = min(n_frames - 1, int(t_max_bound * 100))
+    i_w = max(0, min(n_frames - 1, int(round(t_word * 100))))
+    # Leave a tiny 40ms safety buffer before the next unit so we never bleed into an incoming cut/restart
+    safe_hi = min(n_frames - 1, max(i_w, int(round((t_max_bound - 0.04) * 100))))
+    max_look = min(safe_hi, i_w + 60)  # up to 600ms tail rescue (e.g. 'percent', 'billion', trailing syllable)
     k = i_w
-    while k < i_hi and k < i_w + 25 and db[k + 1] > energy_thresh:
+
+    # 1. Walk forward through contiguous active speech
+    while k < max_look and db[k + 1] > energy_thresh:
         k += 1
-    if db[k] <= energy_thresh:
-        while k > 0 and k > i_w - 25 and db[k] <= energy_thresh:
-            k -= 1
-    return k / 100.0
+
+    # 2. Bridge short stop-consonant closures (<=120ms dip followed immediately by >=40ms of active speech,
+    #    including multi-syllable tails like "per-cent" with tiny <=60ms intra-word dips, as long as the
+    #    burst finishes with real silence >=80ms before safe_hi or cleanly reaches safe_hi)
+    while k < max_look:
+        dip = 0
+        probe = k
+        while probe < max_look and db[probe + 1] <= energy_thresh and dip < 13:
+            probe += 1
+            dip += 1
+        if dip == 0 or dip > 12 or probe >= max_look or db[probe + 1] <= energy_thresh:
+            break
+        # Walk to the end of this trailing spoken word (bridging tiny <=60ms intra-word syllable dips like per-cent)
+        b_end = probe
+        while b_end < max_look:
+            while b_end < max_look and db[b_end + 1] > energy_thresh:
+                b_end += 1
+            sub_dip = 0
+            sub_p = b_end
+            while sub_p < max_look and db[sub_p + 1] <= energy_thresh and sub_dip < 7:
+                sub_p += 1
+                sub_dip += 1
+            if 0 < sub_dip <= 6 and sub_p < max_look and db[sub_p + 1] > energy_thresh:
+                b_end = sub_p
+            else:
+                break
+        burst_frames = b_end - probe
+        if burst_frames < 4:
+            break
+        # Verify real silence follows this burst before safe_hi (or burst cleanly ends right at safe_hi)
+        sil_after = 0
+        s_probe = b_end
+        while s_probe < safe_hi and db[s_probe + 1] <= energy_thresh and sil_after < 12:
+            s_probe += 1
+            sil_after += 1
+        if sil_after >= 8 or s_probe >= safe_hi:
+            k = b_end
+        else:
+            break
+
+    return max(t_word, k / 100.0)
 
 
 def _longest_quiet_span(
@@ -1794,13 +1869,11 @@ def compute_pip_fcpxml_transform(
         try:
             import cc_face as face_tracker
 
-            tr = face_tracker.track_video_face_crop(src_video, sample_fps=0.5, max_duration_sec=8.0)
-            kfs = tr.get("keyframes") or []
-            if kfs:
-                fcx = float(np.median([float(k.get("cx", 0.50)) for k in kfs]))
-                fcy = float(np.median([float(k.get("cy", 0.41)) for k in kfs]))
-        except Exception:
-            pass
+            probe = face_tracker.probe_video_speaker_face(src_video)
+            if probe.get("detected"):
+                fcx, fcy = float(probe["cx"]), float(probe["cy"])
+        except Exception as e:
+            log.warning("PiP face centering unavailable, using frame center: %s", e)
 
     fcx = max(0.20, min(0.80, fcx))
     fcy = max(0.18, min(0.70, fcy))

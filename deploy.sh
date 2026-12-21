@@ -108,12 +108,13 @@ fi
 
 echo "[5/6] Syncing cleanly to $LIVE_DIR and $MIRROR_DIR..."
 for DST in "$LIVE_DIR" "$MIRROR_DIR"; do
-  mkdir -p "$DST/ui_dist" "$DST/motion_engine/src" "$DST/brand_assets"
+  mkdir -p "$DST/ui_dist" "$DST/motion_engine/src" "$DST/brand_assets" "$DST/wa_bridge"
   cp "$REPO_DIR"/*.py "$DST/"
   cp "$REPO_DIR/index.html" "$DST/"
   rsync -a --delete "$REPO_DIR/ui_dist/" "$DST/ui_dist/"
   rsync -a "$REPO_DIR/motion_engine/src/" "$DST/motion_engine/src/"
   rsync -a "$REPO_DIR/brand_assets/" "$DST/brand_assets/"
+  rsync -a "$REPO_DIR/wa_bridge/" "$DST/wa_bridge/"
   cp "$REPO_DIR/motion_engine/batch_render.mjs" "$DST/motion_engine/batch_render.mjs"
 done
 
@@ -127,10 +128,14 @@ if [[ -d "$BUNDLE_DIR" ]]; then
 fi
 
 echo "[6/6] Restarting ClipCutter.app & verifying live health..."
-pkill -f "clipcutter.py" 2>/dev/null || true
-pkill -f "_look[12]_.*_tmp\.mp4" 2>/dev/null || true
 osascript -e 'quit app "ClipCutter"' 2>/dev/null || true
+pkill -f "clipcutter.py" 2>/dev/null || true
+pkill -f "wa_bridge/bridge.mjs" 2>/dev/null || true
+pkill -f "_look[12]_.*_tmp\.mp4" 2>/dev/null || true
 sleep 1.2
+# Ensure no stale process holds :5557 before relaunching
+lsof -ti :5557 | xargs kill -9 2>/dev/null || true
+sleep 0.4
 open -a /Applications/ClipCutter.app
 
 check_clipcutter_health() {

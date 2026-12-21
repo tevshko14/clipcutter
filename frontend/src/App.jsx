@@ -16,6 +16,7 @@ import {
   Smartphone,
   Sparkles,
   Sun,
+  Upload,
 } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { api } from '@/lib/api'
@@ -105,7 +106,7 @@ export default function App() {
     }
     if (nextView === 'shorts' || nextView.startsWith('shorts:')) {
       const sub = nextView.includes(':') ? nextView.split(':')[1] : 'studio'
-      setShortsSubView(sub === 'library' ? 'library' : 'studio')
+      setShortsSubView(sub === 'library' ? 'library' : (sub === 'create' ? 'create' : 'studio'))
       setView('shorts')
       return
     }
@@ -203,6 +204,14 @@ export default function App() {
         setShortsSubView('studio')
         setView('shorts')
         setPendingClipConvert({ clipId: m.clipId, note: m.note || '', ts: Date.now() })
+      } else if (m.action === 'sendClipsToShorts' && Array.isArray(m.clips) && m.clips.length > 0) {
+        setShortsSubView('studio')
+        setView('shorts')
+        setPendingClipConvert({ clips: m.clips, ts: Date.now() })
+        const n = m.clips.length
+        toast.success(`Sent ${n} livestream clip${n === 1 ? '' : 's'} to Shorts Studio`, {
+          description: 'Mining vertical Shorts automatically…',
+        })
       }
     }
     window.addEventListener('message', onMsg)
@@ -336,6 +345,12 @@ export default function App() {
           </NavGroup>
 
           <NavGroup label="Shorts">
+            <NavBtn
+              icon={Upload}
+              label="Create Short"
+              active={view === 'shorts' && shortsSubView === 'create'}
+              onClick={() => navigate('shorts:create')}
+            />
             <NavBtn
               icon={Smartphone}
               label="Shorts Studio"

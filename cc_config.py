@@ -7,9 +7,13 @@ Single source of truth for:
 """
 
 import copy
+import functools
 import hashlib
 import os
+import shutil
 import tempfile
+import threading
+import time
 import json
 import re
 from pathlib import Path
@@ -164,6 +168,38 @@ DEFAULT_CONFIG = {
             "description": "Auto catch-all for breaking news & any unlisted ticker",
         },
     ],
+    # Elgato Prompter Live Chat window (replaces Elgato Camera Hub chat mode)
+    "prompter_chat": {
+        "url": "",
+        "display_name": "",
+        "mirror_h": False,
+        "flip_v": False,
+        "zoom": 135,
+        "margin_x": 5,
+        "pure_black": True,
+        "clean_mode": True,
+        "auto_scroll": True,
+        "show_timer": True,
+        "on_top": True,
+    },
+    # WhatsApp Group Mod Alerts (auto-notifies mods when a new YouTube livestream is scheduled)
+    "whatsapp_notify": {
+        "enabled": False,
+        "channel_url": "https://www.youtube.com/@Funofinvesting/streams",
+        "group_jid": "",
+        "group_name": "",
+        "poll_interval_min": 5,
+        "notify_upcoming": True,
+        "notify_live_unscheduled": True,
+        "template": "🔴 New Livestream Scheduled!\n\n{title}\n{when_line}🔗 {url}",
+    },
+    # Automatic Live Show lifecycle synced with YouTube /streams
+    "auto_live_show": {
+        "enabled": True,
+        "auto_stage": True,
+        "auto_end": True,
+        "auto_prompter": False,
+    },
 }
 
 TIER_ALLOWED_COLORS = ("emerald", "amber", "indigo", "sky", "rose", "violet", "slate")
@@ -622,6 +658,21 @@ def classify_ticker_to_tier(ticker, tiers=None, tags=None):
     return tier_list[-1]
 
 
+# Settings are one JSON document written by several threads (Flask requests, the WhatsApp /
+# Auto-Live watcher, Prompter). Every load -> change -> save must hold this lock, otherwise the
+# slower writer silently reverts the faster one's change.
+CONFIG_LOCK = threading.RLock()
+
+
+def config_transaction(fn):
+    """Run a load_config() -> save_config() function as one atomic settings update."""
+    @functools.wraps(fn)
+    def _locked(*args, **kwargs):
+        with CONFIG_LOCK:
+            return fn(*args, **kwargs)
+    return _locked
+
+
 def load_config():
     if CONFIG_PATH.exists():
         # Migrate existing ordinary files on first use. Never chmod a symlink.
@@ -630,13 +681,18 @@ def load_config():
         try:
             with open(CONFIG_PATH) as f:
                 saved = json.load(f)
-            merged = {**DEFAULT_CONFIG, **saved}
+            if not isinstance(saved, dict):
+                raise ValueError("settings file is not a JSON object")
+            # Deep copy: callers mutate nested settings and must never edit DEFAULT_CONFIG itself.
+            merged = {**copy.deepcopy(DEFAULT_CONFIG), **saved}
             merged["content_tiers"] = normalize_content_tiers(merged.get("content_tiers"))
             merged["motion_style"] = normalize_motion_style(merged.get("motion_style"))
             merged["motion_template_rules"] = normalize_motion_template_rules(merged.get("motion_template_rules"))
             merged["motion_custom_presets"] = normalize_custom_motion_presets(merged.get("motion_custom_presets"))
             return merged
-        except (json.JSONDecodeError, IOError):
+        except (ValueError, OSError):
+            # Readers fall back to defaults. save_config() preserves the unreadable file
+            # before anything is written over it, so keys and settings stay recoverable.
             pass
     cfg = copy.deepcopy(DEFAULT_CONFIG)
     cfg["content_tiers"] = get_default_content_tiers()
@@ -646,9 +702,33 @@ def load_config():
     return cfg
 
 
+def _preserve_unparseable_config(path):
+    """Keep a damaged settings file as config.corrupt-*.json before it is replaced.
+
+    load_config() returns defaults for a damaged file, so without this the next save would
+    permanently erase every API key and preference. An unreadable file (I/O or permission
+    error) raises instead: overwriting settings we could not read is never safe.
+    """
+    if not path.exists():
+        return
+    raw = path.read_bytes()
+    try:
+        if isinstance(json.loads(raw.decode("utf-8")), dict):
+            return
+    except ValueError:
+        pass
+    if not raw.strip():
+        return
+    backup = path.with_name(f"{path.stem}.corrupt-{time.strftime('%Y%m%d-%H%M%S')}{path.suffix}")
+    shutil.copy2(path, backup)
+    os.chmod(backup, 0o600)
+
+
+@config_transaction
 def save_config(config):
     """Publish only a complete settings file, private from creation on macOS."""
     path = Path(CONFIG_PATH)
+    _preserve_unparseable_config(path)
     tmp = None
     try:
         with tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=path.parent,

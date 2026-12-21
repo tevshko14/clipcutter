@@ -265,6 +265,15 @@ def _get_rvm_session():
 
 # ---------- Video Probing & Segment Stitching ----------
 
+def _partial_path(target: Path) -> Path:
+    """Scratch name to write before os.replace() onto a cache path.
+
+    Cache hits are judged by existence and size, so a file cut short by a crash or a kill must
+    never sit under its final name.
+    """
+    return target.with_name(f".{target.stem}.{uuid.uuid4().hex[:8]}.part{target.suffix}")
+
+
 def _probe_media(path: str | Path) -> Dict[str, Any]:
     cmd = [
         "ffprobe", "-v", "quiet", "-print_format", "json",
@@ -411,6 +420,9 @@ def _extract_stitched_source(
         if res.returncode != 0 or not dest_mp4.is_file():
             raise RuntimeError(f"Segment stitch failed: {(res.stderr or '')[:260]}")
 
+    publish_mp4 = target_mp4
+    target_mp4 = _partial_path(publish_mp4)
+
     if len(segs) <= 20:
         _stitch_batch(segs, target_mp4)
     else:
@@ -447,6 +459,7 @@ def _extract_stitched_source(
                 pass
 
     if clean_voice:
+        polished = False
         try:
             import cc_audio_clean as aclean
 
@@ -455,16 +468,36 @@ def _extract_stitched_source(
                 aclean.polish_video_audio(target_mp4, cleaned, atten_lim_db=35.0, post_filter=True)
                 if cleaned.is_file():
                     os.replace(cleaned, target_mp4)
+                    polished = True
         except Exception as e:
             log.warning("Shorts DeepFilterNet3 voice polish skipped: %s", e)
+        if not polished:
+            publish_mp4 = out_mp4  # never cache an unpolished track under the "clean voice" key
 
     out_info = _probe_media(target_mp4)
-    return target_mp4, float(out_info["duration"]), out_info
+    os.replace(target_mp4, publish_mp4)
+    return publish_mp4, float(out_info["duration"]), out_info
 
 
 # ---------- Auto Transcription + WhisperX 20ms Word Alignment ----------
 
 def align_short_transcript(
+    video_path: str | Path,
+    work_dir: Path,
+    initial_prompt: str = "",
+    fast_mine: bool = False,
+) -> Tuple[List[Dict[str, Any]], str]:
+    """Transcribe a clip with word timestamps, then drop the scratch WAV (~115 MB per hour of video)."""
+    try:
+        return _align_short_transcript(video_path, work_dir, initial_prompt=initial_prompt, fast_mine=fast_mine)
+    finally:
+        try:
+            (Path(work_dir) / "short_16k.wav").unlink(missing_ok=True)
+        except OSError:
+            pass
+
+
+def _align_short_transcript(
     video_path: str | Path,
     work_dir: Path,
     initial_prompt: str = "",
@@ -480,25 +513,32 @@ def align_short_transcript(
     import cc_glossary as glossary
     import cc_roughcut as rc
 
+    # Never pass a long ticker list as initial_prompt (causes mlx-whisper prompt-echo loops on music/pauses).
+    # Keep only a tiny natural topic hint; post-Whisper glossary fixes ticker spelling deterministically.
     prompt_seed = glossary.build_whisper_initial_prompt(initial_prompt)
     wav_path = str(work_dir / "short_16k.wav")
     rc.extract_audio_16k(str(video_path), wav_path)
 
     if fast_mine:
         try:
+            import cc_gpu_mem as gpu_mem
             import mlx_whisper as _mlx  # type: ignore
 
             repo = rc.MLX_MODEL_REPOS.get("small", "mlx-community/whisper-small-mlx")
             with rc._TRANSCRIBE_LOCK:
-                res = _mlx.transcribe(
-                    wav_path,
-                    path_or_hf_repo=repo,
-                    language="en",
-                    word_timestamps=True,
-                    condition_on_previous_text=False,
-                    initial_prompt=prompt_seed or None,
-                    verbose=False,
-                )
+                gpu_mem.configure_mlx_limits(cache_limit_mb=256)
+                try:
+                    res = _mlx.transcribe(
+                        wav_path,
+                        path_or_hf_repo=repo,
+                        language="en",
+                        word_timestamps=True,
+                        condition_on_previous_text=False,
+                        initial_prompt=prompt_seed or None,
+                        verbose=False,
+                    )
+                finally:
+                    gpu_mem.release_mlx_whisper()
             words: List[Dict[str, Any]] = []
             for seg in (res.get("segments") or []):
                 for w in (seg.get("words") or []):
@@ -513,6 +553,9 @@ def align_short_transcript(
                         "end": round(max(ws + 0.04, we), 3),
                     })
             if words:
+                words, n_echo = glossary.strip_prompt_echo_hallucinations(words)
+                if n_echo:
+                    log.info("Stripped %d Whisper prompt-echo hallucination word(s)", n_echo)
                 words, n_fix = glossary.apply_glossary_to_words(words)
                 if n_fix:
                     log.info("Finance glossary auto-corrected %d term(s) in fast transcript", n_fix)
@@ -531,7 +574,7 @@ def align_short_transcript(
         audio_info,
         chunks,
         model_size=model_size,
-        initial_prompt=prompt_seed,
+        initial_prompt="",
     )
     if not fast_mine:
         try:
@@ -550,9 +593,19 @@ def align_short_transcript(
                     "start": round(float(w.get("start", 0.0)), 3),
                     "end": round(float(w.get("end", w.get("start", 0.0) + 0.12)), 3),
                 })
+    words, n_echo = glossary.strip_prompt_echo_hallucinations(words)
+    if n_echo:
+        log.info("Stripped %d Whisper prompt-echo hallucination word(s)", n_echo)
     words, n_fix = glossary.apply_glossary_to_words(words)
     if n_fix:
         log.info("Finance glossary auto-corrected %d term(s) while preserving 20ms WhisperX timing", n_fix)
+    if not fast_mine and words:
+        try:
+            words, n_ai = glossary.ai_correct_transcript_words(words, title_hint=initial_prompt)
+            if n_ai:
+                log.info("AI context proofreader fixed %d phonetic finance term(s) while preserving 20ms timing", n_ai)
+        except Exception as e:
+            log.debug("AI context proofreader skipped: %s", e)
     return words, backend
 
 
@@ -563,14 +616,32 @@ def _compute_presenter_bust_crop(
     src_h: int,
     face_probe: Dict[str, Any],
     aspect_w_over_h: float = 0.92,
+    speaker_focus: str = "auto",
 ) -> Tuple[int, int, int, int]:
-    """Compute a tight head-and-shoulders crop (x, y, cw, ch) anchored cleanly to the bottom of the frame."""
+    """Compute a tight head-and-shoulders crop (x, y, cw, ch) anchored cleanly to the bottom of the frame.
+
+    When `speaker_focus` is `'left'` or `'right'` on a 2-host split-screen, the crop width & x-offset
+    are strictly confined to that host's half so the co-host never bleeds into the Virtual Green Screen matte.
+    """
+    focus = str(speaker_focus or "auto").strip().lower()
     ch = src_h - (src_h % 2)
     cw = int(round(ch * aspect_w_over_h))
     cw = min(src_w - (src_w % 2), max(320, cw - (cw % 2)))
-    cx_norm = float(face_probe.get("cx", 0.5)) if face_probe.get("detected") else 0.5
-    x = int(round(cx_norm * src_w - cw * 0.5))
-    x = max(0, min(src_w - cw, x))
+    default_cx = 0.25 if focus == "left" else (0.75 if focus == "right" else 0.5)
+    cx_norm = float(face_probe.get("cx", default_cx)) if face_probe.get("detected") else default_cx
+
+    if focus in ("left", "right") and src_w >= int(src_h * 1.25):
+        half_w = (src_w // 2) - ((src_w // 2) % 2)
+        cw = min(cw, max(320, half_w))
+        cw -= cw % 2
+        x = int(round(cx_norm * src_w - cw * 0.5))
+        if focus == "left":
+            x = max(0, min(max(0, half_w - cw), x))
+        else:
+            x = max(min(src_w - cw, half_w), min(src_w - cw, x))
+    else:
+        x = int(round(cx_norm * src_w - cw * 0.5))
+        x = max(0, min(src_w - cw, x))
     x -= x % 2
     return x, 0, cw, ch
 
@@ -583,6 +654,7 @@ def matte_presenter_video(
     chroma_color: str = "0x00b140",
     chroma_similarity: float = 0.18,
     chroma_blend: float = 0.08,
+    speaker_focus: str = "auto",
     progress_cb: Optional[Callable[[float, str], None]] = None,
 ) -> Dict[str, Any]:
     """Generate a crisp transparent RGBA `.mov` of the presenter (AI Virtual Green Screen OR Physical Chroma Key).
@@ -605,8 +677,10 @@ def matte_presenter_video(
     info = _probe_media(src_p)
     src_w, src_h = int(info["width"]), int(info["height"])
     fps = float(info["fps"] or SHORT_FPS)
-    face_probe = face_tracker.probe_video_speaker_face(src_p, num_samples=6)
-    cx, cy, cw, ch = _compute_presenter_bust_crop(src_w, src_h, face_probe, aspect_w_over_h=0.92)
+    face_probe = face_tracker.probe_video_speaker_face(src_p, num_samples=6, speaker_focus=speaker_focus)
+    cx, cy, cw, ch = _compute_presenter_bust_crop(
+        src_w, src_h, face_probe, aspect_w_over_h=0.92, speaker_focus=speaker_focus
+    )
 
     out_h = max(360, int(target_h) - (int(target_h) % 2))
     out_w = max(320, int(round(out_h * (cw / float(max(1, ch))))))
@@ -800,6 +874,12 @@ def matte_presenter_video(
             enc.stdin.write(rgba.tobytes())
             frames_written += 1
 
+            if use_rvm and frames_written % 150 == 0:
+                try:
+                    import cc_gpu_mem as _gm
+                    _gm.clear_mps_cache()
+                except Exception:
+                    pass
             if progress_cb and (frames_written % 30 == 0 or frames_written == total_frames):
                 pct = min(98.0, 100.0 * frames_written / float(total_frames))
                 progress_cb(pct, f"Matting presenter ({frames_written}/{total_frames} frames)…")
@@ -814,6 +894,11 @@ def matte_presenter_video(
                 mp_segmenter.close()
             except Exception:
                 pass
+        try:
+            import cc_gpu_mem as _gm
+            _gm.clear_mps_cache()
+        except Exception:
+            pass
 
     err_bytes = enc.stderr.read() if enc.stderr else b""
     rc_code = enc.wait()
@@ -936,7 +1021,13 @@ def _get_cached_short_remotion_bundle(
             (tmp_b / ".src_fingerprint").write_text(fp, encoding="utf-8")
             if cache_dir.exists():
                 shutil.rmtree(cache_dir, ignore_errors=True)
-            os.replace(tmp_b, cache_dir)
+            try:
+                os.replace(tmp_b, cache_dir)
+            except OSError:
+                # A second ClipCutter process published the same bundle first: use that one.
+                if not stamp_file.is_file() or stamp_file.read_text(encoding="utf-8").strip() != fp:
+                    raise
+                shutil.rmtree(tmp_b, ignore_errors=True)
             return cache_dir
         except Exception:
             shutil.rmtree(tmp_b, ignore_errors=True)
@@ -1052,6 +1143,75 @@ def render_short_remotion_clips(
 
 # ---------- Helper: Normalize Any Visual / External Video Beat Into Exact Dimensions ----------
 
+def _extract_audio_track(src: Path, out_m4a: Path, start: float = 0.0, dur: Optional[float] = None) -> Path:
+    """Write one clip's audio as 48 kHz stereo AAC."""
+    cmd = ["ffmpeg", "-y", "-nostdin", "-hide_banner", "-loglevel", "error"]
+    if start > 0:
+        cmd += ["-ss", f"{start:.3f}"]
+    cmd += ["-i", str(src)]
+    if dur is not None:
+        cmd += ["-t", f"{dur:.3f}"]
+    cmd += ["-vn", "-c:a", "aac", "-b:a", "256k", "-ar", "48000", "-ac", "2", str(out_m4a)]
+    res = subprocess.run(cmd, capture_output=True, text=True)
+    if res.returncode != 0 or not out_m4a.is_file():
+        raise RuntimeError(f"Insert audio extract failed ({src.name}): {(res.stderr or '')[:220]}")
+    return out_m4a
+
+
+# Where an uploaded image / clip sits in `floating_card`: upper third, clear of the speaker's face.
+FLOAT_CARD_BOX_W, FLOAT_CARD_BOX_H, FLOAT_CARD_Y = 960, 620, 230
+
+
+def build_floating_card_clip(
+    beat: Dict[str, Any],
+    dur_sec: float,
+    out_mov: Path,
+    rendered_motion_map: Optional[Dict[str, str]] = None,
+    fps: int = SHORT_FPS,
+) -> Path:
+    """Build one `floating_card` beat as a full-canvas 1080x1920 ProRes 4444 clip with alpha.
+
+    Motion cards hold their last frame for beats longer than the Remotion render. Uploaded images
+    and clips become a card over the camera, keeping any transparency of their own.
+    """
+    kind = str(beat.get("kind") or "motion").strip().lower()
+    bid = str(beat.get("id") or "beat")
+    src_str = str(beat.get("video_path") or beat.get("image_path") or beat.get("file_path") or "").strip()
+    if kind == "motion":
+        src_str = (rendered_motion_map or {}).get(bid) or str(beat.get("file_path") or "")
+    if not src_str or not Path(src_str).is_file():
+        raise FileNotFoundError(f"Visual for beat {bid} not found: {src_str or 'no file selected'}")
+    is_still = Path(src_str).suffix.lower() in (".png", ".jpg", ".jpeg", ".webp")
+
+    cmd = ["ffmpeg", "-y", "-nostdin", "-hide_banner", "-loglevel", "error"]
+    if is_still:
+        cmd += ["-loop", "1", "-framerate", str(fps)]
+    elif kind != "motion":
+        cmd += ["-ss", f"{max(0.0, float(beat.get('video_start') or 0.0)):.3f}"]
+    cmd += ["-i", src_str]
+    vf = "format=rgba,"
+    if kind != "motion":
+        vf += (
+            f"scale={FLOAT_CARD_BOX_W}:{FLOAT_CARD_BOX_H}:force_original_aspect_ratio=decrease:force_divisible_by=2,"
+            f"pad={SHORT_W}:{SHORT_H}:(ow-iw)/2:{FLOAT_CARD_Y}:color=black@0,"
+        )
+    vf += f"fps={fps},setsar=1"
+    if kind == "motion":
+        vf += f",tpad=stop_mode=clone:stop_duration={dur_sec + 1.0:.1f}"
+    part = _partial_path(out_mov)
+    try:
+        res = subprocess.run(
+            [*cmd, "-t", f"{dur_sec:.3f}", "-vf", vf, "-an",
+             "-c:v", "prores_ks", "-profile:v", "4444", "-pix_fmt", "yuva444p10le", str(part)],
+            capture_output=True, text=True,
+        )
+        if res.returncode != 0 or not part.is_file():
+            raise RuntimeError(f"Floating card build failed ({bid}): {(res.stderr or '')[:220]}")
+        os.replace(part, out_mov)
+    finally:
+        part.unlink(missing_ok=True)
+    return out_mov
+
 def _normalize_beat_media(
     beat: Dict[str, Any],
     target_w: int,
@@ -1064,6 +1224,10 @@ def _normalize_beat_media(
     """Return (normalized_mp4_path, has_usable_audio) for a single visual/video/motion beat."""
     kind = str(beat.get("kind") or "motion").strip().lower()
     bid = str(beat.get("id") or "beat")
+    # Guard against a video file (.mov/.mp4) accidentally tagged kind='image'
+    _raw_media_p = str(beat.get("video_path") or beat.get("image_path") or beat.get("file_path") or "").strip()
+    if kind == "image" and _raw_media_p and Path(_raw_media_p).suffix.lower() in (".mp4", ".mov", ".m4v", ".webm", ".mkv"):
+        kind = "video"
 
     if kind == "motion":
         m_path = (rendered_motion_map or {}).get(bid) or str(beat.get("file_path") or "")
@@ -1097,27 +1261,36 @@ def _normalize_beat_media(
         v_start = max(0.0, float(beat.get("video_start", 0.0)))
         v_info = _probe_media(v_src)
         fit = str(beat.get("fit") or "contain").lower()  # 'contain' (preserve 16:9 data/slides) or 'cover' (fill frame)
+        # Composite onto a Royal Navy (#050B2F) canvas via RGBA overlay so transparent alpha .mov
+        # Motion Graphic Studio exports NEVER turn transparent backgrounds black!
+        # In 9:16 vertical mode, place horizontal 'contain' graphics cleanly in the upper showcase zone
+        # so they sit above the bottom-44% Virtual Green Screen presenter cutout.
         if fit == "contain":
-            scale_vf = (
-                f"scale={target_w}:{target_h}:force_original_aspect_ratio=decrease,"
-                f"pad={target_w}:{target_h}:(ow-iw)/2:(oh-ih)/2:color=#050B2F"
+            y_expr = "if(lt(h,H*0.65),max(140,(H*0.58-h)/2),(H-h)/2)" if target_h > target_w else "(H-h)/2"
+            fc = (
+                f"color=c=#050B2F:s={target_w}x{target_h}:r={fps}:d={dur_sec:.3f},format=rgba[bg];"
+                f"[0:v]scale=w={target_w}:h={target_h}:force_original_aspect_ratio=decrease,"
+                f"fps={fps},format=rgba[fg];"
+                f"[bg][fg]overlay=x=(W-w)/2:y='{y_expr}':eof_action=pass,format=yuv420p,setsar=1[vout]"
             )
         else:
-            scale_vf = (
-                f"scale={target_w}:{target_h}:force_original_aspect_ratio=increase,"
-                f"crop={target_w}:{target_h}"
+            fc = (
+                f"color=c=#050B2F:s={target_w}x{target_h}:r={fps}:d={dur_sec:.3f},format=rgba[bg];"
+                f"[0:v]scale={target_w}:{target_h}:force_original_aspect_ratio=increase,"
+                f"crop={target_w}:{target_h},fps={fps},format=rgba[fg];"
+                f"[bg][fg]overlay=x=0:y=0:eof_action=pass,format=yuv420p,setsar=1[vout]"
             )
-        vf = f"{scale_vf},fps={fps},setsar=1"
         want_audio = str(beat.get("audio_mode") or "broll_muted").lower() in ("featured_clip", "ducked")
         cmd = [
             "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
             "-ss", f"{v_start:.3f}", "-i", str(v_src),
             "-t", f"{dur_sec:.3f}",
-            "-vf", vf,
+            "-filter_complex", fc,
+            "-map", "[vout]",
             *_h264_encode_args(bitrate="14M", crf="17"),
         ]
         if want_audio and v_info.get("has_audio"):
-            cmd += ["-c:a", "aac", "-b:a", "256k", "-ar", "48000", "-ac", "2"]
+            cmd += ["-map", "0:a:0?", "-c:a", "aac", "-b:a", "256k", "-ar", "48000", "-ac", "2"]
         else:
             cmd += ["-an"]
         cmd.append(str(out_mp4))
@@ -1130,15 +1303,27 @@ def _normalize_beat_media(
         img_src = Path(str(beat.get("image_path") or beat.get("file_path") or ""))
         if not img_src.is_file():
             raise FileNotFoundError(f"Image beat not found: {img_src}")
-        vf = (
-            f"scale={target_w}:{target_h}:force_original_aspect_ratio=decrease,"
-            f"pad={target_w}:{target_h}:(ow-iw)/2:(oh-ih)/2:color=#050B2F,"
-            f"fps={fps},setsar=1"
-        )
+        fit = str(beat.get("fit") or "contain").lower()
+        if fit == "cover":
+            fc = (
+                f"color=c=#050B2F:s={target_w}x{target_h}:r={fps}:d={dur_sec:.3f},format=rgba[bg];"
+                f"[0:v]scale={target_w}:{target_h}:force_original_aspect_ratio=increase,"
+                f"crop={target_w}:{target_h},fps={fps},format=rgba[fg];"
+                f"[bg][fg]overlay=x=0:y=0:shortest=1,format=yuv420p,setsar=1[vout]"
+            )
+        else:
+            y_expr = "if(lt(h,H*0.65),max(140,(H*0.58-h)/2),(H-h)/2)" if target_h > target_w else "(H-h)/2"
+            fc = (
+                f"color=c=#050B2F:s={target_w}x{target_h}:r={fps}:d={dur_sec:.3f},format=rgba[bg];"
+                f"[0:v]scale=w={target_w}:h={target_h}:force_original_aspect_ratio=decrease,"
+                f"fps={fps},format=rgba[fg];"
+                f"[bg][fg]overlay=x=(W-w)/2:y='{y_expr}':shortest=1,format=yuv420p,setsar=1[vout]"
+            )
         cmd = [
             "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
             "-loop", "1", "-t", f"{dur_sec:.3f}", "-i", str(img_src),
-            "-vf", vf,
+            "-filter_complex", fc,
+            "-map", "[vout]",
             *_h264_encode_args(bitrate="12M", crf="17"),
             "-an",
             str(out_mp4),
@@ -1231,14 +1416,17 @@ def _build_beat_reel(
             slice_sig_items.append((
                 round(s0, 3), round(s1, 3), kind, bid, m_sig,
                 str(beat.get("audio_mode") or ""),
-                round(float(beat.get("clip_start") or 0.0), 3),
-                str(beat.get("title") or beat.get("caption") or ""),
+                # Everything _normalize_beat_media() reads, or an edited beat replays the old reel.
+                _file_sig(str(beat.get("video_path") or "")),
+                _file_sig(str(beat.get("image_path") or "")),
+                round(float(beat.get("video_start") or 0.0), 3),
+                str(beat.get("fit") or "contain").lower(),
             ))
     fb_sig = _file_sig(str(fallback_video)) if fallback_video else ("", 0, 0)
     reel_sig = hashlib.sha1(
         json.dumps(
             {
-                "v": 1, "w": target_w, "h": target_h, "fps": fps,
+                "v": 2, "w": target_w, "h": target_h, "fps": fps,
                 "dur": round(total_dur, 3), "whip": use_whip, "fb": fb_sig, "slices": slice_sig_items,
             },
             sort_keys=True,
@@ -1255,6 +1443,7 @@ def _build_beat_reel(
             pass
 
     slice_durs: List[float] = [max(0.1, s1 - s0) for s0, s1, _ in slices]
+    reel_part = _partial_path(reel_out)
 
     def _build_one_slice(args: Tuple[int, float, float, Optional[Dict[str, Any]]]) -> Tuple[int, Path, Optional[Dict[str, Any]]]:
         idx, s0, s1, beat = args
@@ -1293,10 +1482,13 @@ def _build_beat_reel(
                 rendered_motion_map=rendered_motion_map,
             )
             if has_aud:
+                # The video parts are deleted once joined; the final mix still needs this audio.
+                aud_out = work_dir / f"reel_aud_{reel_sig}_{idx:03d}.m4a"
+                _extract_audio_track(p_out, aud_out)
                 aud_ev = {
                     "start": s0,
                     "end": s1,
-                    "path": str(p_out),
+                    "path": str(aud_out),
                     "audio_mode": str(beat.get("audio_mode") or "featured_clip").lower(),
                 }
         return idx, p_out, aud_ev
@@ -1320,7 +1512,7 @@ def _build_beat_reel(
             pass
 
     if len(part_paths) == 1:
-        shutil.copy2(part_paths[0], reel_out)
+        os.replace(part_paths[0], reel_out)
         _save_reel_meta()
         return reel_out, audio_events
 
@@ -1346,17 +1538,34 @@ def _build_beat_reel(
                 "-map", "[vout]",
                 *_h264_encode_args(bitrate="14M", crf="17"),
                 "-an",
-                str(reel_out),
+                str(reel_part),
             ]
             xf_res = subprocess.run(xf_cmd, capture_output=True, text=True)
-            if xf_res.returncode == 0 and reel_out.is_file() and reel_out.stat().st_size > 10_000:
+            if xf_res.returncode == 0 and reel_part.is_file() and reel_part.stat().st_size > 10_000:
+                os.replace(reel_part, reel_out)
                 _save_reel_meta()
+                for _p in part_paths:
+                    try:
+                        _p.unlink(missing_ok=True)
+                    except OSError:
+                        pass
                 return reel_out, audio_events
             log.info("Whip-pan xfade fell back to clean concat: %s", (xf_res.stderr or "")[:160])
         except Exception as xe:
             log.info("Whip-pan xfade fallback: %s", xe)
 
     list_txt = work_dir / f"concat_{target_w}x{target_h}_{reel_sig}.txt"
+
+    def _cleanup_reel_parts():
+        for _p in part_paths:
+            try:
+                _p.unlink(missing_ok=True)
+            except OSError:
+                pass
+        try:
+            list_txt.unlink(missing_ok=True)
+        except OSError:
+            pass
     list_txt.write_text(
         "\n".join(f"file '{str(p.resolve()).replace(chr(39), chr(39) + chr(92) + chr(39) + chr(39))}'" for p in part_paths),
         encoding="utf-8",
@@ -1366,12 +1575,15 @@ def _build_beat_reel(
         "-f", "concat", "-safe", "0", "-i", str(list_txt),
         *_h264_encode_args(bitrate="14M", crf="17"),
         "-an",
-        str(reel_out),
+        str(reel_part),
     ]
     res = subprocess.run(cmd, capture_output=True, text=True)
-    if res.returncode != 0 or not reel_out.is_file():
+    if res.returncode != 0 or not reel_part.is_file():
+        reel_part.unlink(missing_ok=True)
         raise RuntimeError(f"Beat reel concat failed: {(res.stderr or '')[:240]}")
+    os.replace(reel_part, reel_out)
     _save_reel_meta()
+    _cleanup_reel_parts()
     return reel_out, audio_events
 
 
@@ -1660,14 +1872,14 @@ def _build_dual_host_stack_video(
 
 def _default_caption_y_for_layout(layout: str) -> int:
     if layout == "presenter_cutout":
-        return 1030  # Crisp seam between upper slides/charts and keyed presenter below
+        return 1440  # Chest level cleanly below presenter's face & above bottom platform UI
     if layout == "split_media_top":
         return 1015  # Right across the gold divider seam between top media and bottom Tevis
     if layout == "dual_host_stack":
         return 905   # Centered cleanly between top host and bottom host
     if layout == "floating_card":
-        return 1310  # Chest level below top-third floating card
-    return 1290      # Classic Shorts sweet spot (safely above YT/IG/TT bottom UI)
+        return 1380  # Chest level below top-third floating card & face
+    return 1380      # Classic Shorts sweet spot (safely below face & above YT/IG/TT bottom UI)
 
 
 def _render_channel_subscribe_badge_png(out_png: Path) -> Path:
@@ -1808,6 +2020,89 @@ def _enforce_intro_and_beat_non_overlap(
     return cleaned
 
 
+def _stage_clean_voice(
+    stitched_src: Path,
+    has_voice: bool,
+    audio_events: List[Dict[str, Any]],
+    total_dur: float,
+    out_m4a: Path,
+) -> Path:
+    """Write the Short's speech plus insert-clip audio, without SFX or music.
+
+    Fast Re-Mix rebuilds from this file, so turning sound design off is exact and turning it on
+    twice never stacks effects.
+    """
+    inputs = ["-i", str(stitched_src)]
+    voice = "[0:a]" if has_voice else ""
+    duck = "+".join(
+        f"between(t,{float(ev['start']):.3f},{float(ev['end']):.3f})"
+        for ev in audio_events if ev["audio_mode"] == "featured_clip"
+    )
+    if not has_voice:
+        parts = [f"anullsrc=r=48000:cl=stereo,atrim=0:{total_dur:.3f}[amain]"]
+    elif duck:
+        parts = [f"{voice}volume='if({duck},0.05,1.0)':eval=frame[amain]"]
+    else:
+        parts = [f"{voice}anull[amain]"]
+    labels = "[amain]"
+    for i, ev in enumerate(audio_events, start=1):
+        inputs += ["-i", str(ev["path"])]
+        delay_ms = int(round(float(ev["start"]) * 1000))
+        vol = "1.0" if ev["audio_mode"] == "featured_clip" else "0.22"
+        parts.append(f"[{i}:a]adelay={delay_ms}|{delay_ms},volume={vol},apad[ae{i}]")
+        labels += f"[ae{i}]"
+    parts.append(f"{labels}amix=inputs={1 + len(audio_events)}:duration=first:normalize=0[aout]")
+    res = subprocess.run(
+        ["ffmpeg", "-y", "-nostdin", "-hide_banner", "-loglevel", "error", *inputs,
+         "-filter_complex", ";".join(parts), "-map", "[aout]",
+         "-c:a", "aac", "-b:a", "256k", "-ar", "48000", "-ac", "2", str(out_m4a)],
+        capture_output=True, text=True,
+    )
+    if res.returncode != 0 or not out_m4a.is_file():
+        raise RuntimeError(f"Clean voice backup failed: {(res.stderr or '')[:220]}")
+    return out_m4a
+
+
+def plan_intro_and_beats(short_spec: Dict[str, Any], total_dur: float, layout: str) -> Dict[str, Any]:
+    """Resolve which opening hook runs, and where each beat lands after it.
+
+    Shared by the MP4 render and the Resolve export so both place every layer at the same time.
+    """
+    tbh_raw = short_spec.get("text_behind_head")
+    tbh_cfg = tbh_raw if isinstance(tbh_raw, dict) else {}
+    tbh_enabled = bool(tbh_cfg.get("enabled")) and bool(str(tbh_cfg.get("text") or "").strip())
+    tbh_dur = min(total_dur, max(1.4, min(4.0, float(tbh_cfg.get("duration_sec") or 2.5)))) if tbh_enabled else 0.0
+
+    # Skip the banner while the Text Behind Head hook owns the opening.
+    banner = short_spec.get("banner")
+    banner_enabled = (
+        not tbh_enabled
+        and isinstance(banner, dict)
+        and bool(banner.get("headline") or banner.get("kicker") or banner.get("ticker"))
+        and total_dur > 4.2
+    )
+    banner_exit = banner_dur = 0.0
+    if banner_enabled:
+        banner_exit = max(2.0, min(3.6, float(banner.get("exitSec") or 3.4)))
+        banner_dur = min(total_dur, banner_exit + 0.25)
+
+    beats = [dict(b, id=str(b.get("id") or f"b{i+1}")) for i, b in enumerate(short_spec.get("beats") or [])]
+    # Guarantee Beat #1 NEVER collides underneath the opening Hook Banner or Text Behind Head!
+    beats = _enforce_intro_and_beat_non_overlap(
+        beats,
+        intro_hold_sec=tbh_dur if tbh_enabled else banner_dur,
+        total_dur=total_dur,
+        extend_final_to_end=(
+            layout in ("presenter_cutout", "split_media_top") and not bool(short_spec.get("custom_assets_only"))
+        ),
+    )
+    return {
+        "tbh_cfg": tbh_cfg, "tbh_enabled": tbh_enabled, "tbh_dur": tbh_dur,
+        "banner_enabled": banner_enabled, "banner_exit": banner_exit, "banner_dur": banner_dur,
+        "beats": beats,
+    }
+
+
 def compose_vertical_short(
     short_spec: Dict[str, Any],
     out_mp4: str | Path,
@@ -1842,10 +2137,10 @@ def compose_vertical_short(
     caption_style = str(short_spec.get("caption_style") or "clean_bold").strip().lower()
     caption_y = int(short_spec.get("caption_y") or _default_caption_y_for_layout(layout))
     banner = short_spec.get("banner")
-    beats = [dict(b, id=str(b.get("id") or f"b{i+1}")) for i, b in enumerate(short_spec.get("beats") or [])]
     motion_style = short_spec.get("motion_style")
     presenter_scale = max(0.32, min(0.54, float(short_spec.get("presenter_scale") or 0.44)))
     presenter_x = str(short_spec.get("presenter_x") or "center").strip().lower()
+    speaker_focus = face_tracker.normalize_speaker_focus(short_spec.get("speaker_focus"))
 
     owns_tmp = work_dir is None
     wdir = Path(work_dir) if work_dir is not None else Path(tempfile.mkdtemp(prefix="cc_short_build_"))
@@ -1888,31 +2183,11 @@ def compose_vertical_short(
         split_top_h = 1080  # Top 1080x1080 square media zone in split_media_top
 
         # Optional 0-2.5s "Text Behind Head" Hook Layer (Camera -> Giant Text -> Full-Frame RVM Keyed Presenter!)
-        tbh_cfg = short_spec.get("text_behind_head") if isinstance(short_spec.get("text_behind_head"), dict) else {}
-        tbh_enabled = bool(tbh_cfg.get("enabled")) and bool(str(tbh_cfg.get("text") or "").strip())
-        tbh_dur = min(total_dur, max(1.4, min(4.0, float(tbh_cfg.get("duration_sec") or 2.5)))) if tbh_enabled else 0.0
-
-        # Compact 1080x380 Top Context Banner (skip overlapping banner during TBH hook if TBH is enabled!)
-        banner_enabled = (
-            not tbh_enabled
-            and isinstance(banner, dict)
-            and bool(banner.get("headline") or banner.get("kicker") or banner.get("ticker"))
-            and total_dur > 4.2
-        )
-        banner_dur = 0.0
-        b_exit_clamped = 0.0
-        if banner_enabled:
-            b_exit_clamped = max(2.0, min(3.6, float(banner.get("exitSec") or 3.4)))
-            banner_dur = min(total_dur, b_exit_clamped + 0.25)
-
-        # Guarantee Beat #1 NEVER collides underneath the opening Hook Banner or Text Behind Head!
-        intro_hold_sec = tbh_dur if tbh_enabled else (banner_dur if banner_enabled else 0.0)
-        beats = _enforce_intro_and_beat_non_overlap(
-            beats,
-            intro_hold_sec=intro_hold_sec,
-            total_dur=total_dur,
-            extend_final_to_end=(layout in ("presenter_cutout", "split_media_top")),
-        )
+        # and the compact Top Context Banner (never both). See plan_intro_and_beats().
+        intro = plan_intro_and_beats(short_spec, total_dur, layout)
+        tbh_cfg, tbh_enabled, tbh_dur = intro["tbh_cfg"], intro["tbh_enabled"], intro["tbh_dur"]
+        banner_enabled, b_exit_clamped, banner_dur = intro["banner_enabled"], intro["banner_exit"], intro["banner_dur"]
+        beats = intro["beats"]
 
         for b in beats:
             b_kind = str(b.get("kind") or "motion").lower()
@@ -1975,10 +2250,12 @@ def compose_vertical_short(
                 "props": {**banner, "exitSec": b_exit_clamped, "topY": int(banner.get("topY") or 92)},
             })
 
-        # Compact 1080x300 WhisperX 20ms Kinetic Caption Strip (6.4x fewer pixels than full 1080x1920, identical React styling!)
-        caption_strip_h = 300
-        caption_strip_y = max(0, min(SHORT_H - caption_strip_h, int(caption_y) - 80))
+        # Compact 1080x340 WhisperX 20ms Kinetic Caption Strip (caption_y = exact vertical center in 0..1920)
+        caption_strip_h = 340
+        caption_strip_y = max(0, min(SHORT_H - caption_strip_h, int(caption_y) - (caption_strip_h // 2)))
         if caption_style != "off" and bool(words):
+            default_max_words = 1 if caption_style == "word_cut" else 3
+            default_font_size = 70 if caption_style == "word_cut" else 60
             remotion_jobs.append({
                 "id": "_captions_overlay",
                 "template": "short_captions_layer",
@@ -1991,9 +2268,15 @@ def compose_vertical_short(
                     "compactStrip": True,
                     "captionY": caption_y,
                     "captionStyle": caption_style,
-                    "fontSize": int(short_spec.get("caption_font_size") or 60),
-                    "maxWordsPerLine": int(short_spec.get("max_words_per_line") or 3),
-                    "maxCharsPerLine": int(short_spec.get("max_chars_per_line") or 20),
+                    "fontSize": int(short_spec.get("caption_font_size") or default_font_size),
+                    "maxWordsPerLine": int(short_spec.get("max_words_per_line") or default_max_words),
+                    "maxCharsPerLine": int(short_spec.get("max_chars_per_line") or (14 if caption_style == "word_cut" else 22)),
+                    "wordGap": int(short_spec.get("caption_word_gap") or 26),
+                    "letterSpacingEm": float(
+                        short_spec.get("caption_letter_spacing")
+                        if short_spec.get("caption_letter_spacing") is not None
+                        else 0.025
+                    ),
                 },
             })
 
@@ -2041,6 +2324,7 @@ def compose_vertical_short(
                         "sz": stitched_src.stat().st_size if stitched_src.is_file() else 0,
                         "mode": matting_mode,
                         "h": bust_h,
+                        "focus": speaker_focus,
                         "c": [chroma_col, round(chroma_sim, 3), round(chroma_bld, 3)],
                     },
                     sort_keys=True,
@@ -2062,15 +2346,19 @@ def compose_vertical_short(
             else:
                 if progress_cb:
                     progress_cb(60.0, f"Generating virtual green screen presenter ({matting_mode} on GPU)…")
+                alpha_part = _partial_path(alpha_mov)
                 matting_meta = matte_presenter_video(
                     stitched_src,
-                    alpha_mov,
+                    alpha_part,
                     matting_mode=matting_mode,
                     target_h=bust_h,
                     chroma_color=chroma_col,
                     chroma_similarity=chroma_sim,
                     chroma_blend=chroma_bld,
+                    speaker_focus=speaker_focus,
                 )
+                os.replace(alpha_part, alpha_mov)
+                matting_meta["output_path"] = str(alpha_mov)
             pw, ph = matting_meta["size"]
             if presenter_x == "left":
                 px = 20
@@ -2100,6 +2388,7 @@ def compose_vertical_short(
                 if progress_cb:
                     progress_cb(80.0, "Compositing presenter over 9:16 slides & captions…")
                 fc = f"[0:v][1:v]overlay=x={px}:y={py}:shortest=1,format=yuv420p[vbase]"
+                base_part = _partial_path(cached_base)
                 cmd = [
                     "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
                     "-i", str(bg_reel),
@@ -2108,11 +2397,12 @@ def compose_vertical_short(
                     "-map", "[vbase]",
                     *_h264_encode_args(bitrate="14M", crf="16"),
                     "-an",
-                    str(cached_base),
+                    str(base_part),
                 ]
                 res = subprocess.run(cmd, capture_output=True, text=True)
-                if res.returncode != 0 or not cached_base.is_file():
+                if res.returncode != 0 or not base_part.is_file():
                     raise RuntimeError(f"Presenter composite failed: {(res.stderr or '')[:260]}")
+                os.replace(base_part, cached_base)
                 base_video = cached_base
 
         elif layout == "split_media_top":
@@ -2129,21 +2419,38 @@ def compose_vertical_short(
                 fallback_video=None,
                 fps=SHORT_FPS,
             )
-            # Bottom 1080x840: Face-tracked Tevis with gold divider line
+            # Bottom 1080x840: Face-tracked Tevis with gold divider line (strictly confined to chosen half if speaker_focus is left/right)
             bot_h = SHORT_H - split_top_h  # 840
-            face_probe = face_tracker.probe_video_speaker_face(stitched_src, num_samples=6)
+            face_probe = face_tracker.probe_video_speaker_face(stitched_src, num_samples=6, speaker_focus=speaker_focus)
             src_info = _probe_media(stitched_src)
             sw, sh = int(src_info["width"]), int(src_info["height"])
             crop_h = sh - (sh % 2)
             crop_w = min(sw - (sw % 2), int(round(crop_h * (SHORT_W / float(bot_h)))))
             crop_w -= crop_w % 2
-            cx_norm = float(face_probe.get("cx", 0.5)) if face_probe.get("detected") else 0.5
-            crop_x = max(0, min(sw - crop_w, int(round(cx_norm * sw - crop_w * 0.5))))
+            default_cx = 0.25 if speaker_focus == "left" else (0.75 if speaker_focus == "right" else 0.5)
+            cx_norm = float(face_probe.get("cx", default_cx)) if face_probe.get("detected") else default_cx
+            crop_y = 0
+            if speaker_focus in ("left", "right") and sw >= int(sh * 1.25):
+                half_w = (sw // 2) - ((sw // 2) % 2)
+                crop_w = min(crop_w, max(320, half_w))
+                crop_w -= crop_w % 2
+                crop_h = min(sh - (sh % 2), max(240, int(round(crop_w * (bot_h / float(SHORT_W))))))
+                crop_h -= crop_h % 2
+                crop_x = int(round(cx_norm * sw - crop_w * 0.5))
+                if speaker_focus == "left":
+                    crop_x = max(0, min(max(0, half_w - crop_w), crop_x))
+                else:
+                    crop_x = max(min(sw - crop_w, half_w), min(sw - crop_w, crop_x))
+                cy_norm = float(face_probe.get("cy", 0.42)) if face_probe.get("detected") else 0.42
+                crop_y = max(0, min(sh - crop_h, int(round(cy_norm * sh - crop_h * 0.42))))
+                crop_y -= crop_y % 2
+            else:
+                crop_x = max(0, min(sw - crop_w, int(round(cx_norm * sw - crop_w * 0.5))))
             crop_x -= crop_x % 2
 
             fc = (
                 f"[0:v]scale={SHORT_W}:{split_top_h},setsar=1[topv];"
-                f"[1:v]crop={crop_w}:{crop_h}:{crop_x}:0,scale={SHORT_W}:{bot_h}:flags=lanczos,setsar=1[botv];"
+                f"[1:v]crop={crop_w}:{crop_h}:{crop_x}:{crop_y},scale={SHORT_W}:{bot_h}:flags=lanczos,setsar=1[botv];"
                 f"[topv][botv]vstack=inputs=2,"
                 f"drawbox=x=0:y={split_top_h - 3}:w={SHORT_W}:h=6:color=#E3AD5B:t=fill[vbase]"
             )
@@ -2170,15 +2477,48 @@ def compose_vertical_short(
             if progress_cb:
                 progress_cb(55.0, "Reframing speaker & compositing floating cards…")
             cam_916 = wdir / "cam_916.mp4"
-            face_tracker.reframe_video_to_916(stitched_src, cam_916, sample_fps=2.0, out_w=SHORT_W, out_h=SHORT_H)
+            face_tracker.reframe_video_to_916(
+                stitched_src,
+                cam_916,
+                sample_fps=2.0,
+                out_w=SHORT_W,
+                out_h=SHORT_H,
+                speaker_focus=speaker_focus,
+            )
             # Overlay any transparent floating motion cards onto cam_916 at their exact [start, end]
             cur_v = cam_916
+            prev_temp: Optional[Path] = None
             for idx, b in enumerate(beats):
-                mov_p = rendered_map.get(b["id"])
-                if not mov_p or not Path(mov_p).is_file():
-                    continue
                 bs = float(b.get("start", 0.0))
                 be = float(b.get("end", total_dur))
+                card_dur = max(0.1, be - bs)
+                b_kind = str(b.get("kind") or "motion").strip().lower()
+                if b_kind == "camera":
+                    continue
+                if b_kind != "motion" and not (b.get("video_path") or b.get("image_path") or b.get("file_path")):
+                    log.warning("Floating card beat %s has no file yet; skipped", b["id"])
+                    continue
+                mov_p = rendered_map.get(b["id"])
+                card_mov: Optional[Path] = None
+                # Uploaded visuals need a card built; motion renders stop at 5.5s and must be held.
+                if b_kind != "motion" or not mov_p or _probe_media(mov_p)["duration"] < card_dur - 0.05:
+                    card_mov = build_floating_card_clip(
+                        b, card_dur, wdir / f"float_card_{idx}.mov", rendered_motion_map=rendered_map
+                    )
+                    mov_p = str(card_mov)
+                audio_mode = str(b.get("audio_mode") or "broll_muted").lower()
+                insert_src = str(b.get("video_path") or b.get("file_path") or "")
+                if (
+                    b_kind == "video" and audio_mode in ("featured_clip", "ducked")
+                    and _probe_media(insert_src)["has_audio"]
+                ):
+                    audio_events.append({
+                        "start": bs, "end": be, "audio_mode": audio_mode,
+                        "path": str(_extract_audio_track(
+                            Path(insert_src), wdir / f"float_aud_{idx}.m4a",
+                            start=max(0.0, float(b.get("video_start") or 0.0)), dur=card_dur,
+                        )),
+                    })
                 nxt_v = wdir / f"float_step_{idx}.mp4"
                 fc = (
                     f"[1:v]setpts=PTS+{bs:.3f}/TB[ov];"
@@ -2194,15 +2534,34 @@ def compose_vertical_short(
                     ],
                     capture_output=True, text=True,
                 )
-                if r_ov.returncode == 0 and nxt_v.is_file():
-                    cur_v = nxt_v
-            shutil.copy2(cur_v, base_video)
+                if card_mov is not None:
+                    card_mov.unlink(missing_ok=True)
+                if r_ov.returncode != 0 or not nxt_v.is_file():
+                    raise RuntimeError(f"Floating card overlay failed ({b['id']}): {(r_ov.stderr or '')[:220]}")
+                if prev_temp is not None:
+                    try:
+                        prev_temp.unlink(missing_ok=True)
+                    except OSError:
+                        pass
+                prev_temp = nxt_v
+                cur_v = nxt_v
+            if prev_temp is not None and cur_v == prev_temp:
+                os.replace(cur_v, base_video)
+            else:
+                shutil.copy2(cur_v, base_video)
 
         else:  # full_bleed_cutaway
             if progress_cb:
                 progress_cb(55.0, "Face-tracking 9:16 camera & splicing motion cutaways…")
             cam_916 = wdir / "cam_916.mp4"
-            face_tracker.reframe_video_to_916(stitched_src, cam_916, sample_fps=2.0, out_w=SHORT_W, out_h=SHORT_H)
+            face_tracker.reframe_video_to_916(
+                stitched_src,
+                cam_916,
+                sample_fps=2.0,
+                out_w=SHORT_W,
+                out_h=SHORT_H,
+                speaker_focus=speaker_focus,
+            )
             if beats:
                 reel_v, audio_events = _build_beat_reel(
                     beats,
@@ -2233,6 +2592,7 @@ def compose_vertical_short(
                             "mov": [str(tbh_mov_p.name), tbh_mov_p.stat().st_size, tbh_mov_p.stat().st_mtime_ns],
                             "dur": round(tbh_dur, 3),
                             "mode": matting_mode,
+                            "focus": speaker_focus,
                         },
                         sort_keys=True,
                     ).encode("utf-8")
@@ -2259,17 +2619,26 @@ def compose_vertical_short(
                     )
                     src_for_tbh = tbh_src_trim if (r_tr_src.returncode == 0 and tbh_src_trim.is_file()) else stitched_src
                     tbh_cam = wdir / f"tbh_cam_916_{tbh_sig}.mp4"
-                    face_tracker.reframe_video_to_916(src_for_tbh, tbh_cam, sample_fps=2.0, out_w=SHORT_W, out_h=SHORT_H)
+                    face_tracker.reframe_video_to_916(
+                        src_for_tbh,
+                        tbh_cam,
+                        sample_fps=2.0,
+                        out_w=SHORT_W,
+                        out_h=SHORT_H,
+                        speaker_focus=speaker_focus,
+                    )
+                    tbh_part = _partial_path(tbh_intro)
                     ok_tbh = composite_text_behind_head_intro(
                         tbh_cam,
                         tbh_mov_p,
-                        tbh_intro,
+                        tbh_part,
                         duration_sec=tbh_dur,
                         matting_mode=matting_mode,
                     )
-                    if ok_tbh and tbh_intro.is_file():
+                    if ok_tbh and tbh_part.is_file():
+                        os.replace(tbh_part, tbh_intro)
                         tbh_intro_path = tbh_intro
-                    for _tmp in (tbh_src_trim, tbh_cam):
+                    for _tmp in (tbh_src_trim, tbh_cam, tbh_part):
                         try:
                             _tmp.unlink(missing_ok=True)
                         except OSError:
@@ -2347,8 +2716,20 @@ def compose_vertical_short(
             v_chain = "[vfinal]"
 
         # Audio track handling: preserve Tevis's speech by default; mix/switch cleanly for featured external clips
+        # Optional Milestone 1 Sound Design (strictly opt-in: sfx_mode='off', music_mode='off' by default)
+        import cc_short_audio as short_audio
+
+        audio_design_stems = short_audio.build_audio_stems_for_short(short_spec, total_dur, wdir)
+        sfx_wav = audio_design_stems.get("sfx_wav")
+        music_wav = audio_design_stems.get("music_wav")
+
+        # The voice track Fast Re-Mix reverts to. It is staged here and swapped in only after the
+        # new MP4 is published: until then the old MP4 still needs its own backup.
+        voice_backup = short_audio.clean_voice_backup_path(out_p)
+        staged_voice: Optional[Path] = None
+
         a_map = "1:a?"
-        if audio_events:
+        if audio_events or sfx_wav or music_wav:
             # Build duck/switch audio filter if any external video beat has featured_clip or ducked audio
             main_duck_expr_terms = []
             mix_inputs = []
@@ -2364,14 +2745,35 @@ def compose_vertical_short(
                 )
                 mix_inputs.append(f"[ae{next_in}]")
                 next_in += 1
-            if main_duck_expr_terms:
+            if sfx_wav and Path(sfx_wav).is_file():
+                inputs += ["-i", str(sfx_wav)]
+                mix_inputs.append(f"[{next_in}:a]")
+                next_in += 1
+            if music_wav and Path(music_wav).is_file():
+                inputs += ["-i", str(music_wav)]
+                mix_inputs.append(f"[{next_in}:a]")
+                next_in += 1
+            if not _src_info.get("has_audio", True):
+                f_parts.append(f"anullsrc=r=48000:cl=stereo,atrim=0:{total_dur:.3f}[amain]")
+            elif main_duck_expr_terms:
                 cond = "+".join(main_duck_expr_terms)
                 f_parts.append(f"[1:a]volume='if({cond},0.05,1.0)':eval=frame[amain]")
             else:
                 f_parts.append("[1:a]volume=1.0[amain]")
             all_a = "[amain]" + "".join(mix_inputs)
-            f_parts.append(f"{all_a}amix=inputs={1 + len(mix_inputs)}:duration=first:normalize=0[afinal]")
+            if sfx_wav or music_wav:
+                f_parts.append(
+                    f"{all_a}amix=inputs={1 + len(mix_inputs)}:duration=first:normalize=0,alimiter=limit=0.95:attack=5:release=50[afinal]"
+                )
+            else:
+                f_parts.append(f"{all_a}amix=inputs={1 + len(mix_inputs)}:duration=first:normalize=0[afinal]")
             a_map = "[afinal]"
+
+        if sfx_wav or music_wav:
+            staged_voice = _stage_clean_voice(
+                stitched_src, bool(_src_info.get("has_audio", True)), audio_events, total_dur,
+                wdir / "clean_voice_staged.m4a",
+            )
 
         final_cmd = [
             "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
@@ -2386,6 +2788,12 @@ def compose_vertical_short(
             str(out_p),
         ]
         out_info = _publish_short(final_cmd, out_p)
+        # Without sound design the MP4's own audio *is* the clean voice; a remix snapshots it itself.
+        voice_backup.unlink(missing_ok=True)
+        if staged_voice is not None:
+            tmp_backup = voice_backup.with_name(f".{voice_backup.stem}.{uuid.uuid4().hex[:8]}.m4a")
+            shutil.copy2(staged_voice, tmp_backup)
+            os.replace(tmp_backup, voice_backup)
         elapsed = time.time() - t0
         if progress_cb:
             progress_cb(100.0, f"Short ready ({round(out_p.stat().st_size / (1024 * 1024), 1)} MB in {elapsed:.1f}s)")
@@ -2409,6 +2817,11 @@ def compose_vertical_short(
     finally:
         if owns_tmp:
             shutil.rmtree(wdir, ignore_errors=True)
+        try:
+            import cc_gpu_mem as _gm
+            _gm.clear_all_gpu_caches(unload_mlx=True)
+        except Exception:
+            pass
 
 
 # ---------- Fast Multi-Layout Still Frame Previewer (Compare Layouts Before Full Render) ----------
@@ -2684,7 +3097,7 @@ def _draw_preview_caption_strip(
         bb = od.textbbox((0, 0), w, font=font)
         widths.append(bb[2] - bb[0])
     total_w = sum(widths) + gap * max(0, len(words) - 1)
-    cy = caption_y + 115
+    cy = max(140, min(SHORT_H - 140, int(caption_y)))
 
     # Only draw the boxed pill when explicitly using legacy `gold_box`; default `clean_bold` is plain text + crisp shadow!
     if caption_style == "gold_box":
@@ -2849,27 +3262,26 @@ def render_short_layout_previews(
         ]
         moment_words.append(w_slice[:4])
 
-    # Detect speaker face center on Frame 0 (or default 0.5)
-    face_probe: Dict[str, Any] = {"detected": False, "cx": 0.5}
+    # Detect speaker face center on Frame 0 (respecting speaker_focus lock if set!)
+    preview_focus = face_tracker.normalize_speaker_focus(short_spec.get("speaker_focus"))
+    default_cx = 0.25 if preview_focus == "left" else (0.75 if preview_focus == "right" else 0.5)
+    face_probe: Dict[str, Any] = {"detected": False, "cx": default_cx}
     try:
-        if hasattr(face_tracker, "detect_faces_in_frame"):
-            import cv2  # type: ignore
-
-            bgr0 = cv2.cvtColor(frames_rgb[0], cv2.COLOR_RGB2BGR)
-            faces = face_tracker.detect_faces_in_frame(bgr0)
-            if faces:
-                f0 = faces[0]
-                face_probe = {"detected": True, "cx": float(f0.get("cx", 0.5))}
-        else:
-            face_probe = face_tracker.probe_video_speaker_face(src_video, num_samples=2)
+        face_probe = face_tracker.probe_video_speaker_face(src_video, num_samples=2, speaker_focus=preview_focus)
     except Exception:
         pass
-    cx_norm = float(face_probe.get("cx", 0.5)) if face_probe.get("detected") else 0.5
+    cx_norm = float(face_probe.get("cx", default_cx)) if face_probe.get("detected") else default_cx
 
     # Matte presenter bust for the 3 frames (~0.25s total on MPS) if presenter_cutout is included
     matted_busts: List[Any] = []
     if "presenter_cutout" in target_layouts:
-        crop_box = _compute_presenter_bust_crop(frames_rgb[0].shape[1], frames_rgb[0].shape[0], face_probe, aspect_w_over_h=0.92)
+        crop_box = _compute_presenter_bust_crop(
+            frames_rgb[0].shape[1],
+            frames_rgb[0].shape[0],
+            face_probe,
+            aspect_w_over_h=0.92,
+            speaker_focus=preview_focus,
+        )
         matted_busts = _matte_single_frames_rgba(
             frames_rgb,
             crop_box,
@@ -3018,7 +3430,7 @@ def render_short_layout_previews(
     for layout in target_layouts:
         default_sub = layout in ("presenter_cutout", "split_media_top")
         show_sub = bool(short_spec.get("show_subscribe_badge", default_sub))
-        cap_y = _default_caption_y_for_layout(layout)
+        cap_y = int(short_spec.get("caption_y") or _default_caption_y_for_layout(layout))
         frames_out: List[Dict[str, Any]] = []
 
         for idx, m in enumerate(moment_specs):

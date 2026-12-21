@@ -7,12 +7,15 @@ import {
   Calendar,
   Check,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Clock,
   Copy,
   Download,
   Eye,
   Film,
   FolderOpen,
+  GripVertical,
   Image as ImageIcon,
   Layers,
   Library,
@@ -33,12 +36,21 @@ import {
   Trash2,
   Upload,
   Video,
+  Volume2,
   Wand2,
   X,
 } from 'lucide-react'
 import { cn } from '@/lib/utils'
-import { api, pollBgTask } from '@/lib/api'
+import { api, apiUpload, pollBgTask } from '@/lib/api'
 import { createShortSaves } from '@/lib/shortSaves'
+import { slotToGraphic } from '@/lib/slotGraphic'
+import {
+  hasBeatOrderOrOverlapIssues,
+  moveBeatWithSnap,
+  snapAllBeatsContiguous,
+  sortBeatsByTime,
+} from '@/lib/beatTimeline'
+import CreateShortWorkbench from './CreateShortWorkbench'
 
 const LAYOUT_OPTIONS = [
   {
@@ -150,6 +162,14 @@ export function ShortsStudioView({
   const [compactPane, setCompactPane] = useState('Edit')
   const [rightTab, setRightTab] = useState('design') // 'design' | 'packaging' | 'cover'
   const [previewMode, setPreviewMode] = useState('video') // 'video' | 'cover916' | 'cover45' | 'coverGuide'
+  const [captionYGuidePct, setCaptionYGuidePct] = useState(null)
+  const captionYGuideTimer = useRef(null)
+
+  const flashCaptionYGuide = useCallback((pct) => {
+    setCaptionYGuidePct(pct)
+    if (captionYGuideTimer.current) clearTimeout(captionYGuideTimer.current)
+    captionYGuideTimer.current = setTimeout(() => setCaptionYGuidePct(null), 2600)
+  }, [])
   const [coverNonce, setCoverNonce] = useState(0)
 
   // Library sub-tabs, date filter, sort & search (default: All intermingled, Most Recent first!)
@@ -219,6 +239,127 @@ export function ShortsStudioView({
   }, err => toast.error(err.message || 'Could not save Short')))
   useEffect(() => () => { void saves.flushAll() }, [saves])
   const previewVideoRef = useRef(null)
+  const finalVideoRef = useRef(null)
+  const soloAudioRef = useRef(null)
+
+  // Milestone 1 — Non-Destructive Sound Design (Pre-lapped Motion SFX + Music Reverb Tail + Solo SFX Test)
+  const [musicTracks, setMusicTracks] = useState([])
+  const [remixingAudio, setRemixingAudio] = useState(false)
+  const [auditioningSfx, setAuditioningSfx] = useState(false)
+  const [soloSfxActive, setSoloSfxActive] = useState(false)
+  const [soloSfxInfo, setSoloSfxInfo] = useState(null)
+  const [audioCacheBust, setAudioCacheBust] = useState(0)
+
+  const stopSoloSfx = useCallback(() => {
+    try {
+      if (soloAudioRef.current) {
+        soloAudioRef.current.pause()
+        soloAudioRef.current.currentTime = 0
+      }
+      const vid = finalVideoRef.current || previewVideoRef.current
+      if (vid) {
+        vid.muted = false
+      }
+    } catch {}
+    setSoloSfxActive(false)
+  }, [])
+
+  useEffect(() => {
+    api('GET', '/api/roughcut/motion/music')
+      .then((r) => {
+        if (Array.isArray(r?.tracks)) setMusicTracks(r.tracks)
+      })
+      .catch(() => {})
+  }, [])
+
+  useEffect(() => {
+    stopSoloSfx()
+    setSoloSfxInfo(null)
+  }, [selectedId, stopSoloSfx])
+
+  const runSoloSfxAudition = async () => {
+    if (!selectedJob) return
+    if (soloSfxActive) {
+      stopSoloSfx()
+      return
+    }
+    setAuditioningSfx(true)
+    try {
+      const wantMode = (selectedJob.spec?.sfx_mode && selectedJob.spec.sfx_mode !== 'off')
+        ? selectedJob.spec.sfx_mode
+        : 'subtle'
+      const r = await api('POST', `/api/shorts/jobs/${selectedJob.id}/audition-sfx`, { sfx_mode: wantMode })
+      if (!r?.ok) {
+        toast.error(r?.error || 'Could not generate Solo SFX stem')
+        return
+      }
+      setSoloSfxInfo(r)
+      if (!r.cue_count) {
+        toast.info('No motion beats to sound-design yet — run AI Producer first.')
+        return
+      }
+      setPreviewMode('video')
+      const url = `${r.audio_url}?v=${Date.now()}`
+      if (!soloAudioRef.current) {
+        soloAudioRef.current = new Audio()
+      }
+      const aud = soloAudioRef.current
+      aud.src = url
+      aud.onended = () => stopSoloSfx()
+      const vid = finalVideoRef.current || previewVideoRef.current
+      if (vid) {
+        vid.muted = true
+        vid.currentTime = 0
+        await Promise.all([vid.play().catch(() => {}), aud.play().catch(() => {})])
+      } else {
+        await aud.play().catch(() => {})
+      }
+      setSoloSfxActive(true)
+      toast.success(`Solo SFX Test: ${r.cue_count} pre-lapped cue${r.cue_count === 1 ? '' : 's'} (VO & music muted)`)
+    } catch (err) {
+      toast.error(err?.message || 'Solo SFX audition failed')
+    } finally {
+      setAuditioningSfx(false)
+    }
+  }
+
+  const applyAudioRemix = async (overrides = null) => {
+    if (!selectedJob || remixingAudio) return
+    stopSoloSfx()
+    setRemixingAudio(true)
+    try {
+      const payload = {
+        sfx_mode: selectedJob.spec?.sfx_mode || 'off',
+        music_mode: selectedJob.spec?.music_mode || 'off',
+        music_track: selectedJob.spec?.music_track || (musicTracks[0]?.filename || '01_Royal_Ambient_Piano.wav'),
+        music_reverb_tail: selectedJob.spec?.music_reverb_tail !== undefined ? !!selectedJob.spec.music_reverb_tail : true,
+        ...(overrides || {}),
+      }
+      const r = await api('POST', `/api/shorts/jobs/${selectedJob.id}/remix-audio`, payload)
+      if (!r?.ok) {
+        toast.error(r?.error || 'Audio remix failed')
+        return
+      }
+      if (r.job) {
+        setJobs((prev) => prev.map((j) => (j.id === selectedJob.id ? r.job : j)))
+      }
+      setAudioCacheBust((v) => v + 1)
+      if (r.saved_only) {
+        toast.success('Audio design settings saved (will apply on Render)')
+      } else if (r.restored_original) {
+        toast.success('Restored original untouched voice audio (~1.5s, video untouched)')
+      } else {
+        const parts = []
+        if (r.sfx_mode !== 'off') parts.push(`${r.cue_count || 0} pre-lapped SFX (${r.sfx_mode})`)
+        if (r.music_mode !== 'off') parts.push(`music (${r.music_mode}${r.music_reverb_tail ? ' + tail reverb' : ''})`)
+        toast.success(`Fast audio remix ready: ${parts.join(' + ')}`)
+      }
+    } catch (err) {
+      toast.error(err?.message || 'Audio remix failed')
+    } finally {
+      setRemixingAudio(false)
+    }
+  }
 
   const loadAll = useCallback(async (quiet = false) => {
     if (!quiet) setLoading(true)
@@ -301,6 +442,9 @@ export function ShortsStudioView({
   }, [hasRendering])
 
   const selectedJob = jobs.find((j) => j.id === selectedId) || null
+  // For code that resumes after an await and must not work from the render it started in.
+  const jobsRef = useRef(jobs)
+  jobsRef.current = jobs
 
   // Sync Cover Studio & Voice Hook form inputs when switching selected Short
   useEffect(() => {
@@ -408,10 +552,13 @@ export function ShortsStudioView({
     } catch {}
   }
 
+  const [fixingGlossary, setFixingGlossary] = useState(false)
+
   const applyGlossaryToSelected = async () => {
-    if (!selectedJob) return
+    if (!selectedJob || fixingGlossary) return
+    setFixingGlossary(true)
     try {
-      const r = await api('POST', `/api/shorts/jobs/${selectedJob.id}/apply-glossary`, {})
+      const r = await api('POST', `/api/shorts/jobs/${selectedJob.id}/apply-glossary`, { use_ai: true })
       if (r?.error) {
         toast.error(r.error)
         return
@@ -420,12 +567,15 @@ export function ShortsStudioView({
         setJobs((prev) => prev.map((j) => (j.id === selectedJob.id ? r.job : j)))
       }
       if ((r?.fixes || 0) > 0 || r?.title_changed) {
-        toast.success(`Fixed ${r.fixes || 0} caption term${r.fixes === 1 ? '' : 's'}${r.title_changed ? ' + title' : ''} (20ms timing preserved)`)
+        const aiTag = (r?.ai_fixes || 0) > 0 ? ' (Glossary + AI Context)' : ''
+        toast.success(`Fixed ${r.fixes || 0} caption term${r.fixes === 1 ? '' : 's'}${r.title_changed ? ' + title' : ''}${aiTag} — 20ms timing preserved`)
       } else {
-        toast.info('All finance terms in this Short already match your glossary!')
+        toast.info('All finance terms in this Short already look accurate!')
       }
     } catch (err) {
       toast.error(err?.message || 'Glossary apply failed')
+    } finally {
+      setFixingGlossary(false)
     }
   }
 
@@ -491,10 +641,20 @@ export function ShortsStudioView({
   }, [loadAll, onSubViewChange, pollMineTask])
 
   useEffect(() => {
-    if (!pendingClipConvert?.clipId) return
-    const { clipId, note } = pendingClipConvert
+    if (!pendingClipConvert) return
+    const batch = Array.isArray(pendingClipConvert.clips) && pendingClipConvert.clips.length > 0
+      ? pendingClipConvert.clips
+      : (pendingClipConvert.clipId ? [{ clipId: pendingClipConvert.clipId, note: pendingClipConvert.note || '' }] : [])
+    if (batch.length === 0) return
     if (onPendingClipHandled) onPendingClipHandled()
-    convertClipToShorts(clipId, note, 0)
+    // Mine sequentially when multiple clips finish together so GPU/Whisper stays smooth
+    ;(async () => {
+      for (const item of batch) {
+        if (item?.clipId) {
+          await convertClipToShorts(item.clipId, item.note || '', 0)
+        }
+      }
+    })()
   }, [pendingClipConvert, onPendingClipHandled, convertClipToShorts])
 
   const mineFromRoughcut = async (rcJob) => {
@@ -729,10 +889,13 @@ export function ShortsStudioView({
     const key = `dir:${targetId}`
     setBusyMap((m) => ({ ...m, [key]: 'Directing ($0 Claude CLI)…' }))
     try {
+      const keepFull = !!selectedJob.spec?.keep_full_cut
+      const density = selectedJob.spec?.motion_density || 'balanced'
       const start = await api('POST', `/api/shorts/jobs/${targetId}/direct`, {
         use_llm: true,
-        auto_apply_layout: true,
-        tighten_script: true,
+        auto_apply_layout: !keepFull,
+        tighten_script: !keepFull,
+        motion_density: density,
         async: true,
       })
       if (start.error) {
@@ -1013,7 +1176,10 @@ export function ShortsStudioView({
     if (!selectedJob) return
     const targetId = selectedJob.id
     // Optimistic zero-lag local state update so clicks & typing respond immediately
-    setJobs((prev) => prev.map((j) => (j.id === targetId ? { ...j, ...fields } : j)))
+    // `fields.spec` holds only the changed keys; the server merges it the same way.
+    setJobs((prev) => prev.map((j) => (j.id === targetId
+      ? { ...j, ...fields, ...(fields.spec ? { spec: { ...(j.spec || {}), ...fields.spec } } : {}) }
+      : j)))
     const visualKeys = ['layout', 'matting_mode', 'spec', 'title', 'ticker']
     if (selectedJob.output_mp4_path && visualKeys.some((k) => k in fields)) {
       setDirtyMap((d) => ({ ...d, [targetId]: true }))
@@ -1026,8 +1192,7 @@ export function ShortsStudioView({
 
   const updateSpecField = async (patchObj, topPatch = {}, debounceMs = 0) => {
     if (!selectedJob) return
-    const nextSpec = { ...(selectedJob.spec || {}), ...patchObj }
-    await patchSelected({ ...topPatch, spec: nextSpec }, true, debounceMs)
+    await patchSelected({ ...topPatch, spec: patchObj }, true, debounceMs)
   }
 
   const startRender = async () => {
@@ -1048,23 +1213,38 @@ export function ShortsStudioView({
   }
 
   const [exportingXml, setExportingXml] = useState(false)
+  const [exportXmlStatus, setExportXmlStatus] = useState('')
   const [downloadingMp4, setDownloadingMp4] = useState(false)
 
   const exportResolveXml = async () => {
     if (!selectedJob) return
     if (!(await saves.flush(selectedJob.id))) return
     setExportingXml(true)
+    setExportXmlStatus('Packaging all layers…')
     try {
-      const res = await api('POST', `/api/shorts/jobs/${selectedJob.id}/export-fcpxml`, { reveal_finder: true })
-      if (res.error) {
+      const start = await api('POST', `/api/shorts/jobs/${selectedJob.id}/export-fcpxml`, {
+        reveal_finder: true,
+        async: true,
+      })
+      if (start.error) {
+        toast.error(start.error)
+        return
+      }
+      const res = start.task_id
+        ? await pollBgTask(start, (st) => {
+            if (st?.message) setExportXmlStatus(st.message)
+          })
+        : start
+      if (res?.error) {
         toast.error(res.error)
         return
       }
-      const msg = res?.resolve?.message || 'Exported 9:16 .fcpxml + .srt and revealed in Finder.'
+      const msg = res?.resolve?.message || 'Exported multi-track 9:16 Resolve project and revealed in Finder!'
       toast.success(msg)
-      if (res.job) setJobs((prev) => prev.map((j) => (j.id === selectedJob.id ? res.job : j)))
+      if (res?.job) setJobs((prev) => prev.map((j) => (j.id === selectedJob.id ? res.job : j)))
     } finally {
       setExportingXml(false)
+      setExportXmlStatus('')
     }
   }
 
@@ -1254,9 +1434,33 @@ export function ShortsStudioView({
     }
   }
 
+  const defaultCaptionYForLayout = useCallback((layoutId) => {
+    if (layoutId === 'presenter_cutout') return 1440
+    if (layoutId === 'split_media_top') return 1015
+    if (layoutId === 'dual_host_stack') return 905
+    return 1380
+  }, [])
+
+  const switchJobLayout = useCallback((nextLayout, { openSim = false } = {}) => {
+    if (!selectedJob || !nextLayout) return
+    const prevLayout = selectedJob.layout || 'floating_card'
+    const curSpec = selectedJob.spec || {}
+    const prevMap = { ...(curSpec.caption_y_by_layout || {}) }
+    const curY = Number(curSpec.caption_y || defaultCaptionYForLayout(prevLayout))
+    prevMap[prevLayout] = curY
+    const nextY = Number(prevMap[nextLayout] || defaultCaptionYForLayout(nextLayout))
+    updateSpecField(
+      { layout: nextLayout, caption_y: nextY, caption_y_by_layout: prevMap },
+      { layout: nextLayout }
+    )
+    if (openSim || (selectedJob.output_mp4_path && selectedJob.status === 'ready' && nextLayout !== prevLayout)) {
+      setPreviewMode('layout_sim')
+    }
+  }, [selectedJob, defaultCaptionYForLayout, updateSpecField])
+
   const switchPreviewMode = async (nextMode) => {
-    if (nextMode === 'video') {
-      setPreviewMode('video')
+    if (nextMode === 'video' || nextMode === 'layout_sim') {
+      setPreviewMode(nextMode)
       return
     }
     // Auto-render the $0 0.4s Cover if the user clicks Cover 9:16 / IG 4:5 / Safe Zone before rendering one!
@@ -1274,6 +1478,173 @@ export function ShortsStudioView({
       ticker: selectedJob?.ticker || '',
     })
     if (res.ok) setCustomTitleScore(res)
+  }
+
+  const beatAssetPickerRef = useRef(null)
+  const [beatUploadTarget, setBeatUploadTarget] = useState(null)
+  const [uploadingBeatAsset, setUploadingBeatAsset] = useState(false)
+  const [draggingBeatIdx, setDraggingBeatIdx] = useState(null)
+  const [dropSlotIdx, setDropSlotIdx] = useState(null)
+  const [recentBeatId, setRecentBeatId] = useState(null)
+
+  const handleSortBeatsByTime = () => {
+    if (!selectedJob) return
+    const sorted = sortBeatsByTime(selectedJob.spec?.beats || [])
+    updateSpecField({ beats: sorted })
+    toast.success('Sorted beats chronologically by start time')
+  }
+
+  const handleSnapAllBeats = () => {
+    if (!selectedJob) return
+    const totalDur = Number(selectedJob.spec?.duration_est_sec || 0)
+    const snapped = snapAllBeatsContiguous(selectedJob.spec?.beats || [], totalDur)
+    updateSpecField({ beats: snapped })
+    toast.success('Snapped all beat timestamps end-to-end (zero gaps or overlaps)')
+  }
+
+  const handleMoveBeatWithSnap = (fromIdx, insertBeforeIdx) => {
+    if (!selectedJob || fromIdx === null || fromIdx === undefined) return
+    const beats = selectedJob.spec?.beats || []
+    const totalDur = Number(selectedJob.spec?.duration_est_sec || 0)
+    const nextBeats = moveBeatWithSnap(beats, fromIdx, insertBeforeIdx, totalDur)
+    const movedId = beats[fromIdx]?.id
+    updateSpecField({ beats: nextBeats })
+    if (movedId) {
+      const placed = nextBeats.find((x) => x.id === movedId)
+      if (placed) {
+        toast.success(`Snapped beat to ${placed.start}s – ${placed.end}s`)
+      }
+    }
+    setDraggingBeatIdx(null)
+    setDropSlotIdx(null)
+    setRecentBeatId(null)
+  }
+
+  const insertBeatNonOverlapping = (existingBeats, newBeat) => {
+    const ns = Number(newBeat.start || 0)
+    const ne = Number(newBeat.end || ns + 4.0)
+    const adjusted = []
+    for (const b of existingBeats) {
+      const bs = Number(b.start || 0)
+      const be = Number(b.end || bs + 3.0)
+      // Drop a motion beat completely covered by the new custom beat; trim partial overlaps
+      if (be <= ns || bs >= ne) {
+        adjusted.push(b)
+      } else if (bs < ns && be > ne) {
+        adjusted.push({ ...b, end: Number(ns.toFixed(2)) })
+      } else if (bs < ns) {
+        if (ns - bs >= 0.8) adjusted.push({ ...b, end: Number(ns.toFixed(2)) })
+      } else if (be > ne) {
+        if (be - ne >= 0.8) adjusted.push({ ...b, start: Number(ne.toFixed(2)) })
+      }
+    }
+    adjusted.push(newBeat)
+    adjusted.sort((a, b) => Number(a.start || 0) - Number(b.start || 0))
+    return adjusted
+  }
+
+  const triggerBeatAssetUpload = (target) => {
+    setBeatUploadTarget(target)
+    if (beatAssetPickerRef.current) {
+      beatAssetPickerRef.current.value = ''
+      beatAssetPickerRef.current.click()
+    }
+  }
+
+  const handleBeatAssetFilePicked = async (file) => {
+    if (!file || !selectedJob || !beatUploadTarget) return
+    const targetId = selectedJob.id
+    const targetBeat = beatUploadTarget.mode === 'beat' ? selectedJob.spec?.beats?.[beatUploadTarget.idx] : null
+    setUploadingBeatAsset(true)
+    try {
+      const fd = new FormData()
+      fd.append('file', file)
+      const res = await apiUpload('/api/shorts/upload-asset', fd)
+      if (!res || res.error) {
+        toast.error(res?.error || 'Could not upload visual asset')
+        return
+      }
+      // Beats may have been edited, moved or deleted while the file uploaded.
+      const liveSpec = jobsRef.current.find((j) => j.id === targetId)?.spec || {}
+      const beats = [...(liveSpec.beats || [])]
+      if (beatUploadTarget.mode === 'beat') {
+        const idx = targetBeat?.id ? beats.findIndex((b) => b.id === targetBeat.id) : beatUploadTarget.idx
+        if (idx < 0) {
+          toast.error('That beat was removed while the file was uploading')
+          return
+        }
+        const cur = beats[idx] || {}
+        const nextKind = res.kind === 'video' ? 'video' : 'image'
+        beats[idx] = {
+          ...cur,
+          kind: nextKind,
+          asset_id: res.id,
+          source_label: res.filename || file.name,
+          preview_url: res.preview_url || '',
+          fit: cur.fit || 'contain',
+          ...(nextKind === 'video'
+            ? { video_path: res.path, video_start: cur.video_start ?? 0, audio_mode: cur.audio_mode || 'broll_muted' }
+            : { image_path: res.path }),
+        }
+        updateSpecField({ beats })
+        toast.success(`Loaded ${res.filename} into beat`)
+      } else if (beatUploadTarget.mode === 'slot') {
+        const slot = beatUploadTarget.slot
+        const nextKind = res.kind === 'video' ? 'video' : 'image'
+        const newBeat = {
+          id: `${nextKind[0]}${Date.now().toString(36).slice(-4)}`,
+          start: Number(slot.start || 0),
+          end: Number(slot.end || Number(slot.start || 0) + 4.2),
+          kind: nextKind,
+          asset_id: res.id,
+          fit: 'contain',
+          source_label: res.filename || file.name,
+          preview_url: res.preview_url || '',
+          trigger_phrase: slot.trigger_phrase || '',
+          trigger_matched: !!slot.trigger_matched,
+          purpose: slot.title || slot.asset_hint || '',
+          ...(nextKind === 'video'
+            ? { video_path: res.path, video_start: 0, audio_mode: 'broll_muted' }
+            : { image_path: res.path }),
+        }
+        const nextBeats = insertBeatNonOverlapping(beats, newBeat)
+        const nextSlots = (liveSpec.suggested_slots || []).filter((s) => s.id !== slot.id)
+        updateSpecField({ beats: nextBeats, suggested_slots: nextSlots })
+        toast.success(`Inserted ${res.filename} at ${slot.start}s–${slot.end}s`)
+      }
+    } catch (err) {
+      toast.error(err?.message || 'Asset upload failed')
+    } finally {
+      setUploadingBeatAsset(false)
+      setBeatUploadTarget(null)
+    }
+  }
+
+  const convertSlotToMotionBeat = (slot) => {
+    if (!selectedJob || !slot) return
+    const beats = [...(selectedJob.spec?.beats || [])]
+    const graphic = slotToGraphic(slot, selectedJob.ticker || '')
+    const newBeat = {
+      id: `b${Date.now().toString(36).slice(-4)}`,
+      start: Number(slot.start || 0),
+      end: Number(slot.end || Number(slot.start || 0) + 4.2),
+      kind: 'motion',
+      template: graphic.template,
+      trigger_phrase: slot.trigger_phrase || '',
+      trigger_matched: !!slot.trigger_matched,
+      purpose: slot.why || slot.title || '',
+      props: graphic.props,
+    }
+    const nextBeats = insertBeatNonOverlapping(beats, newBeat)
+    const nextSlots = (selectedJob.spec?.suggested_slots || []).filter((s) => s.id !== slot.id)
+    updateSpecField({ beats: nextBeats, suggested_slots: nextSlots })
+    toast.success(`Added 9:16 graphic at ${slot.start}s–${slot.end}s`)
+  }
+
+  const dismissSuggestedSlot = (slotId) => {
+    if (!selectedJob) return
+    const nextSlots = (selectedJob.spec?.suggested_slots || []).filter((s) => s.id !== slotId)
+    updateSpecField({ suggested_slots: nextSlots })
   }
 
   const addBeat = (kind = 'motion') => {
@@ -1295,20 +1666,31 @@ export function ShortsStudioView({
             audio_mode: 'broll_muted',
             source_label: 'CLIP',
           }
-        : {
-            id: `b${Date.now().toString(36).slice(-4)}`,
-            start,
-            end,
-            kind: 'motion',
-            template: 'short_stat_punch',
-            props: {
-              kicker: selectedJob.ticker || 'KEY METRIC',
-              value: '+40%',
-              label: 'YoY Growth',
-              sentiment: 'bull',
-            },
-          }
+        : kind === 'image'
+          ? {
+              id: `i${Date.now().toString(36).slice(-4)}`,
+              start,
+              end,
+              kind: 'image',
+              image_path: '',
+              fit: 'contain',
+              source_label: 'IMAGE',
+            }
+          : {
+              id: `b${Date.now().toString(36).slice(-4)}`,
+              start,
+              end,
+              kind: 'motion',
+              template: 'short_stat_punch',
+              props: {
+                kicker: selectedJob.ticker || 'KEY METRIC',
+                value: '+40%',
+                label: 'YoY Growth',
+                sentiment: 'bull',
+              },
+            }
     updateSpecField({ beats: [...beats, nextBeat] })
+    setRecentBeatId(nextBeat.id)
   }
 
   const updateBeat = (idx, patch) => {
@@ -1633,8 +2015,21 @@ export function ShortsStudioView({
         </div>
 
         <div className="flex items-center gap-2 shrink-0">
-          {/* Segmented Switch: Shorts Studio vs Source Library */}
+          {/* Segmented Switch: Create Short vs Shorts Studio vs Clips Library */}
           <div className="flex rounded-[8px] border border-[var(--border-strong)] bg-[var(--surface-subtle)] p-0.5 text-[12px]">
+            <button
+              type="button"
+              onClick={() => onSubViewChange && onSubViewChange('create')}
+              className={cn(
+                'flex items-center gap-1.5 rounded-[6px] px-2.5 py-1 cursor-pointer transition-colors',
+                subView === 'create'
+                  ? 'bg-[var(--surface-active)] text-[var(--ink)] font-medium shadow-2xs'
+                  : 'text-[var(--ink-secondary)] hover:text-[var(--ink)]'
+              )}
+            >
+              <Upload className="h-3.5 w-3.5" />
+              <span>Create Short</span>
+            </button>
             <button
               type="button"
               onClick={() => onSubViewChange && onSubViewChange('studio')}
@@ -1694,8 +2089,18 @@ export function ShortsStudioView({
         </div>
       </header>
 
-      {/* ==================== VIEW A: CLIPS & SOURCE LIBRARY ==================== */}
-      {subView === 'library' ? (
+      {/* ==================== VIEW 0: OPUSCLIP-STYLE CREATE SHORT WORKBENCH ==================== */}
+      {subView === 'create' ? (
+        <CreateShortWorkbench
+          projects={sources.projects || []}
+          pollMineTask={pollMineTask}
+          onCreated={async (jobId) => {
+            await loadAll(true)
+            if (jobId) setSelectedId(jobId)
+            if (onSubViewChange) onSubViewChange('studio')
+          }}
+        />
+      ) : subView === 'library' ? (
         <div className="flex flex-1 min-h-0 flex-col overflow-hidden">
           {/* Sub-tab bar + Search */}
           <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border)] bg-[var(--surface-subtle)] px-5 py-2.5">
@@ -2232,10 +2637,11 @@ export function ShortsStudioView({
               </div>
             ) : (
               <>
-                {/* Preview Mode Pills — all clickable (Cover pills auto-generate in 0.4s on first click!) */}
-                <div className="flex w-full items-center justify-center gap-1 text-[11px] mb-2">
+                {/* Preview Mode Pills — all clickable (Layout Sim lets you compare layouts & position captions before rendering!) */}
+                <div className="flex w-full flex-wrap items-center justify-center gap-1 text-[11px] mb-2">
                   {[
                     { id: 'video', label: selectedJob.output_mp4_path && selectedJob.status === 'ready' ? '9:16 Ready' : 'Live Video' },
+                    ...(selectedJob.spec?.source_video ? [{ id: 'layout_sim', label: 'Layout Sim' }] : []),
                     { id: 'cover916', label: 'Cover 9:16' },
                     { id: 'cover45', label: 'IG 4:5' },
                     { id: 'coverGuide', label: 'Safe Zone' },
@@ -2243,7 +2649,7 @@ export function ShortsStudioView({
                     <button
                       key={m.id}
                       type="button"
-                      disabled={!!busyMap.cover && m.id !== 'video'}
+                      disabled={!!busyMap.cover && m.id !== 'video' && m.id !== 'layout_sim'}
                       onClick={() => switchPreviewMode(m.id)}
                       className={cn(
                         'rounded-[6px] px-2 py-1 cursor-pointer transition-colors disabled:opacity-50',
@@ -2257,71 +2663,272 @@ export function ShortsStudioView({
                   ))}
                 </div>
 
-                {/* Phone Frame Preview — ALWAYS playable video (final 9:16 MP4 once ready, instant live source preview before!) */}
+                {/* Quick Layout Toggle Pills right above phone when previewing Layout Sim or Draft */}
+                {(previewMode === 'layout_sim' || (previewMode === 'video' && !(selectedJob.output_mp4_path && selectedJob.status === 'ready'))) && (
+                  <div className="mb-2 flex w-full flex-wrap items-center justify-center gap-1">
+                    {[
+                      { id: 'floating_card', label: 'Floating Card' },
+                      { id: 'presenter_cutout', label: 'Virtual Green' },
+                      { id: 'split_media_top', label: 'Split Top' },
+                      { id: 'full_bleed_cutaway', label: 'Cutaway' },
+                    ].map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => switchJobLayout(opt.id, { openSim: previewMode === 'layout_sim' })}
+                        className={cn(
+                          'rounded-full border px-2 py-0.5 text-[9.5px] font-medium cursor-pointer transition-colors',
+                          selectedJob.layout === opt.id
+                            ? 'border-amber-400 bg-amber-500/20 text-amber-200 font-semibold'
+                            : 'border-[var(--border-strong)] bg-[var(--surface-subtle)] text-[var(--ink-muted)] hover:text-[var(--ink)]'
+                        )}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                )}
+
+                {/* Phone Frame Preview — ALWAYS playable video (final 9:16 MP4 once ready, or live multi-layout simulation!) */}
                 <div className="relative w-full max-w-[264px] shrink-0 aspect-[9/16] overflow-hidden rounded-[18px] border border-[var(--border-strong)] bg-[#050b2f] shadow-lg flex items-center justify-center">
-                  {previewMode === 'video' ? (
-                    selectedJob.output_mp4_path && selectedJob.status === 'ready' ? (
-                      <video
-                        key={`final-${selectedJob.id}-${selectedJob.updated_at}`}
-                        src={`/api/shorts/jobs/${selectedJob.id}/video`}
-                        controls
-                        playsInline
-                        className="h-full w-full object-cover"
-                      />
-                    ) : (
-                      <div className="relative h-full w-full bg-[#050b2f]">
-                        {selectedJob.spec?.source_video ? (
-                          <video
-                            ref={previewVideoRef}
-                            key={`src-${selectedJob.id}`}
-                            src={`/api/shorts/jobs/${selectedJob.id}/source-video`}
-                            controls
-                            playsInline
-                            onLoadedMetadata={(e) => {
-                              const firstStart = Number(selectedJob.spec?.segments?.[0]?.start || 0)
-                              if (firstStart > 0 && Math.abs(e.currentTarget.currentTime - firstStart) > 1) {
-                                try {
-                                  e.currentTarget.currentTime = firstStart
-                                } catch {}
-                              }
-                            }}
-                            className="h-full w-full object-cover"
-                          />
-                        ) : null}
-
-                        {/* Live non-blocking overlay preview of Banner + Layout + Captions */}
-                        <div className="pointer-events-none absolute inset-x-0 top-0 p-3 bg-gradient-to-b from-black/75 via-black/30 to-transparent">
-                          <div className="rounded-[8px] border border-amber-400/40 bg-[#040924]/85 px-2.5 py-1.5 text-left backdrop-blur-xs">
-                            <div className="flex items-center justify-between gap-1">
-                              <div className="flex items-center gap-1 min-w-0">
-                                {selectedJob.ticker && (
-                                  <span className="rounded bg-amber-400 px-1 py-0.5 font-mono-ui text-[9px] font-bold text-[#050b2f]">
-                                    ${selectedJob.ticker}
-                                  </span>
-                                )}
-                                <span className="text-[9px] font-semibold uppercase tracking-wider text-slate-300 truncate">
-                                  {selectedJob.spec?.banner?.kicker || 'CONTEXT BANNER'}
-                                </span>
-                              </div>
-                              <span className="rounded bg-white/10 px-1.5 py-0.5 text-[8.5px] font-medium text-amber-300 shrink-0">
-                                {selectedJob.status === 'rendering' ? `${Math.round(selectedJob.progress || 0)}%` : 'DRAFT'}
-                              </span>
-                            </div>
-                            <div className="mt-0.5 text-[11px] font-bold text-white leading-tight line-clamp-2">
-                              {selectedJob.spec?.banner?.headline || selectedJob.title}
-                            </div>
+                  {(previewMode === 'video' || previewMode === 'layout_sim') ? (
+                    previewMode === 'video' && selectedJob.output_mp4_path && selectedJob.status === 'ready' ? (
+                      <div className="relative h-full w-full">
+                        <video
+                          ref={finalVideoRef}
+                          key={`final-${selectedJob.id}-${selectedJob.updated_at}-${audioCacheBust}`}
+                          src={`/api/shorts/jobs/${selectedJob.id}/video?v=${encodeURIComponent(String(selectedJob.updated_at || ''))}-${audioCacheBust}`}
+                          controls
+                          playsInline
+                          onPause={() => {
+                            if (soloSfxActive && soloAudioRef.current) {
+                              try { soloAudioRef.current.pause() } catch {}
+                            }
+                          }}
+                          onPlay={() => {
+                            if (soloSfxActive && soloAudioRef.current && finalVideoRef.current) {
+                              try {
+                                soloAudioRef.current.currentTime = finalVideoRef.current.currentTime
+                                soloAudioRef.current.play().catch(() => {})
+                              } catch {}
+                            }
+                          }}
+                          onSeeked={() => {
+                            if (soloSfxActive && soloAudioRef.current && finalVideoRef.current) {
+                              try { soloAudioRef.current.currentTime = finalVideoRef.current.currentTime } catch {}
+                            }
+                          }}
+                          className="h-full w-full object-cover"
+                        />
+                        {soloSfxActive && (
+                          <div className="pointer-events-none absolute top-2.5 inset-x-2 flex justify-center z-20">
+                            <span className="rounded-full bg-amber-500/95 px-2.5 py-0.5 font-mono-ui text-[9.5px] font-bold tracking-wider text-black shadow">
+                              SOLO SFX TEST · VO &amp; MUSIC MUTED
+                            </span>
                           </div>
-                        </div>
-
-                        {selectedJob.spec?.caption_style !== 'off' && (
-                          <div className="pointer-events-none absolute inset-x-3 bottom-14 text-center">
-                            <span className="inline-block rounded bg-amber-400/95 px-2 py-0.5 text-[10px] font-extrabold text-[#050b2f] uppercase tracking-tight shadow">
-                              {LAYOUT_OPTIONS.find((l) => l.id === selectedJob.layout)?.name || selectedJob.layout}
+                        )}
+                        {captionYGuidePct !== null && (
+                          <div
+                            className="pointer-events-none absolute inset-x-0 flex items-center justify-center border-y border-dashed border-amber-400 bg-amber-400/15 py-2 transition-all"
+                            style={{ top: `${captionYGuidePct}%`, transform: 'translateY(-50%)' }}
+                          >
+                            <span className="rounded bg-black/85 px-2.5 py-0.5 font-mono-ui text-[10px] font-bold tracking-wider text-amber-300 shadow">
+                              CAPTIONS HERE · {captionYGuidePct}%
                             </span>
                           </div>
                         )}
                       </div>
-                    )
+                    ) : (() => {
+                      const simLayout = selectedJob.layout || 'floating_card'
+                      const simCapY = Number(selectedJob.spec?.caption_y || defaultCaptionYForLayout(simLayout))
+                      const simCapPct = Math.max(20, Math.min(88, Math.round((simCapY / 1920) * 100)))
+                      const sampleWords = (selectedJob.spec?.words || []).slice(0, 3).map((w) => w.word).join(' ') || 'LIVE CAPTIONS HERE'
+                      return (
+                        <div
+                          className="relative h-full w-full overflow-hidden"
+                          style={{
+                            background: (simLayout === 'presenter_cutout' || simLayout === 'split_media_top')
+                              ? 'radial-gradient(circle at 50% 24%, #101D5E 0%, #050B2F 64%, #03061C 100%)'
+                              : '#050b2f',
+                          }}
+                        >
+                          {/* Top Motion Graphic Stage for Virtual Green Screen & Split Top */}
+                          {(simLayout === 'presenter_cutout' || simLayout === 'split_media_top') && (
+                            <div
+                              className="pointer-events-none absolute inset-x-2.5 flex flex-col justify-between rounded-[10px] border border-amber-400/45 bg-[#09123B]/92 p-2.5 shadow-lg z-10"
+                              style={{ top: '6%', height: simLayout === 'split_media_top' ? '43%' : '44%' }}
+                            >
+                              <div className="flex items-center justify-between gap-1">
+                                <span className="rounded bg-amber-400 px-1 py-0.5 font-mono-ui text-[8.5px] font-extrabold text-[#050b2f]">
+                                  ${selectedJob.ticker || 'STAT'}
+                                </span>
+                                <span className="font-mono-ui text-[8px] uppercase text-amber-300/90">
+                                  MOTION STAGE
+                                </span>
+                              </div>
+                              <div className="my-auto text-center">
+                                <div className="text-[11px] font-bold text-white leading-tight line-clamp-2">
+                                  {selectedJob.spec?.banner?.headline || selectedJob.title}
+                                </div>
+                              </div>
+                              <div className="flex items-end justify-center gap-1 h-7 px-2">
+                                {[35, 55, 70, 100].map((h, i) => (
+                                  <div
+                                    key={i}
+                                    className="flex-1 rounded-t"
+                                    style={{ height: `${h}%`, background: i === 3 ? '#F3CC7E' : 'rgba(227,173,91,0.35)' }}
+                                  />
+                                ))}
+                              </div>
+                            </div>
+                          )}
+
+                          {/* Gold split seam */}
+                          {simLayout === 'split_media_top' && (
+                            <div
+                              className="pointer-events-none absolute inset-x-0 z-10 h-[2px] bg-gradient-to-r from-amber-500/30 via-amber-300 to-amber-500/30"
+                              style={{ top: '53%' }}
+                            />
+                          )}
+
+                          {/* Live Source Video positioned to match the active layout */}
+                          {selectedJob.spec?.source_video ? (
+                            simLayout === 'presenter_cutout' ? (
+                              <div
+                                className="absolute bottom-0 left-1/2 -translate-x-1/2 overflow-hidden z-10"
+                                style={{
+                                  width: '78%',
+                                  height: '44%',
+                                  borderTopLeftRadius: '44% 34%',
+                                  borderTopRightRadius: '44% 34%',
+                                  boxShadow: '0 -8px 22px rgba(5,11,47,0.85)',
+                                  borderTop: '1.5px solid rgba(243,204,126,0.35)',
+                                }}
+                              >
+                                <video
+                                  ref={previewVideoRef}
+                                  key={`src-${selectedJob.id}-cutout`}
+                                  src={`/api/shorts/jobs/${selectedJob.id}/source-video`}
+                                  controls
+                                  playsInline
+                                  onLoadedMetadata={(e) => {
+                                    const firstStart = Number(selectedJob.spec?.segments?.[0]?.start || 0)
+                                    if (firstStart > 0 && Math.abs(e.currentTarget.currentTime - firstStart) > 1) {
+                                      try { e.currentTarget.currentTime = firstStart } catch {}
+                                    }
+                                  }}
+                                  style={{
+                                    objectPosition: `${
+                                      selectedJob.spec?.speaker_focus === 'left'
+                                        ? '25%'
+                                        : selectedJob.spec?.speaker_focus === 'right'
+                                          ? '75%'
+                                          : '50%'
+                                    } 26%`,
+                                  }}
+                                  className="h-full w-full object-cover"
+                                />
+                              </div>
+                            ) : simLayout === 'split_media_top' ? (
+                              <div className="absolute inset-x-0 bottom-0 overflow-hidden" style={{ height: '47%' }}>
+                                <video
+                                  ref={previewVideoRef}
+                                  key={`src-${selectedJob.id}-split`}
+                                  src={`/api/shorts/jobs/${selectedJob.id}/source-video`}
+                                  controls
+                                  playsInline
+                                  onLoadedMetadata={(e) => {
+                                    const firstStart = Number(selectedJob.spec?.segments?.[0]?.start || 0)
+                                    if (firstStart > 0 && Math.abs(e.currentTarget.currentTime - firstStart) > 1) {
+                                      try { e.currentTarget.currentTime = firstStart } catch {}
+                                    }
+                                  }}
+                                  style={{
+                                    objectPosition: `${
+                                      selectedJob.spec?.speaker_focus === 'left'
+                                        ? '25%'
+                                        : selectedJob.spec?.speaker_focus === 'right'
+                                          ? '75%'
+                                          : '50%'
+                                    } 30%`,
+                                  }}
+                                  className="h-full w-full object-cover"
+                                />
+                              </div>
+                            ) : (
+                              <video
+                                ref={previewVideoRef}
+                                key={`src-${selectedJob.id}-full`}
+                                src={`/api/shorts/jobs/${selectedJob.id}/source-video`}
+                                controls
+                                playsInline
+                                onLoadedMetadata={(e) => {
+                                  const firstStart = Number(selectedJob.spec?.segments?.[0]?.start || 0)
+                                  if (firstStart > 0 && Math.abs(e.currentTarget.currentTime - firstStart) > 1) {
+                                    try { e.currentTarget.currentTime = firstStart } catch {}
+                                  }
+                                }}
+                                style={{
+                                  objectPosition: `${
+                                    selectedJob.spec?.speaker_focus === 'left'
+                                      ? '25%'
+                                      : selectedJob.spec?.speaker_focus === 'right'
+                                        ? '75%'
+                                        : '50%'
+                                  } 50%`,
+                                }}
+                                className="h-full w-full object-cover"
+                              />
+                            )
+                          ) : null}
+
+                          {/* Top floating card banner preview for Floating Card / Cutaway */}
+                          {(simLayout !== 'presenter_cutout' && simLayout !== 'split_media_top') && (
+                            <div className="pointer-events-none absolute inset-x-0 top-0 p-2.5 bg-gradient-to-b from-black/70 via-black/25 to-transparent z-10">
+                              <div className="rounded-[8px] border border-amber-400/40 bg-[#040924]/85 px-2.5 py-1.5 text-left backdrop-blur-xs">
+                                <div className="flex items-center justify-between gap-1">
+                                  <div className="flex items-center gap-1 min-w-0">
+                                    {selectedJob.ticker && (
+                                      <span className="rounded bg-amber-400 px-1 py-0.5 font-mono-ui text-[8.5px] font-bold text-[#050b2f]">
+                                        ${selectedJob.ticker}
+                                      </span>
+                                    )}
+                                    <span className="text-[8.5px] font-semibold uppercase tracking-wider text-slate-300 truncate">
+                                      {selectedJob.spec?.banner?.kicker || 'FLOATING CARD'}
+                                    </span>
+                                  </div>
+                                  <span className="rounded bg-white/10 px-1.5 py-0.5 text-[8px] font-medium text-amber-300 shrink-0">
+                                    {selectedJob.status === 'rendering' ? `${Math.round(selectedJob.progress || 0)}%` : 'PREVIEW'}
+                                  </span>
+                                </div>
+                                <div className="mt-0.5 text-[10.5px] font-bold text-white leading-tight line-clamp-2">
+                                  {selectedJob.spec?.banner?.headline || selectedJob.title}
+                                </div>
+                              </div>
+                            </div>
+                          )}
+
+                          {/* Live Caption Position Preview right at exact caption_y % */}
+                          {selectedJob.spec?.caption_style !== 'off' && (
+                            <div
+                              className="pointer-events-none absolute inset-x-2 flex justify-center z-20 transition-all"
+                              style={{ top: `${captionYGuidePct ?? simCapPct}%`, transform: 'translateY(-50%)' }}
+                            >
+                              <span
+                                className="rounded px-2 py-0.5 text-[13px] font-black uppercase tracking-wide text-amber-300 text-center"
+                                style={{
+                                  background: selectedJob.spec?.caption_style === 'gold_box' ? 'rgba(5,9,32,0.82)' : 'rgba(0,0,0,0.45)',
+                                  textShadow: '0 2px 6px rgba(0,0,0,0.95)',
+                                  border: captionYGuidePct !== null ? '1px dashed #FBBF24' : '1px solid rgba(243,204,126,0.35)',
+                                }}
+                              >
+                                {sampleWords}
+                              </span>
+                            </div>
+                          )}
+                        </div>
+                      )
+                    })()
                   ) : (
                     <img
                       src={`/api/shorts/jobs/${selectedJob.id}/cover-image?variant=${
@@ -2401,10 +3008,11 @@ export function ShortsStudioView({
                       type="button"
                       disabled={exportingXml}
                       onClick={exportResolveXml}
-                      className="flex items-center justify-center gap-1 rounded-[7px] border border-[var(--border-strong)] bg-[var(--surface)] px-2 py-1.5 text-[11.5px] text-[var(--ink-secondary)] hover:text-[var(--ink)] disabled:opacity-45 cursor-pointer"
+                      title="Export a real-time editable multi-track 9:16 DaVinci Resolve project (.fcpxml + V1 Navy/Audio + V2 Every Graphic/Video/Image + V3 Virtual Green Screen Alpha + V4 Captions Alpha + Originals folder)"
+                      className="flex items-center justify-center gap-1 rounded-[7px] border border-amber-400/50 bg-amber-500/12 px-2 py-1.5 text-[11.5px] font-medium text-amber-200 hover:bg-amber-500/20 disabled:opacity-45 cursor-pointer"
                     >
                       {exportingXml ? <Loader2 className="h-3 w-3 animate-spin" /> : <Layers className="h-3 w-3" />}
-                      <span>{exportingXml ? 'Opening…' : 'Resolve 9:16 XML'}</span>
+                      <span className="truncate">{exportingXml ? (exportXmlStatus || 'Exporting…') : 'Resolve (All Layers)'}</span>
                     </button>
                     <button
                       type="button"
@@ -2650,22 +3258,35 @@ export function ShortsStudioView({
                               Tightens fillers/pauses, picks optimal layout &amp; anchors dynamic graphics every 3.5–6.5s to your spoken words.
                             </p>
                           </div>
-                          <button
-                            type="button"
-                            disabled={!!busyMap[`dir:${selectedJob.id}`]}
-                            onClick={runAiProducer}
-                            className="flex items-center gap-1.5 rounded-[7px] bg-[var(--cta-bg)] px-3 py-1.5 text-[12px] font-medium text-[var(--cta-ink)] hover:bg-[var(--cta-hover)] disabled:opacity-45 cursor-pointer shrink-0"
-                          >
-                            {busyMap[`dir:${selectedJob.id}`] ? (
-                              <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                            ) : (
-                              <Sparkles className="h-3.5 w-3.5" />
-                            )}
-                            <span>
-                              {busyMap[`dir:${selectedJob.id}`] ||
-                                (selectedJob.spec?.producer_brief ? 'Re-Direct ($0)' : 'Run AI Producer ($0)')}
-                            </span>
-                          </button>
+                          <div className="flex items-center gap-2 shrink-0">
+                            <select
+                              value={selectedJob.spec?.motion_density || 'balanced'}
+                              onChange={(e) => updateSpecField({ motion_density: e.target.value })}
+                              title="Motion Graphics Volume — pick Every Stat so every spoken metric gets its own graphic"
+                              className="h-8 rounded-[7px] border border-[var(--border-strong)] bg-[var(--surface-subtle)] px-2 text-[11.5px] font-medium"
+                            >
+                              <option value="light">Graphics: Light</option>
+                              <option value="balanced">Graphics: Balanced</option>
+                              <option value="high">Graphics: High (Fast)</option>
+                              <option value="every_stat">Graphics: Every Stat (Max)</option>
+                            </select>
+                            <button
+                              type="button"
+                              disabled={!!busyMap[`dir:${selectedJob.id}`]}
+                              onClick={runAiProducer}
+                              className="flex items-center gap-1.5 rounded-[7px] bg-[var(--cta-bg)] px-3 py-1.5 text-[12px] font-medium text-[var(--cta-ink)] hover:bg-[var(--cta-hover)] disabled:opacity-45 cursor-pointer shrink-0"
+                            >
+                              {busyMap[`dir:${selectedJob.id}`] ? (
+                                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                              ) : (
+                                <Sparkles className="h-3.5 w-3.5" />
+                              )}
+                              <span>
+                                {busyMap[`dir:${selectedJob.id}`] ||
+                                  (selectedJob.spec?.producer_brief ? 'Re-Direct ($0)' : 'Run AI Producer ($0)')}
+                              </span>
+                            </button>
+                          </div>
                         </div>
 
                         {selectedJob.spec?.producer_brief && (
@@ -2858,11 +3479,11 @@ export function ShortsStudioView({
                                   key={opt.id}
                                   role="button"
                                   tabIndex={0}
-                                  onClick={() => updateSpecField({ layout: opt.id }, { layout: opt.id })}
+                                  onClick={() => switchJobLayout(opt.id)}
                                   onKeyDown={(e) => {
                                     if (e.key === 'Enter' || e.key === ' ') {
                                       e.preventDefault()
-                                      updateSpecField({ layout: opt.id }, { layout: opt.id })
+                                      switchJobLayout(opt.id)
                                     }
                                   }}
                                   className={cn(
@@ -2917,6 +3538,42 @@ export function ShortsStudioView({
                               )
                             })}
                           </div>
+
+                          {/* Co-Host Split-Screen Focus Lock */}
+                          {selectedJob.layout !== 'dual_host_stack' && (
+                            <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-[8px] border border-[var(--border)] bg-[var(--surface-subtle)] px-3 py-2">
+                              <div>
+                                <div className="text-[11.5px] font-medium text-[var(--ink)]">Co-Host Split-Screen Focus</div>
+                                <div className="text-[10.5px] text-[var(--ink-muted)]">
+                                  Auto-pivot to whoever is talking, or lock strictly onto Left / Right host so the co-host never shows.
+                                </div>
+                              </div>
+                              <div className="flex items-center gap-1">
+                                {[
+                                  { id: 'auto', label: 'Auto Pivot' },
+                                  { id: 'left', label: 'Left Host Only' },
+                                  { id: 'right', label: 'Right Host Only' },
+                                ].map((opt) => {
+                                  const active = (selectedJob.spec?.speaker_focus || 'auto') === opt.id
+                                  return (
+                                    <button
+                                      key={opt.id}
+                                      type="button"
+                                      onClick={() => updateSpecField({ speaker_focus: opt.id })}
+                                      className={cn(
+                                        'h-7 rounded-[6px] border px-2 text-[11px] font-medium cursor-pointer transition-colors',
+                                        active
+                                          ? 'border-amber-400 bg-amber-500/20 text-amber-200 font-semibold'
+                                          : 'border-[var(--border-strong)] bg-[var(--surface)] text-[var(--ink-secondary)] hover:text-[var(--ink)]'
+                                      )}
+                                    >
+                                      {opt.label}
+                                    </button>
+                                  )
+                                })}
+                              </div>
+                            </div>
+                          )}
                         </div>
 
                         {/* Click-to-Zoom Lightbox for Layout Preview Frames */}
@@ -3025,14 +3682,114 @@ export function ShortsStudioView({
                             <span className="text-[var(--ink-muted)]">Captions:</span>
                             <select
                               value={selectedJob.spec?.caption_style === 'bold_white' ? 'clean_bold' : (selectedJob.spec?.caption_style || 'clean_bold')}
-                              onChange={(e) => updateSpecField({ caption_style: e.target.value })}
+                              onChange={(e) => {
+                                const st = e.target.value
+                                updateSpecField({
+                                  caption_style: st,
+                                  ...(st === 'word_cut' ? { max_words_per_line: 1, caption_font_size: 70 } : {}),
+                                })
+                              }}
                               className="h-7 rounded-[6px] border border-[var(--border-strong)] bg-[var(--surface-subtle)] px-2 text-[11.5px]"
                             >
-                              <option value="clean_bold">Clean Plain Text + Shadow (Default)</option>
+                              <option value="word_cut">Word Cut (1-Word Clean)</option>
+                              <option value="clean_bold">Clean Bold + Shadow (Spacious)</option>
+                              <option value="marker_sweep">Marker Sweep (Accent Pill)</option>
+                              <option value="karaoke">Karaoke (Green Pop)</option>
                               <option value="gold_box">Royal Gold Box</option>
                               <option value="off">Off (Clean Video)</option>
                             </select>
+                            {selectedJob.spec?.caption_style !== 'off' && (
+                              <>
+                                <select
+                                  value={Number(selectedJob.spec?.caption_word_gap || 26)}
+                                  onChange={(e) => updateSpecField({ caption_word_gap: Number(e.target.value) })}
+                                  title="Horizontal word spacing"
+                                  className="h-7 rounded-[6px] border border-[var(--border-strong)] bg-[var(--surface-subtle)] px-1.5 font-mono-ui text-[11px]"
+                                >
+                                  {[18, 22, 26, 30, 36].map((g) => (
+                                    <option key={g} value={g}>Gap {g}px</option>
+                                  ))}
+                                </select>
+                                <select
+                                  value={Number(selectedJob.spec?.caption_font_size || (selectedJob.spec?.caption_style === 'word_cut' ? 70 : 60))}
+                                  onChange={(e) => updateSpecField({ caption_font_size: Number(e.target.value) })}
+                                  title="Caption font size"
+                                  className="h-7 rounded-[6px] border border-[var(--border-strong)] bg-[var(--surface-subtle)] px-1.5 font-mono-ui text-[11px]"
+                                >
+                                  {[48, 54, 60, 66, 70, 76].map((fs) => (
+                                    <option key={fs} value={fs}>{fs}px</option>
+                                  ))}
+                                </select>
+                              </>
+                            )}
                           </div>
+
+                          {selectedJob.spec?.caption_style !== 'off' && (() => {
+                            const defaultY =
+                              selectedJob.layout === 'presenter_cutout' ? 1440
+                                : selectedJob.layout === 'split_media_top' ? 1015
+                                : selectedJob.layout === 'dual_host_stack' ? 905
+                                : 1380
+                            const curY = Number(selectedJob.spec?.caption_y || defaultY)
+                            const curPct = Math.max(20, Math.min(88, Math.round((curY / 1920) * 100)))
+                            const setYFromPct = (pct) => {
+                              const clamped = Math.max(20, Math.min(88, Math.round(pct)))
+                              flashCaptionYGuide(clamped)
+                              updateSpecField({ caption_y: Math.round((clamped / 100) * 1920) })
+                            }
+                            return (
+                              <div className="flex flex-wrap items-center gap-1.5 text-[11.5px] rounded-[7px] border border-[var(--border)] bg-[var(--surface-subtle)] px-2.5 py-1">
+                                <span className="text-[var(--ink-muted)]">Caption Y:</span>
+                                <button
+                                  type="button"
+                                  onClick={() => setYFromPct(curPct - 3)}
+                                  title="Move captions higher"
+                                  className="h-6 rounded border border-[var(--border-strong)] bg-[var(--surface)] px-1.5 text-[10.5px] hover:bg-[var(--surface-hover)] cursor-pointer"
+                                >
+                                  ▲ Higher
+                                </button>
+                                <input
+                                  type="range"
+                                  min={20}
+                                  max={88}
+                                  step={1}
+                                  value={curPct}
+                                  onChange={(e) => setYFromPct(Number(e.target.value))}
+                                  className="w-24 accent-amber-400 cursor-pointer"
+                                  title="Drag to move captions higher or lower on the 9:16 video"
+                                />
+                                <button
+                                  type="button"
+                                  onClick={() => setYFromPct(curPct + 3)}
+                                  title="Move captions lower"
+                                  className="h-6 rounded border border-[var(--border-strong)] bg-[var(--surface)] px-1.5 text-[10.5px] hover:bg-[var(--surface-hover)] cursor-pointer"
+                                >
+                                  ▼ Lower
+                                </button>
+                                <span className="font-mono-ui text-[10.5px] text-amber-300 w-8 text-right">{curPct}%</span>
+                                {[
+                                  { label: 'Top', pct: 28 },
+                                  { label: 'Mid', pct: 50 },
+                                  { label: 'Below Face', pct: 75 },
+                                  { label: 'Low', pct: 83 },
+                                ].map((pos) => (
+                                  <button
+                                    key={pos.label}
+                                    type="button"
+                                    onClick={() => setYFromPct(pos.pct)}
+                                    className={cn(
+                                      'h-6 rounded border px-1.5 text-[10px] cursor-pointer transition-colors',
+                                      Math.abs(curPct - pos.pct) <= 2
+                                        ? 'border-amber-400 bg-amber-500/20 text-amber-200 font-semibold'
+                                        : 'border-[var(--border-strong)] bg-[var(--surface)] text-[var(--ink-muted)] hover:text-[var(--ink)]'
+                                    )}
+                                  >
+                                    {pos.label}
+                                  </button>
+                                ))}
+                              </div>
+                            )
+                          })()}
 
                           <label className="flex items-center gap-1.5 text-[11.5px] cursor-pointer select-none">
                             <input
@@ -3074,6 +3831,124 @@ export function ShortsStudioView({
                             <span className="text-[var(--ink-secondary)]">Whip-Pan Cuts (160ms)</span>
                           </label>
                         </div>
+                      </div>
+
+                      {/* Milestone 1 — Non-Destructive Sound Design (Opt-In: Pre-Lapped SFX + Tail-Reverb Music + Solo SFX Test) */}
+                      <div className="surface-card rounded-[11px] p-3.5 space-y-2.5">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex items-center gap-2">
+                            <Volume2 className="h-3.5 w-3.5 text-amber-400" />
+                            <span className="text-[12px] font-semibold">Sound Design</span>
+                            <span className="rounded-full border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 text-[9.5px] font-medium text-amber-300">
+                              Opt-In · Non-Destructive
+                            </span>
+                          </div>
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={runSoloSfxAudition}
+                              disabled={auditioningSfx}
+                              title="Mute VO & music and audition ONLY the pre-lapped motion SFX stem synced to video (#12 Solo Effects Test)"
+                              className={cn(
+                                'inline-flex items-center gap-1 rounded-[6px] border px-2 py-1 text-[10.5px] font-medium cursor-pointer transition-colors',
+                                soloSfxActive
+                                  ? 'border-amber-400 bg-amber-500/20 text-amber-200'
+                                  : 'border-[var(--border-strong)] bg-[var(--surface-subtle)] text-[var(--ink-secondary)] hover:text-[var(--ink)]'
+                              )}
+                            >
+                              {auditioningSfx ? <Loader2 className="h-3 w-3 animate-spin" /> : <Volume2 className="h-3 w-3" />}
+                              <span>{soloSfxActive ? 'Stop Solo SFX' : 'Solo SFX Test'}</span>
+                            </button>
+                            {selectedJob.output_mp4_path && selectedJob.status === 'ready' && (
+                              <button
+                                type="button"
+                                onClick={() => applyAudioRemix()}
+                                disabled={remixingAudio}
+                                title="Fast ~1.5s audio-only remix (-c:v copy). Setting both to Off restores your original untouched voice track."
+                                className="inline-flex items-center gap-1 rounded-[6px] border border-emerald-500/40 bg-emerald-500/15 px-2.5 py-1 text-[10.5px] font-semibold text-emerald-300 hover:bg-emerald-500/25 disabled:opacity-50 cursor-pointer"
+                              >
+                                {remixingAudio ? <Loader2 className="h-3 w-3 animate-spin" /> : <Sparkles className="h-3 w-3" />}
+                                <span>{remixingAudio ? 'Remixing…' : 'Apply Audio (~2s)'}</span>
+                              </button>
+                            )}
+                          </div>
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-2 text-[11px]">
+                          <label className="flex items-center gap-1.5">
+                            <span className="text-[var(--ink-muted)]">Motion SFX:</span>
+                            <select
+                              value={selectedJob.spec?.sfx_mode || 'off'}
+                              onChange={(e) => updateSpecField({ sfx_mode: e.target.value })}
+                              title="Pre-lapped whooshes, ticks & sub-hits aligned so sonic peaks hit card spring apexes (Off by default)"
+                              className="h-7 rounded-[6px] border border-[var(--border-strong)] bg-[var(--surface-subtle)] px-2 text-[11px] font-medium"
+                            >
+                              <option value="off">Off (Original)</option>
+                              <option value="subtle">Subtle (Editorial)</option>
+                              <option value="punchy">Punchy (High Energy)</option>
+                            </select>
+                          </label>
+
+                          <label className="flex items-center gap-1.5">
+                            <span className="text-[var(--ink-muted)]">Music Bed:</span>
+                            <select
+                              value={selectedJob.spec?.music_mode || 'off'}
+                              onChange={(e) => updateSpecField({ music_mode: e.target.value })}
+                              title="Optional dry royalty-free music bed under voice (Off by default)"
+                              className="h-7 rounded-[6px] border border-[var(--border-strong)] bg-[var(--surface-subtle)] px-2 text-[11px] font-medium"
+                            >
+                              <option value="off">Off (Original)</option>
+                              <option value="subtle">Subtle (-22 dB)</option>
+                              <option value="balanced">Balanced (-18 dB)</option>
+                            </select>
+                          </label>
+
+                          {(selectedJob.spec?.music_mode && selectedJob.spec.music_mode !== 'off') && (
+                            <>
+                              {musicTracks.length > 0 && (
+                                <select
+                                  value={selectedJob.spec?.music_track || musicTracks[0]?.filename || ''}
+                                  onChange={(e) => updateSpecField({ music_track: e.target.value })}
+                                  className="h-7 rounded-[6px] border border-[var(--border-strong)] bg-[var(--surface-subtle)] px-2 text-[11px] max-w-[180px]"
+                                >
+                                  {musicTracks.map((tr) => (
+                                    <option key={tr.filename} value={tr.filename}>
+                                      {tr.name}
+                                    </option>
+                                  ))}
+                                </select>
+                              )}
+                              <label
+                                className="flex items-center gap-1 cursor-pointer select-none"
+                                title="Keeps music 100% dry until the final beat, then blooms only that last beat into a lush reverb tail"
+                              >
+                                <input
+                                  type="checkbox"
+                                  checked={selectedJob.spec?.music_reverb_tail !== undefined ? !!selectedJob.spec.music_reverb_tail : true}
+                                  onChange={(e) => updateSpecField({ music_reverb_tail: e.target.checked })}
+                                  className="accent-amber-400 cursor-pointer"
+                                />
+                                <span className="text-[var(--ink-secondary)]">Tail Reverb</span>
+                              </label>
+                            </>
+                          )}
+                        </div>
+
+                        {soloSfxInfo && soloSfxInfo.cue_count > 0 && (
+                          <div className="rounded-[6px] bg-[var(--surface-subtle)] px-2.5 py-1.5 text-[10.5px] text-[var(--ink-muted)] flex flex-wrap items-center gap-x-3 gap-y-1">
+                            <span className="font-semibold text-amber-300">
+                              {soloSfxInfo.cue_count} pre-lapped cue{soloSfxInfo.cue_count === 1 ? '' : 's'} ({soloSfxInfo.sfx_mode})
+                            </span>
+                            {(soloSfxInfo.cues || []).slice(0, 5).map((c, ci) => (
+                              <span key={ci} className="font-mono-ui text-[10px]">
+                                {c.start_sec.toFixed(2)}s {c.sfx.replace('_', ' ')} ({c.prelap_ms}ms pre-lap)
+                              </span>
+                            ))}
+                            {(soloSfxInfo.cues || []).length > 5 && (
+                              <span>+{soloSfxInfo.cues.length - 5} more</span>
+                            )}
+                          </div>
+                        )}
                       </div>
 
                       {/* Text Behind Head (0-2.5s RVM Depth Scroll-Stopper Hook) */}
@@ -3273,10 +4148,12 @@ export function ShortsStudioView({
                               <button
                                 type="button"
                                 onClick={applyGlossaryToSelected}
-                                title="Auto-fix finance tickers & company names (Nscale, Nebius, CoreWeave, SoFi, CapEx…) while preserving 20ms WhisperX timing"
-                                className="rounded-[5px] border border-emerald-500/35 bg-emerald-500/10 px-2 py-0.5 text-[10.5px] font-medium text-emerald-300 hover:bg-emerald-500/20 cursor-pointer"
+                                disabled={fixingGlossary}
+                                title="Auto-fix finance tickers & phonetic Whisper mishearings (ClickHouse, CoreWeave, Nebius, Nscale…) with Glossary + AI Context while preserving 20ms WhisperX timing"
+                                className="inline-flex items-center gap-1 rounded-[5px] border border-emerald-500/35 bg-emerald-500/10 px-2 py-0.5 text-[10.5px] font-medium text-emerald-300 hover:bg-emerald-500/20 disabled:opacity-60 cursor-pointer"
                               >
-                                Fix Finance Terms
+                                {fixingGlossary && <Loader2 className="h-3 w-3 animate-spin" />}
+                                <span>{fixingGlossary ? 'Fixing Terms…' : 'Fix Finance Terms'}</span>
                               </button>
                               <button
                                 type="button"
@@ -3812,16 +4689,56 @@ export function ShortsStudioView({
                         </div>
                       )}
 
-                      {/* Timed Visual Beats & External Video Inserts */}
+                      {/* Hidden multi-media asset picker for Visual Beats & Suggested Visual Aid Slots */}
+                      <input
+                        ref={beatAssetPickerRef}
+                        type="file"
+                        accept=".png,.jpg,.jpeg,.webp,.mp4,.mov,.m4v,.webm,.mkv"
+                        className="hidden"
+                        onChange={(e) => {
+                          const f = e.target.files?.[0]
+                          if (f) handleBeatAssetFilePicked(f)
+                          e.target.value = ''
+                        }}
+                      />
+
+                      {/* Timed Visual Beats & External Video/Image Inserts */}
                       <div className="surface-card rounded-[11px] p-4 space-y-3">
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           <div>
-                            <h3 className="text-[12.5px] font-semibold">Visual Beats &amp; External Video Inserts</h3>
+                            <h3 className="text-[12.5px] font-semibold">Visual Beats, Custom Graphics &amp; Inserts</h3>
                             <p className="text-[11px] text-[var(--ink-muted)]">
-                              Stack 9:16 Remotion stock charts/stats or drop external CEO/news video clips into your Short.
+                              Drag any card by its grip between two cards to snap its start &amp; end timestamps cleanly in place.
                             </p>
                           </div>
-                          <div className="flex items-center gap-1.5">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            {(selectedJob.spec?.beats || []).length > 1 && (
+                              <>
+                                <button
+                                  type="button"
+                                  onClick={handleSortBeatsByTime}
+                                  title="Sort all beats chronologically by start time"
+                                  className={cn(
+                                    'flex items-center gap-1 rounded-[6px] border px-2 py-1 text-[11px] cursor-pointer transition-colors',
+                                    hasBeatOrderOrOverlapIssues(selectedJob.spec?.beats || [])
+                                      ? 'border-amber-400/60 bg-amber-500/15 text-amber-300 font-medium'
+                                      : 'border-[var(--border-strong)] bg-[var(--surface-subtle)] text-[var(--ink-secondary)] hover:text-[var(--ink)]'
+                                  )}
+                                >
+                                  <ArrowUpDown className="h-3 w-3" />
+                                  <span>Sort</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={handleSnapAllBeats}
+                                  title="Snap every beat end-to-end so each start matches the previous beat's end"
+                                  className="flex items-center gap-1 rounded-[6px] border border-[var(--border-strong)] bg-[var(--surface-subtle)] px-2 py-1 text-[11px] text-[var(--ink-secondary)] hover:text-[var(--ink)] cursor-pointer"
+                                >
+                                  <Sparkles className="h-3 w-3" />
+                                  <span>Snap All</span>
+                                </button>
+                              </>
+                            )}
                             <button
                               type="button"
                               onClick={() => addBeat('motion')}
@@ -3829,6 +4746,14 @@ export function ShortsStudioView({
                             >
                               <Plus className="h-3 w-3" />
                               <span>Motion Graphic</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => addBeat('image')}
+                              className="flex items-center gap-1 rounded-[6px] border border-emerald-500/35 bg-emerald-500/10 px-2.5 py-1 text-[11.5px] text-emerald-400 hover:bg-emerald-500/15 cursor-pointer"
+                            >
+                              <ImageIcon className="h-3 w-3" />
+                              <span>+ Image / Chart</span>
                             </button>
                             <button
                               type="button"
@@ -3843,84 +4768,287 @@ export function ShortsStudioView({
 
                         {(selectedJob.spec?.beats || []).length === 0 ? (
                           <div className="rounded-[8px] border border-dashed border-[var(--border-strong)] p-4 text-center text-[11.5px] text-[var(--ink-muted)]">
-                            No visual beats yet — add a 9:16 Motion Graphic or External Video Insert above.
+                            No visual beats yet — add a 9:16 Motion Graphic, Image / Chart, or Video Insert above.
                           </div>
                         ) : (
-                          <div className="space-y-2.5">
-                            {(selectedJob.spec?.beats || []).map((b, idx) => (
-                              <div
-                                key={b.id || idx}
-                                className="rounded-[8px] border border-[var(--border)] bg-[var(--surface-subtle)] p-3 space-y-2"
-                              >
-                                <div className="flex flex-wrap items-center justify-between gap-2">
-                                  <div className="flex items-center gap-2">
-                                    <span
-                                      className={cn(
-                                        'rounded px-1.5 py-0.5 text-[10px] font-semibold uppercase',
-                                        b.kind === 'video'
-                                          ? 'bg-amber-500/15 text-amber-400'
-                                          : 'bg-blue-500/15 text-blue-400'
-                                      )}
-                                    >
-                                      {b.kind === 'video' ? 'Video Insert' : '9:16 Graphic'}
-                                    </span>
-                                    <div className="flex items-center gap-1 font-mono-ui text-[11px]">
-                                      <input
-                                        type="number"
-                                        step="0.5"
-                                        value={b.start ?? 0}
-                                        onChange={(e) => updateBeat(idx, { start: parseFloat(e.target.value) || 0 })}
-                                        className="w-14 rounded border border-[var(--border-strong)] bg-[var(--surface)] px-1.5 py-0.5 text-center"
-                                      />
-                                      <span className="text-[var(--ink-muted)]">to</span>
-                                      <input
-                                        type="number"
-                                        step="0.5"
-                                        value={b.end ?? 5}
-                                        onChange={(e) => updateBeat(idx, { end: parseFloat(e.target.value) || 5 })}
-                                        className="w-14 rounded border border-[var(--border-strong)] bg-[var(--surface)] px-1.5 py-0.5 text-center"
-                                      />
-                                      <span className="text-[var(--ink-muted)]">s</span>
-                                    </div>
-                                    {b.trigger_phrase && (
-                                      <span
-                                        title={b.trigger_matched ? 'Exact WhisperX 20ms spoken trigger match' : 'Estimated trigger timing'}
-                                        className={cn(
-                                          'rounded px-1.5 py-0.5 text-[10px] truncate max-w-[180px]',
-                                          b.trigger_matched
-                                            ? 'bg-emerald-500/15 text-emerald-400'
-                                            : 'bg-[var(--surface)] text-[var(--ink-muted)]'
-                                        )}
-                                      >
-                                        “{b.trigger_phrase}”
-                                      </span>
+                          <div
+                            className="space-y-1"
+                            onDragLeave={(e) => {
+                              if (!e.currentTarget.contains(e.relatedTarget)) {
+                                setDropSlotIdx(null)
+                              }
+                            }}
+                          >
+                            {(() => {
+                              const beatsList = selectedJob.spec?.beats || []
+                              const renderDropSlot = (slotIdx) => {
+                                const isDragging = draggingBeatIdx !== null
+                                const isNoOp =
+                                  draggingBeatIdx === slotIdx || draggingBeatIdx === slotIdx - 1
+                                const isHot = isDragging && !isNoOp && dropSlotIdx === slotIdx
+                                const prevB = slotIdx > 0 ? beatsList[slotIdx - 1] : null
+                                const nextB = slotIdx < beatsList.length ? beatsList[slotIdx] : null
+                                const snapHint =
+                                  prevB && nextB
+                                    ? `Drop to snap between ${prevB.end}s and ${nextB.start}s`
+                                    : nextB
+                                      ? `Drop to snap before ${nextB.start}s`
+                                      : prevB
+                                        ? `Drop to snap after ${prevB.end}s`
+                                        : 'Drop here'
+                                return (
+                                  <div
+                                    key={`drop-slot-${slotIdx}`}
+                                    onDragOver={(e) => {
+                                      if (!isDragging || isNoOp) return
+                                      e.preventDefault()
+                                      e.dataTransfer.dropEffect = 'move'
+                                      if (dropSlotIdx !== slotIdx) setDropSlotIdx(slotIdx)
+                                    }}
+                                    onDrop={(e) => {
+                                      e.preventDefault()
+                                      if (isDragging && !isNoOp) {
+                                        handleMoveBeatWithSnap(draggingBeatIdx, slotIdx)
+                                      } else {
+                                        setDraggingBeatIdx(null)
+                                        setDropSlotIdx(null)
+                                      }
+                                    }}
+                                    className={cn(
+                                      'flex items-center justify-center rounded-[6px] transition-all',
+                                      isHot
+                                        ? 'h-8 border-2 border-dashed border-amber-400 bg-amber-500/18 text-[11px] font-semibold text-amber-200 my-1'
+                                        : isDragging && !isNoOp
+                                          ? 'h-3.5 border border-dashed border-amber-400/30 bg-amber-500/5'
+                                          : 'h-1.5'
                                     )}
-                                  </div>
-                                  <button
-                                    type="button"
-                                    onClick={() => removeBeat(idx)}
-                                    className="text-[var(--ink-muted)] hover:text-red-400 cursor-pointer"
                                   >
-                                    <Trash2 className="h-3.5 w-3.5" />
-                                  </button>
-                                </div>
+                                    {isHot ? <span>{snapHint}</span> : null}
+                                  </div>
+                                )
+                              }
+
+                              return (
+                                <>
+                                  {renderDropSlot(0)}
+                                  {beatsList.map((b, idx) => {
+                                    const isBeingDragged = draggingBeatIdx === idx
+                                    const isRecent = recentBeatId && b.id === recentBeatId
+                                    return (
+                                      <React.Fragment key={b.id || idx}>
+                                        <div
+                                          draggable
+                                          onDragStart={(e) => {
+                                            if (e.target.closest('input, select, textarea, button')) {
+                                              e.preventDefault()
+                                              return
+                                            }
+                                            setDraggingBeatIdx(idx)
+                                            e.dataTransfer.effectAllowed = 'move'
+                                            try {
+                                              e.dataTransfer.setData('text/plain', String(idx))
+                                            } catch {}
+                                          }}
+                                          onDragEnd={() => {
+                                            setDraggingBeatIdx(null)
+                                            setDropSlotIdx(null)
+                                          }}
+                                          onDragOver={(e) => {
+                                            if (draggingBeatIdx === null || draggingBeatIdx === idx) return
+                                            e.preventDefault()
+                                            e.dataTransfer.dropEffect = 'move'
+                                            const rect = e.currentTarget.getBoundingClientRect()
+                                            const inTopHalf = e.clientY - rect.top < rect.height / 2
+                                            const nextSlot = inTopHalf ? idx : idx + 1
+                                            if (nextSlot !== draggingBeatIdx && nextSlot !== draggingBeatIdx + 1) {
+                                              if (dropSlotIdx !== nextSlot) setDropSlotIdx(nextSlot)
+                                            }
+                                          }}
+                                          onDrop={(e) => {
+                                            e.preventDefault()
+                                            if (draggingBeatIdx === null || draggingBeatIdx === idx) {
+                                              setDraggingBeatIdx(null)
+                                              setDropSlotIdx(null)
+                                              return
+                                            }
+                                            const rect = e.currentTarget.getBoundingClientRect()
+                                            const inTopHalf = e.clientY - rect.top < rect.height / 2
+                                            const targetSlot = inTopHalf ? idx : idx + 1
+                                            if (targetSlot !== draggingBeatIdx && targetSlot !== draggingBeatIdx + 1) {
+                                              handleMoveBeatWithSnap(draggingBeatIdx, targetSlot)
+                                            } else {
+                                              setDraggingBeatIdx(null)
+                                              setDropSlotIdx(null)
+                                            }
+                                          }}
+                                          className={cn(
+                                            'rounded-[8px] border bg-[var(--surface-subtle)] p-3 space-y-2 transition-all',
+                                            isBeingDragged
+                                              ? 'opacity-45 border-amber-400/70 scale-[0.99]'
+                                              : isRecent
+                                                ? 'border-emerald-400/70 ring-1 ring-emerald-400/30'
+                                                : 'border-[var(--border)] hover:border-[var(--border-strong)]'
+                                          )}
+                                        >
+                                          <div className="flex flex-wrap items-center justify-between gap-2">
+                                            <div className="flex flex-wrap items-center gap-2">
+                                              <span
+                                                title="Drag between any two cards to reorder & snap timestamps"
+                                                className="flex h-6 w-5 items-center justify-center rounded text-[var(--ink-muted)] hover:bg-[var(--surface)] hover:text-amber-300 cursor-grab active:cursor-grabbing"
+                                              >
+                                                <GripVertical className="h-3.5 w-3.5" />
+                                              </span>
+                                              <span
+                                                className={cn(
+                                                  'rounded px-1.5 py-0.5 text-[10px] font-semibold uppercase',
+                                                  b.kind === 'video'
+                                                    ? 'bg-amber-500/15 text-amber-400'
+                                                    : b.kind === 'image'
+                                                      ? 'bg-emerald-500/15 text-emerald-400'
+                                                      : 'bg-blue-500/15 text-blue-400'
+                                                )}
+                                              >
+                                                {b.kind === 'video' ? 'Video Insert' : b.kind === 'image' ? 'Image / Chart' : '9:16 Graphic'}
+                                              </span>
+                                              <div className="flex items-center gap-1 font-mono-ui text-[11px]">
+                                                <input
+                                                  type="number"
+                                                  step="0.5"
+                                                  value={b.start ?? 0}
+                                                  onChange={(e) => updateBeat(idx, { start: parseFloat(e.target.value) || 0 })}
+                                                  className="w-14 rounded border border-[var(--border-strong)] bg-[var(--surface)] px-1.5 py-0.5 text-center"
+                                                />
+                                                <span className="text-[var(--ink-muted)]">to</span>
+                                                <input
+                                                  type="number"
+                                                  step="0.5"
+                                                  value={b.end ?? 5}
+                                                  onChange={(e) => updateBeat(idx, { end: parseFloat(e.target.value) || 5 })}
+                                                  className="w-14 rounded border border-[var(--border-strong)] bg-[var(--surface)] px-1.5 py-0.5 text-center"
+                                                />
+                                                <span className="text-[var(--ink-muted)]">s</span>
+                                              </div>
+                                              {isRecent && (
+                                                <span className="rounded-full border border-emerald-400/40 bg-emerald-500/15 px-2 py-0.5 text-[9.5px] font-medium text-emerald-300">
+                                                  Drag between cards to snap
+                                                </span>
+                                              )}
+                                              {b.trigger_phrase && (
+                                                <span
+                                                  title={b.trigger_matched ? 'Exact WhisperX 20ms spoken trigger match' : 'Estimated trigger timing'}
+                                                  className={cn(
+                                                    'rounded px-1.5 py-0.5 text-[10px] truncate max-w-[180px]',
+                                                    b.trigger_matched
+                                                      ? 'bg-emerald-500/15 text-emerald-400'
+                                                      : 'bg-[var(--surface)] text-[var(--ink-muted)]'
+                                                  )}
+                                                >
+                                                  “{b.trigger_phrase}”
+                                                </span>
+                                              )}
+                                            </div>
+                                            <div className="flex items-center gap-1">
+                                              {beatsList.length > 1 && (
+                                                <>
+                                                  <button
+                                                    type="button"
+                                                    disabled={idx === 0}
+                                                    onClick={() => handleMoveBeatWithSnap(idx, idx - 1)}
+                                                    title="Move up & snap timestamps"
+                                                    className="flex h-6 w-6 items-center justify-center rounded border border-[var(--border-strong)] bg-[var(--surface)] text-[var(--ink-muted)] hover:text-[var(--ink)] disabled:opacity-30 cursor-pointer disabled:cursor-not-allowed"
+                                                  >
+                                                    <ChevronUp className="h-3.5 w-3.5" />
+                                                  </button>
+                                                  <button
+                                                    type="button"
+                                                    disabled={idx === beatsList.length - 1}
+                                                    onClick={() => handleMoveBeatWithSnap(idx, idx + 2)}
+                                                    title="Move down & snap timestamps"
+                                                    className="flex h-6 w-6 items-center justify-center rounded border border-[var(--border-strong)] bg-[var(--surface)] text-[var(--ink-muted)] hover:text-[var(--ink)] disabled:opacity-30 cursor-pointer disabled:cursor-not-allowed"
+                                                  >
+                                                    <ChevronDown className="h-3.5 w-3.5" />
+                                                  </button>
+                                                </>
+                                              )}
+                                              <button
+                                                type="button"
+                                                onClick={() => removeBeat(idx)}
+                                                title="Remove beat"
+                                                className="ml-0.5 flex h-6 w-6 items-center justify-center text-[var(--ink-muted)] hover:text-red-400 cursor-pointer"
+                                              >
+                                                <Trash2 className="h-3.5 w-3.5" />
+                                              </button>
+                                            </div>
+                                          </div>
 
                                 {b.kind === 'video' ? (
-                                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                                  <div className="flex flex-wrap items-center gap-2">
+                                    <button
+                                      type="button"
+                                      disabled={uploadingBeatAsset}
+                                      onClick={() => triggerBeatAssetUpload({ mode: 'beat', idx })}
+                                      className="flex h-7 shrink-0 items-center gap-1 rounded border border-amber-500/40 bg-amber-500/12 px-2 text-[11px] font-medium text-amber-300 hover:bg-amber-500/20 cursor-pointer disabled:opacity-50"
+                                    >
+                                      <Upload className="h-3 w-3" />
+                                      <span>Pick Video</span>
+                                    </button>
                                     <input
                                       value={b.video_path || ''}
                                       onChange={(e) => updateBeat(idx, { video_path: e.target.value })}
-                                      placeholder="/path/to/ceo_clip_or_broll.mp4"
-                                      className="h-7 sm:col-span-2 rounded border border-[var(--border-strong)] bg-[var(--surface)] px-2 text-[11.5px]"
+                                      placeholder="/path/to/davinci_graphic_or_broll.mp4"
+                                      className="h-7 min-w-[180px] flex-1 rounded border border-[var(--border-strong)] bg-[var(--surface)] px-2 text-[11.5px]"
                                     />
+                                    <select
+                                      value={b.fit || 'contain'}
+                                      onChange={(e) => updateBeat(idx, { fit: e.target.value })}
+                                      title="Frame fit"
+                                      className="h-7 rounded border border-[var(--border-strong)] bg-[var(--surface)] px-2 text-[11px]"
+                                    >
+                                      <option value="contain">Contain</option>
+                                      <option value="cover">Fill</option>
+                                    </select>
                                     <select
                                       value={b.audio_mode || 'broll_muted'}
                                       onChange={(e) => updateBeat(idx, { audio_mode: e.target.value })}
-                                      className="h-7 rounded border border-[var(--border-strong)] bg-[var(--surface)] px-2 text-[11.5px]"
+                                      className="h-7 rounded border border-[var(--border-strong)] bg-[var(--surface)] px-2 text-[11px]"
                                     >
                                       <option value="broll_muted">B-Roll (Muted)</option>
-                                      <option value="featured_clip">Featured Audio (CEO Clip)</option>
-                                      <option value="ducked">Ducked Background</option>
+                                      <option value="featured_clip">Featured Audio</option>
+                                      <option value="ducked">Ducked</option>
+                                    </select>
+                                  </div>
+                                ) : b.kind === 'image' ? (
+                                  <div className="flex flex-wrap items-center gap-2">
+                                    {b.preview_url && (
+                                      <img
+                                        src={b.preview_url}
+                                        alt={b.source_label || 'Custom image'}
+                                        className="h-9 w-9 shrink-0 rounded border border-[var(--border)] bg-[#050B2F] object-cover"
+                                      />
+                                    )}
+                                    <button
+                                      type="button"
+                                      disabled={uploadingBeatAsset}
+                                      onClick={() => triggerBeatAssetUpload({ mode: 'beat', idx })}
+                                      className="flex h-7 shrink-0 items-center gap-1 rounded border border-emerald-500/40 bg-emerald-500/12 px-2 text-[11px] font-medium text-emerald-300 hover:bg-emerald-500/20 cursor-pointer disabled:opacity-50"
+                                    >
+                                      <Upload className="h-3 w-3" />
+                                      <span>Pick Image</span>
+                                    </button>
+                                    <input
+                                      value={b.image_path || ''}
+                                      onChange={(e) => updateBeat(idx, { image_path: e.target.value })}
+                                      placeholder="/path/to/chart_or_filing_screenshot.png"
+                                      className="h-7 min-w-[180px] flex-1 rounded border border-[var(--border-strong)] bg-[var(--surface)] px-2 text-[11.5px]"
+                                    />
+                                    <select
+                                      value={b.fit || 'contain'}
+                                      onChange={(e) => updateBeat(idx, { fit: e.target.value })}
+                                      title="Frame fit"
+                                      className="h-7 rounded border border-[var(--border-strong)] bg-[var(--surface)] px-2 text-[11px]"
+                                    >
+                                      <option value="contain">Contain</option>
+                                      <option value="cover">Fill</option>
                                     </select>
                                   </div>
                                 ) : (
@@ -3978,10 +5106,109 @@ export function ShortsStudioView({
                                     />
                                   </div>
                                 )}
+                                        </div>
+                                        {renderDropSlot(idx + 1)}
+                                      </React.Fragment>
+                                    )
+                                  })}
+                                </>
+                              )
+                            })()}
+                          </div>
+                        )}
+                      </div>
+
+                      {/* AI-Suggested Visual Aid Slots (Long-Form style optional visual callouts!) */}
+                      {(selectedJob.spec?.suggested_slots || []).length > 0 && (
+                        <div className="surface-card rounded-[11px] border border-emerald-500/25 p-4 space-y-2.5">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div>
+                              <h3 className="text-[12.5px] font-semibold flex items-center gap-1.5 text-emerald-300">
+                                <Sparkles className="h-3.5 w-3.5" />
+                                <span>Suggested Visual Aid Slots ({selectedJob.spec.suggested_slots.length})</span>
+                              </h3>
+                              <p className="text-[11px] text-[var(--ink-muted)]">
+                                High-impact moments flagged by the AI Director — drop a custom chart/DaVinci graphic or turn any slot into a 9:16 motion graphic in 1 click.
+                              </p>
+                            </div>
+                          </div>
+
+                          <div className="space-y-2">
+                            {selectedJob.spec.suggested_slots.map((slot) => (
+                              <div
+                                key={slot.id}
+                                className="flex flex-wrap items-start justify-between gap-2.5 rounded-[8px] border border-[var(--border)] bg-[var(--surface-subtle)] p-2.5"
+                              >
+                                <div className="min-w-0 flex-1 space-y-1">
+                                  <div className="flex flex-wrap items-center gap-1.5">
+                                    <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 font-mono-ui text-[10px] font-semibold text-emerald-300">
+                                      {slot.start}s – {slot.end}s
+                                    </span>
+                                    <span className="text-[12px] font-semibold text-[var(--ink)]">{slot.title}</span>
+                                    {slot.trigger_phrase && (
+                                      <span className="rounded bg-[var(--surface)] px-1.5 py-0.5 text-[10px] text-[var(--ink-muted)] truncate max-w-[200px]">
+                                        “{slot.trigger_phrase}”
+                                      </span>
+                                    )}
+                                  </div>
+                                  <div className="text-[11px] text-amber-200/90">
+                                    Idea: {slot.asset_hint}
+                                  </div>
+                                  {slot.why && (
+                                    <div className="text-[10.5px] text-[var(--ink-muted)]">{slot.why}</div>
+                                  )}
+                                </div>
+
+                                <div className="flex shrink-0 items-center gap-1.5">
+                                  <button
+                                    type="button"
+                                    disabled={uploadingBeatAsset}
+                                    onClick={() => triggerBeatAssetUpload({ mode: 'slot', slot })}
+                                    className="flex h-7 items-center gap-1 rounded-[6px] border border-emerald-500/40 bg-emerald-500/12 px-2 text-[11px] font-medium text-emerald-300 hover:bg-emerald-500/20 cursor-pointer disabled:opacity-50"
+                                  >
+                                    <Upload className="h-3 w-3" />
+                                    <span>Drop Image / Video</span>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => convertSlotToMotionBeat(slot)}
+                                    className="flex h-7 items-center gap-1 rounded-[6px] border border-sky-500/40 bg-sky-500/12 px-2 text-[11px] font-medium text-sky-300 hover:bg-sky-500/20 cursor-pointer"
+                                  >
+                                    <Wand2 className="h-3 w-3" />
+                                    <span>Turn into Graphic</span>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => dismissSuggestedSlot(slot.id)}
+                                    title="Dismiss suggestion"
+                                    className="flex h-7 w-7 items-center justify-center rounded-[6px] border border-[var(--border-strong)] text-[var(--ink-muted)] hover:text-rose-400 cursor-pointer"
+                                  >
+                                    <X className="h-3 w-3" />
+                                  </button>
+                                </div>
                               </div>
                             ))}
                           </div>
-                        )}
+                        </div>
+                      )}
+
+                      {/* Research / Exact Script Notes (keeps unrounded stats exact across Re-Direct!) */}
+                      <div className="surface-card rounded-[11px] p-3.5 space-y-1.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-[11.5px] font-semibold text-[var(--ink-secondary)]">
+                            Research / Exact Script Notes (for AI Re-Direct)
+                          </span>
+                          <span className="text-[10px] text-[var(--ink-muted)]">
+                            Auto-saved · used on Re-Direct for exact unrounded figures
+                          </span>
+                        </div>
+                        <textarea
+                          rows={2}
+                          value={selectedJob.spec?.research_notes || ''}
+                          onChange={(e) => updateSpecField({ research_notes: e.target.value }, {}, 500)}
+                          placeholder="Paste exact unrounded numbers (e.g. '5.8% vs 6%'), script lines, or research facts..."
+                          className="w-full rounded-[7px] border border-[var(--border-strong)] bg-[var(--surface-subtle)] px-2.5 py-1.5 text-[11.5px] leading-relaxed placeholder:text-[var(--ink-muted)] resize-y"
+                        />
                       </div>
 
                       {/* Optional 2s Chatterbox Voice Hook */}

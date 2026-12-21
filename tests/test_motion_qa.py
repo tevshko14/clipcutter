@@ -679,6 +679,7 @@ class TestTitleLabArena(unittest.TestCase):
             self.assertTrue(scan["has_visual_map"])
 
         # Verify /api/pipeline/meta & /api/title-lab/status expose canonical stages
+        cc.app.config["TESTING"] = True
         client = cc.app.test_client()
         rm = client.get("/api/pipeline/meta")
         self.assertEqual(rm.status_code, 200)

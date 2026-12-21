@@ -37,6 +37,7 @@ sessions/
 # Frontend & Motion Engine build dependencies
 frontend/node_modules/
 motion_engine/node_modules/
+wa_bridge/node_modules/
 motion_engine/out/
 motion_engine/public/stage/
 motion_engine/.remotion-bundle*

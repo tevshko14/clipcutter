@@ -567,7 +567,7 @@ def _download_reference_url(url: str, out_dir: Path) -> Tuple[Path, str]:
     title_str = ""
     try:
         t_res = subprocess.run(
-            [yt_bin, "--no-playlist", "--get-title", url],
+            [yt_bin, "--no-playlist", "--get-title", "--", url],
             capture_output=True, text=True, timeout=20,
         )
         if t_res.returncode == 0 and t_res.stdout.strip():
@@ -581,7 +581,7 @@ def _download_reference_url(url: str, out_dir: Path) -> Tuple[Path, str]:
         "-f", "bv*[height<=1920][ext=mp4]+ba[ext=m4a]/b[ext=mp4]/b",
         "--merge-output-format", "mp4",
         "-o", out_tpl,
-        url,
+        "--", url,
     ]
     res = subprocess.run(cmd, capture_output=True, text=True, timeout=120)
     if res.returncode != 0:

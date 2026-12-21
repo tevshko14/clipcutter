@@ -260,6 +260,7 @@ class TestThumbnailStudio(unittest.TestCase):
         import clipcutter as cc
 
         # Ensure clipcutter uses our isolated APP_DIR / DB_PATH during this test
+        cc.app.config["TESTING"] = True
         orig_cc_app_dir = cc.APP_DIR
         cc.APP_DIR = self.cfg.APP_DIR
         try:

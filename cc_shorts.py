@@ -16,11 +16,13 @@ Connects BOTH source pipelines into `cc_short_video.compose_vertical_short`:
 
 from __future__ import annotations
 
+import functools
 import hashlib
 import json
 import math
 import os
 import re
+import shutil
 import subprocess
 import threading
 import time
@@ -250,6 +252,32 @@ def update_short_job(short_id: str, **fields: Any) -> Optional[Dict[str, Any]]:
     return get_short_job(short_id)
 
 
+def patch_short_job_spec(short_id: str, spec_patch: Dict[str, Any], **fields: Any) -> Optional[Dict[str, Any]]:
+    """Merge top-level spec keys into the stored spec inside one write transaction.
+
+    Callers may send only the keys they changed. Replacing the whole document would erase the
+    Short's segments, words and beats, or undo whatever another request saved meanwhile.
+    """
+    with with_db() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        row = conn.execute("SELECT spec_json FROM short_jobs WHERE id = ?", (short_id,)).fetchone()
+        if not row:
+            return None
+        spec = {**json.loads(row["spec_json"] or "{}"), **spec_patch}
+        # layout / matting_mode live both on the row and in the spec; an explicit value wins.
+        for key in ("layout", "matting_mode"):
+            if fields.get(key) and key not in spec_patch:
+                spec[key] = fields[key]
+        conn.execute(
+            "UPDATE short_jobs SET spec_json = ?, layout = COALESCE(NULLIF(?, ''), layout), "
+            "matting_mode = COALESCE(NULLIF(?, ''), matting_mode), updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+            (json.dumps(spec), str(spec.get("layout") or ""), str(spec.get("matting_mode") or ""), short_id),
+        )
+        conn.commit()
+    rest = {k: v for k, v in fields.items() if k not in ("layout", "matting_mode")}
+    return update_short_job(short_id, **rest)
+
+
 def delete_short_job(short_id: str) -> bool:
     with with_db() as conn:
         cur = conn.execute("DELETE FROM short_jobs WHERE id = ?", (short_id,))
@@ -258,6 +286,11 @@ def delete_short_job(short_id: str) -> bool:
 
 
 # ---------- Word Slice Remapping for Multi-Segment / Reordered Shorts ----------
+
+# The stitcher (cc_short_video._extract_stitched_source) drops segments this short or shorter.
+# Word remapping must drop exactly the same ones or every later caption drifts.
+MIN_STITCH_SEGMENT_SEC = 0.15
+
 
 def remap_words_for_segments(
     all_words: List[Dict[str, Any]],
@@ -270,7 +303,7 @@ def remap_words_for_segments(
         s0 = float(seg.get("start", 0.0))
         s1 = float(seg.get("end", s0))
         dur = max(0.0, s1 - s0)
-        if dur < 0.1:
+        if dur <= MIN_STITCH_SEGMENT_SEC:
             continue
         for w in (all_words or []):
             ws = float(w.get("start", 0.0))
@@ -1930,26 +1963,19 @@ def mine_shorts_from_video_file(
         raise FileNotFoundError(f"Video file not found: {vid_p}")
 
     cache_json = vid_p.with_name(f"{vid_p.stem}.words.json")
-    words: List[Dict[str, Any]] = []
-    if cache_json.is_file():
-        try:
-            cached = json.loads(cache_json.read_text(encoding="utf-8"))
-            if isinstance(cached, dict) and cached.get("words"):
-                words = cached["words"]
-                if progress_cb:
-                    progress_cb(f"Loaded cached transcript ({len(words)} words) — cleaning finance terms & scanning…")
-        except Exception:
-            pass
+    words, _ = _load_words_cache(vid_p, cache_json)
+    if words and progress_cb:
+        progress_cb(f"Loaded cached transcript ({len(words)} words) — cleaning finance terms & scanning…")
     if not words:
         if progress_cb:
             progress_cb(f"Transcribing {vid_p.name} on Apple Silicon GPU (mlx-whisper — cached for future runs)…")
         wdir = SHORTS_CACHE_DIR / f"vid_align_{uuid.uuid4().hex[:8]}"
         wdir.mkdir(parents=True, exist_ok=True)
-        words, backend = sv.align_short_transcript(vid_p, wdir, initial_prompt=topic or ticker, fast_mine=True)
         try:
-            cache_json.write_text(json.dumps({"backend": backend, "words": words}), encoding="utf-8")
-        except OSError:
-            pass
+            words, backend = sv.align_short_transcript(vid_p, wdir, initial_prompt=topic or ticker, fast_mine=True)
+        finally:
+            shutil.rmtree(wdir, ignore_errors=True)  # nothing reads this folder afterwards
+        _save_words_cache(vid_p, cache_json, words, backend)
 
     # Clean Whisper finance mishearings (SoFi, Nebius, 10-Q, SpaceX, $1.53) BEFORE sentence splitting & LLM mining!
     words = _clean_words_for_mining(words)
@@ -1980,6 +2006,43 @@ def mine_shorts_from_video_file(
     )
 
 
+def _media_fingerprint(media: Path) -> str:
+    st = media.stat()
+    return f"{st.st_size}:{int(st.st_mtime)}"
+
+
+def _load_words_cache(media: Path, cache_json: Path) -> Tuple[List[Dict[str, Any]], str]:
+    """Return a sidecar transcript only if it still describes this exact file.
+
+    Re-exporting a video under the same name must not replay the previous cut's words. Sidecars
+    written before fingerprints existed count while they are newer than the media.
+    """
+    try:
+        cached = json.loads(cache_json.read_text(encoding="utf-8"))
+        words = cached.get("words") if isinstance(cached, dict) else None
+        if not words:
+            return [], ""
+        sig = cached.get("media_sig")
+        fresh = sig == _media_fingerprint(media) if sig else cache_json.stat().st_mtime >= media.stat().st_mtime
+        return (words, str(cached.get("backend") or "")) if fresh else ([], "")
+    except (OSError, ValueError):
+        return [], ""
+
+
+def _save_words_cache(media: Path, cache_json: Path, words: List[Dict[str, Any]], backend: str) -> None:
+    tmp = cache_json.with_name(f".{cache_json.name}.{uuid.uuid4().hex[:8]}.tmp")
+    try:
+        tmp.write_text(
+            json.dumps({"backend": backend, "media_sig": _media_fingerprint(media), "words": words}),
+            encoding="utf-8",
+        )
+        os.replace(tmp, cache_json)
+    except OSError as e:
+        log.debug("Transcript cache not written for %s: %s", media.name, e)
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
 def ensure_clip_whisperx_words(clip_id: str) -> Tuple[str, List[Dict[str, Any]], str]:
     """Upgrade a Livestream Clip with cached mlx-whisper + WhisperX 20ms word timestamps (`<clip>.words.json`)."""
     import cc_short_video as sv
@@ -1989,27 +2052,44 @@ def ensure_clip_whisperx_words(clip_id: str) -> Tuple[str, List[Dict[str, Any]],
     if not clip:
         raise FileNotFoundError(f"Clip not found: {clip_id}")
 
-    src = (clip.get("export_file") or clip.get("raw_file") or "").strip()
-    if not src or not Path(src).is_file():
-        raise FileNotFoundError("Export the clip first before mining Shorts.")
+    def _has_valid_audio(path_str: str) -> bool:
+        if not path_str:
+            return False
+        p = Path(path_str)
+        if not p.is_file() or p.stat().st_size < 32_768:
+            return False
+        try:
+            pr = subprocess.run(
+                ["ffprobe", "-v", "error", "-select_streams", "a:0", "-show_entries", "stream=codec_type", "-of", "csv=p=0", str(p)],
+                capture_output=True, text=True, timeout=12,
+            )
+            return pr.returncode == 0 and "audio" in (pr.stdout or "")
+        except Exception:
+            return False
+
+    exp_src = (clip.get("export_file") or "").strip()
+    raw_src = (clip.get("raw_file") or "").strip()
+    src = ""
+    if _has_valid_audio(exp_src):
+        src = exp_src
+    elif _has_valid_audio(raw_src):
+        src = raw_src
+    if not src:
+        raise FileNotFoundError(
+            "This clip's file is empty or missing audio (YouTube hadn't finished processing the livestream VOD when it downloaded). "
+            "Re-download/Retry the clip in Live Show and try again."
+        )
 
     src_p = Path(src)
     cache_json = src_p.with_name(f"{src_p.stem}.words.json")
-    if cache_json.is_file():
-        try:
-            cached = json.loads(cache_json.read_text(encoding="utf-8"))
-            if isinstance(cached, dict) and cached.get("words"):
-                return src, cached["words"], str(cached.get("backend") or "cached-wav2vec2-20ms")
-        except Exception:
-            pass
+    words, backend = _load_words_cache(src_p, cache_json)
+    if words:
+        return src, words, backend or "cached-wav2vec2-20ms"
 
     work_dir = SHORTS_CACHE_DIR / f"clip_align_{clip_id}"
     work_dir.mkdir(parents=True, exist_ok=True)
     words, backend = sv.align_short_transcript(src_p, work_dir, initial_prompt=str(clip.get("note") or ""), fast_mine=True)
-    try:
-        cache_json.write_text(json.dumps({"backend": backend, "words": words}), encoding="utf-8")
-    except OSError:
-        pass
+    _save_words_cache(src_p, cache_json, words, backend)
     return src, words, backend
 
 
@@ -2126,14 +2206,10 @@ def create_companion_short_job(
 # ---------- Non-Destructive 1080x1920 DaVinci Resolve FCPXML + Synced SRT ----------
 
 def _fmt_srt_time(sec: float) -> str:
-    sec = max(0.0, float(sec))
-    h = int(sec // 3600)
-    m = int((sec % 3600) // 60)
-    s = int(sec % 60)
-    ms = int(round((sec - math.floor(sec)) * 1000))
-    if ms >= 1000:
-        s += 1
-        ms -= 1000
+    total_ms = int(round(max(0.0, float(sec)) * 1000))  # round once so 59.9996 carries to 01:00,000
+    s, ms = divmod(total_ms, 1000)
+    m, s = divmod(s, 60)
+    h, m = divmod(m, 60)
     return f"{h:02d}:{m:02d}:{s:02d},{ms:03d}"
 
 
@@ -2184,15 +2260,20 @@ def export_short_fcpxml(
     out_fcpxml: str | Path,
     timeline_name: str = "ClipCutter Vertical Short (9:16)",
     v2_overlays: Optional[List[Dict[str, Any]]] = None,
+    v3_presenter_mov: Optional[str | Path] = None,
     v3_captions_mov: Optional[str | Path] = None,
+    v4_banner_mov: Optional[str | Path] = None,
+    v4_banner_dur_sec: float = 3.5,
     fps: int = 30,
 ) -> str:
-    """Export a non-destructive 1080x1920 vertical DaVinci Resolve FCPXML v1.9 timeline.
+    """Export a true multi-track non-destructive 1080x1920 vertical DaVinci Resolve FCPXML v1.9 timeline.
 
     Track layout in DaVinci Resolve (1080x1920 vertical timeline):
-      - V1/A1 (spine)   : Base 1080x1920 vertical video + synced audio
-      - V2    (lane=1)  : Timed 9:16 Remotion motion graphics & external video inserts
-      - V3    (lane=2)  : Transparent alpha WhisperX kinetic captions + top context banner
+      - V1/A1 (spine)   : Clean 1080x1920 Royal Navy backdrop (or camera) + synced voice audio
+      - V2    (lane=1)  : Every Remotion motion graphic, uploaded video, & uploaded image as independent movable clips
+      - V3    (lane=2)  : Transparent alpha Virtual Green Screen presenter cutout (when presenter_cutout)
+      - V4    (lane=3)  : Transparent alpha WhisperX kinetic captions (or lane=2 when no separate presenter cutout)
+      - V5    (lane=4)  : Optional transparent alpha opening Hook Banner (or lane=3 when no separate presenter cutout)
     """
     abs_base = os.path.abspath(str(base_video_path))
     dur_f = max(1, int(round(float(duration_sec) * fps)))
@@ -2238,26 +2319,45 @@ def export_short_fcpxml(
         res_idx += 1
         ov_dur_s = max(0.5, float(ov.get("end", duration_sec)) - float(ov.get("start", 0.0)))
         ov_dur_f = max(1, int(round(ov_dur_s * fps)))
+        media_dur_s = max(ov_dur_s, float(ov.get("media_duration_sec") or ov_dur_s))
+        media_dur_f = max(ov_dur_f, int(round(media_dur_s * fps)))
+        clip_label = str(ov.get("name") or Path(abs_ov).stem).strip() or Path(abs_ov).stem
         a_el = ET.SubElement(
             resources, "asset",
             id=aid,
             name=Path(abs_ov).name,
             start="0s",
-            duration=f"{ov_dur_f}/{fps}s",
+            duration=f"{media_dur_f}/{fps}s",
             hasVideo="1",
             format="r1",
         )
         ET.SubElement(a_el, "media-rep", kind="original-media", src="file://" + urllib.parse.quote(abs_ov))
-        v2_refs.append((aid, {**ov, "abs_path": abs_ov, "dur_f": ov_dur_f}))
+        v2_refs.append((aid, {**ov, "abs_path": abs_ov, "clip_label": clip_label, "dur_f": ov_dur_f}))
 
-    v3_aid: Optional[str] = None
+    pres_aid: Optional[str] = None
+    if v3_presenter_mov and os.path.isfile(str(v3_presenter_mov)):
+        abs_pres = os.path.abspath(str(v3_presenter_mov))
+        pres_aid = f"r{res_idx}"
+        res_idx += 1
+        pres_el = ET.SubElement(
+            resources, "asset",
+            id=pres_aid,
+            name=Path(abs_pres).name,
+            start="0s",
+            duration=dur_str,
+            hasVideo="1",
+            format="r1",
+        )
+        ET.SubElement(pres_el, "media-rep", kind="original-media", src="file://" + urllib.parse.quote(abs_pres))
+
+    cap_aid: Optional[str] = None
     if v3_captions_mov and os.path.isfile(str(v3_captions_mov)):
         abs_cap = os.path.abspath(str(v3_captions_mov))
-        v3_aid = f"r{res_idx}"
+        cap_aid = f"r{res_idx}"
         res_idx += 1
         cap_el = ET.SubElement(
             resources, "asset",
-            id=v3_aid,
+            id=cap_aid,
             name=Path(abs_cap).name,
             start="0s",
             duration=dur_str,
@@ -2265,6 +2365,23 @@ def export_short_fcpxml(
             format="r1",
         )
         ET.SubElement(cap_el, "media-rep", kind="original-media", src="file://" + urllib.parse.quote(abs_cap))
+
+    ban_aid: Optional[str] = None
+    ban_dur_f = max(1, min(dur_f, int(round(float(v4_banner_dur_sec or 3.5) * fps))))
+    if v4_banner_mov and os.path.isfile(str(v4_banner_mov)):
+        abs_ban = os.path.abspath(str(v4_banner_mov))
+        ban_aid = f"r{res_idx}"
+        res_idx += 1
+        ban_el = ET.SubElement(
+            resources, "asset",
+            id=ban_aid,
+            name=Path(abs_ban).name,
+            start="0s",
+            duration=f"{ban_dur_f}/{fps}s",
+            hasVideo="1",
+            format="r1",
+        )
+        ET.SubElement(ban_el, "media-rep", kind="original-media", src="file://" + urllib.parse.quote(abs_ban))
 
     library = ET.SubElement(fcpxml, "library")
     event = ET.SubElement(library, "event", name="ClipCutter Vertical Shorts")
@@ -2290,27 +2407,55 @@ def export_short_fcpxml(
     )
 
     for aid, ov in v2_refs:
-        off_f = max(0, int(round(float(ov.get("start", 0.0)) * fps)))
+        off_f = max(0, min(dur_f - 1, int(round(float(ov.get("start", 0.0)) * fps))))
+        clip_dur_f = max(1, min(int(ov["dur_f"]), dur_f - off_f))
         ET.SubElement(
             main_clip, "asset-clip",
-            name=Path(ov["abs_path"]).stem,
+            name=ov["clip_label"],
             ref=aid,
-            lane="1",
+            lane=str(int(ov.get("lane", 1))),
             offset=f"{off_f}/{fps}s",
             start="0s",
-            duration=f"{ov['dur_f']}/{fps}s",
+            duration=f"{clip_dur_f}/{fps}s",
             tcFormat="NDF",
         )
 
-    if v3_aid:
+    next_lane = 2
+    if pres_aid:
         ET.SubElement(
             main_clip, "asset-clip",
-            name="WhisperX Kinetic Captions",
-            ref=v3_aid,
-            lane="2",
+            name="Virtual Green Screen Presenter",
+            ref=pres_aid,
+            lane=str(next_lane),
             offset="0s",
             start="0s",
             duration=dur_str,
+            tcFormat="NDF",
+        )
+        next_lane += 1
+
+    if cap_aid:
+        ET.SubElement(
+            main_clip, "asset-clip",
+            name="WhisperX Kinetic Captions",
+            ref=cap_aid,
+            lane=str(next_lane),
+            offset="0s",
+            start="0s",
+            duration=dur_str,
+            tcFormat="NDF",
+        )
+        next_lane += 1
+
+    if ban_aid:
+        ET.SubElement(
+            main_clip, "asset-clip",
+            name="Opening Hook Banner",
+            ref=ban_aid,
+            lane=str(next_lane),
+            offset="0s",
+            start="0s",
+            duration=f"{ban_dur_f}/{fps}s",
             tcFormat="NDF",
         )
 
@@ -2390,6 +2535,27 @@ def _resolve_xml_tracks(meta, out_mp4):
     return out_mp4, None
 
 
+_CACHE_USERS: Dict[str, int] = {}
+_CACHE_USERS_LOCK = threading.Lock()
+
+
+def _uses_short_cache(fn):
+    """Mark a Short's work folder as busy so prune_shorts_cache() never deletes it mid-job."""
+    @functools.wraps(fn)
+    def _wrapped(short_id: str, *args, **kwargs):
+        with _CACHE_USERS_LOCK:
+            _CACHE_USERS[short_id] = _CACHE_USERS.get(short_id, 0) + 1
+        try:
+            return fn(short_id, *args, **kwargs)
+        finally:
+            with _CACHE_USERS_LOCK:
+                _CACHE_USERS[short_id] -= 1
+                if _CACHE_USERS[short_id] <= 0:
+                    _CACHE_USERS.pop(short_id, None)
+    return _wrapped
+
+
+@_uses_short_cache
 def render_short_job_sync(
     short_id: str,
     also_export_fcpxml: bool = True,
@@ -2416,6 +2582,7 @@ def render_short_job_sync(
 
     update_short_job(short_id, status="rendering", progress=2.0, status_message="Starting 9:16 Short render…", error_text="")
     try:
+        prune_shorts_cache(max_dirs=3, keep_id=short_id)
         meta = sv.compose_vertical_short(spec, out_mp4, work_dir=work_dir, progress_cb=_cb)
 
         # Save synced mobile .srt captions alongside MP4 (including newly aligned Companion Short words)
@@ -2485,7 +2652,7 @@ def render_short_job_sync(
             srt_path=srt_path,
             render_meta=meta,
         )
-        prune_shorts_cache(max_dirs=10, keep_id=short_id)
+        prune_shorts_cache(max_dirs=3, keep_id=short_id)
         return {"ok": True, "job": updated, "meta": meta}
     except Exception as e:
         log.exception("Short render failed for %s", short_id)
@@ -2493,6 +2660,7 @@ def render_short_job_sync(
         raise
 
 
+@_uses_short_cache
 def run_visual_qa_for_short_job(short_id: str, *, use_vision: bool = True) -> Dict[str, Any]:
     """Run (or re-run) 9-frame contact sheet Visual QA on an already-rendered Short job and persist into render_meta."""
     import cc_shorts_qa as sqa
@@ -2517,63 +2685,262 @@ def run_visual_qa_for_short_job(short_id: str, *, use_vision: bool = True) -> Di
     return {"ok": True, "visual_qa": qa_res, "job": updated}
 
 
-def prune_shorts_cache(max_dirs: int = 10, keep_id: str = "") -> int:
-    """Keep ~/.clipcutter/shorts_cache tidy by pruning oldest Short work dirs beyond `max_dirs`."""
-    import shutil
+def prune_shorts_cache(max_dirs: int = 3, keep_id: str = "", max_total_gb: float = 12.0) -> int:
+    """Keep ~/.clipcutter/shorts_cache lean so ProRes/float_step temp files never fill the SSD.
 
+    - Cleans disposable scratch files (`float_step_*.mp4`, `reel_part_*.mp4`) and superseded
+      duplicate caches inside active `sh_*` dirs (keeping only the latest copy of each).
+    - Removes oldest `sh_*` dirs beyond `max_dirs` or when total size exceeds `max_total_gb`.
+    """
     if not SHORTS_CACHE_DIR.is_dir():
         return 0
     dirs = [d for d in SHORTS_CACHE_DIR.iterdir() if d.is_dir() and d.name.startswith("sh_")]
     dirs.sort(key=lambda d: d.stat().st_mtime, reverse=True)
+    with _CACHE_USERS_LOCK:
+        busy = set(_CACHE_USERS)
+
+    # Leftovers from interrupted video scans: scratch only, never read back.
+    for d in SHORTS_CACHE_DIR.glob("vid_align_*"):
+        try:
+            if d.is_dir() and time.time() - d.stat().st_mtime > 86400:
+                shutil.rmtree(d, ignore_errors=True)
+        except OSError:
+            pass
+
+    # First sweep superseded duplicates & scratch files inside every Short cache dir
+    for d in dirs:
+        if d.name in busy:
+            continue
+        for pat in ("float_step_*.mp4", "float_card_*.mov", "reel_part_*.mp4", "concat_*.txt", ".*.part*"):
+            for f in d.glob(pat):
+                try:
+                    f.unlink(missing_ok=True)
+                except OSError:
+                    pass
+        for pat in ("base_presenter_*.mp4", "beat_reel_*.mp4", "beat_reel_*.audio.json"):
+            files = sorted(d.glob(pat), key=lambda x: x.stat().st_mtime, reverse=True)
+            for f in files[1:]:
+                try:
+                    f.unlink(missing_ok=True)
+                except OSError:
+                    pass
+        rc = d / "remotion_cache"
+        if rc.is_dir():
+            for pat in ("short__captions_overlay_*.mov", "short__banner_overlay_*.mov"):
+                files = sorted(rc.glob(pat), key=lambda x: x.stat().st_mtime, reverse=True)
+                for f in files[1:]:
+                    try:
+                        f.unlink(missing_ok=True)
+                    except OSError:
+                        pass
+
     removed = 0
-    for d in dirs[max_dirs:]:
-        if keep_id and d.name == keep_id:
+    kept: List[Path] = []
+    for idx, d in enumerate(dirs):
+        if idx >= max_dirs and d.name != keep_id and d.name not in busy:
+            try:
+                shutil.rmtree(d, ignore_errors=True)
+                removed += 1
+            except OSError:
+                pass
+        else:
+            kept.append(d)
+
+    # Also enforce a hard disk-budget cap across remaining Short cache dirs
+    def _dir_bytes(p: Path) -> int:
+        tot = 0
+        try:
+            for f in p.rglob("*"):
+                if f.is_file():
+                    tot += f.stat().st_size
+        except OSError:
+            pass
+        return tot
+
+    limit_bytes = int(max(2.0, float(max_total_gb)) * (1024 ** 3))
+    sizes = [(d, _dir_bytes(d)) for d in kept]
+    total_b = sum(sz for _, sz in sizes)
+    for d, sz in reversed(sizes):
+        if total_b <= limit_bytes:
+            break
+        if d.name == keep_id or d.name in busy:
             continue
         try:
             shutil.rmtree(d, ignore_errors=True)
+            total_b -= sz
             removed += 1
         except OSError:
             pass
+
     return removed
 
 
-def export_short_job_fcpxml(short_id: str) -> Dict[str, Any]:
-    """Generate or refresh a non-destructive 1080x1920 Resolve .fcpxml + .srt for a Short job."""
+def _export_media_sig(src: Path, params: Dict[str, Any]) -> str:
+    st = src.stat()
+    blob = json.dumps([str(src.resolve()), st.st_size, st.st_mtime_ns, params], sort_keys=True)
+    return hashlib.sha1(blob.encode("utf-8")).hexdigest()[:16]
+
+
+def _read_export_sigs(media_dir: Path) -> Dict[str, str]:
+    try:
+        data = json.loads((media_dir / ".media_sigs.json").read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def _export_media_stale(dst: Path, src: Path, params: Dict[str, Any]) -> bool:
+    """True when an exported Resolve clip must be rebuilt.
+
+    Clip names stay the same between exports so timelines already in Resolve keep their links.
+    File dates alone miss edits such as a new duration, start offset, fit or caption position.
+    """
+    if not dst.is_file() or dst.stat().st_size <= 1024:
+        return True
+    return _read_export_sigs(dst.parent).get(dst.name) != _export_media_sig(src, params)
+
+
+def _mark_export_media(dst: Path, src: Path, params: Dict[str, Any]) -> None:
+    sigs = _read_export_sigs(dst.parent)
+    sigs[dst.name] = _export_media_sig(src, params)
+    tmp = dst.parent / f".media_sigs.{uuid.uuid4().hex[:8]}.tmp"
+    try:
+        tmp.write_text(json.dumps(sigs), encoding="utf-8")
+        os.replace(tmp, dst.parent / ".media_sigs.json")
+    except OSError as e:
+        log.debug("Export signature not saved: %s", e)
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
+def _pad_alpha_mov_to_1080x1920(
+    src_mov: Path,
+    out_mov: Path,
+    *,
+    x: int = 0,
+    y: int = 0,
+) -> Path:
+    """Pad a smaller transparent RGBA `.mov` onto a full 1080x1920 ProRes 4444 alpha canvas for DaVinci Resolve."""
+    out_mov.parent.mkdir(parents=True, exist_ok=True)
+    if not _export_media_stale(out_mov, src_mov, {"x": int(x), "y": int(y)}):
+        return out_mov
+    tmp = out_mov.with_name(f".{out_mov.stem}_{uuid.uuid4().hex[:8]}.mov")
+    try:
+        res = subprocess.run(
+            [
+                "ffmpeg", "-y", "-nostdin", "-hide_banner", "-loglevel", "error",
+                "-i", str(src_mov),
+                "-vf", f"format=yuva444p10le,pad=1080:1920:{max(0, int(x))}:{max(0, int(y))}:color=black@0",
+                "-c:v", "prores_ks", "-profile:v", "4444", "-pix_fmt", "yuva444p10le",
+                "-an", str(tmp),
+            ],
+            capture_output=True, text=True, timeout=1800,
+        )
+        if res.returncode != 0 or not tmp.is_file() or tmp.stat().st_size < 1024:
+            raise RuntimeError(f"Alpha track pad failed ({src_mov.name}): {(res.stderr or '')[-240:]}")
+        os.replace(tmp, out_mov)
+        _mark_export_media(out_mov, src_mov, {"x": int(x), "y": int(y)})
+        return out_mov
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
+def _find_cached_remotion_clip(remotion_cache: Path, prefix: str) -> Optional[Path]:
+    """Return newest cached Remotion render matching `prefix*` (>10KB)."""
+    if not remotion_cache.is_dir():
+        return None
+    cands = [
+        p for p in remotion_cache.iterdir()
+        if p.is_file() and p.name.startswith(prefix) and p.stat().st_size > 10_000
+    ]
+    if not cands:
+        return None
+    cands.sort(key=lambda p: p.stat().st_mtime, reverse=True)
+    return cands[0]
+
+
+def _build_split_top_clip(
+    beat: Dict[str, Any], dur_sec: float, out_mov: Path, rendered_motion_map: Optional[Dict[str, str]] = None
+) -> Path:
+    """Build a `split_media_top` beat: opaque in the top 1080x1080, transparent over the speaker."""
+    import cc_short_video as sv
+
+    top = out_mov.with_name(f".{out_mov.stem}_{uuid.uuid4().hex[:8]}_top.mp4")
+    part = out_mov.with_name(f".{out_mov.stem}_{uuid.uuid4().hex[:8]}.mov")
+    try:
+        sv._normalize_beat_media(
+            beat, target_w=1080, target_h=1080, dur_sec=dur_sec, out_mp4=top, fps=30,
+            rendered_motion_map=rendered_motion_map,
+        )
+        res = subprocess.run(
+            [
+                "ffmpeg", "-y", "-nostdin", "-hide_banner", "-loglevel", "error", "-i", str(top),
+                "-vf", "format=rgba,pad=1080:1920:0:0:color=black@0",
+                "-c:v", "prores_ks", "-profile:v", "4444", "-pix_fmt", "yuva444p10le",
+                "-c:a", "pcm_s16le", str(part),
+            ],
+            capture_output=True, text=True, timeout=1800,
+        )
+        if res.returncode != 0 or not part.is_file():
+            raise RuntimeError(f"Split-screen clip build failed: {(res.stderr or '')[-240:]}")
+        os.replace(part, out_mov)
+        return out_mov
+    finally:
+        top.unlink(missing_ok=True)
+        part.unlink(missing_ok=True)
+
+
+@_uses_short_cache
+def export_short_job_fcpxml(
+    short_id: str,
+    progress_cb: Optional[Callable[[float, str], None]] = None,
+) -> Dict[str, Any]:
+    """Export a true multi-track, real-time editable 1080x1920 DaVinci Resolve project bundle (.fcpxml + .srt + Media/ + Originals/).
+
+    Every layer lands on its own track in Resolve:
+      - V1/A1: Clean 1080x1920 Royal Navy backdrop (or camera) + synced audio (ZERO baked graphics!)
+      - V2   : Every Remotion motion graphic, uploaded video clip, and uploaded image as independent movable clips
+      - V3   : Transparent Virtual Green Screen presenter cutout (for `presenter_cutout` — graphics on V2 slide BEHIND you!)
+      - V4   : Transparent WhisperX kinetic captions (repositionable/mutable in Resolve)
+      - V5   : Optional transparent Opening Hook Banner
+    """
+    import cc_short_video as sv
+
     job = get_short_job(short_id)
     if not job:
         raise FileNotFoundError(f"Short job not found: {short_id}")
 
+    def _p(pct: float, msg: str):
+        if progress_cb:
+            try:
+                progress_cb(pct, msg)
+            except Exception:
+                pass
+
     spec = dict(job.get("spec") or {})
     meta = dict(job.get("render_meta") or {})
+    layout = str(job.get("layout") or spec.get("layout") or "presenter_cutout").strip().lower()
     out_dir = _resolve_short_output_dir(job)
     slug = _sanitize_slug(f"{job.get('ticker') or 'SHORT'}_{job.get('title') or short_id}", short_id)
     out_mp4_str = (job.get("output_mp4_path") or "").strip()
     out_mp4 = Path(out_mp4_str) if out_mp4_str and Path(out_mp4_str).is_file() else (out_dir / f"{slug}_{short_id[-4:]}.mp4")
 
-    # Lazily materialize the full-height 1080x1920 alpha caption track ONLY when explicitly exporting Resolve XML
-    if (
-        meta.get("resolve_base")
-        and Path(str(meta["resolve_base"])).is_file()
-        and meta.get("caption_strip")
-        and Path(str(meta["caption_strip"])).is_file()
-        and not (meta.get("resolve_captions") and Path(str(meta["resolve_captions"])).is_file())
-    ):
-        try:
-            mat_cap = _export_caption_asset(meta, out_mp4)
-            if mat_cap and mat_cap.is_file():
-                meta["resolve_captions"] = str(mat_cap)
-                update_short_job(short_id, render_meta=meta)
-        except Exception as e:
-            log.warning("Lazy Resolve caption track export skipped (using finished MP4): %s", e)
+    work_dir = SHORTS_CACHE_DIR / short_id
+    remotion_cache = work_dir / "remotion_cache"
 
-    base_video, v3_cap = _resolve_xml_tracks(meta, out_mp4)
-    if not base_video.is_file():
-        src_v = str(spec.get("source_video") or "").strip()
-        if not src_v or not Path(src_v).is_file():
-            raise FileNotFoundError("Render the Short or attach a valid source video before exporting FCPXML.")
-        base_video = Path(src_v)
+    # Dedicated self-contained Resolve project folder so every file stays neatly together
+    bundle_dir = out_dir / f"{slug}_{short_id[-4:]}_Resolve"
+    media_dir = bundle_dir / "Media"
+    originals_dir = bundle_dir / "Originals"
+    media_dir.mkdir(parents=True, exist_ok=True)
+    originals_dir.mkdir(parents=True, exist_ok=True)
 
     dur_sec = float(meta.get("duration_sec") or 0.0)
+    if dur_sec <= 0.1 and out_mp4.is_file():
+        try:
+            dur_sec = float(sv._probe_media(out_mp4).get("duration") or 0.0)
+        except Exception:
+            pass
     if dur_sec <= 0.1:
         segs = spec.get("segments") or []
         if segs:
@@ -2581,21 +2948,295 @@ def export_short_job_fcpxml(short_id: str) -> Dict[str, Any]:
     if dur_sec <= 0.1:
         dur_sec = 30.0
 
+    # Locate synced audio source (prefer final rendered MP4, else stitched source, else raw source video)
+    audio_src: Optional[Path] = None
+    if out_mp4.is_file():
+        audio_src = out_mp4
+    else:
+        stitched = sorted(work_dir.glob("stitched_*.mp4"), key=lambda p: p.stat().st_mtime, reverse=True) if work_dir.is_dir() else []
+        if stitched:
+            audio_src = stitched[0]
+        elif spec.get("source_video") and Path(str(spec["source_video"])).is_file():
+            audio_src = Path(str(spec["source_video"]))
+
+    # 1. Track V1 / A1 + Track V3 (Virtual Green Screen Presenter Alpha Cutout)
+    v3_presenter_mov: Optional[Path] = None
+    base_video: Optional[Path] = None
+
+    if layout == "presenter_cutout":
+        # Find already-keyed presenter alpha .mov from meta or shorts_cache
+        mat_path_str = str((meta.get("matting") or {}).get("output_path") or "").strip()
+        raw_alpha = Path(mat_path_str) if (mat_path_str and Path(mat_path_str).is_file()) else None
+        if raw_alpha is None and work_dir.is_dir():
+            alphas = sorted(work_dir.glob("presenter_alpha_*.mov"), key=lambda p: p.stat().st_mtime, reverse=True)
+            if alphas:
+                raw_alpha = alphas[0]
+
+        if raw_alpha is not None and raw_alpha.is_file():
+            _p(12.0, "Building clean V1 Royal Navy backdrop + synced audio…")
+            navy_av = media_dir / "00_Navy_Backdrop_Audio.mp4"
+            cmd_bg = [
+                "ffmpeg", "-y", "-nostdin", "-hide_banner", "-loglevel", "error",
+                "-f", "lavfi", "-i", f"color=c=#050B2F:s=1080x1920:r=30:d={dur_sec:.3f}",
+            ]
+            if audio_src and audio_src.is_file():
+                cmd_bg += ["-i", str(audio_src), "-map", "0:v:0", "-map", "1:a?", "-c:a", "aac", "-b:a", "256k", "-ar", "48000", "-ac", "2"]
+            else:
+                cmd_bg += ["-map", "0:v:0", "-an"]
+            cmd_bg += [*sv._h264_encode_args(bitrate="6M", crf="18"), "-shortest", "-movflags", "+faststart", str(navy_av)]
+            r_bg = subprocess.run(cmd_bg, capture_output=True, text=True)
+            if r_bg.returncode == 0 and navy_av.is_file():
+                base_video = navy_av
+
+            _p(25.0, "Exporting Virtual Green Screen presenter cutout (V3 alpha ProRes 4444)…")
+            a_info = sv._probe_media(raw_alpha)
+            pw = int(a_info.get("width") or 750)
+            ph = int(a_info.get("height") or 844)
+            presenter_x = str(spec.get("presenter_x") or "center").strip().lower()
+            if presenter_x == "left":
+                px = 20
+            elif presenter_x == "right":
+                px = max(0, 1080 - pw - 20)
+            else:
+                px = max(0, (1080 - pw) // 2)
+            py = max(0, 1920 - ph)
+            v3_presenter_mov = _pad_alpha_mov_to_1080x1920(
+                raw_alpha,
+                media_dir / "01_Presenter_Cutout_Alpha.mov",
+                x=px,
+                y=py,
+            )
+
+    # Fallback V1/A1 for non-cutout layouts (or if presenter matte not yet generated)
+    if base_video is None or not base_video.is_file():
+        cam_916 = work_dir / "cam_916.mp4"
+        if cam_916.is_file() and audio_src and audio_src.is_file():
+            cam_av = media_dir / "00_Camera_916_Audio.mp4"
+            r_m = subprocess.run(
+                [
+                    "ffmpeg", "-y", "-nostdin", "-hide_banner", "-loglevel", "error",
+                    "-i", str(cam_916), "-i", str(audio_src),
+                    "-map", "0:v:0", "-map", "1:a?", "-c", "copy", "-shortest", "-movflags", "+faststart",
+                    str(cam_av),
+                ],
+                capture_output=True, text=True,
+            )
+            if r_m.returncode == 0 and cam_av.is_file():
+                base_video = cam_av
+    if base_video is None or not base_video.is_file():
+        rb = meta.get("resolve_base")
+        if rb and Path(str(rb)).is_file():
+            base_video = Path(str(rb))
+        elif out_mp4.is_file():
+            base_video = out_mp4
+        elif spec.get("source_video") and Path(str(spec["source_video"])).is_file():
+            base_video = Path(str(spec["source_video"]))
+        else:
+            raise FileNotFoundError("Render the Short or attach a valid source video before exporting to Resolve.")
+
+    # 2. Track V2: Every Motion Graphic, Uploaded Video, and Uploaded Image as independent movable clips!
+    _p(48.0, "Packaging every motion graphic, video clip & uploaded image for V2…")
+    # Same placement rules as the MP4: beats start after the opening hook and never overlap.
+    intro = sv.plan_intro_and_beats(
+        {**spec, "beats": [b for b in (spec.get("beats") or []) if isinstance(b, dict)]}, dur_sec, layout
+    )
+    beats = intro["beats"]
+    v2_overlays: List[Dict[str, Any]] = []
+    copied_originals: set = set()
+
+    def _copy_original(src_p: Path, prefix: str = ""):
+        if not src_p.is_file():
+            return
+        key = str(src_p.resolve())
+        if key in copied_originals:
+            return
+        copied_originals.add(key)
+        clean_name = re.sub(r"^ua_[0-9a-f]{8}_", "", src_p.name)
+        dst = originals_dir / (f"{prefix}{clean_name}" if prefix else clean_name)
+        if not dst.exists():
+            try:
+                shutil.copy2(src_p, dst)
+            except Exception:
+                pass
+
+    total_beats = max(1, len(beats))
+    for idx, b in enumerate(beats):
+        _p(48.0 + 30.0 * (idx / float(total_beats)), f"Preparing V2 asset {idx + 1}/{total_beats}…")
+        bid = str(b.get("id") or f"b{idx + 1}")
+        b_start = max(0.0, float(b.get("start") or 0.0))
+        b_end = max(b_start + 0.5, float(b.get("end") or (b_start + 4.0)))
+        # Clamp slightly to next beat's start so V2 has zero collisions in Resolve
+        if idx + 1 < len(beats):
+            nxt_s = float(beats[idx + 1].get("start") or b_end)
+            if nxt_s > b_start + 0.35 and b_end > nxt_s:
+                b_end = nxt_s
+        b_dur = max(0.5, b_end - b_start)
+
+        raw_kind = str(b.get("kind") or "motion").strip().lower()
+        raw_media_str = str(b.get("video_path") or b.get("image_path") or b.get("file_path") or "").strip()
+        raw_media_p = Path(raw_media_str) if raw_media_str else None
+        if raw_kind == "image" and raw_media_p and raw_media_p.suffix.lower() in (".mp4", ".mov", ".m4v", ".webm", ".mkv"):
+            raw_kind = "video"
+
+        if raw_kind == "motion":
+            tpl = str(b.get("template") or "short_stat_punch").strip()
+            cached_clip = _find_cached_remotion_clip(remotion_cache, f"short_{bid}_{tpl}_") or _find_cached_remotion_clip(remotion_cache, f"short_{bid}_")
+            if cached_clip and cached_clip.is_file():
+                c_dur = float(sv._probe_media(cached_clip).get("duration") or 0.0)
+                held = c_dur < b_dur - 0.15  # Remotion renders stop at 5.5s; longer beats hold the last frame
+                media_dur = b_dur if held else c_dur
+                params = {"dur": round(media_dur, 3), "held": held, "layout": layout}
+                if layout == "floating_card" and held:
+                    dst_clip = media_dir / f"{idx + 1:02d}_{bid}_{tpl}_ext.mov"  # keep the camera visible
+                    if _export_media_stale(dst_clip, cached_clip, params):
+                        sv.build_floating_card_clip(b, media_dur, dst_clip, rendered_motion_map={bid: str(cached_clip)})
+                        _mark_export_media(dst_clip, cached_clip, params)
+                elif layout == "split_media_top":
+                    # The clip fills only the top 1080x1080; leave the speaker below uncovered.
+                    dst_clip = media_dir / f"{idx + 1:02d}_{bid}_{tpl}_top.mov"
+                    if _export_media_stale(dst_clip, cached_clip, params):
+                        _build_split_top_clip({**b, "kind": "motion"}, media_dur, dst_clip, {bid: str(cached_clip)})
+                        _mark_export_media(dst_clip, cached_clip, params)
+                elif held:
+                    dst_clip = media_dir / f"{idx + 1:02d}_{bid}_{tpl}_ext.mp4"
+                    if _export_media_stale(dst_clip, cached_clip, params):
+                        sv._normalize_beat_media(
+                            b, target_w=1080, target_h=1920, dur_sec=media_dur, out_mp4=dst_clip, fps=30,
+                            rendered_motion_map={bid: str(cached_clip)},
+                        )
+                        _mark_export_media(dst_clip, cached_clip, params)
+                else:
+                    dst_clip = media_dir / f"{idx + 1:02d}_{bid}_{tpl}{cached_clip.suffix}"
+                    if _export_media_stale(dst_clip, cached_clip, params):
+                        shutil.copy2(cached_clip, dst_clip)
+                        _mark_export_media(dst_clip, cached_clip, params)
+                c_dur = media_dur
+                v2_overlays.append({
+                    "file_path": str(dst_clip),
+                    "start": b_start,
+                    "end": b_end,
+                    "media_duration_sec": max(b_dur, c_dur),
+                    "name": f"{idx + 1:02d} {tpl.replace('short_', '').replace('_', ' ').title()}",
+                    "lane": 1,
+                })
+        elif raw_kind in ("video", "image") and raw_media_p and raw_media_p.is_file():
+            _copy_original(raw_media_p, prefix=f"{idx + 1:02d}_")
+            clean_stem = re.sub(r"^ua_[0-9a-f]{8}_", "", raw_media_p.stem)
+            clean_stem = re.sub(r"[^A-Za-z0-9._-]+", "_", clean_stem).strip("_")[:42] or bid
+            over_camera = layout in ("floating_card", "split_media_top")  # needs alpha so the camera shows
+            dst_clip = media_dir / f"{idx + 1:02d}_{bid}_{clean_stem}{'.mov' if over_camera else '.mp4'}"
+            # Give image clips extra source duration (min 12s) so Tevis can easily drag handles longer in Resolve!
+            norm_dur = max(b_dur, 12.0) if raw_kind == "image" else max(b_dur, 1.0)
+            beat_media = {**b, "kind": raw_kind, ("video_path" if raw_kind == "video" else "image_path"): str(raw_media_p)}
+            params = {
+                "dur": round(norm_dur, 3), "layout": layout, "fit": str(b.get("fit") or "contain"),
+                "video_start": round(float(b.get("video_start") or 0.0), 3),
+                "audio_mode": str(b.get("audio_mode") or ""),
+            }
+            if _export_media_stale(dst_clip, raw_media_p, params):
+                try:
+                    if layout == "floating_card":
+                        sv.build_floating_card_clip(beat_media, norm_dur, dst_clip)
+                    elif layout == "split_media_top":
+                        _build_split_top_clip(beat_media, norm_dur, dst_clip)
+                    else:
+                        sv._normalize_beat_media(
+                            beat_media, target_w=1080, target_h=1920, dur_sec=norm_dur, out_mp4=dst_clip, fps=30,
+                        )
+                    _mark_export_media(dst_clip, raw_media_p, params)
+                except Exception as ne:
+                    log.warning("Resolve V2 beat normalize skipped (%s): %s", bid, ne)
+                    continue
+            if dst_clip.is_file():
+                v2_overlays.append({
+                    "file_path": str(dst_clip),
+                    "start": b_start,
+                    "end": b_end,
+                    "media_duration_sec": norm_dur,
+                    "name": f"{idx + 1:02d} {clean_stem}",
+                    "lane": 1,
+                })
+
+    # Copy EVERY uploaded custom asset (even if removed/unplaced) into Originals/ so nothing is ever lost!
+    for a_idx, asset in enumerate(spec.get("custom_assets") or [], start=1):
+        if isinstance(asset, dict):
+            ap = str(asset.get("path") or asset.get("video_path") or asset.get("image_path") or "").strip()
+            if ap and Path(ap).is_file():
+                _copy_original(Path(ap), prefix=f"uploaded_{a_idx:02d}_")
+
+    # 3. Track V4: Transparent WhisperX Kinetic Captions (ProRes 4444 alpha 1080x1920)
+    v3_cap: Optional[Path] = None
+    cap_strip = str(meta.get("caption_strip") or "").strip()
+    if not (cap_strip and Path(cap_strip).is_file()):
+        found_cap = _find_cached_remotion_clip(remotion_cache, "short__captions_overlay_")
+        if found_cap:
+            cap_strip = str(found_cap)
+    if cap_strip and Path(cap_strip).is_file():
+        _p(82.0, "Exporting transparent WhisperX captions track (ProRes 4444 alpha)…")
+        cap_y = max(0, min(1620, int(meta.get("caption_strip_y") if meta.get("caption_strip_y") is not None else 944)))
+        v3_cap = _pad_alpha_mov_to_1080x1920(
+            Path(cap_strip),
+            media_dir / "02_Captions_Alpha.mov",
+            x=0,
+            y=cap_y,
+        )
+        meta["resolve_captions"] = str(v3_cap)
+
+    # 4. Track V5: Optional Opening Hook Banner (ProRes 4444 alpha 1080x1920)
+    v4_ban: Optional[Path] = None
+    v4_ban_dur = 3.5
+    found_ban = _find_cached_remotion_clip(remotion_cache, "short__banner_overlay_")
+    # The cache can still hold a banner the user has since removed or replaced with the TBH hook.
+    if intro["banner_enabled"] and found_ban and found_ban.is_file():
+        _p(90.0, "Exporting opening Hook Banner alpha track…")
+        try:
+            v4_ban_dur = float(sv._probe_media(found_ban).get("duration") or 3.5)
+        except Exception:
+            v4_ban_dur = 3.5
+        v4_ban = _pad_alpha_mov_to_1080x1920(
+            found_ban,
+            media_dir / "03_Hook_Banner_Alpha.mov",
+            x=0,
+            y=0,  # the MP4 overlays this strip at the very top; its own topY prop sets the inset
+        )
+
+    _p(95.0, "Writing multi-track 1080×1920 DaVinci Resolve .fcpxml + .srt…")
+    fcpxml_out = bundle_dir / f"{slug}_{short_id[-4:]}_Resolve.fcpxml"
     fcpxml_path = export_short_fcpxml(
         base_video_path=base_video,
         duration_sec=dur_sec,
-        out_fcpxml=out_mp4.with_suffix(".fcpxml"),
-        timeline_name=f"{job.get('title') or slug} (9:16 Short)",
+        out_fcpxml=fcpxml_out,
+        timeline_name=f"{job.get('title') or slug} (9:16 Editable)",
+        v2_overlays=v2_overlays,
+        v3_presenter_mov=v3_presenter_mov,
         v3_captions_mov=v3_cap,
+        v4_banner_mov=v4_ban,
+        v4_banner_dur_sec=v4_ban_dur,
     )
 
     srt_path = job.get("srt_path") or ""
     words = spec.get("words") or []
     if words:
-        srt_path = export_short_srt(words, out_mp4.with_suffix(".srt"))
+        srt_path = export_short_srt(words, bundle_dir / f"{slug}_{short_id[-4:]}_Resolve.srt")
 
-    updated = update_short_job(short_id, fcpxml_path=fcpxml_path, srt_path=srt_path)
-    return {"ok": True, "fcpxml_path": fcpxml_path, "srt_path": srt_path, "job": updated}
+    updated = update_short_job(short_id, fcpxml_path=fcpxml_path, srt_path=srt_path, render_meta=meta)
+    _p(100.0, "Multi-track Resolve project ready!")
+    return {
+        "ok": True,
+        "fcpxml_path": fcpxml_path,
+        "bundle_dir": str(bundle_dir),
+        "originals_dir": str(originals_dir),
+        "srt_path": srt_path,
+        "tracks": {
+            "v1_base": str(base_video),
+            "v2_clips_count": len(v2_overlays),
+            "v3_presenter_alpha": str(v3_presenter_mov) if v3_presenter_mov else "",
+            "v4_captions_alpha": str(v3_cap) if v3_cap else "",
+            "v5_banner_alpha": str(v4_ban) if v4_ban else "",
+            "originals_copied": len(copied_originals),
+        },
+        "job": updated,
+    }
 
 
 def generate_short_voice_hook(
@@ -2734,6 +3375,14 @@ _MINE_EXEC_LOCK = threading.Lock()
 _RENDER_EXEC_LOCK = threading.Lock()
 
 
+def _prune_finished_tasks(keep: int = 60) -> None:
+    """Drop the oldest finished tasks (each holds full job documents). Caller holds the lock."""
+    done = [t for t in _MINE_TASKS.values() if t.get("status") != "running"]
+    done.sort(key=lambda t: float(t.get("started_at") or 0.0))
+    for t in done[:max(0, len(done) - keep)]:
+        _MINE_TASKS.pop(t["task_id"], None)
+
+
 def start_mine_shorts_task(
     source_kind: str,
     target_id: str | Path,
@@ -2760,6 +3409,7 @@ def start_mine_shorts_task(
                     "status": "running",
                     "message": existing.get("message") or "Already mining this clip…",
                 }
+        _prune_finished_tasks()
         active_other = sum(
             1
             for existing in _MINE_TASKS.values()
@@ -2893,8 +3543,21 @@ def start_direct_short_task(
     use_llm: bool = True,
     auto_apply_layout: bool = True,
     tighten_script: bool = True,
+    motion_density: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Run AI Shorts Producer & Visual Director asynchronously (immune to WKWebView 60s HTTP timeout)."""
+    with _MINE_TASKS_LOCK:  # a second click joins the run already in progress
+        for existing in _MINE_TASKS.values():
+            if (
+                existing.get("status") == "running"
+                and existing.get("source_kind") == "direct"
+                and existing.get("target_id") == short_id
+            ):
+                return {
+                    "ok": True, "async": True, "task_id": existing["task_id"],
+                    "status": "running", "message": existing["message"],
+                }
+        _prune_finished_tasks()
     tid = f"dir_{uuid.uuid4().hex[:10]}"
     task: Dict[str, Any] = {
         "task_id": tid,
@@ -2906,7 +3569,8 @@ def start_direct_short_task(
         "result": None,
         "error": "",
     }
-    _MINE_TASKS[tid] = task
+    with _MINE_TASKS_LOCK:
+        _MINE_TASKS[tid] = task
 
     def _worker():
         try:
@@ -2917,6 +3581,7 @@ def start_direct_short_task(
                 use_llm=use_llm,
                 auto_apply_layout=auto_apply_layout,
                 tighten_script=tighten_script,
+                motion_density=motion_density,
             )
             task["status"] = "done"
             task["result"] = res
@@ -3195,9 +3860,21 @@ def adjust_short_bounds(
                     b["start"] = round(max(0.0, float(b.get("start", 0.0)) - actual_delta_start), 2)
                     b["end"] = round(max(b["start"] + 1.0, float(b.get("end", b["start"] + 3.0)) - actual_delta_start), 2)
         # Keep motion beats extending cleanly to new_dur (preserve video inserts separately)
-        motion_beats = [b for b in beats if str(b.get("kind") or "motion").lower() != "video"]
+        motion_beats = [b for b in beats if str(b.get("kind") or "motion").lower() not in ("video", "image")]
         if motion_beats:
             motion_beats[-1]["end"] = round(max(float(motion_beats[-1].get("start", 0.0)) + 1.0, new_dur), 2)
+
+    # Keep the untightened baseline in step, or the next re-direct / tighten toggle undoes this edit.
+    prev_segs = spec.get("segments") or []
+    baseline = [dict(s) for s in (spec.get("original_segments") or [])]
+    if baseline and prev_segs and segs:
+        if abs(float(segs[0]["start"]) - float(prev_segs[0]["start"])) > 0.01:
+            baseline[0]["start"] = segs[0]["start"]
+        if abs(float(segs[-1]["end"]) - float(prev_segs[-1]["end"])) > 0.01:
+            baseline[-1]["end"] = segs[-1]["end"]
+        baseline = [s for s in baseline if float(s["end"]) - float(s["start"]) > MIN_STITCH_SEGMENT_SEC]
+        if baseline:
+            spec["original_segments"] = baseline
 
     spec["segments"] = segs
     spec["words"] = new_words
@@ -3231,6 +3908,44 @@ def adjust_short_bounds(
     }
 
 
+VALID_CAPTION_STYLES = ("word_cut", "clean_bold", "marker_sweep", "karaoke", "gold_box", "off")
+
+
+def _normalize_manual_segments(
+    raw_segments: Optional[List[Dict[str, Any]]],
+    total_dur: float,
+) -> List[Dict[str, Any]]:
+    """Validate & sort user-supplied keep segments within [0.0, total_dur]."""
+    if not raw_segments or not isinstance(raw_segments, list):
+        return [{"start": 0.0, "end": round(total_dur, 2), "role": "story"}]
+    cleaned: List[Dict[str, Any]] = []
+    for seg in raw_segments:
+        if not isinstance(seg, dict):
+            continue
+        try:
+            s0 = max(0.0, min(total_dur, float(seg.get("start", 0.0))))
+            s1 = max(0.0, min(total_dur, float(seg.get("end", total_dur))))
+        except (TypeError, ValueError):
+            continue
+        if s1 - s0 >= 0.25:
+            cleaned.append({
+                "start": round(s0, 2),
+                "end": round(s1, 2),
+                "role": str(seg.get("role") or "story"),
+            })
+    if not cleaned:
+        return [{"start": 0.0, "end": round(total_dur, 2), "role": "story"}]
+    cleaned.sort(key=lambda x: (x["start"], x["end"]))
+    # Merge any overlapping/touching segments cleanly
+    merged: List[Dict[str, Any]] = [cleaned[0]]
+    for seg in cleaned[1:]:
+        if seg["start"] <= merged[-1]["end"] + 0.05:
+            merged[-1]["end"] = max(merged[-1]["end"], seg["end"])
+        else:
+            merged.append(seg)
+    return merged
+
+
 def import_edited_short_video(
     video_path: str | Path,
     *,
@@ -3243,14 +3958,26 @@ def import_edited_short_video(
     auto_direct: bool = True,
     auto_render: bool = False,
     use_llm: bool = True,
+    segments: Optional[List[Dict[str, Any]]] = None,
+    caption_style: str = "clean_bold",
+    caption_font_size: Optional[int] = None,
+    caption_word_gap: Optional[int] = None,
+    caption_letter_spacing: Optional[float] = None,
+    max_words_per_line: Optional[int] = None,
+    caption_y: Optional[int] = None,
+    motion_density: str = "high",
+    custom_assets: Optional[List[Dict[str, Any]]] = None,
+    research_notes: str = "",
+    speaker_focus: str = "auto",
 ) -> Dict[str, Any]:
-    """Import an ALREADY-EDITED DaVinci Resolve Short MP4 directly into Shorts Studio (bypasses mining).
+    """Import an ALREADY-EDITED DaVinci Resolve Short MP4 (or manually trimmed/cut clip) directly into Shorts Studio.
 
-    - When `allow_ai_cuts=False` (default): keeps 100% of the user's exact cuts `[0.0, duration]` untouched,
-      runs WhisperX 20ms word alignment + Finance Glossary cleanup, runs the AI Visual Director to attach
-      word-synced 9:16 motion graphics, and opens straight in Shorts Studio.
-    - When `allow_ai_cuts=True`: lets the AI Producer tighten dead air/fillers while preserving
-      `original_segments` so the user can toggle back to uncut anytime.
+    - Supports 3 OpusClip-style workflows:
+      * As-Is (`allow_ai_cuts=False`, no `segments`): keeps 100% of `[0.0, duration]` untouched.
+      * Manual Trim/Cut (`allow_ai_cuts=False`, custom `segments`): keeps exact user-trimmed/cut ranges
+        and remaps 20ms WhisperX words cleanly across every kept segment.
+      * AI Tightening (`allow_ai_cuts=True`): lets AI Producer tighten dead air/fillers while preserving
+        `original_segments` so the user can toggle back to uncut anytime.
     """
     import cc_short_video as sv
     import cc_shorts_director as sdir
@@ -3297,21 +4024,33 @@ def import_edited_short_video(
     clean_ticker = re.sub(r"[^A-Za-z0-9.\-]", "", (ticker or "").strip().upper().lstrip("$"))
     use_layout = layout if layout in sv.VALID_SHORT_LAYOUTS else "presenter_cutout"
     use_matting = matting_mode if matting_mode in ("rvm", "chromakey", "mediapipe") else "rvm"
+    raw_cap_style = str(caption_style or "clean_bold").strip().lower()
+    use_cap_style = raw_cap_style if raw_cap_style in VALID_CAPTION_STYLES else "clean_bold"
 
-    segs = [{"start": 0.0, "end": dur, "role": "story"}]
-    spec = {
+    segs = _normalize_manual_segments(segments, dur)
+    is_custom_cut = bool(segments) and (
+        len(segs) > 1 or segs[0]["start"] > 0.15 or segs[0]["end"] < dur - 0.15
+    )
+    kept_dur = round(sum(max(0.0, float(s["end"]) - float(s["start"])) for s in segs), 2)
+    if kept_dur < 1.0:
+        raise ValueError("Kept timeline duration must be at least 1 second.")
+
+    remapped_words = remap_words_for_segments(words, segs) if is_custom_cut else words
+
+    spec: Dict[str, Any] = {
         "source_video": str(vp),
         "segments": segs,
         "original_segments": [dict(s) for s in segs],
         "tightened_mode": bool(allow_ai_cuts),
         "keep_full_cut": not bool(allow_ai_cuts),
         "allow_ai_cuts": bool(allow_ai_cuts),
-        "words": words,
-        "duration_est_sec": dur,
+        "words": remapped_words,
+        "duration_est_sec": kept_dur,
         "layout": use_layout,
         "matting_mode": use_matting,
         "color_look": "look1",
-        "caption_style": "clean_bold",
+        "caption_style": use_cap_style,
+        "motion_density": sdir.normalize_motion_density(motion_density),
         "clean_voice": False,
         "banner": {
             "ticker": clean_ticker,
@@ -3320,10 +4059,26 @@ def import_edited_short_video(
             "badge": "",
             "sentiment": "gold",
             "enterSec": 0.0,
-            "exitSec": min(3.5, dur),
+            "exitSec": min(3.5, kept_dur),
         },
         "beats": [],
     }
+    if custom_assets:
+        spec["custom_assets"] = [dict(a) for a in custom_assets if isinstance(a, dict)]
+    if (research_notes or "").strip():
+        spec["research_notes"] = str(research_notes).strip()[:8000]
+    norm_focus = str(speaker_focus or "auto").strip().lower()
+    spec["speaker_focus"] = norm_focus if norm_focus in ("auto", "left", "right") else "auto"
+    if caption_font_size is not None:
+        spec["caption_font_size"] = max(38, min(92, int(caption_font_size)))
+    if caption_word_gap is not None:
+        spec["caption_word_gap"] = max(14, min(48, int(caption_word_gap)))
+    if caption_letter_spacing is not None:
+        spec["caption_letter_spacing"] = round(max(0.0, min(0.1, float(caption_letter_spacing))), 4)
+    if max_words_per_line is not None:
+        spec["max_words_per_line"] = max(1, min(5, int(max_words_per_line)))
+    if caption_y is not None:
+        spec["caption_y"] = max(320, min(1700, int(caption_y)))
 
     job = create_short_job(
         source_kind="edited_short",
@@ -3337,13 +4092,16 @@ def import_edited_short_video(
     )
     sid = job["id"]
 
-    if auto_direct:
+    if auto_direct or custom_assets:
+        only_custom = (not auto_direct) and bool(custom_assets)
         try:
             sdir.direct_short_job(
                 sid,
                 use_llm=use_llm,
                 auto_apply_layout=False,  # Respect the layout selected on import (AI suggestion stays in brief)
                 tighten_script=bool(allow_ai_cuts),
+                motion_density=motion_density,
+                custom_assets_only=only_custom,
             )
             job = get_short_job(sid) or job
         except Exception as e:
@@ -3356,16 +4114,21 @@ def import_edited_short_video(
         except Exception as e:
             log.warning("Auto-render on imported edited Short %s skipped: %s", sid, e)
 
-    final_dur = float((job.get("spec") or {}).get("duration_est_sec") or dur)
+    final_dur = float((job.get("spec") or {}).get("duration_est_sec") or kept_dur)
     if allow_ai_cuts:
-        saved = max(0.0, round(dur - final_dur, 1))
+        saved = max(0.0, round(kept_dur - final_dur, 1))
         msg = (
-            f"Imported edited Short ({dur:.1f}s -> {final_dur:.1f}s, saved {saved:.1f}s via AI Producer) "
-            f"with {len(words)} aligned words & motion graphics!"
+            f"Created Short ({kept_dur:.1f}s -> {final_dur:.1f}s, saved {saved:.1f}s via AI) "
+            f"with {len(remapped_words)} aligned words & motion graphics!"
+        )
+    elif is_custom_cut:
+        msg = (
+            f"Created Short from {len(segs)} kept segment(s) ({final_dur:.1f}s, {len(remapped_words)} words) "
+            f"& directed motion graphics!"
         )
     else:
         msg = (
-            f"Imported edited Short ({dur:.1f}s, {len(words)} words) — kept 100% of your exact cuts "
+            f"Created Short ({dur:.1f}s, {len(remapped_words)} words) — kept 100% of your exact cut "
             f"& directed motion graphics!"
         )
 
@@ -3375,7 +4138,7 @@ def import_edited_short_video(
         "duration_sec": final_dur,
         "source_duration_sec": dur,
         "allow_ai_cuts": bool(allow_ai_cuts),
-        "words_count": len(words),
+        "words_count": len(remapped_words),
         "message": msg,
     }
 
@@ -3431,6 +4194,7 @@ def get_short_layout_previews(short_id: str) -> Dict[str, Any]:
         return {"ok": True, "cached": False, "layouts": [], "moments": [], "previews": {}}
 
 
+@_uses_short_cache
 def generate_short_layout_previews(
     short_id: str,
     *,
@@ -3761,7 +4525,7 @@ def apply_short_script_cuts(
                 be = round(min(new_dur, max(bs + 1.0, float(b.get("end", new_dur)) * scale)), 2)
                 b["start"] = bs
                 b["end"] = be
-        motion_beats = [b for b in beats if str(b.get("kind") or "motion").lower() != "video"]
+        motion_beats = [b for b in beats if str(b.get("kind") or "motion").lower() not in ("video", "image")]
         if motion_beats:
             motion_beats[-1]["end"] = round(max(float(motion_beats[-1].get("start", 0.0)) + 0.8, new_dur), 2)
         beats = [b for b in beats if float(b.get("end", 0.0)) > float(b.get("start", 0.0)) + 0.4]

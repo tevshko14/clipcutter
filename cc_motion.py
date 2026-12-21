@@ -31,7 +31,7 @@ import uuid
 import wave
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from typing import Callable, Optional
+from typing import Any, Callable, Optional
 
 from cc_config import (
     APP_DIR,
@@ -819,6 +819,64 @@ def fetch_ticker_history(
         return None
 
 
+def _extract_matching_script_excerpt(
+    ch_units: list[dict],
+    script_text: str,
+    max_chars: int = 7500,
+) -> str:
+    """Return the section of the approved recording script corresponding to this chapter chunk.
+    Preserves exact decimals, percentages, dollar figures, dates, and spelling when Tevis rounds
+    numbers casually while reading on camera (e.g., speaking '6%' when the script says '5.8%').
+    """
+    clean_script = (script_text or "").strip()
+    if not clean_script:
+        return ""
+    if len(clean_script) <= max_chars:
+        return clean_script
+
+    # Split into clean non-empty paragraphs (or ~400-char blocks if single-block text)
+    paras = [p.strip() for p in re.split(r"\n\s*\n+", clean_script) if p.strip()]
+    if len(paras) <= 2:
+        paras = [p.strip() for p in clean_script.splitlines() if p.strip()]
+    if len(paras) <= 2:
+        return clean_script[:max_chars]
+
+    # Build spoken keyword set from this chunk's kept units
+    chunk_txt = " ".join((u.get("text") or "").strip().lower() for u in (ch_units or []))
+    stop = {"the", "and", "for", "that", "this", "with", "from", "have", "they", "what", "about", "just", "like", "your", "into", "more", "some", "very", "here", "when", "will", "been", "were", "their"}
+    chunk_words = {w for w in re.findall(r"[a-z0-9]{3,}", chunk_txt) if w not in stop}
+    if not chunk_words:
+        return clean_script[:max_chars]
+
+    scores = []
+    for idx, p in enumerate(paras):
+        p_words = {w for w in re.findall(r"[a-z0-9]{3,}", p.lower()) if w not in stop}
+        hits = len(chunk_words & p_words)
+        scores.append((hits, idx))
+
+    # Find highest-scoring paragraph span that fits within max_chars
+    top_indices = [idx for hits, idx in scores if hits >= 3]
+    if not top_indices:
+        best_idx = max(scores, key=lambda x: x[0])[1]
+        lo = max(0, best_idx - 2)
+        hi = min(len(paras) - 1, best_idx + 4)
+    else:
+        lo = max(0, min(top_indices) - 1)
+        hi = min(len(paras) - 1, max(top_indices) + 1)
+
+    selected = "\n\n".join(paras[lo : hi + 1])
+    if len(selected) <= max_chars:
+        return selected
+
+    # Trim from the weakest end if the matched span is wider than max_chars
+    while lo < hi and len("\n\n".join(paras[lo : hi + 1])) > max_chars:
+        if scores[lo][0] <= scores[hi][0]:
+            lo += 1
+        else:
+            hi -= 1
+    return "\n\n".join(paras[lo : hi + 1])[:max_chars]
+
+
 def build_director_prompt(
     units: list[dict],
     density: str = "high",
@@ -828,6 +886,7 @@ def build_director_prompt(
     template_rules: Optional[dict] = None,
     default_duration_sec: Optional[float] = None,
     reference_date: Optional[datetime.date] = None,
+    script_text: str = "",
 ) -> str:
     """Build the AI Visual Director prompt from final kept units + exact source timestamps."""
     kept = [u for u in (units or []) if u.get("keep")]
@@ -904,6 +963,24 @@ def build_director_prompt(
             + "\n"
         )
 
+    script_excerpt = _extract_matching_script_excerpt(kept_for_prompt, script_text)
+    script_block = ""
+    if script_excerpt:
+        script_block = (
+            "\nAPPROVED RECORDING SCRIPT (SOURCE OF TRUTH FOR EXACT NUMBERS, DECIMALS, DATES & SPELLING):\n"
+            "Tevis often rounds numbers casually when speaking on camera (for example, saying '6%' or 'about 2 billion' "
+            "when the approved script says '5.8%' or '$1.94B').\n"
+            "- **EXACT SCRIPT PRECISION RULE:** Whenever a spoken stat, percentage, dollar amount, price target, multiple, "
+            "or date corresponds to a figure in the APPROVED RECORDING SCRIPT below, ALWAYS display the **exact unrounded "
+            "number from the script** (e.g., `5.8%` instead of `6%`, `$1.94B` instead of `$2B`) on the motion graphic!\n"
+            "- Still anchor every cue's `start_sec` and `end_sec` strictly to the **SPOKEN TRANSCRIPT timestamps** below "
+            "(because that is when Tevis actually speaks the line on camera).\n"
+            "- Never invent numbers that appear in neither the approved script nor the spoken transcript.\n"
+            "--- BEGIN APPROVED SCRIPT ---\n"
+            f"{script_excerpt}\n"
+            "--- END APPROVED SCRIPT ---\n"
+        )
+
     template_catalog_block = build_prompt_template_catalog(template_rules)
     dur_lo = round(max(3.5, (float(default_duration_sec) - 1.5) if default_duration_sec else 5.5), 1)
     dur_hi = round(min(13.0, (float(default_duration_sec) + 2.5) if default_duration_sec else 9.5), 1)
@@ -921,13 +998,13 @@ Your job: Read the exact kept spoken transcript below (with source timestamps in
 RECORDING DATE & STRICT FACTUALITY CONTRACT (CRITICAL — ZERO TOLERANCE FOR WRONG YEARS OR INVENTED STATS):
 - TODAY'S RECORDING DATE: **{ref_date_str}** (Current Year = **{cur_year}** | Current Quarter = **Q{cur_q} {cur_year}** | Last Year = {prev_year} | Next Year = {next_year}).
 - CALENDAR YEAR RULE: Whenever Tevis mentions a month/day or recent timing without explicitly naming an older year (e.g., "December 2nd", "two days ago", "last week", "in September", "by the end of the year", "this year"), it ALWAYS refers to **{cur_year}** — NEVER fall back to {prev_year} or an older training-cutoff year! ONLY write "{prev_year}" if Tevis EXPLICITLY says "{prev_year}" or "last year" in that exact spoken segment. If Tevis says "December 2nd" without a year, write "Dec 2, {cur_year}" or simply "Dec 2".
-- ZERO FABRICATED NUMBERS RULE: Every single year, calendar date, dollar figure, percentage, megawatt/unit count, valuation multiple, and company metric shown on a slide MUST come verbatim from what Tevis actually speaks in that segment (or the Phase 3 brief). NEVER invent filler numbers (e.g., "200+ Operators", guessed prior-quarter numbers, or guessed years) that Tevis did not state! When Tevis speaks qualitatively, keep the slide labels qualitative.
+- ZERO FABRICATED NUMBERS RULE: Every single year, calendar date, dollar figure, percentage, megawatt/unit count, valuation multiple, and company metric shown on a slide MUST come verbatim from the APPROVED RECORDING SCRIPT (preferred for exact decimal precision when Tevis rounds out loud) or what Tevis actually speaks in that segment (or the Phase 3 brief). NEVER invent filler numbers (e.g., "200+ Operators", guessed prior-quarter numbers, or guessed years) that appear in neither the script nor the spoken transcript! When Tevis speaks qualitatively, keep the slide labels qualitative.
 
 PACING TARGET:
 {target_desc}
-{reserved_block}{upgrade_block}
+{reserved_block}{upgrade_block}{script_block}
 STRICT CREATIVE RULES:
-1. Pull EVERY graphic directly from what Tevis actually says — exact tickers, exact dollar amounts, percentages, dates, quotes, and business catalysts. Never invent fake numbers or stale years (remember: today is {ref_date_str}, current year is {cur_year}).
+1. Pull EVERY graphic directly from what Tevis actually says — anchored to spoken timestamps, using **exact unrounded numbers from the approved script** whenever available (e.g., script `5.8%` over spoken `6%`). Never invent fake numbers or stale years (remember: today is {ref_date_str}, current year is {cur_year}).
 2. MANDATORY STOCK PRICE CHART RULE: Whenever this video discusses a publicly traded stock/company (e.g. NVDA, NBIS, MU, SMCI, SOFI, PLTR, GOOGL, TSLA, AAPL, MSFT, META, AMZN, AMD, etc.), you MUST include at least ONE `"stock_price_trace"` cue for the primary stock ticker! Choose `"timeframe"` (`"1M"`, `"3M"`, `"6M"`, `"YTD"`, `"1Y"`, or `"5Y"`) matching the discussion context (default `"1Y"`). ClipCutter automatically fetches real Yahoo Finance price history + the company logo. **DRAWDOWN RULE:** Whenever Tevis discusses a stock being down, off its highs, crashing, selling off, or in a pullback/drawdown (e.g., "down 40%", "cut in half", "in a drawdown"), actively use `"stock_drawdown_chart"` (our branded underwater % off-peak chart with real Yahoo Finance history) instead of repeating plain price charts!
 3. NEVER use the same template twice in a row. Actively mix full-screen graphics with Talking-Head Window frames (`pip_stat_frame`, `pip_chart_frame`, `pip_bullets_frame` — where Tevis talks live inside a sleek gold-framed window surrounded by animated charts/stats/bullets!) and lightweight transparent overlays (`lower_third_stat`, `checklist_overlay`, `drawdown_overlay`) so Tevis stays connected on camera while keeping high visual momentum.
 4. Keep durations comfortable and readable ({dur_lo}s to {dur_hi}s each — give viewers time to absorb charts, stats, and bullet cards!) and NEVER overlap two cues (leave at least 1.0s gap between `end_sec` of one cue and `start_sec` of the next).
@@ -1924,9 +2001,12 @@ def audit_motion_cues_against_transcript(
     units: list[dict],
     reference_date: Optional[datetime.date] = None,
     auto_heal_stale_years: bool = False,
+    script_text: str = "",
 ) -> dict:
-    """Audit every active motion cue's years & numbers against the spoken transcript and recording date.
+    """Audit every active motion cue's years & numbers against the approved script + spoken transcript.
 
+    When `script_text` is provided, exact unrounded script figures (e.g. `5.8%` when Tevis rounded to
+    `6%` while reading aloud) are treated as verified ground truth rather than ungrounded numbers.
     When `auto_heal_stale_years=True` (used right after LLM generation), blatant stale-year
     hallucinations (e.g. stamping `2025` in Dec `2026` when Tevis said "December 2nd / days ago /
     end of the year" and NEVER said "2025" or "last year") are automatically healed to `cur_year`
@@ -1940,8 +2020,11 @@ def audit_motion_cues_against_transcript(
     if not kept_units:
         kept_units = list(units or [])
     full_transcript = " ".join((u.get("text") or "").strip() for u in kept_units)
-    full_spoken_nums = _extract_spoken_numbers(full_transcript)
-    full_spoken_years = set(_YEAR_RE.findall(full_transcript))
+    script_clean = (script_text or "").strip()
+    script_nums = _extract_spoken_numbers(script_clean) if script_clean else set()
+    script_years = set(_YEAR_RE.findall(script_clean)) if script_clean else set()
+    full_spoken_nums = _extract_spoken_numbers(full_transcript) | script_nums
+    full_spoken_years = set(_YEAR_RE.findall(full_transcript)) | script_years
 
     error_count = 0
     warning_count = 0
@@ -1972,7 +2055,7 @@ def audit_motion_cues_against_transcript(
         is_recap_tpl = tpl in ("agenda_roadmap", "verdict_gauge") or any(
             kw in lbl_low for kw in ("recap", "retrospective", "summary", "agenda", "roadmap", "verdict", "overview", "unscheduled")
         )
-        spoken_years = set(_YEAR_RE.findall(spoken_win))
+        spoken_years = set(_YEAR_RE.findall(spoken_win)) | script_years
         has_present_rel = bool(_PRESENT_RELATIVE_RE.search(spoken_win))
         has_past_rel = bool(_PAST_YEAR_SPOKEN_RE.search(spoken_win))
         spoken_nums = _extract_spoken_numbers(spoken_win)
@@ -1981,7 +2064,7 @@ def audit_motion_cues_against_transcript(
             for sv in list(spoken_nums):
                 if 1.0 <= sv <= 6.0:
                     spoken_nums.add(sv * 12.0)
-        eff_nums = (spoken_nums | full_spoken_nums) if is_recap_tpl else spoken_nums
+        eff_nums = ((spoken_nums | full_spoken_nums) if is_recap_tpl else (spoken_nums | script_nums))
 
         flags: list[dict] = []
         strings = _iter_cue_strings(cue.get("props") or {}, "props")
@@ -2129,6 +2212,7 @@ def generate_motion_cues(
     video_filename: str = "",
     template_rules: Optional[dict] = None,
     default_duration_sec: Optional[float] = None,
+    script_text: str = "",
 ) -> tuple[list[dict], str]:
     """Run the AI Visual Director in parallel ~4-minute chapter chunks for fast (~10s) zero-timeout cue planning."""
     kept = [u for u in (units or []) if u.get("keep")]
@@ -2161,6 +2245,7 @@ def generate_motion_cues(
             is_body_chunk=(idx > 0),
             template_rules=template_rules,
             default_duration_sec=default_duration_sec,
+            script_text=script_text,
         )
         if not prompt:
             return [], ""
@@ -2222,7 +2307,9 @@ def generate_motion_cues(
         if extra_opts:
             cues = sorted(cues + extra_opts, key=lambda x: float(x.get("start_sec") or 0.0))
     # Auto-audit & auto-heal stale-year hallucinations (e.g. Dec 2025 -> Dec 2026) before returning
-    audit_summary = audit_motion_cues_against_transcript(cues, units, auto_heal_stale_years=True)
+    audit_summary = audit_motion_cues_against_transcript(
+        cues, units, auto_heal_stale_years=True, script_text=script_text
+    )
     log.info(
         "Motion Fact-Audit: %d auto-healed stale years, %d errors, %d warnings across %d cues",
         audit_summary["auto_healed_count"], audit_summary["error_count"], audit_summary["warning_count"], len(cues),
@@ -2238,6 +2325,7 @@ def parse_pasted_cue_plan(
     reserved_windows: Optional[list[dict]] = None,
     video_filename: str = "",
     template_rules: Optional[dict] = None,
+    script_text: str = "",
 ) -> list[dict]:
     """Parse a JSON cue plan pasted from ChatGPT/Claude (zero-API setup workflow)."""
     raw_cues = _extract_json_array(raw_json_text)
@@ -2255,7 +2343,7 @@ def parse_pasted_cue_plan(
         reserved_windows=reserved_windows,
         video_filename=video_filename,
     )
-    audit_motion_cues_against_transcript(cues, units, auto_heal_stale_years=True)
+    audit_motion_cues_against_transcript(cues, units, auto_heal_stale_years=True, script_text=script_text)
     return cues
 
 
@@ -2391,14 +2479,19 @@ def compress_alpha_overlay_hevc(
     if not mov_path.is_file() or os.uname().sysname != "Darwin":
         return False
     tmp_out = mov_path.with_suffix(".hevc_tmp.mov")
-    vf_args = []
+    # CRITICAL: Apple HEVC-with-Alpha (hvc1) + DaVinci Resolve REQUIRE premultiplied alpha.
+    # Remotion's ProRes 4444 (yuva444p10le) outputs straight (un-premultiplied) alpha; feeding
+    # straight RGB into hevc_videotoolbox leaves R=255,G=255 on low-alpha glow/shadow pixels,
+    # producing giant neon-yellow contour blobs in DaVinci Resolve!
+    vf_chain = ["format=rgba", "premultiply=inplace=1", "format=bgra"]
     if extend_handle_sec and extend_handle_sec > 0.1:
-        vf_args = ["-vf", f"format=bgra,tpad=stop_mode=clone:stop_duration={extend_handle_sec:.2f}"]
+        vf_chain.append(f"tpad=stop_mode=clone:stop_duration={extend_handle_sec:.2f}")
+    vf_args = ["-vf", ",".join(vf_chain)]
     cmd = [
         "ffmpeg", "-y", "-i", str(mov_path),
         *vf_args,
         "-c:v", "hevc_videotoolbox", "-pix_fmt", "bgra",
-        "-alpha_quality", "0.85", "-b:v", "6M", "-tag:v", "hvc1",
+        "-alpha_quality", "0.95", "-b:v", "6M", "-tag:v", "hvc1",
         "-an", "-movflags", "+faststart",
         str(tmp_out),
     ]
@@ -3437,8 +3530,13 @@ def render_motion_cues_batch(
     return cues
 
 
-def merge_render_results_into_motion(fresh_motion: dict, rendered_cues: list[dict]) -> dict:
-    """Safely merge render output fields by cue ID into fresh DB motion state without clobbering user edits."""
+def merge_render_results_into_motion(
+    fresh_motion: dict, rendered_cues: list[dict], motion_style: Optional[dict] = None
+) -> dict:
+    """Safely merge render output fields by cue ID into fresh DB motion state without clobbering user edits.
+
+    motion_style must be the style the batch was rendered with: it is part of the render hash.
+    """
     by_id = {c["id"]: c for c in (rendered_cues or []) if isinstance(c, dict) and c.get("id")}
     merged_cues = []
     for cur in (fresh_motion.get("cues") or []):
@@ -3447,7 +3545,7 @@ def merge_render_results_into_motion(fresh_motion: dict, rendered_cues: list[dic
         if ren:
             updated = dict(cur)
             # Only apply render output if the cue's content hash wasn't edited mid-render
-            if ren.get("status") == "rendered" and ren.get("render_hash") == _cue_hash(cur):
+            if ren.get("status") == "rendered" and ren.get("render_hash") == _cue_hash(cur, motion_style):
                 updated["rendered_path"] = ren.get("rendered_path", "")
                 if ren.get("native_duration_sec"):
                     updated["native_duration_sec"] = ren["native_duration_sec"]
