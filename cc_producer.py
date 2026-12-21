@@ -523,8 +523,9 @@ def call_agy(
             "--json-schema",
             schema_path,
             "--mode",
-            "auto",
-            "--dangerously-skip-permissions",
+            "plan",
+            "--sandbox",
+            "--disable-slash-commands",
         ]
         if neon_dir.exists():
             cmd.extend(["--add-dir", str(neon_dir)])

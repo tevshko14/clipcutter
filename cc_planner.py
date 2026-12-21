@@ -16,6 +16,7 @@ from __future__ import annotations
 import csv
 import html
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -284,7 +285,12 @@ def sync_experiment_tracker_from_csv(csv_videos: Optional[List[Dict[str, Any]]] 
         out_lines.append(ln)
 
     if updated > 0:
-        tracker.write_text("\n".join(out_lines) + "\n", encoding="utf-8")
+        tmp_t = tracker.with_name(f".{tracker.name}.{uuid.uuid4().hex[:8]}.tmp")
+        try:
+            tmp_t.write_text("\n".join(out_lines) + "\n", encoding="utf-8")
+            os.replace(tmp_t, tracker)
+        finally:
+            tmp_t.unlink(missing_ok=True)
     return {"updated": updated, "matched": matched}
 
 

@@ -1395,7 +1395,7 @@ def _call_gemini_json(prompt: str, api_key: str, model: str = "gemini-2.5-flash"
         if not mdl or mdl in seen:
             continue
         seen.append(mdl)
-        url = f"https://generativelanguage.googleapis.com/v1beta/models/{mdl}:generateContent?key={api_key}"
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{mdl}:generateContent"
         gen_cfg: Dict[str, Any] = {
             "temperature": 0.75,
             "responseMimeType": "application/json",
@@ -1406,7 +1406,7 @@ def _call_gemini_json(prompt: str, api_key: str, model: str = "gemini-2.5-flash"
         body = {"contents": [{"parts": [{"text": prompt}]}], "generationConfig": gen_cfg}
         req = urllib.request.Request(
             url, data=json.dumps(body).encode("utf-8"),
-            headers={"Content-Type": "application/json"}, method="POST",
+            headers={"Content-Type": "application/json", "x-goog-api-key": api_key.strip()}, method="POST",
         )
         try:
             with urllib.request.urlopen(req, timeout=60) as resp:
@@ -1436,8 +1436,9 @@ def _call_agy_json(prompt: str, schema: Dict[str, Any], agy_bin: str) -> Tuple[D
             agy_bin,
             "--output-format", "json",
             "--json-schema", schema_path,
-            "--mode", "auto",
-            "--dangerously-skip-permissions",
+            "--mode", "plan",
+            "--sandbox",
+            "--disable-slash-commands",
             f"-p={prompt}",
         ]
         res = subprocess.run(cmd, capture_output=True, text=True, timeout=120)

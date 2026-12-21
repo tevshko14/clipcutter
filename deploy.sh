@@ -95,7 +95,7 @@ if [[ "$SKIP_TESTS" -eq 0 ]]; then
   echo "[4/6] Running full ClipCutter QA test suite..."
   PY_BIN="$VENV_PY"
   [[ -x "$PY_BIN" ]] || PY_BIN="python3"
-  (cd "$REPO_DIR" && "$PY_BIN" -m unittest discover -s tests -p "test_*.py" -v)
+  (cd "$REPO_DIR" && "$PY_BIN" tests/run_isolated.py)
   echo "  ✓ All QA regression tests passed!"
 else
   echo "[4/6] Skipping test suite (--skip-tests)."

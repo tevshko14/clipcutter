@@ -6,6 +6,7 @@ Potential Clips into DaVinci-ready CFR files. Convert tab CFR-converts any
 recording. No AI, no editing — extraction and conversion only.
 """
 
+import atexit
 import hashlib
 import os
 import re
@@ -1507,11 +1508,19 @@ def _load_custom_motion_history() -> list[dict]:
 
 
 def _save_custom_motion_history(items: list[dict]) -> None:
+    tmp_path = None
     try:
         CUSTOM_MOTION_HISTORY_FILE.parent.mkdir(parents=True, exist_ok=True)
-        CUSTOM_MOTION_HISTORY_FILE.write_text(json.dumps(items[:60], indent=2), encoding="utf-8")
+        tmp_path = CUSTOM_MOTION_HISTORY_FILE.with_name(f".{CUSTOM_MOTION_HISTORY_FILE.name}.{uuid.uuid4().hex[:8]}.tmp")
+        tmp_path.write_text(json.dumps(items[:60], indent=2), encoding="utf-8")
+        os.replace(tmp_path, CUSTOM_MOTION_HISTORY_FILE)
     except Exception as e:
         log.warning("Could not save custom motion history: %s", e)
+        if tmp_path is not None:
+            try:
+                tmp_path.unlink(missing_ok=True)
+            except OSError:
+                pass
 
 
 @app.route("/api/motion/fetch-ticker", methods=["POST"])
@@ -2596,6 +2605,8 @@ def _stitch_merge_worker(session_id, merged_id, originals, out_path):
             dropped.append({"clip": c, "trashed": trashed})
         conn.commit()
     _merge_undo[merged_id] = {"merged_file": str(out_path), "dropped": dropped}
+    while len(_merge_undo) > 30:
+        _merge_undo.pop(next(iter(_merge_undo)), None)
     log.info("Stitched merge %s from %d clips -> %s", merged_id, len(originals), out_path.name)
 
 
@@ -3523,15 +3534,56 @@ ROUGHCUT_CACHE_DIR.mkdir(exist_ok=True)
 _rc_energy_cache: dict[str, tuple] = {}  # job_id -> (db_array, thresh_db)
 
 
+def _rc_cache_energy(job_id: str, db_arr, thresh_db: float) -> None:
+    _rc_energy_cache.pop(job_id, None)
+    _rc_energy_cache[job_id] = (db_arr, thresh_db)
+    while len(_rc_energy_cache) > 20:
+        _rc_energy_cache.pop(next(iter(_rc_energy_cache)), None)
+
+
 def _rc_get_energy(job_id: str, wav_path: str):
     """Cached 10ms RMS dB envelope so live UI slider/toggle edits recompute in <20ms."""
     if job_id in _rc_energy_cache:
         return _rc_energy_cache[job_id]
     if wav_path and os.path.exists(wav_path):
         info = rc.load_audio_and_energy(wav_path)
-        _rc_energy_cache[job_id] = (info["db"], info["thresh_db"])
+        _rc_cache_energy(job_id, info["db"], info["thresh_db"])
         return _rc_energy_cache[job_id]
     return None, -36.0
+
+
+def _safe_extract_package_zip(
+    zip_path: str | Path,
+    dest_dir: Path,
+    *,
+    max_files: int = 500,
+    max_total_bytes: int = 1_500_000_000,
+) -> None:
+    """Safely extract an uploaded Phase 3 package ZIP with path-traversal, file-count, and size limits."""
+    dest_root = dest_dir.resolve()
+    dest_root.mkdir(parents=True, exist_ok=True)
+    with zipfile.ZipFile(zip_path, "r") as zf:
+        infos = zf.infolist()
+        if len(infos) > max_files:
+            raise ValueError(f"Package ZIP has too many files ({len(infos)} > {max_files}).")
+        total_uncompressed = 0
+        for info in infos:
+            # Skip macOS AppleDouble / metadata noise
+            if info.is_dir():
+                continue
+            total_uncompressed += max(0, int(info.file_size))
+            if total_uncompressed > max_total_bytes:
+                raise ValueError("Package ZIP exceeds maximum uncompressed size limit (1.5 GB).")
+            target = (dest_root / info.filename).resolve()
+            if dest_root != target and dest_root not in target.parents:
+                raise ValueError(f"Unsafe path in package ZIP: {info.filename}")
+        for info in infos:
+            if info.is_dir():
+                continue
+            target = (dest_root / info.filename).resolve()
+            target.parent.mkdir(parents=True, exist_ok=True)
+            with zf.open(info, "r") as src_f, open(target, "wb") as out_f:
+                shutil.copyfileobj(src_f, out_f)
 
 
 def roughcut_process(job_id: str):
@@ -3556,9 +3608,7 @@ def roughcut_process(job_id: str):
             _roughcut_update(job_id, status="probing", progress=3.0, status_message="Scanning Phase 3 package folder…", error_text="")
             if package_dir.lower().endswith(".zip") and os.path.isfile(package_dir):
                 unzip_dir = work_dir / "package"
-                unzip_dir.mkdir(parents=True, exist_ok=True)
-                with zipfile.ZipFile(package_dir, "r") as zf:
-                    zf.extractall(unzip_dir)
+                _safe_extract_package_zip(package_dir, unzip_dir)
                 package_dir = str(unzip_dir)
                 _roughcut_update(job_id, package_dir=package_dir)
             package = vis.scan_phase3_package(package_dir)
@@ -3611,7 +3661,7 @@ def roughcut_process(job_id: str):
         _roughcut_update(job_id, status="transcribing", progress=30.0, status_message="Extracting audio & detecting speech chunks…")
         rc.extract_audio_16k(cfr_path, wav_path)
         audio_info = rc.load_audio_and_energy(wav_path)
-        _rc_energy_cache[job_id] = (audio_info["db"], audio_info["thresh_db"])
+        _rc_cache_energy(job_id, audio_info["db"], audio_info["thresh_db"])
         chunks = rc.segment_utterances(audio_info)
         _roughcut_update(job_id, wav_path=wav_path, progress=35.0,
                          status_message=f"Found {len(chunks)} speech chunks — starting local transcription…")
@@ -4613,7 +4663,22 @@ def api_motion_generate(job_id):
         log.error("Motion cue generation failed for %s: %s", job_id, e)
         return jsonify({"error": str(e)}), 400
 
-    cues = mot.weave_cues_with_framed_phase3(ai_cues, hybrid["framed_cues"], previous_cues=motion.get("cues"))
+    # Reload fresh DB motion plan after the AI call so concurrent edits (style_preset, music, custom cues) survive
+    with with_db() as conn:
+        fresh_job = row_to_dict(conn.execute("SELECT * FROM roughcut_jobs WHERE id = ?", (job_id,)).fetchone())
+    if not fresh_job:
+        return jsonify({"error": "Rough Cut job was deleted while generating motion cues"}), 404
+    fresh_motion = _load_job_motion(fresh_job, visuals_data, analysis_units=units)
+    custom_cues_kept = [
+        c for c in (fresh_motion.get("cues") or [])
+        if isinstance(c, dict) and c.get("user_custom") and not any(x.get("id") == c.get("id") for x in ai_cues)
+    ]
+
+    cues = mot.weave_cues_with_framed_phase3(ai_cues, hybrid["framed_cues"], previous_cues=fresh_motion.get("cues"))
+    if custom_cues_kept:
+        existing_ids = {c.get("id") for c in cues}
+        cues.extend(c for c in custom_cues_kept if c.get("id") not in existing_ids)
+        cues.sort(key=lambda c: float(c.get("start_sec") or 0.0))
     # Apply MediaPipe face-safe overlay side automatically when speaker sits off-center
     sp_face = (video_info or {}).get("speaker_face") or {}
     safe_side = sp_face.get("safe_overlay_side")
@@ -4624,19 +4689,20 @@ def api_motion_generate(job_id):
                 if not _p.get("overlaySide"):
                     _p["overlaySide"] = safe_side
                     _c["props"] = _p
-    motion["cues"] = cues
-    motion["fact_audit"] = mot.audit_motion_cues_against_transcript(
-        cues, units, auto_heal_stale_years=True, script_text=_get_job_script_text(job)
+    fresh_motion["cues"] = cues
+    fresh_motion["fact_audit"] = mot.audit_motion_cues_against_transcript(
+        cues, units, auto_heal_stale_years=True, script_text=_get_job_script_text(fresh_job)
     )
-    motion["density"] = density
-    motion["director_used"] = director_used
-    motion["phase3_modes"] = hybrid["phase3_modes"]
-    motion["phase3_items"] = hybrid["phase3_items"]
+    fresh_motion["density"] = density
+    fresh_motion["director_used"] = director_used
+    fresh_motion["phase3_modes"] = hybrid["phase3_modes"]
+    fresh_motion["phase3_items"] = hybrid["phase3_items"]
     if "music_mode" in data:
-        motion["music_mode"] = data["music_mode"]
+        fresh_motion["music_mode"] = data["music_mode"]
     if "music_track" in data:
-        motion["music_track"] = data["music_track"]
-    _save_job_motion(job_id, motion)
+        fresh_motion["music_track"] = data["music_track"]
+    _save_job_motion(job_id, fresh_motion)
+    motion = fresh_motion
     return jsonify({
         "ok": True,
         "motion": motion,
@@ -5864,6 +5930,7 @@ def _run_roughcut_export_core(job_id: str, data: dict, task_id: str = "") -> tup
         data.get("color_look") or motion_data.get("color_look") or color_eng.DEFAULT_COLOR_LOOK
     )
     export_src_video = src_video
+    grade_warning = ""
     if color_look != "raw":
         look_lbl = "Look 1" if color_look == "look1" else "Look 2"
         pb_st = color_eng.get_prebake_status(src_video, color_look)
@@ -5887,6 +5954,7 @@ def _run_roughcut_export_core(job_id: str, data: dict, task_id: str = "") -> tup
             )
         except Exception as ce:
             log.warning("Studio color grade (%s) skipped on export; using raw source: %s", color_look, ce)
+            grade_warning = f"{look_lbl} color grade failed ({str(ce)[:140]}) — exported using raw ungraded video."
             export_src_video = src_video
 
     _set_export_task(task_id, message="Writing DaVinci Resolve .fcpxml & .srt timeline…")
@@ -5978,6 +6046,7 @@ def _run_roughcut_export_core(job_id: str, data: dict, task_id: str = "") -> tup
         "mode": mode,
         "color_look": color_look,
         "graded_video_path": export_src_video,
+        "warning": grade_warning,
         "fcpxml_path": fcpxml_path,
         "srt_path": srt_path,
         "markers_edl_path": markers_edl_path,
@@ -6028,6 +6097,13 @@ def api_roughcut_export(job_id):
                 "result": None,
                 "error": "",
             }
+            if len(_roughcut_export_tasks) > 60:
+                finished_keys = [
+                    k for k, v in _roughcut_export_tasks.items()
+                    if v.get("status") != "running" and k != tid
+                ]
+                for old_k in finished_keys[: max(0, len(_roughcut_export_tasks) - 60)]:
+                    _roughcut_export_tasks.pop(old_k, None)
 
         def _worker():
             try:
@@ -6065,7 +6141,7 @@ def api_roughcut_reanalyze(job_id):
     wav_path = job.get("wav_path") or ""
     if wav_path and os.path.exists(wav_path):
         audio_info = rc.load_audio_and_energy(wav_path)
-        _rc_energy_cache[job_id] = (audio_info["db"], audio_info["thresh_db"])
+        _rc_cache_energy(job_id, audio_info["db"], audio_info["thresh_db"])
     else:
         db_arr, thresh_db = _rc_get_energy(job_id, wav_path)
         audio_info = {
@@ -10916,6 +10992,24 @@ def main():
     window.events.loaded += _bind_native_dnd
     # Keep WebKit cookies/storage persistent so StreamYard / YouTube Prompter Chat stays signed in
     webview.start(private_mode=False)
+
+
+def _cleanup_child_processes_on_exit() -> None:
+    """Terminate active motion-render child processes when ClipCutter exits."""
+    for _jid, proc in list(_motion_render_procs.items()):
+        try:
+            if proc is not None and proc.poll() is None:
+                proc.terminate()
+                try:
+                    proc.wait(timeout=3)
+                except Exception:
+                    proc.kill()
+        except Exception:
+            pass
+    _motion_render_procs.clear()
+
+
+atexit.register(_cleanup_child_processes_on_exit)
 
 
 if __name__ == "__main__":

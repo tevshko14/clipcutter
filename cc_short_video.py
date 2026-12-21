@@ -2809,6 +2809,7 @@ def compose_vertical_short(
             "align_backend": align_backend,
             "caption_strip": str(cap_mov) if cap_mov and Path(cap_mov).is_file() else "",
             "caption_strip_y": caption_strip_y,
+            "tbh_intro_path": str(tbh_intro_path) if tbh_intro_path and Path(tbh_intro_path).is_file() else "",
             "base_video_path": str(base_video) if base_video and Path(base_video).is_file() else "",
             "matting": matting_meta,
             "beats_rendered": len(beats),

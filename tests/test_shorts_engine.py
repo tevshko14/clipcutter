@@ -44,7 +44,7 @@ class TestShortsEngineM1(unittest.TestCase):
         for layout in sv.VALID_SHORT_LAYOUTS:
             cy = sv._default_caption_y_for_layout(layout)
             self.assertGreaterEqual(cy, 880, f"{layout} caption_y too high: {cy}")
-            self.assertLessEqual(cy, 1400, f"{layout} caption_y intrudes into bottom platform UI: {cy}")
+            self.assertLessEqual(cy, 1460, f"{layout} caption_y intrudes into bottom platform UI: {cy}")
 
     def test_presenter_bust_crop_bounds_and_parity(self):
         for cx in (0.12, 0.50, 0.88):

@@ -26,7 +26,7 @@ GLOSSARY_PATH = APP_DIR / "finance_glossary.json"
 # Canonical default channel finance dictionary:
 #   canonical -> list of common Whisper mishearings / variants (case-insensitive)
 DEFAULT_GLOSSARY_ENTRIES: List[Dict[str, Any]] = [
-    {"canonical": "Nscale", "aliases": ["enscale", "en scale", "inscale", "in scale", "n scale", "n-scale"]},
+    {"canonical": "Nscale", "aliases": ["enscale", "en scale", "inscale", "n scale", "n-scale"]},
     {"canonical": "Nebius", "aliases": [
         "navius", "nebeus", "nebius", "nebious", "nebyus", "neveus", "nevius", "nevis", "nebs",
         "nebby", "nebbys", "nebbies", "nebias", "neby",
@@ -34,7 +34,7 @@ DEFAULT_GLOSSARY_ENTRIES: List[Dict[str, Any]] = [
     {"canonical": "CoreWeave", "aliases": [
         "core weave", "core-weave", "corweave", "cor weave", "cor-weave",
         "corewave", "core wave", "core-wave", "corwave", "cor wave",
-        "core we've", "core weve", "core we", "core-we", "korweave",
+        "core we've", "core weve", "korweave",
         "kor weave", "car weave", "court weave", "co-weave", "coweave",
         "core weaves", "corewaves", "core waves",
         "coree", "core e", "cor e", "core-e",
@@ -66,7 +66,10 @@ DEFAULT_GLOSSARY_ENTRIES: List[Dict[str, Any]] = [
     {"canonical": "TSMC", "aliases": ["tsm c", "t s m c"]},
     {"canonical": "ASML", "aliases": ["a s m l", "as ml"]},
     {"canonical": "Micron", "aliases": ["micro on", "mycron"]},
-    {"canonical": "HBM", "aliases": ["h b m", "hbm3", "hbm3e", "hbm4"]},
+    {"canonical": "HBM", "aliases": ["h b m"]},
+    {"canonical": "HBM3", "aliases": ["hbm 3", "h b m 3"]},
+    {"canonical": "HBM3E", "aliases": ["hbm 3e", "hbm3 e", "h b m 3e"]},
+    {"canonical": "HBM4", "aliases": ["hbm 4", "h b m 4"]},
     {"canonical": "NVLink", "aliases": ["nv link", "nv-link", "envy link", "n v link"]},
     {"canonical": "Blackwell", "aliases": ["black well", "black-well"]},
     {"canonical": "Rubin", "aliases": ["reuben", "ruben"]},
@@ -97,7 +100,7 @@ DEFAULT_GLOSSARY_ENTRIES: List[Dict[str, Any]] = [
 _KEEP_UPPER_TOKENS = {
     "NVDA", "NBIS", "CRWV", "AVGO", "SOFI", "HOOD", "CRDO", "PLTR", "AMD", "TSMC",
     "ASML", "MU", "MSFT", "GOOGL", "META", "AMZN", "TSLA", "AAPL", "SPCX",
-    "HBM", "GPU", "GPUS", "TPU", "TPUS", "AI", "FCF", "EPS", "ARR", "NRR",
+    "HBM", "HBM3", "HBM3E", "HBM4", "GPU", "GPUS", "TPU", "TPUS", "AI", "FCF", "EPS", "ARR", "NRR",
     "EBITDA", "GAAP", "CPI", "PCE", "FOMC", "IPO", "SEC", "ETF", "PE", "EV",
 }
 

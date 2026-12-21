@@ -24,6 +24,31 @@ import QRCode from 'qrcode';
 const PORT = Number(process.env.WA_BRIDGE_PORT || 5559);
 const TOKEN = (process.env.WA_BRIDGE_TOKEN || '').trim();
 const AUTH_DIR = process.env.WA_AUTH_DIR || path.join(os.homedir(), '.clipcutter', 'whatsapp_auth');
+const DEDUP_FILE = path.join(AUTH_DIR, 'sent_dedup.json');
+
+function loadSentDedup() {
+  try {
+    const raw = fs.readFileSync(DEDUP_FILE, 'utf8');
+    const obj = JSON.parse(raw);
+    return obj && typeof obj === 'object' ? obj : {};
+  } catch {
+    return {};
+  }
+}
+
+function saveSentDedup(mapObj) {
+  try {
+    fs.mkdirSync(AUTH_DIR, { recursive: true, mode: 0o700 });
+    const entries = Object.entries(mapObj).sort((a, b) => (b[1]?.ts || 0) - (a[1]?.ts || 0)).slice(0, 250);
+    const trimmed = Object.fromEntries(entries);
+    const tmp = `${DEDUP_FILE}.${process.pid}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify(trimmed, null, 2), { encoding: 'utf8', mode: 0o600 });
+    fs.renameSync(tmp, DEDUP_FILE);
+  } catch {}
+}
+
+let sentDedup = loadSentDedup();
+const inFlightDedup = new Set();
 
 fs.mkdirSync(AUTH_DIR, { recursive: true, mode: 0o700 });
 try {
@@ -320,17 +345,40 @@ const server = http.createServer(async (req, res) => {
       const body = await readJsonBody(req);
       const jid = String(body.jid || '').trim();
       const text = String(body.text || '').trim();
+      const dedupKey = String(body.dedup_key || '').trim();
       if (!jid || (!jid.endsWith('@g.us') && !jid.endsWith('@s.whatsapp.net'))) {
         return sendJson(res, 400, { ok: false, error: 'Invalid WhatsApp target JID.' });
       }
       if (!text) {
         return sendJson(res, 400, { ok: false, error: 'Message text cannot be empty.' });
       }
-      const sent = await sock.sendMessage(jid, { text });
-      return sendJson(res, 200, {
-        ok: true,
-        message_id: sent?.key?.id || '',
-      });
+      if (dedupKey) {
+        if (sentDedup[dedupKey]) {
+          return sendJson(res, 200, {
+            ok: true,
+            message_id: sentDedup[dedupKey].message_id || '',
+            deduplicated: true,
+          });
+        }
+        if (inFlightDedup.has(dedupKey)) {
+          return sendJson(res, 409, { ok: false, error: 'This alert is already being sent.' });
+        }
+        inFlightDedup.add(dedupKey);
+      }
+      try {
+        const sent = await sock.sendMessage(jid, { text });
+        const msgId = sent?.key?.id || '';
+        if (dedupKey) {
+          sentDedup[dedupKey] = { message_id: msgId, ts: Date.now() };
+          saveSentDedup(sentDedup);
+        }
+        return sendJson(res, 200, {
+          ok: true,
+          message_id: msgId,
+        });
+      } finally {
+        if (dedupKey) inFlightDedup.delete(dedupKey);
+      }
     }
 
     return sendJson(res, 404, { ok: false, error: 'Not found' });

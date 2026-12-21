@@ -208,15 +208,19 @@ export function moveBeatWithSnap(beats = [], fromIdx, insertBeforeIdx, totalDur 
       moved.start = newStart
       moved.end = newEnd
     } else {
-      // Very tight pair: split [prevStart .. nextEnd] cleanly into 3 contiguous segments
-      const span = Math.max(2.4, nextEnd - prevStart)
+      // Very tight pair: split [prevStart .. maxEnd] cleanly into 3 contiguous segments
+      // without ever pushing next.end past the following beat's start.
+      const afterNext = targetIdx + 1 < rest.length ? rest[targetIdx + 1] : null
+      const afterNextStart = afterNext != null ? Number(afterNext.start) : null
+      const maxEnd = Number.isFinite(afterNextStart) ? Math.min(nextEnd, afterNextStart) : nextEnd
+      const span = Math.max(0.3, maxEnd - prevStart)
       const s1 = round2(prevStart + span / 3)
       const s2 = round2(prevStart + (2 * span) / 3)
       prev.end = s1
       moved.start = s1
       moved.end = s2
       next.start = s2
-      next.end = round2(Math.max(s2 + 0.8, nextEnd))
+      next.end = round2(Math.max(s2, maxEnd))
     }
   }
 

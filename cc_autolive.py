@@ -331,27 +331,31 @@ class AutoLiveController:
 
                 started_at = _valid_started_iso(release_ts, now_ts=now)
 
-                # Also match a manually created `pre` show with no YouTube URL yet (if series matches)
+                # Also match a manually created `pre` show with no YouTube URL yet ONLY when both titles share a known series
                 if not existing:
                     s_series = _series_key(title)
-                    for cand in existing_shows:
-                        if cand.get("started_at") or cand.get("ended_at"):
-                            continue
-                        if (cand.get("youtube_url") or "").strip():
-                            continue
-                        cand_series = _series_key(cand.get("title") or "")
-                        if not s_series or not cand_series or cand_series == s_series:
-                            existing = cand
-                            break
+                    if s_series:
+                        for cand in existing_shows:
+                            if cand.get("started_at") or cand.get("ended_at"):
+                                continue
+                            if (cand.get("youtube_url") or "").strip():
+                                continue
+                            cand_series = _series_key(cand.get("title") or "")
+                            if cand_series and cand_series == s_series:
+                                existing = cand
+                                break
 
                 if existing:
                     show_id = existing["id"]
                     with with_db() as conn:
-                        conn.execute(
+                        claimed = conn.execute(
                             "UPDATE shows SET started_at = ?, youtube_url = ? WHERE id = ? AND started_at IS NULL",
                             (started_at, url, show_id),
-                        )
+                        ).rowcount
                         conn.commit()
+                    if claimed == 0:
+                        # A manual start won the race — do not overwrite or emit a duplicate started event
+                        continue
                     existing["started_at"] = started_at
                     active_live_show = existing
                 else:

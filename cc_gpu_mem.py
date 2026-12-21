@@ -9,10 +9,46 @@ from __future__ import annotations
 
 import gc
 import sys
+import threading
 
 from cc_log import log
 
 DEFAULT_MLX_CACHE_LIMIT_BYTES = 256 * 1024 * 1024  # 256 MB cap (vs unbounded multi-GB default)
+
+
+class _CheckableRLock:
+    """Reentrant lock exposing `.locked()` so callers and GPU cleanup share one transcription lock safely."""
+
+    def __init__(self) -> None:
+        self._rlock = threading.RLock()
+        self._depth = 0
+        self._guard = threading.Lock()
+
+    def acquire(self, blocking: bool = True, timeout: float = -1) -> bool:
+        ok = self._rlock.acquire(blocking, timeout) if timeout != -1 else self._rlock.acquire(blocking)
+        if ok:
+            with self._guard:
+                self._depth += 1
+        return ok
+
+    def release(self) -> None:
+        with self._guard:
+            self._depth = max(0, self._depth - 1)
+        self._rlock.release()
+
+    def locked(self) -> bool:
+        with self._guard:
+            return self._depth > 0
+
+    def __enter__(self) -> "_CheckableRLock":
+        self.acquire()
+        return self
+
+    def __exit__(self, exc_type, exc_val, exc_tb) -> None:
+        self.release()
+
+
+MLX_WHISPER_LOCK = _CheckableRLock()
 
 
 def configure_mlx_limits(cache_limit_mb: int = 256) -> None:
@@ -44,16 +80,17 @@ def clear_mlx_cache() -> None:
 
 def release_mlx_whisper() -> None:
     """Release cached mlx-whisper model weights and flush MLX Metal buffers after transcription finishes."""
-    try:
-        mod = sys.modules.get("mlx_whisper.transcribe")
-        holder = getattr(mod, "ModelHolder", None) if mod is not None else None
-        if holder is not None:
-            holder.model = None
-            holder.model_path = None
-    except Exception as exc:
-        log.debug("mlx_whisper ModelHolder clear skipped: %s", exc)
-    gc.collect()
-    clear_mlx_cache()
+    with MLX_WHISPER_LOCK:
+        try:
+            mod = sys.modules.get("mlx_whisper.transcribe")
+            holder = getattr(mod, "ModelHolder", None) if mod is not None else None
+            if holder is not None:
+                holder.model = None
+                holder.model_path = None
+        except Exception as exc:
+            log.debug("mlx_whisper ModelHolder clear skipped: %s", exc)
+        gc.collect()
+        clear_mlx_cache()
 
 
 def clear_mps_cache() -> None:

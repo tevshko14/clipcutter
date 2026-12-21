@@ -8832,7 +8832,6 @@ async function rcResetAuto() {
   rcCurrentJob.timeline = d.timeline;
   rcCurrentJob.units = d.units;
   if (d.prevet) rcCurrentJob.prevet = d.prevet;
-  if (d.prevet) rcCurrentJob.prevet = d.prevet;
   rcRenderStudio(rcCurrentJob);
   toast('Reset to automatic cuts');
 }
@@ -8972,7 +8971,7 @@ async function rcExportResolve(opts = {}) {
     rcRenderExportBanner();
     const lbl = mode === 'dual_track' ? 'Safe Tracks timeline' : 'Rippled jump-cut timeline';
     const msg = (d.resolve && d.resolve.message) ? d.resolve.message : `Exported ${lbl} (.fcpxml + .srt)`;
-    toast(msg);
+    toast(d.warning ? `Warning: ${d.warning}` : msg, d.warning ? 7500 : undefined);
     if (d.producer_project_id) {
       rcHandoffToProducerPublish(d.producer_project_id, !!d.publish_kit_started, msg);
     }
@@ -12025,7 +12024,7 @@ async function pvExportPrevet(opts = {}) {
     rcCurrentJob.srt_path = d.srt_path;
     pvLastResolveMsg = (d.resolve && d.resolve.message) ? d.resolve.message : 'Exported & Ready for DaVinci Resolve';
     pvRenderStage();
-    toast(pvLastResolveMsg);
+    toast(d.warning ? `Warning: ${d.warning}` : pvLastResolveMsg, d.warning ? 7500 : undefined);
     if (d.producer_project_id) {
       rcHandoffToProducerPublish(d.producer_project_id, !!d.publish_kit_started, pvLastResolveMsg, {
         shortsStarted: !!d.shorts_mining_started,

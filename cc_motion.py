@@ -3171,20 +3171,24 @@ def render_motion_cues_batch(
             resume_prefix = f"Resuming ({already_done}/{total} cached) — " if already_done > 0 else ""
             progress_cb(already_done, total, f"{resume_prefix}Preparing local Royal Navy & Gold motion engine…")
         tmp_b = Path(tempfile.mkdtemp(prefix="cc_remotion_bundle_"))
-        bres = subprocess.run(
-            base_cmd + ["bundle", "src/index.ts", f"--out-dir={tmp_b}"],
-            cwd=str(engine_dir),
-            env=env,
-            capture_output=True,
-            text=True,
-            timeout=120,
-        )
-        if bres.returncode == 0 and (tmp_b / "index.html").exists():
-            bundle_dir = tmp_b
-            entry_target = str(tmp_b)
-        else:
-            log.warning("Remotion pre-bundle fallback to src/index.ts: %s", (bres.stderr or bres.stdout or "")[-220:])
+        try:
+            bres = subprocess.run(
+                base_cmd + ["bundle", "src/index.ts", f"--out-dir={tmp_b}"],
+                cwd=str(engine_dir),
+                env=env,
+                capture_output=True,
+                text=True,
+                timeout=120,
+            )
+            if bres.returncode == 0 and (tmp_b / "index.html").exists():
+                bundle_dir = tmp_b
+                entry_target = str(tmp_b)
+            else:
+                log.warning("Remotion pre-bundle fallback to src/index.ts: %s", (bres.stderr or bres.stdout or "")[-220:])
+                shutil.rmtree(tmp_b, ignore_errors=True)
+        except Exception:
             shutil.rmtree(tmp_b, ignore_errors=True)
+            raise
 
     # Start persistent warm Remotion Chrome worker when pre-bundle succeeded (Option A fast path!)
     worker: Optional[_PersistentRemotionWorker] = None

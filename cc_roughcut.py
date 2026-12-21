@@ -282,6 +282,8 @@ def load_audio_and_energy(wav_path: str) -> dict:
     dur = len(raw) / sr
     hop = 160  # 10ms
     n_frames = len(raw) // hop
+    if n_frames <= 0:
+        raise RuntimeError("Audio track is empty or too short to analyze (no audible frames found).")
     frames = raw[: n_frames * hop].reshape(n_frames, hop)
     rms = np.sqrt(np.mean(frames ** 2, axis=1) + 1e-12)
     db = 20.0 * np.log10(rms)
@@ -423,7 +425,7 @@ def extract_prompt_vocab(script_text: str, max_terms: int = 15) -> str:
 
 # ---------- 3. Chunked Transcription (mlx-whisper GPU -> faster-whisper fallback) ----------
 
-_TRANSCRIBE_LOCK = threading.Lock()
+from cc_gpu_mem import MLX_WHISPER_LOCK as _TRANSCRIBE_LOCK
 
 
 def transcribe_chunks(
@@ -2873,14 +2875,10 @@ def export_fcpxml(
 
 
 def _fmt_srt_time(sec: float) -> str:
-    sec = max(0.0, sec)
-    h = int(sec // 3600)
-    m = int((sec % 3600) // 60)
-    s = int(sec % 60)
-    ms = int(round((sec - math.floor(sec)) * 1000))
-    if ms >= 1000:
-        s += 1
-        ms -= 1000
+    total_ms = int(round(max(0.0, float(sec)) * 1000))
+    sec_whole, ms = divmod(total_ms, 1000)
+    m_whole, s = divmod(sec_whole, 60)
+    h, m = divmod(m_whole, 60)
     return f"{h:02d}:{m:02d}:{s:02d},{ms:03d}"
 
 

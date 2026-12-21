@@ -256,7 +256,7 @@ def _call_gemini(user_msg: str, api_key: str, model: str) -> str:
             chain.append(m)
     last_exc = None
     for mdl in chain:
-        url = f"https://generativelanguage.googleapis.com/v1beta/models/{mdl}:generateContent?key={api_key}"
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{mdl}:generateContent"
         try:
             data = _http_post_json(
                 url,
@@ -268,7 +268,7 @@ def _call_gemini(user_msg: str, api_key: str, model: str) -> str:
                         "responseMimeType": "application/json",
                     },
                 },
-                headers={},
+                headers={"x-goog-api-key": api_key.strip()},
             )
             parts = data["candidates"][0]["content"]["parts"]
             return "".join(p.get("text", "") for p in parts)
@@ -370,7 +370,7 @@ def _call_provider_custom(
                 chain.append(m)
         last_exc = None
         for g_mdl in chain:
-            url = f"https://generativelanguage.googleapis.com/v1beta/models/{g_mdl}:generateContent?key={api_key.strip()}"
+            url = f"https://generativelanguage.googleapis.com/v1beta/models/{g_mdl}:generateContent"
             try:
                 data = _http_post_json(
                     url,
@@ -379,7 +379,7 @@ def _call_provider_custom(
                         "contents": [{"role": "user", "parts": [{"text": user_msg}]}],
                         "generationConfig": {"temperature": 0.0, "responseMimeType": "application/json"},
                     },
-                    headers={},
+                    headers={"x-goog-api-key": api_key.strip()},
                 )
                 parts = data["candidates"][0]["content"]["parts"]
                 return "".join(p.get("text", "") for p in parts)

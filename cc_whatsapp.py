@@ -573,14 +573,17 @@ class WhatsAppNotifier:
             return {"ok": True, "groups": self._cached_groups, "connected": bool(res.get("connected"))}
         return {"ok": False, "error": res.get("error") or "Failed to list groups", "groups": self._cached_groups}
 
-    def send_text(self, group_jid: str, text: str) -> dict[str, Any]:
+    def send_text(self, group_jid: str, text: str, dedup_key: str = "") -> dict[str, Any]:
         jid = (group_jid or "").strip()
         if not jid:
             return {"ok": False, "error": "Select a WhatsApp Group first."}
         ok, err = self.ensure_bridge_running()
         if not ok:
             return {"ok": False, "error": err}
-        return self._bridge_request("POST", "/send", {"jid": jid, "text": text}, timeout=15.0)
+        payload: dict[str, Any] = {"jid": jid, "text": text}
+        if dedup_key:
+            payload["dedup_key"] = str(dedup_key).strip()[:160]
+        return self._bridge_request("POST", "/send", payload, timeout=15.0)
 
     def send_test_message(self) -> dict[str, Any]:
         cfg = get_saved_settings()
@@ -617,7 +620,11 @@ class WhatsAppNotifier:
             "scheduled_ts": scheduled_ts,
         }
         text = format_stream_message(stream, cfg.get("template"))
-        res = self.send_text(jid, text)
+        dedup_key = f"{jid}:{video_id}:{live_status}" if video_id else ""
+        try:
+            res = self.send_text(jid, text, dedup_key=dedup_key)
+        except TypeError:
+            res = self.send_text(jid, text)
         if not res.get("ok"):
             err = res.get("error") or "Failed to send WhatsApp message"
             if video_id:

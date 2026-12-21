@@ -2261,6 +2261,8 @@ def export_short_fcpxml(
     timeline_name: str = "ClipCutter Vertical Short (9:16)",
     v2_overlays: Optional[List[Dict[str, Any]]] = None,
     v3_presenter_mov: Optional[str | Path] = None,
+    v_tbh_mov: Optional[str | Path] = None,
+    v_tbh_dur_sec: float = 2.5,
     v3_captions_mov: Optional[str | Path] = None,
     v4_banner_mov: Optional[str | Path] = None,
     v4_banner_dur_sec: float = 3.5,
@@ -2350,6 +2352,23 @@ def export_short_fcpxml(
         )
         ET.SubElement(pres_el, "media-rep", kind="original-media", src="file://" + urllib.parse.quote(abs_pres))
 
+    tbh_aid: Optional[str] = None
+    tbh_dur_f = max(1, min(dur_f, int(round(float(v_tbh_dur_sec or 2.5) * fps))))
+    if v_tbh_mov and os.path.isfile(str(v_tbh_mov)):
+        abs_tbh = os.path.abspath(str(v_tbh_mov))
+        tbh_aid = f"r{res_idx}"
+        res_idx += 1
+        tbh_el = ET.SubElement(
+            resources, "asset",
+            id=tbh_aid,
+            name=Path(abs_tbh).name,
+            start="0s",
+            duration=f"{tbh_dur_f}/{fps}s",
+            hasVideo="1",
+            format="r1",
+        )
+        ET.SubElement(tbh_el, "media-rep", kind="original-media", src="file://" + urllib.parse.quote(abs_tbh))
+
     cap_aid: Optional[str] = None
     if v3_captions_mov and os.path.isfile(str(v3_captions_mov)):
         abs_cap = os.path.abspath(str(v3_captions_mov))
@@ -2430,6 +2449,19 @@ def export_short_fcpxml(
             offset="0s",
             start="0s",
             duration=dur_str,
+            tcFormat="NDF",
+        )
+        next_lane += 1
+
+    if tbh_aid:
+        ET.SubElement(
+            main_clip, "asset-clip",
+            name="Text Behind Head Hook",
+            ref=tbh_aid,
+            lane=str(next_lane),
+            offset="0s",
+            start="0s",
+            duration=f"{tbh_dur_f}/{fps}s",
             tcFormat="NDF",
         )
         next_lane += 1
@@ -2772,6 +2804,74 @@ def prune_shorts_cache(max_dirs: int = 3, keep_id: str = "", max_total_gb: float
         except OSError:
             pass
 
+    # Sweep unreferenced Short uploads/user_assets/filmstrips older than 14 days (NEVER deleting anything referenced by a Short!)
+    try:
+        prune_unreferenced_short_uploads(max_age_days=14)
+    except Exception:
+        pass
+
+    return removed
+
+
+def prune_unreferenced_short_uploads(max_age_days: int = 14) -> int:
+    """Remove old files in shorts_cache/{uploads,user_assets,filmstrips} that no Short job references."""
+    if not SHORTS_CACHE_DIR.is_dir():
+        return 0
+    cutoff = time.time() - max(1, int(max_age_days)) * 86400
+    referenced: set[str] = set()
+    try:
+        with with_db() as conn:
+            rows = conn.execute("SELECT spec_json FROM short_jobs").fetchall()
+        for r in rows:
+            raw = str(r["spec_json"] or "")
+            if not raw:
+                continue
+            try:
+                spec = json.loads(raw)
+            except ValueError:
+                continue
+            if not isinstance(spec, dict):
+                continue
+            for k in ("source_video", "filmstrip_path"):
+                v = str(spec.get(k) or "").strip()
+                if v:
+                    referenced.add(str(Path(v).resolve()))
+                    referenced.add(Path(v).name)
+            for b in (spec.get("beats") or []):
+                if isinstance(b, dict):
+                    for k in ("video_path", "image_path", "file_path"):
+                        v = str(b.get(k) or "").strip()
+                        if v:
+                            referenced.add(str(Path(v).resolve()))
+                            referenced.add(Path(v).name)
+            for a in (spec.get("custom_assets") or []):
+                if isinstance(a, dict):
+                    for k in ("path", "video_path", "image_path"):
+                        v = str(a.get(k) or "").strip()
+                        if v:
+                            referenced.add(str(Path(v).resolve()))
+                            referenced.add(Path(v).name)
+    except Exception:
+        # If DB cannot be queried, refuse to delete any user upload
+        return 0
+
+    removed = 0
+    for sub in ("uploads", "user_assets", "filmstrips"):
+        sub_dir = SHORTS_CACHE_DIR / sub
+        if not sub_dir.is_dir():
+            continue
+        for f in sub_dir.iterdir():
+            if not f.is_file():
+                continue
+            try:
+                if f.stat().st_mtime >= cutoff:
+                    continue
+                if str(f.resolve()) in referenced or f.name in referenced:
+                    continue
+                f.unlink(missing_ok=True)
+                removed += 1
+            except OSError:
+                pass
     return removed
 
 
@@ -3182,7 +3282,7 @@ def export_short_job_fcpxml(
         )
         meta["resolve_captions"] = str(v3_cap)
 
-    # 4. Track V5: Optional Opening Hook Banner (ProRes 4444 alpha 1080x1920)
+    # 4. Track V5: Optional Opening Hook (Banner alpha OR Text Behind Head intro clip)
     v4_ban: Optional[Path] = None
     v4_ban_dur = 3.5
     found_ban = _find_cached_remotion_clip(remotion_cache, "short__banner_overlay_")
@@ -3200,6 +3300,30 @@ def export_short_job_fcpxml(
             y=0,  # the MP4 overlays this strip at the very top; its own topY prop sets the inset
         )
 
+    v_tbh: Optional[Path] = None
+    v_tbh_dur = float(intro.get("tbh_dur") or 2.5)
+    if intro["tbh_enabled"]:
+        tbh_src_str = str(meta.get("tbh_intro_path") or "").strip()
+        tbh_src = Path(tbh_src_str) if (tbh_src_str and Path(tbh_src_str).is_file()) else None
+        if tbh_src is None and work_dir.is_dir():
+            tbh_cands = sorted(work_dir.glob("tbh_intro_*.mp4"), key=lambda p: p.stat().st_mtime, reverse=True)
+            if tbh_cands:
+                tbh_src = tbh_cands[0]
+        if tbh_src is not None and tbh_src.is_file():
+            _p(91.0, "Exporting Text Behind Head opening hook track…")
+            try:
+                probed_d = float(sv._probe_media(tbh_src).get("duration") or 0.0)
+                if probed_d > 0.2:
+                    v_tbh_dur = min(v_tbh_dur, probed_d)
+            except Exception:
+                pass
+            dst_tbh = media_dir / "03_Text_Behind_Head_Intro.mp4"
+            tbh_params = {"dur": round(v_tbh_dur, 3)}
+            if _export_media_stale(dst_tbh, tbh_src, tbh_params):
+                shutil.copy2(tbh_src, dst_tbh)
+                _mark_export_media(dst_tbh, tbh_src, tbh_params)
+            v_tbh = dst_tbh
+
     _p(95.0, "Writing multi-track 1080×1920 DaVinci Resolve .fcpxml + .srt…")
     fcpxml_out = bundle_dir / f"{slug}_{short_id[-4:]}_Resolve.fcpxml"
     fcpxml_path = export_short_fcpxml(
@@ -3209,6 +3333,8 @@ def export_short_job_fcpxml(
         timeline_name=f"{job.get('title') or slug} (9:16 Editable)",
         v2_overlays=v2_overlays,
         v3_presenter_mov=v3_presenter_mov,
+        v_tbh_mov=v_tbh,
+        v_tbh_dur_sec=v_tbh_dur,
         v3_captions_mov=v3_cap,
         v4_banner_mov=v4_ban,
         v4_banner_dur_sec=v4_ban_dur,
@@ -3233,6 +3359,7 @@ def export_short_job_fcpxml(
             "v3_presenter_alpha": str(v3_presenter_mov) if v3_presenter_mov else "",
             "v4_captions_alpha": str(v3_cap) if v3_cap else "",
             "v5_banner_alpha": str(v4_ban) if v4_ban else "",
+            "tbh_intro_clip": str(v_tbh) if v_tbh else "",
             "originals_copied": len(copied_originals),
         },
         "job": updated,

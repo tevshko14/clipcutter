@@ -177,11 +177,16 @@ def extract_clean_voice_ref(
         s1 = min(len(arr), int(round((best_start + clip_dur) * sr)))
         ref_arr = arr[s0:s1]
         pcm = np.clip(ref_arr * 32767.0, -32768, 32767).astype(np.int16)
-        with wave.open(str(out), "wb") as wf:
-            wf.setnchannels(1)
-            wf.setsampwidth(2)
-            wf.setframerate(sr)
-            wf.writeframes(pcm.tobytes())
+        tmp_out = out.with_name(f".{out.stem}_{os.getpid()}_{time.time_ns()}.wav")
+        try:
+            with wave.open(str(tmp_out), "wb") as wf:
+                wf.setnchannels(1)
+                wf.setsampwidth(2)
+                wf.setframerate(sr)
+                wf.writeframes(pcm.tobytes())
+            os.replace(tmp_out, out)
+        finally:
+            tmp_out.unlink(missing_ok=True)
 
         speech_db = _measure_speech_dbfs(out)
         return {
@@ -256,18 +261,23 @@ def generate_voice_patch(
             gain_db = max(-14.0, min(14.0, target_db - patch_db_before))
 
         af = f"volume={gain_db:+.2f}dB,alimiter=limit=0.89:attack=5:release=50"
-        r_conv = subprocess.run(
-            [
-                "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
-                "-i", str(raw_patch),
-                "-af", af,
-                "-ar", "48000", "-ac", "1", "-c:a", "pcm_s16le",
-                str(out_p),
-            ],
-            capture_output=True, text=True,
-        )
-        if r_conv.returncode != 0 or not out_p.is_file():
-            raise RuntimeError(f"FFmpeg 48k WAV loudness match failed: {(r_conv.stderr or '')[:220]}")
+        tmp_out_p = out_p.with_name(f".{out_p.stem}_{os.getpid()}_{time.time_ns()}.wav")
+        try:
+            r_conv = subprocess.run(
+                [
+                    "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
+                    "-i", str(raw_patch),
+                    "-af", af,
+                    "-ar", "48000", "-ac", "1", "-c:a", "pcm_s16le",
+                    str(tmp_out_p),
+                ],
+                capture_output=True, text=True, timeout=180,
+            )
+            if r_conv.returncode != 0 or not tmp_out_p.is_file():
+                raise RuntimeError(f"FFmpeg 48k WAV loudness match failed: {(r_conv.stderr or '')[:220]}")
+            os.replace(tmp_out_p, out_p)
+        finally:
+            tmp_out_p.unlink(missing_ok=True)
 
         patch_db_after = _measure_speech_dbfs(out_p)
 

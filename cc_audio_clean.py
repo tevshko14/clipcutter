@@ -142,7 +142,7 @@ def clean_wav_file(
         r_prep = subprocess.run(
             ["ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
              "-i", str(src), "-ar", "48000", "-ac", "1", "-c:a", "pcm_s16le", str(in_48k)],
-            capture_output=True, text=True,
+            capture_output=True, text=True, timeout=600,
         )
         if r_prep.returncode != 0 or not in_48k.is_file():
             raise RuntimeError(f"FFmpeg 48k WAV prep failed: {(r_prep.stderr or '')[:240]}")
@@ -160,7 +160,7 @@ def clean_wav_file(
         cmd.append(str(in_48k))
 
         t_df0 = time.time()
-        r_df = subprocess.run(cmd, capture_output=True, text=True)
+        r_df = subprocess.run(cmd, capture_output=True, text=True, timeout=600)
         df_sec = time.time() - t_df0
         cleaned = df_out_dir / in_48k.name
         if r_df.returncode != 0 or not cleaned.is_file():
@@ -219,7 +219,7 @@ def polish_video_audio(
         if max_duration_sec:
             ext_cmd += ["-t", f"{float(max_duration_sec):.2f}"]
         ext_cmd += ["-vn", "-ar", "48000", "-ac", "1", "-c:a", "pcm_s16le", str(raw_wav)]
-        r_ext = subprocess.run(ext_cmd, capture_output=True, text=True)
+        r_ext = subprocess.run(ext_cmd, capture_output=True, text=True, timeout=600)
         if r_ext.returncode != 0 or not raw_wav.is_file():
             raise RuntimeError(f"Audio extraction failed: {(r_ext.stderr or '')[:240]}")
 
@@ -240,7 +240,7 @@ def polish_video_audio(
             "-shortest",
             str(out),
         ]
-        r_mux = subprocess.run(mux_cmd, capture_output=True, text=True)
+        r_mux = subprocess.run(mux_cmd, capture_output=True, text=True, timeout=600)
         if r_mux.returncode != 0 or not out.is_file():
             raise RuntimeError(f"FFmpeg lossless video remux failed: {(r_mux.stderr or '')[:240]}")
 

@@ -36,6 +36,10 @@ def seed(home: Path) -> None:
     for name in (".nvm", ".local"):
         if (Path.home() / name).exists():
             (home / name).symlink_to(Path.home() / name)
+    hf_cache = Path.home() / ".cache" / "huggingface"
+    if hf_cache.exists():
+        (home / ".cache").mkdir(parents=True, exist_ok=True)
+        (home / ".cache" / "huggingface").symlink_to(hf_cache)
     if (live / "config.json").is_file():
         cfg = json.loads((live / "config.json").read_text(encoding="utf-8"))
         cfg = {k: "" if isinstance(v, str) and SECRET.search(k) else v for k, v in cfg.items()}
