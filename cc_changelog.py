@@ -10,6 +10,12 @@ Write each line for Tevis: what he will notice, in plain words, no file or code 
 KINDS = ("new", "better", "fixed")
 
 RELEASES = [
+    {"version": "6.5.0", "date": "2026-12-22", "title": "You pick the Shorts", "changes": [
+        ("new", "Shorts the AI finds now wait in Ideas for your yes or no. You can play the exact moment and read what's said before you decide."),
+        ("new", "Say no with one click on the reason. The AI reads your past answers every time it looks for Shorts, so its picks should get closer to yours."),
+        ("better", "Nothing is edited or rendered until you say yes. Before, every idea was edited and the top one or two were rendered."),
+        ("better", "Searching the same recording again skips moments you've already answered."),
+    ]},
     {"version": "6.4.1", "date": "2026-12-22", "title": "New clips save outside the Desktop", "changes": [
         ("fixed", "New clips save to the ClipCutter_Clips folder in your home folder, because macOS can block ClipCutter from using the Desktop. Clips already on your Desktop stay where they are."),
     ]},

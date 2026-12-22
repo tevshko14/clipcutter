@@ -12216,9 +12216,9 @@ function pvRenderStep4Export() {
             <input type="checkbox" ${pvAutoPublishKit ? 'checked' : ''} onchange="pvAutoPublishKit=this.checked;try{localStorage.setItem('cc_exp_auto_pub',this.checked?'1':'0')}catch(e){}">
             <span>Titles &amp; Description</span>
           </label>
-          <label style="display:inline-flex;align-items:center;gap:6px;cursor:pointer;color:var(--text);" title="Reuses this Rough Cut's WhisperX transcript to mine & auto-render up to 2 vertical Shorts in the background">
+          <label style="display:inline-flex;align-items:center;gap:6px;cursor:pointer;color:var(--text);" title="Reuses this Rough Cut's WhisperX transcript to look for Shorts in the background. They wait in Shorts > Ideas for your yes or no">
             <input type="checkbox" ${pvAutoMineShorts ? 'checked' : ''} onchange="pvAutoMineShorts=this.checked;try{localStorage.setItem('cc_exp_auto_shorts',this.checked?'1':'0')}catch(e){}">
-            <span>Mine 2 Shorts (bg)</span>
+            <span>Find Shorts ideas (bg)</span>
           </label>
           <label style="display:inline-flex;align-items:center;gap:6px;cursor:pointer;color:var(--text);" title="Drafts a companion X Thread with your best rendered motion slides attached in the background">
             <input type="checkbox" ${pvAutoDraftXThread ? 'checked' : ''} onchange="pvAutoDraftXThread=this.checked;try{localStorage.setItem('cc_exp_auto_xthread',this.checked?'1':'0')}catch(e){}">

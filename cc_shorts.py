@@ -120,7 +120,8 @@ def _sanitize_slug(raw: str, fallback: str = "SHORT") -> str:
     return cleaned[:40] or fallback
 
 
-VALID_SHORT_LIFECYCLE_STAGES = ("active", "scheduled", "posted", "archived")
+VALID_SHORT_LIFECYCLE_STAGES = ("active", "scheduled", "posted", "archived", "idea", "passed")
+_NOT_YET_SHORTS = "COALESCE(lifecycle_stage, '') NOT IN ('idea', 'passed')"  # waiting for Tevis's yes, or got a no
 
 
 def _hydrate_short_row(row: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
@@ -163,6 +164,8 @@ def list_short_jobs(
     if lifecycle_stage and lifecycle_stage.strip().lower() in VALID_SHORT_LIFECYCLE_STAGES:
         clauses.append("COALESCE(NULLIF(lifecycle_stage, ''), 'active') = ?")
         params.append(lifecycle_stage.strip().lower())
+    else:
+        clauses.append(_NOT_YET_SHORTS)
     where = (" WHERE " + " AND ".join(clauses)) if clauses else ""
     lim = max(1, min(500, int(limit or 80)))
     params.append(lim)
@@ -215,6 +218,7 @@ def create_short_job(
     matting_mode: str = "rvm",
     spec: Optional[Dict[str, Any]] = None,
     packaging: Optional[Dict[str, Any]] = None,
+    lifecycle_stage: str = "active",
 ) -> Dict[str, Any]:
     sid = f"sh_{uuid.uuid4().hex[:10]}"
     spec_obj = dict(spec or {})
@@ -223,8 +227,8 @@ def create_short_job(
     with with_db() as conn:
         conn.execute(
             "INSERT INTO short_jobs (id, source_kind, source_id, project_id, ticker, title, layout, matting_mode, "
-            "status, progress, status_message, spec_json, packaging_json) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'draft', 0.0, 'Ready to render', ?, ?)",
+            "status, progress, status_message, spec_json, packaging_json, lifecycle_stage) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'draft', 0.0, 'Ready to render', ?, ?, ?)",
             (
                 sid,
                 source_kind,
@@ -236,6 +240,7 @@ def create_short_job(
                 matting_mode,
                 json.dumps(spec_obj),
                 json.dumps(packaging or {}),
+                lifecycle_stage,
             ),
         )
         conn.commit()
@@ -648,6 +653,12 @@ def _load_shorts_philosophy_rules() -> str:
     return _FALLBACK_SHORTS_PHILOSOPHY
 
 
+def _rules_and_taste() -> str:
+    from cc_short_ideas import taste_block
+
+    return f"{_load_shorts_philosophy_rules()}\n\n{taste_block()}".rstrip()
+
+
 def _clean_words_for_mining(words: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     """Run Channel Finance Glossary + broken-number merging BEFORE sentence splitting & LLM mining."""
     if not words:
@@ -757,7 +768,7 @@ def _build_miner_prompt(
     default_layout = "dual_host_stack" if is_multi_host else "presenter_cutout"
     max_shorts, is_auto = _compute_dynamic_short_ceiling(total_source_sec, count)
     scope_note = f" ({chapter_label})" if chapter_label else ""
-    philosophy_block = _load_shorts_philosophy_rules()
+    philosophy_block = _rules_and_taste()
 
     if is_auto:
         qty_rule = (
@@ -834,7 +845,7 @@ def _build_script_doctor_prompt(
     source_kind: str = "",
 ) -> str:
     """Pass 2 Executive Shorts Producer & Script Doctor V4: inspects BEFORE/DRAFT/AFTER context, trims throat-clearing, completes cut-off thoughts, stops hard at topic boundaries, and KILLS weak/no-take clips."""
-    philosophy_block = _load_shorts_philosophy_rules()
+    philosophy_block = _rules_and_taste()
     show_pauses = str(source_kind or "").strip().lower() != "roughcut"
 
     draft_blocks: List[str] = []
@@ -1850,10 +1861,15 @@ def mine_shorts_from_units(
             reverse=True,
         )
 
+    from cc_short_ideas import answered_spans
+
     created_jobs: List[Dict[str, Any]] = []
     accepted_spans: List[List[Dict[str, Any]]] = []
+    seen_spans = answered_spans(source_kind, source_id)
+    seen_count = 0
 
     def _try_accept(item_list: List[Dict[str, Any]]):
+        nonlocal seen_count
         for item in item_list:
             if len(created_jobs) >= max_shorts:
                 break
@@ -1878,6 +1894,9 @@ def mine_shorts_from_units(
             if not norm:
                 continue
             cand_segs = (norm.get("spec") or {}).get("segments") or []
+            if any(_spans_overlap_ratio(cand_segs, seen) > 0.5 for seen in seen_spans):
+                seen_count += 1
+                continue
             if any(_spans_overlap_ratio(cand_segs, prev) > 0.20 for prev in accepted_spans):
                 log.info("Short miner skipped overlapping duplicate %r (>20%% overlap with earlier Short)", norm.get("title"))
                 continue
@@ -1893,13 +1912,14 @@ def mine_shorts_from_units(
                 layout=norm["layout"],
                 matting_mode=norm["matting_mode"],
                 spec=spec_with_engine,
+                lifecycle_stage="idea",
             )
             created_jobs.append(job)
 
     _try_accept(raw_shorts)
 
     # Heuristic fallback ONLY if LLM failed to produce usable timed segments (never when LLM intentionally filtered everything out!)
-    if not created_jobs and units and not (llm_evaluated_source and (killed_takes or editorial_notes)):
+    if not created_jobs and not seen_count and units and not (llm_evaluated_source and (killed_takes or editorial_notes)):
         fallback_items = _heuristic_mine_shorts(units, ticker, topic, count=0 if is_auto else max_shorts, is_multi_host=is_multi_host)
         engine_used = f"{engine_used} -> heuristic-fallback" if engine_used != "heuristic-miner" else "heuristic-miner"
         _try_accept(fallback_items)
@@ -1909,10 +1929,14 @@ def mine_shorts_from_units(
         prefix = f"Kept {len(created_jobs)} strong take(s), filtered out {len(killed_takes)} weak/no-opinion clip(s)."
         summary_note = f"{prefix} {summary_note}".strip()[:460]
 
+    if seen_count:
+        summary_note = f"Skipped {seen_count} you've already seen. {summary_note}".strip()[:460]
+
     return {
         "ok": True,
         "engine": engine_used,
         "count_mode": "auto" if is_auto else "fixed",
+        "already_seen": seen_count,
         "editorial_decision": summary_note,
         "killed_count": len(killed_takes),
         "killed_takes": killed_takes[:20],
@@ -3689,68 +3713,10 @@ def start_mine_shorts_task(
                 else:
                     res = mine_shorts_from_roughcut(target_id_str, count=count, use_llm=use_llm)
 
-                # Option A Auto-Pipeline:
-                # 1) Auto-run AI Shorts Producer & Visual Director on EVERY mined Short (~3-5s each via Gemini Flash)
-                #    so every Short lands scored, script-tightened, layout-picked, and mapped to word-synced beats.
-                # 2) Sort by AI Producer overall_score descending & auto-render #1 + any Short scoring >= 80/100!
-                jobs_list = res.get("jobs") or []
-                if jobs_list:
-                    import cc_shorts_director as sdir
-
-                    directed_jobs: List[Dict[str, Any]] = []
-                    total_j = len(jobs_list)
-                    for idx, j in enumerate(jobs_list):
-                        jid = j.get("id")
-                        if not jid:
-                            continue
-                        task["message"] = f"AI Producer directing Short {idx + 1}/{total_j} (Gemini Flash)…"
-                        try:
-                            dir_res = sdir.direct_short_job(
-                                jid,
-                                use_llm=use_llm,
-                                auto_apply_layout=True,
-                                tighten_script=True,
-                                director="v1",  # one paid multi-minute run per mined Short would add up
-                            )
-                            directed_jobs.append(dir_res.get("job") or j)
-                        except Exception as de:
-                            log.debug("AI Producer skipped for %s: %s", jid, de)
-                            directed_jobs.append(j)
-
-                    def _job_score(job_obj: Dict[str, Any]) -> int:
-                        pb = ((job_obj.get("spec") or {}).get("producer_brief") or {})
-                        try:
-                            return int(pb.get("overall_score") or 0)
-                        except (TypeError, ValueError):
-                            return 0
-
-                    directed_jobs.sort(key=_job_score, reverse=True)
-                    res["jobs"] = directed_jobs
-
-                    # Smart Auto-Render Cap: for huge multi-hour streams finding 4+ proposals, auto-render ONLY #1 top-scored Short
-                    # so we don't saturate GPU with 8 simultaneous renders — all others stay ready in Active queue for 1-click Render/Archive!
-                    max_auto_renders = 1 if len(directed_jobs) >= 4 else 2
-                    auto_rendered_ids: List[str] = []
-                    for rank, j in enumerate(directed_jobs):
-                        if len(auto_rendered_ids) >= max_auto_renders:
-                            break
-                        jid = j.get("id")
-                        sc = _job_score(j)
-                        if jid and (rank == 0 or sc >= 80):
-                            try:
-                                start_render_short_job(jid, also_export_fcpxml=True)
-                                auto_rendered_ids.append(jid)
-                            except Exception as re_err:
-                                log.debug("Auto-render skipped for %s: %s", jid, re_err)
-                    if auto_rendered_ids:
-                        res["auto_rendered_id"] = auto_rendered_ids[0]
-                        res["auto_rendered_ids"] = auto_rendered_ids
-
                 task["status"] = "done"
                 task["result"] = res
                 n_found = len(res.get("jobs") or [])
-                mode_tag = "Auto" if res.get("count_mode") == "auto" else "Fixed"
-                task["message"] = f"AI found & directed {n_found} Short{'' if n_found == 1 else 's'} ({mode_tag} · {res.get('engine', 'AI')})"
+                task["message"] = f"Found {n_found} idea{'' if n_found == 1 else 's'} for you to pick from"
         except Exception as e:
             log.warning("Background Short mine (%s:%s) failed: %s", source_kind, target_id, e)
             task["status"] = "error"

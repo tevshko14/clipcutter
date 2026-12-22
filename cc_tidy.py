@@ -87,7 +87,7 @@ def published() -> dict[tuple[str, str], dict]:
         jobs = rows_to_list(conn.execute("SELECT id, video_filename, stage, updated_at, motion_json FROM roughcut_jobs").fetchall())
         shorts = rows_to_list(conn.execute("SELECT id, title, updated_at, output_mp4_path FROM short_jobs WHERE lifecycle_stage = 'posted'").fetchall())
         clips = rows_to_list(conn.execute("SELECT id, note, created_at, raw_file, export_file FROM clips WHERE posted = 1 AND raw_file != ''").fetchall())
-        sources = {str((json.loads(r[0] or "{}") or {}).get("source_video") or "") for r in conn.execute("SELECT spec_json FROM short_jobs").fetchall()}
+        sources = {str((json.loads(r[0] or "{}") or {}).get("source_video") or "") for r in conn.execute("SELECT spec_json FROM short_jobs WHERE COALESCE(lifecycle_stage, '') != 'passed'").fetchall()}
     for j in jobs:
         p = projects.get(j["id"])
         if (p["status"] if p else j["stage"]) == "published":

@@ -19,6 +19,7 @@ import {
   Image as ImageIcon,
   Layers,
   Library,
+  Lightbulb,
   Loader2,
   Maximize2,
   Mic,
@@ -51,6 +52,7 @@ import {
   sortBeatsByTime,
 } from '@/lib/beatTimeline'
 import CreateShortWorkbench from './CreateShortWorkbench'
+import ShortIdeas from './ShortIdeas'
 import FactNote from './FactNote'
 import { cardMetric, withFieldText, withMetric } from '@/lib/cardText'
 
@@ -168,6 +170,8 @@ async function copyText(text, label = 'Copied') {
 export function ShortsStudioView({
   subView = 'studio', // 'studio' | 'library'
   onSubViewChange,
+  ideasCount = 0,
+  onIdeasCountChange,
   pendingClipConvert = null,
   onPendingClipHandled,
   onJobsCountChange,
@@ -224,6 +228,7 @@ export function ShortsStudioView({
   const [covHeadshotId, setCovHeadshotId] = useState('')
   const [covSparkline, setCovSparkline] = useState(false)
   const [ytDescDraft, setYtDescDraft] = useState('')
+  const [ideasNonce, setIdeasNonce] = useState(0)
   const [lifecycleFilter, setLifecycleFilter] = useState('active') // 'active' | 'done'
   const [dirtyMap, setDirtyMap] = useState({})
   const [layoutPreviews, setLayoutPreviews] = useState(null) // { cached, elapsed_sec, layouts, moments, previews: { [layout]: [...] } }
@@ -436,6 +441,7 @@ export function ShortsStudioView({
           prev.map((cur) => {
             const fresh = byId.get(cur.id)
             if (!fresh) return cur
+            if (!cur.spec?.producer_brief && fresh.spec?.producer_brief) return fresh // the AI edit finished meanwhile
             // Preserve user's in-flight layout/title/spec edits while syncing render progress & output files
             if (cur.status === 'rendering' && fresh.status === 'ready') {
               toast.success(`9:16 Short ready: ${fresh.title}`, {
@@ -637,6 +643,17 @@ export function ShortsStudioView({
     throw new Error('Timed out waiting for Shorts mining — refresh Shorts Studio to check results.')
   }, [])
 
+  // After a yes: wait for the AI edit in the background, then show the finished edit in the queue.
+  const followMake = async (idea, taskId) => {
+    await loadAll(true)
+    try {
+      await pollMineTask(taskId, `make:${idea.id}`, 'AI edit')
+    } catch (err) {
+      toast.error(`${idea.title}: ${err?.message || 'AI edit failed'}`)
+    }
+    await loadAll(true)
+  }
+
   // Handle "Send to Shorts" handoff from legacy Clips / History tabs
   const convertClipToShorts = useCallback(async (clipId, note = '', count = 0) => {
     if (!clipId) return
@@ -655,15 +672,15 @@ export function ShortsStudioView({
         toast.error(res.error)
         return
       }
-      toast.success(`AI found ${res.count || 0} Short${res.count === 1 ? '' : 's'} in "${note || 'Livestream Clip'}"`, {
+      toast.success(`Found ${res.count || 0} idea${res.count === 1 ? '' : 's'} in "${note || 'Livestream Clip'}"`, {
         description: res.editorial_decision || (res.is_multi_host
           ? '2-host stream detected · Dual-Host Stack + DeepFilterNet3 enabled'
           : `Powered by ${res.engine || 'Gemini Flash'} · Script-driven Auto mode`),
       })
       await loadAll(true)
       if (res.jobs?.[0]?.id) {
-        setSelectedId(res.jobs[0].id)
-        if (onSubViewChange) onSubViewChange('studio')
+        setIdeasNonce((n) => n + 1)
+        if (onSubViewChange) onSubViewChange('ideas')
       }
     } catch (err) {
       toast.error(err?.message || 'Failed to mine Shorts from clip')
@@ -709,13 +726,13 @@ export function ShortsStudioView({
         toast.error(res.error)
         return
       }
-      toast.success(`AI found ${res.count || 0} Short${res.count === 1 ? '' : 's'} in ${rcJob.ticker || rcJob.title}`, {
-        description: res.editorial_decision || `Engine: ${res.engine || 'Gemini Flash'} — opening in Shorts Studio`,
+      toast.success(`Found ${res.count || 0} idea${res.count === 1 ? '' : 's'} in ${rcJob.ticker || rcJob.title}`, {
+        description: res.editorial_decision || 'Say yes to the ones you want made.',
       })
       await loadAll(true)
       if (res.jobs?.[0]?.id) {
-        setSelectedId(res.jobs[0].id)
-        if (onSubViewChange) onSubViewChange('studio')
+        setIdeasNonce((n) => n + 1)
+        if (onSubViewChange) onSubViewChange('ideas')
       }
     } catch (err) {
       toast.error(err?.message || 'Failed to mine Shorts from studio video')
@@ -896,7 +913,7 @@ export function ShortsStudioView({
         toast.error(res.error)
         return
       }
-      toast.success(`AI found ${res.count || 0} Short${res.count === 1 ? '' : 's'} in video!`, {
+      toast.success(`Found ${res.count || 0} idea${res.count === 1 ? '' : 's'} in video!`, {
         description: res.editorial_decision || (res.is_multi_host
           ? '2-host stream detected · Dual-Host Stack + DeepFilterNet3 enabled'
           : `Powered by ${res.engine || 'Gemini Flash'} · 50s–2m45s (<3m) window`),
@@ -904,8 +921,8 @@ export function ShortsStudioView({
       setCompPath('')
       await loadAll(true)
       if (res.jobs?.[0]?.id) {
-        setSelectedId(res.jobs[0].id)
-        if (onSubViewChange) onSubViewChange('studio')
+        setIdeasNonce((n) => n + 1)
+        if (onSubViewChange) onSubViewChange('ideas')
       }
     } catch (err) {
       toast.error(err?.message || 'Failed to mine Shorts from edited video')
@@ -2080,10 +2097,10 @@ export function ShortsStudioView({
           </div>
           <div className="min-w-0">
             <h1 className="text-[15px] font-semibold tracking-[-0.015em] truncate">
-              {subView === 'library' ? 'Shorts Source Library' : 'Shorts Studio · 9:16 Vertical Producer'}
+              {subView === 'ideas' ? 'Shorts Ideas' : subView === 'library' ? 'Shorts Source Library' : 'Shorts Studio · 9:16 Vertical Producer'}
             </h1>
             <p className="text-[11.5px] text-[var(--ink-secondary)] truncate">
-              {subView === 'library'
+              {subView === 'ideas' ? 'Moments the AI thinks could be Shorts' : subView === 'library'
                 ? 'Browse Livestream Clips, analyzed Rough Cuts, or Companion recordings and send them straight into Shorts'
                 : '100% local $0 vertical compositor · AI Virtual Green Screen · WhisperX 20ms · YT / IG / TikTok Packaging'}
             </p>
@@ -2105,6 +2122,20 @@ export function ShortsStudioView({
             >
               <Upload className="h-3.5 w-3.5" />
               <span>Create Short</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => onSubViewChange && onSubViewChange('ideas')}
+              className={cn(
+                'flex items-center gap-1.5 rounded-[6px] px-2.5 py-1 cursor-pointer transition-colors',
+                subView === 'ideas'
+                  ? 'bg-[var(--surface-active)] text-[var(--ink)] font-medium shadow-2xs'
+                  : 'text-[var(--ink-secondary)] hover:text-[var(--ink)]'
+              )}
+            >
+              <Lightbulb className="h-3.5 w-3.5" />
+              <span>Ideas</span>
+              <span className="font-mono-ui text-[10.5px] opacity-70">{ideasCount}</span>
             </button>
             <button
               type="button"
@@ -2170,11 +2201,18 @@ export function ShortsStudioView({
         <CreateShortWorkbench
           projects={sources.projects || []}
           pollMineTask={pollMineTask}
-          onCreated={async (jobId) => {
+          onCreated={async (jobId, isIdea) => {
             await loadAll(true)
-            if (jobId) setSelectedId(jobId)
-            if (onSubViewChange) onSubViewChange('studio')
+            if (jobId && !isIdea) setSelectedId(jobId)
+            if (onSubViewChange) onSubViewChange(isIdea ? 'ideas' : 'studio')
           }}
+        />
+      ) : subView === 'ideas' ? (
+        <ShortIdeas
+          refresh={ideasNonce}
+          onCount={onIdeasCountChange}
+          onYes={followMake}
+          onOpenLibrary={() => onSubViewChange('library')}
         />
       ) : subView === 'library' ? (
         <div className="flex flex-1 min-h-0 flex-col overflow-hidden">

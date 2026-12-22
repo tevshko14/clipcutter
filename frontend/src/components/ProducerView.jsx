@@ -58,6 +58,10 @@ function statusTone(p) {
   return { tone: 'warn', pulse: false, label: 'Pick Angle' }
 }
 
+/** How many Shorts ideas from this video are waiting for a yes or no. */
+const ideasFor = (res, proj) => (res?.ideas || []).filter((i) =>
+  i.project_id === proj.id || (proj.roughcut_job_id && i.source_id === proj.roughcut_job_id)).length
+
 export function ProducerView({
   selectedProjectId,
   initialStepHint,
@@ -73,6 +77,7 @@ export function ProducerView({
   onOpenTitleLab,
   onOpenThumbnailLab,
   onOpenShortsStudio,
+  onOpenShortIdeas,
   onOpenXThreads,
   onOpenTierSettings,
   onProjectsChange,
@@ -137,6 +142,7 @@ export function ProducerView({
 
   // Step 5 Distribute (2 focused sub-tabs: 'shorts' | 'xthread' — zero bloat in Packaging!)
   const [distTab, setDistTab] = useState('shorts')
+  const [distIdeas, setDistIdeas] = useState(0)
   const [distShorts, setDistShorts] = useState([])
   const [distShortsLoading, setDistShortsLoading] = useState(false)
   const [distShortsMining, setDistShortsMining] = useState(false)
@@ -353,10 +359,12 @@ export function ProducerView({
     setDistShortsLoading(true)
     setDistXLoading(true)
     try {
-      const [shRes, xRes] = await Promise.all([
+      const [shRes, xRes, ideaRes] = await Promise.all([
         api('GET', '/api/shorts/jobs?limit=60'),
         api('GET', `/api/x-threads/projects/${proj.id}`),
+        api('GET', '/api/shorts/ideas'),
       ])
+      setDistIdeas(ideasFor(ideaRes, proj))
       if (shRes?.jobs) {
         const matched = shRes.jobs.filter((j) =>
           (j.project_id && j.project_id === proj.id) ||
@@ -393,10 +401,12 @@ export function ProducerView({
           setDistShortsTaskId('')
         }
       }
-      const [shRes, xRes] = await Promise.all([
+      const [shRes, xRes, ideaRes] = await Promise.all([
         api('GET', '/api/shorts/jobs?limit=60'),
         api('GET', `/api/x-threads/projects/${current.id}`),
+        api('GET', '/api/shorts/ideas'),
       ])
+      setDistIdeas(ideasFor(ideaRes, current))
       if (shRes?.jobs) {
         setDistShorts(shRes.jobs.filter((j) =>
           (j.project_id && j.project_id === current.id) ||
@@ -2576,6 +2586,13 @@ export function ProducerView({
                         </div>
                       </div>
 
+                      {distIdeas > 0 && (
+                        <div className="flex flex-wrap items-center justify-between gap-3 rounded-[10px] border border-[var(--border-strong)] bg-[var(--surface-subtle)] px-3.5 py-2.5 text-[12.5px]">
+                          <span>{distIdeas === 1 ? '1 idea is' : `${distIdeas} ideas are`} waiting for your yes or no.</span>
+                          <Button variant="secondary" size="xs" onClick={onOpenShortIdeas}>Pick now</Button>
+                        </div>
+                      )}
+
                       {distShortsLoading && !distShorts.length ? (
                         <div className="py-10 flex items-center justify-center gap-2 text-[12.5px] text-[var(--ink-muted)]">
                           <Loader2 className="h-4 w-4 animate-spin" /> Loading Shorts…
@@ -2588,7 +2605,7 @@ export function ProducerView({
                               : 'Link or finish a Rough Cut to mine Shorts from this video'}
                           </div>
                           <p className="text-[12px] text-[var(--ink-muted)] max-w-md mx-auto">
-                            Click <strong>Mine Shorts (Auto)</strong> above (or leave <em>Auto-mine Shorts</em> checked on Resolve Export) so AI reads your entire script and extracts only the genuinely strong standalone vertical clips.
+                            Click <strong>Mine Shorts (Auto)</strong> above (or leave <em>Auto-mine Shorts</em> checked on Resolve Export) and the AI suggests moments from your script. You say yes or no before anything is made.
                           </p>
                         </div>
                       ) : (

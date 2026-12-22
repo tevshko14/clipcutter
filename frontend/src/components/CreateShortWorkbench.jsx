@@ -559,6 +559,7 @@ export default function CreateShortWorkbench({
             const saved = await api('PUT', `/api/shorts/jobs/${j.id}`, {
               layout,
               spec: {
+                layout_chosen: true,
                 caption_style: effectiveCaptionStyle,
                 caption_font_size: captionFontSize,
                 caption_word_gap: captionWordGap,
@@ -575,11 +576,11 @@ export default function CreateShortWorkbench({
           }
           if (failed) toast.error(`Could not apply your style to ${failed} Short(s)`)
           if (customAssets.length || researchNotes.trim()) {
-            toast.info('Your visuals and notes are attached. Run the AI Director on a Short to place them.')
+            toast.info('Your visuals and notes are attached, and get used in the ones you say yes to.')
           }
         }
-        toast.success(`AI mined ${res.count || res.jobs?.length || 1} Short(s) with your caption style!`)
-        if (onCreated) await onCreated(firstId)
+        toast.success(`Found ${res.jobs?.length || 0} idea${res.jobs?.length === 1 ? '' : 's'} for you to pick from`)
+        if (onCreated) await onCreated(firstId, true)
         return
       }
 

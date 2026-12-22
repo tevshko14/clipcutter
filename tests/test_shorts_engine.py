@@ -354,7 +354,8 @@ class TestShortsPipelineM2(unittest.TestCase):
         self.assertGreaterEqual(len(job["spec"]["words"]), 5)
 
         # 3. GET /api/shorts/jobs & PUT /api/shorts/jobs/<id>
-        r_list = self.client.get("/api/shorts/jobs?source_kind=roughcut")
+        self.assertFalse(any(j["id"] == short_id for j in self.client.get("/api/shorts/jobs").get_json()["jobs"]))  # waits for his yes
+        r_list = self.client.get("/api/shorts/jobs?source_kind=roughcut&lifecycle_stage=idea")
         self.assertEqual(r_list.status_code, 200)
         self.assertTrue(any(j["id"] == short_id for j in r_list.get_json()["jobs"]))
 

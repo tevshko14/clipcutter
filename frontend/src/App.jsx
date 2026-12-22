@@ -7,6 +7,7 @@ import {
   Image as ImageIcon,
   Layers,
   Library,
+  Lightbulb,
   MessageSquareText,
   Moon,
   Radio,
@@ -53,8 +54,9 @@ export default function App() {
   const [stepHint, setStepHint] = useState(null)
 
   // Shorts section state (Shorts Studio vs Clips Library + legacy handoff)
-  const [shortsSubView, setShortsSubView] = useState('studio') // 'studio' | 'library'
+  const [shortsSubView, setShortsSubView] = useState('studio') // 'create' | 'ideas' | 'studio' | 'library'
   const [shortsCount, setShortsCount] = useState(0)
+  const [ideasCount, setIdeasCount] = useState(0)
   const [pendingClipConvert, setPendingClipConvert] = useState(null)
   const [pendingMotionCueEdit, setPendingMotionCueEdit] = useState(null)
 
@@ -80,6 +82,17 @@ export default function App() {
       legacyRef.current.contentWindow.postMessage({ source: 'cc-shell', action: 'setTheme', theme }, window.location.origin)
     }
   }, [theme])
+
+  // Ideas can arrive on their own after a Rough Cut export, so the sidebar number checks now and then.
+  useEffect(() => {
+    const check = async () => {
+      const res = await api('GET', '/api/shorts/ideas?count=1')
+      if (res?.ok) setIdeasCount(res.waiting)
+    }
+    void check()
+    const timer = setInterval(check, 60_000)
+    return () => clearInterval(timer)
+  }, [view])
 
   const sendLegacy = useCallback((msg) => {
     const win = legacyRef.current?.contentWindow
@@ -107,7 +120,7 @@ export default function App() {
     }
     if (nextView === 'shorts' || nextView.startsWith('shorts:')) {
       const sub = nextView.includes(':') ? nextView.split(':')[1] : 'studio'
-      setShortsSubView(sub === 'library' ? 'library' : (sub === 'create' ? 'create' : 'studio'))
+      setShortsSubView(['library', 'create', 'ideas'].includes(sub) ? sub : 'studio')
       setView('shorts')
       return
     }
@@ -353,6 +366,13 @@ export default function App() {
               onClick={() => navigate('shorts:create')}
             />
             <NavBtn
+              icon={Lightbulb}
+              label="Ideas"
+              badge={ideasCount > 0 ? String(ideasCount) : null}
+              active={view === 'shorts' && shortsSubView === 'ideas'}
+              onClick={() => navigate('shorts:ideas')}
+            />
+            <NavBtn
               icon={Smartphone}
               label="Shorts Studio"
               badge={shortsCount > 0 ? String(shortsCount) : null}
@@ -420,6 +440,7 @@ export default function App() {
               onOpenTitleLab={() => navigate('titlelab')}
               onOpenThumbnailLab={(pid) => { setThumbLabProjectId(pid || selectedProjectId || ''); navigate('thumblab') }}
               onOpenShortsStudio={() => { setShortsSubView('studio'); navigate('shorts') }}
+              onOpenShortIdeas={() => navigate('shorts:ideas')}
               onOpenXThreads={() => navigate('xthreads')}
               onOpenTierSettings={() => navigate('settings', { action: 'switchView', view: 'settings', focusSection: 'tiers' })}
               onProjectsChange={setProjects}
@@ -459,6 +480,8 @@ export default function App() {
               pendingClipConvert={pendingClipConvert}
               onPendingClipHandled={() => setPendingClipConvert(null)}
               onJobsCountChange={setShortsCount}
+              ideasCount={ideasCount}
+              onIdeasCountChange={setIdeasCount}
             />
           )}
 

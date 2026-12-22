@@ -415,6 +415,17 @@ def init_db():
         CREATE INDEX IF NOT EXISTS idx_short_jobs_source
             ON short_jobs(source_kind, source_id, created_at DESC);
 
+        CREATE TABLE IF NOT EXISTS short_answers (
+            short_id TEXT PRIMARY KEY,
+            yes INTEGER NOT NULL,
+            reason TEXT DEFAULT '',
+            note TEXT DEFAULT '',
+            title TEXT DEFAULT '',
+            take TEXT DEFAULT '',
+            ticker TEXT DEFAULT '',
+            answered_at REAL NOT NULL
+        );
+
         CREATE TABLE IF NOT EXISTS short_reference_blueprints (
             id TEXT PRIMARY KEY,
             title TEXT DEFAULT '',

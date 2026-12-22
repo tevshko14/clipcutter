@@ -182,6 +182,7 @@ import cc_thumbnail_studio as tstudio
 import cc_pipeline as pipe
 import cc_short_video as short_video
 import cc_shorts as shorts_eng
+import cc_short_ideas as short_ideas
 import cc_shorts_director as shorts_dir
 import cc_x_threads as xthreads_eng
 import cc_changelog
@@ -9759,7 +9760,8 @@ def api_shorts_sources():
         # Count existing Shorts per (source_kind, source_id)
         cnt_rows = rows_to_list(
             conn.execute(
-                "SELECT source_kind, source_id, COUNT(*) AS cnt FROM short_jobs GROUP BY source_kind, source_id"
+                "SELECT source_kind, source_id, COUNT(*) AS cnt FROM short_jobs "
+                "WHERE COALESCE(lifecycle_stage, '') NOT IN ('idea', 'passed') GROUP BY source_kind, source_id"
             ).fetchall()
         )
         short_counts = {(r["source_kind"], r["source_id"]): int(r["cnt"] or 0) for r in cnt_rows}
@@ -9988,6 +9990,34 @@ def api_shorts_approve(short_id):
     if not job:
         return jsonify({"error": "Short job not found"}), 404
     return jsonify({"ok": True, "job": job})
+
+
+@app.route("/api/shorts/ideas", methods=["GET"])
+def api_shorts_ideas():
+    """Ideas waiting for a yes or no; ?stage=passed lists the ones he said no to, ?count=1 only counts."""
+    if request.args.get("count"):
+        return jsonify({"ok": True, "waiting": short_ideas.waiting()})
+    stage = "passed" if request.args.get("stage") == "passed" else "idea"
+    return jsonify({"ok": True, "ideas": short_ideas.listing(stage), "reasons": short_ideas.REASONS})
+
+
+@app.route("/api/shorts/ideas/<short_id>", methods=["POST"])
+def api_shorts_idea_answer(short_id):
+    data = request.get_json(silent=True) or {}
+    choice = data.get("answer")
+    if choice == "undo":
+        ok, task_id = short_ideas.undo_no(short_id), ""
+    elif choice in ("yes", "no"):
+        try:
+            ok = short_ideas.answer(short_id, choice == "yes", reason=str(data.get("reason") or ""), note=str(data.get("note") or ""))
+        except ValueError as e:
+            return jsonify({"error": str(e)}), 400
+        task_id = short_ideas.make(short_id) if ok and choice == "yes" else ""
+    else:
+        return jsonify({"error": "answer must be yes, no or undo"}), 400
+    if not ok:
+        return jsonify({"error": "That idea was already answered or deleted."}), 409
+    return jsonify({"ok": True, "task_id": task_id, "waiting": short_ideas.waiting()})
 
 
 def _parse_short_mine_count(raw_val) -> int:
