@@ -13,7 +13,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Optional
 
-from cc_config import APP_DIR, DB_PATH, OUTPUT_DIR
+from cc_config import APP_DIR, DB_PATH, DESKTOP_OUTPUT_DIR, OUTPUT_DIR
 
 
 def get_db():
@@ -643,6 +643,7 @@ def _local_date(stored: str) -> str:
 def get_session_output_dir(session_id: str):
     """Return the per-session output folder inside ClipCutter_Clips, creating
     it if needed. Format: ~/ClipCutter_Clips/YYYY-MM-DD_Show_Title/
+    (a show that already has a folder on the Desktop keeps using it).
     The date is the show's go-live day (when the stream happened) in local
     time; falls back to the session's own creation date for orphan sessions."""
     with with_db() as conn:
@@ -670,6 +671,11 @@ def get_session_output_dir(session_id: str):
         folder_name = session_id
 
     out = OUTPUT_DIR / folder_name
+    try:
+        if not out.is_dir() and (DESKTOP_OUTPUT_DIR / folder_name).is_dir():
+            out = DESKTOP_OUTPUT_DIR / folder_name  # keep an older show's clips together
+    except OSError:
+        pass
     out.mkdir(parents=True, exist_ok=True)
     # A ready-made "posted" subfolder to drag worked clips into, keeping the
     # main folder to un-worked clips. Empty and idempotent; harmless if unused.

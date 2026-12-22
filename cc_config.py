@@ -26,7 +26,9 @@ DB_PATH = APP_DIR / "clipcutter.db"
 CONFIG_PATH = APP_DIR / "config.json"
 SESSIONS_DIR = APP_DIR / "sessions"
 SESSIONS_DIR.mkdir(exist_ok=True)
-OUTPUT_DIR = Path.home() / "Desktop" / "ClipCutter Clips RAW"
+# Not on the Desktop: macOS only lets ClipCutter in there with a permission Tevis chose not to give.
+OUTPUT_DIR = Path.home() / "ClipCutter_Clips"
+DESKTOP_OUTPUT_DIR = Path.home() / "Desktop" / "ClipCutter Clips RAW"  # shows cut Aug 19 to Dec 22, 2026
 OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
 
 # Video file extensions accepted by SnipCut (input) and right-click "Open With".

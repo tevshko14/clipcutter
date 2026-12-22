@@ -10,6 +10,9 @@ Write each line for Tevis: what he will notice, in plain words, no file or code 
 KINDS = ("new", "better", "fixed")
 
 RELEASES = [
+    {"version": "6.4.1", "date": "2026-12-22", "title": "New clips save outside the Desktop", "changes": [
+        ("fixed", "New clips save to the ClipCutter_Clips folder in your home folder, because macOS can block ClipCutter from using the Desktop. Clips already on your Desktop stay where they are."),
+    ]},
     {"version": "6.4.0", "date": "2026-12-22", "title": "Clears up after you publish", "changes": [
         ("new", "A week after you publish a video, or mark a Short or clip as posted, its working files go to the Trash. Recordings, finished videos and pictures you uploaded stay."),
         ("new", "Settings lists what's already published and how much space each one uses, so you can pick what goes. Nothing already published moves until you say so."),
