@@ -750,10 +750,11 @@ def _serialize_project(row: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]
 
 
 def list_projects() -> List[Dict[str, Any]]:
+    """Every card. A limit here hides older published videos from the calendar and its monthly counts."""
     with with_db() as conn:
         rows = rows_to_list(
             conn.execute(
-                "SELECT * FROM producer_projects ORDER BY updated_at DESC LIMIT 40"
+                "SELECT * FROM producer_projects ORDER BY updated_at DESC"
             ).fetchall()
         )
     return [_serialize_project(r) for r in rows]
