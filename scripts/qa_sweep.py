@@ -5,7 +5,7 @@ Verifies:
   1. Python syntax across every *.py module
   2. JavaScript syntax across every <script> block in index.html
   3. TypeScript type-check (tsc --noEmit) across motion_engine/
-  4. Full Motion Studio QA regression test suite (tests/test_motion_qa.py)
+  4. Full regression test suite (tests/run_isolated.py)
 """
 
 from __future__ import annotations
@@ -82,12 +82,12 @@ def main() -> int:
         print("     SKIP (motion_engine/node_modules not present)")
 
     # 4. Run full automated QA regression suite (use ClipCutter Python 3.12 venv if present)
-    step("4/4 Running automated QA regression suite (tests/test_motion_qa.py)...")
+    step("4/4 Running automated QA regression suite...")
     py_exec = Path.home() / ".clipcutter" / "venv" / "bin" / "python"
     runner = str(py_exec) if py_exec.is_file() else sys.executable
     # Allow skipping slow live Remotion render only if QA_FAST=1; full suite runs by default!
     r = subprocess.run(
-        [runner, "-m", "unittest", "discover", "-s", str(ROOT / "tests"), "-p", "test_*.py", "-v"],
+        [runner, str(ROOT / "tests" / "run_isolated.py")],  # never on the live database and files
         cwd=str(ROOT),
     )
     if r.returncode != 0:
