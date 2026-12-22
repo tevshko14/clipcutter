@@ -20,6 +20,7 @@ import { cn } from '@/lib/utils'
 import { Button, Input, Select, StatusDot } from '@/components/ui/primitives'
 import { StagePillSelect } from '@/components/ui/StagePillSelect'
 import { TickerBadge } from '@/components/ui/TickerBadge'
+import { realTicker } from '@/lib/ticker'
 import { KalshiAdToggle } from '@/components/ui/KalshiAdBadge'
 import {
   ALL_STAGE_OPTIONS,
@@ -124,10 +125,11 @@ export const FALLBACK_TIERS = [
   { id: 'news', name: 'News & Exploratory', color: 'sky', weekly_target: 1, tickers: ['NVDA', 'AMZN', 'MSFT', 'TSLA', 'IREN'], is_catchall: true },
 ]
 
+/** The content group a video counts toward, or null when it has no ticker and no group tag. */
 export function matchProjectToTier(project, tiers) {
   const list = Array.isArray(tiers) && tiers.length ? tiers : FALLBACK_TIERS
-  const tk = String(project?.ticker || '').trim().toUpperCase().replace(/\s+/g, ' ')
-  if (tk && !['VIDEO', 'VID', 'NEW'].includes(tk)) {
+  const tk = realTicker(project?.ticker).replace(/\s+/g, ' ')
+  if (tk) {
     for (const passCatchall of [false, true]) {
       for (const t of list) {
         if (Boolean(t.is_catchall) !== passCatchall) continue
@@ -154,7 +156,7 @@ export function matchProjectToTier(project, tiers) {
       if (shortName && tagStr.includes(shortName)) return t
     }
   }
-  return list.find((t) => t.is_catchall) || list[list.length - 1]
+  return tk ? list.find((t) => t.is_catchall) || list[list.length - 1] : null
 }
 
 export function WeeklyCalendarView({
@@ -259,6 +261,11 @@ export function WeeklyCalendarView({
     (acc, d) => acc + (cardsByDay[d.iso] || []).filter((p) => p.stage === 'published').length,
     0
   )
+  const periodIdeasTotal = periodDays.reduce(
+    (acc, d) => acc + (cardsByDay[d.iso] || []).filter((p) => (p.stage || 'idea') === 'idea').length,
+    0
+  )
+  const noTicker = periodDays.reduce((acc, d) => acc + (cardsByDay[d.iso] || []).filter((p) => !realTicker(p.ticker)).length, 0)
   const periodKalshiTotal = useMemo(
     () =>
       projects.filter((p) => {
@@ -336,7 +343,6 @@ export function WeeklyCalendarView({
   }, [contentTiers, dash])
 
   const periodMultiplier = calMode === 'month' ? 4 : 1
-  const periodUnit = calMode === 'month' ? '/ mo' : '/ wk'
 
   const tierStats = useMemo(() => {
     const daySet = new Set(periodDays.map((d) => d.iso))
@@ -346,6 +352,7 @@ export function WeeklyCalendarView({
         tier: t,
         done: 0,
         planned: 0,
+        ideas: 0,
         total: 0,
         target: Math.max(0, Number(t.weekly_target) || 0) * periodMultiplier,
         tickerCounts: {},
@@ -359,9 +366,10 @@ export function WeeklyCalendarView({
       const b = buckets[matched?.id]
       if (!b) return
       if (p.stage === 'published') b.done += 1
+      else if ((p.stage || 'idea') === 'idea') { b.ideas += 1; return }
       else b.planned += 1
       b.total += 1
-      const tk = String(p.ticker || 'VIDEO').trim().toUpperCase()
+      const tk = realTicker(p.ticker) || 'No ticker'
       b.tickerCounts[tk] = (b.tickerCounts[tk] || 0) + 1
     })
     return activeTiers.map((t) => {
@@ -485,7 +493,7 @@ export function WeeklyCalendarView({
               <span className={cn('h-1.5 w-1.5 rounded-full shrink-0', meta.dot)} />
               <span className="text-[10px] text-[var(--ink-muted)] truncate">
                 {st === 'editing'
-                  ? 'Editing & Animations'
+                  ? 'Editing'
                   : st === 'packaging'
                     ? 'Titles & Thumbnails'
                     : st === 'scheduled'
@@ -554,7 +562,7 @@ export function WeeklyCalendarView({
         key={p.id}
         onPointerDown={(e) => startPointerDrag(e, p)}
         onClick={() => { if (!justDraggedRef.current) onOpenCard?.(p.id) }}
-        title={`${p.ticker || 'VID'} · ${meta.label} — ${p.title || ''}${notePreview ? `\n${notePreview}` : ''}`}
+        title={`${realTicker(p.ticker) || 'No ticker'} · ${meta.label} — ${p.title || ''}${notePreview ? `\n${notePreview}` : ''}`}
         className={cn(
           'group/chip min-w-0 w-full overflow-hidden rounded-[6px] border px-1.5 py-1 space-y-0.5 cursor-pointer select-none transition-all hover:brightness-110',
           stagePillStyle(st),
@@ -597,7 +605,7 @@ export function WeeklyCalendarView({
             ) : (
               <>
                 <span className="text-[9px] font-medium opacity-90 leading-normal group-hover/chip:hidden">
-                  {st === 'published' ? 'Pub' : st === 'scheduled' ? 'Sched' : meta.shortLabel}
+                  {meta.shortLabel}
                 </span>
                 <button
                   type="button"
@@ -633,13 +641,13 @@ export function WeeklyCalendarView({
         <div className="flex items-center justify-between gap-2 px-3.5 xl:px-5 py-1.5 border-b border-[var(--border)]/70 bg-[var(--surface-subtle)]/50 flex-wrap">
           <div className="flex items-center gap-2 text-[11px] min-w-0">
             <span className="font-semibold uppercase tracking-[0.06em] text-[var(--ink-secondary)] whitespace-nowrap">
-              {calMode === 'month' ? 'Monthly Quotas' : 'Weekly Quotas'}
+              {calMode === 'month' ? 'Monthly targets' : 'Weekly targets'}
             </span>
             <span className="text-[var(--ink-muted)] truncate">
-              {periodLabel}{calMode === 'month' ? ' · 4× weekly' : ''}
+              {periodLabel}
             </span>
             <span className="rounded-full bg-[var(--surface)] border border-[var(--border)] px-2 py-0.5 text-[10.5px] font-semibold text-[var(--ink)] tabular-nums whitespace-nowrap">
-              {totalPeriodCount} / {totalPeriodTarget} {calMode === 'month' ? 'mo' : 'wk'}
+              {totalPeriodCount} of {totalPeriodTarget}
             </span>
             <button
               type="button"
@@ -668,13 +676,13 @@ export function WeeklyCalendarView({
               <>
                 <span className="inline-flex items-center gap-1.5 whitespace-nowrap tabular-nums" title={`90d median ${fmtNum(pm.channel_median_views)}`}>
                   <StatusDot tone={medDelta >= 0 ? 'ok' : 'warn'} />
-                  <span className="text-[var(--ink-muted)]">14d Med</span>
+                  <span className="text-[var(--ink-muted)]">Typical views, 14 days</span>
                   <span className="font-semibold text-[var(--ink)]">{fmtNum(pm.recent_median_views)}</span>
                   <span className="text-[10.5px] text-[var(--ink-muted)]">({medDelta >= 0 ? '+' : ''}{medDelta}%)</span>
                 </span>
                 <span className="inline-flex items-center gap-1.5 whitespace-nowrap tabular-nums" title={`Target ≥6.0% · 90d ${pm.channel_avg_ctr ? pm.channel_avg_ctr.toFixed(2) + '%' : '—'}`}>
                   <StatusDot tone={(pm.recent_avg_ctr || 0) >= 6.0 ? 'ok' : 'warn'} />
-                  <span className="text-[var(--ink-muted)]">CTR</span>
+                  <span className="text-[var(--ink-muted)]">Click rate</span>
                   <span className="font-semibold text-[var(--ink)]">{pm.recent_avg_ctr ? `${pm.recent_avg_ctr.toFixed(2)}%` : '—'}</span>
                 </span>
               </>
@@ -684,10 +692,10 @@ export function WeeklyCalendarView({
                 type="button"
                 onClick={onOpenTierSettings}
                 className="inline-flex items-center gap-1 rounded-[5px] border border-[var(--border)] bg-[var(--surface)] hover:bg-[var(--surface-hover)] px-2 py-0.5 text-[10.5px] font-medium text-[var(--ink-secondary)] hover:text-[var(--ink)] cursor-pointer transition-colors whitespace-nowrap"
-                title="Customize Content Tiers, tickers, and weekly targets in Settings"
+                title="Change the groups, tickers and weekly targets in Settings"
               >
                 <Settings className="h-3 w-3" />
-                Edit Tiers
+                Edit targets
               </button>
             )}
           </div>
@@ -728,14 +736,11 @@ export function WeeklyCalendarView({
                     ) : (
                       <span className="text-[11px] font-normal text-[var(--ink-muted)]"> logged</span>
                     )}
-                    <span className="ml-1 text-[10.5px] font-normal text-[var(--ink-muted)]">{periodUnit}</span>
                   </div>
                   <div className="text-[10.5px] text-[var(--ink-secondary)] tabular-nums shrink-0">
-                    {s.total > 0 ? (
+                    {s.total + s.ideas > 0 ? (
                       <span>
-                        {s.done > 0 ? `${s.done} pub` : ''}
-                        {s.done > 0 && s.planned > 0 ? ' · ' : ''}
-                        {s.planned > 0 ? `${s.planned} sched` : ''}
+                        {[s.done && `${s.done} published`, s.planned && `${s.planned} in progress`, s.ideas && `${s.ideas} idea${s.ideas > 1 ? 's' : ''}`].filter(Boolean).join(' · ')}
                       </span>
                     ) : s.target > 0 ? (
                       <span className="text-[var(--ink-muted)]">{remaining} left</span>
@@ -768,7 +773,7 @@ export function WeeklyCalendarView({
                     {s.tickerBreakdown.length ? s.tickerBreakdown.join(' · ') : configHint}
                   </span>
                   {met && <span className="text-emerald-500 font-semibold shrink-0">On pace</span>}
-                  {overCap && <span className="text-rose-500 font-semibold shrink-0">Over cap</span>}
+                  {overCap && <span className="text-rose-500 font-semibold shrink-0">Over target</span>}
                 </div>
               </div>
             )
@@ -828,7 +833,7 @@ export function WeeklyCalendarView({
           </div>
           <span className="text-[12.5px] font-semibold text-[var(--ink)] tabular-nums whitespace-nowrap">{periodLabel}</span>
           <span className="text-[11px] text-[var(--ink-muted)] tabular-nums whitespace-nowrap">
-            · {periodCardsTotal} scheduled ({periodPublishedTotal} pub)
+            {[`${periodPublishedTotal} published`, periodCardsTotal - periodPublishedTotal - periodIdeasTotal > 0 && `${periodCardsTotal - periodPublishedTotal - periodIdeasTotal} in progress`, periodIdeasTotal > 0 && `${periodIdeasTotal} ideas`, noTicker > 0 && `${noTicker} without a ticker`].filter(Boolean).join(' · ')}
           </span>
         </div>
 
@@ -843,19 +848,19 @@ export function WeeklyCalendarView({
             />
           </div>
           <Select value={stageFilter} onChange={(e) => setStageFilter(e.target.value)} className="h-7 text-[11.5px]">
-            <option value="">All Stages</option>
+            <option value="">Any status</option>
             {ALL_STAGE_OPTIONS.map((o) => (
               <option key={o.id} value={o.id}>{o.label}</option>
             ))}
           </Select>
           {allTags.length > 0 && (
             <Select value={tagFilter} onChange={(e) => setTagFilter(e.target.value)} className="h-7 text-[11.5px]">
-              <option value="">All Tags</option>
+              <option value="">Any tag</option>
               {allTags.map((t) => <option key={t} value={t}>#{t}</option>)}
             </Select>
           )}
-          <Button variant="ghost" size="xs" onClick={onPickCsv} title="Update YouTube Analytics CSV">
-            <RefreshCw className="h-3 w-3" /> CSV
+          <Button variant="ghost" size="xs" onClick={onPickCsv} title="Load a new YouTube analytics file">
+            <RefreshCw className="h-3 w-3" /> Update stats
           </Button>
         </div>
       </div>
@@ -892,7 +897,7 @@ export function WeeklyCalendarView({
                           <span className="hidden xl:inline">{d.monthShort} </span>{d.dayNum}
                         </span>
                         {d.isPrime && (
-                          <span className="text-[10px] text-amber-500 shrink-0" title="Prime Tentpole Release Day (+106% lift)">★</span>
+                          <span className="text-[10px] text-amber-500 shrink-0" title="One of your best days for views">★</span>
                         )}
                       </div>
                       <button
@@ -959,7 +964,7 @@ export function WeeklyCalendarView({
                   </span>
                 ))}
               </div>
-              <span className="hidden xl:inline">Drag chips between days · Click + on any day to add · ★ Prime Tentpole</span>
+              <span className="hidden xl:inline">Drag to move · + to add · ★ days with your best views</span>
             </div>
 
             {/* Full Monthly 7-Column Calendar Matrix */}
@@ -975,7 +980,7 @@ export function WeeklyCalendarView({
                         className="px-2.5 py-2 text-[11px] font-semibold text-[var(--ink-secondary)] flex items-center gap-1 border-r last:border-r-0 border-[var(--border)]"
                       >
                         <span>{dn}</span>
-                        {isPrimeDow && <span className="text-[9.5px] text-amber-500" title="Prime Tentpole Day">★</span>}
+                        {isPrimeDow && <span className="text-[9.5px] text-amber-500" title="One of your best days for views">★</span>}
                       </div>
                     )
                   })}
@@ -1139,7 +1144,7 @@ export function WeeklyCalendarView({
           style={{ left: dragState.x + 12, top: dragState.y + 12 }}
         >
           <div className="flex items-center gap-1.5">
-            <span className="font-mono-ui text-[10px] font-semibold text-[var(--ink)]">{dragState.proj.ticker || 'VID'}</span>
+            <span className="font-mono-ui text-[10px] font-semibold text-[var(--ink)]">{realTicker(dragState.proj.ticker) || 'No ticker'}</span>
             <span className="text-[10px] text-[var(--ink-muted)]">{stageShortLabel(dragState.proj.stage)}</span>
           </div>
           <div className="text-[11.5px] text-[var(--ink-secondary)] truncate">{dragState.proj.title || ''}</div>

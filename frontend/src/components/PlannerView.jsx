@@ -17,6 +17,8 @@ import {
 import { toast } from 'sonner'
 import { api } from '@/lib/api'
 import { cn, fmtNum } from '@/lib/utils'
+import { realTicker } from '@/lib/ticker'
+import { formatPrettyDate } from '@/lib/stages'
 import { Button, Input, Modal, SegmentedControl, Select, StatusDot, Tag, Textarea } from '@/components/ui/primitives'
 
 export function PlannerView({
@@ -112,7 +114,7 @@ export function PlannerView({
   const resolveRecDayIso = (recDayStr) => {
     if (!dash?.calendar_days) return dash?.today_iso || ''
     const low = (recDayStr || '').toLowerCase()
-    const hit = dash.calendar_days.find((d) => low.includes(d.dow.toLowerCase()))
+    const hit = dash.calendar_days.find((d) => d.date_iso >= dash.today_iso && low.includes(d.dow.toLowerCase()))
     if (hit) return hit.date_iso
     const prime = dash.calendar_days.find((d) => d.is_prime && d.date_iso >= dash.today_iso)
     return prime ? prime.date_iso : dash.today_iso
@@ -373,13 +375,15 @@ export function PlannerView({
     return (
       <div className="flex h-full items-center justify-center text-[13px] text-[var(--ink-muted)] gap-2">
         <Loader2 className="h-4 w-4 animate-spin" />
-        Loading channel telemetry…
+        Loading…
       </div>
     )
   }
 
   const tier1 = (dash.quotas || []).find((q) => q.key === 'tier1') || (dash.quotas || [])[0] || { label: 'Tier 1 · Core', done: 0, planned: 0, max: 3 }
   const tier2 = (dash.quotas || []).find((q) => q.key === 'tier2') || (dash.quotas || [])[1] || { label: 'Tier 2 · Rising', done: 0, planned: 0, max: 2 }
+  const [by, bm, bd] = String(brief?.brief_date || '').split('-').map(Number)
+  const briefAge = by ? Math.floor((new Date().setHours(0, 0, 0, 0) - new Date(by, bm - 1, bd)) / 86400000 + 0.5) : 0
   const urgentCore = (dash.core_pillars || []).find((c) => c.state === 'urgent' || c.state === 'below_floor')
   const topVal = (dash.validation_cohort || []).find((v) => v.ready) || (dash.validation_cohort || [])[0]
   const medDelta =
@@ -393,15 +397,15 @@ export function PlannerView({
       {marketDeskOnly ? (
         <div className="flex shrink-0 items-center justify-between gap-3 border-b border-[var(--border)] px-5 py-2.5 bg-[var(--surface)]/80 flex-wrap">
           <div className="flex items-center gap-2 min-w-0">
-            <span className="text-[12.5px] font-semibold text-[var(--ink)]">Market Desk &amp; Channel Scorecard</span>
+            <span className="text-[12.5px] font-semibold text-[var(--ink)]">Market Desk</span>
             <span className="text-[11.5px] text-[var(--ink-muted)] hidden sm:inline">
-              · Pin any scored idea straight onto your Studio Calendar &amp; Board
+              Video ideas from the day&apos;s market news
             </span>
           </div>
           <div className="flex items-center gap-2 shrink-0">
             <Button variant="ghost" size="xs" onClick={handlePickCsv} title="Import YouTube Studio CSV">
               <RefreshCw className="h-3 w-3" />
-              Update CSV
+              Update stats
             </Button>
             <Button variant="secondary" size="xs" onClick={() => setImportOpen(true)}>
               <Upload className="h-3 w-3" />
@@ -460,6 +464,14 @@ export function PlannerView({
               Retry
             </Button>
           )}
+        </div>
+      )}
+
+      {briefAge > 0 && !isGen && (
+        <div role="status" className="flex items-center justify-between gap-3 border-b border-[var(--border)] bg-[var(--surface-subtle)] px-6 py-2.5 text-[13px] text-[var(--ink-secondary)]">
+          <span>
+            This brief is from {formatPrettyDate(brief.brief_date)}, {briefAge === 1 ? 'yesterday' : `${briefAge} days ago`}. The news and ideas below may be out of date.
+          </span>
         </div>
       )}
 
@@ -603,7 +615,7 @@ export function PlannerView({
                               <StatusDot tone={dotTone} />
                             )}
                             <span className="font-mono-ui text-[10px] font-semibold text-[var(--ink)] truncate">
-                              {it.ticker || 'VID'}
+                              {realTicker(it.ticker) || 'No ticker'}
                             </span>
                           </div>
                           <div className="flex items-center gap-0.5 opacity-0 group-hover/item:opacity-100 transition-opacity">
@@ -648,9 +660,9 @@ export function PlannerView({
           <div className="flex items-center justify-between gap-4 border-b border-[var(--border)] px-6">
             <div className="flex items-center gap-6" role="tablist">
               {[
-                ['ideas', `Scored Ideas (${ideas.length})`],
-                ['brief', 'Market News Desk'],
-                ['scorecard', 'Scorecard & Graduation'],
+                ['ideas', `Ideas (${ideas.length})`],
+                ['brief', 'News'],
+                ['scorecard', 'Scorecard'],
               ].map(([id, lbl]) => {
                 const active = subTab === id
                 return (
@@ -702,7 +714,7 @@ export function PlannerView({
                   )}
                   {dash.csv_latest_date && (
                     <span className="hidden md:inline font-mono-ui text-[11px] text-[var(--ink-muted)]">
-                      CSV thru {dash.csv_latest_date}
+                      Stats through {formatPrettyDate(dash.csv_latest_date)}
                     </span>
                   )}
                 </>
@@ -734,9 +746,9 @@ export function PlannerView({
                 <div className="divide-y divide-[var(--border)] min-w-[660px]">
                   <div className="grid grid-cols-[74px_minmax(220px,1fr)_118px_76px_132px] gap-3 px-4 xl:px-6 py-2 text-[11px] font-medium uppercase tracking-[0.05em] text-[var(--ink-muted)] bg-[var(--surface-subtle)]">
                     <div>Ticker</div>
-                    <div>Video Opportunity</div>
+                    <div>Video idea</div>
                     <div>Tier</div>
-                    <div>Target</div>
+                    <div>Best day</div>
                     <div className="text-right">Action</div>
                   </div>
                   {ideas.map((idea, idx) => {
@@ -755,15 +767,15 @@ export function PlannerView({
                         <div className="min-w-0">
                           <div className="text-[13.5px] font-medium text-[var(--ink)] leading-snug">{idea.title}</div>
                           <div className="mt-0.5 text-[12px] text-[var(--ink-secondary)] leading-relaxed">
-                            <span className="font-mono-ui text-[11px] text-[var(--ink-muted)] mr-2">THUMB: {idea.thumbnail_hook}</span>
+                            <span className="font-mono-ui text-[11px] text-[var(--ink-muted)] mr-2">Thumbnail: {idea.thumbnail_hook}</span>
                             {idea.why_now}
                           </div>
                           {idea.guardrail && (
-                            <div className="mt-1 text-[11.5px] text-[var(--warn)]">Guardrail: {idea.guardrail}</div>
+                            <div className="mt-1 text-[11.5px] text-[var(--warn)]">Watch out: {idea.guardrail}</div>
                           )}
                         </div>
                         <div className="font-mono-ui text-[11.5px] text-[var(--ink-secondary)] truncate">{idea.tier}</div>
-                        <div className="font-mono-ui text-[11.5px] text-[var(--ink-secondary)]">{idea.recommended_day}</div>
+                        <div className="font-mono-ui text-[11.5px] text-[var(--ink-secondary)]">{briefAge > 0 ? String(idea.recommended_day || '').split(',')[0] : idea.recommended_day}</div>
                         <div className="flex items-center justify-end gap-1.5">
                           <Button variant="ghost" size="xs" onClick={() => handlePinIdea(idea)} title="Pin to Calendar">
                             <Pin className="h-3 w-3" />
@@ -1082,7 +1094,7 @@ export function PlannerView({
           }}
         >
           <div className="font-mono-ui text-[10px] font-semibold text-[var(--ink)]">
-            {dragState.payload.item?.ticker || 'VIDEO'}
+            {realTicker(dragState.payload.item?.ticker) || 'No ticker'}
           </div>
           <div className="text-[11px] text-[var(--ink-secondary)] truncate">
             {dragState.payload.item?.title || ''}

@@ -238,7 +238,6 @@ function XMediaPreviewGrid({ projectId, filenames, onRemove, onReveal, onZoom })
 
 export function XThreadsView({
   onOpenInStudio,
-  onCountsChange,
 }) {
   const rootRef = useRef(null)
   const [containerWidth, setContainerWidth] = useState(1200)
@@ -317,7 +316,6 @@ export function XThreadsView({
       setItems(nextItems)
       if (res.counts) {
         setCounts(res.counts)
-        if (onCountsChange) onCountsChange(res.counts)
       }
       setSelectedId((prev) => {
         if (prev && nextItems.some((it) => it.project_id === prev)) return prev
@@ -327,7 +325,7 @@ export function XThreadsView({
       setLoading(false)
       setSyncing(false)
     }
-  }, [onCountsChange])
+  }, [])
 
   useEffect(() => {
     loadLibrary({ sync: false, silent: false })

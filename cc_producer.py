@@ -1469,13 +1469,14 @@ def finalize_and_archive_memory(
         custom_sponsor=str(sponsors.get("custom") or ""),
     )
 
-    folder = Path(proj["folder_path"])
-    pkg_dir = folder / "05_Packaging"
-    pkg_dir.mkdir(parents=True, exist_ok=True)
-    desc_txt = pkg_dir / "YouTube_Description_APPROVED.txt"
-    desc_md = pkg_dir / "YouTube_Description_APPROVED.md"
-    desc_txt.write_text(full_desc, encoding="utf-8")
-    desc_md.write_text(full_desc, encoding="utf-8")
+    # A card without its own folder has nowhere to put the files. Path("") would be the app's folder.
+    desc_txt = ""
+    if proj.get("folder_path"):
+        pkg_dir = Path(proj["folder_path"]) / "05_Packaging"
+        pkg_dir.mkdir(parents=True, exist_ok=True)
+        desc_txt = pkg_dir / "YouTube_Description_APPROVED.txt"
+        desc_txt.write_text(full_desc, encoding="utf-8")
+        (pkg_dir / "YouTube_Description_APPROVED.md").write_text(full_desc, encoding="utf-8")
 
     copied = copy_to_clipboard(full_desc)
 
@@ -1507,7 +1508,7 @@ def finalize_and_archive_memory(
             entry = (
                 f"\n{heading}\n"
                 f"- **Script:** `{rel_script}`\n"
-                f"- **Core Thesis / Predictions:** {ce.get('thesis_summary') or intro.splitlines()[0]}\n"
+                f"- **Core Thesis / Predictions:** {ce.get('thesis_summary') or next(iter(intro.strip().splitlines()), 'See script')}\n"
                 f"- **Disclosed Position / Trades:** {ce.get('disclosed_position') or 'See script'}\n"
                 f"- **Key Risks / Watch Items:** {ce.get('watch_items') or 'See script'}\n"
             )

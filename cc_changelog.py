@@ -10,6 +10,27 @@ Write each line for Tevis: what he will notice, in plain words, no file or code 
 KINDS = ("new", "better", "fixed")
 
 RELEASES = [
+    {"version": "6.7.0", "date": "2026-12-22", "title": "A shorter menu and a simpler video page", "changes": [
+        ("better", "The menu has five items instead of 15: Videos, Shorts, Livestreams, Graphics and Settings. Nothing was removed, and ⌘K still finds every screen."),
+        ("new", "Each video has four steps: Plan, Cut, Package and Share. The bar at the top tells you what to do next and has the button for it."),
+        ("better", "Title Lab, Thumbnail Lab and X threads are in the … menu on Videos and on each video. Rough cuts has its own button, and you can still start one without a video. Back returns you to the step you came from."),
+        ("better", "Convert a video (it was called CFR Convert) is now in Settings."),
+        ("better", "A video opens on the step it's at. New ideas open on Plan, like before."),
+        ("fixed", "Ideas no longer count as scheduled videos, and videos without a ticker no longer count toward News."),
+        ("fixed", "Shorts no longer says there's nothing waiting while it's still loading, and the list shows up seconds sooner after a restart."),
+        ("fixed", "You can mark a video scheduled or published before it has a title or description. It used to stop with an error."),
+        ("fixed", "Market Desk tells you when its brief is out of date."),
+        ("fixed", "Ticker names are easy to read in light mode."),
+        ("better", "Plainer names and labels across Videos, Shorts, Title Lab and search."),
+    ]},
+    {"version": "6.6.0", "date": "2026-12-22", "title": "New graphics planner at your usual pace", "changes": [
+        ("better", "The newer graphics planner now gives you as many graphics as the current one, about one every 12 seconds. Before, it stopped at one every 40."),
+        ("better", "It has 28 designs to choose from instead of 9, avoids using the same one twice in a row, and goes back to fill stretches that have none."),
+        ("better", "With a Gemini key it now uses a model that has a free tier. Before, it needed a paid key."),
+        ("better", "In Shorts it follows the pace you pick, the same as the current planner."),
+        ("fixed", "If ClipCutter can't open the recording to check a graphic against your face, the plan still finishes."),
+        ("new", "It's still off unless you choose v2 under Director version in Settings."),
+    ]},
     {"version": "6.5.0", "date": "2026-12-22", "title": "You pick the Shorts", "changes": [
         ("new", "Shorts the AI finds now wait in Ideas for your yes or no. You can play the exact moment and read what's said before you decide."),
         ("new", "Say no with one click on the reason. The AI reads your past answers every time it looks for Shorts, so its picks should get closer to yours."),

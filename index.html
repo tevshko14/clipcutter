@@ -4286,7 +4286,7 @@
         <button class="tab" data-view="snipcut" onclick="switchView('snipcut')">
           <span class="tab-left">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/></svg>
-            CFR Convert
+            Convert a video
           </span>
         </button>
         <button class="tab" onclick="openSettings()">
@@ -4342,7 +4342,7 @@
       <div class="rc-page-head">
         <div>
           <div class="rc-page-title">Rough Cut</div>
-          <div class="rc-page-sub">Script-guided rough cuts exported non-destructively to DaVinci Resolve &middot; 100% local</div>
+          <div class="rc-page-sub">Drop in a recording and get a first cut to finish in DaVinci Resolve</div>
         </div>
       </div>
       <div id="rcLinkedCardBanner" style="display:none;margin-bottom:12px;"></div>
@@ -4410,14 +4410,14 @@
   <div class="view" id="view-snipcut">
     <div class="rc-page-head">
       <div>
-        <div class="rc-page-title">CFR Convert</div>
-        <div class="rc-page-sub">Standalone VFR recording &rarr; constant-frame-rate copy for DaVinci Resolve</div>
+        <div class="rc-page-title">Convert a video</div>
+        <div class="rc-page-sub">For recordings that stutter or drift out of sync in DaVinci Resolve</div>
       </div>
     </div>
     <div id="snipcutContent">
       <div id="snipcutDropZone" class="drop-zone">
         <div class="drop-zone-title">Drop a video file to convert</div>
-        <div class="drop-zone-sub">Makes a constant-frame-rate copy DaVinci Resolve can scrub cleanly</div>
+        <div class="drop-zone-sub">Makes a copy that plays smoothly in DaVinci Resolve. Your original stays as it is.</div>
         <button class="btn-primary" onclick="snipcutPickFile()" style="flex:0 0 auto;padding:10px 24px;font-size:13px;">
           Browse for File
         </button>
@@ -4584,9 +4584,9 @@
           <label for="settingsMotionVersion">Director version</label>
           <select id="settingsMotionVersion">
             <option value="v1">v1: quick, one pass</option>
-            <option value="v2">v2: reads the whole video and checks its own graphics (testing)</option>
+            <option value="v2">v2: same pace, reads the whole video, checks its own graphics (testing)</option>
           </select>
-          <div class="hint">v2 ignores the model above. It uses Gemini 4 Carbon or Claude Opus 5.6, takes several minutes, and needs a paid API key. To check its work it sends stills of your graphics, including frames of you on camera, to that provider.</div>
+          <div class="hint">v2 ignores the model above. With a Gemini key it uses Gemini Helium, which has a free tier. With a Claude key it uses Claude Opus 5.6, which is paid. It takes several minutes. To check its work it sends stills of your graphics, including frames of you on camera, to that provider.</div>
         </div>
         <div class="field">
           <label for="settingsMotionLook">Graphics look</label>
@@ -4852,6 +4852,7 @@ function switchView(name) {
   if (name === 'live') loadLiveTab();
   if (name !== 'live') stopLiveTimer();
   _updateBleed();
+  if (window.parent !== window) window.parent.postMessage({ source: 'cc-legacy', action: 'viewChanged', view: name }, window.location.origin);
 }
 
 // ── Dep check + startup ──
@@ -4952,7 +4953,7 @@ function renderClips(session) {
     ${currentSessionShowId ? `<button class="btn-ghost btn-sm" onclick="backToShow()" style="flex:0 0 auto;">&larr; Show</button>` : ''}
     <span class="clips-head-title">${esc(session.video_title || 'Session')}</span>
     <div style="display:flex;gap:8px;margin-left:auto;flex-shrink:0;flex-wrap:wrap;">
-      <button class="prompter-pill${autoShortsEnabled ? ' active' : ''}" onclick="toggleLiveAutoShorts()" title="Automatically send finished clips to Shorts Studio and jump there">&#10024; Auto &rarr; Shorts: ${autoShortsEnabled ? 'ON' : 'OFF'}</button>
+      <button class="prompter-pill${autoShortsEnabled ? ' active' : ''}" onclick="toggleLiveAutoShorts()" title="Automatically send finished clips to Shorts and jump there">&#10024; Auto &rarr; Shorts: ${autoShortsEnabled ? 'ON' : 'OFF'}</button>
       ${errorCount ? `<button class="btn-ghost btn-sm retry-all-btn" onclick="retryAllFailed('${session.id}')" style="flex:0 0 auto;" title="Retry every failed clip">&#8635; Retry ${errorCount} failed</button>` : ''}
       ${hasDupes ? `<button class="btn-ghost btn-sm" onclick="openMergeClipsModal()" style="flex:0 0 auto;" title="Collapse near-duplicate clips">&#8646; Merge nearby</button>` : ''}
       <button class="btn-ghost btn-sm" onclick="purgeSession('${session.id}')" style="flex:0 0 auto;" title="Trash clips not filed in the posted/ subfolder">&#128465; Purge</button>
@@ -4996,7 +4997,7 @@ function renderClips(session) {
             <button class="posted-toggle ${c.posted ? 'on' : ''}" onclick="event.stopPropagation(); togglePosted('${c.id}', this)" title="${c.posted ? 'Posted to social — click to unmark' : 'Mark as posted to social'}"><span class="posted-star">${c.posted ? '&#9733;' : '&#9734;'}</span> Posted</button>
             <button class="reject-toggle ${c.rejected ? 'on' : ''}" onclick="event.stopPropagation(); toggleRejected('${c.id}', this)" title="${c.rejected ? 'Rejected — click to unmark' : 'Mark as rejected (decided not to post)'}">&#10007; Reject</button>
             <button class="btn-ghost btn-sm" onclick="event.stopPropagation(); openRepull('${c.id}')" style="flex:0 0 auto;padding:5px 10px;font-size:11px;" title="Re-pull this clip at custom start/end (e.g. if 5 min was too short)">&#8596; Adjust</button>
-            <button class="btn-ghost btn-sm" onclick="event.stopPropagation(); sendClipToShortsStudio('${c.id}', ${JSON.stringify(c.note || '')})" style="flex:0 0 auto;padding:5px 10px;font-size:11px;border-color:rgba(227,173,91,0.55);color:#f3cc7e;" title="Send this livestream clip to Shorts Studio to mine standalone vertical Shorts with captions, layouts &amp; 3-platform packaging">&#10024; Send to Shorts</button>
+            <button class="btn-ghost btn-sm" onclick="event.stopPropagation(); sendClipToShortsStudio('${c.id}', ${JSON.stringify(c.note || '')})" style="flex:0 0 auto;padding:5px 10px;font-size:11px;border-color:rgba(227,173,91,0.55);color:#f3cc7e;" title="Send this livestream clip to Shorts to mine standalone vertical Shorts with captions, layouts &amp; 3-platform packaging">&#10024; Send to Shorts</button>
             <button class="btn-ghost btn-sm" id="short916-${c.id}" onclick="event.stopPropagation(); exportClipShort916('${c.id}', this)" style="flex:0 0 auto;padding:5px 10px;font-size:11px;border-color:rgba(52,211,153,0.45);color:#6ee7b7;" title="Export face-tracked 1080×1920 9:16 vertical Short using MediaPipe (saves alongside original clip)">&#128241; 9:16 Short</button>
             <button class="btn-ghost btn-sm" id="cleanvoice-${c.id}" onclick="event.stopPropagation(); polishClipVoice('${c.id}', this)" style="flex:0 0 auto;padding:5px 10px;font-size:11px;border-color:rgba(56,189,248,0.45);color:#7dd3fc;" title="Studio voice polish with native DeepFilterNet3 (~30× realtime, lossless video copy, saves _clean_voice.mp4 sidecar)">&#127897;&#65039; Clean Voice</button>
           </div>
@@ -5191,7 +5192,7 @@ function sendClipToShortsStudio(clipId, note) {
   if (window.parent && window.parent !== window) {
     window.parent.postMessage({ source: 'cc-legacy', action: 'sendClipToShorts', clipId, note: note || '' }, window.location.origin);
   } else {
-    toast('Open ClipCutter shell to launch Shorts Studio for this clip');
+    toast('Open ClipCutter shell to launch Shorts for this clip');
   }
 }
 
@@ -5200,7 +5201,7 @@ function sendClipsToShortsStudio(clips) {
   if (window.parent && window.parent !== window) {
     window.parent.postMessage({ source: 'cc-legacy', action: 'sendClipsToShorts', clips }, window.location.origin);
   } else {
-    toast('Open ClipCutter shell to launch Shorts Studio');
+    toast('Open ClipCutter shell to launch Shorts');
   }
 }
 
@@ -7092,7 +7093,7 @@ function renderSnipcutJobCard(j) {
   } else if (j.status === 'done') {
     body = `
       <div style="display:flex;gap:8px;margin-top:10px;align-items:center;flex-wrap:wrap;">
-        ${j.cfr_output_path ? `<button class="btn-primary btn-sm" onclick="snipcutRevealFile('${escJs(j.cfr_output_path)}')" style="flex:0 0 auto;padding:8px 16px;" title="Reveal CFR file in Finder">&#128193; Reveal CFR</button>` : ''}
+        ${j.cfr_output_path ? `<button class="btn-primary btn-sm" onclick="snipcutRevealFile('${escJs(j.cfr_output_path)}')" style="flex:0 0 auto;padding:8px 16px;" title="Show the copy file in Finder">&#128193; Show the copy</button>` : ''}
       </div>`;
   } else {
     const cfrPct = j.cfr_progress || 0;
@@ -8132,7 +8133,7 @@ async function rcCreateJob() {
     $('rcScriptPath').value = '';
     $('rcScriptText').value = '';
     if (producer_project_id) {
-      rcNotifyCardUpdated(producer_project_id, `Linked Rough Cut to ${rcLinkedCard?.ticker || 'Card'} · Stage → 4. Editing & Animations`);
+      rcNotifyCardUpdated(producer_project_id, `Linked Rough Cut to ${rcLinkedCard?.ticker || 'Card'} · Now in Editing`);
       rcClearLinkedCard();
     }
     rcRefreshFieldStyles();
@@ -8258,7 +8259,7 @@ async function rcLoadJobsList() {
                 <div class="snipcut-job-title">${esc(j.video_filename || 'Untitled')}</div>
                 ${rcLinkedCardPillHtml(j)}
               </div>
-              <div class="snipcut-job-meta">${durInfo}${cutInfo}${j.has_script ? ' &middot; Script' : ''}${j.backend_used ? ' &middot; ' + esc(j.backend_used) : ''}</div>
+              <div class="snipcut-job-meta" title="${esc(j.backend_used || '')}">${durInfo}${cutInfo}${j.has_script ? ' &middot; Script' : ''}</div>
             </div>
             <div style="display:flex;gap:8px;align-items:center;flex-shrink:0;" onclick="event.stopPropagation()">
               <select onchange="rcSetJobStage('${j.id}', this.value)" style="font-size:10.5px;padding:3px 6px;border-radius:6px;background:var(--surface2);color:var(--text);border:1px solid var(--border);cursor:pointer;">
@@ -8268,7 +8269,7 @@ async function rcLoadJobsList() {
                 <option value="archived" ${st === 'archived' ? 'selected' : ''}>Archived</option>
               </select>
               ${j.cache_bytes >= 5 * 1024 * 1024 ? `<button class="btn-ghost btn-sm" onclick="rcFreeJobSpace('${j.id}', '${escJs(j.video_filename || '')}', '${esc(j.cache_size_label || '')}')" title="Manually clear temporary render cache after exporting your final YouTube video from DaVinci Resolve" style="flex:0 0 auto;font-size:10.5px;padding:3px 8px;color:#F3CC7E;border-color:rgba(227,173,91,0.38);">Free ${esc(j.cache_size_label || '')}</button>` : ''}
-              ${j.fcpxml_path ? '<span class="rc-pill green">FCPXML</span>' : ''}
+              ${j.fcpxml_path ? '<span class="rc-pill green">Exported</span>' : ''}
               ${badge}
               <button class="show-row-x" onclick="rcDeleteJob('${j.id}')" title="Delete">&#10005;</button>
             </div>
@@ -10490,12 +10491,12 @@ function pvRenderStep3Motion() {
           <div style="display:flex;flex-direction:column;gap:6px;">
             <div style="font-size:10.5px;font-weight:700;text-transform:uppercase;letter-spacing:0.06em;color:#E3AD5B;">Graphics Density (V2)</div>
             <div class="rc-seg" style="width:fit-content;">
-              <button class="${density === 'high' ? 'active' : ''}" onclick="pvMotionSetOption({density:'high'})" title="${v2 ? 'At most 1 graphic per 40 seconds' : '4-6 beats in 60s hook + every 15-25s in body'}">High Impact</button>
-              <button class="${density === 'balanced' ? 'active' : ''}" onclick="pvMotionSetOption({density:'balanced'})" title="${v2 ? 'At most 1 graphic per 60 seconds' : '3-4 beats in hook + every 35-45s in body'}">Balanced</button>
+              <button class="${density === 'high' ? 'active' : ''}" onclick="pvMotionSetOption({density:'high'})" title="${v2 ? 'About 1 graphic every 12 seconds' : '4-6 beats in 60s hook + every 15-25s in body'}">High Impact</button>
+              <button class="${density === 'balanced' ? 'active' : ''}" onclick="pvMotionSetOption({density:'balanced'})" title="${v2 ? 'About 1 graphic every 30 seconds' : '3-4 beats in hook + every 35-45s in body'}">Balanced</button>
               <button class="${density === 'hook_only' ? 'active' : ''}" onclick="pvMotionSetOption({density:'hook_only'})" title="First 60s intro hook only">Hook Only</button>
             </div>
             <div style="font-size:11px;color:var(--text-dim);">
-              ${v2 ? (density === 'high' ? 'At most 1 graphic per 40 seconds, counting your own exhibits.' : density === 'balanced' ? 'At most 1 graphic per 60 seconds, counting your own exhibits.' : 'At most 4 graphics, all in the first minute.') : density === 'high' ? '4–6 hook beats + 1 graphic every ~15–25s in the body (real Yahoo Finance charts + overlays).' : density === 'balanced' ? '3–4 hook beats + 1 graphic every ~35–45s in the body.' : 'First 60 seconds intro hook only (fastest render).'}
+              ${v2 ? (density === 'high' ? 'About 1 graphic every 12 seconds, counting your own exhibits.' : density === 'balanced' ? 'About 1 graphic every 30 seconds, counting your own exhibits.' : 'Up to 6 graphics, all in the first minute.') : density === 'high' ? '4–6 hook beats + 1 graphic every ~15–25s in the body (real Yahoo Finance charts + overlays).' : density === 'balanced' ? '3–4 hook beats + 1 graphic every ~35–45s in the body.' : 'First 60 seconds intro hook only (fastest render).'}
             </div>
           </div>
 
@@ -12226,7 +12227,7 @@ function pvRenderStep4Export() {
           </label>
         </div>
         <div style="font-size:11.5px;color:var(--text-dim);">
-          Exporting opens DaVinci Resolve and advances directly to <strong>4. Packaging</strong> (01 Title &rarr; 02 Description &rarr; 03 Thumbnail) while your checked tasks run in the background for <strong>5. Distribute</strong>.
+          Exporting opens DaVinci Resolve and takes you to the video's <strong>Package</strong> step (title, description, thumbnail). What you tick here is made in the background, ready under <strong>Share</strong>.
         </div>
       </div>
 

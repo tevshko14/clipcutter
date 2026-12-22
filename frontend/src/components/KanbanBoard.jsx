@@ -248,7 +248,7 @@ export function KanbanBoard({
         ) : (
           <div className="space-y-1">
             <div className="flex items-center justify-between text-[10px] font-mono-ui text-[var(--ink-muted)]">
-              <span>Pre-Prod {pre.done}/{pre.total}</span>
+              <span>{pre.done} of {pre.total} ready</span>
               <span>{pre.done >= pre.total ? 'Ready to Record' : `${prePct}%`}</span>
             </div>
             <div className="h-1.5 w-full rounded-full bg-[var(--surface-subtle)] overflow-hidden">

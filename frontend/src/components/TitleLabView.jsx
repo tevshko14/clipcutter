@@ -27,6 +27,7 @@ import {
 import { toast } from 'sonner'
 import { api } from '@/lib/api'
 import { cn } from '@/lib/utils'
+import { realTicker } from '@/lib/ticker'
 import { Button, Input, Tag, Textarea } from '@/components/ui/primitives'
 
 function scoreTone(score) {
@@ -159,7 +160,7 @@ export function TitleLabView({
         setContenderStatuses(list)
         if (notify) {
           const readyCnt = list.filter((c) => c.ready).length
-          toast.success(`LLM status refreshed (${readyCnt}/${list.length} ready)`)
+          toast.success(`AI status refreshed (${readyCnt}/${list.length} ready)`)
         }
         if (Array.isArray(d.philosophies) && d.philosophies.length) {
           setPhilosophies(d.philosophies)
@@ -254,7 +255,7 @@ export function TitleLabView({
           setRacing(false)
           const conts = d.race?.contenders || []
           const okCount = conts.filter((c) => c.status === 'ok').length
-          toast.success(`Race finished! ${okCount}/${conts.length} LLM${okCount === 1 ? '' : 's'} returned scored titles`)
+          toast.success(`Race finished! ${okCount}/${conts.length} AI${okCount === 1 ? '' : 's'} returned scored titles`)
         }
       } catch {}
     }, 1200)
@@ -380,7 +381,7 @@ export function TitleLabView({
 
   async function handleRace(overridePhilosophyId = '') {
     const activeIds = Object.entries(selectedContenders).filter(([, v]) => v).map(([k]) => k)
-    if (!activeIds.length) { toast.error('Select at least 1 LLM contender'); return }
+    if (!activeIds.length) { toast.error('Select at least 1 AI contender'); return }
     if (!topic.trim() && !ticker.trim() && !scriptExcerpt.trim() && !hookExcerpt.trim()) {
       toast.error('Select a Rough Cut video or enter a ticker/topic first')
       return
@@ -415,11 +416,11 @@ export function TitleLabView({
       if (d.leaderboard) setLeaderboard(d.leaderboard)
       if (d.recent_races) setRecentRaces(d.recent_races)
       if (d.running) {
-        toast.info(`Racing ${activeIds.length} LLMs live — titles appear as each finishes…`)
+        toast.info(`Racing ${activeIds.length} AIs live — titles appear as each finishes…`)
       } else {
         setRacing(false)
         const okCount = (d.race?.contenders || []).filter((c) => c.status === 'ok').length
-        toast.success(`Race finished! ${okCount}/${activeIds.length} LLM${okCount === 1 ? '' : 's'} returned scored titles`)
+        toast.success(`Race finished! ${okCount}/${activeIds.length} AI${okCount === 1 ? '' : 's'} returned scored titles`)
       }
     } catch (e) {
       toast.error(`Title race failed: ${e}`)
@@ -449,7 +450,7 @@ export function TitleLabView({
 
   async function handlePasteImport(cid) {
     const raw = (pasteText[cid] || '').trim()
-    if (!raw) { toast.error('Paste the LLM output first'); return }
+    if (!raw) { toast.error('Paste the AI output first'); return }
     try {
       const d = await api('POST', '/api/title-lab/paste', {
         race_id: raceId,
@@ -544,8 +545,8 @@ export function TitleLabView({
       setConnTests(nextMap)
       const okCnt = (d.results || []).filter((r) => r.ok).length
       const tot = (d.results || []).length
-      if (okCnt === tot) toast.success(`All ${tot} tested LLM${tot === 1 ? '' : 's'} verified live!`)
-      else toast.warning(`${okCnt}/${tot} LLM${tot === 1 ? '' : 's'} connected — check setup card for details`)
+      if (okCnt === tot) toast.success(`All ${tot} tested AI${tot === 1 ? '' : 's'} verified live!`)
+      else toast.warning(`${okCnt}/${tot} AI${tot === 1 ? '' : 's'} connected — check setup card for details`)
     } catch (e) {
       toast.error(`Connection test failed: ${e}`)
     } finally {
@@ -565,7 +566,7 @@ export function TitleLabView({
       setContenderStatuses(d.contenders || [])
       setKeysSet(d.keys_set || {})
       setKeyDrafts({ title_lab_openai_api_key: '', title_lab_anthropic_api_key: '', title_lab_gemini_api_key: '' })
-      toast.success('Saved LLM API keys — click Test All 3 LLMs to verify live!')
+      toast.success('Saved AI API keys — click Test All 3 AIs to verify live!')
     } catch (e) {
       toast.error(String(e))
     } finally {
@@ -608,10 +609,10 @@ export function TitleLabView({
           <div>
             <div className="flex items-center gap-2.5">
               <h1 className={cn('font-semibold tracking-[-0.02em] text-[var(--ink)]', embedded ? 'text-[14.5px]' : 'text-[19px]')}>
-                {embedded ? 'Multi-LLM Title Race (Claude · Gemini · ChatGPT)' : 'Title Lab · Multi-LLM Arena'}
+                {embedded ? 'Ideas from Claude, Gemini and ChatGPT' : 'Title Lab'}
               </h1>
               {bm?.csv_loaded && (
-                <Tag tone="ok">{bm.total_videos_analyzed.toLocaleString()} uploads · P50 {Math.round(bm.median_views / 100) / 10}k</Tag>
+                <Tag tone="ok">{bm.total_videos_analyzed.toLocaleString()} uploads · typical views {Math.round(bm.median_views / 100) / 10}k</Tag>
               )}
               <span
                 title="Channel scorecard: Thu / Sat / Sun uploads drive +106.5% median views vs Mon/Wed; 2027 study: 18–35m+ thrives on TV while 6–10m sits in no-man's land"
@@ -628,11 +629,11 @@ export function TitleLabView({
                   ? `⚠️ ${runtimeMin}m Dead Zone (expand 18m+ or cut <3m Short) · Prime: Thu/Sat/Sun`
                   : runtimeMin >= 18
                     ? `✓ ${runtimeMin}m TV-Ready Deep Dive · Prime: Thu/Sat/Sun (+106%)`
-                    : 'Prime Days: Thu / Sat / Sun (+106.5%)'}
+                    : 'Best days: Thu, Sat, Sun'}
               </span>
             </div>
             <p className="text-[12px] text-[var(--ink-secondary)] mt-0.5">
-              Fed with your Channel Analytics Playbook, 5-Tier Ticker vs. Macro Wrapper rules, and top-performing titles.
+              Written using your channel&apos;s numbers and your best titles so far.
             </p>
           </div>
 
@@ -672,9 +673,9 @@ export function TitleLabView({
               onClick={() => { setUserToggledKeys(true); setShowKeys((v) => !v) }}
             >
               <KeyRound className="h-3.5 w-3.5" />
-              Linked LLMs ({contenderStatuses.filter((c) => c.ready).length}/3)
+              AI accounts ({contenderStatuses.filter((c) => c.ready).length} of 3)
             </Button>
-            <Button variant="ghost" size="icon-xs" onClick={() => loadStatus(true)} title="Refresh LLM Status">
+            <Button variant="ghost" size="icon-xs" onClick={() => loadStatus(true)} title="Refresh AI Status">
               <RefreshCw className="h-3.5 w-3.5" />
             </Button>
           </div>
@@ -686,16 +687,16 @@ export function TitleLabView({
             <div className="flex items-center justify-between gap-2 flex-wrap">
               <div>
                 <div className="text-[13px] font-semibold text-[var(--ink)]">
-                  Linked LLMs ({contenderStatuses.filter((c) => c.ready).length}/3 Ready to Race Together)
+                  Linked AIs ({contenderStatuses.filter((c) => c.ready).length}/3 Ready to Race Together)
                 </div>
                 <div className="text-[11.5px] text-[var(--ink-secondary)]">
-                  Link your paid Claude &amp; ChatGPT subscriptions ($0 extra API via CLI) or paste API keys, then click <strong>Test All 3 LLMs</strong> to verify live.
+                  Link your paid Claude &amp; ChatGPT subscriptions ($0 extra API via CLI) or paste API keys, then click <strong>Test All 3 AIs</strong> to verify live.
                 </div>
               </div>
               <div className="flex items-center gap-2">
                 <Button variant="secondary" size="xs" disabled={testingConns} onClick={() => handleTestConnections()}>
                   {testingConns ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Zap className="h-3.5 w-3.5" />}
-                  {testingConns ? 'Testing…' : 'Test All 3 LLMs'}
+                  {testingConns ? 'Testing…' : 'Test All 3 AIs'}
                 </Button>
                 <Button variant="ghost" size="xs" onClick={() => { setUserToggledKeys(true); setShowKeys(false) }}>Hide</Button>
               </div>
@@ -804,7 +805,7 @@ export function TitleLabView({
 
             <div className="flex items-center justify-between gap-2 pt-1">
               <span className="text-[11px] text-[var(--ink-muted)]">
-                Tip: After signing in via Terminal, click the refresh icon (↻) or <strong>Test All 3 LLMs</strong>. You can also manage these in <strong>Settings</strong>.
+                Tip: After signing in via Terminal, click the refresh icon (↻) or <strong>Test All 3 AIs</strong>. You can also manage these in <strong>Settings</strong>.
               </span>
               <Button variant="primary" size="xs" disabled={savingKeys} onClick={handleSaveKeys}>
                 {savingKeys ? 'Saving…' : 'Save Entered API Keys'}
@@ -1032,7 +1033,7 @@ export function TitleLabView({
                       >
                         <div className="flex items-center justify-between gap-2">
                           <div className="flex items-center gap-1.5">
-                            <Tag tone="info">{p.ticker || 'VIDEO'}</Tag>
+                            <Tag tone="info">{realTicker(p.ticker) || 'No ticker'}</Tag>
                             <span className="font-mono-ui text-[10px] uppercase text-[var(--ink-muted)]">
                               {(p.stage || p.status || 'idea').replace(/_/g, ' ')}
                             </span>
@@ -1101,20 +1102,20 @@ export function TitleLabView({
             </div>
             <div>
               <label className="flex items-center justify-between gap-1 text-[11px] text-[var(--ink-muted)] mb-1">
-                <span>Optional Topic Note</span>
+                <span>Topic (optional)</span>
                 {(hookExcerpt || scriptExcerpt) && (
-                  <span className="text-[10px] text-emerald-600 dark:text-emerald-400">Blank = unbiased from script</span>
+                  <span className="text-[10px] text-emerald-600 dark:text-emerald-400">Leave blank to use the script</span>
                 )}
               </label>
               <Input
                 value={topic}
                 onChange={(e) => setTopic(e.target.value)}
-                placeholder={(hookExcerpt || scriptExcerpt) ? 'Leave blank — LLMs read your spoken hook & script directly' : 'Neutral subject note (avoid pre-writing a draft title)…'}
+                placeholder={(hookExcerpt || scriptExcerpt) ? 'Leave blank to use your script' : 'What the video is about'}
                 className="text-[12.5px]"
               />
             </div>
             <div>
-              <label className="block text-[11px] text-[var(--ink-muted)] mb-1">Optional Angle Hint</label>
+              <label className="block text-[11px] text-[var(--ink-muted)] mb-1">Angle (optional)</label>
               <Input
                 value={angleHint}
                 onChange={(e) => setAngleHint(e.target.value)}
@@ -1154,7 +1155,7 @@ export function TitleLabView({
           {(hookExcerpt || !embedded) && (
             <div>
               <label className="block text-[11px] text-[var(--ink-muted)] mb-1">
-                Opening Hook (First ~60s Spoken — Fed Directly Into Every LLM)
+                Your opening (about the first 60 seconds)
               </label>
               <Textarea
                 rows={2}
@@ -1176,7 +1177,7 @@ export function TitleLabView({
               {showScript ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
               <span>
                 {scriptExcerpt
-                  ? `Full Video Script & Edited Cut Context Attached (${scriptExcerpt.length.toLocaleString()} chars · Opening + Middle + Closing)`
+                  ? 'Script attached'
                   : 'Add Full Script or Transcript Context (Optional)'}
               </span>
             </button>
@@ -1185,7 +1186,7 @@ export function TitleLabView({
                 rows={5}
                 value={scriptExcerpt}
                 onChange={(e) => setScriptExcerpt(e.target.value)}
-                placeholder="Opening, middle numbers, and closing verdict fed into all LLM contenders…"
+                placeholder="Opening, middle numbers, and closing verdict …"
                 className="mt-2 text-[12px]"
               />
             )}
@@ -1292,7 +1293,7 @@ export function TitleLabView({
             </div>
 
             <div className="flex items-center gap-2">
-              <Button variant="ghost" size="xs" onClick={handlePreviewPrompt} title="Inspect full analytics + hook + script prompt sent to LLMs">
+              <Button variant="ghost" size="xs" onClick={handlePreviewPrompt} title="Inspect full analytics + hook + script prompt sent to AIs">
                 <Eye className="h-3.5 w-3.5" />
                 {showPromptPreview ? 'Hide Prompt' : 'Preview Prompt'}
               </Button>
@@ -1304,7 +1305,7 @@ export function TitleLabView({
               )}
               <Button variant="primary" size="sm" disabled={racing} onClick={() => handleRace()}>
                 {racing ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Zap className="h-3.5 w-3.5" />}
-                {racing ? 'Racing LLMs…' : 'Race LLMs'}
+                {racing ? 'Writing titles…' : 'Get titles'}
               </Button>
             </div>
           </div>
@@ -1313,7 +1314,7 @@ export function TitleLabView({
             <div className="rounded-[9px] border border-[var(--border)] bg-[var(--surface-subtle)] p-3 space-y-2">
               <div className="flex items-center justify-between gap-2">
                 <span className="text-[11px] font-semibold uppercase tracking-[0.06em] text-[var(--ink-muted)]">
-                  Exact Analytics + Video Prompt Sent to Every LLM ({promptPreview.length.toLocaleString()} chars)
+                  What each AI is given ({promptPreview.length.toLocaleString()} chars)
                 </span>
                 <Button variant="secondary" size="xs" onClick={() => handleCopyText(promptPreview, 'Full analytics prompt copied!')}>
                   <Copy className="h-3 w-3" /> Copy Full Prompt
@@ -1570,7 +1571,7 @@ export function TitleLabView({
                     Other Title Options
                   </span>
                   <span className="font-mono-ui text-[10.5px] px-1.5 py-0.5 rounded bg-[var(--surface-subtle)] border border-[var(--border)] text-[var(--ink-muted)]">
-                    {otherCount > 0 ? `${otherCount} more across ${okLanes.length} LLM${okLanes.length === 1 ? '' : 's'}` : `${race.contenders.length} contender${race.contenders.length === 1 ? '' : 's'}`}
+                    {otherCount > 0 ? `${otherCount} more across ${okLanes.length} AI${okLanes.length === 1 ? '' : 's'}` : `${race.contenders.length} contender${race.contenders.length === 1 ? '' : 's'}`}
                   </span>
                 </div>
                 <span className="inline-flex items-center gap-1 text-[11.5px] text-[var(--ink-secondary)] shrink-0">
@@ -1855,7 +1856,7 @@ export function TitleLabView({
                   <span className="text-[11.5px] text-[var(--ink-muted)]">
                     {customTweakedFrom && trimmedManual
                       ? 'Edit below for live Playbook scoring, then save as Hybrid or Manual.'
-                      : 'Didn\u2019t pick an LLM suggestion? Enter your own title to score it live and log a Manual win on the scoreboard.'}
+                      : 'Didn\u2019t pick an AI suggestion? Enter your own title to score it live and log a Manual win on the scoreboard.'}
                   </span>
                   {isManualWinner && (
                     <Tag tone="ok">Manual Winner Logged</Tag>
@@ -1917,7 +1918,7 @@ export function TitleLabView({
                     setCustomTitle(val)
                     if (!val.trim()) setCustomTweakedFrom('')
                   }}
-                  placeholder="Write your own manual title here (or click 'Tweak' on any LLM pick above)…"
+                  placeholder="Write your own manual title here (or click 'Tweak' on any AI pick above)…"
                   className="text-[13px]"
                 />
                 <Input

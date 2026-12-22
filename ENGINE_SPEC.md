@@ -186,6 +186,13 @@ Also fixed: the "Big Metric" box in Shorts edited a field the card ignores, and 
 
 ## Part 2: Graphics director v2
 
+> **Changed December 22, 2026 (6.6.0).** Tevis likes v1's frequency, so v2 no longer aims for fewer graphics. Where the text below disagrees with this box, this box is right.
+> - **Pace:** `high` is one per 11 s before losses, which lands near v1's 11.7 s average. `balanced` is one per 32 s, `hook_only` up to 6. Most screen time covered: 68% and 40%. Shorts use v1's `sec_per_beat`.
+> - **Choosing:** `choose()` finds the arrangement that fits the most good moments (priority 1 counts most), then thins evenly. Gaps go back to the model (`fill`), at most twice, and moments left out for lack of room replace designs that fail (`more`).
+> - **Designs:** 28, listed in `_FIELDS`. The same design twice in a row gets one retry. Per-video caps from the registry apply.
+> - **Model:** `gemini-helium`, which has a free tier, or Claude Opus 5.6.
+> - **Measured with a stand-in AI on copies of 12 videos:** one graphic every 12.6 s on average (v1: 11.7 s), no overlaps, 6 to 9 model calls each. Not yet run with a real model.
+
 **Status:** Built for long-form and Shorts, uncommitted, and off by default. Tested only with a stand-in AI. See 2.8.
 
 ### 2.1 What is wrong with v1

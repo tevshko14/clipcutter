@@ -55,6 +55,10 @@ def seed(home: Path) -> None:
         subprocess.run(["cp", "-cRp", str(neon / "Production" / "_Analytics"), str(stand_in / "Production")], check=True)
     cfg["neon_project_dir"] = str(stand_in)
     (app / "config.json").write_text(json.dumps(cfg), encoding="utf-8")
+    # The clipboard is shared with the real desktop, so tests get a pbcopy that does nothing.
+    (home / "bin").mkdir()
+    (home / "bin" / "pbcopy").write_text("#!/bin/sh\ncat > /dev/null\n", encoding="utf-8")
+    (home / "bin" / "pbcopy").chmod(0o755)
 
 
 def main() -> int:
@@ -62,7 +66,7 @@ def main() -> int:
     try:
         seed(home)
         env = {k: v for k, v in os.environ.items() if k != "__PYVENV_LAUNCHER__"}
-        env.update(HOME=str(home), PYTHONDONTWRITEBYTECODE="1", PIP_NO_INDEX="1", CLIPCUTTER_TESTS_ISOLATED="1")
+        env.update(HOME=str(home), PATH=f"{home / 'bin'}:{env.get('PATH', '')}", PYTHONDONTWRITEBYTECODE="1", PIP_NO_INDEX="1", CLIPCUTTER_TESTS_ISOLATED="1")
         args = sys.argv[1:] or ["discover", "-s", "tests", "-v"]
         return subprocess.run([sys.executable, "-m", "unittest", *args], cwd=PROJECT, env=env).returncode
     finally:

@@ -1,4 +1,4 @@
-"""Graphics director v2: one plan, a ceiling instead of a quota, checked facts, and Tevis's work left alone."""
+"""Graphics director v2: one plan at the usual pace, checked facts, and Tevis's work left alone."""
 import copy
 import io
 import json
@@ -73,48 +73,66 @@ class Choosing(unittest.TestCase):
         tl = d2.Timeline(video(lines))
         return d2.choose(d2._candidates(moments, tl), list(own), tl, density, blocked)
 
-    def test_never_more_than_the_ceiling_and_best_first(self):
-        # 10 minutes with a good moment every 20 seconds; the later half matters more.
-        moments = [moment(i * 4, f"${i + 11}B from plant number{'abcdefghijklmnopqrstuvwxyzABCD'[i]}", 2 if i < 15 else 1) for i in range(30)]
-        for density, most in (("high", 15), ("balanced", 10), ("hook_only", 4)):
+    def test_the_usual_pace_and_never_more(self):
+        # 10 minutes with a moment every 5 seconds: v1 gives about 50 graphics, and a few of these won't pass their checks.
+        moments = [moment(i, f"${i + 11}B from plant {i}x{i}", 1 + i % 3) for i in range(120)]
+        for density, most in (("high", 55), ("balanced", 19), ("hook_only", 6)):
             chosen, left = self.pick(moments, density=density)
             self.assertLessEqual(len(chosen), most, density)
-            self.assertEqual(len(chosen) + len(left), 30)
+            self.assertGreaterEqual(len(chosen), most * 0.8, density)
+            self.assertEqual(len(chosen) + len(left), 120)
             self.assertTrue(all(x["reason"] for x in left))
-        chosen, _ = self.pick(moments, density="high")
-        self.assertEqual(len(chosen), 15)
-        self.assertTrue(all(c["priority"] == 1 for c in chosen))
+            for one, two in zip(chosen, chosen[1:]):
+                self.assertGreaterEqual(two["start_sec"], one["end_sec"] + 1.4)
+            self.assertTrue(all(c["end_sec"] - c["start_sec"] >= 5.5 for c in chosen))
         self.assertTrue(all(c["start_sec"] < 60 for c in self.pick(moments, density="hook_only")[0]))
+
+    def test_best_first(self):
+        moments = [moment(i * 2, f"${i + 11}B from plant {i}x{i}", 2 if i < 30 else 1) for i in range(60)]
+        chosen, left = self.pick(moments, density="balanced")
+        self.assertEqual(len(chosen), 19)
+        self.assertTrue(all(c["priority"] == 1 for c in chosen))
+
+    def test_no_long_stretch_without_a_graphic(self):
+        # Equal moments, most of them early on: the few late ones all get in.
+        spots = [*range(0, 60, 2), 70, 80, 90, 100, 110]
+        chosen, _ = self.pick([moment(u, f"${u + 11}B from plant {u}x{u}", 2) for u in spots], density="balanced")
+        self.assertTrue({"u70", "u80", "u90", "u100", "u110"} <= {c["unit_ids"][0] for c in chosen})
+        tl = d2.Timeline(video())
+        self.assertEqual(d2.quiet_stretches([{"start_sec": t, "end_sec": t + 6} for t in range(0, 300, 20)], tl, "high"), [(286.0, 600.0)])
 
     def test_nothing_is_added_to_reach_a_number(self):
         self.assertEqual(self.pick([]), ([], []))
         self.assertEqual(len(self.pick([moment(5, "$4B backlog")])[0]), 1)
 
     def test_own_exhibits_use_up_the_ceiling(self):
-        own = [{"start_sec": t, "end_sec": t + 6.0, "text": f"exhibit {t}"} for t in range(0, 600, 40)]
-        chosen, left = self.pick([moment(4, "$4B backlog")], own=own)
+        own = [{"start_sec": t, "end_sec": t + 3.0, "text": f"exhibit {t}"} for t in range(0, 600, 10)]
+        chosen, left = self.pick([moment(119, "$4B backlog")], own=own)
         self.assertEqual(chosen, [])
         self.assertIn("limit", left[0]["reason"])
 
     def test_screen_time_is_capped(self):
-        own = [{"start_sec": 0.0, "end_sec": 200.0, "text": "a long filing"}]
-        chosen, left = self.pick([moment(50 + i * 5, f"${i + 11}B {w}") for i, w in enumerate(["alpha", "bravo", "charlie", "delta", "echo", "foxtrot", "golf", "hotel", "india"])], own=own)
-        covered = 200 + sum(c["end_sec"] - c["start_sec"] for c in chosen)
-        self.assertLessEqual(covered, 240)
+        own = [{"start_sec": 0.0, "end_sec": 360.0, "text": "a long filing"}]
+        chosen, left = self.pick([moment(75 + i * 5, f"${i + 11}B {w}") for i, w in enumerate(["alpha", "bravo", "charlie", "delta", "echo", "foxtrot", "golf", "hotel", "india"])], own=own)
+        covered = 360 + sum(c["end_sec"] - c["start_sec"] for c in chosen)
+        self.assertLessEqual(covered, 408)
         self.assertIn("too much", left[-1]["reason"])
 
-    def test_eight_seconds_of_tevis_between_graphics(self):
-        chosen, left = self.pick([moment(10, "$4B backlog"), moment(12, "9% margin"), moment(14, "5x sales")])
-        self.assertEqual([c["unit_ids"] for c in chosen], [["u10"], ["u14"]])
-        self.assertIn("8 seconds", left[0]["reason"])
+    def test_graphics_make_room_for_each_other(self):
+        long = {**moment(10, "$4B backlog"), "unit_ids": ["u10", "u11"]}  # 50 to 59
+        chosen, left = self.pick([long, moment(12, "9% margin")])
+        self.assertEqual([(c["start_sec"], c["end_sec"]) for c in chosen], [(50.0, 58.5), (60.0, 65.6)])
+        chosen, left = self.pick([long, moment(10, "9% margin")])
+        self.assertEqual(len(chosen), 1)
+        self.assertIn("Too close", left[0]["reason"])
 
     def test_gap_is_measured_on_the_edited_video(self):
         units = video(120)
         for u in units[12:60]:
             u["keep"] = False  # four minutes cut: line 60 now follows line 11
         tl = d2.Timeline(units)
-        chosen, _ = d2.choose(d2._candidates([moment(10, "$4B backlog"), moment(60, "9% margin")], tl), [], tl, "high")
-        self.assertEqual(len(chosen), 1)
+        chosen, _ = d2.choose(d2._candidates([moment(11, "$4B backlog"), moment(60, "9% margin")], tl), [], tl, "high")
+        self.assertEqual([c["start_sec"] for c in chosen], [55.0, 303.0])  # it waits for the one before it
 
     def test_title_card_is_left_clear(self):
         _, left = self.pick([moment(10, "$4B backlog")], blocked=[(49.0, 53.0)])
@@ -150,18 +168,18 @@ class Planning(unittest.TestCase):
                     design={"cues": [stat("m1", 45.2, ["u20"]), stat("m2", 31, ["u40"], "margin", prefix="", suffix="%")]})
         out = run(video(**self.UNITS), ai)
         self.assertEqual([c["props"]["statNumber"] for c in out["cues"]], [45.2, 31])
-        self.assertEqual([s for s, _, _ in ai.calls], ["read", "design", "review"])
+        self.assertEqual([s for s, _, _ in ai.calls], ["read", "fill", "design", "correct", "review"])
         self.assertIn("they hired 9000 people", ai.prompts("read")[0])
         self.assertIn("31% margin", ai.prompts("design")[0])
         for c in out["cues"]:
             self.assertTrue(c["evidence"]["unit_ids"])
             self.assertEqual(c["fact"]["verdict"], "verified")
-        self.assertEqual(out["run"]["limit"], 15)
+        self.assertEqual(out["run"]["limit"], 55)
 
     def test_an_empty_plan_is_fine(self):
         ai = FakeAI(read=self.reader())
         self.assertEqual(run(video(), ai)["cues"], [])
-        self.assertEqual(len(ai.calls), 2 if ai.prompts("design") else 1)
+        self.assertEqual([s for s, _, _ in ai.calls], ["read", "fill"])
 
     def test_wrong_number_gets_one_retry_then_goes(self):
         wrong, right = {"cues": [stat("m1", 54.2, ["u20"])]}, {"cues": [stat("m1", 45.2, ["u20"])]}
@@ -234,6 +252,55 @@ class Planning(unittest.TestCase):
         out = run(video(**self.UNITS), ai)
         self.assertEqual((len(out["cues"]), out["run"]["unreviewed"]), (2, 1))
 
+    def test_quiet_stretches_get_a_second_look(self):
+        ai = FakeAI(read=self.reader(moment(20, "revenue")), fill=self.reader(moment(60, "headcount"), moment(20, "revenue again")),
+                    design=lambda prompt: {"cues": [stat("m1", 45.2, ["u20"]), {**stat("f1", 9000, ["u60"], "people", prefix="", suffix=""), "template": "stat_hero"}]})
+        out = run(video(**self.UNITS), ai)
+        self.assertEqual([c["moment"] for c in out["cues"]], ["m1", "f1"])
+        self.assertIn("0:00 to 1:40", ai.prompts("fill")[0])
+        self.assertIn("- revenue", ai.prompts("fill")[0])
+        self.assertGreater(out["run"]["quiet"], 0)
+        ai = FakeAI(read=self.reader(moment(20, "revenue")), fill=d2.DirectorError("busy"), design={"cues": [stat("m1", 45.2, ["u20"])]})
+        self.assertEqual(len(run(video(**self.UNITS), ai)["cues"]), 1)  # a thinner plan is better than none
+
+    def test_a_spare_moment_takes_a_failed_ones_place(self):
+        ai = FakeAI(read=self.reader(moment(20, "revenue"), moment(20, "margin", 2)), design={"cues": [stat("m1", 99, ["u20"])]}, correct={"cues": []},
+                    more={"cues": [stat("m2", 31, ["u20"], "margin", prefix="", suffix="%")]})
+        out = run(video(u20="revenue was 45.2 billion and margins were 31 percent"), ai)
+        self.assertEqual([c["moment"] for c in out["cues"]], ["m2"])
+        self.assertEqual([x["id"] for x in out["left_out"]], ["m1"])
+
+    def test_neighbours_get_different_designs(self):
+        ribbon = {"moment": "m2", "template": "lower_third_stat", "unit_ids": ["u40"], "props": {"kicker": "Acme", "headline": "31% margin"}}
+        two = {"cues": [stat("m1", 45.2, ["u20"]), stat("m2", 31, ["u40"], "margin", prefix="", suffix="%")]}
+        moments = self.reader(moment(20, "revenue"), moment(40, "margin"))
+        out = run(video(**self.UNITS), FakeAI(read=moments, design=two, correct={"cues": [ribbon]}))
+        self.assertEqual([c["template"] for c in out["cues"]], ["stat_hero", "lower_third_stat"])
+        for second_try in ({"cues": []}, {"cues": [{**ribbon, "props": {"headline": "99% margin"}}]}):  # no better: keep the first one
+            out = run(video(**self.UNITS), FakeAI(read=moments, design=two, correct=second_try))
+            self.assertEqual([c["template"] for c in out["cues"]], ["stat_hero", "stat_hero"])
+            self.assertEqual(out["left_out"], [])
+        # The second try fails altogether: what passed the checks still stands.
+        out = run(video(**self.UNITS), FakeAI(read=moments, design=two, correct=d2.DirectorError("busy")))
+        self.assertEqual(len(out["cues"]), 2)
+
+    def test_a_design_with_a_limit_keeps_to_it(self):
+        def case(m, uid, word):
+            return {"moment": m, "template": "bull_bear_matrix", "unit_ids": [uid], "props": {"title": word, "bullPoints": [f"{word} up"], "bearPoints": [f"{word} down"]}}
+        rows = {"cues": [case("m1", "u20", "revenue"), stat("m2", 31, ["u40"], "margin", prefix="", suffix="%"), case("m3", "u60", "hiring")]}
+        ai = FakeAI(read=self.reader(moment(20, "revenue"), moment(40, "margin"), moment(60, "hiring")), design=rows, correct=rows)
+        out = run(video(**self.UNITS), ai)
+        self.assertEqual([c["moment"] for c in out["cues"]], ["m1", "m2"])
+        self.assertIn("once in a video", out["left_out"][0]["reason"])
+
+    def test_every_design_it_may_use_is_described_and_real(self):
+        for template, fields in d2._FIELDS.items():
+            self.assertIn(template, mot.VALID_TEMPLATES)
+            line = next(x for x in d2._DESIGNS.splitlines() if x.startswith(f"- {template}:"))
+            shown = json.loads(re.search(r"\{.*\}", line).group(0))
+            self.assertLessEqual(set(shown), fields, template)
+            self.assertEqual(d2._tidy(template, shown), shown, template)
+
     def test_a_failed_step_stops_the_run(self):
         good = dict(read=self.reader(moment(20, "revenue")), design={"cues": [stat("m1", 45.2, ["u20"])]})
         for step, bad in [("read", {"oops": 1}), ("design", {"cues": "none"}), ("review", {"verdicts": []}),
@@ -245,10 +312,10 @@ class Planning(unittest.TestCase):
 
     def test_the_price_chart_takes_a_place_under_the_ceiling(self):
         prices = {"pricePoints": [1.0, 2.0, 3.0], "companyName": "NVIDIA", "latestPrice": 3.0, "timeframe": "1Y", "dateLabels": [], "priceDates": []}
-        units = video(16, u4="Nvidia is the stock today", u10="revenue was 45.2 billion")  # 80 s at high: two graphics
-        ai = FakeAI(read=self.reader(moment(10, "revenue"), moment(14, "9000 hires")), design={"cues": [stat("m1", 45.2, ["u10"])]})
+        units = video(16, u4="Nvidia is the stock today", u10="revenue was 45.2 billion")  # 80 s at balanced: two graphics
+        ai = FakeAI(read=self.reader(moment(10, "revenue"), moment(14, "9000 hires", 2)), design={"cues": [stat("m1", 45.2, ["u10"])]})
         with mock.patch.object(mot, "fetch_ticker_history", return_value=prices), mock.patch.object(mot, "fetch_ticker_logo", return_value=""):
-            out = d2.plan(units, ask=ai, sheets=lambda c: [b""], hybrid=NO_EXHIBITS)
+            out = d2.plan(units, ask=ai, sheets=lambda c: [b""], hybrid=NO_EXHIBITS, density="balanced")
         self.assertEqual([c["template"] for c in out["cues"]], ["stock_price_trace", "stat_hero"])
         self.assertIn("limit of 2", out["left_out"][0]["reason"])
         # No history: say so instead of drawing an empty chart.
@@ -271,7 +338,7 @@ class Planning(unittest.TestCase):
         self.assertIn("Filing page 39", ai.prompts("read")[0])
         self.assertNotIn("Skipped", ai.prompts("read")[0])
         reasons = {x["id"]: x["reason"] for x in out["left_out"]}
-        self.assertIn("8 seconds", reasons["m1"])
+        self.assertIn("Too close", reasons["m1"])
         self.assertIn("same point", reasons["m2"])
 
     def test_a_left_out_moment_can_be_designed_later(self):
@@ -329,6 +396,19 @@ class ModelCalls(unittest.TestCase):
             self.assertEqual(len(sent), tries)
             self.assertEqual({r.full_url for r in sent}, {sent[0].full_url})
 
+    def test_free_key_limits(self):
+        def limited(body):
+            with mock.patch("urllib.request.urlopen", side_effect=lambda *a, **k: (_ for _ in ()).throw(
+                    urllib.error.HTTPError("u", 429, "x", {}, io.BytesIO(json.dumps({"error": {"message": "quota", "details": [body]}}).encode())))) as sent, \
+                    mock.patch.object(d2.time, "sleep") as slept, self.assertRaises(d2.DirectorError) as err:
+                d2.call_model("gemini", "SECRET", "some-model", "hello")
+            return str(err.exception), sent.call_count, [c.args[0] for c in slept.call_args_list]
+        self.assertEqual(limited({"retryDelay": "37s"})[1:], (3, [38.0, 38.0]))  # wait as long as Google asks
+        says, tries, _ = limited({"quotaId": "GenerateRequestsPerDayPerProjectPerModel-FreeTier"})
+        self.assertEqual(tries, 1)
+        self.assertIn("tomorrow", says)
+        self.assertEqual(d2.pick_models({}, "gemini"), {"plan": "gemini-helium", "review": "gemini-helium"})
+
 
 class ContactSheets(unittest.TestCase):
     def test_overlays_sit_on_the_real_frame(self):
@@ -345,8 +425,9 @@ class ContactSheets(unittest.TestCase):
             frame.assert_called_once_with("v.mp4", 13.0)
             self.assertGreater(sheet.getpixel((480, 300))[2], 200)
             self.assertGreater(sheet.getpixel((1460, 300))[0], 200)
-            with mock.patch.object(d2, "video_frame", return_value=None), self.assertRaises(d2.DirectorError):
-                d2.contact_sheets(cues, stills, "v.mp4")
+            with mock.patch.object(d2, "video_frame", return_value=None):  # macOS kept us out of the folder
+                sheet = Image.open(io.BytesIO(d2.contact_sheets(cues, stills, "v.mp4")[0]))
+            self.assertAlmostEqual(sheet.getpixel((1460, 300))[0], 112, delta=6)
             self.assertEqual(len(d2.contact_sheets([cues[0]] * 7, stills, "")), 2)
 
 
@@ -376,8 +457,8 @@ class Shorts(unittest.TestCase):
     ROWS = [beat("alpha went up", 11, 3, "alpha growth"), beat("bravo went up", 22, 1, "bravo growth"), beat("charlie went up", 33, 2, "charlie growth"),
             beat("delta went up", 44, 1, "delta growth"), beat("echo went up", 55, 1, "echo growth")]
 
-    def test_ceiling_and_priority(self):
-        for density, want in (("light", [22, 44]), ("balanced", [22, 44, 55]), ("high", [11, 22, 33, 44, 55])):
+    def test_pace_and_priority(self):
+        for density, want in (("light", [22, 33, 44, 55]), ("balanced", [11, 22, 33, 44, 55]), ("high", [11, 22, 33, 44, 55])):
             beats, left = self.plan(self.ROWS, density=density)
             self.assertEqual([b["props"]["statNumber"] for b in beats], want, density)
             self.assertEqual(len(beats) + len(left), 5)
@@ -408,9 +489,9 @@ class Shorts(unittest.TestCase):
                 "beats": [beat("echo went up", 55, unit="echo growth", id="b1", start=34.0, end=37.0, user_edited=True), beat("alpha went up", 11, id="b2", start=0, end=4)]}
         beats, left = self.plan([{"kind": "image", "asset_id": "a1", "trigger_phrase": "charlie went up"}, *self.ROWS], spec=spec, density="light")
         self.assertEqual({b.get("asset_id") for b in beats if b["kind"] == "image"}, {"a1", "a2"})
-        self.assertEqual([b["props"]["statNumber"] for b in beats if b["kind"] == "motion"], [55])  # his; the ceiling of 2 is already used up
-        self.assertEqual(len(left), 5)
-        self.assertEqual(len({b["id"] for b in beats}), 3)
+        self.assertEqual([b["props"]["statNumber"] for b in beats if b["kind"] == "motion"], [22, 55])  # his, and one more to make four
+        self.assertEqual(len(left), 4)
+        self.assertEqual(len({b["id"] for b in beats}), 4)
 
     def test_tevis_is_on_screen_between_graphics(self):
         beats, _ = self.plan(self.ROWS[1:2])
@@ -422,13 +503,13 @@ class Shorts(unittest.TestCase):
         old = sv.plan_intro_and_beats({**spec, "camera_between_beats": False}, 42.5, "presenter_cutout")["beats"]
         self.assertEqual((sv.camera_spans(old, 42.5), old[-1]["end"]), ([], 42.5))
 
-    def test_prompt_asks_for_a_ceiling_not_a_quota(self):
+    def test_prompt_gives_the_pace_once(self):
         kw = dict(ticker="ACME", title="t", total_dur=60.0, timed_transcript="x", motion_density="every_stat")
         old, new = sdir._build_shorts_director_prompt(**kw), sdir._build_shorts_director_prompt(**kw, limit=5)
         self.assertIn("EVERY distinct spoken statistic", old)
         for quota in ("target beats", "Include at least ONE", "EVERY distinct", "2 TO 4", "2 to 4"):
             self.assertNotIn(quota, new)
-        self.assertIn("ceiling, not a target", new)
+        self.assertIn("Aim for about 5 graphics", new)
         self.assertIn('"priority": 1', new)
 
 
@@ -512,14 +593,14 @@ class InTheApp(unittest.TestCase):
         plan = self.saved()
         self.assertEqual([c["props"]["statNumber"] for c in plan["cues"]], [45.2])
         self.assertEqual(plan["left_out"][0]["claim"], "a second look")
-        self.assertEqual((plan["director_run"]["version"], plan["director_run"]["model"]), ("v2", "gemini-4-carbon"))
+        self.assertEqual((plan["director_run"]["version"], plan["director_run"]["model"]), ("v2", "gemini-helium"))
         self.assertIn("seconds", plan["director_run"])
 
     def test_a_failure_keeps_the_previous_plan(self):
         before = self.saved()
-        self.good(review=d2.DirectorError("gemini-4-carbon is not responding."))
+        self.good(review=d2.DirectorError("gemini-helium is not responding."))
         t = self.post("generate", {})
-        self.assertEqual((t["status"], t["error"]), ("error", "gemini-4-carbon is not responding."))
+        self.assertEqual((t["status"], t["error"]), ("error", "gemini-helium is not responding."))
         self.assertEqual(self.saved(), before)
 
     def test_what_tevis_edited_survives(self):
@@ -578,7 +659,7 @@ class ShortsInTheApp(InTheApp):
         self.assertEqual([b["props"]["statNumber"] for b in spec["beats"]], [22])
         self.assertEqual(spec["left_out_beats"][0]["beat"]["props"]["statNumber"], 77)
         self.assertTrue(spec["camera_between_beats"])
-        self.assertEqual((spec["director_run"]["model"], spec["producer_brief"]["engine"]), ("gemini-4-carbon",) * 2)
+        self.assertEqual((spec["director_run"]["model"], spec["producer_brief"]["engine"]), ("gemini-helium",) * 2)
         self.assertEqual([s for s, _, _ in ai.calls], ["design", "correct"])
         # Switching the tightened cut must not stretch graphics back over him.
         sdir.toggle_short_tightening(self.short, tighten=False)
@@ -587,7 +668,7 @@ class ShortsInTheApp(InTheApp):
 
     def test_a_failure_keeps_the_previous_plan(self):
         before = sh.get_short_job(self.short)["spec"]
-        self.ai(design=d2.DirectorError("gemini-4-carbon is not responding."))
+        self.ai(design=d2.DirectorError("gemini-helium is not responding."))
         with mock.patch.object(sdir, "_call_director_llm") as v1, self.assertRaises(d2.DirectorError):
             sdir.direct_short_job(self.short)
         v1.assert_not_called()

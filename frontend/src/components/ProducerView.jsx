@@ -7,9 +7,12 @@ import {
   Check,
   ChevronDown,
   Copy,
+  BadgeDollarSign,
+  Ellipsis,
   FileText,
   FolderOpen,
   HardDrive,
+  Image as ImageIcon,
   Kanban,
   LayoutGrid,
   Loader2,
@@ -23,6 +26,7 @@ import {
   Scissors,
   Smartphone,
   Sparkles,
+  Tag as TagIcon,
   Trash2,
   Undo2,
   Upload,
@@ -31,7 +35,7 @@ import {
 import { toast } from 'sonner'
 import { api } from '@/lib/api'
 import { cn } from '@/lib/utils'
-import { Button, Input, Select, StatusDot, Tag, Textarea, ToggleSwitch } from '@/components/ui/primitives'
+import { Button, Input, SegmentedControl, Select, StatusDot, Tag, Textarea, ToggleSwitch } from '@/components/ui/primitives'
 import { StagePillSelect } from '@/components/ui/StagePillSelect'
 import { TickerBadge } from '@/components/ui/TickerBadge'
 import { KalshiAdToggle } from '@/components/ui/KalshiAdBadge'
@@ -39,14 +43,12 @@ import { ThumbnailStudioView } from '@/components/ThumbnailStudioView'
 import { TitleLabView } from '@/components/TitleLabView'
 import { ALL_STAGE_OPTIONS, KanbanBoard, stageDisplayLabel } from '@/components/KanbanBoard'
 import { formatPrettyDate } from '@/lib/stages'
+import { doneSteps, nextStep, openingScreen, VIDEO_STEPS } from '@/lib/nextStep'
+import { realTicker } from '@/lib/ticker'
+import { ActionMenu } from '@/components/ui/ActionMenu'
 import { WeeklyCalendarView, matchProjectToTier, TIER_COLORS, FALLBACK_TIERS } from '@/components/WeeklyCalendarView'
 import { PlannerView } from '@/components/PlannerView'
 import { StageChecklistBar } from '@/components/StageChecklistBar'
-
-function inferBestStep(p) {
-  // Always open cards on Step 0 (Checklist Home) so Tevis can Upload/Link OR Generate any stage!
-  return 0
-}
 
 function statusTone(p) {
   if (p.busy || p.visuals_status === 'building') return { tone: 'info', pulse: true, label: 'Working' }
@@ -79,6 +81,7 @@ export function ProducerView({
   onOpenShortsStudio,
   onOpenShortIdeas,
   onOpenXThreads,
+  onOpenTool,
   onOpenTierSettings,
   onProjectsChange,
   externalDropEvent,
@@ -97,6 +100,8 @@ export function ProducerView({
   const [viewMode, setViewMode] = useState(() => (initialStepHint !== null && initialStepHint !== undefined ? 'detail' : studioSubView || 'calendar')) // 'calendar' | 'board' | 'market_desk' | 'detail' | 'split'
   const [returnView, setReturnView] = useState('calendar')
   const [newTagText, setNewTagText] = useState('')
+  const [tagsOpen, setTagsOpen] = useState(false)
+  const [replaceCut, setReplaceCut] = useState(false)
   const [cardTickerDraft, setCardTickerDraft] = useState('')
   const [cardTitleDraft, setCardTitleDraft] = useState('')
   const [cardNotesDraft, setCardNotesDraft] = useState('')
@@ -194,7 +199,7 @@ export function ProducerView({
     })
 
     if (resetDrafts) {
-      const nextStep = initialStepHint !== null && initialStepHint !== undefined ? initialStepHint : inferBestStep(p)
+      const nextStep = initialStepHint !== null && initialStepHint !== undefined ? initialStepHint : openingScreen(p)
       setStep(nextStep)
       setCardTickerDraft(p.ticker || '')
       setCardTitleDraft(p.title || '')
@@ -216,6 +221,8 @@ export function ProducerView({
       setScriptDraft(p.script_text || '')
       setScriptDirty(false)
       setVideoPath(p.checklist?.raw_video?.path_or_url || '')
+      setTagsOpen(false)
+      setReplaceCut(false)
       setSponsors({ fiscal: true, kalshi: true, custom: '', ...(p.sponsors || {}) })
       setSelTitleIdx(typeof p.packaging?.selected_title_idx === 'number' ? p.packaging.selected_title_idx : 0)
       setPkgTab('title')
@@ -541,7 +548,7 @@ export function ProducerView({
       ;(async () => {
         const d = await api('POST', `/api/producer/projects/${current.id}/thumbnail`, { path })
         if (d.error) toast.error(d.error)
-        else { setCurrent(d.project); setStep(4); toast.success('Thumbnail loaded into Thumbnail Lab') }
+        else { setCurrent(d.project); setStep(4); toast.success('Thumbnail added') }
       })()
     } else if (kind === 'video') {
       ;(async () => {
@@ -556,7 +563,7 @@ export function ProducerView({
           setCurrent(d.project)
           setProjects((prev) => prev.map((x) => (x.id === d.project.id ? { ...x, ...d.project } : x)))
         }
-        toast.success(d.message || 'Attached raw video — click Analyze & Build Rough Cut when ready')
+        toast.success(d.message || 'Recording added. Build the rough cut when ready.')
       })()
     } else if (kind === 'doc') {
       ;(async () => {
@@ -763,6 +770,33 @@ export function ProducerView({
     if (d.path) setVideoPath(d.path)
   }
 
+  async function attachFile(key) {
+    const d = await api('POST', `/api/pipeline/projects/${current.id}/attach`, { key, pick: true, stage_only: key === 'raw_video' })
+    if (d.cancelled) return
+    if (d.error) { toast.error(d.error); return }
+    if (!d.project) return
+    setCurrent(d.project)
+    setProjects((prev) => prev.map((x) => (x.id === d.project.id ? { ...x, ...d.project } : x)))
+    if (key === 'raw_video') {
+      setVideoPath(d.project.checklist?.raw_video?.path_or_url || '')
+      setStep(3)
+    } else if (d.project.script_text && !scriptDirty) {
+      setScriptDraft(d.project.script_text)
+    }
+    toast.success(key === 'raw_video' ? 'Recording added' : key === 'script' ? 'Script added' : 'Slides added')
+  }
+
+  function runNextStep({ action, value }) {
+    if (action === 'screen') setStep(value)
+    else if (action === 'package') { setStep(4); setPkgTab(value) }
+    else if (action === 'attach') attachFile(value)
+    else if (action === 'recording') attachFile('raw_video')
+    else if (action === 'build') handleAttachVideo(current.checklist?.raw_video?.path_or_url)
+    else if (action === 'roughcut') onOpenRoughcutJob?.(current.roughcut_job_id, step)
+    else if (action === 'stage' && value === 'scheduled') handleSavePackaging('scheduled')
+    else if (action === 'stage') handleChangeStage(current.id, value)
+  }
+
   async function handleAttachVideo(pathOverride, syncOverride) {
     if (!current) return
     const target = (pathOverride || videoPath || current.checklist?.raw_video?.path_or_url || '').trim()
@@ -779,8 +813,8 @@ export function ProducerView({
         setCurrent(d.project)
         setProjects((prev) => prev.map((x) => (x.id === d.project.id ? { ...x, ...d.project } : x)))
       }
-      toast.success('Started Rough Cut with card Phase 3 folder · Stage → 4. Editing & Animations')
-      onOpenRoughcutJob?.(d.job_id)
+      toast.success('Making the rough cut with your script and slides')
+      onOpenRoughcutJob?.(d.job_id, 3)
     } finally {
       setStartingRoughcut(false)
     }
@@ -827,11 +861,11 @@ export function ProducerView({
     setCurrent(d.project)
     setProjects((prev) => prev.map((x) => (x.id === d.project.id ? { ...x, ...d.project } : x)))
     if (targetStage === 'scheduled') {
-      toast.success('Scheduled on YouTube! Description copied & stage → 6. Scheduled')
+      toast.success('Marked scheduled. The description is copied.')
     } else if (targetStage === 'published') {
-      toast.success('Published! Description copied to clipboard & stage → 7. Published')
+      toast.success('Marked published. The description is copied.')
     } else {
-      toast.success('Description copied & packaging saved (stage stays in Packaging)')
+      toast.success('Saved. The description is copied.')
     }
   }
 
@@ -1083,7 +1117,7 @@ export function ProducerView({
       if (d.error) { toast.error(d.error); return }
       if (d.project) {
         setCurrent(d.project)
-        setCardTickerDraft(d.project.ticker || cleanTicker)
+        setCardTickerDraft(realTicker(d.project.ticker))
         setCardTitleDraft(d.project.title || cleanTitle)
         setCardNotesDraft(d.project.pitch_text || '')
         setProjects((prev) => {
@@ -1128,13 +1162,12 @@ export function ProducerView({
   }
 
   if (viewMode === 'calendar' || viewMode === 'board' || viewMode === 'market_desk') {
-    const activeCount = projects.filter((p) => p.stage !== 'published' && p.stage !== 'archived').length
     return (
       <div className="flex h-full flex-col overflow-hidden bg-[var(--bg)]">
         {/* Unified Studio Top Bar: Calendar (Default) | Board (Kanban) | Market Desk */}
         <header className="flex h-[52px] shrink-0 items-center justify-between gap-2 border-b border-[var(--border)] bg-[var(--surface)] px-3.5 xl:px-5 min-w-0">
           <div className="flex items-center gap-2.5 min-w-0">
-            <h1 className="hidden sm:block text-[14.5px] font-semibold tracking-[-0.015em] text-[var(--ink)] shrink-0">Studio</h1>
+            <h1 className="hidden sm:block text-[14.5px] font-semibold tracking-[-0.015em] text-[var(--ink)] shrink-0">Videos</h1>
             <nav className="inline-flex items-center gap-0.5 rounded-[8px] border border-[var(--border)] bg-[var(--surface-subtle)] p-[3px] shrink-0">
               {[
                 { id: 'calendar', label: 'Calendar', icon: Calendar },
@@ -1161,35 +1194,39 @@ export function ProducerView({
                 )
               })}
             </nav>
-            <span className="hidden lg:inline font-mono-ui text-[11px] text-[var(--ink-muted)]">
-              {activeCount} active
-            </span>
           </div>
 
           <div className="flex items-center gap-1.5 shrink-0">
-            <Button variant="ghost" size="icon-xs" onClick={() => handleOpenFolder('')} title="Open Production Folder">
-              <FolderOpen className="h-3.5 w-3.5" />
+            <Button variant="secondary" size="sm" onClick={() => onOpenTool?.('roughcut')} title="Start or open a rough cut, with or without a video card">
+              <Scissors className="h-3.5 w-3.5" /> Rough cuts
             </Button>
-            <Button
-              variant="ghost"
-              size="icon-xs"
-              onClick={() => Promise.all([loadList(true), loadDash()]).then(([list, refreshed]) => {
-                if (list && refreshed) toast.success('Synced Studio & Production folder')
-                else if (list) toast.error('Projects loaded. Dashboard refresh failed.')
-              })}
-              title="Sync Production Folder"
+            <Button variant="primary" size="sm" onClick={() => onOpenNewVideo('card')}>
+              <Plus className="h-3.5 w-3.5" /> New video
+            </Button>
+            <ActionMenu
+              items={[
+                { label: 'Title Lab', icon: Sparkles, onSelect: () => onOpenTool?.('titlelab') },
+                { label: 'Thumbnail Lab', icon: ImageIcon, onSelect: () => onOpenTool?.('thumblab') },
+                { label: 'X threads', icon: MessageSquareText, onSelect: () => onOpenTool?.('xthreads') },
+                { label: 'Open production folder', icon: FolderOpen, onSelect: () => handleOpenFolder('') },
+                {
+                  label: 'Refresh from folder',
+                  icon: RefreshCw,
+                  onSelect: () => Promise.all([loadList(true), loadDash()]).then(([list, refreshed]) => {
+                    if (list && refreshed) toast.success('Up to date with your production folder')
+                    else if (list) toast.error('Videos loaded, but the channel numbers did not refresh.')
+                  }),
+                },
+              ]}
             >
-              <RefreshCw className="h-3.5 w-3.5" />
-            </Button>
-            <Button variant="primary" size="xs" onClick={() => onOpenNewVideo('card')}>
-              <Plus className="h-3.5 w-3.5" /> New Card
-            </Button>
+              <Button variant="ghost" size="icon-xs" aria-label="More tools" title="More tools"><Ellipsis className="h-4 w-4" /></Button>
+            </ActionMenu>
           </div>
         </header>
 
         {listFailed && (
           <div role="alert" className="flex items-center justify-between gap-3 px-4 py-2 text-xs bg-[var(--surface-subtle)]">
-            <span>{projects.length ? 'Could not refresh projects. Showing the last loaded list.' : 'Projects unavailable. Your schedule may be incomplete.'}</span>
+            <span>{projects.length ? 'Could not refresh your videos. Showing the last loaded list.' : 'Videos unavailable. Your schedule may be incomplete.'}</span>
             <Button size="xs" onClick={() => loadList(true)}>Retry</Button>
           </div>
         )}
@@ -1269,7 +1306,7 @@ export function ProducerView({
       {viewMode === 'split' && (
       <aside className="flex flex-col border-r border-[var(--border)] bg-[var(--surface)] overflow-hidden">
         <div className="flex h-[52px] shrink-0 items-center justify-between px-3.5 border-b border-[var(--border)]">
-          <span className="text-[13.5px] font-semibold tracking-[-0.015em] text-[var(--ink)]">Producer</span>
+          <span className="text-[13.5px] font-semibold tracking-[-0.015em] text-[var(--ink)]">Videos</span>
           <div className="flex items-center gap-1">
             <Button variant="ghost" size="icon-xs" onClick={() => setViewMode('board')} title="Kanban Board View">
               <LayoutGrid className="h-3.5 w-3.5" />
@@ -1331,179 +1368,145 @@ export function ProducerView({
           <div className="flex flex-1 flex-col items-center justify-center p-8 text-center">
             <h2 className="text-[16px] font-semibold text-[var(--ink)]">Start a video from any stage</h2>
             <p className="mt-1 text-[13px] text-[var(--ink-secondary)] max-w-md">
-              Jump in with a voice pitch, pasted research notes, a finished script for instant PDF + slides, or Publish &amp; Thumbnail Lab.
+              Begin with a voice pitch, your research notes or a finished script, or go straight to the title and thumbnail.
             </p>
             <div className="mt-5 flex items-center gap-2 flex-wrap justify-center">
-              <Button variant="primary" size="sm" onClick={() => onOpenNewVideo('pitch')}>Voice Pitch</Button>
-              <Button variant="secondary" size="sm" onClick={() => onOpenNewVideo('research')}>From Research</Button>
-              <Button variant="secondary" size="sm" onClick={() => onOpenNewVideo('script')}>Script → Slides</Button>
-              <Button variant="secondary" size="sm" onClick={() => onOpenNewVideo('publish')}>Publish &amp; Thumb</Button>
+              <Button variant="primary" size="sm" onClick={() => onOpenNewVideo('pitch')}>Voice pitch</Button>
+              <Button variant="secondary" size="sm" onClick={() => onOpenNewVideo('research')}>From research</Button>
+              <Button variant="secondary" size="sm" onClick={() => onOpenNewVideo('script')}>From script</Button>
+              <Button variant="secondary" size="sm" onClick={() => onOpenNewVideo('publish')}>Title &amp; thumbnail</Button>
             </div>
           </div>
         ) : (
           <>
-            {/* Detail Top Bar (Back to Calendar/Board + Stage Tag + Target Date + Mark Published) */}
-            <header className="flex min-h-[52px] shrink-0 items-center justify-between gap-3 border-b border-[var(--border)] px-5 py-2 bg-[var(--surface)] flex-wrap">
-              <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5 min-w-0">
-                <Button variant="secondary" size="xs" onClick={() => setViewMode(returnView || 'calendar')}>
-                  <ArrowLeft className="h-3.5 w-3.5" /> {returnView === 'board' ? 'Board' : 'Calendar'}
+            <header className="flex shrink-0 items-center justify-between gap-3 border-b border-[var(--border)] bg-[var(--surface)] px-5 py-2.5">
+              <div className="flex min-w-0 items-center gap-2.5">
+                <Button variant="ghost" size="icon-xs" onClick={() => setViewMode(returnView || 'calendar')} aria-label={`Back to ${returnView === 'board' ? 'the board' : 'the calendar'}`} title={`Back to ${returnView === 'board' ? 'the board' : 'the calendar'}`}>
+                  <ArrowLeft className="h-4 w-4" />
                 </Button>
-                <TickerBadge ticker={current.ticker || 'VIDEO'} size="md" className="shrink-0" />
-                <span className="text-[13.5px] font-medium text-[var(--ink)] truncate max-w-[260px]">{current.title || 'Untitled Video'}</span>
-                <div className="inline-flex items-center gap-1.5 rounded-full border border-[var(--border)] bg-[var(--surface-subtle)] pl-2.5 pr-1 py-0.5 shrink-0">
-                  <span className="text-[10px] font-semibold uppercase tracking-[0.06em] text-[var(--ink-muted)] select-none">Status</span>
-                  <StagePillSelect
-                    value={current.stage || 'idea'}
-                    onChange={(nextStage) => handleChangeStage(current.id, nextStage)}
-                    variant="header"
-                    title="Manually change card status / stage"
-                  />
-                </div>
+                {realTicker(current.ticker) && <TickerBadge ticker={current.ticker} size="md" className="shrink-0" />}
+                <h1 className="truncate text-[16px] font-semibold tracking-[-0.015em] text-[var(--ink)]" title={current.title}>{current.title || 'Untitled video'}</h1>
+              </div>
+              <div className="flex shrink-0 items-center gap-2">
+                {current.kalshi_ad && (
+                  <KalshiAdToggle variant="header" checked onToggle={(v) => handleToggleKalshiAd(current.id, v)} />
+                )}
+                <StagePillSelect
+                  value={current.stage || 'idea'}
+                  onChange={(nextStage) => handleChangeStage(current.id, nextStage)}
+                  variant="header"
+                  title="Change the status"
+                />
                 <label
-                  title="Scheduled publish date on Studio Calendar (click to change)"
-                  className="relative inline-flex items-center gap-1.5 h-7 rounded-full border border-[var(--border)] bg-[var(--surface-subtle)] px-2.5 text-[11.5px] font-medium text-[var(--ink-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--ink)] cursor-pointer transition-colors"
+                  title="Change the publish date"
+                  className="relative inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-[8px] border border-[var(--border)] bg-[var(--surface-subtle)] px-2.5 text-[12.5px] text-[var(--ink-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--ink)]"
                 >
-                  <Calendar className="h-3 w-3 shrink-0 opacity-75" />
-                  <span className="whitespace-nowrap leading-none">
-                    {formatPrettyDate(current.target_date) || 'Set Date'}
-                  </span>
+                  <Calendar className="h-3.5 w-3.5 shrink-0 opacity-75" />
+                  <span className="whitespace-nowrap leading-none">{formatPrettyDate(current.target_date) || 'Set a date'}</span>
                   <input
                     type="date"
+                    aria-label="Publish date"
                     value={(current.target_date || '').slice(0, 10)}
                     onChange={(e) => handleChangeDate(current.id, e.target.value)}
-                    className="absolute inset-0 opacity-0 cursor-pointer w-full h-full"
+                    className="absolute inset-0 h-full w-full cursor-pointer opacity-0"
                   />
                 </label>
-                <KalshiAdToggle
-                  variant="header"
-                  checked={Boolean(current.kalshi_ad)}
-                  onToggle={(v) => handleToggleKalshiAd(current.id, v)}
-                />
-              </div>
-
-              <div className="flex items-center gap-2 min-w-0 flex-wrap">
-                <nav className="flex items-center gap-0.5 rounded-[8px] bg-[var(--surface-subtle)] p-[3px] border border-[var(--border)] overflow-x-auto">
-                  {[
-                    [0, 'Checklist'],
-                    [1, '1. Angles'],
-                    [2, '2. Script & Slides'],
-                    [3, '3. Cut'],
-                    [4, '4. Packaging'],
-                    [5, '5. Distribute'],
-                  ].map(([n, lbl]) => (
-                    <button
-                      key={n}
-                      type="button"
-                      onClick={() => setStep(n)}
-                      className={cn(
-                        'px-2 py-1 rounded-[5px] text-[11.5px] cursor-pointer transition-colors whitespace-nowrap',
-                        step === n
-                          ? 'bg-[var(--surface)] text-[var(--ink)] font-medium shadow-xs'
-                          : 'text-[var(--ink-secondary)] hover:text-[var(--ink)]'
-                      )}
-                    >
-                      {lbl}
-                    </button>
-                  ))}
-                </nav>
-                {current.stage === 'scheduled' && (
-                  <Button variant="primary" size="xs" onClick={() => handleChangeStage(current.id, 'published')}>
-                    <Check className="h-3 w-3" /> Mark Published
-                  </Button>
-                )}
-                {current.stage === 'published' && (current.cache_bytes || 0) > 100 * 1024 * 1024 && current.roughcut_job_id && (
-                  <Button variant="secondary" size="xs" onClick={() => handleFreeProjectCache(current.roughcut_job_id, current.cache_label)}>
-                    <HardDrive className="h-3 w-3" /> Free {current.cache_label}
-                  </Button>
-                )}
-                {current.folder_path && (
-                  <Button variant="ghost" size="icon-xs" onClick={() => handleOpenFolder(current.folder_path)} title="Open folder in Finder">
-                    <FolderOpen className="h-3.5 w-3.5" />
-                  </Button>
-                )}
-                {(current.has_script_source || current.pdf_path || current.script_text || current.folder_path) && (
-                  <Button
-                    variant={current.stage === 'ready_to_record' ? 'primary' : 'secondary'}
-                    size="xs"
-                    disabled={openingPdfId === current.id}
-                    onClick={() => handleOpenPdf(false)}
-                    title="Open Recording Script PDF (auto-pulls from Phase 3 folder if needed)"
-                  >
-                    {openingPdfId === current.id ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <FileText className="h-3.5 w-3.5" />}
-                    Open Script PDF
-                  </Button>
-                )}
                 {confirmDeleteHeader ? (
-                  <div className="inline-flex items-center gap-1 rounded-[7px] border border-rose-500/40 bg-rose-500/10 px-1.5 py-0.5 shrink-0">
-                    <button
-                      type="button"
-                      onClick={() => handleDeleteProject(current.id, true)}
-                      className="h-6 px-2 rounded-[5px] bg-rose-600 text-white text-[11px] font-semibold hover:bg-rose-500 cursor-pointer transition-colors whitespace-nowrap"
-                    >
-                      Confirm
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setConfirmDeleteHeader(false)}
-                      title="Cancel delete"
-                      className="h-6 w-6 inline-flex items-center justify-center rounded-[5px] text-[var(--ink-secondary)] hover:text-[var(--ink)] cursor-pointer"
-                    >
-                      <X className="h-3.5 w-3.5" />
-                    </button>
-                  </div>
+                  <>
+                    <Button variant="brand" size="sm" onClick={() => handleDeleteProject(current.id, true)}>Delete this video</Button>
+                    <Button variant="ghost" size="sm" onClick={() => setConfirmDeleteHeader(false)}>Keep it</Button>
+                  </>
                 ) : (
-                  <Button
-                    variant="ghost"
-                    size="xs"
-                    onClick={() => setConfirmDeleteHeader(true)}
-                    title="Delete this card (keeps your files on disk safely)"
-                    className="text-[var(--ink-muted)] hover:text-rose-400 hover:bg-rose-500/10"
+                  <ActionMenu
+                    items={[
+                      (current.has_script_source || current.pdf_path || current.script_text || current.folder_path) && { label: 'Open script', icon: FileText, onSelect: () => handleOpenPdf(false) },
+                      current.folder_path && { label: 'Open folder', icon: FolderOpen, onSelect: () => handleOpenFolder(current.folder_path) },
+                      { label: current.kalshi_ad ? 'Remove Kalshi ad' : 'Has a Kalshi ad', icon: BadgeDollarSign, onSelect: () => handleToggleKalshiAd(current.id, !current.kalshi_ad) },
+                      { label: 'Edit tags', icon: TagIcon, onSelect: () => setTagsOpen(true) },
+                      { label: 'Rough cut for this video', icon: Scissors, onSelect: () => onOpenRoughcutStudio?.(current, step) },
+                      { label: 'Title Lab', icon: Sparkles, onSelect: () => onOpenTitleLab?.(step) },
+                      { label: 'Thumbnail Lab', icon: ImageIcon, onSelect: () => onOpenThumbnailLab?.(current.id, step) },
+                      { label: 'X threads', icon: MessageSquareText, onSelect: () => onOpenXThreads?.(step) },
+                      current.stage === 'published' && (current.cache_bytes || 0) > 100 * 1024 * 1024 && current.roughcut_job_id && { label: `Free up ${current.cache_label}`, icon: HardDrive, onSelect: () => handleFreeProjectCache(current.roughcut_job_id, current.cache_label) },
+                      { label: 'Delete video', icon: Trash2, danger: true, onSelect: () => setConfirmDeleteHeader(true) },
+                    ]}
                   >
-                    <Trash2 className="h-3.5 w-3.5" />
-                    Delete
-                  </Button>
+                    <Button variant="ghost" size="icon-xs" aria-label="More" title="More"><Ellipsis className="h-4 w-4" /></Button>
+                  </ActionMenu>
                 )}
               </div>
             </header>
 
-            {/* Tags Strip */}
-            <div className="flex items-center gap-1.5 flex-wrap px-5 py-1.5 border-b border-[var(--border)] bg-[var(--surface-subtle)]/50 text-[11px]">
-              <span className="text-[10.5px] uppercase tracking-[0.06em] text-[var(--ink-muted)] mr-1">Tags:</span>
-              {(current.tags || []).map((tag) => (
-                <span key={tag} className="inline-flex items-center gap-1 rounded-full border border-[var(--border)] bg-[var(--surface)] px-2 py-0.5 text-[11px] text-[var(--ink-secondary)]">
-                  #{tag}
+            <nav aria-label="Steps" className="flex shrink-0 gap-1 border-b border-[var(--border)] bg-[var(--surface)] px-5">
+              {VIDEO_STEPS.map((s, i) => {
+                const active = s.screens.includes(step)
+                const done = doneSteps(current)[s.id]
+                return (
                   <button
+                    key={s.id}
                     type="button"
-                    onClick={() => handleSaveTags(current.id, (current.tags || []).filter((x) => x !== tag))}
-                    className="hover:text-rose-500 cursor-pointer"
+                    aria-current={active ? 'step' : undefined}
+                    onClick={() => { if (!active) setStep(s.step) }}
+                    className={cn(
+                      '-mb-px flex cursor-pointer items-center gap-2 border-b-2 px-3 py-2.5 text-[13.5px] transition-colors',
+                      active ? 'border-[var(--ink)] font-semibold text-[var(--ink)]' : 'border-transparent text-[var(--ink-secondary)] hover:text-[var(--ink)]'
+                    )}
                   >
-                    ×
+                    <span className={cn('inline-flex h-5 w-5 items-center justify-center rounded-full border text-[11px] font-medium', done ? 'border-emerald-600 bg-emerald-600 text-white' : 'border-[var(--border-strong)]')}>
+                      {done ? <Check className="h-3 w-3 stroke-[3]" aria-label="Done" /> : i + 1}
+                    </span>
+                    {s.label}
                   </button>
-                </span>
-              ))}
-              {['ChatGPT Script', 'Fiscal Sponsor', 'Urgent'].filter((pr) => !(current.tags || []).includes(pr)).map((pr) => (
-                <button
-                  key={pr}
-                  type="button"
-                  onClick={() => handleSaveTags(current.id, [...(current.tags || []), pr])}
-                  className="rounded-full border border-dashed border-[var(--border-strong)] px-2 py-0.5 text-[10.5px] text-[var(--ink-muted)] hover:text-[var(--ink)] cursor-pointer"
-                >
-                  + {pr}
-                </button>
-              ))}
-              <input
-                value={newTagText}
-                onChange={(e) => setNewTagText(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' && newTagText.trim()) {
-                    handleSaveTags(current.id, [...(current.tags || []), newTagText.trim()])
-                    setNewTagText('')
-                  }
-                }}
-                placeholder="+ Custom tag (Enter)"
-                className="h-6 bg-transparent border-0 text-[11px] text-[var(--ink)] placeholder:text-[var(--ink-muted)] focus:outline-none w-[130px]"
-              />
-            </div>
+                )
+              })}
+            </nav>
+
+            {(tagsOpen || (current.tags || []).length > 0) && (
+              <div className="flex shrink-0 flex-wrap items-center gap-1.5 border-b border-[var(--border)] px-5 py-1.5 text-[12px]">
+                {(current.tags || []).map((tag) => (
+                  <span key={tag} className="inline-flex items-center gap-1 rounded-full border border-[var(--border)] bg-[var(--surface)] px-2 py-0.5 text-[var(--ink-secondary)]">
+                    {tag}
+                    <button
+                      type="button"
+                      aria-label={`Remove ${tag}`}
+                      onClick={() => handleSaveTags(current.id, (current.tags || []).filter((x) => x !== tag))}
+                      className="cursor-pointer hover:text-rose-500"
+                    >
+                      ×
+                    </button>
+                  </span>
+                ))}
+                {tagsOpen && (
+                  <>
+                    {['ChatGPT Script', 'Fiscal Sponsor', 'Urgent'].filter((pr) => !(current.tags || []).includes(pr)).map((pr) => (
+                      <button
+                        key={pr}
+                        type="button"
+                        onClick={() => handleSaveTags(current.id, [...(current.tags || []), pr])}
+                        className="cursor-pointer rounded-full border border-dashed border-[var(--border-strong)] px-2 py-0.5 text-[var(--ink-muted)] hover:text-[var(--ink)]"
+                      >
+                        + {pr}
+                      </button>
+                    ))}
+                    <input
+                      autoFocus
+                      value={newTagText}
+                      onChange={(e) => setNewTagText(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Escape') setTagsOpen(false)
+                        if (e.key === 'Enter' && newTagText.trim()) {
+                          handleSaveTags(current.id, [...(current.tags || []), newTagText.trim()])
+                          setNewTagText('')
+                        }
+                      }}
+                      placeholder="Type a tag, press Enter"
+                      className="h-6 w-[170px] border-0 bg-transparent text-[var(--ink)] placeholder:text-[var(--ink-muted)] focus:outline-none"
+                    />
+                    <Button variant="ghost" size="xs" onClick={() => setTagsOpen(false)}>Done</Button>
+                  </>
+                )}
+              </div>
+            )}
 
             {/* Actionable Live Banner (Error or Running only — zero clutter when idle!) */}
             {current.error_text ? (
@@ -1527,7 +1530,7 @@ export function ProducerView({
               <div className="flex items-center justify-between gap-3 border-b border-[var(--border)] bg-[var(--surface-subtle)] px-6 py-2 text-[12.5px] text-[var(--ink-secondary)]">
                 <div className="flex items-center gap-2 min-w-0">
                   <Loader2 className="h-3.5 w-3.5 animate-spin text-[var(--info)] shrink-0" />
-                  <span className="truncate">{current.status_message || 'Antigravity working…'}</span>
+                  <span className="truncate">{current.status_message || 'Working…'}</span>
                 </div>
                 <Button variant="ghost" size="xs" onClick={() => handleClearError(true)}>Reset</Button>
               </div>
@@ -1535,21 +1538,36 @@ export function ProducerView({
 
             {/* STEP CONTENT */}
             <div className="flex-1 overflow-y-auto">
-              {/* Compact 1-line Checklist Progress Strip when inside Steps 1–4 */}
-              {step !== 0 && (
-                <StageChecklistBar
-                  compact
-                  project={current}
-                  onProjectUpdated={(nextProj) => {
-                    setCurrent(nextProj)
-                    setProjects((prev) => prev.map((x) => (x.id === nextProj.id ? { ...x, ...nextProj } : x)))
-                    if (nextProj.script_text && !scriptDirty) setScriptDraft(nextProj.script_text)
-                  }}
-                  onJumpStep={(targetStep) => setStep(targetStep)}
-                />
+              {(() => {
+                const next = nextStep(current)
+                if (!next) return null
+                const alreadyHere = (next.action === 'screen' && next.value === step) || (next.action === 'package' && step === 4 && next.value === pkgTab)
+                return (
+                  <div className="mx-auto mt-5 max-w-[1040px] px-5">
+                    <div role="status" className="flex flex-wrap items-center justify-between gap-3 rounded-[12px] border border-[var(--border-strong)] bg-[var(--surface)] px-4 py-3">
+                      <span className="text-[14px] text-[var(--ink)]">{next.text}</span>
+                      {next.button && !alreadyHere && (
+                        <Button variant="primary" size="sm" disabled={startingRoughcut} onClick={() => runNextStep(next)}>
+                          {startingRoughcut && next.action === 'build' ? 'Starting…' : next.button}
+                          <ArrowRight className="h-3.5 w-3.5" />
+                        </Button>
+                      )}
+                    </div>
+                  </div>
+                )
+              })()}
+
+              {step <= 2 && (
+                <div className="mx-auto max-w-[1040px] px-5 pt-4">
+                  <SegmentedControl
+                    options={[{ value: 0, label: 'Overview' }, { value: 1, label: 'Angles' }, { value: 2, label: 'Script and slides' }]}
+                    value={step}
+                    onChange={setStep}
+                  />
+                </div>
               )}
 
-              {/* ═══ STEP 0: CARD HOME — EDITABLE TICKER / TITLE / NOTES + PRE-PROD CHECKLIST + POST-RECORD PIPELINE ═══ */}
+              {/* ═══ STEP 0: PLAN OVERVIEW — TICKER, TITLE, NOTES AND WHAT'S NEEDED BEFORE RECORDING ═══ */}
               {step === 0 && (() => {
                 const activeTiers =
                   Array.isArray(contentTiers) && contentTiers.length
@@ -1558,16 +1576,16 @@ export function ProducerView({
                       ? dash.content_tiers
                       : FALLBACK_TIERS
                 const liveTier = matchProjectToTier(
-                  { ...current, ticker: cardTickerDraft.trim().toUpperCase() || current.ticker },
+                  { ...current, ticker: cardTickerDraft.trim() },
                   activeTiers
                 )
                 const liveTierHex = TIER_COLORS[liveTier?.color] || '#64748B'
                 const metaDirty =
-                  cardTickerDraft.trim().toUpperCase() !== (current.ticker || '').trim().toUpperCase() ||
+                  cardTickerDraft.trim().toUpperCase() !== realTicker(current.ticker) ||
                   cardTitleDraft.trim() !== (current.title || '').trim() ||
                   cardNotesDraft.trim() !== (current.pitch_text || '').trim()
                 return (
-                <div className="max-w-[980px] mx-auto px-5 py-4 space-y-3.5">
+                <div className="max-w-[1040px] mx-auto px-5 py-4 space-y-3.5">
                   {/* Always-visible editable Ticker, Title, and Notes / Description bar (syncs to Calendar & Benchmarks) */}
                   <div className="rounded-[10px] border border-[var(--border)] bg-[var(--surface)] px-4 py-3 space-y-2.5">
                     <div className="flex items-end gap-3 flex-wrap">
@@ -1578,7 +1596,7 @@ export function ProducerView({
                           </label>
                           {liveTier && (
                             <span
-                              title={`Counts toward ${liveTier.name} weekly/monthly benchmark`}
+                              title={`Counts toward ${liveTier.name}`}
                               className="inline-flex items-center gap-1 text-[9.5px] font-medium text-[var(--ink-secondary)] truncate max-w-[104px]"
                             >
                               <span
@@ -1605,7 +1623,7 @@ export function ProducerView({
                             Title
                           </label>
                           <span className="text-[10px] text-[var(--ink-muted)]">
-                            {savingMeta ? 'Saving…' : metaDirty ? 'Unsaved changes' : 'Synced to calendar & benchmarks'}
+                            {savingMeta ? 'Saving…' : metaDirty ? 'Unsaved changes' : 'Saved'}
                           </span>
                         </div>
                         <div className="flex items-center gap-2">
@@ -1628,7 +1646,7 @@ export function ProducerView({
 
                     <div className="space-y-1">
                       <label className="text-[10px] font-semibold uppercase tracking-[0.06em] text-[var(--ink-muted)]">
-                        Notes / Description
+                        Notes
                       </label>
                       <Textarea
                         rows={2}
@@ -1638,13 +1656,12 @@ export function ProducerView({
                           if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') handleSaveCardOverview()
                         }}
                         onBlur={() => { if (metaDirty) handleSaveCardOverview() }}
-                        placeholder="Add video notes, angle summary, talking points, or description (shows on Calendar cards)…"
+                        placeholder="Notes or talking points. These show on the calendar."
                         className="text-[12.5px] bg-[var(--surface-subtle)] resize-y min-h-[54px]"
                       />
                     </div>
                   </div>
 
-                  {/* Pre-Production Checklist (Idea -> Ready to Record) + Post-Record Studio Pipeline */}
                   <StageChecklistBar
                     project={current}
                     onProjectUpdated={(nextProj) => {
@@ -1653,15 +1670,6 @@ export function ProducerView({
                       if (nextProj.script_text && !scriptDirty) setScriptDraft(nextProj.script_text)
                     }}
                     onJumpStep={(targetStep) => setStep(targetStep)}
-                    onMarkScheduled={() => handleChangeStage(current.id, 'scheduled')}
-                    onMarkPublished={() => handleChangeStage(current.id, 'published')}
-                    onOpenScriptPdf={() => handleOpenPdf(false)}
-                    openingPdf={openingPdfId === current.id}
-                    onOpenRoughcutStudio={(proj) => onOpenRoughcutStudio?.(proj || current)}
-                    onOpenRoughcutJob={onOpenRoughcutJob}
-                    onStartRoughcut={(vidPath, syncMs) => handleAttachVideo(vidPath, syncMs)}
-                    startingRoughcut={startingRoughcut}
-                    onOpenTitleLab={onOpenTitleLab}
                   />
                 </div>
                 )
@@ -1975,79 +1983,80 @@ export function ProducerView({
                 </div>
               )}
 
-              {/* ═══ STEP 3: ZERO-UPLOAD ROUGH CUT + VOICE CALIBRATION ═══ */}
+              {/* ═══ STEP 3: CUT ═══ */}
               {step === 3 && (
-                <div className="max-w-[920px] mx-auto px-6 py-6 space-y-6">
+                <div className="max-w-[1040px] mx-auto px-5 py-4 space-y-5">
                   <div className="rounded-[12px] border border-[var(--border)] bg-[var(--surface)] p-5 space-y-4">
-                    <div>
-                      <h2 className="text-[14.5px] font-semibold text-[var(--ink)]">Zero-Upload Rough Cut Handoff</h2>
-                      <p className="text-[12.5px] text-[var(--ink-secondary)] mt-0.5">
-                        Your script, Visual_Map.json, and all rendered slides attach automatically when you drop your recorded video.
-                      </p>
+                    <div className="flex items-start justify-between gap-3 flex-wrap">
+                      <div>
+                        <h2 className="text-[15px] font-semibold text-[var(--ink)]">Rough cut</h2>
+                        <p className="mt-0.5 text-[13px] text-[var(--ink-secondary)]">Your script and slides are used automatically.</p>
+                      </div>
+                      <div className="flex items-center gap-4 text-[12.5px] text-[var(--ink-secondary)]">
+                        <span className="inline-flex items-center gap-1.5">
+                          <StatusDot tone={current.script_path || current.checklist?.script?.done ? 'ok' : 'muted'} />
+                          {current.script_path || current.checklist?.script?.done ? 'Script added' : 'No script'}
+                        </span>
+                        <span className="inline-flex items-center gap-1.5" title={current.folder_path || current.checklist?.visuals?.path_or_url || ''}>
+                          <StatusDot tone={current.visuals_summary?.rendered_count || current.checklist?.visuals?.done ? 'ok' : 'muted'} />
+                          {current.visuals_summary?.rendered_count
+                            ? `${current.visuals_summary.rendered_count} slides`
+                            : current.checklist?.visuals?.done ? 'Slides added' : 'No slides'}
+                        </span>
+                      </div>
                     </div>
 
-                    <div className="flex items-center gap-4 text-[12px] text-[var(--ink-secondary)] flex-wrap pb-3 border-b border-[var(--border)]">
-                      <span className="inline-flex items-center gap-1.5"><StatusDot tone={current.script_path ? 'ok' : 'muted'} /> Script</span>
-                      <span className="inline-flex items-center gap-1.5"><StatusDot tone={current.pdf_path ? 'ok' : 'muted'} /> Screen-2 PDF</span>
-                      <span className="inline-flex items-center gap-1.5"><StatusDot tone={current.visual_map_path ? 'ok' : 'muted'} /> Visual_Map.json</span>
-                      <span className="inline-flex items-center gap-1.5">
-                        <StatusDot tone={current.visuals_summary?.rendered_count ? 'ok' : 'muted'} />
-                        {current.visuals_summary?.rendered_count || 0} Branded Slides
-                      </span>
-                    </div>
-
-                    {current.roughcut_job && (
+                    {current.roughcut_job_id && (
                       <div className="flex items-center justify-between gap-3 rounded-[9px] border border-[var(--border-strong)] bg-[var(--surface-subtle)] px-4 py-3 flex-wrap">
-                        <div>
-                          <div className="text-[13px] font-medium text-[var(--ink)]">
-                            Linked Cut: {current.roughcut_job.video_filename || current.roughcut_job.id}
+                        <div className="min-w-0">
+                          <div className="truncate text-[13.5px] font-medium text-[var(--ink)]">
+                            {current.roughcut_job?.video_filename || current.checklist?.raw_video?.label || 'Rough cut'}
                           </div>
-                          <div className="text-[12px] text-[var(--ink-secondary)]">
-                            {current.roughcut_job.status} · {current.roughcut_job.status_message || ''}
+                          <div className="text-[12.5px] text-[var(--ink-secondary)]">
+                            {current.roughcut_job?.status === 'ready'
+                              ? (current.roughcut_job.fcpxml_path ? 'Exported to DaVinci Resolve' : 'Ready to review')
+                              : current.roughcut_job?.status_message || (current.roughcut_job?.status === 'error' ? 'Stopped with an error' : 'Working')}
                           </div>
                         </div>
                         <div className="flex items-center gap-2">
-                          <Button variant="primary" size="sm" onClick={() => onOpenRoughcutJob?.(current.roughcut_job.id)}>
-                            <Scissors className="h-3.5 w-3.5" />
-                            Open Rough Cut Studio
+                          <Button variant="ghost" size="sm" onClick={() => setReplaceCut((v) => !v)}>
+                            {replaceCut ? 'Keep this cut' : 'Use a new recording'}
                           </Button>
-                          <Button variant="secondary" size="sm" onClick={() => setStep(4)}>
-                            Packaging Studio
-                            <ArrowRight className="h-3.5 w-3.5" />
+                          <Button variant="secondary" size="sm" onClick={() => onOpenRoughcutJob?.(current.roughcut_job_id, 3)}>
+                            <Scissors className="h-3.5 w-3.5" />
+                            Open rough cut
                           </Button>
                         </div>
                       </div>
                     )}
 
-                    <div className="rounded-[10px] border border-dashed border-[var(--border-strong)] bg-[var(--surface-subtle)] p-5 text-center space-y-3">
-                      <div className="text-[13.5px] font-medium text-[var(--ink)]">Drop Recorded Video (.mp4 / .mov / .mkv)</div>
-                      <div className="flex items-center gap-2 max-w-[560px] mx-auto">
-                        <Input
-                          value={videoPath}
-                          onChange={(e) => setVideoPath(e.target.value)}
-                          placeholder="/path/to/recorded_video.mp4"
-                          className="font-mono-ui text-[12px]"
-                        />
-                        <Button variant="secondary" size="sm" onClick={handlePickVideo}>Browse…</Button>
+                    {(!current.roughcut_job_id || replaceCut) && (
+                      <div className="rounded-[10px] border border-dashed border-[var(--border-strong)] bg-[var(--surface-subtle)] p-5 text-center space-y-3">
+                        <div className="text-[13.5px] font-medium text-[var(--ink)]">Drop your recording here</div>
+                        <div className="flex items-center gap-2 max-w-[560px] mx-auto">
+                          <Input
+                            value={videoPath}
+                            onChange={(e) => setVideoPath(e.target.value)}
+                            placeholder="Or paste its location"
+                            aria-label="Recording location"
+                            className="text-[12.5px]"
+                          />
+                          <Button variant="secondary" size="sm" onClick={handlePickVideo}>Browse…</Button>
+                        </div>
+                        <div className="flex items-center justify-center gap-3 flex-wrap">
+                          <Select value={audioSyncMs} onChange={(e) => setAudioSyncMs(e.target.value)} className="text-[12.5px]" title="How far to move the sound so it matches your lips">
+                            <option value="300">Sound delay: 300 ms (StreamYard)</option>
+                            <option value="333">Sound delay: 333 ms (10 frames)</option>
+                            <option value="267">Sound delay: 267 ms (8 frames)</option>
+                            <option value="0">Sound delay: none</option>
+                          </Select>
+                          <Button variant="secondary" size="sm" disabled={startingRoughcut || !videoPath.trim()} onClick={() => handleAttachVideo()}>
+                            {startingRoughcut && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                            {startingRoughcut ? 'Starting…' : 'Build rough cut'}
+                          </Button>
+                        </div>
                       </div>
-                      <div className="flex items-center justify-center gap-3 flex-wrap">
-                        <Select
-                          value={audioSyncMs}
-                          onChange={(e) => setAudioSyncMs(e.target.value)}
-                          className="font-mono-ui text-[11.5px]"
-                        >
-                          <option value="300">Audio Sync: +300ms (StreamYard)</option>
-                          <option value="333">Audio Sync: +333ms (+10f)</option>
-                          <option value="267">Audio Sync: +267ms (+8f)</option>
-                          <option value="0">Audio Sync: 0ms (No shift)</option>
-                        </Select>
-                        <Button variant="primary" size="sm" disabled={startingRoughcut} onClick={() => handleAttachVideo()}>
-                          {startingRoughcut ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
-                          {startingRoughcut ? 'Starting Rough Cut…' : 'Analyze & Build Rough Cut'}
-                          <ArrowRight className="h-3.5 w-3.5" />
-                        </Button>
-                      </div>
-                    </div>
+                    )}
                   </div>
 
                   {/* Self-Learning Voice & Pacing Calibration */}
@@ -2055,14 +2064,14 @@ export function ProducerView({
                     <div className="rounded-[12px] border border-[var(--border)] bg-[var(--surface)] p-5 space-y-4">
                       <div className="flex items-center justify-between gap-3 flex-wrap">
                         <div>
-                          <h3 className="text-[14px] font-semibold text-[var(--ink)]">Voice &amp; Pacing Calibration</h3>
+                          <h3 className="text-[14px] font-semibold text-[var(--ink)]">Your pace and voice</h3>
                           <p className="text-[12px] text-[var(--ink-secondary)] mt-0.5">
-                            Compares your spoken Rough Cut transcript against the script to measure real WPM and refine Tevis_Voice_Style.md.
+                            Compares what you said with the script, so future scripts sound more like you.
                           </p>
                         </div>
                         <Button variant="secondary" size="xs" disabled={current.busy} onClick={handleVoiceCalibrate}>
                           <Mic className="h-3.5 w-3.5" />
-                          {current.voice_calibration?.metrics ? 'Re-Analyze Recording' : 'Calibrate Voice & Pacing'}
+                          {current.voice_calibration?.metrics ? 'Re-Analyze Recording' : 'Compare with the script'}
                         </Button>
                       </div>
 
@@ -2131,65 +2140,34 @@ export function ProducerView({
               {/* ═══ STEP 4: UNIFIED PACKAGING STUDIO — 3 CLEAN SUB-TABS (1. TITLE · 2. DESCRIPTION · 3. THUMBNAIL) ═══ */}
               {step === 4 && (
                 <div className={cn(pkgTab === 'thumbnail' ? 'max-w-[1440px]' : 'max-w-[1040px]', 'mx-auto px-5 py-5 space-y-4')}>
-                  {/* Compact Packaging Stage Header */}
-                  <div className="flex items-center justify-between gap-3 rounded-[12px] border border-rose-500/35 bg-rose-500/[0.05] px-4 py-3 flex-wrap">
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-2 flex-wrap">
-                        <span className="h-2 w-2 rounded-full bg-rose-500 shrink-0" />
-                        <h2 className="text-[14px] font-semibold text-[var(--ink)]">4. Packaging Studio</h2>
-                        <span className="font-mono-ui text-[10.5px] px-1.5 py-0.5 rounded bg-[var(--surface)] border border-[var(--border)] text-[var(--ink-secondary)]">
-                          {current.ticker || 'VIDEO'}
-                        </span>
-                      </div>
-                      {activeTitle ? (
-                        <div className="mt-1 flex items-center gap-2 text-[12px] text-[var(--ink-secondary)] flex-wrap">
-                          <span className="text-[10.5px] uppercase tracking-[0.06em] text-[var(--ink-muted)]">Active Title:</span>
-                          <span className="font-medium text-[var(--ink)]">{activeTitle}</span>
-                          {activeHook && (
-                            <span className="font-mono-ui text-[10.5px] px-1.5 py-0.5 rounded bg-[var(--surface)] border border-[var(--border)] text-amber-400">
-                              {activeHook}
-                            </span>
-                          )}
-                        </div>
-                      ) : (
-                        <div className="mt-0.5 text-[11.5px] text-[var(--ink-muted)]">
-                          Clean slate for this video — finish Title, Description, then Thumbnail.
-                        </div>
-                      )}
+                  {activeTitle && (activeHook || activeTitle !== current.title) && (
+                    <div className="flex items-center gap-2 text-[13px] text-[var(--ink-secondary)] flex-wrap">
+                      <span className="text-[var(--ink-muted)]">Title:</span>
+                      <span className="font-medium text-[var(--ink)]">{activeTitle}</span>
+                      {activeHook && <Tag tone="warn">{activeHook}</Tag>}
                     </div>
-                    <div className="flex items-center gap-2 shrink-0">
-                      <Button variant="secondary" size="xs" onClick={() => handleSavePackaging('')}>
-                        <Copy className="h-3 w-3" /> Save &amp; Copy Desc
-                      </Button>
-                      <Button variant="primary" size="xs" onClick={() => handleSavePackaging('scheduled')}>
-                        <CalendarCheck className="h-3 w-3" /> Continue → Scheduled
-                      </Button>
-                    </div>
-                  </div>
+                  )}
 
                   {/* 3 Focused Packaging Sub-Tabs: Title · Description · Thumbnail */}
                   <div className="grid grid-cols-3 gap-2 rounded-[11px] border border-[var(--border)] bg-[var(--surface-subtle)] p-1.5">
                     {[
                       {
                         id: 'title',
-                        num: '01',
                         label: 'Title',
                         done: Boolean((current.packaging?.titles || []).length && activeTitle),
-                        hint: activeTitle ? 'Title locked' : 'Generate & pick winner',
+                        hint: (current.packaging?.titles || []).length ? 'Picked' : 'Not picked yet',
                       },
                       {
                         id: 'description',
-                        num: '02',
                         label: 'Description',
                         done: Boolean(descIntro.trim()),
-                        hint: descIntro.trim() ? 'Intro ready' : 'Intro, sponsors & tags',
+                        hint: descIntro.trim() ? 'Written' : 'Not written yet',
                       },
                       {
                         id: 'thumbnail',
-                        num: '03',
                         label: 'Thumbnail',
                         done: Boolean(current.thumbnail_path),
-                        hint: current.thumbnail_path ? 'Draft attached' : 'Generate & 168px audit',
+                        hint: current.thumbnail_path ? 'Added' : 'Not added yet',
                       },
                     ].map((t) => {
                       const active = pkgTab === t.id
@@ -2206,18 +2184,6 @@ export function ProducerView({
                           )}
                         >
                           <div className="flex items-center gap-2.5 min-w-0">
-                            <span
-                              className={cn(
-                                'font-mono-ui text-[10.5px] font-bold px-1.5 py-0.5 rounded shrink-0',
-                                active
-                                  ? 'bg-rose-500/20 text-rose-400'
-                                  : t.done
-                                    ? 'bg-emerald-500/15 text-emerald-400'
-                                    : 'bg-[var(--surface)] text-[var(--ink-muted)]'
-                              )}
-                            >
-                              {t.num}
-                            </span>
                             <div className="min-w-0">
                               <div className={cn('text-[13px] font-semibold truncate', active ? 'text-[var(--ink)]' : 'text-[var(--ink-secondary)]')}>
                                 {t.label}
@@ -2240,10 +2206,8 @@ export function ProducerView({
                     <div className="rounded-[12px] border border-[var(--border)] bg-[var(--surface)] p-5 space-y-3">
                       <div className="flex items-center justify-between gap-2 pb-2 border-b border-[var(--border)] flex-wrap">
                         <div className="flex items-center gap-2">
-                          <span className="font-mono-ui text-[11px] font-bold px-1.5 py-0.5 rounded bg-rose-500/15 text-rose-400">01</span>
-                          <h3 className="text-[14px] font-semibold text-[var(--ink)]">Title Lab · Multi-LLM Title Race</h3>
+                          <h3 className="text-[14px] font-semibold text-[var(--ink)]">Pick a title</h3>
                         </div>
-                        <span className="text-[11.5px] text-[var(--ink-muted)]">Scoped strictly to this video card</span>
                       </div>
                       <TitleLabView
                         key={current.id}
@@ -2257,11 +2221,11 @@ export function ProducerView({
                       />
                       <div className="flex items-center justify-between gap-2 pt-3 border-t border-[var(--border)] flex-wrap">
                         <span className="text-[11.5px] text-[var(--ink-muted)]">
-                          Locking your title starts the 3-LLM Thumbnail Race in the background while you review Description.
+                          Locking your title also starts three thumbnails while you write the description.
                         </span>
                         <div className="flex items-center gap-2">
                           <Button variant="ghost" size="sm" onClick={() => setPkgTab('description')}>
-                            Skip to Description
+                            Skip to description
                           </Button>
                           <Button
                             variant="primary"
@@ -2270,7 +2234,7 @@ export function ProducerView({
                             onClick={() => handleLockTitleAndStartThumbnails(activeTitle || current.title)}
                           >
                             {thumbRaceStarting ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Sparkles className="h-3.5 w-3.5" />}
-                            Lock Title &amp; Start Thumbnails
+                            Lock title and start thumbnails
                             <ArrowRight className="h-3.5 w-3.5" />
                           </Button>
                         </div>
@@ -2341,7 +2305,7 @@ export function ProducerView({
                           </div>
                         </div>
                         <div>
-                          <label className="block text-[11.5px] text-[var(--ink-secondary)] mb-1">Ready-to-Paste YouTube Description</label>
+                          <label className="block text-[11.5px] text-[var(--ink-secondary)] mb-1">Full description, ready to paste</label>
                           <pre className="h-[238px] overflow-auto whitespace-pre-wrap rounded-[8px] border border-[var(--border)] bg-[var(--surface-subtle)] p-3 font-mono-ui text-[11px] leading-relaxed text-[var(--ink-secondary)]">
                             {fullDescPreview}
                           </pre>
@@ -2350,7 +2314,7 @@ export function ProducerView({
 
                       <div className="flex items-center justify-between gap-2 pt-3 border-t border-[var(--border)] flex-wrap">
                         <Button variant="ghost" size="sm" onClick={() => setPkgTab('title')}>
-                          ← Back to Title
+                          Back to title
                         </Button>
                         <div className="flex items-center gap-2 flex-wrap">
                           {thumbRace && (() => {
@@ -2371,7 +2335,7 @@ export function ProducerView({
                           })()}
                           <Button variant="secondary" size="sm" onClick={() => handleSavePackaging('')}>
                             <Copy className="h-3.5 w-3.5" />
-                            Copy Description &amp; Save
+                            Save and copy description
                           </Button>
                           <Button variant="primary" size="sm" onClick={() => setPkgTab('thumbnail')}>
                             Next: Thumbnail
@@ -2391,14 +2355,14 @@ export function ProducerView({
                             <Lock className="h-5 w-5" />
                           </div>
                           <div className="space-y-1 max-w-md mx-auto">
-                            <h3 className="text-[14.5px] font-semibold text-[var(--ink)]">Lock Your Title First</h3>
+                            <h3 className="text-[14.5px] font-semibold text-[var(--ink)]">Lock your title first</h3>
                             <p className="text-[12.5px] text-[var(--ink-secondary)]">
-                              The locked Title (plus its angle, open loop, and do-not-spoil brief) dictates the Thumbnail. Lock your Title in Step 01 first so Thumbnail Studio designs the exact complementary puzzle piece.
+                              The thumbnail is designed around your title, so pick and lock the title first.
                             </p>
                           </div>
                           <div className="flex items-center justify-center gap-2 pt-1">
                             <Button variant="primary" size="sm" onClick={() => setPkgTab('title')}>
-                              Go to 01 Title &amp; Lock Brief
+                              Go to title
                               <ArrowRight className="h-3.5 w-3.5" />
                             </Button>
                           </div>
@@ -2420,96 +2384,61 @@ export function ProducerView({
                         />
                         <div className="flex items-center justify-start pt-2 border-t border-[var(--border)]">
                           <Button variant="ghost" size="sm" onClick={() => setPkgTab('description')}>
-                            ← Back to Description
+                            Back to description
                           </Button>
                         </div>
                       </div>
                       )}
 
-                      {/* Explicit Manual Stage Transition Footer (Packaging -> Scheduled -> Distribute) */}
-                      <div className="rounded-[12px] border border-teal-400/35 bg-teal-400/[0.06] p-4 flex items-center justify-between gap-4 flex-wrap">
-                        <div className="min-w-0">
-                          <div className="text-[13.5px] font-semibold text-[var(--ink)]">YouTube Package Ready?</div>
-                          <div className="text-[12px] text-[var(--ink-secondary)] mt-0.5">
-                            Schedule your YouTube upload, or continue directly to <strong>5. Distribute</strong> for your Shorts &amp; X Thread.
-                          </div>
-                        </div>
-                        <div className="flex items-center gap-2 min-w-0 flex-wrap">
-                          <Button variant="secondary" size="sm" onClick={() => handleSavePackaging('')}>
-                            Save Packaging
-                          </Button>
-                          <Button variant="primary" size="sm" onClick={() => handleSavePackaging('scheduled')}>
-                            <CalendarCheck className="h-3.5 w-3.5" />
-                            Mark Scheduled
-                          </Button>
-                          <Button variant="secondary" size="sm" onClick={() => setStep(5)}>
-                            Next: 5. Distribute
-                            <ArrowRight className="h-3.5 w-3.5" />
-                          </Button>
-                          {current.stage !== 'published' && (
-                            <Button variant="ghost" size="sm" onClick={() => handleSavePackaging('published')}>
-                              <Check className="h-3.5 w-3.5" />
-                              Mark Published
-                            </Button>
-                          )}
-                        </div>
-                      </div>
                     </div>
                   )}
+
+                  <div className="flex flex-wrap items-center justify-end gap-2">
+                    <Button variant="ghost" size="sm" onClick={() => handleSavePackaging('')}>
+                      <Copy className="h-3.5 w-3.5" />
+                      Save and copy description
+                    </Button>
+                    {!['scheduled', 'published'].includes(current.stage) && (
+                      <Button variant="secondary" size="sm" onClick={() => handleSavePackaging('scheduled')}>
+                        <CalendarCheck className="h-3.5 w-3.5" />
+                        Mark scheduled
+                      </Button>
+                    )}
+                    {current.stage !== 'published' && (
+                      <Button variant="secondary" size="sm" onClick={() => handleSavePackaging('published')}>
+                        <Check className="h-3.5 w-3.5" />
+                        Mark published
+                      </Button>
+                    )}
+                  </div>
                 </div>
               )}
 
               {/* ═══ STEP 5: DISTRIBUTE — 2 FOCUSED SUB-TABS (01 SHORTS · 02 X THREAD) ═══ */}
               {step === 5 && (
                 <div className="max-w-[1040px] mx-auto px-5 py-5 space-y-4">
-                  {/* Compact Distribute Stage Header */}
-                  <div className="flex items-center justify-between gap-3 rounded-[12px] border border-indigo-400/35 bg-indigo-500/[0.05] px-4 py-3 flex-wrap">
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-2 flex-wrap">
-                        <span className="h-2 w-2 rounded-full bg-indigo-400 shrink-0" />
-                        <h2 className="text-[14px] font-semibold text-[var(--ink)]">5. Distribute · Shorts &amp; X Thread</h2>
-                        <span className="font-mono-ui text-[10.5px] px-1.5 py-0.5 rounded bg-[var(--surface)] border border-[var(--border)] text-[var(--ink-secondary)]">
-                          {current.ticker || 'VIDEO'}
-                        </span>
-                      </div>
-                      <p className="mt-0.5 text-[11.5px] text-[var(--ink-muted)]">
-                        Repurpose this finished video into vertical Shorts (YT / IG / TikTok) and a launch X Thread with your rendered slides — kept cleanly separate from Packaging.
-                      </p>
-                    </div>
-                    <div className="flex items-center gap-2 shrink-0">
-                      <Button variant="ghost" size="xs" onClick={() => setStep(4)}>
-                        ← Back to Packaging
-                      </Button>
-                      <Button variant="secondary" size="xs" onClick={() => loadDistributeData(current)}>
-                        <RefreshCw className="h-3 w-3" /> Refresh
-                      </Button>
-                    </div>
-                  </div>
-
-                  {/* 2 Clean Distribute Sub-Tabs: 01 Shorts · 02 X Thread */}
+                  {/* Shorts, X thread */}
                   <div className="grid grid-cols-2 gap-2 rounded-[11px] border border-[var(--border)] bg-[var(--surface-subtle)] p-1.5">
                     {[
                       {
                         id: 'shorts',
-                        num: '01',
-                        label: 'Vertical Shorts',
+                        label: 'Shorts',
                         done: distShorts.some((s) => s.status === 'ready'),
                         hint: distShortsMining
-                          ? 'Mining Shorts from cut…'
+                          ? 'Looking for Shorts…'
                           : distShorts.length
-                            ? `${distShorts.length} Short${distShorts.length > 1 ? 's' : ''} ready`
-                            : 'Auto-mine Shorts from clean cut',
+                            ? `${distShorts.length} made`
+                            : 'None yet',
                       },
                       {
                         id: 'xthread',
-                        num: '02',
-                        label: 'X Launch Thread',
+                        label: 'X thread',
                         done: distXItem?.status === 'ready' && (distXItem?.strategy?.posts || []).length > 0,
                         hint: (distXDrafting || distXItem?.status === 'running')
-                          ? 'Drafting thread…'
+                          ? 'Writing…'
                           : distXItem?.status === 'ready'
-                            ? `${(distXItem?.strategy?.posts || []).length} posts drafted`
-                            : 'Draft launch thread + slides',
+                            ? `${(distXItem?.strategy?.posts || []).length} posts written`
+                            : 'Not written yet',
                       },
                     ].map((t) => {
                       const active = distTab === t.id
@@ -2526,18 +2455,6 @@ export function ProducerView({
                           )}
                         >
                           <div className="flex items-center gap-2.5 min-w-0">
-                            <span
-                              className={cn(
-                                'font-mono-ui text-[10.5px] font-bold px-1.5 py-0.5 rounded shrink-0',
-                                active
-                                  ? 'bg-indigo-500/20 text-indigo-300'
-                                  : t.done
-                                    ? 'bg-emerald-500/15 text-emerald-400'
-                                    : 'bg-[var(--surface)] text-[var(--ink-muted)]'
-                              )}
-                            >
-                              {t.num}
-                            </span>
                             <div className="min-w-0">
                               <div className={cn('text-[13px] font-semibold truncate', active ? 'text-[var(--ink)]' : 'text-[var(--ink-secondary)]')}>
                                 {t.label}
@@ -2562,10 +2479,10 @@ export function ProducerView({
                         <div>
                           <div className="flex items-center gap-2">
                             <Smartphone className="h-4 w-4 text-indigo-400" />
-                            <h3 className="text-[14px] font-semibold text-[var(--ink)]">Shorts from This Video</h3>
+                            <h3 className="text-[14px] font-semibold text-[var(--ink)]">Shorts from this video</h3>
                           </div>
                           <p className="text-[12px] text-[var(--ink-secondary)] mt-0.5">
-                            Reuses your Rough Cut&apos;s clean WhisperX transcript (zero re-transcription, outtakes already stripped).
+                            Found in your finished cut, with mistakes already removed.
                           </p>
                         </div>
                         <div className="flex items-center gap-2 flex-wrap">
@@ -2576,11 +2493,11 @@ export function ProducerView({
                             onClick={handleMineDistributeShorts}
                           >
                             {distShortsMining ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Sparkles className="h-3.5 w-3.5" />}
-                            {distShortsMining ? 'Mining Shorts…' : (distShorts.length ? 'Re-Mine Shorts (Auto)' : 'Mine Shorts (Auto)')}
+                            {distShortsMining ? 'Looking for Shorts…' : (distShorts.length ? 'Find more Shorts' : 'Find Shorts')}
                           </Button>
                           {onOpenShortsStudio && (
                             <Button variant="secondary" size="xs" onClick={onOpenShortsStudio}>
-                              Open Full Shorts Studio →
+                              Open in Shorts
                             </Button>
                           )}
                         </div>
@@ -2626,9 +2543,8 @@ export function ProducerView({
                                           ? 'border-rose-500/40 bg-rose-500/12 text-rose-300'
                                           : 'border-amber-400/40 bg-amber-500/12 text-amber-300'
                                     )}>
-                                      {sh.status === 'ready' ? 'Rendered ✓' : sh.status}
+                                      {sh.status === 'ready' ? 'Ready' : sh.status}
                                     </span>
-                                    <span className="font-mono-ui text-[10px] text-[var(--ink-muted)]">{sh.layout || 'presenter_cutout'}</span>
                                   </div>
                                 </div>
                                 {onOpenShortsStudio && (
@@ -2676,7 +2592,7 @@ export function ProducerView({
 
                       <div className="flex items-center justify-end pt-2 border-t border-[var(--border)]">
                         <Button variant="primary" size="sm" onClick={() => setDistTab('xthread')}>
-                          Next: 02 X Thread
+                          Next: X thread
                           <ArrowRight className="h-3.5 w-3.5" />
                         </Button>
                       </div>
@@ -2690,10 +2606,10 @@ export function ProducerView({
                         <div>
                           <div className="flex items-center gap-2">
                             <MessageSquareText className="h-4 w-4 text-indigo-400" />
-                            <h3 className="text-[14px] font-semibold text-[var(--ink)]">X Launch Thread &amp; Attached Slides</h3>
+                            <h3 className="text-[14px] font-semibold text-[var(--ink)]">X thread</h3>
                           </div>
                           <p className="text-[12px] text-[var(--ink-secondary)] mt-0.5">
-                            Companion thread paired with your rendered motion slides — ready to post when the YouTube video goes live.
+                            A thread about this video with matching slides, ready to post when it goes live.
                           </p>
                         </div>
                         <div className="flex items-center gap-2 flex-wrap">
@@ -2707,14 +2623,17 @@ export function ProducerView({
                               ? <Loader2 className="h-3.5 w-3.5 animate-spin" />
                               : <Sparkles className="h-3.5 w-3.5" />}
                             {(distXDrafting || distXItem?.status === 'running')
-                              ? 'Drafting Thread…'
+                              ? 'Writing…'
                               : distXItem?.status === 'ready'
-                                ? 'Regenerate Thread'
-                                : 'Draft X Thread'}
+                                ? 'Write it again'
+                                : 'Write X thread'}
+                          </Button>
+                          <Button variant="ghost" size="icon-xs" onClick={() => loadDistributeData(current)} title="Refresh" aria-label="Refresh">
+                            <RefreshCw className="h-3.5 w-3.5" />
                           </Button>
                           {onOpenXThreads && (
-                            <Button variant="secondary" size="xs" onClick={onOpenXThreads}>
-                              Open Full Thread Library →
+                            <Button variant="secondary" size="xs" onClick={() => onOpenXThreads(5)}>
+                              All X threads
                             </Button>
                           )}
                         </div>
@@ -2726,13 +2645,13 @@ export function ProducerView({
                         </div>
                       ) : distXItem?.status === 'running' ? (
                         <div className="py-10 flex items-center justify-center gap-2 text-[12.5px] text-[var(--ink-secondary)]">
-                          <Loader2 className="h-4 w-4 animate-spin text-indigo-400" /> Synthesizing X Thread &amp; matching best rendered slides…
+                          <Loader2 className="h-4 w-4 animate-spin text-indigo-400" /> Writing the thread and matching slides…
                         </div>
                       ) : (distXItem?.strategy?.posts || []).length === 0 ? (
                         <div className="rounded-[10px] border border-dashed border-[var(--border-strong)] bg-[var(--surface-subtle)] p-6 text-center space-y-2">
-                          <div className="text-[13px] font-medium text-[var(--ink)]">No X Thread drafted for this video yet</div>
+                          <div className="text-[13px] font-medium text-[var(--ink)]">No X thread for this video yet</div>
                           <p className="text-[12px] text-[var(--ink-muted)] max-w-md mx-auto">
-                            Click <strong>Draft X Thread</strong> above (or leave <em>Draft X Thread</em> checked on Resolve Export) to build a companion thread automatically once the card reaches Packaging.
+                            Choose Write X thread above. It can also start on its own when you export to DaVinci Resolve.
                           </p>
                         </div>
                       ) : (
@@ -2753,7 +2672,7 @@ export function ProducerView({
                                 toast.success('Copied full X Thread to clipboard')
                               }}
                             >
-                              <Copy className="h-3 w-3" /> Copy Full Thread
+                              <Copy className="h-3 w-3" /> Copy all posts
                             </Button>
                           </div>
                           {(distXItem.strategy.posts || []).map((post, idx) => {
@@ -2793,12 +2712,12 @@ export function ProducerView({
 
                       <div className="flex items-center justify-between gap-2 pt-2 border-t border-[var(--border)]">
                         <Button variant="ghost" size="sm" onClick={() => setDistTab('shorts')}>
-                          ← Back to 01 Shorts
+                          Back to Shorts
                         </Button>
                         {current.stage !== 'published' && (
                           <Button variant="primary" size="sm" onClick={() => handleSavePackaging('published')}>
                             <Check className="h-3.5 w-3.5" />
-                            Mark Video Published
+                            Mark published
                           </Button>
                         )}
                       </div>
@@ -2816,7 +2735,7 @@ export function ProducerView({
           className="fixed z-50 pointer-events-none rounded-[8px] border border-[var(--ink)] bg-[var(--surface)] px-3 py-2 text-[11.5px] max-w-[220px]"
           style={{ left: railDrag.x + 12, top: railDrag.y + 12, boxShadow: 'var(--shadow-popover)' }}
         >
-          <div className="font-mono-ui text-[10px] font-semibold text-[var(--ink)]">{railDrag.proj.ticker || 'VIDEO'}</div>
+          <div className="font-mono-ui text-[10px] font-semibold text-[var(--ink)]">{realTicker(railDrag.proj.ticker) || 'No ticker'}</div>
           <div className="text-[11px] text-[var(--ink-secondary)] truncate">{railDrag.proj.title || ''}</div>
         </div>
       )}

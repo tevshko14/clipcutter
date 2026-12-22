@@ -1,9 +1,9 @@
 """
 Graphics director v2 (ENGINE_SPEC.md, Part 2). Off unless `motion_director_version` is "v2".
 
-One plan for the whole video: a strong model reads all of it and proposes moments, code picks which ones
-get a graphic (a ceiling, never a quota), the model designs the chosen set together, the fact lock checks
-it, and a vision model looks at a still of each graphic before Tevis does.
+One plan for the whole video: a model reads all of it and proposes moments, code picks which ones get a
+graphic at the pace Tevis likes (about one every 12 seconds, as v1 gives him), the model designs the chosen
+set together, the fact lock checks it, and the model looks at a still of each graphic before Tevis does.
 
 Every model call goes through `ask(step, prompt, images)` so tests can stand in for the model.
 """
@@ -26,8 +26,9 @@ import cc_motion as mot
 import cc_speech_sync as speech_sync
 from cc_log import log
 
-PROMPT_VERSION = "v2.0"
-DEFAULT_MODELS = {"gemini": "gemini-4-carbon", "anthropic": "claude-opus-5-6"}
+PROMPT_VERSION = "v2.1"
+# Gemini Helium has a free tier. Carbon and Neon don't.
+DEFAULT_MODELS = {"gemini": "gemini-helium", "anthropic": "claude-opus-5-6"}
 
 # Fields each signature design may fill in. Anything else (badges, fake report covers, bullets) is dropped.
 _FIELDS = {
@@ -40,17 +41,43 @@ _FIELDS = {
     "lower_third_stat": {"kicker", "ticker", "headline", "subline", "sentiment"},
     "money_flow": {"title", "turn", "hub", "hubNote", "parties"},
     "price_math": {"title", "today", "shares", "cases"},
+    "pip_stat_frame": {"ticker", "kicker", "title", "heroValue", "heroLabel", "sentiment", "metrics"},
+    "pip_bullets_frame": {"ticker", "kicker", "title", "items"},
+    "pip_versus_frame": {"ticker", "kicker", "title", "leftLabel", "rightLabel", "rows"},
+    "pip_chart_frame": {"ticker", "companyName", "timeframe", "headline", "callout"},
+    "checklist_overlay": {"pill", "items"},
+    "risk_alert_overlay": {"kicker", "ticker", "headline", "detail", "severity"},
+    "stock_drawdown_chart": {"ticker", "companyName", "timeframe"},
+    "quote_highlight": {"source", "beforeText", "highlightText", "afterText"},
+    "exec_quote_card": {"speaker", "role", "source", "ticker", "quote", "highlightPhrase"},
+    "agenda_roadmap": {"heading", "items"},
+    "ecosystem_flywheel": {"kicker", "title", "nodes", "cycleNote"},
+    "earnings_scorecard": {"ticker", "quarter", "metrics", "headlineNote"},
+    "waterfall_bridge": {"kicker", "ticker", "title", "unit", "steps", "summaryNote"},
+    "valuation_ladder": {"kicker", "title", "columns", "rows"},
+    "scenario_projector": {"kicker", "ticker", "title", "horizon", "currentPrice", "scenarios"},
+    "bull_bear_matrix": {"kicker", "ticker", "title", "bullPoints", "bearPoints", "verdictNote"},
+    "portfolio_allocation": {"kicker", "title", "actionBadge", "slices"},
+    "geo_map_story": {"kicker", "ticker", "title", "subtitle", "region", "stops", "routes"},
+    "time_rewind": {"targetDate", "ticker", "companyName", "priceText", "subLabel"},
 }
 _ROW_FIELDS = {"bars": {"label", "value", "display", "highlight"}, "events": {"date", "title", "sentiment"},
                "parties": {"name", "sub", "gives", "note", "planned", "returns"},
-               "cases": {"name", "revenue", "margin", "eps", "multiple", "price"}}
+               "cases": {"name", "revenue", "margin", "eps", "multiple", "price"},
+               "items": {"text", "positive", "title", "subtitle"},
+               "metrics": {"label", "value", "highlight", "actual", "estimate", "delta", "status"},
+               "rows": {"metric", "leftVal", "rightVal", "winner", "ticker", "name", "values", "highlight"},
+               "nodes": {"title", "subtitle", "metric"}, "steps": {"label", "value", "display", "kind"},
+               "scenarios": {"tier", "target", "upside", "assumption", "highlight"}, "slices": {"label", "weight", "note"},
+               "stops": {"name", "lat", "lon", "metric", "detail", "sentiment"}, "routes": {"from", "to", "label"}}
 
-# density -> (seconds of kept video per graphic, most of the video covered)
-_LIMITS = {"balanced": (60.0, 0.30), "high": (40.0, 0.40)}
-HOOK_SEC, HOOK_MAX = 60.0, 4
-MIN_GAP_SEC = 8.0
+# density -> (seconds of kept video per graphic, most of the video covered, least time between two graphics).
+# "high" is what Tevis's last 12 videos had with v1: one every 9 to 14 seconds, up for 51% to 75% of the video.
+# It aims a little higher than that because some graphics don't pass their checks.
+_PACE = {"balanced": (32.0, 0.40, 4.0), "high": (11.0, 0.68, 1.5)}
+HOOK_SEC, HOOK_MAX = 60.0, 6
 MIN_SEC, MAX_SEC = 5.6, 9.0  # normalize_and_enrich_cues() stretches anything under 5.5
-MAX_CANDIDATES = 30
+MAX_CANDIDATES = 120
 # Moments he needs a while to explain, where the graphic builds as he talks.
 LONG_KINDS = {"money": "money_flow", "target": "price_math"}
 
@@ -71,14 +98,14 @@ def call_model(provider: str, api_key: str, model: str, prompt: str, images: Ite
         body: dict = {
             "contents": [{"role": "user", "parts": [
                 *({"inline_data": {"mime_type": "image/jpeg", "data": d}} for d in encoded), {"text": prompt}]}],
-            "generationConfig": {"responseMimeType": "application/json", "maxOutputTokens": 32768,
+            "generationConfig": {"responseMimeType": "application/json", "maxOutputTokens": 65536,
                                  "thinkingConfig": {"thinkingLevel": "HIGH"}},
         }
     elif provider == "anthropic":
         url = "https://api.anthropic.com/v1/messages"
         headers = {"x-api-key": api_key, "anthropic-version": "2023-06-01"}
         body = {
-            "model": model, "max_tokens": 32000,
+            "model": model, "max_tokens": 64000,
             "thinking": {"type": "adaptive"}, "output_config": {"effort": "high"},
             "messages": [{"role": "user", "content": [
                 *({"type": "image", "source": {"type": "base64", "media_type": "image/jpeg", "data": d}} for d in encoded),
@@ -115,13 +142,16 @@ def _post(url: str, headers: dict, body: dict, model: str, timeout: float) -> di
             with urllib.request.urlopen(req, timeout=timeout) as resp:
                 return json.loads(resp.read().decode("utf-8"))
         except urllib.error.HTTPError as e:
-            detail = e.read().decode("utf-8", errors="replace")
+            detail = said = e.read().decode("utf-8", errors="replace")
             try:
                 detail = json.loads(detail)["error"]["message"]
             except (ValueError, KeyError, TypeError):
                 pass
+            if e.code == 429 and re.search(r"per_?day", said, re.I):
+                raise DirectorError(f"Today's allowance for {model} is used up. Try again tomorrow, or use the quick director (v1).") from e
             if e.code in (429, 500, 502, 503, 504, 529) and attempt < 2:
-                time.sleep(4.0 * (attempt + 1))
+                asked = re.search(r'"retryDelay":\s*"([\d.]+)s"', said)  # free keys have a per-minute limit
+                time.sleep(min(70.0, float(asked.group(1)) + 1.0) if asked else 4.0 * (attempt + 1))
                 continue
             if e.code in (401, 403):
                 raise DirectorError(f"The API key was refused for {model}. Check it in Settings.") from e
@@ -248,14 +278,34 @@ def _own_block(own: list[dict]) -> str:
             + "\n</already_placed>\n")
 
 
-def read_prompt(tl: Timeline, script: str, own: list[dict], hook_only: bool) -> str:
-    scope = f"Only propose moments in the first {HOOK_SEC:.0f} seconds." if hook_only else "Consider the whole video."
+def read_prompt(tl: Timeline, script: str, own: list[dict], density: str,
+                gaps: Iterable[tuple[float, float]] = (), others: Iterable[str] = ()) -> str:
+    """Ask for moments across the video, or with `gaps`, only for the stretches that still have none."""
+    clock = lambda s: f"{int(s) // 60}:{int(s) % 60:02d}"  # noqa: E731
+    gaps = list(gaps)
+    most = limits(density, tl.total)[0]
+    every = HOOK_SEC / HOOK_MAX if density == "hook_only" else _PACE.get(density, _PACE["high"])[0]
+    if gaps:
+        want = sum(1 + round((b - a) / every) for a, b in gaps)
+        scope = ("You already chose moments for this video. These stretches still have no graphic, and that is too long without one:\n"
+                 + "\n".join(f"- {clock(a)} to {clock(b)}" for a, b in gaps)
+                 + f"\nFind about {want} more moments, all inside those stretches, with at least two in each. That is more than will be used, so there is a choice.")
+    elif density == "hook_only":
+        want = HOOK_MAX + 3
+        scope = f"Only propose moments in the first {HOOK_SEC:.0f} seconds. Give about {want}."
+    else:
+        want = min(MAX_CANDIDATES, max(4, round(max(0, most - len(own)) * 1.6)))
+        scope = (f"The video is {clock(tl.total)} long. Give about {want} moments, spread from start to finish, with 6 to 8 of them in the first "
+                 f"minute. That is more than will be used, so there is a choice. Leave no stretch longer than {2 * every:.0f} seconds without one.")
+    taken = "".join(f"\n- {o[:160]}" for o in others)
     return f"""You are the graphics director for Fundamentals of Investing, a YouTube channel where Tevis talks to camera about technology and AI stocks. Below is the complete edited transcript of one video.
 
-Find the moments where a graphic would help the viewer more than Tevis's face does. Tevis on camera is the default. A graphic has to show something speech can't: several numbers at once, a before and after, a shape over time, an order of events, or the source he is citing. If a line lands fine when he says it, leave it alone. A short list is a good answer, and so is an empty one.
+Find the moments that get a graphic. This channel is known for its graphics: one comes up about every {every:.0f} seconds, and they make the video look professional and easy to follow. Some fill the screen, for charts, comparisons and timelines. Others sit beside Tevis while he stays on camera, for a figure, a risk or a short list of points. So a moment can be big (several numbers, a before and after, a shape over time, a source he cites) or light (the one figure, name or point in a line that a viewer should catch).
 
-{scope} Give at most {MAX_CANDIDATES} moments, best first. Don't list the same point twice, even if he comes back to it: choose the place where it matters most.
-{_own_block(own)}{_script_block(script)}
+Every moment has to add something: a figure, a name, a date, or his point in fewer words than he uses. Each one makes a different point. If he comes back to a point, choose the place where it matters most, or find what is new the second time.
+
+{scope}
+{_own_block(own)}{f'{chr(10)}Points that already have a graphic, not to be repeated:{taken}{chr(10)}' if taken else ''}{_script_block(script)}
 <transcript>
 Each line is [line id · time in the edited video] what he says.
 {_transcript(tl)}
@@ -269,17 +319,17 @@ Return one JSON object:
     {{
       "unit_ids": ["consecutive line ids the graphic should sit on, starting with the line it supports"],
       "why": "what the viewer gets that speech alone doesn't give",
-      "kind": "number | comparison | trend | source | sequence | money | target",
+      "kind": "number | comparison | trend | source | sequence | list | risk | quote | money | target",
       "priority": 1,
       "claim": "the one point the graphic makes, with its figures"
     }}
   ]
 }}
 Kind "money" is him explaining one company funding, lending to or paying others. Kind "target" is him working out a share price out loud from revenue, margin or earnings and a multiple. For those two, list every line from the first figure or company to the last, because the graphic builds as he talks. For every other kind, list only the one to three lines it sits on.
-Priority 1 is a moment the video is weaker without; 2 is a clear help; 3 is nice to have."""
+Priority 1 is a moment the video is weaker without; 2 is a clear help; 3 is a light touch that keeps the pace."""
 
 
-def _candidates(rows: list[dict], tl: Timeline) -> list[dict]:
+def _candidates(rows: list[dict], tl: Timeline, prefix: str = "m") -> list[dict]:
     out = []
     for i, row in enumerate(rows[:MAX_CANDIDATES]):
         ids = row.get("unit_ids")
@@ -299,7 +349,7 @@ def _candidates(rows: list[dict], tl: Timeline) -> list[dict]:
             priority = 3
         kind = str(row.get("kind") or "").strip().lower()[:20]
         start, end = tl.window(run, kind)
-        out.append({"id": f"m{i + 1}", "unit_ids": run, "claim": claim[:300], "why": str(row.get("why") or "")[:300],
+        out.append({"id": f"{prefix}{i + 1}", "unit_ids": run, "claim": claim[:300], "why": str(row.get("why") or "")[:300],
                     "kind": kind, "priority": priority, "start_sec": start, "end_sec": end})
     return out
 
@@ -310,41 +360,119 @@ def limits(density: str, kept_sec: float) -> tuple[int, float]:
     """(most graphics, most seconds covered) for this video, including Tevis's own exhibits."""
     if density == "hook_only":
         return HOOK_MAX, HOOK_SEC
-    every, share = _LIMITS.get(density, _LIMITS["high"])
-    return int(kept_sec // every), kept_sec * share
+    every, share, _ = _PACE.get(density, _PACE["high"])
+    return max(1, round(kept_sec / every)), kept_sec * share
 
 
-def choose(cands: list[dict], own: list[dict], tl: Timeline, density: str,
-           blocked: Iterable[tuple[float, float]] = ()) -> tuple[list[dict], list[dict]]:
-    """Pick graphics by priority up to the ceiling. Returns (chosen, left out with a reason)."""
+def quiet_stretches(placed: Iterable[dict], tl: Timeline, density: str, times: float = 2.0) -> list[tuple[float, float]]:
+    """Stretches of the edited video that go more than `times` the usual time without a graphic."""
+    if density == "hook_only":
+        return []
+    longest, at, out = times * _PACE.get(density, _PACE["high"])[0], 0.0, []
+    for a, b in [*sorted((tl.kept(x["start_sec"]), tl.kept(x["end_sec"])) for x in placed), (tl.total, tl.total)]:
+        if a - at > longest:
+            out.append((at, a))
+        at = max(at, b)
+    return out
+
+
+# What a moment is worth when two can't both fit. A strong one beats two light ones; 0 is his slide or the price chart.
+_WORTH = {0: 1000.0, 1: 5.0, 2: 2.0, 3: 1.5}
+_LATE_SEC = (0.0, 1.0, 2.0, 3.0)  # a graphic may come in a little after its line starts, if he is still saying it
+
+
+def choose(cands: list[dict], own: list[dict], tl: Timeline, density: str, blocked: Iterable[tuple[float, float]] = (),
+           fixed: Iterable[dict] = ()) -> tuple[list[dict], list[dict]]:
+    """Fit in as many good moments as the pace allows, then thin them out evenly if there are too many.
+
+    `fixed` are graphics already in the plan. Returns (chosen, left out with a reason).
+    """
     most, most_sec = limits(density, tl.total)
+    gap = _PACE.get(density, _PACE["high"])[2]
     span = lambda x: (tl.kept(x["start_sec"]), tl.kept(x["end_sec"]))  # noqa: E731
-    counted = [o for o in own if density != "hook_only" or span(o)[0] < HOOK_SEC]
-    covered = sum(b - a for a, b in map(span, counted))
+    stays = [*own, *fixed]
+    taken = [span(x) for x in stays]
+    counted = [s for s in taken if density != "hook_only" or s[0] < HOOK_SEC]
     title_cards = [(tl.kept(a), tl.kept(b)) for a, b in blocked]
-    chosen: list[dict] = []
     left: list[dict] = []
+    open_: list[dict] = []
     for c in sorted(cands, key=lambda c: c["priority"]):
         a, b = span(c)
-        twin = next((x for x in [*own, *chosen] if same_claim(c["claim"], x.get("claim") or x["text"])), None)
+        twin = next((x for x in [*stays, *open_] if same_claim(c["claim"], x.get("claim") or x["text"])), None)
         if density == "hook_only" and a >= HOOK_SEC:
-            reason = "Outside the first minute"
+            left.append({**c, "reason": "Outside the first minute"})
         elif twin:
-            reason = f"Makes the same point as “{(twin.get('claim') or twin['text'])[:80]}”"
+            left.append({**c, "reason": f"Makes the same point as “{(twin.get('claim') or twin['text'])[:80]}”"})
         elif any(a < y and b > x for x, y in title_cards):
-            reason = "The title card is on screen here"
-        elif any(a < y + MIN_GAP_SEC and b > x - MIN_GAP_SEC for x, y in map(span, [*own, *chosen])):
-            reason = f"Less than {MIN_GAP_SEC:.0f} seconds from another graphic"
-        elif len(counted) + len(chosen) >= most:
+            left.append({**c, "reason": "The title card is on screen here"})
+        else:
+            open_.append(c)
+
+    # Every place each moment could go: (end, start, worth, which moment). Two places for one moment always overlap.
+    places = []
+    for i, c in enumerate(open_):
+        a, b = span(c)
+        whole = c["priority"] == 0 or c["kind"] in LONG_KINDS
+        said_until = max(tl.kept(float(tl.units[tl.index[u]]["end"])) for u in c["unit_ids"])
+        for late in _LATE_SEC[:1] if whole else _LATE_SEC:
+            start = a + late
+            end = b if whole else start + MIN_SEC
+            if (late and start + 2.0 > said_until) or end > tl.total + 0.01 and late:
+                continue
+            if not any(start < y + gap and end > x - gap for x, y in taken):
+                places.append((end, start, _WORTH[c["priority"]] - late * 0.05, i))
+    places.sort()
+    ends = [p[0] for p in places]
+    best: list[tuple[float, Optional[tuple]]] = [(0.0, None)]  # (worth so far, (place, where to carry on from))
+    for n, (_, start, worth, _) in enumerate(places):
+        before = bisect_right(ends, start - gap + 1e-6, 0, n)
+        total = worth + best[before][0]
+        best.append((total, (n, before)) if total > best[n][0] else (best[n][0], None))
+    picked, n = [], len(places)
+    while n:
+        step = best[n][1]
+        if step:
+            picked.append(places[step[0]])
+            n = step[1]
+        else:
+            n -= 1
+    picked.sort(key=lambda p: p[1])
+    dropped = {i: "Too close to another graphic" for i in range(len(open_))}
+
+    def until(p: tuple) -> float:
+        """When this graphic goes: at its natural length, or sooner if the next one is due."""
+        a, b = span(open_[p[3]])
+        nearest = min([x for x, _ in taken if x > p[1]] + [q[1] for q in picked if q[1] > p[1]], default=tl.total + gap)
+        return max(p[0], min(p[1] + b - a, nearest - gap, max(p[0], tl.total)))
+
+    def spare() -> tuple:
+        """The one to lose first: the least valuable, and among those the most crowded."""
+        starts = sorted([x for x, _ in taken] + [p[1] for p in picked] + [0.0, tl.total])
+
+        def crowded(p: tuple) -> float:
+            at = bisect_right(starts, p[1])
+            return starts[min(at, len(starts) - 1)] - starts[max(0, at - 2)]
+        return min(picked, key=lambda p: (round(p[2], 0) if p[2] >= 5 else 0, crowded(p) * p[2]))
+
+    while picked:
+        if len(counted) + len(picked) > most:
             reason = f"Over the limit of {most} for this setting"
-        elif covered + (b - a) > most_sec:
+        elif sum(b - a for a, b in counted) + sum(until(p) - p[1] for p in picked) > most_sec:
             reason = "Graphics would cover too much of the video"
         else:
-            chosen.append(c)
-            covered += b - a
-            continue
-        left.append({**c, "reason": reason})
-    chosen.sort(key=lambda c: c["start_sec"])
+            break
+        worst = spare()
+        picked.remove(worst)
+        dropped[worst[3]] = reason
+    chosen = []
+    for p in picked:
+        c = open_[p[3]]
+        a, b = span(c)
+        start = c["start_sec"] if abs(p[1] - a) < 0.01 else round(tl.source(p[1]), 2)
+        end = c["end_sec"] if start == c["start_sec"] and abs(until(p) - b) < 0.01 else round(max(start + MIN_SEC, tl.source(until(p))), 2)
+        chosen.append({**c, "start_sec": start, "end_sec": end})
+        del dropped[p[3]]
+    left += [{**open_[i], "reason": reason} for i, reason in dropped.items()]
     return chosen, left
 
 
@@ -376,7 +504,29 @@ _DESIGNS = """- stat_hero: one big number beside Tevis, who stays on camera. {"p
 - lower_third_stat: a small ribbon while Tevis stays on camera, for one figure in passing. {"kicker": "company or period", "ticker": "NVDA", "headline": "$35.1B quarterly revenue", "subline": "optional, one short line", "sentiment": "gold|bullish|bearish"}.
 - money_flow: one company funding, lending to or paying one to three others, full screen, each arriving as he names it. {"title": "the takeaway", "turn": "optional closing line in his words", "hub": "NVIDIA", "hubNote": "2 to 4 words", "parties": [{"name": "Oracle", "sub": "optional, who the lender is", "gives": "$15.7B loan facility", "note": "optional, 1 to 3 words", "planned": true, "returns": false}]}. gives is what that company gets. planned is true for anything proposed, in talks or not paid yet. returns is true only if he says the money comes back to the hub.
 - price_math: a price target worked out on screen, full screen, each figure arriving as he says it. {"title": "the takeaway", "today": "$90", "shares": "optional, 205M", "cases": [{"name": "Bear", "revenue": "$3B", "margin": "20%", "eps": "$2.93", "multiple": "15x", "price": "$44"}]}. One to three cases. Give the figures he says and leave the others out. The app works out profit and price, and rejects the graphic if his price doesn't match the sum.
+- pip_stat_frame: one main figure with one to three supporting figures, beside Tevis, who stays on camera. {"kicker": "company or measure", "title": "the takeaway", "heroValue": "75.2%", "heroLabel": "Gross margin, Q3", "sentiment": "gold|bullish|bearish", "metrics": [{"label": "Operating margin", "value": "62.4%"}]}. Only when he gives at least two figures.
+- pip_bullets_frame: two to four reasons or drivers, beside Tevis. {"kicker": "company or topic", "title": "the takeaway", "items": [{"title": "2 to 4 words", "subtitle": "optional, one short line"}]}.
+- pip_versus_frame: two sides compared on two to four points, beside Tevis. {"kicker": "company or topic", "title": "the takeaway", "leftLabel": "Demand", "rightLabel": "Supply", "rows": [{"metric": "what is compared", "leftVal": "1 to 3 words or a figure", "rightVal": "1 to 3 words or a figure", "winner": "left|right"}]}. Leave winner out unless he picks a side.
+- pip_chart_frame: a live price chart beside Tevis. {"ticker": "NVDA", "companyName": "NVIDIA", "timeframe": "1M|3M|6M|YTD|1Y|5Y", "headline": "his point about the price", "callout": "optional, one short line"}. The app fills in real prices.
+- checklist_overlay: two to four short points beside Tevis, each arriving as he says it. {"pill": "what the list is", "items": [{"text": "6 words at most", "positive": true}]}. positive is false for a risk or a downside.
+- risk_alert_overlay: one risk or date to watch, in a banner while Tevis stays on camera. {"kicker": "what kind of risk", "ticker": "NVDA", "headline": "the risk in 6 words at most", "detail": "optional, one short line", "severity": "bearish|gold|bullish"}.
+- stock_drawdown_chart: how far a stock is below its high, live, full screen. {"ticker": "NVDA", "companyName": "NVIDIA", "timeframe": "6M|1Y|5Y"}. Only when he talks about a fall. The app fills in real prices.
+- quote_highlight: a sentence worth remembering, full screen, with the key part marked. {"source": "who said it", "beforeText": "optional, the words just before", "highlightText": "the words to mark", "afterText": "optional, the words just after"}. Copy the words exactly as they are in the transcript or script. When it's his own line, source is "Tevis".
+- exec_quote_card: a quote he reads from a named person, full screen. {"speaker": "...", "role": "optional", "source": "where they said it", "quote": "the exact words he reads", "highlightPhrase": "4 to 7 words from the quote"}.
+- agenda_roadmap: what the video will cover, full screen. {"heading": "In this video", "items": [{"title": "2 to 5 words", "subtitle": "optional"}]}. Only where he lists it himself, near the start.
+- ecosystem_flywheel: three or four steps that lead into each other, full screen. {"kicker": "company or topic", "title": "the takeaway", "nodes": [{"title": "2 to 4 words", "subtitle": "optional, one short line", "metric": "optional figure"}], "cycleNote": "optional closing line"}.
+- earnings_scorecard: reported results against estimates, full screen. {"ticker": "NVDA", "quarter": "Q3 FY26", "metrics": [{"label": "Revenue", "actual": "$35.1B", "estimate": "$33.2B", "delta": "optional", "status": "beat|miss|raised|inline"}], "headlineNote": "optional"}. Leave out any estimate he doesn't give.
+- waterfall_bridge: a total broken into its parts, full screen. {"kicker": "company", "title": "the takeaway", "unit": "$B", "steps": [{"label": "Total capex", "value": 45, "display": "$45B", "kind": "start|add|sub|total"}], "summaryNote": "optional"}. The parts have to add up, using figures he gives.
+- valuation_ladder: two to five companies on the same measures, full screen. {"title": "the takeaway", "columns": ["Forward P/E"], "rows": [{"ticker": "NVDA", "name": "NVIDIA", "values": ["28x"], "highlight": true}]}.
+- scenario_projector: his bear, base and bull targets, full screen. {"ticker": "NVDA", "title": "the takeaway", "horizon": "2028", "currentPrice": "$38", "scenarios": [{"tier": "Bear", "target": "$32", "upside": "optional", "assumption": "optional, one short line"}]}.
+- bull_bear_matrix: the case for and against, full screen. {"ticker": "NVDA", "title": "the takeaway", "bullPoints": ["6 words at most"], "bearPoints": ["6 words at most"], "verdictNote": "optional"}.
+- portfolio_allocation: his own position sizes, full screen. {"title": "the takeaway", "actionBadge": "optional, what he did", "slices": [{"label": "NVIDIA", "weight": 38, "note": "optional"}]}. Only weights he says.
+- geo_map_story: one to four real places he names, on a map, full screen. {"title": "the takeaway", "region": "world|us|europe|asia|transatlantic|pacific", "stops": [{"name": "Kansas City", "lat": 39.1, "lon": -94.6, "metric": "optional figure", "detail": "optional"}], "routes": []}.
+- time_rewind: a past date and the share price then, full screen. {"targetDate": "MAR 2026", "ticker": "NBIS", "companyName": "Nebius", "priceText": "$80", "subLabel": "per share"}. Only when he gives both.
 """
+# These leave Tevis in the picture.
+_BESIDE = set(mot.OVERLAY_TEMPLATES) | {"stat_hero"}
+_PRICE_CHARTS = {"stock_price_trace", "stock_drawdown_chart", "pip_chart_frame"}
 
 
 def design_prompt(moments: list[dict], tl: Timeline, script: str, thesis: str, own: list[dict],
@@ -393,7 +543,8 @@ def design_prompt(moments: list[dict], tl: Timeline, script: str, thesis: str, o
             row += f"\nYour last version: {json.dumps(notes[m['id']]['was'])}\nWhat was wrong: {notes[m['id']]['problem']}"
         rows.append(row + "\n</moment>")
     task = ("These graphics came back with a problem. Fix each one, or skip it if it can't be made honestly."
-            if notes else "Design one graphic for each moment below. You see them all at once so the set works together: vary the designs and never make the same point twice.")
+            if notes else "Design one graphic for each moment below, in the order they appear. You see them all at once so the set works together. Never make the same point twice, and never use the same design for two in a row. "
+                  "Move between designs that fill the screen and designs that sit beside Tevis, with no more than two full screens in a row. Use the plainest design that fits the facts: a chart or table only when he gives the figures for it.")
     already = "".join(f"\n- {t[:160]}" for t in others)
     return f"""You are the graphics designer for Fundamentals of Investing, a YouTube channel where Tevis talks to camera about technology and AI stocks. {task}
 
@@ -410,7 +561,7 @@ Designs:
 
 Return one JSON object:
 {{"cues": [{{"moment": "m1", "template": "...", "label": "short name for the edit list", "unit_ids": ["the line ids that contain these facts"], "props": {{}}}}]}}
-If a moment is better without a graphic, return {{"moment": "m1", "skip": "why"}} for it."""
+Skip a moment only when nothing true can be put on screen for it: {{"moment": "m1", "skip": "why"}}."""
 
 
 def _tidy(template: str, props: Any) -> dict:
@@ -429,6 +580,7 @@ class Checker:
     def __init__(self, tl: Timeline, script: str, approvals: Optional[dict], allowed: Iterable[str],
                  template_rules: Optional[dict] = None):
         self.tl, self.approvals, self.allowed, self.rules = tl, approvals, set(allowed), template_rules
+        self.caps = mot.get_effective_template_caps(template_rules)
         self.evidence = factlock.Evidence(tl.units, script)
         self.vocabulary = set(re.findall(r"[a-z0-9]{2,}", f"{self.evidence.transcript} {script}".lower()))
 
@@ -465,7 +617,7 @@ class Checker:
 
     def problem(self, cue: dict) -> str:
         props = cue["props"]
-        if cue["template"] == "stock_price_trace" and not cue.get("has_real_prices"):
+        if cue["template"] in _PRICE_CHARTS and not cue.get("has_real_prices"):
             return f"No price history was found for {props.get('ticker') or 'this ticker'}"
         if cue["template"] == "news_callout":
             named = set(re.findall(r"[a-z0-9]{3,}", str(props.get("sourcePill") or "").lower())) - {"news", "market", "report", "today"}
@@ -483,14 +635,44 @@ def _leave_out(moment: dict, reason: str, cue: Optional[dict] = None) -> dict:
     return {**out, "reason": reason}
 
 
+def _overused(cues: list[dict], caps: dict) -> dict[str, str]:
+    """{moment: problem} for graphics beyond what a design may appear in one video."""
+    seen: dict[str, int] = {}
+    out = {}
+    for c in cues:
+        seen[c["template"]] = seen.get(c["template"], 0) + 1
+        most = caps.get(c["template"])
+        if most and seen[c["template"]] > most:
+            out[c["moment"]] = f"{c['template']} can be used {'once' if most == 1 else f'{most} times'} in a video. Use another design"
+    return out
+
+
+def _same_as_last(cues: list[dict]) -> dict[str, str]:
+    """{moment: problem} for graphics with the same design as the one before."""
+    out: dict[str, str] = {}
+    for before, c in zip(cues, cues[1:]):
+        if c["template"] == before["template"] and before["moment"] not in out:
+            out[c["moment"]] = f"The graphic before it is also {c['template']}. Use another design"
+    return out
+
+
 def _design(ask: Callable, checker: Checker, moments: list[dict], context: dict, *, notes: Optional[dict] = None,
-            retry: bool = True, step: str = "design") -> tuple[list[dict], list[dict]]:
-    """Design `moments`; anything that fails a check gets one more try, then is left out."""
+            retry: bool = True, step: str = "design", placed: Iterable[dict] = ()) -> tuple[list[dict], list[dict]]:
+    """Design `moments`; anything that fails a check gets one more try, then is left out.
+
+    `placed` are graphics already in the plan. One that only repeats its neighbour's design stays if the second try is no better.
+    """
     if not moments:
         return [], []
+    placed = list(placed)
     prompt = design_prompt(moments, checker.tl, notes=notes, allowed=checker.allowed, **context)
     rows = {str(r.get("moment")): r for r in _answer(ask(step, prompt, []), "cues")["cues"]}
-    good, left, again = [], [], {}
+    by_id = {m["id"]: m for m in moments}
+    good, left, again, spare = [], [], {}, {}
+
+    def redo(moment_id: str, problem: str) -> None:
+        again[moment_id] = {"was": {k: rows[moment_id].get(k) for k in ("template", "props", "unit_ids")}, "problem": problem}
+
     for m in moments:
         row = rows.get(m["id"])
         if not row or row.get("skip") or not row.get("template"):
@@ -500,23 +682,49 @@ def _design(ask: Callable, checker: Checker, moments: list[dict], context: dict,
         if not problem:
             good.append(cue)
         elif retry:
-            again[m["id"]] = {"was": {k: row.get(k) for k in ("template", "props", "unit_ids")}, "problem": problem}
+            redo(m["id"], problem)
         else:
             left.append(_leave_out(m, problem, cue))
+    # Graphics already in the plan come first, so it's always a new one that has to change.
+    for moment_id, problem in _overused([*placed, *good], checker.caps).items():
+        cue = next((c for c in good if c["moment"] == moment_id), None)
+        if cue:
+            good.remove(cue)
+            if retry:
+                redo(moment_id, problem)
+            else:
+                left.append(_leave_out(by_id[moment_id], problem, cue))
+    if retry:
+        for moment_id, problem in _same_as_last(sorted([*placed, *good], key=lambda c: c["start_sec"])).items():
+            cue = next((c for c in good if c["moment"] == moment_id), None)
+            if cue:
+                good.remove(cue)
+                spare[moment_id] = cue
+                redo(moment_id, problem)
     if again:
-        more, dropped = _design(ask, checker, [m for m in moments if m["id"] in again],
-                                {**context, "others": [_words_on(c) for c in good]}, notes=again, retry=False, step="correct")
-        good, left = good + more, left + dropped
+        redone = [m for m in moments if m["id"] in again]
+        try:
+            more, dropped = _design(ask, checker, redone, {**context, "others": [*context["others"], *(_words_on(c) for c in good)]},
+                                    notes=again, retry=False, step="correct", placed=[*placed, *good])
+        except DirectorError as e:  # don't lose the graphics that passed over the few that didn't
+            log.warning("Director v2 couldn't correct %d graphics: %s", len(redone), e)
+            more, dropped = [], [_leave_out(m, again[m["id"]]["problem"]) for m in redone]
+        done = {c["moment"] for c in more}
+        good += more + [c for moment_id, c in spare.items() if moment_id not in done]
+        left += [x for x in dropped if x["id"] not in spare]
     return good, left
 
 
 def _drop_repeats(cues: list[dict], own: list[dict], moments: dict) -> tuple[list[dict], list[dict]]:
+    chart = lambda c: (c["props"].get("ticker"), c["props"].get("timeframe")) if c["template"] in _PRICE_CHARTS else None  # noqa: E731
     kept: list[dict] = []
     left = []
     for c in sorted(cues, key=lambda c: c["priority"]):
         text = _words_on(c)
-        twin = None if c["moment"] == "price" else next(
-            (t for t in [*(o["text"] for o in own), *(_words_on(k) for k in kept if k["moment"] != "price")] if same_claim(text, t)), None)
+        if chart(c):  # two price charts share a name, so compare what they plot
+            twin = next((_words_on(k) for k in kept if k["template"] == c["template"] and chart(k) == chart(c)), None)
+        else:
+            twin = next((t for t in [*(o["text"] for o in own), *(_words_on(k) for k in kept if not chart(k))] if same_claim(text, t)), None)
         if twin:
             left.append(_leave_out(moments[c["moment"]], f"Makes the same point as “{twin[:80]}”", c))
         else:
@@ -536,17 +744,20 @@ For each one ask:
 2. Does it make one point?
 3. Does it match what he is saying at that moment?
 4. If it's a chart, do the sizes match the numbers, all in the same unit?
-5. If he is in the picture, does it cover his face?
+5. If he is in the picture, does it cover his face? A plain grey background means the video frame wasn't available: he sits there, so don't mark the graphic down for the grey.
 6. Is there an editor's note, a placeholder or an empty field showing?
 7. Does it repeat another graphic here?
 {_own_block(own)}
 What he says during each:
 {rows}
 
-Answer "keep" when it's ready. Answer "fix" when new wording, other figures from the video or another design would solve it, and say exactly what to change. Answer "drop" when he is better on camera, or when it repeats a stronger graphic.
+Answer "keep" when it's ready. Answer "fix" when new wording, other figures from the video or another design would solve it, and say exactly what to change. Answer "drop" only when it's wrong and can't be fixed, or when it repeats a stronger graphic. The channel shows a graphic about this often on purpose, so don't drop one because he would also be fine on camera.
 
 Return one JSON object with a verdict for every number from 1 to {len(cues)}:
 {{"verdicts": [{{"n": 1, "verdict": "keep | fix | drop", "reason": "one sentence"}}]}}"""
+
+
+NO_FRAME = (112, 112, 112, 255)
 
 
 def video_frame(video: str, t: float) -> Optional[bytes]:
@@ -575,9 +786,8 @@ def contact_sheets(cues: list[dict], stills: dict[str, str], video: str, per_she
                 still = im.convert("RGBA").resize((960, 540))
             if cue.get("transparent"):
                 frame = video_frame(video, (cue["start_sec"] + cue["end_sec"]) / 2) if video else None
-                if not frame:
-                    raise DirectorError("Couldn't read the video to check a graphic against Tevis's face.")
-                under = Image.open(io.BytesIO(frame)).convert("RGBA")
+                # macOS can keep the app out of Downloads and Desktop. The graphic can still be checked without him behind it.
+                under = Image.open(io.BytesIO(frame)).convert("RGBA") if frame else Image.new("RGBA", (960, 540), NO_FRAME)
                 under.alpha_composite(still)
                 still = under
             x, y = 980 * (i % 2), 590 * (i // 2)
@@ -640,7 +850,7 @@ def plan(units: list[dict], *, ask: Callable[[str, str, list], str], sheets: Cal
     checker = Checker(tl, script, approvals, _allowed(template_rules), template_rules)
 
     say("Step 1 of 4: reading the whole video…")
-    seen = _answer(ask("read", read_prompt(tl, script, own, density == "hook_only"), []), "candidates")
+    seen = _answer(ask("read", read_prompt(tl, script, own, density), []), "candidates")
     thesis = str(seen.get("thesis") or "")[:400]
     cands = _candidates(seen["candidates"], tl)
 
@@ -664,7 +874,27 @@ def plan(units: list[dict], *, ask: Callable[[str, str, list], str], sheets: Cal
             if spots:
                 left.append(_leave_out(spots[0], choose(spots[:1], own, tl, density, title_cards)[1][0]["reason"]))
     chosen, over = choose(cands, own, tl, density, title_cards)
-    left += [_leave_out(c, c["reason"]) for c in over]
+    rounds, dry = 0, False
+
+    def look_again(own_now: list[dict], placed: list[dict]) -> list[dict]:
+        """More moments for the stretches that are still thin, or none if the video already has its usual pace."""
+        nonlocal cands, over, rounds, dry
+        gaps = quiet_stretches([*own_now, *placed], tl, density, 0.85)
+        if dry or not gaps or len(own_now) + len(placed) >= 0.95 * limits(density, tl.total)[0]:
+            return []
+        rounds, dry = rounds + 1, True  # asking again only helps if this finds something
+        try:
+            prompt = read_prompt(tl, script, own_now, density, gaps, [c["claim"] for c in placed])
+            more = _candidates(_answer(ask("fill", prompt, []), "candidates")["candidates"], tl, "fgh"[rounds - 1])
+        except DirectorError as e:  # the plan is still good, only thinner there
+            log.warning("Director v2 couldn't fill the quiet stretches: %s", e)
+            return []
+        found, too_many = choose(more, own_now, tl, density, title_cards, fixed=placed)
+        cands, over, dry = [*cands, *more], [*over, *too_many], not found
+        return found
+
+    say("Step 1 of 4: filling the quiet stretches…")
+    chosen = sorted([*chosen, *look_again(own, chosen)], key=lambda c: c["start_sec"])
     moments = {m["id"]: m for m in [*redraw, *chosen]}
     to_design = sorted((m for m in moments.values() if m["id"] != "price"), key=lambda m: m["start_sec"])
 
@@ -677,6 +907,23 @@ def plan(units: list[dict], *, ask: Callable[[str, str, list], str], sheets: Cal
     left += dropped
     cues, repeats = _drop_repeats([*cues, *([price] if price else [])], context["own"], moments)
     left += repeats
+    # Some designs don't survive the checks. Moments that lost their place only for lack of room take over, then new ones.
+    kept_own = context["own"]
+    spares, _ = choose([c for c in over if "same point" not in c["reason"]], kept_own, tl, density, title_cards, fixed=cues)
+    spares += look_again(kept_own, [*cues, *spares])
+    if spares:
+        say(f"Step 2 of 4: designing {len(spares)} more…")
+        moments.update({m["id"]: m for m in spares})
+        try:
+            more, dropped = _design(ask, checker, sorted(spares, key=lambda m: m["start_sec"]),
+                                    {**context, "others": others + [_words_on(c) for c in cues]}, step="more", placed=cues)
+        except DirectorError as e:
+            log.warning("Director v2 couldn't design the spare moments: %s", e)
+            more, dropped = [], [_leave_out(m, "The designer didn't answer for this one") for m in spares]
+        left += dropped
+        cues, repeats = _drop_repeats([*cues, *more], kept_own, moments)
+        left += repeats
+    left += [_leave_out(c, c["reason"]) for c in over if c["id"] not in moments]
 
     unreviewed = 0
     if cues:
@@ -701,17 +948,25 @@ def plan(units: list[dict], *, ask: Callable[[str, str, list], str], sheets: Cal
         if fix:
             say(f"Step 4 of 4: fixing {len(fix)} graphics…")
             fixed, dropped = _design(ask, checker, fix, {**context, "others": others + [_words_on(c) for c in ready]},
-                                     notes=notes, retry=False, step="fix")
+                                     notes=notes, retry=False, step="fix", placed=ready)
             left += dropped
             ready, repeats = _drop_repeats([*ready, *fixed], context["own"], moments)
             left += repeats
         cues = ready
 
+    # Slides he placed a few seconds apart: each one ends when the next is due.
+    cues = sorted(cues, key=lambda c: c["start_sec"])
+    for c in cues:
+        due = min((x["start_sec"] for x in [*kept_own, *cues] if x["start_sec"] > c["start_sec"]), default=c["end_sec"])
+        if c["start_sec"] + 2.5 <= due < c["end_sec"]:
+            c.update({"end_sec": round(due, 2), "duration_sec": round(due - c["start_sec"], 2)})
+
     return {
-        "cues": sorted(cues, key=lambda c: c["start_sec"]),
+        "cues": cues,
         "left_out": sorted(left, key=lambda x: x["start_sec"]),
         "run": {"version": "v2", "prompt_version": PROMPT_VERSION, "density": density, "thesis": thesis,
-                "limit": limits(density, tl.total)[0], "own": len(own), "considered": len(cands), "unreviewed": unreviewed},
+                "limit": limits(density, tl.total)[0], "own": len(own), "minutes": round(tl.total / 60, 1),
+                "quiet": len(quiet_stretches([*kept_own, *cues], tl, density)), "considered": len(cands), "unreviewed": unreviewed},
     }
 
 

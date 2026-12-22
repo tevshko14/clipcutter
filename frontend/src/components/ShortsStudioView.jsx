@@ -174,7 +174,6 @@ export function ShortsStudioView({
   onIdeasCountChange,
   pendingClipConvert = null,
   onPendingClipHandled,
-  onJobsCountChange,
 }) {
   const [jobs, setJobs] = useState([])
   const [sources, setSources] = useState({ clips: [], roughcuts: [], projects: [], headshots: [], palettes: [] })
@@ -391,17 +390,17 @@ export function ShortsStudioView({
   const loadAll = useCallback(async (quiet = false) => {
     if (!quiet) setLoading(true)
     try {
-      const [jRes, sRes, stRes, rRes] = await Promise.all([
+      // The first status check after a launch takes several seconds, so the list doesn't wait for it.
+      void api('GET', '/api/shorts/status').then((stRes) => { if (stRes.ok) setEngineStatus(stRes) })
+      const [jRes, sRes, rRes] = await Promise.all([
         api('GET', '/api/shorts/jobs'),
         api('GET', '/api/shorts/sources'),
-        api('GET', '/api/shorts/status'),
         api('GET', '/api/shorts/references').catch(() => ({ ok: false })),
       ])
       if (jRes.ok) {
         const list = jRes.jobs || []
         setJobs(list)
         const activeList = list.filter((x) => (x.lifecycle_stage || 'active') === 'active')
-        if (onJobsCountChange) onJobsCountChange(activeList.length)
         setSelectedId((prev) => (prev && list.some((x) => x.id === prev) ? prev : (activeList[0]?.id || list[0]?.id || null)))
       }
       if (sRes.ok) {
@@ -413,12 +412,11 @@ export function ShortsStudioView({
           palettes: sRes.palettes || [],
         })
       }
-      if (stRes.ok) setEngineStatus(stRes)
       if (rRes?.ok && Array.isArray(rRes.references)) setReferences(rRes.references)
     } finally {
       if (!quiet) setLoading(false)
     }
-  }, [onJobsCountChange])
+  }, [])
 
   useEffect(() => {
     loadAll()
@@ -640,7 +638,7 @@ export function ShortsStudioView({
         return st.result || { ok: true, count: 0, jobs: [] }
       }
     }
-    throw new Error('Timed out waiting for Shorts mining — refresh Shorts Studio to check results.')
+    throw new Error('Timed out waiting for Shorts mining — refresh Shorts to check results.')
   }, [])
 
   // After a yes: wait for the AI edit in the background, then show the finished edit in the queue.
@@ -788,7 +786,7 @@ export function ShortsStudioView({
         toast.error(res.error)
         return
       }
-      toast.success('Companion Short loaded into Shorts Studio!')
+      toast.success('Companion Short loaded into Shorts!')
       setCompPath('')
       setCompTitle('')
       await loadAll(true)
@@ -935,7 +933,7 @@ export function ShortsStudioView({
     }
   }
 
-  const directorV2 = engineStatus?.director_version === 'v2' // slower, and paid
+  const directorV2 = engineStatus?.director_version === 'v2' // slower, and checks its own facts
 
   const [directorError, setDirectorError] = useState(null)
 
@@ -1338,11 +1336,6 @@ export function ShortsStudioView({
   }
 
   // Keep sidebar active count badge synced whenever jobs mutate
-  useEffect(() => {
-    if (onJobsCountChange) {
-      onJobsCountChange(jobs.filter((x) => (x.lifecycle_stage || 'active') === 'active').length)
-    }
-  }, [jobs, onJobsCountChange])
 
   const toShortBucket = (stage) => ((stage || 'active') === 'active' ? 'active' : 'done')
 
@@ -2092,23 +2085,11 @@ export function ShortsStudioView({
       {/* Top Header Bar */}
       <header className="flex shrink-0 items-center justify-between gap-4 border-b border-[var(--border)] bg-[var(--surface)] px-5 py-3">
         <div className="flex items-center gap-3 min-w-0">
-          <div className="flex h-8 w-8 items-center justify-center rounded-[8px] bg-amber-500/15 text-amber-400 border border-amber-500/25">
-            {subView === 'library' ? <Library className="h-4 w-4" /> : <Smartphone className="h-4 w-4" />}
-          </div>
-          <div className="min-w-0">
-            <h1 className="text-[15px] font-semibold tracking-[-0.015em] truncate">
-              {subView === 'ideas' ? 'Shorts Ideas' : subView === 'library' ? 'Shorts Source Library' : 'Shorts Studio · 9:16 Vertical Producer'}
-            </h1>
-            <p className="text-[11.5px] text-[var(--ink-secondary)] truncate">
-              {subView === 'ideas' ? 'Moments the AI thinks could be Shorts' : subView === 'library'
-                ? 'Browse Livestream Clips, analyzed Rough Cuts, or Companion recordings and send them straight into Shorts'
-                : '100% local $0 vertical compositor · AI Virtual Green Screen · WhisperX 20ms · YT / IG / TikTok Packaging'}
-            </p>
-          </div>
+          <h1 className="text-[15px] font-semibold tracking-[-0.015em]">Shorts</h1>
         </div>
 
         <div className="flex items-center gap-2 shrink-0">
-          {/* Segmented Switch: Create Short vs Shorts Studio vs Clips Library */}
+          {/* Segmented Switch: Create Short vs Shorts Studio vs Source videos */}
           <div className="flex rounded-[8px] border border-[var(--border-strong)] bg-[var(--surface-subtle)] p-0.5 text-[12px]">
             <button
               type="button"
@@ -2121,7 +2102,7 @@ export function ShortsStudioView({
               )}
             >
               <Upload className="h-3.5 w-3.5" />
-              <span>Create Short</span>
+              <span>Make a Short</span>
             </button>
             <button
               type="button"
@@ -2148,8 +2129,8 @@ export function ShortsStudioView({
               )}
             >
               <Smartphone className="h-3.5 w-3.5" />
-              <span>Shorts Studio</span>
-              <span className="font-mono-ui text-[10.5px] opacity-70">{lifecycleCounts.active}</span>
+              <span>Editor</span>
+              {!loading && <span className="font-mono-ui text-[10.5px] opacity-70">{lifecycleCounts.active}</span>}
             </button>
             <button
               type="button"
@@ -2162,15 +2143,15 @@ export function ShortsStudioView({
               )}
             >
               <Library className="h-3.5 w-3.5" />
-              <span>Clips Library</span>
-              <span className="font-mono-ui text-[10.5px] opacity-70">{sources.clips.length + sources.roughcuts.length}</span>
+              <span>Source videos</span>
+              {!loading && <span className="font-mono-ui text-[10.5px] opacity-70">{sources.clips.length + sources.roughcuts.length}</span>}
             </button>
           </div>
 
           <button
             type="button"
             onClick={() => setShowRefModal(true)}
-            title="Analyze viral finance Shorts/Reels into reusable pacing & visual-beat blueprints for the Shorts Director"
+            title="Shorts you like, used as a guide for pace and look"
             className={cn(
               'flex items-center gap-1.5 h-8 rounded-[7px] border px-2.5 text-[12px] cursor-pointer transition-colors',
               activeReference
@@ -2179,7 +2160,7 @@ export function ShortsStudioView({
             )}
           >
             <Star className={cn('h-3.5 w-3.5', activeReference && 'fill-amber-400 text-amber-400')} />
-            <span>{activeReference ? `Ref: ${activeReference.title.slice(0, 18)}` : 'Reference Blueprints'}</span>
+            <span>{activeReference ? `Style: ${activeReference.title.slice(0, 18)}` : 'Style examples'}</span>
             {references.length > 0 && (
               <span className="font-mono-ui text-[10.5px] opacity-75">{references.length}</span>
             )}
@@ -2188,7 +2169,7 @@ export function ShortsStudioView({
           <button
             type="button"
             onClick={() => loadAll()}
-            title="Refresh Shorts & Source Library"
+            title="Refresh"
             className="flex h-8 w-8 items-center justify-center rounded-[7px] border border-[var(--border-strong)] bg-[var(--surface-subtle)] text-[var(--ink-secondary)] hover:text-[var(--ink)] cursor-pointer"
           >
             <RefreshCw className={cn('h-3.5 w-3.5', loading && 'animate-spin')} />
@@ -2327,7 +2308,7 @@ export function ShortsStudioView({
               </div>
             )}
 
-            {/* Sub-tab 1: Livestream Clips Library */}
+            {/* Sub-tab 1: Livestream Source videos */}
             {libTab === 'clips' && (
               <div className="mx-auto max-w-5xl space-y-3">
                 {filteredClips.length === 0 ? (
@@ -2481,7 +2462,7 @@ export function ShortsStudioView({
                     type="button"
                     disabled={!!busyMap.import_edited}
                     onClick={openImportEditedModal}
-                    title="Bypass mining and import an already-edited DaVinci Resolve clip (up to 3 min) straight into Shorts Studio for 9:16 + captions + motion graphics"
+                    title="Bypass mining and import an already-edited DaVinci Resolve clip (up to 3 min) straight into Shorts for 9:16 + captions + motion graphics"
                     className="flex items-center gap-1.5 rounded-[8px] border border-emerald-500/45 bg-emerald-500/12 px-3.5 py-2 text-[12.5px] font-medium text-emerald-300 hover:bg-emerald-500/20 disabled:opacity-45 cursor-pointer"
                   >
                     {busyMap.import_edited ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Sparkles className="h-3.5 w-3.5" />}
@@ -2583,7 +2564,7 @@ export function ShortsStudioView({
               <button
                 type="button"
                 onClick={() => onSubViewChange && onSubViewChange('library')}
-                title="Add Short from Clips Library, Rough Cut, or Companion recording"
+                title="Add Short from Source videos, Rough Cut, or Companion recording"
                 className="flex h-6 w-6 items-center justify-center rounded-[5px] border border-[var(--border-strong)] bg-[var(--surface)] text-[var(--ink-secondary)] hover:text-[var(--ink)] cursor-pointer"
               >
                 <Plus className="h-3.5 w-3.5" />
@@ -2594,18 +2575,18 @@ export function ShortsStudioView({
               {filteredJobs.length === 0 ? (
                 <div className="rounded-[10px] border border-dashed border-[var(--border-strong)] p-4 text-center">
                   <p className="text-[12px] text-[var(--ink-secondary)]">
-                    {lifecycleFilter === 'active'
-                      ? 'All caught up — no active Shorts in queue.'
+                    {loading ? 'Loading your Shorts…' : lifecycleFilter === 'active'
+                      ? 'No Shorts waiting.'
                       : `No ${lifecycleFilter} Shorts yet.`}
                   </p>
-                  {lifecycleFilter === 'active' ? (
+                  {loading ? null : lifecycleFilter === 'active' ? (
                     <button
                       type="button"
                       onClick={() => onSubViewChange && onSubViewChange('library')}
                       className="mt-2.5 inline-flex items-center gap-1 rounded-[7px] bg-[var(--cta-bg)] px-3 py-1.5 text-[11.5px] font-medium text-[var(--cta-ink)] cursor-pointer"
                     >
                       <Library className="h-3 w-3" />
-                      <span>Open Clips Library</span>
+                      <span>Pick a source video</span>
                     </button>
                   ) : (
                     <button
@@ -2747,7 +2728,7 @@ export function ShortsStudioView({
           <section className={cn("flex min-h-0 flex-col items-center justify-between border-r border-[var(--border)] bg-[var(--bg)] p-4 overflow-y-auto", compactPane !== 'Preview' && 'max-[1100px]:hidden')}>
             {!selectedJob ? (
               <div className="my-auto text-center text-[12.5px] text-[var(--ink-muted)] px-4">
-                Select a Short from the queue or convert a Livestream Clip in <strong>Clips Library</strong>.
+                Select a Short from the queue or convert a Livestream Clip in <strong>Source videos</strong>.
               </div>
             ) : (
               <>
@@ -3285,7 +3266,7 @@ export function ShortsStudioView({
                 <Smartphone className="mx-auto h-9 w-9 text-[var(--ink-muted)]" />
                 <h2 className="text-[15px] font-semibold">Start a Vertical Short</h2>
                 <p className="text-[12.5px] text-[var(--ink-secondary)]">
-                  Head to <strong>Clips Library</strong> to convert any 5-minute Livestream Clip, mine 3–5 Shorts from a Studio Rough Cut, or import a freshly recorded 50s Companion Short.
+                  Head to <strong>Source videos</strong> to convert any 5-minute Livestream Clip, mine 3–5 Shorts from a Studio Rough Cut, or import a freshly recorded 50s Companion Short.
                 </p>
                 <button
                   type="button"
@@ -3293,7 +3274,7 @@ export function ShortsStudioView({
                   className="mt-2 inline-flex items-center gap-1.5 rounded-[8px] bg-[var(--cta-bg)] px-4 py-2 text-[12.5px] font-medium text-[var(--cta-ink)] cursor-pointer"
                 >
                   <Library className="h-3.5 w-3.5" />
-                  <span>Go to Clips Library →</span>
+                  <span>Go to Source videos →</span>
                 </button>
               </div>
             ) : (
@@ -3397,7 +3378,7 @@ export function ShortsStudioView({
                               )}
                               <span>
                                 {busyMap[`dir:${selectedJob.id}`] ||
-                                  `${selectedJob.spec?.producer_brief ? 'Re-Direct' : 'Run AI Producer'} ${directorV2 ? '(paid API)' : '($0)'}`}
+                                  `${selectedJob.spec?.producer_brief ? 'Re-Direct' : 'Run AI Producer'} ${directorV2 ? '(few minutes)' : '($0)'}`}
                               </span>
                             </button>
                           </div>
@@ -6249,7 +6230,7 @@ export function ShortsStudioView({
                   </span>
                 </div>
                 <div className="mt-1 text-[11.5px] text-[var(--ink-secondary)]">
-                  Bypasses mining and preserves 100% of your DaVinci Resolve edit (0:00 → end). Aligns 20ms captions, directs word-synced motion graphics, and jumps straight into Shorts Studio.
+                  Bypasses mining and preserves 100% of your DaVinci Resolve edit (0:00 → end). Aligns 20ms captions, directs word-synced motion graphics, and jumps straight into Shorts.
                 </div>
               </button>
 
@@ -6300,7 +6281,7 @@ export function ShortsStudioView({
                 className="flex items-center gap-1.5 rounded-[7px] bg-emerald-500 px-4 py-1.5 text-[12.5px] font-semibold text-[#06131F] hover:bg-emerald-400 cursor-pointer"
               >
                 <Sparkles className="h-3.5 w-3.5" />
-                <span>{importAutoRender ? 'Import & Render 9:16 MP4' : 'Import & Open in Shorts Studio'}</span>
+                <span>{importAutoRender ? 'Import & Render 9:16 MP4' : 'Import & Open in Shorts'}</span>
               </button>
             </div>
           </div>

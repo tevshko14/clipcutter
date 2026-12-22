@@ -1088,6 +1088,22 @@ class TestTitleLabArena(unittest.TestCase):
         finally:
             client.delete(f"/api/producer/projects/{pid}")
 
+    def test_a_card_can_be_scheduled_before_it_has_a_description(self):
+        """It used to fail with 'list index out of range', and wrote the files into the app's own folder."""
+        import clipcutter as cc
+
+        cc.init_db()
+        cc.app.config["TESTING"] = True
+        client = cc.app.test_client()
+        pid = client.post("/api/pipeline/cards", json={"ticker": "NODESC", "title": "No description yet"}).get_json()["project"]["id"]
+        try:
+            res = client.post(f"/api/producer/projects/{pid}/finalize", json={"desc_intro": "", "hashtags": "", "target_stage": "scheduled"})
+            self.assertEqual(res.status_code, 200, res.get_data(as_text=True))
+            self.assertEqual(res.get_json()["project"]["stage"], "scheduled")
+            self.assertEqual(res.get_json()["desc_path"], "")
+        finally:
+            client.delete(f"/api/producer/projects/{pid}")
+
     def test_title_lab_anti_anchoring_no_draft_title_leak(self):
         """Verify Title Lab never leaks pre-written draft YouTube titles into the LLM prompt when script/hook exists."""
         import cc_title_lab as tlab

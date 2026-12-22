@@ -1,23 +1,15 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react'
 import { Toaster, toast } from 'sonner'
 import {
+  ArrowLeft,
   Clapperboard,
-  Film,
-  History,
-  Image as ImageIcon,
   Layers,
-  Library,
-  Lightbulb,
-  MessageSquareText,
   Moon,
   Radio,
-  RefreshCw,
   Scissors,
   Settings,
   Smartphone,
-  Sparkles,
   Sun,
-  Upload,
 } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { api } from '@/lib/api'
@@ -30,6 +22,23 @@ import { XThreadsView } from '@/components/XThreadsView'
 import { NewVideoModal } from '@/components/NewVideoModal'
 import { CommandPalette } from '@/components/CommandPalette'
 import { ChangeLog } from '@/components/ChangeLog'
+import { SegmentedControl } from '@/components/ui/primitives'
+
+// `views` are the screens that keep the item lit. Title Lab, Thumbnail Lab, X threads and Rough Cut open from a video or the Tools menu on Videos.
+const MENU = [
+  { label: 'Videos', icon: Clapperboard, to: 'studio', views: ['studio', 'roughcut', 'titlelab', 'thumblab', 'xthreads'] },
+  { label: 'Shorts', icon: Smartphone, to: 'shorts', views: ['shorts'] },
+  { label: 'Livestreams', icon: Radio, to: 'live', views: ['live', 'clips', 'history'] },
+  { label: 'Graphics', icon: Layers, to: 'motionstudio', views: ['motionstudio'] },
+]
+
+// Older screens that share one menu item get tabs across the top.
+const LEGACY_TABS = [
+  { title: 'Livestreams', tabs: [['live', 'Shows'], ['clips', 'Clips'], ['history', 'History']] },
+  { title: 'Settings', tabs: [['settings', 'Settings'], ['snipcut', 'Convert a video']] },
+]
+
+const TOOL_NAMES = { roughcut: 'Rough cuts', titlelab: 'Title Lab', thumblab: 'Thumbnail Lab', xthreads: 'X threads' }
 
 const LEGACY_VIEWS = new Set(['live', 'clips', 'history', 'roughcut', 'snipcut', 'settings'])
 
@@ -52,16 +61,13 @@ export default function App() {
   const [selectedProjectId, setSelectedProjectId] = useState(null)
   const [thumbLabProjectId, setThumbLabProjectId] = useState(null)
   const [stepHint, setStepHint] = useState(null)
+  const [toolFrom, setToolFrom] = useState(null) // { pid, step } when a tool was opened from a video
 
-  // Shorts section state (Shorts Studio vs Clips Library + legacy handoff)
+  // Shorts section state
   const [shortsSubView, setShortsSubView] = useState('studio') // 'create' | 'ideas' | 'studio' | 'library'
-  const [shortsCount, setShortsCount] = useState(0)
   const [ideasCount, setIdeasCount] = useState(0)
   const [pendingClipConvert, setPendingClipConvert] = useState(null)
   const [pendingMotionCueEdit, setPendingMotionCueEdit] = useState(null)
-
-  // X Threads section state
-  const [xEligibleCount, setXEligibleCount] = useState(null)
 
   // Native Finder drag-and-drop bridge events
   const [plannerCsvDrop, setPlannerCsvDrop] = useState(null)
@@ -104,6 +110,7 @@ export default function App() {
   }, [])
 
   const navigate = useCallback((nextView, extraMsg = null) => {
+    setToolFrom(null)
     if (nextView === 'studio' || nextView === 'planner' || nextView === 'producer') {
       setView('studio')
       if (nextView === 'planner') setStudioSubView('calendar')
@@ -156,6 +163,12 @@ export default function App() {
     navigate('roughcut', { action: 'openRoughcutJob', jobId })
   }, [navigate])
 
+  // Open a tool from a video, so its Back button returns to the same step of that video.
+  const fromVideo = (open, step) => {
+    open()
+    setToolFrom({ pid: selectedProjectId, step })
+  }
+
   const openRoughcutForCard = useCallback((proj) => {
     if (!proj || !proj.id) {
       navigate('roughcut')
@@ -183,7 +196,9 @@ export default function App() {
       const m = ev.data || {}
       if (ev.origin !== window.location.origin || !legacyRef.current ||
           ev.source !== legacyRef.current.contentWindow || m.source !== 'cc-legacy') return
-      if (m.action === 'openProducerPublish' && m.projectId) {
+      if (m.action === 'viewChanged') {
+        setView((v) => (LEGACY_VIEWS.has(v) && LEGACY_VIEWS.has(m.view) ? m.view : v))
+      } else if (m.action === 'openProducerPublish' && m.projectId) {
         setStudioRefreshNonce((n) => n + 1)
         jumpToProducer(m.projectId, 4)
         const bgJobs = []
@@ -192,8 +207,8 @@ export default function App() {
         if (m.xThreadStarted) bgJobs.push('X Thread')
         toast.success(m.resolveMsg || 'Exported timeline to DaVinci Resolve', {
           description: bgJobs.length
-            ? `Advanced to 4. Packaging · Running in background: ${bgJobs.join(' + ')}`
-            : 'Advanced to 4. Packaging (01 Title → 02 Description → 03 Thumbnail)',
+            ? `Next: title, description and thumbnail. Also working on: ${bgJobs.join(', ')}`
+            : 'Next: title, description and thumbnail',
         })
       } else if (m.action === 'openStudioCard' && m.projectId) {
         setStudioRefreshNonce((n) => n + 1)
@@ -223,7 +238,7 @@ export default function App() {
         setView('shorts')
         setPendingClipConvert({ clips: m.clips, ts: Date.now() })
         const n = m.clips.length
-        toast.success(`Sent ${n} livestream clip${n === 1 ? '' : 's'} to Shorts Studio`, {
+        toast.success(`Sent ${n} livestream clip${n === 1 ? '' : 's'} to Shorts`, {
           description: 'Mining vertical Shorts automatically…',
         })
       }
@@ -315,10 +330,7 @@ export default function App() {
     })()
   }, [navigate])
 
-  const activeProjectsCount = projects.filter((p) => p.stage !== 'published' && p.stage !== 'archived' && p.status !== 'published').length
-  const eligibleXCount = xEligibleCount !== null
-    ? xEligibleCount
-    : projects.filter((p) => p.stage === 'packaging' || p.stage === 'scheduled' || p.stage === 'published').length
+  const legacyTabs = LEGACY_TABS.find((g) => g.tabs.some(([id]) => id === view))
 
   return (
     <>
@@ -344,86 +356,52 @@ export default function App() {
             </button>
           </div>
 
-          <NavGroup label="Video Studio">
-            <NavBtn
-              icon={Clapperboard}
-              label="Planner"
-              badge={activeProjectsCount > 0 ? String(activeProjectsCount) : null}
-              active={view === 'studio'}
-              onClick={() => navigate('studio')}
-            />
-            <NavBtn icon={Scissors} label="Rough Cut" active={view === 'roughcut'} onClick={() => navigate('roughcut')} />
-            <NavBtn icon={Layers} label="Motion Studio" active={view === 'motionstudio'} onClick={() => navigate('motionstudio')} />
-            <NavBtn icon={Sparkles} label="Title Lab" active={view === 'titlelab'} onClick={() => navigate('titlelab')} />
-            <NavBtn icon={ImageIcon} label="Thumbnail Lab" active={view === 'thumblab'} onClick={() => navigate('thumblab')} />
-          </NavGroup>
-
-          <NavGroup label="Shorts">
-            <NavBtn
-              icon={Upload}
-              label="Create Short"
-              active={view === 'shorts' && shortsSubView === 'create'}
-              onClick={() => navigate('shorts:create')}
-            />
-            <NavBtn
-              icon={Lightbulb}
-              label="Ideas"
-              badge={ideasCount > 0 ? String(ideasCount) : null}
-              active={view === 'shorts' && shortsSubView === 'ideas'}
-              onClick={() => navigate('shorts:ideas')}
-            />
-            <NavBtn
-              icon={Smartphone}
-              label="Shorts Studio"
-              badge={shortsCount > 0 ? String(shortsCount) : null}
-              active={view === 'shorts' && shortsSubView === 'studio'}
-              onClick={() => navigate('shorts:studio')}
-            />
-            <NavBtn
-              icon={Library}
-              label="Clips Library"
-              active={view === 'shorts' && shortsSubView === 'library'}
-              onClick={() => navigate('shorts:library')}
-            />
-          </NavGroup>
-
-          <NavGroup label="Livestreams">
-            <NavBtn icon={Radio} label="Live Show" active={view === 'live'} onClick={() => navigate('live')} />
-            <NavBtn icon={Film} label="Clips" active={view === 'clips'} onClick={() => navigate('clips')} />
-            <NavBtn icon={History} label="History" active={view === 'history'} onClick={() => navigate('history')} />
-          </NavGroup>
-
-          <NavGroup label="X Threads">
-            <NavBtn
-              icon={MessageSquareText}
-              label="Thread Library"
-              badge={eligibleXCount > 0 ? String(eligibleXCount) : null}
-              active={view === 'xthreads'}
-              onClick={() => navigate('xthreads')}
-            />
-          </NavGroup>
+          <nav className="space-y-1">
+            {MENU.map(({ label, icon, to, views }) => (
+              <NavBtn
+                key={label}
+                icon={icon}
+                label={label}
+                badge={label === 'Shorts' && ideasCount > 0 ? String(ideasCount) : null}
+                active={views.includes(view)}
+                onClick={() => navigate(to)}
+              />
+            ))}
+          </nav>
         </div>
 
         {/* Footer Utilities + Light/Dark Adaptive Toggle */}
         <div className="space-y-1 pt-3 border-t border-[var(--border)]">
-          <NavBtn icon={RefreshCw} label="CFR Convert" active={view === 'snipcut'} onClick={() => navigate('snipcut')} />
-          <NavBtn icon={Settings} label="Settings" active={view === 'settings'} onClick={() => navigate('settings')} />
+          <NavBtn icon={Settings} label="Settings" active={view === 'settings' || view === 'snipcut'} onClick={() => navigate('settings')} />
           <button
             type="button"
             onClick={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
-            className="flex w-full items-center justify-between rounded-[7px] px-2.5 py-1.5 text-[12.5px] text-[var(--ink-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--ink)] cursor-pointer transition-colors"
+            className="flex w-full items-center gap-2.5 rounded-[7px] px-2.5 py-2 text-[13.5px] text-[var(--ink-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--ink)] cursor-pointer transition-colors"
           >
-            <span className="flex items-center gap-2.5">
-              {theme === 'dark' ? <Sun className="h-3.5 w-3.5" /> : <Moon className="h-3.5 w-3.5" />}
-              <span>{theme === 'dark' ? 'Light Mode' : 'Dark Mode'}</span>
-            </span>
+            {theme === 'dark' ? <Sun className="h-4 w-4 opacity-75" /> : <Moon className="h-4 w-4 opacity-75" />}
+            {theme === 'dark' ? 'Light mode' : 'Dark mode'}
           </button>
           <ChangeLog />
         </div>
       </aside>
 
         {/* Main Content Canvas */}
-        <div className="relative h-full w-full min-h-0 min-w-0 overflow-hidden">
+        <div className="relative flex h-full w-full min-h-0 min-w-0 flex-col overflow-hidden">
+          {TOOL_NAMES[view] && (
+            <div className="flex h-10 shrink-0 items-center gap-2 border-b border-[var(--border)] bg-[var(--surface)] px-3.5 text-[13px]">
+              <button
+                type="button"
+                onClick={() => (toolFrom?.pid ? jumpToProducer(toolFrom.pid, toolFrom.step) : navigate('studio'))}
+                className="inline-flex min-w-0 cursor-pointer items-center gap-1.5 rounded-[7px] px-2 py-1 text-[var(--ink-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--ink)]"
+              >
+                <ArrowLeft className="h-3.5 w-3.5 shrink-0" />
+                <span className="truncate">{toolFrom?.pid ? projects.find((p) => p.id === toolFrom.pid)?.title || 'Back to the video' : 'Videos'}</span>
+              </button>
+              <span className="text-[var(--ink-muted)]">/</span>
+              <span className="shrink-0 font-medium">{TOOL_NAMES[view]}</span>
+            </div>
+          )}
+          <div className="min-h-0 flex-1">
           {view === 'studio' && (
             <ProducerView
               selectedProjectId={selectedProjectId}
@@ -435,13 +413,14 @@ export default function App() {
               onStudioSubViewChange={setStudioSubView}
               onSelectProjectId={(pid) => { setSelectedProjectId(pid); setStepHint(null) }}
               onOpenNewVideo={openNewVideo}
-              onOpenRoughcutJob={openRoughcutJob}
-              onOpenRoughcutStudio={openRoughcutForCard}
-              onOpenTitleLab={() => navigate('titlelab')}
-              onOpenThumbnailLab={(pid) => { setThumbLabProjectId(pid || selectedProjectId || ''); navigate('thumblab') }}
+              onOpenRoughcutJob={(jobId, step) => fromVideo(() => openRoughcutJob(jobId), step)}
+              onOpenRoughcutStudio={(proj, step) => fromVideo(() => openRoughcutForCard(proj), step)}
+              onOpenTitleLab={(step) => fromVideo(() => navigate('titlelab'), step)}
+              onOpenThumbnailLab={(pid, step) => fromVideo(() => { setThumbLabProjectId(pid || selectedProjectId || ''); navigate('thumblab') }, step)}
               onOpenShortsStudio={() => { setShortsSubView('studio'); navigate('shorts') }}
               onOpenShortIdeas={() => navigate('shorts:ideas')}
-              onOpenXThreads={() => navigate('xthreads')}
+              onOpenXThreads={(step) => fromVideo(() => navigate('xthreads'), step)}
+              onOpenTool={navigate}
               onOpenTierSettings={() => navigate('settings', { action: 'switchView', view: 'settings', focusSection: 'tiers' })}
               onProjectsChange={setProjects}
               externalDropEvent={producerDropEvt}
@@ -479,7 +458,6 @@ export default function App() {
               onSubViewChange={setShortsSubView}
               pendingClipConvert={pendingClipConvert}
               onPendingClipHandled={() => setPendingClipConvert(null)}
-              onJobsCountChange={setShortsCount}
               ideasCount={ideasCount}
               onIdeasCountChange={setIdeasCount}
             />
@@ -488,13 +466,17 @@ export default function App() {
           {view === 'xthreads' && (
             <XThreadsView
               onOpenInStudio={(pid) => jumpToProducer(pid, 4)}
-              onCountsChange={(c) => {
-                if (c && typeof c.total === 'number') setXEligibleCount(c.total)
-              }}
             />
           )}
 
           {legacyMounted && (
+            <div className={cn('h-full w-full flex-col', LEGACY_VIEWS.has(view) ? 'flex' : 'hidden')}>
+            {legacyTabs && (
+              <header className="flex h-[52px] shrink-0 items-center gap-3 border-b border-[var(--border)] bg-[var(--surface)] px-5">
+                <h1 className="text-[15px] font-semibold tracking-[-0.015em]">{legacyTabs.title}</h1>
+                <SegmentedControl options={legacyTabs.tabs.map(([value, label]) => ({ value, label }))} value={view} onChange={navigate} />
+              </header>
+            )}
             <iframe
               ref={legacyRef}
               src={legacyInitSrc.current || `/legacy?embed=1&theme=${theme}&view=roughcut`}
@@ -507,12 +489,11 @@ export default function App() {
                   pendingLegacyMsg.current = null
                 }
               }}
-              className={cn(
-                'block h-full w-full border-0 bg-[var(--bg)]',
-                LEGACY_VIEWS.has(view) ? 'block' : 'hidden'
-              )}
+              className="block min-h-0 w-full flex-1 border-0 bg-[var(--bg)]"
             />
+            </div>
           )}
+          </div>
         </div>
       </div>
 
@@ -547,31 +528,20 @@ export default function App() {
   )
 }
 
-function NavGroup({ label, children }) {
-  return (
-    <div>
-      <div className="px-2.5 pb-1.5 text-[10.5px] font-semibold uppercase tracking-[0.07em] text-[var(--ink-muted)]">
-        {label}
-      </div>
-      <nav className="space-y-0.5">{children}</nav>
-    </div>
-  )
-}
-
 function NavBtn({ icon: Icon, label, badge, active, onClick }) {
   return (
     <button
       type="button"
       onClick={onClick}
       className={cn(
-        'flex w-full items-center justify-between rounded-[7px] px-2.5 py-1.5 text-[13px] cursor-pointer transition-colors',
+        'flex w-full items-center justify-between rounded-[7px] px-2.5 py-2 text-[13.5px] cursor-pointer transition-colors',
         active
           ? 'bg-[var(--surface-active)] text-[var(--ink)] font-medium shadow-2xs'
           : 'text-[var(--ink-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--ink)]'
       )}
     >
       <span className="flex items-center gap-2.5 min-w-0">
-        <Icon className={cn('h-3.5 w-3.5 shrink-0', active ? 'text-[var(--ink)]' : 'opacity-75')} />
+        <Icon className={cn('h-4 w-4 shrink-0', active ? 'text-[var(--ink)]' : 'opacity-75')} />
         <span className="truncate">{label}</span>
       </span>
       {badge && (

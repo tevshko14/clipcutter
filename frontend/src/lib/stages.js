@@ -3,7 +3,7 @@
 export const STAGE_META = {
   idea: {
     id: 'idea',
-    label: '1. Idea',
+    label: 'Idea',
     shortLabel: 'Idea',
     dot: 'bg-slate-400',
     bar: 'bg-slate-400',
@@ -13,7 +13,7 @@ export const STAGE_META = {
   },
   scripting: {
     id: 'scripting',
-    label: '2. Scripting',
+    label: 'Scripting',
     shortLabel: 'Scripting',
     dot: 'bg-sky-500',
     bar: 'bg-sky-500',
@@ -23,7 +23,7 @@ export const STAGE_META = {
   },
   ready_to_record: {
     id: 'ready_to_record',
-    label: '3. Ready to Record',
+    label: 'Ready to record',
     shortLabel: 'Record',
     dot: 'bg-amber-500',
     bar: 'bg-amber-500',
@@ -33,7 +33,7 @@ export const STAGE_META = {
   },
   editing: {
     id: 'editing',
-    label: '4. Editing & Animations',
+    label: 'Editing',
     shortLabel: 'Editing',
     dot: 'bg-violet-500',
     bar: 'bg-violet-500',
@@ -43,7 +43,7 @@ export const STAGE_META = {
   },
   packaging: {
     id: 'packaging',
-    label: '5. Packaging',
+    label: 'Packaging',
     shortLabel: 'Packaging',
     dot: 'bg-rose-500',
     bar: 'bg-rose-500',
@@ -53,7 +53,7 @@ export const STAGE_META = {
   },
   scheduled: {
     id: 'scheduled',
-    label: '6. Scheduled',
+    label: 'Scheduled',
     shortLabel: 'Scheduled',
     dot: 'bg-teal-400',
     bar: 'bg-teal-400',
@@ -63,7 +63,7 @@ export const STAGE_META = {
   },
   published: {
     id: 'published',
-    label: '7. Published',
+    label: 'Published',
     shortLabel: 'Published',
     dot: 'bg-emerald-500',
     bar: 'bg-emerald-500',

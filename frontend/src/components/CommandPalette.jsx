@@ -1,5 +1,6 @@
 import React, { useEffect } from 'react'
 import { Command } from 'cmdk'
+import { realTicker } from '@/lib/ticker'
 import * as Dialog from '@radix-ui/react-dialog'
 import {
   Calendar,
@@ -16,6 +17,7 @@ import {
   Newspaper,
   Plus,
   Radio,
+  RefreshCw,
   Scissors,
   Search,
   Settings,
@@ -59,12 +61,12 @@ export function CommandPalette({
           className="fixed left-1/2 top-[18%] z-50 w-[92vw] max-w-[540px] -translate-x-1/2 overflow-hidden rounded-[14px] bg-[var(--surface)] anim-sheet focus:outline-none"
           style={{ boxShadow: 'var(--shadow-popover)' }}
         >
-          <Dialog.Title className="sr-only">Command Palette</Dialog.Title>
+          <Dialog.Title className="sr-only">Search</Dialog.Title>
           <Command className="flex flex-col">
             <div className="flex items-center gap-2.5 border-b border-[var(--border)] px-3.5 h-11">
               <Search className="h-4 w-4 text-[var(--ink-muted)] shrink-0" />
               <Command.Input
-                placeholder="Jump to project, start a video, or switch views…"
+                placeholder="Find a video or a screen…"
                 className="w-full bg-transparent text-[13.5px] text-[var(--ink)] placeholder:text-[var(--ink-muted)] focus:outline-none"
                 autoFocus
               />
@@ -74,58 +76,61 @@ export function CommandPalette({
             </div>
             <Command.List className="max-h-[360px] overflow-y-auto p-1.5">
               <Command.Empty className="py-8 text-center text-[12.5px] text-[var(--ink-muted)]">
-                No matching commands.
+                Nothing found.
               </Command.Empty>
 
               <Command.Group heading="Create" className="[&_[cmdk-group-heading]]:px-2.5 [&_[cmdk-group-heading]]:py-1.5 [&_[cmdk-group-heading]]:text-[11px] [&_[cmdk-group-heading]]:font-medium [&_[cmdk-group-heading]]:text-[var(--ink-muted)]">
                 <CmdItem icon={Plus} onSelect={() => run(() => onOpenNewVideo('card'))}>
-                  New Video Card — Placeholder &amp; 7-Stage Checklist
+                  New video
                 </CmdItem>
                 <CmdItem icon={Sparkles} onSelect={() => run(() => onOpenNewVideo('pitch'))}>
-                  AI Workflow — Voice Pitch → Research &amp; 3 Angles
+                  New video from a voice pitch
                 </CmdItem>
                 <CmdItem icon={FileText} onSelect={() => run(() => onOpenNewVideo('research'))}>
-                  Start From Research / Notes
+                  New video from research or notes
                 </CmdItem>
                 <CmdItem icon={Clapperboard} onSelect={() => run(() => onOpenNewVideo('script'))}>
-                  Start From Finished Script → PDF &amp; Slides
+                  New video from a finished script
                 </CmdItem>
                 <CmdItem icon={Sparkles} onSelect={() => run(() => onOpenNewVideo('publish'))}>
-                  Jump to Publish Kit &amp; Thumbnail Lab
+                  Title, description and thumbnail only
                 </CmdItem>
                 <CmdItem icon={Calendar} onSelect={() => run(onGenerateBrief)}>
-                  Generate Today&apos;s Market News Brief
+                  Write today&apos;s market brief
                 </CmdItem>
               </Command.Group>
 
               {projects.length > 0 && (
-                <Command.Group heading="Projects" className="mt-1 [&_[cmdk-group-heading]]:px-2.5 [&_[cmdk-group-heading]]:py-1.5 [&_[cmdk-group-heading]]:text-[11px] [&_[cmdk-group-heading]]:font-medium [&_[cmdk-group-heading]]:text-[var(--ink-muted)]">
+                <Command.Group heading="Videos" className="mt-1 [&_[cmdk-group-heading]]:px-2.5 [&_[cmdk-group-heading]]:py-1.5 [&_[cmdk-group-heading]]:text-[11px] [&_[cmdk-group-heading]]:font-medium [&_[cmdk-group-heading]]:text-[var(--ink-muted)]">
                   {projects.slice(0, 8).map((p) => (
                     <CmdItem key={p.id} onSelect={() => run(() => onSelectProject(p.id))}>
-                      <span className="font-mono-ui text-[11px] text-[var(--ink-muted)] w-14 shrink-0">{p.ticker || 'VID'}</span>
+                      <span className="font-mono-ui text-[11px] text-[var(--ink-muted)] w-14 shrink-0">{realTicker(p.ticker)}</span>
                       <span className="truncate">{p.title || p.ticker}</span>
                     </CmdItem>
                   ))}
                 </Command.Group>
               )}
 
-              <Command.Group heading="Navigation" className="mt-1 [&_[cmdk-group-heading]]:px-2.5 [&_[cmdk-group-heading]]:py-1.5 [&_[cmdk-group-heading]]:text-[11px] [&_[cmdk-group-heading]]:font-medium [&_[cmdk-group-heading]]:text-[var(--ink-muted)]">
-                <CmdItem icon={Calendar} onSelect={() => run(() => onNavigate('studio:calendar'))}>Planner — Weekly Calendar</CmdItem>
-                <CmdItem icon={Kanban} onSelect={() => run(() => onNavigate('studio:board'))}>Planner — Kanban Board</CmdItem>
-                <CmdItem icon={Newspaper} onSelect={() => run(() => onNavigate('studio:market_desk'))}>Planner — Market Desk &amp; Brief</CmdItem>
-                <CmdItem icon={Scissors} onSelect={() => run(() => onNavigate('roughcut'))}>Rough Cut Studio</CmdItem>
-                <CmdItem icon={Layers} onSelect={() => run(() => onNavigate('motionstudio'))}>Motion Studio (Templates &amp; Brand Style)</CmdItem>
-                <CmdItem icon={Sparkles} onSelect={() => run(() => onNavigate('titlelab'))}>Title Lab (Multi-LLM Arena)</CmdItem>
-                <CmdItem icon={ImageIcon} onSelect={() => run(() => onNavigate('thumblab'))}>Thumbnail Lab (Composer &amp; AI Arena)</CmdItem>
-                <CmdItem icon={Smartphone} onSelect={() => run(() => onNavigate('shorts:studio'))}>Shorts Studio (9:16 Vertical Producer)</CmdItem>
-                <CmdItem icon={Library} onSelect={() => run(() => onNavigate('shorts:library'))}>Shorts Clips Library (Convert Livestream &amp; Long-Form)</CmdItem>
-                <CmdItem icon={Radio} onSelect={() => run(() => onNavigate('live'))}>Live Show</CmdItem>
-                <CmdItem icon={Film} onSelect={() => run(() => onNavigate('clips'))}>Clips</CmdItem>
-                <CmdItem icon={History} onSelect={() => run(() => onNavigate('history'))}>History</CmdItem>
-                <CmdItem icon={MessageSquareText} onSelect={() => run(() => onNavigate('xthreads'))}>X Threads — Thread Library (Packaged / Scheduled / Published)</CmdItem>
+              <Command.Group heading="Go to" className="mt-1 [&_[cmdk-group-heading]]:px-2.5 [&_[cmdk-group-heading]]:py-1.5 [&_[cmdk-group-heading]]:text-[11px] [&_[cmdk-group-heading]]:font-medium [&_[cmdk-group-heading]]:text-[var(--ink-muted)]">
+                <CmdItem icon={Calendar} onSelect={() => run(() => onNavigate('studio:calendar'))}>Calendar</CmdItem>
+                <CmdItem icon={Kanban} onSelect={() => run(() => onNavigate('studio:board'))}>Board</CmdItem>
+                <CmdItem icon={Newspaper} onSelect={() => run(() => onNavigate('studio:market_desk'))}>Market Desk</CmdItem>
+                <CmdItem icon={Scissors} onSelect={() => run(() => onNavigate('roughcut'))}>Rough cuts</CmdItem>
+                <CmdItem icon={Layers} onSelect={() => run(() => onNavigate('motionstudio'))}>Graphics</CmdItem>
+                <CmdItem icon={Sparkles} onSelect={() => run(() => onNavigate('titlelab'))}>Title Lab</CmdItem>
+                <CmdItem icon={ImageIcon} onSelect={() => run(() => onNavigate('thumblab'))}>Thumbnail Lab</CmdItem>
+                <CmdItem icon={Smartphone} onSelect={() => run(() => onNavigate('shorts:studio'))}>Shorts</CmdItem>
+                <CmdItem icon={Plus} onSelect={() => run(() => onNavigate('shorts:create'))}>Make a Short</CmdItem>
+                <CmdItem icon={Sparkles} onSelect={() => run(() => onNavigate('shorts:ideas'))}>Shorts ideas</CmdItem>
+                <CmdItem icon={Library} onSelect={() => run(() => onNavigate('shorts:library'))}>Source videos for Shorts</CmdItem>
+                <CmdItem icon={Radio} onSelect={() => run(() => onNavigate('live'))}>Livestreams</CmdItem>
+                <CmdItem icon={Film} onSelect={() => run(() => onNavigate('clips'))}>Livestream clips</CmdItem>
+                <CmdItem icon={History} onSelect={() => run(() => onNavigate('history'))}>Livestream history</CmdItem>
+                <CmdItem icon={MessageSquareText} onSelect={() => run(() => onNavigate('xthreads'))}>X threads</CmdItem>
                 <CmdItem icon={Settings} onSelect={() => run(() => onNavigate('settings'))}>Settings</CmdItem>
+                <CmdItem icon={RefreshCw} onSelect={() => run(() => onNavigate('snipcut'))}>Convert a video for DaVinci Resolve</CmdItem>
                 <CmdItem icon={theme === 'dark' ? Sun : Moon} onSelect={() => run(onToggleTheme)}>
-                  Switch to {theme === 'dark' ? 'Light' : 'Dark'} Mode
+                  {theme === 'dark' ? 'Light' : 'Dark'} mode
                 </CmdItem>
               </Command.Group>
             </Command.List>

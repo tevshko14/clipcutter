@@ -10,35 +10,35 @@ const MODES = [
   { value: 'card', label: 'New Card' },
   { value: 'pitch', label: 'AI Pitch' },
   { value: 'research', label: 'Research' },
-  { value: 'script', label: 'Script → Slides' },
-  { value: 'publish', label: 'Publish' },
+  { value: 'script', label: 'Script' },
+  { value: 'publish', label: 'Title and thumbnail' },
 ]
 
 const MODE_COPY = {
   card: {
-    desc: 'Create a placeholder card on your Calendar & Board with a Pre-Production checklist (Idea → Ready to Record) and 1-click Rough Cut / Title Lab handoff.',
-    placeholder: 'Optional working notes, thesis, or ChatGPT link — saved as plain notes (does NOT trigger an LLM)…',
-    cta: 'Create Card',
+    desc: 'Put a video on your calendar. You can add the script, slides and recording later.',
+    placeholder: 'Notes or a ChatGPT link (optional)',
+    cta: 'Add video',
   },
   pitch: {
-    desc: 'Run ClipCutter AI immediately: continuity memory, live research, and 3 packaging-first angles.',
+    desc: 'Say what the video is about. AI researches it and suggests three angles.',
     placeholder: "Example: Video on SOFI covering loan platform growth, why I think Wall Street is missing the fee-revenue shift, and my updated valuation…",
-    cta: 'Run AI Research & 3 Angles',
+    cta: 'Research and suggest angles',
   },
   research: {
-    desc: 'Paste ChatGPT research, filing notes, or drop a .pdf/.txt/.md to distill into 3 angles or a script.',
+    desc: 'Paste your research or drop in a file, and get three angles or a script.',
     placeholder: 'Paste your research notes, filing summary, or transcript here — or click Import File…',
-    cta: 'Distill Into 3 Angles',
+    cta: 'Suggest three angles',
   },
   script: {
-    desc: 'Paste or import a finished script. Keeps your wording untouched, opens Screen-2 PDF, and builds 1080p slides.',
+    desc: 'Paste or import a finished script. Your wording stays as it is, and slides are made from it.',
     placeholder: '# Optional Working Title\n\nPaste your recording script here — or click Import File…',
-    cta: 'Build PDF & 1080p Slides',
+    cta: 'Make PDF and slides',
   },
   publish: {
-    desc: 'Jump straight to Step 4: Title Lab, Sponsor Toggles, and 168px Mobile Thumbnail Lab.',
-    placeholder: 'Optional: paste your transcript or rough talking points so Titles & Description stay grounded…',
-    cta: 'Open Publish Kit & Thumbnail Lab',
+    desc: 'Go straight to the title, description and thumbnail.',
+    placeholder: 'Paste your transcript or talking points (optional)',
+    cta: 'Start on the title',
   },
 }
 
@@ -195,7 +195,7 @@ export function NewVideoModal({ open, onOpenChange, initialMode = 'card', initia
     <Modal
       open={open}
       onOpenChange={onOpenChange}
-      title={mode === 'card' ? 'New Video Card' : 'New Video Project (AI Workflow)'}
+      title={mode === 'card' ? 'New video' : 'New Video Project (AI Workflow)'}
       description={copy.desc}
       maxWidth="max-w-[680px]"
     >
@@ -225,7 +225,7 @@ export function NewVideoModal({ open, onOpenChange, initialMode = 'card', initia
                 />
               </div>
               <div>
-                <label className="block text-[11px] font-medium text-[var(--ink-secondary)] mb-1">Working Title / Topic</label>
+                <label className="block text-[11px] font-medium text-[var(--ink-secondary)] mb-1">Title or topic</label>
                 <Input
                   value={title}
                   onChange={(e) => setTitle(e.target.value)}
@@ -237,7 +237,7 @@ export function NewVideoModal({ open, onOpenChange, initialMode = 'card', initia
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
               <div>
-                <label className="block text-[11px] font-medium text-[var(--ink-secondary)] mb-1">Target Calendar Date (optional)</label>
+                <label className="block text-[11px] font-medium text-[var(--ink-secondary)] mb-1">Publish date (optional)</label>
                 <Input
                   type="date"
                   value={targetDate}
@@ -246,7 +246,7 @@ export function NewVideoModal({ open, onOpenChange, initialMode = 'card', initia
                 />
               </div>
               <div>
-                <label className="block text-[11px] font-medium text-[var(--ink-secondary)] mb-1">Starting Stage</label>
+                <label className="block text-[11px] font-medium text-[var(--ink-secondary)] mb-1">Status</label>
                 <Select value={startStage} onChange={(e) => setStartStage(e.target.value)} className="w-full h-9 text-[12.5px]">
                   {ALL_STAGE_OPTIONS.filter((o) => o.id !== 'archived').map((o) => (
                     <option key={o.id} value={o.id}>{o.label}</option>
@@ -280,16 +280,13 @@ export function NewVideoModal({ open, onOpenChange, initialMode = 'card', initia
             </div>
 
             <div className="flex items-center justify-between gap-2 pt-2.5 border-t border-[var(--border)] flex-wrap">
-              <span className="text-[11.5px] text-[var(--ink-muted)]">
-                Opens the Pre-Production checklist (Brief, Script, Slides) + Rough Cut &amp; Title Lab handoff.
-              </span>
               <div className="flex items-center gap-2 ml-auto">
                 <Button variant="ghost" size="sm" onClick={() => onOpenChange(false)}>
                   Cancel
                 </Button>
                 <Button variant="primary" size="md" onClick={handleSubmit} disabled={submitting}>
                   <CheckSquare className="h-3.5 w-3.5" />
-                  {submitting ? 'Creating…' : 'Create Card'}
+                  {submitting ? 'Adding…' : 'Add video'}
                 </Button>
               </div>
             </div>

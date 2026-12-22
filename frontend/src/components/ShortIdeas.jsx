@@ -135,7 +135,7 @@ export default function ShortIdeas({ refresh, onCount, onYes, onOpenLibrary }) {
     setIdeas((list) => (list || []).filter((i) => i.id !== idea.id))
     onCount(res.waiting)
     if (body.answer === 'yes') {
-      toast.success('Making it now', { description: `${idea.title}. Find it in Shorts Studio.` })
+      toast.success('Making it now', { description: `${idea.title}. Find it in Shorts.` })
       onYes(idea, res.task_id)
     } else if (body.answer === 'no') {
       toast('Passed', { description: idea.title, action: { label: 'Undo', onClick: async () => {
@@ -163,8 +163,8 @@ export default function ShortIdeas({ refresh, onCount, onYes, onOpenLibrary }) {
             <div className="text-[14px] font-medium">{stage === 'idea' ? 'No ideas waiting' : "You haven't passed on any yet"}</div>
             {stage === 'idea' && (
               <>
-                <p className="mt-1 text-[12.5px] text-[var(--ink-secondary)]">Pick a clip or video in the Clips Library and the AI will look for Shorts in it.</p>
-                <button type="button" onClick={onOpenLibrary} className={cn(BTN, 'mx-auto mt-3')}>Open Clips Library</button>
+                <p className="mt-1 text-[12.5px] text-[var(--ink-secondary)]">Pick a clip or video in Source videos and the AI will look for Shorts in it.</p>
+                <button type="button" onClick={onOpenLibrary} className={cn(BTN, 'mx-auto mt-3')}>Open Source videos</button>
               </>
             )}
           </div>

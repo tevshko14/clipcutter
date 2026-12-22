@@ -614,7 +614,7 @@ def _build_shorts_director_prompt(
     custom_assets_only: bool = False,
     limit: Optional[int] = None,
 ) -> str:
-    """`limit` is director v2's ceiling. Without it, v1 aims for a number of beats."""
+    """`limit` is how many graphics director v2 may use. Without it, v1 aims for a number of beats."""
     density = normalize_motion_density(motion_density)
     prof = MOTION_DENSITY_PROFILES[density]
     target_beats = max(
@@ -650,14 +650,14 @@ def _build_shorts_director_prompt(
                  "numbers/takeaways viewers would screenshot or send to a friend.")
     slot_count, priority_field = "2 TO 4", ""
     if limit is not None:
-        density_line = f"at most {limit} graphics"
-        sheet_title = f"AT MOST {limit} GRAPHICS, FEWER IS FINE"
+        density_line = f"about {limit} graphics"
+        sheet_title = f"ABOUT {limit} GRAPHICS"
         save_rule = "A saveable breakdown card (`short_checklist_save` or `short_bars_compare`) helps only when Tevis really gives a set of numbers or steps."
         slot_count, priority_field = "0 TO 3", '\n      "priority": 1,'
         density_rules = (
-            "- Tevis talking to camera is the default, and he fills the screen whenever no graphic is up. Add a graphic only where it "
-            "shows something speech can't: a number to hold on to, a comparison, a trend, a source, or an order of events.\n"
-            f"- {limit} is a ceiling, not a target. A Short with one graphic, or none, is a good answer when that is all it needs.\n"
+            f"- Aim for about {limit} graphics, spread over the whole Short, and never more. Tevis fills the screen in between.\n"
+            "- Each one shows something a viewer should catch: a number to hold on to, a comparison, a trend, a source, an order of events, or his point in a few words.\n"
+            "- Never use the same design twice in a row.\n"
             "- Give each graphic a `priority`: 1 if the point is hard to follow without it, 2 if it clearly helps, 3 if it is optional.\n"
             "- Each graphic makes a different point. Never show the same number twice.\n"
             "- Hold each one for 2.5 to 6 seconds, long enough to read once, then return to Tevis."
@@ -1228,16 +1228,16 @@ def resolve_directed_beats(
 
 # ---------- 4b. Graphics director v2 (`motion_director_version` = "v2") ----------
 
-_V2_SEC_PER_GRAPHIC = {"light": 20.0, "balanced": 12.0, "high": 8.0}
+_V2_SEC_PER_GRAPHIC = {k: float(p["sec_per_beat"]) for k, p in MOTION_DENSITY_PROFILES.items()}  # the same pace as v1
 _V2_MIN_SEC, _V2_MAX_SEC = 2.5, 6.0
 
 
 def short_graphics_limit(density: str, total_dur: float, words: List[Dict[str, Any]]) -> int:
-    """The most graphics a Short may have, counting Tevis's own. Never a target."""
+    """How many graphics a Short gets, counting Tevis's own: the pace he chose, or one per figure he says."""
     if density == "every_stat":
         spoken = " ".join(str(w.get("word") or "") for w in words)
         return len({(round(value, 4), unit) for value, unit, _, _ in factlock.read_numbers(spoken)})
-    return max(1, int(total_dur // _V2_SEC_PER_GRAPHIC[density]))
+    return max(1, round(total_dur / _V2_SEC_PER_GRAPHIC[density]))
 
 
 def _is_motion(beat: Dict[str, Any]) -> bool:
