@@ -163,7 +163,7 @@ def taste_block() -> str:
             "SELECT * FROM short_jobs WHERE lifecycle_stage IN ('posted', 'scheduled') ORDER BY updated_at DESC LIMIT 15").fetchall()
         posted = [sh._hydrate_short_row(r) for r in rows_to_list(jobs)]
     known = {r["short_id"] for r in rows}
-    likes = [f'- "{_line(p["title"], 80)}": {_line(p["spec"]["take_summary"], 220)} (he published this one)'
+    likes = [f'- "{_line(p["title"], 80)}": {_line(p["spec"]["take_summary"], 220)} ({"he published this one" if p["lifecycle_stage"] == "posted" else "he approved the finished Short"})'
              for p in posted if p["spec"].get("take_summary") and p["id"] not in known]
     likes += [f'- "{_line(r["title"], 80)}": {_line(r["take"], 220)}' for r in rows if r["yes"]]
     passes = []

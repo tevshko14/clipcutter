@@ -6,14 +6,14 @@ import { cn } from '@/lib/utils'
 import { nextJump } from '@/lib/ideaPreview'
 
 const BTN = 'flex items-center justify-center gap-1.5 rounded-[8px] border border-[var(--border-strong)] bg-[var(--surface)] px-3 py-1.5 text-[12.5px] font-medium text-[var(--ink)] hover:bg-[var(--surface-hover)] cursor-pointer disabled:opacity-50'
-const length = (s) => `${Math.floor(s / 60)}:${String(Math.round(s % 60)).padStart(2, '0')}`
+const length = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`
 
 /** Plays only the parts of the recording this idea would use. */
-function Preview({ idea }) {
+export function RecordingPreview({ idea }) {
   const ref = useRef(null)
   const [on, setOn] = useState(false)
   const [failed, setFailed] = useState(false)
-  if (failed) return <Frame>The recording can't be opened, so there is no preview. The words are on the right.</Frame>
+  if (failed) return <Frame>The recording can't be opened, so there is no preview. You can still read what you say.</Frame>
   if (!on) {
     return (
       <button type="button" onClick={() => setOn(true)} aria-label={`Play ${idea.title}`} className="block w-full cursor-pointer">
@@ -53,7 +53,7 @@ function IdeaCard({ idea, reasons, busy, onAnswer }) {
   const passed = idea.stage === 'passed'
   return (
     <article data-idea={idea.id} className="surface-card grid gap-4 rounded-[12px] p-4 md:grid-cols-[300px_minmax(0,1fr)]">
-      <Preview idea={idea} />
+      <RecordingPreview idea={idea} />
       <div className="min-w-0 space-y-2.5">
         <div>
           <h3 className="text-[14.5px] font-semibold leading-snug">{idea.title}</h3>

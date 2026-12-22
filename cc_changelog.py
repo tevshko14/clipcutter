@@ -10,6 +10,17 @@ Write each line for Tevis: what he will notice, in plain words, no file or code 
 KINDS = ("new", "better", "fixed")
 
 RELEASES = [
+    {"version": "6.8.0", "date": "2026-12-22", "title": "Watch a Short, then approve, fix or skip", "changes": [
+        ("new", "Shorts opens on a bigger video with three choices: Approve, Fix or Skip. Your answer brings up the next one, and the A, F and S keys work too."),
+        ("new", "Approved Shorts wait in To post, with the titles and captions to copy and a box to tick for each app."),
+        ("new", "Fix has the quick changes in one place: start and end, words, captions, layout, or a new AI edit. You can play your new cut before you make the video again."),
+        ("better", "Every detailed control is behind one Adjust button. Nothing was removed."),
+        ("better", "Anything that needs your attention is listed in plain words before you decide, and videos you can watch now come first."),
+        ("fixed", "Shorts made before numbers were checked said unconfirmed graphics were left out. They're in those videos, so it now says that and shows you which numbers."),
+        ("better", "What you approve and post teaches the AI which Shorts to look for."),
+        ("fixed", "A Short you changed after making its video can't be approved until you make it again, even after a restart."),
+        ("fixed", "Deleting a Short asks first. It used to happen on one click."),
+    ]},
     {"version": "6.7.0", "date": "2026-12-22", "title": "A shorter menu and a simpler video page", "changes": [
         ("better", "The menu has five items instead of 15: Videos, Shorts, Livestreams, Graphics and Settings. Nothing was removed, and ⌘K still finds every screen."),
         ("new", "Each video has four steps: Plan, Cut, Package and Share. The bar at the top tells you what to do next and has the button for it."),

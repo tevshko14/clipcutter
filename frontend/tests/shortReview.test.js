@@ -1,0 +1,70 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { canApprove, heldText, lengthOf, listOf, nextId, postingText, previewParts, problems, reviewList } from '../src/lib/shortReview.js'
+
+const job = (id, over = {}) => ({ id, lifecycle_stage: 'active', status: 'ready', output_mp4_path: '/x.mp4', source_kind: 'clip', spec: {}, ...over })
+
+test('older Shorts land in the right list', () => {
+  assert.equal(listOf({}), 'decide')
+  assert.equal(listOf(job('a', { lifecycle_stage: 'scheduled' })), 'post')
+  assert.equal(listOf(job('a', { lifecycle_stage: 'posted' })), 'posted')
+  assert.equal(listOf(job('a', { lifecycle_stage: 'archived' })), 'posted')
+})
+
+test('the ones he can watch come first and keep their order', () => {
+  const jobs = [job('draft', { status: 'draft', output_mp4_path: '' }), job('b'), job('making', { status: 'rendering' }), job('c'), job('done', { lifecycle_stage: 'posted' }), job('rc', { source_kind: 'roughcut' })]
+  assert.deepEqual(reviewList(jobs, 'decide').map((j) => j.id), ['b', 'c', 'rc', 'making', 'draft'])
+  assert.deepEqual(reviewList(jobs, 'decide', 'roughcut').map((j) => j.id), ['rc'])
+})
+
+test('skip goes to the next one, wraps, and stops when it is alone', () => {
+  const list = [job('a'), job('b'), job('c')]
+  assert.equal(nextId(list, 'a'), 'b')
+  assert.equal(nextId(list, 'c'), 'a')
+  assert.equal(nextId([job('a')], 'a'), null)
+  assert.equal(nextId([], 'a'), null)
+})
+
+test('a video that is out of date cannot be approved', () => {
+  assert.equal(canApprove(job('a'), false), true)
+  assert.equal(canApprove(job('a'), true), false)
+  assert.equal(canApprove(job('a', { status: 'rendering' }), false), false)
+  assert.equal(canApprove(job('a', { output_mp4_path: '' }), false), false)
+})
+
+test('problems are plain and drop checks of an old video', () => {
+  const checked = job('a', { render_meta: { visual_qa: { issues: [
+    { category: 'faded_or_dim', timestamp: '0:12', description: 'luma 12' },
+    { category: 'unverified_fact', description: 'Shows "$5".' },
+    { category: 'missing_prices', description: 'No prices for XYZ.' },
+  ] } } })
+  assert.deepEqual(problems(checked, { held: 1 }).map((p) => p.kind), ['held', 'check', 'check'])
+  assert.equal(problems(checked)[0].text, 'The picture looks dark (at 0:12).')
+  assert.deepEqual(problems(checked, { edited: true }).map((p) => p.kind), ['edited'])
+  assert.deepEqual(problems(job('a')), [])
+  assert.deepEqual(problems(job('a', { status: 'error', error_text: 'Stopped' }))[0], { kind: 'error', text: 'Stopped', fix: 'make' })
+})
+
+test('an older video says its unconfirmed graphics are showing, a newer one that they are left out', () => {
+  assert.match(heldText(job('a'), 2, false, ['$5', '10%', '3x', '9']), /^2 graphics in this video show .*: \u201C\$5\u201D, \u201C10%\u201D, \u201C3x\u201D and 1 more\. Check/)
+  assert.match(heldText(job('a', { render_meta: { held: [{ id: 'b1' }] } }), 1), /^1 graphic is left out/)
+  assert.match(heldText(job('a'), 1, true), /^1 graphic is left out/) // the next video will leave it out
+  assert.match(heldText(job('a', { status: 'draft', output_mp4_path: '' }), 1), /^1 graphic is left out/)
+})
+
+test('length follows the video until it is changed', () => {
+  const j = job('a', { spec: { duration_est_sec: 200 }, render_meta: { duration_sec: 100 } })
+  assert.equal(lengthOf(j), 100)
+  assert.equal(lengthOf(j, true), 200)
+  assert.equal(problems(j, { edited: true })[1].kind, 'long')
+})
+
+test('trimmed pauses do not break up the preview, reordered parts do', () => {
+  assert.deepEqual(previewParts({ segments: [{ start: 1, end: 5 }, { start: 5.2, end: 9 }, { start: 2, end: 3 }] }), [{ start: 1, end: 9 }, { start: 2, end: 3 }])
+  assert.deepEqual(previewParts(undefined), [])
+})
+
+test('posting text lists only what has been written', () => {
+  assert.deepEqual(postingText(job('a')), [])
+  assert.deepEqual(postingText(job('a', { packaging: { youtube_shorts: { titles: [{ title: 'T' }] }, tiktok: { caption: 'C' } } })), [['YouTube title', 'T'], ['TikTok caption', 'C']])
+})

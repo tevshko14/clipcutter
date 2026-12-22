@@ -3,6 +3,7 @@ import { toast } from 'sonner'
 import { replaceCaptionText } from '@/lib/replaceCaptionText'
 import {
   Archive,
+  ArrowLeft,
   ArrowUpDown,
   Calendar,
   Check,
@@ -45,6 +46,7 @@ import { cn } from '@/lib/utils'
 import { api, apiUpload, pollBgTask } from '@/lib/api'
 import { createShortSaves } from '@/lib/shortSaves'
 import { slotToGraphic } from '@/lib/slotGraphic'
+import { heldText, listOf, nextId, reviewList, showsUnchecked } from '@/lib/shortReview'
 import {
   hasBeatOrderOrOverlapIssues,
   moveBeatWithSnap,
@@ -53,34 +55,36 @@ import {
 } from '@/lib/beatTimeline'
 import CreateShortWorkbench from './CreateShortWorkbench'
 import ShortIdeas from './ShortIdeas'
+import ShortReview from './ShortReview'
 import FactNote from './FactNote'
+import { Button } from './ui/primitives'
 import { cardMetric, withFieldText, withMetric } from '@/lib/cardText'
 
 const LAYOUT_OPTIONS = [
   {
     id: 'presenter_cutout',
-    name: 'Virtual Green Screen',
-    desc: 'Slides, charts & video behind keyed presenter',
+    name: 'You in front of the graphics',
+    desc: 'Charts, slides and video fill the screen behind you',
   },
   {
     id: 'split_media_top',
-    name: 'Split-Screen Media',
-    desc: 'Top 1:1 charts / video insert · Bottom presenter',
+    name: 'Graphics on top, you below',
+    desc: 'The screen is split in two',
   },
   {
     id: 'full_bleed_cutaway',
-    name: 'Full-Bleed Cutaway',
-    desc: '9:16 face-tracked video with crisp visual cutaways',
+    name: 'You full screen, with cutaways',
+    desc: 'Graphics take over the whole screen for a moment',
   },
   {
     id: 'dual_host_stack',
-    name: 'Dual-Host Stack',
-    desc: 'Top host + bottom host for 2-person livestreams',
+    name: 'Two people, one above the other',
+    desc: 'For livestreams with a guest',
   },
   {
     id: 'floating_card',
-    name: 'Floating Proof Card',
-    desc: 'Presenter full-frame with top-third translucent card',
+    name: 'You full screen, with a card',
+    desc: 'Graphics sit in a card near the top',
   },
 ]
 
@@ -183,6 +187,7 @@ export function ShortsStudioView({
   const [selectedId, setSelectedId] = useState(null)
   const [sourceFilter, setSourceFilter] = useState('all')
   const [compactPane, setCompactPane] = useState('Edit')
+  const [adjusting, setAdjusting] = useState(false) // the detailed controls are open
   const [rightTab, setRightTab] = useState('design') // 'design' | 'packaging' | 'cover'
   const [previewMode, setPreviewMode] = useState('video') // 'video' | 'cover916' | 'cover45' | 'coverGuide'
   const [captionYGuidePct, setCaptionYGuidePct] = useState(null)
@@ -228,8 +233,14 @@ export function ShortsStudioView({
   const [covSparkline, setCovSparkline] = useState(false)
   const [ytDescDraft, setYtDescDraft] = useState('')
   const [ideasNonce, setIdeasNonce] = useState(0)
-  const [lifecycleFilter, setLifecycleFilter] = useState('active') // 'active' | 'done'
-  const [dirtyMap, setDirtyMap] = useState({})
+  const [reviewing, setReviewing] = useState('decide') // 'decide' | 'post' | 'posted'
+  // Shorts changed since their video was made. Kept across restarts, so an out-of-date video can't be approved.
+  const [dirtyMap, setDirtyMap] = useState(() => {
+    try { return JSON.parse(localStorage.getItem('cc_shorts_changed') || '{}') } catch { return {} }
+  })
+  useEffect(() => {
+    localStorage.setItem('cc_shorts_changed', JSON.stringify(Object.fromEntries(Object.entries(dirtyMap).filter(([, changed]) => changed))))
+  }, [dirtyMap])
   const [layoutPreviews, setLayoutPreviews] = useState(null) // { cached, elapsed_sec, layouts, moments, previews: { [layout]: [...] } }
   const [previewMomentIdx, setPreviewMomentIdx] = useState(0)
   const [includeDualHostPreview, setIncludeDualHostPreview] = useState(false)
@@ -400,8 +411,7 @@ export function ShortsStudioView({
       if (jRes.ok) {
         const list = jRes.jobs || []
         setJobs(list)
-        const activeList = list.filter((x) => (x.lifecycle_stage || 'active') === 'active')
-        setSelectedId((prev) => (prev && list.some((x) => x.id === prev) ? prev : (activeList[0]?.id || list[0]?.id || null)))
+        setSelectedId((prev) => (prev && list.some((x) => x.id === prev) ? prev : (reviewList(list, 'decide')[0]?.id || null)))
       }
       if (sRes.ok) {
         setSources({
@@ -442,9 +452,7 @@ export function ShortsStudioView({
             if (!cur.spec?.producer_brief && fresh.spec?.producer_brief) return fresh // the AI edit finished meanwhile
             // Preserve user's in-flight layout/title/spec edits while syncing render progress & output files
             if (cur.status === 'rendering' && fresh.status === 'ready') {
-              toast.success(`9:16 Short ready: ${fresh.title}`, {
-                description: fresh.status_message || 'MP4 + DaVinci 9:16 FCPXML ready to preview',
-              })
+              toast.success('Your Short is ready to watch', { description: fresh.title })
             }
             return {
               ...cur,
@@ -469,6 +477,8 @@ export function ShortsStudioView({
 
   const selectedJob = jobs.find((j) => j.id === selectedId) || null
   const factCheck = factChecks[selectedId] || { items: {}, held: 0 }
+  const unconfirmed = [...new Set(Object.values(factCheck.items).filter((f) => ['blocked', 'check'].includes(f.verdict))
+    .flatMap((f) => f.claims.filter((c) => c.verdict !== 'verified' && c.kind !== 'chart').map((c) => c.shown)))]
   // Re-check after any change to the Short, including ones the AI producer or a render made.
   useEffect(() => {
     if (!selectedId) return undefined
@@ -1211,7 +1221,7 @@ export function ShortsStudioView({
           setCaptionDraftWords((res.job.spec?.words || []).map((w) => ({ ...w })))
         }
       }
-      toast.success(res.message || `Updated clip length (${res.old_dur_sec}s → ${res.new_dur_sec}s)`)
+      toast.success(res.old_dur_sec === res.new_dur_sec ? 'The length stayed the same' : `Now ${res.new_dur_sec} seconds long, was ${res.old_dur_sec}`)
     } finally {
       setAdjustingBounds(false)
     }
@@ -1267,7 +1277,7 @@ export function ShortsStudioView({
       return
     }
     setDirtyMap((d) => ({ ...d, [targetId]: false }))
-    toast.success('Rendering 1080×1920 MP4 + DaVinci Resolve 9:16 FCPXML…')
+    toast.success('Making your video')
     setJobs((prev) => prev.map((j) => j.id !== targetId ? j : {
       ...j, status: res.job.status, progress: res.job.progress, status_message: res.job.status_message,
       error_text: res.job.error_text,
@@ -1337,76 +1347,81 @@ export function ShortsStudioView({
 
   // Keep sidebar active count badge synced whenever jobs mutate
 
-  const toShortBucket = (stage) => ((stage || 'active') === 'active' ? 'active' : 'done')
+  const reviewJobs = reviewList(jobs, reviewing, sourceFilter)
+
+  // Whatever opens a Short (a new one, an undo, another screen) also brings up the list it's in.
+  useEffect(() => {
+    if (!selectedJob) return
+    setReviewing(listOf(selectedJob))
+    if (sourceFilter !== 'all' && selectedJob.source_kind !== sourceFilter) setSourceFilter('all')
+  }, [selectedId]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  const showList = (list, source) => {
+    setReviewing(list)
+    setSourceFilter(source)
+    const shown = reviewList(jobs, list, source)
+    if (!shown.some((j) => j.id === selectedId)) setSelectedId(shown[0]?.id || null)
+  }
 
   const setJobLifecycle = async (jobObj, nextStage, extraFields = {}) => {
-    if (!jobObj?.id) return
-    const prevStage = jobObj.lifecycle_stage || 'active'
-    const payload = { lifecycle_stage: nextStage, ...extraFields }
-    const res = await api('PUT', `/api/shorts/jobs/${jobObj.id}`, payload)
+    if (!jobObj?.id || !(await saves.flush(jobObj.id))) return
+    const before = { lifecycle_stage: jobObj.lifecycle_stage || 'active' }
+    for (const key of Object.keys(extraFields)) before[key] = jobObj[key] ? 1 : 0
+    const after = nextId(reviewJobs, jobObj.id)
+    const res = await api('PUT', `/api/shorts/jobs/${jobObj.id}`, { lifecycle_stage: nextStage, ...extraFields })
     if (res.error) {
       toast.error(res.error)
       return
     }
-    const updatedJob = res.job || { ...jobObj, ...payload }
-    const nextJobs = jobs.map((j) => (j.id === jobObj.id ? updatedJob : j))
-    setJobs(nextJobs)
-
-    // Smoothly advance selection when this Short leaves the current bucket
-    if (selectedId === jobObj.id && toShortBucket(nextStage) !== lifecycleFilter) {
-      const remaining = nextJobs.filter((j) => {
-        const matchLife = toShortBucket(j.lifecycle_stage) === lifecycleFilter
-        const matchSrc = sourceFilter === 'all' ? true : j.source_kind === sourceFilter
-        return matchLife && matchSrc
-      })
-      setSelectedId(remaining[0]?.id || null)
-    }
-
-    const stageLabel =
-      nextStage === 'active' ? 'Restored to Active' : 'Marked as Done'
-
-    toast.success(stageLabel, {
-      description: jobObj.title || 'Short',
-      action: prevStage !== nextStage
-        ? {
-            label: 'Undo',
-            onClick: async () => {
-              const undoRes = await api('PUT', `/api/shorts/jobs/${jobObj.id}`, { lifecycle_stage: prevStage })
-              if (undoRes?.job) {
-                setJobs((cur) => cur.map((j) => (j.id === jobObj.id ? undoRes.job : j)))
-                setSelectedId(jobObj.id)
-              }
-            },
-          }
-        : undefined,
+    setJobs((cur) => cur.map((j) => (j.id === jobObj.id ? res.job : j)))
+    setSelectedId((cur) => (cur === jobObj.id ? after : cur))
+    toast.success({ active: 'Back in To decide', scheduled: 'Approved. It\u2019s in To post.', posted: 'Marked as posted' }[nextStage], {
+      description: jobObj.title,
+      action: {
+        label: 'Undo',
+        onClick: async () => {
+          const undo = await api('PUT', `/api/shorts/jobs/${jobObj.id}`, before)
+          if (!undo?.job) { toast.error(undo?.error || 'Could not undo that'); return }
+          setJobs((cur) => cur.map((j) => (j.id === jobObj.id ? undo.job : j)))
+          setSelectedId(jobObj.id)
+        },
+      },
     })
   }
 
-  const deleteJobById = async (jobObj) => {
-    if (!jobObj?.id) return
-    if (!(await saves.flush(jobObj.id))) return
-    const res = await api('DELETE', `/api/shorts/jobs/${jobObj.id}`)
+  const deleteSelected = async () => {
+    if (!selectedJob || !(await saves.flush(selectedJob.id))) return
+    const { id } = selectedJob
+    const after = nextId(reviewJobs, id)
+    const res = await api('DELETE', `/api/shorts/jobs/${id}`)
     if (res.error) {
       toast.error(res.error)
       return
     }
-    const nextJobs = jobs.filter((j) => j.id !== jobObj.id)
-    setJobs(nextJobs)
-    if (selectedId === jobObj.id) {
-      const remaining = nextJobs.filter((j) => {
-        const matchLife = toShortBucket(j.lifecycle_stage) === lifecycleFilter
-        const matchSrc = sourceFilter === 'all' ? true : j.source_kind === sourceFilter
-        return matchLife && matchSrc
-      })
-      setSelectedId(remaining[0]?.id || null)
-    }
+    setJobs((cur) => cur.filter((j) => j.id !== id))
+    setSelectedId((cur) => (cur === id ? after : cur))
     toast.success('Short deleted')
   }
 
-  const deleteSelected = async () => {
-    if (!selectedJob) return
-    await deleteJobById(selectedJob)
+  const tickPosted = (key, on) => {
+    const all = ['posted_yt', 'posted_ig', 'posted_tt'].every((k) => (k === key ? on : selectedJob[k]))
+    if (all && listOf(selectedJob) !== 'posted') void setJobLifecycle(selectedJob, 'posted', { [key]: 1 })
+    else void patchSelected({ [key]: on ? 1 : 0 }, true)
   }
+
+  // Adjust opens on the part he asked for: 'design', 'packaging', or a section inside Design.
+  const openAdjust = (part = 'design') => {
+    const section = { graphics: 'short-graphics', script: 'short-script' }[part]
+    setRightTab(section ? 'design' : part)
+    setCompactPane('Edit')
+    setAdjusting(true)
+    if (section) setTimeout(() => {
+      const waiting = part === 'graphics' && document.querySelector('#short-graphics [data-fact-note]')
+      if (waiting) waiting.scrollIntoView({ block: 'center' })
+      else document.getElementById(section)?.scrollIntoView({ block: 'start' })
+    }, 60)
+  }
+  useEffect(() => { if (subView !== 'studio') setAdjusting(false) }, [subView])
 
   const runVoiceHook = async () => {
     if (!selectedJob || !voiceHookText.trim()) {
@@ -1454,7 +1469,7 @@ export function ShortsStudioView({
       if (cb.stat_badge !== undefined) setCovStatBadge(cb.stat_badge)
       if (cb.sentiment) setCovSentiment(cb.sentiment)
       if (cb.recommended_palette) setCovPalette(cb.recommended_palette)
-      toast.success(`3-Platform Packaging Pack ready (${res.packaging?.engine || 'AI'})`)
+      toast.success('Titles and captions are ready')
     } finally {
       setBusyMap((m) => ({ ...m, packaging: false }))
     }
@@ -1776,6 +1791,7 @@ export function ShortsStudioView({
       props={props}
       jobId={selectedJob.id}
       itemId={itemId}
+      showing={showsUnchecked(selectedJob, dirtyMap[selectedJob.id])}
       beforeApprove={() => saves.flush(selectedJob.id)}
       onApproved={(job) => {
         setFactChecks((m) => ({ ...m, [job.id]: job.fact_check }))
@@ -1792,15 +1808,8 @@ export function ShortsStudioView({
     updateSpecField({ beats })
   }
 
-  const lifecycleCounts = {
-    active: jobs.filter((j) => toShortBucket(j.lifecycle_stage) === 'active').length,
-    done: jobs.filter((j) => toShortBucket(j.lifecycle_stage) === 'done').length,
-  }
-
-  const filteredJobs = jobs.filter((j) => {
-    if (toShortBucket(j.lifecycle_stage) !== lifecycleFilter) return false
-    return sourceFilter === 'all' ? true : j.source_kind === sourceFilter
-  })
+  const listCounts = { decide: 0, post: 0, posted: 0 }
+  for (const j of jobs) listCounts[listOf(j)] += 1
 
   // Distinct show names (ordered by most recent clip first) + date-range & sort logic
   const showNames = Array.from(new Set(sources.clips.map((c) => c.show_title).filter(Boolean)))
@@ -2129,8 +2138,8 @@ export function ShortsStudioView({
               )}
             >
               <Smartphone className="h-3.5 w-3.5" />
-              <span>Editor</span>
-              {!loading && <span className="font-mono-ui text-[10.5px] opacity-70">{lifecycleCounts.active}</span>}
+              <span>Review</span>
+              {!loading && <span className="font-mono-ui text-[10.5px] opacity-70">{listCounts.decide}</span>}
             </button>
             <button
               type="button"
@@ -2492,11 +2501,60 @@ export function ShortsStudioView({
             )}
           </div>
         </div>
+      ) : !adjusting || !selectedJob ? (
+        <ShortReview
+          jobs={reviewJobs}
+          list={reviewing}
+          counts={listCounts}
+          onList={(list) => showList(list, sourceFilter)}
+          source={sourceFilter}
+          onSource={(source) => showList(reviewing, source)}
+          job={selectedJob}
+          onSelect={setSelectedId}
+          held={factCheck.held}
+          unconfirmed={unconfirmed}
+          editedMap={dirtyMap}
+          layouts={LAYOUT_OPTIONS}
+          loading={loading}
+          trimming={adjustingBounds}
+          directing={selectedJob ? busyMap[`dir:${selectedJob.id}`] || '' : ''}
+          directorError={directorError && directorError.jobId === selectedId ? directorError.text : ''}
+          slowAi={directorV2}
+          writing={!!busyMap.packaging}
+          exporting={exportingXml ? exportXmlStatus || 'Exporting…' : downloadingMp4 ? 'Saving a copy…' : ''}
+          checking={runningVisualQa}
+          version={[selectedJob?.render_meta?.elapsed_sec, selectedJob?.render_meta?.file_size_mb, audioCacheBust].join('-')}
+          paused={showRefModal || showVisualQaModal || showImportEditedModal}
+          onAdd={() => onSubViewChange?.('library')}
+          act={{
+            move: (stage) => setJobLifecycle(selectedJob, stage),
+            skip: () => setSelectedId((cur) => nextId(reviewJobs, cur) || cur),
+            make: startRender,
+            trim: adjustClipBounds,
+            layout: (id) => switchJobLayout(id),
+            direct: runAiProducer,
+            cutWords: () => { openAdjust('script'); void loadScriptEditor(12, 12, false) },
+            captions: () => { openAdjust('script'); openCaptionEditor() },
+            adjust: openAdjust,
+            copy: copyText,
+            write: runPackagingPack,
+            tick: tickPosted,
+            reveal: revealOutput,
+            download: downloadShortMp4,
+            resolve: exportResolveXml,
+            check: runVisualQaCheck,
+            remove: deleteSelected,
+          }}
+        />
       ) : (
-        /* ==================== VIEW B: SHORTS STUDIO WORKBENCH ==================== */
+        /* ==================== ADJUST: every detailed control for one Short ==================== */
         <>
+        <div className="flex shrink-0 items-center gap-3 border-b border-[var(--border)] bg-[var(--surface)] px-5 py-2">
+          <Button onClick={() => setAdjusting(false)}><ArrowLeft className="h-4 w-4" />Done adjusting</Button>
+          <span className="min-w-0 truncate text-[13.5px] font-medium">{selectedJob.title}</span>
+        </div>
         <nav aria-label="Shorts workspace" className="flex shrink-0 gap-2 border-b border-[var(--border)] p-2 min-[1100px]:hidden">
-          {['Queue', 'Preview', 'Edit'].map((pane) => (
+          {['Preview', 'Edit'].map((pane) => (
             <button key={pane} type="button" aria-pressed={compactPane === pane}
               onClick={() => setCompactPane(pane)}
               className="flex-1 rounded-md py-1.5 text-xs cursor-pointer aria-pressed:bg-[var(--cta-bg)] aria-pressed:text-[var(--cta-ink)]">
@@ -2504,226 +2562,7 @@ export function ShortsStudioView({
             </button>
           ))}
         </nav>
-        <div className="grid flex-1 min-h-0 grid-cols-1 min-[1100px]:grid-cols-[248px_316px_minmax(0,1fr)] overflow-hidden">
-          {/* LEFT RAIL: Shorts Queue (Simple Active / Done) */}
-          <aside className={cn("flex min-h-0 flex-col border-r border-[var(--border)] bg-[var(--surface-subtle)]", compactPane !== 'Queue' && 'max-[1100px]:hidden')}>
-            {/* Simple 2-Tab Queue Filter */}
-            <div className="grid grid-cols-2 gap-1 border-b border-[var(--border)] px-2.5 py-2 text-[11px]">
-              {[
-                { id: 'active', lbl: 'Active', cnt: lifecycleCounts.active },
-                { id: 'done', lbl: 'Done', cnt: lifecycleCounts.done },
-              ].map((t) => (
-                <button
-                  key={t.id}
-                  type="button"
-                  onClick={() => {
-                    setLifecycleFilter(t.id)
-                    const inTab = jobs.filter((j) => toShortBucket(j.lifecycle_stage) === t.id && (sourceFilter === 'all' || j.source_kind === sourceFilter))
-                    if (inTab.length && !inTab.some((x) => x.id === selectedId)) {
-                      setSelectedId(inTab[0].id)
-                    } else if (!inTab.length) {
-                      setSelectedId(null)
-                    }
-                  }}
-                  className={cn(
-                    'flex items-center justify-center gap-1.5 rounded-[6px] py-1 px-2 cursor-pointer transition-colors',
-                    lifecycleFilter === t.id
-                      ? 'bg-[var(--surface-active)] text-[var(--ink)] font-semibold border border-[var(--border-strong)]'
-                      : 'text-[var(--ink-muted)] hover:text-[var(--ink)] border border-transparent'
-                  )}
-                >
-                  <span>{t.lbl}</span>
-                  <span className="font-mono-ui text-[10px] opacity-70">{t.cnt}</span>
-                </button>
-              ))}
-            </div>
-
-            <div className="flex items-center justify-between gap-2 border-b border-[var(--border)] px-3 py-2">
-              <div className="flex gap-1 text-[11px]">
-                {[
-                  { id: 'all', lbl: 'All' },
-                  { id: 'clip', lbl: 'Live' },
-                  { id: 'roughcut', lbl: 'Long' },
-                  { id: 'companion', lbl: 'Native' },
-                ].map((f) => (
-                  <button
-                    key={f.id}
-                    type="button"
-                    onClick={() => setSourceFilter(f.id)}
-                    className={cn(
-                      'rounded-[5px] px-2 py-0.5 cursor-pointer transition-colors',
-                      sourceFilter === f.id
-                        ? 'bg-[var(--surface-active)] text-[var(--ink)] font-medium'
-                        : 'text-[var(--ink-muted)] hover:text-[var(--ink)]'
-                    )}
-                  >
-                    {f.lbl}
-                  </button>
-                ))}
-              </div>
-              <button
-                type="button"
-                onClick={() => onSubViewChange && onSubViewChange('library')}
-                title="Add Short from Source videos, Rough Cut, or Companion recording"
-                className="flex h-6 w-6 items-center justify-center rounded-[5px] border border-[var(--border-strong)] bg-[var(--surface)] text-[var(--ink-secondary)] hover:text-[var(--ink)] cursor-pointer"
-              >
-                <Plus className="h-3.5 w-3.5" />
-              </button>
-            </div>
-
-            <div className="flex-1 overflow-y-auto p-2 space-y-1.5">
-              {filteredJobs.length === 0 ? (
-                <div className="rounded-[10px] border border-dashed border-[var(--border-strong)] p-4 text-center">
-                  <p className="text-[12px] text-[var(--ink-secondary)]">
-                    {loading ? 'Loading your Shorts…' : lifecycleFilter === 'active'
-                      ? 'No Shorts waiting.'
-                      : `No ${lifecycleFilter} Shorts yet.`}
-                  </p>
-                  {loading ? null : lifecycleFilter === 'active' ? (
-                    <button
-                      type="button"
-                      onClick={() => onSubViewChange && onSubViewChange('library')}
-                      className="mt-2.5 inline-flex items-center gap-1 rounded-[7px] bg-[var(--cta-bg)] px-3 py-1.5 text-[11.5px] font-medium text-[var(--cta-ink)] cursor-pointer"
-                    >
-                      <Library className="h-3 w-3" />
-                      <span>Pick a source video</span>
-                    </button>
-                  ) : (
-                    <button
-                      type="button"
-                      onClick={() => setLifecycleFilter('active')}
-                      className="mt-2 inline-flex items-center gap-1 rounded-[7px] border border-[var(--border-strong)] bg-[var(--surface)] px-2.5 py-1 text-[11px] text-[var(--ink-secondary)] hover:text-[var(--ink)] cursor-pointer"
-                    >
-                      Back to Active ({lifecycleCounts.active})
-                    </button>
-                  )}
-                </div>
-              ) : (
-                filteredJobs.map((j) => {
-                  const active = j.id === selectedId
-                  const isDone = toShortBucket(j.lifecycle_stage) === 'done'
-                  const phaseLabel = isDone
-                    ? 'Done'
-                    : j.status === 'rendering'
-                    ? `${Math.round(j.progress || 0)}%`
-                    : j.status === 'ready'
-                    ? 'Ready'
-                    : j.status === 'error'
-                    ? 'Error'
-                    : 'Draft'
-                  return (
-                    <div
-                      key={j.id}
-                      onClick={() => { setSelectedId(j.id); setCompactPane('Edit') }}
-                      role="button"
-                      tabIndex={0}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter' || e.key === ' ') {
-                          e.preventDefault()
-                          setSelectedId(j.id)
-                          setCompactPane('Edit')
-                        }
-                      }}
-                      className={cn(
-                        'group relative w-full rounded-[9px] border p-2.5 text-left cursor-pointer transition-colors',
-                        active
-                          ? 'bg-[var(--surface)] border-[var(--border-strong)] shadow-2xs'
-                          : 'bg-transparent border-transparent hover:bg-[var(--surface-hover)]'
-                      )}
-                    >
-                      <div className="flex items-center justify-between gap-1.5">
-                        <div className="flex items-center gap-1.5 min-w-0">
-                          <span className="font-mono-ui text-[10.5px] font-semibold text-amber-400 truncate">
-                            {j.ticker || j.source_kind.toUpperCase()}
-                          </span>
-                          {Number.isFinite(Number(j.spec?.editorial_score)) && Number(j.spec?.editorial_score) > 0 && (
-                            <span
-                              title={`Producer Take Score: ${j.spec.editorial_score}/100${j.spec?.take_summary ? ` — ${j.spec.take_summary}` : ''}`}
-                              className={cn(
-                                'font-mono-ui rounded px-1 py-0.2 text-[9.5px] font-bold',
-                                Number(j.spec.editorial_score) >= 85
-                                  ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30'
-                                  : 'bg-amber-500/20 text-amber-300 border border-amber-500/30'
-                              )}
-                            >
-                              {j.spec.editorial_score}
-                            </span>
-                          )}
-                          {Number(j.spec?.duration_est_sec || 0) > 0 && (
-                            <span className="font-mono-ui text-[9.5px] text-[var(--ink-muted)]">
-                              {fmtDur(j.spec.duration_est_sec)}
-                            </span>
-                          )}
-                        </div>
-                        <div className="flex items-center gap-1">
-                          <div
-                            className="hidden group-hover:flex items-center gap-0.5"
-                            onClick={(e) => e.stopPropagation()}
-                          >
-                            {!isDone ? (
-                              <button
-                                type="button"
-                                title="Mark Done (removes from Active)"
-                                onClick={() => setJobLifecycle(j, 'posted')}
-                                className="rounded p-1 text-[var(--ink-muted)] hover:bg-emerald-500/15 hover:text-emerald-300 cursor-pointer"
-                              >
-                                <Check className="h-3.5 w-3.5" />
-                              </button>
-                            ) : (
-                              <button
-                                type="button"
-                                title="Restore to Active queue"
-                                onClick={() => setJobLifecycle(j, 'active')}
-                                className="rounded p-1 text-[var(--ink-muted)] hover:bg-emerald-500/15 hover:text-emerald-300 cursor-pointer"
-                              >
-                                <RotateCcw className="h-3 w-3" />
-                              </button>
-                            )}
-                            <button
-                              type="button"
-                              title="Delete Short"
-                              onClick={() => deleteJobById(j)}
-                              className="rounded p-1 text-[var(--ink-muted)] hover:bg-red-500/15 hover:text-red-400 cursor-pointer"
-                            >
-                              <X className="h-3.5 w-3.5" />
-                            </button>
-                          </div>
-                          <span
-                            className={cn(
-                              'group-hover:hidden rounded-full px-1.5 py-0.5 text-[9.5px] font-medium uppercase',
-                              isDone
-                                ? 'bg-emerald-500/15 text-emerald-400'
-                                : j.status === 'ready'
-                                ? 'bg-emerald-500/15 text-emerald-400'
-                                : j.status === 'rendering'
-                                ? 'bg-amber-500/15 text-amber-400'
-                                : j.status === 'error'
-                                ? 'bg-red-500/15 text-red-400'
-                                : 'bg-indigo-500/15 text-indigo-300'
-                            )}
-                          >
-                            {phaseLabel}
-                          </span>
-                        </div>
-                      </div>
-                      <div className="mt-1 text-[12.5px] font-medium text-[var(--ink)] line-clamp-2 leading-snug">
-                        {j.title || 'Untitled Short'}
-                      </div>
-                      <div className="mt-1.5 flex items-center justify-between text-[10px] text-[var(--ink-muted)]">
-                        <span className="truncate">{LAYOUT_OPTIONS.find((l) => l.id === j.layout)?.name || j.layout}</span>
-                        <span className="flex items-center gap-1 font-mono-ui shrink-0">
-                          <span className={j.posted_yt ? 'text-emerald-400 font-semibold' : 'opacity-40'}>YT</span>
-                          <span className={j.posted_ig ? 'text-emerald-400 font-semibold' : 'opacity-40'}>IG</span>
-                          <span className={j.posted_tt ? 'text-emerald-400 font-semibold' : 'opacity-40'}>TT</span>
-                        </span>
-                      </div>
-                    </div>
-                  )
-                })
-              )}
-            </div>
-          </aside>
-
+        <div className="grid flex-1 min-h-0 grid-cols-1 min-[1100px]:grid-cols-[316px_minmax(0,1fr)] overflow-hidden">
           {/* CENTER STAGE: 9:16 Vertical Preview + Render Controls */}
           <section className={cn("flex min-h-0 flex-col items-center justify-between border-r border-[var(--border)] bg-[var(--bg)] p-4 overflow-y-auto", compactPane !== 'Preview' && 'max-[1100px]:hidden')}>
             {!selectedJob ? (
@@ -2735,11 +2574,11 @@ export function ShortsStudioView({
                 {/* Preview Mode Pills — all clickable (Layout Sim lets you compare layouts & position captions before rendering!) */}
                 <div className="flex w-full flex-wrap items-center justify-center gap-1 text-[11px] mb-2">
                   {[
-                    { id: 'video', label: selectedJob.output_mp4_path && selectedJob.status === 'ready' ? '9:16 Ready' : 'Live Video' },
-                    ...(selectedJob.spec?.source_video ? [{ id: 'layout_sim', label: 'Layout Sim' }] : []),
-                    { id: 'cover916', label: 'Cover 9:16' },
-                    { id: 'cover45', label: 'IG 4:5' },
-                    { id: 'coverGuide', label: 'Safe Zone' },
+                    { id: 'video', label: selectedJob.output_mp4_path && selectedJob.status === 'ready' ? 'Finished video' : 'Recording' },
+                    ...(selectedJob.spec?.source_video ? [{ id: 'layout_sim', label: 'Try layouts' }] : []),
+                    { id: 'cover916', label: 'Cover' },
+                    { id: 'cover45', label: 'Instagram cover' },
+                    { id: 'coverGuide', label: 'Cover guides' },
                   ].map((m) => (
                     <button
                       key={m.id}
@@ -2762,10 +2601,10 @@ export function ShortsStudioView({
                 {(previewMode === 'layout_sim' || (previewMode === 'video' && !(selectedJob.output_mp4_path && selectedJob.status === 'ready'))) && (
                   <div className="mb-2 flex w-full flex-wrap items-center justify-center gap-1">
                     {[
-                      { id: 'floating_card', label: 'Floating Card' },
-                      { id: 'presenter_cutout', label: 'Virtual Green' },
-                      { id: 'split_media_top', label: 'Split Top' },
-                      { id: 'full_bleed_cutaway', label: 'Cutaway' },
+                      { id: 'floating_card', label: 'With a card' },
+                      { id: 'presenter_cutout', label: 'In front of graphics' },
+                      { id: 'split_media_top', label: 'Split' },
+                      { id: 'full_bleed_cutaway', label: 'Cutaways' },
                     ].map((opt) => (
                       <button
                         key={opt.id}
@@ -3040,7 +2879,7 @@ export function ShortsStudioView({
 
                 {dirtyMap[selectedJob.id] && selectedJob.status === 'ready' && (
                   <div className="mt-2 w-full rounded-[6px] border border-amber-500/35 bg-amber-500/10 px-2.5 py-1 text-center text-[10.5px] text-amber-300">
-                    Settings edited — click Re-Render below to update MP4
+                    You changed this Short. Make it again to see it.
                   </div>
                 )}
 
@@ -3078,7 +2917,7 @@ export function ShortsStudioView({
                     ) : (
                       <Video className="h-3.5 w-3.5" />
                     )}
-                    <span>{selectedJob.output_mp4_path ? 'Re-Render 9:16 MP4' : 'Render 9:16 MP4 ($0)'}</span>
+                    <span>{selectedJob.output_mp4_path ? 'Make it again' : 'Make the video'}</span>
                   </button>
 
                   {selectedJob.output_mp4_path && (
@@ -3094,7 +2933,7 @@ export function ShortsStudioView({
                       ) : (
                         <Download className="h-3.5 w-3.5" />
                       )}
-                      <span>{downloadingMp4 ? 'Saving MP4 to Downloads…' : 'Download MP4 (for Resolve)'}</span>
+                      <span>{downloadingMp4 ? 'Saving a copy…' : 'Save a copy to Downloads'}</span>
                     </button>
                   )}
 
@@ -3107,7 +2946,7 @@ export function ShortsStudioView({
                       className="flex items-center justify-center gap-1 rounded-[7px] border border-amber-400/50 bg-amber-500/12 px-2 py-1.5 text-[11.5px] font-medium text-amber-200 hover:bg-amber-500/20 disabled:opacity-45 cursor-pointer"
                     >
                       {exportingXml ? <Loader2 className="h-3 w-3 animate-spin" /> : <Layers className="h-3 w-3" />}
-                      <span className="truncate">{exportingXml ? (exportXmlStatus || 'Exporting…') : 'Resolve (All Layers)'}</span>
+                      <span className="truncate">{exportingXml ? (exportXmlStatus || 'Exporting…') : 'Export for Resolve'}</span>
                     </button>
                     <button
                       type="button"
@@ -3115,7 +2954,7 @@ export function ShortsStudioView({
                       className="flex items-center justify-center gap-1 rounded-[7px] border border-[var(--border-strong)] bg-[var(--surface)] px-2 py-1.5 text-[11.5px] text-[var(--ink-secondary)] hover:text-[var(--ink)] cursor-pointer"
                     >
                       <FolderOpen className="h-3 w-3" />
-                      <span>Open Folder</span>
+                      <span>Show the file</span>
                     </button>
                   </div>
 
@@ -3144,8 +2983,8 @@ export function ShortsStudioView({
                             )}
                             <span className="font-semibold truncate text-[var(--ink)]">
                               {vqa
-                                ? (vStatus === 'pass' ? `Visual QA ${vqa.score}/100` : `Visual QA ${vqa.score}/100 · ${vIssues.length} issue${vIssues.length === 1 ? '' : 's'}`)
-                                : '9-Frame Visual QA'}
+                                ? (vStatus === 'pass' ? 'Checked' : `${vIssues.length} thing${vIssues.length === 1 ? '' : 's'} to look at`)
+                                : 'Not checked yet'}
                             </span>
                           </div>
                           <div className="flex items-center gap-1 shrink-0">
@@ -3155,7 +2994,7 @@ export function ShortsStudioView({
                                 onClick={() => setShowVisualQaModal(true)}
                                 className="rounded px-1.5 py-0.5 text-[10.5px] border border-[var(--border-strong)] bg-[var(--surface)] text-[var(--ink)] hover:bg-[var(--surface-hover)] cursor-pointer"
                               >
-                                Inspect 9 Frames
+                                See the frames
                               </button>
                             )}
                             <button
@@ -3164,7 +3003,7 @@ export function ShortsStudioView({
                               onClick={runVisualQaCheck}
                               className="rounded px-1.5 py-0.5 text-[10.5px] border border-[var(--border-strong)] bg-[var(--surface)] text-[var(--ink-secondary)] hover:text-[var(--ink)] disabled:opacity-45 cursor-pointer"
                             >
-                              {runningVisualQa ? 'Checking…' : (vqa ? 'Re-Check' : 'Run QA')}
+                              {runningVisualQa ? 'Checking…' : (vqa ? 'Check again' : 'Check it')}
                             </button>
                           </div>
                         </div>
@@ -3175,85 +3014,6 @@ export function ShortsStudioView({
                     )
                   })()}
 
-                  {/* Posted Cross-Platform Checklist + Lifecycle Triage Bar */}
-                  <div className="rounded-[8px] border border-[var(--border)] bg-[var(--surface)] p-2.5 space-y-2 text-[11px]">
-                    <div className="flex items-center justify-between">
-                      <span className="text-[var(--ink-muted)] font-medium">Posted:</span>
-                      <div className="flex items-center gap-2.5">
-                        {[
-                          { key: 'posted_yt', label: 'YT' },
-                          { key: 'posted_ig', label: 'IG' },
-                          { key: 'posted_tt', label: 'TT' },
-                        ].map((pl) => (
-                          <label key={pl.key} className="flex items-center gap-1 cursor-pointer select-none">
-                            <input
-                              type="checkbox"
-                              checked={!!selectedJob[pl.key]}
-                              onChange={(e) => {
-                                const nextVal = e.target.checked ? 1 : 0
-                                const nextFlags = {
-                                  posted_yt: pl.key === 'posted_yt' ? !!nextVal : !!selectedJob.posted_yt,
-                                  posted_ig: pl.key === 'posted_ig' ? !!nextVal : !!selectedJob.posted_ig,
-                                  posted_tt: pl.key === 'posted_tt' ? !!nextVal : !!selectedJob.posted_tt,
-                                }
-                                if (nextFlags.posted_yt && nextFlags.posted_ig && nextFlags.posted_tt && (selectedJob.lifecycle_stage || 'active') === 'active') {
-                                  setJobLifecycle(selectedJob, 'posted', { [pl.key]: nextVal })
-                                } else {
-                                  patchSelected({ [pl.key]: nextVal }, true)
-                                }
-                              }}
-                              className="accent-emerald-500 cursor-pointer"
-                            />
-                            <span className={selectedJob[pl.key] ? 'text-emerald-400 font-semibold' : 'text-[var(--ink-secondary)]'}>
-                              {pl.label}
-                            </span>
-                          </label>
-                        ))}
-                      </div>
-                    </div>
-
-                    {/* Simple 2-Button Triage: ✓ Done or ✕ Delete */}
-                    <div className="flex items-center gap-1.5 pt-1.5 border-t border-[var(--border)]">
-                      {toShortBucket(selectedJob.lifecycle_stage) === 'active' ? (
-                        <>
-                          <button
-                            type="button"
-                            onClick={() => setJobLifecycle(selectedJob, 'posted')}
-                            className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-[6px] border border-emerald-500/35 bg-emerald-500/10 px-2.5 py-1.5 text-[11px] font-medium text-emerald-300 hover:bg-emerald-500/20 cursor-pointer"
-                            title="Mark Done and clear from Active queue"
-                          >
-                            <Check className="h-3.5 w-3.5" /> Done
-                          </button>
-                          <button
-                            type="button"
-                            onClick={deleteSelected}
-                            className="inline-flex items-center justify-center gap-1 rounded-[6px] border border-red-500/30 bg-red-500/10 px-2.5 py-1.5 text-[11px] font-medium text-red-300 hover:bg-red-500/20 cursor-pointer"
-                            title="Delete Short"
-                          >
-                            <X className="h-3.5 w-3.5" /> Delete
-                          </button>
-                        </>
-                      ) : (
-                        <>
-                          <button
-                            type="button"
-                            onClick={() => setJobLifecycle(selectedJob, 'active')}
-                            className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-[6px] border border-emerald-500/35 bg-emerald-500/10 px-2.5 py-1.5 text-[11px] font-medium text-emerald-300 hover:bg-emerald-500/20 cursor-pointer"
-                          >
-                            <RotateCcw className="h-3 w-3" /> Restore to Active
-                          </button>
-                          <button
-                            type="button"
-                            onClick={deleteSelected}
-                            className="inline-flex items-center justify-center gap-1 rounded-[6px] border border-red-500/30 bg-red-500/10 px-2.5 py-1.5 text-[11px] font-medium text-red-300 hover:bg-red-500/20 cursor-pointer"
-                            title="Delete Short"
-                          >
-                            <X className="h-3.5 w-3.5" /> Delete
-                          </button>
-                        </>
-                      )}
-                    </div>
-                  </div>
                 </div>
               </>
             )}
@@ -3283,9 +3043,9 @@ export function ShortsStudioView({
                 <div className="flex items-center justify-between border-b border-[var(--border)] bg-[var(--surface)] px-5 py-2">
                   <div className="flex items-center gap-1.5 flex-wrap">
                     {[
-                      { id: 'design', label: 'Design, Beats & Video Inserts', icon: Layers },
-                      { id: 'packaging', label: '3-Platform Pack (YT · IG · TT)', icon: Sparkles },
-                      { id: 'cover', label: '9:16 Cover Studio (IG 4:5)', icon: ImageIcon },
+                      { id: 'design', label: 'Cuts, layout, graphics and sound', icon: Layers },
+                      { id: 'packaging', label: 'YouTube, Instagram and TikTok text', icon: Sparkles },
+                      { id: 'cover', label: 'Cover picture', icon: ImageIcon },
                     ].map((t) => {
                       const Icon = t.icon
                       return (
@@ -3302,19 +3062,11 @@ export function ShortsStudioView({
                           )}
                         >
                           <Icon className="h-3.5 w-3.5" />
-                          <span>{({design: 'Design', packaging: '3-Platform Pack', cover: 'Cover'})[t.id]}</span>
+                          <span>{({design: 'Edit', packaging: 'Titles and captions', cover: 'Cover'})[t.id]}</span>
                         </button>
                       )
                     })}
                   </div>
-                  <button
-                    type="button"
-                    onClick={deleteSelected}
-                    title="Delete this Short job"
-                    className="flex h-7 w-7 items-center justify-center rounded-[6px] text-[var(--ink-muted)] hover:bg-red-500/10 hover:text-red-400 cursor-pointer"
-                  >
-                    <Trash2 className="h-3.5 w-3.5" />
-                  </button>
                 </div>
 
                 {/* Tab Content */}
@@ -3329,7 +3081,7 @@ export function ShortsStudioView({
                             <div className="flex items-center gap-2">
                               <h3 className="text-[13px] font-semibold flex items-center gap-1.5">
                                 <Wand2 className="h-3.5 w-3.5 text-amber-400" />
-                                <span>AI Shorts Producer &amp; Visual Director</span>
+                                <span>AI edit</span>
                               </h3>
                               {selectedJob.spec?.producer_brief?.overall_score != null && (
                                 <span
@@ -3340,17 +3092,17 @@ export function ShortsStudioView({
                                       : 'bg-amber-500/15 text-amber-400'
                                   )}
                                 >
-                                  YT/IG Score {selectedJob.spec.producer_brief.overall_score}/100
+                                  AI score {selectedJob.spec.producer_brief.overall_score}/100
                                 </span>
                               )}
                               {selectedJob.spec?.producer_brief?.outtakes_guarded && (
                                 <span className="rounded-full bg-emerald-500/10 px-2 py-0.5 text-[10px] text-emerald-400">
-                                  ✓ Outtakes Stripped
+                                  Outtakes removed
                                 </span>
                               )}
                             </div>
                             <p className="text-[11px] text-[var(--ink-muted)] mt-0.5">
-                              Tightens fillers/pauses, picks optimal layout &amp; anchors graphics to your spoken words.
+                              Trims pauses and filler words, picks a layout and times graphics to what you say.
                             </p>
                           </div>
                           <div className="flex items-center gap-2 shrink-0">
@@ -3378,7 +3130,7 @@ export function ShortsStudioView({
                               )}
                               <span>
                                 {busyMap[`dir:${selectedJob.id}`] ||
-                                  `${selectedJob.spec?.producer_brief ? 'Re-Direct' : 'Run AI Producer'} ${directorV2 ? '(few minutes)' : '($0)'}`}
+                                  `${selectedJob.spec?.producer_brief ? 'Edit it again' : 'Edit it'}${directorV2 ? ' (few minutes)' : ''}`}
                               </span>
                             </button>
                           </div>
@@ -3387,7 +3139,7 @@ export function ShortsStudioView({
                           <div role="alert" className="flex flex-wrap items-center justify-between gap-2 rounded-[8px] border border-rose-500/45 p-2.5 text-[12px]">
                             <span className="min-w-0">{directorError.text}</span>
                             <span className="flex gap-1.5">
-                              {[['Try again', undefined], ['Use quick director (v1)', 'v1']].map(([label, director]) => (
+                              {[['Try again', undefined], ['Use the quick editor', 'v1']].map(([label, director]) => (
                                 <button
                                   key={label}
                                   type="button"
@@ -3406,7 +3158,7 @@ export function ShortsStudioView({
                             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[11.5px]">
                               <div className="rounded-[7px] bg-[var(--surface-subtle)] p-2.5">
                                 <div className="text-[10px] font-semibold uppercase tracking-wide text-[var(--ink-muted)]">
-                                  Single Core Thesis
+                                  The point
                                 </div>
                                 <div className="mt-0.5 text-[var(--ink)]">
                                   {selectedJob.spec.producer_brief.core_thesis}
@@ -3415,7 +3167,7 @@ export function ShortsStudioView({
                               <div className="rounded-[7px] bg-[var(--surface-subtle)] p-2.5">
                                 <div className="flex items-center justify-between gap-1">
                                   <span className="text-[10px] font-semibold uppercase tracking-wide text-[var(--ink-muted)]">
-                                    Recommended Format
+                                    Suggested layout
                                   </span>
                                   <span className="text-[10.5px] font-semibold text-amber-400">
                                     {LAYOUT_OPTIONS.find((l) => l.id === selectedJob.spec.producer_brief.recommended_layout)?.name ||
@@ -3436,7 +3188,7 @@ export function ShortsStudioView({
                                     }
                                     className="mt-1.5 rounded bg-amber-500/15 px-2 py-0.5 text-[10.5px] font-medium text-amber-400 hover:bg-amber-500/25 cursor-pointer"
                                   >
-                                    Apply Recommended Format
+                                    Use this layout
                                   </button>
                                 )}
                               </div>
@@ -3476,7 +3228,7 @@ export function ShortsStudioView({
                       <div className="surface-card rounded-[11px] p-4 space-y-3">
                         <div className="grid grid-cols-[1fr_110px] gap-3">
                           <div>
-                            <label className="block text-[11px] font-medium text-[var(--ink-muted)] mb-1">Short Working Title</label>
+                            <label className="block text-[11px] font-medium text-[var(--ink-muted)] mb-1">Title</label>
                             <input
                               value={selectedJob.title || ''}
                               onChange={(e) => {
@@ -3762,7 +3514,7 @@ export function ShortsStudioView({
                         <div className="flex flex-wrap items-center gap-3 pt-1">
                           {selectedJob.layout === 'presenter_cutout' && (
                             <div className="flex items-center gap-1.5 text-[11.5px]">
-                              <span className="text-[var(--ink-muted)]">Keying:</span>
+                              <span className="text-[var(--ink-muted)]">Background removal:</span>
                               <select
                                 value={selectedJob.matting_mode || 'rvm'}
                                 onChange={(e) =>
@@ -3770,14 +3522,14 @@ export function ShortsStudioView({
                                 }
                                 className="h-7 rounded-[6px] border border-[var(--border-strong)] bg-[var(--surface-subtle)] px-2 text-[11.5px]"
                               >
-                                <option value="rvm">AI Virtual Green Screen (RVM)</option>
-                                <option value="chromakey">Physical Chroma Key</option>
+                                <option value="rvm">AI (no green screen)</option>
+                                <option value="chromakey">Real green screen</option>
                               </select>
                             </div>
                           )}
 
                           <div className="flex items-center gap-1.5 text-[11.5px]">
-                            <span className="text-[var(--ink-muted)]">Grade:</span>
+                            <span className="text-[var(--ink-muted)]">Color:</span>
                             <select
                               value={selectedJob.spec?.color_look || 'look1'}
                               onChange={(e) => updateSpecField({ color_look: e.target.value })}
@@ -3851,7 +3603,7 @@ export function ShortsStudioView({
                             }
                             return (
                               <div className="flex flex-wrap items-center gap-1.5 text-[11.5px] rounded-[7px] border border-[var(--border)] bg-[var(--surface-subtle)] px-2.5 py-1">
-                                <span className="text-[var(--ink-muted)]">Caption Y:</span>
+                                <span className="text-[var(--ink-muted)]">Caption height:</span>
                                 <button
                                   type="button"
                                   onClick={() => setYFromPct(curPct - 3)}
@@ -3910,7 +3662,7 @@ export function ShortsStudioView({
                               onChange={(e) => updateSpecField({ clean_voice: e.target.checked })}
                               className="accent-sky-400 cursor-pointer"
                             />
-                            <span className="text-[var(--ink-secondary)]">DeepFilterNet3 Studio Voice Polish</span>
+                            <span className="text-[var(--ink-secondary)]">Clean up my voice</span>
                           </label>
 
                           <label
@@ -3927,7 +3679,7 @@ export function ShortsStudioView({
                               onChange={(e) => updateSpecField({ show_subscribe_badge: e.target.checked })}
                               className="accent-red-500 cursor-pointer"
                             />
-                            <span className="text-[var(--ink-secondary)]">Cover OBS Name Tag (Subscribe Badge)</span>
+                            <span className="text-[var(--ink-secondary)]">Cover the name tag with a Subscribe badge</span>
                           </label>
 
                           <label
@@ -3940,7 +3692,7 @@ export function ShortsStudioView({
                               onChange={(e) => updateSpecField({ whip_pan: e.target.checked })}
                               className="accent-amber-400 cursor-pointer"
                             />
-                            <span className="text-[var(--ink-secondary)]">Whip-Pan Cuts (160ms)</span>
+                            <span className="text-[var(--ink-secondary)]">Quick swipe between graphics</span>
                           </label>
                         </div>
                       </div>
@@ -4161,8 +3913,8 @@ export function ShortsStudioView({
                       {/* Top Context Banner (Solves Missing Context in 0-3s) */}
                       <div className="surface-card rounded-[11px] p-4 space-y-2.5">
                         <div className="flex items-center justify-between">
-                          <h3 className="text-[12.5px] font-semibold">0–3s Top Context Banner</h3>
-                          <span className="text-[11px] text-[var(--ink-muted)]">Instant topic &amp; stakes framing</span>
+                          <h3 className="text-[12.5px] font-semibold">Opening title</h3>
+                          <span className="text-[11px] text-[var(--ink-muted)]">Shown for the first 3 seconds</span>
                         </div>
                         <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
                           <input
@@ -4203,10 +3955,10 @@ export function ShortsStudioView({
                       {/* Mined Spoken Script, Redline Tightener & Click-to-Seek Clip Segments */}
                       {/* Spoken Script, Inline Caption Editor & Trim/Extend Clip Bounds */}
                       {((selectedJob.spec?.segments || []).length > 0 || (selectedJob.spec?.words || []).length > 0) && (
-                        <div className="surface-card rounded-[11px] p-4 space-y-3">
+                        <div id="short-script" className="surface-card scroll-mt-3 rounded-[11px] p-4 space-y-3">
                           <div className="flex flex-wrap items-center justify-between gap-2">
                             <div className="flex flex-wrap items-center gap-2">
-                              <h3 className="text-[12.5px] font-semibold">Spoken Script, Captions &amp; Clip Bounds</h3>
+                              <h3 className="text-[12.5px] font-semibold">Words, captions and length</h3>
                               {(() => {
                                 const durSec = Number(selectedJob.spec?.duration_est_sec || selectedJob.render_meta?.duration_sec || 0)
                                 const fmtDur = durSec >= 60.0
@@ -4258,7 +4010,7 @@ export function ShortsStudioView({
                                 )}
                               >
                                 {loadingScriptEditor ? <Loader2 className="h-3 w-3 animate-spin" /> : <Scissors className="h-3 w-3" />}
-                                <span>{editingScriptCuts ? 'Close Script Cut Editor' : 'Edit Script Cuts'}</span>
+                                <span>{editingScriptCuts ? 'Close word cuts' : 'Cut or bring back words'}</span>
                               </button>
                               {(selectedJob.spec?.words || []).length > 0 && (
                                 <button
@@ -4271,7 +4023,7 @@ export function ShortsStudioView({
                                       : 'border-sky-500/35 bg-sky-500/10 text-sky-300 hover:bg-sky-500/20'
                                   )}
                                 >
-                                  {editingCaptions ? 'Close Caption Editor' : 'Edit Captions (~12s re-burn)'}
+                                  {editingCaptions ? 'Close captions' : 'Correct captions'}
                                 </button>
                               )}
                               <button
@@ -4282,7 +4034,7 @@ export function ShortsStudioView({
                                 className="inline-flex items-center gap-1 rounded-[5px] border border-emerald-500/35 bg-emerald-500/10 px-2 py-0.5 text-[10.5px] font-medium text-emerald-300 hover:bg-emerald-500/20 disabled:opacity-60 cursor-pointer"
                               >
                                 {fixingGlossary && <Loader2 className="h-3 w-3 animate-spin" />}
-                                <span>{fixingGlossary ? 'Fixing Terms…' : 'Fix Finance Terms'}</span>
+                                <span>{fixingGlossary ? 'Fixing…' : 'Fix finance words'}</span>
                               </button>
                               <button
                                 type="button"
@@ -4290,7 +4042,7 @@ export function ShortsStudioView({
                                 title="Edit your Channel Finance Whisper Glossary (used automatically on all future Shorts & Long-Form transcripts)"
                                 className="rounded-[5px] border border-[var(--border-strong)] bg-[var(--surface-subtle)] px-2 py-0.5 text-[10.5px] font-medium text-[var(--ink-secondary)] hover:text-[var(--ink)] cursor-pointer"
                               >
-                                Glossary
+                                Word list
                               </button>
                               {(selectedJob.spec?.redline?.tokens || []).length > 0 && (
                                 <button
@@ -4303,7 +4055,7 @@ export function ShortsStudioView({
                                       : 'border-[var(--border-strong)] bg-[var(--surface-subtle)] text-[var(--ink-secondary)] hover:text-[var(--ink)]'
                                   )}
                                 >
-                                  {showRedlineDiff ? 'Show Live Captions' : 'Show Redline Diff'}
+                                  {showRedlineDiff ? 'Show captions' : 'Show what was cut'}
                                 </button>
                               )}
                               {selectedJob.spec?.original_segments && (
@@ -4312,7 +4064,7 @@ export function ShortsStudioView({
                                   onClick={() => toggleTightenMode(!selectedJob.spec?.tightened_mode)}
                                   className="rounded-[5px] border border-amber-500/35 bg-amber-500/10 px-2 py-0.5 text-[10.5px] font-medium text-amber-400 hover:bg-amber-500/20 cursor-pointer"
                                 >
-                                  {selectedJob.spec?.tightened_mode ? 'Switch to Uncut' : 'Apply Tightened Cut'}
+                                  {selectedJob.spec?.tightened_mode ? 'Put the pauses back' : 'Trim the pauses'}
                                 </button>
                               )}
                               {(selectedJob.spec?.segments || []).slice(0, 4).map((seg, i) => (
@@ -4448,7 +4200,7 @@ export function ShortsStudioView({
                                   className="ml-1 flex items-center gap-1 rounded border border-emerald-500/40 bg-emerald-500/12 px-2 py-0.5 text-[10.5px] font-medium text-emerald-300 hover:bg-emerald-500/20 disabled:opacity-45 cursor-pointer"
                                 >
                                   {adjustingBounds ? <Loader2 className="h-3 w-3 animate-spin" /> : <Sparkles className="h-3 w-3" />}
-                                  <span>Finish Last Sentence</span>
+                                  <span>Finish the last sentence</span>
                                 </button>
                               </div>
                             </div>
@@ -4832,16 +4584,16 @@ export function ShortsStudioView({
                       />
 
                       {/* Timed Visual Beats & External Video/Image Inserts */}
-                      <div className="surface-card rounded-[11px] p-4 space-y-3">
+                      <div id="short-graphics" className="scroll-mt-3 surface-card rounded-[11px] p-4 space-y-3">
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           <div>
-                            <h3 className="text-[12.5px] font-semibold">Visual Beats, Custom Graphics &amp; Inserts</h3>
+                            <h3 className="text-[12.5px] font-semibold">Graphics, pictures and video</h3>
                             <p className="text-[11px] text-[var(--ink-muted)]">
                               Drag any card by its grip between two cards to snap its start &amp; end timestamps cleanly in place.
                             </p>
                             {factCheck.held > 0 && (
                               <p className="mt-1 text-[11.5px] font-medium text-amber-300">
-                                {factCheck.held === 1 ? '1 graphic is' : `${factCheck.held} graphics are`} left out until you confirm the number or quote. The video shows you there instead.
+                                {heldText(selectedJob, factCheck.held, dirtyMap[selectedJob.id])}
                               </p>
                             )}
                           </div>
@@ -4869,7 +4621,7 @@ export function ShortsStudioView({
                                   className="flex items-center gap-1 rounded-[6px] border border-[var(--border-strong)] bg-[var(--surface-subtle)] px-2 py-1 text-[11px] text-[var(--ink-secondary)] hover:text-[var(--ink)] cursor-pointer"
                                 >
                                   <Sparkles className="h-3 w-3" />
-                                  <span>Snap All</span>
+                                  <span>Close gaps</span>
                                 </button>
                               </>
                             )}
@@ -5303,10 +5055,10 @@ export function ShortsStudioView({
                             <div>
                               <h3 className="text-[12.5px] font-semibold flex items-center gap-1.5 text-emerald-300">
                                 <Sparkles className="h-3.5 w-3.5" />
-                                <span>Suggested Visual Aid Slots ({selectedJob.spec.suggested_slots.length})</span>
+                                <span>Places for a picture ({selectedJob.spec.suggested_slots.length})</span>
                               </h3>
                               <p className="text-[11px] text-[var(--ink-muted)]">
-                                High-impact moments flagged by the AI Director — drop a custom chart/DaVinci graphic or turn any slot into a 9:16 motion graphic in 1 click.
+                                Moments the AI thinks need a visual. Drop in your own, or turn one into a graphic.
                               </p>
                             </div>
                           </div>
@@ -5374,10 +5126,10 @@ export function ShortsStudioView({
                       <div className="surface-card rounded-[11px] p-3.5 space-y-1.5">
                         <div className="flex items-center justify-between gap-2">
                           <span className="text-[11.5px] font-semibold text-[var(--ink-secondary)]">
-                            Research / Exact Script Notes (for AI Re-Direct)
+                            Exact numbers and notes for the AI
                           </span>
                           <span className="text-[10px] text-[var(--ink-muted)]">
-                            Auto-saved · used on Re-Direct for exact unrounded figures
+                            Saved as you type. Used the next time the AI edits it.
                           </span>
                         </div>
                         <textarea
@@ -5394,10 +5146,10 @@ export function ShortsStudioView({
                         <div className="flex items-center justify-between">
                           <h3 className="text-[12.5px] font-semibold flex items-center gap-1.5">
                             <Mic className="h-3.5 w-3.5 text-amber-400" />
-                            <span>Optional 2s AI Voice Hook (Chatterbox Local)</span>
+                            <span>Spoken opener in your AI voice</span>
                           </h3>
                           <span className="text-[11px] text-[var(--ink-muted)]">
-                            {selectedJob.spec?.voice_hook?.wav_path ? '✓ WAV Ready' : 'Use if clip lacks a spoken intro'}
+                            {selectedJob.spec?.voice_hook?.wav_path ? 'Ready' : 'For a Short that starts too suddenly'}
                           </span>
                         </div>
                         <div className="flex gap-2">
@@ -5414,7 +5166,7 @@ export function ShortsStudioView({
                             className="flex items-center gap-1.5 rounded-[7px] border border-[var(--border-strong)] bg-[var(--surface)] px-3 text-[12px] font-medium hover:bg-[var(--surface-hover)] disabled:opacity-45 cursor-pointer"
                           >
                             {busyMap.voiceHook ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Mic className="h-3.5 w-3.5" />}
-                            <span>Synthesize</span>
+                            <span>Make it</span>
                           </button>
                         </div>
                       </div>
@@ -5427,7 +5179,7 @@ export function ShortsStudioView({
                       <div className="surface-card rounded-[11px] p-4 flex flex-wrap items-center justify-between gap-3">
                         <div className="flex-1 min-w-[200px]">
                           <label className="block text-[11px] font-medium text-[var(--ink-muted)] mb-1">
-                            Optional Linked Full Deep-Dive YouTube URL
+                            Link to the full video (optional)
                           </label>
                           <input
                             value={longFormUrl}
@@ -5443,7 +5195,7 @@ export function ShortsStudioView({
                           className="mt-4 flex items-center gap-1.5 rounded-[8px] bg-[var(--cta-bg)] px-4 py-2 text-[12.5px] font-medium text-[var(--cta-ink)] hover:bg-[var(--cta-hover)] disabled:opacity-45 cursor-pointer"
                         >
                           {busyMap.packaging ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Sparkles className="h-3.5 w-3.5" />}
-                          <span>{selectedJob.packaging?.youtube_shorts ? 'Regenerate 3-Platform Pack' : 'Generate 3-Platform Pack'}</span>
+                          <span>{selectedJob.packaging?.youtube_shorts ? 'Write them again' : 'Write them with AI'}</span>
                         </button>
                       </div>
 
@@ -5596,7 +5348,7 @@ export function ShortsStudioView({
                               {selectedJob.packaging.instagram_reels?.caption}
                             </pre>
                             <div className="text-[11px] text-[var(--ink-muted)]">
-                              IG 4:5 Cover Hook:{' '}
+                              Instagram cover text:{' '}
                               <strong className="text-[var(--ink)]">{selectedJob.packaging.instagram_reels?.cover_headline}</strong>
                             </div>
                           </div>

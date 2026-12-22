@@ -111,12 +111,14 @@ class ShortIdeas(unittest.TestCase):
         self.mine()
         self.assertTrue(self.prompts and all("TEVIS'S OWN ANSWERS" not in p for p in self.prompts))
         self.idea("Published one", stage="posted")
+        self.idea("Approved one", stage="scheduled")
         self.say(self.idea("Bad one", start=5000), answer="no", reason="no_take")
         self.mine((400,))
         self.assertEqual(len(self.prompts), 2)
         for prompt in self.prompts:
             yes, no = prompt.split("HE SAID NO TO:")
-            self.assertIn("Published one", yes)
+            self.assertRegex(yes, "Published one.*he published this one")
+            self.assertRegex(yes, "Approved one.*he approved the finished Short")
             self.assertIn("Bad one", no)
 
     def test_many_answers_stay_short(self):
