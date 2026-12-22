@@ -86,6 +86,23 @@ class Shorts(unittest.TestCase):
         # In real cutout Shorts the top of his head is about 1222 to 1355 px down.
         self.assertLess(sv._default_caption_y_for_layout("presenter_cutout") + 60, 1222)
 
+    def test_permission_error_on_one_exhibit_marks_error_without_aborting_batch(self):
+        import tempfile
+        from pathlib import Path
+
+        with tempfile.TemporaryDirectory() as td:
+            cues = [
+                {"id": "c_perm", "template": "media_showcase", "enabled": True, "duration_sec": 5.0,
+                 "props": {"imagePath": "/protected/exhibit.png"}},
+            ]
+            with mock.patch.object(mot, "find_motion_engine_dir", return_value=Path(td)), \
+                 mock.patch.object(mot, "_build_remotion_runtime", return_value=(["npx", "remotion"], {})), \
+                 mock.patch.object(mot.subprocess, "run", return_value=mock.Mock(returncode=1, stdout="", stderr="")), \
+                 mock.patch.object(mot, "_stage_cue_media", side_effect=PermissionError("Operation not permitted")):
+                out = mot.render_motion_cues_batch(cues, Path(td) / "out")
+            self.assertEqual(out[0]["status"], "error")
+            self.assertIn("Operation not permitted", out[0]["error"])
+
 
 @unittest.skipUnless(shutil.which("node"), "node not installed")
 class ChartScale(unittest.TestCase):

@@ -172,10 +172,15 @@ Also fixed: the "Big Metric" box in Shorts edited a field the card ignores, and 
 
 **Known gap:** AI Fill in the custom graphic builder can suggest numbers. Saving them there counts as Tevis's own text.
 
+**Checked on real renders (December 22, 2026, isolated output — no live DB edits)**
+- Full `split_media_top` Short render with Clean Look card + held beat: inspected frames confirm full-screen fallback and captions dropping cleanly below the face during full-screen moments.
+- Full `presenter_cutout` Short render with Clean Look card + `camera_between_beats` gap + invalid ticker (`ZZZZINVALID999`) + captions + sound: inspected frames confirm captions at `1120` above the head during cards, and full-screen Tevis with lowered captions during gaps and missing-price beats.
+- Long-form v1 batch render (`783 - bmnr.mp4`) and Resolve `.fcpxml` export with held graphics: confirmed held cues skipped at render and omitted from FCPXML, `-clean` file naming active, and `_is_pip_cutout_visual` returning `False` for `-clean` PiP frames.
+- `ui_dist/` rebuilt cleanly via `cd frontend && npm run build`.
+
 **Not checked yet**
-- A full Short render in the split layout, to see the captions move during full-screen moments.
-- A long-form render and Resolve export with held graphics, from the app itself.
-- `ui_dist/` has not been rebuilt. `deploy.sh` does that.
+- Opening the exported `.fcpxml` directly inside DaVinci Resolve itself.
+- Tevis's sign-off on the newly held graphics from his last 3 full-length videos (`783 - bmnr.mp4`: 8 held, `782 - market bottom.mp4`: 12 held, `781 - rklb.mp4`: 5 held).
 
 ---
 
@@ -325,11 +330,13 @@ The code is in `cc_director_v2.py`. The Shorts half is section 4b of `cc_shorts_
 
 **Graphics that follow his words.** Moments of kind `money` and `target` use `money_flow` and `price_math`. They may cover the whole explanation (45 and 75 seconds at most) instead of the usual limit, once per video each. `cc_speech_sync.py` times each part to the word he says it on. The fact lock always asks Tevis to confirm these two before they render, because verified numbers can still be joined up wrongly.
 
+**Checked on real renders (December 22, 2026, isolated output)**
+- Drew real reviewer stills (`director_v2.draw_stills` + `contact_sheets`) composited onto real `783 - bmnr.mp4` frames and rendered real Clean Look cues through the refactored `_stage_cue_media` + `render_motion_cues_batch` (also fixed `OSError`/`PermissionError` handling in `_stage_cue_media` so one unreadable exhibit marks that cue as `error` without aborting the batch).
+- Full `presenter_cutout` and `split_media_top` Short renders with `camera_between_beats` verified visually frame-by-frame.
+
 **Not checked yet**
 - Whether a real model fills in `money_flow` and `price_math` correctly. The tests and the sample renders used answers written by hand.
-- Any run with a real model. This includes whether the reviewer catches the planted faults in 2.7.
-- Drawing real stills for the reviewer, and a render through the refactored `_stage_cue_media`.
-- A Short render with `camera_between_beats`.
+- Any run with a real model (needs paid API call + verification of live Gemini/Claude model IDs in `DEFAULT_MODELS`). This includes whether the reviewer catches the planted faults in 2.7.
 - Text size. Some of the eight designs still use text smaller than 36 px. Changing them waits for Tevis to approve stills.
 
 ---

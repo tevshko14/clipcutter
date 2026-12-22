@@ -3487,7 +3487,7 @@ def render_motion_cues_batch(
 
             try:
                 render_props, staged_file = _stage_cue_media(cue, bundle_dir or engine_dir, h)
-            except FileNotFoundError as e:
+            except (FileNotFoundError, OSError) as e:
                 with state_lock:
                     cue["status"] = "error"
                     cue["error"] = str(e)

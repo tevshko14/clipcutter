@@ -11302,7 +11302,7 @@ function pvExhibitMoves(c, busy) {
   const text = c.hold_still ? 'Shows the whole page.' : `Moves to ${focus.map(t => `&ldquo;${esc(t.length > 60 ? t.slice(0, 60).trim() + '…' : t)}&rdquo;`).join(', then ')} as you say it.`;
   return `<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-size:10.5px;color:var(--text-dim);">
     <span style="min-width:0;">${text}</span>
-    ${busy ? '' : `<button type="button" class="btn-ghost btn-sm" onclick="pvMotionUpdateCue('${esc(c.id)}', {hold_still:${!c.hold_still}})" style="flex:0 0 auto;width:auto;font-size:10px;padding:1px 8px;">${c.hold_still ? 'Follow my words' : 'Keep it still'}</button>`}
+    ${busy ? '' : `<button type="button" class="btn-ghost btn-sm" onclick="pvMotionUpdateCue('${escJs(c.id)}', {hold_still:${!c.hold_still}})" style="flex:0 0 auto;width:auto;font-size:10px;padding:1px 8px;">${c.hold_still ? 'Follow my words' : 'Keep it still'}</button>`}
   </div>`;
 }
 
@@ -11317,10 +11317,10 @@ function pvFactNote(c) {
           ${x.kind === 'review'
             ? `<span style="flex:1;min-width:0;"><strong>${esc(x.reason)}</strong><br><span style="color:var(--text-dim);white-space:pre-line;">${esc(x.shown)}</span></span>`
             : `<span style="min-width:0;color:var(--text-dim);">${x.kind === 'chart' ? '' : `<strong style="color:var(--text);">&ldquo;${esc(x.shown)}&rdquo;</strong> `}${esc(x.reason)}</span>`}
-          ${x.kind === 'chart' ? '' : `<button type="button" class="btn-ghost btn-sm" onclick="pvMotionApprove('${esc(c.id)}', '${x.key}', '${x.kind}')" style="${btn}">Correct</button>`}
+          ${x.kind === 'chart' ? '' : `<button type="button" class="btn-ghost btn-sm" onclick="pvMotionApprove('${escJs(c.id)}', '${escJs(x.key)}', '${escJs(x.kind)}')" style="${btn}">Correct</button>`}
         </div>
         ${pvFactSourceKey === c.id + x.key ? `
-          <form onsubmit="event.preventDefault();pvMotionApprove('${esc(c.id)}', '${x.key}', '${x.kind}', this)" style="display:flex;flex-direction:column;gap:6px;">
+          <form onsubmit="event.preventDefault();pvMotionApprove('${escJs(c.id)}', '${escJs(x.key)}', '${escJs(x.kind)}', this)" style="display:flex;flex-direction:column;gap:6px;">
             <div style="color:var(--text-dim);">This is someone else&rsquo;s quote. Paste the passage it comes from.</div>
             <textarea name="passage" required rows="3" aria-label="Passage" style="${field}"></textarea>
             <div style="display:flex;gap:6px;">
@@ -11331,8 +11331,8 @@ function pvFactNote(c) {
       ${c.fact.said ? `<div style="color:var(--text-dim);">You said here: &ldquo;${esc(c.fact.said)}&rdquo;</div>` : ''}
       ${pvFactError[c.id] ? `<div role="alert" style="color:#fca5a5;">${esc(pvFactError[c.id])}</div>` : ''}
       <div style="display:flex;gap:6px;">
-        <button type="button" class="btn-ghost btn-sm" onclick="pvMotionEditInBuilder('${esc(c.id)}')" style="${btn}">Edit</button>
-        <button type="button" class="btn-ghost btn-sm" onclick="pvMotionUpdateCue('${esc(c.id)}', {enabled:false})" title="Leave this graphic out. Tick its box to bring it back." style="${btn}">Remove</button>
+        <button type="button" class="btn-ghost btn-sm" onclick="pvMotionEditInBuilder('${escJs(c.id)}')" style="${btn}">Edit</button>
+        <button type="button" class="btn-ghost btn-sm" onclick="pvMotionUpdateCue('${escJs(c.id)}', {enabled:false})" title="Leave this graphic out. Tick its box to bring it back." style="${btn}">Remove</button>
       </div>
     </div>`;
 }
@@ -11782,7 +11782,7 @@ function pvRenderLeftOut(motion) {
           <div style="display:grid;grid-template-columns:52px 1fr auto;gap:10px;align-items:center;padding:7px 9px;border-radius:8px;background:rgba(255,255,255,0.028);border:1px solid var(--border);font-size:12px;">
             <span style="font-family:var(--mono);font-size:10.5px;color:var(--text-dim);">${rcFmtTime(x.start_sec)}</span>
             <span style="min-width:0;color:var(--text);">${esc(x.claim)}<br><span style="font-size:11px;color:var(--text-dim);">${esc(x.reason)}</span></span>
-            <button class="btn-ghost btn-sm" onclick="pvMotionAddLeftOut('${esc(x.id)}')" ${pvLeftOutAdding || pvMotionGenerating ? 'disabled' : ''} aria-label="Add: ${esc(x.claim)}" style="flex:0 0 auto;padding:3px 10px;font-size:11px;">${pvLeftOutAdding === x.id ? 'Adding…' : 'Add'}</button>
+            <button class="btn-ghost btn-sm" onclick="pvMotionAddLeftOut('${escJs(x.id)}')" ${pvLeftOutAdding || pvMotionGenerating ? 'disabled' : ''} aria-label="Add: ${esc(x.claim)}" style="flex:0 0 auto;padding:3px 10px;font-size:11px;">${pvLeftOutAdding === x.id ? 'Adding…' : 'Add'}</button>
           </div>`).join('')}
       </div>
     </details>`;
