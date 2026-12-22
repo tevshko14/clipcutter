@@ -199,6 +199,8 @@ DEFAULT_CONFIG = {
         "notify_live_unscheduled": True,
         "template": "🔴 New Livestream Scheduled!\n\n{title}\n{when_line}🔗 {url}",
     },
+    # Published videos, Shorts and clips: working files go to the Trash after a week (cc_tidy)
+    "trash_after_publish": True,
     # Automatic Live Show lifecycle synced with YouTube /streams
     "auto_live_show": {
         "enabled": True,

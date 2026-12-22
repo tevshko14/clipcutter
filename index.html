@@ -4670,6 +4670,7 @@
         <div id="settingsStorageBox" style="font-size:11.5px;color:var(--text-dim);background:rgba(0,0,0,0.22);border:1px solid var(--border);border-radius:8px;padding:9px 11px;line-height:1.5;">
           Click <b>Refresh</b> to inspect disk usage &amp; backups.
         </div>
+        <div id="settingsTidyBox" style="margin-top:8px;font-size:12px;color:var(--text-dim);background:rgba(0,0,0,0.22);border:1px solid var(--border);border-radius:8px;padding:10px 11px;line-height:1.5;">Loading…</div>
       </div>
       <div class="modal-actions">
         <button class="btn-ghost btn-sm settings-cancel-btn" onclick="closeSettings()">Cancel</button>
@@ -7642,6 +7643,7 @@ async function settingsRefreshStorage() {
   const box = $('settingsStorageBox');
   if (!box) return;
   box.innerHTML = 'Scanning disk usage &amp; SQLite backups…';
+  settingsTidy();
   try {
     const d = await api('GET', '/api/system/storage');
     if (!d || d.error) { box.textContent = d?.error || 'Could not load storage stats'; return; }
@@ -7656,6 +7658,55 @@ async function settingsRefreshStorage() {
   } catch (e) {
     box.textContent = 'Could not load storage info';
   }
+}
+
+const TIDY_KINDS = { video: 'Video graphics', short: 'Short working files', clip: 'Clip original download' };
+const tidySize = b => b >= 1e9 ? (b / 1e9).toFixed(1) + ' GB' : Math.round(b / 1e6) + ' MB';
+
+// Working files of published work: what can go to the Trash, and the switch for doing it automatically.
+async function settingsTidy(body) {
+  const box = $('settingsTidyBox');
+  if (!box) return;
+  let d;
+  try { d = await api(body ? 'POST' : 'GET', '/api/system/tidy', body); } catch (e) { d = { error: 'Could not check published work' }; }
+  if (d.error) { box.textContent = d.error; return; }
+  if (d.moved_bytes) toast(`${tidySize(d.moved_bytes)} moved to the Trash. Empty the Trash to get the space back.`);
+  const recent = new Date(Date.now() - d.wait_days * 864e5).toISOString().slice(0, 10);
+  box.innerHTML = `
+    <label style="display:flex;gap:8px;align-items:flex-start;color:var(--text);cursor:pointer;">
+      <input type="checkbox" style="width:auto;margin-top:3px;" ${d.on ? 'checked' : ''} onchange="settingsTidy({ on: this.checked })">
+      <span><b>Move working files to the Trash ${d.wait_days} days after I publish</b><br><span style="color:var(--text-dim);">Your recordings, finished videos and uploaded pictures stay. An old Resolve timeline will show its graphics as missing. Taking the video out of Published puts them back, as long as the Trash hasn't been emptied.</span></span>
+    </label>
+    ${d.items.length ? `
+      <details style="margin-top:10px;" id="tidyDetails"><summary style="cursor:pointer;color:var(--text);">Already published: ${d.items.length} item${d.items.length === 1 ? '' : 's'}, ${tidySize(d.items.reduce((n, i) => n + i.bytes, 0))}</summary>
+        <div style="max-height:220px;overflow:auto;margin:8px 0;">${d.items.map((i, n) => `
+          <label style="display:flex;gap:8px;align-items:center;padding:3px 0;cursor:pointer;">
+            <input type="checkbox" class="tidy-item" data-n="${n}" style="width:auto;" ${i.published <= recent ? 'checked' : ''} onchange="tidyCount()">
+            <span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--text);">${esc(i.title)}</span>
+            <span>${TIDY_KINDS[i.kind]}</span><span style="font-family:var(--mono);width:62px;text-align:right;">${tidySize(i.bytes)}</span>
+          </label>`).join('')}</div>
+        <button type="button" class="btn-ghost btn-sm" id="tidyMove" onclick="tidyMovePicked()"></button>
+      </details>` : ''}`;
+  box._items = d.items;
+  tidyCount();
+}
+
+function tidyPicked() {
+  return [...document.querySelectorAll('.tidy-item:checked')].map(el => $('settingsTidyBox')._items[+el.dataset.n]);
+}
+
+function tidyCount() {
+  const btn = $('tidyMove');
+  if (!btn) return;
+  const picked = tidyPicked();
+  btn.disabled = !picked.length;
+  btn.textContent = picked.length ? `Move ${picked.length} to the Trash (${tidySize(picked.reduce((n, i) => n + i.bytes, 0))})` : 'Pick something to move';
+}
+
+function tidyMovePicked() {
+  $('tidyMove').disabled = true;
+  $('tidyMove').textContent = 'Moving…';
+  settingsTidy({ items: tidyPicked().map(i => ({ kind: i.kind, id: i.id })) });
 }
 
 async function settingsBackupDbNow() {

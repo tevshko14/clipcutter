@@ -16,8 +16,8 @@ import tempfile
 from pathlib import Path
 
 PROJECT = Path(__file__).resolve().parent.parent
-LINKED = ("venv", "chatterbox_venv", "models", "whisper_models", "faster_whisper_models", "bin", "motion_engine", "sessions", "luts")
-COPIED = ("clipcutter.db", "clipcutter.db-wal", "thumbnail_studio", "brand_assets", "custom_motion_cache", "motion_audio", "motion_assets", "custom_motion_history.json")
+LINKED = ("venv", "chatterbox_venv", "models", "whisper_models", "faster_whisper_models", "bin", "motion_engine", "luts")
+COPIED = ("sessions", "clipcutter.db", "clipcutter.db-wal", "thumbnail_studio", "brand_assets", "custom_motion_cache", "motion_audio", "motion_assets", "custom_motion_history.json")
 SECRET = re.compile(r"key|token|secret|password|cookie", re.I)
 
 
@@ -32,7 +32,7 @@ def seed(home: Path) -> None:
         if (live / name).exists():
             subprocess.run(["cp", "-cRp", str(live / name), str(app)], check=True)  # APFS clone: instant
     for job in (live / "roughcut").glob("*"):
-        (app / "roughcut" / job.name).symlink_to(job)
+        subprocess.run(["cp", "-cRp", str(job), str(app / "roughcut")], check=True)
     for name in (".nvm", ".local"):
         if (Path.home() / name).exists():
             (home / name).symlink_to(Path.home() / name)

@@ -10,6 +10,12 @@ Write each line for Tevis: what he will notice, in plain words, no file or code 
 KINDS = ("new", "better", "fixed")
 
 RELEASES = [
+    {"version": "6.4.0", "date": "2026-12-22", "title": "Clears up after you publish", "changes": [
+        ("new", "A week after you publish a video, or mark a Short or clip as posted, its working files go to the Trash. Recordings, finished videos and pictures you uploaded stay."),
+        ("new", "Settings lists what's already published and how much space each one uses, so you can pick what goes. Nothing already published moves until you say so."),
+        ("better", "Taking a video out of Published puts its files back, as long as the Trash hasn't been emptied."),
+        ("fixed", "Free Cache on a Rough Cut no longer deletes pictures you uploaded to it."),
+    ]},
     {"version": "6.3.0", "date": "2026-12-22", "title": "Auto-Cut your marked moments", "changes": [
         ("new", "Auto-Cut: after a stream ends, the moments you marked are cut for you once YouTube has finished processing it. Turn it off with the Auto-Cut button on the Live Show page."),
         ("new", "If YouTube isn't ready it tries again later, with longer waits each time. If YouTube blocks downloads it stops and tells you."),

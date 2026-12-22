@@ -189,6 +189,7 @@ import cc_prompter as prompter_eng
 import cc_whatsapp as wa_eng
 import cc_autolive as autolive_eng
 import cc_autocut as autocut_eng
+import cc_tidy as tidy_eng
 import base64
 import zipfile
 
@@ -1495,6 +1496,34 @@ def api_system_storage_clean():
     })
 
 
+def _tidy_busy(kind: str, item_id: str) -> bool:
+    """Something is still using these files."""
+    with _bg_tasks_lock:
+        if any(t.get("status") == "running" for t in _bg_tasks.values()):
+            return True
+    if kind == "video":
+        return bool((_motion_render_state.get(item_id) or {}).get("running"))
+    if kind == "short":
+        with shorts_eng._CACHE_USERS_LOCK:
+            return item_id in shorts_eng._CACHE_USERS
+    return False
+
+
+tidy = tidy_eng.Tidier(trash=lambda p: _trash_file(p), restore=lambda a, b: _restore_from_trash(a, b), busy=_tidy_busy)
+
+
+@app.route("/api/system/tidy", methods=["GET", "POST"])
+def api_system_tidy():
+    """Working files of published work: list them, move the ones he picked to the Trash, or switch this off."""
+    data = (request.get_json(silent=True) or {}) if request.method == "POST" else {}
+    moved = 0
+    if "on" in data:
+        tidy_eng.set_on(bool(data["on"]))
+    if data.get("items"):
+        moved = tidy.move([(str(i.get("kind")), str(i.get("id"))) for i in data["items"] if isinstance(i, dict)])
+    return jsonify({"ok": True, "on": tidy_eng.is_on(), "wait_days": tidy_eng.WAIT_DAYS, "moved_bytes": moved, "items": tidy.ready()})
+
+
 @app.route("/api/system/db-backup", methods=["POST"])
 def api_system_db_backup():
     """Trigger an immediate online SQLite database backup snapshot."""
@@ -2271,13 +2300,15 @@ def api_get_clip(clip_id):
 def api_clip_video(clip_id):
     conn = get_db()
     try:
-        row = conn.execute("SELECT raw_file FROM clips WHERE id = ?", (clip_id,)).fetchone()
+        row = conn.execute("SELECT raw_file, export_file FROM clips WHERE id = ?", (clip_id,)).fetchone()
     finally:
         conn.close()
     if not row or not row["raw_file"]:
         return jsonify({"error": "No video file"}), 404
+    # The raw download goes to the Trash once a clip is posted; the finished copy is the same footage.
+    src = row["raw_file"] if os.path.isfile(row["raw_file"]) else row["export_file"] or row["raw_file"]
     try:
-        return send_file(row["raw_file"], mimetype="video/mp4", conditional=True)
+        return send_file(src, mimetype="video/mp4", conditional=True)
     except OSError:
         return jsonify({"error": "Video file not found"}), 404
 
@@ -11243,6 +11274,9 @@ def main():
 
     # Cut the moments he marked, once YouTube has processed a stream that ended
     autocut.start()
+
+    # Put the working files of published work in the Trash
+    tidy.start()
 
     # Check for file passed via sys.argv (right-click "Open With")
     if len(sys.argv) > 1:

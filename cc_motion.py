@@ -2521,7 +2521,15 @@ def free_job_cache_space(cache_dir: Path, cfr_path: str = "") -> dict:
     # 1. Remove rendered motion graphics folder (motion/)
     mot_dir = root_resolved / "motion"
     if mot_dir.is_dir() and mot_dir.resolve().parent == root_resolved:
-        shutil.rmtree(mot_dir, ignore_errors=True)
+        for item in mot_dir.iterdir():
+            if item.name == "uploads":  # pictures he added himself; there may be no other copy
+                continue
+            if item.is_dir() and not item.is_symlink():
+                shutil.rmtree(item, ignore_errors=True)
+            else:
+                item.unlink(missing_ok=True)
+        if not any(mot_dir.iterdir()):
+            mot_dir.rmdir()
 
     # 2. Remove temporary 16kHz Whisper audio WAV
     wav_f = root_resolved / "audio_16k.wav"
