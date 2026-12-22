@@ -110,8 +110,8 @@ TEMPLATE_REGISTRY: list[dict] = [
         "preview_frame": 75,
         "when_ai_uses": "Whenever Tevis cites multi-quarter or multi-year revenue, EPS, CapEx, margins, or growth progression.",
         "prompt_spec": (
-            '"revenue_bars" (Full-screen animated 3-6 bar financial chart — BEST whenever Tevis cites multi-quarter or multi-year revenue, EPS, CapEx, margins, or growth progression):\n'
-            '   props: {"pill": "FINANCIAL GROWTH", "title": "Quarterly Revenue Ramp", "subtitle": "5 consecutive quarters of expansion", "badgeText": "+94% YoY", "positive": true, "bars": [{"label": "Q1 \'25", "value": 26.0, "display": "$26.0B"}, {"label": "Q2 \'25", "value": 30.0, "display": "$30.0B"}, {"label": "Q3 \'25", "value": 35.1, "display": "$35.1B", "highlight": true}]}'
+            '"revenue_bars" (Full-screen animated 3-6 bar financial chart — BEST whenever Tevis cites multi-quarter or multi-year revenue, EPS, CapEx, margins, or growth progression. `title` is the takeaway as a short sentence, max 9 words, using only facts he said; `subtitle` names what is measured):\n'
+            '   props: {"pill": "FINANCIAL GROWTH", "title": "Revenue has grown three quarters in a row", "subtitle": "Quarterly revenue", "badgeText": "+94% YoY", "positive": true, "bars": [{"label": "Q1 \'25", "value": 26.0, "display": "$26.0B"}, {"label": "Q2 \'25", "value": 30.0, "display": "$30.0B"}, {"label": "Q3 \'25", "value": 35.1, "display": "$35.1B", "highlight": true}]}'
         ),
         "sample_props": {
             "pill": "FINANCIAL GROWTH",
@@ -257,8 +257,8 @@ TEMPLATE_REGISTRY: list[dict] = [
         "preview_frame": 72,
         "when_ai_uses": "Dramatic headline figure — billions in CapEx, filing page counts, percentage jumps, or user milestones.",
         "prompt_spec": (
-            '"stat_hero" (Full-screen 3D fanned report deck + big rolling number — BEST for a dramatic headline number: pages, $ millions/billions, %, years):\n'
-            '   props: {"pill": "Short top pill", "docHeader": "Report / Company", "docTitle": "SHORT TITLE", "docSub": "Date / Context", "prefix": "$", "statNumber": 550, "suffix": "M", "statUnit": "Potential Selling", "sentiment": "gold|bullish|bearish"}'
+            '"stat_hero" (One big number beside Tevis, who stays on camera — BEST for a dramatic headline number: pages, $ millions/billions, %, years. `statUnit` finishes the sentence the number starts, in plain words, e.g. 5% + "of all Ethereum is now owned by BitMine"):\n'
+            '   props: {"pill": "Short top pill", "docHeader": "Report / Company", "docTitle": "SHORT TITLE", "docSub": "Date / Context", "prefix": "$", "statNumber": 550, "suffix": "M", "statUnit": "of stock could be sold", "sentiment": "gold|bullish|bearish"}'
         ),
         "sample_props": {
             "pill": "SEC 10-K DEEP DIVE",
@@ -385,8 +385,8 @@ TEMPLATE_REGISTRY: list[dict] = [
         "preview_frame": 72,
         "when_ai_uses": "Two-column institutional comparison: Then vs. Now, Bull vs. Bear, or Company A vs. Company B.",
         "prompt_spec": (
-            '"metric_compare" (Full-screen 2-column institutional comparison card — BEST for Then vs Now, Bull vs Bear, Company A vs Company B):\n'
-            '   props: {"pill": "COMPARISON", "leftTitle": "Then", "leftValue": "$10B", "leftBullets": ["Point 1", "Point 2"], "rightTitle": "Today", "rightValue": "$45B", "rightBullets": ["Upgrade 1", "Upgrade 2"]}'
+            '"metric_compare" (Full-screen comparison — BEST for Then vs Now, Bull vs Bear, Company A vs Company B. `title` is the takeaway as a short sentence, max 9 words, using only facts he said. Give both values in the same unit, and name the period in both titles when it is before and after):\n'
+            '   props: {"pill": "COMPARISON", "title": "Data center revenue jumped to $45B", "leftTitle": "Then", "leftValue": "$10B", "leftBullets": ["Point 1", "Point 2"], "rightTitle": "Today", "rightValue": "$45B", "rightBullets": ["Upgrade 1", "Upgrade 2"]}'
         ),
         "sample_props": {
             "pill": "THEN VS. TODAY",
@@ -563,6 +563,65 @@ TEMPLATE_REGISTRY: list[dict] = [
                 {"tier": "BEAR CASE", "target": "$32", "upside": "-16%", "assumption": "Power delays & 12x multiple"},
                 {"tier": "BASE CASE", "target": "$74", "upside": "+95% (25% CAGR)", "assumption": "Contracted backlog ramps on plan", "highlight": True},
                 {"tier": "BULL CASE", "target": "$118", "upside": "+210% (45% CAGR)", "assumption": "Full 1GW utilization + peer re-rate"},
+            ],
+        },
+    },
+    {
+        "id": "money_flow",
+        "label": "Follow The Money",
+        "category": "pro",
+        "category_label": "Institutional Pro",
+        "transparent": False,
+        "specialty": True,
+        "director_selectable": True,
+        "default_cap": 1,
+        "default_duration_sec": 14.0,
+        "max_duration_sec": 45.0,
+        "preview_frame": 330,
+        "when_ai_uses": "USE ONLY when Tevis explains one company funding, lending to or paying two or three others (cap: 1).",
+        "prompt_spec": (
+            '"money_flow" (SPECIALTY — USE ONLY WHEN Tevis explains one company funding, lending to, investing in or paying 1-3 others, especially when that money comes back as sales; max 1 per video; start when he names the first company, end when he finishes the point, up to 45s):\n'
+            '   props: {"title": "NVIDIA is helping its customers pay", "turn": "The money comes back as chip sales", "hub": "NVIDIA", "hubNote": "Sells the chips", "parties": [{"name": "Oracle", "sub": "Lender reported as NVIDIA", "gives": "$15.7B loan facility", "note": "Not drawn yet", "planned": true, "returns": true}]}\n'
+            '   "gives" is what that company gets from the hub. "planned" is true for anything proposed, in talks or not paid yet. "returns" is true ONLY if he says that money comes back to the hub. "turn" is the closing line in his words; leave it out if he never makes that point.'
+        ),
+        "sample_props": {
+            "title": "NVIDIA is helping its customers pay",
+            "turn": "The money comes back as chip sales",
+            "hub": "NVIDIA",
+            "hubNote": "Sells the chips",
+            "parties": [
+                {"name": "Amazon", "sub": "", "gives": "Up to 364 days to pay", "note": "Reported", "planned": False, "returns": True},
+                {"name": "Oracle", "sub": "Lender reported as NVIDIA", "gives": "$15.7B loan facility", "note": "Not drawn yet", "planned": True, "returns": True},
+                {"name": "Anthropic", "sub": "From outside lenders", "gives": "Helping raise $17B", "note": "In talks", "planned": True, "returns": True},
+            ],
+        },
+    },
+    {
+        "id": "price_math",
+        "label": "Price Target Math",
+        "category": "pro",
+        "category_label": "Institutional Pro",
+        "transparent": False,
+        "specialty": True,
+        "director_selectable": True,
+        "default_cap": 1,
+        "default_duration_sec": 20.0,
+        "max_duration_sec": 75.0,
+        "preview_frame": 585,
+        "when_ai_uses": "USE ONLY when Tevis works a price target out loud: revenue × margin × multiple, or earnings per share × multiple (cap: 1).",
+        "prompt_spec": (
+            '"price_math" (SPECIALTY — USE ONLY WHEN Tevis works a price target out loud, saying the revenue and profit margin (or earnings per share) AND the earnings multiple; if he only gives the finished targets use scenario_projector; max 1 per video; start at the first figure, end after the last price, up to 75s, with no other cue inside it):\n'
+            '   props: {"title": "What Credo could be worth", "today": "$90", "shares": "", "cases": [{"name": "Bear", "revenue": "$3B", "margin": "20%", "eps": "$2.93", "multiple": "15x", "price": "$44"}]}\n'
+            '   1-3 cases in the order he says them. Copy each figure exactly as he says it and leave out any he doesn\'t give. NEVER work one out: the app does the sum and rejects the graphic if his price doesn\'t match it. "price" is the target he says; "today" is the share price he says it trades at.'
+        ),
+        "sample_props": {
+            "title": "What Credo could be worth",
+            "today": "$90",
+            "shares": "",
+            "cases": [
+                {"name": "Bear", "revenue": "$3B", "margin": "20%", "eps": "$2.93", "multiple": "15x", "price": "$44"},
+                {"name": "Base", "revenue": "$4B", "margin": "30%", "eps": "", "multiple": "22x", "price": "$129"},
+                {"name": "Bull", "revenue": "$4.8B", "margin": "35%", "eps": "", "multiple": "28x", "price": "$229"},
             ],
         },
     },
@@ -814,7 +873,7 @@ TEMPLATE_REGISTRY: list[dict] = [
         "preview_frame": 72,
         "when_ai_uses": "Tevis talks inside a framed right-hand cutout window while an animated hero stat + metric rows build on the left.",
         "prompt_spec": (
-            '"pip_stat_frame" (TALKING-HEAD WINDOW FRAME — Tevis talks live inside a framed cutout window on the right while Royal Navy & Gold animated Hero Stat + 2-3 supporting metric rows animate around him — BEST when Tevis is passionately breaking down a headline metric/valuation while staying on camera!):\n'
+            '"pip_stat_frame" (STAT PANEL BESIDE TEVIS — he stays full-size on camera while one hero stat and 2-3 supporting metrics build next to him. For two outcomes, make one the hero and the other a metric in the same unit, one with + and one with - — BEST when Tevis is passionately breaking down a headline metric/valuation while staying on camera!):\n'
             '   props: {"ticker": "NVDA", "kicker": "DATA CENTER MARGIN", "title": "Industry-Leading Profitability", "heroValue": "75.2%", "heroLabel": "Gross Margin (Q3)", "badge": "+410 bps YoY", "sentiment": "bullish|gold|bearish", "metrics": [{"label": "Operating Margin", "value": "62.4%"}, {"label": "Free Cash Flow", "value": "$16.8B", "highlight": true}, {"label": "Data Center Share", "value": "88%"}], "footerNote": "Source: Q3 FY26 Filing"}'
         ),
         "sample_props": {
@@ -1094,6 +1153,9 @@ TEMPLATE_VARIANTS: dict[str, list[dict[str, str]]] = {
 
 TEMPLATE_BY_ID: dict[str, dict] = {t["id"]: t for t in TEMPLATE_REGISTRY}
 VALID_TEMPLATES: set[str] = set(TEMPLATE_BY_ID.keys())
+# Designs that follow what he says for as long as he says it.
+TALK_ALONG = {t["id"] for t in TEMPLATE_REGISTRY if t.get("max_duration_sec")}
+DEFAULT_MAX_SEC = 16.0
 OVERLAY_TEMPLATES: set[str] = {t["id"] for t in TEMPLATE_REGISTRY if t["transparent"]}
 TEMPLATE_LABELS: dict[str, str] = {t["id"]: t["label"] for t in TEMPLATE_REGISTRY}
 DEFAULT_SPECIALTY_CAPS: dict[str, int] = {
@@ -1101,6 +1163,13 @@ DEFAULT_SPECIALTY_CAPS: dict[str, int] = {
     for t in TEMPLATE_REGISTRY
     if t.get("default_cap") is not None
 }
+
+
+def max_seconds(template: str) -> float:
+    """The longest this graphic may stay up. His own exhibits stay as long as he placed them."""
+    if template == "media_showcase":
+        return 45.0
+    return float(TEMPLATE_BY_ID.get(template, {}).get("max_duration_sec") or DEFAULT_MAX_SEC)
 
 
 def get_template_catalog(template_rules: Optional[dict] = None) -> list[dict]:
@@ -1117,6 +1186,7 @@ def get_template_catalog(template_rules: Optional[dict] = None) -> list[dict]:
             effective_cap = entry.get("default_cap")
         item = copy.deepcopy(entry)
         item["enabled"] = enabled
+        item["max_duration_sec"] = max_seconds(tid)
         item["max_per_video"] = effective_cap
         item["variants"] = copy.deepcopy(TEMPLATE_VARIANTS.get(tid, []))
         out.append(item)

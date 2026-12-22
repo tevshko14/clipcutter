@@ -3,6 +3,8 @@
 function mergeFields(older, newer) {
   const merged = { ...older, ...newer }
   if (older?.spec && newer?.spec) merged.spec = { ...older.spec, ...newer.spec }
+  // Graphics whose text he typed: a queued edit must not forget the earlier ones.
+  if (older?.typed_ids && newer?.typed_ids) merged.typed_ids = [...new Set([...older.typed_ids, ...newer.typed_ids])]
   return merged
 }
 

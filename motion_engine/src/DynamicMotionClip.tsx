@@ -38,6 +38,8 @@ import {
   ValuationLadderTemplate,
   WaterfallBridgeTemplate,
 } from './templates_pro';
+import { prettyDates } from './chartScale';
+import { CLEAN_DESIGNS, CLEAN_ONLY } from './cleanDesigns';
 import { GeoMapStoryTemplate } from './template_geo_map';
 import { MotionStyleConfig, MotionThemeProvider, resolveMotionTheme, SceneTransition } from './theme';
 
@@ -45,6 +47,8 @@ export interface MotionClipInputProps {
   template: string;
   durationSec?: number;
   transparent?: boolean;
+  /** 'clean' draws the newer version of a design where one exists. */
+  look?: string;
   props: Record<string, any>;
   style?: Partial<MotionStyleConfig> | null;
 }
@@ -52,9 +56,11 @@ export interface MotionClipInputProps {
 export const DynamicMotionClip: React.FC<MotionClipInputProps> = ({
   template,
   transparent = false,
-  props = {},
+  look,
+  props: rawProps = {},
   style,
 }) => {
+  const props = React.useMemo(() => prettyDates(rawProps), [rawProps]);
   const resolvedTheme = resolveMotionTheme(style);
   const isOverlay =
     transparent ||
@@ -68,9 +74,12 @@ export const DynamicMotionClip: React.FC<MotionClipInputProps> = ({
     template === 'risk_alert_overlay' ||
     template === 'ticker_bug_overlay';
 
+  const Clean = look === 'clean' || CLEAN_ONLY.has(template) ? CLEAN_DESIGNS[template] : undefined;
   let body: React.ReactNode = null;
   if (priceInputMissing(template, props)) {
     body = <MissingPrice />;
+  } else if (Clean) {
+    body = <Clean props={props} />;
   } else switch (template) {
     case 'stat_hero':
       body = <StatHeroTemplate props={props} />;

@@ -34,3 +34,12 @@ test('failed save blocks render and retries the draft', async () => {
   ok = true
   assert.equal(await s.flush('s'), true)
 })
+
+test('queued edits remember every graphic he typed in', async () => {
+  const writes = []
+  const s = createShortSaves(async (_, f) => writes.push(f), assert.fail)
+  await s.save('a', { spec: { beats: [1] }, typed_ids: ['b1'] }, 500)
+  await s.save('a', { spec: { beats: [2] }, typed_ids: ['b2'] }, 500)
+  await s.save('a', { spec: { captions: {} } })
+  assert.deepEqual(writes, [{ spec: { beats: [2], captions: {} }, typed_ids: ['b1', 'b2'] }])
+})

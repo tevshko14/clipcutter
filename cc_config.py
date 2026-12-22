@@ -71,6 +71,12 @@ DEFAULT_CONFIG = {
     "motion_director_provider": "gemini",
     "motion_director_api_key": "",
     "motion_director_model": "gemini-3.5-flash",
+    # Graphics director v2 (ENGINE_SPEC.md, Part 2): "v2" is opt-in. Blank models use the provider's strongest.
+    "motion_director_version": "v1",
+    "motion_director_v2_model": "",
+    "motion_review_model": "",
+    # "clean" is the look Tevis chose on 2026-12-21; "classic" keeps the earlier versions of the same designs.
+    "motion_look": "clean",
     "motion_density": "high",
     "motion_music_mode": "off",
     "motion_music_track": "01_Royal_Ambient_Piano.wav",

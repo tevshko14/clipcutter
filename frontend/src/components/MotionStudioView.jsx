@@ -64,6 +64,7 @@ function safeJsonClone(obj) {
 function LazyThumbnailCard({
   tpl,
   styleTokens,
+  look,
   selected,
   onSelect,
   onToggleEnabled,
@@ -100,8 +101,9 @@ function LazyThumbnailCard({
       transparent: Boolean(tpl.transparent),
       props: tpl.sample_props || {},
       style: styleTokens,
+      look,
     }),
-    [tpl.id, tpl.default_duration_sec, tpl.transparent, tpl.sample_props, styleTokens]
+    [tpl.id, tpl.default_duration_sec, tpl.transparent, tpl.sample_props, styleTokens, look]
   )
 
   return (
@@ -239,6 +241,7 @@ export function MotionStudioView({
         jobId: pendingCueEdit.jobId,
         videoFilename: pendingCueEdit.videoFilename,
         cueId: pendingCueEdit.cue.id,
+        template: pendingCueEdit.cue.template || 'stock_price_trace',
         label: pendingCueEdit.cue.label,
         durationSec: Number(pendingCueEdit.cue.duration_sec || 6.5),
         startSec: Number(pendingCueEdit.cue.start_sec || 0),
@@ -251,6 +254,7 @@ export function MotionStudioView({
   const [categories, setCategories] = useState([])
   const [templates, setTemplates] = useState([])
   const [style, setStyle] = useState(null)
+  const [look, setLook] = useState('clean') // the look renders will use
   const [defaultStyle, setDefaultStyle] = useState(null)
   const [templateRules, setTemplateRules] = useState({})
   const [presets, setPresets] = useState([])
@@ -286,6 +290,7 @@ export function MotionStudioView({
         setTemplates(d.templates || [])
         setStyle(d.style)
         setDefaultStyle(d.default_style)
+        setLook(d.look || 'clean')
         setTemplateRules(d.template_rules || {})
         setPresets(d.presets || [])
         setCustomPresets(d.custom_presets || [])
@@ -634,6 +639,7 @@ export function MotionStudioView({
                       key={tpl.id}
                       tpl={tpl}
                       styleTokens={style}
+                      look={look}
                       selected={selectedId === tpl.id}
                       onSelect={(id) => setSelectedId((cur) => (cur === id ? null : id))}
                       onToggleEnabled={(id, val) => updateTemplateRule(id, { enabled: val })}
@@ -681,6 +687,7 @@ export function MotionStudioView({
                         transparent: Boolean(selectedTemplate.transparent),
                         props: propsOverride || selectedTemplate.sample_props || {},
                         style: inspectorStyle,
+                        look,
                       }}
                       durationInFrames={Math.max(90, Math.round((selectedTemplate.default_duration_sec || 6.5) * 30))}
                       compositionWidth={1920}
@@ -829,6 +836,7 @@ export function MotionStudioView({
             if (onClearPendingCueEdit) onClearPendingCueEdit()
           }}
           onReturnToRoughCut={onReturnToRoughCut}
+          look={look}
         />
       )}
 
@@ -1153,6 +1161,7 @@ export function MotionStudioView({
                     transparent: Boolean(tpl.transparent),
                     props: tpl.sample_props || {},
                     style,
+                    look,
                   }
                   return (
                     <div

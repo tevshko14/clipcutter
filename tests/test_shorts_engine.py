@@ -1544,7 +1544,8 @@ class TestShortsPackagingAndCoverM3(unittest.TestCase):
             # Verify clean Short passes deterministic Visual QA cleanly
             clean_spec = {
                 "banner": {"headline": "NVIDIA $81B", "exitSec": 3.2},
-                "beats": [{"id": "b1", "start": 3.4, "end": 6.0, "kind": "motion", "template": "short_stat_punch"}],
+                "beats": [{"id": "b1", "start": 3.4, "end": 6.0, "kind": "motion", "template": "short_stat_punch",
+                           "props": {"prefix": "$", "statNumber": 81, "suffix": "B"}}],
                 "caption_y": 1350,
                 "words": [
                     {"word": "Nvidia", "start": 0.1, "end": 0.5},

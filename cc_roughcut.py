@@ -1841,7 +1841,13 @@ _PIP_WIN_1080P = (820.0, 148.0, 1040.0, 784.0)  # Exact PipCutoutShell cutout in
 
 
 def _is_pip_cutout_visual(v: dict) -> bool:
-    """True when a visual placement uses the talking-head PiP cutout shell (`pip_*_frame`)."""
+    """True when a visual placement uses the talking-head PiP cutout shell (`pip_*_frame`).
+
+    The clean look has no window: Tevis stays full-size, so his camera must not be shrunk. The file name says
+    which look was rendered, so an older render of the same graphic still gets its window.
+    """
+    if "_frame-clean_" in Path(str(v.get("file_path") or v.get("filename") or "")).name.lower():
+        return False
     tpl = str(v.get("template") or "").strip().lower()
     if tpl.startswith("pip_"):
         return True

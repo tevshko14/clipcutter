@@ -20,6 +20,7 @@ import {
 import { toast } from 'sonner'
 import { api, apiUpload, pollBgTask } from '@/lib/api'
 import { cn } from '@/lib/utils'
+import { emptyLike, GRAPHIC_ROWS, graphicLabel, readRows, ROW_LIMIT, setRow } from '@/lib/graphicRows'
 import { Button, Input, Tag, ToggleSwitch } from '@/components/ui/primitives'
 
 const CHECKER_BG = {
@@ -35,7 +36,7 @@ const CHECKER_BG = {
 
 const CHART_TEMPLATES = new Set(['stock_price_trace', 'stock_drawdown_chart', 'pip_chart_frame', 'catalyst_chart', 'ticker_bug_overlay'])
 const TIMEFRAMES = ['1M', '3M', '6M', 'YTD', '1Y', '3Y', '5Y']
-const HIDDEN_FORM_KEYS = new Set(['pricePoints', 'dateLabels', 'logoPath', 'logoDataUri', 'imagePath'])
+const HIDDEN_FORM_KEYS = new Set(['pricePoints', 'dateLabels', 'logoPath', 'logoDataUri', 'imagePath', 'speech'])
 
 function safeClone(obj) {
   try {
@@ -50,6 +51,59 @@ function prettyFieldLabel(key) {
     .replace(/([a-z])([A-Z])/g, '$1 $2')
     .replace(/_/g, ' ')
     .replace(/\b\w/g, (c) => c.toUpperCase())
+}
+
+function GraphicRows({ spec, value, onChange }) {
+  const rows = readRows(value)
+  return (
+    <div className="space-y-2">
+      {rows.map((row, i) => (
+        <div key={i} className="rounded-[8px] border border-[var(--border)] p-2.5 space-y-2">
+          <div className="flex items-center justify-between">
+            <span className="text-[11px] font-semibold text-[var(--ink)]">{row.name || `${spec.one} ${i + 1}`}</span>
+            {rows.length > 1 && (
+              <button
+                type="button"
+                aria-label={`Remove ${row.name || `${spec.one} ${i + 1}`}`}
+                onClick={() => onChange(rows.filter((_, j) => j !== i))}
+                className="text-[var(--ink-muted)] hover:text-[var(--ink)] cursor-pointer"
+              >
+                <Trash2 className="h-3 w-3" />
+              </button>
+            )}
+          </div>
+          <div className="grid grid-cols-2 gap-2">
+            {spec.fields.filter((f) => !f[2]).map(([field, label]) => (
+              <label key={field} className="block text-[10.5px] font-medium text-[var(--ink-muted)]">
+                {label}
+                <Input
+                  value={String(row[field] ?? '')}
+                  onChange={(e) => onChange(setRow(rows, i, field, e.target.value))}
+                  className="mt-1 h-8 text-[12px]"
+                />
+              </label>
+            ))}
+          </div>
+          <div className="flex flex-wrap gap-x-5 gap-y-1.5 empty:hidden">
+            {spec.fields.filter((f) => f[2]).map(([field, label]) => (
+              <ToggleSwitch
+                key={field}
+                checked={Boolean(row[field])}
+                onCheckedChange={(v) => onChange(setRow(rows, i, field, v))}
+                label={label}
+              />
+            ))}
+          </div>
+        </div>
+      ))}
+      {rows.length < ROW_LIMIT && (
+        <Button variant="outline" size="sm" onClick={() => onChange([...rows, {}])}>
+          <Plus className="h-3 w-3" />
+          <span>Add {spec.one.toLowerCase()}</span>
+        </Button>
+      )}
+    </div>
+  )
 }
 
 function parseTimecodeToSec(tc) {
@@ -72,6 +126,7 @@ export function CustomMotionBuilder({
   editingCueTarget = null,
   onClearEditingCue = null,
   onReturnToRoughCut = null,
+  look = 'clean',
 }) {
   const templateMap = useMemo(() => {
     const m = {}
@@ -133,11 +188,7 @@ export function CustomMotionBuilder({
   const [updatingCue, setUpdatingCue] = useState(false)
 
   useEffect(() => {
-    if (editingCueTarget) {
-      if (editingCueTarget.label) setLabel(editingCueTarget.label)
-      if (editingCueTarget.durationSec) setDurationSec(Number(editingCueTarget.durationSec))
-      if (editingCueTarget.jobId) setTargetJobId(editingCueTarget.jobId)
-    }
+    if (editingCueTarget?.jobId) setTargetJobId(editingCueTarget.jobId)
   }, [editingCueTarget?.cueId, editingCueTarget?.jobId])
 
   const handleUpdateExistingRoughCutCue = async () => {
@@ -183,8 +234,10 @@ export function CustomMotionBuilder({
       setTplId(initialTemplateId)
       const base = safeClone(initialProps || templateMap[initialTemplateId].sample_props || {})
       setPropsObj(base)
-      setLabel(base.headline || base.companyName || templateMap[initialTemplateId].label || '')
-      setDurationSec(Number(templateMap[initialTemplateId].default_duration_sec || 6.5))
+      // A graphic opened from a Rough Cut keeps its own name and length, not the design's defaults.
+      const cue = editingCueTarget?.template === initialTemplateId ? editingCueTarget : null
+      setLabel(cue?.label || base.headline || base.companyName || templateMap[initialTemplateId].label || '')
+      setDurationSec(Number(cue?.durationSec || templateMap[initialTemplateId].default_duration_sec || 6.5))
       setTickerInput(String(base.ticker || ''))
       setTimeframeInput(String(base.timeframe || '1Y'))
       setPointsCsv(Array.isArray(base.pricePoints) ? base.pricePoints.join(', ') : '')
@@ -192,7 +245,7 @@ export function CustomMotionBuilder({
       setRawJsonDraft(JSON.stringify(base, null, 2))
       setTickerBadge('')
     }
-  }, [initialTemplateId, initialProps, templateMap])
+  }, [initialTemplateId, initialProps, templateMap, editingCueTarget?.cueId])
 
   // Load history + Rough Cut jobs on mount
   const loadHistory = useCallback(async () => {
@@ -219,7 +272,7 @@ export function CustomMotionBuilder({
       .then((d) => {
         const jobs = (d?.jobs || []).filter((j) => j.status === 'ready')
         setRoughCuts(jobs)
-        if (jobs.length && !targetJobId) setTargetJobId(jobs[0].id)
+        if (jobs.length) setTargetJobId((id) => id || jobs[0].id)
       })
       .catch(() => {})
   }, [loadHistory, loadCustomLogos])
@@ -532,7 +585,7 @@ export function CustomMotionBuilder({
       (k) => !HIDDEN_FORM_KEYS.has(k)
     )
     return keys.map((k) => {
-      const val = k in (propsObj || {}) ? propsObj[k] : sample[k]
+      const val = k in (propsObj || {}) ? propsObj[k] : emptyLike(sample[k])
       const sampleVal = sample[k]
       const type = Array.isArray(val) || Array.isArray(sampleVal)
         ? 'array'
@@ -551,9 +604,13 @@ export function CustomMotionBuilder({
   const previewProps = useMemo(() => {
     const p = safeClone(propsObj)
     if (p.logoDataUri) p.logoPath = p.logoDataUri
+    if (p.imagePath && !p.imageUrl && editingCueTarget?.jobId) {
+      p.imageUrl = `/api/roughcut/jobs/${editingCueTarget.jobId}/asset?path=${encodeURIComponent(p.imagePath)}`
+    }
     return p
-  }, [propsObj])
+  }, [propsObj, editingCueTarget?.jobId])
 
+  const maxSec = currentTpl?.max_duration_sec || 16
   const durFrames = Math.max(90, Math.round(durationSec * 30))
 
   return (
@@ -639,10 +696,10 @@ export function CustomMotionBuilder({
               <Input
                 type="number"
                 min={3.5}
-                max={16}
+                max={maxSec}
                 step={0.5}
                 value={durationSec}
-                onChange={(e) => setDurationSec(Math.max(3, Math.min(16, Number(e.target.value) || 6.5)))}
+                onChange={(e) => setDurationSec(Math.max(3, Math.min(maxSec, Number(e.target.value) || 6.5)))}
                 className="h-8 text-[12px] font-mono-ui"
               />
             </div>
@@ -854,6 +911,10 @@ export function CustomMotionBuilder({
 
           <div className="space-y-2.5">
             {editableFields.map(({ key, val, type }) => {
+              const rowSpec = GRAPHIC_ROWS[tplId]
+              if (rowSpec?.key === key) {
+                return <GraphicRows key={key} spec={rowSpec} value={val} onChange={(rows) => updateProp(key, rows)} />
+              }
               if (type === 'boolean') {
                 return (
                   <div key={key} className="pt-0.5">
@@ -954,7 +1015,7 @@ export function CustomMotionBuilder({
               return (
                 <div key={key}>
                   <label className="block text-[10.5px] font-medium text-[var(--ink-muted)] mb-1">
-                    {prettyFieldLabel(key)}
+                    {graphicLabel(tplId, key) || prettyFieldLabel(key)}
                   </label>
                   {isLong ? (
                     <textarea
@@ -1010,7 +1071,7 @@ export function CustomMotionBuilder({
                 Editing Rough Cut Cue on {editingCueTarget.videoFilename}
               </div>
               <div className="font-mono-ui text-[10.5px] text-sky-300/80">
-                @{Math.floor((editingCueTarget.startSec || 0) / 60)}:{String(Math.floor((editingCueTarget.startSec || 0) % 60)).padStart(2, '0')} · Updates &amp; re-renders ONLY this single cue (~6s)
+                @{Math.floor((editingCueTarget.startSec || 0) / 60)}:{String(Math.floor((editingCueTarget.startSec || 0) % 60)).padStart(2, '0')} · Updates &amp; re-renders ONLY this single cue
               </div>
             </div>
             <div className="flex items-center gap-2 shrink-0">
@@ -1086,6 +1147,7 @@ export function CustomMotionBuilder({
                   transparent: Boolean(currentTpl.transparent),
                   props: previewProps,
                   style: effectiveStyle,
+                  look,
                 }}
                 durationInFrames={durFrames}
                 compositionWidth={1920}

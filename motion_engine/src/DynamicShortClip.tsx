@@ -1,6 +1,8 @@
 import React from 'react';
 import { MissingPrice, priceInputMissing } from './priceInput';
 import { useVideoConfig } from 'remotion';
+import { prettyDates } from './chartScale';
+import { CLEAN_SHORTS } from './CleanShorts';
 import { MotionStyleConfig, MotionThemeProvider, resolveMotionTheme, SceneTransition } from './theme';
 import {
   ShortBarsCompareTemplate,
@@ -24,6 +26,7 @@ export interface ShortClipInputProps {
   template: string;
   durationSec?: number;
   transparent?: boolean;
+  look?: string;
   canvasWidth?: number;
   canvasHeight?: number;
   props: Record<string, any>;
@@ -33,9 +36,11 @@ export interface ShortClipInputProps {
 export const DynamicShortClip: React.FC<ShortClipInputProps> = ({
   template,
   transparent = false,
-  props = {},
+  look,
+  props: rawProps = {},
   style,
 }) => {
+  const props = React.useMemo(() => prettyDates(rawProps), [rawProps]);
   const { width, height } = useVideoConfig();
   const resolvedTheme = resolveMotionTheme(style);
   const isOverlay =
@@ -45,9 +50,12 @@ export const DynamicShortClip: React.FC<ShortClipInputProps> = ({
     template === 'short_captions_layer' ||
     template === 'short_text_behind_head';
 
+  const Clean = look === 'clean' ? CLEAN_SHORTS[template] : undefined;
   let body: React.ReactNode = null;
   if (priceInputMissing(template, props)) {
     body = <MissingPrice />;
+  } else if (Clean) {
+    body = <Clean props={props} over={isOverlay} />;
   } else switch (template) {
     case 'short_hook_banner':
       body = <ShortHookBannerTemplate props={props} />;

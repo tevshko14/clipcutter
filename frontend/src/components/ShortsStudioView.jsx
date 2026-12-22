@@ -51,6 +51,8 @@ import {
   sortBeatsByTime,
 } from '@/lib/beatTimeline'
 import CreateShortWorkbench from './CreateShortWorkbench'
+import FactNote from './FactNote'
+import { cardMetric, withFieldText, withMetric } from '@/lib/cardText'
 
 const LAYOUT_OPTIONS = [
   {
@@ -114,6 +116,24 @@ const SHORT_BEAT_VARIANTS = {
     { id: '', label: 'Exact Counter (Default)' },
     { id: 'classic', label: 'Classic Odometer' },
   ],
+}
+
+/** The card's big number. Keeps half-typed text such as "1." while the field has focus. */
+function MetricInput({ props, onChange }) {
+  const [draft, setDraft] = useState(null)
+  return (
+    <input
+      value={draft ?? cardMetric(props)}
+      onFocus={() => setDraft(cardMetric(props))}
+      onBlur={() => setDraft(null)}
+      onChange={(e) => {
+        setDraft(e.target.value)
+        onChange(withMetric(props, e.target.value))
+      }}
+      placeholder="Big Metric (e.g. +40%)"
+      className="h-7 rounded border border-[var(--border-strong)] bg-[var(--surface)] px-2 text-[11.5px]"
+    />
+  )
 }
 
 function fmtDur(sec) {
@@ -233,9 +253,11 @@ export function ShortsStudioView({
   const [importAutoRender, setImportAutoRender] = useState(false)
 
   const pollRef = useRef(null)
+  const [factChecks, setFactChecks] = useState({}) // {shortId: {items, held}}, always worked out by the server
   const [saves] = useState(() => createShortSaves(async (id, fields) => {
     const res = await api('PUT', `/api/shorts/jobs/${id}`, fields)
     if (!res?.ok) throw new Error(res?.error || 'Could not save Short')
+    if (res.job?.fact_check) setFactChecks((m) => ({ ...m, [id]: res.job.fact_check }))
   }, err => toast.error(err.message || 'Could not save Short')))
   useEffect(() => () => { void saves.flushAll() }, [saves])
   const previewVideoRef = useRef(null)
@@ -442,6 +464,20 @@ export function ShortsStudioView({
   }, [hasRendering])
 
   const selectedJob = jobs.find((j) => j.id === selectedId) || null
+  const factCheck = factChecks[selectedId] || { items: {}, held: 0 }
+  // Re-check after any change to the Short, including ones the AI producer or a render made.
+  useEffect(() => {
+    if (!selectedId) return undefined
+    let stale = false
+    const timer = setTimeout(async () => {
+      const res = await api('GET', `/api/shorts/jobs/${selectedId}`)
+      if (!stale && res.job?.fact_check) setFactChecks((m) => ({ ...m, [selectedId]: res.job.fact_check }))
+    }, 700)
+    return () => {
+      stale = true
+      clearTimeout(timer)
+    }
+  }, [selectedId, selectedJob?.spec, selectedJob?.status])
   // For code that resumes after an await and must not work from the render it started in.
   const jobsRef = useRef(jobs)
   jobsRef.current = jobs
@@ -882,12 +918,17 @@ export function ShortsStudioView({
     }
   }
 
-  const runAiProducer = async () => {
+  const directorV2 = engineStatus?.director_version === 'v2' // slower, and paid
+
+  const [directorError, setDirectorError] = useState(null)
+
+  const runAiProducer = async (director) => {
     if (!selectedJob) return
+    setDirectorError(null)
     const targetId = selectedJob.id
     if (!(await saves.flush(targetId))) return
     const key = `dir:${targetId}`
-    setBusyMap((m) => ({ ...m, [key]: 'Directing ($0 Claude CLI)…' }))
+    setBusyMap((m) => ({ ...m, [key]: 'Directing…' }))
     try {
       const keepFull = !!selectedJob.spec?.keep_full_cut
       const density = selectedJob.spec?.motion_density || 'balanced'
@@ -896,6 +937,7 @@ export function ShortsStudioView({
         auto_apply_layout: !keepFull,
         tighten_script: !keepFull,
         motion_density: density,
+        ...(director ? { director } : {}),
         async: true,
       })
       if (start.error) {
@@ -916,7 +958,11 @@ export function ShortsStudioView({
         description: pb.layout_rationale || 'Tightened pauses/fillers & synced visuals to spoken triggers',
       })
     } catch (err) {
-      toast.error(err?.message || 'AI Producer failed')
+      if (directorV2 && !director) {
+        setDirectorError({ jobId: targetId, text: `${err?.message || 'The director failed.'} Your Short is unchanged.` })
+      } else {
+        toast.error(err?.message || 'AI Producer failed')
+      }
     } finally {
       setBusyMap((m) => {
         const next = { ...m }
@@ -1175,10 +1221,11 @@ export function ShortsStudioView({
   const patchSelected = async (fields, quiet = false, debounceMs = 0) => {
     if (!selectedJob) return
     const targetId = selectedJob.id
+    const { typed_ids: _typed, ...shown } = fields
     // Optimistic zero-lag local state update so clicks & typing respond immediately
     // `fields.spec` holds only the changed keys; the server merges it the same way.
     setJobs((prev) => prev.map((j) => (j.id === targetId
-      ? { ...j, ...fields, ...(fields.spec ? { spec: { ...(j.spec || {}), ...fields.spec } } : {}) }
+      ? { ...j, ...shown, ...(fields.spec ? { spec: { ...(j.spec || {}), ...fields.spec } } : {}) }
       : j)))
     const visualKeys = ['layout', 'matting_mode', 'spec', 'title', 'ticker']
     if (selectedJob.output_mp4_path && visualKeys.some((k) => k in fields)) {
@@ -1435,7 +1482,7 @@ export function ShortsStudioView({
   }
 
   const defaultCaptionYForLayout = useCallback((layoutId) => {
-    if (layoutId === 'presenter_cutout') return 1440
+    if (layoutId === 'presenter_cutout') return 1120
     if (layoutId === 'split_media_top') return 1015
     if (layoutId === 'dual_host_stack') return 905
     return 1380
@@ -1634,11 +1681,22 @@ export function ShortsStudioView({
       trigger_matched: !!slot.trigger_matched,
       purpose: slot.why || slot.title || '',
       props: graphic.props,
+      user_edited: true,
     }
     const nextBeats = insertBeatNonOverlapping(beats, newBeat)
     const nextSlots = (selectedJob.spec?.suggested_slots || []).filter((s) => s.id !== slot.id)
     updateSpecField({ beats: nextBeats, suggested_slots: nextSlots })
     toast.success(`Added 9:16 graphic at ${slot.start}s–${slot.end}s`)
+  }
+
+  const addLeftOutBeat = (item) => {
+    const spec = selectedJob?.spec || {}
+    const beat = { ...item.beat, id: `b${Date.now().toString(36).slice(-4)}`, user_edited: true }
+    updateSpecField({
+      beats: insertBeatNonOverlapping(spec.beats || [], beat),
+      left_out_beats: (spec.left_out_beats || []).filter((x) => x.id !== item.id),
+    })
+    toast.success(`Added at ${beat.start}s`)
   }
 
   const dismissSuggestedSlot = (slotId) => {
@@ -1684,8 +1742,6 @@ export function ShortsStudioView({
               template: 'short_stat_punch',
               props: {
                 kicker: selectedJob.ticker || 'KEY METRIC',
-                value: '+40%',
-                label: 'YoY Growth',
                 sentiment: 'bull',
               },
             }
@@ -1693,12 +1749,32 @@ export function ShortsStudioView({
     setRecentBeatId(nextBeat.id)
   }
 
-  const updateBeat = (idx, patch) => {
+  const updateBeat = (idx, patch, typed = false) => {
     if (!selectedJob) return
     const beats = [...(selectedJob.spec?.beats || [])]
-    beats[idx] = { ...beats[idx], ...patch }
-    updateSpecField({ beats }, {}, 450)
+    beats[idx] = { ...beats[idx], ...patch, user_edited: true } // the director keeps these when it runs again
+    // Words he types himself count as confirmed; nothing else does.
+    updateSpecField({ beats }, typed ? { typed_ids: [beatKey(beats[idx], idx)] } : {}, 450)
   }
+  const beatKey = (beat, idx) => String(beat.id || `b${idx + 1}`)
+
+  // Everything a held graphic needs to be confirmed, edited or removed in place.
+  const factNote = (itemId, props, onEdit, onRemove) => (
+    <FactNote
+      key={`${selectedJob.id}:${itemId}`}
+      fact={factCheck.items[itemId]}
+      props={props}
+      jobId={selectedJob.id}
+      itemId={itemId}
+      beforeApprove={() => saves.flush(selectedJob.id)}
+      onApproved={(job) => {
+        setFactChecks((m) => ({ ...m, [job.id]: job.fact_check }))
+        if (job.output_mp4_path) setDirtyMap((d) => ({ ...d, [job.id]: true }))
+      }}
+      onEdit={onEdit}
+      onRemove={onRemove}
+    />
+  )
 
   const removeBeat = (idx) => {
     if (!selectedJob) return
@@ -3255,7 +3331,7 @@ export function ShortsStudioView({
                               )}
                             </div>
                             <p className="text-[11px] text-[var(--ink-muted)] mt-0.5">
-                              Tightens fillers/pauses, picks optimal layout &amp; anchors dynamic graphics every 3.5–6.5s to your spoken words.
+                              Tightens fillers/pauses, picks optimal layout &amp; anchors graphics to your spoken words.
                             </p>
                           </div>
                           <div className="flex items-center gap-2 shrink-0">
@@ -3273,7 +3349,7 @@ export function ShortsStudioView({
                             <button
                               type="button"
                               disabled={!!busyMap[`dir:${selectedJob.id}`]}
-                              onClick={runAiProducer}
+                              onClick={() => runAiProducer()}
                               className="flex items-center gap-1.5 rounded-[7px] bg-[var(--cta-bg)] px-3 py-1.5 text-[12px] font-medium text-[var(--cta-ink)] hover:bg-[var(--cta-hover)] disabled:opacity-45 cursor-pointer shrink-0"
                             >
                               {busyMap[`dir:${selectedJob.id}`] ? (
@@ -3283,11 +3359,28 @@ export function ShortsStudioView({
                               )}
                               <span>
                                 {busyMap[`dir:${selectedJob.id}`] ||
-                                  (selectedJob.spec?.producer_brief ? 'Re-Direct ($0)' : 'Run AI Producer ($0)')}
+                                  `${selectedJob.spec?.producer_brief ? 'Re-Direct' : 'Run AI Producer'} ${directorV2 ? '(paid API)' : '($0)'}`}
                               </span>
                             </button>
                           </div>
                         </div>
+                        {directorError?.jobId === selectedJob.id && (
+                          <div role="alert" className="flex flex-wrap items-center justify-between gap-2 rounded-[8px] border border-rose-500/45 p-2.5 text-[12px]">
+                            <span className="min-w-0">{directorError.text}</span>
+                            <span className="flex gap-1.5">
+                              {[['Try again', undefined], ['Use quick director (v1)', 'v1']].map(([label, director]) => (
+                                <button
+                                  key={label}
+                                  type="button"
+                                  onClick={() => runAiProducer(director)}
+                                  className="h-7 rounded-[6px] border border-[var(--border-strong)] px-2.5 text-[11.5px] font-medium cursor-pointer"
+                                >
+                                  {label}
+                                </button>
+                              ))}
+                            </span>
+                          </div>
+                        )}
 
                         {selectedJob.spec?.producer_brief && (
                           <div className="space-y-2.5 pt-1 border-t border-[var(--border)]">
@@ -3726,7 +3819,7 @@ export function ShortsStudioView({
 
                           {selectedJob.spec?.caption_style !== 'off' && (() => {
                             const defaultY =
-                              selectedJob.layout === 'presenter_cutout' ? 1440
+                              selectedJob.layout === 'presenter_cutout' ? 1120
                                 : selectedJob.layout === 'split_media_top' ? 1015
                                 : selectedJob.layout === 'dual_host_stack' ? 905
                                 : 1380
@@ -3770,7 +3863,7 @@ export function ShortsStudioView({
                                 {[
                                   { label: 'Top', pct: 28 },
                                   { label: 'Mid', pct: 50 },
-                                  { label: 'Below Face', pct: 75 },
+                                  selectedJob.layout === 'presenter_cutout' ? { label: 'Above Head', pct: 58 } : { label: 'Below Face', pct: 75 },
                                   { label: 'Low', pct: 83 },
                                 ].map((pos) => (
                                   <button
@@ -3992,7 +4085,7 @@ export function ShortsStudioView({
                                       text: e.target.value.toUpperCase(),
                                     },
                                   },
-                                  {},
+                                  { typed_ids: ['text_behind_head'] },
                                   400
                                 )
                               }
@@ -4009,7 +4102,7 @@ export function ShortsStudioView({
                                       subtext: e.target.value.toUpperCase(),
                                     },
                                   },
-                                  {},
+                                  { typed_ids: ['text_behind_head'] },
                                   400
                                 )
                               }
@@ -4035,6 +4128,15 @@ export function ShortsStudioView({
                             </select>
                           </div>
                         )}
+                        {selectedJob.spec?.text_behind_head?.enabled && factNote(
+                          'text_behind_head',
+                          selectedJob.spec.text_behind_head,
+                          (field, text) => updateSpecField(
+                            { text_behind_head: withFieldText(selectedJob.spec.text_behind_head, field, text.toUpperCase()) },
+                            { typed_ids: ['text_behind_head'] },
+                          ),
+                          () => updateSpecField({ text_behind_head: { ...selectedJob.spec.text_behind_head, enabled: false } }),
+                        )}
                       </div>
 
                       {/* Top Context Banner (Solves Missing Context in 0-3s) */}
@@ -4049,7 +4151,7 @@ export function ShortsStudioView({
                             onChange={(e) =>
                               updateSpecField(
                                 { banner: { ...(selectedJob.spec?.banner || {}), kicker: e.target.value } },
-                                {},
+                                { typed_ids: ['banner'] },
                                 450
                               )
                             }
@@ -4061,7 +4163,7 @@ export function ShortsStudioView({
                             onChange={(e) =>
                               updateSpecField(
                                 { banner: { ...(selectedJob.spec?.banner || {}), headline: e.target.value } },
-                                {},
+                                { typed_ids: ['banner'] },
                                 450
                               )
                             }
@@ -4069,6 +4171,14 @@ export function ShortsStudioView({
                             className="h-8 sm:col-span-2 rounded-[7px] border border-[var(--border-strong)] bg-[var(--surface-subtle)] px-2.5 text-[12px]"
                           />
                         </div>
+                        {factNote(
+                          'banner',
+                          selectedJob.spec?.banner || {},
+                          (field, text) => updateSpecField(
+                            { banner: withFieldText(selectedJob.spec?.banner || {}, field, text) },
+                            { typed_ids: ['banner'] },
+                          ),
+                        )}
                       </div>
 
                       {/* Mined Spoken Script, Redline Tightener & Click-to-Seek Clip Segments */}
@@ -4710,6 +4820,11 @@ export function ShortsStudioView({
                             <p className="text-[11px] text-[var(--ink-muted)]">
                               Drag any card by its grip between two cards to snap its start &amp; end timestamps cleanly in place.
                             </p>
+                            {factCheck.held > 0 && (
+                              <p className="mt-1 text-[11.5px] font-medium text-amber-300">
+                                {factCheck.held === 1 ? '1 graphic is' : `${factCheck.held} graphics are`} left out until you confirm the number or quote. The video shows you there instead.
+                              </p>
+                            )}
                           </div>
                           <div className="flex flex-wrap items-center gap-1.5">
                             {(selectedJob.spec?.beats || []).length > 1 && (
@@ -5079,33 +5194,47 @@ export function ShortsStudioView({
                                         ))}
                                       </select>
                                     )}
-                                    <input
-                                      value={b.props?.ticker || b.props?.value || ''}
-                                      onChange={(e) =>
-                                        updateBeat(idx, {
-                                          props: {
-                                            ...(b.props || {}),
-                                            ...((b.template === 'short_stock_trace' || b.template === 'short_drawdown_chart')
-                                              ? { ticker: e.target.value.toUpperCase() }
-                                              : { value: e.target.value }),
-                                          },
-                                        })
-                                      }
-                                      placeholder={(b.template === 'short_stock_trace' || b.template === 'short_drawdown_chart') ? 'Ticker (e.g. HOOD)' : 'Big Metric (e.g. +40%)'}
-                                      className="h-7 rounded border border-[var(--border-strong)] bg-[var(--surface)] px-2 text-[11.5px]"
-                                    />
-                                    <input
-                                      value={b.props?.label || b.props?.headline || b.props?.quote || ''}
-                                      onChange={(e) =>
-                                        updateBeat(idx, {
-                                          props: { ...(b.props || {}), label: e.target.value, headline: e.target.value },
-                                        })
-                                      }
-                                      placeholder="Short caption / subtitle"
-                                      className="h-7 rounded border border-[var(--border-strong)] bg-[var(--surface)] px-2 text-[11.5px]"
-                                    />
+                                    {(b.template === 'short_stock_trace' || b.template === 'short_drawdown_chart') ? (
+                                      <input
+                                        value={b.props?.ticker || ''}
+                                        onChange={(e) => updateBeat(idx, { props: { ...(b.props || {}), ticker: e.target.value.toUpperCase() } }, true)}
+                                        placeholder="Ticker (e.g. HOOD)"
+                                        className="h-7 rounded border border-[var(--border-strong)] bg-[var(--surface)] px-2 text-[11.5px]"
+                                      />
+                                    ) : ['short_stat_punch', 'short_metric_counter'].includes(b.template || 'short_stat_punch') && (
+                                      <MetricInput
+                                        key={`${selectedJob.id}:${b.id || idx}`}
+                                        props={b.props || {}}
+                                        onChange={(props) => updateBeat(idx, { props }, true)}
+                                      />
+                                    )}
+                                    {(() => {
+                                      // Edit the line this card draws, not a field it ignores.
+                                      const isQuote = b.template === 'short_quote_card'
+                                      return (
+                                        <input
+                                          value={(isQuote ? b.props?.quote : b.props?.label || b.props?.headline) || ''}
+                                          onChange={(e) =>
+                                            updateBeat(idx, {
+                                              props: {
+                                                ...(b.props || {}),
+                                                ...(isQuote ? { quote: e.target.value } : { label: e.target.value, headline: e.target.value }),
+                                              },
+                                            }, true)
+                                          }
+                                          placeholder={isQuote ? 'Quote, word for word' : 'Short caption / subtitle'}
+                                          className="h-7 rounded border border-[var(--border-strong)] bg-[var(--surface)] px-2 text-[11.5px]"
+                                        />
+                                      )
+                                    })()}
                                   </div>
                                 )}
+                                          {factNote(
+                                            beatKey(b, idx),
+                                            b.props || {},
+                                            (field, text) => updateBeat(idx, { props: withFieldText(b.props || {}, field, text) }, true),
+                                            () => removeBeat(idx),
+                                          )}
                                         </div>
                                         {renderDropSlot(idx + 1)}
                                       </React.Fragment>
@@ -5117,6 +5246,36 @@ export function ShortsStudioView({
                           </div>
                         )}
                       </div>
+
+                      {(selectedJob.spec?.left_out_beats || []).length > 0 && (
+                        <details className="surface-card rounded-[11px] p-3.5">
+                          <summary className="cursor-pointer text-[12.5px] font-semibold">
+                            Considered but left out ({selectedJob.spec.left_out_beats.length})
+                          </summary>
+                          <ul className="mt-2.5 space-y-2">
+                            {selectedJob.spec.left_out_beats.map((item) => (
+                              <li
+                                key={item.id}
+                                className="flex items-center justify-between gap-2.5 rounded-[8px] border border-[var(--border)] bg-[var(--surface-subtle)] p-2.5"
+                              >
+                                <div className="min-w-0 text-[12px]">
+                                  <span className="font-mono-ui text-[10.5px] text-[var(--ink-muted)]">{item.beat.start}s</span>{' '}
+                                  {item.beat.purpose || item.beat.trigger_phrase}
+                                  <div className="text-[11px] text-[var(--ink-muted)]">{item.reason}</div>
+                                </div>
+                                <button
+                                  type="button"
+                                  onClick={() => addLeftOutBeat(item)}
+                                  aria-label={`Add: ${item.beat.purpose || item.beat.trigger_phrase}`}
+                                  className="h-7 shrink-0 rounded-[6px] border border-[var(--border-strong)] px-2.5 text-[11px] font-medium cursor-pointer"
+                                >
+                                  Add
+                                </button>
+                              </li>
+                            ))}
+                          </ul>
+                        </details>
+                      )}
 
                       {/* AI-Suggested Visual Aid Slots (Long-Form style optional visual callouts!) */}
                       {(selectedJob.spec?.suggested_slots || []).length > 0 && (

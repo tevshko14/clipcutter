@@ -28,7 +28,7 @@ export const RemotionRoot: React.FC = () => {
         }}
         calculateMetadata={({ props }) => {
           const p = props as unknown as MotionClipInputProps;
-          const dur = Math.max(2.0, Math.min(18.0, Number(p.durationSec || 5.0)));
+          const dur = Math.max(2.0, Math.min(80.0, Number(p.durationSec || 5.0)));
           return {
             durationInFrames: Math.round(dur * 30),
             fps: 30,

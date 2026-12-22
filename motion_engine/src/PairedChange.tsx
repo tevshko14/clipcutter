@@ -1,3 +1,4 @@
+import { splitNote } from './chartScale';
 import React from 'react';
 import { Easing, interpolate, useCurrentFrame, useVideoConfig } from 'remotion';
 import { useMotionTheme } from './theme';
@@ -27,8 +28,7 @@ export const PairedChange:React.FC<{props:Record<string,any>}>=({props:p})=>{
   const title=String(p.title||'Price vs. fundamentals'), caption=String(p.subtitle||'');
   const note=String(p.gapSub||p.gapTitle||caption||'');
   const match=note.match(/^([+\-−]?\d+(?:[.,]\d+)?(?:[x×%]))\s+(.+)$/i);
-  const body=(match?match[2]:note).split(/,\s*(?=.)/);
-  const remarks=body.length>1?[body[0]+',',body.slice(1).join(', ')]:body;
+  const remarks=splitNote(match?match[2]:note);
   const labels=[String(p.topSeries||'Fundamentals'),String(p.bottomSeries||'Share price')];
   const extent=Math.max(1,...(paired?.changes||[]).map(Math.abs));
   const hasNegative=paired?.changes.some(n=>n<0), hasPositive=paired?.changes.some(n=>n>0);

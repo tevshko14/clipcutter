@@ -1,3 +1,4 @@
+import { comparableValues } from './chartScale';
 import React from 'react';
 import { Easing, interpolate, spring, useCurrentFrame, useVideoConfig } from 'remotion';
 import { BRAND as DEFAULT_BRAND, GlassPill, StageBackdrop, useMotionTheme, withAlpha } from './theme';
@@ -302,10 +303,13 @@ export const WaterfallBridgeTemplate: React.FC<{ props: Record<string, any> }> =
         { label: 'Equity Gap', value: 5, display: '$5B', kind: 'total' },
       ];
 
+  const shownSteps = rawSteps.map((st) => ({ value: Number(st.value || 0), display: String(st.display || '') }));
+  const drawn = comparableValues(shownSteps); // null: the steps measure different things, so no bar height would be true
+
   // Compute running waterfall bounds cleanly
   let running = 0;
   const computed = rawSteps.map((st, idx) => {
-    const val = Number(st.value || 0);
+    const val = drawn ? drawn[idx] : Number(st.value || 0);
     const kind = String(st.kind || (idx === 0 ? 'start' : idx === rawSteps.length - 1 ? 'total' : (val >= 0 ? 'add' : 'sub')));
     let y0 = 0;
     let y1 = val;
@@ -355,14 +359,31 @@ export const WaterfallBridgeTemplate: React.FC<{ props: Record<string, any> }> =
             </div>
             <div style={{ fontSize: 50, fontWeight: 800, color: BRAND.text, letterSpacing: '-0.025em' }}>{title}</div>
           </div>
-          <span style={{ fontFamily: BRAND.fontMono, fontSize: 15, color: BRAND.gold, fontWeight: 700, letterSpacing: '0.1em' }}>WATERFALL BRIDGE</span>
+          <span style={{ fontFamily: BRAND.fontMono, fontSize: 15, color: BRAND.gold, fontWeight: 700, letterSpacing: '0.1em' }}>{drawn ? 'WATERFALL BRIDGE' : 'STEP BY STEP'}</span>
         </div>
 
         <div style={{
           flex: 1, background: BRAND.bgCard, borderRadius: 24, border: `1.5px solid ${withAlpha(BRAND.gold, 0.32)}`,
           boxShadow: '0 26px 68px rgba(2,4,18,0.75)', padding: '26px 36px', display: 'flex', flexDirection: 'column', justifyContent: 'center',
         }}>
-          <svg viewBox={`0 0 ${chartW} ${chartH}`} style={{ width: '100%', height: '100%' }}>
+          {!drawn ? (
+            <div style={{ display: 'flex', gap: 28, alignItems: 'stretch' }}>
+              {computed.map((c, i) => {
+                const p = spring({ frame: frame - toF(0.2 + i * 0.22, fps), fps, config: { damping: 16, stiffness: 140 } });
+                const last = i === computed.length - 1;
+                return (
+                  <div key={i} style={{
+                    flex: 1, minWidth: 0, padding: '44px 28px', borderRadius: 20, textAlign: 'center', opacity: p,
+                    transform: `translateY(${interpolate(p, [0, 1], [24, 0])}px)`,
+                    background: withAlpha(BRAND.gold, last ? 0.14 : 0.05), border: `2px solid ${withAlpha(BRAND.gold, last ? 0.7 : 0.25)}`,
+                  }}>
+                    <div style={{ fontSize: 32, fontWeight: 650, color: BRAND.textMuted, lineHeight: 1.25, minHeight: 120 }}>{c.label}</div>
+                    <div style={{ fontSize: Math.min(72, (computed.length > 4 ? 380 : 560) / Math.max(5, c.disp.length)), fontWeight: 800, color: last ? BRAND.goldBright : BRAND.text, whiteSpace: 'nowrap' }}>{c.disp}</div>
+                  </div>
+                );
+              })}
+            </div>
+          ) : <svg viewBox={`0 0 ${chartW} ${chartH}`} style={{ width: '100%', height: '100%' }}>
             {/* Baseline */}
             <line x1={20} y1={zeroY} x2={chartW - 20} y2={zeroY} stroke="rgba(255,255,255,0.22)" strokeWidth="2" />
 
@@ -432,7 +453,7 @@ export const WaterfallBridgeTemplate: React.FC<{ props: Record<string, any> }> =
                 </g>
               );
             })}
-          </svg>
+          </svg>}
         </div>
 
         {summaryNote ? (

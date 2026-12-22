@@ -1,3 +1,4 @@
+import { comparableValues, isNegative, signedBars } from './chartScale';
 import React from 'react';
 import { Easing, Img, interpolate, spring, staticFile, useCurrentFrame, useVideoConfig } from 'remotion';
 import { BRAND as DEFAULT_BRAND, GlassPill, StageBackdrop, useMotionTheme, withAlpha } from './theme';
@@ -2428,7 +2429,7 @@ export const RevenueBarsTemplate: React.FC<{ props: Record<string, any> }> = ({ 
     Array.isArray(props.bars) && props.bars.length >= 2
       ? props.bars.slice(0, 6).map((b: any, i: number, arr: any[]) => ({
           label: String(b.label || `P${i + 1}`),
-          value: Math.max(0.01, Number(b.value) || 10),
+          value: Number.isFinite(Number(b.value)) ? Number(b.value) : 0,
           display: String(b.display || b.value || ''),
           highlight: b.highlight !== undefined ? Boolean(b.highlight) : i === arr.length - 1,
         }))
@@ -2440,7 +2441,9 @@ export const RevenueBarsTemplate: React.FC<{ props: Record<string, any> }> = ({ 
           { label: "Q1 '26", value: 35.1, display: '$35.1B', highlight: true },
         ];
 
-  const maxVal = Math.max(...rawBars.map((b) => b.value), 1);
+  const values = comparableValues(rawBars) ?? rawBars.map((b) => b.value);
+  const maxVal = Math.max(...values, Number.EPSILON);
+  const signed = values.some((v) => v < 0) ? signedBars(values, 380) : null; // room for a label above and below
   const enter = spring({ frame, fps, config: { damping: 16, stiffness: 120 } });
   const badgeCol = positive ? BRAND.bullish : BRAND.bearish;
 
@@ -2507,11 +2510,14 @@ export const RevenueBarsTemplate: React.FC<{ props: Record<string, any> }> = ({ 
             justifyContent: 'space-around',
             gap: 36,
             padding: '64px 44px 20px',
-            borderBottom: `2px solid ${withAlpha(BRAND.gold, 0.45)}`,
+            borderBottom: signed ? 'none' : `2px solid ${withAlpha(BRAND.gold, 0.45)}`,
           }}
         >
+          {signed ? (
+            <div style={{ position: 'absolute', left: 0, right: 0, bottom: 20 + 56 + signed.below, borderTop: `2px solid ${withAlpha(BRAND.gold, 0.6)}` }} />
+          ) : null}
           {/* Subtle Horizontal Gridlines */}
-          {[0.25, 0.5, 0.75, 1.0].map((lvl) => (
+          {(signed ? [] : [0.25, 0.5, 0.75, 1.0]).map((lvl) => (
             <div
               key={lvl}
               style={{
@@ -2531,8 +2537,45 @@ export const RevenueBarsTemplate: React.FC<{ props: Record<string, any> }> = ({ 
               fps,
               config: { damping: 14, stiffness: 110 },
             });
-            const hPct = (bar.value / maxVal) * 410 * Math.max(0, grow);
+            const hPct = (values[idx] / maxVal) * 410 * Math.max(0, grow);
             const isHi = !!bar.highlight;
+            if (signed) {
+              const zero = 56 + signed.below;
+              const h = Math.max(4, Math.abs(signed.bars[idx]) * Math.max(0, grow));
+              const neg = values[idx] < 0;
+              const tone = neg ? BRAND.bearish : isHi ? BRAND.goldBright : '#7C94D4';
+              return (
+                <div key={idx} style={{ flex: 1, maxWidth: 210, height: '100%', position: 'relative', zIndex: 2 }}>
+                  <div
+                    style={{
+                      position: 'absolute',
+                      left: 0,
+                      right: 0,
+                      bottom: neg ? zero - h : zero,
+                      height: h,
+                      borderRadius: neg ? '4px 4px 16px 16px' : '16px 16px 4px 4px',
+                      background: `linear-gradient(${neg ? 0 : 180}deg, ${tone} 0%, ${withAlpha(tone, 0.6)} 100%)`,
+                    }}
+                  />
+                  <div
+                    style={{
+                      position: 'absolute',
+                      left: -40,
+                      right: -40,
+                      bottom: neg ? zero - h - 52 : zero + h + 12,
+                      textAlign: 'center',
+                      fontFamily: BRAND.fontMono,
+                      fontSize: 34,
+                      fontWeight: 800,
+                      color: neg ? BRAND.bearish : isHi ? BRAND.goldBright : BRAND.text,
+                      opacity: interpolate(grow, [0.4, 1], [0, 1], { extrapolateLeft: 'clamp', extrapolateRight: 'clamp' }),
+                    }}
+                  >
+                    {bar.display}
+                  </div>
+                </div>
+              );
+            }
             return (
               <div
                 key={idx}
@@ -3279,6 +3322,7 @@ export const PipStatFrameTemplate: React.FC<{ props: any }> = ({ props }) => {
         </div>
         {metrics.map((m, idx) => {
           const mp = spring({ frame: Math.max(0, frame - (12 + idx * 8)), fps, config: { damping: 16, stiffness: 160, mass: 0.85 } });
+          const tone = isNegative(m.value) ? BRAND.bearish : accent; // a loss is never green
           return (
             <div
               key={idx}
@@ -3288,14 +3332,14 @@ export const PipStatFrameTemplate: React.FC<{ props: any }> = ({ props }) => {
                 justifyContent: 'space-between',
                 padding: '18px 24px',
                 borderRadius: 14,
-                background: m.highlight ? `${accent}16` : 'rgba(255,255,255,0.045)',
-                border: m.highlight ? `1.5px solid ${accent}66` : '1px solid rgba(255,255,255,0.1)',
+                background: m.highlight ? `${tone}16` : 'rgba(255,255,255,0.045)',
+                border: m.highlight ? `1.5px solid ${tone}66` : '1px solid rgba(255,255,255,0.1)',
                 opacity: interpolate(mp, [0, 0.35, 1], [0, 0.9, 1]),
                 transform: `translateX(${interpolate(mp, [0, 1], [-28, 0])}px)`,
               }}
             >
               <span style={{ fontFamily: BRAND.fontSans, fontSize: 22, fontWeight: 600, color: '#DCE4F2' }}>{m.label}</span>
-              <span style={{ fontFamily: BRAND.fontMono, fontSize: 26, fontWeight: 800, color: m.highlight ? accent : '#FFFFFF' }}>
+              <span style={{ fontFamily: BRAND.fontMono, fontSize: 26, fontWeight: 800, color: m.highlight ? tone : '#FFFFFF' }}>
                 {m.value}
               </span>
             </div>

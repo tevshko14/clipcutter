@@ -33,6 +33,7 @@ import urllib.request
 import uuid
 from typing import Any, Dict, List, Optional, Tuple
 
+import cc_factlock as factlock
 from cc_config import APP_DIR, load_config
 from cc_db import row_to_dict, rows_to_list, with_db
 from cc_log import log
@@ -321,6 +322,7 @@ def _audit_short_spec_deterministically(
     probe: Dict[str, Any],
     frame_stats: List[Dict[str, Any]],
     mean_vol_db: Optional[float],
+    held: Optional[List[Dict[str, Any]]] = None,
 ) -> List[Dict[str, Any]]:
     """Run zero-latency deterministic checks covering every real Shorts failure mode."""
     issues: List[Dict[str, Any]] = []
@@ -406,6 +408,29 @@ def _audit_short_spec_deterministically(
                 "fix": "Click Re-Render 9:16 MP4 to apply clean non-overlapping intro timing.",
             })
 
+    # A graphic the fact check rejects, and that this render did not hold back, is in the video.
+    left_out = {str(h.get("id")) for h in (held or [])}
+    for h in held or []:
+        if h.get("no_prices"):
+            issues.append({
+                "timestamp": _fmt_ts_badge(float(h.get("start") or 0.0)),
+                "severity": "warn",
+                "category": "missing_prices",
+                "description": f"{h.get('reason')}, so you're on camera there instead of the chart.",
+                "fix": "Correct the chart's ticker or remove it, then re-render.",
+            })
+    for i, b in enumerate(factlock.lock_short_spec(sp)["beats"]):
+        if not (isinstance(b, dict) and factlock.is_held(b)) or str(b.get("id") or f"b{i + 1}") in left_out:
+            continue
+        claim = next(c for c in b["fact"]["claims"] if c["verdict"] in factlock.HELD)
+        issues.append({
+            "timestamp": _fmt_ts_badge(float(b.get("start") or 0.0)),
+            "severity": "fail",
+            "category": "unverified_fact",
+            "description": f"Shows \"{claim['shown'][:80]}\". {claim['reason']}.",
+            "fix": "Mark it correct, edit it or remove it, then re-render.",
+        })
+
     # 5. Caption safe-zone check
     cap_y = sp.get("caption_y")
     if cap_y is not None:
@@ -443,6 +468,7 @@ def run_short_visual_qa(
     spec: Optional[Dict[str, Any]] = None,
     work_dir: Optional[str | Path] = None,
     use_vision: bool = True,
+    held: Optional[List[Dict[str, Any]]] = None,
 ) -> Dict[str, Any]:
     """Generate 9-frame contact sheet & run deterministic + optional Gemini Vision QA on a rendered Short."""
     vid_p = Path(video_path)
@@ -456,7 +482,7 @@ def run_short_visual_qa(
     cs = generate_9frame_contact_sheet(vid_p, sheet_png, tile_w=320)
     probe = cs["probe"]
     mean_vol_db = _check_audio_mean_volume_db(vid_p) if probe.get("has_audio") else None
-    issues = _audit_short_spec_deterministically(spec, probe, cs["frame_stats"], mean_vol_db)
+    issues = _audit_short_spec_deterministically(spec, probe, cs["frame_stats"], mean_vol_db, held)
 
     vision_used = False
     vision_model = ""

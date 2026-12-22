@@ -32,6 +32,7 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
 from xml.etree import ElementTree as ET
 
+import cc_factlock as factlock
 from cc_config import APP_DIR, load_config
 from cc_db import row_to_dict, rows_to_list, with_db
 from cc_log import log
@@ -172,10 +173,35 @@ def list_short_jobs(
     return [_hydrate_short_row(r) for r in rows if r]  # type: ignore[misc]
 
 
+def short_words(spec: Dict[str, Any], short_id: str) -> List[Dict[str, Any]]:
+    """The Short's aligned words; companion Shorts only have them in the cache, after their first render."""
+    if spec.get("words"):
+        return spec["words"]
+    try:
+        return json.loads((SHORTS_CACHE_DIR / short_id / "aligned_words.json").read_text(encoding="utf-8")).get("words") or []
+    except (OSError, ValueError, AttributeError):
+        return []
+
+
+def short_fact_check(spec: Dict[str, Any], short_id: str) -> Dict[str, Any]:
+    """Which graphics a render would show, keyed by beat id plus `banner` and `text_behind_head`."""
+    locked = factlock.lock_short_spec(spec, short_words(spec, short_id))
+    items = {str(b.get("id") or f"b{i + 1}"): b.get("fact") for i, b in enumerate(locked["beats"]) if isinstance(b, dict)}
+    for name in ("banner", "text_behind_head"):
+        block = locked.get(name)
+        if isinstance(block, dict) and (name == "banner" or block.get("enabled")):
+            items[name] = block.get("fact")
+    items = {k: f for k, f in items.items() if f and f["claims"]}
+    return {"items": items, "held": sum(1 for f in items.values() if f["verdict"] in factlock.HELD)}
+
+
 def get_short_job(short_id: str) -> Optional[Dict[str, Any]]:
     with with_db() as conn:
         row = row_to_dict(conn.execute("SELECT * FROM short_jobs WHERE id = ?", (short_id,)).fetchone())
-    return _hydrate_short_row(row)
+    job = _hydrate_short_row(row)
+    if job:
+        job["fact_check"] = short_fact_check(job["spec"], short_id)
+    return job
 
 
 def create_short_job(
@@ -252,18 +278,65 @@ def update_short_job(short_id: str, **fields: Any) -> Optional[Dict[str, Any]]:
     return get_short_job(short_id)
 
 
-def patch_short_job_spec(short_id: str, spec_patch: Dict[str, Any], **fields: Any) -> Optional[Dict[str, Any]]:
-    """Merge top-level spec keys into the stored spec inside one write transaction.
+def _graphics_by_id(spec: Dict[str, Any]) -> Dict[str, Dict[str, Any]]:
+    out = {
+        str(b.get("id") or f"b{i + 1}"): b
+        for i, b in enumerate(spec.get("beats") or []) if isinstance(b, dict)
+    }
+    for name in ("banner", "text_behind_head"):
+        if isinstance(spec.get(name), dict):
+            out[name] = factlock.text_block(name, spec[name])
+    return out
 
-    Callers may send only the keys they changed. Replacing the whole document would erase the
-    Short's segments, words and beats, or undo whatever another request saved meanwhile.
-    """
+
+def approve_short_claims(
+    short_id: str, item_id: str, keys: List[str], source: str = "", passage: str = ""
+) -> Optional[Dict[str, Any]]:
+    """Record Tevis's "Correct" on a held graphic. Raises ValueError when it can't be approved as is."""
     with with_db() as conn:
         conn.execute("BEGIN IMMEDIATE")
         row = conn.execute("SELECT spec_json FROM short_jobs WHERE id = ?", (short_id,)).fetchone()
         if not row:
             return None
-        spec = {**json.loads(row["spec_json"] or "{}"), **spec_patch}
+        spec = json.loads(row["spec_json"] or "{}")
+        item = _graphics_by_id(spec).get(item_id)
+        if item is None:
+            raise ValueError("That graphic is no longer in this Short.")
+        approvals = dict(spec.get("fact_approvals") or {})
+        factlock.approve(item, approvals, keys, source=source, passage=passage)
+        spec["fact_approvals"] = approvals
+        conn.execute(
+            "UPDATE short_jobs SET spec_json = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?", (json.dumps(spec), short_id)
+        )
+        conn.commit()
+    return get_short_job(short_id)
+
+
+def patch_short_job_spec(
+    short_id: str, spec_patch: Dict[str, Any], typed_ids: Optional[List[str]] = None, **fields: Any
+) -> Optional[Dict[str, Any]]:
+    """Merge top-level spec keys into the stored spec inside one write transaction.
+
+    Callers may send only the keys they changed. Replacing the whole document would erase the
+    Short's segments, words and beats, or undo whatever another request saved meanwhile.
+    `typed_ids` names the graphics whose text Tevis typed himself; that text counts as approved.
+    """
+    # Approvals are only ever written by approve_short_claims() and by the typed edits below.
+    spec_patch = {k: v for k, v in spec_patch.items() if k != "fact_approvals"}
+    with with_db() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        row = conn.execute("SELECT spec_json FROM short_jobs WHERE id = ?", (short_id,)).fetchone()
+        if not row:
+            return None
+        before = json.loads(row["spec_json"] or "{}")
+        spec = {**before, **spec_patch}
+        if typed_ids:
+            old, new = _graphics_by_id(before), _graphics_by_id(spec)
+            approvals = dict(spec.get("fact_approvals") or {})
+            for item_id in typed_ids:
+                if item_id in old and item_id in new:
+                    factlock.approve_edits(old[item_id], new[item_id], approvals)
+            spec["fact_approvals"] = approvals
         # layout / matting_mode live both on the row and in the spec; an explicit value wins.
         for key in ("layout", "matting_mode"):
             if fields.get(key) and key not in spec_patch:
@@ -2261,6 +2334,7 @@ def export_short_fcpxml(
     timeline_name: str = "ClipCutter Vertical Short (9:16)",
     v2_overlays: Optional[List[Dict[str, Any]]] = None,
     v3_presenter_mov: Optional[str | Path] = None,
+    camera_clips: Optional[List[Dict[str, Any]]] = None,
     v_tbh_mov: Optional[str | Path] = None,
     v_tbh_dur_sec: float = 2.5,
     v3_captions_mov: Optional[str | Path] = None,
@@ -2274,6 +2348,7 @@ def export_short_fcpxml(
       - V1/A1 (spine)   : Clean 1080x1920 Royal Navy backdrop (or camera) + synced voice audio
       - V2    (lane=1)  : Every Remotion motion graphic, uploaded video, & uploaded image as independent movable clips
       - V3    (lane=2)  : Transparent alpha Virtual Green Screen presenter cutout (when presenter_cutout)
+      - next  (own lane): Full-screen camera over the backdrop and cutout where a graphic was held back
       - V4    (lane=3)  : Transparent alpha WhisperX kinetic captions (or lane=2 when no separate presenter cutout)
       - V5    (lane=4)  : Optional transparent alpha opening Hook Banner (or lane=3 when no separate presenter cutout)
     """
@@ -2312,7 +2387,7 @@ def export_short_fcpxml(
 
     res_idx = 3
     v2_refs: List[Tuple[str, Dict[str, Any]]] = []
-    for ov in (v2_overlays or []):
+    for ov in [*(v2_overlays or []), *({**c, "camera": True} for c in (camera_clips or []))]:
         fp = str(ov.get("file_path") or "").strip()
         if not fp or not os.path.isfile(fp):
             continue
@@ -2425,6 +2500,9 @@ def export_short_fcpxml(
         tcFormat="NDF",
     )
 
+    next_lane = 2 + bool(pres_aid)
+    camera_lane = next_lane
+    next_lane += any(ov.get("camera") for _, ov in v2_refs)
     for aid, ov in v2_refs:
         off_f = max(0, min(dur_f - 1, int(round(float(ov.get("start", 0.0)) * fps))))
         clip_dur_f = max(1, min(int(ov["dur_f"]), dur_f - off_f))
@@ -2432,26 +2510,24 @@ def export_short_fcpxml(
             main_clip, "asset-clip",
             name=ov["clip_label"],
             ref=aid,
-            lane=str(int(ov.get("lane", 1))),
+            lane=str(camera_lane if ov.get("camera") else int(ov.get("lane", 1))),
             offset=f"{off_f}/{fps}s",
             start="0s",
             duration=f"{clip_dur_f}/{fps}s",
             tcFormat="NDF",
         )
 
-    next_lane = 2
     if pres_aid:
         ET.SubElement(
             main_clip, "asset-clip",
             name="Virtual Green Screen Presenter",
             ref=pres_aid,
-            lane=str(next_lane),
+            lane="2",
             offset="0s",
             start="0s",
             duration=dur_str,
             tcFormat="NDF",
         )
-        next_lane += 1
 
     if tbh_aid:
         ET.SubElement(
@@ -2619,14 +2695,7 @@ def render_short_job_sync(
 
         # Save synced mobile .srt captions alongside MP4 (including newly aligned Companion Short words)
         srt_path = ""
-        words = spec.get("words") or []
-        if not words:
-            aligned_p = work_dir / "aligned_words.json"
-            if aligned_p.is_file():
-                try:
-                    words = json.loads(aligned_p.read_text(encoding="utf-8")).get("words") or []
-                except Exception:
-                    words = []
+        words = short_words(spec, short_id)
         if words:
             srt_path = export_short_srt(words, out_mp4.with_suffix(".srt"))
 
@@ -2667,9 +2736,10 @@ def render_short_job_sync(
             _cb(96.0, "Running 9-frame Visual QA check…")
             meta["visual_qa"] = sqa.run_short_visual_qa(
                 out_mp4,
-                spec=spec,
+                spec={**spec, "words": words},
                 work_dir=work_dir,
                 use_vision=True,
+                held=meta["held"],
             )
         except Exception as qae:
             log.debug("Auto Shorts Visual QA skipped for %s: %s", short_id, qae)
@@ -2678,7 +2748,10 @@ def render_short_job_sync(
             short_id,
             status="ready",
             progress=100.0,
-            status_message=f"Short ready ({meta['file_size_mb']} MB in {meta['elapsed_sec']}s)",
+            status_message=" · ".join(filter(None, [
+                f"Short ready ({meta['file_size_mb']} MB in {meta['elapsed_sec']}s)", factlock.held_text(sum(1 for h in meta["held"] if not (h.get("no_prices") or h.get("empty")))),
+                sv.missing_prices_text(meta["held"]),
+            ])),
             output_mp4_path=str(out_mp4),
             fcpxml_path=fcpxml_path,
             srt_path=srt_path,
@@ -2705,13 +2778,15 @@ def run_visual_qa_for_short_job(short_id: str, *, use_vision: bool = True) -> Di
         raise FileNotFoundError("Render the 9:16 Short MP4 first before running Visual QA.")
     work_dir = SHORTS_CACHE_DIR / short_id
     work_dir.mkdir(parents=True, exist_ok=True)
+    spec = job.get("spec") if isinstance(job.get("spec"), dict) else {}
+    meta = dict(job.get("render_meta") or {})
     qa_res = sqa.run_short_visual_qa(
         mp4,
-        spec=job.get("spec") if isinstance(job.get("spec"), dict) else {},
+        spec={**spec, "words": short_words(spec, short_id)},
         work_dir=work_dir,
         use_vision=use_vision,
+        held=meta.get("held"),
     )
-    meta = dict(job.get("render_meta") or {})
     meta["visual_qa"] = qa_res
     updated = update_short_job(short_id, render_meta=meta)
     return {"ok": True, "visual_qa": qa_res, "job": updated}
@@ -2749,7 +2824,7 @@ def prune_shorts_cache(max_dirs: int = 3, keep_id: str = "", max_total_gb: float
                     f.unlink(missing_ok=True)
                 except OSError:
                     pass
-        for pat in ("base_presenter_*.mp4", "beat_reel_*.mp4", "beat_reel_*.audio.json"):
+        for pat in ("base_presenter_*.mp4", "gap_camera_*.mp4", "beat_reel_*.mp4", "beat_reel_*.audio.json"):
             files = sorted(d.glob(pat), key=lambda x: x.stat().st_mtime, reverse=True)
             for f in files[1:]:
                 try:
@@ -3137,8 +3212,13 @@ def export_short_job_fcpxml(
     # 2. Track V2: Every Motion Graphic, Uploaded Video, and Uploaded Image as independent movable clips!
     _p(48.0, "Packaging every motion graphic, video clip & uploaded image for V2…")
     # Same placement rules as the MP4: beats start after the opening hook and never overlap.
+    no_prices = {h.get("id") for h in meta.get("held") or [] if h.get("no_prices")}
     intro = sv.plan_intro_and_beats(
-        {**spec, "beats": [b for b in (spec.get("beats") or []) if isinstance(b, dict)]}, dur_sec, layout
+        {**spec, "beats": [
+            {**b, "price_missing": True} if str(b.get("id") or f"b{i + 1}") in no_prices else b
+            for i, b in enumerate(b for b in (spec.get("beats") or []) if isinstance(b, dict))
+        ]}, dur_sec, layout,
+        words=short_words(spec, short_id),
     )
     beats = intro["beats"]
     v2_overlays: List[Dict[str, Any]] = []
@@ -3257,6 +3337,27 @@ def export_short_job_fcpxml(
                     "lane": 1,
                 })
 
+    # Where a graphic was held back, the full-screen camera covers both the backdrop and the cutout.
+    v_camera: List[Dict[str, Any]] = []
+    spans = sv.camera_spans(beats, dur_sec) if v3_presenter_mov else []
+    stitched = sorted(work_dir.glob("stitched_*.mp4"), key=lambda p: p.stat().st_mtime, reverse=True) if spans else []
+    if spans and not stitched:
+        raise FileNotFoundError("A graphic was held back since the last render. Render the Short again, then export.")
+    gap_cam = sv._full_screen_camera(stitched[0], work_dir, spec.get("speaker_focus") or "auto") if spans else None
+    for i, (c0, c1) in enumerate(spans, start=1):
+        dst_cam = media_dir / f"04_Full_Screen_Camera_{i:02d}.mp4"
+        params = {"start": round(c0, 3), "dur": round(c1 - c0, 3)}
+        if _export_media_stale(dst_cam, gap_cam, params):
+            r_cam = subprocess.run(
+                ["ffmpeg", "-y", "-nostdin", "-hide_banner", "-loglevel", "error", "-ss", f"{c0:.3f}", "-t", f"{c1 - c0:.3f}",
+                 "-i", str(gap_cam), *sv._h264_encode_args(bitrate="14M", crf="17"), "-an", str(dst_cam)],
+                capture_output=True, text=True,
+            )
+            if r_cam.returncode != 0:
+                raise RuntimeError(f"Camera clip for Resolve failed: {(r_cam.stderr or '')[:200]}")
+            _mark_export_media(dst_cam, gap_cam, params)
+        v_camera.append({"file_path": str(dst_cam), "start": c0, "end": c1, "media_duration_sec": c1 - c0, "name": "Full-screen camera"})
+
     # Copy EVERY uploaded custom asset (even if removed/unplaced) into Originals/ so nothing is ever lost!
     for a_idx, asset in enumerate(spec.get("custom_assets") or [], start=1):
         if isinstance(asset, dict):
@@ -3333,6 +3434,7 @@ def export_short_job_fcpxml(
         timeline_name=f"{job.get('title') or slug} (9:16 Editable)",
         v2_overlays=v2_overlays,
         v3_presenter_mov=v3_presenter_mov,
+        camera_clips=v_camera,
         v_tbh_mov=v_tbh,
         v_tbh_dur_sec=v_tbh_dur,
         v3_captions_mov=v3_cap,
@@ -3608,6 +3710,7 @@ def start_mine_shorts_task(
                                 use_llm=use_llm,
                                 auto_apply_layout=True,
                                 tighten_script=True,
+                                director="v1",  # one paid multi-minute run per mined Short would add up
                             )
                             directed_jobs.append(dir_res.get("job") or j)
                         except Exception as de:
@@ -3671,6 +3774,7 @@ def start_direct_short_task(
     auto_apply_layout: bool = True,
     tighten_script: bool = True,
     motion_density: Optional[str] = None,
+    director: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Run AI Shorts Producer & Visual Director asynchronously (immune to WKWebView 60s HTTP timeout)."""
     with _MINE_TASKS_LOCK:  # a second click joins the run already in progress
@@ -3709,6 +3813,8 @@ def start_direct_short_task(
                 auto_apply_layout=auto_apply_layout,
                 tighten_script=tighten_script,
                 motion_density=motion_density,
+                director=director,
+                say=lambda message: task.update(message=message),
             )
             task["status"] = "done"
             task["result"] = res
@@ -4219,6 +4325,7 @@ def import_edited_short_video(
     )
     sid = job["id"]
 
+    director_problem = ""
     if auto_direct or custom_assets:
         only_custom = (not auto_direct) and bool(custom_assets)
         try:
@@ -4233,6 +4340,7 @@ def import_edited_short_video(
             job = get_short_job(sid) or job
         except Exception as e:
             log.warning("Auto-direct on imported edited Short %s skipped: %s", sid, e)
+            director_problem = f" No graphics were added: {e}"
 
     if auto_render:
         try:
@@ -4258,6 +4366,8 @@ def import_edited_short_video(
             f"Created Short ({dur:.1f}s, {len(remapped_words)} words) — kept 100% of your exact cut "
             f"& directed motion graphics!"
         )
+    if director_problem:
+        msg = msg.replace(" & directed motion graphics!", ".").replace(" & motion graphics!", ".") + director_problem
 
     return {
         "ok": True,

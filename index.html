@@ -4581,6 +4581,22 @@
           </div>
         </div>
         <div class="field">
+          <label for="settingsMotionVersion">Director version</label>
+          <select id="settingsMotionVersion">
+            <option value="v1">v1: quick, one pass</option>
+            <option value="v2">v2: reads the whole video and checks its own graphics (testing)</option>
+          </select>
+          <div class="hint">v2 ignores the model above. It uses Gemini 4 Carbon or Claude Opus 5.6, takes several minutes, and needs a paid API key. To check its work it sends stills of your graphics, including frames of you on camera, to that provider.</div>
+        </div>
+        <div class="field">
+          <label for="settingsMotionLook">Graphics look</label>
+          <select id="settingsMotionLook">
+            <option value="clean">Clean: bigger text, one point each, you stay on camera</option>
+            <option value="classic">Classic: the earlier cards and framed window</option>
+          </select>
+          <div class="hint">Covers every graphic in long videos and the nine cards in Shorts. A graphic changes the next time you render it.</div>
+        </div>
+        <div class="field">
           <label>AI Director API key</label>
           <input type="password" id="settingsMotionApiKey" placeholder="Paste Gemini key from aistudio.google.com (blank = reuse Cut Engine key)">
         </div>
@@ -7668,6 +7684,8 @@ async function openSettings() {
     const rawMotionModel = config.motion_director_model || 'gemini-pro-latest';
     const normMotionModel = rawMotionModel === 'gemini-2.5-pro' ? 'gemini-pro-latest' : (rawMotionModel === 'gemini-2.5-flash' ? 'gemini-3.5-flash' : rawMotionModel);
     if ($('settingsMotionModel')) $('settingsMotionModel').value = normMotionModel;
+    if ($('settingsMotionVersion')) $('settingsMotionVersion').value = config.motion_director_version || 'v1';
+    if ($('settingsMotionLook')) $('settingsMotionLook').value = config.motion_look || 'clean';
     configureKeyDraft('settingsMotionApiKey', 'motion_director_api_key', config.configured_keys?.motion_director_api_key);
     configureKeyDraft('settingsTlClaudeKey', 'title_lab_anthropic_api_key', config.configured_keys?.title_lab_anthropic_api_key);
     if ($('settingsTlClaudeModel')) $('settingsTlClaudeModel').value = config.title_lab_claude_model || 'claude-sonnet-4-5';
@@ -7764,6 +7782,8 @@ async function saveSettings() {
       llm_editor_api_key: ($('settingsLlmApiKey')?.value || '').trim(),
       motion_director_provider: $('settingsMotionProvider')?.value || 'gemini',
       motion_director_model: $('settingsMotionModel')?.value || 'gemini-2.5-pro',
+      motion_director_version: $('settingsMotionVersion')?.value || 'v1',
+      motion_look: $('settingsMotionLook')?.value || 'clean',
       motion_director_api_key: ($('settingsMotionApiKey')?.value || '').trim(),
       title_lab_anthropic_api_key: ($('settingsTlClaudeKey')?.value || '').trim(),
       title_lab_claude_model: $('settingsTlClaudeModel')?.value || 'claude-sonnet-4-5',
@@ -8076,6 +8096,9 @@ function rcOpenJob(jobId) {
   pvMotionEditingQuoteId = '';
   pvMotionPasteTargetId = '';
   pvMotionGenerating = false;
+  pvDirector = { message: '', error: '' };
+  pvLeftOutOpen = false;
+  pvLeftOutAdding = '';
   pvMotionShowPaste = false;
   pvMotionRenderState = { running: false, done: 0, total: 0, message: '', error: '' };
   rcFilter = 'all';
@@ -8862,7 +8885,7 @@ let _rcUnrenderedMotionOverrideCb = null;
 
 function _rcGetUnrenderedMotionInfo(job) {
   const cues = ((job && job.motion && job.motion.cues) || []).filter(c => c && c.status !== 'awaiting_asset');
-  const enabled = cues.filter(c => Boolean(c.enabled));
+  const enabled = cues.filter(c => Boolean(c.enabled) && !pvCueHeld(c)); // held graphics aren't waiting on a render
   const rendered = enabled.filter(c => c.status === 'rendered');
   const failed = enabled.filter(c => c.status === 'error');
   const unrendered = enabled.filter(c => c.status !== 'rendered');
@@ -10124,6 +10147,9 @@ function pvBackStack() {
 // ── Step 3: Motion Graphics Studio (Royal Navy & Gold Local Remotion + A3 Music) ──
 
 let pvMotionGenerating = false;
+let pvDirector = { message: '', error: '' }; // graphics director v2, for the open job
+let pvLeftOutOpen = false;
+let pvLeftOutAdding = '';
 let pvMotionShowPaste = false;
 let pvMotionPromptCache = '';
 let pvMotionRenderState = { running: false, done: 0, total: 0, message: '', error: '' };
@@ -10221,6 +10247,8 @@ function pvGetOptSlotTranscript(slot) {
 
 function _pvMotionSummaryText(c) {
   const p = c.props || {};
+  if (c.template === 'money_flow') return [p.hub, (p.parties || []).map(x => x.name).filter(Boolean).join(', ')].filter(Boolean).join(' → ');
+  if (c.template === 'price_math') return (p.cases || []).map(x => `${x.name || 'Case'}: ${x.price || 'worked out'}`).join(' · ');
   if (c.template === 'media_showcase') return `${p.sourcePill || 'EXHIBIT'}${p.headline ? ' · ' + p.headline : ''}`;
   if (c.template === 'stock_price_trace' || c.template === 'stock_drawdown_chart') {
     const tk = String(p.ticker || 'STOCK').replace(/^\$/, '');
@@ -10311,11 +10339,13 @@ function pvRenderStep3Motion() {
   const activeCues = cues.filter(c => c.status !== 'awaiting_asset');
   const optSlots = cues.filter(c => c.status === 'awaiting_asset');
   const customWrappedCount = activeCues.filter(c => c.user_custom).length;
-  const enCues = activeCues.filter(c => c.enabled);
+  const heldCues = activeCues.filter(c => c.enabled && pvCueHeld(c));
+  const enCues = activeCues.filter(c => c.enabled && !pvCueHeld(c));
   const renCues = enCues.filter(c => c.status === 'rendered');
   const errCues = enCues.filter(c => c.status === 'error');
   const remCues = enCues.filter(c => c.status !== 'rendered');
   const density = motion.density || 'high';
+  const v2 = motion.director_version === 'v2';
   const mMode = motion.music_mode || 'off';
   const mTrack = motion.music_track || (tracks[0] ? tracks[0].filename : '01_Royal_Ambient_Piano.wav');
   const stylePreset = motion.style_preset || '';
@@ -10372,12 +10402,12 @@ function pvRenderStep3Motion() {
           <div style="display:flex;flex-direction:column;gap:6px;">
             <div style="font-size:10.5px;font-weight:700;text-transform:uppercase;letter-spacing:0.06em;color:#E3AD5B;">Graphics Density (V2)</div>
             <div class="rc-seg" style="width:fit-content;">
-              <button class="${density === 'high' ? 'active' : ''}" onclick="pvMotionSetOption({density:'high'})" title="4-6 beats in 60s hook + every 15-25s in body">High Impact</button>
-              <button class="${density === 'balanced' ? 'active' : ''}" onclick="pvMotionSetOption({density:'balanced'})" title="3-4 beats in hook + every 35-45s in body">Balanced</button>
+              <button class="${density === 'high' ? 'active' : ''}" onclick="pvMotionSetOption({density:'high'})" title="${v2 ? 'At most 1 graphic per 40 seconds' : '4-6 beats in 60s hook + every 15-25s in body'}">High Impact</button>
+              <button class="${density === 'balanced' ? 'active' : ''}" onclick="pvMotionSetOption({density:'balanced'})" title="${v2 ? 'At most 1 graphic per 60 seconds' : '3-4 beats in hook + every 35-45s in body'}">Balanced</button>
               <button class="${density === 'hook_only' ? 'active' : ''}" onclick="pvMotionSetOption({density:'hook_only'})" title="First 60s intro hook only">Hook Only</button>
             </div>
             <div style="font-size:11px;color:var(--text-dim);">
-              ${density === 'high' ? '4–6 hook beats + 1 graphic every ~15–25s in the body (real Yahoo Finance charts + overlays).' : density === 'balanced' ? '3–4 hook beats + 1 graphic every ~35–45s in the body.' : 'First 60 seconds intro hook only (fastest render).'}
+              ${v2 ? (density === 'high' ? 'At most 1 graphic per 40 seconds, counting your own exhibits.' : density === 'balanced' ? 'At most 1 graphic per 60 seconds, counting your own exhibits.' : 'At most 4 graphics, all in the first minute.') : density === 'high' ? '4–6 hook beats + 1 graphic every ~15–25s in the body (real Yahoo Finance charts + overlays).' : density === 'balanced' ? '3–4 hook beats + 1 graphic every ~35–45s in the body.' : 'First 60 seconds intro hook only (fastest render).'}
             </div>
           </div>
 
@@ -10458,6 +10488,17 @@ function pvRenderStep3Motion() {
             </div>
           </div>
         ` : '')}
+
+        ${pvDirector.message || pvDirector.error ? `
+          <div role="${pvDirector.error ? 'alert' : 'status'}" id="pvDirectorStatus" style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;padding:10px 12px;border-radius:8px;font-size:12px;background:rgba(5,11,47,0.65);border:1px solid ${pvDirector.error ? 'rgba(244,91,105,0.45)' : 'rgba(227,173,91,0.28)'};">
+            <span style="min-width:0;flex:1 1 260px;color:var(--text);">${esc(pvDirector.error ? `${pvDirector.error} Your previous graphics are unchanged.` : pvDirector.message)}</span>
+            ${pvDirector.error ? `
+              <span style="display:flex;gap:6px;">
+                <button class="btn-ghost btn-sm" onclick="pvMotionGenerateAI()" style="flex:0 0 auto;">Try again</button>
+                <button class="btn-ghost btn-sm" onclick="pvMotionGenerateAI('v1')" style="flex:0 0 auto;">Use quick director (v1)</button>
+              </span>` : ''}
+          </div>
+        ` : ''}
 
         <!-- Collapsible Zero-API Copy Prompt / Paste JSON Drawer -->
         ${pvMotionShowPaste ? `
@@ -10891,10 +10932,10 @@ function pvRenderStep3Motion() {
         const cntUp = unified.filter(u => u.origin === 'upgraded_phase3').length;
         const cntEx = unified.filter(u => u.origin === 'phase3_exhibit').length;
         const cntTr = unified.filter(u => u.origin === 'title_raw').length;
-        const isRowFlagged = (u) => u.rowType === 'cue' && (u.cue.audit_flags || []).some(f => f.severity === 'error' || f.severity === 'warning');
+        const isRowFlagged = (u) => u.rowType === 'cue' && ((u.cue.enabled && pvCueHeld(u.cue)) || pvCueFlags(u.cue).some(f => f.severity === 'error' || f.severity === 'warning'));
         const cntFlagged = unified.filter(isRowFlagged).length;
         const cntDateErr = unified.filter(u => u.rowType === 'cue' && (u.cue.audit_flags || []).some(f => f.severity === 'error')).length;
-        const cntWarnOnly = Math.max(0, cntFlagged - cntDateErr);
+        const cntHeld = heldCues.length;
         const cntHealed = unified.filter(u => u.rowType === 'cue' && (u.cue.audit_flags || []).some(f => f.type === 'auto_healed_year')).length;
         const staleFixPair = (() => {
           for (const u of unified) {
@@ -10934,9 +10975,9 @@ function pvRenderStep3Motion() {
             <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0;font-size:11.5px;">
               ${cntFlagged > 0 ? `
                 <span style="font-weight:700;color:${cntDateErr > 0 ? '#fca5a5' : '#fcd34d'};">
-                  &#9888; Fact-Check: ${cntDateErr > 0 ? `${cntDateErr} stale date error${cntDateErr === 1 ? '' : 's'}` : ''}${cntDateErr > 0 && cntWarnOnly > 0 ? ' &middot; ' : ''}${cntWarnOnly > 0 ? `${cntWarnOnly} stat${cntWarnOnly === 1 ? '' : 's'} to verify` : ''}
+                  &#9888; Fact-Check: ${cntDateErr > 0 ? `${cntDateErr} stale date error${cntDateErr === 1 ? '' : 's'}` : ''}${cntDateErr > 0 && cntHeld > 0 ? ' &middot; ' : ''}${cntHeld > 0 ? `${cntHeld} graphic${cntHeld === 1 ? '' : 's'} held back` : (cntDateErr > 0 ? '' : `${cntFlagged} to review`)}
                 </span>
-                <span style="color:var(--text-dim);">Review only flagged slides instead of auditing all ${activeCues.length}.</span>
+                <span style="color:var(--text-dim);">${cntHeld > 0 ? 'They stay out of the render and the Resolve timeline until you confirm the number or quote.' : `Review only flagged slides instead of auditing all ${activeCues.length}.`}</span>
               ` : `
                 <span style="font-weight:700;color:#6ee7b7;">&#10003; Fact-Check Clean</span>
                 <span style="color:var(--text-dim);">0 date or ungrounded stat warnings across ${activeCues.length} slides${cntHealed > 0 ? ` (${cntHealed} stale year${cntHealed === 1 ? '' : 's'} auto-fixed)` : ''}.</span>
@@ -11064,7 +11105,8 @@ function pvRenderStep3Motion() {
                         ${row.matchedP3 && row.origin === 'upgraded_phase3' ? `<span style="font-family:var(--mono);font-size:9.5px;color:#93c5fd;">from ${esc(row.matchedP3.filename)}</span>` : ''}
                         ${c.has_real_prices ? '<span style="font-size:9.5px;font-weight:700;padding:1px 5px;border-radius:4px;background:rgba(59,130,246,0.18);color:#60a5fa;">LIVE CHART</span>' : ''}
                         ${(() => {
-                          const fl = c.audit_flags || [];
+                          if (c.enabled && pvCueHeld(c)) return '<span style="font-size:9.5px;font-weight:700;padding:1px 6px;border-radius:4px;background:rgba(251,191,36,0.2);color:#fcd34d;border:1px solid rgba(251,191,36,0.45);">HELD BACK</span>';
+                          const fl = pvCueFlags(c);
                           const errF = fl.find(f => f.severity === 'error');
                           const warnF = fl.find(f => f.severity === 'warning');
                           const healF = fl.find(f => f.type === 'auto_healed_year');
@@ -11081,8 +11123,9 @@ function pvRenderStep3Motion() {
                       <div style="font-size:11px;color:var(--text-dim);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${esc(_pvMotionSummaryText(c))}">
                         ${esc(_pvMotionSummaryText(c))}
                       </div>
+                      ${pvExhibitMoves(c, rs.running)}
                       ${(() => {
-                        const fl = (c.audit_flags || []).filter(f => f.severity === 'error' || f.severity === 'warning');
+                        const fl = pvCueFlags(c).filter(f => f.severity === 'error' || f.severity === 'warning');
                         if (!fl.length) return '';
                         const first = fl[0];
                         return `<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-top:2px;font-size:10.5px;color:${first.severity === 'error' ? '#fca5a5' : '#fcd34d'};">
@@ -11102,12 +11145,15 @@ function pvRenderStep3Motion() {
                     ${!rs.running ? `<button class="btn-ghost btn-sm" onclick="pvMotionEditInBuilder('${c.id}')" title="Customize ticker, headline, stats or chart in Motion Studio Custom Builder & re-render just this cue" style="flex:0 0 auto;padding:3px 8px;font-size:10.5px;border-color:rgba(56,189,248,0.45);color:#7dd3fc;">Edit</button>` : ''}
                     <button class="btn-ghost btn-sm" onclick="pvMotionDeleteCue('${c.id}')" title="Remove cue" style="flex:0 0 auto;padding:3px 7px;font-size:11px;color:var(--text-dim);">&times;</button>
                   </div>
+                  ${c.enabled && pvCueHeld(c) ? pvFactNote(c) : ''}
                 </div>`;
             }).join('')}
           </div>
         `}
       </div>`;
       })()}
+
+      ${pvRenderLeftOut(motion)}
 
       <!-- Always-Visible Sticky Footer Navigation -->
       <div style="position:sticky;bottom:0;z-index:25;padding:12px 16px;border-radius:10px;background:var(--surface);border:1px solid var(--border-strong);display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;box-shadow:0 -8px 28px rgba(0,0,0,0.45);">
@@ -11233,13 +11279,96 @@ async function pvDeleteVoicePatch(patchId) {
   }
 }
 
+// ── Fact check: held graphics stay out of the video until Tevis confirms the number or quote ──
+let pvFactSourceKey = ''; // the claim whose "paste the passage" form is open
+let pvFactError = {};     // {cueId: message}
+
+function pvCueHeld(c) {
+  return ['blocked', 'check'].includes(((c && c.fact) || {}).verdict);
+}
+
+// Number, quote and chart problems are shown with their controls by pvFactNote instead.
+function pvCueFlags(c) {
+  return (c.audit_flags || []).filter(f => !['ungrounded_number', 'unverified_quote', 'unverified_chart', 'unverified_review'].includes(f.type));
+}
+
+// Whether one of his exhibits follows what he reads. Worked out when it renders, so nothing shows before that.
+function pvExhibitMoves(c, busy) {
+  if (c.template !== 'media_showcase' || !c.enabled || !(c.props || {}).imagePath) return '';
+  const focus = ((c.props.speech || {}).focus || []).map(f => String(f.text || '').trim()).filter(Boolean);
+  if (!c.hold_still && !focus.length) {
+    return c.speech_sig ? '<div style="font-size:10.5px;color:var(--text-dim);">Shows the whole page. Nothing on it clearly matches what you say here.</div>' : '';
+  }
+  const text = c.hold_still ? 'Shows the whole page.' : `Moves to ${focus.map(t => `&ldquo;${esc(t.length > 60 ? t.slice(0, 60).trim() + '…' : t)}&rdquo;`).join(', then ')} as you say it.`;
+  return `<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-size:10.5px;color:var(--text-dim);">
+    <span style="min-width:0;">${text}</span>
+    ${busy ? '' : `<button type="button" class="btn-ghost btn-sm" onclick="pvMotionUpdateCue('${esc(c.id)}', {hold_still:${!c.hold_still}})" style="flex:0 0 auto;width:auto;font-size:10px;padding:1px 8px;">${c.hold_still ? 'Follow my words' : 'Keep it still'}</button>`}
+  </div>`;
+}
+
+function pvFactNote(c) {
+  const btn = 'flex:0 0 auto;width:auto;padding:2px 9px;font-size:10.5px;';
+  const field = 'width:100%;box-sizing:border-box;padding:6px 8px;border-radius:6px;border:1px solid var(--border-strong);background:var(--surface);color:var(--text);font:inherit;font-size:11.5px;';
+  const claims = c.fact.claims.filter(x => x.verdict !== 'verified');
+  return `
+    <div data-fact-note="${esc(c.id)}" style="grid-column:1/-1;padding:8px 10px;border-radius:7px;border:1px solid rgba(251,191,36,0.4);background:rgba(120,53,15,0.18);font-size:11.5px;display:flex;flex-direction:column;gap:6px;">
+      ${claims.map(x => `
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
+          ${x.kind === 'review'
+            ? `<span style="flex:1;min-width:0;"><strong>${esc(x.reason)}</strong><br><span style="color:var(--text-dim);white-space:pre-line;">${esc(x.shown)}</span></span>`
+            : `<span style="min-width:0;color:var(--text-dim);">${x.kind === 'chart' ? '' : `<strong style="color:var(--text);">&ldquo;${esc(x.shown)}&rdquo;</strong> `}${esc(x.reason)}</span>`}
+          ${x.kind === 'chart' ? '' : `<button type="button" class="btn-ghost btn-sm" onclick="pvMotionApprove('${esc(c.id)}', '${x.key}', '${x.kind}')" style="${btn}">Correct</button>`}
+        </div>
+        ${pvFactSourceKey === c.id + x.key ? `
+          <form onsubmit="event.preventDefault();pvMotionApprove('${esc(c.id)}', '${x.key}', '${x.kind}', this)" style="display:flex;flex-direction:column;gap:6px;">
+            <div style="color:var(--text-dim);">This is someone else&rsquo;s quote. Paste the passage it comes from.</div>
+            <textarea name="passage" required rows="3" aria-label="Passage" style="${field}"></textarea>
+            <div style="display:flex;gap:6px;">
+              <input name="source" aria-label="Source" placeholder="Link or source name (optional)" style="${field}">
+              <button type="submit" class="btn-ghost btn-sm" style="${btn}">Confirm</button>
+            </div>
+          </form>` : ''}`).join('')}
+      ${c.fact.said ? `<div style="color:var(--text-dim);">You said here: &ldquo;${esc(c.fact.said)}&rdquo;</div>` : ''}
+      ${pvFactError[c.id] ? `<div role="alert" style="color:#fca5a5;">${esc(pvFactError[c.id])}</div>` : ''}
+      <div style="display:flex;gap:6px;">
+        <button type="button" class="btn-ghost btn-sm" onclick="pvMotionEditInBuilder('${esc(c.id)}')" style="${btn}">Edit</button>
+        <button type="button" class="btn-ghost btn-sm" onclick="pvMotionUpdateCue('${esc(c.id)}', {enabled:false})" title="Leave this graphic out. Tick its box to bring it back." style="${btn}">Remove</button>
+      </div>
+    </div>`;
+}
+
+async function pvMotionApprove(cueId, key, kind, form) {
+  if (!rcCurrentJobId) return;
+  const passage = form ? form.elements.passage.value : '';
+  const d = await api('POST', `/api/roughcut/jobs/${rcCurrentJobId}/motion/approve`, {
+    cue_id: cueId, keys: [key], passage, source: form ? form.elements.source.value : '',
+  });
+  delete pvFactError[cueId];
+  if (d.error) {
+    // Only someone else's quote can need more than an OK, so ask for the passage it came from.
+    if (kind === 'quote' && !passage) {
+      pvFactSourceKey = cueId + key;
+      pvRenderStage();
+    } else if (form) {
+      toast(d.error); // re-drawing would wipe the pasted passage
+    } else {
+      pvFactError[cueId] = d.error;
+      pvRenderStage();
+    }
+    return;
+  }
+  pvFactSourceKey = '';
+  rcCurrentJob.motion = d.motion;
+  pvRenderStage();
+}
+
 async function pvMotionRunAudit(autoFix = false) {
   if (!rcCurrentJobId) return;
   const d = await api('POST', `/api/roughcut/jobs/${rcCurrentJobId}/motion/audit`, { auto_fix_years: autoFix });
   if (d.error) { toast(d.error); return; }
   rcCurrentJob.motion = d.motion;
   const fa = d.fact_audit || {};
-  toast(fa.flagged_count ? `Fact-Check flagged ${fa.flagged_count} slide(s) for review` : 'Fact-Check clean — 0 date or stat warnings!');
+  toast(fa.flagged_count ? `Fact check: ${fa.flagged_count} graphic(s) to review` : 'Fact check clean: every number and quote matches what you said');
   pvRenderStage();
 }
 
@@ -11590,29 +11719,94 @@ async function pvMotionApplyPastedJson() {
   rcRenderStudio(rcCurrentJob);
 }
 
-async function pvMotionGenerateAI() {
+async function pvMotionGenerateAI(director) {
   if (!rcCurrentJobId || pvMotionGenerating) return;
+  const jobId = rcCurrentJobId;
   pvMotionGenerating = true;
+  pvDirector = { message: '', error: '' };
   pvRenderStage();
   try {
     const motion = rcCurrentJob.motion || {};
-    const d = await api('POST', `/api/roughcut/jobs/${rcCurrentJobId}/motion/generate`, {
+    let d = await api('POST', `/api/roughcut/jobs/${jobId}/motion/generate`, {
       density: motion.density || 'high',
       music_mode: motion.music_mode || 'off',
       music_track: motion.music_track || '01_Royal_Ambient_Piano.wav',
+      ...(director ? { director } : {}),
     });
+    const usesTask = d.async;
+    if (usesTask) d = await pvWaitForTask(d, jobId, message => { pvDirector.message = message; });
+    if (!d || rcCurrentJobId !== jobId) return; // another video was opened; its plan was saved with its own job
     if (d.error) {
-      toast(d.error);
+      if (motion.director_version === 'v2' && director !== 'v1') pvDirector.error = d.error;
+      else toast(d.error);
     } else {
       rcCurrentJob.motion = d.motion;
-      toast(`AI Director planned ${d.count} Royal Navy & Gold motion graphics (${d.motion.director_used})!`);
+      toast(usesTask ? d.message : `AI Director planned ${d.count} Royal Navy & Gold motion graphics (${d.motion.director_used})!`);
     }
   } catch (e) {
     toast(`Motion generation failed: ${e.message || e}`);
   } finally {
-    pvMotionGenerating = false;
-    if (rcCurrentJob) rcRenderStudio(rcCurrentJob);
+    if (rcCurrentJobId === jobId) {
+      pvMotionGenerating = false;
+      pvDirector.message = '';
+      if (rcCurrentJob) rcRenderStudio(rcCurrentJob);
+    }
   }
+}
+
+// Follow a background task to its end. Returns its result, {error}, or null once another video is open.
+async function pvWaitForTask(task, jobId, onMessage) {
+  let shown = '';
+  while (rcCurrentJobId === jobId) {
+    if (task.status === 'done') return task.result;
+    if (task.status === 'error' || !task.task_id) return { error: task.error || 'The app lost track of this run.' };
+    if (task.message !== shown) {
+      shown = task.message;
+      onMessage(shown);
+      if (pvStep === 3) pvRenderStage();
+    }
+    await new Promise(r => setTimeout(r, 1500));
+    task = await api('GET', `/api/bg-tasks/${task.task_id}`);
+  }
+  return null;
+}
+
+function pvRenderLeftOut(motion) {
+  const items = motion.left_out || [];
+  if (!items.length) return '';
+  return `
+    <details class="pv-panel" id="pvLeftOut" ${pvLeftOutOpen ? 'open' : ''} ontoggle="pvLeftOutOpen=this.open">
+      <summary style="cursor:pointer;font-size:13px;font-weight:600;color:var(--text);">Considered but left out (${items.length})</summary>
+      <div style="display:flex;flex-direction:column;gap:6px;margin-top:10px;">
+        ${items.map(x => `
+          <div style="display:grid;grid-template-columns:52px 1fr auto;gap:10px;align-items:center;padding:7px 9px;border-radius:8px;background:rgba(255,255,255,0.028);border:1px solid var(--border);font-size:12px;">
+            <span style="font-family:var(--mono);font-size:10.5px;color:var(--text-dim);">${rcFmtTime(x.start_sec)}</span>
+            <span style="min-width:0;color:var(--text);">${esc(x.claim)}<br><span style="font-size:11px;color:var(--text-dim);">${esc(x.reason)}</span></span>
+            <button class="btn-ghost btn-sm" onclick="pvMotionAddLeftOut('${esc(x.id)}')" ${pvLeftOutAdding || pvMotionGenerating ? 'disabled' : ''} aria-label="Add: ${esc(x.claim)}" style="flex:0 0 auto;padding:3px 10px;font-size:11px;">${pvLeftOutAdding === x.id ? 'Adding…' : 'Add'}</button>
+          </div>`).join('')}
+      </div>
+    </details>`;
+}
+
+async function pvMotionAddLeftOut(id) {
+  if (!rcCurrentJobId || pvLeftOutAdding) return;
+  const jobId = rcCurrentJobId;
+  pvLeftOutAdding = id;
+  pvRenderStage();
+  let d;
+  try {
+    d = await api('POST', `/api/roughcut/jobs/${jobId}/motion/left-out`, { id });
+    if (d.async) d = await pvWaitForTask(d, jobId, () => {});
+  } catch (e) {
+    d = { error: e.message || String(e) };
+  }
+  if (!d || rcCurrentJobId !== jobId) return;
+  pvLeftOutAdding = '';
+  if (!d.error) rcCurrentJob.motion = d.motion;
+  toast(d.error || d.message);
+  const scrolled = ($('pvStageRoot') || {}).scrollTop;
+  rcRenderStudio(rcCurrentJob);
+  if (scrolled && $('pvStageRoot')) $('pvStageRoot').scrollTop = scrolled;
 }
 
 async function pvMotionUpdateCue(cueId, patch) {
@@ -11620,7 +11814,9 @@ async function pvMotionUpdateCue(cueId, patch) {
   const d = await api('PUT', `/api/roughcut/jobs/${rcCurrentJobId}/motion`, { cue_id: cueId, ...patch });
   if (d.error) { toast(d.error); return; }
   rcCurrentJob.motion = d.motion;
+  const scrolled = ($('pvStageRoot') || {}).scrollTop; // rebuilding the studio would jump back to the top
   rcRenderStudio(rcCurrentJob);
+  if (scrolled && $('pvStageRoot')) $('pvStageRoot').scrollTop = scrolled;
 }
 
 async function pvMotionDeleteCue(cueId) {

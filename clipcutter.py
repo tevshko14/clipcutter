@@ -14,6 +14,7 @@ import sys
 import json
 import shutil
 import subprocess
+import tempfile
 import threading
 import time
 import uuid
@@ -163,6 +164,9 @@ import cc_roughcut as rc
 import cc_visuals as vis
 import cc_llm_editor as llm_ed
 import cc_motion as mot
+import cc_speech_sync as speech_sync
+import cc_director_v2 as director_v2
+import cc_factlock as factlock
 import cc_producer as prod
 import cc_planner as plan
 import cc_cutout as cutout
@@ -1199,6 +1203,13 @@ def api_update_config():
     _update_secret(config, data, "motion_director_api_key")
     if "motion_director_model" in data:
         config["motion_director_model"] = (data["motion_director_model"] or "").strip()
+    for key in ("motion_director_v2_model", "motion_review_model"):
+        if key in data:
+            config[key] = str(data[key] or "").strip()
+    if data.get("motion_director_version") in ("v1", "v2"):
+        config["motion_director_version"] = data["motion_director_version"]
+    if data.get("motion_look") in ("clean", "classic"):
+        config["motion_look"] = data["motion_look"]
     if "motion_density" in data:
         md = (data["motion_density"] or "high").strip().lower()
         if md in ("high", "balanced", "hook_only"):
@@ -1254,6 +1265,7 @@ def api_motion_studio_get():
         "custom_presets": normalize_custom_motion_presets(cfg.get("motion_custom_presets")),
         "font_pairings": MOTION_FONT_PAIRINGS,
         "spring_presets": MOTION_SPRING_PRESETS,
+        "look": cfg.get("motion_look") or "clean",
         "engine_ready": mot.find_motion_engine_dir() is not None,
     })
 
@@ -1673,7 +1685,7 @@ def api_motion_custom_ai_fill():
         "engine": engine,
         "template": out_tpl,
         "label": str(result.get("label") or by_id[out_tpl]["label"])[:72],
-        "duration_sec": max(3.5, min(14.0, float(result.get("duration_sec") or by_id[out_tpl].get("default_duration_sec") or 6.5))),
+        "duration_sec": max(3.5, min(max(14.0, mot.max_seconds(out_tpl) if out_tpl in mot.TALK_ALONG else 0.0), float(result.get("duration_sec") or by_id[out_tpl].get("default_duration_sec") or 6.5))),
         "props": out_props,
     })
 
@@ -1755,7 +1767,7 @@ def _run_custom_motion_render_sync(data: dict) -> dict:
                     props["companyName"] = yf.get("companyName") or tk
                 props["exchange"] = mot.normalize_exchange_name(str(props.get("exchange") or yf.get("exchange") or ""))
 
-    dur = max(3.0, min(16.0, float(data.get("duration_sec") or 6.5)))
+    dur = max(3.0, min(mot.max_seconds(tpl), float(data.get("duration_sec") or 6.5)))
     label = str(data.get("label") or props.get("headline") or props.get("companyName") or props.get("ticker") or mot.TEMPLATE_LABELS.get(tpl, tpl)).strip()[:72]
     is_overlay = tpl in mot.OVERLAY_TEMPLATES
     cfg = load_config()
@@ -1787,6 +1799,7 @@ def _run_custom_motion_render_sync(data: dict) -> dict:
 
     work_dir = APP_DIR / "custom_motion_cache"
     CUSTOM_MOTION_OUT_DIR.mkdir(parents=True, exist_ok=True)
+    mot.apply_look([cue])
     t0 = time.time()
     out_cues = mot.render_motion_cues_batch([cue], work_dir, motion_style=style)
 
@@ -1797,7 +1810,7 @@ def _run_custom_motion_render_sync(data: dict) -> dict:
 
     ext = Path(src_rendered).suffix.lower() or (".mov" if is_overlay else ".mp4")
     slug = re.sub(r"[^A-Za-z0-9_-]+", "_", label).strip("_")[:40] or tpl
-    out_name = f"{slug}_{tpl}_{cid[-6:]}{ext}"
+    out_name = f"{slug}_{tpl}{'-clean' if cue.get('look') else ''}_{cid[-6:]}{ext}"
     final_path = CUSTOM_MOTION_OUT_DIR / out_name
     shutil.copy2(src_rendered, final_path)
 
@@ -1807,7 +1820,8 @@ def _run_custom_motion_render_sync(data: dict) -> dict:
         "id": cid,
         "template": tpl,
         "template_label": mot.TEMPLATE_LABELS.get(tpl, tpl),
-        "transparent": is_overlay,
+        "transparent": bool(cue.get("transparent")),
+        "look": cue.get("look") or "",
         "label": label,
         "duration_sec": round(dur, 2),
         "style_preset": preset_id,
@@ -1890,6 +1904,8 @@ def api_motion_custom_send_to_roughcut():
         "props": dict(item.get("props") or {}),
         "status": "rendered",
     }
+    if item.get("look"):
+        new_cue["look"] = item["look"]
     # Store the clip under the name the renderer expects, so a later batch render recognises it
     # as finished instead of rendering it again.
     style = resolve_motion_style(load_config(), motion_data.get("style_preset") or "")
@@ -1902,7 +1918,7 @@ def api_motion_custom_send_to_roughcut():
     cues.append(new_cue)
     cues.sort(key=lambda c: float(c.get("start_sec") or 0.0))
     motion_data["cues"] = cues
-    _roughcut_update(job_id, motion_json=json.dumps(motion_data))
+    _save_job_motion(job_id, motion_data)
     return jsonify({"ok": True, "cue": new_cue, "job_id": job_id, "video_filename": job.get("video_filename") or job_id})
 
 
@@ -1930,7 +1946,7 @@ def _update_roughcut_cue_sync(data: dict) -> dict:
         raise ValueError(f"Unknown template: {tpl}")
     props = dict(data.get("props") or {})
     props.pop("logoDataUri", None)
-    dur = max(3.0, min(16.0, float(data.get("duration_sec") or target.get("duration_sec") or 6.5)))
+    dur = max(3.0, min(mot.max_seconds(tpl), float(data.get("duration_sec") or target.get("duration_sec") or 6.5)))
     label = str(data.get("label") or target.get("label") or mot.TEMPLATE_LABELS.get(tpl, tpl)).strip()[:72]
 
     if tpl in ("stock_price_trace", "stock_drawdown_chart", "pip_chart_frame", "catalyst_chart") and props.get("ticker"):
@@ -1956,6 +1972,7 @@ def _update_roughcut_cue_sync(data: dict) -> dict:
                 if yf.get("dateLabels"):
                     props["dateLabels"] = yf["dateLabels"]
 
+    before = {**target}
     start_s = float(target.get("start_sec") or 0.0)
     target.update({
         "enabled": True,
@@ -1984,6 +2001,9 @@ def _update_roughcut_cue_sync(data: dict) -> dict:
                 style = normalize_motion_style(pr["style"])
                 break
 
+    target.pop("fact", None)  # he asked to see this one, so render it even if a claim is still unconfirmed
+    mot.apply_look([target])
+    speech_sync.sync([target], analysis.get("units") or [])
     mot.render_motion_cues_batch([target], job_motion_dir, only_cue_ids={cue_id}, motion_style=style)
     # The render takes seconds: replace only this cue in the *current* plan so edits made
     # meanwhile to other cues, music or density survive.
@@ -1996,13 +2016,17 @@ def _update_roughcut_cue_sync(data: dict) -> dict:
     if not any(c.get("id") == cue_id for c in fresh_cues):
         raise FileNotFoundError(f"Cue {cue_id} was removed during the render")
     motion_data["cues"] = [target if c.get("id") == cue_id else c for c in fresh_cues]
+    factlock.approve_edits(before, target, motion_data.setdefault("fact_approvals", {}))
+    _check_motion_facts(fresh_job, motion_data, analysis.get("units"))
     _save_job_motion(job_id, motion_data)
     return {
         "ok": True,
         "cue": target,
+        "held": factlock.is_held(target),
         "job_id": job_id,
         "video_filename": job.get("video_filename") or job_id,
-        "message": f"Updated & re-rendered '{label}' on {job.get('video_filename') or job_id}!",
+        "message": f"Updated & re-rendered '{label}' on {job.get('video_filename') or job_id}!"
+        + (" It stays held back until you confirm it in Step 3." if factlock.is_held(target) else ""),
     }
 
 
@@ -4478,6 +4502,7 @@ def _load_job_motion(job: dict, visuals_data=None, analysis_units=None) -> dict:
     p3_items, p3_modes = mot.classify_phase3_placements(placements, motion.get("phase3_modes"))
     motion["phase3_modes"] = p3_modes
     motion["phase3_items"] = p3_items
+    motion["director_version"] = cfg.get("motion_director_version") or "v1"
     effective_style = resolve_motion_style(cfg, motion.get("style_preset") or "")
     motion["style_presets"] = [
         {"id": p["id"], "name": p["name"], "tagline": p.get("tagline", ""), "builtin": bool(p.get("builtin", True))}
@@ -4501,11 +4526,25 @@ def _load_job_motion(job: dict, visuals_data=None, analysis_units=None) -> dict:
                 _units = (json.loads(job.get("analysis_json") or "{}")).get("units") or []
             if _units:
                 motion["fact_audit"] = mot.audit_motion_cues_against_transcript(
-                    motion["cues"], _units, auto_heal_stale_years=False, script_text=_get_job_script_text(job)
+                    motion["cues"], _units, auto_heal_stale_years=False, script_text=_get_job_script_text(job),
+                    approvals=motion.get("fact_approvals"),
                 )
         except Exception:
             pass
+    _check_motion_facts(job, motion, analysis_units)
     return motion
+
+
+def _check_motion_facts(job: dict, motion: dict, units=None) -> None:
+    """Refresh every cue's verdict. Stored ones are never trusted: the cut, script or text may have changed."""
+    if not motion.get("cues"):
+        return
+    if units is None:
+        try:
+            units = (json.loads(job.get("analysis_json") or "{}")).get("units") or []
+        except ValueError:
+            units = []
+    mot.check_cue_facts(motion["cues"], units, _get_job_script_text(job), motion.get("fact_approvals"))
 
 
 def _get_job_script_text(job: dict) -> str:
@@ -4527,8 +4566,9 @@ def _get_job_script_text(job: dict) -> str:
 
 def _save_job_motion(job_id: str, motion: dict) -> None:
     """Persist motion_json (omitting transient UI-computed fields)."""
-    transient = {"phase3_items", "style_presets", "channel_default_preset_id"}
+    transient = {"phase3_items", "style_presets", "channel_default_preset_id", "director_version"}
     to_save = {k: v for k, v in motion.items() if k not in transient}
+    to_save["cues"] = [{k: v for k, v in c.items() if k != "fact"} for c in motion.get("cues") or []]
     _roughcut_update(job_id, motion_json=json.dumps(to_save))
 
 
@@ -4582,6 +4622,187 @@ def api_motion_prompt(job_id):
     return jsonify({"ok": True, "prompt": prompt, "density": density})
 
 
+def _store_motion_plan(job_id: str, data: dict, units: list, visuals_data: dict, hybrid: dict, ai_cues: list,
+                       director_used: str, density: str, v2: Optional[dict] = None) -> dict:
+    """Merge a new plan with what Tevis owns, check its facts and save it. `v2` holds director v2's extra fields."""
+    # Reload fresh DB motion plan after the AI call so concurrent edits (style_preset, music, custom cues) survive
+    with with_db() as conn:
+        fresh_job = row_to_dict(conn.execute("SELECT * FROM roughcut_jobs WHERE id = ?", (job_id,)).fetchone())
+    if not fresh_job:
+        raise LookupError("Rough Cut job was deleted while generating motion cues")
+    fresh_motion = _load_job_motion(fresh_job, visuals_data, analysis_units=units)
+    custom_cues_kept = [
+        c for c in (fresh_motion.get("cues") or [])
+        if isinstance(c, dict) and (_survives_rerun(c) if v2 else c.get("user_custom")) and not any(x.get("id") == c.get("id") for x in ai_cues)
+    ]
+    if v2:
+        # An edit Tevis made while the director was working wins over a new graphic in the same place.
+        ai_cues = [c for c in ai_cues if not any(
+            k.get("enabled", True) and float(k["start_sec"]) < c["end_sec"] and float(k["end_sec"]) > c["start_sec"]
+            for k in custom_cues_kept)]
+
+    cues = mot.weave_cues_with_framed_phase3(ai_cues, hybrid["framed_cues"], previous_cues=fresh_motion.get("cues"))
+    if custom_cues_kept:
+        existing_ids = {c.get("id") for c in cues}
+        cues.extend(c for c in custom_cues_kept if c.get("id") not in existing_ids)
+        cues.sort(key=lambda c: float(c.get("start_sec") or 0.0))
+    # Apply MediaPipe face-safe overlay side automatically when speaker sits off-center
+    sp_face = (json.loads(fresh_job.get("video_info_json") or "{}")).get("speaker_face") or {}
+    safe_side = sp_face.get("safe_overlay_side")
+    if sp_face.get("detected") and safe_side in ("left", "right"):
+        for _c in cues:
+            if _c.get("template") in ("checklist_overlay", "drawdown_overlay", "risk_alert_overlay", "ticker_bug_overlay"):
+                _p = dict(_c.get("props") or {})
+                if not _p.get("overlaySide"):
+                    _p["overlaySide"] = safe_side
+                    _c["props"] = _p
+    fresh_motion["cues"] = cues
+    fresh_motion["fact_audit"] = mot.audit_motion_cues_against_transcript(
+        cues, units, auto_heal_stale_years=True, script_text=_get_job_script_text(fresh_job),
+        approvals=fresh_motion.get("fact_approvals"),
+    )
+    _check_motion_facts(fresh_job, fresh_motion, units)
+    fresh_motion["density"] = density
+    fresh_motion["director_used"] = director_used
+    fresh_motion["phase3_modes"] = hybrid["phase3_modes"]
+    fresh_motion["phase3_items"] = hybrid["phase3_items"]
+    if v2:
+        fresh_motion.update(v2)
+    elif not data.get("frame_only"):  # an older v2 run no longer describes this plan
+        fresh_motion.pop("left_out", None)
+        fresh_motion.pop("director_run", None)
+    if "music_mode" in data:
+        fresh_motion["music_mode"] = data["music_mode"]
+    if "music_track" in data:
+        fresh_motion["music_track"] = data["music_track"]
+    _save_job_motion(job_id, fresh_motion)
+    return {
+        "ok": True,
+        "motion": fresh_motion,
+        "count": len(cues),
+        "framed_count": len(hybrid["framed_cues"]),
+        "upgraded_briefs": len(hybrid["upgrade_briefs"]),
+    }
+
+
+def _no_director_key(provider: str) -> str:
+    return (f"No {provider.title()} API key configured. Add one in Settings → AI Motion Graphics Studio "
+            "(free Gemini keys at aistudio.google.com), or use Copy Prompt / Paste JSON below.")
+
+
+_director_runs: dict[str, str] = {}  # job id -> task id of its latest v2 run
+_director_runs_lock = threading.Lock()
+
+
+def _survives_rerun(cue: dict) -> bool:
+    """Graphics Tevis added or edited stay when v2 plans again."""
+    return bool(cue.get("user_custom") or cue.get("user_edited")) and not cue.get("source_placement_id")
+
+
+def _start_director_v2(job: dict, data: dict, density: str):
+    """Plan with director v2 in the background. The saved plan is only replaced once every step has worked."""
+    job_id, cfg = job["id"], load_config()
+    provider, api_key = director_v2.director_key(cfg, data.get("provider") or "", data.get("api_key") or "")
+    if not api_key:
+        return jsonify({"error": _no_director_key(provider)}), 400
+
+    def work(tid):
+        started = time.time()
+        analysis = json.loads(job.get("analysis_json") or "{}")
+        visuals_data = json.loads(job.get("visuals_json") or "{}")
+        units = analysis.get("units") or []
+        motion = _load_job_motion(job, visuals_data)
+        hybrid = mot.build_hybrid_context(visuals_data.get("placements") or [], motion["phase3_modes"], units)
+        used: dict = {}
+        style = resolve_motion_style(cfg, motion.get("style_preset") or "")
+        video = next((p for p in (job.get("cfr_path"), job.get("video_path")) if p and os.path.exists(p)), "")
+
+        def say(message):
+            with _bg_tasks_lock:
+                if tid in _bg_tasks:
+                    _bg_tasks[tid]["message"] = message
+
+        stills_dir = Path(tempfile.mkdtemp(prefix="cc_director_"))
+        try:
+            result = director_v2.plan(
+                units,
+                ask=director_v2.make_ask(provider, api_key, director_v2.pick_models(cfg, provider), used),
+                sheets=lambda cues: director_v2.draw_stills(cues, stills_dir, video, style),
+                hybrid=hybrid,
+                survivors=[c for c in motion.get("cues") or [] if _survives_rerun(c)],
+                density=density,
+                script=_get_job_script_text(job),
+                video_filename=job.get("video_filename") or "",
+                approvals=motion.get("fact_approvals"),
+                template_rules=cfg.get("motion_template_rules"),
+                say=say,
+            )
+        finally:
+            shutil.rmtree(stills_dir, ignore_errors=True)
+        run = {**result["run"], **used, "seconds": round(time.time() - started)}
+        saved = _store_motion_plan(job_id, data, units, visuals_data, hybrid, result["cues"], f"{provider}:{used['model']}",
+                                   density, v2={"left_out": result["left_out"], "director_run": run})
+        note = f" {run['unreviewed']} weren't checked by the reviewer." if run["unreviewed"] else ""
+        saved["message"] = f"Planned {len(result['cues'])} graphics and left out {len(result['left_out'])}.{note}"
+        return saved
+
+    with _director_runs_lock:
+        with _bg_tasks_lock:
+            current = _bg_tasks.get(_director_runs.get(job_id) or "") or {}
+        if current.get("status") == "running":
+            return jsonify({"ok": True, "async": True, "task_id": current["task_id"], "status": "running", "message": current["message"]})
+        resp = _start_bg_task("motion_director", "Starting the graphics director…", work)
+        _director_runs[job_id] = resp.get_json()["task_id"]
+        return resp
+
+
+@app.route("/api/roughcut/jobs/<job_id>/motion/left-out", methods=["POST"])
+def api_motion_add_left_out(job_id):
+    """Add a graphic the director considered but left out. The fact lock still applies to it."""
+    data = request.json or {}
+    with with_db() as conn:
+        job = row_to_dict(conn.execute("SELECT * FROM roughcut_jobs WHERE id = ?", (job_id,)).fetchone())
+    if not job:
+        return jsonify({"error": "Job not found"}), 404
+    item = next((x for x in _load_job_motion(job).get("left_out") or [] if x.get("id") == data.get("id")), None)
+    if not item:
+        return jsonify({"error": "That suggestion is no longer in this plan."}), 404
+    cfg = load_config()
+    provider, api_key = director_v2.director_key(cfg, data.get("provider") or "", data.get("api_key") or "")
+    if not item.get("cue") and not api_key:
+        return jsonify({"error": _no_director_key(provider)}), 400
+
+    def work(_tid):
+        units = (json.loads(job.get("analysis_json") or "{}")).get("units") or []
+        cue = item.get("cue")
+        if not cue:  # it was left out before anyone designed it
+            cue = director_v2.design_one(
+                units, item, ask=director_v2.make_ask(provider, api_key, director_v2.pick_models(cfg, provider), {}),
+                script=_get_job_script_text(job), approvals=_load_job_motion(job).get("fact_approvals"),
+                template_rules=cfg.get("motion_template_rules"),
+            )
+        with with_db() as conn:
+            fresh = row_to_dict(conn.execute("SELECT * FROM roughcut_jobs WHERE id = ?", (job_id,)).fetchone())
+        if not fresh:
+            raise RuntimeError("Rough Cut job was deleted")
+        motion = _load_job_motion(fresh)
+        # `user_edited`, not `user_custom`: Tevis chose the moment, but the AI wrote the figures.
+        cue = {**cue, "enabled": True, "user_edited": True}
+        if not any(c.get("id") == cue["id"] for c in motion.get("cues") or []):
+            motion["cues"] = sorted([*(motion.get("cues") or []), cue], key=lambda c: float(c.get("start_sec") or 0.0))
+        replaced = mot.disable_overlapping_active_cues(motion["cues"], cue)
+        motion["left_out"] = [x for x in motion.get("left_out") or [] if x.get("id") != item["id"]]
+        _check_motion_facts(fresh, motion, units)
+        _save_job_motion(job_id, motion)
+        added = next(c for c in motion["cues"] if c["id"] == cue["id"])
+        message = "Added." if not factlock.is_held(added) else "Added, but held until you check its facts."
+        if replaced:
+            message += f" Turned off {replaced} graphic{'s' if replaced > 1 else ''} at the same moment."
+        return {"ok": True, "motion": motion, "message": message}
+
+    return _start_bg_task("motion_left_out", "Adding the graphic…", work)
+
+
 @app.route("/api/roughcut/jobs/<job_id>/motion/generate", methods=["POST"])
 def api_motion_generate(job_id):
     """Generate motion graphic cue plan via Gemini/OpenAI/Anthropic API, pasted JSON, or Phase 3 framing only."""
@@ -4606,6 +4827,8 @@ def api_motion_generate(job_id):
     hybrid = mot.build_hybrid_context(visuals_data.get("placements") or [], motion["phase3_modes"], units)
     frame_only = bool(data.get("frame_only", False))
     pasted_json = (data.get("pasted_json") or "").strip()
+    if not frame_only and not pasted_json and (data.get("director") or load_config().get("motion_director_version")) == "v2":
+        return _start_director_v2(job, data, density)
 
     try:
         if frame_only:
@@ -4629,22 +4852,10 @@ def api_motion_generate(job_id):
         else:
             cfg = load_config()
             job_script = _get_job_script_text(job)
-            provider = (data.get("provider") or cfg.get("motion_director_provider") or "gemini").strip().lower()
+            provider, api_key = director_v2.director_key(cfg, data.get("provider") or "", data.get("api_key") or "")
             model = (data.get("model") or cfg.get("motion_director_model") or "gemini-3.5-flash").strip()
-            # Only borrow the editor's key when it belongs to the same provider.
-            editor_key = (
-                (cfg.get("llm_editor_api_key") or "").strip()
-                if (cfg.get("llm_editor_provider") or "").strip().lower() == provider else ""
-            )
-            api_key = (
-                (data.get("api_key") or "").strip()
-                or (cfg.get("motion_director_api_key") or "").strip()
-                or editor_key
-            )
             if not api_key:
-                return jsonify({
-                    "error": f"No {provider.title()} API key configured. Add one in Settings → AI Motion Graphics Studio (free Gemini keys at aistudio.google.com), or use Copy Prompt / Paste JSON below."
-                }), 400
+                return jsonify({"error": _no_director_key(provider)}), 400
             ai_cues, director_used = mot.generate_motion_cues(
                 units,
                 provider=provider,
@@ -4663,53 +4874,10 @@ def api_motion_generate(job_id):
         log.error("Motion cue generation failed for %s: %s", job_id, e)
         return jsonify({"error": str(e)}), 400
 
-    # Reload fresh DB motion plan after the AI call so concurrent edits (style_preset, music, custom cues) survive
-    with with_db() as conn:
-        fresh_job = row_to_dict(conn.execute("SELECT * FROM roughcut_jobs WHERE id = ?", (job_id,)).fetchone())
-    if not fresh_job:
-        return jsonify({"error": "Rough Cut job was deleted while generating motion cues"}), 404
-    fresh_motion = _load_job_motion(fresh_job, visuals_data, analysis_units=units)
-    custom_cues_kept = [
-        c for c in (fresh_motion.get("cues") or [])
-        if isinstance(c, dict) and c.get("user_custom") and not any(x.get("id") == c.get("id") for x in ai_cues)
-    ]
-
-    cues = mot.weave_cues_with_framed_phase3(ai_cues, hybrid["framed_cues"], previous_cues=fresh_motion.get("cues"))
-    if custom_cues_kept:
-        existing_ids = {c.get("id") for c in cues}
-        cues.extend(c for c in custom_cues_kept if c.get("id") not in existing_ids)
-        cues.sort(key=lambda c: float(c.get("start_sec") or 0.0))
-    # Apply MediaPipe face-safe overlay side automatically when speaker sits off-center
-    sp_face = (video_info or {}).get("speaker_face") or {}
-    safe_side = sp_face.get("safe_overlay_side")
-    if sp_face.get("detected") and safe_side in ("left", "right"):
-        for _c in cues:
-            if _c.get("template") in ("checklist_overlay", "drawdown_overlay", "risk_alert_overlay", "ticker_bug_overlay"):
-                _p = dict(_c.get("props") or {})
-                if not _p.get("overlaySide"):
-                    _p["overlaySide"] = safe_side
-                    _c["props"] = _p
-    fresh_motion["cues"] = cues
-    fresh_motion["fact_audit"] = mot.audit_motion_cues_against_transcript(
-        cues, units, auto_heal_stale_years=True, script_text=_get_job_script_text(fresh_job)
-    )
-    fresh_motion["density"] = density
-    fresh_motion["director_used"] = director_used
-    fresh_motion["phase3_modes"] = hybrid["phase3_modes"]
-    fresh_motion["phase3_items"] = hybrid["phase3_items"]
-    if "music_mode" in data:
-        fresh_motion["music_mode"] = data["music_mode"]
-    if "music_track" in data:
-        fresh_motion["music_track"] = data["music_track"]
-    _save_job_motion(job_id, fresh_motion)
-    motion = fresh_motion
-    return jsonify({
-        "ok": True,
-        "motion": motion,
-        "count": len(cues),
-        "framed_count": len(hybrid["framed_cues"]),
-        "upgraded_briefs": len(hybrid["upgrade_briefs"]),
-    })
+    try:
+        return jsonify(_store_motion_plan(job_id, data, units, visuals_data, hybrid, ai_cues, director_used, density))
+    except LookupError as e:
+        return jsonify({"error": str(e)}), 404
 
 
 @app.route("/api/roughcut/jobs/<job_id>/motion/audit", methods=["POST"])
@@ -4726,9 +4894,11 @@ def api_motion_audit(job_id):
     motion = _load_job_motion(job, visuals_data)
     cues = list(motion.get("cues") or [])
     summary = mot.audit_motion_cues_against_transcript(
-        cues, units, auto_heal_stale_years=auto_fix, script_text=_get_job_script_text(job)
+        cues, units, auto_heal_stale_years=auto_fix, script_text=_get_job_script_text(job),
+        approvals=motion.get("fact_approvals"),
     )
     motion["cues"] = cues
+    _check_motion_facts(job, motion, units)
     motion["fact_audit"] = summary
     _save_job_motion(job_id, motion)
     return jsonify({"ok": True, "motion": motion, "fact_audit": summary})
@@ -4765,9 +4935,11 @@ def api_motion_fix_year(job_id):
         if mot.replace_year_in_cue(c, old_year, new_year) > 0:
             fixed_cues += 1
     summary = mot.audit_motion_cues_against_transcript(
-        cues, units, auto_heal_stale_years=False, script_text=_get_job_script_text(job)
+        cues, units, auto_heal_stale_years=False, script_text=_get_job_script_text(job),
+        approvals=motion.get("fact_approvals"),
     )
     motion["cues"] = cues
+    _check_motion_facts(job, motion, units)
     motion["fact_audit"] = summary
     _save_job_motion(job_id, motion)
     return jsonify({"ok": True, "fixed_cues": fixed_cues, "motion": motion, "fact_audit": summary})
@@ -4845,11 +5017,20 @@ def api_motion_update(job_id):
         for c in cues:
             if c.get("id") == cue_id:
                 old_dur = float(c.get("duration_sec") or 0.0)
+                if any(k in data for k in ("label", "start_sec", "end_sec", "props")):
+                    c["user_edited"] = True
                 if "enabled" in data:
                     want_en = bool(data["enabled"])
                     if want_en and c.get("status") == "awaiting_asset":
                         return jsonify({"error": "Attach a Fiscal.ai screenshot or paste a quote first to enable this wrapper."}), 400
                     c["enabled"] = want_en
+                if "hold_still" in data and c.get("template") == "media_showcase":
+                    c.pop("hold_still", None)
+                    if data["hold_still"]:
+                        c["hold_still"] = True
+                        c["props"] = {k: v for k, v in (c.get("props") or {}).items() if k != "speech"}
+                    c.pop("speech_sig", None)
+                    c["status"] = "planned"
                 if "label" in data and isinstance(data["label"], str):
                     c["label"] = data["label"].strip()[:120]
                     if c.get("template") == "media_showcase" and isinstance(c.get("props"), dict):
@@ -4873,7 +5054,9 @@ def api_motion_update(job_id):
                 if abs(float(c.get("duration_sec") or 0.0) - old_dur) > 0.05:
                     c["status"] = "planned"
                 if "props" in data and isinstance(data["props"], dict):
+                    before = {**c}
                     c["props"] = data["props"]
+                    factlock.approve_edits(before, c, motion.setdefault("fact_approvals", {}))
                     c["status"] = "planned"
                 break
 
@@ -4890,6 +5073,35 @@ def api_motion_update(job_id):
         cues = mot.weave_cues_with_framed_phase3(ai_only, hybrid["framed_cues"], previous_cues=cues)
 
     motion["cues"] = cues
+    _check_motion_facts(job, motion, analysis.get("units"))
+    _save_job_motion(job_id, motion)
+    return jsonify({"ok": True, "motion": motion})
+
+
+@app.route("/api/roughcut/jobs/<job_id>/motion/approve", methods=["POST"])
+def api_motion_approve(job_id):
+    """Tevis says a held graphic is correct. Someone else's quote also needs the passage it came from."""
+    data = request.json or {}
+    with with_db() as conn:
+        job = row_to_dict(conn.execute("SELECT * FROM roughcut_jobs WHERE id = ?", (job_id,)).fetchone())
+    if not job:
+        return jsonify({"error": "Job not found"}), 404
+    motion = _load_job_motion(job)
+    cue = next((c for c in motion.get("cues") or [] if c.get("id") == data.get("cue_id")), None)
+    if not cue:
+        return jsonify({"error": "That graphic is no longer in this plan."}), 404
+    try:
+        factlock.approve(
+            cue, motion.setdefault("fact_approvals", {}), data.get("keys") or [],
+            source=str(data.get("source") or ""), passage=str(data.get("passage") or ""),
+        )
+    except ValueError as e:
+        return jsonify({"error": str(e)}), 400
+    units = (json.loads(job.get("analysis_json") or "{}")).get("units") or []
+    motion["fact_audit"] = mot.audit_motion_cues_against_transcript(
+        motion["cues"], units, script_text=_get_job_script_text(job), approvals=motion["fact_approvals"]
+    )
+    _check_motion_facts(job, motion, units)
     _save_job_motion(job_id, motion)
     return jsonify({"ok": True, "motion": motion})
 
@@ -5284,6 +5496,12 @@ def _motion_render_worker(job_id: str, only_cue_ids=None):
             return
         motion = _load_job_motion(job)
         cues = list(motion.get("cues") or [])
+        changed = mot.repair_cues(cues, motion.get("phase3_items"))
+        changed += mot.apply_look(cues, only_cue_ids)
+        state["message"] = "Matching graphics to your words…"
+        units = json.loads(job.get("analysis_json") or "{}").get("units") or []
+        if speech_sync.sync(cues, units, only_cue_ids) or changed:
+            _save_job_motion(job_id, motion)  # these fields are part of the render hash, so save them first
         out_dir = ROUGHCUT_CACHE_DIR / job_id / "motion"
         effective_style = resolve_motion_style(load_config(), motion.get("style_preset") or "")
 
@@ -5326,7 +5544,8 @@ def _motion_render_worker(job_id: str, only_cue_ids=None):
             motion_style=effective_style,
         )
         _save_progress(rendered)
-        enabled_all = [c for c in rendered if c.get("enabled")]
+        held_note = factlock.held_text(sum(1 for c in rendered if c.get("enabled") and factlock.is_held(c)))
+        enabled_all = [c for c in rendered if c.get("enabled") and not factlock.is_held(c)]
         total_en = len(enabled_all)
         rendered_ok = sum(1 for c in enabled_all if c.get("status") == "rendered")
         errors = sum(1 for c in enabled_all if c.get("status") == "error")
@@ -5351,7 +5570,7 @@ def _motion_render_worker(job_id: str, only_cue_ids=None):
                     f"Rendered {rendered_ok}/{total_en} graphic(s) ({errors} failed — click Retry to finish)"
                     if errors
                     else f"Rendered {rendered_ok}/{total_en} graphic(s) — ready for V3!"
-                ),
+                ) + (f" · {held_note}" if held_note else ""),
                 "error": "",
             })
     except Exception as e:
@@ -5377,7 +5596,10 @@ def api_motion_render(job_id):
     only_cue_ids = {single_cue_id} if single_cue_id else None
 
     motion = _load_job_motion(job)
-    enabled = [c for c in (motion.get("cues") or []) if c.get("enabled")]
+    wanted = [c for c in (motion.get("cues") or []) if c.get("enabled")]
+    enabled = [c for c in wanted if not factlock.is_held(c)]
+    if wanted and (not enabled or (only_cue_ids and any(factlock.is_held(c) for c in wanted if c.get("id") in only_cue_ids))):
+        return jsonify({"error": "This needs your OK first: press Correct or Edit on the held graphic."}), 400
     if not enabled:
         return jsonify({"error": "No enabled motion cues to render."}), 400
     if only_cue_ids and not any(c.get("id") in only_cue_ids for c in enabled):
@@ -5556,6 +5778,7 @@ def api_motion_download_all(job_id):
             c for c in (motion.get("cues") or [])
             if isinstance(c, dict)
             and c.get("status") != "awaiting_asset"
+            and not factlock.is_held(c)
             and (include_disabled or c.get("enabled", True))
         ],
         key=lambda c: float(c.get("start_sec") or 0.0),
@@ -5908,6 +6131,10 @@ def _run_roughcut_export_core(job_id: str, data: dict, task_id: str = "") -> tup
         placements.append(pl)
 
     motion_placements = mot.motion_cues_to_visual_placements(motion_cues)
+    held_note = factlock.held_text(sum(1 for c in motion_cues if c.get("enabled") and factlock.is_held(c)))
+    outdated = mot.repair_cues(
+        [{**c} for c in motion_cues if c.get("enabled") and c.get("rendered_path")], motion_data.get("phase3_items")
+    )
     if motion_placements:
         placements.extend(motion_placements)
 
@@ -6046,7 +6273,10 @@ def _run_roughcut_export_core(job_id: str, data: dict, task_id: str = "") -> tup
         "mode": mode,
         "color_look": color_look,
         "graded_video_path": export_src_video,
-        "warning": grade_warning,
+        "warning": " ".join(filter(None, [
+            grade_warning, held_note and f"{held_note} (Step 3).",
+            outdated and f"{outdated} graphic(s) have fixes that aren't in this export; press Render in Step 3, then export again.",
+        ])),
         "fcpxml_path": fcpxml_path,
         "srt_path": srt_path,
         "markers_edl_path": markers_edl_path,
@@ -9392,7 +9622,7 @@ def api_pipeline_promote_roughcut(job_id):
 def api_shorts_status():
     """Return local vertical render capabilities (RVM matting, MediaPipe, Remotion 9:16, WhisperX, DeepFilterNet3)."""
     st = short_video.get_short_video_status()
-    return jsonify({"ok": True, **st})
+    return jsonify({"ok": True, **st, "director_version": load_config().get("motion_director_version") or "v1"})
 
 
 @app.route("/api/shorts/sources", methods=["GET"])
@@ -9627,17 +9857,34 @@ def api_shorts_job_detail(short_id):
         "posted_yt", "posted_ig", "posted_tt", "lifecycle_stage", "status", "status_message",
     }
     fields = {k: v for k, v in data.items() if k in allowed}
+    typed_ids = [str(i) for i in data.get("typed_ids") or []]
     if "layout" in fields and fields["layout"] not in short_video.VALID_SHORT_LAYOUTS:
         return jsonify({"error": f"Invalid layout: {fields['layout']}"}), 400
     if "spec" in fields and not isinstance(fields["spec"], dict):
         return jsonify({"error": "spec must be an object"}), 400
     if "spec" in fields:
-        updated = shorts_eng.patch_short_job_spec(short_id, fields.pop("spec"), **fields)
+        updated = shorts_eng.patch_short_job_spec(short_id, fields.pop("spec"), typed_ids=typed_ids, **fields)
     else:
         updated = shorts_eng.update_short_job(short_id, **fields)
     if not updated:
         return jsonify({"error": "Short job not found"}), 404
     return jsonify({"ok": True, "job": updated})
+
+
+@app.route("/api/shorts/jobs/<short_id>/approve", methods=["POST"])
+def api_shorts_approve(short_id):
+    """Tevis says a held graphic is correct. Someone else's quote also needs the passage it came from."""
+    data = request.get_json(silent=True) or {}
+    try:
+        job = shorts_eng.approve_short_claims(
+            short_id, str(data.get("item_id") or ""), data.get("keys") or [],
+            source=str(data.get("source") or ""), passage=str(data.get("passage") or ""),
+        )
+    except ValueError as e:
+        return jsonify({"error": str(e)}), 400
+    if not job:
+        return jsonify({"error": "Short job not found"}), 404
+    return jsonify({"ok": True, "job": job})
 
 
 def _parse_short_mine_count(raw_val) -> int:
@@ -10015,10 +10262,12 @@ def api_shorts_direct(short_id):
     auto_apply = bool(data.get("auto_apply_layout", True))
     tighten = bool(data.get("tighten_script", True))
     motion_density = data.get("motion_density")
+    director = "v1" if data.get("director") == "v1" else None
     if bool(data.get("async", False)):
         return jsonify(
             shorts_eng.start_direct_short_task(
                 short_id,
+                director=director,
                 use_llm=use_llm,
                 auto_apply_layout=auto_apply,
                 tighten_script=tighten,
@@ -10028,6 +10277,7 @@ def api_shorts_direct(short_id):
     try:
         res = shorts_dir.direct_short_job(
             short_id,
+            director=director,
             use_llm=use_llm,
             auto_apply_layout=auto_apply,
             tighten_script=tighten,

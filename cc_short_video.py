@@ -33,6 +33,7 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 
 import numpy as np
 
+import cc_factlock as factlock
 from cc_config import APP_DIR, load_config
 from cc_log import log
 
@@ -76,6 +77,12 @@ VALID_SHORT_TEMPLATES = {
     "short_metric_counter",
     "short_verdict_stamp",
 }
+
+# Cards that have a clean version (motion_engine/src/CleanShorts.tsx).
+CLEAN_SHORT_TEMPLATES = frozenset({
+    "short_stat_punch", "short_metric_counter", "short_bars_compare", "short_slider_reveal", "short_checklist_save",
+    "short_quote_card", "short_verdict_stamp", "short_stock_trace", "short_drawdown_chart",
+})
 
 OVERLAY_SHORT_TEMPLATES = {
     "short_hook_banner",
@@ -967,6 +974,52 @@ def _enrich_short_cue_props(template: str, props: Dict[str, Any]) -> Dict[str, A
     return p
 
 
+def load_beat_prices(beats: Any) -> List[Any]:
+    """Give each price chart its real prices. One without any gets `price_missing`, so Tevis is on camera there."""
+    out: List[Any] = []
+    for b in beats or []:
+        tpl = b.get("template") if isinstance(b, dict) else None
+        if tpl in ("short_stock_trace", "short_drawdown_chart") and str(b.get("kind") or "motion").lower() == "motion":
+            props = _enrich_short_cue_props(tpl, b.get("props") or {})
+            pts = props.get("pricePoints")
+            b = {**b, "props": props}
+            b.pop("price_missing", None)
+            if not (isinstance(pts, list) and len(pts) >= 4):
+                b["price_missing"] = True
+        out.append(b)
+    return out
+
+
+# What each card is about. Without it there is nothing true to draw.
+_CARD_POINT = {
+    "short_stat_punch": ("statNumber", "leftValue"), "short_metric_counter": ("toValue",), "short_quote_card": ("quote",),
+    "short_bars_compare": ("leftValue", "bars", "statNumber"), "short_slider_reveal": ("leftValue", "beforeValue"),
+    "short_checklist_save": ("items", "bullets"), "short_verdict_stamp": ("stamp", "verdict"),
+}
+
+
+def nothing_to_show(beat: Any) -> bool:
+    """True for a graphic whose own content is missing. The classic cards filled that gap with example numbers."""
+    if not isinstance(beat, dict) or str(beat.get("kind") or "motion").lower() != "motion":
+        return False
+    props = beat.get("props") or {}
+    keys = _CARD_POINT.get(str(beat.get("template") or "short_stat_punch"))
+    return bool(keys) and all(props.get(k) in (None, "", []) for k in keys)
+
+
+def missing_prices_text(held: Any) -> str:
+    names = [h.get("ticker") or "a chart with no ticker" for h in held or [] if h.get("no_prices")]
+    if not names:
+        return ""
+    return f"{len(names)} price chart{'s' if len(names) != 1 else ''} left out: no prices found for {', '.join(dict.fromkeys(names))}"
+
+
+def _short_look(template: str) -> str:
+    """The look chosen in Settings, shared with long videos. Empty for classic and for layers with one design."""
+    clean = str(load_config().get("motion_look") or "clean") == "clean"
+    return "clean" if clean and template in CLEAN_SHORT_TEMPLATES else ""
+
+
 _SHORT_REMOTION_BUNDLE_LOCK = threading.Lock()
 
 
@@ -1082,6 +1135,8 @@ def render_short_remotion_clips(
         }
         if motion_style:
             input_props["style"] = motion_style
+        if _short_look(tpl):
+            input_props["look"] = "clean"
 
         ext = ".mov" if is_overlay else ".mp4"
         h = _short_asset_key(version, input_props)
@@ -1872,7 +1927,7 @@ def _build_dual_host_stack_video(
 
 def _default_caption_y_for_layout(layout: str) -> int:
     if layout == "presenter_cutout":
-        return 1440  # Chest level cleanly below presenter's face & above bottom platform UI
+        return 1120  # Between the graphic and the top of his head. Lower lands on his face.
     if layout == "split_media_top":
         return 1015  # Right across the gold divider seam between top media and bottom Tevis
     if layout == "dual_host_stack":
@@ -2063,14 +2118,28 @@ def _stage_clean_voice(
     return out_m4a
 
 
-def plan_intro_and_beats(short_spec: Dict[str, Any], total_dur: float, layout: str) -> Dict[str, Any]:
+def plan_intro_and_beats(
+    short_spec: Dict[str, Any], total_dur: float, layout: str, words: Optional[List[Dict[str, Any]]] = None
+) -> Dict[str, Any]:
     """Resolve which opening hook runs, and where each beat lands after it.
 
     Shared by the MP4 render and the Resolve export so both place every layer at the same time.
+    A graphic whose number or quote isn't verified becomes a `camera` beat: Tevis is on screen there.
+    `words` are the Short's aligned words when the spec doesn't hold them yet.
     """
+    short_spec = factlock.lock_short_spec(short_spec, words)
+    held: List[Dict[str, Any]] = []
+
+    def _hold(item_id: str, item: Dict[str, Any], start: float) -> None:
+        claim = next((c for c in item["fact"]["claims"] if c["verdict"] in factlock.HELD), {})
+        held.append({"id": item_id, "start": round(start, 2), "shown": claim.get("shown", ""), "reason": claim.get("reason", "")})
+
     tbh_raw = short_spec.get("text_behind_head")
     tbh_cfg = tbh_raw if isinstance(tbh_raw, dict) else {}
     tbh_enabled = bool(tbh_cfg.get("enabled")) and bool(str(tbh_cfg.get("text") or "").strip())
+    if tbh_enabled and factlock.is_held(tbh_cfg):
+        _hold("text_behind_head", tbh_cfg, 0.0)
+        tbh_enabled = False
     tbh_dur = min(total_dur, max(1.4, min(4.0, float(tbh_cfg.get("duration_sec") or 2.5)))) if tbh_enabled else 0.0
 
     # Skip the banner while the Text Behind Head hook owns the opening.
@@ -2081,26 +2150,106 @@ def plan_intro_and_beats(short_spec: Dict[str, Any], total_dur: float, layout: s
         and bool(banner.get("headline") or banner.get("kicker") or banner.get("ticker"))
         and total_dur > 4.2
     )
+    if banner_enabled and factlock.is_held(banner):
+        _hold("banner", banner, 0.0)
+        banner_enabled = False
     banner_exit = banner_dur = 0.0
     if banner_enabled:
         banner_exit = max(2.0, min(3.6, float(banner.get("exitSec") or 3.4)))
         banner_dur = min(total_dur, banner_exit + 0.25)
 
     beats = [dict(b, id=str(b.get("id") or f"b{i+1}")) for i, b in enumerate(short_spec.get("beats") or [])]
+    between = bool(short_spec.get("camera_between_beats"))  # director v2: Tevis fills the time no graphic does
     # Guarantee Beat #1 NEVER collides underneath the opening Hook Banner or Text Behind Head!
     beats = _enforce_intro_and_beat_non_overlap(
         beats,
         intro_hold_sec=tbh_dur if tbh_enabled else banner_dur,
         total_dur=total_dur,
-        extend_final_to_end=(
+        extend_final_to_end=not between and (
             layout in ("presenter_cutout", "split_media_top") and not bool(short_spec.get("custom_assets_only"))
         ),
     )
+    for i, b in enumerate(beats):
+        if b.get("price_missing"):
+            ticker = str((b.get("props") or {}).get("ticker") or "").strip().upper()
+            held.append({"id": b["id"], "start": round(float(b["start"]), 2), "shown": f"{ticker} price chart".strip(),
+                         "reason": f"No price history was found for {ticker or 'this chart'}", "no_prices": True, "ticker": ticker})
+            beats[i] = {"id": b["id"], "kind": "camera", "start": 0.0 if i == 0 else b["start"], "end": b["end"]}
+        elif nothing_to_show(b):
+            held.append({"id": b["id"], "start": round(float(b["start"]), 2), "shown": "Empty graphic", "reason": "This graphic has nothing to show", "empty": True})
+            beats[i] = {"id": b["id"], "kind": "camera", "start": 0.0 if i == 0 else b["start"], "end": b["end"]}
+        elif factlock.is_held(b):
+            _hold(b["id"], b, float(b["start"]))
+            # Held first graphic: stay on camera from the start instead of cutting in after the hook.
+            beats[i] = {"id": b["id"], "kind": "camera", "start": 0.0 if i == 0 else b["start"], "end": b["end"]}
+    if between:
+        edges = [0.0, *(t for b in beats for t in (float(b["start"]), float(b["end"]))), total_dur]
+        gaps = [{"id": f"camera_{i}", "kind": "camera", "start": a, "end": b}
+                for i, (a, b) in enumerate(zip(edges[::2], edges[1::2])) if b - a > 0.1]
+        beats = sorted([*beats, *gaps], key=lambda b: float(b["start"]))
     return {
         "tbh_cfg": tbh_cfg, "tbh_enabled": tbh_enabled, "tbh_dur": tbh_dur,
         "banner_enabled": banner_enabled, "banner_exit": banner_exit, "banner_dur": banner_dur,
-        "beats": beats,
+        "beats": beats, "held": held,
     }
+
+
+def camera_spans(beats: List[Dict[str, Any]], total_dur: float) -> List[Tuple[float, float]]:
+    """Times when Tevis should fill the screen instead of a graphic."""
+    spans: List[Tuple[float, float]] = []
+    for b in beats:
+        if str(b.get("kind") or "motion").lower() != "camera":
+            continue
+        s0, s1 = max(0.0, float(b["start"])), min(total_dur, float(b["end"]))
+        if spans and s0 - spans[-1][1] < 0.05:
+            spans[-1] = (spans[-1][0], s1)
+        elif s1 > s0:
+            spans.append((s0, s1))
+    return spans
+
+
+def _full_screen_camera(stitched_src: Path, work_dir: Path, speaker_focus: str) -> Path:
+    """Face-tracked 9:16 camera for full-screen moments in the cutout and split layouts (cached)."""
+    import cc_face as face_tracker
+
+    st = stitched_src.stat()
+    sig = hashlib.sha1(f"{stitched_src.name}|{st.st_size}|{st.st_mtime_ns}|{speaker_focus}".encode("utf-8")).hexdigest()[:12]
+    out = work_dir / f"gap_camera_{sig}.mp4"
+    if not (out.is_file() and out.stat().st_size > 10_000):
+        part = _partial_path(out)
+        face_tracker.reframe_video_to_916(
+            stitched_src, part, sample_fps=2.0, out_w=SHORT_W, out_h=SHORT_H, speaker_focus=speaker_focus,
+        )
+        os.replace(part, out)
+    return out
+
+
+def _during(spans: List[Tuple[float, float]]) -> str:
+    """ffmpeg expression that is true inside `spans`, half-open on frame edges so cuts land exactly."""
+    return "+".join(
+        f"gte(t,{round(s0 * SHORT_FPS) / SHORT_FPS - 0.01:.3f})*lt(t,{round(s1 * SHORT_FPS) / SHORT_FPS - 0.01:.3f})"
+        for s0, s1 in spans
+    )
+
+
+def _show_camera_during(base: Path, camera: Path, spans: List[Tuple[float, float]], out: Path) -> Path:
+    """Cover `base` with the full-screen camera during `spans`."""
+    part = _partial_path(out)
+    res = subprocess.run(
+        [
+            "ffmpeg", "-y", "-nostdin", "-hide_banner", "-loglevel", "error",
+            "-i", str(base), "-i", str(camera),
+            "-filter_complex",
+            f"[1:v]scale={SHORT_W}:{SHORT_H},setsar=1[cam];"
+            f"[0:v][cam]overlay=0:0:eof_action=pass:enable='{_during(spans)}',format=yuv420p[v]",
+            "-map", "[v]", *_h264_encode_args(bitrate="14M", crf="16"), "-an", str(part),
+        ],
+        capture_output=True, text=True,
+    )
+    if res.returncode != 0 or not part.is_file():
+        raise RuntimeError(f"Full-screen camera step failed: {(res.stderr or '')[:220]}")
+    os.replace(part, out)
+    return out
 
 
 def compose_vertical_short(
@@ -2162,14 +2311,22 @@ def compose_vertical_short(
         # 2. Word-level 20ms WhisperX timestamps (reuse supplied words or run locally)
         words = short_spec.get("words")
         align_backend = "supplied"
-        if caption_style != "off" and not words:
+        needs_evidence = any(
+            factlock.find_claims(b) for b in (short_spec.get("beats") or []) if isinstance(b, dict)
+        )
+        if not words and (caption_style != "off" or needs_evidence):
             if progress_cb:
                 progress_cb(16.0, "Running WhisperX 20ms forced word alignment…")
-            words, align_backend = align_short_transcript(
-                stitched_src,
-                wdir,
-                initial_prompt=str(short_spec.get("initial_prompt") or ""),
-            )
+            try:
+                words, align_backend = align_short_transcript(
+                    stitched_src,
+                    wdir,
+                    initial_prompt=str(short_spec.get("initial_prompt") or ""),
+                )
+            except Exception as e:
+                if caption_style != "off":
+                    raise
+                log.warning("No transcript to check this Short's graphics against: %s", e)
             try:
                 (wdir / "aligned_words.json").write_text(
                     json.dumps({"backend": align_backend, "words": words}),
@@ -2184,7 +2341,8 @@ def compose_vertical_short(
 
         # Optional 0-2.5s "Text Behind Head" Hook Layer (Camera -> Giant Text -> Full-Frame RVM Keyed Presenter!)
         # and the compact Top Context Banner (never both). See plan_intro_and_beats().
-        intro = plan_intro_and_beats(short_spec, total_dur, layout)
+        short_spec = {**short_spec, "beats": load_beat_prices(short_spec.get("beats"))}
+        intro = plan_intro_and_beats(short_spec, total_dur, layout, words=words)
         tbh_cfg, tbh_enabled, tbh_dur = intro["tbh_cfg"], intro["tbh_enabled"], intro["tbh_dur"]
         banner_enabled, b_exit_clamped, banner_dur = intro["banner_enabled"], intro["banner_exit"], intro["banner_dur"]
         beats = intro["beats"]
@@ -2294,6 +2452,10 @@ def compose_vertical_short(
         base_video = wdir / "base_1080x1920.mp4"
 
         use_whip_pan = bool(short_spec.get("whip_pan", True))
+        # The cutout and split layouts have no full-screen camera of their own to fall back to.
+        full_cam_spans = camera_spans(beats, total_dur) if layout in ("presenter_cutout", "split_media_top") else []
+        if full_cam_spans:
+            use_whip_pan = False  # the wipe would smear the empty backdrop in as the camera ends
 
         if layout == "presenter_cutout":
             # Layer 0: Full-bleed 1080x1920 motion / chart / B-roll reel
@@ -2578,6 +2740,14 @@ def compose_vertical_short(
             else:
                 shutil.copy2(cam_916, base_video)
 
+        if full_cam_spans:
+            if progress_cb:
+                progress_cb(82.0, "Showing you full screen where a graphic was held back…")
+            base_video = _show_camera_during(
+                base_video, _full_screen_camera(stitched_src, wdir, speaker_focus), full_cam_spans,
+                wdir / "base_with_camera.mp4",
+            )
+
         # 4b. Optional 0-2.5s Text Behind Head Depth Hook (trimmed to ONLY first tbh_dur+0.35s — 30x faster — & overlaid in Step 5's single final pass!)
         tbh_mov = rendered_map.get("_tbh_overlay")
         tbh_intro_path: Optional[Path] = None
@@ -2708,7 +2878,13 @@ def compose_vertical_short(
         if cap_mov and Path(cap_mov).is_file():
             inputs += ["-i", cap_mov]
             out_lbl = "[vfinal]"
-            f_parts.append(f"{v_chain}[{next_in}:v]overlay=0:{caption_strip_y}:eof_action=pass,format=yuv420p{out_lbl}")
+            if full_cam_spans:  # only the cutout and split layouts have these
+                # Their higher captions would cover his face while he fills the screen.
+                low_y = max(caption_strip_y, _default_caption_y_for_layout("full_bleed_cutaway") - caption_strip_h // 2)
+                cap_y = f"'if({_during(full_cam_spans)},{low_y},{caption_strip_y})'"
+                f_parts.append(f"{v_chain}[{next_in}:v]overlay=0:{cap_y}:eof_action=pass,format=yuv420p{out_lbl}")
+            else:
+                f_parts.append(f"{v_chain}[{next_in}:v]overlay=0:{caption_strip_y}:eof_action=pass,format=yuv420p{out_lbl}")
             v_chain = out_lbl
             next_in += 1
         else:
@@ -2812,7 +2988,8 @@ def compose_vertical_short(
             "tbh_intro_path": str(tbh_intro_path) if tbh_intro_path and Path(tbh_intro_path).is_file() else "",
             "base_video_path": str(base_video) if base_video and Path(base_video).is_file() else "",
             "matting": matting_meta,
-            "beats_rendered": len(beats),
+            "beats_rendered": sum(1 for b in beats if str(b.get("kind") or "motion").lower() != "camera"),
+            "held": intro["held"],
             "elapsed_sec": round(elapsed, 2),
         }
     finally:
@@ -2870,6 +3047,9 @@ def render_short_remotion_stills(
         }
         if motion_style:
             input_props["style"] = motion_style
+        if _short_look(tpl):
+            input_props["look"] = "clean"
+            frame_idx = int(dur * SHORT_FPS) - 2  # the finished card: it builds up for about four seconds
         h = _short_asset_key(version, input_props, frame_idx)
         out_png = out_dir / f"still_{jid}_{tpl}_{h}.png"
         if out_png.is_file() and out_png.stat().st_size > 2_000:
@@ -3218,7 +3398,13 @@ def render_short_layout_previews(
             target_layouts.append("dual_host_stack")
 
     # Pick 3 meaningful moments: Hook (early), Mid-Story (middle), Closing (late)
-    beats = short_spec.get("beats") or []
+    locked = factlock.lock_short_spec(short_spec)
+    if factlock.is_held(locked.get("text_behind_head")):
+        locked["text_behind_head"] = {}
+    if factlock.is_held(locked.get("banner")):
+        locked["hook_banner"] = ""
+    short_spec = locked
+    beats = [{**b, "kind": "camera"} if factlock.is_held(b) else b for b in (short_spec.get("beats") or [])]
     moment_specs = [
         {"idx": 0, "label": "Hook", "t_local": min(2.6, total_dur * 0.14)},
         {"idx": 1, "label": "Mid", "t_local": total_dur * 0.48},
@@ -3251,7 +3437,9 @@ def render_short_layout_previews(
             if float(b.get("start", 0)) <= t_loc <= float(b.get("end", 0)):
                 matched_b = b
                 break
-        if matched_b is None and beats:
+        if matched_b is None and short_spec.get("camera_between_beats"):
+            matched_b = {"kind": "camera"}
+        elif matched_b is None and beats:
             matched_b = beats[min(len(beats) - 1, m["idx"])]
         moment_beats.append(matched_b)
 
@@ -3298,6 +3486,9 @@ def render_short_layout_previews(
     hook_banner_text = str(short_spec.get("hook_banner") or "").strip()
 
     if use_remotion:
+        moment_beats = [
+            {**b, "kind": "camera"} if b and (b.get("price_missing") or nothing_to_show(b)) else b for b in load_beat_prices(moment_beats)
+        ]
         for idx, b in enumerate(moment_beats):
             if not b or str(b.get("kind") or "motion").lower() != "motion":
                 continue
@@ -3436,7 +3627,10 @@ def render_short_layout_previews(
 
         for idx, m in enumerate(moment_specs):
             rgb = frames_rgb[idx]
-            if layout == "presenter_cutout":
+            on_camera = str((moment_beats[idx] or {}).get("kind") or "").lower() == "camera"
+            if on_camera and layout != "dual_host_stack":
+                canvas = _crop_cover_rgba(rgb, SHORT_W, SHORT_H, cx_norm=cx_norm)
+            elif layout == "presenter_cutout":
                 canvas = _load_still_or_fallback(f"m{idx}_full", SHORT_W, SHORT_H, transparent=False)
                 if idx < len(matted_busts):
                     bust = matted_busts[idx]
@@ -3498,7 +3692,8 @@ def render_short_layout_previews(
                 canvas.alpha_composite(badge_im, (18, 1758))
 
             # Authentic sample kinetic caption at layout's exact safe-zone Y (respecting clean_bold vs gold_box vs off)
-            canvas = _draw_preview_caption_strip(canvas, moment_words[idx], cap_y, caption_style=caption_style)
+            shown_y = max(cap_y, _default_caption_y_for_layout("full_bleed_cutaway")) if on_camera else cap_y
+            canvas = _draw_preview_caption_strip(canvas, moment_words[idx], shown_y, caption_style=caption_style)
 
             # Save crisp 540x960 preview JPEG
             fname = f"preview_{layout}_f{idx}.jpg"

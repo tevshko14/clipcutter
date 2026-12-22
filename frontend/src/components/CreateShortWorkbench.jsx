@@ -89,7 +89,7 @@ const LAYOUT_OPTIONS = [
     shortName: 'Virtual Green',
     name: 'Virtual Green Screen + Slides',
     desc: 'RVM presenter cutout over full 9:16 animated slides & charts',
-    defaultCaptionYPct: 75,
+    defaultCaptionYPct: 58,
   },
   {
     id: 'split_media_top',
@@ -1086,7 +1086,7 @@ export default function CreateShortWorkbench({
                       {[
                         { label: 'Top', pct: 28 },
                         { label: 'Mid', pct: 50 },
-                        { label: 'Below Face', pct: 75 },
+                        layout === 'presenter_cutout' ? { label: 'Above Head', pct: 58 } : { label: 'Below Face', pct: 75 },
                         { label: 'Low', pct: 83 },
                       ].map((pos) => (
                         <button

@@ -31,11 +31,13 @@ import uuid
 import wave
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from typing import Any, Callable, Optional
+from typing import Any, Callable, Iterable, Optional
 
+import cc_factlock as factlock
 from cc_config import (
     APP_DIR,
     is_default_motion_style,
+    load_config,
     motion_style_signature,
     normalize_motion_style,
 )
@@ -43,6 +45,7 @@ from cc_log import log
 from cc_motion_registry import (
     DEFAULT_SPECIALTY_CAPS,
     OVERLAY_TEMPLATES,
+    TALK_ALONG,
     TEMPLATE_BY_ID,
     TEMPLATE_CATEGORIES,
     TEMPLATE_LABELS,
@@ -52,6 +55,7 @@ from cc_motion_registry import (
     get_disabled_templates,
     get_effective_template_caps,
     get_template_catalog,
+    max_seconds,
 )
 
 MOTION_AUDIO_DIR = APP_DIR / "motion_audio"
@@ -76,6 +80,8 @@ _EDITOR_NOTE_HINTS = (
     "user-supplied", "user supplied", "sourcebook", "scribd", "replace with",
     "newswire capture", "wsj capture", "linked in", "distinguish ",
     "optional reference", "visual aid", "insert ", "screenshot of",
+    "supplied ", "replacement", "return to camera", "if available", "not live", "illustrative",
+    "full frame", "aspect ratio", "timeline based on", "source capture", "verified ", "complement with",
 )
 
 _GENERIC_FILENAME_RE = re.compile(
@@ -115,21 +121,18 @@ def _infer_source_pill(filename: str, note: str) -> str:
 def _clean_exhibit_caption(filename: str, note: str, cue_text: str) -> str:
     """Derive a clean viewer-facing headline (never printing internal editor instructions on screen)."""
     stem = Path(filename or "").stem
-    stem = re.sub(r"^\d+[\s_\-]+", "", stem)
+    stem = re.sub(r"^\d+[a-z]?[\s_\-]+", "", stem)  # "15b_NVIDIA_Relationship"
     stem = re.sub(r"[_\-]+", " ", stem).strip()
     is_meaningful_stem = bool(stem and len(stem) >= 4 and not _GENERIC_FILENAME_RE.match(stem))
 
     n = (note or "").strip()
-    # If filename is a clean descriptive name (e.g. "01_WSJ_Headline.png" -> "WSJ Headline"), prefer it
-    # whenever `note` is an internal production instruction (e.g. "User-supplied WSJ capture; SEC linked in sourcebook")
-    if is_meaningful_stem and (not n or _is_editor_note(n)):
+    # Notes are written for the editor ("Original 10Q, page 39."); the filename is the viewer's title.
+    if is_meaningful_stem:
         return _smart_truncate(stem, 64)
     if n and not _is_editor_note(n):
         n_clean = re.sub(r"^(?:replace\s+with|use|show)\s+", "", n, flags=re.I).strip()
         if len(n_clean) >= 5:
             return _smart_truncate(n_clean, 64)
-    if is_meaningful_stem:
-        return _smart_truncate(stem, 64)
     ct = (cue_text or "").strip()
     if ct:
         return _smart_truncate(ct, 64)
@@ -211,6 +214,137 @@ def classify_phase3_placements(
         })
 
     return items, resolved_modes
+
+
+def fix_exhibit_headlines(cues: list[dict], phase3_items: list[dict]) -> int:
+    """Replace editor notes that older plans put on screen as exhibit headlines. Titles Tevis typed stay."""
+    items = {str(it["placement_id"]): it for it in (phase3_items or [])}
+    fixed = 0
+    for c in cues or []:
+        it = items.get(str(c.get("source_placement_id") or ""))
+        head = str((c.get("props") or {}).get("headline") or "").rstrip("…").strip()
+        if not it or len(head) < 5 or head == it["caption"] or head not in str(it.get("note") or ""):
+            continue
+        if c.get("label") == c["props"]["headline"]:
+            c["label"] = it["caption"]
+        c["props"] = {**c["props"], "headline": it["caption"]}
+        c["status"] = "planned"
+        fixed += 1
+    return fixed
+
+
+_SCRIPT_NOTE_RE = re.compile(r"^\s*(?:source\s*:\s*)?(?:per\s+)?(?:the\s+)?approved\s+script\s*(?:[:\-–—·]\s*|$)", re.I)
+_MINUS_RE = re.compile(r"^\s*[-−–]\s*[$€£]?\d")
+PRICE_TEMPLATES = ("stock_price_trace", "stock_drawdown_chart", "catalyst_chart", "pip_chart_frame")
+
+
+def _drop_script_notes(obj: Any) -> Any:
+    """Remove "Approved Script:" from on-screen wording. It cites the script to the editor, not to viewers."""
+    if isinstance(obj, str):
+        return _SCRIPT_NOTE_RE.sub("", obj)
+    if isinstance(obj, list):
+        return [_drop_script_notes(x) for x in obj]
+    if isinstance(obj, dict):
+        return {k: (v if k in _DATA_PROP_KEYS else _drop_script_notes(v)) for k, v in obj.items()}
+    return obj
+
+
+def _repair_price_dates(dates: Any) -> Any:
+    """Undo an old year rewrite. Prices run oldest to newest, so a date after the next one has the wrong year."""
+    if not isinstance(dates, list) or len(dates) < 2:
+        return dates
+    out = [str(d) for d in dates]
+    if not all(re.fullmatch(r"\d{4}-\d{2}-\d{2}", d) for d in out):
+        return dates
+    for i in range(len(out) - 2, -1, -1):
+        while out[i] > out[i + 1]:
+            out[i] = f"{int(out[i][:4]) - 1}{out[i][4:]}"
+    return out
+
+
+def _design_version(cue: dict) -> int:
+    """2 when this graphic uses a design whose earlier version drew it wrongly, so an old render must be redone."""
+    p, tpl = cue.get("props") or {}, cue.get("template")
+    if tpl == "waterfall_bridge":
+        return 2
+    # Dates used to be drawn as 2025-12-22.
+    if tpl in ("stock_price_trace", "stock_drawdown_chart", "pip_chart_frame") and (p.get("priceDates") or p.get("dateLabels")):
+        return 2
+    if tpl == "revenue_bars":
+        shown = [re.search(r"\d\s*([KMBT])\b", str(b.get("display") or ""), re.I) for b in p.get("bars") or [] if isinstance(b, dict)]
+        if len({m.group(1).upper() for m in shown if m}) > 1:
+            return 2
+        for b in p.get("bars") or []:
+            try:
+                if isinstance(b, dict) and float(b.get("value") or 0) <= 0:
+                    return 2
+            except (TypeError, ValueError):
+                continue
+    if tpl == "price_vs_fundamentals" and re.search(r"\d,\d", str(p.get("gapSub") or p.get("gapTitle") or p.get("subtitle") or "")):
+        return 2
+    if tpl == "pip_stat_frame" and any(
+        isinstance(m, dict) and m.get("highlight") and _MINUS_RE.match(str(m.get("value") or "")) for m in p.get("metrics") or []
+    ):
+        return 2
+    return 1
+
+
+def repair_cues(cues: list[dict], phase3_items: Optional[list[dict]] = None) -> int:
+    """Fix saved graphics that would show a wrong date, a private note or a faulty old design. Returns how many need rendering."""
+    before = {id(c): (json.dumps(c.get("props") or {}, sort_keys=True, default=str), c.get("design_v")) for c in cues or []}
+    fix_exhibit_headlines(cues, phase3_items or [])
+    fixed = 0
+    for c in cues or []:
+        props = _drop_script_notes(c.get("props") or {})
+        if "priceDates" in props:
+            props["priceDates"] = _repair_price_dates(props["priceDates"])
+        c["props"] = props
+        if _design_version(c) > 1:
+            c["design_v"] = _design_version(c)
+        else:
+            c.pop("design_v", None)
+        if (json.dumps(props, sort_keys=True, default=str), c.get("design_v")) != before[id(c)]:
+            c["status"] = "planned"
+            fixed += 1
+    return fixed
+
+
+# Designs that have a clean version (motion_engine/src/cleanDesigns.tsx): all of them.
+CLEAN_TEMPLATES = frozenset(VALID_TEMPLATES)
+
+
+def apply_look(cues: list[dict], only_cue_ids: Optional[Iterable[str]] = None, look: str = "") -> int:
+    """Give graphics that are about to be rendered the chosen look. Returns how many changed.
+
+    Leave out graphics that won't be rendered now: the look is part of the render hash.
+    """
+    look = look or str(load_config().get("motion_look") or "clean")
+    wanted, changed = set(only_cue_ids or ()), 0
+    for c in cues or []:
+        if not c.get("enabled") or (wanted and c.get("id") not in wanted):
+            continue
+        clean = look == "clean" and c.get("template") in CLEAN_TEMPLATES
+        if not clean and not c.get("look"):
+            continue
+        # The clean big number sits beside Tevis; the classic one is a full-screen card.
+        overlay = c.get("template") in OVERLAY_TEMPLATES or (clean and c.get("template") == "stat_hero")
+        if clean and c.get("look") == "clean" and bool(c.get("transparent")) == overlay:
+            continue
+        c.pop("look", None)
+        if clean:
+            c["look"] = "clean"
+        c["transparent"] = overlay
+        c["status"] = "planned"
+        changed += 1
+    return changed
+
+
+def price_history_missing(cue: dict) -> bool:
+    """True for a price chart that has no prices to draw."""
+    if cue.get("template") not in PRICE_TEMPLATES:
+        return False
+    pts = (cue.get("props") or {}).get("pricePoints")
+    return not (isinstance(pts, list) and len(pts) >= 4)
 
 
 def build_hybrid_context(
@@ -322,6 +456,13 @@ def weave_cues_with_framed_phase3(
     merged_framed = []
     for fc in (framed_cues or []):
         prev = prev_by_pid.get(fc.get("source_placement_id"))
+        if prev and prev.get("look"):
+            fc = {**fc, "look": prev["look"]}  # part of the render hash
+        if prev and prev.get("hold_still"):
+            fc = {**fc, "hold_still": True}
+        speech = (prev or {}).get("props", {}).get("speech")
+        if speech and all(prev.get(k) == fc[k] for k in ("start_sec", "end_sec")) and prev["props"].get("imagePath") == fc["props"]["imagePath"]:
+            fc = {**fc, "speech_sig": prev.get("speech_sig"), "props": {**fc["props"], "speech": speech}}
         if prev and prev.get("rendered_path") and os.path.isfile(prev["rendered_path"]) and prev.get("render_hash") == _cue_hash(fc):
             fc = {
                 **fc,
@@ -976,6 +1117,7 @@ def build_director_prompt(
             "- Still anchor every cue's `start_sec` and `end_sec` strictly to the **SPOKEN TRANSCRIPT timestamps** below "
             "(because that is when Tevis actually speaks the line on camera).\n"
             "- Never invent numbers that appear in neither the approved script nor the spoken transcript.\n"
+            "- Viewers never see this script. Never write 'Approved Script' or any note to the editor in a graphic.\n"
             "--- BEGIN APPROVED SCRIPT ---\n"
             f"{script_excerpt}\n"
             "--- END APPROVED SCRIPT ---\n"
@@ -1020,7 +1162,7 @@ AVAILABLE TEMPLATES & EXACT `props` SCHEMA:
 
 VISUAL PACING & STRICT TRIGGER RULES:
 - Actively alternate Full-Screen Data Cards, Talking-Head PiP Windows (`pip_*`), and Lightweight Transparent Overlays (`lower_third_stat`, `risk_alert_overlay`, `ticker_bug_overlay`, `checklist_overlay`) so Tevis stays visually present and never shows 3 heavy full-screen cards back-to-back.
-- NEVER force a specialty template (`earnings_scorecard`, `portfolio_allocation`, `valuation_ladder`, `waterfall_bridge`, `scenario_projector`, `geo_map_story`) unless those exact facts actually appear in the spoken transcript!
+- NEVER force a specialty template (`earnings_scorecard`, `portfolio_allocation`, `valuation_ladder`, `waterfall_bridge`, `scenario_projector`, `geo_map_story`, `money_flow`, `price_math`) unless those exact facts actually appear in the spoken transcript!
 
 OPTIONAL USER-SUPPLIED EXHIBIT & QUOTE OPPORTUNITIES (BONUS — OFF BY DEFAULT):
 - In addition to your active motion cues, flag 1-2 high-impact OPTIONAL moments in this segment where Tevis could drop a **chart, filing, or visual screenshot** (stock price/drawdown, EV/Sales, P/E multiple, revenue/margin/FCF chart, slide, or post) OR paste a verbatim **leadership earnings-call quote** to wrap inside our clean Royal Navy & Brushed Gold branded frame before exporting to DaVinci Resolve:
@@ -1208,6 +1350,33 @@ def _call_anthropic_director(prompt: str, api_key: str, model: str = "claude-son
     return "".join(b.get("text", "") for b in (data.get("content") or [])), mdl
 
 
+def _plain_figures(template: str, props: dict) -> dict:
+    """Write figures the way they are shown and said ("20%", "15x", "$3B"), whatever form a model sent them in."""
+    if template != "price_math":
+        return props
+
+    def show(key: str, v: Any) -> Any:
+        n = factlock.amount(v, percent=key == "margin")
+        if n is None or (isinstance(v, str) and re.search(r"[$%x×]|times", v, re.I)):
+            return re.sub(r"×", "x", v) if isinstance(v, str) else v
+        if key == "margin":
+            return f"{n * 100:g}%"
+        if key == "multiple":
+            return f"{n:g}x"
+        return f"${v.strip()}" if isinstance(v, str) else factlock.money_text(n) if n >= 1e6 else f"${n:g}"
+
+    out = {**props}
+    if out.get("today") not in (None, ""):
+        out["today"] = show("today", out["today"])
+    if isinstance(out.get("shares"), (int, float)) and not isinstance(out["shares"], bool):
+        out["shares"] = factlock.money_text(out["shares"]).lstrip("$")
+    out["cases"] = [
+        {k: show(k, v) if k in ("revenue", "margin", "eps", "multiple", "price") and v not in (None, "") else v for k, v in c.items()}
+        for c in out.get("cases") or [] if isinstance(c, dict)
+    ]
+    return out
+
+
 def normalize_and_enrich_cues(
     raw_cues: list[dict],
     units: list[dict],
@@ -1249,9 +1418,13 @@ def normalize_and_enrich_cues(
         except (TypeError, ValueError):
             continue
         raw_dur = e - s
+        if tpl in TALK_ALONG and isinstance(item.get("props"), dict):
+            item = {**item, "props": _plain_figures(tpl, item["props"])}
         if tpl == "chapter_bumper":
             # Chapter dividers stay crisp & punchy (3.2s-4.6s)
             dur = max(3.2, min(4.6, raw_dur if raw_dur >= 2.8 else 3.6))
+        elif tpl in TALK_ALONG:
+            dur = max(6.0, min(max_seconds(tpl), raw_dur))
         else:
             # Give short cues a comfortable breathing floor (~5.5s) while respecting longer planned durations up to 16s
             if raw_dur < 5.5:
@@ -1310,6 +1483,9 @@ def normalize_and_enrich_cues(
         for rs, re_t in res_wins:
             if e <= rs - 0.35 or s >= re_t + 0.35:
                 continue
+            if tpl in TALK_ALONG and (e > rs + 3.0 or s >= rs - 2.6):
+                collides = True  # cut short, it would leave out what he says at the end
+                break
             if s < rs - 2.6:
                 e = round(rs - 0.4, 2)
             elif e > re_t + 2.6:
@@ -1391,7 +1567,7 @@ def normalize_and_enrich_cues(
         if non_overlapping and c["start_sec"] < non_overlapping[-1]["end_sec"] + 0.4:
             prev = non_overlapping[-1]
             # Trim previous slightly if possible, otherwise skip colliding cue
-            if c["start_sec"] - prev["start_sec"] >= 2.8:
+            if c["start_sec"] - prev["start_sec"] >= 2.8 and prev["template"] not in TALK_ALONG:
                 prev["end_sec"] = round(c["start_sec"] - 0.4, 2)
                 prev["duration_sec"] = round(prev["end_sec"] - prev["start_sec"], 2)
                 non_overlapping.append(c)
@@ -1642,7 +1818,7 @@ def should_suppress_raw_phase3_placement(
         ps = float(placement.get("start_sec") or 0.0)
         pe = float(placement.get("end_sec") or 0.0)
         for c in (motion_cues or []):
-            if not c.get("enabled") or c.get("source_placement_id"):
+            if not c.get("enabled") or c.get("source_placement_id") or factlock.is_held(c):
                 continue
             if c.get("status") != "rendered" or not c.get("rendered_path") or not os.path.exists(c["rendered_path"]):
                 continue
@@ -1854,10 +2030,14 @@ def ensure_mandatory_stock_price_trace(
 
 # ---------- Automated Slide Fact-Check Auditor & Stale-Year Guardrail ----------
 
+# Files, real prices and their dates: data, not wording, so no check may rewrite them.
+_DATA_PROP_KEYS = (
+    "logoPath", "imagePath", "originalImagePath", "dateLabels", "pricePoints", "priceDates", "rendered_path", "render_hash", "speech",
+)
 _SKIP_AUDIT_PROP_KEYS = {
-    "logoPath", "imagePath", "originalImagePath", "dateLabels", "pricePoints",
+    "logoPath", "imagePath", "originalImagePath", "dateLabels", "pricePoints", "priceDates",
     "ticker", "exchange", "sentiment", "timeframe", "delaySec", "score",
-    "overlaySide", "positive", "bullish", "highlight", "upscaledScale",
+    "overlaySide", "positive", "bullish", "highlight", "upscaledScale", "speech",
     "sourcePill",  # checked separately for years only (sourcePill boilerplate like "FISCAL.AI DATA" has no stats)
 }
 _MONTH_RE = re.compile(r"\b(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t|tember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\b", re.I)
@@ -1867,15 +2047,6 @@ _PRESENT_RELATIVE_RE = re.compile(
     re.I,
 )
 _PAST_YEAR_SPOKEN_RE = re.compile(r"\b(last year|prior year|year ago|previous year)\b", re.I)
-_SPOKEN_NUM_WORDS = {
-    "zero": 0, "one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7,
-    "eight": 8, "nine": 9, "ten": 10, "eleven": 11, "twelve": 12, "thirteen": 13, "fourteen": 14,
-    "fifteen": 15, "sixteen": 16, "seventeen": 17, "eighteen": 18, "nineteen": 19,
-    "twenty": 20, "thirty": 30, "forty": 40, "fifty": 50, "sixty": 60, "seventy": 70,
-    "eighty": 80, "ninety": 90, "hundred": 100, "thousand": 1000, "million": 1_000_000, "billion": 1_000_000_000,
-    "half": 0.5, "quarter": 25, "couple": 2, "few": 3, "dozen": 12,
-}
-
 
 def _iter_cue_strings(obj: Any, path: str = "") -> list[tuple[str, str]]:
     """Collect (field_path, text) leaves from a cue's props/label for fact auditing."""
@@ -1885,7 +2056,7 @@ def _iter_cue_strings(obj: Any, path: str = "") -> list[tuple[str, str]]:
             out.append((path, obj))
     elif isinstance(obj, dict):
         for k, v in obj.items():
-            if k in ("logoPath", "imagePath", "originalImagePath", "dateLabels", "pricePoints", "rendered_path", "render_hash"):
+            if k in _DATA_PROP_KEYS:
                 continue
             sub = f"{path}.{k}" if path else str(k)
             out.extend(_iter_cue_strings(v, sub))
@@ -1905,7 +2076,7 @@ def _replace_year_in_obj(obj: Any, old_y: str, new_y: str) -> tuple[Any, int]:
         total = 0
         out_d = {}
         for k, v in obj.items():
-            if k in ("logoPath", "imagePath", "originalImagePath", "dateLabels", "pricePoints", "rendered_path", "render_hash"):
+            if k in _DATA_PROP_KEYS:
                 out_d[k] = v
             else:
                 nv, c = _replace_year_in_obj(v, old_y, new_y)
@@ -1924,7 +2095,7 @@ def _replace_year_in_obj(obj: Any, old_y: str, new_y: str) -> tuple[Any, int]:
 
 
 def replace_year_in_cue(cue: dict, old_year: int | str, new_year: int | str) -> int:
-    """Replace stale year in cue label & props (preserving Yahoo Finance pricePoints/dateLabels). Returns replacement count."""
+    """Replace stale year in cue label & props (preserving Yahoo Finance prices and dates). Returns replacement count."""
     oy, ny = str(old_year).strip(), str(new_year).strip()
     if not oy or not ny or oy == ny:
         return 0
@@ -1935,7 +2106,7 @@ def replace_year_in_cue(cue: dict, old_year: int | str, new_year: int | str) -> 
         if isinstance(obj, str):
             return dup_re.sub(ny, obj)
         if isinstance(obj, dict):
-            return {k: (_clean_dup_range(v) if k not in ("logoPath", "imagePath", "originalImagePath", "dateLabels", "pricePoints") else v) for k, v in obj.items()}
+            return {k: (_clean_dup_range(v) if k not in _DATA_PROP_KEYS else v) for k, v in obj.items()}
         if isinstance(obj, list):
             return [_clean_dup_range(x) for x in obj]
         return obj
@@ -1955,45 +2126,23 @@ def replace_year_in_cue(cue: dict, old_year: int | str, new_year: int | str) -> 
     return total
 
 
-def _extract_spoken_numbers(spoken_text: str) -> set[float]:
-    """Extract numeric values from spoken transcript (both digits like '$27 billion' / '47.5%' and number words)."""
-    vals: set[float] = set()
-    txt = (spoken_text or "").replace(",", "")
-    # Normalize spaced decimals from Whisper like "$6 .3 billion" -> "$6.3 billion"
-    txt = re.sub(r"(\d)\s+\.\s*(\d)", r"\1.\2", txt)
-    for m in re.finditer(r"\b(\d+(?:\.\d+)?)\b", txt):
-        try:
-            v = float(m.group(1))
-            vals.add(v)
-            vals.add(round(v, 1))
-            vals.add(float(int(round(v))))
-        except ValueError:
-            pass
-    # Capture spoken words ("a million" -> 1, "two billion" -> 2, "three hundred" -> 300, "fifty" -> 50)
-    low = txt.lower()
-    if re.search(r"\b(a|one)\s+(million|billion|trillion|thousand|hundred)\b", low):
-        vals.add(1.0)
-    toks = re.findall(r"[a-z]+", low)
-    for i, tk in enumerate(toks):
-        if tk in _SPOKEN_NUM_WORDS:
-            v = float(_SPOKEN_NUM_WORDS[tk])
-            vals.add(v)
-            # Combine compound spoken numbers like "twenty five" -> 25 or "three hundred" -> 300
-            if i + 1 < len(toks) and toks[i + 1] in _SPOKEN_NUM_WORDS:
-                nxt = float(_SPOKEN_NUM_WORDS[toks[i + 1]])
-                if 20 <= v <= 90 and 1 <= nxt <= 9:
-                    vals.add(v + nxt)
-                elif 1 <= v <= 9 and nxt == 100:
-                    vals.add(v * 100.0)
-    # Also include pairwise differences x100 for bps deltas (e.g. 37% -> 45% = 800 bps)
-    small_nums = [v for v in vals if 0 < v < 200]
-    for a in small_nums[:12]:
-        for b in small_nums[:12]:
-            if a != b:
-                diff = abs(a - b)
-                vals.add(round(diff, 1))
-                vals.add(round(diff * 100.0, 0))
-    return vals
+def _kept_units(units: list[dict]) -> list[dict]:
+    kept = [u for u in (units or []) if u.get("status") != "cut" and u.get("keep", True)]
+    return kept or list(units or [])
+
+
+def _check_cue_fact(cue: dict, evidence: factlock.Evidence, approvals: Optional[dict]) -> None:
+    if factlock.exempt(cue) or cue.get("status") == "awaiting_asset":
+        cue.pop("fact", None)
+    else:
+        cue["fact"] = factlock.check_cue(cue, evidence, approvals)
+
+
+def check_cue_facts(cues: list[dict], units: list[dict], script_text: str = "", approvals: Optional[dict] = None) -> None:
+    """Set cue["fact"]: whether every number and quote on the graphic is verified (see cc_factlock)."""
+    evidence = factlock.Evidence(_kept_units(units), script_text)
+    for cue in cues or []:
+        _check_cue_fact(cue, evidence, approvals)
 
 
 def audit_motion_cues_against_transcript(
@@ -2002,6 +2151,7 @@ def audit_motion_cues_against_transcript(
     reference_date: Optional[datetime.date] = None,
     auto_heal_stale_years: bool = False,
     script_text: str = "",
+    approvals: Optional[dict] = None,
 ) -> dict:
     """Audit every active motion cue's years & numbers against the approved script + spoken transcript.
 
@@ -2016,15 +2166,13 @@ def audit_motion_cues_against_transcript(
     cur_year = ref_dt.year
     prev_year = cur_year - 1
 
-    kept_units = [u for u in (units or []) if u.get("status") != "cut" and u.get("keep", True)]
-    if not kept_units:
-        kept_units = list(units or [])
+    kept_units = _kept_units(units)
     full_transcript = " ".join((u.get("text") or "").strip() for u in kept_units)
     script_clean = (script_text or "").strip()
-    script_nums = _extract_spoken_numbers(script_clean) if script_clean else set()
     script_years = set(_YEAR_RE.findall(script_clean)) if script_clean else set()
-    full_spoken_nums = _extract_spoken_numbers(full_transcript) | script_nums
     full_spoken_years = set(_YEAR_RE.findall(full_transcript)) | script_years
+
+    evidence = factlock.Evidence(kept_units, script_clean)
 
     error_count = 0
     warning_count = 0
@@ -2058,13 +2206,6 @@ def audit_motion_cues_against_transcript(
         spoken_years = set(_YEAR_RE.findall(spoken_win)) | script_years
         has_present_rel = bool(_PRESENT_RELATIVE_RE.search(spoken_win))
         has_past_rel = bool(_PAST_YEAR_SPOKEN_RE.search(spoken_win))
-        spoken_nums = _extract_spoken_numbers(spoken_win)
-        # Years-to-months equivalence (e.g. "2 to 3 years" -> 24, 36 months)
-        if re.search(r"\byears?\b", spoken_win, re.I):
-            for sv in list(spoken_nums):
-                if 1.0 <= sv <= 6.0:
-                    spoken_nums.add(sv * 12.0)
-        eff_nums = ((spoken_nums | full_spoken_nums) if is_recap_tpl else (spoken_nums | script_nums))
 
         flags: list[dict] = []
         strings = _iter_cue_strings(cue.get("props") or {}, "props")
@@ -2121,62 +2262,17 @@ def audit_motion_cues_against_transcript(
                         "message": f"Year \"{y_str}\" on slide was not spoken in this segment — verify",
                     })
 
-        # Re-read strings if auto-healed
-        if healed_prev:
-            strings = _iter_cue_strings(cue.get("props") or {}, "props")
-            if isinstance(cue.get("label"), str):
-                strings.append(("label", cue["label"]))
-
-        # 2. Ungrounded / Invented Number Check (catches invented stats like "200+ Operators")
-        seen_ungrounded: set[str] = set()
-        for fpath, txt in strings:
-            if fpath == "label" or fpath.endswith(".sourcePill") or fpath.endswith(".kicker") or fpath.endswith(".pill"):
-                continue
-            for nm in re.finditer(r"(?<![A-Za-z0-9#])(\$?\d+(?:,\d{3})*(?:\.\d+)?(?:[%+kKmMbBtTxX]|(?:\s?(?:MW|GW|GB|TB|bps|x)))?)(?![A-Za-z0-9])", txt):
-                tok = nm.group(1)
-                num_m = re.search(r"\d+(?:,\d{3})*(?:\.\d+)?", tok)
-                if not num_m:
-                    continue
-                raw_num_str = num_m.group(0).replace(",", "")
-                try:
-                    val = float(raw_num_str)
-                except ValueError:
-                    continue
-                # Skip 4-digit years (handled above), tiny structural ordinals 0..10, and score/quarter numbers
-                if 2015 <= val <= 2035:
-                    continue
-                if val <= 10.0 and not any(ch in tok for ch in ("$", "%", "B", "M", "K", "T", "x", "X", "+")):
-                    continue
-                # Skip calendar day right after a month name (e.g. "Dec 2", "March 11")
-                prefix = txt[max(0, nm.start() - 14) : nm.start()]
-                if _MONTH_RE.search(prefix) and 1 <= val <= 31 and not any(ch in tok for ch in ("$", "%", "B", "M")):
-                    continue
-                # Skip 2-digit apostrophe short years like "'25" / "'26"
-                if nm.start() > 0 and txt[nm.start() - 1] in ("'", "\u2019") and 20 <= val <= 35:
-                    continue
-                # Skip market index & chip/model names (Nasdaq-100, S&P 500, Russell 2000, GB200, GB300, H100)
-                if re.search(r"(?:Nasdaq|S&P|Russell|Dow|GB|H|B|RTX|A)[- ]*$", prefix, re.I):
-                    continue
-                # Check if grounded in spoken_nums (or full video for recap/agenda slides)
-                is_grounded = any(
-                    abs(val - sv) <= max(0.15, abs(val) * 0.02)
-                    for sv in eff_nums
-                )
-                if not is_grounded and tok not in seen_ungrounded:
-                    # Also check if spoken verbatim anywhere in full video -> downgrade noise on cross-references
-                    in_full = any(abs(val - sv) <= max(0.15, abs(val) * 0.02) for sv in full_spoken_nums)
-                    if in_full:
-                        continue
-                    seen_ungrounded.add(tok)
-                    flags.append({
-                        "type": "ungrounded_number",
-                        "severity": "warning",
-                        "field": fpath,
-                        "found": tok,
-                        "message": f"Figure \"{tok}\" in \"{txt[:42]}\" wasn't spoken in the video — verify",
-                    })
-                    if len(seen_ungrounded) >= 2:
-                        break
+        # 2. Numbers & quotes nobody said (catches invented stats like "200+ Operators")
+        _check_cue_fact(cue, evidence, approvals)
+        for claim in (cue.get("fact") or {}).get("claims") or []:
+            if claim["verdict"] in factlock.HELD:
+                flags.append({
+                    "type": "ungrounded_number" if claim["kind"] == "number" else f"unverified_{claim['kind']}",
+                    "severity": "warning",
+                    "field": claim["field"],
+                    "found": claim["found"] or claim["shown"],
+                    "message": f"{claim['reason']} — \"{claim['shown'][:60]}\"",
+                })
 
         cue["audit_flags"] = flags
         has_err = any(f["severity"] == "error" for f in flags)
@@ -2306,6 +2402,8 @@ def generate_motion_cues(
         )
         if extra_opts:
             cues = sorted(cues + extra_opts, key=lambda x: float(x.get("start_sec") or 0.0))
+    repair_cues(cues)
+    apply_look(cues)
     # Auto-audit & auto-heal stale-year hallucinations (e.g. Dec 2025 -> Dec 2026) before returning
     audit_summary = audit_motion_cues_against_transcript(
         cues, units, auto_heal_stale_years=True, script_text=script_text
@@ -2343,6 +2441,8 @@ def parse_pasted_cue_plan(
         reserved_windows=reserved_windows,
         video_filename=video_filename,
     )
+    repair_cues(cues)
+    apply_look(cues)
     audit_motion_cues_against_transcript(cues, units, auto_heal_stale_years=True, script_text=script_text)
     return cues
 
@@ -2363,6 +2463,10 @@ def _cue_hash(cue: dict, motion_style: Optional[dict] = None) -> str:
         "sfx_v": 3,
         "handle_v": 3,
     }
+    if cue.get("design_v"):
+        payload_obj["design_v"] = cue["design_v"]
+    if cue.get("look"):
+        payload_obj["look"] = cue["look"]
     if isinstance(motion_style, dict) and not is_default_motion_style(motion_style):
         payload_obj["style_sig"] = motion_style_signature(motion_style)
     payload = json.dumps(payload_obj, sort_keys=True)
@@ -2591,6 +2695,11 @@ def _build_remotion_runtime(engine_dir: Path) -> tuple[list[str], dict]:
     return base_cmd, env
 
 
+def _cue_file_prefix(cue: dict) -> str:
+    """File names say which look was rendered; the Resolve export reads it to frame Tevis's camera."""
+    return f"{cue['id']}_{cue['template']}{'-clean' if cue.get('look') == 'clean' else ''}_"
+
+
 def expected_cue_output_path(
     cue: dict,
     out_dir: Path,
@@ -2600,7 +2709,7 @@ def expected_cue_output_path(
     h = _cue_hash(cue, motion_style=motion_style)
     is_overlay = bool(cue.get("transparent") or cue.get("template") in OVERLAY_TEMPLATES)
     ext = ".mov" if is_overlay else ".mp4"
-    out_file = out_dir / f"{cue['id']}_{cue['template']}_{h}{ext}"
+    out_file = out_dir / f"{_cue_file_prefix(cue)}{h}{ext}"
     return out_file, h, is_overlay
 
 
@@ -2622,7 +2731,7 @@ def find_existing_cue_media(
             return sp
     if out_dir.is_dir():
         ext = ".mov" if is_overlay else ".mp4"
-        prefix = f"{cue['id']}_{cue['template']}_"
+        prefix = _cue_file_prefix(cue)
         cands = [
             p for p in out_dir.iterdir()
             if p.is_file()
@@ -2745,8 +2854,9 @@ def extract_motion_cue_still_png(
     # Pick a settled frame (~55% into authored cue duration, after entrance animations finish & before any exit fade)
     dur = _probe_video_duration_sec(str(media))
     authored_dur = float(cue.get("duration_sec") or 5.0)
+    settled = 0.9 if "-clean_" in media.name else 0.55  # clean graphics keep building for most of their time
     if dur > 0.5:
-        seek_sec = min(max(1.8, authored_dur * 0.55), max(0.3, dur - 0.8))
+        seek_sec = min(max(1.8, authored_dur * settled), max(0.3, dur - 0.8))
     else:
         seek_sec = max(1.0, authored_dur * 0.5)
 
@@ -2902,7 +3012,7 @@ def reconcile_motion_cues_with_disk(
                 elif not is_running and cue.get("status") == "rendering":
                     cue["status"] = "planned"
 
-    enabled = [c for c in (cues or []) if isinstance(c, dict) and c.get("enabled")]
+    enabled = [c for c in (cues or []) if isinstance(c, dict) and c.get("enabled") and not factlock.is_held(c)]
     rendered_cnt = sum(1 for c in enabled if c.get("status") == "rendered")
     error_cnt = sum(1 for c in enabled if c.get("status") == "error")
     remaining_cnt = len(enabled) - rendered_cnt
@@ -3100,6 +3210,83 @@ class _PersistentRemotionWorker:
 #   (dynamically computed per template + props with generous safety padding so no item ever freezes mid-entry),
 #   render only the animated window in Chrome and hold the settled frame via hardware ffmpeg `tpad` to
 #   `duration_sec + MOTION_EXTEND_HANDLE_SEC` (~4.5-5.5x speedup vs original CLI; trades only ambient glow drift).
+def _stage_cue_media(cue: dict, root: Path, tag: str) -> tuple[dict, Optional[Path]]:
+    """Copy a cue's screenshot or logo where Chrome can load it. Returns (props to render, the copy to delete after)."""
+    props = dict(cue.get("props") or {})
+    if price_history_missing(cue):
+        raise FileNotFoundError(f"No price history was found for {props.get('ticker') or 'this chart'}. Check the ticker.")
+    if cue["template"] == "media_showcase":
+        source, field = (props.get("imagePath") or "").strip(), "stageFile"
+        if not source or not os.path.isfile(source):
+            raise FileNotFoundError(f"Source screenshot missing on disk: {source}")
+        name = f"{cue['id']}_{tag}{Path(source).suffix.lower() or '.png'}"
+    elif cue["template"] in ("stock_price_trace", "stock_drawdown_chart", "pip_chart_frame"):
+        source, field = (props.get("logoPath") or "").strip(), "logoStageFile"
+        if not source and props.get("ticker"):
+            source = fetch_ticker_logo(str(props["ticker"]))
+        if not source or not os.path.isfile(source):
+            return props, None
+        name = f"logo_{cue['id']}_{tag}.png"
+    else:
+        return props, None
+    # The engine folder always serves from public/; a bundle may or may not have one.
+    public = root / "public"
+    stage = (public if public.is_dir() or not (root / "index.html").is_file() else root) / "stage"
+    stage.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(source, stage / name)
+    props[field] = f"stage/{name}"
+    return props, stage / name
+
+
+def render_motion_stills(cues: list[dict], out_dir: Path, motion_style: Optional[dict] = None) -> dict[str, str]:
+    """Draw one settled 1920x1080 frame per cue without rendering video. Returns {cue id: png path}."""
+    from cc_short_video import _get_cached_short_remotion_bundle  # one bundle holds both compositions
+
+    engine_dir = find_motion_engine_dir()
+    if not engine_dir:
+        raise RuntimeError("Local Remotion motion_engine not found — ensure motion_engine/node_modules is installed.")
+    out_dir.mkdir(parents=True, exist_ok=True)
+    base_cmd, env = _build_remotion_runtime(engine_dir)
+    concurrency = _optimal_remotion_concurrency()
+    bundle_dir = _get_cached_short_remotion_bundle(engine_dir, base_cmd, env)
+    batch_cmd = _build_node_batch_cmd(engine_dir, base_cmd, str(bundle_dir), concurrency)
+    worker = _PersistentRemotionWorker(batch_cmd, cwd=engine_dir, env=env) if batch_cmd else None
+    if worker is None or not worker.start():
+        raise RuntimeError("The graphics engine didn't start.")
+    style = normalize_motion_style(motion_style) if isinstance(motion_style, dict) and motion_style else None
+    done: dict[str, str] = {}
+    try:
+        for cue in cues:
+            h = _cue_hash(cue, motion_style=style)
+            out_png = out_dir / f"{cue['id']}_{h}.png"
+            staged: Optional[Path] = None
+            try:
+                props, staged = _stage_cue_media(cue, bundle_dir, h)
+                duration = float(cue.get("duration_sec") or 5.0)
+                overlay = bool(cue.get("transparent"))
+                inputs = {"template": cue["template"], "durationSec": duration, "transparent": overlay, "props": props,
+                          "look": cue.get("look") or ""}
+                if style is not None:
+                    inputs["style"] = style
+                status, detail = worker.render_clip({
+                    "id": cue["id"], "compositionId": "DynamicMotionClip", "outputLocation": str(out_png),
+                    "inputProps": inputs, "still": True, "frame": int(duration * 30 * 0.8), "isOverlay": overlay,
+                    "concurrency": concurrency,
+                }, timeout=60.0)
+                if status == "ok" and out_png.is_file():
+                    done[cue["id"]] = str(out_png)
+                else:
+                    log.warning("Still for %s failed: %s", cue.get("label"), detail)
+            except FileNotFoundError as e:
+                log.warning("Still for %s failed: %s", cue.get("label"), e)
+            finally:
+                if staged is not None:
+                    staged.unlink(missing_ok=True)
+    finally:
+        worker.close()
+    return done
+
+
 def render_motion_cues_batch(
     cues: list[dict],
     out_dir: Path,
@@ -3127,7 +3314,7 @@ def render_motion_cues_batch(
     if (summary["recovered_count"] or summary["invalidated_count"]) and save_cb:
         save_cb(cues)
 
-    enabled_cues = [c for c in cues if c.get("enabled")]
+    enabled_cues = [c for c in cues if c.get("enabled") and not factlock.is_held(c)]
     if only_cue_ids:
         target_cues = [c for c in enabled_cues if c.get("id") in only_cue_ids]
     else:
@@ -3146,6 +3333,7 @@ def render_motion_cues_batch(
         out_file, h, _ = expected_cue_output_path(c, out_dir, motion_style=effective_style)
         is_cached = (
             not only_cue_ids
+            and not price_history_missing(c)
             and out_file.is_file()
             and out_file.stat().st_size > 10_000
             and c.get("render_hash") == h
@@ -3269,6 +3457,7 @@ def render_motion_cues_batch(
 
             if (
                 not only_cue_ids
+                and not price_history_missing(cue)
                 and out_file.is_file()
                 and out_file.stat().st_size > 10_000
                 and cue.get("render_hash") == h
@@ -3296,44 +3485,22 @@ def render_motion_cues_batch(
                 if save_cb:
                     save_cb(cues)
 
-            render_props = dict(cue.get("props") or {})
-            staged_file: Optional[Path] = None
-            if cue["template"] == "media_showcase":
-                img_path = (render_props.get("imagePath") or "").strip()
-                if not img_path or not os.path.isfile(img_path):
-                    with state_lock:
-                        cue["status"] = "error"
-                        cue["error"] = f"Source screenshot missing on disk: {img_path}"
-                        if save_cb:
-                            save_cb(cues)
-                    continue
-                stage_root = (bundle_dir / "public" / "stage") if (bundle_dir and (bundle_dir / "public").is_dir()) else (
-                    (bundle_dir / "stage") if bundle_dir else (engine_dir / "public" / "stage")
-                )
-                stage_root.mkdir(parents=True, exist_ok=True)
-                img_ext = Path(img_path).suffix.lower() or ".png"
-                stage_name = f"{cue['id']}_{h}{img_ext}"
-                staged_file = stage_root / stage_name
-                shutil.copy2(img_path, staged_file)
-                render_props["stageFile"] = f"stage/{stage_name}"
-            elif cue["template"] in ("stock_price_trace", "stock_drawdown_chart", "pip_chart_frame"):
-                logo_path = (render_props.get("logoPath") or "").strip()
-                if not logo_path and render_props.get("ticker"):
-                    logo_path = fetch_ticker_logo(str(render_props["ticker"]))
-                if logo_path and os.path.isfile(logo_path):
-                    stage_root = (bundle_dir / "public" / "stage") if (bundle_dir and (bundle_dir / "public").is_dir()) else (
-                        (bundle_dir / "stage") if bundle_dir else (engine_dir / "public" / "stage")
-                    )
-                    stage_root.mkdir(parents=True, exist_ok=True)
-                    stage_name = f"logo_{cue['id']}_{h}.png"
-                    staged_file = stage_root / stage_name
-                    shutil.copy2(logo_path, staged_file)
-                    render_props["logoStageFile"] = f"stage/{stage_name}"
+            try:
+                render_props, staged_file = _stage_cue_media(cue, bundle_dir or engine_dir, h)
+            except FileNotFoundError as e:
+                with state_lock:
+                    cue["status"] = "error"
+                    cue["error"] = str(e)
+                    cue["rendered_path"] = ""
+                    if save_cb:
+                        save_cb(cues)
+                continue
 
             input_props = {
                 "template": cue["template"],
                 "durationSec": float(cue.get("duration_sec") or 5.0),
                 "transparent": is_overlay,
+                "look": cue.get("look") or "",
                 "props": render_props,
             }
             if effective_style is not None:
@@ -3571,10 +3738,13 @@ def merge_render_results_into_motion(
 
 
 def motion_cues_to_visual_placements(cues: list[dict]) -> list[dict]:
-    """Convert rendered motion cues into standard V3 video visual placement dicts for export_fcpxml()."""
+    """Convert rendered motion cues into standard V3 video visual placement dicts for export_fcpxml().
+
+    A graphic held by the fact check stays off the timeline even if an older render of it exists.
+    """
     placements = []
     for c in (cues or []):
-        if not c.get("enabled"):
+        if not c.get("enabled") or factlock.is_held(c):
             continue
         rp = (c.get("rendered_path") or "").strip()
         if not rp or not os.path.exists(rp):

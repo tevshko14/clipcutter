@@ -557,8 +557,8 @@ class CreateShortWorkbenchTests(unittest.TestCase):
 
             motion_doc = {
                 "cues": [
-                    {"id": "m_1", "template": "lower_third_stat", "enabled": True, "status": "rendered", "start_sec": 8.0, "label": "Gross Margin", "rendered_path": str(mov1), "transparent": True},
-                    {"id": "m_2", "template": "stat_hero", "enabled": True, "status": "rendered", "start_sec": 22.0, "label": "Revenue Jump", "rendered_path": str(mp42), "transparent": False},
+                    {"id": "m_1", "template": "lower_third_stat", "props": {"headline": "Margins up"}, "enabled": True, "status": "rendered", "start_sec": 8.0, "label": "Gross Margin", "rendered_path": str(mov1), "transparent": True},
+                    {"id": "m_2", "template": "stat_hero", "user_custom": True, "enabled": True, "status": "rendered", "start_sec": 22.0, "label": "Revenue Jump", "rendered_path": str(mp42), "transparent": False},
                     {"id": "m_3", "template": "stat_hero", "enabled": False, "status": "rendered", "start_sec": 30.0, "label": "Disabled Cue", "rendered_path": str(mp42)},
                 ]
             }
