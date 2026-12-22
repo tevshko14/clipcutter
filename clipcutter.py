@@ -183,6 +183,7 @@ import cc_pipeline as pipe
 import cc_short_video as short_video
 import cc_shorts as shorts_eng
 import cc_short_ideas as short_ideas
+import cc_short_cleanup as short_cleanup
 import cc_shorts_director as shorts_dir
 import cc_x_threads as xthreads_eng
 import cc_changelog
@@ -9967,6 +9968,8 @@ def api_shorts_job_detail(short_id):
         return jsonify({"error": f"Invalid layout: {fields['layout']}"}), 400
     if "spec" in fields and not isinstance(fields["spec"], dict):
         return jsonify({"error": "spec must be an object"}), 400
+    if fields.get("lifecycle_stage") == "posted":  # posting settles it: the version he posted is the one he keeps
+        short_cleanup.choose(short_id, "new", _trash_file)
     if "spec" in fields:
         updated = shorts_eng.patch_short_job_spec(short_id, fields.pop("spec"), typed_ids=typed_ids, **fields)
     else:
@@ -9990,6 +9993,47 @@ def api_shorts_approve(short_id):
     if not job:
         return jsonify({"error": "Short job not found"}), 404
     return jsonify({"ok": True, "job": job})
+
+
+@app.route("/api/shorts/cleanup", methods=["GET", "POST"])
+def api_shorts_cleanup():
+    """GET what a clean-up would change (or ?progress=1 for how it's going). POST the list he approved, or {"stop": true}."""
+    if request.method == "GET":
+        body = {"ok": True, "run": short_cleanup.progress(), "waiting": short_cleanup.waiting()}
+        if not request.args.get("progress"):
+            body["shorts"] = [] if body["run"]["running"] else short_cleanup.candidates()
+        return jsonify(body)
+    data = request.get_json(silent=True) or {}
+    if data.get("stop"):
+        short_cleanup.stop()
+        return jsonify({"ok": True, "run": short_cleanup.progress()})
+    shorts = [s for s in data.get("shorts") or [] if isinstance(s, dict) and s.get("id")]
+    if not shorts or any(c not in short_cleanup.CHOICES for s in shorts for c in (s.get("choices") or {}).values()):
+        return jsonify({"error": "Pick at least one Short."}), 400
+    if not short_cleanup.start(shorts):
+        return jsonify({"error": "A clean-up is already running."}), 409
+    return jsonify({"ok": True, "run": short_cleanup.progress()})
+
+
+@app.route("/api/shorts/jobs/<short_id>/version", methods=["GET", "POST"])
+def api_shorts_version(short_id):
+    """The video from before a clean-up: watch it (GET), or keep the "new" or "old" one (POST)."""
+    if request.method == "GET":
+        was = short_cleanup.previous(short_id)
+        path = (was or {}).get("output_mp4_path") or ""
+        if not os.path.isfile(path):
+            return jsonify({"error": "That version is gone"}), 404
+        return send_file(path, mimetype="video/mp4", conditional=True)
+    version = (request.get_json(silent=True) or {}).get("keep")
+    if version not in ("new", "old"):
+        return jsonify({"error": "Pick the new or the old version."}), 400
+    job = shorts_eng.get_short_job(short_id)
+    if job and job["status"] == "rendering":
+        return jsonify({"error": "This Short is being made. Try again when it's done."}), 409
+    was = short_cleanup.choose(short_id, version, _trash_file)
+    if not was:
+        return jsonify({"error": "You already picked a version."}), 404
+    return jsonify({"ok": True, "job": shorts_eng.get_short_job(short_id), "edited": bool(was.get("edited"))})
 
 
 @app.route("/api/shorts/ideas", methods=["GET"])
@@ -11275,6 +11319,7 @@ def start_server():
 def main():
     # Initialize database & sync unified Kanban stages across Producer + Rough Cut
     init_db()
+    short_cleanup.recover()
     try:
         pipe.backfill_and_sync_stages()
     except Exception as e:

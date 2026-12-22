@@ -1550,6 +1550,7 @@ def direct_short_job(
     `director` ("v1" or "v2") overrides the `motion_director_version` setting. When v2 fails it raises
     DirectorError and the Short is left as it was; it never switches to another model or to v1 by itself.
     """
+    import cc_short_cleanup as cleanup
     import cc_short_video as sv
     import cc_shorts as sh
 
@@ -1566,6 +1567,7 @@ def direct_short_job(
         spec["original_segments"] = [dict(s) for s in orig_segs]
 
     source_words, kept_spans = _load_source_words_and_kept_spans(job)
+    sources = sh.short_sources(job)
 
     # Step 1: Strictly intersect Rough Cut segments with kept timeline spans -> ZERO outtakes!
     clean_base_segs = clip_segments_to_kept_spans(orig_segs, kept_spans) if kept_spans else [dict(s) for s in orig_segs]
@@ -1686,7 +1688,7 @@ def direct_short_job(
             return director_v2._answer(ask("correct", _correction_prompt(prompt, wrong), []), "beats")["beats"]
 
         all_beats, left_out = plan_short_graphics(
-            ai_data["beats"], correct=_correct, spec=spec, words=active_words, total_dur=total_dur,
+            ai_data["beats"], correct=_correct, spec={**spec, "source_text": sources}, words=active_words, total_dur=total_dur,
             hold=intro_hold_sec, density=density, ticker=job.get("ticker") or "",
         )
         run["seconds"] = round(time.time() - started)
@@ -1701,6 +1703,8 @@ def direct_short_job(
         custom_assets_only=only_custom,
     )
     if not v2:
+        # The quick planner makes up quotes and round numbers. Put his own words on those cards, or take the line off.
+        cleanup.tidy_new_plan(directed_beats, {**spec, "source_text": sources}, active_words)
         placed_asset_ids = {str(b.get("asset_id") or "") for b in directed_beats if b.get("asset_id")}
         user_media_beats = [
             b for b in (spec.get("beats") or [])

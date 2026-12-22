@@ -2170,7 +2170,9 @@ def plan_intro_and_beats(
         ),
     )
     for i, b in enumerate(beats):
-        if b.get("price_missing"):
+        if str(b.get("kind") or "").lower() == "camera":  # a graphic he took off
+            beats[i] = {"id": b["id"], "kind": "camera", "start": 0.0 if i == 0 else b["start"], "end": b["end"]}
+        elif b.get("price_missing"):
             ticker = str((b.get("props") or {}).get("ticker") or "").strip().upper()
             held.append({"id": b["id"], "start": round(float(b["start"]), 2), "shown": f"{ticker} price chart".strip(),
                          "reason": f"No price history was found for {ticker or 'this chart'}", "no_prices": True, "ticker": ticker})

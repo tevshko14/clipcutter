@@ -6351,9 +6351,9 @@ function renderLiveLobby(shows) {
         <div class="field">
           <label>YouTube URL <span style="color:var(--text-dimmer);">(auto-filled on live)</span></label>
           <input type="text" id="newShowUrl" placeholder="Auto-filled or pick below…" onkeydown="if(event.key==='Enter')createShow()">
-          <div style="display:flex;gap:6px;margin-top:8px;">
-            <button type="button" class="btn-ghost btn-sm" onclick="autoFillShowYoutube('new')" style="flex:1;font-size:12px;padding:7px 10px;">Find it on YouTube</button>
-            <button type="button" class="btn-ghost btn-sm" onclick="openYouTubeStreams()" style="flex:0 0 auto;font-size:12px;padding:7px 9px;" title="Open your streams page in the browser">Open YouTube</button>
+          <div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:8px;">
+            <button type="button" class="btn-ghost btn-sm" onclick="autoFillShowYoutube('new')" style="flex:1 1 auto;font-size:12px;padding:7px 10px;" title="Find this stream on your YouTube channel">Find stream</button>
+            <button type="button" class="btn-ghost btn-sm" onclick="openYouTubeStreams()" style="flex:1 1 auto;font-size:12px;padding:7px 9px;" title="Open your streams page in the browser">Open YouTube</button>
           </div>
           <select id="newStreamPicker" class="prompter-select" style="display:none;width:100%;max-width:none;margin-top:6px;" onchange="pickYoutubeStreamOption('new', this.value)"></select>
         </div>
@@ -6428,7 +6428,7 @@ function renderShowPre() {
         <div style="display:flex;gap:6px;align-items:center;">
           <input type="text" id="showUrlInput" value="${esc(s.youtube_url || '')}" placeholder="https://www.youtube.com/watch?v=..."
             onblur="saveShowUrl()" onkeydown="if(event.key==='Enter'){this.blur();}" style="flex:1;">
-          <button type="button" class="btn-ghost btn-sm" onclick="autoFillShowYoutube('pre')" style="flex:0 0 auto;">Find it on YouTube</button>
+          <button type="button" class="btn-ghost btn-sm" onclick="autoFillShowYoutube('pre')" style="flex:0 0 auto;">Find stream</button>
         </div>
         <select id="preStreamPicker" class="prompter-select" style="display:none;width:100%;max-width:none;margin-top:8px;" onchange="pickYoutubeStreamOption('pre', this.value)"></select>
         <div class="hint">Auto-Live attaches this automatically when your broadcast starts, or find it now.</div>
@@ -6683,7 +6683,7 @@ function renderShowEnded() {
       <div id="clipsSourceUrl" style="display:${liveClipsSource === 'url' ? 'block' : 'none'};">
         <div style="display:flex;gap:6px;align-items:center;margin-bottom:8px;">
           <input type="text" id="clipsUrlInput" value="${esc(s.youtube_url || '')}" placeholder="https://www.youtube.com/watch?v=..." style="font-size:13px;flex:1;">
-          <button type="button" class="btn-ghost btn-sm" onclick="autoFillShowYoutube('clips')" style="flex:0 0 auto;">Find it on YouTube</button>
+          <button type="button" class="btn-ghost btn-sm" onclick="autoFillShowYoutube('clips')" style="flex:0 0 auto;">Find stream</button>
         </div>
         <select id="clipsStreamPicker" class="prompter-select" style="display:none;width:100%;max-width:none;margin-bottom:14px;" onchange="pickYoutubeStreamOption('clips', this.value)"></select>
       </div>

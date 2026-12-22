@@ -56,6 +56,7 @@ import {
 import CreateShortWorkbench from './CreateShortWorkbench'
 import ShortIdeas from './ShortIdeas'
 import ShortReview from './ShortReview'
+import ShortsCleanup, { useShortsCleanup } from './ShortsCleanup'
 import FactNote from './FactNote'
 import { Button } from './ui/primitives'
 import { cardMetric, withFieldText, withMetric } from '@/lib/cardText'
@@ -431,6 +432,21 @@ export function ShortsStudioView({
   useEffect(() => {
     loadAll()
   }, [loadAll])
+  const cleanup = useShortsCleanup((done) => {
+    if (done.length) setDirtyMap((d) => ({ ...d, ...Object.fromEntries(done.map((id) => [id, false])) }))
+    void loadAll(true)
+  })
+  const [showCleanup, setShowCleanup] = useState(false)
+  const renderTimes = jobs.map((j) => Number(j.render_meta?.elapsed_sec || 0)).filter(Boolean)
+  const minutesEach = renderTimes.length ? Math.max(2, renderTimes.reduce((a, b) => a + b, 0) / renderTimes.length / 60) : 3
+  const keepVersion = async (version) => {
+    const res = await api('POST', `/api/shorts/jobs/${selectedId}/version`, { keep: version })
+    if (res.error) { toast.error(res.error); return }
+    setJobs((prev) => prev.map((j) => (j.id === res.job.id ? res.job : j)))
+    if (version === 'old') setDirtyMap((d) => ({ ...d, [res.job.id]: res.edited }))
+    void cleanup.load()
+    toast.success(version === 'new' ? 'Kept the new version' : 'Back to the old version')
+  }
 
   // Lightweight render-progress poller: ONLY merges render status/progress/output paths (NEVER overwrites edits in progress!)
   const hasRendering = jobs.some((j) => j.status === 'rendering')
@@ -2501,8 +2517,13 @@ export function ShortsStudioView({
             )}
           </div>
         </div>
+      ) : showCleanup && !adjusting ? (
+        <ShortsCleanup cleanup={cleanup} editedMap={dirtyMap} minutesEach={minutesEach} onBack={() => setShowCleanup(false)} />
       ) : !adjusting || !selectedJob ? (
         <ShortReview
+          cleanup={cleanup}
+          onCleanup={() => { void cleanup.load(); setShowCleanup(true) }}
+          titleOf={(id) => jobs.find((j) => j.id === id)?.title || ''}
           jobs={reviewJobs}
           list={reviewing}
           counts={listCounts}
@@ -2530,6 +2551,7 @@ export function ShortsStudioView({
             move: (stage) => setJobLifecycle(selectedJob, stage),
             skip: () => setSelectedId((cur) => nextId(reviewJobs, cur) || cur),
             make: startRender,
+            keepVersion,
             trim: adjustClipBounds,
             layout: (id) => switchJobLayout(id),
             direct: runAiProducer,
@@ -4794,7 +4816,7 @@ export function ShortsStudioView({
                                                       : 'bg-blue-500/15 text-blue-400'
                                                 )}
                                               >
-                                                {b.kind === 'video' ? 'Video' : b.kind === 'image' ? 'Picture' : 'Graphic'}
+                                                {b.kind === 'video' ? 'Video' : b.kind === 'image' ? 'Picture' : b.kind === 'camera' ? 'You on camera' : 'Graphic'}
                                               </span>
                                               <div className="flex items-center gap-1 font-mono-ui text-[12px]">
                                                 <input
@@ -4834,6 +4856,7 @@ export function ShortsStudioView({
                                               )}
                                             </div>
                                             <div className="flex items-center gap-1">
+                                              {b.taken_off && <Button size="sm" onClick={() => updateBeat(idx, { kind: 'motion', taken_off: undefined })}>Put the graphic back</Button>}
                                               {beatsList.length > 1 && (
                                                 <>
                                                   <button
@@ -4937,6 +4960,8 @@ export function ShortsStudioView({
                                       <option value="cover">Fill</option>
                                     </select>
                                   </div>
+                                ) : b.kind === 'camera' ? (
+                                  <p className="text-[13px] text-[var(--ink-secondary)]">This graphic was taken off, so you fill the screen here.</p>
                                 ) : (
                                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                                     <select

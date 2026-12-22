@@ -42,6 +42,7 @@ _RANGE = re.compile(
     r"(between\s+|from\s+)?([$€£])?(?<![\d.,A-Za-z'’\-])(\d[\d,]*(?:\.\d+)?)(\s*(?:-|–|—|\bto\b|\bor\b|\band\b)\s*)([$€£])?"
     r"(\d[\d,]*(?:\.\d+)?)\s?(trillion|billion|million|thousand|bn|mm|[kmbt](?![a-z&]))?\s?"
     r"(%|percent|per cent|bps|basis points|x(?![a-z])|times)?(?![\d.,]*\d)", re.I)
+_OUT_OF = re.compile(r"\d\s+(?:out\s+)?of\s+(?:the\s+)?(?:last\s+|past\s+)?$", re.I)
 _YEARS = re.compile(r"\b(\d{1,2})(?:\s*(?:to|-|or)\s*(\d{1,2}))?[\s-]*years?\b", re.I)
 # "a 28 earnings multiple", "a multiple of 28"
 _MULTIPLE = re.compile(r"\b(\d+(?:\.\d+)?)\s+(?:(?:forward|trailing|earnings|sales|revenue|p/?e|price[ -]to[ -]earnings)\s+){0,3}multiple\b"
@@ -141,13 +142,16 @@ def read_numbers(text: str, display: bool = False) -> list[tuple[float, str, flo
         value = float(raw)
         if display and value <= 31 and (MONTH.search(before[-12:]) or MONTH_AFTER.search(text[m.end("n"):])):
             continue
+        unit = m.group("unit")
+        if (unit or "").lower() == "times" and _OUT_OF.search(before):
+            unit = None  # "6 of 10 times" counts occasions; it isn't a 10x
         letter = (m.group("scale") or "").lower()
         # "12M upside" is twelve months, not twelve million
         if letter == "m" and m.group("scale") == "M" and m.group("cur") is None and raw in ("1", "3", "6", "9", "12", "18", "24"):
             letter = ""
         scale = SCALE.get(letter, 1)
         decimals = len(raw.split(".")[1]) if "." in raw else 0
-        out.append((value * scale, _unit_kind(m.group("cur"), m.group("unit")),
+        out.append((value * scale, _unit_kind(m.group("cur"), unit),
                     10 ** -decimals * scale, m.group(0).strip(" -")))
     return out
 
@@ -463,7 +467,7 @@ def find_claims(cue: dict) -> list[dict]:
 # ---------- Sums worked out from numbers he said ----------
 
 _UP = re.compile(r"\+|\b(?:up|rose|rises?|rising|grew|grow\w*|increas\w*|gain\w*|expan\w*|beat|higher|jump\w*|ramp|surg\w*|extension)\b", re.I)
-_DOWN = re.compile(r"(?:^|[\s(])[-−–]\s?\$?\d|\b(?:down|fell|falls?|falling|declin\w*|drop\w*|decreas\w*|lower|loss|lost|shrank|shrink\w*|drain)\b", re.I)
+_DOWN = re.compile(r"(?:^|[\s(])[-−–]\s?\$?\d|\b(?:down|fell|falls?|falling|declin\w*|drop\w*|decreas\w*|lower|loss|lost|shrank|shrink\w*|drain|discount\w*|reduc\w*|cuts?|slash\w*)\b", re.I)
 _POINTS = re.compile(r"\b(?:points?|pts?|pp)\b", re.I)
 _PART = re.compile(r"\b(?:yield|margin|stake|portion)\b|%\s+(?:of|on)\b", re.I)
 _TOTAL = re.compile(r"\b(?:total|combined|together)\b", re.I)
@@ -559,7 +563,7 @@ def _bridge_sum(props: dict, value: float, step: float, known_values: list[float
 class Evidence:
     """What Tevis said and scripted, searchable by time."""
 
-    def __init__(self, units: Iterable[dict], script: str = ""):
+    def __init__(self, units: Iterable[dict], script: str = "", elsewhere: str = ""):
         self.units = [
             (float(u.get("start") or 0.0), float(u.get("end") or 0.0), str(u.get("text") or u.get("word") or "").strip())
             for u in (units or [])
@@ -568,6 +572,7 @@ class Evidence:
         self.script_numbers = read_evidence(self.script)
         self.transcript = " ".join(t for _, _, t in self.units)
         self.all_numbers = read_evidence(self.transcript) + self.script_numbers
+        self.far_numbers = read_evidence(elsewhere)  # said in the same recording, too far away to be about this
         self._spoken = f" {_quote_norm(self.transcript)} "
         self._scripted = f" {_quote_norm(self.script)} "
         self._script_quotes = [
@@ -583,8 +588,9 @@ class Evidence:
         return text if len(text) <= 180 else text[:180].rsplit(" ", 1)[0] + "…"
 
     def said(self, quote: str) -> bool:
-        """Word for word in what he said or in the script he approved."""
-        q = f" {_quote_norm(quote)} "
+        """Word for word in what he said or in the script he approved. Transcripts often miss an opening "the"."""
+        words = _quote_norm(quote)
+        q = f" {re.sub(r'^(?:the|an?) ', '', words) if words.count(' ') > 3 else words} "
         return q in self._spoken or q in self._scripted
 
     def quoted_in_script(self, quote: str) -> bool:
@@ -622,7 +628,7 @@ def _judge(claim: dict, near: list, evidence: Evidence, known: Iterable[tuple] =
         if verdict == "check":
             why = f"You said the number in {n[3]}, but not its unit"
         elif verdict == "blocked":
-            if match_number(n, evidence.all_numbers) != "blocked":
+            if match_number(n, evidence.all_numbers + evidence.far_numbers) != "blocked":
                 verdict, why = "check", f"You said {n[3]} in another part of the video"
             else:
                 why = f"{n[3]} isn't in what you said or in the script"
@@ -732,7 +738,11 @@ def short_evidence(spec: dict, words: Optional[list] = None) -> Evidence:
     words = words or spec.get("words") or []
     if not words and spec.get("companion_script"):  # script Tevis read, not transcribed yet
         words = [{"start": 0.0, "end": 0.0, "word": spec["companion_script"]}]
-    return Evidence(words, str(spec.get("research_notes") or ""))
+    source = spec.get("source_text") if isinstance(spec.get("source_text"), dict) else {}  # see cc_shorts.short_sources
+    if source.get("near"):
+        words = [*words, {"start": 0.0, "end": 0.0, "text": source["near"]}]
+    script = "\n\n".join(filter(None, [str(spec.get("research_notes") or ""), str(source.get("script") or "")]))
+    return Evidence(words, script, str(source.get("elsewhere") or ""))
 
 
 def lock_short_spec(spec: dict, words: Optional[list] = None) -> dict:

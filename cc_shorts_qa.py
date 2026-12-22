@@ -397,7 +397,7 @@ def _audit_short_spec_deterministically(
     ban_on = (not tbh_on) and bool(ban.get("headline") or ban.get("kicker") or ban.get("ticker"))
     hold = float(tbh.get("duration_sec") or 2.5) if tbh_on else (min(3.6, float(ban.get("exitSec") or 3.4)) if ban_on else 0.0)
     beats = sp.get("beats") if isinstance(sp.get("beats"), list) else []
-    if hold > 0.5 and beats:
+    if hold > 0.5 and beats and held is None:  # videos made since then move the first graphic past the opening title
         first_s = min(float(b.get("start") or 0.0) for b in beats if isinstance(b, dict))
         if first_s < hold - 0.15:
             issues.append({

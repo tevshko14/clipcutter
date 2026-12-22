@@ -186,8 +186,49 @@ def short_words(spec: Dict[str, Any], short_id: str) -> List[Dict[str, Any]]:
         return []
 
 
-def short_fact_check(spec: Dict[str, Any], short_id: str) -> Dict[str, Any]:
+NEARBY_SEC = 30.0  # how far outside a Short his words still count as being about the same thing
+
+
+def short_sources(job: Dict[str, Any], cache: Optional[Dict[str, Any]] = None) -> Dict[str, str]:
+    """What backs up a Short's graphics besides its own words: the script, and what he said around it in the recording.
+
+    Passed along as spec["source_text"] while checking or rendering, and never saved with the Short.
+    `cache` keeps the rough cuts already read when many Shorts are checked in one go.
+    """
+    cache = {} if cache is None else cache
+    cut_id = job.get("source_id") if job.get("source_kind") == "roughcut" else ""
+    scripts = []
+    with with_db() as conn:
+        if job.get("project_id"):
+            row = conn.execute("SELECT roughcut_job_id, script_text FROM producer_projects WHERE id = ?", (job["project_id"],)).fetchone()
+            if row:
+                scripts.append(row["script_text"] or "")
+        if cut_id and cut_id not in cache:
+            row = conn.execute("SELECT script_text, analysis_json FROM roughcut_jobs WHERE id = ?", (cut_id,)).fetchone()
+            units = _safe_units(row["analysis_json"]) if row else []
+            cache[cut_id] = ((row["script_text"] or "") if row else "", units)
+    script, units = cache.get(cut_id, ("", []))
+    scripts.insert(0, script)
+    spans = [(float(s.get("start") or 0), float(s.get("end") or 0)) for s in (job.get("spec") or {}).get("segments") or []]
+    near, far = [], []
+    for start, end, text in units:
+        close = any(end >= a - NEARBY_SEC and start <= b + NEARBY_SEC for a, b in spans)
+        (near if close else far).append(text)
+    return {"script": "\n\n".join(dict.fromkeys(s.strip() for s in scripts if s.strip())), "near": " ".join(near), "elsewhere": " ".join(far)}
+
+
+def _safe_units(analysis_json: Any) -> List[Tuple[float, float, str]]:
+    try:
+        units = json.loads(analysis_json or "{}").get("units") or []
+    except (TypeError, ValueError, AttributeError):
+        return []
+    return [(float(u.get("start") or 0), float(u.get("end") or 0), str(u.get("text") or "")) for u in units if isinstance(u, dict) and u.get("keep", True)]
+
+
+def short_fact_check(spec: Dict[str, Any], short_id: str, sources: Optional[Dict[str, str]] = None) -> Dict[str, Any]:
     """Which graphics a render would show, keyed by beat id plus `banner` and `text_behind_head`."""
+    if sources:
+        spec = {**spec, "source_text": sources}
     locked = factlock.lock_short_spec(spec, short_words(spec, short_id))
     items = {str(b.get("id") or f"b{i + 1}"): b.get("fact") for i, b in enumerate(locked["beats"]) if isinstance(b, dict)}
     for name in ("banner", "text_behind_head"):
@@ -203,7 +244,7 @@ def get_short_job(short_id: str) -> Optional[Dict[str, Any]]:
         row = row_to_dict(conn.execute("SELECT * FROM short_jobs WHERE id = ?", (short_id,)).fetchone())
     job = _hydrate_short_row(row)
     if job:
-        job["fact_check"] = short_fact_check(job["spec"], short_id)
+        job["fact_check"] = short_fact_check(job["spec"], short_id, short_sources(job))
     return job
 
 
@@ -359,6 +400,8 @@ def patch_short_job_spec(
 def delete_short_job(short_id: str) -> bool:
     with with_db() as conn:
         cur = conn.execute("DELETE FROM short_jobs WHERE id = ?", (short_id,))
+        if conn.execute("SELECT 1 FROM sqlite_master WHERE name = 'short_versions'").fetchone():
+            conn.execute("DELETE FROM short_versions WHERE short_id = ?", (short_id,))
         conn.commit()
     return cur.rowcount > 0
 
@@ -2691,8 +2734,10 @@ def _uses_short_cache(fn):
 def render_short_job_sync(
     short_id: str,
     also_export_fcpxml: bool = True,
+    use_vision: bool = True,
 ) -> Dict[str, Any]:
     """Synchronously render a Short job's ready-to-post 1080x1920 MP4 (+ optional Resolve FCPXML & SRT)."""
+    import cc_short_cleanup as cleanup
     import cc_short_video as sv
 
     job = get_short_job(short_id)
@@ -2702,10 +2747,14 @@ def render_short_job_sync(
     spec = dict(job.get("spec") or {})
     spec["layout"] = job.get("layout") or spec.get("layout") or "presenter_cutout"
     spec["matting_mode"] = job.get("matting_mode") or spec.get("matting_mode") or "rvm"
+    spec["source_text"] = short_sources(job)
 
     out_dir = _resolve_short_output_dir(job)
     slug = _sanitize_slug(f"{job.get('ticker') or 'SHORT'}_{job.get('title') or short_id}", short_id)
     out_mp4 = out_dir / f"{slug}_{short_id[-4:]}.mp4"
+    kept = cleanup.previous(short_id)
+    if kept and kept["output_mp4_path"] == str(out_mp4):  # he hasn't picked yet, so don't write over the version he had
+        out_mp4 = out_mp4.with_name(f"{out_mp4.stem}_new.mp4")
     work_dir = SHORTS_CACHE_DIR / short_id
     work_dir.mkdir(parents=True, exist_ok=True)
 
@@ -2762,7 +2811,7 @@ def render_short_job_sync(
                 out_mp4,
                 spec={**spec, "words": words},
                 work_dir=work_dir,
-                use_vision=True,
+                use_vision=use_vision,
                 held=meta["held"],
             )
         except Exception as qae:
@@ -2806,7 +2855,7 @@ def run_visual_qa_for_short_job(short_id: str, *, use_vision: bool = True) -> Di
     meta = dict(job.get("render_meta") or {})
     qa_res = sqa.run_short_visual_qa(
         mp4,
-        spec={**spec, "words": short_words(spec, short_id)},
+        spec={**spec, "words": short_words(spec, short_id), "source_text": short_sources(job)},
         work_dir=work_dir,
         use_vision=use_vision,
         held=meta.get("held"),
@@ -3238,7 +3287,7 @@ def export_short_job_fcpxml(
     # Same placement rules as the MP4: beats start after the opening hook and never overlap.
     no_prices = {h.get("id") for h in meta.get("held") or [] if h.get("no_prices")}
     intro = sv.plan_intro_and_beats(
-        {**spec, "beats": [
+        {**spec, "source_text": short_sources(job), "beats": [
             {**b, "price_missing": True} if str(b.get("id") or f"b{i + 1}") in no_prices else b
             for i, b in enumerate(b for b in (spec.get("beats") or []) if isinstance(b, dict))
         ]}, dur_sec, layout,
@@ -4417,6 +4466,7 @@ def generate_short_layout_previews(
     spec.setdefault("title", job.get("title") or "")
     if not spec.get("hook_banner") and isinstance(spec.get("banner"), dict):
         spec["hook_banner"] = str(spec["banner"].get("headline") or "").strip()
+    spec["source_text"] = short_sources(job)
 
     layouts = ["presenter_cutout", "split_media_top", "full_bleed_cutaway", "floating_card"]
     if include_dual_host or bool(spec.get("is_multi_host")) or spec.get("layout") == "dual_host_stack":

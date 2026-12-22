@@ -8,6 +8,7 @@ import { GROUPS, canApprove, groupOf, lengthOf, listOf, postingText, previewPart
 import { ActionMenu } from './ui/ActionMenu'
 import { Button, Modal, Select } from './ui/primitives'
 import { RecordingPreview } from './ShortIdeas'
+import { CleanupCard } from './ShortsCleanup'
 
 const LISTS = [['decide', 'To decide'], ['post', 'To post'], ['posted', 'Posted']]
 const EMPTY = {
@@ -21,7 +22,7 @@ const clock = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStar
 const Label = ({ children }) => <h3 className="text-[13px] font-semibold">{children}</h3>
 const Key = ({ children }) => <kbd className="ml-0.5 rounded border border-current px-1 font-mono-ui text-[12px] font-normal opacity-50">{children}</kbd>
 
-function Queue({ jobs, list, counts, onList, source, onSource, selectedId, onSelect, edited, loading, onAdd, className }) {
+function Queue({ jobs, list, counts, onList, source, onSource, selectedId, onSelect, edited, loading, onAdd, className, cleanup, onCleanup, titleOf }) {
   return (
     <aside className={cn('flex min-h-0 flex-col border-r border-[var(--border)] bg-[var(--surface-subtle)]', className)}>
       <div className="space-y-2 border-b border-[var(--border)] p-2.5">
@@ -40,6 +41,7 @@ function Queue({ jobs, list, counts, onList, source, onSource, selectedId, onSel
           <Button size="icon" onClick={onAdd} aria-label="Add a Short from a source video" title="Add a Short from a source video"><Plus className="h-4 w-4" /></Button>
         </div>
       </div>
+      {list === 'decide' && <CleanupCard cleanup={cleanup} titleOf={titleOf} onOpen={onCleanup} />}
       <div className="flex-1 overflow-y-auto p-2">
         {jobs.length === 0 && <p className="px-3 py-6 text-center text-[13px] text-[var(--ink-secondary)]">{loading ? 'Loading your Shorts…' : source === 'all' ? EMPTY[list][0] : 'None from this source.'}</p>}
         {GROUPS.map((g) => {
@@ -49,7 +51,7 @@ function Queue({ jobs, list, counts, onList, source, onSource, selectedId, onSel
             <section key={g.id} className="mb-3">
               {list === 'decide' && <h2 className="px-2.5 pb-1 pt-1.5 text-[13px] text-[var(--ink-muted)]">{g.label} ({inGroup.length})</h2>}
               {inGroup.map((j) => {
-                const note = j.status === 'rendering' ? `${Math.round(j.progress || 0)}%` : j.status === 'error' ? 'Stopped' : edited[j.id] ? 'Changed' : ''
+                const note = j.status === 'rendering' ? `${Math.round(j.progress || 0)}%` : j.status === 'error' ? 'Stopped' : edited[j.id] ? 'Changed' : cleanup.waiting.includes(j.id) ? 'New version' : ''
                 return (
                   <button key={j.id} type="button" data-short={j.id} aria-current={j.id === selectedId || undefined} onClick={() => onSelect(j.id)}
                     className={cn('block w-full rounded-[7px] px-2.5 py-2 text-left cursor-pointer', j.id === selectedId ? 'bg-[var(--surface-active)]' : 'hover:bg-[var(--surface-hover)]')}>
@@ -69,7 +71,7 @@ function Queue({ jobs, list, counts, onList, source, onSource, selectedId, onSel
   )
 }
 
-function Player({ job, view, videoRef, autoPlay, version }) {
+function Player({ job, view, videoRef, autoPlay, version, old }) {
   const [missing, setMissing] = useState(false)
   if (view === 'recording') {
     return (
@@ -82,7 +84,7 @@ function Player({ job, view, videoRef, autoPlay, version }) {
   return (
     <div className="flex aspect-[9/16] h-[min(58vh,560px)] items-center justify-center overflow-hidden rounded-[14px] border border-[var(--border)] bg-black @[680px]:h-[min(calc(100vh-150px),720px)]">
       {missing ? <p className="p-6 text-center text-[13px] text-white">The finished video can't be opened. It may have been moved or deleted. Make it again to get it back.</p> : (
-        <video ref={videoRef} src={`/api/shorts/jobs/${job.id}/video?v=${encodeURIComponent(version)}`} controls playsInline autoPlay={autoPlay}
+        <video ref={videoRef} src={`/api/shorts/jobs/${job.id}/${old ? 'version' : 'video'}?v=${encodeURIComponent(version)}`} controls playsInline autoPlay={autoPlay}
           onError={() => setMissing(true)} aria-label={job.title} className="h-full w-full object-contain" />
       )}
     </div>
@@ -181,7 +183,7 @@ function PostPanel({ job, act, writing, posted }) {
 /** Watch a finished Short, then approve it, fix it or skip it. Every detailed control is behind Adjust. */
 export default function ShortReview({
   jobs, list, counts, onList, source, onSource, job, onSelect, held, unconfirmed, editedMap, layouts, loading, act,
-  trimming, directing, directorError, slowAi, writing, exporting, checking, version, paused, onAdd,
+  trimming, directing, directorError, slowAi, writing, exporting, checking, version, paused, onAdd, cleanup, onCleanup, titleOf,
 }) {
   const [fixing, setFixing] = useState(false)
   const [reading, setReading] = useState(false)
@@ -194,6 +196,8 @@ export default function ShortReview({
   const edited = !!editedMap[job?.id]
   const where = job && listOf(job)
   const watchable = job && groupOf(job) === 'watch'
+  const twoVersions = watchable && cleanup.waiting.includes(job.id)
+  const watchingOld = twoVersions && view === 'old'
 
   useEffect(() => { setFixing(false); setReading(false); setView('final'); movedAt.current = Date.now() }, [job?.id])
 
@@ -231,13 +235,13 @@ export default function ShortReview({
   const notes = job ? problems(job, { held, shown: unconfirmed, edited }) : []
   const checked = watchable && !edited && job.render_meta?.visual_qa?.status === 'pass' && !notes.length
   const canPreview = !!spec.source_video && previewParts(spec).length > 0
-  const showing = watchable && view === 'final' ? 'final' : canPreview ? 'recording' : 'none'
+  const showing = watchable && (view === 'final' || watchingOld) ? 'final' : canPreview ? 'recording' : 'none'
   const makeLabel = !job?.output_mp4_path ? 'Make the video' : job.status === 'error' ? 'Try again' : 'Make it again'
 
   return (
     <div className="grid min-h-0 flex-1 grid-cols-1 min-[1000px]:grid-cols-[272px_minmax(0,1fr)]">
       <Queue jobs={jobs} list={list} counts={counts} onList={onList} source={source} onSource={onSource} selectedId={job?.id} edited={editedMap}
-        loading={loading} onAdd={onAdd} onSelect={(id) => { setPlayNext(false); setBrowsing(false); onSelect(id) }} className={cn(!browsing && 'max-[1000px]:hidden')} />
+        loading={loading} onAdd={onAdd} onSelect={(id) => { setPlayNext(false); setBrowsing(false); onSelect(id) }} cleanup={cleanup} onCleanup={onCleanup} titleOf={titleOf} className={cn(!browsing && 'max-[1000px]:hidden')} />
 
       <div className={cn('@container min-h-0 overflow-y-auto p-5', browsing && 'max-[1000px]:hidden')}>
         <Button className="mb-3 min-[1000px]:hidden" onClick={() => setBrowsing(true)}><List className="h-4 w-4" />All Shorts</Button>
@@ -258,8 +262,15 @@ export default function ShortReview({
                 <div className="flex aspect-[9/16] h-[320px] flex-col items-center justify-center gap-2 rounded-[14px] border border-dashed border-[var(--border-strong)] p-6 text-center text-[13px] text-[var(--ink-secondary)] @[680px]:h-[min(calc(100vh-150px),720px)]">
                   <Film className="h-6 w-6" />{job.status === 'rendering' ? 'Your video is being made.' : "There's no video yet."}
                 </div>
-              ) : <Player key={showing === 'final' ? `${job.id}:${version}` : JSON.stringify([job.id, previewParts(spec)])} job={job} view={showing} videoRef={videoRef} autoPlay={playNext} version={version} />}
-              {watchable && canPreview && (edited || fixing || view === 'recording') && (
+              ) : <Player old={watchingOld} key={showing === 'final' ? `${job.id}:${version}:${watchingOld}` : JSON.stringify([job.id, previewParts(spec)])} job={job} view={showing} videoRef={videoRef} autoPlay={playNext} version={version} />}
+              {twoVersions && (
+                <div className="flex gap-1.5">
+                  {[['final', 'New version'], ['old', 'Old version']].map(([id, label]) => (
+                    <Button key={id} size="sm" variant={view === id ? 'secondary' : 'ghost'} aria-pressed={view === id} onClick={() => setView(id)}>{label}</Button>
+                  ))}
+                </div>
+              )}
+              {watchable && canPreview && !twoVersions && (edited || fixing || view === 'recording') && (
                 <div className="flex gap-1.5">
                   {[['final', 'Finished video'], ['recording', edited ? 'Your new cut' : 'The recording']].map(([id, label]) => (
                     <Button key={id} size="sm" variant={view === id ? 'secondary' : 'ghost'} aria-pressed={view === id} onClick={() => setView(id)}>{label}</Button>
@@ -299,6 +310,15 @@ export default function ShortReview({
                 </div>
               )}
 
+              {twoVersions && (
+                <section aria-label="Two versions" className="space-y-2.5 rounded-[12px] border border-[var(--border-strong)] bg-[var(--surface)] p-4 text-[13px]">
+                  <p>This is the cleaned-up version. You still have the old one. The one you don't keep goes to the Trash.</p>
+                  <div className="flex flex-wrap gap-2">
+                    <Button onClick={() => { setView('final'); act.keepVersion('new') }}>Keep the new one</Button>
+                    <Button variant="ghost" onClick={() => { setView('final'); act.keepVersion('old') }}>Go back to the old one</Button>
+                  </div>
+                </section>
+              )}
               {notes.length > 0 && (
                 <ul className="space-y-2 rounded-[10px] border border-amber-500/40 bg-amber-500/8 px-3.5 py-3">
                   {notes.map((n) => (

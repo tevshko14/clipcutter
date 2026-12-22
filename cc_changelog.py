@@ -10,6 +10,16 @@ Write each line for Tevis: what he will notice, in plain words, no file or code 
 KINDS = ("new", "better", "fixed")
 
 RELEASES = [
+    {"version": "6.10.0", "date": "2026-12-22", "title": "Clean up made-up numbers and quotes in Shorts", "changes": [
+        ("new", "Review has a Clean up button for Shorts that show a number or quote you never said. You see every fix first and can change any of them, then one button makes the new videos. It uses no AI."),
+        ("new", "A made-up quote becomes your own sentence from that moment. A made-up number comes off, and the rest of the graphic stays when it still makes sense. If nothing is left, you're on camera instead."),
+        ("new", "You keep the old video until you decide. Watch the new and old versions, then keep one. The other goes to the Trash."),
+        ("better", "Numbers in a Short are now checked against your script and what you said just before and after it in the full video, so fewer are held back by mistake."),
+        ("better", "New Shorts get the same fixes before their video is made. Anything that can't be fixed is still left out until you confirm it."),
+    ]},
+    {"version": "6.9.1", "date": "2026-12-22", "title": "Buttons fit on Livestreams", "changes": [
+        ("fixed", "The two YouTube buttons in the New show box no longer stick out past its edge. Find it on YouTube is now called Find stream."),
+    ]},
     {"version": "6.9.0", "date": "2026-12-22", "title": "One look, easier to read", "changes": [
         ("better", "Small text is bigger on every screen, and the code-style lettering is gone."),
         ("better", "Buttons, switches and labels look the same everywhere. Color now mostly means something: green is done, yellow needs a look, red deletes."),
