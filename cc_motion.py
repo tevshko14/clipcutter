@@ -34,6 +34,7 @@ from pathlib import Path
 from typing import Any, Callable, Iterable, Optional
 
 import cc_factlock as factlock
+import cc_own_words as own_words
 from cc_config import (
     APP_DIR,
     is_default_motion_style,
@@ -2160,7 +2161,8 @@ def audit_motion_cues_against_transcript(
     When `auto_heal_stale_years=True` (used right after LLM generation), blatant stale-year
     hallucinations (e.g. stamping `2025` in Dec `2026` when Tevis said "December 2nd / days ago /
     end of the year" and NEVER said "2025" or "last year") are automatically healed to `cur_year`
-    while still recording a transparent `info` audit flag.
+    while still recording a transparent `info` audit flag. Made-up wording on a new quote graphic is also
+    replaced with what he said there (see cc_own_words).
     """
     ref_dt = reference_date or datetime.date.today()
     cur_year = ref_dt.year
@@ -2263,6 +2265,8 @@ def audit_motion_cues_against_transcript(
                     })
 
         # 2. Numbers & quotes nobody said (catches invented stats like "200+ Operators")
+        if auto_heal_stale_years:
+            own_words.fix(cue, kept_units, script_clean, approvals, evidence)
         _check_cue_fact(cue, evidence, approvals)
         for claim in (cue.get("fact") or {}).get("claims") or []:
             if claim["verdict"] in factlock.HELD:

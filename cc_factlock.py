@@ -3,6 +3,7 @@
 Shared by long-form motion cues and Shorts beats. Every displayed number is read the way a viewer
 sees it ("$" + 5 + "T" is five trillion dollars) and matched on value and unit against the kept
 transcript, the approved script and Tevis's own approvals. Text written by a model is never evidence.
+A number also passes when it follows from two others on the same graphic that do ("$359M - $211M").
 
 Verdicts: "verified" renders. "check" (unit missing, or said elsewhere in the video) and "blocked"
 (not found) are held back until Tevis marks them correct, edits them or removes the graphic.
@@ -446,7 +447,8 @@ def find_claims(cue: dict) -> list[dict]:
                 continue  # list numbering, "3 reasons"; years have their own check
             numbers.append(n)
         if numbers:
-            claims.append({"field": field, "kind": "number", "shown": shown, "numbers": numbers,
+            beside = " ".join(str(node.get(k) or "") for k in ("label", "metric", "title", "name")) if "[" in field else ""
+            claims.append({"field": field, "kind": "number", "shown": shown, "numbers": numbers, "beside": beside,
                            "key": _claim_key(shown, node)})
     problem = missing_data(template, props) or chart_problem(template, props)
     if problem:
@@ -456,6 +458,100 @@ def find_claims(cue: dict) -> list[dict]:
         shown = review_text(template, props)
         claims.append({"field": "review", "kind": "review", "shown": shown, "ask": REVIEWED[template], "numbers": [], "key": _claim_key(shown, {"for": template})})
     return claims
+
+
+# ---------- Sums worked out from numbers he said ----------
+
+_UP = re.compile(r"\+|\b(?:up|rose|rises?|rising|grew|grow\w*|increas\w*|gain\w*|expan\w*|beat|higher|jump\w*|ramp|surg\w*|extension)\b", re.I)
+_DOWN = re.compile(r"(?:^|[\s(])[-−–]\s?\$?\d|\b(?:down|fell|falls?|falling|declin\w*|drop\w*|decreas\w*|lower|loss|lost|shrank|shrink\w*|drain)\b", re.I)
+_POINTS = re.compile(r"\b(?:points?|pts?|pp)\b", re.I)
+_PART = re.compile(r"\b(?:yield|margin|stake|portion)\b|%\s+(?:of|on)\b", re.I)
+_TOTAL = re.compile(r"\b(?:total|combined|together)\b", re.I)
+_REST = re.compile(r"\b(?:rest|remain\w*|existing|others?)\b", re.I)
+_PER_SHARE = re.compile(r"/\s?sh(?:are)?\b|\b(?:per|a) share\b|\bshare price\b", re.I)
+_PLACE = re.compile(r"^(left|right|before|after)|^(?:bars|steps|events)\[(\d+)\]", re.I)
+
+
+def _place(field: str) -> Optional[int]:
+    """Where a number sits in time: left before right, first bar before the next. None when the design doesn't say."""
+    m = _PLACE.search(field)
+    if not m:
+        return None
+    return int(m.group(2)) if m.group(2) else 0 if m.group(1).lower() in ("left", "before") else 1
+
+
+def _sum_behind(shown: tuple, claim: dict, known: list[tuple]) -> str:
+    """The sum that gives `shown` from two other numbers on this graphic, both of which he said, or "".
+
+    Two numbers can give a third by chance, so the words have to call for that sum: a change needs a direction,
+    a share needs "margin" or "of", and the difference between two percentages is points, never percent.
+    """
+    value, unit, step, raw = shown
+    words = f"{claim['shown']} {claim.get('beside') or ''}"
+    up, down = bool(_UP.search(words)), bool(_DOWN.search(words))
+    if len(raw_digits(raw)) < 2:
+        return ""
+
+    def fits(result: float, slack: float = 0.5) -> bool:
+        return abs(result - value) <= step * slack + 1e-9 * abs(value)
+
+    if unit == "%" and _REST.search(words) and not claim["field"].startswith("slices"):
+        for (b, bu, _, braw), _, _ in known:
+            if bu == "%" and 0 < b < 100 and fits(100 - b):
+                return f"100% − {braw} = {raw}"
+    for i, (a_num, a_field, a_words) in enumerate(known):
+        for j, (b_num, b_field, b_words) in enumerate(known):
+            (a, au, _, a_raw), (b, bu, _, b_raw) = a_num, b_num
+            if i == j or a <= b or b <= 0:
+                continue  # a is always the larger one
+            same = au == bu and au != ""
+            if same and up != down:
+                first, second = _place(a_field), _place(b_field)
+                if first is not None and second is not None and first != second and (first > second) != up:
+                    continue  # it says "up" but the graphic goes down, or the other way round
+                old, old_raw = (b, b_raw) if up else (a, a_raw)
+                new_raw = a_raw if up else b_raw
+                if unit == "%" and not _POINTS.search(words) and fits((a - b) / old * 100):
+                    return f"{old_raw} to {new_raw} = {raw}"
+                points = au == "%" and (unit == "bps" or (unit == "%" and _POINTS.search(words)))
+                if (unit == au and au != "%" or points) and fits((a - b) * (100 if unit == "bps" and au == "%" else 1)):
+                    return f"{a_raw} − {b_raw} = {raw}"
+            if same and unit == "x" and au != "x" and fits(a / b):
+                return f"{a_raw} ÷ {b_raw} = {raw}"
+            if au == bu == "$":
+                if unit == "%" and _PART.search(words) and fits(b / a * 100):
+                    return f"{b_raw} ÷ {a_raw} = {raw}"
+                if unit == "$" and _TOTAL.search(words) and fits(a + b):
+                    return f"{a_raw} + {b_raw} = {raw}"
+                if unit == "" and re.search(r"\bshares\b", words, re.I) and _PER_SHARE.search(b_words) and fits(a / b, 1.0):
+                    return f"{a_raw} ÷ {b_raw} = {raw} shares"
+    return ""
+
+
+def raw_digits(raw: str) -> str:
+    """The digits that carry information: "$15M" has two, "2x" has one, "0.59" has two."""
+    return re.sub(r"\D", "", (re.search(r"\d[\d,.]*|\.\d+", raw) or [""])[0]).lstrip("0")
+
+
+def _bridge_sum(props: dict, value: float, step: float, known_values: list[float]) -> str:
+    """For a bridge chart: the start, plus and minus each step, has to come to the end. Exactly one figure may be worked out."""
+    rows, unsaid = [], 0
+    for row in props.get("steps") or []:
+        nums = read_numbers(str((row or {}).get("display") or ""), display=True) if isinstance(row, dict) else []
+        if len(nums) != 1 or nums[0][1] != "$":
+            return ""
+        rows.append((str(row.get("kind") or ""), nums[0]))
+        unsaid += not any(abs(nums[0][0] - k) <= 1e-9 * k for k in known_values)
+    if len(rows) < 3 or unsaid != 1 or rows[0][0] != "start" or rows[-1][0] != "total" or not any(
+            abs(n[0] - value) <= 1e-9 * value for _, n in rows):
+        return ""
+    if any(kind not in ("add", "sub") for kind, _ in rows[1:-1]):
+        return ""
+    end = rows[0][1][0] + sum(n[0] if kind == "add" else -n[0] for kind, n in rows[1:-1])
+    if abs(end - rows[-1][1][0]) > step * 0.5 + 1e-9 * abs(end):
+        return ""
+    text = lambda n: n[3].lstrip("-−– ")
+    return text(rows[0][1]) + "".join(f" {'+' if kind == 'add' else '−'} {text(n)}" for kind, n in rows[1:-1]) + f" = {text(rows[-1][1])}"
 
 
 # ---------- Evidence and verdicts ----------
@@ -473,6 +569,7 @@ class Evidence:
         self.transcript = " ".join(t for _, _, t in self.units)
         self.all_numbers = read_evidence(self.transcript) + self.script_numbers
         self._spoken = f" {_quote_norm(self.transcript)} "
+        self._scripted = f" {_quote_norm(self.script)} "
         self._script_quotes = [
             f" {_quote_norm(q)} " for q in re.findall(r"[“\"]([^”\"]{8,900})[”\"]", self.script)
         ]
@@ -486,7 +583,9 @@ class Evidence:
         return text if len(text) <= 180 else text[:180].rsplit(" ", 1)[0] + "…"
 
     def said(self, quote: str) -> bool:
-        return f" {_quote_norm(quote)} " in self._spoken
+        """Word for word in what he said or in the script he approved."""
+        q = f" {_quote_norm(quote)} "
+        return q in self._spoken or q in self._scripted
 
     def quoted_in_script(self, quote: str) -> bool:
         q = f" {_quote_norm(quote)} "
@@ -497,7 +596,8 @@ def _is_own(speaker: str) -> bool:
     return not speaker.strip() or bool(OWN_NAMES.search(speaker))
 
 
-def _judge(claim: dict, near: list, evidence: Evidence) -> tuple[str, str]:
+def _judge(claim: dict, near: list, evidence: Evidence, known: Iterable[tuple] = (), props: Optional[dict] = None) -> tuple[str, str]:
+    """(verdict, why). For a verified number that he didn't say himself, why is the sum it comes from."""
     if claim["kind"] == "chart":
         return "blocked", claim["shown"]
     if claim["kind"] == "review":
@@ -510,9 +610,15 @@ def _judge(claim: dict, near: list, evidence: Evidence) -> tuple[str, str]:
                 return "verified", ""
             return "blocked", "This isn't word for word what you said"
         return "blocked", f"No source shows {claim['speaker'].strip()} saying this"
-    worst, reason = "verified", ""
+    worst, reason, sums = "verified", "", []
     for n in claim["numbers"]:
         verdict, why = match_number(n, near), ""
+        if verdict != "verified":
+            known = list(known)
+            sum_ = _sum_behind(n, claim, known) or _bridge_sum(props or {}, n[0], n[2], [k[0][0] for k in known])
+            if sum_:
+                sums.append(sum_)
+                continue
         if verdict == "check":
             why = f"You said the number in {n[3]}, but not its unit"
         elif verdict == "blocked":
@@ -522,7 +628,7 @@ def _judge(claim: dict, near: list, evidence: Evidence) -> tuple[str, str]:
                 why = f"{n[3]} isn't in what you said or in the script"
         if _RANK[verdict] > _RANK[worst]:
             worst, reason = verdict, why
-    return worst, reason
+    return worst, reason or "; ".join(dict.fromkeys(sums))
 
 
 def check_cue(cue: dict, evidence: Evidence, approvals: Optional[dict] = None, whole_video: bool = False) -> dict:
@@ -532,16 +638,20 @@ def check_cue(cue: dict, evidence: Evidence, approvals: Optional[dict] = None, w
     end = float(cue.get("end_sec", cue.get("end")) or start + 5.0)
     everywhere = whole_video or cue.get("template") in _RECAP_TEMPLATES
     near = evidence.all_numbers if everywhere else evidence.numbers_near(start, end)
-    verdict, results = "verified", []
-    for claim in find_claims(cue):
+    verdict, results, claims = "verified", [], find_claims(cue)
+    # Numbers on this graphic that he said or approved. Only these can be used to work out another one.
+    known = [(n, c["field"], f"{c['shown']} {c.get('beside') or ''}") for c in claims for n in c["numbers"]
+             if (n[1] or not 1900 <= n[0] <= 2100) and (c["key"] in approvals or match_number(n, near) == "verified")]
+    for claim in claims:
         if claim["key"] in approvals:
             state, reason = "verified", ""
         else:
-            state, reason = _judge(claim, near, evidence)
+            state, reason = _judge(claim, near, evidence, known, cue.get("props"))
         results.append({
             "key": claim["key"], "field": claim["field"], "kind": claim["kind"], "shown": claim["shown"][:1000],
             "found": next((n[3] for n in claim["numbers"] if n[3] in reason), ""),
             "verdict": state, "reason": reason, "approved": claim["key"] in approvals,
+            **({"sum": reason} if state == "verified" and reason else {}),
         })
         if _RANK[state] > _RANK[verdict]:
             verdict = state

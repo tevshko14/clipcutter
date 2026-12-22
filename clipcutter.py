@@ -167,6 +167,7 @@ import cc_motion as mot
 import cc_speech_sync as speech_sync
 import cc_director_v2 as director_v2
 import cc_factlock as factlock
+import cc_own_words as own_words
 import cc_producer as prod
 import cc_planner as plan
 import cc_cutout as cutout
@@ -2006,6 +2007,7 @@ def _update_roughcut_cue_sync(data: dict) -> dict:
                 style = normalize_motion_style(pr["style"])
                 break
 
+    target.pop("own_words", None)
     target.pop("fact", None)  # he asked to see this one, so render it even if a claim is still unconfirmed
     mot.apply_look([target])
     speech_sync.sync([target], analysis.get("units") or [])
@@ -5022,6 +5024,15 @@ def api_motion_update(job_id):
         for c in cues:
             if c.get("id") == cue_id:
                 old_dur = float(c.get("duration_sec") or 0.0)
+                if "own_words" in data:  # use his exact words on this quote, or put the planner's wording back
+                    if data["own_words"]:
+                        kept = [u for u in analysis.get("units") or [] if u.get("status") != "cut" and u.get("keep", True)]
+                        if not own_words.fix(c, kept, _get_job_script_text(job), motion.get("fact_approvals"), asked=True):
+                            return jsonify({"error": "No sentence you read here is close enough. Edit the graphic instead."}), 400
+                    elif not own_words.undo(c):
+                        return jsonify({"error": "There is no earlier wording to put back."}), 400
+                if "props" in data:
+                    c.pop("own_words", None)  # it's his wording now
                 if any(k in data for k in ("label", "start_sec", "end_sec", "props")):
                     c["user_edited"] = True
                 if "enabled" in data:

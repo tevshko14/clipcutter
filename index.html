@@ -11145,7 +11145,7 @@ function pvRenderStep3Motion() {
                     ${!rs.running ? `<button class="btn-ghost btn-sm" onclick="pvMotionEditInBuilder('${c.id}')" title="Customize ticker, headline, stats or chart in Motion Studio Custom Builder & re-render just this cue" style="flex:0 0 auto;padding:3px 8px;font-size:10.5px;border-color:rgba(56,189,248,0.45);color:#7dd3fc;">Edit</button>` : ''}
                     <button class="btn-ghost btn-sm" onclick="pvMotionDeleteCue('${c.id}')" title="Remove cue" style="flex:0 0 auto;padding:3px 7px;font-size:11px;color:var(--text-dim);">&times;</button>
                   </div>
-                  ${c.enabled && pvCueHeld(c) ? pvFactNote(c) : ''}
+                  ${c.enabled ? (pvCueHeld(c) ? pvFactNote(c) : pvFactFixed(c, rs.running)) : ''}
                 </div>`;
             }).join('')}
           </div>
@@ -11306,6 +11306,21 @@ function pvExhibitMoves(c, busy) {
   </div>`;
 }
 
+// What the fact check settled by itself: his own words put on a quote, or a number worked out from ones he said.
+function pvFactFixed(c, busy) {
+  const sums = [...new Set(((c.fact || {}).claims || []).map(x => x.sum).filter(Boolean))];
+  const was = c.own_words;
+  if (!was && !sums.length) return '';
+  return `
+    <div data-fact-fixed="${esc(c.id)}" style="grid-column:1/-1;display:flex;flex-direction:column;gap:4px;font-size:11px;color:var(--text-dim);">
+      ${was ? `<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+        <span style="flex:1;min-width:0;"><strong style="color:var(--text);">Now uses your words.</strong> It said &ldquo;${esc(was.was)}&rdquo;${was.credited ? ` and credited ${esc(was.credited)}` : ''}.</span>
+        ${busy ? '' : `<button type="button" class="btn-ghost btn-sm" onclick="pvMotionUpdateCue('${escJs(c.id)}', {own_words:false})" style="flex:0 0 auto;width:auto;font-size:10.5px;padding:2px 9px;">Put it back</button>`}
+      </div>` : ''}
+      ${sums.map(s => `<div>Worked out from your numbers: ${esc(s)}</div>`).join('')}
+    </div>`;
+}
+
 function pvFactNote(c) {
   const btn = 'flex:0 0 auto;width:auto;padding:2px 9px;font-size:10.5px;';
   const field = 'width:100%;box-sizing:border-box;padding:6px 8px;border-radius:6px;border:1px solid var(--border-strong);background:var(--surface);color:var(--text);font:inherit;font-size:11.5px;';
@@ -11331,6 +11346,7 @@ function pvFactNote(c) {
       ${c.fact.said ? `<div style="color:var(--text-dim);">You said here: &ldquo;${esc(c.fact.said)}&rdquo;</div>` : ''}
       ${pvFactError[c.id] ? `<div role="alert" style="color:#fca5a5;">${esc(pvFactError[c.id])}</div>` : ''}
       <div style="display:flex;gap:6px;">
+        ${c.template === 'quote_highlight' && claims.some(x => x.kind === 'quote') ? `<button type="button" class="btn-ghost btn-sm" onclick="pvMotionUpdateCue('${escJs(c.id)}', {own_words:true})" title="Replace this with the sentence you read here" style="${btn}">Use my words</button>` : ''}
         <button type="button" class="btn-ghost btn-sm" onclick="pvMotionEditInBuilder('${escJs(c.id)}')" style="${btn}">Edit</button>
         <button type="button" class="btn-ghost btn-sm" onclick="pvMotionUpdateCue('${escJs(c.id)}', {enabled:false})" title="Leave this graphic out. Tick its box to bring it back." style="${btn}">Remove</button>
       </div>

@@ -12,7 +12,11 @@ export default function FactNote({ fact, props, jobId, itemId, beforeApprove, on
   const [source, setSource] = useState('')
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
-  if (!fact || !['blocked', 'check'].includes(fact.verdict)) return null
+  if (!fact) return null
+  if (!['blocked', 'check'].includes(fact.verdict)) {
+    const sums = [...new Set(fact.claims.map((c) => c.sum).filter(Boolean))]
+    return sums.length ? <div className="text-[11px] text-[var(--ink-muted)]" data-fact-sums={itemId}>Worked out from your numbers: {sums.join('; ')}</div> : null
+  }
   const claims = fact.claims.filter((c) => c.verdict !== 'verified')
 
   const show = (key, mode, text) => {

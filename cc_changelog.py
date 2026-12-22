@@ -10,6 +10,11 @@ Write each line for Tevis: what he will notice, in plain words, no file or code 
 KINDS = ("new", "better", "fixed")
 
 RELEASES = [
+    {"version": "6.2.0", "date": "2026-12-22", "title": "Fewer held graphics", "changes": [
+        ("new", "When the planner makes up a quote for a long video, the graphic now uses the sentence you read there, credited to Fundamentals of Investing. \"Put it back\" restores the old wording."),
+        ("new", "\"Use my words\" does the same for a held quote in a plan you already have."),
+        ("better", "A number you didn't say is no longer held if it follows from two on the same graphic that you did, like $359M minus $211M. The sum is shown under the graphic."),
+    ]},
     {"version": "6.1.0", "date": "2026-12-22", "title": "Version number and change log", "changes": [
         ("new", "The version number is at the bottom of the sidebar. Click it to see what changed in each update."),
         ("new", "An update can't be installed without a new version number and a note saying what changed."),
