@@ -19,7 +19,7 @@ const SOURCES = [['all', 'All Shorts'], ['clip', 'From livestreams'], ['roughcut
 const APPS = [['posted_yt', 'YouTube'], ['posted_ig', 'Instagram'], ['posted_tt', 'TikTok']]
 const clock = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`
 const Label = ({ children }) => <h3 className="text-[13px] font-semibold">{children}</h3>
-const Key = ({ children }) => <kbd className="ml-0.5 rounded border border-current px-1 font-mono-ui text-[11px] font-normal opacity-50">{children}</kbd>
+const Key = ({ children }) => <kbd className="ml-0.5 rounded border border-current px-1 font-mono-ui text-[12px] font-normal opacity-50">{children}</kbd>
 
 function Queue({ jobs, list, counts, onList, source, onSource, selectedId, onSelect, edited, loading, onAdd, className }) {
   return (
@@ -28,7 +28,7 @@ function Queue({ jobs, list, counts, onList, source, onSource, selectedId, onSel
         <div role="tablist" aria-label="Shorts lists" className="flex justify-between gap-0.5">
           {LISTS.map(([id, label]) => (
             <button key={id} type="button" role="tab" aria-selected={list === id} onClick={() => onList(id)}
-              className={cn('whitespace-nowrap rounded-[7px] px-2 py-1.5 text-[12.5px] cursor-pointer', list === id ? 'bg-[var(--surface-active)] font-semibold text-[var(--ink)]' : 'text-[var(--ink-secondary)] hover:text-[var(--ink)]')}>
+              className={cn('whitespace-nowrap rounded-[7px] px-2 py-1.5 text-[13px] cursor-pointer', list === id ? 'bg-[var(--surface-active)] font-semibold text-[var(--ink)]' : 'text-[var(--ink-secondary)] hover:text-[var(--ink)]')}>
               {label} <span className="opacity-60">{counts[id]}</span>
             </button>
           ))}
@@ -47,14 +47,14 @@ function Queue({ jobs, list, counts, onList, source, onSource, selectedId, onSel
           if (!inGroup.length) return null
           return (
             <section key={g.id} className="mb-3">
-              {list === 'decide' && <h2 className="px-2.5 pb-1 pt-1.5 text-[12px] text-[var(--ink-muted)]">{g.label} ({inGroup.length})</h2>}
+              {list === 'decide' && <h2 className="px-2.5 pb-1 pt-1.5 text-[13px] text-[var(--ink-muted)]">{g.label} ({inGroup.length})</h2>}
               {inGroup.map((j) => {
                 const note = j.status === 'rendering' ? `${Math.round(j.progress || 0)}%` : j.status === 'error' ? 'Stopped' : edited[j.id] ? 'Changed' : ''
                 return (
                   <button key={j.id} type="button" data-short={j.id} aria-current={j.id === selectedId || undefined} onClick={() => onSelect(j.id)}
-                    className={cn('block w-full rounded-[8px] px-2.5 py-2 text-left cursor-pointer', j.id === selectedId ? 'bg-[var(--surface-active)]' : 'hover:bg-[var(--surface-hover)]')}>
+                    className={cn('block w-full rounded-[7px] px-2.5 py-2 text-left cursor-pointer', j.id === selectedId ? 'bg-[var(--surface-active)]' : 'hover:bg-[var(--surface-hover)]')}>
                     <span className="line-clamp-2 text-[13px] font-medium leading-snug text-[var(--ink)]">{j.title || 'Untitled Short'}</span>
-                    <span className="mt-0.5 flex justify-between gap-2 text-[12px] text-[var(--ink-muted)]">
+                    <span className="mt-0.5 flex justify-between gap-2 text-[13px] text-[var(--ink-muted)]">
                       <span>{[j.ticker, lengthOf(j) ? clock(lengthOf(j)) : ''].filter(Boolean).join(' · ')}</span>
                       {note && <span className={j.status === 'error' ? 'text-rose-500' : 'text-[var(--ink-secondary)]'}>{note}</span>}
                     </span>
@@ -75,7 +75,7 @@ function Player({ job, view, videoRef, autoPlay, version }) {
     return (
       <div className="w-full max-w-[400px] space-y-2 @[680px]:w-[380px]">
         <RecordingPreview idea={{ id: job.id, title: job.title, seconds: lengthOf(job, true), segments: previewParts(job.spec) }} />
-        <p className="text-center text-[12.5px] text-[var(--ink-secondary)]">The recording with your cuts. Graphics and captions are added when the video is made.</p>
+        <p className="text-center text-[13px] text-[var(--ink-secondary)]">The recording with your cuts. Graphics and captions are added when the video is made.</p>
       </div>
     )
   }
@@ -129,7 +129,7 @@ function FixPanel({ job, act, layouts, trimming, directing, slowAi, onClose }) {
       </label>
       <div className="flex flex-wrap items-center gap-2 border-t border-[var(--border)] pt-3">
         <Button disabled={off} onClick={() => act.direct()}>{directing ? <Loader2 className="h-4 w-4 animate-spin" /> : <Wand2 className="h-4 w-4" />}{directing || 'Let the AI edit it again'}</Button>
-        <span className="text-[12.5px] text-[var(--ink-secondary)]">New cuts, layout and graphics. Graphics you changed yourself stay.{slowAi ? ' Takes a few minutes.' : ''}</span>
+        <span className="text-[13px] text-[var(--ink-secondary)]">New cuts, layout and graphics. Graphics you changed yourself stay.{slowAi ? ' Takes a few minutes.' : ''}</span>
       </div>
     </section>
   )
@@ -144,7 +144,7 @@ function PostPanel({ job, act, writing, posted }) {
         {(text.length ? text : [['Title', job.title]]).map(([label, value]) => (
           <div key={label} className="flex items-start gap-3 rounded-[8px] border border-[var(--border)] bg-[var(--surface)] px-3 py-2">
             <div className="min-w-0 flex-1">
-              <div className="text-[12px] text-[var(--ink-muted)]">{label}</div>
+              <div className="text-[13px] text-[var(--ink-muted)]">{label}</div>
               <div className="line-clamp-2 text-[13px]">{value}</div>
             </div>
             <Button size="sm" onClick={() => act.copy(value, label)} aria-label={`Copy ${label}`}><Copy className="h-3.5 w-3.5" />Copy</Button>
@@ -295,7 +295,7 @@ export default function ShortReview({
                 <div role="status" className="space-y-1.5">
                   <div className="flex justify-between text-[13px]"><span>{directing || 'Making your video'}</span><span className="tabular-nums">{Math.round(job.progress || 0)}%</span></div>
                   <div className="h-1.5 overflow-hidden rounded-full bg-[var(--surface-active)]"><div className="h-full bg-[var(--ink)] transition-all duration-300" style={{ width: `${Math.max(3, job.progress || 0)}%` }} /></div>
-                  <p className="text-[12.5px] text-[var(--ink-secondary)]">You can carry on with the next one while this runs.</p>
+                  <p className="text-[13px] text-[var(--ink-secondary)]">You can carry on with the next one while this runs.</p>
                 </div>
               )}
 

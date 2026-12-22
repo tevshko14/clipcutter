@@ -31,14 +31,13 @@ import { Button, Input, Select, StatusDot, Tag, Textarea } from '@/components/ui
 import { TickerBadge } from '@/components/ui/TickerBadge'
 
 const X_STATUS_META = {
-  not_started: { label: 'Not Synthesized', short: 'Needs AI', tone: 'neutral', dot: 'muted' },
-  draft_ready: { label: 'Draft Ready', short: 'Draft Ready', tone: 'warn', dot: 'warn' },
+  not_started: { label: 'Not written', short: 'Not written', tone: 'neutral', dot: 'muted' },
+  draft_ready: { label: 'Draft ready', short: 'Draft ready', tone: 'warn', dot: 'warn' },
   scheduled_x: { label: 'Scheduled on X', short: 'Scheduled', tone: 'info', dot: 'info' },
   posted_x: { label: 'Posted on X', short: 'Posted', tone: 'ok', dot: 'ok' },
 }
 
 const PRIORITY_RANK = { urgent: 0, high: 1, normal: 2, evergreen: 3 }
-const PRIORITY_TONE = { urgent: 'danger', high: 'warn', normal: 'info', evergreen: 'ok' }
 const STAGE_RANK = { packaging: 0, scheduled: 1, published: 2 }
 
 const X_NUMBER_RE = /(?:\$\s?\d[\d,.]*\s*[KMBTkmbt]?|\b\d+(?:\.\d+)?\s*(?:%|x\b|X\b|B\b|M\b|K\b|T\b|bps|MW|GW|billion|million|trillion|thousand|shares|quarters|months|years|days|weeks)\b|\b\d{1,3}(?:,\d{3})+\b)/i
@@ -161,7 +160,7 @@ function AutoGrowPostInput({ value, onChange, onBlur, placeholder, disabled, cla
       rows={2}
       className={cn(
         'w-full min-w-0 resize-none overflow-hidden rounded-[8px] border border-transparent bg-transparent px-1.5 py-1 -mx-1.5',
-        'text-[14.5px] leading-[1.48] text-[var(--ink)] placeholder:text-[var(--ink-muted)] break-words',
+        'text-[16px] leading-[1.48] text-[var(--ink)] placeholder:text-[var(--ink-muted)] break-words',
         'hover:bg-[var(--surface-hover)]/60 focus:bg-[var(--surface)] focus:border-[var(--border-strong)] focus:outline-none',
         'transition-colors duration-150',
         disabled && 'opacity-60',
@@ -209,7 +208,7 @@ function XMediaPreviewGrid({ projectId, filenames, onRemove, onReveal, onZoom })
                   onReveal && onReveal(fn)
                 }}
                 title="Reveal slide in Finder to drag into X"
-                className="inline-flex items-center gap-1 rounded-full bg-black/75 backdrop-blur-xs px-2 py-1 text-[10.5px] font-medium text-white hover:bg-black/90 cursor-pointer"
+                className="inline-flex items-center gap-1 rounded-full bg-black/75 backdrop-blur-xs px-2 py-1 text-[12px] font-medium text-white hover:bg-black/90 cursor-pointer"
               >
                 <FolderOpen className="h-3 w-3" />
                 <span>Finder</span>
@@ -226,7 +225,7 @@ function XMediaPreviewGrid({ projectId, filenames, onRemove, onReveal, onZoom })
                 <X className="h-3.5 w-3.5" />
               </button>
             </div>
-            <div className="pointer-events-none absolute bottom-1.5 left-1.5 max-w-[85%] rounded bg-black/65 px-1.5 py-0.5 font-mono-ui text-[10px] text-white/90 truncate opacity-0 group-hover:opacity-100 transition-opacity">
+            <div className="pointer-events-none absolute bottom-1.5 left-1.5 max-w-[85%] rounded bg-black/65 px-1.5 py-0.5 font-mono-ui text-[12px] text-white/90 truncate opacity-0 group-hover:opacity-100 transition-opacity">
               {fn}
             </div>
           </div>
@@ -463,7 +462,7 @@ export function XThreadsView({
     }
     if (res.item) patchLocalItem(res.item)
     setShowSteerBox(false)
-    toast.success('Synthesizing X format recommendation & draft posts…')
+    toast.success('Writing the X post')
   }
 
   const handleClearError = async (projectId) => {
@@ -667,20 +666,15 @@ export function XThreadsView({
           </div>
           <div className="min-w-0">
             <div className="flex items-center gap-2 min-w-0">
-              <h1 className="text-[15px] font-semibold tracking-[-0.015em] text-[var(--ink)] truncate">
-                X Threads
+              <h1 className="text-[16px] font-semibold tracking-[-0.015em] text-[var(--ink)] truncate">
+                X threads
               </h1>
               <Tag tone="neutral" className="shrink-0">@FunOfInvesting</Tag>
-              {containerWidth >= 900 && (
-                <span className="text-[11.5px] text-[var(--ink-muted)] truncate">
-                  Packaging · Scheduled · Published
-                </span>
-              )}
             </div>
-            <div className="flex items-center gap-2 text-[11.5px] text-[var(--ink-secondary)] mt-0.5 tabular-nums truncate">
-              <span>{counts.total} eligible</span>
+            <div className="flex items-center gap-2 text-[13px] text-[var(--ink-secondary)] mt-0.5 tabular-nums truncate">
+              <span>{counts.total} videos</span>
               <span className="text-[var(--ink-muted)]">·</span>
-              <span>{counts.synthesized} synthesized</span>
+              <span>{counts.synthesized} written</span>
               <span className="text-[var(--ink-muted)]">·</span>
               <span className="text-[var(--ok)]">{counts.posted_x} posted</span>
               {saveBadge && (
@@ -724,9 +718,9 @@ export function XThreadsView({
                   type="button"
                   onClick={() => setStageFilter(opt.id)}
                   className={cn(
-                    'inline-flex items-center gap-1.5 rounded-[6px] px-2 py-1 text-[11.5px] font-medium cursor-pointer transition-colors whitespace-nowrap',
+                    'inline-flex items-center gap-1.5 rounded-[7px] px-2 py-1 text-[13px] font-medium cursor-pointer transition-colors whitespace-nowrap',
                     active
-                      ? 'bg-[var(--cta-bg)] text-[var(--cta-ink)]'
+                      ? 'bg-[var(--surface-active)] text-[var(--ink)]'
                       : 'text-[var(--ink-secondary)] hover:text-[var(--ink)] hover:bg-[var(--surface-hover)]'
                   )}
                 >
@@ -744,7 +738,7 @@ export function XThreadsView({
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder={containerWidth < 720 ? 'Search…' : 'Search ticker, title…'}
-              className="h-8 pl-8 text-[12px]"
+              className="h-8 pl-8 text-[13px]"
             />
           </div>
 
@@ -754,9 +748,9 @@ export function XThreadsView({
               <Select
                 value={tickerFilter}
                 onChange={(e) => setTickerFilter(e.target.value)}
-                className="h-8 text-[12px] min-w-[104px]"
+                className="h-8 text-[13px] min-w-[104px]"
               >
-                <option value="all">All Tickers</option>
+                <option value="all">All tickers</option>
                 {tickers.map((t) => (
                   <option key={t} value={t}>${t}</option>
                 ))}
@@ -765,11 +759,11 @@ export function XThreadsView({
               <Select
                 value={xStatusFilter}
                 onChange={(e) => setXStatusFilter(e.target.value)}
-                className="h-8 text-[12px] min-w-[122px]"
+                className="h-8 text-[13px] min-w-[122px]"
               >
-                <option value="all">All X States</option>
-                <option value="not_started">Needs AI</option>
-                <option value="draft_ready">Draft Ready</option>
+                <option value="all">Any status</option>
+                <option value="not_started">Not written</option>
+                <option value="draft_ready">Draft ready</option>
                 <option value="scheduled_x">Scheduled</option>
                 <option value="posted_x">Posted</option>
               </Select>
@@ -777,11 +771,11 @@ export function XThreadsView({
               <Select
                 value={formatFilter}
                 onChange={(e) => setFormatFilter(e.target.value)}
-                className="h-8 text-[12px] min-w-[116px]"
+                className="h-8 text-[13px] min-w-[116px]"
               >
-                <option value="all">All Formats</option>
-                <option value="thread">Tight Thread</option>
-                <option value="long_form">Long-Form</option>
+                <option value="all">All formats</option>
+                <option value="thread">Thread</option>
+                <option value="long_form">Long post</option>
               </Select>
             </>
           ) : (
@@ -789,7 +783,7 @@ export function XThreadsView({
               size="sm"
               variant={filtersExpanded || activeSecondaryFilterCount > 0 ? 'primary' : 'secondary'}
               onClick={() => setFiltersExpanded((v) => !v)}
-              className="h-8 px-2.5 text-[12px] shrink-0"
+              className="h-8 px-2.5 text-[13px] shrink-0"
             >
               <SlidersHorizontal className="h-3.5 w-3.5" />
               <span>Filters{activeSecondaryFilterCount > 0 ? ` (${activeSecondaryFilterCount})` : ''}</span>
@@ -799,15 +793,15 @@ export function XThreadsView({
           {/* Sort */}
           <div className="flex items-center gap-1.5 ml-auto shrink-0">
             {containerWidth >= 700 && (
-              <span className="text-[11.5px] text-[var(--ink-muted)]">Sort:</span>
+              <span className="text-[13px] text-[var(--ink-muted)]">Sort:</span>
             )}
             <Select
               value={sortBy}
               onChange={(e) => setSortBy(e.target.value)}
-              className="h-8 text-[12px] min-w-[124px]"
+              className="h-8 text-[13px] min-w-[124px]"
             >
-              <option value="date_desc">Newest First</option>
-              <option value="date_asc">Oldest First</option>
+              <option value="date_desc">Newest first</option>
+              <option value="date_asc">Oldest first</option>
               <option value="priority">Priority</option>
               <option value="stage">Video Stage</option>
               <option value="ticker">Ticker (A → Z)</option>
@@ -822,9 +816,9 @@ export function XThreadsView({
             <Select
               value={tickerFilter}
               onChange={(e) => setTickerFilter(e.target.value)}
-              className="h-8 w-full text-[12px]"
+              className="h-8 w-full text-[13px]"
             >
-              <option value="all">All Tickers</option>
+              <option value="all">All tickers</option>
               {tickers.map((t) => (
                 <option key={t} value={t}>${t}</option>
               ))}
@@ -833,11 +827,11 @@ export function XThreadsView({
             <Select
               value={xStatusFilter}
               onChange={(e) => setXStatusFilter(e.target.value)}
-              className="h-8 w-full text-[12px]"
+              className="h-8 w-full text-[13px]"
             >
-              <option value="all">All X States</option>
-              <option value="not_started">Needs Synthesis</option>
-              <option value="draft_ready">Draft Ready</option>
+              <option value="all">Any status</option>
+              <option value="not_started">Not written</option>
+              <option value="draft_ready">Draft ready</option>
               <option value="scheduled_x">Scheduled on X</option>
               <option value="posted_x">Posted on X</option>
             </Select>
@@ -845,11 +839,11 @@ export function XThreadsView({
             <Select
               value={formatFilter}
               onChange={(e) => setFormatFilter(e.target.value)}
-              className="h-8 w-full text-[12px]"
+              className="h-8 w-full text-[13px]"
             >
-              <option value="all">All Formats</option>
-              <option value="thread">Tight Thread</option>
-              <option value="long_form">Standalone Long-Form</option>
+              <option value="all">All formats</option>
+              <option value="thread">Thread</option>
+              <option value="long_form">Long post</option>
             </Select>
           </div>
         )}
@@ -870,7 +864,7 @@ export function XThreadsView({
           )}>
             <div className="flex flex-col gap-2">
             {loading && !items.length ? (
-              <div className="flex flex-col items-center justify-center py-14 text-[12.5px] text-[var(--ink-muted)] gap-2">
+              <div className="flex flex-col items-center justify-center py-14 text-[13px] text-[var(--ink-muted)] gap-2">
                 <Loader2 className="h-4 w-4 animate-spin" />
                 <span>Loading packaged &amp; published videos…</span>
               </div>
@@ -882,7 +876,7 @@ export function XThreadsView({
                     ? 'No Packaging, Scheduled, or Published videos yet'
                     : 'No videos match these filters'}
                 </div>
-                <p className="text-[12px] text-[var(--ink-secondary)] leading-relaxed">
+                <p className="text-[13px] text-[var(--ink-secondary)] leading-relaxed">
                   {items.length === 0
                     ? 'Once a video reaches Packaging, Scheduled, or Published in Video Studio, it appears here.'
                     : 'Try clearing a filter or switching back to All eligible videos.'}
@@ -920,14 +914,14 @@ export function XThreadsView({
                         <TickerBadge ticker={it.ticker} size="sm" className="shrink-0" />
                         <span
                           className={cn(
-                            'inline-flex items-center rounded-[5px] border px-1.5 py-0.5 text-[10px] font-medium whitespace-nowrap shrink-0',
+                            'inline-flex items-center rounded-[5px] border px-1.5 py-0.5 text-[12px] font-medium whitespace-nowrap shrink-0',
                             stagePillStyle(it.stage)
                           )}
                         >
                           {stageShortLabel(it.stage)}
                         </span>
                       </div>
-                      <span className="font-mono-ui text-[10.5px] text-[var(--ink-muted)] shrink-0 whitespace-nowrap">
+                      <span className="font-mono-ui text-[12px] text-[var(--ink-muted)] shrink-0 whitespace-nowrap">
                         {formatPrettyDate(it.sort_date, { includeRelative: true }) || it.sort_date}
                       </span>
                     </div>
@@ -943,14 +937,8 @@ export function XThreadsView({
                         <span
                           title={strat.catalyst_tag}
                           className={cn(
-                            'inline-block max-w-full truncate rounded-[5px] border px-1.5 py-0.5 text-[10px] font-medium align-middle',
-                            PRIORITY_TONE[strat.priority_level] === 'danger'
-                              ? 'bg-[var(--brand-soft)] text-[var(--brand)] border-transparent'
-                              : PRIORITY_TONE[strat.priority_level] === 'warn'
-                                ? 'bg-[var(--surface-subtle)] text-[var(--warn)] border-[var(--border)]'
-                                : PRIORITY_TONE[strat.priority_level] === 'ok'
-                                  ? 'bg-[var(--surface-subtle)] text-[var(--ok)] border-[var(--border)]'
-                                  : 'bg-[var(--surface-subtle)] text-[var(--info)] border-[var(--border)]'
+                            'inline-block max-w-full truncate rounded-[5px] border px-1.5 py-0.5 text-[12px] font-medium align-middle',
+                            'bg-[var(--surface-subtle)] text-[var(--ink-secondary)] border-[var(--border)]'
                           )}
                         >
                           {strat.catalyst_tag}
@@ -959,12 +947,12 @@ export function XThreadsView({
                     )}
 
                     {/* Row 3: X Status + Format | Slide Count */}
-                    <div className="flex items-center justify-between gap-2 pt-1.5 border-t border-[var(--border)] text-[11px] min-w-0">
+                    <div className="flex items-center justify-between gap-2 pt-1.5 border-t border-[var(--border)] text-[12px] min-w-0">
                       <div className="flex items-center gap-1.5 min-w-0 truncate">
                         {isGen ? (
                           <span className="inline-flex items-center gap-1.5 text-[var(--info)] font-medium shrink-0">
                             <StatusDot tone="info" pulse />
-                            <span>Synthesizing…</span>
+                            <span>Writing…</span>
                           </span>
                         ) : (
                           <span className="inline-flex items-center gap-1.5 text-[var(--ink-secondary)] font-medium shrink-0">
@@ -974,7 +962,7 @@ export function XThreadsView({
                         )}
                         {recFmt && (
                           <span className="text-[var(--ink-muted)] truncate">
-                            · {recFmt === 'long_form' ? 'Long-Form' : `${(strat.posts || []).length || '4–7'}p Thread`}
+                            · {recFmt === 'long_form' ? 'Long post' : `${(strat.posts || []).length || '4 to 7'} posts`}
                           </span>
                         )}
                       </div>
@@ -1061,14 +1049,14 @@ export function XThreadsView({
             className="relative max-w-5xl w-full rounded-[14px] overflow-hidden border border-white/15 bg-black shadow-2xl"
           >
             <img src={lightboxSlide.src} alt={lightboxSlide.fn} className="w-full h-auto max-h-[82vh] object-contain" />
-            <div className="flex items-center justify-between gap-3 px-4 py-2.5 bg-black/90 text-white text-[12px]">
+            <div className="flex items-center justify-between gap-3 px-4 py-2.5 bg-black/90 text-white text-[13px]">
               <span className="font-mono-ui truncate">{lightboxSlide.fn}</span>
               <div className="flex items-center gap-2 shrink-0">
                 {selectedItem && (
                   <button
                     type="button"
                     onClick={() => handleRevealSlide(selectedItem.project_id, lightboxSlide.fn)}
-                    className="inline-flex items-center gap-1.5 rounded-[7px] bg-white/12 px-2.5 py-1 text-[11.5px] font-medium hover:bg-white/20 cursor-pointer"
+                    className="inline-flex items-center gap-1.5 rounded-[7px] bg-white/12 px-2.5 py-1 text-[13px] font-medium hover:bg-white/20 cursor-pointer"
                   >
                     <FolderOpen className="h-3.5 w-3.5" />
                     <span>Reveal in Finder</span>
@@ -1128,6 +1116,8 @@ function DetailStudio({
   const recFmt = xt.recommended_format || strat.recommended_format || 'thread'
   const isThread = recFmt === 'thread'
   const posts = Array.isArray(strat.posts) ? strat.posts : []
+  const [confirmRewrite, setConfirmRewrite] = useState(false)
+  useEffect(() => setConfirmRewrite(false), [item.project_id, xt.status])
   const mainPoints = Array.isArray(strat.main_points) ? strat.main_points : []
   const hookVariants = Array.isArray(strat.hook_variants) ? strat.hook_variants.filter((h) => h && h.hook_text) : []
   const post1Text = posts[0]?.text || ''
@@ -1146,25 +1136,25 @@ function DetailStudio({
               <TickerBadge ticker={item.ticker} size="md" className="shrink-0" />
               <span
                 className={cn(
-                  'inline-flex items-center rounded-[5px] border px-2 py-0.5 text-[11px] font-medium shrink-0',
+                  'inline-flex items-center rounded-[5px] border px-2 py-0.5 text-[12px] font-medium shrink-0',
                   stagePillStyle(item.stage)
                 )}
               >
                 {STAGE_META[item.stage]?.label || item.stage}
               </span>
               {item.sort_date && (
-                <span className="font-mono-ui text-[11.5px] text-[var(--ink-muted)] whitespace-nowrap">
+                <span className="font-mono-ui text-[13px] text-[var(--ink-muted)] whitespace-nowrap">
                   {formatPrettyDate(item.sort_date, { includeRelative: true }) || item.sort_date}
                 </span>
               )}
               {item.slides_count > 0 && (
-                <span className="inline-flex items-center gap-1 text-[11.5px] text-[var(--ink-muted)] tabular-nums whitespace-nowrap">
+                <span className="inline-flex items-center gap-1 text-[13px] text-[var(--ink-muted)] tabular-nums whitespace-nowrap">
                   <ImageIcon className="h-3 w-3" />
                   <span>{item.slides_count} slides</span>
                 </span>
               )}
             </div>
-            <h2 className="text-[16px] sm:text-[17px] font-semibold leading-snug text-[var(--ink)] break-words">
+            <h2 className="text-[16px] sm:text-[18px] font-semibold leading-snug text-[var(--ink)] break-words">
               {item.title}
             </h2>
           </div>
@@ -1187,7 +1177,7 @@ function DetailStudio({
                 size="xs"
                 onClick={() => onOpenInStudio(item.project_id)}
               >
-                <span>Video Studio</span>
+                <span>Open video</span>
                 <ArrowUpRight className="h-3.5 w-3.5" />
               </Button>
             )}
@@ -1199,12 +1189,12 @@ function DetailStudio({
           <Select
             value={formatOverride}
             onChange={(e) => setFormatOverride(e.target.value)}
-            className="h-8 text-[12px] min-w-0 max-w-full sm:min-w-[185px]"
+            className="h-8 text-[13px] min-w-0 max-w-full sm:min-w-[185px]"
             disabled={isGenerating}
           >
-            <option value="auto">Format: Auto (AI Decides)</option>
-            <option value="long_form">Force: Standalone Long-Form</option>
-            <option value="thread">Force: Tight 4–7 Post Thread</option>
+            <option value="auto">Format: AI decides</option>
+            <option value="long_form">Format: long post</option>
+            <option value="thread">Format: thread of 4 to 7</option>
           </Select>
 
           <Button
@@ -1214,27 +1204,34 @@ function DetailStudio({
             onClick={() => setShowSteerBox((s) => !s)}
           >
             <Wand2 className="h-3.5 w-3.5" />
-            <span>{showSteerBox ? 'Hide Angle' : 'Steer Angle'}</span>
+            <span>{showSteerBox ? 'Hide direction' : 'Give direction'}</span>
           </Button>
 
           <Button
             variant="primary"
             size="sm"
             disabled={isGenerating}
-            onClick={() => onSynthesize(item.project_id)}
+            onClick={() => {
+              if (posts.length && !confirmRewrite) return setConfirmRewrite(true)
+              setConfirmRewrite(false)
+              onSynthesize(item.project_id)
+            }}
           >
             {isGenerating ? (
               <>
                 <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                <span>Synthesizing…</span>
+                <span>Writing…</span>
               </>
             ) : (
               <>
                 <Sparkles className="h-3.5 w-3.5" />
-                <span>{isReady ? 'Regenerate All' : 'Synthesize X Post'}</span>
+                <span>{confirmRewrite ? 'Replace this draft' : isReady ? 'Write it again' : 'Write X post'}</span>
               </>
             )}
           </Button>
+          {confirmRewrite && (
+            <Button variant="ghost" size="sm" onClick={() => setConfirmRewrite(false)}>Keep it</Button>
+          )}
 
           {isReady && (
             <Button
@@ -1247,21 +1244,21 @@ function DetailStudio({
               ) : (
                 <Copy className="h-3.5 w-3.5" />
               )}
-              <span>Copy All</span>
+              <span>Copy all</span>
             </Button>
           )}
         </div>
 
         {showSteerBox && (
           <div className="space-y-1.5 rounded-[9px] border border-[var(--border)] bg-[var(--surface-subtle)] p-3 anim-fade min-w-0">
-            <label className="text-[11.5px] font-medium text-[var(--ink-secondary)] block">
-              Optional Direction (for full synthesis)
+            <label className="text-[13px] font-medium text-[var(--ink-secondary)] block">
+              What should it focus on? (optional)
             </label>
             <Input
               value={customDirection}
               onChange={(e) => setCustomDirection(e.target.value)}
               placeholder='e.g. "Lead with the valuation table", "Keep it strictly 5 posts"'
-              className="h-8 text-[12.5px]"
+              className="h-8 text-[13px]"
             />
           </div>
         )}
@@ -1273,10 +1270,10 @@ function DetailStudio({
           <Loader2 className="h-4 w-4 text-[var(--info)] animate-spin mt-0.5 shrink-0" />
           <div className="space-y-1 min-w-0">
             <div className="text-[13px] font-semibold text-[var(--ink)]">
-              Synthesizing format recommendation, main points &amp; X draft…
+              Writing the main points and the post…
             </div>
-            <p className="text-[12px] text-[var(--ink-secondary)] leading-relaxed">
-              Reading the video script, ticker continuity notes, <code className="font-mono-ui text-[11px]">Tevis_Voice_Style.md</code>, and rendered slides ($0 local Antigravity).
+            <p className="text-[13px] text-[var(--ink-secondary)] leading-relaxed">
+              Reading the video script, ticker continuity notes, <code className="font-mono-ui text-[12px]">Tevis_Voice_Style.md</code>, and rendered slides ($0 local Antigravity).
             </p>
           </div>
         </div>
@@ -1288,8 +1285,8 @@ function DetailStudio({
           <div className="flex items-start gap-2.5 min-w-0 flex-1">
             <AlertCircle className="h-4 w-4 text-[var(--brand)] mt-0.5 shrink-0" />
             <div className="space-y-0.5 min-w-0">
-              <div className="text-[12.5px] font-semibold text-[var(--ink)]">Synthesis failed</div>
-              <p className="text-[12px] text-[var(--ink-secondary)] break-words">{xt.error_text}</p>
+              <div className="text-[13px] font-semibold text-[var(--ink)]">Writing didn't finish</div>
+              <p className="text-[13px] text-[var(--ink-secondary)] break-words">{xt.error_text}</p>
             </div>
           </div>
           <div className="flex items-center gap-1.5 shrink-0">
@@ -1308,10 +1305,10 @@ function DetailStudio({
         <div className="surface-card rounded-[12px] p-5 space-y-4 min-w-0 overflow-hidden">
           <div className="space-y-1">
             <div className="text-[14px] font-semibold text-[var(--ink)]">
-              Ready to synthesize your X post
+              No X post for this video yet
             </div>
-            <p className="text-[12.5px] text-[var(--ink-secondary)] leading-relaxed">
-              Click <strong>Synthesize X Post</strong> above to get a clean format call (Standalone Long-Form vs. Tight Thread), synthesized main points, attached slide previews, and live editable X-formatted posts.
+            <p className="text-[13px] text-[var(--ink-secondary)] leading-relaxed">
+              Choose <strong>Write X post</strong> above. You get the main points, a post or thread you can edit, and slides to go with it.
             </p>
           </div>
 
@@ -1328,7 +1325,7 @@ function DetailStudio({
                     className="aspect-video w-full object-cover bg-black/20"
                     loading="lazy"
                   />
-                  <div className="px-2 py-1 text-[10.5px] font-mono-ui text-[var(--ink-muted)] truncate">
+                  <div className="px-2 py-1 text-[12px] font-mono-ui text-[var(--ink-muted)] truncate">
                     {s.filename}
                   </div>
                 </div>
@@ -1345,21 +1342,15 @@ function DetailStudio({
           <div className="surface-card rounded-[12px] p-4 sm:p-5 space-y-3 min-w-0 overflow-hidden">
             <div className="flex flex-wrap items-center justify-between gap-2 min-w-0">
               <div className="flex items-center gap-2 flex-wrap min-w-0 flex-1">
-                <Tag tone="info" className="shrink-0">
-                  {strat.format_label || (isThread ? `Tight ${posts.length}-Post Thread` : 'Standalone Long-Form (X Premium)')}
+                <Tag tone="neutral" className="shrink-0">
+                  {isThread ? `Thread of ${posts.length} posts` : 'Long post (needs X Premium)'}
                 </Tag>
                 {strat.catalyst_tag && (
                   <span
                     title={strat.catalyst_tag}
                     className={cn(
-                      'inline-block max-w-full truncate rounded-[5px] border px-2 py-0.5 text-[11px] font-medium',
-                      PRIORITY_TONE[strat.priority_level] === 'danger'
-                        ? 'bg-[var(--brand-soft)] text-[var(--brand)] border-transparent'
-                        : PRIORITY_TONE[strat.priority_level] === 'warn'
-                          ? 'bg-[var(--surface-subtle)] text-[var(--warn)] border-[var(--border)]'
-                          : PRIORITY_TONE[strat.priority_level] === 'ok'
-                            ? 'bg-[var(--surface-subtle)] text-[var(--ok)] border-[var(--border)]'
-                            : 'bg-[var(--surface-subtle)] text-[var(--info)] border-[var(--border)]'
+                      'inline-block max-w-full truncate rounded-[5px] border px-2 py-0.5 text-[12px] font-medium',
+                      'bg-[var(--surface-subtle)] text-[var(--ink-secondary)] border-[var(--border)]'
                     )}
                   >
                     {strat.catalyst_tag}
@@ -1371,9 +1362,9 @@ function DetailStudio({
                 <Select
                   value={xt.x_status || 'draft_ready'}
                   onChange={(e) => onPersistPatch(item.project_id, { x_status: e.target.value })}
-                  className="h-7 text-[11.5px] min-w-[126px]"
+                  className="h-7 text-[13px] min-w-[126px]"
                 >
-                  <option value="draft_ready">Draft Ready</option>
+                  <option value="draft_ready">Draft ready</option>
                   <option value="scheduled_x">Scheduled on X</option>
                   <option value="posted_x">Posted on X</option>
                   <option value="not_started">Needs Revision</option>
@@ -1382,9 +1373,9 @@ function DetailStudio({
             </div>
 
             {strat.format_rationale && (
-              <p className="text-[12.5px] text-[var(--ink-secondary)] leading-relaxed break-words">
+              <p className="text-[13px] text-[var(--ink-secondary)] leading-relaxed break-words">
                 <span className="font-semibold text-[var(--ink)]">
-                  Why {isThread ? 'a Thread' : 'Standalone Long-Form'}:{' '}
+                  Why {isThread ? 'a thread' : 'one long post'}:{' '}
                 </span>
                 {strat.format_rationale}
               </p>
@@ -1400,7 +1391,7 @@ function DetailStudio({
                   }
                 }}
                 placeholder="Paste live X URL after posting (optional)…"
-                className="h-7 text-[11.5px] min-w-0 flex-1"
+                className="h-7 text-[13px] min-w-0 flex-1"
               />
               {xt.posted_url && /^https?:\/\//i.test(xt.posted_url) && (
                 <a
@@ -1416,15 +1407,15 @@ function DetailStudio({
             </div>
           </div>
 
-          {/* 3. Synthesized Main Points */}
+          {/* 3. Main points */}
           {mainPoints.length > 0 && (
             <div className="surface-card rounded-[12px] p-4 sm:p-5 space-y-2.5 min-w-0 overflow-hidden">
               <h3 className="text-[13px] font-semibold text-[var(--ink)]">
-                Synthesized Main Points
+                Main points
               </h3>
               <ul className="space-y-1.5">
                 {mainPoints.map((pt, i) => (
-                  <li key={i} className="flex items-start gap-2.5 text-[12.5px] leading-relaxed text-[var(--ink-secondary)] min-w-0">
+                  <li key={i} className="flex items-start gap-2.5 text-[13px] leading-relaxed text-[var(--ink-secondary)] min-w-0">
                     <span className="mt-1.5 h-1.5 w-1.5 rounded-full bg-[var(--info)] shrink-0" />
                     <span className="break-words min-w-0">{pt}</span>
                   </li>
@@ -1438,11 +1429,11 @@ function DetailStudio({
             <div className="flex flex-wrap items-center justify-between gap-2 min-w-0">
               <div className="flex items-center gap-2 min-w-0 flex-wrap">
                 <h3 className="text-[13px] font-semibold text-[var(--ink)]">
-                  Post 1 Hook Scorecard
+                  How strong is the first line?
                 </h3>
                 <span
                   className={cn(
-                    'inline-flex items-center rounded-full border px-2 py-0.5 font-mono-ui text-[11px] font-semibold tabular-nums',
+                    'inline-flex items-center rounded-full border px-2 py-0.5 font-mono-ui text-[12px] font-semibold tabular-nums',
                     liveHookAudit.grade === 'strong'
                       ? 'border-emerald-500/35 bg-emerald-500/12 text-emerald-400'
                       : liveHookAudit.grade === 'solid'
@@ -1452,7 +1443,7 @@ function DetailStudio({
                 >
                   {liveHookAudit.score}/100
                 </span>
-                <span className="font-mono-ui text-[11px] text-[var(--ink-muted)] tabular-nums">
+                <span className="font-mono-ui text-[12px] text-[var(--ink-muted)] tabular-nums">
                   Line 1: {liveHookAudit.first_line_chars}ch
                 </span>
               </div>
@@ -1469,7 +1460,7 @@ function DetailStudio({
                 }
               >
                 <Sparkles className="h-3 w-3" />
-                <span>Upgrade Hook (4-Part)</span>
+                <span>Improve the first line</span>
               </Button>
             </div>
 
@@ -1478,7 +1469,7 @@ function DetailStudio({
                 <span
                   key={c.id}
                   className={cn(
-                    'inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-medium',
+                    'inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[12px] font-medium',
                     c.passed
                       ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300'
                       : 'border-[var(--border)] bg-[var(--surface-subtle)] text-[var(--ink-muted)]'
@@ -1491,7 +1482,7 @@ function DetailStudio({
               {liveHookAudit.slop_warnings.map((w, wi) => (
                 <span
                   key={wi}
-                  className="inline-flex items-center gap-1 rounded-full border border-rose-500/35 bg-rose-500/10 px-2.5 py-0.5 text-[11px] font-medium text-rose-300"
+                  className="inline-flex items-center gap-1 rounded-full border border-rose-500/35 bg-rose-500/10 px-2.5 py-0.5 text-[12px] font-medium text-rose-300"
                 >
                   <span>!</span>
                   <span>{w}</span>
@@ -1501,8 +1492,8 @@ function DetailStudio({
 
             {hookVariants.length > 0 && (
               <div className="pt-2 border-t border-[var(--border)] space-y-2">
-                <div className="text-[11.5px] font-medium text-[var(--ink-secondary)]">
-                  3 Selectable Opening Hooks (click to swap into Post 1):
+                <div className="text-[13px] font-medium text-[var(--ink-secondary)]">
+                  Three other openings. Click one to use it:
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                   {hookVariants.slice(0, 3).map((hv, hi) => {
@@ -1522,18 +1513,18 @@ function DetailStudio({
                       >
                         <div className="space-y-1.5 min-w-0">
                           <div className="flex items-center justify-between gap-1.5">
-                            <span className="inline-flex items-center rounded bg-sky-500/15 border border-sky-400/30 px-1.5 py-0.5 text-[10px] font-semibold text-sky-300 truncate">
+                            <span className="inline-flex items-center rounded bg-sky-500/15 border border-sky-400/30 px-1.5 py-0.5 text-[12px] font-semibold text-sky-300 truncate">
                               {hv.angle_tag || `Hook ${hi + 1}`}
                             </span>
-                            <span className="font-mono-ui text-[10.5px] font-semibold text-[var(--ink-secondary)] tabular-nums shrink-0">
+                            <span className="font-mono-ui text-[12px] font-semibold text-[var(--ink-secondary)] tabular-nums shrink-0">
                               {hScore.score}/100
                             </span>
                           </div>
-                          <p className="text-[12px] leading-[1.42] text-[var(--ink)] whitespace-pre-line break-words">
+                          <p className="text-[13px] leading-[1.42] text-[var(--ink)] whitespace-pre-line break-words">
                             {hv.hook_text}
                           </p>
                           {hv.why_it_works && (
-                            <p className="text-[10.5px] leading-snug text-[var(--ink-muted)] break-words">
+                            <p className="text-[12px] leading-snug text-[var(--ink-muted)] break-words">
                               {hv.why_it_works}
                             </p>
                           )}
@@ -1547,10 +1538,10 @@ function DetailStudio({
                           {isActive ? (
                             <>
                               <Check className="h-3 w-3 text-emerald-400" />
-                              <span>Active in Post 1</span>
+                              <span>In use</span>
                             </>
                           ) : (
-                            <span>Use in Post 1</span>
+                            <span>Use this one</span>
                           )}
                         </Button>
                       </div>
@@ -1566,10 +1557,10 @@ function DetailStudio({
             <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 border-b border-[var(--border)] bg-[var(--surface-subtle)] min-w-0">
               <div className="flex items-center gap-2 min-w-0 flex-wrap">
                 <span className="text-[13px] font-semibold text-[var(--ink)]">
-                  X Preview · {isThread ? `${posts.length}-Post Thread` : 'Standalone Long-Form'}
+                  X Preview · {isThread ? `${posts.length}-Post Thread` : 'Long post'}
                 </span>
-                <span className="text-[11.5px] text-[var(--ink-muted)]">
-                  Edit directly · Ask AI per post
+                <span className="text-[13px] text-[var(--ink-muted)]">
+                  Click the text to edit it
                 </span>
               </div>
               <Button size="xs" variant="primary" onClick={() => onCopyFull(item)} className="shrink-0">
@@ -1578,7 +1569,7 @@ function DetailStudio({
                 ) : (
                   <Copy className="h-3.5 w-3.5" />
                 )}
-                <span>Copy All</span>
+                <span>Copy all</span>
               </Button>
             </div>
 
@@ -1599,7 +1590,7 @@ function DetailStudio({
                     <div className="flex gap-2.5 sm:gap-3 min-w-0">
                       {/* Left Column: Avatar + X Thread Spine */}
                       <div className="flex flex-col items-center shrink-0">
-                        <div className="flex h-9 w-9 sm:h-10 sm:w-10 items-center justify-center rounded-full bg-[var(--cta-bg)] text-[var(--cta-ink)] text-[11px] sm:text-[12px] font-bold tracking-tight select-none">
+                        <div className="flex h-9 w-9 sm:h-10 sm:w-10 items-center justify-center rounded-full bg-[var(--cta-bg)] text-[var(--cta-ink)] text-[12px] sm:text-[13px] font-bold tracking-tight select-none">
                           FOI
                         </div>
                         <div className="w-[2px] flex-1 mt-1.5 rounded-full bg-[var(--border-strong)] min-h-[20px]" />
@@ -1609,21 +1600,21 @@ function DetailStudio({
                       <div className="min-w-0 flex-1 pb-1">
                         {/* X Author & Controls Row */}
                         <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5 mb-1 min-w-0">
-                          <div className="flex items-center gap-1.5 min-w-0 text-[13px] sm:text-[13.5px]">
+                          <div className="flex items-center gap-1.5 min-w-0 text-[13px] sm:text-[14px]">
                             <span className="font-bold text-[var(--ink)] truncate">
                               Fundamentals of Investing
                             </span>
                             <span className="text-[var(--ink-muted)] truncate hidden sm:inline">@FunOfInvesting</span>
                             <span className="text-[var(--ink-muted)] shrink-0">·</span>
-                            <span className="text-[11.5px] text-[var(--ink-muted)] shrink-0 whitespace-nowrap">
-                              {isThread ? `${idx + 1}/${posts.length}` : 'Long-Form'}
+                            <span className="text-[13px] text-[var(--ink-muted)] shrink-0 whitespace-nowrap">
+                              {isThread ? `${idx + 1}/${posts.length}` : 'Long post'}
                             </span>
                           </div>
 
                           <div className="flex items-center gap-1.5 shrink-0">
                             <span
                               className={cn(
-                                'font-mono-ui text-[11px] px-1.5 py-0.5 rounded whitespace-nowrap',
+                                'font-mono-ui text-[12px] px-1.5 py-0.5 rounded whitespace-nowrap',
                                 isThread
                                   ? overLimit
                                     ? 'text-[var(--warn)] bg-[var(--warn)]/12 font-semibold'
@@ -1671,7 +1662,7 @@ function DetailStudio({
                             placeholder="Write your post…"
                           />
                           {isRewriting && (
-                            <div className="mt-1 inline-flex items-center gap-1.5 text-[11.5px] text-[var(--info)] font-medium">
+                            <div className="mt-1 inline-flex items-center gap-1.5 text-[13px] text-[var(--info)] font-medium">
                               <Loader2 className="h-3 w-3 animate-spin" />
                               <span>AI is rewriting this post…</span>
                             </div>
@@ -1688,7 +1679,7 @@ function DetailStudio({
                         />
 
                         {attached.length === 0 && p.attachment_hint && item.slides_count === 0 && (
-                          <div className="mt-2 flex items-center gap-1.5 rounded-[9px] border border-dashed border-[var(--border-strong)] bg-[var(--surface-subtle)] px-3 py-2 text-[11.5px] text-[var(--ink-secondary)] min-w-0">
+                          <div className="mt-2 flex items-center gap-1.5 rounded-[9px] border border-dashed border-[var(--border-strong)] bg-[var(--surface-subtle)] px-3 py-2 text-[13px] text-[var(--ink-secondary)] min-w-0">
                             <ImageIcon className="h-3.5 w-3.5 text-[var(--info)] shrink-0" />
                             <span className="break-words min-w-0">Suggested visual: {p.attachment_hint}</span>
                           </div>
@@ -1698,13 +1689,13 @@ function DetailStudio({
                         {isPickerOpen && item.slides_count > 0 && (
                           <div className="mt-2.5 rounded-[10px] border border-[var(--border-strong)] bg-[var(--surface-subtle)] p-3 space-y-2 anim-fade min-w-0">
                             <div className="flex items-center justify-between gap-2">
-                              <span className="text-[11.5px] font-semibold text-[var(--ink)]">
+                              <span className="text-[13px] font-semibold text-[var(--ink)]">
                                 Attach slides to this post (up to 4)
                               </span>
                               <button
                                 type="button"
                                 onClick={() => setPickerPostIdx(null)}
-                                className="text-[11px] text-[var(--ink-muted)] hover:text-[var(--ink)] cursor-pointer shrink-0"
+                                className="text-[12px] text-[var(--ink-muted)] hover:text-[var(--ink)] cursor-pointer shrink-0"
                               >
                                 Done
                               </button>
@@ -1735,7 +1726,7 @@ function DetailStudio({
                                         <Check className="h-3 w-3" />
                                       </span>
                                     )}
-                                    <div className="px-1.5 py-1 font-mono-ui text-[10px] text-[var(--ink-secondary)] truncate bg-[var(--surface)]">
+                                    <div className="px-1.5 py-1 font-mono-ui text-[12px] text-[var(--ink-secondary)] truncate bg-[var(--surface)]">
                                       {s.filename}
                                     </div>
                                   </button>
@@ -1747,10 +1738,10 @@ function DetailStudio({
 
                         {/* Subtle X Engagement Strip */}
                         <div className="mt-2.5 flex items-center justify-between max-w-[340px] text-[var(--ink-muted)]/60 select-none">
-                          <span className="inline-flex items-center gap-1 text-[11px]"><MessageCircle className="h-3.5 w-3.5" /></span>
-                          <span className="inline-flex items-center gap-1 text-[11px]"><Repeat2 className="h-3.5 w-3.5" /></span>
-                          <span className="inline-flex items-center gap-1 text-[11px]"><Heart className="h-3.5 w-3.5" /></span>
-                          <span className="inline-flex items-center gap-1 text-[11px]"><Bookmark className="h-3.5 w-3.5" /></span>
+                          <span className="inline-flex items-center gap-1 text-[12px]"><MessageCircle className="h-3.5 w-3.5" /></span>
+                          <span className="inline-flex items-center gap-1 text-[12px]"><Repeat2 className="h-3.5 w-3.5" /></span>
+                          <span className="inline-flex items-center gap-1 text-[12px]"><Heart className="h-3.5 w-3.5" /></span>
+                          <span className="inline-flex items-center gap-1 text-[12px]"><Bookmark className="h-3.5 w-3.5" /></span>
                         </div>
 
                         {/* Per-Post Inline "Ask AI" Query Bar */}
@@ -1769,7 +1760,7 @@ function DetailStudio({
                                 }
                               }}
                               placeholder="Ask AI to change just this post…"
-                              className="h-7 min-w-0 flex-1 bg-transparent text-[12px] text-[var(--ink)] placeholder:text-[var(--ink-muted)] focus:outline-none"
+                              className="h-7 min-w-0 flex-1 bg-transparent text-[13px] text-[var(--ink)] placeholder:text-[var(--ink-muted)] focus:outline-none"
                             />
                             <Button
                               size="xs"
@@ -1807,7 +1798,7 @@ function DetailStudio({
                                 type="button"
                                 disabled={isRewriting}
                                 onClick={() => onAskAiPost(item, idx, chip.prompt)}
-                                className="rounded-full border border-[var(--border)] bg-[var(--surface)] px-2 py-0.5 text-[10.5px] font-medium text-[var(--ink-secondary)] hover:text-[var(--ink)] hover:border-[var(--border-strong)] cursor-pointer disabled:opacity-45 transition-colors"
+                                className="rounded-full border border-[var(--border)] bg-[var(--surface)] px-2 py-0.5 text-[12px] font-medium text-[var(--ink-secondary)] hover:text-[var(--ink)] hover:border-[var(--border-strong)] cursor-pointer disabled:opacity-45 transition-colors"
                               >
                                 {chip.label}
                               </button>
@@ -1824,7 +1815,7 @@ function DetailStudio({
               <div className="px-3.5 sm:px-4 py-3.5 bg-[var(--surface-subtle)]/55 min-w-0">
                 <div className="flex gap-2.5 sm:gap-3 min-w-0">
                   <div className="flex flex-col items-center shrink-0">
-                    <div className="flex h-9 w-9 sm:h-10 sm:w-10 items-center justify-center rounded-full bg-[var(--cta-bg)] text-[var(--cta-ink)] text-[11px] sm:text-[12px] font-bold tracking-tight select-none">
+                    <div className="flex h-9 w-9 sm:h-10 sm:w-10 items-center justify-center rounded-full bg-[var(--cta-bg)] text-[var(--cta-ink)] text-[12px] sm:text-[13px] font-bold tracking-tight select-none">
                       FOI
                     </div>
                   </div>
@@ -1833,7 +1824,7 @@ function DetailStudio({
                     <div className="flex flex-wrap items-center justify-between gap-2 min-w-0">
                       <div className="flex items-center gap-1.5 text-[13px] min-w-0 flex-wrap">
                         <span className="font-bold text-[var(--ink)] truncate">Fundamentals of Investing</span>
-                        <Tag tone="ok" className="text-[10px] shrink-0">Self-Reply · YouTube Link</Tag>
+                        <Tag tone="ok" className="text-[12px] shrink-0">First reply, with your YouTube link</Tag>
                       </div>
                       <Button
                         size="xs"
@@ -1850,7 +1841,7 @@ function DetailStudio({
                       </Button>
                     </div>
 
-                    <div className="text-[11.5px] text-[var(--ink-muted)]">
+                    <div className="text-[13px] text-[var(--ink-muted)]">
                       Replying to <span className="text-[var(--info)]">@FunOfInvesting</span> · Keeps external links out of Post 1
                     </div>
 
@@ -1860,7 +1851,7 @@ function DetailStudio({
                       onChange={(val) => onReplyTextChange(item.project_id, val)}
                       onBlur={() => onReplyBlur(item)}
                       placeholder="Full breakdown on YouTube: [Paste YouTube URL]"
-                      className="text-[13.5px]"
+                      className="text-[14px]"
                     />
 
                     <div className="rounded-[9px] border border-[var(--border)] bg-[var(--surface)] p-1.5 flex items-center gap-1.5 min-w-0">
@@ -1877,7 +1868,7 @@ function DetailStudio({
                           }
                         }}
                         placeholder="Ask AI to tweak this YouTube reply plug…"
-                        className="h-7 min-w-0 flex-1 bg-transparent text-[12px] text-[var(--ink)] placeholder:text-[var(--ink-muted)] focus:outline-none"
+                        className="h-7 min-w-0 flex-1 bg-transparent text-[13px] text-[var(--ink)] placeholder:text-[var(--ink-muted)] focus:outline-none"
                       />
                       <Button
                         size="xs"
@@ -1902,15 +1893,15 @@ function DetailStudio({
 
           {/* 5. Optional Personal Notes */}
           <div className="surface-card rounded-[12px] p-4 space-y-1.5 min-w-0 overflow-hidden">
-            <label className="text-[11.5px] font-medium text-[var(--ink-secondary)] block">
-              Your Notes (Auto-Saved)
+            <label className="text-[13px] font-medium text-[var(--ink-secondary)] block">
+              Your notes (saved as you type)
             </label>
             <Textarea
               value={xt.user_notes || ''}
               onChange={(e) => onNotesChange(item.project_id, e.target.value)}
               rows={2}
               placeholder="Optional notes, follow-up angles, or performance observations…"
-              className="text-[12.5px]"
+              className="text-[13px]"
             />
           </div>
         </>

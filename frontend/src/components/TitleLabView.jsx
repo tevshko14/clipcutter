@@ -44,8 +44,8 @@ function checkPillClass(status) {
 
 function contenderAccent(cid) {
   if (cid === 'claude') return { label: 'Claude', short: 'Claude', dot: 'bg-amber-500', ring: 'border-amber-500/30' }
-  if (cid === 'gemini') return { label: 'Gemini / Neon', short: 'Gemini', dot: 'bg-sky-500', ring: 'border-sky-500/30' }
-  if (cid === 'openai') return { label: 'ChatGPT / OpenAI', short: 'ChatGPT', dot: 'bg-emerald-500', ring: 'border-emerald-500/30' }
+  if (cid === 'gemini') return { label: 'Gemini', short: 'Gemini', dot: 'bg-sky-500', ring: 'border-sky-500/30' }
+  if (cid === 'openai') return { label: 'ChatGPT', short: 'ChatGPT', dot: 'bg-emerald-500', ring: 'border-emerald-500/30' }
   if (cid === 'manual') return { label: 'Manual (Tevis)', short: 'Manual', dot: 'bg-rose-400', ring: 'border-rose-400/35' }
   return { label: 'Hybrid', short: 'Hybrid', dot: 'bg-violet-500', ring: 'border-violet-500/30' }
 }
@@ -440,9 +440,9 @@ export function TitleLabView({
       })
       if (d.error) { toast.error(d.error); return }
       setSynthesis(d.synthesis)
-      toast.success('Synthesized Top 3 Ultimate Hybrid Titles!')
+      toast.success('Three combined titles are ready')
     } catch (e) {
-      toast.error(`Synthesis failed: ${e}`)
+      toast.error(`Could not combine them: ${e}`)
     } finally {
       setSynthesizing(false)
     }
@@ -566,7 +566,7 @@ export function TitleLabView({
       setContenderStatuses(d.contenders || [])
       setKeysSet(d.keys_set || {})
       setKeyDrafts({ title_lab_openai_api_key: '', title_lab_anthropic_api_key: '', title_lab_gemini_api_key: '' })
-      toast.success('Saved AI API keys — click Test All 3 AIs to verify live!')
+      toast.success('Keys saved. Choose Test all three to check them.')
     } catch (e) {
       toast.error(String(e))
     } finally {
@@ -608,7 +608,7 @@ export function TitleLabView({
         <div className="flex items-start justify-between gap-4 flex-wrap">
           <div>
             <div className="flex items-center gap-2.5">
-              <h1 className={cn('font-semibold tracking-[-0.02em] text-[var(--ink)]', embedded ? 'text-[14.5px]' : 'text-[19px]')}>
+              <h1 className={cn('font-semibold tracking-[-0.02em] text-[var(--ink)]', embedded ? 'text-[16px]' : 'text-[20px]')}>
                 {embedded ? 'Ideas from Claude, Gemini and ChatGPT' : 'Title Lab'}
               </h1>
               {bm?.csv_loaded && (
@@ -617,7 +617,7 @@ export function TitleLabView({
               <span
                 title="Channel scorecard: Thu / Sat / Sun uploads drive +106.5% median views vs Mon/Wed; 2027 study: 18–35m+ thrives on TV while 6–10m sits in no-man's land"
                 className={cn(
-                  'hidden sm:inline-flex items-center gap-1 rounded-[6px] border px-2 py-0.5 font-mono-ui text-[10.5px]',
+                  'hidden sm:inline-flex items-center gap-1 rounded-[6px] border px-2 py-0.5 font-mono-ui text-[12px]',
                   runtimeMin >= 6 && runtimeMin <= 10.5
                     ? 'border-amber-500/40 bg-amber-500/12 text-amber-300'
                     : runtimeMin >= 18
@@ -632,7 +632,7 @@ export function TitleLabView({
                     : 'Best days: Thu, Sat, Sun'}
               </span>
             </div>
-            <p className="text-[12px] text-[var(--ink-secondary)] mt-0.5">
+            <p className="text-[13px] text-[var(--ink-secondary)] mt-0.5">
               Written using your channel&apos;s numbers and your best titles so far.
             </p>
           </div>
@@ -641,7 +641,7 @@ export function TitleLabView({
             {/* Win-Rate Scoreboard Pill */}
             {leaderboard.total_picked > 0 && (
               <div
-                className="flex items-center gap-2 rounded-[8px] border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1 text-[11px] font-mono-ui text-[var(--ink-secondary)]"
+                className="flex items-center gap-2 rounded-[8px] border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1 text-[12px] font-mono-ui text-[var(--ink-secondary)]"
                 title={`Total picked winners: ${leaderboard.total_picked} (Claude vs Gemini vs ChatGPT vs Hybrid vs Manual)`}
               >
                 <Trophy className="h-3.5 w-3.5 text-amber-500" />
@@ -653,7 +653,7 @@ export function TitleLabView({
                 {(leaderboard.counts?.hybrid || 0) > 0 && (
                   <>
                     <span>·</span>
-                    <span>Hybrid {leaderboard.counts.hybrid}</span>
+                    <span>Combined {leaderboard.counts.hybrid}</span>
                   </>
                 )}
                 <span>·</span>
@@ -683,51 +683,51 @@ export function TitleLabView({
 
         {/* Linked LLMs Panel (Auto-shown whenever Claude or ChatGPT needs linking; collapsible anytime) */}
         {showKeys && (
-          <div className="rounded-[12px] border border-amber-500/40 bg-[var(--surface)] p-4 space-y-3">
+          <div className="rounded-[12px] border border-[var(--border)] bg-[var(--surface)] p-4 space-y-3">
             <div className="flex items-center justify-between gap-2 flex-wrap">
               <div>
                 <div className="text-[13px] font-semibold text-[var(--ink)]">
-                  Linked AIs ({contenderStatuses.filter((c) => c.ready).length}/3 Ready to Race Together)
+                  AI accounts ({contenderStatuses.filter((c) => c.ready).length} of 3 connected)
                 </div>
-                <div className="text-[11.5px] text-[var(--ink-secondary)]">
-                  Link your paid Claude &amp; ChatGPT subscriptions ($0 extra API via CLI) or paste API keys, then click <strong>Test All 3 AIs</strong> to verify live.
+                <div className="text-[13px] text-[var(--ink-secondary)]">
+                  Sign in with your Claude or ChatGPT plan at no extra cost, or paste a key. Each one you connect writes titles too.
                 </div>
               </div>
               <div className="flex items-center gap-2">
                 <Button variant="secondary" size="xs" disabled={testingConns} onClick={() => handleTestConnections()}>
                   {testingConns ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Zap className="h-3.5 w-3.5" />}
-                  {testingConns ? 'Testing…' : 'Test All 3 AIs'}
+                  {testingConns ? 'Testing…' : 'Test all three'}
                 </Button>
                 <Button variant="ghost" size="xs" onClick={() => { setUserToggledKeys(true); setShowKeys(false) }}>Hide</Button>
               </div>
             </div>
 
-            <div className="grid grid-cols-1 xl:grid-cols-3 gap-3 text-[12px]">
+            <div className="grid grid-cols-1 xl:grid-cols-3 gap-3 text-[13px]">
               {/* Claude */}
               {(() => {
                 const st = contenderStatuses.find((c) => c.id === 'claude') || {}
                 const tr = connTests.claude
                 return (
-                  <div className={cn('rounded-[9px] border bg-[var(--surface-subtle)] p-3 space-y-2', st.ready ? 'border-emerald-500/35' : 'border-amber-500/45')}>
+                  <div className={cn('rounded-[9px] border bg-[var(--surface-subtle)] p-3 space-y-2', 'border-[var(--border)]')}>
                     <div className="flex items-center justify-between gap-2">
                       <span className="flex items-center gap-1.5 font-semibold text-[var(--ink)]">
                         <span className="h-2 w-2 rounded-full bg-amber-500" /> Claude
                       </span>
-                      <Tag tone={st.ready ? 'ok' : 'warn'}>{st.badge || 'Sign-In Needed'}</Tag>
+                      <Tag tone={st.ready ? 'ok' : 'warn'}>{st.badge || 'Sign in needed'}</Tag>
                     </div>
-                    <div className="text-[11px] text-[var(--ink-secondary)]">{st.detail || 'Sign in with paid Claude or paste Anthropic API key.'}</div>
+                    <div className="text-[12px] text-[var(--ink-secondary)]">{st.detail || 'Sign in with your Claude plan, or paste a key.'}</div>
                     <Button variant={st.ready ? 'secondary' : 'primary'} size="xs" className="w-full" onClick={() => handleOpenCliLogin('claude_login')}>
-                      <Terminal className="h-3.5 w-3.5" /> {st.ready ? 'Re-Sign In Paid Claude CLI' : 'Sign In w/ Paid Claude ($0 API)'}
+                      <Terminal className="h-3.5 w-3.5" /> {st.ready ? 'Sign in again' : 'Sign in with your Claude plan'}
                     </Button>
                     <Input
                       type="password"
                       value={keyDrafts.title_lab_anthropic_api_key}
                       onChange={(e) => setKeyDrafts({ ...keyDrafts, title_lab_anthropic_api_key: e.target.value })}
-                      placeholder={keysSet.claude ? 'Anthropic API key saved (type to replace)' : 'Or paste sk-ant-... API key'}
-                      className="h-7 text-[11.5px] font-mono-ui"
+                      placeholder={keysSet.claude ? 'Key saved. Type to replace it.' : 'Or paste a key'}
+                      className="h-7 text-[13px] font-mono-ui"
                     />
                     {tr && (
-                      <div className={cn('text-[11px] font-mono-ui', tr.ok ? 'text-emerald-500' : 'text-amber-500')}>
+                      <div className={cn('text-[12px] font-mono-ui', tr.ok ? 'text-emerald-500' : 'text-amber-500')}>
                         {tr.ok ? `✓ ${tr.message} (${tr.elapsed_sec}s)` : `✗ ${tr.message}`}
                       </div>
                     )}
@@ -735,33 +735,33 @@ export function TitleLabView({
                 )
               })()}
 
-              {/* Gemini / Neon */}
+              {/* Gemini */}
               {(() => {
                 const st = contenderStatuses.find((c) => c.id === 'gemini') || {}
                 const tr = connTests.gemini
                 return (
-                  <div className={cn('rounded-[9px] border bg-[var(--surface-subtle)] p-3 space-y-2', st.ready ? 'border-emerald-500/35' : 'border-amber-500/45')}>
+                  <div className={cn('rounded-[9px] border bg-[var(--surface-subtle)] p-3 space-y-2', 'border-[var(--border)]')}>
                     <div className="flex items-center justify-between gap-2">
                       <span className="flex items-center gap-1.5 font-semibold text-[var(--ink)]">
-                        <span className="h-2 w-2 rounded-full bg-sky-500" /> Gemini / Neon
+                        <span className="h-2 w-2 rounded-full bg-sky-500" /> Gemini
                       </span>
-                      <Tag tone={st.ready ? 'ok' : 'warn'}>{st.badge || 'Connected · API'}</Tag>
+                      <Tag tone={st.ready ? 'ok' : 'warn'}>{st.badge || 'Connected'}</Tag>
                     </div>
-                    <div className="text-[11px] text-[var(--ink-secondary)]">
-                      {st.detail || 'Uses your saved ClipCutter Gemini key (or Antigravity Neon CLI at $0).'}
+                    <div className="text-[12px] text-[var(--ink-secondary)]">
+                      {st.detail || 'Uses your saved Gemini key, or the free Antigravity app.'}
                     </div>
                     <Button variant="secondary" size="xs" className="w-full" disabled={testingConns} onClick={() => handleTestConnections('gemini')}>
-                      <Zap className="h-3.5 w-3.5" /> Test Gemini / Neon Live
+                      <Zap className="h-3.5 w-3.5" /> Test Gemini
                     </Button>
                     <Input
                       type="password"
                       value={keyDrafts.title_lab_gemini_api_key}
                       onChange={(e) => setKeyDrafts({ ...keyDrafts, title_lab_gemini_api_key: e.target.value })}
-                      placeholder={keysSet.gemini ? 'Gemini API key active (optional override)' : 'Optional AIza... Gemini API key'}
-                      className="h-7 text-[11.5px] font-mono-ui"
+                      placeholder={keysSet.gemini ? 'Key saved. Type to replace it.' : 'Or paste a key'}
+                      className="h-7 text-[13px] font-mono-ui"
                     />
                     {tr && (
-                      <div className={cn('text-[11px] font-mono-ui', tr.ok ? 'text-emerald-500' : 'text-amber-500')}>
+                      <div className={cn('text-[12px] font-mono-ui', tr.ok ? 'text-emerald-500' : 'text-amber-500')}>
                         {tr.ok ? `✓ ${tr.message} (${tr.elapsed_sec}s)` : `✗ ${tr.message}`}
                       </div>
                     )}
@@ -769,32 +769,32 @@ export function TitleLabView({
                 )
               })()}
 
-              {/* ChatGPT / OpenAI */}
+              {/* ChatGPT */}
               {(() => {
                 const st = contenderStatuses.find((c) => c.id === 'openai') || {}
                 const tr = connTests.openai
                 return (
-                  <div className={cn('rounded-[9px] border bg-[var(--surface-subtle)] p-3 space-y-2', st.ready ? 'border-emerald-500/35' : 'border-amber-500/45')}>
+                  <div className={cn('rounded-[9px] border bg-[var(--surface-subtle)] p-3 space-y-2', 'border-[var(--border)]')}>
                     <div className="flex items-center justify-between gap-2">
                       <span className="flex items-center gap-1.5 font-semibold text-[var(--ink)]">
-                        <span className="h-2 w-2 rounded-full bg-emerald-500" /> ChatGPT / OpenAI
+                        <span className="h-2 w-2 rounded-full bg-emerald-500" /> ChatGPT
                       </span>
-                      <Tag tone={st.ready ? 'ok' : 'warn'}>{st.badge || 'Not Connected'}</Tag>
+                      <Tag tone={st.ready ? 'ok' : 'warn'}>{st.badge || 'Not connected'}</Tag>
                     </div>
-                    <div className="text-[11px] text-[var(--ink-secondary)]">{st.detail || 'Install Codex CLI (paid ChatGPT) or paste OpenAI API key.'}</div>
+                    <div className="text-[12px] text-[var(--ink-secondary)]">{st.detail || 'Sign in with your ChatGPT plan, or paste a key.'}</div>
                     <Button variant={st.ready ? 'secondary' : 'primary'} size="xs" className="w-full" onClick={() => handleOpenCliLogin(st.auth_action || 'openai_setup')}>
                       <Terminal className="h-3.5 w-3.5 shrink-0" />
-                      <span className="truncate">{st.ready ? 'Re-Sign In Codex CLI' : 'Sign In Paid ChatGPT ($0 API)'}</span>
+                      <span className="truncate">{st.ready ? 'Sign in again' : 'Sign in with your ChatGPT plan'}</span>
                     </Button>
                     <Input
                       type="password"
                       value={keyDrafts.title_lab_openai_api_key}
                       onChange={(e) => setKeyDrafts({ ...keyDrafts, title_lab_openai_api_key: e.target.value })}
-                      placeholder={keysSet.openai ? 'OpenAI API key saved (type to replace)' : 'Or paste sk-... OpenAI API key'}
-                      className="h-7 text-[11.5px] font-mono-ui"
+                      placeholder={keysSet.openai ? 'Key saved. Type to replace it.' : 'Or paste a key'}
+                      className="h-7 text-[13px] font-mono-ui"
                     />
                     {tr && (
-                      <div className={cn('text-[11px] font-mono-ui', tr.ok ? 'text-emerald-500' : 'text-amber-500')}>
+                      <div className={cn('text-[12px] font-mono-ui', tr.ok ? 'text-emerald-500' : 'text-amber-500')}>
                         {tr.ok ? `✓ ${tr.message} (${tr.elapsed_sec}s)` : `✗ ${tr.message}`}
                       </div>
                     )}
@@ -804,11 +804,11 @@ export function TitleLabView({
             </div>
 
             <div className="flex items-center justify-between gap-2 pt-1">
-              <span className="text-[11px] text-[var(--ink-muted)]">
-                Tip: After signing in via Terminal, click the refresh icon (↻) or <strong>Test All 3 AIs</strong>. You can also manage these in <strong>Settings</strong>.
+              <span className="text-[12px] text-[var(--ink-muted)]">
+                After you sign in, choose <strong>Test all three</strong>. These are in <strong>Settings</strong> too.
               </span>
               <Button variant="primary" size="xs" disabled={savingKeys} onClick={handleSaveKeys}>
-                {savingKeys ? 'Saving…' : 'Save Entered API Keys'}
+                {savingKeys ? 'Saving…' : 'Save keys'}
               </Button>
             </div>
           </div>
@@ -818,11 +818,11 @@ export function TitleLabView({
         {showHistory && recentRaces.length > 0 && (
           <div className="rounded-[10px] border border-[var(--border)] bg-[var(--surface)] p-3 space-y-2">
             <div className="flex items-center justify-between gap-2 flex-wrap px-1">
-              <span className="text-[11px] font-semibold uppercase tracking-[0.06em] text-[var(--ink-muted)]">Recent Title Races</span>
+              <span className="text-[12px] font-semibold  text-[var(--ink-muted)]">Recent titles</span>
               {Object.keys(philosophyStats || {}).length > 0 && (
                 <div className="flex items-center gap-1.5 flex-wrap">
                   {Object.values(philosophyStats).map((ps) => (
-                    <span key={ps.id} className="font-mono-ui text-[10px] px-2 py-0.5 rounded-full border border-[var(--border)] bg-[var(--surface-subtle)] text-[var(--ink-secondary)]">
+                    <span key={ps.id} className="font-mono-ui text-[12px] px-2 py-0.5 rounded-full border border-[var(--border)] bg-[var(--surface-subtle)] text-[var(--ink-secondary)]">
                       {ps.label}: {ps.wins} won / {ps.races} run{ps.races === 1 ? '' : 's'}
                     </span>
                   ))}
@@ -839,10 +839,10 @@ export function TitleLabView({
                 >
                   <div className="flex items-center justify-between gap-2">
                     <div className="flex items-center gap-1.5 min-w-0">
-                      <span className="font-mono-ui text-[11px] font-semibold text-[var(--ink)]">{r.ticker || 'MACRO'}</span>
+                      <span className="font-mono-ui text-[12px] font-semibold text-[var(--ink)]">{r.ticker || 'MACRO'}</span>
                       {r.philosophy_label && (
                         <span className={cn(
-                          'font-mono-ui text-[9.5px] px-1.5 py-0.2 rounded border',
+                          'font-mono-ui text-[11px] px-1.5 py-0.2 rounded border',
                           (r.philosophy_id || '').startsWith('expanded')
                             ? 'border-indigo-400/40 bg-indigo-500/12 text-indigo-300'
                             : 'border-[var(--border)] bg-[var(--surface-subtle)] text-[var(--ink-muted)]'
@@ -857,7 +857,7 @@ export function TitleLabView({
                       </Tag>
                     )}
                   </div>
-                  <div className="text-[12px] text-[var(--ink-secondary)] truncate mt-0.5">{r.winner_title || r.topic}</div>
+                  <div className="text-[13px] text-[var(--ink-secondary)] truncate mt-0.5">{r.winner_title || r.topic}</div>
                 </button>
               ))}
             </div>
@@ -882,9 +882,9 @@ export function TitleLabView({
           <div className="rounded-[12px] border border-[var(--border)] bg-[var(--surface)] p-4 space-y-3">
             <div className="flex items-center justify-between gap-3 flex-wrap">
               <div className="flex items-center gap-2 flex-wrap">
-                <span className="text-[12.5px] font-semibold text-[var(--ink)]">Select a Video</span>
+                <span className="text-[13px] font-semibold text-[var(--ink)]">Pick a video</span>
                 {/* Stage Filter Pills */}
-                <div className="inline-flex rounded-[7px] border border-[var(--border)] bg-[var(--surface-subtle)] p-0.5 text-[11px]">
+                <div className="inline-flex rounded-[7px] border border-[var(--border)] bg-[var(--surface-subtle)] p-0.5 text-[12px]">
                   {[
                     ['active', `Active (${activeRcCount})`],
                     ['published', `Published (${pubRcCount})`],
@@ -896,7 +896,7 @@ export function TitleLabView({
                       type="button"
                       onClick={() => setStageFilter(k)}
                       className={cn(
-                        'px-2 py-0.5 rounded-[5px] cursor-pointer transition-colors',
+                        'px-2 py-0.5 rounded-[7px] cursor-pointer transition-colors',
                         stageFilter === k ? 'bg-[var(--surface)] text-[var(--ink)] font-medium shadow-2xs' : 'text-[var(--ink-muted)] hover:text-[var(--ink)]'
                       )}
                     >
@@ -905,28 +905,28 @@ export function TitleLabView({
                   ))}
                 </div>
               </div>
-              <div className="inline-flex rounded-[8px] border border-[var(--border)] bg-[var(--surface-subtle)] p-0.5 text-[11.5px]">
+              <div className="inline-flex rounded-[8px] border border-[var(--border)] bg-[var(--surface-subtle)] p-0.5 text-[13px]">
                 <button
                   type="button"
                   onClick={() => setPickerTab('roughcut')}
                   className={cn(
-                    'flex items-center gap-1.5 px-2.5 py-1 rounded-[6px] cursor-pointer transition-colors',
+                    'flex items-center gap-1.5 px-2.5 py-1 rounded-[7px] cursor-pointer transition-colors',
                     pickerTab === 'roughcut' ? 'bg-[var(--surface)] text-[var(--ink)] font-medium shadow-2xs' : 'text-[var(--ink-secondary)] hover:text-[var(--ink)]'
                   )}
                 >
                   <Scissors className="h-3 w-3" />
-                  Rough Cut ({visRoughcuts.length})
+                  Rough cuts ({visRoughcuts.length})
                 </button>
                 <button
                   type="button"
                   onClick={() => setPickerTab('producer')}
                   className={cn(
-                    'flex items-center gap-1.5 px-2.5 py-1 rounded-[6px] cursor-pointer transition-colors',
+                    'flex items-center gap-1.5 px-2.5 py-1 rounded-[7px] cursor-pointer transition-colors',
                     pickerTab === 'producer' ? 'bg-[var(--surface)] text-[var(--ink)] font-medium shadow-2xs' : 'text-[var(--ink-secondary)] hover:text-[var(--ink)]'
                   )}
                 >
                   <Clapperboard className="h-3 w-3" />
-                  Producer ({visProjects.length})
+                  Videos ({visProjects.length})
                 </button>
               </div>
             </div>
@@ -956,11 +956,11 @@ export function TitleLabView({
                             <Tag tone={j.strategy_code === 'hide_ticker_wrapper' ? 'danger' : j.strategy_code === 'solo_ticker' ? 'ok' : 'warn'}>
                               {j.ticker || 'MACRO'}
                             </Tag>
-                            <span className="font-mono-ui text-[10px] uppercase px-1 py-0.5 rounded bg-[var(--surface)] border border-[var(--border)] text-[var(--ink-muted)]">
+                            <span className="text-[12px] capitalize px-1 py-0.5 rounded bg-[var(--surface)] border border-[var(--border)] text-[var(--ink-muted)]">
                               {(j.stage || 'editing').replace(/_/g, ' ')}
                             </span>
                             {j.runtime_min > 0 && (
-                              <span className="font-mono-ui text-[10.5px] text-[var(--ink-muted)]">{j.runtime_min}m</span>
+                              <span className="font-mono-ui text-[12px] text-[var(--ink-muted)]">{j.runtime_min}m</span>
                             )}
                           </div>
                           <div className="flex items-center gap-1 shrink-0" onClick={(e) => e.stopPropagation()}>
@@ -969,7 +969,7 @@ export function TitleLabView({
                                 type="button"
                                 onClick={() => handleUpdateVideoStage('roughcut', j.id, 'published')}
                                 title="Mark Published (hide from active Title Lab)"
-                                className="h-5 w-5 inline-flex items-center justify-center rounded hover:bg-emerald-500/15 text-[var(--ink-muted)] hover:text-emerald-500 cursor-pointer"
+                                className="h-5 w-5 inline-flex items-center justify-center rounded hover:bg-[var(--surface-hover)] text-[var(--ink-muted)] hover:text-[var(--ink)] cursor-pointer"
                               >
                                 <Check className="h-3 w-3" />
                               </button>
@@ -979,7 +979,7 @@ export function TitleLabView({
                                 type="button"
                                 onClick={() => handleUpdateVideoStage('roughcut', j.id, 'archived')}
                                 title="Archive (hide old/test recording)"
-                                className="h-5 w-5 inline-flex items-center justify-center rounded hover:bg-[var(--surface-hover)] text-[var(--ink-muted)] hover:text-amber-500 cursor-pointer"
+                                className="h-5 w-5 inline-flex items-center justify-center rounded hover:bg-[var(--surface-hover)] text-[var(--ink-muted)] hover:text-[var(--ink)] cursor-pointer"
                               >
                                 <Archive className="h-3 w-3" />
                               </button>
@@ -987,11 +987,11 @@ export function TitleLabView({
                             {isLoading && <Loader2 className="h-3.5 w-3.5 animate-spin text-[var(--ink-muted)]" />}
                           </div>
                         </div>
-                        <div className="text-[12.5px] font-medium text-[var(--ink)] truncate" title={j.filename}>
+                        <div className="text-[13px] font-medium text-[var(--ink)] truncate" title={j.filename}>
                           {j.filename}
                         </div>
                         {j.hook_preview && (
-                          <div className="text-[11px] text-[var(--ink-secondary)] line-clamp-2 leading-snug">
+                          <div className="text-[12px] text-[var(--ink-secondary)] line-clamp-2 leading-snug">
                             “{j.hook_preview}”
                           </div>
                         )}
@@ -1000,7 +1000,7 @@ export function TitleLabView({
                   })}
                 </div>
               ) : (
-                <div className="text-[12px] text-[var(--ink-muted)] py-2 flex items-center justify-between gap-2 flex-wrap">
+                <div className="text-[13px] text-[var(--ink-muted)] py-2 flex items-center justify-between gap-2 flex-wrap">
                   <span>
                     {stageFilter === 'active'
                       ? 'All Rough Cut videos are Published or Archived! Type a fresh video topic below or switch filter to Published.'
@@ -1034,7 +1034,7 @@ export function TitleLabView({
                         <div className="flex items-center justify-between gap-2">
                           <div className="flex items-center gap-1.5">
                             <Tag tone="info">{realTicker(p.ticker) || 'No ticker'}</Tag>
-                            <span className="font-mono-ui text-[10px] uppercase text-[var(--ink-muted)]">
+                            <span className="text-[12px] capitalize text-[var(--ink-muted)]">
                               {(p.stage || p.status || 'idea').replace(/_/g, ' ')}
                             </span>
                           </div>
@@ -1044,7 +1044,7 @@ export function TitleLabView({
                                 type="button"
                                 onClick={() => handleUpdateVideoStage('project', p.id, 'published')}
                                 title="Mark Published"
-                                className="h-5 w-5 inline-flex items-center justify-center rounded hover:bg-emerald-500/15 text-[var(--ink-muted)] hover:text-emerald-500 cursor-pointer"
+                                className="h-5 w-5 inline-flex items-center justify-center rounded hover:bg-[var(--surface-hover)] text-[var(--ink-muted)] hover:text-[var(--ink)] cursor-pointer"
                               >
                                 <Check className="h-3 w-3" />
                               </button>
@@ -1052,7 +1052,7 @@ export function TitleLabView({
                             {isLoading && <Loader2 className="h-3.5 w-3.5 animate-spin text-[var(--ink-muted)]" />}
                           </div>
                         </div>
-                        <div className="text-[12.5px] font-medium text-[var(--ink)] line-clamp-2 leading-snug">
+                        <div className="text-[13px] font-medium text-[var(--ink)] line-clamp-2 leading-snug">
                           {p.title || p.ticker || 'Untitled Video'}
                         </div>
                       </div>
@@ -1060,7 +1060,7 @@ export function TitleLabView({
                   })}
                 </div>
               ) : (
-                <div className="text-[12px] text-[var(--ink-muted)] py-2">
+                <div className="text-[13px] text-[var(--ink-muted)] py-2">
                   No {stageFilter === 'active' ? 'active' : stageFilter} Producer cards right now.
                 </div>
               )
@@ -1072,7 +1072,7 @@ export function TitleLabView({
         {/* Video Input & Live Channel Analytics Triage Panel */}
         <div className="rounded-[12px] border border-[var(--border)] bg-[var(--surface)] p-4 space-y-3.5">
           {sourceLabel && !embedded && (
-            <div className="flex items-center justify-between gap-2 pb-2 border-b border-[var(--border)] text-[11.5px]">
+            <div className="flex items-center justify-between gap-2 pb-2 border-b border-[var(--border)] text-[13px]">
               <div className="flex items-center gap-2 flex-wrap">
                 <Tag tone="ok">Loaded: {sourceLabel}</Tag>
                 {runtimeMin > 0 && <span className="font-mono-ui text-[var(--ink-muted)]">{runtimeMin}m edited cut</span>}
@@ -1082,7 +1082,7 @@ export function TitleLabView({
               <button
                 type="button"
                 onClick={() => { setActiveRoughcutId(''); setActiveProjectId(''); setSourceLabel(''); setHookExcerpt(''); setScriptExcerpt(''); setRuntimeMin(0) }}
-                className="text-[11px] text-[var(--ink-muted)] hover:text-[var(--ink)] cursor-pointer"
+                className="text-[12px] text-[var(--ink-muted)] hover:text-[var(--ink)] cursor-pointer"
               >
                 Clear Video
               </button>
@@ -1092,35 +1092,35 @@ export function TitleLabView({
           {/* Core Brief Inputs */}
           <div className="grid grid-cols-1 md:grid-cols-[140px_1fr_240px] gap-2.5">
             <div>
-              <label className="block text-[11px] text-[var(--ink-muted)] mb-1">Ticker / Bucket</label>
+              <label className="block text-[12px] text-[var(--ink-muted)] mb-1">Ticker</label>
               <Input
                 value={ticker}
                 onChange={(e) => setTicker(e.target.value.toUpperCase())}
                 placeholder="SOFI, NVDA, META…"
-                className="font-mono-ui text-[12.5px] uppercase"
+                className="font-mono-ui text-[13px] uppercase"
               />
             </div>
             <div>
-              <label className="flex items-center justify-between gap-1 text-[11px] text-[var(--ink-muted)] mb-1">
+              <label className="flex items-center justify-between gap-1 text-[12px] text-[var(--ink-muted)] mb-1">
                 <span>Topic (optional)</span>
                 {(hookExcerpt || scriptExcerpt) && (
-                  <span className="text-[10px] text-emerald-600 dark:text-emerald-400">Leave blank to use the script</span>
+                  <span className="text-[12px] text-emerald-600 dark:text-emerald-400">Leave blank to use the script</span>
                 )}
               </label>
               <Input
                 value={topic}
                 onChange={(e) => setTopic(e.target.value)}
                 placeholder={(hookExcerpt || scriptExcerpt) ? 'Leave blank to use your script' : 'What the video is about'}
-                className="text-[12.5px]"
+                className="text-[13px]"
               />
             </div>
             <div>
-              <label className="block text-[11px] text-[var(--ink-muted)] mb-1">Angle (optional)</label>
+              <label className="block text-[12px] text-[var(--ink-muted)] mb-1">Angle (optional)</label>
               <Input
                 value={angleHint}
                 onChange={(e) => setAngleHint(e.target.value)}
                 placeholder="e.g. Mention I bought $50K"
-                className="text-[12.5px]"
+                className="text-[13px]"
               />
               <div className="mt-1.5 flex items-center gap-1 flex-wrap">
                 {[
@@ -1137,9 +1137,9 @@ export function TitleLabView({
                       type="button"
                       onClick={() => setAngleHint(active ? '' : steer)}
                       className={cn(
-                        'rounded-full border px-2 py-0.5 text-[10px] cursor-pointer transition-colors',
+                        'rounded-full border px-2 py-0.5 text-[12px] cursor-pointer transition-colors',
                         active
-                          ? 'border-amber-400/55 bg-amber-500/15 text-amber-300 font-medium'
+                          ? 'border-[var(--ink-secondary)] bg-[var(--surface-active)] text-[var(--ink)] font-medium'
                           : 'border-[var(--border)] bg-[var(--surface-subtle)] text-[var(--ink-muted)] hover:text-[var(--ink)]'
                       )}
                     >
@@ -1154,15 +1154,15 @@ export function TitleLabView({
           {/* Spoken Opening Hook (Auto-pulled from Rough Cut / Script) */}
           {(hookExcerpt || !embedded) && (
             <div>
-              <label className="block text-[11px] text-[var(--ink-muted)] mb-1">
+              <label className="block text-[12px] text-[var(--ink-muted)] mb-1">
                 Your opening (about the first 60 seconds)
               </label>
               <Textarea
                 rows={2}
                 value={hookExcerpt}
                 onChange={(e) => setHookExcerpt(e.target.value)}
-                placeholder="Select a Rough Cut video above to auto-extract your exact spoken opening hook, or paste it here…"
-                className="text-[12px]"
+                placeholder="Pick a video above to fill this in, or paste it here"
+                className="text-[13px]"
               />
             </div>
           )}
@@ -1172,13 +1172,13 @@ export function TitleLabView({
             <button
               type="button"
               onClick={() => setShowScript((v) => !v)}
-              className="flex items-center gap-1.5 text-[11.5px] text-[var(--ink-secondary)] hover:text-[var(--ink)] cursor-pointer"
+              className="flex items-center gap-1.5 text-[13px] text-[var(--ink-secondary)] hover:text-[var(--ink)] cursor-pointer"
             >
               {showScript ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
               <span>
                 {scriptExcerpt
                   ? 'Script attached'
-                  : 'Add Full Script or Transcript Context (Optional)'}
+                  : 'Add the script (optional)'}
               </span>
             </button>
             {showScript && (
@@ -1187,7 +1187,7 @@ export function TitleLabView({
                 value={scriptExcerpt}
                 onChange={(e) => setScriptExcerpt(e.target.value)}
                 placeholder="Opening, middle numbers, and closing verdict …"
-                className="mt-2 text-[12px]"
+                className="mt-2 text-[13px]"
               />
             )}
           </div>
@@ -1200,29 +1200,29 @@ export function TitleLabView({
                   <Tag tone={ti.strategy_code === 'hide_ticker_wrapper' ? 'danger' : ti.strategy_code === 'solo_ticker' ? 'ok' : 'warn'}>
                     {ti.tier}
                   </Tag>
-                  <span className="text-[12.5px] font-semibold text-[var(--ink)]">{ti.headline_rule}</span>
+                  <span className="text-[13px] font-semibold text-[var(--ink)]">{ti.headline_rule}</span>
                 </div>
                 {th && th.all_time_count > 0 && (
                   <button
                     type="button"
                     onClick={() => setShowPastTitles((v) => !v)}
-                    className="font-mono-ui text-[11px] text-[var(--ink-secondary)] hover:text-[var(--ink)] cursor-pointer"
+                    className="font-mono-ui text-[12px] text-[var(--ink-secondary)] hover:text-[var(--ink)] cursor-pointer"
                   >
-                    {th.ticker} History: {th.avg_views.toLocaleString()} avg views · {th.avg_ctr}% CTR ({th.all_time_count} vids) {showPastTitles ? '▲' : '▼'}
+                    {th.ticker} History: {th.avg_views.toLocaleString()} avg views · {th.avg_ctr}% click rate ({th.all_time_count} vids) {showPastTitles ? '▲' : '▼'}
                   </button>
                 )}
               </div>
-              <p className="text-[11.5px] text-[var(--ink-secondary)] leading-relaxed">{ti.guidance}</p>
+              <p className="text-[13px] text-[var(--ink-secondary)] leading-relaxed">{ti.guidance}</p>
               {showPastTitles && (th?.top_titles || []).length > 0 && (
                 <div className="pt-1.5 mt-1 border-t border-[var(--border)] space-y-1">
-                  <div className="text-[10.5px] font-semibold uppercase tracking-[0.06em] text-[var(--ink-muted)]">
+                  <div className="text-[12px] font-semibold  text-[var(--ink-muted)]">
                     Your Past Top Titles for {th.ticker}
                   </div>
                   {th.top_titles.map((pt, idx) => (
-                    <div key={idx} className="flex items-center justify-between gap-2 text-[11.5px]">
+                    <div key={idx} className="flex items-center justify-between gap-2 text-[13px]">
                       <span className="text-[var(--ink)] truncate">{pt.title}</span>
-                      <span className="font-mono-ui text-[10.5px] text-[var(--ink-muted)] shrink-0">
-                        {pt.views.toLocaleString()} views · {pt.ctr}% CTR
+                      <span className="font-mono-ui text-[12px] text-[var(--ink-muted)] shrink-0">
+                        {pt.views.toLocaleString()} views · {pt.ctr}% click rate
                       </span>
                     </div>
                   ))}
@@ -1237,13 +1237,13 @@ export function TitleLabView({
             return (
               <div className="flex items-center justify-between gap-3 flex-wrap rounded-[9px] border border-[var(--border)] bg-[var(--surface-subtle)] px-3 py-2">
                 <div className="flex items-center gap-2.5 min-w-0 flex-wrap">
-                  <span className="text-[10.5px] font-semibold uppercase tracking-[0.06em] text-[var(--ink-muted)] shrink-0">
-                    Title Philosophy
+                  <span className="text-[12px] font-semibold  text-[var(--ink-muted)] shrink-0">
+                    Title style
                   </span>
                   <select
                     value={activePhil?.id || ''}
                     onChange={(e) => { setPhilosophyId(e.target.value); setShowPromptPreview(false) }}
-                    className="h-7 rounded-[6px] border border-[var(--border-strong)] bg-[var(--surface)] px-2.5 text-[12px] font-medium text-[var(--ink)] outline-none cursor-pointer"
+                    className="h-7 rounded-[6px] border border-[var(--border-strong)] bg-[var(--surface)] px-2.5 text-[13px] font-medium text-[var(--ink)] outline-none cursor-pointer"
                     title="Choose which Tevis Title Philosophy playbook governs this race"
                   >
                     {philosophies.map((ph) => (
@@ -1254,7 +1254,7 @@ export function TitleLabView({
                   </select>
                 </div>
                 {activePhil?.description && (
-                  <span className="text-[11px] text-[var(--ink-muted)] truncate max-w-[460px]">
+                  <span className="text-[12px] text-[var(--ink-muted)] truncate max-w-[460px]">
                     {activePhil.description}
                   </span>
                 )}
@@ -1266,9 +1266,9 @@ export function TitleLabView({
           <div className="flex items-center justify-between gap-3 flex-wrap pt-1">
             <div className="flex items-center gap-2 flex-wrap">
               {(contenderStatuses.length ? contenderStatuses : [
-                { id: 'claude', name: 'Claude', ready: true, badge: 'CLI / Key' },
-                { id: 'gemini', name: 'Gemini / Neon', ready: true, badge: 'API Ready' },
-                { id: 'openai', name: 'ChatGPT / OpenAI', ready: false, badge: 'Connect / Paste' },
+                { id: 'claude', name: 'Claude', ready: true, badge: '' },
+                { id: 'gemini', name: 'Gemini', ready: true, badge: '' },
+                { id: 'openai', name: 'ChatGPT', ready: false, badge: 'Not connected' },
               ]).map((cs) => {
                 const active = !!selectedContenders[cs.id]
                 const acc = contenderAccent(cs.id)
@@ -1278,7 +1278,7 @@ export function TitleLabView({
                     type="button"
                     onClick={() => setSelectedContenders((p) => ({ ...p, [cs.id]: !p[cs.id] }))}
                     className={cn(
-                      'flex items-center gap-2 rounded-[8px] border px-2.5 py-1.5 text-[12px] cursor-pointer transition-all',
+                      'flex items-center gap-2 rounded-[7px] border px-2.5 py-1.5 text-[13px] cursor-pointer transition-all',
                       active
                         ? 'border-[var(--ink)] bg-[var(--surface-active)] text-[var(--ink)] font-medium'
                         : 'border-[var(--border)] bg-[var(--surface-subtle)] text-[var(--ink-muted)] opacity-70'
@@ -1286,7 +1286,7 @@ export function TitleLabView({
                   >
                     <span className={cn('h-2 w-2 rounded-full', acc.dot)} />
                     <span>{cs.name}</span>
-                    <span className="font-mono-ui text-[10px] text-[var(--ink-muted)]">{cs.badge}</span>
+                    <span className="font-mono-ui text-[12px] text-[var(--ink-muted)]">{cs.badge}</span>
                   </button>
                 )
               })}
@@ -1295,12 +1295,12 @@ export function TitleLabView({
             <div className="flex items-center gap-2">
               <Button variant="ghost" size="xs" onClick={handlePreviewPrompt} title="Inspect full analytics + hook + script prompt sent to AIs">
                 <Eye className="h-3.5 w-3.5" />
-                {showPromptPreview ? 'Hide Prompt' : 'Preview Prompt'}
+                {showPromptPreview ? 'Hide prompt' : 'See the prompt'}
               </Button>
               {anyOkLane && (
                 <Button variant="secondary" size="sm" disabled={synthesizing || racing} onClick={handleSynthesize}>
                   {synthesizing ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Wand2 className="h-3.5 w-3.5" />}
-                  {synthesizing ? 'Synthesizing…' : 'Synthesize Best Hybrid'}
+                  {synthesizing ? 'Combining…' : 'Combine the best'}
                 </Button>
               )}
               <Button variant="primary" size="sm" disabled={racing} onClick={() => handleRace()}>
@@ -1313,14 +1313,14 @@ export function TitleLabView({
           {showPromptPreview && promptPreview && (
             <div className="rounded-[9px] border border-[var(--border)] bg-[var(--surface-subtle)] p-3 space-y-2">
               <div className="flex items-center justify-between gap-2">
-                <span className="text-[11px] font-semibold uppercase tracking-[0.06em] text-[var(--ink-muted)]">
+                <span className="text-[12px] font-semibold  text-[var(--ink-muted)]">
                   What each AI is given ({promptPreview.length.toLocaleString()} chars)
                 </span>
                 <Button variant="secondary" size="xs" onClick={() => handleCopyText(promptPreview, 'Full analytics prompt copied!')}>
-                  <Copy className="h-3 w-3" /> Copy Full Prompt
+                  <Copy className="h-3 w-3" /> Copy prompt
                 </Button>
               </div>
-              <pre className="max-h-[260px] overflow-auto whitespace-pre-wrap font-mono-ui text-[10.5px] leading-relaxed text-[var(--ink-secondary)]">
+              <pre className="max-h-[260px] overflow-auto whitespace-pre-wrap font-mono-ui text-[12px] leading-relaxed text-[var(--ink-secondary)]">
                 {promptPreview}
               </pre>
             </div>
@@ -1329,15 +1329,15 @@ export function TitleLabView({
 
         {/* Synthesized Top 3 Ultimate Hybrid Winners Panel */}
         {synthesis && (synthesis.winners || []).length > 0 && (
-          <div className="rounded-[12px] border border-amber-500/45 bg-gradient-to-br from-amber-500/10 via-[var(--surface)] to-[var(--surface)] p-4 space-y-3">
+          <div className="rounded-[12px] border border-[var(--border)] bg-[var(--surface)] p-4 space-y-3">
             <div className="flex items-center justify-between gap-3 flex-wrap">
               <div className="flex items-center gap-2">
                 <Award className="h-4 w-4 text-amber-500" />
-                <h2 className="text-[14px] font-semibold text-[var(--ink)]">Synthesized Top 3 Hybrid Winners</h2>
+                <h2 className="text-[14px] font-semibold text-[var(--ink)]">The best three, combined</h2>
                 <Tag tone="ok">{synthesis.synthesized_by}</Tag>
               </div>
               {synthesis.verdict_summary && (
-                <p className="text-[12px] text-[var(--ink-secondary)] w-full">{synthesis.verdict_summary}</p>
+                <p className="text-[13px] text-[var(--ink-secondary)] w-full">{synthesis.verdict_summary}</p>
               )}
             </div>
 
@@ -1354,19 +1354,19 @@ export function TitleLabView({
                   >
                     <div className="space-y-2">
                       <div className="flex items-center justify-between gap-2">
-                        <span className="font-mono-ui text-[10.5px] uppercase text-amber-600 dark:text-amber-400 font-semibold">
+                        <span className="text-[12px] capitalize text-amber-600 dark:text-amber-400 font-semibold">
                           #{idx + 1} · {w.angle_type || 'Hybrid'} · {w.inspired_by}
                         </span>
                         <Tag tone={scoreTone(w.score)}>{w.score}/100 ({w.grade})</Tag>
                       </div>
-                      <div className="text-[13.5px] font-semibold text-[var(--ink)] leading-snug">{w.title}</div>
+                      <div className="text-[14px] font-semibold text-[var(--ink)] leading-snug">{w.title}</div>
                       {w.thumbnail_hook && (
-                        <div className="text-[11px] font-mono-ui text-[var(--ink-muted)]">Thumb: {w.thumbnail_hook}</div>
+                        <div className="text-[12px] font-mono-ui text-[var(--ink-muted)]">Thumb: {w.thumbnail_hook}</div>
                       )}
-                      {w.why_winner && <div className="text-[11.5px] text-[var(--ink-secondary)]">{w.why_winner}</div>}
+                      {w.why_winner && <div className="text-[13px] text-[var(--ink-secondary)]">{w.why_winner}</div>}
                       <div className="flex flex-wrap gap-1 pt-0.5">
                         {(w.checks || []).slice(0, 4).map((ck, ci) => (
-                          <span key={ci} className={cn('text-[10px] px-1.5 py-0.5 rounded border', checkPillClass(ck.status))} title={ck.detail}>
+                          <span key={ci} className={cn('text-[12px] px-1.5 py-0.5 rounded border', checkPillClass(ck.status))} title={ck.detail}>
                             {ck.label}
                           </span>
                         ))}
@@ -1386,7 +1386,7 @@ export function TitleLabView({
                         onClick={() => handlePickWinner(w, 'hybrid', !!(embedded && project))}
                       >
                         {isWinner ? <Check className="h-3 w-3" /> : <Trophy className="h-3 w-3" />}
-                        {embedded && project ? (isWinner ? 'Applied to Publish Kit' : 'Use in Publish Kit') : (isWinner ? 'Picked Winner' : 'Pick Winner')}
+                        {embedded && project ? (isWinner ? 'Added to the video' : 'Use this title') : (isWinner ? 'Picked' : 'Pick this one')}
                       </Button>
                     </div>
                   </div>
@@ -1396,7 +1396,7 @@ export function TitleLabView({
           </div>
         )}
 
-        {/* Top Recommendation Hero + Default-Closed Accordion for All Other Options */}
+        {/* Best pick Hero + Default-Closed Accordion for All Other Options */}
         {race && (race.contenders || []).length > 0 && (() => {
           const okLanes = race.contenders.filter((c) => c.status === 'ok' && (c.recommended_title || (c.titles || []).length > 0))
           const runningLanes = race.contenders.filter((c) => c.status === 'running')
@@ -1412,7 +1412,7 @@ export function TitleLabView({
             }
           } else if (okLanes.length > 0) {
             // Rank across each contender's top 2 picks (small +2 tiebreaker for the LLM's own #1 pick)
-            // so the cleanest, cliché-free, highest-scoring Tevis-voice title wins Top Recommendation!
+            // so the cleanest, cliché-free, highest-scoring Tevis-voice title wins Best pick!
             const ranked = okLanes
               .flatMap((lane) => {
                 const list = (lane.titles || []).slice(0, 2)
@@ -1437,7 +1437,7 @@ export function TitleLabView({
           <div className="space-y-3">
             {/* Live Racing Banner when still running and no winner yet */}
             {runningLanes.length > 0 && !topPick && (
-              <div className="rounded-[12px] border border-amber-500/40 bg-amber-500/[0.06] px-4 py-3.5 flex items-center gap-3 text-[12.5px] text-[var(--ink-secondary)]">
+              <div className="rounded-[12px] border border-[var(--border)] bg-[var(--surface)] px-4 py-3.5 flex items-center gap-3 text-[13px] text-[var(--ink-secondary)]">
                 <Loader2 className="h-4 w-4 animate-spin text-amber-400 shrink-0" />
                 <span>Racing {runningLanes.map((l) => l.name).join(', ')} for your top Playbook-scored title…</span>
               </div>
@@ -1452,20 +1452,20 @@ export function TitleLabView({
                   'rounded-[12px] border p-4 space-y-3',
                   isWinner
                     ? 'border-emerald-500/55 bg-emerald-500/[0.07]'
-                    : 'border-amber-500/45 bg-gradient-to-br from-amber-500/[0.08] via-[var(--surface)] to-[var(--surface)]'
+                    : 'border-[var(--border-strong)] bg-[var(--surface)]'
                 )}>
                   <div className="flex items-center justify-between gap-2 flex-wrap">
                     <div className="flex items-center gap-2 flex-wrap">
-                      <span className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10.5px] font-bold uppercase tracking-[0.05em] bg-amber-500/20 text-amber-300 border border-amber-500/40">
-                        <Star className="h-3 w-3 fill-current" /> Top Recommendation
+                      <span className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[12px] font-bold  bg-[var(--surface-active)] text-[var(--ink)] border border-[var(--border-strong)]">
+                        <Star className="h-3 w-3 fill-current" /> Best pick
                       </span>
-                      <span className="inline-flex items-center gap-1.5 text-[11.5px] text-[var(--ink-secondary)]">
+                      <span className="inline-flex items-center gap-1.5 text-[13px] text-[var(--ink-secondary)]">
                         <span className={cn('h-2 w-2 rounded-full', topPick.dot)} />
                         {topPick.sourceName}
                       </span>
                       {race?.philosophy_label && (
                         <span className={cn(
-                          'font-mono-ui text-[10px] px-1.5 py-0.5 rounded border',
+                          'font-mono-ui text-[12px] px-1.5 py-0.5 rounded border',
                           (race.philosophy_id || '').startsWith('expanded')
                             ? 'border-indigo-400/40 bg-indigo-500/12 text-indigo-300'
                             : 'border-[var(--border)] bg-[var(--surface-subtle)] text-[var(--ink-muted)]'
@@ -1474,7 +1474,7 @@ export function TitleLabView({
                         </span>
                       )}
                       {runningLanes.length > 0 && (
-                        <span className="inline-flex items-center gap-1 font-mono-ui text-[10.5px] text-amber-400">
+                        <span className="inline-flex items-center gap-1 font-mono-ui text-[12px] text-amber-400">
                           <Loader2 className="h-3 w-3 animate-spin" /> {runningLanes.length} still racing…
                         </span>
                       )}
@@ -1482,7 +1482,7 @@ export function TitleLabView({
                     <div className="flex items-center gap-2">
                       {rec.word_count ? (
                         <span className={cn(
-                          'font-mono-ui text-[10.5px] px-1.5 py-0.5 rounded border',
+                          'font-mono-ui text-[12px] px-1.5 py-0.5 rounded border',
                           rec.word_count >= 5 && rec.word_count <= 9
                             ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300'
                             : rec.word_count >= 12
@@ -1492,7 +1492,7 @@ export function TitleLabView({
                           {rec.word_count}w
                         </span>
                       ) : null}
-                      {rec.char_len && <span className="font-mono-ui text-[10.5px] text-[var(--ink-muted)]">{rec.char_len}ch</span>}
+                      {rec.char_len && <span className="font-mono-ui text-[12px] text-[var(--ink-muted)]">{rec.char_len}ch</span>}
                       <Tag tone={scoreTone(rec.score)}>{rec.score}/100 ({rec.grade})</Tag>
                     </div>
                   </div>
@@ -1502,12 +1502,12 @@ export function TitleLabView({
                   {(rec.thumbnail_hook || rec.why_tevis || rec.why_winner) && (
                     <div className="space-y-1">
                       {rec.thumbnail_hook && (
-                        <div className="inline-flex items-center gap-1.5 font-mono-ui text-[11px] px-2 py-0.5 rounded bg-[var(--surface-subtle)] border border-[var(--border)] text-amber-300">
+                        <div className="inline-flex items-center gap-1.5 font-mono-ui text-[12px] px-2 py-0.5 rounded bg-[var(--surface-subtle)] border border-[var(--border)] text-amber-300">
                           Thumb Hook: {rec.thumbnail_hook}
                         </div>
                       )}
                       {(rec.why_tevis || rec.why_winner) && (
-                        <p className="text-[12px] text-[var(--ink-secondary)] leading-relaxed">{rec.why_tevis || rec.why_winner}</p>
+                        <p className="text-[13px] text-[var(--ink-secondary)] leading-relaxed">{rec.why_tevis || rec.why_winner}</p>
                       )}
                     </div>
                   )}
@@ -1515,7 +1515,7 @@ export function TitleLabView({
                   {(rec.checks || []).length > 0 && (
                     <div className="flex flex-wrap gap-1">
                       {rec.checks.map((ck, ci) => (
-                        <span key={ci} className={cn('text-[10px] px-1.5 py-0.5 rounded border', checkPillClass(ck.status))} title={ck.detail}>
+                        <span key={ci} className={cn('text-[12px] px-1.5 py-0.5 rounded border', checkPillClass(ck.status))} title={ck.detail}>
                           {ck.label}
                         </span>
                       ))}
@@ -1540,9 +1540,9 @@ export function TitleLabView({
                           size="xs"
                           onClick={() => handleRace('concise')}
                           title="Not loving these? Re-run this exact video using the pared-down Concise Philosophy"
-                          className="text-indigo-300 hover:text-indigo-200"
+                          className="text-[var(--ink)] hover:text-[var(--ink)]"
                         >
-                          <RefreshCw className="h-3 w-3" /> Re-run with Concise
+                          <RefreshCw className="h-3 w-3" /> Try shorter titles
                         </Button>
                       )}
                     </div>
@@ -1552,7 +1552,7 @@ export function TitleLabView({
                       onClick={() => handlePickWinner(rec, topPick.laneId, !!(embedded && project))}
                     >
                       {isWinner ? <Check className="h-3.5 w-3.5" /> : <Trophy className="h-3.5 w-3.5" />}
-                      {embedded && project ? (isWinner ? 'Applied to Packaging' : 'Use This Title') : (isWinner ? 'Picked Winner' : 'Pick Winner')}
+                      {embedded && project ? (isWinner ? 'Added to the video' : 'Use this title') : (isWinner ? 'Picked' : 'Pick this one')}
                     </Button>
                   </div>
                 </div>
@@ -1567,14 +1567,14 @@ export function TitleLabView({
                 className="w-full px-4 py-2.5 flex items-center justify-between gap-2 text-left hover:bg-[var(--surface-hover)] transition-colors cursor-pointer"
               >
                 <div className="flex items-center gap-2 min-w-0">
-                  <span className="text-[12.5px] font-semibold text-[var(--ink)]">
-                    Other Title Options
+                  <span className="text-[13px] font-semibold text-[var(--ink)]">
+                    Other titles
                   </span>
-                  <span className="font-mono-ui text-[10.5px] px-1.5 py-0.5 rounded bg-[var(--surface-subtle)] border border-[var(--border)] text-[var(--ink-muted)]">
+                  <span className="font-mono-ui text-[12px] px-1.5 py-0.5 rounded bg-[var(--surface-subtle)] border border-[var(--border)] text-[var(--ink-muted)]">
                     {otherCount > 0 ? `${otherCount} more across ${okLanes.length} AI${okLanes.length === 1 ? '' : 's'}` : `${race.contenders.length} contender${race.contenders.length === 1 ? '' : 's'}`}
                   </span>
                 </div>
-                <span className="inline-flex items-center gap-1 text-[11.5px] text-[var(--ink-secondary)] shrink-0">
+                <span className="inline-flex items-center gap-1 text-[13px] text-[var(--ink-secondary)] shrink-0">
                   {accordionOpen ? 'Hide' : 'Show'}
                   {accordionOpen ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
                 </span>
@@ -1585,13 +1585,13 @@ export function TitleLabView({
                   {/* Layout Switcher */}
                   {okLanes.length > 0 && (
                     <div className="flex items-center justify-between gap-2 flex-wrap">
-                      <span className="text-[11.5px] text-[var(--ink-muted)]">Compare all contenders&apos; picks &amp; scored alternatives</span>
-                      <div className="inline-flex rounded-[7px] border border-[var(--border)] bg-[var(--surface-subtle)] p-0.5 text-[11px]">
+                      <span className="text-[13px] text-[var(--ink-muted)]">Every title from each AI, with scores</span>
+                      <div className="inline-flex rounded-[7px] border border-[var(--border)] bg-[var(--surface-subtle)] p-0.5 text-[12px]">
                         <button
                           type="button"
                           onClick={() => setResultsLayout('list')}
                           className={cn(
-                            'flex items-center gap-1 px-2 py-0.5 rounded-[5px] cursor-pointer transition-colors',
+                            'flex items-center gap-1 px-2 py-0.5 rounded-[7px] cursor-pointer transition-colors',
                             resultsLayout === 'list' ? 'bg-[var(--surface)] text-[var(--ink)] font-medium' : 'text-[var(--ink-muted)]'
                           )}
                         >
@@ -1601,7 +1601,7 @@ export function TitleLabView({
                           type="button"
                           onClick={() => setResultsLayout('grid')}
                           className={cn(
-                            'flex items-center gap-1 px-2 py-0.5 rounded-[5px] cursor-pointer transition-colors',
+                            'flex items-center gap-1 px-2 py-0.5 rounded-[7px] cursor-pointer transition-colors',
                             resultsLayout === 'grid' ? 'bg-[var(--surface)] text-[var(--ink)] font-medium' : 'text-[var(--ink-muted)]'
                           )}
                         >
@@ -1628,20 +1628,20 @@ export function TitleLabView({
                                 <span className={cn('h-2.5 w-2.5 rounded-full shrink-0', acc.dot)} />
                                 <span className="text-[13px] font-semibold text-[var(--ink)]">{lane.name}</span>
                                 {lane.elapsed_sec > 0 && (
-                                  <span className="font-mono-ui text-[10.5px] text-[var(--ink-muted)]">{lane.elapsed_sec}s</span>
+                                  <span className="font-mono-ui text-[12px] text-[var(--ink-muted)]">{lane.elapsed_sec}s</span>
                                 )}
                               </div>
                               {lane.model_label && (
-                                <div className="text-[10.5px] font-mono-ui text-[var(--ink-muted)] truncate mt-0.5">{lane.model_label}</div>
+                                <div className="text-[12px] font-mono-ui text-[var(--ink-muted)] truncate mt-0.5">{lane.model_label}</div>
                               )}
                             </div>
                             {lane.status === 'ok' ? (
                               <div className="text-right shrink-0 flex items-center gap-2">
-                                <span className="font-mono-ui text-[10.5px] text-[var(--ink-muted)]">Avg {lane.avg_score}</span>
+                                <span className="font-mono-ui text-[12px] text-[var(--ink-muted)]">Avg {lane.avg_score}</span>
                                 <Tag tone={scoreTone(lane.top_score)}>Top {lane.top_score}/100</Tag>
                               </div>
                             ) : lane.status === 'running' ? (
-                              <span className="inline-flex items-center gap-1.5 font-mono-ui text-[11px] text-amber-400">
+                              <span className="inline-flex items-center gap-1.5 font-mono-ui text-[12px] text-amber-400">
                                 <Loader2 className="h-3 w-3 animate-spin" /> Racing…
                               </span>
                             ) : (
@@ -1651,14 +1651,14 @@ export function TitleLabView({
 
                           {/* Contender Body */}
                           {lane.status === 'running' ? (
-                            <div className="p-4 flex items-center gap-2.5 text-[12px] text-[var(--ink-muted)]">
+                            <div className="p-4 flex items-center gap-2.5 text-[13px] text-[var(--ink-muted)]">
                               <Loader2 className="h-4 w-4 animate-spin text-amber-400 shrink-0" />
                               <span>{lane.name} is drafting 5 Playbook-scored titles from your video hook…</span>
                             </div>
                           ) : lane.status === 'ok' ? (
                             <div className="divide-y divide-[var(--border)] flex-1">
                               {lane.strategy_note && (
-                                <div className="px-4 py-2 text-[11.5px] text-[var(--ink-secondary)] bg-[var(--surface-subtle)]/50 italic">
+                                <div className="px-4 py-2 text-[13px] text-[var(--ink-secondary)] bg-[var(--surface-subtle)]/50 italic">
                                   Strategy: “{lane.strategy_note}”
                                 </div>
                               )}
@@ -1680,14 +1680,14 @@ export function TitleLabView({
                                     <div className="flex items-start justify-between gap-3">
                                       <div className="min-w-0 flex-1 space-y-1">
                                         <div className="flex items-center gap-2 flex-wrap">
-                                          <span className="font-mono-ui text-[11px] font-semibold text-[var(--ink-muted)]">#{idx + 1}</span>
+                                          <span className="font-mono-ui text-[12px] font-semibold text-[var(--ink-muted)]">#{idx + 1}</span>
                                           {isRec && (
-                                            <span className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-[0.04em] bg-amber-500/20 text-amber-700 dark:text-amber-300 border border-amber-500/40">
+                                            <span className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[12px] font-semibold  bg-[var(--surface-active)] text-[var(--ink)] border border-[var(--border-strong)]">
                                               <Star className="h-2.5 w-2.5 fill-current" /> Recommended
                                             </span>
                                           )}
                                           {t.thumbnail_hook && (
-                                            <span className="font-mono-ui text-[10.5px] px-1.5 py-0.5 rounded bg-[var(--surface-subtle)] border border-[var(--border)] text-[var(--ink-muted)]">
+                                            <span className="font-mono-ui text-[12px] px-1.5 py-0.5 rounded bg-[var(--surface-subtle)] border border-[var(--border)] text-[var(--ink-muted)]">
                                               Thumb: {t.thumbnail_hook}
                                             </span>
                                           )}
@@ -1700,7 +1700,7 @@ export function TitleLabView({
                                                   : 'Over 62 chars — likely truncated on mobile feeds; tighten if possible'
                                             }
                                             className={cn(
-                                              'font-mono-ui text-[10px] px-1.5 py-0.5 rounded border',
+                                              'font-mono-ui text-[12px] px-1.5 py-0.5 rounded border',
                                               (t.char_len || 0) <= 50
                                                 ? 'bg-emerald-500/12 border-emerald-500/35 text-emerald-300'
                                                 : (t.char_len || 0) <= 62
@@ -1717,7 +1717,7 @@ export function TitleLabView({
                                               <span
                                                 title="2027 Finance outlier word-count sweet spot: 6–9 words"
                                                 className={cn(
-                                                  'font-mono-ui text-[10px] px-1.5 py-0.5 rounded border',
+                                                  'font-mono-ui text-[12px] px-1.5 py-0.5 rounded border',
                                                   wc >= 5 && wc <= 9
                                                     ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300'
                                                     : wc >= 12
@@ -1730,11 +1730,11 @@ export function TitleLabView({
                                             )
                                           })()}
                                         </div>
-                                        <div className={cn('text-[13.5px] leading-snug text-[var(--ink)]', isRec ? 'font-semibold' : 'font-medium')}>
+                                        <div className={cn('text-[14px] leading-snug text-[var(--ink)]', isRec ? 'font-semibold' : 'font-medium')}>
                                           {t.title}
                                         </div>
                                         {t.why_tevis && (
-                                          <div className="text-[11.5px] text-[var(--ink-secondary)]">{t.why_tevis}</div>
+                                          <div className="text-[13px] text-[var(--ink-secondary)]">{t.why_tevis}</div>
                                         )}
                                       </div>
                                       <Tag tone={scoreTone(t.score)} className="shrink-0">{t.score}/100</Tag>
@@ -1742,7 +1742,7 @@ export function TitleLabView({
                                     <div className="flex items-center justify-between gap-2 flex-wrap pt-0.5">
                                       <div className="flex flex-wrap gap-1">
                                         {(t.checks || []).map((ck, ci) => (
-                                          <span key={ci} className={cn('text-[10px] px-1.5 py-0.5 rounded border', checkPillClass(ck.status))} title={ck.detail}>
+                                          <span key={ci} className={cn('text-[12px] px-1.5 py-0.5 rounded border', checkPillClass(ck.status))} title={ck.detail}>
                                             {ck.label}
                                           </span>
                                         ))}
@@ -1764,7 +1764,7 @@ export function TitleLabView({
                                           onClick={() => handlePickWinner(t, lane.id, !!(embedded && project))}
                                         >
                                           {isWinner ? <Check className="h-3 w-3" /> : <Trophy className="h-3 w-3" />}
-                                          {embedded && project ? (isWinner ? 'Applied' : 'Use Title') : (isWinner ? 'Winner' : 'Pick Winner')}
+                                          {embedded && project ? (isWinner ? 'Applied' : 'Use Title') : (isWinner ? 'Winner' : 'Pick this one')}
                                         </Button>
                                       </div>
                                     </div>
@@ -1773,17 +1773,17 @@ export function TitleLabView({
                               })}
                             </div>
                           ) : (
-                            <div className="p-4 space-y-3 text-[12px] text-[var(--ink-secondary)]">
+                            <div className="p-4 space-y-3 text-[13px] text-[var(--ink-secondary)]">
                               <p className="leading-relaxed">{lane.error}</p>
                               <div className="flex flex-wrap gap-2">
                                 {lane.auth_action && (
                                   <Button variant="primary" size="xs" onClick={() => handleOpenCliLogin(lane.auth_action)}>
                                     <Terminal className="h-3.5 w-3.5" />
-                                    {lane.auth_action === 'claude_login' ? 'Sign In w/ Paid Claude ($0 API)' : 'Install & Sign In Paid ChatGPT ($0 API)'}
+                                    {lane.auth_action === 'claude_login' ? 'Sign in with your Claude plan' : 'Install and sign in with your ChatGPT plan'}
                                   </Button>
                                 )}
                                 <Button variant="secondary" size="xs" onClick={() => { setUserToggledKeys(true); setShowKeys(true) }}>
-                                  <KeyRound className="h-3.5 w-3.5" /> Add API Key
+                                  <KeyRound className="h-3.5 w-3.5" /> Add a key
                                 </Button>
                                 <Button
                                   variant="secondary"
@@ -1797,7 +1797,7 @@ export function TitleLabView({
                                   size="xs"
                                   onClick={() => setPasteOpen((p) => ({ ...p, [lane.id]: !p[lane.id] }))}
                                 >
-                                  <ClipboardPaste className="h-3.5 w-3.5" /> Paste Reply
+                                  <ClipboardPaste className="h-3.5 w-3.5" /> Paste the reply
                                 </Button>
                               </div>
                               {pasteOpen[lane.id] && (
@@ -1807,10 +1807,10 @@ export function TitleLabView({
                                     value={pasteText[lane.id] || ''}
                                     onChange={(e) => setPasteText((p) => ({ ...p, [lane.id]: e.target.value }))}
                                     placeholder={`Paste JSON or bullet list from ${lane.name} here to score against your Playbook & join the race…`}
-                                    className="text-[11.5px]"
+                                    className="text-[13px]"
                                   />
                                   <Button variant="primary" size="xs" onClick={() => handlePasteImport(lane.id)}>
-                                    Score &amp; Join Race
+                                    Add and score
                                   </Button>
                                 </div>
                               )}
@@ -1839,7 +1839,7 @@ export function TitleLabView({
               className={cn(
                 'rounded-[12px] border p-4 space-y-3 transition-all duration-300',
                 tweakPulse
-                  ? 'border-amber-400 bg-amber-500/[0.10] ring-2 ring-amber-400/60 shadow-lg'
+                  ? 'border-[var(--ink-secondary)] bg-[var(--surface-active)]'
                   : isManualWinner
                     ? 'border-rose-400/50 bg-rose-500/[0.06]'
                     : 'border-[var(--border)] bg-[var(--surface)]'
@@ -1848,18 +1848,18 @@ export function TitleLabView({
               <div className="flex items-center justify-between gap-2 flex-wrap">
                 <div className="flex items-center gap-2 flex-wrap">
                   <PenLine className={cn('h-3.5 w-3.5', tweakPulse ? 'text-amber-300' : 'text-rose-400')} />
-                  <span className="text-[12.5px] font-semibold text-[var(--ink)]">
+                  <span className="text-[13px] font-semibold text-[var(--ink)]">
                     {customTweakedFrom && trimmedManual
                       ? `Tweaking ${contenderAccent(customTweakedFrom).short} Title`
-                      : 'Manual Title · Write Your Own'}
+                      : 'Write your own title'}
                   </span>
-                  <span className="text-[11.5px] text-[var(--ink-muted)]">
+                  <span className="text-[13px] text-[var(--ink-muted)]">
                     {customTweakedFrom && trimmedManual
-                      ? 'Edit below for live Playbook scoring, then save as Hybrid or Manual.'
-                      : 'Didn\u2019t pick an AI suggestion? Enter your own title to score it live and log a Manual win on the scoreboard.'}
+                      ? 'Edit it below. The score updates as you type.'
+                      : 'Type your own title to see its score, then pick it.'}
                   </span>
                   {isManualWinner && (
-                    <Tag tone="ok">Manual Winner Logged</Tag>
+                    <Tag tone="ok">Your title is picked</Tag>
                   )}
                 </div>
                 {trimmedManual && (
@@ -1868,13 +1868,13 @@ export function TitleLabView({
                       type="button"
                       onClick={() => { setCustomTitle(''); setCustomHook(''); setCustomTweakedFrom(''); setCustomScore(null) }}
                       title="Clear title editor"
-                      className="inline-flex items-center gap-0.5 text-[10.5px] text-[var(--ink-muted)] hover:text-[var(--ink)] px-1.5 py-0.5 rounded border border-[var(--border)] cursor-pointer"
+                      className="inline-flex items-center gap-0.5 text-[12px] text-[var(--ink-muted)] hover:text-[var(--ink)] px-1.5 py-0.5 rounded border border-[var(--border)] cursor-pointer"
                     >
                       <X className="h-3 w-3" /> Clear
                     </button>
                     <span
                       className={cn(
-                        'font-mono-ui text-[10px] px-1.5 py-0.5 rounded border',
+                        'font-mono-ui text-[12px] px-1.5 py-0.5 rounded border',
                         charLen <= 50
                           ? 'bg-emerald-500/12 border-emerald-500/35 text-emerald-300'
                           : charLen <= 62
@@ -1890,7 +1890,7 @@ export function TitleLabView({
                         <span
                           title="2027 Finance outlier word-count sweet spot: 6–9 words"
                           className={cn(
-                            'font-mono-ui text-[10px] px-1.5 py-0.5 rounded border',
+                            'font-mono-ui text-[12px] px-1.5 py-0.5 rounded border',
                             wc >= 5 && wc <= 9
                               ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300'
                               : wc >= 12
@@ -1925,19 +1925,19 @@ export function TitleLabView({
                   value={customHook}
                   onChange={(e) => setCustomHook(e.target.value)}
                   placeholder="Optional thumb hook (2–3 words)"
-                  className="text-[12px] font-mono-ui"
+                  className="text-[13px] font-mono-ui"
                 />
               </div>
 
               <div className="flex items-center justify-between gap-2 flex-wrap">
                 <div className="flex flex-wrap gap-1.5 items-center min-w-0">
                   {customScore && (customScore.checks || []).map((ck, ci) => (
-                    <span key={ci} className={cn('text-[10.5px] px-2 py-0.5 rounded border', checkPillClass(ck.status))} title={ck.detail}>
+                    <span key={ci} className={cn('text-[12px] px-2 py-0.5 rounded border', checkPillClass(ck.status))} title={ck.detail}>
                       {ck.label}
                     </span>
                   ))}
                   {customTweakedFrom && trimmedManual && (
-                    <span className="text-[10.5px] text-[var(--ink-muted)] italic">
+                    <span className="text-[12px] text-[var(--ink-muted)] italic">
                       Tweaked from {contenderAccent(customTweakedFrom).short}
                     </span>
                   )}
@@ -1959,7 +1959,7 @@ export function TitleLabView({
                         )}
                       >
                         {isHybridWinner ? <Check className="h-3 w-3" /> : <Sparkles className="h-3 w-3" />}
-                        {isHybridWinner ? 'Saved as Hybrid' : 'Log as Hybrid'}
+                        {isHybridWinner ? 'Picked' : 'Pick as combined'}
                       </Button>
                     )}
                     <Button
@@ -1973,8 +1973,8 @@ export function TitleLabView({
                     >
                       {isManualWinner ? <Check className="h-3 w-3" /> : <Trophy className="h-3 w-3" />}
                       {embedded && project
-                        ? (isManualWinner ? 'Applied (Manual)' : 'Use Manual Title')
-                        : (isManualWinner ? 'Manual Winner Logged' : 'Pick as Manual Winner')}
+                        ? (isManualWinner ? 'Added to the video' : 'Use my title')
+                        : (isManualWinner ? 'Your title is picked' : 'Pick my title')}
                     </Button>
                   </div>
                 )}

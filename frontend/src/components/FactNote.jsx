@@ -2,8 +2,8 @@ import React, { useState } from 'react'
 import { api } from '@/lib/api'
 import { fieldText } from '@/lib/cardText'
 
-const BTN = 'rounded border border-[var(--border-strong)] bg-[var(--surface)] px-2 py-0.5 text-[11px] text-[var(--ink)] hover:bg-[var(--surface-subtle)] cursor-pointer disabled:opacity-50'
-const FIELD = 'w-full rounded border border-[var(--border-strong)] bg-[var(--surface)] px-2 py-1 text-[11.5px]'
+const BTN = 'rounded border border-[var(--border-strong)] bg-[var(--surface)] px-2 py-0.5 text-[12px] text-[var(--ink)] hover:bg-[var(--surface-subtle)] cursor-pointer disabled:opacity-50'
+const FIELD = 'w-full rounded border border-[var(--border-strong)] bg-[var(--surface)] px-2 py-1 text-[13px]'
 
 /** Why a graphic was left out of the video, with Correct / Edit / Remove for each unconfirmed claim. */
 export default function FactNote({ fact, props, showing, jobId, itemId, beforeApprove, onApproved, onEdit, onRemove }) {
@@ -15,7 +15,7 @@ export default function FactNote({ fact, props, showing, jobId, itemId, beforeAp
   if (!fact) return null
   if (!['blocked', 'check'].includes(fact.verdict)) {
     const sums = [...new Set(fact.claims.map((c) => c.sum).filter(Boolean))]
-    return sums.length ? <div className="text-[11px] text-[var(--ink-muted)]" data-fact-sums={itemId}>Worked out from your numbers: {sums.join('; ')}</div> : null
+    return sums.length ? <div className="text-[12px] text-[var(--ink-muted)]" data-fact-sums={itemId}>Worked out from your numbers: {sums.join('; ')}</div> : null
   }
   const claims = fact.claims.filter((c) => c.verdict !== 'verified')
 
@@ -46,7 +46,7 @@ export default function FactNote({ fact, props, showing, jobId, itemId, beforeAp
   }
 
   return (
-    <div className="rounded-[7px] border border-amber-500/40 bg-amber-500/10 px-2.5 py-2 space-y-2 text-[11.5px]" data-fact-note={itemId}>
+    <div className="rounded-[7px] border border-amber-500/40 bg-amber-500/10 px-2.5 py-2 space-y-2 text-[13px]" data-fact-note={itemId}>
       <div className="font-semibold text-amber-300">{showing ? 'In this video, but nobody has confirmed it' : 'Left out of the video for now'}</div>
       {claims.map((c) => (
         <div key={c.key} className="space-y-1.5">

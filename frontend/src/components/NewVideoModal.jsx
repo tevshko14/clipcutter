@@ -215,17 +215,17 @@ export function NewVideoModal({ open, onOpenChange, initialMode = 'card', initia
           <div className="space-y-3.5">
             <div className="grid grid-cols-1 sm:grid-cols-[130px_1fr] gap-2.5">
               <div>
-                <label className="block text-[11px] font-medium text-[var(--ink-secondary)] mb-1">Ticker</label>
+                <label className="block text-[12px] font-medium text-[var(--ink-secondary)] mb-1">Ticker</label>
                 <Input
                   value={ticker}
                   onChange={(e) => setTicker(e.target.value.toUpperCase())}
                   placeholder="SOFI, NBIS…"
-                  className="font-mono-ui text-[12.5px] uppercase"
+                  className="font-mono-ui text-[13px] uppercase"
                   autoFocus
                 />
               </div>
               <div>
-                <label className="block text-[11px] font-medium text-[var(--ink-secondary)] mb-1">Title or topic</label>
+                <label className="block text-[12px] font-medium text-[var(--ink-secondary)] mb-1">Title or topic</label>
                 <Input
                   value={title}
                   onChange={(e) => setTitle(e.target.value)}
@@ -237,17 +237,17 @@ export function NewVideoModal({ open, onOpenChange, initialMode = 'card', initia
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
               <div>
-                <label className="block text-[11px] font-medium text-[var(--ink-secondary)] mb-1">Publish date (optional)</label>
+                <label className="block text-[12px] font-medium text-[var(--ink-secondary)] mb-1">Publish date (optional)</label>
                 <Input
                   type="date"
                   value={targetDate}
                   onChange={(e) => setTargetDate(e.target.value)}
-                  className="font-mono-ui text-[12px]"
+                  className="font-mono-ui text-[13px]"
                 />
               </div>
               <div>
-                <label className="block text-[11px] font-medium text-[var(--ink-secondary)] mb-1">Status</label>
-                <Select value={startStage} onChange={(e) => setStartStage(e.target.value)} className="w-full h-9 text-[12.5px]">
+                <label className="block text-[12px] font-medium text-[var(--ink-secondary)] mb-1">Status</label>
+                <Select value={startStage} onChange={(e) => setStartStage(e.target.value)} className="w-full h-9 text-[13px]">
                   {ALL_STAGE_OPTIONS.filter((o) => o.id !== 'archived').map((o) => (
                     <option key={o.id} value={o.id}>{o.label}</option>
                   ))}
@@ -256,7 +256,7 @@ export function NewVideoModal({ open, onOpenChange, initialMode = 'card', initia
             </div>
 
             <div>
-              <label className="block text-[11px] font-medium text-[var(--ink-secondary)] mb-1.5">Tags (optional)</label>
+              <label className="block text-[12px] font-medium text-[var(--ink-secondary)] mb-1.5">Tags (optional)</label>
               <div className="flex items-center gap-1.5 flex-wrap">
                 {QUICK_TAGS.map((t) => {
                   const active = selectedTags.includes(t)
@@ -266,7 +266,7 @@ export function NewVideoModal({ open, onOpenChange, initialMode = 'card', initia
                       type="button"
                       onClick={() => toggleTag(t)}
                       className={cn(
-                        'rounded-full border px-2.5 py-1 text-[11px] cursor-pointer transition-colors',
+                        'rounded-full border px-2.5 py-1 text-[12px] cursor-pointer transition-colors',
                         active
                           ? 'border-[var(--ink)] bg-[var(--ink)] text-[var(--bg)] font-medium'
                           : 'border-[var(--border-strong)] bg-[var(--surface-subtle)] text-[var(--ink-secondary)] hover:text-[var(--ink)]'
@@ -299,7 +299,7 @@ export function NewVideoModal({ open, onOpenChange, initialMode = 'card', initia
                   value={ticker}
                   onChange={(e) => setTicker(e.target.value.toUpperCase())}
                   placeholder="Ticker (e.g. MU)"
-                  className="w-[155px] font-mono-ui text-[12px]"
+                  className="w-[155px] font-mono-ui text-[13px]"
                 />
                 {(mode === 'script' || mode === 'publish') && (
                   <Input
@@ -318,7 +318,7 @@ export function NewVideoModal({ open, onOpenChange, initialMode = 'card', initia
               onChange={(e) => setText(e.target.value)}
               placeholder={copy.placeholder}
               rows={mode === 'script' || mode === 'research' ? 8 : 5}
-              className={mode === 'script' ? 'font-mono-ui text-[12px]' : ''}
+              className={mode === 'script' ? 'font-mono-ui text-[13px]' : ''}
               autoFocus
             />
 

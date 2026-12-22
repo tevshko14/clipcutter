@@ -397,8 +397,8 @@ export function PlannerView({
       {marketDeskOnly ? (
         <div className="flex shrink-0 items-center justify-between gap-3 border-b border-[var(--border)] px-5 py-2.5 bg-[var(--surface)]/80 flex-wrap">
           <div className="flex items-center gap-2 min-w-0">
-            <span className="text-[12.5px] font-semibold text-[var(--ink)]">Market Desk</span>
-            <span className="text-[11.5px] text-[var(--ink-muted)] hidden sm:inline">
+            <span className="text-[13px] font-semibold text-[var(--ink)]">Market Desk</span>
+            <span className="text-[13px] text-[var(--ink-muted)] hidden sm:inline">
               Video ideas from the day&apos;s market news
             </span>
           </div>
@@ -449,7 +449,7 @@ export function PlannerView({
       {(isGen || brief?.status === 'error') && (
         <div
           className={cn(
-            'flex items-center justify-between gap-3 border-b border-[var(--border)] px-6 py-2 text-[12.5px]',
+            'flex items-center justify-between gap-3 border-b border-[var(--border)] px-6 py-2 text-[13px]',
             brief?.status === 'error' ? 'bg-[var(--brand-soft)] text-[var(--brand)]' : 'bg-[var(--surface-subtle)] text-[var(--ink-secondary)]'
           )}
         >
@@ -498,7 +498,7 @@ export function PlannerView({
             sub={`${medDelta >= 0 ? '+' : ''}${medDelta}% vs ${fmtNum(pm.channel_median_views)} 90d`}
           />
           <MetricCell
-            label="Recent Avg CTR"
+            label="Recent click rate"
             dotTone={(pm.recent_avg_ctr || 0) >= 6.0 ? 'ok' : 'warn'}
             value={pm.recent_avg_ctr ? `${pm.recent_avg_ctr.toFixed(2)}%` : '—'}
             sub={`Target ≥6.0% · 90d ${pm.channel_avg_ctr ? pm.channel_avg_ctr.toFixed(2) + '%' : '—'}`}
@@ -510,12 +510,12 @@ export function PlannerView({
         {!marketDeskOnly && (
         <section className="border-b border-[var(--border)] bg-[var(--bg)]">
           <div className="flex items-center justify-between px-6 py-2.5 border-b border-[var(--border)]">
-            <div className="flex items-center gap-3 text-[12px]">
+            <div className="flex items-center gap-3 text-[13px]">
               <span className="font-medium text-[var(--ink)]">Weekly Schedule</span>
               <span className="text-[var(--ink-muted)] tabular-nums">
                 {dash.weekly_total_done} done{dash.weekly_total_planned ? ` · ${dash.weekly_total_planned} planned` : ''} / 5–6 wk
               </span>
-              <span className="hidden sm:inline text-[11px] text-[var(--ink-muted)]">· ★ Prime lift (+106%) · Click a day to add · Drag cards to reschedule</span>
+              <span className="hidden sm:inline text-[12px] text-[var(--ink-muted)]">· ★ Prime lift (+106%) · Click a day to add · Drag cards to reschedule</span>
             </div>
             <div className="flex items-center gap-1">
               <Button variant="ghost" size="icon-xs" onClick={() => setWeekOffset((w) => w - 1)} aria-label="Previous week">
@@ -544,15 +544,15 @@ export function PlannerView({
                   isDropTarget && 'bg-[var(--surface-active)] ring-1 ring-inset ring-[var(--ink)]'
                 )}
               >
-                <div className="flex items-center justify-between text-[11.5px] tabular-nums mb-0.5">
+                <div className="flex items-center justify-between text-[13px] tabular-nums mb-0.5">
                   <div className="flex items-center gap-1">
                     <span className={cn('font-medium', day.is_today ? 'text-[var(--ink)]' : 'text-[var(--ink-secondary)]')}>
                       {day.dow}
                     </span>
-                    {day.is_prime && <span className="text-[var(--warn)] text-[10px]" title="Prime Tentpole Day">★</span>}
+                    {day.is_prime && <span className="text-[var(--warn)] text-[12px]" title="Prime Tentpole Day">★</span>}
                   </div>
                   <div className="flex items-center gap-1">
-                    <span className={cn('text-[11px]', day.is_today ? 'text-[var(--brand)] font-semibold' : 'text-[var(--ink-muted)]')}>
+                    <span className={cn('text-[12px]', day.is_today ? 'text-[var(--brand)] font-semibold' : 'text-[var(--ink-muted)]')}>
                       {day.label.split(' ')[1]}
                     </span>
                     <button
@@ -567,7 +567,7 @@ export function PlannerView({
                 </div>
 
                 {day.items.length === 0 ? (
-                  <div className="my-auto text-center text-[10.5px] text-[var(--ink-muted)] opacity-55 group-hover:opacity-90 transition-opacity">
+                  <div className="my-auto text-center text-[12px] text-[var(--ink-muted)] opacity-55 group-hover:opacity-90 transition-opacity">
                     {isDropTarget ? 'Drop here' : (day.is_prime ? '+ Open prime' : '+ Add')}
                   </div>
                 ) : (
@@ -589,7 +589,7 @@ export function PlannerView({
                           if (it.producer_project_id) onJumpToProducer(it.producer_project_id)
                         }}
                         className={cn(
-                          'group/item rounded-[6px] border border-[var(--border)] bg-[var(--surface)] px-2 py-1.5 text-[11px] leading-snug transition-[border-color,opacity] hover:border-[var(--border-strong)] touch-none',
+                          'group/item rounded-[6px] border border-[var(--border)] bg-[var(--surface)] px-2 py-1.5 text-[12px] leading-snug transition-[border-color,opacity] hover:border-[var(--border-strong)] touch-none',
                           canDrag && 'cursor-grab active:cursor-grabbing',
                           isDone && 'opacity-65',
                           isDraggingThis && 'opacity-30'
@@ -614,7 +614,7 @@ export function PlannerView({
                             ) : (
                               <StatusDot tone={dotTone} />
                             )}
-                            <span className="font-mono-ui text-[10px] font-semibold text-[var(--ink)] truncate">
+                            <span className="font-mono-ui text-[12px] font-semibold text-[var(--ink)] truncate">
                               {realTicker(it.ticker) || 'No ticker'}
                             </span>
                           </div>
@@ -641,7 +641,7 @@ export function PlannerView({
                             )}
                           </div>
                         </div>
-                        <div className={cn('text-[10.5px] text-[var(--ink-secondary)] line-clamp-2', isDone && 'line-through')}>
+                        <div className={cn('text-[12px] text-[var(--ink-secondary)] line-clamp-2', isDone && 'line-through')}>
                           {it.title}
                         </div>
                       </div>
@@ -673,7 +673,7 @@ export function PlannerView({
                     aria-selected={active}
                     onClick={() => setSubTab(id)}
                     className={cn(
-                      'py-3 text-[12.5px] border-b-[1.5px] -mb-px cursor-pointer transition-colors whitespace-nowrap',
+                      'py-3 text-[13px] border-b-[1.5px] -mb-px cursor-pointer transition-colors whitespace-nowrap',
                       active
                         ? 'border-[var(--ink)] text-[var(--ink)] font-medium'
                         : 'border-transparent text-[var(--ink-secondary)] hover:text-[var(--ink)]'
@@ -697,7 +697,7 @@ export function PlannerView({
                     <Select
                       value={brief?.id || ''}
                       onChange={(e) => load(e.target.value, false)}
-                      className="h-7 font-mono-ui text-[11px] text-[var(--ink-secondary)]"
+                      className="h-7 font-mono-ui text-[12px] text-[var(--ink-secondary)]"
                     >
                       {briefs.map((br) => (
                         <option key={br.id} value={br.id}>
@@ -713,7 +713,7 @@ export function PlannerView({
                     </Button>
                   )}
                   {dash.csv_latest_date && (
-                    <span className="hidden md:inline font-mono-ui text-[11px] text-[var(--ink-muted)]">
+                    <span className="hidden md:inline font-mono-ui text-[12px] text-[var(--ink-muted)]">
                       Stats through {formatPrettyDate(dash.csv_latest_date)}
                     </span>
                   )}
@@ -727,8 +727,8 @@ export function PlannerView({
             <div>
               {ideas.length === 0 ? (
                 <div className="py-16 text-center px-6">
-                  <p className="text-[13.5px] font-medium text-[var(--ink)]">No daily market brief loaded yet</p>
-                  <p className="mt-1 text-[12.5px] text-[var(--ink-secondary)] max-w-md mx-auto">
+                  <p className="text-[14px] font-medium text-[var(--ink)]">No daily market brief loaded yet</p>
+                  <p className="mt-1 text-[13px] text-[var(--ink-secondary)] max-w-md mx-auto">
                     Run Today&apos;s Brief to scan the market against your 5-tier quota, or import your ChatGPT briefing PDF.
                   </p>
                   <div className="mt-4 flex items-center justify-center gap-2">
@@ -744,7 +744,7 @@ export function PlannerView({
               ) : (
                 <div className="overflow-x-auto">
                 <div className="divide-y divide-[var(--border)] min-w-[660px]">
-                  <div className="grid grid-cols-[74px_minmax(220px,1fr)_118px_76px_132px] gap-3 px-4 xl:px-6 py-2 text-[11px] font-medium uppercase tracking-[0.05em] text-[var(--ink-muted)] bg-[var(--surface-subtle)]">
+                  <div className="grid grid-cols-[74px_minmax(220px,1fr)_118px_76px_132px] gap-3 px-4 xl:px-6 py-2 text-[12px] font-medium  text-[var(--ink-muted)] bg-[var(--surface-subtle)]">
                     <div>Ticker</div>
                     <div>Video idea</div>
                     <div>Tier</div>
@@ -760,22 +760,22 @@ export function PlannerView({
                         onPointerDown={(e) => startPointerDrag(e, { type: 'idea', id: idea.id || String(idx), fromDay: null, item: idea })}
                         className="grid grid-cols-[74px_minmax(220px,1fr)_118px_76px_132px] items-center gap-3 px-4 xl:px-6 py-3 hover:bg-[var(--surface-hover)] transition-colors cursor-grab active:cursor-grabbing select-none"
                       >
-                        <div className="flex items-center gap-2 font-mono-ui text-[12px] font-semibold text-[var(--ink)]">
+                        <div className="flex items-center gap-2 font-mono-ui text-[13px] font-semibold text-[var(--ink)]">
                           <StatusDot tone={tone} />
                           {idea.ticker}
                         </div>
                         <div className="min-w-0">
-                          <div className="text-[13.5px] font-medium text-[var(--ink)] leading-snug">{idea.title}</div>
-                          <div className="mt-0.5 text-[12px] text-[var(--ink-secondary)] leading-relaxed">
-                            <span className="font-mono-ui text-[11px] text-[var(--ink-muted)] mr-2">Thumbnail: {idea.thumbnail_hook}</span>
+                          <div className="text-[14px] font-medium text-[var(--ink)] leading-snug">{idea.title}</div>
+                          <div className="mt-0.5 text-[13px] text-[var(--ink-secondary)] leading-relaxed">
+                            <span className="font-mono-ui text-[12px] text-[var(--ink-muted)] mr-2">Thumbnail: {idea.thumbnail_hook}</span>
                             {idea.why_now}
                           </div>
                           {idea.guardrail && (
-                            <div className="mt-1 text-[11.5px] text-[var(--warn)]">Watch out: {idea.guardrail}</div>
+                            <div className="mt-1 text-[13px] text-[var(--warn)]">Watch out: {idea.guardrail}</div>
                           )}
                         </div>
-                        <div className="font-mono-ui text-[11.5px] text-[var(--ink-secondary)] truncate">{idea.tier}</div>
-                        <div className="font-mono-ui text-[11.5px] text-[var(--ink-secondary)]">{briefAge > 0 ? String(idea.recommended_day || '').split(',')[0] : idea.recommended_day}</div>
+                        <div className="font-mono-ui text-[13px] text-[var(--ink-secondary)] truncate">{idea.tier}</div>
+                        <div className="font-mono-ui text-[13px] text-[var(--ink-secondary)]">{briefAge > 0 ? String(idea.recommended_day || '').split(',')[0] : idea.recommended_day}</div>
                         <div className="flex items-center justify-end gap-1.5">
                           <Button variant="ghost" size="xs" onClick={() => handlePinIdea(idea)} title="Pin to Calendar">
                             <Pin className="h-3 w-3" />
@@ -806,33 +806,33 @@ export function PlannerView({
                 <div className="grid grid-cols-1 lg:grid-cols-[1.55fr_1fr] gap-8">
                   <div className="space-y-6">
                     <div>
-                      <h2 className="text-[17px] font-semibold tracking-[-0.02em] text-[var(--ink)]">
+                      <h2 className="text-[18px] font-semibold tracking-[-0.02em] text-[var(--ink)]">
                         {briefObj.brief_title || 'Market Close | News Desk'}
                       </h2>
-                      <p className="font-mono-ui text-[11.5px] text-[var(--ink-muted)] mt-0.5">
+                      <p className="font-mono-ui text-[13px] text-[var(--ink-muted)] mt-0.5">
                         {briefObj.brief_subtitle || brief?.brief_date}
                       </p>
                     </div>
                     {(briefObj.sections || []).map((sec, si) => (
                       <div key={si} className="space-y-3">
-                        <div className="text-[11px] font-semibold uppercase tracking-[0.07em] text-[var(--ink-muted)] pb-1.5 border-b border-[var(--border)]">
+                        <div className="text-[12px] font-semibold  text-[var(--ink-muted)] pb-1.5 border-b border-[var(--border)]">
                           {sec.name}
                         </div>
                         <div className="divide-y divide-[var(--border)]">
                           {(sec.items || []).map((it, ii) => (
                             <div key={ii} className="py-3 first:pt-1">
                               <div className="flex items-baseline justify-between gap-3">
-                                <div className="text-[13.5px] font-medium text-[var(--ink)]">
+                                <div className="text-[14px] font-medium text-[var(--ink)]">
                                   <span className="font-mono-ui text-[var(--ink-muted)] mr-1.5">{it.num}</span>
                                   {it.headline}
                                 </div>
                                 {(it.tickers || []).length > 0 && (
-                                  <span className="font-mono-ui text-[11px] text-[var(--ink-muted)] shrink-0">
+                                  <span className="font-mono-ui text-[12px] text-[var(--ink-muted)] shrink-0">
                                     {it.tickers.join(' · ')}
                                   </span>
                                 )}
                               </div>
-                              <ul className="mt-1.5 space-y-1 pl-4 list-disc text-[12.5px] text-[var(--ink-secondary)] leading-relaxed">
+                              <ul className="mt-1.5 space-y-1 pl-4 list-disc text-[13px] text-[var(--ink-secondary)] leading-relaxed">
                                 {(it.bullets || []).map((bl, bi) => (
                                   <li key={bi}>{bl}</li>
                                 ))}
@@ -846,12 +846,12 @@ export function PlannerView({
 
                   <aside className="lg:border-l lg:border-[var(--border)] lg:pl-6 space-y-6">
                     <div>
-                      <div className="text-[11px] font-semibold uppercase tracking-[0.07em] text-[var(--ink-muted)] pb-2 border-b border-[var(--border)]">
+                      <div className="text-[12px] font-semibold  text-[var(--ink-muted)] pb-2 border-b border-[var(--border)]">
                         Catalyst Calendar
                       </div>
                       <div className="divide-y divide-[var(--border)]">
                         {(briefObj.catalysts || []).map((c, ci) => (
-                          <div key={ci} className="grid grid-cols-[68px_1fr] gap-3 py-2 text-[12px]">
+                          <div key={ci} className="grid grid-cols-[68px_1fr] gap-3 py-2 text-[13px]">
                             <span className="font-mono-ui font-semibold text-[var(--ink)]">{c.date}</span>
                             <span className="text-[var(--ink-secondary)]">{c.event}</span>
                           </div>
@@ -860,7 +860,7 @@ export function PlannerView({
                     </div>
 
                     <div>
-                      <div className="text-[11px] font-semibold uppercase tracking-[0.07em] text-[var(--ink-muted)] pb-2 border-b border-[var(--border)]">
+                      <div className="text-[12px] font-semibold  text-[var(--ink-muted)] pb-2 border-b border-[var(--border)]">
                         On-Air Livestream Checklist
                       </div>
                       <div className="mt-1 space-y-0.5">
@@ -870,7 +870,7 @@ export function PlannerView({
                             <label
                               key={idx}
                               className={cn(
-                                'flex items-start gap-2.5 rounded-[7px] px-2 py-1.5 text-[12.5px] cursor-pointer hover:bg-[var(--surface-hover)] transition-colors',
+                                'flex items-start gap-2.5 rounded-[7px] px-2 py-1.5 text-[13px] cursor-pointer hover:bg-[var(--surface-hover)] transition-colors',
                                 checked ? 'text-[var(--ink-muted)] line-through' : 'text-[var(--ink)]'
                               )}
                             >
@@ -898,11 +898,11 @@ export function PlannerView({
               {/* Stage-2 Graduation Hairline Strip */}
               <div className="px-6 py-4 border-b border-[var(--border)]">
                 <div className="flex items-center justify-between mb-3">
-                  <span className="text-[11px] font-semibold uppercase tracking-[0.07em] text-[var(--ink-muted)]">
+                  <span className="text-[12px] font-semibold  text-[var(--ink-muted)]">
                     Stage-2 Validation Graduation Watch
                   </span>
-                  <span className="font-mono-ui text-[11px] text-[var(--ink-muted)]">
-                    Goal: 4 tests · Med ≥15k · CTR ≥6.0% · Subs/1k ≥2.0
+                  <span className="font-mono-ui text-[12px] text-[var(--ink-muted)]">
+                    Goal: 4 tests · Med ≥15k · click rate ≥6.0% · Subs/1k ≥2.0
                   </span>
                 </div>
                 <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
@@ -913,7 +913,7 @@ export function PlannerView({
                     >
                       <div className="flex items-center justify-between">
                         <span className="font-mono-ui text-[13px] font-semibold text-[var(--ink)]">{v.ticker}</span>
-                        <span className="font-mono-ui text-[11.5px] text-[var(--ink-secondary)]">{v.tests_done}/4</span>
+                        <span className="font-mono-ui text-[13px] text-[var(--ink-secondary)]">{v.tests_done}/4</span>
                       </div>
                       <div className="h-[4px] rounded-full bg-[var(--border)] overflow-hidden">
                         <div
@@ -921,12 +921,12 @@ export function PlannerView({
                           style={{ width: `${v.progress_pct || 0}%` }}
                         />
                       </div>
-                      <div className="flex items-center justify-between text-[11px] font-mono-ui text-[var(--ink-secondary)]">
+                      <div className="flex items-center justify-between text-[12px] font-mono-ui text-[var(--ink-secondary)]">
                         <span className={v.meets_views ? 'text-[var(--ok)]' : ''}>{(v.median_views / 1000).toFixed(1)}k</span>
                         <span className={v.meets_ctr ? 'text-[var(--ok)]' : ''}>{v.avg_ctr ? `${v.avg_ctr.toFixed(1)}%` : '—'}</span>
                         <span className={v.meets_subs ? 'text-[var(--ok)]' : ''}>{v.subs_1k}s</span>
                       </div>
-                      <div className="text-[11px] text-[var(--ink-muted)]">
+                      <div className="text-[12px] text-[var(--ink-muted)]">
                         {v.graduation_ready
                           ? 'Ready for Tier 1'
                           : v.ready
@@ -942,17 +942,17 @@ export function PlannerView({
               <div className="overflow-x-auto">
                 <table className="w-full text-left border-collapse">
                   <thead>
-                    <tr className="border-b border-[var(--border)] bg-[var(--surface-subtle)] text-[11px] uppercase tracking-[0.05em] text-[var(--ink-muted)]">
+                    <tr className="border-b border-[var(--border)] bg-[var(--surface-subtle)] text-[12px]  text-[var(--ink-muted)]">
                       <th className="py-2.5 pl-6 pr-3 font-medium">Date</th>
                       <th className="py-2.5 px-3 font-medium">Ticker</th>
                       <th className="py-2.5 px-3 font-medium">Title</th>
                       <th className="py-2.5 px-3 font-medium text-right">Views</th>
-                      <th className="py-2.5 px-3 font-medium text-right">CTR</th>
+                      <th className="py-2.5 px-3 font-medium text-right">Click rate</th>
                       <th className="py-2.5 px-3 font-medium text-right">Subs/1k</th>
                       <th className="py-2.5 pl-3 pr-6 font-medium text-right">Verdict</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-[var(--border)] text-[12.5px]">
+                  <tbody className="divide-y divide-[var(--border)] text-[13px]">
                     {(pm.recent_videos || []).map((v) => {
                       const tone =
                         v.verdict === 'STRONG PASS'
@@ -964,8 +964,8 @@ export function PlannerView({
                           : 'danger'
                       return (
                         <tr key={v.id} className="hover:bg-[var(--surface-hover)] transition-colors">
-                          <td className="py-2.5 pl-6 pr-3 font-mono-ui text-[11.5px] text-[var(--ink-muted)] whitespace-nowrap">{v.date_iso}</td>
-                          <td className="py-2.5 px-3 font-mono-ui text-[12px] font-semibold text-[var(--ink)]">{v.ticker}</td>
+                          <td className="py-2.5 pl-6 pr-3 font-mono-ui text-[13px] text-[var(--ink-muted)] whitespace-nowrap">{v.date_iso}</td>
+                          <td className="py-2.5 px-3 font-mono-ui text-[13px] font-semibold text-[var(--ink)]">{v.ticker}</td>
                           <td className="py-2.5 px-3 text-[var(--ink)] max-w-[380px] truncate" title={v.title}>{v.title}</td>
                           <td className="py-2.5 px-3 font-mono-ui text-right text-[var(--ink)]">{fmtNum(v.views)}</td>
                           <td className="py-2.5 px-3 font-mono-ui text-right text-[var(--ink-secondary)]">
@@ -973,7 +973,7 @@ export function PlannerView({
                           </td>
                           <td className="py-2.5 px-3 font-mono-ui text-right text-[var(--ink-secondary)]">{v.subs_1k.toFixed(2)}</td>
                           <td className="py-2.5 pl-3 pr-6 text-right">
-                            <span className="inline-flex items-center gap-1.5 font-mono-ui text-[11px] text-[var(--ink-secondary)]">
+                            <span className="inline-flex items-center gap-1.5 font-mono-ui text-[12px] text-[var(--ink-secondary)]">
                               <StatusDot tone={tone} />
                               {v.verdict}
                             </span>
@@ -998,7 +998,7 @@ export function PlannerView({
       >
         <div className="space-y-3">
           <div className="flex items-center justify-between">
-            <span className="text-[12px] text-[var(--ink-secondary)]">Or drag &amp; drop a PDF straight onto the Planner window.</span>
+            <span className="text-[13px] text-[var(--ink-secondary)]">Or drag &amp; drop a PDF straight onto the Planner window.</span>
             <Button variant="secondary" size="xs" onClick={handlePickBriefPdf}>
               <FileText className="h-3.5 w-3.5" />
               Browse PDF / TXT…
@@ -1031,7 +1031,7 @@ export function PlannerView({
       >
         <div className="space-y-3.5">
           <div>
-            <label className="block text-[11.5px] font-medium text-[var(--ink-secondary)] mb-1.5">Tier Slot</label>
+            <label className="block text-[13px] font-medium text-[var(--ink-secondary)] mb-1.5">Tier Slot</label>
             <SegmentedControl
               value={slotTier}
               onChange={setSlotTier}
@@ -1045,7 +1045,7 @@ export function PlannerView({
           </div>
           <div className="grid grid-cols-[130px_1fr] gap-2.5">
             <div>
-              <label className="block text-[11.5px] font-medium text-[var(--ink-secondary)] mb-1">Ticker</label>
+              <label className="block text-[13px] font-medium text-[var(--ink-secondary)] mb-1">Ticker</label>
               <Input
                 value={slotTicker}
                 onChange={(e) => setSlotTicker(e.target.value.toUpperCase())}
@@ -1055,7 +1055,7 @@ export function PlannerView({
               />
             </div>
             <div>
-              <label className="block text-[11.5px] font-medium text-[var(--ink-secondary)] mb-1">Working Title / Topic</label>
+              <label className="block text-[13px] font-medium text-[var(--ink-secondary)] mb-1">Working Title / Topic</label>
               <Input
                 value={slotTitle}
                 onChange={(e) => setSlotTitle(e.target.value)}
@@ -1065,7 +1065,7 @@ export function PlannerView({
             </div>
           </div>
           <div>
-            <label className="block text-[11.5px] font-medium text-[var(--ink-secondary)] mb-1">Notes / Seed Pitch (optional)</label>
+            <label className="block text-[13px] font-medium text-[var(--ink-secondary)] mb-1">Notes / Seed Pitch (optional)</label>
             <Textarea
               rows={2}
               value={slotNotes}
@@ -1086,17 +1086,17 @@ export function PlannerView({
       {/* Silky floating pointer-drag ghost card (zero WKWebView Cocoa drag involvement!) */}
       {dragState && (
         <div
-          className="fixed z-50 pointer-events-none rounded-[8px] border border-[var(--ink)] bg-[var(--surface)] px-3 py-2 text-[11.5px] max-w-[210px]"
+          className="fixed z-50 pointer-events-none rounded-[8px] border border-[var(--ink)] bg-[var(--surface)] px-3 py-2 text-[13px] max-w-[210px]"
           style={{
             left: dragState.x + 12,
             top: dragState.y + 12,
             boxShadow: 'var(--shadow-popover)',
           }}
         >
-          <div className="font-mono-ui text-[10px] font-semibold text-[var(--ink)]">
+          <div className="font-mono-ui text-[12px] font-semibold text-[var(--ink)]">
             {realTicker(dragState.payload.item?.ticker) || 'No ticker'}
           </div>
-          <div className="text-[11px] text-[var(--ink-secondary)] truncate">
+          <div className="text-[12px] text-[var(--ink-secondary)] truncate">
             {dragState.payload.item?.title || ''}
           </div>
         </div>
@@ -1108,13 +1108,13 @@ export function PlannerView({
 function MetricCell({ label, dotTone, value, sub, last }) {
   return (
     <div className={cn('px-6 py-3.5', !last && 'border-r border-[var(--border)]')}>
-      <div className="flex items-center justify-between text-[11.5px] text-[var(--ink-secondary)] mb-1">
+      <div className="flex items-center justify-between text-[13px] text-[var(--ink-secondary)] mb-1">
         <span>{label}</span>
         <StatusDot tone={dotTone} />
       </div>
       <div className="flex items-baseline gap-2.5 flex-wrap">
-        <span className="text-[19px] font-semibold tracking-[-0.025em] text-[var(--ink)] tabular-nums">{value}</span>
-        <span className="text-[11.5px] text-[var(--ink-muted)] truncate">{sub}</span>
+        <span className="text-[20px] font-semibold tracking-[-0.025em] text-[var(--ink)] tabular-nums">{value}</span>
+        <span className="text-[13px] text-[var(--ink-muted)] truncate">{sub}</span>
       </div>
     </div>
   )

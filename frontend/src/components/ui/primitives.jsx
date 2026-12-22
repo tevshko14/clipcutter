@@ -25,9 +25,9 @@ export function Button({
       'bg-transparent text-[var(--brand)] hover:bg-[var(--brand-soft)] border border-transparent font-medium',
   }
   const sizes = {
-    xs: 'h-7 px-2.5 text-[11.5px] rounded-[6px] gap-1.5',
-    sm: 'h-8 px-3 text-[12px] rounded-[7px] gap-1.5',
-    md: 'h-9 px-3.5 text-[12.5px] rounded-[8px] gap-2',
+    xs: 'h-7 px-2.5 text-[13px] rounded-[6px] gap-1.5',
+    sm: 'h-8 px-3 text-[13px] rounded-[7px] gap-1.5',
+    md: 'h-9 px-3.5 text-[13px] rounded-[8px] gap-2',
     icon: 'h-8 w-8 p-0 rounded-[7px] justify-center',
     'icon-xs': 'h-6 w-6 p-0 rounded-[5px] justify-center',
   }
@@ -78,7 +78,7 @@ export function Tag({ children, tone = 'neutral', className }) {
   return (
     <span
       className={cn(
-        'inline-flex items-center gap-1.5 rounded-[5px] border px-1.5 py-0.5 text-[11px] font-medium whitespace-nowrap tabular-nums',
+        'inline-flex items-center gap-1.5 rounded-[5px] border px-1.5 py-0.5 text-[12px] font-medium whitespace-nowrap tabular-nums',
         styles[tone],
         className
       )}
@@ -107,7 +107,7 @@ export function SegmentedControl({ options, value, onChange, className }) {
             aria-selected={active}
             onClick={() => onChange(opt.value)}
             className={cn(
-              'px-2.5 py-1 text-[12px] rounded-[6px] whitespace-nowrap cursor-pointer transition-[background-color,color,box-shadow] duration-150',
+              'px-2.5 py-1 text-[13px] rounded-[7px] whitespace-nowrap cursor-pointer transition-[background-color,color,box-shadow] duration-150',
               active
                 ? 'bg-[var(--surface)] text-[var(--ink)] font-medium shadow-xs'
                 : 'text-[var(--ink-secondary)] hover:text-[var(--ink)]'
@@ -123,7 +123,7 @@ export function SegmentedControl({ options, value, onChange, className }) {
 
 export function ToggleSwitch({ checked, onCheckedChange, label, id, ariaLabel }) {
   return (
-    <label htmlFor={id} className="inline-flex items-center gap-2 cursor-pointer select-none text-[12.5px] text-[var(--ink-secondary)] hover:text-[var(--ink)]">
+    <label htmlFor={id} className="inline-flex items-center gap-2 cursor-pointer select-none text-[13px] text-[var(--ink-secondary)] hover:text-[var(--ink)]">
       <SwitchPrimitive.Root
         aria-label={ariaLabel}
         id={id}
@@ -246,7 +246,7 @@ export function Select({ className, children, value, defaultValue, onChange, dis
         aria-expanded={open}
         onClick={toggleMenu}
         className={cn(
-          'relative inline-flex items-center justify-between gap-2 h-8 rounded-[7px] border border-[var(--border-strong)] bg-[var(--surface)] pl-3 pr-2.5 text-[12px] text-[var(--ink)]',
+          'relative inline-flex items-center justify-between gap-2 h-8 rounded-[7px] border border-[var(--border-strong)] bg-[var(--surface)] pl-3 pr-2.5 text-[13px] text-[var(--ink)]',
           'hover:bg-[var(--surface-hover)] transition-colors duration-150 focus-visible:border-[var(--ink-secondary)] select-none cursor-pointer',
           disabled && 'opacity-50 pointer-events-none',
           className
@@ -272,7 +272,7 @@ export function Select({ className, children, value, defaultValue, onChange, dis
               transform: pos.openUp ? 'translateY(-100%)' : undefined,
               boxShadow: 'var(--shadow-popover)',
             }}
-            className="z-[9999] overflow-y-auto rounded-[10px] border border-[var(--border-strong)] bg-[var(--surface)] p-1 text-[12px] font-sans text-[var(--ink)] anim-fade"
+            className="z-[9999] overflow-y-auto rounded-[10px] border border-[var(--border-strong)] bg-[var(--surface)] p-1 text-[13px] font-sans text-[var(--ink)] anim-fade"
           >
             {flatOptions.map((opt) => {
               const selected = opt.val === curVal
@@ -291,7 +291,7 @@ export function Select({ className, children, value, defaultValue, onChange, dis
                     }
                   }}
                   className={cn(
-                    'flex w-full items-center justify-between gap-2 rounded-[6px] px-2.5 py-1.5 text-left text-[12px] leading-snug cursor-pointer transition-colors',
+                    'flex w-full items-center justify-between gap-2 rounded-[7px] px-2.5 py-1.5 text-left text-[13px] leading-snug cursor-pointer transition-colors',
                     selected
                       ? 'bg-[var(--surface-active)] text-[var(--ink)] font-medium'
                       : 'text-[var(--ink-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--ink)]',
@@ -324,11 +324,11 @@ export function Modal({ open, onOpenChange, title, description, maxWidth = 'max-
         >
           <div className="flex items-start justify-between gap-4 pb-3.5 border-b border-[var(--border)]">
             <div className="min-w-0">
-              <Dialog.Title className="text-[15px] font-semibold tracking-[-0.015em] text-[var(--ink)]">
+              <Dialog.Title className="text-[16px] font-semibold tracking-[-0.015em] text-[var(--ink)]">
                 {title}
               </Dialog.Title>
               {description && (
-                <Dialog.Description className="mt-0.5 text-[12px] text-[var(--ink-secondary)]">
+                <Dialog.Description className="mt-0.5 text-[13px] text-[var(--ink-secondary)]">
                   {description}
                 </Dialog.Description>
               )}

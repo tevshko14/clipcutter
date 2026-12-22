@@ -3697,7 +3697,8 @@ def export_test_and_compare(gen_ids: List[str], project_id: str = "", reveal: bo
     """Export up to 3 starred thumbnails as YouTube-ready (<2MB 1280x720 JPG) Test & Compare pack."""
     if not gen_ids:
         return {"error": "Select 1 to 3 thumbnails to export"}
-    dest_dir = Path.home() / "Desktop" / "ClipCutter_Thumbnails"
+    own_dir = Path.home() / "ClipCutter_Thumbnails"  # macOS can block the Desktop
+    dest_dir = own_dir
     ticker = "THUMB"
     if project_id:
         with with_db() as conn:
@@ -3706,7 +3707,13 @@ def export_test_and_compare(gen_ids: List[str], project_id: str = "", reveal: bo
             ticker = re.sub(r"[^A-Za-z0-9_-]+", "", (proj.get("ticker") or "THUMB").upper()) or "THUMB"
             if proj.get("folder_path") and Path(proj["folder_path"]).is_dir():
                 dest_dir = Path(proj["folder_path"]) / "05_Packaging" / "Thumbnails" / "Test_And_Compare"
-    dest_dir.mkdir(parents=True, exist_ok=True)
+    try:
+        dest_dir.mkdir(parents=True, exist_ok=True)
+        if not os.access(dest_dir, os.W_OK):
+            raise PermissionError(dest_dir)
+    except OSError:
+        dest_dir = own_dir
+        dest_dir.mkdir(parents=True, exist_ok=True)
 
     exported: List[str] = []
     labels = ["A", "B", "C"]

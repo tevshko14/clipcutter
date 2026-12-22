@@ -10,6 +10,17 @@ Write each line for Tevis: what he will notice, in plain words, no file or code 
 KINDS = ("new", "better", "fixed")
 
 RELEASES = [
+    {"version": "6.9.0", "date": "2026-12-22", "title": "One look, easier to read", "changes": [
+        ("better", "Small text is bigger on every screen, and the code-style lettering is gone."),
+        ("better", "Buttons, switches and labels look the same everywhere. Color now mostly means something: green is done, yellow needs a look, red deletes."),
+        ("new", "Settings has six sections with a menu on the left: Video targets, Livestream clips, Rough cut, Graphics, Titles, and Storage and backups. One Save button keeps every section."),
+        ("better", "Livestreams, History and Rough cuts now match the rest of the app. Options you rarely change are tucked under a line you can open."),
+        ("better", "History shows how many clips you posted each day, or how many shows you did."),
+        ("better", "Plainer names in Settings and rough cuts, for example Pauses instead of Dead Space and Repeated takes instead of Multi-Takes."),
+        ("better", "Plainer wording in Shorts, Graphics, Title Lab, Thumbnail Lab and X threads too. Nothing was removed."),
+        ("fixed", "A video's Share step now shows the X thread you already wrote. It used to say Not written yet. Writing it again asks first, there and on the X threads page, so a draft isn't replaced by accident."),
+        ("fixed", "Exported thumbnails without a video folder now save to ClipCutter_Thumbnails in your home folder, because macOS can block the Desktop."),
+    ]},
     {"version": "6.8.0", "date": "2026-12-22", "title": "Watch a Short, then approve, fix or skip", "changes": [
         ("new", "Shorts opens on a bigger video with three choices: Approve, Fix or Skip. Your answer brings up the next one, and the A, F and S keys work too."),
         ("new", "Approved Shorts wait in To post, with the titles and captions to copy and a box to tick for each app."),

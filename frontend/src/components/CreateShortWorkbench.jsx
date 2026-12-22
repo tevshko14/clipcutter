@@ -79,37 +79,37 @@ export const CAPTION_STYLE_PRESETS = [
 const LAYOUT_OPTIONS = [
   {
     id: 'floating_card',
-    shortName: 'Floating Card',
-    name: '9:16 Reframe + Motion Cards',
-    desc: 'Full 9:16 vertical crop of your clip with floating motion graphics on top',
+    shortName: 'With a card',
+    name: 'With a card',
+    desc: 'Your clip fills the screen, with graphics on top',
     defaultCaptionYPct: 72,
   },
   {
     id: 'presenter_cutout',
-    shortName: 'Virtual Green',
-    name: 'Virtual Green Screen + Slides',
-    desc: 'RVM presenter cutout over full 9:16 animated slides & charts',
+    shortName: 'In front',
+    name: 'In front of graphics',
+    desc: 'You, cut out, in front of slides and charts',
     defaultCaptionYPct: 58,
   },
   {
     id: 'split_media_top',
-    shortName: 'Split Top',
-    name: 'Split Screen (Media Top)',
-    desc: 'Motion graphics on top half, presenter camera on bottom half',
+    shortName: 'Split',
+    name: 'Split',
+    desc: 'Graphics on top, you below',
     defaultCaptionYPct: 53,
   },
   {
     id: 'full_bleed_cutaway',
-    shortName: 'Cutaway',
-    name: 'Full-Bleed Cutaways',
-    desc: 'Full 9:16 camera with full-screen motion graphic cutaways',
+    shortName: 'Cutaways',
+    name: 'Cutaways',
+    desc: 'You fill the screen, and it cuts to full-screen graphics',
     defaultCaptionYPct: 72,
   },
   {
     id: 'dual_host_stack',
-    shortName: 'Dual Host',
-    name: 'Dual-Host Stack',
-    desc: 'Top host + bottom host stack for 2-person livestreams',
+    shortName: 'Two people',
+    name: 'Two people',
+    desc: 'One person above the other',
     defaultCaptionYPct: 47,
   },
 ]
@@ -282,7 +282,7 @@ export default function CreateShortWorkbench({
     const guessed = guessTitleAndTicker(res.filename)
     setTitle(guessed.title)
     setTicker(guessed.ticker)
-    // Default to As-Is for pre-cut clips (<= 4 min), AI Auto-Cut for longer recordings
+    // Default to As-Is for pre-cut clips (<= 4 min), Let AI cut it for longer recordings
     setCutMode(dur > 240 ? 'ai' : 'as_is')
     // Floating Card keeps full-screen 9:16 framing for horizontal DaVinci exports
     setLayout(res.is_horizontal ? 'floating_card' : 'floating_card')
@@ -298,7 +298,7 @@ export default function CreateShortWorkbench({
         return
       }
       applyProbeResult(res)
-      toast.success(`Loaded ${res.filename} (${res.is_horizontal ? '16:9 → 9:16 preview ready' : '9:16 vertical'})`)
+      toast.success(`Loaded ${res.filename}`)
     } catch (err) {
       toast.error(err?.message || 'Could not load video')
     } finally {
@@ -530,8 +530,8 @@ export default function CreateShortWorkbench({
     setCreating(true)
     setCreateStatus(
       cutMode === 'ai' && media.duration > 240
-        ? 'Scanning full video on M4 GPU & mining Shorts…'
-        : 'Aligning 20ms WhisperX captions & adding motion graphics…'
+        ? 'Looking through the video for Shorts…'
+        : 'Adding captions and graphics…'
     )
 
     try {
@@ -620,7 +620,7 @@ export default function CreateShortWorkbench({
       if (result?.error) throw new Error(result.error)
 
       const newJobId = result?.job?.id
-      toast.success(result?.message || 'Short created — rendering 9:16 with motion graphics!')
+      toast.success(result?.message || 'Short created. Making the video now.')
       if (onCreated) await onCreated(newJobId)
     } catch (err) {
       toast.error(err?.message || 'Could not create Short')
@@ -674,15 +674,15 @@ export default function CreateShortWorkbench({
               }}
               className={cn(
                 'surface-card rounded-[14px] border-2 border-dashed p-10 text-center transition-colors',
-                dragOver ? 'border-amber-400 bg-amber-500/8' : 'border-[var(--border-strong)]'
+                dragOver ? 'border-[var(--ink-secondary)] bg-[var(--surface-active)]' : 'border-[var(--border-strong)]'
               )}
             >
-              <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-full bg-amber-500/12 text-amber-300">
+              <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-full bg-[var(--surface-active)] text-[var(--ink-secondary)]">
                 {probing ? <Loader2 className="h-6 w-6 animate-spin" /> : <Upload className="h-6 w-6" />}
               </div>
-              <h2 className="text-[16px] font-semibold">Upload a Horizontal or Vertical Video</h2>
-              <p className="mt-1 text-[12.5px] text-[var(--ink-secondary)] max-w-md mx-auto">
-                Drop a pre-cut DaVinci Resolve export (16:9 horizontal or 9:16 vertical) or a longer clip — preview in 9:16, pick your caption style, cut or keep as-is, and render with motion graphics.
+              <h2 className="text-[16px] font-semibold">Choose a video</h2>
+              <p className="mt-1 text-[13px] text-[var(--ink-secondary)] max-w-md mx-auto">
+                Wide or tall, already cut or not. You can trim it, pick captions and add graphics.
               </p>
               <div className="mt-5 flex items-center justify-center gap-2.5">
                 <button
@@ -692,25 +692,25 @@ export default function CreateShortWorkbench({
                   className="flex h-9 items-center gap-2 rounded-[9px] bg-[var(--ink)] px-4 text-[13px] font-semibold text-[var(--surface)] hover:opacity-90 cursor-pointer disabled:opacity-50"
                 >
                   <FolderOpen className="h-4 w-4" />
-                  <span>{probing ? 'Loading video…' : 'Choose Video File'}</span>
+                  <span>{probing ? 'Loading video…' : 'Choose video'}</span>
                 </button>
               </div>
-              <div className="mt-2.5 text-[11px] text-[var(--ink-muted)]">
-                Supports .mp4 · .mov · .mkv · 100% local on M4 Max
+              <div className="mt-2.5 text-[12px] text-[var(--ink-muted)]">
+                .mp4, .mov or .mkv. It stays on your Mac.
               </div>
             </div>
           ) : (
             <div className="surface-card rounded-[14px] p-4 space-y-3">
               <div className="flex items-center justify-between gap-3">
                 <div className="flex items-center gap-2.5 min-w-0">
-                  <span className="rounded-[6px] bg-[var(--surface-active)] px-2 py-0.5 font-mono-ui text-[11px] font-semibold text-[var(--ink)]">
+                  <span className="rounded-[6px] bg-[var(--surface-active)] px-2 py-0.5 font-mono-ui text-[12px] font-semibold text-[var(--ink)]">
                     {media.height >= 2000 ? '4K' : `${media.height}p`}
                   </span>
-                  <span className="truncate text-[13.5px] font-medium">{media.filename}</span>
-                  <span className="shrink-0 rounded-full border border-sky-500/35 bg-sky-500/10 px-2 py-0.5 font-mono-ui text-[10.5px] text-sky-300">
-                    {media.is_horizontal ? '16:9 → 9:16' : '9:16'}
+                  <span className="truncate text-[14px] font-medium">{media.filename}</span>
+                  <span className="shrink-0 rounded-full border border-[var(--border)] bg-[var(--surface-subtle)] px-2 py-0.5 text-[12px] text-[var(--ink-secondary)]">
+                    {media.is_horizontal ? 'Wide' : 'Tall'}
                   </span>
-                  <span className="shrink-0 font-mono-ui text-[11px] text-[var(--ink-muted)]">
+                  <span className="shrink-0 font-mono-ui text-[12px] text-[var(--ink-muted)]">
                     {fmtHMS(dur)} · {media.size_mb} MB
                   </span>
                 </div>
@@ -718,7 +718,7 @@ export default function CreateShortWorkbench({
                   type="button"
                   onClick={() => { setMedia(null); setCutRanges([]); setPendingCutStart(null) }}
                   title="Replace video"
-                  className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[8px] border border-[var(--border-strong)] bg-[var(--surface-subtle)] text-[var(--ink-secondary)] hover:text-rose-400 cursor-pointer"
+                  className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[7px] border border-[var(--border-strong)] bg-[var(--surface-subtle)] text-[var(--ink-secondary)] hover:text-[var(--brand)] cursor-pointer"
                 >
                   <Trash2 className="h-3.5 w-3.5" />
                 </button>
@@ -726,27 +726,27 @@ export default function CreateShortWorkbench({
 
               {/* 2. CUT MODE SELECTOR */}
               <div className="pt-1">
-                <div className="text-[11px] font-semibold uppercase tracking-wider text-[var(--ink-muted)] mb-2">
-                  1. Cutting Mode
+                <div className="text-[12px] font-semibold text-[var(--ink-muted)] mb-2">
+                  Cutting
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                   {[
                     {
                       id: 'as_is',
-                      label: 'As-Is (No Cuts)',
-                      desc: 'Keep your exact DaVinci cut untouched',
+                      label: 'Keep as is',
+                      desc: 'Your edit stays the same',
                       icon: Check,
                     },
                     {
                       id: 'manual',
-                      label: 'Manual Cut / Trim',
-                      desc: 'Scrub timeline, trim ends & cut middle parts',
+                      label: 'Cut it myself',
+                      desc: 'Trim the ends or cut out parts',
                       icon: Scissors,
                     },
                     {
                       id: 'ai',
-                      label: 'AI Auto-Cut',
-                      desc: dur > 240 ? 'Mine best 50s–2m45s Shorts from full video' : 'AI tightens dead air & filler pauses',
+                      label: 'Let AI cut it',
+                      desc: dur > 240 ? 'Finds the best Shorts in the video' : 'Removes pauses and filler words',
                       icon: Sparkles,
                     },
                   ].map((m) => {
@@ -760,15 +760,15 @@ export default function CreateShortWorkbench({
                         className={cn(
                           'flex flex-col items-start rounded-[10px] border p-3 text-left transition-colors cursor-pointer',
                           active
-                            ? 'border-amber-400/70 bg-amber-500/10'
+                            ? 'border-[var(--ink-secondary)] bg-[var(--surface-active)]'
                             : 'border-[var(--border-strong)] bg-[var(--surface-subtle)] hover:bg-[var(--surface-hover)]'
                         )}
                       >
-                        <div className="flex items-center gap-1.5 text-[12.5px] font-semibold">
-                          <Icon className={cn('h-3.5 w-3.5', active ? 'text-amber-300' : 'text-[var(--ink-muted)]')} />
+                        <div className="flex items-center gap-1.5 text-[13px] font-semibold">
+                          <Icon className={cn('h-3.5 w-3.5', active ? 'text-[var(--ink)]' : 'text-[var(--ink-muted)]')} />
                           <span>{m.label}</span>
                         </div>
-                        <div className="mt-1 text-[11px] text-[var(--ink-secondary)] leading-snug">{m.desc}</div>
+                        <div className="mt-1 text-[12px] text-[var(--ink-secondary)] leading-snug">{m.desc}</div>
                       </button>
                     )
                   })}
@@ -778,9 +778,9 @@ export default function CreateShortWorkbench({
               {/* FILMSTRIP SCRUBBER & MANUAL CUT TIMELINE */}
               {cutMode === 'manual' && dur > 0 && (
                 <div className="rounded-[10px] border border-[var(--border-strong)] bg-[var(--surface-subtle)] p-3.5 space-y-3">
-                  <div className="flex items-center justify-between text-[11.5px]">
+                  <div className="flex items-center justify-between text-[13px]">
                     <span className="font-medium text-[var(--ink)]">Adjust range &amp; cut sections</span>
-                    <span className="font-mono-ui text-amber-300">
+                    <span className="text-[var(--ink-secondary)]">
                       Kept: {fmtClock(keptDuration)} / {fmtClock(dur)} ({keptSegments.length} part{keptSegments.length === 1 ? '' : 's'})
                     </span>
                   </div>
@@ -840,14 +840,14 @@ export default function CreateShortWorkbench({
                   </div>
 
                   {/* Trim Start / Playhead / Trim End Controls */}
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-[11.5px]">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-[13px]">
                     <div className="space-y-1">
                       <div className="flex items-center justify-between">
                         <span className="text-[var(--ink-secondary)]">Start: <strong className="font-mono-ui text-[var(--ink)]">{fmtClock(rangeStart)}</strong></span>
                         <button
                           type="button"
                           onClick={() => setRangeStart(Math.min(currentTime, Math.max(0, rangeEnd - 0.5)))}
-                          className="text-[11px] text-sky-300 hover:underline cursor-pointer"
+                          className="text-[12px] text-[var(--ink-secondary)] hover:underline cursor-pointer"
                         >
                           Set to playhead
                         </button>
@@ -863,7 +863,7 @@ export default function CreateShortWorkbench({
                           setRangeStart(v)
                           seekTo(v)
                         }}
-                        className="w-full accent-amber-400"
+                        className="w-full accent-[var(--ink-secondary)]"
                       />
                     </div>
                     <div className="space-y-1">
@@ -872,7 +872,7 @@ export default function CreateShortWorkbench({
                         <button
                           type="button"
                           onClick={() => setRangeEnd(Math.max(currentTime, Math.min(dur, rangeStart + 0.5)))}
-                          className="text-[11px] text-sky-300 hover:underline cursor-pointer"
+                          className="text-[12px] text-[var(--ink-secondary)] hover:underline cursor-pointer"
                         >
                           Set to playhead
                         </button>
@@ -888,7 +888,7 @@ export default function CreateShortWorkbench({
                           setRangeEnd(v)
                           seekTo(v)
                         }}
-                        className="w-full accent-amber-400"
+                        className="w-full accent-[var(--ink-secondary)]"
                       />
                     </div>
                   </div>
@@ -899,9 +899,9 @@ export default function CreateShortWorkbench({
                       type="button"
                       onClick={markCutAction}
                       className={cn(
-                        'flex h-7 items-center gap-1.5 rounded-[7px] border px-2.5 text-[11.5px] font-medium cursor-pointer',
+                        'flex h-7 items-center gap-1.5 rounded-[7px] border px-2.5 text-[13px] font-medium cursor-pointer',
                         pendingCutStart !== null
-                          ? 'border-rose-400 bg-rose-500/20 text-rose-200'
+                          ? 'border-[var(--ink-secondary)] bg-[var(--surface-active)] text-[var(--ink)]'
                           : 'border-[var(--border-strong)] bg-[var(--surface)] text-[var(--ink)] hover:bg-[var(--surface-hover)]'
                       )}
                     >
@@ -916,7 +916,7 @@ export default function CreateShortWorkbench({
                       <button
                         type="button"
                         onClick={() => setPendingCutStart(null)}
-                        className="h-7 rounded-[7px] border border-[var(--border-strong)] px-2 text-[11px] text-[var(--ink-secondary)] hover:text-[var(--ink)] cursor-pointer"
+                        className="h-7 rounded-[7px] border border-[var(--border-strong)] px-2 text-[12px] text-[var(--ink-secondary)] hover:text-[var(--ink)] cursor-pointer"
                       >
                         Cancel
                       </button>
@@ -925,7 +925,7 @@ export default function CreateShortWorkbench({
                       <button
                         type="button"
                         onClick={() => { setRangeStart(0); setRangeEnd(dur); setCutRanges([]); setPendingCutStart(null) }}
-                        className="ml-auto flex h-7 items-center gap-1 rounded-[7px] border border-[var(--border-strong)] px-2 text-[11px] text-[var(--ink-secondary)] hover:text-[var(--ink)] cursor-pointer"
+                        className="ml-auto flex h-7 items-center gap-1 rounded-[7px] border border-[var(--border-strong)] px-2 text-[12px] text-[var(--ink-secondary)] hover:text-[var(--ink)] cursor-pointer"
                       >
                         <RotateCcw className="h-3 w-3" />
                         <span>Reset cuts</span>
@@ -938,7 +938,7 @@ export default function CreateShortWorkbench({
                       {cutRanges.map((c) => (
                         <span
                           key={c.id}
-                          className="inline-flex items-center gap-1.5 rounded-full border border-rose-500/40 bg-rose-500/12 px-2.5 py-0.5 font-mono-ui text-[11px] text-rose-200"
+                          className="inline-flex items-center gap-1.5 rounded-full border border-rose-500/40 bg-rose-500/12 px-2.5 py-0.5 font-mono-ui text-[12px] text-rose-200"
                         >
                           <span>Cut {fmtClock(c.start)}–{fmtClock(c.end)}</span>
                           <button
@@ -961,16 +961,16 @@ export default function CreateShortWorkbench({
           <div className="surface-card rounded-[14px] p-4 space-y-3.5">
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2">
-                <Subtitles className="h-4 w-4 text-amber-300" />
-                <span className="text-[13.5px] font-semibold">Captions</span>
-                <span className="text-[11px] text-[var(--ink-muted)]">WhisperX 20ms word sync</span>
+                <Subtitles className="h-4 w-4 text-[var(--ink-muted)]" />
+                <span className="text-[14px] font-semibold">Captions</span>
+
               </div>
               <button
                 type="button"
                 onClick={() => setCaptionsEnabled((v) => !v)}
                 className={cn(
                   'relative h-6 w-11 rounded-full transition-colors cursor-pointer',
-                  captionsEnabled ? 'bg-emerald-500' : 'bg-[var(--border-strong)]'
+                  captionsEnabled ? 'bg-[var(--cta-bg)] text-[var(--cta-ink)]' : 'bg-[var(--border-strong)]'
                 )}
                 aria-label="Toggle captions"
               >
@@ -986,7 +986,7 @@ export default function CreateShortWorkbench({
             {captionsEnabled && (
               <>
                 {/* Visual Preset Cards */}
-                <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+                <div className="@container"><div className="grid grid-cols-3 @xl:grid-cols-5 gap-2">
                   {CAPTION_STYLE_PRESETS.map((p) => {
                     const selected = captionStyle === p.id
                     return (
@@ -1003,87 +1003,87 @@ export default function CreateShortWorkbench({
                       >
                         <div className="flex h-14 w-full items-center justify-center rounded-[7px] bg-[#1b1c22] px-1.5 overflow-hidden">
                           {p.id === 'word_cut' && (
-                            <span className="text-[15px] font-extrabold tracking-wide text-white drop-shadow">
+                            <span className="text-[16px] font-extrabold tracking-wide text-white drop-shadow">
                               Earnings
                             </span>
                           )}
                           {p.id === 'clean_bold' && (
-                            <span className="text-[11px] font-black tracking-wider uppercase text-white leading-tight">
+                            <span className="text-[12px] font-blackr text-white leading-tight">
                               STOCK <span className="text-[#F3CC7E]">SURGED</span>
                             </span>
                           )}
                           {p.id === 'marker_sweep' && (
-                            <span className="text-[10.5px] font-black tracking-wider uppercase text-white leading-tight">
+                            <span className="text-[12px] font-blackr text-white leading-tight">
                               TO <span className="rounded bg-[#A78BFA] px-1 py-0.5 text-[#070B1E]">START</span>
                             </span>
                           )}
                           {p.id === 'karaoke' && (
-                            <span className="text-[11px] font-black tracking-wider uppercase text-white leading-tight drop-shadow-[0_2px_0_#000]">
+                            <span className="text-[12px] font-blackr text-white leading-tight drop-shadow-[0_2px_0_#000]">
                               <span className="text-[#22C55E]">TO</span> GET
                             </span>
                           )}
                           {p.id === 'gold_box' && (
-                            <span className="rounded-md border border-amber-400/50 bg-[#050920] px-1.5 py-0.5 text-[10px] font-black tracking-wider uppercase text-white">
+                            <span className="rounded-md border border-amber-400/50 bg-[#050920] px-1.5 py-0.5 text-[12px] font-blackr text-white">
                               FREE <span className="rounded bg-[#F3CC7E] px-1 text-[#050B2F]">CASH</span>
                             </span>
                           )}
                         </div>
-                        <span className="mt-2 text-[11.5px] font-medium leading-tight">{p.name}</span>
+                        <span className="mt-2 text-[13px] font-medium leading-tight">{p.name}</span>
                       </button>
                     )
                   })}
-                </div>
+                </div></div>
 
                 {/* Spacing & Layout Fine-Tune Controls (prevents squished captions!) */}
-                <div className="grid grid-cols-2 sm:grid-cols-5 gap-3 rounded-[10px] border border-[var(--border)] bg-[var(--surface-subtle)] p-3 text-[11px]">
+                <div className="@container"><div className="grid grid-cols-2 @xl:grid-cols-5 gap-3 rounded-[10px] border border-[var(--border)] bg-[var(--surface-subtle)] p-3 text-[12px]">
                   <div>
                     <div className="flex justify-between text-[var(--ink-secondary)] mb-1">
-                      <span>Word Spacing</span>
+                      <span>Word spacing</span>
                       <span className="font-mono-ui text-[var(--ink)]">{captionWordGap}px</span>
                     </div>
                     <input
                       type="range" min={14} max={44} step={2}
                       value={captionWordGap}
                       onChange={(e) => setCaptionWordGap(Number(e.target.value))}
-                      className="w-full accent-amber-400"
+                      className="w-full accent-[var(--ink-secondary)]"
                     />
                   </div>
                   <div>
                     <div className="flex justify-between text-[var(--ink-secondary)] mb-1">
-                      <span>Letter Track</span>
+                      <span>Letter spacing</span>
                       <span className="font-mono-ui text-[var(--ink)]">{(captionTracking * 100).toFixed(1)}%</span>
                     </div>
                     <input
                       type="range" min={0} max={0.08} step={0.005}
                       value={captionTracking}
                       onChange={(e) => setCaptionTracking(Number(e.target.value))}
-                      className="w-full accent-amber-400"
+                      className="w-full accent-[var(--ink-secondary)]"
                     />
                   </div>
                   <div>
                     <div className="flex justify-between text-[var(--ink-secondary)] mb-1">
-                      <span>Font Size</span>
+                      <span>Size</span>
                       <span className="font-mono-ui text-[var(--ink)]">{captionFontSize}px</span>
                     </div>
                     <input
                       type="range" min={42} max={84} step={2}
                       value={captionFontSize}
                       onChange={(e) => setCaptionFontSize(Number(e.target.value))}
-                      className="w-full accent-amber-400"
+                      className="w-full accent-[var(--ink-secondary)]"
                     />
                   </div>
                   <div>
                     <div className="flex justify-between text-[var(--ink-secondary)] mb-1">
-                      <span>Vertical Y</span>
+                      <span>Height</span>
                       <span className="font-mono-ui text-[var(--ink)]">{captionYPct}%</span>
                     </div>
                     <input
                       type="range" min={20} max={88} step={1}
                       value={captionYPct}
                       onChange={(e) => setCaptionYPct(Number(e.target.value))}
-                      className="w-full accent-amber-400"
+                      className="w-full accent-[var(--ink-secondary)]"
                     />
-                    <div className="mt-1 flex items-center gap-1">
+                    <div className="mt-1 flex flex-wrap items-center gap-1">
                       {[
                         { label: 'Top', pct: 28 },
                         { label: 'Mid', pct: 50 },
@@ -1095,9 +1095,9 @@ export default function CreateShortWorkbench({
                           type="button"
                           onClick={() => setCaptionYPct(pos.pct)}
                           className={cn(
-                            'rounded px-1.5 py-0.5 text-[9.5px] border cursor-pointer transition-colors',
+                            'rounded px-1.5 py-0.5 text-[11px] border cursor-pointer transition-colors',
                             Math.abs(captionYPct - pos.pct) <= 2
-                              ? 'border-amber-400 bg-amber-500/20 text-amber-200 font-semibold'
+                              ? 'border-[var(--ink-secondary)] bg-[var(--surface-active)] text-[var(--ink)] font-semibold'
                               : 'border-[var(--border-strong)] bg-[var(--surface)] text-[var(--ink-muted)] hover:text-[var(--ink)]'
                           )}
                         >
@@ -1107,7 +1107,7 @@ export default function CreateShortWorkbench({
                     </div>
                   </div>
                   <div>
-                    <div className="text-[var(--ink-secondary)] mb-1">Words / Line</div>
+                    <div className="text-[var(--ink-secondary)] mb-1">Words per line</div>
                     <div className="flex gap-1">
                       {[1, 2, 3, 4].map((n) => (
                         <button
@@ -1115,9 +1115,9 @@ export default function CreateShortWorkbench({
                           type="button"
                           onClick={() => setMaxWordsPerLine(n)}
                           className={cn(
-                            'flex-1 h-6 rounded-[5px] border font-mono-ui text-[11px] cursor-pointer',
+                            'flex-1 h-6 rounded-[7px] border font-mono-ui text-[12px] cursor-pointer',
                             maxWordsPerLine === n
-                              ? 'border-amber-400 bg-amber-500/20 text-amber-200 font-semibold'
+                              ? 'border-[var(--ink-secondary)] bg-[var(--surface-active)] text-[var(--ink)] font-semibold'
                               : 'border-[var(--border-strong)] bg-[var(--surface)] text-[var(--ink-secondary)]'
                           )}
                         >
@@ -1126,7 +1126,7 @@ export default function CreateShortWorkbench({
                       ))}
                     </div>
                   </div>
-                </div>
+                </div></div>
               </>
             )}
           </div>
@@ -1135,34 +1135,34 @@ export default function CreateShortWorkbench({
           <div className="surface-card rounded-[14px] p-4 space-y-3">
             <div className="flex items-center justify-between gap-3 flex-wrap">
               <div className="flex items-center gap-2">
-                <Sliders className="h-4 w-4 text-sky-300" />
-                <span className="text-[13.5px] font-semibold">9:16 Layout &amp; Motion Graphics</span>
+                <Sliders className="h-4 w-4 text-[var(--ink-muted)]" />
+                <span className="text-[14px] font-semibold">Layout and graphics</span>
               </div>
               <div className="flex items-center gap-2.5 flex-wrap">
-                <label className="flex items-center gap-2 text-[12px] cursor-pointer select-none">
+                <label className="flex items-center gap-2 text-[13px] cursor-pointer select-none">
                   <input
                     type="checkbox"
                     checked={addMotionGraphics}
                     onChange={(e) => setAddMotionGraphics(e.target.checked)}
-                    className="accent-amber-400 cursor-pointer"
+                    className="accent-[var(--ink-secondary)] cursor-pointer"
                   />
-                  <Wand2 className="h-3.5 w-3.5 text-amber-300" />
-                  <span>Add AI Motion Graphics</span>
+                  <Wand2 className="h-3.5 w-3.5 text-[var(--ink-muted)]" />
+                  <span>Add graphics</span>
                 </label>
                 {addMotionGraphics ? (
                   <select
                     value={motionDensity}
                     onChange={(e) => setMotionDensity(e.target.value)}
                     title="Motion Graphics Volume"
-                    className="h-7 rounded-[6px] border border-[var(--border-strong)] bg-[var(--surface-subtle)] px-2 text-[11.5px]"
+                    className="h-7 rounded-[6px] border border-[var(--border-strong)] bg-[var(--surface-subtle)] px-2 text-[13px]"
                   >
-                    <option value="light">Light (Sparse)</option>
+                    <option value="light">A few</option>
                     <option value="balanced">Balanced</option>
-                    <option value="high">High (Fast)</option>
-                    <option value="every_stat">Every Stat (Max)</option>
+                    <option value="high">Many</option>
+                    <option value="every_stat">Every number</option>
                   </select>
                 ) : customAssets.length > 0 ? (
-                  <span className="rounded-full border border-emerald-500/40 bg-emerald-500/12 px-2.5 py-0.5 text-[10.5px] font-medium text-emerald-300">
+                  <span className="rounded-full border border-emerald-500/40 bg-emerald-500/12 px-2.5 py-0.5 text-[12px] font-medium text-emerald-300">
                     Placing ONLY your {customAssets.length} uploaded graphic{customAssets.length === 1 ? '' : 's'}
                   </span>
                 ) : null}
@@ -1171,13 +1171,13 @@ export default function CreateShortWorkbench({
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
-                <label className="block text-[11px] font-medium text-[var(--ink-secondary)] mb-1">
-                  Vertical Layout
+                <label className="block text-[12px] font-medium text-[var(--ink-secondary)] mb-1">
+                  Layout
                 </label>
                 <select
                   value={layout}
                   onChange={(e) => selectLayout(e.target.value)}
-                  className="h-9 w-full rounded-[8px] border border-[var(--border-strong)] bg-[var(--surface-subtle)] px-2.5 text-[12px]"
+                  className="h-9 w-full rounded-[8px] border border-[var(--border-strong)] bg-[var(--surface-subtle)] px-2.5 text-[13px]"
                 >
                   {LAYOUT_OPTIONS.map((opt) => (
                     <option key={opt.id} value={opt.id}>{opt.name}</option>
@@ -1185,8 +1185,8 @@ export default function CreateShortWorkbench({
                 </select>
               </div>
               <div>
-                <label className="block text-[11px] font-medium text-[var(--ink-secondary)] mb-1">
-                  Link Producer Project (Optional)
+                <label className="block text-[12px] font-medium text-[var(--ink-secondary)] mb-1">
+                  Video it belongs to (optional)
                 </label>
                 <select
                   value={projectId}
@@ -1196,9 +1196,9 @@ export default function CreateShortWorkbench({
                     const p = projects.find((x) => x.id === pid)
                     if (p?.ticker && !ticker) setTicker(p.ticker)
                   }}
-                  className="h-9 w-full rounded-[8px] border border-[var(--border-strong)] bg-[var(--surface-subtle)] px-2.5 text-[12px]"
+                  className="h-9 w-full rounded-[8px] border border-[var(--border-strong)] bg-[var(--surface-subtle)] px-2.5 text-[13px]"
                 >
-                  <option value="">Standalone Short</option>
+                  <option value="">None</option>
                   {projects.map((p) => (
                     <option key={p.id} value={p.id}>
                       {p.ticker ? `[${p.ticker}] ` : ''}{p.title}
@@ -1208,29 +1208,29 @@ export default function CreateShortWorkbench({
               </div>
             </div>
 
-            {/* Co-Host Split-Screen Focus (Auto Active-Speaker Pivot vs Lock Left / Right Host) */}
+            {/* Who to show (Auto Active-Speaker Pivot vs Lock Left / Right Host) */}
             {layout !== 'dual_host_stack' && (
               <div className="flex flex-wrap items-center justify-between gap-2 rounded-[9px] border border-[var(--border)] bg-[var(--surface-subtle)] px-3 py-2">
                 <div>
-                  <div className="text-[11.5px] font-medium text-[var(--ink)]">Co-Host Split-Screen Focus</div>
-                  <div className="text-[10.5px] text-[var(--ink-muted)]">
-                    Auto-pivot between speakers, or lock strictly onto your half so your co-host never appears.
+                  <div className="text-[13px] font-medium text-[var(--ink)]">Who to show</div>
+                  <div className="text-[12px] text-[var(--ink-muted)]">
+                    Follow whoever is talking, or stay on one person.
                   </div>
                 </div>
                 <div className="flex items-center gap-1">
                   {[
-                    { id: 'auto', label: 'Auto Pivot' },
-                    { id: 'left', label: 'Left Host Only' },
-                    { id: 'right', label: 'Right Host Only' },
+                    { id: 'auto', label: 'Whoever talks' },
+                    { id: 'left', label: 'Left person' },
+                    { id: 'right', label: 'Right person' },
                   ].map((opt) => (
                     <button
                       key={opt.id}
                       type="button"
                       onClick={() => selectSpeakerFocus(opt.id)}
                       className={cn(
-                        'h-7 rounded-[6px] border px-2 text-[11px] font-medium cursor-pointer transition-colors',
+                        'h-7 rounded-[7px] border px-2 text-[12px] font-medium cursor-pointer transition-colors',
                         speakerFocus === opt.id
-                          ? 'border-amber-400 bg-amber-500/20 text-amber-200 font-semibold'
+                          ? 'border-[var(--ink-secondary)] bg-[var(--surface-active)] text-[var(--ink)] font-semibold'
                           : 'border-[var(--border-strong)] bg-[var(--surface)] text-[var(--ink-secondary)] hover:text-[var(--ink)]'
                       )}
                     >
@@ -1243,25 +1243,25 @@ export default function CreateShortWorkbench({
 
             <div className="grid grid-cols-1 sm:grid-cols-[120px_minmax(0,1fr)] gap-3">
               <div>
-                <label className="block text-[11px] font-medium text-[var(--ink-secondary)] mb-1">
+                <label className="block text-[12px] font-medium text-[var(--ink-secondary)] mb-1">
                   Ticker
                 </label>
                 <input
                   value={ticker}
                   onChange={(e) => setTicker(e.target.value.toUpperCase())}
                   placeholder="MU"
-                  className="h-9 w-full rounded-[8px] border border-[var(--border-strong)] bg-[var(--surface-subtle)] px-3 font-mono-ui text-[12px]"
+                  className="h-9 w-full rounded-[8px] border border-[var(--border-strong)] bg-[var(--surface-subtle)] px-3 font-mono-ui text-[13px]"
                 />
               </div>
               <div>
-                <label className="block text-[11px] font-medium text-[var(--ink-secondary)] mb-1">
-                  Short Title
+                <label className="block text-[12px] font-medium text-[var(--ink-secondary)] mb-1">
+                  Title
                 </label>
                 <input
                   value={title}
                   onChange={(e) => setTitle(e.target.value)}
                   placeholder="MU Earnings Breakdown"
-                  className="h-9 w-full rounded-[8px] border border-[var(--border-strong)] bg-[var(--surface-subtle)] px-3 text-[12.5px]"
+                  className="h-9 w-full rounded-[8px] border border-[var(--border-strong)] bg-[var(--surface-subtle)] px-3 text-[13px]"
                 />
               </div>
             </div>
@@ -1272,8 +1272,8 @@ export default function CreateShortWorkbench({
             <div className="flex items-center justify-between gap-2 flex-wrap">
               <div className="flex items-center gap-2">
                 <ImagePlus className="h-4 w-4 text-emerald-300" />
-                <span className="text-[13.5px] font-semibold">Custom Visual Assets &amp; Research Notes</span>
-                <span className="rounded-full border border-[var(--border-strong)] bg-[var(--surface-subtle)] px-2 py-0.5 text-[10px] text-[var(--ink-muted)]">
+                <span className="text-[14px] font-semibold">Your pictures and notes</span>
+                <span className="rounded-full border border-[var(--border-strong)] bg-[var(--surface-subtle)] px-2 py-0.5 text-[12px] text-[var(--ink-muted)]">
                   Optional
                 </span>
               </div>
@@ -1281,14 +1281,14 @@ export default function CreateShortWorkbench({
                 type="button"
                 disabled={uploadingAsset}
                 onClick={() => assetInputRef.current?.click()}
-                className="flex h-7 items-center gap-1.5 rounded-[7px] border border-emerald-500/40 bg-emerald-500/12 px-2.5 text-[11.5px] font-medium text-emerald-200 hover:bg-emerald-500/20 cursor-pointer disabled:opacity-50"
+                className="flex h-7 items-center gap-1.5 rounded-[7px] border border-[var(--border-strong)] bg-[var(--surface)] px-2.5 text-[13px] font-medium text-[var(--ink)] hover:bg-[var(--surface-hover)] cursor-pointer disabled:opacity-50"
               >
                 {uploadingAsset ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <ImagePlus className="h-3.5 w-3.5" />}
-                <span>{uploadingAsset ? 'Uploading…' : '+ Add Charts / DaVinci Graphics'}</span>
+                <span>{uploadingAsset ? 'Uploading…' : '+ Add pictures or clipss'}</span>
               </button>
             </div>
 
-            <p className="text-[11.5px] text-[var(--ink-secondary)] leading-snug">
+            <p className="text-[13px] text-[var(--ink-secondary)] leading-snug">
               Attach your own pre-rendered DaVinci motion graphics (`.mp4`/`.mov`) or chart/filing screenshots (`.png`/`.jpg`). AI Director automatically places each asset at the exact spoken moment and flags extra spots where visual aids would boost retention.
             </p>
 
@@ -1310,10 +1310,10 @@ export default function CreateShortWorkbench({
                 <button
                   type="button"
                   onClick={() => assetInputRef.current?.click()}
-                  className="flex w-full items-center justify-center gap-2 py-2 text-[11.5px] text-[var(--ink-muted)] hover:text-[var(--ink)] cursor-pointer"
+                  className="flex w-full items-center justify-center gap-2 py-2 text-[13px] text-[var(--ink-muted)] hover:text-[var(--ink)] cursor-pointer"
                 >
                   <Upload className="h-3.5 w-3.5" />
-                  <span>Drop charts, screenshots, or DaVinci motion clips here (or click to browse)</span>
+                  <span>Drop pictures or clips here, or click to choose</span>
                 </button>
               ) : (
                 <div className="space-y-2">
@@ -1335,9 +1335,9 @@ export default function CreateShortWorkbench({
                       )}
 
                       <div className="min-w-0 flex-1 space-y-1">
-                        <div className="flex items-center gap-1.5 text-[11.5px]">
+                        <div className="flex items-center gap-1.5 text-[13px]">
                           <span className="truncate font-medium text-[var(--ink)]">{asset.filename}</span>
-                          <span className="shrink-0 rounded bg-[var(--surface-active)] px-1.5 py-0.5 font-mono-ui text-[9.5px] uppercase text-[var(--ink-secondary)]">
+                          <span className="shrink-0 rounded bg-[var(--surface-active)] px-1.5 py-0.5 font-mono-ui text-[11px] uppercase text-[var(--ink-secondary)]">
                             {asset.kind === 'video' ? `Video${asset.duration ? ` · ${asset.duration.toFixed(1)}s` : ''}` : 'Image'}
                           </span>
                         </div>
@@ -1345,7 +1345,7 @@ export default function CreateShortWorkbench({
                           value={asset.note}
                           onChange={(e) => updateCustomAsset(asset.id, { note: e.target.value })}
                           placeholder="Optional cue hint (e.g. 'Show when mentioning gross margins' — leave blank for AI auto-match)"
-                          className="h-7 w-full rounded-[6px] border border-[var(--border)] bg-[var(--surface-subtle)] px-2 text-[11px] text-[var(--ink)] placeholder:text-[var(--ink-muted)]"
+                          className="h-7 w-full rounded-[6px] border border-[var(--border)] bg-[var(--surface-subtle)] px-2 text-[12px] text-[var(--ink)] placeholder:text-[var(--ink-muted)]"
                         />
                       </div>
 
@@ -1354,7 +1354,7 @@ export default function CreateShortWorkbench({
                           value={asset.fit || 'contain'}
                           onChange={(e) => updateCustomAsset(asset.id, { fit: e.target.value })}
                           title="Frame fit"
-                          className="h-7 rounded-[6px] border border-[var(--border-strong)] bg-[var(--surface-subtle)] px-1.5 text-[10.5px]"
+                          className="h-7 rounded-[6px] border border-[var(--border-strong)] bg-[var(--surface-subtle)] px-1.5 text-[12px]"
                         >
                           <option value="contain">Fit (Contain)</option>
                           <option value="cover">Fill (Cover)</option>
@@ -1364,18 +1364,18 @@ export default function CreateShortWorkbench({
                             value={asset.audio_mode || 'broll_muted'}
                             onChange={(e) => updateCustomAsset(asset.id, { audio_mode: e.target.value })}
                             title="Clip audio"
-                            className="h-7 rounded-[6px] border border-[var(--border-strong)] bg-[var(--surface-subtle)] px-1.5 text-[10.5px]"
+                            className="h-7 rounded-[6px] border border-[var(--border-strong)] bg-[var(--surface-subtle)] px-1.5 text-[12px]"
                           >
-                            <option value="broll_muted">Muted B-Roll</option>
-                            <option value="ducked">Ducked Audio</option>
-                            <option value="featured_clip">Featured Audio</option>
+                            <option value="broll_muted">Muted</option>
+                            <option value="ducked">Quieter</option>
+                            <option value="featured_clip">Its own sound</option>
                           </select>
                         )}
                         <button
                           type="button"
                           onClick={() => removeCustomAsset(asset.id)}
                           title="Remove asset"
-                          className="flex h-7 w-7 items-center justify-center rounded-[6px] border border-[var(--border-strong)] text-[var(--ink-muted)] hover:text-rose-400 cursor-pointer"
+                          className="flex h-7 w-7 items-center justify-center rounded-[7px] border border-[var(--border-strong)] text-[var(--ink-muted)] hover:text-[var(--brand)] cursor-pointer"
                         >
                           <X className="h-3.5 w-3.5" />
                         </button>
@@ -1388,16 +1388,16 @@ export default function CreateShortWorkbench({
 
             {/* Optional Research / Exact Script Notes */}
             <div>
-              <label className="flex items-center gap-1.5 text-[11px] font-medium text-[var(--ink-secondary)] mb-1">
-                <FileText className="h-3.5 w-3.5 text-amber-300" />
-                <span>Research / Exact Script Notes (keeps unrounded stats exact if you round on camera)</span>
+              <label className="flex items-center gap-1.5 text-[12px] font-medium text-[var(--ink-secondary)] mb-1">
+                <FileText className="h-3.5 w-3.5 text-[var(--ink-muted)]" />
+                <span>Exact numbers, in case you round them on camera</span>
               </label>
               <textarea
                 rows={2}
                 value={researchNotes}
                 onChange={(e) => setResearchNotes(e.target.value)}
                 placeholder="Optional: paste exact numbers (e.g. 'Gross margin 5.8%, FY26 rev $14.2B'), script lines, or research context..."
-                className="w-full rounded-[8px] border border-[var(--border-strong)] bg-[var(--surface-subtle)] px-3 py-2 text-[11.5px] leading-relaxed placeholder:text-[var(--ink-muted)] resize-y"
+                className="w-full rounded-[8px] border border-[var(--border-strong)] bg-[var(--surface-subtle)] px-3 py-2 text-[13px] leading-relaxed placeholder:text-[var(--ink-muted)] resize-y"
               />
             </div>
           </div>
@@ -1406,10 +1406,8 @@ export default function CreateShortWorkbench({
         {/* ==================== RIGHT COLUMN: STICKY 9:16 VERTICAL PREVIEW + CREATE ==================== */}
         <div className="lg:sticky lg:top-4 space-y-3">
           <div className="flex items-center justify-between">
-            <span className="text-[13px] font-semibold">Live Layout Preview</span>
-            <span className="rounded-full border border-[var(--border-strong)] bg-[var(--surface-subtle)] px-2.5 py-0.5 font-mono-ui text-[10.5px] text-[var(--ink-secondary)]">
-              9:16{media?.is_horizontal ? ' · Auto-Crop' : ''}
-            </span>
+            <span className="text-[13px] font-semibold">Preview</span>
+            {media?.is_horizontal && <span className="text-[12px] text-[var(--ink-muted)]">Cropped to fit</span>}
           </div>
 
           {/* Instant Layout Toggle Pills right above the 9:16 preview (remembers Caption Y per layout!) */}
@@ -1423,9 +1421,9 @@ export default function CreateShortWorkbench({
                   onClick={() => selectLayout(opt.id)}
                   title={`${opt.name} — ${opt.desc}`}
                   className={cn(
-                    'rounded-full border px-2 py-0.5 text-[10px] font-medium cursor-pointer transition-colors',
+                    'rounded-full border px-2 py-0.5 text-[12px] font-medium cursor-pointer transition-colors',
                     active
-                      ? 'border-amber-400 bg-amber-500/20 text-amber-200 font-semibold'
+                      ? 'border-[var(--ink-secondary)] bg-[var(--surface-active)] text-[var(--ink)] font-semibold'
                       : 'border-[var(--border-strong)] bg-[var(--surface-subtle)] text-[var(--ink-muted)] hover:text-[var(--ink)]'
                   )}
                 >
@@ -1457,10 +1455,10 @@ export default function CreateShortWorkbench({
                 }}
               >
                 <div className="flex items-center justify-between gap-1">
-                  <span className="rounded bg-amber-400 px-1.5 py-0.5 font-mono-ui text-[9px] font-extrabold text-[#050B2F]">
+                  <span className="rounded bg-amber-400 px-1.5 py-0.5 font-mono-ui text-[11px] font-extrabold text-[#050B2F]">
                     ${ticker || 'TICKER'}
                   </span>
-                  <span className="font-mono-ui text-[8.5px] uppercase tracking-wider text-amber-300/90">
+                  <span className="font-mono-ui text-[11px] text-amber-300/90">
                     MOTION GRAPHIC STAGE
                   </span>
                 </div>
@@ -1468,7 +1466,7 @@ export default function CreateShortWorkbench({
                   <div className="font-mono-ui text-[26px] font-black tracking-tight text-amber-300 leading-none">
                     +42.8%
                   </div>
-                  <div className="mt-1 text-[10px] font-semibold text-white/90 truncate">
+                  <div className="mt-1 text-[12px] font-semibold text-white/90 truncate">
                     {title || 'Key Metric & Chart Zone'}
                   </div>
                 </div>
@@ -1493,15 +1491,15 @@ export default function CreateShortWorkbench({
                 style={{ top: '8%' }}
               >
                 <div className="flex items-center justify-between gap-1">
-                  <span className="rounded bg-amber-400 px-1.5 py-0.5 font-mono-ui text-[8.5px] font-extrabold text-[#050B2F]">
+                  <span className="rounded bg-amber-400 px-1.5 py-0.5 font-mono-ui text-[11px] font-extrabold text-[#050B2F]">
                     ${ticker || 'PROOF'}
                   </span>
-                  <span className="font-mono-ui text-[8px] uppercase tracking-wider text-amber-300">
-                    FLOATING CARD ZONE
+                  <span className="font-mono-ui text-[11px] text-amber-300">
+                    Your card goes here
                   </span>
                 </div>
                 <div className="mt-1 flex items-baseline justify-between gap-2">
-                  <span className="text-[10.5px] font-bold text-white truncate">{title || 'Headline Stat Card'}</span>
+                  <span className="text-[12px] font-bold text-white truncate">{title || 'Headline Stat Card'}</span>
                   <span className="font-mono-ui text-[13px] font-black text-emerald-400 shrink-0">+42%</span>
                 </div>
               </div>
@@ -1542,7 +1540,7 @@ export default function CreateShortWorkbench({
                     className="h-full w-full object-cover cursor-pointer"
                   />
                   <div className="pointer-events-none absolute top-1.5 inset-x-0 text-center">
-                    <span className="rounded-full bg-black/65 px-2 py-0.5 font-mono-ui text-[8px] font-semibold text-amber-300">
+                    <span className="rounded-full bg-black/65 px-2 py-0.5 font-mono-ui text-[11px] font-semibold text-amber-300">
                       VIRTUAL GREEN CUTOUT
                     </span>
                   </div>
@@ -1577,9 +1575,9 @@ export default function CreateShortWorkbench({
                       style={{ objectPosition: '25% 35%' }}
                       className="h-full w-full object-cover cursor-pointer"
                     />
-                    <span className="pointer-events-none absolute top-2 left-2 rounded bg-black/65 px-1.5 py-0.5 font-mono-ui text-[8px] text-amber-300">HOST 1</span>
+                    <span className="pointer-events-none absolute top-2 left-2 rounded bg-black/65 px-1.5 py-0.5 font-mono-ui text-[11px] text-amber-300">HOST 1</span>
                   </div>
-                  <div className="relative h-1/2 w-full overflow-hidden bg-[#081036] flex items-center justify-center text-[10px] text-[var(--ink-muted)]">
+                  <div className="relative h-1/2 w-full overflow-hidden bg-[#081036] flex items-center justify-center text-[12px] text-[var(--ink-muted)]">
                     <span>Host 2 Crop (Bottom 50%)</span>
                   </div>
                 </div>
@@ -1600,8 +1598,8 @@ export default function CreateShortWorkbench({
             ) : (
               <div className="flex h-full w-full flex-col items-center justify-center px-6 text-center text-[var(--ink-muted)]">
                 <Film className="h-8 w-8 mb-2 opacity-60" />
-                <div className="text-[12.5px] font-medium text-[var(--ink-secondary)]">9:16 Vertical Preview</div>
-                <div className="mt-1 text-[11px]">Upload a horizontal or vertical clip to preview framing, layouts &amp; captions live.</div>
+                <div className="text-[13px] font-medium text-[var(--ink-secondary)]">Preview</div>
+                <div className="mt-1 text-[12px]">Choose a video to see it here.</div>
               </div>
             )}
 
@@ -1670,19 +1668,19 @@ export default function CreateShortWorkbench({
             )}
 
             {/* Channel Brand Watermark Preview */}
-            <div className="pointer-events-none absolute bottom-2.5 inset-x-0 z-20 text-center font-mono-ui text-[9px] font-bold tracking-wider text-white/75 drop-shadow">
+            <div className="pointer-events-none absolute bottom-2.5 inset-x-0 z-20 text-center font-mono-ui text-[11px] font-bold tracking-wider text-white/75 drop-shadow">
               @FUNOFINVESTING
             </div>
           </div>
 
           {/* Quick Caption Y Position Nudger right under the preview (saved per layout!) */}
           {captionsEnabled && (
-            <div className="mx-auto max-w-[300px] flex items-center gap-1.5 rounded-[9px] border border-[var(--border)] bg-[var(--surface-subtle)] px-2.5 py-1.5 text-[10.5px]">
-              <span className="text-[var(--ink-muted)] shrink-0">Captions Y</span>
+            <div className="mx-auto max-w-[300px] flex items-center gap-1.5 rounded-[9px] border border-[var(--border)] bg-[var(--surface-subtle)] px-2.5 py-1.5 text-[12px]">
+              <span className="text-[var(--ink-muted)] shrink-0">Captions</span>
               <button
                 type="button"
                 onClick={() => setCaptionYPct(captionYPct - 3)}
-                className="h-6 rounded border border-[var(--border-strong)] bg-[var(--surface)] px-1.5 text-[10px] hover:bg-[var(--surface-hover)] cursor-pointer"
+                className="h-6 rounded border border-[var(--border-strong)] bg-[var(--surface)] px-1.5 text-[12px] hover:bg-[var(--surface-hover)] cursor-pointer"
                 title="Move captions higher for this layout"
               >
                 ▲
@@ -1691,17 +1689,17 @@ export default function CreateShortWorkbench({
                 type="range" min={20} max={88} step={1}
                 value={captionYPct}
                 onChange={(e) => setCaptionYPct(Number(e.target.value))}
-                className="flex-1 accent-amber-400 cursor-pointer"
+                className="flex-1 accent-[var(--ink-secondary)] cursor-pointer"
               />
               <button
                 type="button"
                 onClick={() => setCaptionYPct(captionYPct + 3)}
-                className="h-6 rounded border border-[var(--border-strong)] bg-[var(--surface)] px-1.5 text-[10px] hover:bg-[var(--surface-hover)] cursor-pointer"
+                className="h-6 rounded border border-[var(--border-strong)] bg-[var(--surface)] px-1.5 text-[12px] hover:bg-[var(--surface-hover)] cursor-pointer"
                 title="Move captions lower for this layout"
               >
                 ▼
               </button>
-              <span className="font-mono-ui text-amber-300 w-7 text-right">{captionYPct}%</span>
+              <span className="text-[var(--ink-secondary)] w-7 text-right">{captionYPct}%</span>
             </div>
           )}
 
@@ -1712,19 +1710,19 @@ export default function CreateShortWorkbench({
                 <button
                   type="button"
                   onClick={togglePlay}
-                  className="flex h-8 items-center gap-1.5 rounded-[8px] border border-[var(--border-strong)] bg-[var(--surface)] px-3 text-[12px] font-medium hover:bg-[var(--surface-hover)] cursor-pointer"
+                  className="flex h-8 items-center gap-1.5 rounded-[7px] border border-[var(--border-strong)] bg-[var(--surface)] px-3 text-[13px] font-medium hover:bg-[var(--surface-hover)] cursor-pointer"
                 >
                   {isPlaying ? <Pause className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5" />}
                   <span>{isPlaying ? 'Pause' : 'Play'}</span>
                 </button>
-                <span className="font-mono-ui text-[11px] text-[var(--ink-secondary)]">
+                <span className="font-mono-ui text-[12px] text-[var(--ink-secondary)]">
                   {fmtClock(currentTime)} / {fmtClock(dur)}
                 </span>
               </div>
 
               {media.is_horizontal && (
-                <div className="flex items-center gap-2 text-[11px] text-[var(--ink-secondary)]">
-                  <span className="shrink-0">9:16 Pan</span>
+                <div className="flex items-center gap-2 text-[12px] text-[var(--ink-secondary)]">
+                  <span className="shrink-0">Move left or right</span>
                   <input
                     type="range" min={15} max={85} step={1}
                     value={panX}
@@ -1739,27 +1737,27 @@ export default function CreateShortWorkbench({
 
           {/* Summary + Big White CREATE Button */}
           <div className="mx-auto max-w-[300px] space-y-2 pt-1">
-            <div className="rounded-[9px] border border-[var(--border)] bg-[var(--surface-subtle)] px-3 py-2 text-[11px] text-[var(--ink-secondary)] leading-relaxed">
-              <strong className="text-amber-300">
+            <div className="rounded-[9px] border border-[var(--border)] bg-[var(--surface-subtle)] px-3 py-2 text-[12px] text-[var(--ink-secondary)] leading-relaxed">
+              <strong className="text-[var(--ink)]">
                 {LAYOUT_OPTIONS.find((o) => o.id === layout)?.shortName || layout}
               </strong>
               {' · '}
               <strong className="text-[var(--ink)]">
-                {cutMode === 'as_is' ? 'As-Is' : cutMode === 'manual' ? `Manual (${keptSegments.length} kept)` : 'AI Cut'}
+                {cutMode === 'as_is' ? 'Not cut' : cutMode === 'manual' ? `Manual (${keptSegments.length} kept)` : 'AI Cut'}
               </strong>
               {' · '}
               {captionsEnabled ? `${activePresetMeta.name} @ ${captionYPct}%` : 'No Captions'}
               {' · '}
               {addMotionGraphics
-                ? '+ AI Motion Graphics'
+                ? '+ graphics'
                 : customAssets.length > 0
-                  ? 'Your Uploaded Graphics Only'
+                  ? 'Only your pictures'
                   : 'No Graphics'}
               {speakerFocus !== 'auto' && layout !== 'dual_host_stack' && (
                 <>
                   {' · '}
-                  <strong className="text-amber-300">
-                    {speakerFocus === 'left' ? 'Left Host Lock' : 'Right Host Lock'}
+                  <strong className="text-[var(--ink)]">
+                    {speakerFocus === 'left' ? 'Left person' : 'Right person'}
                   </strong>
                 </>
               )}
@@ -1774,7 +1772,7 @@ export default function CreateShortWorkbench({
               {researchNotes.trim() && (
                 <>
                   {' · '}
-                  <strong className="text-sky-300">+ Notes</strong>
+                  <strong className="text-[var(--ink)]">+ Notes</strong>
                 </>
               )}
             </div>
@@ -1788,7 +1786,7 @@ export default function CreateShortWorkbench({
               {creating ? (
                 <>
                   <Loader2 className="h-4 w-4 animate-spin" />
-                  <span className="truncate text-[12.5px]">{createStatus || 'Creating Short…'}</span>
+                  <span className="truncate text-[13px]">{createStatus || 'Creating Short…'}</span>
                 </>
               ) : (
                 <span>Create</span>

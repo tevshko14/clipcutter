@@ -137,7 +137,7 @@ function MetricInput({ props, onChange }) {
         onChange(withMetric(props, e.target.value))
       }}
       placeholder="Big Metric (e.g. +40%)"
-      className="h-7 rounded border border-[var(--border-strong)] bg-[var(--surface)] px-2 text-[11.5px]"
+      className="h-7 rounded border border-[var(--border-strong)] bg-[var(--surface)] px-2 text-[13px]"
     />
   )
 }
@@ -262,7 +262,7 @@ export function ShortsStudioView({
   const [analyzingRef, setAnalyzingRef] = useState(false)
   const [expandedRefSheetId, setExpandedRefSheetId] = useState(null)
 
-  // Import Already-Edited Short confirmation modal (Keep Exact Cuts vs Let AI Producer Cut Further)
+  // Bring in a Short you already edited confirmation modal (Keep Exact Cuts vs Let AI Producer Cut Further)
   const [showImportEditedModal, setShowImportEditedModal] = useState(false)
   const [importAllowAiCuts, setImportAllowAiCuts] = useState(false)
   const [importAutoRender, setImportAutoRender] = useState(false)
@@ -765,7 +765,7 @@ export function ShortsStudioView({
         const layout = kind === 'dual_host_stack' ? 'dual_host_stack' : 'active_speaker'
         const r = await api('POST', `/api/clips/${clip.id}/short-916`, { layout })
         if (r.error) toast.error(r.error)
-        else toast.success(`Exporting 9:16 ${layout === 'dual_host_stack' ? 'Dual-Host Stack' : 'Active-Speaker Track'}…`)
+        else toast.success('Making the Short…')
       }
     } finally {
       setBusyMap((m) => {
@@ -1006,7 +1006,7 @@ export function ShortsStudioView({
   const [replaceText, setReplaceText] = useState('')
   const [savingCaptions, setSavingCaptions] = useState(false)
 
-  // Descript-style Text-Based Script Cut Editor (sentence & word-level Cut / Restore)
+  // Descript-style Cut by words (sentence & word-level Cut / Restore)
   const [editingScriptCuts, setEditingScriptCuts] = useState(false)
   const [loadingScriptEditor, setLoadingScriptEditor] = useState(false)
   const [savingScriptCuts, setSavingScriptCuts] = useState(false)
@@ -1191,7 +1191,7 @@ export function ShortsStudioView({
       setEditingWordIdx(-1)
       toast.success(
         alsoRerender
-          ? 'Captions updated — fast re-burning Caption Strip (~10–15s, RVM & beats cached)!'
+          ? 'Captions saved. Updating the video, about 15 seconds.'
           : 'Saved caption edits & synced .srt (click Re-Render when ready)'
       )
     } finally {
@@ -1311,7 +1311,7 @@ export function ShortsStudioView({
         toast.error(res.error)
         return
       }
-      const msg = res?.resolve?.message || 'Exported multi-track 9:16 Resolve project and revealed in Finder!'
+      const msg = res?.resolve?.message || 'Resolve project saved and shown in Finder.'
       toast.success(msg)
       if (res?.job) setJobs((prev) => prev.map((j) => (j.id === selectedJob.id ? res.job : j)))
     } finally {
@@ -1323,7 +1323,7 @@ export function ShortsStudioView({
   const downloadShortMp4 = async () => {
     if (!selectedJob) return
     if (!selectedJob.output_mp4_path) {
-      toast.error('Render the 9:16 MP4 first, then download it.')
+      toast.error('Make the video first, then save a copy.')
       return
     }
     setDownloadingMp4(true)
@@ -1498,8 +1498,8 @@ export function ShortsStudioView({
       setPreviewMode(targetPreview)
       toast.success(
         aiPolish
-          ? `AI-Polished 9:16 + IG 4:5 Cover ready (${res.cover?.engine || 'Nano Banana 3'})!`
-          : `Studio 9:16 + IG 4:5 Cover rendered in ${res.cover?.elapsed_sec || 0.3}s!`
+          ? 'Polished covers are ready'
+          : 'Covers are ready'
       )
     } finally {
       setBusyMap((m) => ({ ...m, cover: false }))
@@ -1711,7 +1711,7 @@ export function ShortsStudioView({
     const nextBeats = insertBeatNonOverlapping(beats, newBeat)
     const nextSlots = (selectedJob.spec?.suggested_slots || []).filter((s) => s.id !== slot.id)
     updateSpecField({ beats: nextBeats, suggested_slots: nextSlots })
-    toast.success(`Added 9:16 graphic at ${slot.start}s–${slot.end}s`)
+    toast.success(`Added a graphic at ${slot.start}s–${slot.end}s`)
   }
 
   const addLeftOutBeat = (item) => {
@@ -1877,34 +1877,34 @@ export function ShortsStudioView({
           <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-center gap-2">
               {showTypeBadge && (
-                <span className="rounded-[5px] bg-indigo-500/15 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-indigo-400">
+                <span className="rounded-[5px] bg-indigo-500/15 px-1.5 py-0.5 text-[12px] font-semibold  text-indigo-400">
                   Livestream
                 </span>
               )}
               {fmtShortDate(c.recorded_date, c.recorded_ts) && (
-                <span className="inline-flex items-center gap-1 font-mono-ui text-[11px] text-[var(--ink-secondary)]">
+                <span className="inline-flex items-center gap-1 font-mono-ui text-[12px] text-[var(--ink-secondary)]">
                   <Calendar className="h-3 w-3 opacity-65" />
                   {fmtShortDate(c.recorded_date, c.recorded_ts)}
                 </span>
               )}
-              <span className="rounded-[5px] bg-blue-500/15 px-1.5 py-0.5 text-[10.5px] font-medium text-blue-400">
+              <span className="rounded-[5px] bg-blue-500/15 px-1.5 py-0.5 text-[12px] font-medium text-blue-400">
                 {c.show_title}
               </span>
-              <span className="font-mono-ui text-[11px] text-[var(--ink-muted)]">
+              <span className="font-mono-ui text-[12px] text-[var(--ink-muted)]">
                 {fmtDur(c.duration_sec)}
               </span>
               {c.has_transcript && (
-                <span className="rounded-[5px] bg-emerald-500/15 px-1.5 py-0.5 text-[10.5px] text-emerald-400">
+                <span className="rounded-[5px] bg-emerald-500/15 px-1.5 py-0.5 text-[12px] text-emerald-400">
                   Transcript
                 </span>
               )}
               {c.shorts_count > 0 && (
-                <span className="rounded-[5px] bg-amber-500/15 px-1.5 py-0.5 text-[10.5px] font-medium text-amber-400">
+                <span className="rounded-[5px] bg-amber-500/15 px-1.5 py-0.5 text-[12px] font-medium text-amber-400">
                   {c.shorts_count} Short{c.shorts_count > 1 ? 's' : ''} Created
                 </span>
               )}
               {!c.file_exists && (
-                <span className="rounded-[5px] bg-red-500/15 px-1.5 py-0.5 text-[10.5px] text-red-400">
+                <span className="rounded-[5px] bg-red-500/15 px-1.5 py-0.5 text-[12px] text-red-400">
                   File missing on disk
                 </span>
               )}
@@ -1917,7 +1917,7 @@ export function ShortsStudioView({
               <button
                 type="button"
                 onClick={() => setPreviewClipId(isPreviewOpen ? null : c.id)}
-                className="flex items-center gap-1 rounded-[7px] border border-[var(--border-strong)] bg-[var(--surface-subtle)] px-2.5 py-1.5 text-[12px] text-[var(--ink-secondary)] hover:text-[var(--ink)] cursor-pointer"
+                className="flex items-center gap-1 rounded-[7px] border border-[var(--border-strong)] bg-[var(--surface-subtle)] px-2.5 py-1.5 text-[13px] text-[var(--ink-secondary)] hover:text-[var(--ink)] cursor-pointer"
               >
                 <Play className="h-3.5 w-3.5" />
                 <span>{isPreviewOpen ? 'Hide' : 'Preview'}</span>
@@ -1927,28 +1927,28 @@ export function ShortsStudioView({
               type="button"
               disabled={!c.file_exists || !!busyMap[`q:${c.id}:dual_host_stack`]}
               onClick={() => quickClipAction(c, 'dual_host_stack')}
-              title="Direct 1-click 9:16 Dual-Host Stacked export (no AI cutting)"
-              className="rounded-[7px] border border-[var(--border-strong)] bg-[var(--surface-subtle)] px-2.5 py-1.5 text-[12px] text-[var(--ink-secondary)] hover:text-[var(--ink)] disabled:opacity-40 cursor-pointer"
+              title="Both people stacked, with no cuts"
+              className="rounded-[7px] border border-[var(--border-strong)] bg-[var(--surface-subtle)] px-2.5 py-1.5 text-[13px] text-[var(--ink-secondary)] hover:text-[var(--ink)] disabled:opacity-40 cursor-pointer"
             >
-              Dual-Host 9:16
+              Two people, stacked
             </button>
             <button
               type="button"
               disabled={!c.file_exists || !!busyMap[`q:${c.id}:clean_voice`]}
               onClick={() => quickClipAction(c, 'clean_voice')}
-              title="Polish livestream mic audio with DeepFilterNet3"
-              className="rounded-[7px] border border-sky-500/30 bg-sky-500/10 px-2.5 py-1.5 text-[12px] text-sky-400 hover:bg-sky-500/15 disabled:opacity-40 cursor-pointer"
+              title="Clean up the sound of your livestream mic"
+              className="rounded-[7px] border border-[var(--border-strong)] bg-[var(--surface)] px-2.5 py-1.5 text-[13px] text-[var(--ink)] hover:bg-[var(--surface-hover)] disabled:opacity-40 cursor-pointer"
             >
-              Clean Voice
+              Clean up voice
             </button>
             <button
               type="button"
               disabled={!c.file_exists || !!busyMsg}
               onClick={() => convertClipToShorts(c.id, c.note, 2)}
-              className="flex items-center gap-1.5 rounded-[7px] bg-[var(--cta-bg)] px-3 py-1.5 text-[12px] font-medium text-[var(--cta-ink)] hover:bg-[var(--cta-hover)] disabled:opacity-45 cursor-pointer"
+              className="flex items-center gap-1.5 rounded-[7px] bg-[var(--cta-bg)] px-3 py-1.5 text-[13px] font-medium text-[var(--cta-ink)] hover:bg-[var(--cta-hover)] disabled:opacity-45 cursor-pointer"
             >
               {busyMsg ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Sparkles className="h-3.5 w-3.5" />}
-              <span>{busyMsg || 'Convert to Shorts →'}</span>
+              <span>{busyMsg || 'Make Shorts →'}</span>
             </button>
           </div>
         </div>
@@ -1973,41 +1973,41 @@ export function ShortsStudioView({
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-2">
             {showTypeBadge && (
-              <span className="rounded-[5px] bg-purple-500/15 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-purple-400">
+              <span className="rounded-[5px] bg-purple-500/15 px-1.5 py-0.5 text-[12px] font-semibold  text-purple-400">
                 Studio Video
               </span>
             )}
             {fmtShortDate(r.recorded_date, r.recorded_ts) && (
-              <span className="inline-flex items-center gap-1 font-mono-ui text-[11px] text-[var(--ink-secondary)]">
+              <span className="inline-flex items-center gap-1 font-mono-ui text-[12px] text-[var(--ink-secondary)]">
                 <Calendar className="h-3 w-3 opacity-65" />
                 {fmtShortDate(r.recorded_date, r.recorded_ts)}
               </span>
             )}
             {r.ticker && (
-              <span className="font-mono-ui rounded-[5px] bg-amber-500/15 px-1.5 py-0.5 text-[11px] font-semibold text-amber-400">
+              <span className="font-mono-ui rounded-[5px] bg-amber-500/15 px-1.5 py-0.5 text-[12px] font-semibold text-amber-400">
                 ${r.ticker}
               </span>
             )}
-            <span className="font-mono-ui text-[11px] text-[var(--ink-muted)]">
+            <span className="font-mono-ui text-[12px] text-[var(--ink-muted)]">
               {fmtDur(r.duration_sec)}
             </span>
             {r.shorts_count > 0 && (
-              <span className="rounded-[5px] bg-emerald-500/15 px-1.5 py-0.5 text-[10.5px] text-emerald-400">
+              <span className="rounded-[5px] bg-emerald-500/15 px-1.5 py-0.5 text-[12px] text-emerald-400">
                 {r.shorts_count} Short{r.shorts_count > 1 ? 's' : ''} Mined
               </span>
             )}
           </div>
           <h3 className="mt-1 text-[14px] font-medium truncate">{r.title}</h3>
-          <p className="text-[11.5px] text-[var(--ink-muted)] truncate">{r.video_filename}</p>
+          <p className="text-[13px] text-[var(--ink-muted)] truncate">{r.video_filename}</p>
         </div>
         <button
           type="button"
           disabled={!r.file_exists || !!busyMsg}
           onClick={() => mineFromRoughcut(r)}
-          className="flex items-center gap-1.5 rounded-[7px] bg-[var(--cta-bg)] px-3.5 py-2 text-[12.5px] font-medium text-[var(--cta-ink)] hover:bg-[var(--cta-hover)] disabled:opacity-45 cursor-pointer"
+          className="flex items-center gap-1.5 rounded-[7px] bg-[var(--cta-bg)] px-3.5 py-2 text-[13px] font-medium text-[var(--cta-ink)] hover:bg-[var(--cta-hover)] disabled:opacity-45 cursor-pointer"
         >
           {busyMsg ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Wand2 className="h-3.5 w-3.5" />}
-          <span>{busyMsg || 'Mine Shorts (Auto) →'}</span>
+          <span>{busyMsg || 'Find Shorts →'}</span>
         </button>
       </div>
     )
@@ -2094,17 +2094,17 @@ export function ShortsStudioView({
       {/* Top Header Bar */}
       <header className="flex shrink-0 items-center justify-between gap-4 border-b border-[var(--border)] bg-[var(--surface)] px-5 py-3">
         <div className="flex items-center gap-3 min-w-0">
-          <h1 className="text-[15px] font-semibold tracking-[-0.015em]">Shorts</h1>
+          <h1 className="text-[16px] font-semibold tracking-[-0.015em]">Shorts</h1>
         </div>
 
         <div className="flex items-center gap-2 shrink-0">
           {/* Segmented Switch: Create Short vs Shorts Studio vs Source videos */}
-          <div className="flex rounded-[8px] border border-[var(--border-strong)] bg-[var(--surface-subtle)] p-0.5 text-[12px]">
+          <div className="flex rounded-[8px] border border-[var(--border-strong)] bg-[var(--surface-subtle)] p-0.5 text-[13px]">
             <button
               type="button"
               onClick={() => onSubViewChange && onSubViewChange('create')}
               className={cn(
-                'flex items-center gap-1.5 rounded-[6px] px-2.5 py-1 cursor-pointer transition-colors',
+                'flex items-center gap-1.5 rounded-[7px] px-2.5 py-1 cursor-pointer transition-colors',
                 subView === 'create'
                   ? 'bg-[var(--surface-active)] text-[var(--ink)] font-medium shadow-2xs'
                   : 'text-[var(--ink-secondary)] hover:text-[var(--ink)]'
@@ -2117,7 +2117,7 @@ export function ShortsStudioView({
               type="button"
               onClick={() => onSubViewChange && onSubViewChange('ideas')}
               className={cn(
-                'flex items-center gap-1.5 rounded-[6px] px-2.5 py-1 cursor-pointer transition-colors',
+                'flex items-center gap-1.5 rounded-[7px] px-2.5 py-1 cursor-pointer transition-colors',
                 subView === 'ideas'
                   ? 'bg-[var(--surface-active)] text-[var(--ink)] font-medium shadow-2xs'
                   : 'text-[var(--ink-secondary)] hover:text-[var(--ink)]'
@@ -2125,13 +2125,13 @@ export function ShortsStudioView({
             >
               <Lightbulb className="h-3.5 w-3.5" />
               <span>Ideas</span>
-              <span className="font-mono-ui text-[10.5px] opacity-70">{ideasCount}</span>
+              <span className="font-mono-ui text-[12px] opacity-70">{ideasCount}</span>
             </button>
             <button
               type="button"
               onClick={() => onSubViewChange && onSubViewChange('studio')}
               className={cn(
-                'flex items-center gap-1.5 rounded-[6px] px-2.5 py-1 cursor-pointer transition-colors',
+                'flex items-center gap-1.5 rounded-[7px] px-2.5 py-1 cursor-pointer transition-colors',
                 subView === 'studio'
                   ? 'bg-[var(--surface-active)] text-[var(--ink)] font-medium shadow-2xs'
                   : 'text-[var(--ink-secondary)] hover:text-[var(--ink)]'
@@ -2139,13 +2139,13 @@ export function ShortsStudioView({
             >
               <Smartphone className="h-3.5 w-3.5" />
               <span>Review</span>
-              {!loading && <span className="font-mono-ui text-[10.5px] opacity-70">{listCounts.decide}</span>}
+              {!loading && <span className="font-mono-ui text-[12px] opacity-70">{listCounts.decide}</span>}
             </button>
             <button
               type="button"
               onClick={() => onSubViewChange && onSubViewChange('library')}
               className={cn(
-                'flex items-center gap-1.5 rounded-[6px] px-2.5 py-1 cursor-pointer transition-colors',
+                'flex items-center gap-1.5 rounded-[7px] px-2.5 py-1 cursor-pointer transition-colors',
                 subView === 'library'
                   ? 'bg-[var(--surface-active)] text-[var(--ink)] font-medium shadow-2xs'
                   : 'text-[var(--ink-secondary)] hover:text-[var(--ink)]'
@@ -2153,7 +2153,7 @@ export function ShortsStudioView({
             >
               <Library className="h-3.5 w-3.5" />
               <span>Source videos</span>
-              {!loading && <span className="font-mono-ui text-[10.5px] opacity-70">{sources.clips.length + sources.roughcuts.length}</span>}
+              {!loading && <span className="font-mono-ui text-[12px] opacity-70">{sources.clips.length + sources.roughcuts.length}</span>}
             </button>
           </div>
 
@@ -2162,16 +2162,16 @@ export function ShortsStudioView({
             onClick={() => setShowRefModal(true)}
             title="Shorts you like, used as a guide for pace and look"
             className={cn(
-              'flex items-center gap-1.5 h-8 rounded-[7px] border px-2.5 text-[12px] cursor-pointer transition-colors',
+              'flex items-center gap-1.5 h-8 rounded-[7px] border px-2.5 text-[13px] cursor-pointer transition-colors',
               activeReference
-                ? 'border-amber-500/45 bg-amber-500/12 text-amber-300 font-medium'
+                ? 'border-[var(--ink-secondary)] bg-[var(--surface-active)] text-[var(--ink)] font-medium'
                 : 'border-[var(--border-strong)] bg-[var(--surface-subtle)] text-[var(--ink-secondary)] hover:text-[var(--ink)]'
             )}
           >
             <Star className={cn('h-3.5 w-3.5', activeReference && 'fill-amber-400 text-amber-400')} />
             <span>{activeReference ? `Style: ${activeReference.title.slice(0, 18)}` : 'Style examples'}</span>
             {references.length > 0 && (
-              <span className="font-mono-ui text-[10.5px] opacity-75">{references.length}</span>
+              <span className="font-mono-ui text-[12px] opacity-75">{references.length}</span>
             )}
           </button>
 
@@ -2211,9 +2211,9 @@ export function ShortsStudioView({
             <div className="flex flex-wrap items-center gap-1.5">
               {[
                 { id: 'all', label: 'All', count: sources.clips.length + sources.roughcuts.length, icon: Layers },
-                { id: 'clips', label: 'Livestream Clips', count: sources.clips.length, icon: Film },
-                { id: 'roughcuts', label: 'Studio Long-Form', count: sources.roughcuts.length, icon: Scissors },
-                { id: 'companion', label: 'Raw Video / Livestream', count: null, icon: Upload },
+                { id: 'clips', label: 'Livestream clips', count: sources.clips.length, icon: Film },
+                { id: 'roughcuts', label: 'Your videos', count: sources.roughcuts.length, icon: Scissors },
+                { id: 'companion', label: 'A recording', count: null, icon: Upload },
               ].map((t) => {
                 const Icon = t.icon
                 return (
@@ -2222,7 +2222,7 @@ export function ShortsStudioView({
                     type="button"
                     onClick={() => setLibTab(t.id)}
                     className={cn(
-                      'flex items-center gap-1.5 rounded-[7px] px-3 py-1.5 text-[12.5px] cursor-pointer transition-colors border',
+                      'flex items-center gap-1.5 rounded-[7px] px-3 py-1.5 text-[13px] cursor-pointer transition-colors border',
                       libTab === t.id
                         ? 'bg-[var(--surface-active)] border-[var(--border-strong)] text-[var(--ink)] font-medium'
                         : 'border-transparent text-[var(--ink-secondary)] hover:text-[var(--ink)] hover:bg-[var(--surface-hover)]'
@@ -2231,7 +2231,7 @@ export function ShortsStudioView({
                     <Icon className="h-3.5 w-3.5" />
                     <span>{t.label}</span>
                     {t.count !== null && (
-                      <span className="font-mono-ui text-[10.5px] text-[var(--ink-muted)]">{t.count}</span>
+                      <span className="font-mono-ui text-[12px] text-[var(--ink-muted)]">{t.count}</span>
                     )}
                   </button>
                 )
@@ -2244,7 +2244,7 @@ export function ShortsStudioView({
                   <select
                     value={libShowFilter}
                     onChange={(e) => setLibShowFilter(e.target.value)}
-                    className="h-8 rounded-[7px] border border-[var(--border-strong)] bg-[var(--surface)] px-2.5 text-[12px] text-[var(--ink)] cursor-pointer"
+                    className="h-8 rounded-[7px] border border-[var(--border-strong)] bg-[var(--surface)] px-2.5 text-[13px] text-[var(--ink)] cursor-pointer"
                   >
                     <option value="all">All Shows ({sources.clips.length})</option>
                     {showNames.map((sn) => (
@@ -2259,7 +2259,7 @@ export function ShortsStudioView({
                     value={libDateRange}
                     onChange={(e) => setLibDateRange(e.target.value)}
                     title="Filter by recording date"
-                    className="h-8 rounded-[7px] border border-[var(--border-strong)] bg-[var(--surface)] pl-7 pr-2.5 text-[12px] text-[var(--ink)] cursor-pointer"
+                    className="h-8 rounded-[7px] border border-[var(--border-strong)] bg-[var(--surface)] pl-7 pr-2.5 text-[13px] text-[var(--ink)] cursor-pointer"
                   >
                     <option value="all">All Dates</option>
                     <option value="7d">Last 7 Days</option>
@@ -2275,7 +2275,7 @@ export function ShortsStudioView({
                     value={libSort}
                     onChange={(e) => setLibSort(e.target.value)}
                     title="Sort clips"
-                    className="h-8 rounded-[7px] border border-[var(--border-strong)] bg-[var(--surface)] pl-7 pr-2.5 text-[12px] text-[var(--ink)] cursor-pointer"
+                    className="h-8 rounded-[7px] border border-[var(--border-strong)] bg-[var(--surface)] pl-7 pr-2.5 text-[13px] text-[var(--ink)] cursor-pointer"
                   >
                     <option value="newest">Most Recent</option>
                     <option value="oldest">Oldest First</option>
@@ -2290,7 +2290,7 @@ export function ShortsStudioView({
                     value={libSearch}
                     onChange={(e) => setLibSearch(e.target.value)}
                     placeholder="Filter clips, tickers, or YYYY-MM…"
-                    className="h-8 w-48 rounded-[7px] border border-[var(--border-strong)] bg-[var(--surface)] pl-8 pr-2.5 text-[12px] text-[var(--ink)] placeholder:text-[var(--ink-muted)]"
+                    className="h-8 w-48 rounded-[7px] border border-[var(--border-strong)] bg-[var(--surface)] pl-8 pr-2.5 text-[13px] text-[var(--ink)] placeholder:text-[var(--ink-muted)]"
                   />
                 </div>
               </div>
@@ -2305,7 +2305,7 @@ export function ShortsStudioView({
                   <div className="surface-card rounded-[12px] p-10 text-center">
                     <Library className="mx-auto h-8 w-8 text-[var(--ink-muted)] mb-2" />
                     <div className="text-[14px] font-medium">No matching clips or studio videos</div>
-                    <p className="mt-1 text-[12.5px] text-[var(--ink-secondary)]">
+                    <p className="mt-1 text-[13px] text-[var(--ink-secondary)]">
                       Try widening the Date filter or clearing your search query.
                     </p>
                   </div>
@@ -2324,7 +2324,7 @@ export function ShortsStudioView({
                   <div className="surface-card rounded-[12px] p-10 text-center">
                     <Film className="mx-auto h-8 w-8 text-[var(--ink-muted)] mb-2" />
                     <div className="text-[14px] font-medium">No exported Livestream Clips found yet</div>
-                    <p className="mt-1 text-[12.5px] text-[var(--ink-secondary)]">
+                    <p className="mt-1 text-[13px] text-[var(--ink-secondary)]">
                       Clip segments in <strong>Livestreams → Clips</strong> and they will automatically appear in this library ready to convert into Shorts.
                     </p>
                   </div>
@@ -2341,7 +2341,7 @@ export function ShortsStudioView({
                   <div className="surface-card rounded-[12px] p-10 text-center">
                     <Scissors className="mx-auto h-8 w-8 text-[var(--ink-muted)] mb-2" />
                     <div className="text-[14px] font-medium">No analyzed Rough Cuts found yet</div>
-                    <p className="mt-1 text-[12.5px] text-[var(--ink-secondary)]">
+                    <p className="mt-1 text-[13px] text-[var(--ink-secondary)]">
                       Analyze any studio video in <strong>Rough Cut</strong> and AI will dynamically mine every complete-arc Short (50s–2m45s) with zero re-transcription.
                     </p>
                   </div>
@@ -2355,28 +2355,28 @@ export function ShortsStudioView({
             {libTab === 'companion' && (
               <div className="mx-auto max-w-2xl surface-card rounded-[12px] p-6 space-y-4">
                 <div>
-                  <h2 className="text-[15px] font-semibold">Mine Raw Livestream / Video File — or Import Companion Short</h2>
-                  <p className="mt-1 text-[12.5px] text-[var(--ink-secondary)]">
+                  <h2 className="text-[16px] font-semibold">Find Shorts in a recording, or bring in one you edited</h2>
+                  <p className="mt-1 text-[13px] text-[var(--ink-secondary)]">
                     Drop any raw recording — including <strong>2–4 hour livestreams</strong> (<code>.mp4</code>, <code>.mov</code>, <code>.mkv</code>) — and AI transcribes once on M4 GPU, scans the full timeline in parallel chapters, and extracts standalone <strong>50s–2m45s (&lt;3 min)</strong> Shorts automatically.
                   </p>
                 </div>
 
                 <div className="space-y-3">
                   <div>
-                    <label className="block text-[11.5px] font-medium text-[var(--ink-secondary)] mb-1">
-                      Raw Livestream / Video Path (.mp4 / .mov / .mkv)
+                    <label className="block text-[13px] font-medium text-[var(--ink-secondary)] mb-1">
+                      Recording (.mp4, .mov or .mkv)
                     </label>
                     <div className="flex items-center gap-2">
                       <input
                         value={compPath}
                         onChange={(e) => setCompPath(e.target.value)}
                         placeholder="/Users/Tevis_1/Movies/power_hour_2hr_livestream.mp4"
-                        className="h-9 flex-1 rounded-[8px] border border-[var(--border-strong)] bg-[var(--surface-subtle)] px-3 text-[12.5px]"
+                        className="h-9 flex-1 rounded-[8px] border border-[var(--border-strong)] bg-[var(--surface-subtle)] px-3 text-[13px]"
                       />
                       <button
                         type="button"
                         onClick={pickRawVideoFile}
-                        className="flex h-9 shrink-0 items-center gap-1.5 rounded-[8px] border border-[var(--border-strong)] bg-[var(--surface)] px-3 text-[12px] font-medium text-[var(--ink)] hover:bg-[var(--surface-hover)] cursor-pointer"
+                        className="flex h-9 shrink-0 items-center gap-1.5 rounded-[7px] border border-[var(--border-strong)] bg-[var(--surface)] px-3 text-[13px] font-medium text-[var(--ink)] hover:bg-[var(--surface-hover)] cursor-pointer"
                       >
                         <FolderOpen className="h-3.5 w-3.5" />
                         <span>Browse…</span>
@@ -2386,8 +2386,8 @@ export function ShortsStudioView({
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div>
-                      <label className="block text-[11.5px] font-medium text-[var(--ink-secondary)] mb-1">
-                        Link Producer Project (Optional)
+                      <label className="block text-[13px] font-medium text-[var(--ink-secondary)] mb-1">
+                        Video it belongs to (optional)
                       </label>
                       <select
                         value={compProjectId}
@@ -2400,9 +2400,9 @@ export function ShortsStudioView({
                             if (!compTitle) setCompTitle(`${p.ticker ? p.ticker + ' ' : ''}Companion Short`)
                           }
                         }}
-                        className="h-9 w-full rounded-[8px] border border-[var(--border-strong)] bg-[var(--surface-subtle)] px-3 text-[12.5px]"
+                        className="h-9 w-full rounded-[8px] border border-[var(--border-strong)] bg-[var(--surface-subtle)] px-3 text-[13px]"
                       >
-                        <option value="">None (Standalone Short)</option>
+                        <option value="">None</option>
                         {sources.projects.map((p) => (
                           <option key={p.id} value={p.id}>
                             {p.ticker ? `[${p.ticker}] ` : ''}{p.title}{p.has_companion_short ? ' ✓ Script' : ''}
@@ -2411,39 +2411,39 @@ export function ShortsStudioView({
                       </select>
                     </div>
                     <div>
-                      <label className="block text-[11.5px] font-medium text-[var(--ink-secondary)] mb-1">
+                      <label className="block text-[13px] font-medium text-[var(--ink-secondary)] mb-1">
                         Ticker
                       </label>
                       <input
                         value={compTicker}
                         onChange={(e) => setCompTicker(e.target.value.toUpperCase())}
                         placeholder="SOFI"
-                        className="h-9 w-full rounded-[8px] border border-[var(--border-strong)] bg-[var(--surface-subtle)] px-3 text-[12.5px] font-mono-ui"
+                        className="h-9 w-full rounded-[8px] border border-[var(--border-strong)] bg-[var(--surface-subtle)] px-3 text-[13px] font-mono-ui"
                       />
                     </div>
                   </div>
 
                   <div>
-                    <label className="block text-[11.5px] font-medium text-[var(--ink-secondary)] mb-1">
-                      Working Short Title
+                    <label className="block text-[13px] font-medium text-[var(--ink-secondary)] mb-1">
+                      Title
                     </label>
                     <input
                       value={compTitle}
                       onChange={(e) => setCompTitle(e.target.value)}
                       placeholder="SoFi Q3 Fee Revenue Surge"
-                      className="h-9 w-full rounded-[8px] border border-[var(--border-strong)] bg-[var(--surface-subtle)] px-3 text-[12.5px]"
+                      className="h-9 w-full rounded-[8px] border border-[var(--border-strong)] bg-[var(--surface-subtle)] px-3 text-[13px]"
                     />
                   </div>
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div>
-                      <label className="block text-[11.5px] font-medium text-[var(--ink-secondary)] mb-1">
-                        Default Visual Layout
+                      <label className="block text-[13px] font-medium text-[var(--ink-secondary)] mb-1">
+                        Layout
                       </label>
                       <select
                         value={compLayout}
                         onChange={(e) => setCompLayout(e.target.value)}
-                        className="h-9 w-full rounded-[8px] border border-[var(--border-strong)] bg-[var(--surface-subtle)] px-3 text-[12.5px]"
+                        className="h-9 w-full rounded-[8px] border border-[var(--border-strong)] bg-[var(--surface-subtle)] px-3 text-[13px]"
                       >
                         {LAYOUT_OPTIONS.map((l) => (
                           <option key={l.id} value={l.id}>{l.name}</option>
@@ -2451,16 +2451,16 @@ export function ShortsStudioView({
                       </select>
                     </div>
                     <div>
-                      <label className="block text-[11.5px] font-medium text-[var(--ink-secondary)] mb-1">
-                        Background Keying Mode
+                      <label className="block text-[13px] font-medium text-[var(--ink-secondary)] mb-1">
+                        Background removal
                       </label>
                       <select
                         value={compMatting}
                         onChange={(e) => setCompMatting(e.target.value)}
-                        className="h-9 w-full rounded-[8px] border border-[var(--border-strong)] bg-[var(--surface-subtle)] px-3 text-[12.5px]"
+                        className="h-9 w-full rounded-[8px] border border-[var(--border-strong)] bg-[var(--surface-subtle)] px-3 text-[13px]"
                       >
-                        <option value="rvm">AI Virtual Green Screen (No backdrop needed)</option>
-                        <option value="chromakey">Physical Green Screen (Chroma Key)</option>
+                        <option value="rvm">AI (no green screen)</option>
+                        <option value="chromakey">Real green screen</option>
                       </select>
                     </div>
                   </div>
@@ -2471,27 +2471,27 @@ export function ShortsStudioView({
                     type="button"
                     disabled={!!busyMap.import_edited}
                     onClick={openImportEditedModal}
-                    title="Bypass mining and import an already-edited DaVinci Resolve clip (up to 3 min) straight into Shorts for 9:16 + captions + motion graphics"
-                    className="flex items-center gap-1.5 rounded-[8px] border border-emerald-500/45 bg-emerald-500/12 px-3.5 py-2 text-[12.5px] font-medium text-emerald-300 hover:bg-emerald-500/20 disabled:opacity-45 cursor-pointer"
+                    title="Bring in a clip you already edited, up to 3 minutes, to add captions and graphics"
+                    className="flex items-center gap-1.5 rounded-[7px] border border-[var(--border-strong)] bg-[var(--surface)] px-3.5 py-2 text-[13px] font-medium text-[var(--ink)] hover:bg-[var(--surface-hover)] disabled:opacity-45 cursor-pointer"
                   >
                     {busyMap.import_edited ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Sparkles className="h-3.5 w-3.5" />}
-                    <span>{busyMap.import_edited || 'Import Edited Short'}</span>
+                    <span>{busyMap.import_edited || 'Bring in an edited Short'}</span>
                   </button>
                   <button
                     type="button"
                     disabled={!!busyMap.edited_vid}
                     onClick={mineFromEditedVideo}
                     title="Transcribe on M4 GPU & scan full recording (supports 2–4 hr raw livestreams) to dynamically extract standalone 50s–2m45s (<3 min) Shorts"
-                    className="flex items-center gap-1.5 rounded-[8px] bg-[var(--cta-bg)] px-4 py-2 text-[13px] font-medium text-[var(--cta-ink)] hover:bg-[var(--cta-hover)] disabled:opacity-45 cursor-pointer"
+                    className="flex items-center gap-1.5 rounded-[7px] bg-[var(--cta-bg)] px-4 py-2 text-[13px] font-medium text-[var(--cta-ink)] hover:bg-[var(--cta-hover)] disabled:opacity-45 cursor-pointer"
                   >
                     {busyMap.edited_vid ? <Loader2 className="h-4 w-4 animate-spin" /> : <Wand2 className="h-4 w-4" />}
-                    <span>{busyMap.edited_vid || 'Mine Shorts from Raw Video / Livestream (Auto)'}</span>
+                    <span>{busyMap.edited_vid || 'Find Shorts in this recording'}</span>
                   </button>
                   <button
                     type="button"
                     disabled={!!busyMap.companion}
                     onClick={createCompanionJob}
-                    className="flex items-center gap-1.5 rounded-[8px] border border-[var(--border-strong)] bg-[var(--surface)] px-3.5 py-2 text-[12.5px] font-medium text-[var(--ink)] hover:bg-[var(--surface-hover)] disabled:opacity-45 cursor-pointer"
+                    className="flex items-center gap-1.5 rounded-[7px] border border-[var(--border-strong)] bg-[var(--surface)] px-3.5 py-2 text-[13px] font-medium text-[var(--ink)] hover:bg-[var(--surface-hover)] disabled:opacity-45 cursor-pointer"
                   >
                     {busyMap.companion ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Plus className="h-3.5 w-3.5" />}
                     <span>Import 50s Companion Short</span>
@@ -2551,7 +2551,7 @@ export function ShortsStudioView({
         <>
         <div className="flex shrink-0 items-center gap-3 border-b border-[var(--border)] bg-[var(--surface)] px-5 py-2">
           <Button onClick={() => setAdjusting(false)}><ArrowLeft className="h-4 w-4" />Done adjusting</Button>
-          <span className="min-w-0 truncate text-[13.5px] font-medium">{selectedJob.title}</span>
+          <span className="min-w-0 truncate text-[14px] font-medium">{selectedJob.title}</span>
         </div>
         <nav aria-label="Shorts workspace" className="flex shrink-0 gap-2 border-b border-[var(--border)] p-2 min-[1100px]:hidden">
           {['Preview', 'Edit'].map((pane) => (
@@ -2566,13 +2566,13 @@ export function ShortsStudioView({
           {/* CENTER STAGE: 9:16 Vertical Preview + Render Controls */}
           <section className={cn("flex min-h-0 flex-col items-center justify-between border-r border-[var(--border)] bg-[var(--bg)] p-4 overflow-y-auto", compactPane !== 'Preview' && 'max-[1100px]:hidden')}>
             {!selectedJob ? (
-              <div className="my-auto text-center text-[12.5px] text-[var(--ink-muted)] px-4">
+              <div className="my-auto text-center text-[13px] text-[var(--ink-muted)] px-4">
                 Select a Short from the queue or convert a Livestream Clip in <strong>Source videos</strong>.
               </div>
             ) : (
               <>
                 {/* Preview Mode Pills — all clickable (Layout Sim lets you compare layouts & position captions before rendering!) */}
-                <div className="flex w-full flex-wrap items-center justify-center gap-1 text-[11px] mb-2">
+                <div className="flex w-full flex-wrap items-center justify-center gap-1 text-[12px] mb-2">
                   {[
                     { id: 'video', label: selectedJob.output_mp4_path && selectedJob.status === 'ready' ? 'Finished video' : 'Recording' },
                     ...(selectedJob.spec?.source_video ? [{ id: 'layout_sim', label: 'Try layouts' }] : []),
@@ -2586,7 +2586,7 @@ export function ShortsStudioView({
                       disabled={!!busyMap.cover && m.id !== 'video' && m.id !== 'layout_sim'}
                       onClick={() => switchPreviewMode(m.id)}
                       className={cn(
-                        'rounded-[6px] px-2 py-1 cursor-pointer transition-colors disabled:opacity-50',
+                        'rounded-[7px] px-2 py-1 cursor-pointer transition-colors disabled:opacity-50',
                         previewMode === m.id
                           ? 'bg-[var(--surface-active)] text-[var(--ink)] font-medium border border-[var(--border-strong)]'
                           : 'text-[var(--ink-secondary)] hover:text-[var(--ink)] hover:bg-[var(--surface-hover)]'
@@ -2611,9 +2611,9 @@ export function ShortsStudioView({
                         type="button"
                         onClick={() => switchJobLayout(opt.id, { openSim: previewMode === 'layout_sim' })}
                         className={cn(
-                          'rounded-full border px-2 py-0.5 text-[9.5px] font-medium cursor-pointer transition-colors',
+                          'rounded-full border px-2 py-0.5 text-[11px] font-medium cursor-pointer transition-colors',
                           selectedJob.layout === opt.id
-                            ? 'border-amber-400 bg-amber-500/20 text-amber-200 font-semibold'
+                            ? 'border-[var(--ink-secondary)] bg-[var(--surface-active)] text-[var(--ink)] font-semibold'
                             : 'border-[var(--border-strong)] bg-[var(--surface-subtle)] text-[var(--ink-muted)] hover:text-[var(--ink)]'
                         )}
                       >
@@ -2656,7 +2656,7 @@ export function ShortsStudioView({
                         />
                         {soloSfxActive && (
                           <div className="pointer-events-none absolute top-2.5 inset-x-2 flex justify-center z-20">
-                            <span className="rounded-full bg-amber-500/95 px-2.5 py-0.5 font-mono-ui text-[9.5px] font-bold tracking-wider text-black shadow">
+                            <span className="rounded-full bg-amber-500/95 px-2.5 py-0.5 font-mono-ui text-[11px] font-bold tracking-wider text-black shadow">
                               SOLO SFX TEST · VO &amp; MUSIC MUTED
                             </span>
                           </div>
@@ -2666,7 +2666,7 @@ export function ShortsStudioView({
                             className="pointer-events-none absolute inset-x-0 flex items-center justify-center border-y border-dashed border-amber-400 bg-amber-400/15 py-2 transition-all"
                             style={{ top: `${captionYGuidePct}%`, transform: 'translateY(-50%)' }}
                           >
-                            <span className="rounded bg-black/85 px-2.5 py-0.5 font-mono-ui text-[10px] font-bold tracking-wider text-amber-300 shadow">
+                            <span className="rounded bg-black/85 px-2.5 py-0.5 font-mono-ui text-[12px] font-bold tracking-wider text-amber-300 shadow">
                               CAPTIONS HERE · {captionYGuidePct}%
                             </span>
                           </div>
@@ -2693,15 +2693,15 @@ export function ShortsStudioView({
                               style={{ top: '6%', height: simLayout === 'split_media_top' ? '43%' : '44%' }}
                             >
                               <div className="flex items-center justify-between gap-1">
-                                <span className="rounded bg-amber-400 px-1 py-0.5 font-mono-ui text-[8.5px] font-extrabold text-[#050b2f]">
+                                <span className="rounded bg-amber-400 px-1 py-0.5 font-mono-ui text-[11px] font-extrabold text-[#050b2f]">
                                   ${selectedJob.ticker || 'STAT'}
                                 </span>
-                                <span className="font-mono-ui text-[8px] uppercase text-amber-300/90">
+                                <span className="font-mono-ui text-[11px] uppercase text-amber-300/90">
                                   MOTION STAGE
                                 </span>
                               </div>
                               <div className="my-auto text-center">
-                                <div className="text-[11px] font-bold text-white leading-tight line-clamp-2">
+                                <div className="text-[12px] font-bold text-white leading-tight line-clamp-2">
                                   {selectedJob.spec?.banner?.headline || selectedJob.title}
                                 </div>
                               </div>
@@ -2823,19 +2823,19 @@ export function ShortsStudioView({
                                 <div className="flex items-center justify-between gap-1">
                                   <div className="flex items-center gap-1 min-w-0">
                                     {selectedJob.ticker && (
-                                      <span className="rounded bg-amber-400 px-1 py-0.5 font-mono-ui text-[8.5px] font-bold text-[#050b2f]">
+                                      <span className="rounded bg-amber-400 px-1 py-0.5 font-mono-ui text-[11px] font-bold text-[#050b2f]">
                                         ${selectedJob.ticker}
                                       </span>
                                     )}
-                                    <span className="text-[8.5px] font-semibold uppercase tracking-wider text-slate-300 truncate">
+                                    <span className="text-[11px] font-semibold text-slate-300 truncate">
                                       {selectedJob.spec?.banner?.kicker || 'FLOATING CARD'}
                                     </span>
                                   </div>
-                                  <span className="rounded bg-white/10 px-1.5 py-0.5 text-[8px] font-medium text-amber-300 shrink-0">
+                                  <span className="rounded bg-white/10 px-1.5 py-0.5 text-[11px] font-medium text-amber-300 shrink-0">
                                     {selectedJob.status === 'rendering' ? `${Math.round(selectedJob.progress || 0)}%` : 'PREVIEW'}
                                   </span>
                                 </div>
-                                <div className="mt-0.5 text-[10.5px] font-bold text-white leading-tight line-clamp-2">
+                                <div className="mt-0.5 text-[12px] font-bold text-white leading-tight line-clamp-2">
                                   {selectedJob.spec?.banner?.headline || selectedJob.title}
                                 </div>
                               </div>
@@ -2849,7 +2849,7 @@ export function ShortsStudioView({
                               style={{ top: `${captionYGuidePct ?? simCapPct}%`, transform: 'translateY(-50%)' }}
                             >
                               <span
-                                className="rounded px-2 py-0.5 text-[13px] font-black uppercase tracking-wide text-amber-300 text-center"
+                                className="rounded px-2 py-0.5 text-[13px] font-black  text-amber-300 text-center"
                                 style={{
                                   background: selectedJob.spec?.caption_style === 'gold_box' ? 'rgba(5,9,32,0.82)' : 'rgba(0,0,0,0.45)',
                                   textShadow: '0 2px 6px rgba(0,0,0,0.95)',
@@ -2878,7 +2878,7 @@ export function ShortsStudioView({
                 </div>
 
                 {dirtyMap[selectedJob.id] && selectedJob.status === 'ready' && (
-                  <div className="mt-2 w-full rounded-[6px] border border-amber-500/35 bg-amber-500/10 px-2.5 py-1 text-center text-[10.5px] text-amber-300">
+                  <div className="mt-2 w-full rounded-[6px] border border-amber-500/35 bg-amber-500/10 px-2.5 py-1 text-center text-[12px] text-amber-300">
                     You changed this Short. Make it again to see it.
                   </div>
                 )}
@@ -2886,7 +2886,7 @@ export function ShortsStudioView({
                 {/* Progress / Error banner */}
                 {selectedJob.status === 'rendering' && (
                   <div className="mt-3 w-full space-y-1">
-                    <div className="flex justify-between text-[11px] text-amber-400">
+                    <div className="flex justify-between text-[12px] text-amber-400">
                       <span className="truncate">{selectedJob.status_message || 'Rendering…'}</span>
                       <span className="font-mono-ui">{Math.round(selectedJob.progress || 0)}%</span>
                     </div>
@@ -2899,7 +2899,7 @@ export function ShortsStudioView({
                   </div>
                 )}
                 {selectedJob.status === 'error' && selectedJob.error_text && (
-                  <div className="mt-2 w-full rounded-[7px] border border-red-500/30 bg-red-500/10 p-2 text-[11px] text-red-400 break-words">
+                  <div className="mt-2 w-full rounded-[7px] border border-red-500/30 bg-red-500/10 p-2 text-[12px] text-red-400 break-words">
                     {selectedJob.error_text}
                   </div>
                 )}
@@ -2910,7 +2910,7 @@ export function ShortsStudioView({
                     type="button"
                     disabled={selectedJob.status === 'rendering'}
                     onClick={startRender}
-                    className="flex w-full items-center justify-center gap-2 rounded-[8px] bg-[var(--cta-bg)] px-3 py-2 text-[12.5px] font-medium text-[var(--cta-ink)] hover:bg-[var(--cta-hover)] disabled:opacity-45 cursor-pointer"
+                    className="flex w-full items-center justify-center gap-2 rounded-[7px] bg-[var(--cta-bg)] px-3 py-2 text-[13px] font-medium text-[var(--cta-ink)] hover:bg-[var(--cta-hover)] disabled:opacity-45 cursor-pointer"
                   >
                     {selectedJob.status === 'rendering' ? (
                       <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -2925,7 +2925,7 @@ export function ShortsStudioView({
                       type="button"
                       disabled={downloadingMp4 || selectedJob.status === 'rendering'}
                       onClick={downloadShortMp4}
-                      className="flex w-full items-center justify-center gap-1.5 rounded-[8px] border border-emerald-500/45 bg-emerald-500/12 px-3 py-1.5 text-[12px] font-medium text-emerald-300 hover:bg-emerald-500/20 disabled:opacity-45 cursor-pointer"
+                      className="flex w-full items-center justify-center gap-1.5 rounded-[7px] border border-[var(--border-strong)] bg-[var(--surface)] px-3 py-1.5 text-[13px] font-medium text-[var(--ink)] hover:bg-[var(--surface-hover)] disabled:opacity-45 cursor-pointer"
                       title="Save a flattened 1080×1920 MP4 copy into Downloads & reveal in Finder to drag into DaVinci Resolve"
                     >
                       {downloadingMp4 ? (
@@ -2942,16 +2942,16 @@ export function ShortsStudioView({
                       type="button"
                       disabled={exportingXml}
                       onClick={exportResolveXml}
-                      title="Export a real-time editable multi-track 9:16 DaVinci Resolve project (.fcpxml + V1 Navy/Audio + V2 Every Graphic/Video/Image + V3 Virtual Green Screen Alpha + V4 Captions Alpha + Originals folder)"
-                      className="flex items-center justify-center gap-1 rounded-[7px] border border-amber-400/50 bg-amber-500/12 px-2 py-1.5 text-[11.5px] font-medium text-amber-200 hover:bg-amber-500/20 disabled:opacity-45 cursor-pointer"
+                      title="A Resolve project with the video, graphics, cutout and captions on their own tracks"
+                      className="flex items-center justify-center gap-1 rounded-[7px] border border-[var(--border-strong)] bg-[var(--surface)] px-2 py-1.5 text-[13px] font-medium text-[var(--ink)] hover:bg-[var(--surface-hover)] disabled:opacity-45 cursor-pointer"
                     >
                       {exportingXml ? <Loader2 className="h-3 w-3 animate-spin" /> : <Layers className="h-3 w-3" />}
-                      <span className="truncate">{exportingXml ? (exportXmlStatus || 'Exporting…') : 'Export for Resolve'}</span>
+                      <span className="truncate">{exportingXml ? (exportXmlStatus || 'Exporting…') : 'For Resolve'}</span>
                     </button>
                     <button
                       type="button"
                       onClick={revealOutput}
-                      className="flex items-center justify-center gap-1 rounded-[7px] border border-[var(--border-strong)] bg-[var(--surface)] px-2 py-1.5 text-[11.5px] text-[var(--ink-secondary)] hover:text-[var(--ink)] cursor-pointer"
+                      className="flex items-center justify-center gap-1 rounded-[7px] border border-[var(--border-strong)] bg-[var(--surface)] px-2 py-1.5 text-[13px] text-[var(--ink-secondary)] hover:text-[var(--ink)] cursor-pointer"
                     >
                       <FolderOpen className="h-3 w-3" />
                       <span>Show the file</span>
@@ -2965,7 +2965,7 @@ export function ShortsStudioView({
                     const vIssues = Array.isArray(vqa?.issues) ? vqa.issues : []
                     return (
                       <div className={cn(
-                        'rounded-[8px] border p-2 text-[11px] space-y-1.5',
+                        'rounded-[8px] border p-2 text-[12px] space-y-1.5',
                         vStatus === 'fail'
                           ? 'border-red-500/40 bg-red-500/10'
                           : vStatus === 'warn'
@@ -2992,7 +2992,7 @@ export function ShortsStudioView({
                               <button
                                 type="button"
                                 onClick={() => setShowVisualQaModal(true)}
-                                className="rounded px-1.5 py-0.5 text-[10.5px] border border-[var(--border-strong)] bg-[var(--surface)] text-[var(--ink)] hover:bg-[var(--surface-hover)] cursor-pointer"
+                                className="rounded px-1.5 py-0.5 text-[12px] border border-[var(--border-strong)] bg-[var(--surface)] text-[var(--ink)] hover:bg-[var(--surface-hover)] cursor-pointer"
                               >
                                 See the frames
                               </button>
@@ -3001,14 +3001,14 @@ export function ShortsStudioView({
                               type="button"
                               disabled={runningVisualQa || selectedJob.status === 'rendering'}
                               onClick={runVisualQaCheck}
-                              className="rounded px-1.5 py-0.5 text-[10.5px] border border-[var(--border-strong)] bg-[var(--surface)] text-[var(--ink-secondary)] hover:text-[var(--ink)] disabled:opacity-45 cursor-pointer"
+                              className="rounded px-1.5 py-0.5 text-[12px] border border-[var(--border-strong)] bg-[var(--surface)] text-[var(--ink-secondary)] hover:text-[var(--ink)] disabled:opacity-45 cursor-pointer"
                             >
                               {runningVisualQa ? 'Checking…' : (vqa ? 'Check again' : 'Check it')}
                             </button>
                           </div>
                         </div>
                         {vqa?.summary && (
-                          <p className="text-[10.5px] text-[var(--ink-secondary)] leading-snug line-clamp-2">{vqa.summary}</p>
+                          <p className="text-[12px] text-[var(--ink-secondary)] leading-snug line-clamp-2">{vqa.summary}</p>
                         )}
                       </div>
                     )
@@ -3024,14 +3024,14 @@ export function ShortsStudioView({
             {!selectedJob ? (
               <div className="m-auto text-center p-8 max-w-md space-y-2">
                 <Smartphone className="mx-auto h-9 w-9 text-[var(--ink-muted)]" />
-                <h2 className="text-[15px] font-semibold">Start a Vertical Short</h2>
-                <p className="text-[12.5px] text-[var(--ink-secondary)]">
+                <h2 className="text-[16px] font-semibold">Start a Vertical Short</h2>
+                <p className="text-[13px] text-[var(--ink-secondary)]">
                   Head to <strong>Source videos</strong> to convert any 5-minute Livestream Clip, mine 3–5 Shorts from a Studio Rough Cut, or import a freshly recorded 50s Companion Short.
                 </p>
                 <button
                   type="button"
                   onClick={() => onSubViewChange && onSubViewChange('library')}
-                  className="mt-2 inline-flex items-center gap-1.5 rounded-[8px] bg-[var(--cta-bg)] px-4 py-2 text-[12.5px] font-medium text-[var(--cta-ink)] cursor-pointer"
+                  className="mt-2 inline-flex items-center gap-1.5 rounded-[7px] bg-[var(--cta-bg)] px-4 py-2 text-[13px] font-medium text-[var(--cta-ink)] cursor-pointer"
                 >
                   <Library className="h-3.5 w-3.5" />
                   <span>Go to Source videos →</span>
@@ -3055,7 +3055,7 @@ export function ShortsStudioView({
                           onClick={() => setRightTab(t.id)}
                           title={t.label}
                           className={cn(
-                            'flex items-center gap-1.5 rounded-[7px] px-3 py-1.5 text-[12px] cursor-pointer transition-colors',
+                            'flex items-center gap-1.5 rounded-[7px] px-3 py-1.5 text-[13px] cursor-pointer transition-colors',
                             rightTab === t.id
                               ? 'bg-[var(--surface-active)] text-[var(--ink)] font-medium'
                               : 'text-[var(--ink-secondary)] hover:text-[var(--ink)] hover:bg-[var(--surface-hover)]'
@@ -3075,18 +3075,18 @@ export function ShortsStudioView({
                   {rightTab === 'design' && (
                     <>
                       {/* AI Shorts Producer & YT/IG Algorithm Scorecard */}
-                      <div className="surface-card rounded-[11px] p-4 space-y-3 border border-amber-500/20">
+                      <div className="surface-card rounded-[11px] p-4 space-y-3">
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           <div>
                             <div className="flex items-center gap-2">
                               <h3 className="text-[13px] font-semibold flex items-center gap-1.5">
-                                <Wand2 className="h-3.5 w-3.5 text-amber-400" />
+                                <Wand2 className="h-3.5 w-3.5 text-[var(--ink-secondary)]" />
                                 <span>AI edit</span>
                               </h3>
                               {selectedJob.spec?.producer_brief?.overall_score != null && (
                                 <span
                                   className={cn(
-                                    'font-mono-ui rounded-full px-2 py-0.5 text-[10.5px] font-semibold',
+                                    'font-mono-ui rounded-full px-2 py-0.5 text-[12px] font-semibold',
                                     selectedJob.spec.producer_brief.overall_score >= 82
                                       ? 'bg-emerald-500/15 text-emerald-400'
                                       : 'bg-amber-500/15 text-amber-400'
@@ -3096,12 +3096,12 @@ export function ShortsStudioView({
                                 </span>
                               )}
                               {selectedJob.spec?.producer_brief?.outtakes_guarded && (
-                                <span className="rounded-full bg-emerald-500/10 px-2 py-0.5 text-[10px] text-emerald-400">
+                                <span className="rounded-full bg-emerald-500/10 px-2 py-0.5 text-[12px] text-emerald-400">
                                   Outtakes removed
                                 </span>
                               )}
                             </div>
-                            <p className="text-[11px] text-[var(--ink-muted)] mt-0.5">
+                            <p className="text-[12px] text-[var(--ink-muted)] mt-0.5">
                               Trims pauses and filler words, picks a layout and times graphics to what you say.
                             </p>
                           </div>
@@ -3110,18 +3110,18 @@ export function ShortsStudioView({
                               value={selectedJob.spec?.motion_density || 'balanced'}
                               onChange={(e) => updateSpecField({ motion_density: e.target.value })}
                               title="Motion Graphics Volume — pick Every Stat so every spoken metric gets its own graphic"
-                              className="h-8 rounded-[7px] border border-[var(--border-strong)] bg-[var(--surface-subtle)] px-2 text-[11.5px] font-medium"
+                              className="h-8 rounded-[7px] border border-[var(--border-strong)] bg-[var(--surface-subtle)] px-2 text-[13px] font-medium"
                             >
                               <option value="light">Graphics: Light</option>
                               <option value="balanced">Graphics: Balanced</option>
-                              <option value="high">Graphics: High (Fast)</option>
-                              <option value="every_stat">Graphics: Every Stat (Max)</option>
+                              <option value="high">Graphics: Many</option>
+                              <option value="every_stat">Graphics: Every number</option>
                             </select>
                             <button
                               type="button"
                               disabled={!!busyMap[`dir:${selectedJob.id}`]}
                               onClick={() => runAiProducer()}
-                              className="flex items-center gap-1.5 rounded-[7px] bg-[var(--cta-bg)] px-3 py-1.5 text-[12px] font-medium text-[var(--cta-ink)] hover:bg-[var(--cta-hover)] disabled:opacity-45 cursor-pointer shrink-0"
+                              className="flex items-center gap-1.5 rounded-[7px] bg-[var(--cta-bg)] px-3 py-1.5 text-[13px] font-medium text-[var(--cta-ink)] hover:bg-[var(--cta-hover)] disabled:opacity-45 cursor-pointer shrink-0"
                             >
                               {busyMap[`dir:${selectedJob.id}`] ? (
                                 <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -3136,7 +3136,7 @@ export function ShortsStudioView({
                           </div>
                         </div>
                         {directorError?.jobId === selectedJob.id && (
-                          <div role="alert" className="flex flex-wrap items-center justify-between gap-2 rounded-[8px] border border-rose-500/45 p-2.5 text-[12px]">
+                          <div role="alert" className="flex flex-wrap items-center justify-between gap-2 rounded-[8px] border border-rose-500/45 p-2.5 text-[13px]">
                             <span className="min-w-0">{directorError.text}</span>
                             <span className="flex gap-1.5">
                               {[['Try again', undefined], ['Use the quick editor', 'v1']].map(([label, director]) => (
@@ -3144,7 +3144,7 @@ export function ShortsStudioView({
                                   key={label}
                                   type="button"
                                   onClick={() => runAiProducer(director)}
-                                  className="h-7 rounded-[6px] border border-[var(--border-strong)] px-2.5 text-[11.5px] font-medium cursor-pointer"
+                                  className="h-7 rounded-[7px] border border-[var(--border-strong)] px-2.5 text-[13px] font-medium cursor-pointer"
                                 >
                                   {label}
                                 </button>
@@ -3155,9 +3155,9 @@ export function ShortsStudioView({
 
                         {selectedJob.spec?.producer_brief && (
                           <div className="space-y-2.5 pt-1 border-t border-[var(--border)]">
-                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[11.5px]">
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[13px]">
                               <div className="rounded-[7px] bg-[var(--surface-subtle)] p-2.5">
-                                <div className="text-[10px] font-semibold uppercase tracking-wide text-[var(--ink-muted)]">
+                                <div className="text-[12px] font-semibold  text-[var(--ink-muted)]">
                                   The point
                                 </div>
                                 <div className="mt-0.5 text-[var(--ink)]">
@@ -3166,10 +3166,10 @@ export function ShortsStudioView({
                               </div>
                               <div className="rounded-[7px] bg-[var(--surface-subtle)] p-2.5">
                                 <div className="flex items-center justify-between gap-1">
-                                  <span className="text-[10px] font-semibold uppercase tracking-wide text-[var(--ink-muted)]">
+                                  <span className="text-[12px] font-semibold  text-[var(--ink-muted)]">
                                     Suggested layout
                                   </span>
-                                  <span className="text-[10.5px] font-semibold text-amber-400">
+                                  <span className="text-[12px] font-semibold text-[var(--ink)]">
                                     {LAYOUT_OPTIONS.find((l) => l.id === selectedJob.spec.producer_brief.recommended_layout)?.name ||
                                       selectedJob.spec.producer_brief.recommended_layout}
                                   </span>
@@ -3186,7 +3186,7 @@ export function ShortsStudioView({
                                         { layout: selectedJob.spec.producer_brief.recommended_layout }
                                       )
                                     }
-                                    className="mt-1.5 rounded bg-amber-500/15 px-2 py-0.5 text-[10.5px] font-medium text-amber-400 hover:bg-amber-500/25 cursor-pointer"
+                                    className="mt-1.5 rounded bg-[var(--surface)] px-2 py-0.5 text-[12px] font-medium text-[var(--ink)] hover:bg-[var(--surface-hover)] cursor-pointer"
                                   >
                                     Use this layout
                                   </button>
@@ -3197,17 +3197,17 @@ export function ShortsStudioView({
                             {selectedJob.spec.producer_brief.algorithm_scores && (
                               <div className="grid grid-cols-5 gap-1.5 text-center">
                                 {[
-                                  { k: 'swipe_hook', lbl: '0–1s Hook' },
+                                  { k: 'swipe_hook', lbl: 'Opening' },
                                   { k: 'pacing_tightness', lbl: 'Tightness' },
                                   { k: 'single_idea_payoff', lbl: 'Payoff' },
                                   { k: 'share_save_value', lbl: 'Share/Save' },
-                                  { k: 'loop_discovery', lbl: 'Loop/SEO' },
+                                  { k: 'loop_discovery', lbl: 'Ending' },
                                 ].map((s) => {
                                   const v = selectedJob.spec.producer_brief.algorithm_scores[s.k] ?? 0
                                   return (
                                     <div key={s.k} className="rounded-[6px] bg-[var(--surface-subtle)] px-1.5 py-1.5">
-                                      <div className="font-mono-ui text-[12px] font-bold text-[var(--ink)]">{v}</div>
-                                      <div className="text-[9.5px] text-[var(--ink-muted)] truncate">{s.lbl}</div>
+                                      <div className="font-mono-ui text-[13px] font-bold text-[var(--ink)]">{v}</div>
+                                      <div className="text-[11px] text-[var(--ink-muted)] truncate">{s.lbl}</div>
                                     </div>
                                   )
                                 })}
@@ -3215,8 +3215,8 @@ export function ShortsStudioView({
                             )}
 
                             {selectedJob.spec.producer_brief.loop_note && (
-                              <div className="text-[11px] text-[var(--ink-secondary)]">
-                                <strong className="text-[var(--ink)]">Loop &amp; Pacing Tip:</strong>{' '}
+                              <div className="text-[12px] text-[var(--ink-secondary)]">
+                                <strong className="text-[var(--ink)]">Tip:</strong>{' '}
                                 {selectedJob.spec.producer_brief.loop_note}
                               </div>
                             )}
@@ -3228,7 +3228,7 @@ export function ShortsStudioView({
                       <div className="surface-card rounded-[11px] p-4 space-y-3">
                         <div className="grid grid-cols-[1fr_110px] gap-3">
                           <div>
-                            <label className="block text-[11px] font-medium text-[var(--ink-muted)] mb-1">Title</label>
+                            <label className="block text-[12px] font-medium text-[var(--ink-muted)] mb-1">Title</label>
                             <input
                               value={selectedJob.title || ''}
                               onChange={(e) => {
@@ -3236,11 +3236,11 @@ export function ShortsStudioView({
                                 setJobs((prev) => prev.map((j) => (j.id === selectedJob.id ? { ...j, title: val } : j)))
                               }}
                               onBlur={() => patchSelected({ title: selectedJob.title }, true)}
-                              className="h-8 w-full rounded-[7px] border border-[var(--border-strong)] bg-[var(--surface-subtle)] px-2.5 text-[12.5px]"
+                              className="h-8 w-full rounded-[7px] border border-[var(--border-strong)] bg-[var(--surface-subtle)] px-2.5 text-[13px]"
                             />
                           </div>
                           <div>
-                            <label className="block text-[11px] font-medium text-[var(--ink-muted)] mb-1">Ticker</label>
+                            <label className="block text-[12px] font-medium text-[var(--ink-muted)] mb-1">Ticker</label>
                             <input
                               value={selectedJob.ticker || ''}
                               onChange={(e) => {
@@ -3248,7 +3248,7 @@ export function ShortsStudioView({
                                 setJobs((prev) => prev.map((j) => (j.id === selectedJob.id ? { ...j, ticker: val } : j)))
                               }}
                               onBlur={() => patchSelected({ ticker: selectedJob.ticker }, true)}
-                              className="h-8 w-full rounded-[7px] border border-[var(--border-strong)] bg-[var(--surface-subtle)] px-2.5 text-[12.5px] font-mono-ui"
+                              className="h-8 w-full rounded-[7px] border border-[var(--border-strong)] bg-[var(--surface-subtle)] px-2.5 text-[13px] font-mono-ui"
                             />
                           </div>
                         </div>
@@ -3256,28 +3256,28 @@ export function ShortsStudioView({
                         {/* 5 Visual Layout Switcher + Multi-Layout Still Frame Comparison */}
                         <div className="space-y-2.5">
                           <div className="flex flex-wrap items-center justify-between gap-2">
-                            <label className="text-[11px] font-medium text-[var(--ink-muted)]">
-                              Vertical Visual Template
+                            <label className="text-[12px] font-medium text-[var(--ink-muted)]">
+                              Layout
                             </label>
                             <div className="flex flex-wrap items-center gap-2">
                               <label
                                 title="Include Dual-Host Stack variant (for 2-person split-screen livestreams)"
-                                className="flex items-center gap-1 text-[10.5px] text-[var(--ink-muted)] cursor-pointer select-none"
+                                className="flex items-center gap-1 text-[12px] text-[var(--ink-muted)] cursor-pointer select-none"
                               >
                                 <input
                                   type="checkbox"
                                   checked={includeDualHostPreview}
                                   onChange={(e) => setIncludeDualHostPreview(e.target.checked)}
-                                  className="h-3 w-3 accent-amber-400 cursor-pointer"
+                                  className="h-3 w-3 accent-[var(--ink-secondary)] cursor-pointer"
                                 />
-                                <span>+ Dual-Host</span>
+                                <span>Include two people</span>
                               </label>
                               <button
                                 type="button"
                                 disabled={!!busyMap[`layout_prev:${selectedJob.id}`]}
                                 onClick={() => generateLayoutPreviews()}
                                 title="Render 3 real preview frames (Hook, Mid, Closing) for each layout in ~4 seconds so you can compare them side-by-side before full video render"
-                                className="flex items-center gap-1.5 rounded-[7px] border border-amber-400/45 bg-amber-500/12 px-2.5 py-1 text-[11px] font-medium text-amber-300 hover:bg-amber-500/20 disabled:opacity-45 cursor-pointer"
+                                className="flex items-center gap-1.5 rounded-[7px] border border-[var(--border-strong)] bg-[var(--surface)] px-2.5 py-1 text-[12px] font-medium text-[var(--ink)] hover:bg-[var(--surface-hover)] disabled:opacity-45 cursor-pointer"
                               >
                                 {busyMap[`layout_prev:${selectedJob.id}`] ? (
                                   <Loader2 className="h-3 w-3 animate-spin" />
@@ -3286,7 +3286,7 @@ export function ShortsStudioView({
                                 )}
                                 <span>
                                   {busyMap[`layout_prev:${selectedJob.id}`] ||
-                                    (layoutPreviews?.previews ? 'Refresh Layout Previews' : 'Compare Layouts (3 Frames Each)')}
+                                    (layoutPreviews?.previews ? 'Refresh previews' : 'Compare layouts')}
                                 </span>
                               </button>
                             </div>
@@ -3296,16 +3296,16 @@ export function ShortsStudioView({
                           {layoutPreviews?.previews && Object.keys(layoutPreviews.previews).length > 0 && (
                             <div className="flex flex-wrap items-center justify-between gap-2 rounded-[8px] border border-[var(--border)] bg-[var(--surface-subtle)] px-2.5 py-1.5">
                               <div className="flex items-center gap-1">
-                                <span className="text-[10.5px] text-[var(--ink-muted)] mr-1">Inspect moment:</span>
+                                <span className="text-[12px] text-[var(--ink-muted)] mr-1">Moment:</span>
                                 {(layoutPreviews.moments || []).map((m, i) => (
                                   <button
                                     key={m.idx ?? i}
                                     type="button"
                                     onClick={() => setPreviewMomentIdx(i)}
                                     className={cn(
-                                      'rounded-[6px] px-2 py-0.5 text-[11px] font-medium cursor-pointer transition-colors',
+                                      'rounded-[7px] px-2 py-0.5 text-[12px] font-medium cursor-pointer transition-colors',
                                       previewMomentIdx === i
-                                        ? 'bg-amber-500/20 text-amber-300 border border-amber-400/40'
+                                        ? 'bg-[var(--surface-active)] text-[var(--ink)] border border-[var(--ink-secondary)]'
                                         : 'text-[var(--ink-secondary)] hover:text-[var(--ink)] hover:bg-[var(--surface-hover)] border border-transparent'
                                     )}
                                   >
@@ -3313,8 +3313,8 @@ export function ShortsStudioView({
                                   </button>
                                 ))}
                               </div>
-                              <span className="text-[10px] text-[var(--ink-muted)]">
-                                Click any variant to select · Click expand to zoom
+                              <span className="text-[12px] text-[var(--ink-muted)]">
+                                Click one to use it, or the corner to zoom in
                               </span>
                             </div>
                           )}
@@ -3353,7 +3353,7 @@ export function ShortsStudioView({
                                   className={cn(
                                     'group relative rounded-[9px] border p-2 text-left cursor-pointer transition-all',
                                     active
-                                      ? 'border-amber-400/80 bg-amber-500/12 ring-1 ring-amber-400/40'
+                                      ? 'border-[var(--ink-secondary)] bg-[var(--surface-active)]'
                                       : 'border-[var(--border)] bg-[var(--surface-subtle)] hover:border-[var(--border-strong)]'
                                   )}
                                 >
@@ -3382,7 +3382,7 @@ export function ShortsStudioView({
                                         <Maximize2 className="h-3 w-3" />
                                       </button>
                                       {active && (
-                                        <span className="absolute left-1.5 top-1.5 flex items-center gap-0.5 rounded bg-amber-400 px-1.5 py-0.5 text-[9.5px] font-bold text-black">
+                                        <span className="absolute left-1.5 top-1.5 flex items-center gap-0.5 rounded bg-amber-400 px-1.5 py-0.5 text-[11px] font-bold text-black">
                                           <Check className="h-2.5 w-2.5" />
                                           Selected
                                         </span>
@@ -3390,33 +3390,33 @@ export function ShortsStudioView({
                                     </div>
                                   )}
                                   <div className="flex items-center justify-between gap-1">
-                                    <div className="text-[12px] font-medium text-[var(--ink)] leading-tight">{opt.name}</div>
+                                    <div className="text-[13px] font-medium text-[var(--ink)] leading-tight">{opt.name}</div>
                                     {active && !curFrame?.url && (
-                                      <span className="rounded bg-amber-500/20 px-1.5 py-0.5 text-[9.5px] font-semibold text-amber-300">
+                                      <span className="rounded-[5px] bg-[var(--surface-active)] px-1.5 py-0.5 text-[12px] font-medium text-[var(--ink)]">
                                         Active
                                       </span>
                                     )}
                                   </div>
-                                  <div className="mt-0.5 text-[10.5px] text-[var(--ink-muted)] leading-snug">{opt.desc}</div>
+                                  <div className="mt-0.5 text-[12px] text-[var(--ink-muted)] leading-snug">{opt.desc}</div>
                                 </div>
                               )
                             })}
                           </div>
 
-                          {/* Co-Host Split-Screen Focus Lock */}
+                          {/* Who to show Lock */}
                           {selectedJob.layout !== 'dual_host_stack' && (
                             <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-[8px] border border-[var(--border)] bg-[var(--surface-subtle)] px-3 py-2">
                               <div>
-                                <div className="text-[11.5px] font-medium text-[var(--ink)]">Co-Host Split-Screen Focus</div>
-                                <div className="text-[10.5px] text-[var(--ink-muted)]">
-                                  Auto-pivot to whoever is talking, or lock strictly onto Left / Right host so the co-host never shows.
+                                <div className="text-[13px] font-medium text-[var(--ink)]">Who to show</div>
+                                <div className="text-[12px] text-[var(--ink-muted)]">
+                                  Follow whoever is talking, or stay on one person.
                                 </div>
                               </div>
                               <div className="flex items-center gap-1">
                                 {[
-                                  { id: 'auto', label: 'Auto Pivot' },
-                                  { id: 'left', label: 'Left Host Only' },
-                                  { id: 'right', label: 'Right Host Only' },
+                                  { id: 'auto', label: 'Whoever talks' },
+                                  { id: 'left', label: 'Left person' },
+                                  { id: 'right', label: 'Right person' },
                                 ].map((opt) => {
                                   const active = (selectedJob.spec?.speaker_focus || 'auto') === opt.id
                                   return (
@@ -3425,9 +3425,9 @@ export function ShortsStudioView({
                                       type="button"
                                       onClick={() => updateSpecField({ speaker_focus: opt.id })}
                                       className={cn(
-                                        'h-7 rounded-[6px] border px-2 text-[11px] font-medium cursor-pointer transition-colors',
+                                        'h-7 rounded-[7px] border px-2 text-[12px] font-medium cursor-pointer transition-colors',
                                         active
-                                          ? 'border-amber-400 bg-amber-500/20 text-amber-200 font-semibold'
+                                          ? 'border-[var(--ink-secondary)] bg-[var(--surface-active)] text-[var(--ink)] font-semibold'
                                           : 'border-[var(--border-strong)] bg-[var(--surface)] text-[var(--ink-secondary)] hover:text-[var(--ink)]'
                                       )}
                                     >
@@ -3453,7 +3453,7 @@ export function ShortsStudioView({
                               <div className="flex items-center justify-between border-b border-[var(--border)] px-4 py-2.5">
                                 <div>
                                   <div className="text-[13px] font-semibold text-[var(--ink)]">{zoomPreview.name}</div>
-                                  <div className="text-[10.5px] text-[var(--ink-muted)]">
+                                  <div className="text-[12px] text-[var(--ink-muted)]">
                                     {(zoomPreview.frames?.[zoomPreview.idx] || zoomPreview.frames?.[0])?.label} ·{' '}
                                     {(zoomPreview.frames?.[zoomPreview.idx] || zoomPreview.frames?.[0])?.t_local}s
                                   </div>
@@ -3484,9 +3484,9 @@ export function ShortsStudioView({
                                         setPreviewMomentIdx(i)
                                       }}
                                       className={cn(
-                                        'rounded px-2 py-1 text-[11px] font-medium cursor-pointer',
+                                        'rounded px-2 py-1 text-[12px] font-medium cursor-pointer',
                                         zoomPreview.idx === i
-                                          ? 'bg-amber-500/20 text-amber-300 border border-amber-400/40'
+                                          ? 'bg-[var(--surface-active)] text-[var(--ink)] border border-[var(--ink-secondary)]'
                                           : 'text-[var(--ink-secondary)] hover:bg-[var(--surface-hover)] border border-transparent'
                                       )}
                                     >
@@ -3501,9 +3501,9 @@ export function ShortsStudioView({
                                     setZoomPreview(null)
                                     toast.success(`Selected layout: ${zoomPreview.name}`)
                                   }}
-                                  className="rounded-[7px] bg-[var(--cta-bg)] px-3 py-1.5 text-[11.5px] font-semibold text-[var(--cta-ink)] hover:bg-[var(--cta-hover)] cursor-pointer"
+                                  className="rounded-[7px] bg-[var(--cta-bg)] px-3 py-1.5 text-[13px] font-semibold text-[var(--cta-ink)] hover:bg-[var(--cta-hover)] cursor-pointer"
                                 >
-                                  Use This Layout
+                                  Use this layout
                                 </button>
                               </div>
                             </div>
@@ -3513,14 +3513,14 @@ export function ShortsStudioView({
                         {/* Matting, Captions & Audio Toggles */}
                         <div className="flex flex-wrap items-center gap-3 pt-1">
                           {selectedJob.layout === 'presenter_cutout' && (
-                            <div className="flex items-center gap-1.5 text-[11.5px]">
+                            <div className="flex items-center gap-1.5 text-[13px]">
                               <span className="text-[var(--ink-muted)]">Background removal:</span>
                               <select
                                 value={selectedJob.matting_mode || 'rvm'}
                                 onChange={(e) =>
                                   updateSpecField({ matting_mode: e.target.value }, { matting_mode: e.target.value })
                                 }
-                                className="h-7 rounded-[6px] border border-[var(--border-strong)] bg-[var(--surface-subtle)] px-2 text-[11.5px]"
+                                className="h-7 rounded-[6px] border border-[var(--border-strong)] bg-[var(--surface-subtle)] px-2 text-[13px]"
                               >
                                 <option value="rvm">AI (no green screen)</option>
                                 <option value="chromakey">Real green screen</option>
@@ -3528,21 +3528,21 @@ export function ShortsStudioView({
                             </div>
                           )}
 
-                          <div className="flex items-center gap-1.5 text-[11.5px]">
+                          <div className="flex items-center gap-1.5 text-[13px]">
                             <span className="text-[var(--ink-muted)]">Color:</span>
                             <select
                               value={selectedJob.spec?.color_look || 'look1'}
                               onChange={(e) => updateSpecField({ color_look: e.target.value })}
-                              title="Studio Color Grade applied to both layout previews and full 9:16 renders (Look 1 default)"
-                              className="h-7 rounded-[6px] border border-[var(--border-strong)] bg-[var(--surface-subtle)] px-2 text-[11.5px]"
+                              title="Color look for the previews and the finished video"
+                              className="h-7 rounded-[6px] border border-[var(--border-strong)] bg-[var(--surface-subtle)] px-2 text-[13px]"
                             >
-                              <option value="look1">Look 1 · Clean (Default)</option>
-                              <option value="look2">Look 2 · Rich Studio</option>
-                              <option value="raw">Raw (Off)</option>
+                              <option value="look1">Clean (default)</option>
+                              <option value="look2">Rich</option>
+                              <option value="raw">None</option>
                             </select>
                           </div>
 
-                          <div className="flex items-center gap-1.5 text-[11.5px]">
+                          <div className="flex items-center gap-1.5 text-[13px]">
                             <span className="text-[var(--ink-muted)]">Captions:</span>
                             <select
                               value={selectedJob.spec?.caption_style === 'bold_white' ? 'clean_bold' : (selectedJob.spec?.caption_style || 'clean_bold')}
@@ -3553,14 +3553,14 @@ export function ShortsStudioView({
                                   ...(st === 'word_cut' ? { max_words_per_line: 1, caption_font_size: 70 } : {}),
                                 })
                               }}
-                              className="h-7 rounded-[6px] border border-[var(--border-strong)] bg-[var(--surface-subtle)] px-2 text-[11.5px]"
+                              className="h-7 rounded-[6px] border border-[var(--border-strong)] bg-[var(--surface-subtle)] px-2 text-[13px]"
                             >
-                              <option value="word_cut">Word Cut (1-Word Clean)</option>
-                              <option value="clean_bold">Clean Bold + Shadow (Spacious)</option>
-                              <option value="marker_sweep">Marker Sweep (Accent Pill)</option>
-                              <option value="karaoke">Karaoke (Green Pop)</option>
-                              <option value="gold_box">Royal Gold Box</option>
-                              <option value="off">Off (Clean Video)</option>
+                              <option value="word_cut">One word at a time</option>
+                              <option value="clean_bold">Bold with shadow</option>
+                              <option value="marker_sweep">Highlighted word</option>
+                              <option value="karaoke">Karaoke, green</option>
+                              <option value="gold_box">Gold box</option>
+                              <option value="off">Off</option>
                             </select>
                             {selectedJob.spec?.caption_style !== 'off' && (
                               <>
@@ -3568,7 +3568,7 @@ export function ShortsStudioView({
                                   value={Number(selectedJob.spec?.caption_word_gap || 26)}
                                   onChange={(e) => updateSpecField({ caption_word_gap: Number(e.target.value) })}
                                   title="Horizontal word spacing"
-                                  className="h-7 rounded-[6px] border border-[var(--border-strong)] bg-[var(--surface-subtle)] px-1.5 font-mono-ui text-[11px]"
+                                  className="h-7 rounded-[6px] border border-[var(--border-strong)] bg-[var(--surface-subtle)] px-1.5 font-mono-ui text-[12px]"
                                 >
                                   {[18, 22, 26, 30, 36].map((g) => (
                                     <option key={g} value={g}>Gap {g}px</option>
@@ -3578,7 +3578,7 @@ export function ShortsStudioView({
                                   value={Number(selectedJob.spec?.caption_font_size || (selectedJob.spec?.caption_style === 'word_cut' ? 70 : 60))}
                                   onChange={(e) => updateSpecField({ caption_font_size: Number(e.target.value) })}
                                   title="Caption font size"
-                                  className="h-7 rounded-[6px] border border-[var(--border-strong)] bg-[var(--surface-subtle)] px-1.5 font-mono-ui text-[11px]"
+                                  className="h-7 rounded-[6px] border border-[var(--border-strong)] bg-[var(--surface-subtle)] px-1.5 font-mono-ui text-[12px]"
                                 >
                                   {[48, 54, 60, 66, 70, 76].map((fs) => (
                                     <option key={fs} value={fs}>{fs}px</option>
@@ -3602,13 +3602,13 @@ export function ShortsStudioView({
                               updateSpecField({ caption_y: Math.round((clamped / 100) * 1920) })
                             }
                             return (
-                              <div className="flex flex-wrap items-center gap-1.5 text-[11.5px] rounded-[7px] border border-[var(--border)] bg-[var(--surface-subtle)] px-2.5 py-1">
+                              <div className="flex flex-wrap items-center gap-1.5 text-[13px] rounded-[7px] border border-[var(--border)] bg-[var(--surface-subtle)] px-2.5 py-1">
                                 <span className="text-[var(--ink-muted)]">Caption height:</span>
                                 <button
                                   type="button"
                                   onClick={() => setYFromPct(curPct - 3)}
                                   title="Move captions higher"
-                                  className="h-6 rounded border border-[var(--border-strong)] bg-[var(--surface)] px-1.5 text-[10.5px] hover:bg-[var(--surface-hover)] cursor-pointer"
+                                  className="h-6 rounded border border-[var(--border-strong)] bg-[var(--surface)] px-1.5 text-[12px] hover:bg-[var(--surface-hover)] cursor-pointer"
                                 >
                                   ▲ Higher
                                 </button>
@@ -3619,18 +3619,18 @@ export function ShortsStudioView({
                                   step={1}
                                   value={curPct}
                                   onChange={(e) => setYFromPct(Number(e.target.value))}
-                                  className="w-24 accent-amber-400 cursor-pointer"
-                                  title="Drag to move captions higher or lower on the 9:16 video"
+                                  className="w-24 accent-[var(--ink-secondary)] cursor-pointer"
+                                  title="Drag to move captions higher or lower"
                                 />
                                 <button
                                   type="button"
                                   onClick={() => setYFromPct(curPct + 3)}
                                   title="Move captions lower"
-                                  className="h-6 rounded border border-[var(--border-strong)] bg-[var(--surface)] px-1.5 text-[10.5px] hover:bg-[var(--surface-hover)] cursor-pointer"
+                                  className="h-6 rounded border border-[var(--border-strong)] bg-[var(--surface)] px-1.5 text-[12px] hover:bg-[var(--surface-hover)] cursor-pointer"
                                 >
                                   ▼ Lower
                                 </button>
-                                <span className="font-mono-ui text-[10.5px] text-amber-300 w-8 text-right">{curPct}%</span>
+                                <span className="font-mono-ui text-[12px] text-amber-300 w-8 text-right">{curPct}%</span>
                                 {[
                                   { label: 'Top', pct: 28 },
                                   { label: 'Mid', pct: 50 },
@@ -3642,9 +3642,9 @@ export function ShortsStudioView({
                                     type="button"
                                     onClick={() => setYFromPct(pos.pct)}
                                     className={cn(
-                                      'h-6 rounded border px-1.5 text-[10px] cursor-pointer transition-colors',
+                                      'h-6 rounded border px-1.5 text-[12px] cursor-pointer transition-colors',
                                       Math.abs(curPct - pos.pct) <= 2
-                                        ? 'border-amber-400 bg-amber-500/20 text-amber-200 font-semibold'
+                                        ? 'border-[var(--ink-secondary)] bg-[var(--surface-active)] text-[var(--ink)] font-semibold'
                                         : 'border-[var(--border-strong)] bg-[var(--surface)] text-[var(--ink-muted)] hover:text-[var(--ink)]'
                                     )}
                                   >
@@ -3655,7 +3655,7 @@ export function ShortsStudioView({
                             )
                           })()}
 
-                          <label className="flex items-center gap-1.5 text-[11.5px] cursor-pointer select-none">
+                          <label className="flex items-center gap-1.5 text-[13px] cursor-pointer select-none">
                             <input
                               type="checkbox"
                               checked={!!selectedJob.spec?.clean_voice}
@@ -3666,7 +3666,7 @@ export function ShortsStudioView({
                           </label>
 
                           <label
-                            className="flex items-center gap-1.5 text-[11.5px] cursor-pointer select-none"
+                            className="flex items-center gap-1.5 text-[13px] cursor-pointer select-none"
                             title="Pins a crisp Subscribe / @FunOfInvesting badge over the bottom-left OBS name-tag cutout region"
                           >
                             <input
@@ -3683,14 +3683,14 @@ export function ShortsStudioView({
                           </label>
 
                           <label
-                            className="flex items-center gap-1.5 text-[11.5px] cursor-pointer select-none"
+                            className="flex items-center gap-1.5 text-[13px] cursor-pointer select-none"
                             title="Adds a subtle 160ms directional whip-pan glide between consecutive visual beats & cutaways (exact caption sync preserved)"
                           >
                             <input
                               type="checkbox"
                               checked={selectedJob.spec?.whip_pan !== undefined ? !!selectedJob.spec.whip_pan : true}
                               onChange={(e) => updateSpecField({ whip_pan: e.target.checked })}
-                              className="accent-amber-400 cursor-pointer"
+                              className="accent-[var(--ink-secondary)] cursor-pointer"
                             />
                             <span className="text-[var(--ink-secondary)]">Quick swipe between graphics</span>
                           </label>
@@ -3702,9 +3702,9 @@ export function ShortsStudioView({
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           <div className="flex items-center gap-2">
                             <Volume2 className="h-3.5 w-3.5 text-amber-400" />
-                            <span className="text-[12px] font-semibold">Sound Design</span>
-                            <span className="rounded-full border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 text-[9.5px] font-medium text-amber-300">
-                              Opt-In · Non-Destructive
+                            <span className="text-[13px] font-semibold">Sound effects and music</span>
+                            <span className="rounded-full border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 text-[11px] font-medium text-amber-300">
+                              Optional
                             </span>
                           </div>
                           <div className="flex flex-wrap items-center gap-1.5">
@@ -3714,14 +3714,14 @@ export function ShortsStudioView({
                               disabled={auditioningSfx}
                               title="Mute VO & music and audition ONLY the pre-lapped motion SFX stem synced to video (#12 Solo Effects Test)"
                               className={cn(
-                                'inline-flex items-center gap-1 rounded-[6px] border px-2 py-1 text-[10.5px] font-medium cursor-pointer transition-colors',
+                                'inline-flex items-center gap-1 rounded-[7px] border px-2 py-1 text-[12px] font-medium cursor-pointer transition-colors',
                                 soloSfxActive
-                                  ? 'border-amber-400 bg-amber-500/20 text-amber-200'
+                                  ? 'border-[var(--ink-secondary)] bg-[var(--surface-active)] text-[var(--ink)]'
                                   : 'border-[var(--border-strong)] bg-[var(--surface-subtle)] text-[var(--ink-secondary)] hover:text-[var(--ink)]'
                               )}
                             >
                               {auditioningSfx ? <Loader2 className="h-3 w-3 animate-spin" /> : <Volume2 className="h-3 w-3" />}
-                              <span>{soloSfxActive ? 'Stop Solo SFX' : 'Solo SFX Test'}</span>
+                              <span>{soloSfxActive ? 'Stop' : 'Hear effects only'}</span>
                             </button>
                             {selectedJob.output_mp4_path && selectedJob.status === 'ready' && (
                               <button
@@ -3729,41 +3729,41 @@ export function ShortsStudioView({
                                 onClick={() => applyAudioRemix()}
                                 disabled={remixingAudio}
                                 title="Fast ~1.5s audio-only remix (-c:v copy). Setting both to Off restores your original untouched voice track."
-                                className="inline-flex items-center gap-1 rounded-[6px] border border-emerald-500/40 bg-emerald-500/15 px-2.5 py-1 text-[10.5px] font-semibold text-emerald-300 hover:bg-emerald-500/25 disabled:opacity-50 cursor-pointer"
+                                className="inline-flex items-center gap-1 rounded-[7px] border border-[var(--border-strong)] bg-[var(--surface)] px-2.5 py-1 text-[12px] font-semibold text-[var(--ink)] hover:bg-[var(--surface-hover)] disabled:opacity-50 cursor-pointer"
                               >
                                 {remixingAudio ? <Loader2 className="h-3 w-3 animate-spin" /> : <Sparkles className="h-3 w-3" />}
-                                <span>{remixingAudio ? 'Remixing…' : 'Apply Audio (~2s)'}</span>
+                                <span>{remixingAudio ? 'Applying…' : 'Apply sound'}</span>
                               </button>
                             )}
                           </div>
                         </div>
 
-                        <div className="flex flex-wrap items-center gap-2 text-[11px]">
+                        <div className="flex flex-wrap items-center gap-2 text-[12px]">
                           <label className="flex items-center gap-1.5">
-                            <span className="text-[var(--ink-muted)]">Motion SFX:</span>
+                            <span className="text-[var(--ink-muted)]">Sound effects:</span>
                             <select
                               value={selectedJob.spec?.sfx_mode || 'off'}
                               onChange={(e) => updateSpecField({ sfx_mode: e.target.value })}
                               title="Pre-lapped whooshes, ticks & sub-hits aligned so sonic peaks hit card spring apexes (Off by default)"
-                              className="h-7 rounded-[6px] border border-[var(--border-strong)] bg-[var(--surface-subtle)] px-2 text-[11px] font-medium"
+                              className="h-7 rounded-[6px] border border-[var(--border-strong)] bg-[var(--surface-subtle)] px-2 text-[12px] font-medium"
                             >
-                              <option value="off">Off (Original)</option>
-                              <option value="subtle">Subtle (Editorial)</option>
-                              <option value="punchy">Punchy (High Energy)</option>
+                              <option value="off">Off</option>
+                              <option value="subtle">Subtle</option>
+                              <option value="punchy">Punchy</option>
                             </select>
                           </label>
 
                           <label className="flex items-center gap-1.5">
-                            <span className="text-[var(--ink-muted)]">Music Bed:</span>
+                            <span className="text-[var(--ink-muted)]">Music:</span>
                             <select
                               value={selectedJob.spec?.music_mode || 'off'}
                               onChange={(e) => updateSpecField({ music_mode: e.target.value })}
                               title="Optional dry royalty-free music bed under voice (Off by default)"
-                              className="h-7 rounded-[6px] border border-[var(--border-strong)] bg-[var(--surface-subtle)] px-2 text-[11px] font-medium"
+                              className="h-7 rounded-[6px] border border-[var(--border-strong)] bg-[var(--surface-subtle)] px-2 text-[12px] font-medium"
                             >
-                              <option value="off">Off (Original)</option>
-                              <option value="subtle">Subtle (-22 dB)</option>
-                              <option value="balanced">Balanced (-18 dB)</option>
+                              <option value="off">Off</option>
+                              <option value="subtle">Quiet</option>
+                              <option value="balanced">Balanced</option>
                             </select>
                           </label>
 
@@ -3773,7 +3773,7 @@ export function ShortsStudioView({
                                 <select
                                   value={selectedJob.spec?.music_track || musicTracks[0]?.filename || ''}
                                   onChange={(e) => updateSpecField({ music_track: e.target.value })}
-                                  className="h-7 rounded-[6px] border border-[var(--border-strong)] bg-[var(--surface-subtle)] px-2 text-[11px] max-w-[180px]"
+                                  className="h-7 rounded-[6px] border border-[var(--border-strong)] bg-[var(--surface-subtle)] px-2 text-[12px] max-w-[180px]"
                                 >
                                   {musicTracks.map((tr) => (
                                     <option key={tr.filename} value={tr.filename}>
@@ -3790,21 +3790,21 @@ export function ShortsStudioView({
                                   type="checkbox"
                                   checked={selectedJob.spec?.music_reverb_tail !== undefined ? !!selectedJob.spec.music_reverb_tail : true}
                                   onChange={(e) => updateSpecField({ music_reverb_tail: e.target.checked })}
-                                  className="accent-amber-400 cursor-pointer"
+                                  className="accent-[var(--ink-secondary)] cursor-pointer"
                                 />
-                                <span className="text-[var(--ink-secondary)]">Tail Reverb</span>
+                                <span className="text-[var(--ink-secondary)]">Echo on the last beat</span>
                               </label>
                             </>
                           )}
                         </div>
 
                         {soloSfxInfo && soloSfxInfo.cue_count > 0 && (
-                          <div className="rounded-[6px] bg-[var(--surface-subtle)] px-2.5 py-1.5 text-[10.5px] text-[var(--ink-muted)] flex flex-wrap items-center gap-x-3 gap-y-1">
+                          <div className="rounded-[6px] bg-[var(--surface-subtle)] px-2.5 py-1.5 text-[12px] text-[var(--ink-muted)] flex flex-wrap items-center gap-x-3 gap-y-1">
                             <span className="font-semibold text-amber-300">
                               {soloSfxInfo.cue_count} pre-lapped cue{soloSfxInfo.cue_count === 1 ? '' : 's'} ({soloSfxInfo.sfx_mode})
                             </span>
                             {(soloSfxInfo.cues || []).slice(0, 5).map((c, ci) => (
-                              <span key={ci} className="font-mono-ui text-[10px]">
+                              <span key={ci} className="font-mono-ui text-[12px]">
                                 {c.start_sec.toFixed(2)}s {c.sfx.replace('_', ' ')} ({c.prelap_ms}ms pre-lap)
                               </span>
                             ))}
@@ -3818,7 +3818,7 @@ export function ShortsStudioView({
                       {/* Text Behind Head (0-2.5s RVM Depth Scroll-Stopper Hook) */}
                       <div className="surface-card rounded-[11px] p-4 space-y-2.5">
                         <div className="flex flex-wrap items-center justify-between gap-2">
-                          <label className="flex items-center gap-2 text-[12.5px] font-semibold cursor-pointer select-none">
+                          <label className="flex items-center gap-2 text-[13px] font-semibold cursor-pointer select-none">
                             <input
                               type="checkbox"
                               checked={!!selectedJob.spec?.text_behind_head?.enabled}
@@ -3836,12 +3836,12 @@ export function ShortsStudioView({
                                   },
                                 })
                               }}
-                              className="accent-amber-400 cursor-pointer"
+                              className="accent-[var(--ink-secondary)] cursor-pointer"
                             />
-                            <span>0–2.5s Text Behind Head Hook (RVM Depth)</span>
+                            <span>Big words behind your head at the start</span>
                           </label>
-                          <span className="text-[11px] text-[var(--ink-muted)]">
-                            Giant bold title behind your head · Previews live in Compare Layouts
+                          <span className="text-[12px] text-[var(--ink-muted)]">
+                            For the first 2.5 seconds. Compare layouts shows it.
                           </span>
                         </div>
                         {selectedJob.spec?.text_behind_head?.enabled && (
@@ -3861,7 +3861,7 @@ export function ShortsStudioView({
                                 )
                               }
                               placeholder="1–3 WORDS (e.g. $118B RISK)"
-                              className="h-8 sm:col-span-2 rounded-[7px] border border-[var(--border-strong)] bg-[var(--surface-subtle)] px-2.5 text-[12px] font-semibold tracking-wide"
+                              className="h-8 sm:col-span-2 rounded-[7px] border border-[var(--border-strong)] bg-[var(--surface-subtle)] px-2.5 text-[13px] font-semibold tracking-wide"
                             />
                             <input
                               value={selectedJob.spec?.text_behind_head?.subtext || ''}
@@ -3877,8 +3877,8 @@ export function ShortsStudioView({
                                   400
                                 )
                               }
-                              placeholder="Eyebrow tag (optional)"
-                              className="h-8 rounded-[7px] border border-[var(--border-strong)] bg-[var(--surface-subtle)] px-2.5 text-[12px]"
+                              placeholder="Small line above (optional)"
+                              className="h-8 rounded-[7px] border border-[var(--border-strong)] bg-[var(--surface-subtle)] px-2.5 text-[13px]"
                             />
                             <select
                               value={selectedJob.spec?.text_behind_head?.accent || 'white'}
@@ -3890,12 +3890,12 @@ export function ShortsStudioView({
                                   },
                                 })
                               }
-                              className="h-8 rounded-[7px] border border-[var(--border-strong)] bg-[var(--surface-subtle)] px-2 text-[11.5px]"
+                              className="h-8 rounded-[7px] border border-[var(--border-strong)] bg-[var(--surface-subtle)] px-2 text-[13px]"
                             >
-                              <option value="white">Chrome White</option>
-                              <option value="gold">Royal Gold</option>
-                              <option value="red">Alert Crimson</option>
-                              <option value="green">Bull Emerald</option>
+                              <option value="white">White</option>
+                              <option value="gold">Gold</option>
+                              <option value="red">Red</option>
+                              <option value="green">Green</option>
                             </select>
                           </div>
                         )}
@@ -3913,8 +3913,8 @@ export function ShortsStudioView({
                       {/* Top Context Banner (Solves Missing Context in 0-3s) */}
                       <div className="surface-card rounded-[11px] p-4 space-y-2.5">
                         <div className="flex items-center justify-between">
-                          <h3 className="text-[12.5px] font-semibold">Opening title</h3>
-                          <span className="text-[11px] text-[var(--ink-muted)]">Shown for the first 3 seconds</span>
+                          <h3 className="text-[13px] font-semibold">Opening title</h3>
+                          <span className="text-[12px] text-[var(--ink-muted)]">Shown for the first 3 seconds</span>
                         </div>
                         <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
                           <input
@@ -3927,7 +3927,7 @@ export function ShortsStudioView({
                               )
                             }
                             placeholder="Kicker (e.g. Q3 EARNINGS)"
-                            className="h-8 rounded-[7px] border border-[var(--border-strong)] bg-[var(--surface-subtle)] px-2.5 text-[12px]"
+                            className="h-8 rounded-[7px] border border-[var(--border-strong)] bg-[var(--surface-subtle)] px-2.5 text-[13px]"
                           />
                           <input
                             value={selectedJob.spec?.banner?.headline || ''}
@@ -3939,7 +3939,7 @@ export function ShortsStudioView({
                               )
                             }
                             placeholder="Punchy 3–6 word banner headline"
-                            className="h-8 sm:col-span-2 rounded-[7px] border border-[var(--border-strong)] bg-[var(--surface-subtle)] px-2.5 text-[12px]"
+                            className="h-8 sm:col-span-2 rounded-[7px] border border-[var(--border-strong)] bg-[var(--surface-subtle)] px-2.5 text-[13px]"
                           />
                         </div>
                         {factNote(
@@ -3958,7 +3958,7 @@ export function ShortsStudioView({
                         <div id="short-script" className="surface-card scroll-mt-3 rounded-[11px] p-4 space-y-3">
                           <div className="flex flex-wrap items-center justify-between gap-2">
                             <div className="flex flex-wrap items-center gap-2">
-                              <h3 className="text-[12.5px] font-semibold">Words, captions and length</h3>
+                              <h3 className="text-[13px] font-semibold">Words, captions and length</h3>
                               {(() => {
                                 const durSec = Number(selectedJob.spec?.duration_est_sec || selectedJob.render_meta?.duration_sec || 0)
                                 const fmtDur = durSec >= 60.0
@@ -3966,21 +3966,21 @@ export function ShortsStudioView({
                                   : `${durSec.toFixed(1)}s`
                                 return (
                                   <>
-                                    <span className="font-mono-ui rounded bg-[var(--surface-subtle)] border border-[var(--border)] px-1.5 py-0.5 text-[10.5px] text-[var(--ink-secondary)]">
+                                    <span className="font-mono-ui rounded bg-[var(--surface-subtle)] border border-[var(--border)] px-1.5 py-0.5 text-[12px] text-[var(--ink-secondary)]">
                                       {fmtDur}
                                     </span>
                                     {durSec >= 60.0 && durSec <= 175.0 && (
                                       <span
                                         title="Valid under the 3-minute limit on YouTube Shorts, Instagram Reels, and TikTok"
-                                        className="font-mono-ui rounded bg-emerald-500/15 border border-emerald-500/30 px-1.5 py-0.5 text-[10.5px] text-emerald-300"
+                                        className="font-mono-ui rounded bg-emerald-500/15 border border-emerald-500/30 px-1.5 py-0.5 text-[12px] text-emerald-300"
                                       >
-                                        &lt;3m OK
+                                        Under 3 min
                                       </span>
                                     )}
                                     {durSec > 175.0 && (
                                       <span
                                         title="Over the 3-minute platform cap — trim a few seconds to stay under 3m for YT Shorts / IG / TikTok"
-                                        className="font-mono-ui rounded bg-amber-500/15 border border-amber-500/30 px-1.5 py-0.5 text-[10.5px] text-amber-300"
+                                        className="font-mono-ui rounded bg-amber-500/15 border border-amber-500/30 px-1.5 py-0.5 text-[12px] text-amber-300"
                                       >
                                         Trim ~{Math.ceil(durSec - 172)}s (&lt;3m cap)
                                       </span>
@@ -3989,7 +3989,7 @@ export function ShortsStudioView({
                                 )
                               })()}
                               {selectedJob.spec?.redline && (
-                                <span className="font-mono-ui rounded bg-emerald-500/15 px-1.5 py-0.5 text-[10.5px] text-emerald-400">
+                                <span className="font-mono-ui rounded bg-emerald-500/15 px-1.5 py-0.5 text-[12px] text-emerald-400">
                                   {selectedJob.spec.tightened_mode
                                     ? `-${selectedJob.spec.redline.saved_sec}s (${selectedJob.spec.redline.fillers_removed} fillers · ${selectedJob.spec.redline.pauses_trimmed} pauses)`
                                     : `Uncut (${selectedJob.spec.redline.raw_dur_sec}s)`}
@@ -4003,10 +4003,10 @@ export function ShortsStudioView({
                                 onClick={() => (editingScriptCuts ? setEditingScriptCuts(false) : loadScriptEditor(12, 12, false))}
                                 title="View full surrounding transcript, see cut/crossed-out sentences, cut or restore any sentence or phrase, and re-clip video"
                                 className={cn(
-                                  'inline-flex items-center gap-1 rounded-[5px] border px-2 py-0.5 text-[10.5px] font-semibold cursor-pointer transition-colors',
+                                  'inline-flex items-center gap-1 rounded-[7px] border px-2 py-0.5 text-[12px] font-semibold cursor-pointer transition-colors',
                                   editingScriptCuts
-                                    ? 'border-amber-400/60 bg-amber-500/25 text-amber-200'
-                                    : 'border-amber-500/45 bg-amber-500/12 text-amber-300 hover:bg-amber-500/22'
+                                    ? 'border-[var(--ink-secondary)] bg-[var(--surface-active)] text-[var(--ink)]'
+                                    : 'border-[var(--border-strong)] bg-[var(--surface)] text-[var(--ink)] hover:bg-[var(--surface-hover)]'
                                 )}
                               >
                                 {loadingScriptEditor ? <Loader2 className="h-3 w-3 animate-spin" /> : <Scissors className="h-3 w-3" />}
@@ -4017,10 +4017,10 @@ export function ShortsStudioView({
                                   type="button"
                                   onClick={() => (editingCaptions ? setEditingCaptions(false) : openCaptionEditor())}
                                   className={cn(
-                                    'rounded-[5px] border px-2 py-0.5 text-[10.5px] font-medium cursor-pointer',
+                                    'rounded-[7px] border px-2 py-0.5 text-[12px] font-medium cursor-pointer',
                                     editingCaptions
-                                      ? 'border-sky-400/50 bg-sky-500/20 text-sky-200'
-                                      : 'border-sky-500/35 bg-sky-500/10 text-sky-300 hover:bg-sky-500/20'
+                                      ? 'border-[var(--ink-secondary)] bg-[var(--surface-active)] text-[var(--ink)]'
+                                      : 'border-[var(--border-strong)] bg-[var(--surface)] text-[var(--ink)] hover:bg-[var(--surface-hover)]'
                                   )}
                                 >
                                   {editingCaptions ? 'Close captions' : 'Correct captions'}
@@ -4030,8 +4030,8 @@ export function ShortsStudioView({
                                 type="button"
                                 onClick={applyGlossaryToSelected}
                                 disabled={fixingGlossary}
-                                title="Auto-fix finance tickers & phonetic Whisper mishearings (ClickHouse, CoreWeave, Nebius, Nscale…) with Glossary + AI Context while preserving 20ms WhisperX timing"
-                                className="inline-flex items-center gap-1 rounded-[5px] border border-emerald-500/35 bg-emerald-500/10 px-2 py-0.5 text-[10.5px] font-medium text-emerald-300 hover:bg-emerald-500/20 disabled:opacity-60 cursor-pointer"
+                                title="Fixes misheard tickers and names, like CoreWeave or Nebius, using your word list and AI"
+                                className="inline-flex items-center gap-1 rounded-[7px] border border-[var(--border-strong)] bg-[var(--surface)] px-2 py-0.5 text-[12px] font-medium text-[var(--ink)] hover:bg-[var(--surface-hover)] disabled:opacity-60 cursor-pointer"
                               >
                                 {fixingGlossary && <Loader2 className="h-3 w-3 animate-spin" />}
                                 <span>{fixingGlossary ? 'Fixing…' : 'Fix finance words'}</span>
@@ -4039,8 +4039,8 @@ export function ShortsStudioView({
                               <button
                                 type="button"
                                 onClick={openGlossaryModal}
-                                title="Edit your Channel Finance Whisper Glossary (used automatically on all future Shorts & Long-Form transcripts)"
-                                className="rounded-[5px] border border-[var(--border-strong)] bg-[var(--surface-subtle)] px-2 py-0.5 text-[10.5px] font-medium text-[var(--ink-secondary)] hover:text-[var(--ink)] cursor-pointer"
+                                title="Edit your Words it should know (used automatically on all future Shorts & Long-Form transcripts)"
+                                className="rounded-[7px] border border-[var(--border-strong)] bg-[var(--surface-subtle)] px-2 py-0.5 text-[12px] font-medium text-[var(--ink-secondary)] hover:text-[var(--ink)] cursor-pointer"
                               >
                                 Word list
                               </button>
@@ -4049,7 +4049,7 @@ export function ShortsStudioView({
                                   type="button"
                                   onClick={() => setShowRedlineDiff((v) => !v)}
                                   className={cn(
-                                    'rounded-[5px] border px-2 py-0.5 text-[10.5px] font-medium cursor-pointer',
+                                    'rounded-[7px] border px-2 py-0.5 text-[12px] font-medium cursor-pointer',
                                     showRedlineDiff
                                       ? 'border-red-400/50 bg-red-500/15 text-red-300'
                                       : 'border-[var(--border-strong)] bg-[var(--surface-subtle)] text-[var(--ink-secondary)] hover:text-[var(--ink)]'
@@ -4062,7 +4062,7 @@ export function ShortsStudioView({
                                 <button
                                   type="button"
                                   onClick={() => toggleTightenMode(!selectedJob.spec?.tightened_mode)}
-                                  className="rounded-[5px] border border-amber-500/35 bg-amber-500/10 px-2 py-0.5 text-[10.5px] font-medium text-amber-400 hover:bg-amber-500/20 cursor-pointer"
+                                  className="rounded-[7px] border border-[var(--border-strong)] bg-[var(--surface)] px-2 py-0.5 text-[12px] font-medium text-[var(--ink)] hover:bg-[var(--surface-hover)] cursor-pointer"
                                 >
                                   {selectedJob.spec?.tightened_mode ? 'Put the pauses back' : 'Trim the pauses'}
                                 </button>
@@ -4081,7 +4081,7 @@ export function ShortsStudioView({
                                     }
                                   }}
                                   title="Click to jump live preview to this clip segment"
-                                  className="font-mono-ui rounded-[5px] border border-[var(--border-strong)] bg-[var(--surface-subtle)] px-2 py-0.5 text-[10.5px] text-[var(--ink-secondary)] hover:text-[var(--ink)] hover:border-amber-400/50 cursor-pointer"
+                                  className="font-mono-ui rounded-[7px] border border-[var(--border-strong)] bg-[var(--surface-subtle)] px-2 py-0.5 text-[12px] text-[var(--ink-secondary)] hover:text-[var(--ink)] hover:border-[var(--ink-secondary)] cursor-pointer"
                                 >
                                   {fmtDur(seg.start)}–{fmtDur(seg.end)}
                                 </button>
@@ -4091,19 +4091,19 @@ export function ShortsStudioView({
 
                           {/* Producer V4 Take Brief: Instant 3-second sanity check (Score + Tevis's Take + Literal Opener & Closer) */}
                           {(selectedJob.spec?.take_summary || selectedJob.spec?.editorial_score || selectedJob.spec?.hook_line || selectedJob.spec?.closing_line) && (
-                            <div className="rounded-[8px] border border-amber-500/20 bg-amber-500/[0.04] px-3 py-2.5 space-y-1.5 text-[11.5px]">
+                            <div className="rounded-[8px] border border-[var(--border)] bg-[var(--surface-subtle)] px-3 py-2.5 space-y-1.5 text-[13px]">
                               <div className="flex flex-wrap items-center justify-between gap-2">
                                 <div className="flex flex-wrap items-center gap-1.5">
-                                  <span className="text-[10px] font-semibold uppercase tracking-wider text-amber-400">
-                                    Producer Take Brief
+                                  <span className="text-[12px] font-semibold text-[var(--ink)]">
+                                    Why this clip
                                   </span>
                                   {Number.isFinite(Number(selectedJob.spec?.editorial_score)) && Number(selectedJob.spec?.editorial_score) > 0 && (
                                     <span
                                       className={cn(
-                                        'font-mono-ui rounded px-1.5 py-0.5 text-[10px] font-bold',
+                                        'font-mono-ui rounded px-1.5 py-0.5 text-[12px] font-bold',
                                         Number(selectedJob.spec.editorial_score) >= 85
                                           ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30'
-                                          : 'bg-amber-500/20 text-amber-300 border border-amber-500/30'
+                                          : 'bg-[var(--surface-active)] text-[var(--ink-secondary)] border border-[var(--border)]'
                                       )}
                                     >
                                       {selectedJob.spec.editorial_score}/100
@@ -4111,7 +4111,7 @@ export function ShortsStudioView({
                                   )}
                                 </div>
                                 {selectedJob.spec?.score_breakdown && Object.keys(selectedJob.spec.score_breakdown).length > 0 && (
-                                  <div className="flex flex-wrap items-center gap-1.5 font-mono-ui text-[9.5px] text-[var(--ink-muted)]">
+                                  <div className="flex flex-wrap items-center gap-1.5 font-mono-ui text-[11px] text-[var(--ink-muted)]">
                                     {selectedJob.spec.score_breakdown.take_strength != null && (
                                       <span>Take {selectedJob.spec.score_breakdown.take_strength}/30</span>
                                     )}
@@ -4122,27 +4122,27 @@ export function ShortsStudioView({
                                       <span>· Data {selectedJob.spec.score_breakdown.data_backing}/20</span>
                                     )}
                                     {selectedJob.spec.score_breakdown.topic_purity != null && (
-                                      <span>· Purity {selectedJob.spec.score_breakdown.topic_purity}/20</span>
+                                      <span>· Focus {selectedJob.spec.score_breakdown.topic_purity}/20</span>
                                     )}
                                   </div>
                                 )}
                               </div>
                               {selectedJob.spec?.take_summary && (
-                                <p className="text-[12px] text-[var(--ink)] leading-snug">
-                                  <span className="font-semibold text-amber-300">Take: </span>
+                                <p className="text-[13px] text-[var(--ink)] leading-snug">
+                                  <span className="font-semibold text-[var(--ink)]">Take: </span>
                                   {selectedJob.spec.take_summary}
                                 </p>
                               )}
-                              <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 pt-0.5 text-[11px] text-[var(--ink-secondary)]">
+                              <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 pt-0.5 text-[12px] text-[var(--ink-secondary)]">
                                 {selectedJob.spec?.hook_line && (
                                   <div className="rounded bg-[var(--surface-subtle)] px-2 py-1 border border-[var(--border)]">
-                                    <span className="text-[9.5px] font-semibold uppercase tracking-wide text-emerald-400 mr-1">Opens:</span>
+                                    <span className="text-[11px] font-semibold text-[var(--ink)] mr-1">Opens:</span>
                                     <span className="line-clamp-2">&ldquo;{selectedJob.spec.hook_line}&rdquo;</span>
                                   </div>
                                 )}
                                 {selectedJob.spec?.closing_line && (
                                   <div className="rounded bg-[var(--surface-subtle)] px-2 py-1 border border-[var(--border)]">
-                                    <span className="text-[9.5px] font-semibold uppercase tracking-wide text-sky-400 mr-1">Ends:</span>
+                                    <span className="text-[11px] font-semibold text-[var(--ink)] mr-1">Ends:</span>
                                     <span className="line-clamp-2">&ldquo;{selectedJob.spec.closing_line}&rdquo;</span>
                                   </div>
                                 )}
@@ -4152,9 +4152,9 @@ export function ShortsStudioView({
 
                           {/* Trim / Extend Start & End WITHOUT regenerating beats! */}
                           {(selectedJob.spec?.segments || []).length > 0 && (
-                            <div className="flex flex-wrap items-center justify-between gap-2 rounded-[8px] border border-[var(--border)] bg-[var(--surface-subtle)] px-2.5 py-2 text-[11px]">
+                            <div className="flex flex-wrap items-center justify-between gap-2 rounded-[8px] border border-[var(--border)] bg-[var(--surface-subtle)] px-2.5 py-2 text-[12px]">
                               <div className="flex flex-wrap items-center gap-1">
-                                <span className="text-[10.5px] font-medium text-[var(--ink-muted)] mr-1">Start:</span>
+                                <span className="text-[12px] font-medium text-[var(--ink-muted)] mr-1">Start:</span>
                                 {[
                                   { lbl: '-2s', d: -2 },
                                   { lbl: '-0.5s', d: -0.5 },
@@ -4166,14 +4166,14 @@ export function ShortsStudioView({
                                     type="button"
                                     disabled={adjustingBounds}
                                     onClick={() => adjustClipBounds({ deltaStart: b.d })}
-                                    className="font-mono-ui rounded border border-[var(--border-strong)] bg-[var(--surface)] px-1.5 py-0.5 text-[10.5px] text-[var(--ink-secondary)] hover:text-[var(--ink)] disabled:opacity-45 cursor-pointer"
+                                    className="font-mono-ui rounded border border-[var(--border-strong)] bg-[var(--surface)] px-1.5 py-0.5 text-[12px] text-[var(--ink-secondary)] hover:text-[var(--ink)] disabled:opacity-45 cursor-pointer"
                                   >
                                     {b.lbl}
                                   </button>
                                 ))}
                               </div>
                               <div className="flex flex-wrap items-center gap-1">
-                                <span className="text-[10.5px] font-medium text-[var(--ink-muted)] mr-1">End:</span>
+                                <span className="text-[12px] font-medium text-[var(--ink-muted)] mr-1">End:</span>
                                 {[
                                   { lbl: '-2s', d: -2 },
                                   { lbl: '-0.5s', d: -0.5 },
@@ -4187,7 +4187,7 @@ export function ShortsStudioView({
                                     type="button"
                                     disabled={adjustingBounds}
                                     onClick={() => adjustClipBounds({ deltaEnd: b.d })}
-                                    className="font-mono-ui rounded border border-[var(--border-strong)] bg-[var(--surface)] px-1.5 py-0.5 text-[10.5px] text-[var(--ink-secondary)] hover:text-[var(--ink)] disabled:opacity-45 cursor-pointer"
+                                    className="font-mono-ui rounded border border-[var(--border-strong)] bg-[var(--surface)] px-1.5 py-0.5 text-[12px] text-[var(--ink-secondary)] hover:text-[var(--ink)] disabled:opacity-45 cursor-pointer"
                                   >
                                     {b.lbl}
                                   </button>
@@ -4197,7 +4197,7 @@ export function ShortsStudioView({
                                   disabled={adjustingBounds}
                                   onClick={() => adjustClipBounds({ finishSentence: true })}
                                   title="Automatically extend the ending to complete a cut-off last sentence (keeps all existing motion beats!)"
-                                  className="ml-1 flex items-center gap-1 rounded border border-emerald-500/40 bg-emerald-500/12 px-2 py-0.5 text-[10.5px] font-medium text-emerald-300 hover:bg-emerald-500/20 disabled:opacity-45 cursor-pointer"
+                                  className="ml-1 flex items-center gap-1 rounded border border-[var(--border-strong)] bg-[var(--surface)] px-2 py-0.5 text-[12px] font-medium text-[var(--ink)] hover:bg-[var(--surface-hover)] disabled:opacity-45 cursor-pointer"
                                 >
                                   {adjustingBounds ? <Loader2 className="h-3 w-3 animate-spin" /> : <Sparkles className="h-3 w-3" />}
                                   <span>Finish the last sentence</span>
@@ -4250,28 +4250,28 @@ export function ShortsStudioView({
                                   <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border)] pb-2">
                                     <div className="space-y-0.5">
                                       <div className="flex flex-wrap items-center gap-1.5">
-                                        <span className="text-[11.5px] font-semibold text-amber-300">
-                                          Text-Based Script Cut Editor
+                                        <span className="text-[13px] font-semibold text-amber-300">
+                                          Cut by words
                                         </span>
-                                        <span className="font-mono-ui rounded bg-[var(--surface)] border border-[var(--border)] px-1.5 py-0.5 text-[10.5px] text-[var(--ink)]">
+                                        <span className="font-mono-ui rounded bg-[var(--surface)] border border-[var(--border)] px-1.5 py-0.5 text-[12px] text-[var(--ink)]">
                                           ~{fmtDur(estSec)}
                                         </span>
-                                        <span className="font-mono-ui text-[10px] text-emerald-400">
+                                        <span className="font-mono-ui text-[12px] text-emerald-400">
                                           {keptSentCount} kept
                                         </span>
                                         {cutInsideCount > 0 && (
-                                          <span className="font-mono-ui text-[10px] text-red-400/90">
+                                          <span className="font-mono-ui text-[12px] text-red-400/90">
                                             · {cutInsideCount} cut inside
                                           </span>
                                         )}
                                         {hasChanges && (
-                                          <span className="rounded bg-amber-500/20 px-1.5 py-0.5 text-[9.5px] font-semibold text-amber-300">
+                                          <span className="rounded-[5px] bg-[var(--surface-active)] px-1.5 py-0.5 text-[12px] font-medium text-[var(--ink)]">
                                             Unsaved edits
                                           </span>
                                         )}
                                       </div>
-                                      <p className="text-[10.5px] text-[var(--ink-muted)]">
-                                        Click a sentence pill to cut/restore the whole sentence · Click any word (or <strong>Shift+Click</strong> a range) to cut/restore part of a sentence.
+                                      <p className="text-[12px] text-[var(--ink-muted)]">
+                                        Click a sentence pill to cut/restore the whole sentence · Click any word (or <strong>Shift-click</strong> a range) to cut/restore part of a sentence.
                                       </p>
                                     </div>
                                     <div className="flex flex-wrap items-center gap-1.5">
@@ -4279,7 +4279,7 @@ export function ShortsStudioView({
                                         <button
                                           type="button"
                                           onClick={() => setShowContextLines((v) => !v)}
-                                          className="rounded-[5px] border border-[var(--border-strong)] bg-[var(--surface)] px-2 py-1 text-[10.5px] text-[var(--ink-secondary)] hover:text-[var(--ink)] cursor-pointer"
+                                          className="rounded-[7px] border border-[var(--border-strong)] bg-[var(--surface)] px-2 py-1 text-[12px] text-[var(--ink-secondary)] hover:text-[var(--ink)] cursor-pointer"
                                         >
                                           {showContextLines ? 'Hide Before/After' : 'Show Before/After'}
                                         </button>
@@ -4291,7 +4291,7 @@ export function ShortsStudioView({
                                             setKeptWidSet(new Set(initialKeptWids))
                                             setLastClickedWid(null)
                                           }}
-                                          className="inline-flex items-center gap-1 rounded-[5px] border border-[var(--border-strong)] bg-[var(--surface)] px-2 py-1 text-[10.5px] text-[var(--ink-secondary)] hover:text-[var(--ink)] cursor-pointer"
+                                          className="inline-flex items-center gap-1 rounded-[7px] border border-[var(--border-strong)] bg-[var(--surface)] px-2 py-1 text-[12px] text-[var(--ink-secondary)] hover:text-[var(--ink)] cursor-pointer"
                                         >
                                           <RotateCcw className="h-3 w-3" />
                                           <span>Reset</span>
@@ -4301,18 +4301,18 @@ export function ShortsStudioView({
                                         type="button"
                                         disabled={savingScriptCuts || keptWidSet.size === 0}
                                         onClick={() => applyScriptCuts(false)}
-                                        className="rounded-[5px] border border-[var(--border-strong)] bg-[var(--surface)] px-2.5 py-1 text-[11px] font-medium text-[var(--ink)] hover:bg-[var(--surface-hover)] disabled:opacity-45 cursor-pointer"
+                                        className="rounded-[7px] border border-[var(--border-strong)] bg-[var(--surface)] px-2.5 py-1 text-[12px] font-medium text-[var(--ink)] hover:bg-[var(--surface-hover)] disabled:opacity-45 cursor-pointer"
                                       >
-                                        {savingScriptCuts ? 'Saving…' : 'Save Cuts'}
+                                        {savingScriptCuts ? 'Saving…' : 'Save cuts'}
                                       </button>
                                       <button
                                         type="button"
                                         disabled={savingScriptCuts || keptWidSet.size === 0}
                                         onClick={() => applyScriptCuts(true)}
-                                        className="inline-flex items-center gap-1 rounded-[5px] bg-amber-500 px-2.5 py-1 text-[11px] font-semibold text-slate-950 hover:bg-amber-400 disabled:opacity-45 cursor-pointer"
+                                        className="inline-flex items-center gap-1 rounded-[7px] bg-[var(--cta-bg)] text-[var(--cta-ink)] px-2.5 py-1 text-[12px] font-semibold hover:bg-[var(--cta-hover)] disabled:opacity-45 cursor-pointer"
                                       >
                                         {savingScriptCuts ? <Loader2 className="h-3 w-3 animate-spin" /> : <Scissors className="h-3 w-3" />}
-                                        <span>Save &amp; Re-Render</span>
+                                        <span>Save and make the video</span>
                                       </button>
                                     </div>
                                   </div>
@@ -4323,7 +4323,7 @@ export function ShortsStudioView({
                                       type="button"
                                       disabled={loadingScriptEditor}
                                       onClick={() => loadScriptEditor(scriptPadBefore + 15, scriptPadAfter, true)}
-                                      className="w-full rounded-[6px] border border-dashed border-[var(--border-strong)] bg-[var(--surface)] py-1.5 text-[10.5px] font-medium text-[var(--ink-secondary)] hover:text-[var(--ink)] hover:border-amber-400/50 cursor-pointer"
+                                      className="w-full rounded-[7px] border border-dashed border-[var(--border-strong)] bg-[var(--surface)] py-1.5 text-[12px] font-medium text-[var(--ink-secondary)] hover:text-[var(--ink)] hover:border-[var(--ink-secondary)] cursor-pointer"
                                     >
                                       {loadingScriptEditor ? 'Loading earlier sentences…' : '↑ Load 15 earlier sentences from source transcript'}
                                     </button>
@@ -4343,7 +4343,7 @@ export function ShortsStudioView({
                                       return (
                                         <React.Fragment key={sent.sid}>
                                           {showDivider && (
-                                            <div className="flex items-center gap-2 pt-1.5 pb-0.5 text-[9.5px] font-semibold uppercase tracking-wider text-[var(--ink-muted)]">
+                                            <div className="flex items-center gap-2 pt-1.5 pb-0.5 text-[11px] font-semibold text-[var(--ink-muted)]">
                                               <div className="h-px flex-1 bg-[var(--border)]" />
                                               <span className={sent.region === 'inside' ? 'text-emerald-400' : 'text-[var(--ink-muted)]'}>
                                                 {sent.region === 'before'
@@ -4374,7 +4374,7 @@ export function ShortsStudioView({
                                                   onClick={() => toggleSentenceKept(sent, isAllKept ? false : true)}
                                                   title={isAllKept ? 'Cut entire sentence' : isPartial ? 'Restore all words in this sentence' : 'Restore entire sentence'}
                                                   className={cn(
-                                                    'rounded px-1.5 py-0.5 text-[9.5px] font-semibold uppercase tracking-wide cursor-pointer transition-colors',
+                                                    'rounded px-1.5 py-0.5 text-[11px] font-semibold  cursor-pointer transition-colors',
                                                     isAllKept
                                                       ? 'bg-emerald-500/20 text-emerald-300 hover:bg-red-500/25 hover:text-red-300'
                                                       : isPartial
@@ -4395,13 +4395,13 @@ export function ShortsStudioView({
                                                   </button>
                                                 )}
                                               </div>
-                                              <span className="font-mono-ui text-[9px] text-[var(--ink-muted)]">
+                                              <span className="font-mono-ui text-[11px] text-[var(--ink-muted)]">
                                                 {fmtDur(sent.start)} · {sent.dur}s
                                               </span>
                                             </div>
 
                                             {/* Interactive Word Tokens (click any word or Shift-click a range!) */}
-                                            <div className="flex-1 flex flex-wrap items-baseline gap-x-1 gap-y-0.5 text-[12.5px] leading-relaxed select-none">
+                                            <div className="flex-1 flex flex-wrap items-baseline gap-x-1 gap-y-0.5 text-[13px] leading-relaxed select-none">
                                               {wordsArr.map((w) => {
                                                 const wKept = keptWidSet.has(w.wid)
                                                 return (
@@ -4409,7 +4409,7 @@ export function ShortsStudioView({
                                                     key={w.wid}
                                                     type="button"
                                                     onClick={(e) => toggleWordKept(w.wid, e.shiftKey)}
-                                                    title={`${wKept ? 'Click to cut' : 'Click to restore'} "${w.word}" (${fmtDur(w.start)}) · Shift+Click for range`}
+                                                    title={`${wKept ? 'Click to cut' : 'Click to restore'} "${w.word}" (${fmtDur(w.start)}) · Shift-click for range`}
                                                     className={cn(
                                                       'rounded-[3px] px-0.5 py-0 transition-colors cursor-pointer text-left',
                                                       wKept
@@ -4434,7 +4434,7 @@ export function ShortsStudioView({
                                       type="button"
                                       disabled={loadingScriptEditor}
                                       onClick={() => loadScriptEditor(scriptPadBefore, scriptPadAfter + 15, true)}
-                                      className="w-full rounded-[6px] border border-dashed border-[var(--border-strong)] bg-[var(--surface)] py-1.5 text-[10.5px] font-medium text-[var(--ink-secondary)] hover:text-[var(--ink)] hover:border-amber-400/50 cursor-pointer"
+                                      className="w-full rounded-[7px] border border-dashed border-[var(--border-strong)] bg-[var(--surface)] py-1.5 text-[12px] font-medium text-[var(--ink-secondary)] hover:text-[var(--ink)] hover:border-[var(--ink-secondary)] cursor-pointer"
                                     >
                                       {loadingScriptEditor ? 'Loading later sentences…' : '↓ Load 15 later sentences from source transcript'}
                                     </button>
@@ -4445,29 +4445,29 @@ export function ShortsStudioView({
                           ) : editingCaptions ? (
                             <div className="space-y-2.5 rounded-[8px] border border-sky-500/30 bg-[var(--surface-subtle)] p-3">
                               <div className="flex flex-wrap items-center justify-between gap-2">
-                                <span className="text-[11px] text-[var(--ink-secondary)]">
-                                  Click any word to fix typos/capitalization (clear text to delete word). Exact 20ms timings stay locked.
+                                <span className="text-[12px] text-[var(--ink-secondary)]">
+                                  Click a word to fix it, or clear it to remove it. The timing stays the same.
                                 </span>
                                 <div className="flex items-center gap-1.5">
                                   <input
                                     value={findText}
                                     onChange={(e) => setFindText(e.target.value)}
                                     placeholder="Find word…"
-                                    className="h-7 w-28 rounded border border-[var(--border-strong)] bg-[var(--surface)] px-2 text-[11px]"
+                                    className="h-7 w-28 rounded border border-[var(--border-strong)] bg-[var(--surface)] px-2 text-[12px]"
                                   />
                                   <input
                                     value={replaceText}
                                     onChange={(e) => setReplaceText(e.target.value)}
                                     onKeyDown={(e) => e.key === 'Enter' && applyCaptionFindReplace()}
                                     placeholder="Replace with…"
-                                    className="h-7 w-28 rounded border border-[var(--border-strong)] bg-[var(--surface)] px-2 text-[11px]"
+                                    className="h-7 w-28 rounded border border-[var(--border-strong)] bg-[var(--surface)] px-2 text-[12px]"
                                   />
                                   <button
                                     type="button"
                                     onClick={applyCaptionFindReplace}
-                                    className="h-7 rounded border border-[var(--border-strong)] bg-[var(--surface)] px-2 text-[11px] hover:text-[var(--ink)] cursor-pointer"
+                                    className="h-7 rounded border border-[var(--border-strong)] bg-[var(--surface)] px-2 text-[12px] hover:text-[var(--ink)] cursor-pointer"
                                   >
-                                    Replace All
+                                    Replace all
                                   </button>
                                 </div>
                               </div>
@@ -4494,7 +4494,7 @@ export function ShortsStudioView({
                                         }
                                       }}
                                       style={{ width: `${Math.max(4, (w.word || '').length + 2)}ch` }}
-                                      className="rounded border border-sky-400 bg-sky-500/15 px-1.5 py-0.5 text-[11.5px] text-[var(--ink)] focus:outline-none"
+                                      className="rounded border border-sky-400 bg-sky-500/15 px-1.5 py-0.5 text-[13px] text-[var(--ink)] focus:outline-none"
                                     />
                                   ) : (
                                     <button
@@ -4503,10 +4503,10 @@ export function ShortsStudioView({
                                       onClick={() => setEditingWordIdx(idx)}
                                       title={`${w.start.toFixed(2)}s – ${w.end.toFixed(2)}s (click to edit)`}
                                       className={cn(
-                                        'rounded px-1.5 py-0.5 text-[11.5px] transition-colors cursor-pointer',
+                                        'rounded px-1.5 py-0.5 text-[13px] transition-colors cursor-pointer',
                                         !String(w.word || '').trim()
                                           ? 'line-through bg-red-500/15 text-red-400'
-                                          : 'bg-[var(--surface)] text-[var(--ink)] hover:bg-sky-500/20 hover:text-sky-200 border border-transparent hover:border-sky-400/40'
+                                          : 'bg-[var(--surface)] text-[var(--ink)] hover:bg-[var(--surface-hover)] hover:text-[var(--ink)] border border-transparent hover:border-[var(--ink-secondary)]'
                                       )}
                                     >
                                       {String(w.word || '').trim() || '[deleted]'}
@@ -4519,7 +4519,7 @@ export function ShortsStudioView({
                                 <button
                                   type="button"
                                   onClick={() => setEditingCaptions(false)}
-                                  className="rounded-[6px] border border-[var(--border-strong)] px-2.5 py-1 text-[11.5px] text-[var(--ink-secondary)] hover:text-[var(--ink)] cursor-pointer"
+                                  className="rounded-[7px] border border-[var(--border-strong)] px-2.5 py-1 text-[13px] text-[var(--ink-secondary)] hover:text-[var(--ink)] cursor-pointer"
                                 >
                                   Cancel
                                 </button>
@@ -4527,23 +4527,23 @@ export function ShortsStudioView({
                                   type="button"
                                   disabled={savingCaptions}
                                   onClick={() => saveCaptionWords(false)}
-                                  className="rounded-[6px] border border-[var(--border-strong)] bg-[var(--surface)] px-2.5 py-1 text-[11.5px] hover:text-[var(--ink)] disabled:opacity-45 cursor-pointer"
+                                  className="rounded-[7px] border border-[var(--border-strong)] bg-[var(--surface)] px-2.5 py-1 text-[13px] hover:text-[var(--ink)] disabled:opacity-45 cursor-pointer"
                                 >
-                                  Save Words Only
+                                  Save words
                                 </button>
                                 <button
                                   type="button"
                                   disabled={savingCaptions || selectedJob.status === 'rendering'}
                                   onClick={() => saveCaptionWords(true)}
-                                  className="flex items-center gap-1.5 rounded-[6px] bg-sky-500 px-3 py-1 text-[11.5px] font-medium text-white hover:bg-sky-400 disabled:opacity-45 cursor-pointer"
+                                  className="flex items-center gap-1.5 rounded-[7px] bg-[var(--cta-bg)] text-[var(--cta-ink)] px-3 py-1 text-[13px] font-medium hover:bg-[var(--cta-hover)] disabled:opacity-45 cursor-pointer"
                                 >
                                   {savingCaptions ? <Loader2 className="h-3 w-3 animate-spin" /> : <Sparkles className="h-3 w-3" />}
-                                  <span>Save &amp; Fast Re-Burn Captions (~12s)</span>
+                                  <span>Save and update the captions</span>
                                 </button>
                               </div>
                             </div>
                           ) : showRedlineDiff && (selectedJob.spec?.redline?.tokens || []).length > 0 ? (
-                            <p className="max-h-28 overflow-y-auto rounded-[7px] bg-[var(--surface-subtle)] p-2.5 text-[11.5px] leading-relaxed">
+                            <p className="max-h-28 overflow-y-auto rounded-[7px] bg-[var(--surface-subtle)] p-2.5 text-[13px] leading-relaxed">
                               {selectedJob.spec.redline.tokens.map((tk, idx) =>
                                 tk.kept ? (
                                   <span key={idx} className="text-[var(--ink-secondary)]">{tk.word} </span>
@@ -4562,7 +4562,7 @@ export function ShortsStudioView({
                             <p
                               onClick={openCaptionEditor}
                               title="Live burned captions — click anywhere to edit typos"
-                              className="max-h-32 overflow-y-auto rounded-[7px] bg-[var(--surface-subtle)] p-2.5 text-[11.5px] leading-relaxed text-[var(--ink-secondary)] border border-transparent hover:border-sky-400/35 cursor-pointer"
+                              className="max-h-32 overflow-y-auto rounded-[7px] bg-[var(--surface-subtle)] p-2.5 text-[13px] leading-relaxed text-[var(--ink-secondary)] border border-transparent hover:border-sky-400/35 cursor-pointer"
                             >
                               {(selectedJob.spec?.words || []).map((w) => w.word).join(' ')}
                             </p>
@@ -4587,12 +4587,12 @@ export function ShortsStudioView({
                       <div id="short-graphics" className="scroll-mt-3 surface-card rounded-[11px] p-4 space-y-3">
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           <div>
-                            <h3 className="text-[12.5px] font-semibold">Graphics, pictures and video</h3>
-                            <p className="text-[11px] text-[var(--ink-muted)]">
-                              Drag any card by its grip between two cards to snap its start &amp; end timestamps cleanly in place.
+                            <h3 className="text-[13px] font-semibold">Graphics, pictures and video</h3>
+                            <p className="text-[12px] text-[var(--ink-muted)]">
+                              Drag a card between two others to move it. Its times adjust.
                             </p>
                             {factCheck.held > 0 && (
-                              <p className="mt-1 text-[11.5px] font-medium text-amber-300">
+                              <p className="mt-1 text-[13px] font-medium text-amber-300">
                                 {heldText(selectedJob, factCheck.held, dirtyMap[selectedJob.id])}
                               </p>
                             )}
@@ -4605,9 +4605,9 @@ export function ShortsStudioView({
                                   onClick={handleSortBeatsByTime}
                                   title="Sort all beats chronologically by start time"
                                   className={cn(
-                                    'flex items-center gap-1 rounded-[6px] border px-2 py-1 text-[11px] cursor-pointer transition-colors',
+                                    'flex items-center gap-1 rounded-[7px] border px-2 py-1 text-[12px] cursor-pointer transition-colors',
                                     hasBeatOrderOrOverlapIssues(selectedJob.spec?.beats || [])
-                                      ? 'border-amber-400/60 bg-amber-500/15 text-amber-300 font-medium'
+                                      ? 'border-[var(--ink-secondary)] bg-[var(--surface-active)] text-[var(--ink)] font-medium'
                                       : 'border-[var(--border-strong)] bg-[var(--surface-subtle)] text-[var(--ink-secondary)] hover:text-[var(--ink)]'
                                   )}
                                 >
@@ -4618,7 +4618,7 @@ export function ShortsStudioView({
                                   type="button"
                                   onClick={handleSnapAllBeats}
                                   title="Snap every beat end-to-end so each start matches the previous beat's end"
-                                  className="flex items-center gap-1 rounded-[6px] border border-[var(--border-strong)] bg-[var(--surface-subtle)] px-2 py-1 text-[11px] text-[var(--ink-secondary)] hover:text-[var(--ink)] cursor-pointer"
+                                  className="flex items-center gap-1 rounded-[7px] border border-[var(--border-strong)] bg-[var(--surface-subtle)] px-2 py-1 text-[12px] text-[var(--ink-secondary)] hover:text-[var(--ink)] cursor-pointer"
                                 >
                                   <Sparkles className="h-3 w-3" />
                                   <span>Close gaps</span>
@@ -4628,7 +4628,7 @@ export function ShortsStudioView({
                             <button
                               type="button"
                               onClick={() => addBeat('motion')}
-                              className="flex items-center gap-1 rounded-[6px] border border-[var(--border-strong)] bg-[var(--surface-subtle)] px-2.5 py-1 text-[11.5px] hover:text-[var(--ink)] cursor-pointer"
+                              className="flex items-center gap-1 rounded-[7px] border border-[var(--border-strong)] bg-[var(--surface-subtle)] px-2.5 py-1 text-[13px] hover:text-[var(--ink)] cursor-pointer"
                             >
                               <Plus className="h-3 w-3" />
                               <span>Motion Graphic</span>
@@ -4636,7 +4636,7 @@ export function ShortsStudioView({
                             <button
                               type="button"
                               onClick={() => addBeat('image')}
-                              className="flex items-center gap-1 rounded-[6px] border border-emerald-500/35 bg-emerald-500/10 px-2.5 py-1 text-[11.5px] text-emerald-400 hover:bg-emerald-500/15 cursor-pointer"
+                              className="flex items-center gap-1 rounded-[7px] border border-[var(--border-strong)] bg-[var(--surface)] px-2.5 py-1 text-[13px] text-[var(--ink)] hover:bg-[var(--surface-hover)] cursor-pointer"
                             >
                               <ImageIcon className="h-3 w-3" />
                               <span>+ Image / Chart</span>
@@ -4644,7 +4644,7 @@ export function ShortsStudioView({
                             <button
                               type="button"
                               onClick={() => addBeat('video')}
-                              className="flex items-center gap-1 rounded-[6px] border border-amber-500/35 bg-amber-500/10 px-2.5 py-1 text-[11.5px] text-amber-400 hover:bg-amber-500/15 cursor-pointer"
+                              className="flex items-center gap-1 rounded-[7px] border border-[var(--border-strong)] bg-[var(--surface)] px-2.5 py-1 text-[13px] text-[var(--ink)] hover:bg-[var(--surface-hover)] cursor-pointer"
                             >
                               <Film className="h-3 w-3" />
                               <span>+ Video Insert</span>
@@ -4653,8 +4653,8 @@ export function ShortsStudioView({
                         </div>
 
                         {(selectedJob.spec?.beats || []).length === 0 ? (
-                          <div className="rounded-[8px] border border-dashed border-[var(--border-strong)] p-4 text-center text-[11.5px] text-[var(--ink-muted)]">
-                            No visual beats yet — add a 9:16 Motion Graphic, Image / Chart, or Video Insert above.
+                          <div className="rounded-[8px] border border-dashed border-[var(--border-strong)] p-4 text-center text-[13px] text-[var(--ink-muted)]">
+                            Nothing here yet. Add a graphic, picture or video above.
                           </div>
                         ) : (
                           <div
@@ -4703,7 +4703,7 @@ export function ShortsStudioView({
                                     className={cn(
                                       'flex items-center justify-center rounded-[6px] transition-all',
                                       isHot
-                                        ? 'h-8 border-2 border-dashed border-amber-400 bg-amber-500/18 text-[11px] font-semibold text-amber-200 my-1'
+                                        ? 'h-8 border-2 border-dashed border-amber-400 bg-amber-500/18 text-[12px] font-semibold text-amber-200 my-1'
                                         : isDragging && !isNoOp
                                           ? 'h-3.5 border border-dashed border-amber-400/30 bg-amber-500/5'
                                           : 'h-1.5'
@@ -4786,7 +4786,7 @@ export function ShortsStudioView({
                                               </span>
                                               <span
                                                 className={cn(
-                                                  'rounded px-1.5 py-0.5 text-[10px] font-semibold uppercase',
+                                                  'rounded px-1.5 py-0.5 text-[12px] font-semibold uppercase',
                                                   b.kind === 'video'
                                                     ? 'bg-amber-500/15 text-amber-400'
                                                     : b.kind === 'image'
@@ -4794,9 +4794,9 @@ export function ShortsStudioView({
                                                       : 'bg-blue-500/15 text-blue-400'
                                                 )}
                                               >
-                                                {b.kind === 'video' ? 'Video Insert' : b.kind === 'image' ? 'Image / Chart' : '9:16 Graphic'}
+                                                {b.kind === 'video' ? 'Video' : b.kind === 'image' ? 'Picture' : 'Graphic'}
                                               </span>
-                                              <div className="flex items-center gap-1 font-mono-ui text-[11px]">
+                                              <div className="flex items-center gap-1 font-mono-ui text-[12px]">
                                                 <input
                                                   type="number"
                                                   step="0.5"
@@ -4815,15 +4815,15 @@ export function ShortsStudioView({
                                                 <span className="text-[var(--ink-muted)]">s</span>
                                               </div>
                                               {isRecent && (
-                                                <span className="rounded-full border border-emerald-400/40 bg-emerald-500/15 px-2 py-0.5 text-[9.5px] font-medium text-emerald-300">
+                                                <span className="rounded-full border border-emerald-400/40 bg-emerald-500/15 px-2 py-0.5 text-[11px] font-medium text-emerald-300">
                                                   Drag between cards to snap
                                                 </span>
                                               )}
                                               {b.trigger_phrase && (
                                                 <span
-                                                  title={b.trigger_matched ? 'Exact WhisperX 20ms spoken trigger match' : 'Estimated trigger timing'}
+                                                  title={b.trigger_matched ? 'Lands on the exact word' : 'Timing is a best guess'}
                                                   className={cn(
-                                                    'rounded px-1.5 py-0.5 text-[10px] truncate max-w-[180px]',
+                                                    'rounded px-1.5 py-0.5 text-[12px] truncate max-w-[180px]',
                                                     b.trigger_matched
                                                       ? 'bg-emerald-500/15 text-emerald-400'
                                                       : 'bg-[var(--surface)] text-[var(--ink-muted)]'
@@ -4860,7 +4860,7 @@ export function ShortsStudioView({
                                                 type="button"
                                                 onClick={() => removeBeat(idx)}
                                                 title="Remove beat"
-                                                className="ml-0.5 flex h-6 w-6 items-center justify-center text-[var(--ink-muted)] hover:text-red-400 cursor-pointer"
+                                                className="ml-0.5 flex h-6 w-6 items-center justify-center text-[var(--ink-muted)] hover:text-[var(--brand)] cursor-pointer"
                                               >
                                                 <Trash2 className="h-3.5 w-3.5" />
                                               </button>
@@ -4873,7 +4873,7 @@ export function ShortsStudioView({
                                       type="button"
                                       disabled={uploadingBeatAsset}
                                       onClick={() => triggerBeatAssetUpload({ mode: 'beat', idx })}
-                                      className="flex h-7 shrink-0 items-center gap-1 rounded border border-amber-500/40 bg-amber-500/12 px-2 text-[11px] font-medium text-amber-300 hover:bg-amber-500/20 cursor-pointer disabled:opacity-50"
+                                      className="flex h-7 shrink-0 items-center gap-1 rounded border border-[var(--border-strong)] bg-[var(--surface)] px-2 text-[12px] font-medium text-[var(--ink)] hover:bg-[var(--surface-hover)] cursor-pointer disabled:opacity-50"
                                     >
                                       <Upload className="h-3 w-3" />
                                       <span>Pick Video</span>
@@ -4882,13 +4882,13 @@ export function ShortsStudioView({
                                       value={b.video_path || ''}
                                       onChange={(e) => updateBeat(idx, { video_path: e.target.value })}
                                       placeholder="/path/to/davinci_graphic_or_broll.mp4"
-                                      className="h-7 min-w-[180px] flex-1 rounded border border-[var(--border-strong)] bg-[var(--surface)] px-2 text-[11.5px]"
+                                      className="h-7 min-w-[180px] flex-1 rounded border border-[var(--border-strong)] bg-[var(--surface)] px-2 text-[13px]"
                                     />
                                     <select
                                       value={b.fit || 'contain'}
                                       onChange={(e) => updateBeat(idx, { fit: e.target.value })}
                                       title="Frame fit"
-                                      className="h-7 rounded border border-[var(--border-strong)] bg-[var(--surface)] px-2 text-[11px]"
+                                      className="h-7 rounded border border-[var(--border-strong)] bg-[var(--surface)] px-2 text-[12px]"
                                     >
                                       <option value="contain">Contain</option>
                                       <option value="cover">Fill</option>
@@ -4896,11 +4896,11 @@ export function ShortsStudioView({
                                     <select
                                       value={b.audio_mode || 'broll_muted'}
                                       onChange={(e) => updateBeat(idx, { audio_mode: e.target.value })}
-                                      className="h-7 rounded border border-[var(--border-strong)] bg-[var(--surface)] px-2 text-[11px]"
+                                      className="h-7 rounded border border-[var(--border-strong)] bg-[var(--surface)] px-2 text-[12px]"
                                     >
-                                      <option value="broll_muted">B-Roll (Muted)</option>
-                                      <option value="featured_clip">Featured Audio</option>
-                                      <option value="ducked">Ducked</option>
+                                      <option value="broll_muted">Muted</option>
+                                      <option value="featured_clip">Its own sound</option>
+                                      <option value="ducked">Quieter</option>
                                     </select>
                                   </div>
                                 ) : b.kind === 'image' ? (
@@ -4916,7 +4916,7 @@ export function ShortsStudioView({
                                       type="button"
                                       disabled={uploadingBeatAsset}
                                       onClick={() => triggerBeatAssetUpload({ mode: 'beat', idx })}
-                                      className="flex h-7 shrink-0 items-center gap-1 rounded border border-emerald-500/40 bg-emerald-500/12 px-2 text-[11px] font-medium text-emerald-300 hover:bg-emerald-500/20 cursor-pointer disabled:opacity-50"
+                                      className="flex h-7 shrink-0 items-center gap-1 rounded border border-[var(--border-strong)] bg-[var(--surface)] px-2 text-[12px] font-medium text-[var(--ink)] hover:bg-[var(--surface-hover)] cursor-pointer disabled:opacity-50"
                                     >
                                       <Upload className="h-3 w-3" />
                                       <span>Pick Image</span>
@@ -4925,13 +4925,13 @@ export function ShortsStudioView({
                                       value={b.image_path || ''}
                                       onChange={(e) => updateBeat(idx, { image_path: e.target.value })}
                                       placeholder="/path/to/chart_or_filing_screenshot.png"
-                                      className="h-7 min-w-[180px] flex-1 rounded border border-[var(--border-strong)] bg-[var(--surface)] px-2 text-[11.5px]"
+                                      className="h-7 min-w-[180px] flex-1 rounded border border-[var(--border-strong)] bg-[var(--surface)] px-2 text-[13px]"
                                     />
                                     <select
                                       value={b.fit || 'contain'}
                                       onChange={(e) => updateBeat(idx, { fit: e.target.value })}
                                       title="Frame fit"
-                                      className="h-7 rounded border border-[var(--border-strong)] bg-[var(--surface)] px-2 text-[11px]"
+                                      className="h-7 rounded border border-[var(--border-strong)] bg-[var(--surface)] px-2 text-[12px]"
                                     >
                                       <option value="contain">Contain</option>
                                       <option value="cover">Fill</option>
@@ -4942,7 +4942,7 @@ export function ShortsStudioView({
                                     <select
                                       value={b.template || 'short_stat_punch'}
                                       onChange={(e) => updateBeat(idx, { template: e.target.value })}
-                                      className="h-7 rounded border border-[var(--border-strong)] bg-[var(--surface)] px-2 text-[11.5px]"
+                                      className="h-7 rounded border border-[var(--border-strong)] bg-[var(--surface)] px-2 text-[13px]"
                                     >
                                       {BEAT_TEMPLATES.map((bt) => (
                                         <option key={bt.id} value={bt.id}>{bt.label}</option>
@@ -4958,7 +4958,7 @@ export function ShortsStudioView({
                                           updateBeat(idx, { props: nextProps })
                                         }}
                                         title="Visual Variant"
-                                        className="h-7 rounded border border-amber-500/35 bg-[var(--surface)] px-2 text-[11px] text-amber-200"
+                                        className="h-7 rounded border border-amber-500/35 bg-[var(--surface)] px-2 text-[12px] text-amber-200"
                                       >
                                         {SHORT_BEAT_VARIANTS[b.template || 'short_stat_punch'].map((sv) => (
                                           <option key={sv.id || 'default'} value={sv.id}>{sv.label}</option>
@@ -4970,7 +4970,7 @@ export function ShortsStudioView({
                                         value={b.props?.ticker || ''}
                                         onChange={(e) => updateBeat(idx, { props: { ...(b.props || {}), ticker: e.target.value.toUpperCase() } }, true)}
                                         placeholder="Ticker (e.g. HOOD)"
-                                        className="h-7 rounded border border-[var(--border-strong)] bg-[var(--surface)] px-2 text-[11.5px]"
+                                        className="h-7 rounded border border-[var(--border-strong)] bg-[var(--surface)] px-2 text-[13px]"
                                       />
                                     ) : ['short_stat_punch', 'short_metric_counter'].includes(b.template || 'short_stat_punch') && (
                                       <MetricInput
@@ -4994,7 +4994,7 @@ export function ShortsStudioView({
                                             }, true)
                                           }
                                           placeholder={isQuote ? 'Quote, word for word' : 'Short caption / subtitle'}
-                                          className="h-7 rounded border border-[var(--border-strong)] bg-[var(--surface)] px-2 text-[11.5px]"
+                                          className="h-7 rounded border border-[var(--border-strong)] bg-[var(--surface)] px-2 text-[13px]"
                                         />
                                       )
                                     })()}
@@ -5020,7 +5020,7 @@ export function ShortsStudioView({
 
                       {(selectedJob.spec?.left_out_beats || []).length > 0 && (
                         <details className="surface-card rounded-[11px] p-3.5">
-                          <summary className="cursor-pointer text-[12.5px] font-semibold">
+                          <summary className="cursor-pointer text-[13px] font-semibold">
                             Considered but left out ({selectedJob.spec.left_out_beats.length})
                           </summary>
                           <ul className="mt-2.5 space-y-2">
@@ -5029,16 +5029,16 @@ export function ShortsStudioView({
                                 key={item.id}
                                 className="flex items-center justify-between gap-2.5 rounded-[8px] border border-[var(--border)] bg-[var(--surface-subtle)] p-2.5"
                               >
-                                <div className="min-w-0 text-[12px]">
-                                  <span className="font-mono-ui text-[10.5px] text-[var(--ink-muted)]">{item.beat.start}s</span>{' '}
+                                <div className="min-w-0 text-[13px]">
+                                  <span className="font-mono-ui text-[12px] text-[var(--ink-muted)]">{item.beat.start}s</span>{' '}
                                   {item.beat.purpose || item.beat.trigger_phrase}
-                                  <div className="text-[11px] text-[var(--ink-muted)]">{item.reason}</div>
+                                  <div className="text-[12px] text-[var(--ink-muted)]">{item.reason}</div>
                                 </div>
                                 <button
                                   type="button"
                                   onClick={() => addLeftOutBeat(item)}
                                   aria-label={`Add: ${item.beat.purpose || item.beat.trigger_phrase}`}
-                                  className="h-7 shrink-0 rounded-[6px] border border-[var(--border-strong)] px-2.5 text-[11px] font-medium cursor-pointer"
+                                  className="h-7 shrink-0 rounded-[7px] border border-[var(--border-strong)] px-2.5 text-[12px] font-medium cursor-pointer"
                                 >
                                   Add
                                 </button>
@@ -5053,11 +5053,11 @@ export function ShortsStudioView({
                         <div className="surface-card rounded-[11px] border border-emerald-500/25 p-4 space-y-2.5">
                           <div className="flex flex-wrap items-center justify-between gap-2">
                             <div>
-                              <h3 className="text-[12.5px] font-semibold flex items-center gap-1.5 text-emerald-300">
+                              <h3 className="text-[13px] font-semibold flex items-center gap-1.5 text-emerald-300">
                                 <Sparkles className="h-3.5 w-3.5" />
                                 <span>Places for a picture ({selectedJob.spec.suggested_slots.length})</span>
                               </h3>
-                              <p className="text-[11px] text-[var(--ink-muted)]">
+                              <p className="text-[12px] text-[var(--ink-muted)]">
                                 Moments the AI thinks need a visual. Drop in your own, or turn one into a graphic.
                               </p>
                             </div>
@@ -5071,21 +5071,21 @@ export function ShortsStudioView({
                               >
                                 <div className="min-w-0 flex-1 space-y-1">
                                   <div className="flex flex-wrap items-center gap-1.5">
-                                    <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 font-mono-ui text-[10px] font-semibold text-emerald-300">
+                                    <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 font-mono-ui text-[12px] font-semibold text-emerald-300">
                                       {slot.start}s – {slot.end}s
                                     </span>
-                                    <span className="text-[12px] font-semibold text-[var(--ink)]">{slot.title}</span>
+                                    <span className="text-[13px] font-semibold text-[var(--ink)]">{slot.title}</span>
                                     {slot.trigger_phrase && (
-                                      <span className="rounded bg-[var(--surface)] px-1.5 py-0.5 text-[10px] text-[var(--ink-muted)] truncate max-w-[200px]">
+                                      <span className="rounded bg-[var(--surface)] px-1.5 py-0.5 text-[12px] text-[var(--ink-muted)] truncate max-w-[200px]">
                                         “{slot.trigger_phrase}”
                                       </span>
                                     )}
                                   </div>
-                                  <div className="text-[11px] text-amber-200/90">
+                                  <div className="text-[12px] text-amber-200/90">
                                     Idea: {slot.asset_hint}
                                   </div>
                                   {slot.why && (
-                                    <div className="text-[10.5px] text-[var(--ink-muted)]">{slot.why}</div>
+                                    <div className="text-[12px] text-[var(--ink-muted)]">{slot.why}</div>
                                   )}
                                 </div>
 
@@ -5094,24 +5094,24 @@ export function ShortsStudioView({
                                     type="button"
                                     disabled={uploadingBeatAsset}
                                     onClick={() => triggerBeatAssetUpload({ mode: 'slot', slot })}
-                                    className="flex h-7 items-center gap-1 rounded-[6px] border border-emerald-500/40 bg-emerald-500/12 px-2 text-[11px] font-medium text-emerald-300 hover:bg-emerald-500/20 cursor-pointer disabled:opacity-50"
+                                    className="flex h-7 items-center gap-1 rounded-[7px] border border-[var(--border-strong)] bg-[var(--surface)] px-2 text-[12px] font-medium text-[var(--ink)] hover:bg-[var(--surface-hover)] cursor-pointer disabled:opacity-50"
                                   >
                                     <Upload className="h-3 w-3" />
-                                    <span>Drop Image / Video</span>
+                                    <span>Add picture or video</span>
                                   </button>
                                   <button
                                     type="button"
                                     onClick={() => convertSlotToMotionBeat(slot)}
-                                    className="flex h-7 items-center gap-1 rounded-[6px] border border-sky-500/40 bg-sky-500/12 px-2 text-[11px] font-medium text-sky-300 hover:bg-sky-500/20 cursor-pointer"
+                                    className="flex h-7 items-center gap-1 rounded-[7px] border border-[var(--border-strong)] bg-[var(--surface)] px-2 text-[12px] font-medium text-[var(--ink)] hover:bg-[var(--surface-hover)] cursor-pointer"
                                   >
                                     <Wand2 className="h-3 w-3" />
-                                    <span>Turn into Graphic</span>
+                                    <span>Make it a graphic</span>
                                   </button>
                                   <button
                                     type="button"
                                     onClick={() => dismissSuggestedSlot(slot.id)}
                                     title="Dismiss suggestion"
-                                    className="flex h-7 w-7 items-center justify-center rounded-[6px] border border-[var(--border-strong)] text-[var(--ink-muted)] hover:text-rose-400 cursor-pointer"
+                                    className="flex h-7 w-7 items-center justify-center rounded-[7px] border border-[var(--border-strong)] text-[var(--ink-muted)] hover:text-[var(--brand)] cursor-pointer"
                                   >
                                     <X className="h-3 w-3" />
                                   </button>
@@ -5125,10 +5125,10 @@ export function ShortsStudioView({
                       {/* Research / Exact Script Notes (keeps unrounded stats exact across Re-Direct!) */}
                       <div className="surface-card rounded-[11px] p-3.5 space-y-1.5">
                         <div className="flex items-center justify-between gap-2">
-                          <span className="text-[11.5px] font-semibold text-[var(--ink-secondary)]">
+                          <span className="text-[13px] font-semibold text-[var(--ink-secondary)]">
                             Exact numbers and notes for the AI
                           </span>
-                          <span className="text-[10px] text-[var(--ink-muted)]">
+                          <span className="text-[12px] text-[var(--ink-muted)]">
                             Saved as you type. Used the next time the AI edits it.
                           </span>
                         </div>
@@ -5137,18 +5137,18 @@ export function ShortsStudioView({
                           value={selectedJob.spec?.research_notes || ''}
                           onChange={(e) => updateSpecField({ research_notes: e.target.value }, {}, 500)}
                           placeholder="Paste exact unrounded numbers (e.g. '5.8% vs 6%'), script lines, or research facts..."
-                          className="w-full rounded-[7px] border border-[var(--border-strong)] bg-[var(--surface-subtle)] px-2.5 py-1.5 text-[11.5px] leading-relaxed placeholder:text-[var(--ink-muted)] resize-y"
+                          className="w-full rounded-[7px] border border-[var(--border-strong)] bg-[var(--surface-subtle)] px-2.5 py-1.5 text-[13px] leading-relaxed placeholder:text-[var(--ink-muted)] resize-y"
                         />
                       </div>
 
                       {/* Optional 2s Chatterbox Voice Hook */}
                       <div className="surface-card rounded-[11px] p-4 space-y-2">
                         <div className="flex items-center justify-between">
-                          <h3 className="text-[12.5px] font-semibold flex items-center gap-1.5">
+                          <h3 className="text-[13px] font-semibold flex items-center gap-1.5">
                             <Mic className="h-3.5 w-3.5 text-amber-400" />
                             <span>Spoken opener in your AI voice</span>
                           </h3>
-                          <span className="text-[11px] text-[var(--ink-muted)]">
+                          <span className="text-[12px] text-[var(--ink-muted)]">
                             {selectedJob.spec?.voice_hook?.wav_path ? 'Ready' : 'For a Short that starts too suddenly'}
                           </span>
                         </div>
@@ -5157,13 +5157,13 @@ export function ShortsStudioView({
                             value={voiceHookText}
                             onChange={(e) => setVoiceHookText(e.target.value)}
                             placeholder="e.g. Here is the one SoFi number Wall Street completely missed."
-                            className="h-8 flex-1 rounded-[7px] border border-[var(--border-strong)] bg-[var(--surface-subtle)] px-2.5 text-[12px]"
+                            className="h-8 flex-1 rounded-[7px] border border-[var(--border-strong)] bg-[var(--surface-subtle)] px-2.5 text-[13px]"
                           />
                           <button
                             type="button"
                             disabled={!!busyMap.voiceHook}
                             onClick={runVoiceHook}
-                            className="flex items-center gap-1.5 rounded-[7px] border border-[var(--border-strong)] bg-[var(--surface)] px-3 text-[12px] font-medium hover:bg-[var(--surface-hover)] disabled:opacity-45 cursor-pointer"
+                            className="flex items-center gap-1.5 rounded-[7px] border border-[var(--border-strong)] bg-[var(--surface)] px-3 text-[13px] font-medium hover:bg-[var(--surface-hover)] disabled:opacity-45 cursor-pointer"
                           >
                             {busyMap.voiceHook ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Mic className="h-3.5 w-3.5" />}
                             <span>Make it</span>
@@ -5178,21 +5178,21 @@ export function ShortsStudioView({
                     <div className="space-y-4">
                       <div className="surface-card rounded-[11px] p-4 flex flex-wrap items-center justify-between gap-3">
                         <div className="flex-1 min-w-[200px]">
-                          <label className="block text-[11px] font-medium text-[var(--ink-muted)] mb-1">
+                          <label className="block text-[12px] font-medium text-[var(--ink-muted)] mb-1">
                             Link to the full video (optional)
                           </label>
                           <input
                             value={longFormUrl}
                             onChange={(e) => setLongFormUrl(e.target.value)}
                             placeholder="https://youtu.be/..."
-                            className="h-8 w-full rounded-[7px] border border-[var(--border-strong)] bg-[var(--surface-subtle)] px-2.5 text-[12px]"
+                            className="h-8 w-full rounded-[7px] border border-[var(--border-strong)] bg-[var(--surface-subtle)] px-2.5 text-[13px]"
                           />
                         </div>
                         <button
                           type="button"
                           disabled={!!busyMap.packaging}
                           onClick={runPackagingPack}
-                          className="mt-4 flex items-center gap-1.5 rounded-[8px] bg-[var(--cta-bg)] px-4 py-2 text-[12.5px] font-medium text-[var(--cta-ink)] hover:bg-[var(--cta-hover)] disabled:opacity-45 cursor-pointer"
+                          className="mt-4 flex items-center gap-1.5 rounded-[7px] bg-[var(--cta-bg)] px-4 py-2 text-[13px] font-medium text-[var(--cta-ink)] hover:bg-[var(--cta-hover)] disabled:opacity-45 cursor-pointer"
                         >
                           {busyMap.packaging ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Sparkles className="h-3.5 w-3.5" />}
                           <span>{selectedJob.packaging?.youtube_shorts ? 'Write them again' : 'Write them with AI'}</span>
@@ -5202,11 +5202,11 @@ export function ShortsStudioView({
                       {/* Live Shorts Title Playbook Scorer */}
                       <div className="surface-card rounded-[11px] p-4 space-y-2">
                         <div className="flex items-center justify-between">
-                          <span className="text-[12px] font-semibold">Live Shorts Title Playbook Scorer (136-Short CSV Rules)</span>
+                          <span className="text-[13px] font-semibold">Score a title</span>
                           {customTitleScore && (
                             <span
                               className={cn(
-                                'font-mono-ui rounded px-2 py-0.5 text-[11px] font-semibold',
+                                'font-mono-ui rounded px-2 py-0.5 text-[12px] font-semibold',
                                 customTitleScore.score >= 82
                                   ? 'bg-emerald-500/15 text-emerald-400'
                                   : customTitleScore.score >= 70
@@ -5223,19 +5223,19 @@ export function ShortsStudioView({
                             value={customTitleInput}
                             onChange={(e) => setCustomTitleInput(e.target.value)}
                             placeholder="Test any Shorts title against Tevis's historical playbook…"
-                            className="h-8 flex-1 rounded-[7px] border border-[var(--border-strong)] bg-[var(--surface-subtle)] px-2.5 text-[12px]"
+                            className="h-8 flex-1 rounded-[7px] border border-[var(--border-strong)] bg-[var(--surface-subtle)] px-2.5 text-[13px]"
                           />
                           <button
                             type="button"
                             onClick={scoreCustomTitle}
-                            className="rounded-[7px] border border-[var(--border-strong)] bg-[var(--surface)] px-3 text-[12px] hover:bg-[var(--surface-hover)] cursor-pointer"
+                            className="rounded-[7px] border border-[var(--border-strong)] bg-[var(--surface)] px-3 text-[13px] hover:bg-[var(--surface-hover)] cursor-pointer"
                           >
                             Score
                           </button>
                           <button
                             type="button"
                             onClick={() => copyText(customTitleInput, 'Shorts Title')}
-                            className="rounded-[7px] border border-[var(--border-strong)] bg-[var(--surface)] px-2.5 text-[12px] hover:bg-[var(--surface-hover)] cursor-pointer"
+                            className="rounded-[7px] border border-[var(--border-strong)] bg-[var(--surface)] px-2.5 text-[13px] hover:bg-[var(--surface-hover)] cursor-pointer"
                           >
                             <Copy className="h-3.5 w-3.5" />
                           </button>
@@ -5251,26 +5251,26 @@ export function ShortsStudioView({
                               <button
                                 type="button"
                                 onClick={() => copyText(ytDescDraft || selectedJob.packaging.youtube_shorts.description, 'YT Shorts Description')}
-                                className="flex items-center gap-1 rounded-[6px] border border-[var(--border-strong)] bg-[var(--surface-subtle)] px-2.5 py-1 text-[11px] font-medium text-[var(--ink)] hover:bg-[var(--surface-hover)] cursor-pointer"
+                                className="flex items-center gap-1 rounded-[7px] border border-[var(--border-strong)] bg-[var(--surface-subtle)] px-2.5 py-1 text-[12px] font-medium text-[var(--ink)] hover:bg-[var(--surface-hover)] cursor-pointer"
                               >
-                                <Copy className="h-3 w-3" /> Copy Description
+                                <Copy className="h-3 w-3" /> Copy description
                               </button>
                             </div>
                             <div className="space-y-1.5">
-                              <div className="text-[11px] font-medium text-[var(--ink-muted)]">Title Options</div>
+                              <div className="text-[12px] font-medium text-[var(--ink-muted)]">Titles</div>
                               {(selectedJob.packaging.youtube_shorts.titles || []).map((t, idx) => (
                                 <div
                                   key={idx}
                                   className="flex items-center justify-between gap-2 rounded-[7px] border border-[var(--border)] bg-[var(--surface-subtle)] px-3 py-2"
                                 >
                                   <div className="min-w-0">
-                                    <div className="text-[12.5px] font-medium">{t.title}</div>
+                                    <div className="text-[13px] font-medium">{t.title}</div>
                                     {t.why_it_works && (
-                                      <div className="text-[10.5px] text-[var(--ink-muted)]">{t.why_it_works}</div>
+                                      <div className="text-[12px] text-[var(--ink-muted)]">{t.why_it_works}</div>
                                     )}
                                   </div>
                                   <div className="flex items-center gap-2 shrink-0">
-                                    <span className="font-mono-ui rounded bg-emerald-500/15 px-1.5 py-0.5 text-[10.5px] font-semibold text-emerald-400">
+                                    <span className="font-mono-ui rounded bg-emerald-500/15 px-1.5 py-0.5 text-[12px] font-semibold text-emerald-400">
                                       {t.score}
                                     </span>
                                     <button
@@ -5289,10 +5289,10 @@ export function ShortsStudioView({
                             </div>
                             <div className="space-y-1.5">
                               <div className="flex items-center justify-between">
-                                <label className="text-[11px] font-medium text-[var(--ink-muted)]">
-                                  YouTube Shorts Description (Editable)
+                                <label className="text-[12px] font-medium text-[var(--ink-muted)]">
+                                  YouTube description
                                 </label>
-                                <span className="font-mono-ui text-[10px] text-[var(--ink-muted)]">
+                                <span className="font-mono-ui text-[12px] text-[var(--ink-muted)]">
                                   {(ytDescDraft || '').length} chars
                                 </span>
                               </div>
@@ -5314,12 +5314,12 @@ export function ShortsStudioView({
                                 }}
                                 rows={4}
                                 placeholder="YouTube Shorts description with hook, key stat, Subscribe CTA & #Shorts hashtags…"
-                                className="w-full rounded-[7px] border border-[var(--border-strong)] bg-[var(--surface-subtle)] p-2.5 text-[12px] leading-relaxed text-[var(--ink)] focus:outline-none focus:border-red-400/60"
+                                className="w-full rounded-[7px] border border-[var(--border-strong)] bg-[var(--surface-subtle)] p-2.5 text-[13px] leading-relaxed text-[var(--ink)] focus:outline-none focus:border-red-400/60"
                               />
                             </div>
-                            <div className="flex items-center justify-between gap-2 rounded-[7px] border border-[var(--border)] bg-[var(--surface-subtle)] px-3 py-2 text-[11.5px]">
+                            <div className="flex items-center justify-between gap-2 rounded-[7px] border border-[var(--border)] bg-[var(--surface-subtle)] px-3 py-2 text-[13px]">
                               <span className="truncate">
-                                <strong className="text-[var(--ink)]">Pinned Comment:</strong>{' '}
+                                <strong className="text-[var(--ink)]">Pinned comment:</strong>{' '}
                                 <span className="text-[var(--ink-secondary)]">{selectedJob.packaging.youtube_shorts.pinned_comment}</span>
                               </span>
                               <button
@@ -5339,15 +5339,15 @@ export function ShortsStudioView({
                               <button
                                 type="button"
                                 onClick={() => copyText(selectedJob.packaging.instagram_reels?.caption, 'IG Caption')}
-                                className="flex items-center gap-1 text-[11.5px] text-[var(--ink-secondary)] hover:text-[var(--ink)] cursor-pointer"
+                                className="flex items-center gap-1 text-[13px] text-[var(--ink-secondary)] hover:text-[var(--ink)] cursor-pointer"
                               >
-                                <Copy className="h-3 w-3" /> Copy Caption
+                                <Copy className="h-3 w-3" /> Copy caption
                               </button>
                             </div>
-                            <pre className="whitespace-pre-wrap rounded-[7px] bg-[var(--surface-subtle)] p-2.5 text-[11.5px] text-[var(--ink-secondary)] font-sans">
+                            <pre className="whitespace-pre-wrap rounded-[7px] bg-[var(--surface-subtle)] p-2.5 text-[13px] text-[var(--ink-secondary)] font-sans">
                               {selectedJob.packaging.instagram_reels?.caption}
                             </pre>
-                            <div className="text-[11px] text-[var(--ink-muted)]">
+                            <div className="text-[12px] text-[var(--ink-muted)]">
                               Instagram cover text:{' '}
                               <strong className="text-[var(--ink)]">{selectedJob.packaging.instagram_reels?.cover_headline}</strong>
                             </div>
@@ -5360,19 +5360,19 @@ export function ShortsStudioView({
                               <button
                                 type="button"
                                 onClick={() => copyText(selectedJob.packaging.tiktok?.caption, 'TikTok Caption')}
-                                className="flex items-center gap-1 text-[11.5px] text-[var(--ink-secondary)] hover:text-[var(--ink)] cursor-pointer"
+                                className="flex items-center gap-1 text-[13px] text-[var(--ink-secondary)] hover:text-[var(--ink)] cursor-pointer"
                               >
-                                <Copy className="h-3 w-3" /> Copy Caption
+                                <Copy className="h-3 w-3" /> Copy caption
                               </button>
                             </div>
-                            <pre className="whitespace-pre-wrap rounded-[7px] bg-[var(--surface-subtle)] p-2.5 text-[11.5px] text-[var(--ink-secondary)] font-sans">
+                            <pre className="whitespace-pre-wrap rounded-[7px] bg-[var(--surface-subtle)] p-2.5 text-[13px] text-[var(--ink-secondary)] font-sans">
                               {selectedJob.packaging.tiktok?.caption}
                             </pre>
                             <div className="flex flex-wrap gap-1.5">
                               {(selectedJob.packaging.tiktok?.search_keywords || []).map((kw, i) => (
                                 <span
                                   key={i}
-                                  className="rounded-full bg-[var(--surface-subtle)] border border-[var(--border)] px-2 py-0.5 text-[10.5px] text-[var(--ink-secondary)]"
+                                  className="rounded-full bg-[var(--surface-subtle)] border border-[var(--border)] px-2 py-0.5 text-[12px] text-[var(--ink-secondary)]"
                                 >
                                   {kw}
                                 </span>
@@ -5390,15 +5390,15 @@ export function ShortsStudioView({
                       <div className="surface-card rounded-[11px] p-4 space-y-3">
                         <div className="flex items-center justify-between">
                           <div>
-                            <h3 className="text-[13px] font-semibold">9:16 Vertical Cover Studio (Option D + Nano Banana 3 Polish)</h3>
-                            <p className="text-[11px] text-[var(--ink-muted)]">
-                              Instant Option D full-width metallic + vivid box cover over real bokeh backdrop — plus 1-click Nano Banana 3 cinematic polish.
+                            <h3 className="text-[13px] font-semibold">Cover picture</h3>
+                            <p className="text-[12px] text-[var(--ink-muted)]">
+                              Make a cover instantly for free, or have AI polish it.
                             </p>
                           </div>
                           {selectedJob.packaging?.cover?.audit && (
                             <span
                               className={cn(
-                                'inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-semibold',
+                                'inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[12px] font-semibold',
                                 selectedJob.packaging.cover.audit.ig_45_safe
                                   ? 'bg-emerald-500/15 text-emerald-400'
                                   : 'bg-red-500/15 text-red-400'
@@ -5412,60 +5412,60 @@ export function ShortsStudioView({
 
                         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                           <div>
-                            <label className="block text-[11px] font-medium text-[var(--ink-muted)] mb-1">
-                              Cover Headline (2–4 punchy words)
+                            <label className="block text-[12px] font-medium text-[var(--ink-muted)] mb-1">
+                              Headline (2 to 4 words)
                             </label>
                             <input
                               value={covHeadline}
                               onChange={(e) => setCovHeadline(e.target.value)}
                               placeholder="WALL ST MISSED THIS"
-                              className="h-8 w-full rounded-[7px] border border-[var(--border-strong)] bg-[var(--surface-subtle)] px-2.5 text-[12.5px] uppercase font-semibold"
+                              className="h-8 w-full rounded-[7px] border border-[var(--border-strong)] bg-[var(--surface-subtle)] px-2.5 text-[13px] uppercase font-semibold"
                             />
                           </div>
                           <div>
-                            <label className="block text-[11px] font-medium text-[var(--ink-muted)] mb-1">
-                              Top Kicker Label
+                            <label className="block text-[12px] font-medium text-[var(--ink-muted)] mb-1">
+                              Small line above
                             </label>
                             <input
                               value={covKicker}
                               onChange={(e) => setCovKicker(e.target.value)}
                               placeholder="Q3 FEE SURGE"
-                              className="h-8 w-full rounded-[7px] border border-[var(--border-strong)] bg-[var(--surface-subtle)] px-2.5 text-[12.5px]"
+                              className="h-8 w-full rounded-[7px] border border-[var(--border-strong)] bg-[var(--surface-subtle)] px-2.5 text-[13px]"
                             />
                           </div>
                           <div>
-                            <label className="block text-[11px] font-medium text-[var(--ink-muted)] mb-1">
-                              Stat Pill Badge (Optional)
+                            <label className="block text-[12px] font-medium text-[var(--ink-muted)] mb-1">
+                              Number badge (optional)
                             </label>
                             <input
                               value={covStatBadge}
                               onChange={(e) => setCovStatBadge(e.target.value)}
                               placeholder="+40% FEES"
-                              className="h-8 w-full rounded-[7px] border border-[var(--border-strong)] bg-[var(--surface-subtle)] px-2.5 text-[12.5px]"
+                              className="h-8 w-full rounded-[7px] border border-[var(--border-strong)] bg-[var(--surface-subtle)] px-2.5 text-[13px]"
                             />
                           </div>
                           <div>
-                            <label className="block text-[11px] font-medium text-[var(--ink-muted)] mb-1">
-                              Badge Sentiment
+                            <label className="block text-[12px] font-medium text-[var(--ink-muted)] mb-1">
+                              Badge color
                             </label>
                             <select
                               value={covSentiment}
                               onChange={(e) => setCovSentiment(e.target.value)}
-                              className="h-8 w-full rounded-[7px] border border-[var(--border-strong)] bg-[var(--surface-subtle)] px-2.5 text-[12px]"
+                              className="h-8 w-full rounded-[7px] border border-[var(--border-strong)] bg-[var(--surface-subtle)] px-2.5 text-[13px]"
                             >
-                              <option value="bull">Bullish Emerald</option>
-                              <option value="bear">Warning Crimson</option>
-                              <option value="neutral">Brushed Gold Neutral</option>
+                              <option value="bull">Green</option>
+                              <option value="bear">Red</option>
+                              <option value="neutral">Gold</option>
                             </select>
                           </div>
                           <div>
-                            <label className="block text-[11px] font-medium text-[var(--ink-muted)] mb-1">
-                              Brand Palette
+                            <label className="block text-[12px] font-medium text-[var(--ink-muted)] mb-1">
+                              Colors
                             </label>
                             <select
                               value={covPalette}
                               onChange={(e) => setCovPalette(e.target.value)}
-                              className="h-8 w-full rounded-[7px] border border-[var(--border-strong)] bg-[var(--surface-subtle)] px-2.5 text-[12px]"
+                              className="h-8 w-full rounded-[7px] border border-[var(--border-strong)] bg-[var(--surface-subtle)] px-2.5 text-[13px]"
                             >
                               {(sources.palettes.length
                                 ? sources.palettes
@@ -5476,15 +5476,15 @@ export function ShortsStudioView({
                             </select>
                           </div>
                           <div>
-                            <label className="block text-[11px] font-medium text-[var(--ink-muted)] mb-1">
-                              SAM 2.1 Headshot (Brand Kit)
+                            <label className="block text-[12px] font-medium text-[var(--ink-muted)] mb-1">
+                              Your photo
                             </label>
                             <select
                               value={covHeadshotId}
                               onChange={(e) => setCovHeadshotId(e.target.value)}
-                              className="h-8 w-full rounded-[7px] border border-[var(--border-strong)] bg-[var(--surface-subtle)] px-2.5 text-[12px]"
+                              className="h-8 w-full rounded-[7px] border border-[var(--border-strong)] bg-[var(--surface-subtle)] px-2.5 text-[13px]"
                             >
-                              <option value="">Auto-Select Default Headshot</option>
+                              <option value="">Pick for me</option>
                               {sources.headshots.map((h) => (
                                 <option key={h.id} value={h.id}>
                                   {h.label}{h.emotion ? ` (${h.emotion})` : ''}
@@ -5495,14 +5495,14 @@ export function ShortsStudioView({
                         </div>
 
                         <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
-                          <label className="flex items-center gap-1.5 text-[12px] cursor-pointer select-none">
+                          <label className="flex items-center gap-1.5 text-[13px] cursor-pointer select-none">
                             <input
                               type="checkbox"
                               checked={covSparkline}
                               onChange={(e) => setCovSparkline(e.target.checked)}
                               className="accent-emerald-500 cursor-pointer"
                             />
-                            <span className="text-[var(--ink-secondary)]">Include live 6M Yahoo Finance Sparkline</span>
+                            <span className="text-[var(--ink-secondary)]">Show the six-month price line</span>
                           </label>
 
                           <div className="flex items-center gap-2 flex-wrap">
@@ -5510,40 +5510,40 @@ export function ShortsStudioView({
                               type="button"
                               disabled={!!busyMap.cover}
                               onClick={() => runCoverRender('cover916', { aiPolish: false })}
-                              className="flex items-center gap-1.5 rounded-[8px] border border-[var(--border-strong)] bg-[var(--surface-subtle)] px-3.5 py-2 text-[12px] font-medium text-[var(--ink)] hover:bg-[var(--surface-hover)] disabled:opacity-45 cursor-pointer"
+                              className="flex items-center gap-1.5 rounded-[7px] border border-[var(--border-strong)] bg-[var(--surface-subtle)] px-3.5 py-2 text-[13px] font-medium text-[var(--ink)] hover:bg-[var(--surface-hover)] disabled:opacity-45 cursor-pointer"
                             >
                               {busyMap.cover === 'local' ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <ImageIcon className="h-3.5 w-3.5" />}
-                              <span>Instant Studio Cover ($0)</span>
+                              <span>Make cover (free)</span>
                             </button>
                             <button
                               type="button"
                               disabled={!!busyMap.cover}
                               onClick={() => runCoverRender('cover916', { aiPolish: true })}
-                              className="flex items-center gap-1.5 rounded-[8px] bg-[var(--cta-bg)] px-4 py-2 text-[12.5px] font-medium text-[var(--cta-ink)] hover:bg-[var(--cta-hover)] disabled:opacity-45 cursor-pointer"
-                              title="Uses your Option D cover blueprint + exact headshot to generate a cinematic 9:16 cover via Nano Banana 3"
+                              className="flex items-center gap-1.5 rounded-[7px] bg-[var(--cta-bg)] px-4 py-2 text-[13px] font-medium text-[var(--cta-ink)] hover:bg-[var(--cta-hover)] disabled:opacity-45 cursor-pointer"
+                              title="AI makes a more cinematic cover from your headline and photo"
                             >
                               {busyMap.cover === 'ai' ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Sparkles className="h-3.5 w-3.5" />}
-                              <span>{busyMap.cover === 'ai' ? 'Polishing 9:16 Cover…' : 'AI Polish Cover (Nano Banana 3)'}</span>
+                              <span>{busyMap.cover === 'ai' ? 'Polishing…' : 'Polish with AI'}</span>
                             </button>
                           </div>
                         </div>
                       </div>
 
                       {selectedJob.packaging?.cover?.cover_916_path && (
-                        <div className="surface-card rounded-[11px] p-4 flex items-center justify-between gap-3 text-[12px]">
+                        <div className="surface-card rounded-[11px] p-4 flex items-center justify-between gap-3 text-[13px]">
                           <div className="space-y-0.5">
                             <div className="font-medium text-emerald-400 flex items-center gap-1.5">
                               <Check className="h-3.5 w-3.5" />
                               Cover PNGs Saved (1080×1920 + 1080×1350 IG 4:5)
                             </div>
-                            <div className="text-[11px] text-[var(--ink-muted)]">
-                              Use the preview toggles on the left to inspect <strong>Cover 9:16</strong>, <strong>IG 4:5</strong>, or the <strong>Safe Zone</strong> guide.
+                            <div className="text-[12px] text-[var(--ink-muted)]">
+                              Use the buttons on the left to see the <strong>cover</strong>, the <strong>Instagram cover</strong> or the <strong>guides</strong>.
                             </div>
                           </div>
                           <button
                             type="button"
                             onClick={revealOutput}
-                            className="rounded-[7px] border border-[var(--border-strong)] bg-[var(--surface-subtle)] px-3 py-1.5 text-[11.5px] hover:text-[var(--ink)] cursor-pointer shrink-0"
+                            className="rounded-[7px] border border-[var(--border-strong)] bg-[var(--surface-subtle)] px-3 py-1.5 text-[13px] hover:text-[var(--ink)] cursor-pointer shrink-0"
                           >
                             Show in Finder
                           </button>
@@ -5570,9 +5570,9 @@ export function ShortsStudioView({
           >
             <div className="flex items-center justify-between border-b border-[var(--border)] px-4 py-3">
               <div>
-                <h3 className="text-[14px] font-semibold text-[var(--ink)]">Channel Finance Whisper Glossary</h3>
-                <p className="text-[11px] text-[var(--ink-muted)]">
-                  Layered on top of WhisperX (preserves 20ms timing). Auto-fixes tickers &amp; names across Shorts &amp; Long-Form.
+                <h3 className="text-[14px] font-semibold text-[var(--ink)]">Words it should know</h3>
+                <p className="text-[12px] text-[var(--ink-muted)]">
+                  Fixes tickers and names in the captions of your Shorts and long videos.
                 </p>
               </div>
               <button
@@ -5587,19 +5587,19 @@ export function ShortsStudioView({
               <input
                 value={newGlossCanon}
                 onChange={(e) => setNewGlossCanon(e.target.value)}
-                placeholder="Correct term (e.g. Nscale)"
-                className="h-8 flex-1 min-w-[140px] rounded-[7px] border border-[var(--border-strong)] bg-[var(--surface)] px-2.5 text-[12px]"
+                placeholder="Correct word (e.g. Nscale)"
+                className="h-8 flex-1 min-w-[140px] rounded-[7px] border border-[var(--border-strong)] bg-[var(--surface)] px-2.5 text-[13px]"
               />
               <input
                 value={newGlossAliases}
                 onChange={(e) => setNewGlossAliases(e.target.value)}
-                placeholder="Whisper mishearings, comma-separated (e.g. enscale, en scale)"
-                className="h-8 flex-[1.6] min-w-[200px] rounded-[7px] border border-[var(--border-strong)] bg-[var(--surface)] px-2.5 text-[12px]"
+                placeholder="How it gets misheard, separated by commas (e.g. enscale, en scale)"
+                className="h-8 flex-[1.6] min-w-[200px] rounded-[7px] border border-[var(--border-strong)] bg-[var(--surface)] px-2.5 text-[13px]"
               />
               <button
                 type="button"
                 onClick={addGlossaryTerm}
-                className="h-8 rounded-[7px] bg-[var(--cta-bg)] px-3 text-[12px] font-semibold text-[var(--cta-ink)] hover:bg-[var(--cta-hover)] cursor-pointer"
+                className="h-8 rounded-[7px] bg-[var(--cta-bg)] px-3 text-[13px] font-semibold text-[var(--cta-ink)] hover:bg-[var(--cta-hover)] cursor-pointer"
               >
                 Add
               </button>
@@ -5611,9 +5611,9 @@ export function ShortsStudioView({
                   className="flex items-center justify-between gap-2 rounded-[8px] border border-[var(--border)] bg-[var(--surface-subtle)] px-3 py-1.5"
                 >
                   <div className="min-w-0">
-                    <span className="text-[12.5px] font-semibold text-[var(--ink)]">{e.canonical}</span>
+                    <span className="text-[13px] font-semibold text-[var(--ink)]">{e.canonical}</span>
                     {e.aliases?.length > 0 && (
-                      <span className="ml-2 text-[11px] text-[var(--ink-muted)]">← {e.aliases.join(', ')}</span>
+                      <span className="ml-2 text-[12px] text-[var(--ink-muted)]">← {e.aliases.join(', ')}</span>
                     )}
                   </div>
                   <button
@@ -5647,10 +5647,10 @@ export function ShortsStudioView({
               <div className="flex items-center justify-between gap-3 border-b border-[var(--border)] px-4 py-3">
                 <div className="min-w-0">
                   <div className="flex items-center gap-2">
-                    <h3 className="text-[14px] font-semibold text-[var(--ink)]">9-Frame Short Visual QA</h3>
+                    <h3 className="text-[14px] font-semibold text-[var(--ink)]">Picture check</h3>
                     {vqa && (
                       <span className={cn(
-                        'font-mono-ui text-[11px] font-semibold px-2 py-0.5 rounded-full border',
+                        'font-mono-ui text-[12px] font-semibold px-2 py-0.5 rounded-full border',
                         vqa.status === 'pass'
                           ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300'
                           : vqa.status === 'fail'
@@ -5661,10 +5661,10 @@ export function ShortsStudioView({
                       </span>
                     )}
                     {vqa?.vision_used && (
-                      <span className="font-mono-ui text-[10px] text-[var(--ink-muted)]">Vision: {vqa.vision_model}</span>
+                      <span className="font-mono-ui text-[12px] text-[var(--ink-muted)]">Vision: {vqa.vision_model}</span>
                     )}
                   </div>
-                  <p className="text-[11.5px] text-[var(--ink-secondary)] mt-0.5 truncate">
+                  <p className="text-[13px] text-[var(--ink-secondary)] mt-0.5 truncate">
                     {vqa?.summary || 'Samples 9 timestamps across intro, banner handoff, body beats & ending.'}
                   </p>
                 </div>
@@ -5673,9 +5673,9 @@ export function ShortsStudioView({
                     type="button"
                     disabled={runningVisualQa}
                     onClick={runVisualQaCheck}
-                    className="h-7 rounded-[7px] border border-[var(--border-strong)] bg-[var(--surface-subtle)] px-2.5 text-[11.5px] text-[var(--ink)] hover:bg-[var(--surface-hover)] disabled:opacity-45 cursor-pointer"
+                    className="h-7 rounded-[7px] border border-[var(--border-strong)] bg-[var(--surface-subtle)] px-2.5 text-[13px] text-[var(--ink)] hover:bg-[var(--surface-hover)] disabled:opacity-45 cursor-pointer"
                   >
-                    {runningVisualQa ? 'Running QA…' : 'Re-Run QA'}
+                    {runningVisualQa ? 'Checking…' : 'Check again'}
                   </button>
                   <button
                     type="button"
@@ -5696,23 +5696,23 @@ export function ShortsStudioView({
                       className="w-full h-auto block"
                     />
                   ) : (
-                    <div className="p-8 text-[12px] text-[var(--ink-muted)]">Click Re-Run QA to generate the 9-frame sheet.</div>
+                    <div className="p-8 text-[13px] text-[var(--ink-muted)]">Choose Check again to see the nine frames.</div>
                   )}
                 </div>
 
                 <div className="space-y-3">
-                  <div className="flex items-center justify-between text-[11.5px] font-semibold text-[var(--ink)]">
-                    <span>Detected Issues ({vIssues.length})</span>
+                  <div className="flex items-center justify-between text-[13px] font-semibold text-[var(--ink)]">
+                    <span>Found ({vIssues.length})</span>
                     {vqa && (
-                      <span className={cn('font-mono-ui text-[10.5px]', vqa.audio_ok ? 'text-emerald-400' : 'text-red-400')}>
-                        {vqa.audio_ok ? `Audio OK${vqa.mean_volume_db != null ? ` (${vqa.mean_volume_db} dB)` : ''}` : 'Audio Missing/Silent!'}
+                      <span className={cn('font-mono-ui text-[12px]', vqa.audio_ok ? 'text-emerald-400' : 'text-red-400')}>
+                        {vqa.audio_ok ? `Audio OK${vqa.mean_volume_db != null ? ` (${vqa.mean_volume_db} dB)` : ''}` : 'No sound'}
                       </span>
                     )}
                   </div>
 
                   {vIssues.length === 0 ? (
-                    <div className="rounded-[9px] border border-emerald-500/35 bg-emerald-500/10 p-3 text-[12px] text-emerald-200">
-                      Zero defects flagged across all 9 frames — intro handoff, contrast, audio, and safe zones look clean.
+                    <div className="rounded-[9px] border border-emerald-500/35 bg-emerald-500/10 p-3 text-[13px] text-emerald-200">
+                      Nothing wrong in the nine frames. The sound is fine too.
                     </div>
                   ) : (
                     <div className="space-y-2">
@@ -5720,22 +5720,22 @@ export function ShortsStudioView({
                         <div
                           key={idx}
                           className={cn(
-                            'rounded-[9px] border p-2.5 space-y-1 text-[11.5px]',
+                            'rounded-[9px] border p-2.5 space-y-1 text-[13px]',
                             it.severity === 'fail'
                               ? 'border-red-500/40 bg-red-500/10'
                               : 'border-amber-500/40 bg-amber-500/10'
                           )}
                         >
                           <div className="flex items-center justify-between gap-2">
-                            <span className="font-mono-ui text-[10.5px] font-semibold uppercase text-[var(--ink)]">
+                            <span className="font-mono-ui text-[12px] font-semibold uppercase text-[var(--ink)]">
                               {it.timestamp || '0:00.0'} · {(it.category || 'visual').replace(/_/g, ' ')}
                             </span>
-                            <span className={cn('font-mono-ui text-[10px] uppercase', it.severity === 'fail' ? 'text-red-300' : 'text-amber-300')}>
+                            <span className={cn('font-mono-ui text-[12px] uppercase', it.severity === 'fail' ? 'text-red-300' : 'text-amber-300')}>
                               {it.severity}
                             </span>
                           </div>
                           <div className="text-[var(--ink)] leading-snug">{it.description}</div>
-                          {it.fix && <div className="text-[11px] text-[var(--ink-secondary)]">Fix: {it.fix}</div>}
+                          {it.fix && <div className="text-[12px] text-[var(--ink-secondary)]">Fix: {it.fix}</div>}
                         </div>
                       ))}
                     </div>
@@ -5759,9 +5759,9 @@ export function ShortsStudioView({
           >
             <div className="flex items-center justify-between gap-3 border-b border-[var(--border)] px-4 py-3">
               <div>
-                <h3 className="text-[14px] font-semibold text-[var(--ink)]">Reference Short Blueprints · Viral Swipe Analyzer</h3>
-                <p className="text-[11.5px] text-[var(--ink-secondary)]">
-                  Drop in any viral finance Short/Reel URL or local MP4 → extracts shot-cut cadence, hook timing &amp; 9-frame blueprint → activate one to tune the Shorts Director.
+                <h3 className="text-[14px] font-semibold text-[var(--ink)]">Shorts you like</h3>
+                <p className="text-[13px] text-[var(--ink-secondary)]">
+                  Add a Short you like. ClipCutter studies its pace and opening, and can use it as a guide.
                 </p>
               </div>
               <button
@@ -5779,34 +5779,34 @@ export function ShortsStudioView({
                 <input
                   value={refUrlInput}
                   onChange={(e) => setRefUrlInput(e.target.value)}
-                  placeholder="YouTube Shorts / IG Reel / TikTok URL (via yt-dlp)…"
-                  className="h-8 rounded-[7px] border border-[var(--border-strong)] bg-[var(--surface)] px-2.5 text-[12px] text-[var(--ink)]"
+                  placeholder="Link from YouTube, Instagram or TikTok"
+                  className="h-8 rounded-[7px] border border-[var(--border-strong)] bg-[var(--surface)] px-2.5 text-[13px] text-[var(--ink)]"
                 />
                 <input
                   value={refPathInput}
                   onChange={(e) => setRefPathInput(e.target.value)}
                   placeholder="Or local .mp4/.mov path…"
-                  className="h-8 rounded-[7px] border border-[var(--border-strong)] bg-[var(--surface)] px-2.5 text-[12px] font-mono-ui text-[var(--ink)]"
+                  className="h-8 rounded-[7px] border border-[var(--border-strong)] bg-[var(--surface)] px-2.5 text-[13px] font-mono-ui text-[var(--ink)]"
                 />
                 <input
                   value={refTitleInput}
                   onChange={(e) => setRefTitleInput(e.target.value)}
                   placeholder="Optional label"
-                  className="h-8 rounded-[7px] border border-[var(--border-strong)] bg-[var(--surface)] px-2.5 text-[12px] text-[var(--ink)]"
+                  className="h-8 rounded-[7px] border border-[var(--border-strong)] bg-[var(--surface)] px-2.5 text-[13px] text-[var(--ink)]"
                 />
               </div>
               <div className="flex items-center justify-between gap-2">
-                <span className="text-[11px] text-[var(--ink-muted)]">
-                  Runs local FFmpeg scene-cut detection + 9-frame contact sheet + Whisper WPM + Vision blueprint.
+                <span className="text-[12px] text-[var(--ink-muted)]">
+                  Looks at the cuts, how fast they talk, and nine frames.
                 </span>
                 <button
                   type="button"
                   disabled={analyzingRef || (!refUrlInput.trim() && !refPathInput.trim())}
                   onClick={analyzeReferenceShort}
-                  className="inline-flex items-center gap-1.5 h-8 rounded-[7px] bg-[var(--cta-bg)] px-3.5 text-[12px] font-semibold text-[var(--cta-ink)] hover:bg-[var(--cta-hover)] disabled:opacity-45 cursor-pointer"
+                  className="inline-flex items-center gap-1.5 h-8 rounded-[7px] bg-[var(--cta-bg)] px-3.5 text-[13px] font-semibold text-[var(--cta-ink)] hover:bg-[var(--cta-hover)] disabled:opacity-45 cursor-pointer"
                 >
                   {analyzingRef ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Sparkles className="h-3.5 w-3.5" />}
-                  <span>{analyzingRef ? 'Analyzing Reference…' : 'Analyze Reference Short'}</span>
+                  <span>{analyzingRef ? 'Studying…' : 'Study this Short'}</span>
                 </button>
               </div>
             </div>
@@ -5814,8 +5814,8 @@ export function ShortsStudioView({
             {/* Saved Blueprints List */}
             <div className="flex-1 overflow-y-auto p-4 space-y-3">
               {references.length === 0 ? (
-                <div className="rounded-[10px] border border-dashed border-[var(--border-strong)] p-8 text-center text-[12px] text-[var(--ink-muted)]">
-                  No reference blueprints saved yet. Paste a viral finance Short URL or local MP4 above to reverse-engineer its hook &amp; pacing DNA.
+                <div className="rounded-[10px] border border-dashed border-[var(--border-strong)] p-8 text-center text-[13px] text-[var(--ink-muted)]">
+                  None yet. Paste a link above to add one.
                 </div>
               ) : (
                 references.map((ref) => {
@@ -5836,15 +5836,15 @@ export function ShortsStudioView({
                           <div className="flex items-center gap-2 flex-wrap">
                             <span className="text-[13px] font-semibold text-[var(--ink)]">{ref.title}</span>
                             {ref.active && (
-                              <span className="font-mono-ui text-[10px] font-semibold px-2 py-0.5 rounded-full bg-amber-500/20 border border-amber-500/45 text-amber-300">
-                                ACTIVE DIRECTOR STYLE
+                              <span className="font-mono-ui text-[12px] font-semibold px-2 py-0.5 rounded-full bg-amber-500/20 border border-amber-500/45 text-amber-300">
+                                In use
                               </span>
                             )}
-                            <span className="font-mono-ui text-[10.5px] px-1.5 py-0.5 rounded border border-[var(--border)] bg-[var(--surface)] text-[var(--ink-secondary)]">
+                            <span className="font-mono-ui text-[12px] px-1.5 py-0.5 rounded border border-[var(--border)] bg-[var(--surface)] text-[var(--ink-secondary)]">
                               {bp.hook_type || 'Reference'}
                             </span>
                           </div>
-                          <div className="flex items-center gap-2.5 flex-wrap font-mono-ui text-[10.5px] text-[var(--ink-muted)]">
+                          <div className="flex items-center gap-2.5 flex-wrap font-mono-ui text-[12px] text-[var(--ink-muted)]">
                             <span>{Math.round(ref.duration_sec || 0)}s</span>
                             <span>·</span>
                             <span>{bp.cut_count ?? 0} cuts ({bp.avg_shot_sec ?? 0}s avg shot)</span>
@@ -5863,7 +5863,7 @@ export function ShortsStudioView({
                             <button
                               type="button"
                               onClick={() => setExpandedRefSheetId(sheetOpen ? null : ref.id)}
-                              className="h-7 rounded-[6px] border border-[var(--border-strong)] bg-[var(--surface)] px-2 text-[11px] text-[var(--ink-secondary)] hover:text-[var(--ink)] cursor-pointer"
+                              className="h-7 rounded-[7px] border border-[var(--border-strong)] bg-[var(--surface)] px-2 text-[12px] text-[var(--ink-secondary)] hover:text-[var(--ink)] cursor-pointer"
                             >
                               {sheetOpen ? 'Hide 9 Frames' : '9-Frame Sheet'}
                             </button>
@@ -5872,19 +5872,19 @@ export function ShortsStudioView({
                             type="button"
                             onClick={() => toggleReferenceActive(ref)}
                             className={cn(
-                              'h-7 rounded-[6px] border px-2.5 text-[11px] font-medium cursor-pointer',
+                              'h-7 rounded-[7px] border px-2.5 text-[12px] font-medium cursor-pointer',
                               ref.active
                                 ? 'border-amber-500/45 bg-amber-500/20 text-amber-200 hover:bg-amber-500/30'
                                 : 'border-emerald-500/40 bg-emerald-500/12 text-emerald-300 hover:bg-emerald-500/20'
                             )}
                           >
-                            {ref.active ? 'Deactivate' : 'Use in Director'}
+                            {ref.active ? 'Stop using' : 'Use as a guide'}
                           </button>
                           <button
                             type="button"
                             onClick={() => deleteReferenceItem(ref)}
                             title="Delete reference blueprint"
-                            className="h-7 w-7 inline-flex items-center justify-center rounded-[6px] border border-[var(--border)] text-[var(--ink-muted)] hover:bg-red-500/15 hover:text-red-300 cursor-pointer"
+                            className="h-7 w-7 inline-flex items-center justify-center rounded-[7px] border border-[var(--border)] text-[var(--ink-muted)] hover:bg-red-500/15 hover:text-red-300 cursor-pointer"
                           >
                             <Trash2 className="h-3.5 w-3.5" />
                           </button>
@@ -5892,21 +5892,21 @@ export function ShortsStudioView({
                       </div>
 
                       {bp.opening_hook_text && (
-                        <div className="rounded-[7px] border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1.5 text-[11.5px] text-[var(--ink-secondary)]">
-                          <span className="font-mono-ui text-[10px] uppercase text-[var(--ink-muted)] mr-1.5">0–5s Hook:</span>
+                        <div className="rounded-[7px] border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1.5 text-[13px] text-[var(--ink-secondary)]">
+                          <span className="font-mono-ui text-[12px] uppercase text-[var(--ink-muted)] mr-1.5">Opening:</span>
                           “{bp.opening_hook_text}”
                         </div>
                       )}
 
-                      <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5 text-[11.5px]">
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5 text-[13px]">
                         <div className="space-y-1">
-                          <div className="text-[10.5px] font-semibold uppercase tracking-[0.05em] text-[var(--ink-muted)]">Why It Retains</div>
+                          <div className="text-[12px] font-semibold  text-[var(--ink-muted)]">Why people keep watching</div>
                           {(bp.why_it_retains || []).map((w, i) => (
                             <div key={i} className="text-[var(--ink-secondary)]">• {w}</div>
                           ))}
                         </div>
                         <div className="space-y-1">
-                          <div className="text-[10.5px] font-semibold uppercase tracking-[0.05em] text-[var(--ink-muted)]">Director Pacing Rules</div>
+                          <div className="text-[12px] font-semibold  text-[var(--ink-muted)]">Pacing</div>
                           {(bp.director_directives || []).map((d, i) => (
                             <div key={i} className="text-[var(--ink)]">→ {d}</div>
                           ))}
@@ -5944,23 +5944,23 @@ export function ShortsStudioView({
             <div className="flex items-center justify-between border-b border-[var(--border)] px-5 py-3.5">
               <div>
                 <div className="text-[14px] font-semibold text-[var(--ink)]">
-                  Import Already-Edited Short
+                  Bring in a Short you already edited
                 </div>
-                <div className="text-[11.5px] text-[var(--ink-muted)] mt-0.5 truncate max-w-[440px]">
+                <div className="text-[13px] text-[var(--ink-muted)] mt-0.5 truncate max-w-[440px]">
                   {compPath.split('/').pop() || compPath}
                 </div>
               </div>
               <button
                 type="button"
                 onClick={() => setShowImportEditedModal(false)}
-                className="h-7 w-7 inline-flex items-center justify-center rounded-[6px] text-[var(--ink-muted)] hover:bg-[var(--surface-hover)] hover:text-[var(--ink)] cursor-pointer"
+                className="h-7 w-7 inline-flex items-center justify-center rounded-[7px] text-[var(--ink-muted)] hover:bg-[var(--surface-hover)] hover:text-[var(--ink)] cursor-pointer"
               >
                 <X className="h-4 w-4" />
               </button>
             </div>
 
             <div className="p-5 space-y-3.5">
-              <div className="text-[12.5px] font-medium text-[var(--ink)]">
+              <div className="text-[13px] font-medium text-[var(--ink)]">
                 Should the AI Producer cut this footage further?
               </div>
 
@@ -5975,14 +5975,14 @@ export function ShortsStudioView({
               >
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-[13px] font-semibold text-[var(--ink)]">
-                    No — Keep My Exact Cuts (9:16 & Motion Graphics Only)
+                    No, keep my cuts and add graphics
                   </span>
-                  <span className="rounded-[4px] bg-emerald-500/20 px-1.5 py-0.5 text-[10px] font-mono-ui text-emerald-300">
+                  <span className="rounded-[4px] bg-emerald-500/20 px-1.5 py-0.5 text-[12px] font-mono-ui text-emerald-300">
                     Recommended
                   </span>
                 </div>
-                <div className="mt-1 text-[11.5px] text-[var(--ink-secondary)]">
-                  Bypasses mining and preserves 100% of your DaVinci Resolve edit (0:00 → end). Aligns 20ms captions, directs word-synced motion graphics, and jumps straight into Shorts.
+                <div className="mt-1 text-[13px] text-[var(--ink-secondary)]">
+                  Your edit stays exactly as it is. ClipCutter adds captions and graphics.
                 </div>
               </button>
 
@@ -5997,25 +5997,25 @@ export function ShortsStudioView({
               >
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-[13px] font-semibold text-[var(--ink)]">
-                    Yes — Let AI Producer Tighten & Trim Further
+                    Yes, let AI tighten it
                   </span>
-                  <span className="rounded-[4px] bg-[var(--surface-hover)] px-1.5 py-0.5 text-[10px] font-mono-ui text-[var(--ink-muted)]">
+                  <span className="rounded-[4px] bg-[var(--surface-hover)] px-1.5 py-0.5 text-[12px] font-mono-ui text-[var(--ink-muted)]">
                     Optional
                   </span>
                 </div>
-                <div className="mt-1 text-[11.5px] text-[var(--ink-secondary)]">
-                  Trims dead air, pauses, and filler words before directing motion graphics. Your full uncut timeline stays saved so you can toggle back anytime.
+                <div className="mt-1 text-[13px] text-[var(--ink-secondary)]">
+                  Removes pauses and filler words, then adds graphics. You can put them back any time.
                 </div>
               </button>
 
-              <label className="flex items-center gap-2.5 pt-1 text-[12px] text-[var(--ink-secondary)] cursor-pointer select-none">
+              <label className="flex items-center gap-2.5 pt-1 text-[13px] text-[var(--ink-secondary)] cursor-pointer select-none">
                 <input
                   type="checkbox"
                   checked={importAutoRender}
                   onChange={(e) => setImportAutoRender(e.target.checked)}
                   className="h-3.5 w-3.5 rounded accent-[#E3AD5B]"
                 />
-                <span>Auto-start 9:16 MP4 render immediately (leave unchecked to review layout & graphics in Studio first)</span>
+                <span>Make the video right away (leave this off to look it over first)</span>
               </label>
             </div>
 
@@ -6023,17 +6023,17 @@ export function ShortsStudioView({
               <button
                 type="button"
                 onClick={() => setShowImportEditedModal(false)}
-                className="rounded-[7px] border border-[var(--border-strong)] px-3 py-1.5 text-[12px] font-medium text-[var(--ink-secondary)] hover:bg-[var(--surface-hover)] cursor-pointer"
+                className="rounded-[7px] border border-[var(--border-strong)] px-3 py-1.5 text-[13px] font-medium text-[var(--ink-secondary)] hover:bg-[var(--surface-hover)] cursor-pointer"
               >
                 Cancel
               </button>
               <button
                 type="button"
                 onClick={() => importEditedShortKeepCut({ allowAiCuts: importAllowAiCuts, autoRender: importAutoRender })}
-                className="flex items-center gap-1.5 rounded-[7px] bg-emerald-500 px-4 py-1.5 text-[12.5px] font-semibold text-[#06131F] hover:bg-emerald-400 cursor-pointer"
+                className="flex items-center gap-1.5 rounded-[7px] bg-[var(--cta-bg)] text-[var(--cta-ink)] px-4 py-1.5 text-[13px] font-semibold hover:bg-[var(--cta-hover)] cursor-pointer"
               >
                 <Sparkles className="h-3.5 w-3.5" />
-                <span>{importAutoRender ? 'Import & Render 9:16 MP4' : 'Import & Open in Shorts'}</span>
+                <span>{importAutoRender ? 'Bring in and make video' : 'Bring in'}</span>
               </button>
             </div>
           </div>

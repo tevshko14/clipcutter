@@ -120,7 +120,7 @@
 }
 
 .font-mono-ui {
-  font-family: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, monospace;
+  font-family: inherit;
   font-variant-numeric: tabular-nums;
 }
 

@@ -179,7 +179,7 @@ export function KanbanBoard({
               onToggle={(v) => onToggleKalshiAd?.(p.id, v)}
             />
             {prettyDate && (
-              <span className="inline-flex items-center gap-1 rounded-full bg-[var(--surface-subtle)] border border-[var(--border)] px-2 py-0.5 text-[10px] font-medium text-[var(--ink-secondary)]">
+              <span className="inline-flex items-center gap-1 rounded-full bg-[var(--surface-subtle)] border border-[var(--border)] px-2 py-0.5 text-[12px] font-medium text-[var(--ink-secondary)]">
                 <CalendarIcon className="h-2.5 w-2.5 opacity-75 shrink-0" />
                 {prettyDate}
               </span>
@@ -201,7 +201,7 @@ export function KanbanBoard({
                   onDeleteProject?.(p.id, true)
                 }}
                 title="Click again to permanently delete card"
-                className="h-5 px-1.5 inline-flex items-center justify-center rounded bg-rose-600 text-white text-[10px] font-semibold hover:bg-rose-500 cursor-pointer shrink-0 transition-colors"
+                className="h-5 px-1.5 inline-flex items-center justify-center rounded bg-[var(--brand)] text-white text-[12px] font-semibold hover:brightness-110 cursor-pointer shrink-0 transition-colors"
               >
                 Delete?
               </button>
@@ -210,7 +210,7 @@ export function KanbanBoard({
                 type="button"
                 onClick={(e) => { e.stopPropagation(); setConfirmDeleteId(p.id) }}
                 title="Delete card"
-                className="opacity-45 group-hover:opacity-100 h-5 w-5 inline-flex items-center justify-center rounded hover:bg-rose-500/15 text-[var(--ink-muted)] hover:text-rose-400 cursor-pointer transition-opacity"
+                className="opacity-45 group-hover:opacity-100 h-5 w-5 inline-flex items-center justify-center rounded hover:bg-[var(--brand-soft)] text-[var(--ink-muted)] hover:text-[var(--brand)] cursor-pointer transition-opacity"
               >
                 <Trash2 className="h-3 w-3" />
               </button>
@@ -219,11 +219,11 @@ export function KanbanBoard({
         </div>
 
         <div className="space-y-1">
-          <div className="text-[12.5px] font-medium text-[var(--ink)] leading-snug line-clamp-2">
+          <div className="text-[13px] font-medium text-[var(--ink)] leading-snug line-clamp-2">
             {p.title || p.ticker || 'Untitled Video'}
           </div>
           {(p.pitch_text || '').trim() && (
-            <div className="text-[11px] text-[var(--ink-muted)] leading-snug line-clamp-2 break-words">
+            <div className="text-[12px] text-[var(--ink-muted)] leading-snug line-clamp-2 break-words">
               {p.pitch_text.trim()}
             </div>
           )}
@@ -231,7 +231,7 @@ export function KanbanBoard({
 
         {/* Pre-Prod Checklist Bar (Idea -> Ready to Record) OR Post-Record Pipeline Status */}
         {postRecord ? (
-          <div className="flex items-center justify-between gap-2 text-[10.5px] text-[var(--ink-secondary)]">
+          <div className="flex items-center justify-between gap-2 text-[12px] text-[var(--ink-secondary)]">
             <span className="inline-flex items-center gap-1.5">
               <span className={cn('h-1.5 w-1.5 rounded-full', meta.dot)} />
               {st === 'editing'
@@ -247,7 +247,7 @@ export function KanbanBoard({
           </div>
         ) : (
           <div className="space-y-1">
-            <div className="flex items-center justify-between text-[10px] font-mono-ui text-[var(--ink-muted)]">
+            <div className="flex items-center justify-between text-[12px] font-mono-ui text-[var(--ink-muted)]">
               <span>{pre.done} of {pre.total} ready</span>
               <span>{pre.done >= pre.total ? 'Ready to Record' : `${prePct}%`}</span>
             </div>
@@ -264,15 +264,15 @@ export function KanbanBoard({
         {((p.tags || []).length > 0 || p.script_stats?.word_count || p.visuals_summary?.rendered_count) && (
           <div className="flex flex-wrap gap-1 pt-0.5">
             {(p.tags || []).slice(0, 3).map((t) => (
-              <span key={t} className="text-[10px] px-1.5 py-0.5 rounded bg-[var(--surface-subtle)] border border-[var(--border)] text-[var(--ink-secondary)]">
+              <span key={t} className="text-[12px] px-1.5 py-0.5 rounded bg-[var(--surface-subtle)] border border-[var(--border)] text-[var(--ink-secondary)]">
                 {t}
               </span>
             ))}
             {p.script_stats?.word_count ? (
-              <span className="font-mono-ui text-[10px] text-[var(--ink-muted)] px-1 py-0.5">{p.script_stats.word_count}w</span>
+              <span className="font-mono-ui text-[12px] text-[var(--ink-muted)] px-1 py-0.5">{p.script_stats.word_count}w</span>
             ) : null}
             {p.visuals_summary?.rendered_count ? (
-              <span className="font-mono-ui text-[10px] text-[var(--ink-muted)] px-1 py-0.5">{p.visuals_summary.rendered_count} slides</span>
+              <span className="font-mono-ui text-[12px] text-[var(--ink-muted)] px-1 py-0.5">{p.visuals_summary.rendered_count} slides</span>
             ) : null}
           </div>
         )}
@@ -295,7 +295,7 @@ export function KanbanBoard({
         {/* Post-Publish Manual Disk Space Cleanup Hint */}
         {hasBigCache && p.roughcut_job_id && (
           <div className="pt-1.5 border-t border-[var(--border)] flex items-center justify-between gap-2">
-            <span className="font-mono-ui text-[10px] text-[var(--ink-muted)] flex items-center gap-1">
+            <span className="font-mono-ui text-[12px] text-[var(--ink-muted)] flex items-center gap-1">
               <HardDrive className="h-3 w-3" /> {p.cache_label} cache
             </span>
             <Button
@@ -324,19 +324,19 @@ export function KanbanBoard({
           {embeddedInStudio ? (
             <>
               <Tag tone="ok">{activeCount} Active</Tag>
-              <Tag tone="default">{closedProjects.length} Published / Archived</Tag>
-              <span className="hidden md:inline text-[11.5px] text-[var(--ink-muted)]">
-                Drag cards between stages or click any card to upload ChatGPT docs/folders or generate inside ClipCutter
+              <Tag tone="default">{closedProjects.length} published</Tag>
+              <span className="hidden md:inline text-[13px] text-[var(--ink-muted)]">
+                Drag a card to its next stage, or click it to open
               </span>
             </>
           ) : (
             <div>
               <div className="flex items-center gap-2">
-                <h1 className="text-[15px] font-semibold tracking-[-0.015em] text-[var(--ink)]">Video Production Board</h1>
+                <h1 className="text-[16px] font-semibold tracking-[-0.015em] text-[var(--ink)]">Video Production Board</h1>
                 <Tag tone="ok">{activeCount} Active</Tag>
-                <Tag tone="default">{closedProjects.length} Published / Archived</Tag>
+                <Tag tone="default">{closedProjects.length} published</Tag>
               </div>
-              <p className="text-[11.5px] text-[var(--ink-secondary)]">
+              <p className="text-[13px] text-[var(--ink-secondary)]">
                 Drag cards across stages or open any card to upload ChatGPT docs/folders or generate inside ClipCutter.
               </p>
             </div>
@@ -349,15 +349,15 @@ export function KanbanBoard({
             <Input
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder="Filter ticker, title, tag…"
-              className="h-7 pl-8 text-[12px] w-[180px]"
+              placeholder="Search…"
+              className="h-7 pl-8 text-[13px] w-[180px]"
             />
           </div>
           {allTags.length > 0 && (
             <Select
               value={tagFilter}
               onChange={(e) => setTagFilter(e.target.value)}
-              className="h-7 text-[11.5px]"
+              className="h-7 text-[13px]"
             >
               <option value="">All Tags</option>
               {allTags.map((t) => <option key={t} value={t}>#{t}</option>)}
@@ -372,7 +372,7 @@ export function KanbanBoard({
             onClick={() => setKalshiOnly((v) => !v)}
             title={kalshiOnly ? 'Showing Kalshi Ad cards only — click to show all' : 'Filter to cards with Kalshi Ad'}
             className={cn(
-              'inline-flex items-center gap-1.5 h-7 rounded-[7px] border px-2 text-[11.5px] font-semibold cursor-pointer transition-colors whitespace-nowrap',
+              'inline-flex items-center gap-1.5 h-7 rounded-[7px] border px-2 text-[13px] font-semibold cursor-pointer transition-colors whitespace-nowrap',
               kalshiOnly
                 ? 'border-[#00D285] bg-[#00D285] text-[#041A11]'
                 : 'border-[#00D285]/45 bg-[#00D285]/12 text-[#00D285] hover:bg-[#00D285]/20'
@@ -380,7 +380,7 @@ export function KanbanBoard({
           >
             <span
               className={cn(
-                'inline-flex h-4 w-4 items-center justify-center rounded-[4px] font-black text-[10px] leading-none',
+                'inline-flex h-4 w-4 items-center justify-center rounded-[4px] font-black text-[12px] leading-none',
                 kalshiOnly ? 'bg-[#041A11] text-[#00D285]' : 'bg-[#00D285] text-[#041A11]'
               )}
             >
@@ -389,7 +389,7 @@ export function KanbanBoard({
             <span>Kalshi ({kalshiTotalCount})</span>
           </button>
           <Button variant="ghost" size="xs" onClick={onSwitchToSplit} title="Switch to classic Split List view">
-            Split View
+            Side by side
           </Button>
           {!embeddedInStudio && (
             <>
@@ -426,9 +426,9 @@ export function KanbanBoard({
                 <div className="px-3 py-2.5 border-b border-[var(--border)] flex items-center justify-between gap-2">
                   <div className="flex items-center gap-2 min-w-0">
                     <span className={cn('h-2 w-2 rounded-full shrink-0', col.dot)} />
-                    <span className="text-[12px] font-semibold text-[var(--ink)] truncate">{col.label}</span>
+                    <span className="text-[13px] font-semibold text-[var(--ink)] truncate">{col.label}</span>
                   </div>
-                  <span className="font-mono-ui text-[11px] text-[var(--ink-muted)]">
+                  <span className="font-mono-ui text-[12px] text-[var(--ink-muted)]">
                     {colProjects.length + colRoughcuts.length}
                   </span>
                 </div>
@@ -443,7 +443,7 @@ export function KanbanBoard({
                       className="rounded-[10px] border border-dashed border-[var(--border-strong)] bg-[var(--surface)] p-3 space-y-2"
                     >
                       <div className="flex items-center justify-between gap-1.5">
-                        <span className="flex items-center gap-1 font-mono-ui text-[10px] font-semibold text-[var(--ink-secondary)]">
+                        <span className="flex items-center gap-1 font-mono-ui text-[12px] font-semibold text-[var(--ink-secondary)]">
                           <Scissors className="h-3 w-3" /> {rc.ticker || 'RAW'} · {rc.runtime_min || 0}m
                         </span>
                         <div className="flex items-center gap-1">
@@ -451,7 +451,7 @@ export function KanbanBoard({
                             type="button"
                             onClick={() => onRoughcutStage?.(rc.id, 'published')}
                             title="Mark Published"
-                            className="h-5 w-5 inline-flex items-center justify-center rounded hover:bg-emerald-500/15 text-[var(--ink-muted)] hover:text-emerald-500 cursor-pointer"
+                            className="h-5 w-5 inline-flex items-center justify-center rounded hover:bg-[var(--surface-hover)] text-[var(--ink-muted)] hover:text-[var(--ink)] cursor-pointer"
                           >
                             <Check className="h-3 w-3" />
                           </button>
@@ -459,24 +459,24 @@ export function KanbanBoard({
                             type="button"
                             onClick={() => onRoughcutStage?.(rc.id, 'archived')}
                             title="Archive recording"
-                            className="h-5 w-5 inline-flex items-center justify-center rounded hover:bg-[var(--surface-hover)] text-[var(--ink-muted)] hover:text-amber-500 cursor-pointer"
+                            className="h-5 w-5 inline-flex items-center justify-center rounded hover:bg-[var(--surface-hover)] text-[var(--ink-muted)] hover:text-[var(--ink)] cursor-pointer"
                           >
                             <Archive className="h-3 w-3" />
                           </button>
                         </div>
                       </div>
-                      <div className="text-[12px] font-medium text-[var(--ink)] truncate" title={rc.filename}>{rc.filename}</div>
+                      <div className="text-[13px] font-medium text-[var(--ink)] truncate" title={rc.filename}>{rc.filename}</div>
                       {rc.hook_preview && (
-                        <div className="text-[10.5px] text-[var(--ink-secondary)] line-clamp-2">“{rc.hook_preview}”</div>
+                        <div className="text-[12px] text-[var(--ink-secondary)] line-clamp-2">“{rc.hook_preview}”</div>
                       )}
                       <Button variant="secondary" size="xs" className="w-full" onClick={() => onPromoteRoughcut?.(rc.id)}>
-                        <Sparkles className="h-3 w-3" /> Open as Video Card
+                        <Sparkles className="h-3 w-3" /> Make a card
                       </Button>
                     </div>
                   ))}
 
                   {colProjects.length === 0 && colRoughcuts.length === 0 && (
-                    <div className="py-8 text-center text-[11px] text-[var(--ink-muted)]">
+                    <div className="py-8 text-center text-[12px] text-[var(--ink-muted)]">
                       Drop card here
                     </div>
                   )}
@@ -499,11 +499,11 @@ export function KanbanBoard({
               <div className="flex items-center gap-2">
                 <CheckCircle2 className="h-4 w-4 text-emerald-500" />
                 <span className="text-[13px] font-semibold text-[var(--ink)]">Published &amp; Archived ({closedProjects.length})</span>
-                <span className="text-[11.5px] text-[var(--ink-muted)]">Hidden from Title Lab &amp; active queues automatically</span>
+                <span className="text-[13px] text-[var(--ink-muted)]">Hidden from Title Lab &amp; active queues automatically</span>
               </div>
             </div>
             {closedProjects.length === 0 ? (
-              <div className="text-[12px] text-[var(--ink-muted)] py-3">No published or archived cards match your filter.</div>
+              <div className="text-[13px] text-[var(--ink-muted)] py-3">No published or archived cards match your filter.</div>
             ) : (
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3">
                 {closedProjects.map((p) => renderCard(p))}
@@ -516,11 +516,11 @@ export function KanbanBoard({
       {/* Floating Drag Ghost */}
       {dragState && (
         <div
-          className="fixed z-50 pointer-events-none rounded-[9px] border border-[var(--ink)] bg-[var(--surface)] px-3 py-2 text-[12px] max-w-[240px] shadow-lg"
+          className="fixed z-50 pointer-events-none rounded-[9px] border border-[var(--ink)] bg-[var(--surface)] px-3 py-2 text-[13px] max-w-[240px] shadow-lg"
           style={{ left: dragState.x + 12, top: dragState.y + 12 }}
         >
-          <div className="font-mono-ui text-[10px] font-semibold text-[var(--ink)]">{dragState.proj.ticker || 'VIDEO'}</div>
-          <div className="text-[11.5px] text-[var(--ink-secondary)] truncate">{dragState.proj.title || ''}</div>
+          <div className="font-mono-ui text-[12px] font-semibold text-[var(--ink)]">{dragState.proj.ticker || 'VIDEO'}</div>
+          <div className="text-[13px] text-[var(--ink-secondary)] truncate">{dragState.proj.title || ''}</div>
         </div>
       )}
     </div>

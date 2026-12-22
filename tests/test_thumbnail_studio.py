@@ -245,6 +245,21 @@ class TestThumbnailStudio(unittest.TestCase):
         self.assertEqual(len(exp["exported"]), 1)
         self.assertTrue(Path(exp["exported"][0]).is_file())
         self.assertLess(Path(exp["exported"][0]).stat().st_size, 2 * 1024 * 1024)
+        own = Path.home() / "ClipCutter_Thumbnails"
+        self.assertEqual(Path(exp["folder"]), own)  # never the Desktop, which macOS can block
+
+        with tempfile.TemporaryDirectory() as d:
+            linked = Path(d) / "video"
+            linked.mkdir()
+            with self.ts.with_db() as conn:
+                conn.execute("INSERT INTO producer_projects (id, title, ticker, folder_path) VALUES ('exp1', 'T', 'BMNR', ?)", (str(linked),))
+                conn.commit()
+            exp = self.ts.export_test_and_compare([g["id"]], "exp1", reveal=False)
+            self.assertIn(linked, Path(exp["folder"]).parents)
+            linked.joinpath("05_Packaging/Thumbnails/Test_And_Compare").chmod(0o500)
+            exp = self.ts.export_test_and_compare([g["id"]], "exp1", reveal=False)
+            self.assertEqual(Path(exp["folder"]), own)  # a blocked video folder still gets an export
+            self.assertEqual(len(exp["exported"]), 1)
 
     def test_07_style_dna_persistence(self):
         saved = self.ts.save_style_dna({"max_words": 3, "default_palette": "micron_tech_blue"})

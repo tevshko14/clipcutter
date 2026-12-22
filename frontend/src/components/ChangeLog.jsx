@@ -25,7 +25,7 @@ export function ChangeLog() {
         type="button"
         onClick={() => { setOpen(true); load() }}
         title="See what changed in each update"
-        className="flex w-full items-center justify-between rounded-[7px] px-2.5 py-1.5 text-[11.5px] text-[var(--ink-muted)] hover:bg-[var(--surface-hover)] hover:text-[var(--ink)] cursor-pointer transition-colors"
+        className="flex w-full items-center justify-between rounded-[7px] px-2.5 py-1.5 text-[13px] text-[var(--ink-muted)] hover:bg-[var(--surface-hover)] hover:text-[var(--ink)] cursor-pointer transition-colors"
       >
         <span>Version {log.version}</span>
         <span className="hidden xl:inline">What's new</span>
@@ -42,12 +42,12 @@ export function ChangeLog() {
           {log.releases.map((r) => (
             <section key={r.version}>
               <div className="flex items-baseline justify-between gap-3">
-                <h3 className="text-[13.5px] font-semibold text-[var(--ink)]">{r.title}</h3>
-                <span className="shrink-0 text-[11.5px] text-[var(--ink-muted)]">{r.version} · {prettyDate(r.date)}</span>
+                <h3 className="text-[14px] font-semibold text-[var(--ink)]">{r.title}</h3>
+                <span className="shrink-0 text-[13px] text-[var(--ink-muted)]">{r.version} · {prettyDate(r.date)}</span>
               </div>
               <ul className="mt-2 space-y-1.5">
                 {r.changes.map((c) => (
-                  <li key={c.text} className="flex items-start gap-2.5 text-[12.5px] leading-[1.5] text-[var(--ink-secondary)]">
+                  <li key={c.text} className="flex items-start gap-2.5 text-[13px] leading-[1.5] text-[var(--ink-secondary)]">
                     <span className="w-[50px] shrink-0"><Tag tone={KINDS[c.kind]?.[1]}>{KINDS[c.kind]?.[0] || c.kind}</Tag></span>
                     <span>{c.text}</span>
                   </li>

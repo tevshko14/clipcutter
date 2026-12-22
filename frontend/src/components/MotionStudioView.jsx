@@ -115,7 +115,7 @@ function LazyThumbnailCard({
       className={cn(
         'group flex flex-col overflow-hidden rounded-[11px] border bg-[var(--surface)] transition-all duration-150 cursor-pointer',
         selected
-          ? 'border-[var(--info)] ring-2 ring-[var(--info)]/25'
+          ? 'border-[var(--ink-secondary)] ring-2 ring-[var(--ink-secondary)]/25'
           : 'border-[var(--border)] hover:border-[var(--border-strong)]',
         !tpl.enabled && 'opacity-60'
       )}
@@ -163,13 +163,13 @@ function LazyThumbnailCard({
             />
           )
         ) : (
-          <div className="flex h-full w-full items-center justify-center text-[11px] text-[var(--ink-muted)]">
+          <div className="flex h-full w-full items-center justify-center text-[12px] text-[var(--ink-muted)]">
             Loading preview…
           </div>
         )}
 
         <div className="pointer-events-none absolute bottom-2 right-2 opacity-0 transition-opacity group-hover:opacity-100">
-          <span className="inline-flex items-center gap-1 rounded-[5px] bg-black/75 px-2 py-0.5 text-[10px] font-medium text-white">
+          <span className="inline-flex items-center gap-1 rounded-[5px] bg-black/75 px-2 py-0.5 text-[12px] font-medium text-white">
             <Play className="h-2.5 w-2.5 fill-current" /> Live
           </span>
         </div>
@@ -181,12 +181,11 @@ function LazyThumbnailCard({
           <div className="flex items-start justify-between gap-2">
             <div className="min-w-0">
               <div className="truncate text-[13px] font-semibold text-[var(--ink)]">{tpl.label}</div>
-              <div className="font-mono-ui text-[10.5px] text-[var(--ink-muted)]">{tpl.id}</div>
             </div>
             {tpl.director_selectable !== false && (
               <div
                 onClick={(e) => e.stopPropagation()}
-                title={tpl.enabled ? 'Enabled for AI Motion Director' : 'Disabled for AI Motion Director'}
+                title={tpl.enabled ? 'On. Click to turn off.' : 'Off. Click to turn on.'}
               >
                 <ToggleSwitch
                   ariaLabel={'Use ' + tpl.label + ' in AI Motion Director'}
@@ -196,7 +195,7 @@ function LazyThumbnailCard({
               </div>
             )}
           </div>
-          <p className="mt-1.5 line-clamp-2 text-[11.5px] leading-[1.4] text-[var(--ink-secondary)]">
+          <p className="mt-1.5 line-clamp-2 text-[13px] leading-[1.4] text-[var(--ink-secondary)]">
             {tpl.when_ai_uses}
           </p>
         </div>
@@ -204,13 +203,13 @@ function LazyThumbnailCard({
         <div className="flex items-center justify-between gap-2 border-t border-[var(--border)] pt-2">
           <div className="flex items-center gap-1.5 min-w-0">
             <Tag tone={tpl.transparent ? 'ok' : 'neutral'}>
-              {tpl.transparent ? 'Alpha .mov' : 'Full .mp4'}
+              {tpl.transparent ? 'Over your video' : 'Full screen'}
             </Tag>
-            {tpl.category === 'editorial' && <Tag tone="danger">Vox Code</Tag>}
+            {tpl.category === 'editorial' && <Tag tone="danger">Paper style</Tag>}
           </div>
           <div className="flex items-center gap-1.5 shrink-0">
             {tpl.max_per_video != null ? (
-              <Tag tone="warn">Cap {tpl.max_per_video}/vid</Tag>
+              <Tag tone="warn">Up to {tpl.max_per_video} a video</Tag>
             ) : (
               <Tag tone="neutral">Unlimited</Tag>
             )}
@@ -299,7 +298,7 @@ export function MotionStudioView({
         setDirty(false)
       }
     } catch (e) {
-      toast.error('Failed to load Motion Studio config')
+      toast.error('Could not load your graphics')
     } finally {
       setLoading(false)
     }
@@ -408,12 +407,12 @@ export function MotionStudioView({
         setPresets(d.presets || [])
         setCustomPresets(d.custom_presets || [])
         setDirty(false)
-        toast.success('Motion Studio saved — applies to all future local renders & AI Director plans')
+        toast.success('Saved. New graphics will use it.')
       } else {
-        toast.error(d?.error || 'Could not save Motion Studio settings')
+        toast.error(d?.error || 'Could not save your graphics settings')
       }
     } catch {
-      toast.error('Failed to save Motion Studio settings')
+      toast.error('Could not save your graphics settings')
     } finally {
       setSaving(false)
     }
@@ -429,7 +428,7 @@ export function MotionStudioView({
       if (d?.ok) {
         setStyle(d.style)
         setDirty(false)
-        toast.success('Restored Official Royal Navy & Brushed Gold defaults')
+        toast.success('Back to navy and gold')
       }
     } catch {
       toast.error('Reset failed')
@@ -505,17 +504,17 @@ export function MotionStudioView({
       {/* Top Studio Bar */}
       <header className="flex shrink-0 flex-wrap items-center justify-between gap-2.5 border-b border-[var(--border)] bg-[var(--surface)] px-4 py-2.5">
         <div className="flex items-center gap-3 min-w-0">
-          <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[8px] border border-amber-500/35 bg-amber-500/12 text-amber-400">
+          <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[8px] border border-[var(--border)] bg-[var(--surface-active)] text-[var(--ink-secondary)]">
             <Layers className="h-4 w-4" />
           </div>
           <div className="min-w-0">
             <div className="flex items-center gap-2">
-              <h1 className="truncate text-[14.5px] font-semibold tracking-[-0.02em] text-[var(--ink)]">
-                Motion Studio
+              <h1 className="truncate text-[16px] font-semibold tracking-[-0.02em] text-[var(--ink)]">
+                Graphics
               </h1>
               <Tag tone="ok">{enabledCount}/{enrichedTemplates.length} active</Tag>
               {activePresetMeta && (
-                <span className="hidden lg:inline-flex items-center gap-1.5 rounded-full border border-[var(--border)] bg-[var(--surface-subtle)] px-2 py-0.5 text-[11px] text-[var(--ink-secondary)]">
+                <span className="hidden lg:inline-flex items-center gap-1.5 rounded-full border border-[var(--border)] bg-[var(--surface-subtle)] px-2 py-0.5 text-[12px] text-[var(--ink-secondary)]">
                   <span
                     className="h-2 w-2 rounded-full"
                     style={{ background: style.colors?.gold || '#E3AD5B' }}
@@ -524,8 +523,8 @@ export function MotionStudioView({
                 </span>
               )}
             </div>
-            <p className="hidden sm:block truncate text-[11.5px] text-[var(--ink-muted)]">
-              Live Remotion gallery, no-code brand tokens &amp; Vox-style pure-code templates
+            <p className="hidden sm:block truncate text-[13px] text-[var(--ink-muted)]">
+              The graphics ClipCutter can use in your videos
             </p>
           </div>
         </div>
@@ -535,9 +534,9 @@ export function MotionStudioView({
             value={mode}
             onChange={setMode}
             options={[
-              { value: 'gallery', label: `Template Gallery (${enrichedTemplates.length})` },
-              { value: 'builder', label: '✨ Create Custom' },
-              { value: 'style', label: 'Brand & Style Studio' },
+              { value: 'gallery', label: `Gallery (${enrichedTemplates.length})` },
+              { value: 'builder', label: 'Make your own' },
+              { value: 'style', label: 'Colors and fonts' },
             ]}
           />
           <Button
@@ -545,7 +544,7 @@ export function MotionStudioView({
             size="sm"
             onClick={resetDefaults}
             disabled={saving}
-            title="Restore Official Royal Navy & Brushed Gold defaults"
+            title="Go back to navy and gold"
           >
             <RotateCcw className="h-3.5 w-3.5" />
             <span className="hidden xl:inline">Reset</span>
@@ -582,7 +581,7 @@ export function MotionStudioView({
                       type="button"
                       onClick={() => setCatFilter(cat.id)}
                       className={cn(
-                        'inline-flex items-center gap-1.5 rounded-[7px] px-2.5 py-1 text-[11.5px] font-medium cursor-pointer transition-colors',
+                        'inline-flex items-center gap-1.5 rounded-[7px] px-2.5 py-1 text-[13px] font-medium cursor-pointer transition-colors',
                         active
                           ? 'bg-[var(--cta-bg)] text-[var(--cta-ink)]'
                           : 'text-[var(--ink-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--ink)]'
@@ -590,7 +589,7 @@ export function MotionStudioView({
                     >
                       {cat.id === 'editorial' && <MapPin className="h-3 w-3" />}
                       <span>{cat.label}</span>
-                      <span className="font-mono-ui text-[10px] opacity-70">{count}</span>
+                      <span className="font-mono-ui text-[12px] opacity-70">{count}</span>
                     </button>
                   )
                 })}
@@ -603,13 +602,13 @@ export function MotionStudioView({
                     value={search}
                     onChange={(e) => setSearch(e.target.value)}
                     placeholder="Filter templates…"
-                    className="h-7 pl-8 text-[12px]"
+                    className="h-7 pl-8 text-[13px]"
                   />
                 </div>
                 <select
                   value={statusFilter}
                   onChange={(e) => setStatusFilter(e.target.value)}
-                  className="h-7 rounded-[7px] border border-[var(--border-strong)] bg-[var(--surface)] px-2 text-[11.5px] text-[var(--ink)]"
+                  className="h-7 rounded-[7px] border border-[var(--border-strong)] bg-[var(--surface)] px-2 text-[13px] text-[var(--ink)]"
                 >
                   <option value="all">All Status</option>
                   <option value="enabled">Enabled Only</option>
@@ -623,7 +622,7 @@ export function MotionStudioView({
               {filteredTemplates.length === 0 ? (
                 <div className="flex h-48 flex-col items-center justify-center gap-1 text-center">
                   <div className="text-[13px] font-medium text-[var(--ink)]">No matching templates</div>
-                  <div className="text-[12px] text-[var(--ink-muted)]">Try clearing your search or category filter.</div>
+                  <div className="text-[13px] text-[var(--ink-muted)]">Try clearing your search or category filter.</div>
                 </div>
               ) : (
                 <div
@@ -655,11 +654,11 @@ export function MotionStudioView({
             <aside aria-label="Template inspector" className="flex w-full lg:w-[380px] xl:w-[440px] shrink-0 flex-col border-l border-[var(--border)] bg-[var(--surface)] overflow-hidden">
               <div className="flex items-center justify-between gap-2 border-b border-[var(--border)] px-3.5 py-2.5">
                 <div className="min-w-0">
-                  <div className="truncate text-[13.5px] font-semibold text-[var(--ink)]">
+                  <div className="truncate text-[14px] font-semibold text-[var(--ink)]">
                     {selectedTemplate.label}
                   </div>
-                  <div className="font-mono-ui text-[11px] text-[var(--ink-muted)]">
-                    {selectedTemplate.id} · {selectedTemplate.transparent ? 'HEVC Alpha .mov (+10s)' : 'H.264 .mp4 (+10s)'}
+                  <div className="font-mono-ui text-[12px] text-[var(--ink-muted)]">
+                    {selectedTemplate.id} · {selectedTemplate.transparent ? 'Over your video' : 'Full screen'}
                   </div>
                 </div>
                 <Button variant="ghost" size="icon-xs" aria-label="Close inspector" onClick={() => setSelectedId(null)}>
@@ -704,13 +703,13 @@ export function MotionStudioView({
                   {/* Quick Preview Controls */}
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex items-center gap-1.5">
-                      <span className="text-[11px] text-[var(--ink-muted)]">Preview as:</span>
+                      <span className="text-[12px] text-[var(--ink-muted)]">Preview as:</span>
                       <select
                         value={inspectorPresetId}
                         onChange={(e) => setInspectorPresetId(e.target.value)}
-                        className="h-7 rounded-[6px] border border-[var(--border-strong)] bg-[var(--surface-subtle)] px-2 text-[11.5px] text-[var(--ink)]"
+                        className="h-7 rounded-[6px] border border-[var(--border-strong)] bg-[var(--surface-subtle)] px-2 text-[13px] text-[var(--ink)]"
                       >
-                        <option value="active">Active Studio Style</option>
+                        <option value="active">Your style</option>
                         {presets.map((p) => (
                           <option key={p.id} value={p.id}>
                             {p.name}
@@ -728,7 +727,7 @@ export function MotionStudioView({
                   </div>
 
                   <Button
-                    variant="brand"
+                    variant="primary"
                     size="sm"
                     className="w-full"
                     onClick={() => {
@@ -738,17 +737,17 @@ export function MotionStudioView({
                     }}
                   >
                     <Sparkles className="h-3.5 w-3.5" />
-                    <span>Customize &amp; Render This Template →</span>
+                    <span>Make one like this</span>
                   </Button>
                 </div>
 
                 {/* AI Director Trigger & Governance */}
                 <div className="rounded-[9px] border border-[var(--border)] bg-[var(--surface-subtle)] p-3 space-y-3">
                   <div>
-                    <div className="text-[10.5px] font-semibold uppercase tracking-[0.06em] text-[var(--ink-muted)]">
-                      When AI Motion Director Selects This
+                    <div className="text-[12px] font-semibold  text-[var(--ink-muted)]">
+                      When it gets used
                     </div>
-                    <p className="mt-1 text-[12px] leading-[1.45] text-[var(--ink-secondary)]">
+                    <p className="mt-1 text-[13px] leading-[1.45] text-[var(--ink-secondary)]">
                       {selectedTemplate.when_ai_uses}
                     </p>
                   </div>
@@ -758,10 +757,10 @@ export function MotionStudioView({
                       <ToggleSwitch
                         checked={selectedTemplate.enabled}
                         onCheckedChange={(v) => updateTemplateRule(selectedTemplate.id, { enabled: v })}
-                        label={selectedTemplate.enabled ? 'Enabled in AI Director' : 'Disabled in AI Director'}
+                        label={selectedTemplate.enabled ? 'On' : 'Off'}
                       />
                       <div className="flex items-center gap-1.5">
-                        <span className="text-[11px] text-[var(--ink-muted)]">Max / vid</span>
+                        <span className="text-[12px] text-[var(--ink-muted)]">Max / vid</span>
                         <select
                           value={selectedTemplate.max_per_video == null ? '0' : String(selectedTemplate.max_per_video)}
                           onChange={(e) => {
@@ -770,7 +769,7 @@ export function MotionStudioView({
                               max_per_video: n > 0 ? n : null,
                             })
                           }}
-                          className="h-7 rounded-[6px] border border-[var(--border-strong)] bg-[var(--surface)] px-2 font-mono-ui text-[11.5px] text-[var(--ink)]"
+                          className="h-7 rounded-[6px] border border-[var(--border-strong)] bg-[var(--surface)] px-2 font-mono-ui text-[13px] text-[var(--ink)]"
                         >
                           <option value="0">Unlimited</option>
                           {[1, 2, 3, 4, 5, 6, 8, 10].map((n) => (
@@ -787,9 +786,9 @@ export function MotionStudioView({
                 {/* Live Sample Props JSON Editor */}
                 <div className="space-y-1.5">
                   <div className="flex items-center justify-between">
-                    <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.06em] text-[var(--ink-muted)]">
+                    <div className="flex items-center gap-1.5 text-[12px] font-semibold  text-[var(--ink-muted)]">
                       <Code2 className="h-3.5 w-3.5" />
-                      <span>Live Sample Props (JSON)</span>
+                      <span>Sample content</span>
                     </div>
                     {propsOverride && (
                       <button
@@ -799,7 +798,7 @@ export function MotionStudioView({
                           setPropsOverride(null)
                           setPropsError('')
                         }}
-                        className="text-[11px] text-[var(--info)] hover:underline cursor-pointer"
+                        className="text-[12px] text-[var(--ink-secondary)] hover:underline cursor-pointer"
                       >
                         Reset sample
                       </button>
@@ -810,10 +809,10 @@ export function MotionStudioView({
                     onChange={(e) => handlePropsDraftChange(e.target.value)}
                     spellCheck={false}
                     rows={10}
-                    className="w-full rounded-[8px] border border-[var(--border-strong)] bg-[var(--bg)] p-2.5 font-mono-ui text-[11px] leading-[1.45] text-[var(--ink)] focus:outline-none focus:border-[var(--info)]"
+                    className="w-full rounded-[8px] border border-[var(--border-strong)] bg-[var(--bg)] p-2.5 font-mono-ui text-[12px] leading-[1.45] text-[var(--ink)] focus:outline-none focus:border-[var(--info)]"
                   />
                   {propsError && (
-                    <div className="text-[11px] text-rose-400">JSON error: {propsError}</div>
+                    <div className="text-[12px] text-rose-400">JSON error: {propsError}</div>
                   )}
                 </div>
               </div>
@@ -848,16 +847,16 @@ export function MotionStudioView({
             {/* 1. Curated Presets */}
             <section className="space-y-2.5">
               <div className="flex items-center justify-between">
-                <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.07em] text-[var(--ink-muted)]">
+                <div className="flex items-center gap-1.5 text-[12px] font-semibold  text-[var(--ink-muted)]">
                   <Sparkles className="h-3.5 w-3.5" />
-                  <span>Style Presets</span>
+                  <span>Saved styles</span>
                 </div>
                 <button
                   type="button"
                   onClick={() => setShowSavePreset((v) => !v)}
-                  className="inline-flex items-center gap-1 text-[11px] font-medium text-[var(--info)] hover:underline cursor-pointer"
+                  className="inline-flex items-center gap-1 text-[12px] font-medium text-[var(--ink-secondary)] hover:underline cursor-pointer"
                 >
-                  <Plus className="h-3 w-3" /> Save Current
+                  <Plus className="h-3 w-3" /> Save this one
                 </button>
               </div>
 
@@ -867,7 +866,7 @@ export function MotionStudioView({
                     value={newPresetName}
                     onChange={(e) => setNewPresetName(e.target.value)}
                     placeholder="Preset name (e.g. Macro Deep Dive)"
-                    className="h-7 text-[12px]"
+                    className="h-7 text-[13px]"
                     onKeyDown={(e) => {
                       if (e.key === 'Enter') saveAsCustomPreset()
                     }}
@@ -889,7 +888,7 @@ export function MotionStudioView({
                       className={cn(
                         'flex items-center justify-between gap-2.5 rounded-[9px] border px-3 py-2 cursor-pointer transition-colors',
                         active
-                          ? 'border-[var(--info)] bg-[var(--surface-subtle)]'
+                          ? 'border-[var(--ink-secondary)] bg-[var(--surface-active)]'
                           : 'border-[var(--border)] hover:border-[var(--border-strong)] hover:bg-[var(--surface-hover)]'
                       )}
                     >
@@ -904,12 +903,12 @@ export function MotionStudioView({
                           ))}
                         </div>
                         <div className="min-w-0">
-                          <div className="truncate text-[12.5px] font-semibold text-[var(--ink)]">{p.name}</div>
-                          <div className="truncate text-[10.5px] text-[var(--ink-muted)]">{p.tagline}</div>
+                          <div className="truncate text-[13px] font-semibold text-[var(--ink)]">{p.name}</div>
+                          <div className="truncate text-[12px] text-[var(--ink-muted)]">{p.tagline}</div>
                         </div>
                       </div>
                       <div className="flex items-center gap-1 shrink-0">
-                        {active && <Check className="h-3.5 w-3.5 text-[var(--info)]" />}
+                        {active && <Check className="h-3.5 w-3.5 text-[var(--ink-secondary)]" />}
                         {!p.builtin && (
                           <button
                             type="button"
@@ -917,7 +916,7 @@ export function MotionStudioView({
                               e.stopPropagation()
                               deleteCustomPreset(p.id)
                             }}
-                            className="p-1 text-[var(--ink-muted)] hover:text-rose-400 cursor-pointer"
+                            className="p-1 text-[var(--ink-muted)] hover:text-[var(--brand)] cursor-pointer"
                             title="Delete custom preset"
                           >
                             <Trash2 className="h-3.5 w-3.5" />
@@ -932,9 +931,9 @@ export function MotionStudioView({
 
             {/* 2. Typography Pairings */}
             <section className="space-y-2 border-t border-[var(--border)] pt-4">
-              <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.07em] text-[var(--ink-muted)]">
+              <div className="flex items-center gap-1.5 text-[12px] font-semibold  text-[var(--ink-muted)]">
                 <Type className="h-3.5 w-3.5" />
-                <span>Typography Class</span>
+                <span>Type</span>
               </div>
               <div className="grid grid-cols-1 gap-1.5">
                 {fontPairings.map((fp) => {
@@ -945,9 +944,9 @@ export function MotionStudioView({
                       type="button"
                       onClick={() => updateStyle({ font_pairing: fp.id })}
                       className={cn(
-                        'flex items-center justify-between rounded-[8px] border px-3 py-2 text-left cursor-pointer transition-colors',
+                        'flex items-center justify-between rounded-[7px] border px-3 py-2 text-left cursor-pointer transition-colors',
                         active
-                          ? 'border-[var(--info)] bg-[var(--surface-subtle)]'
+                          ? 'border-[var(--ink-secondary)] bg-[var(--surface-active)]'
                           : 'border-[var(--border)] hover:bg-[var(--surface-hover)]'
                       )}
                     >
@@ -958,10 +957,10 @@ export function MotionStudioView({
                         >
                           {fp.name}
                         </div>
-                        <div className="truncate text-[10.5px] text-[var(--ink-muted)]">{fp.subtitle}</div>
+                        <div className="truncate text-[12px] text-[var(--ink-muted)]">{fp.subtitle}</div>
                       </div>
                       <span
-                        className="ml-2 shrink-0 text-[15px] font-bold text-[var(--ink-secondary)]"
+                        className="ml-2 shrink-0 text-[16px] font-bold text-[var(--ink-secondary)]"
                         style={{ fontFamily: fp.fontDisplay }}
                       >
                         Aa
@@ -974,38 +973,38 @@ export function MotionStudioView({
 
             {/* 3. Surface Mode & Motion Physics */}
             <section className="space-y-3 border-t border-[var(--border)] pt-4">
-              <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.07em] text-[var(--ink-muted)]">
+              <div className="flex items-center gap-1.5 text-[12px] font-semibold  text-[var(--ink-muted)]">
                 <Sliders className="h-3.5 w-3.5" />
-                <span>Surface &amp; Motion Feel</span>
+                <span>Look and movement</span>
               </div>
 
               <div className="space-y-1.5">
-                <label className="text-[11.5px] font-medium text-[var(--ink-secondary)]">Surface Aesthetic</label>
+                <label className="text-[13px] font-medium text-[var(--ink-secondary)]">Look</label>
                 <div className="grid grid-cols-2 gap-1.5">
                   {[
-                    { id: 'institutional_glass', label: 'Institutional Glass', sub: 'Glow + Hairlines' },
-                    { id: 'editorial_paper', label: 'Vox Paper & Ink', sub: 'Halftone + Grain' },
+                    { id: 'institutional_glass', label: 'Glass', sub: 'Soft glow, thin lines' },
+                    { id: 'editorial_paper', label: 'Paper', sub: 'Dots and grain' },
                   ].map((s) => (
                     <button
                       key={s.id}
                       type="button"
                       onClick={() => updateStyle({ surface_mode: s.id })}
                       className={cn(
-                        'rounded-[8px] border px-2.5 py-2 text-left cursor-pointer transition-colors',
+                        'rounded-[7px] border px-2.5 py-2 text-left cursor-pointer transition-colors',
                         style.surface_mode === s.id
-                          ? 'border-[var(--info)] bg-[var(--surface-subtle)]'
+                          ? 'border-[var(--ink-secondary)] bg-[var(--surface-active)]'
                           : 'border-[var(--border)] hover:bg-[var(--surface-hover)]'
                       )}
                     >
-                      <div className="text-[12px] font-semibold text-[var(--ink)]">{s.label}</div>
-                      <div className="text-[10px] text-[var(--ink-muted)]">{s.sub}</div>
+                      <div className="text-[13px] font-semibold text-[var(--ink)]">{s.label}</div>
+                      <div className="text-[12px] text-[var(--ink-muted)]">{s.sub}</div>
                     </button>
                   ))}
                 </div>
               </div>
 
               <div className="space-y-1.5">
-                <label className="text-[11.5px] font-medium text-[var(--ink-secondary)]">Spring Physics</label>
+                <label className="text-[13px] font-medium text-[var(--ink-secondary)]">Movement</label>
                 <div className="grid grid-cols-3 gap-1.5">
                   {springPresets.map((sp) => (
                     <button
@@ -1013,9 +1012,9 @@ export function MotionStudioView({
                       type="button"
                       onClick={() => updateStyle({ spring_preset: sp.id })}
                       className={cn(
-                        'rounded-[7px] border px-2 py-1.5 text-center text-[11.5px] font-medium cursor-pointer transition-colors',
+                        'rounded-[7px] border px-2 py-1.5 text-center text-[13px] font-medium cursor-pointer transition-colors',
                         style.spring_preset === sp.id
-                          ? 'border-[var(--info)] bg-[var(--surface-subtle)] text-[var(--ink)]'
+                          ? 'border-[var(--ink-secondary)] bg-[var(--surface-active)] text-[var(--ink)]'
                           : 'border-[var(--border)] text-[var(--ink-secondary)] hover:bg-[var(--surface-hover)]'
                       )}
                     >
@@ -1027,7 +1026,7 @@ export function MotionStudioView({
 
               {/* Numeric Sliders */}
               <SliderRow
-                label="Backdrop Glow"
+                label="Glow"
                 value={style.glow_intensity}
                 min={0}
                 max={0.7}
@@ -1036,7 +1035,7 @@ export function MotionStudioView({
                 onChange={(v) => updateStyle({ glow_intensity: v })}
               />
               <SliderRow
-                label="Paper Grain / Halftone"
+                label="Grain"
                 value={style.texture_intensity}
                 min={0}
                 max={1}
@@ -1045,7 +1044,7 @@ export function MotionStudioView({
                 onChange={(v) => updateStyle({ texture_intensity: v })}
               />
               <SliderRow
-                label="Border Weight"
+                label="Line thickness"
                 value={style.border_weight}
                 min={1}
                 max={3.5}
@@ -1054,7 +1053,7 @@ export function MotionStudioView({
                 onChange={(v) => updateStyle({ border_weight: v })}
               />
               <SliderRow
-                label="Safe-Area Padding"
+                label="Space at the edges"
                 value={style.safe_area_padding}
                 min={0}
                 max={48}
@@ -1063,7 +1062,7 @@ export function MotionStudioView({
                 onChange={(v) => updateStyle({ safe_area_padding: v })}
               />
               <SliderRow
-                label="Default Clip Duration"
+                label="How long a graphic lasts"
                 value={style.default_duration_sec}
                 min={4}
                 max={11}
@@ -1076,16 +1075,16 @@ export function MotionStudioView({
                 <ToggleSwitch
                   checked={style.ribbon_enabled}
                   onCheckedChange={(v) => updateStyle({ ribbon_enabled: v })}
-                  label="Ambient Accent Ribbon Backdrop"
+                  label="Color ribbon behind"
                 />
               </div>
             </section>
 
             {/* 4. Brand Color Palette */}
             <section className="space-y-2.5 border-t border-[var(--border)] pt-4 pb-6">
-              <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.07em] text-[var(--ink-muted)]">
+              <div className="flex items-center gap-1.5 text-[12px] font-semibold  text-[var(--ink-muted)]">
                 <Palette className="h-3.5 w-3.5" />
-                <span>Brand Color Tokens</span>
+                <span>Colors</span>
               </div>
               <div className="grid grid-cols-2 gap-2">
                 {COLOR_FIELDS.map((cf) => {
@@ -1102,8 +1101,8 @@ export function MotionStudioView({
                         className="h-6 w-6 shrink-0 cursor-pointer rounded border-0 bg-transparent p-0"
                       />
                       <div className="min-w-0 flex-1">
-                        <div className="truncate text-[11px] font-medium text-[var(--ink)]">{cf.label}</div>
-                        <div className="font-mono-ui text-[10px] uppercase text-[var(--ink-muted)]">{val}</div>
+                        <div className="truncate text-[12px] font-medium text-[var(--ink)]">{cf.label}</div>
+                        <div className="font-mono-ui text-[12px] uppercase text-[var(--ink-muted)]">{val}</div>
                       </div>
                     </label>
                   )
@@ -1117,9 +1116,9 @@ export function MotionStudioView({
             <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-[var(--border)] bg-[var(--surface-subtle)] px-4 py-2">
               <div className="flex items-center gap-2">
                 <Grid2x2 className="h-3.5 w-3.5 text-[var(--ink-muted)]" />
-                <span className="text-[12px] font-semibold text-[var(--ink)]">Live 4-Template Stage</span>
-                <span className="hidden sm:inline text-[11px] text-[var(--ink-muted)]">
-                  Every slider &amp; palette change updates live in Remotion
+                <span className="text-[13px] font-semibold text-[var(--ink)]">Preview</span>
+                <span className="hidden sm:inline text-[12px] text-[var(--ink-muted)]">
+                  Changes show here right away
                 </span>
               </div>
               <div className="flex items-center gap-2.5">
@@ -1129,11 +1128,11 @@ export function MotionStudioView({
                   onClick={() => setStagePlaying((p) => !p)}
                 >
                   {stagePlaying ? <Pause className="h-3 w-3" /> : <Play className="h-3 w-3" />}
-                  <span>{stagePlaying ? 'Pause All' : 'Play All'}</span>
+                  <span>{stagePlaying ? 'Pause' : 'Play'}</span>
                 </Button>
                 {!stagePlaying && (
                   <div className="flex items-center gap-2">
-                    <span className="font-mono-ui text-[10.5px] text-[var(--ink-muted)]">
+                    <span className="font-mono-ui text-[12px] text-[var(--ink-muted)]">
                       f{stageFrame}
                     </span>
                     <input
@@ -1142,7 +1141,7 @@ export function MotionStudioView({
                       max={160}
                       value={stageFrame}
                       onChange={(e) => setStageFrame(Number(e.target.value))}
-                      className="w-24 accent-[var(--info)]"
+                      className="w-24 accent-[var(--ink-secondary)]"
                     />
                   </div>
                 )}
@@ -1176,16 +1175,16 @@ export function MotionStudioView({
                             next[idx] = e.target.value
                             setStageSlots(next)
                           }}
-                          className="min-w-0 flex-1 bg-transparent text-[12px] font-semibold text-[var(--ink)] focus:outline-none cursor-pointer"
+                          className="min-w-0 flex-1 bg-transparent text-[13px] font-semibold text-[var(--ink)] focus:outline-none cursor-pointer"
                         >
                           {enrichedTemplates.map((opt) => (
                             <option key={opt.id} value={opt.id}>
-                              {opt.label} ({opt.id})
+                              {opt.label}
                             </option>
                           ))}
                         </select>
                         <Tag tone={tpl.transparent ? 'ok' : 'neutral'}>
-                          {tpl.transparent ? 'Alpha' : 'Full'}
+                          {tpl.transparent ? 'Over video' : 'Full'}
                         </Tag>
                       </div>
                       <div
@@ -1234,9 +1233,9 @@ export function MotionStudioView({
 function SliderRow({ label, value, min, max, step, display, onChange }) {
   return (
     <div className="space-y-1">
-      <div className="flex items-center justify-between text-[11.5px]">
+      <div className="flex items-center justify-between text-[13px]">
         <span className="font-medium text-[var(--ink-secondary)]">{label}</span>
-        <span className="font-mono-ui text-[11px] text-[var(--ink-muted)]">{display}</span>
+        <span className="font-mono-ui text-[12px] text-[var(--ink-muted)]">{display}</span>
       </div>
       <input
         type="range"
@@ -1245,7 +1244,7 @@ function SliderRow({ label, value, min, max, step, display, onChange }) {
         step={step}
         value={Number.isFinite(Number(value)) ? Number(value) : min}
         onChange={(e) => onChange(Number(e.target.value))}
-        className="w-full accent-[var(--info)] cursor-pointer"
+        className="w-full accent-[var(--ink-secondary)] cursor-pointer"
       />
     </div>
   )

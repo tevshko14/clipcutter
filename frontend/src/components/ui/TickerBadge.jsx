@@ -71,7 +71,7 @@ export function TickerBadge({
   const brand = getTickerBrand(sym)
   const canTryLogo = showLogo && !NON_LOGO_TICKERS.has(sym) && !failedLogoCache.has(sym)
   const [logoFailed, setLogoFailed] = useState(!canTryLogo)
-  if (!realTicker(ticker)) return <span className={cn('truncate text-[11px] text-[var(--ink-muted)]', className)}>No ticker</span>
+  if (!realTicker(ticker)) return <span className={cn('truncate text-[12px] text-[var(--ink-muted)]', className)}>No ticker</span>
 
   const iconSize = size === 'md' ? 'h-4 w-4' : size === 'xs' ? 'h-3 w-3' : 'h-3.5 w-3.5'
   const dotSize = size === 'md' ? 'h-2 w-2' : 'h-1.5 w-1.5'
@@ -87,10 +87,10 @@ export function TickerBadge({
       className={cn(
         'inline-flex items-center gap-1 rounded-[5px] border text-[color:var(--on-light)] dark:text-[color:var(--on-dark)] font-mono-ui font-semibold leading-normal select-none min-w-0 max-w-full',
         size === 'md'
-          ? 'h-6 px-1.5 text-[11px]'
+          ? 'h-6 px-1.5 text-[12px]'
           : size === 'xs'
-            ? 'h-[17px] px-1 text-[9.5px]'
-            : 'h-[20px] px-1.5 text-[10px]',
+            ? 'h-[17px] px-1 text-[11px]'
+            : 'h-[20px] px-1.5 text-[12px]',
         className
       )}
     >

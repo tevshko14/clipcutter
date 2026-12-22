@@ -67,19 +67,19 @@ export function CommandPalette({
               <Search className="h-4 w-4 text-[var(--ink-muted)] shrink-0" />
               <Command.Input
                 placeholder="Find a video or a screen…"
-                className="w-full bg-transparent text-[13.5px] text-[var(--ink)] placeholder:text-[var(--ink-muted)] focus:outline-none"
+                className="w-full bg-transparent text-[14px] text-[var(--ink)] placeholder:text-[var(--ink-muted)] focus:outline-none"
                 autoFocus
               />
-              <kbd className="font-mono-ui text-[10px] text-[var(--ink-muted)] border border-[var(--border)] rounded px-1.5 py-0.5">
+              <kbd className="font-mono-ui text-[12px] text-[var(--ink-muted)] border border-[var(--border)] rounded px-1.5 py-0.5">
                 ESC
               </kbd>
             </div>
             <Command.List className="max-h-[360px] overflow-y-auto p-1.5">
-              <Command.Empty className="py-8 text-center text-[12.5px] text-[var(--ink-muted)]">
+              <Command.Empty className="py-8 text-center text-[13px] text-[var(--ink-muted)]">
                 Nothing found.
               </Command.Empty>
 
-              <Command.Group heading="Create" className="[&_[cmdk-group-heading]]:px-2.5 [&_[cmdk-group-heading]]:py-1.5 [&_[cmdk-group-heading]]:text-[11px] [&_[cmdk-group-heading]]:font-medium [&_[cmdk-group-heading]]:text-[var(--ink-muted)]">
+              <Command.Group heading="Create" className="[&_[cmdk-group-heading]]:px-2.5 [&_[cmdk-group-heading]]:py-1.5 [&_[cmdk-group-heading]]:text-[12px] [&_[cmdk-group-heading]]:font-medium [&_[cmdk-group-heading]]:text-[var(--ink-muted)]">
                 <CmdItem icon={Plus} onSelect={() => run(() => onOpenNewVideo('card'))}>
                   New video
                 </CmdItem>
@@ -101,17 +101,17 @@ export function CommandPalette({
               </Command.Group>
 
               {projects.length > 0 && (
-                <Command.Group heading="Videos" className="mt-1 [&_[cmdk-group-heading]]:px-2.5 [&_[cmdk-group-heading]]:py-1.5 [&_[cmdk-group-heading]]:text-[11px] [&_[cmdk-group-heading]]:font-medium [&_[cmdk-group-heading]]:text-[var(--ink-muted)]">
+                <Command.Group heading="Videos" className="mt-1 [&_[cmdk-group-heading]]:px-2.5 [&_[cmdk-group-heading]]:py-1.5 [&_[cmdk-group-heading]]:text-[12px] [&_[cmdk-group-heading]]:font-medium [&_[cmdk-group-heading]]:text-[var(--ink-muted)]">
                   {projects.slice(0, 8).map((p) => (
                     <CmdItem key={p.id} onSelect={() => run(() => onSelectProject(p.id))}>
-                      <span className="font-mono-ui text-[11px] text-[var(--ink-muted)] w-14 shrink-0">{realTicker(p.ticker)}</span>
+                      <span className="font-mono-ui text-[12px] text-[var(--ink-muted)] w-14 shrink-0">{realTicker(p.ticker)}</span>
                       <span className="truncate">{p.title || p.ticker}</span>
                     </CmdItem>
                   ))}
                 </Command.Group>
               )}
 
-              <Command.Group heading="Go to" className="mt-1 [&_[cmdk-group-heading]]:px-2.5 [&_[cmdk-group-heading]]:py-1.5 [&_[cmdk-group-heading]]:text-[11px] [&_[cmdk-group-heading]]:font-medium [&_[cmdk-group-heading]]:text-[var(--ink-muted)]">
+              <Command.Group heading="Go to" className="mt-1 [&_[cmdk-group-heading]]:px-2.5 [&_[cmdk-group-heading]]:py-1.5 [&_[cmdk-group-heading]]:text-[12px] [&_[cmdk-group-heading]]:font-medium [&_[cmdk-group-heading]]:text-[var(--ink-muted)]">
                 <CmdItem icon={Calendar} onSelect={() => run(() => onNavigate('studio:calendar'))}>Calendar</CmdItem>
                 <CmdItem icon={Kanban} onSelect={() => run(() => onNavigate('studio:board'))}>Board</CmdItem>
                 <CmdItem icon={Newspaper} onSelect={() => run(() => onNavigate('studio:market_desk'))}>Market Desk</CmdItem>

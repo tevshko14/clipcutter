@@ -2132,14 +2132,14 @@ export const ThumbnailLiveCanvas = forwardRef(function ThumbnailLiveCanvas(
       <div className="flex items-center justify-between gap-2 flex-wrap rounded-[8px] border border-[var(--border)] bg-[var(--bg)] px-2.5 py-1.5 text-[11px]">
         <div className="flex items-center gap-2 text-[var(--ink-muted)] flex-wrap">
           <span className="inline-flex items-center gap-1 text-emerald-300 font-medium">
-            <Move className="h-3 w-3" /> Studio Canvas
+            <Move className="h-3 w-3" /> Design
           </span>
           {selectedLayer ? (
             <span className="text-[var(--ink)] font-medium capitalize">
-              Selected: {selectedLayer.replace(/_/g, ' ')} <span className="text-[var(--ink-muted)] font-normal">(drag to move · amber dot to resize)</span>
+              Selected: {selectedLayer.replace(/_/g, ' ')} <span className="text-[var(--ink-muted)] font-normal">(drag to move, pull the dot to resize)</span>
             </span>
           ) : (
-            <span>Drag any item to reposition · amber dot to resize · Save Direct 1280×720 or AI Polish</span>
+            <span>Drag anything to move it. Pull the dot to resize.</span>
           )}
         </div>
         <div className="flex items-center gap-1 shrink-0">
@@ -2208,7 +2208,7 @@ export const ThumbnailLiveCanvas = forwardRef(function ThumbnailLiveCanvas(
             }}
             className="px-2 py-0.5 rounded border border-[var(--border)] text-[var(--ink-muted)] hover:text-[var(--ink)]"
           >
-            Reset Positions
+            Put everything back
           </button>
         </div>
       </div>

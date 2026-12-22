@@ -1,3 +1,4 @@
+import { readThread, threadText } from '../lib/xThread'
 import React, { useState, useEffect, useCallback, useRef } from 'react'
 import {
   ArrowLeft,
@@ -153,6 +154,8 @@ export function ProducerView({
   const [distShortsMining, setDistShortsMining] = useState(false)
   const [distShortsTaskId, setDistShortsTaskId] = useState('')
   const [distXItem, setDistXItem] = useState(null)
+  const xThread = readThread(distXItem)
+  const [confirmRewrite, setConfirmRewrite] = useState(false)
   const [distXLoading, setDistXLoading] = useState(false)
   const [distXDrafting, setDistXDrafting] = useState(false)
 
@@ -230,6 +233,7 @@ export function ProducerView({
       setDistTab('shorts')
       setDistShorts([])
       setDistXItem(null)
+      setConfirmRewrite(false)
       setDistShortsTaskId('')
       setDistShortsMining(false)
       setDescIntro(p.packaging?.desc_intro || '')
@@ -398,7 +402,7 @@ export function ProducerView({
   useEffect(() => {
     if (step !== 5 || !current?.id) return
     const anyShortBusy = distShortsMining || distShorts.some((s) => s.status === 'rendering' || s.status === 'mining')
-    const xBusy = distXDrafting || distXItem?.status === 'running'
+    const xBusy = distXDrafting || xThread.busy
     if (!anyShortBusy && !xBusy) return
     const t = setInterval(async () => {
       if (distShortsTaskId) {
@@ -422,11 +426,11 @@ export function ProducerView({
       }
       if (xRes?.item) {
         setDistXItem(xRes.item)
-        if (xRes.item.status !== 'running') setDistXDrafting(false)
+        if (!readThread(xRes.item).busy) setDistXDrafting(false)
       }
     }, 2800)
     return () => clearInterval(t)
-  }, [step, current?.id, current?.roughcut_job_id, distShorts, distShortsMining, distShortsTaskId, distXItem?.status, distXDrafting])
+  }, [step, current?.id, current?.roughcut_job_id, distShorts, distShortsMining, distShortsTaskId, xThread.busy, distXDrafting])
 
   // Poll active Thumbnail Concept Race started from Packaging Step 01 -> 02 -> 03
   useEffect(() => {
@@ -525,6 +529,8 @@ export function ProducerView({
 
   async function handleDraftDistributeXThread() {
     if (!current?.id) return
+    if (xThread.posts.length && !confirmRewrite) { setConfirmRewrite(true); return }
+    setConfirmRewrite(false)
     setDistXDrafting(true)
     try {
       const d = await api('POST', `/api/x-threads/projects/${current.id}/synthesize`, {})
@@ -534,10 +540,16 @@ export function ProducerView({
         return
       }
       if (d?.item) setDistXItem(d.item)
-      toast.success('Drafting X Thread with your rendered slides…')
+      toast.success('Writing the X thread')
     } catch {
       setDistXDrafting(false)
     }
+  }
+
+  async function copyXText(text) {
+    const d = await api('POST', '/api/clipboard', { text })
+    if (d?.error) toast.error(d.error)
+    else toast.success('Copied')
   }
 
   // Handle native Finder drops routed from App shell
@@ -953,7 +965,7 @@ export function ProducerView({
         <div className="flex items-center justify-between gap-2 mb-1">
           <div className="flex items-center gap-1.5 min-w-0">
             <StatusDot tone={st.tone} pulse={st.pulse} />
-            <span className="font-mono-ui text-[11px] font-semibold text-[var(--ink)]">{p.ticker || 'NEW'}</span>
+            <span className="font-mono-ui text-[12px] font-semibold text-[var(--ink)]">{p.ticker || 'NEW'}</span>
             {p.kalshi_ad && (
               <KalshiAdToggle
                 variant="chip"
@@ -961,7 +973,7 @@ export function ProducerView({
                 onToggle={(v) => handleToggleKalshiAd(p.id, v)}
               />
             )}
-            <span className="text-[10.5px] text-[var(--ink-muted)] truncate">{st.label}</span>
+            <span className="text-[12px] text-[var(--ink-muted)] truncate">{st.label}</span>
           </div>
           <div className="flex items-center gap-0.5 opacity-0 group-hover:opacity-100 transition-opacity">
             <button
@@ -992,11 +1004,11 @@ export function ProducerView({
             </button>
           </div>
         </div>
-        <div className={cn('text-[12.5px] leading-snug line-clamp-2', selected ? 'text-[var(--ink)] font-medium' : 'text-[var(--ink-secondary)]')}>
+        <div className={cn('text-[13px] leading-snug line-clamp-2', selected ? 'text-[var(--ink)] font-medium' : 'text-[var(--ink-secondary)]')}>
           {p.title || p.ticker || 'Untitled Video'}
         </div>
         {(p.script_stats?.word_count || p.visuals_summary?.rendered_count) ? (
-          <div className="mt-1 font-mono-ui text-[10.5px] text-[var(--ink-muted)]">
+          <div className="mt-1 font-mono-ui text-[12px] text-[var(--ink-muted)]">
             {p.script_stats?.word_count ? `${p.script_stats.word_count}w` : ''}
             {p.script_stats?.word_count && p.visuals_summary?.rendered_count ? ' · ' : ''}
             {p.visuals_summary?.rendered_count ? `${p.visuals_summary.rendered_count} slides` : ''}
@@ -1167,7 +1179,7 @@ export function ProducerView({
         {/* Unified Studio Top Bar: Calendar (Default) | Board (Kanban) | Market Desk */}
         <header className="flex h-[52px] shrink-0 items-center justify-between gap-2 border-b border-[var(--border)] bg-[var(--surface)] px-3.5 xl:px-5 min-w-0">
           <div className="flex items-center gap-2.5 min-w-0">
-            <h1 className="hidden sm:block text-[14.5px] font-semibold tracking-[-0.015em] text-[var(--ink)] shrink-0">Videos</h1>
+            <h1 className="hidden sm:block text-[16px] font-semibold tracking-[-0.015em] text-[var(--ink)] shrink-0">Videos</h1>
             <nav className="inline-flex items-center gap-0.5 rounded-[8px] border border-[var(--border)] bg-[var(--surface-subtle)] p-[3px] shrink-0">
               {[
                 { id: 'calendar', label: 'Calendar', icon: Calendar },
@@ -1182,7 +1194,7 @@ export function ProducerView({
                     type="button"
                     onClick={() => switchStudioView(tab.id)}
                     className={cn(
-                      'inline-flex items-center gap-1.5 rounded-[5px] px-2.5 py-1 text-[12px] cursor-pointer transition-colors whitespace-nowrap',
+                      'inline-flex items-center gap-1.5 rounded-[7px] px-2.5 py-1 text-[13px] cursor-pointer transition-colors whitespace-nowrap',
                       active
                         ? 'bg-[var(--surface)] text-[var(--ink)] font-medium shadow-xs'
                         : 'text-[var(--ink-secondary)] hover:text-[var(--ink)]'
@@ -1306,7 +1318,7 @@ export function ProducerView({
       {viewMode === 'split' && (
       <aside className="flex flex-col border-r border-[var(--border)] bg-[var(--surface)] overflow-hidden">
         <div className="flex h-[52px] shrink-0 items-center justify-between px-3.5 border-b border-[var(--border)]">
-          <span className="text-[13.5px] font-semibold tracking-[-0.015em] text-[var(--ink)]">Videos</span>
+          <span className="text-[14px] font-semibold tracking-[-0.015em] text-[var(--ink)]">Videos</span>
           <div className="flex items-center gap-1">
             <Button variant="ghost" size="icon-xs" onClick={() => setViewMode('board')} title="Kanban Board View">
               <LayoutGrid className="h-3.5 w-3.5" />
@@ -1330,14 +1342,14 @@ export function ProducerView({
             data-drop-bucket="in_progress"
             className={cn('transition-colors', dropZone === 'in_progress' && 'bg-[var(--surface-active)] ring-1 ring-inset ring-[var(--ink)]')}
           >
-            <div className="flex items-center justify-between px-3.5 py-2 text-[10.5px] font-semibold uppercase tracking-[0.07em] text-[var(--ink-muted)] border-b border-[var(--border)] bg-[var(--surface-subtle)]">
+            <div className="flex items-center justify-between px-3.5 py-2 text-[12px] font-semibold  text-[var(--ink-muted)] border-b border-[var(--border)] bg-[var(--surface-subtle)]">
               <span>In Progress</span>
               <span className="font-mono-ui">{inProgress.length}</span>
             </div>
             {loadingList ? (
-              <div className="p-4 text-[12px] text-[var(--ink-muted)]">Loading…</div>
+              <div className="p-4 text-[13px] text-[var(--ink-muted)]">Loading…</div>
             ) : inProgress.length === 0 ? (
-              <div className="p-4 text-[12px] text-[var(--ink-muted)]">No active drafts. Click + New above.</div>
+              <div className="p-4 text-[13px] text-[var(--ink-muted)]">No active drafts. Click + New above.</div>
             ) : (
               inProgress.map((p) => renderRailItem(p, false))
             )}
@@ -1348,12 +1360,12 @@ export function ProducerView({
             data-drop-bucket="published"
             className={cn('transition-colors min-h-[120px]', dropZone === 'published' && 'bg-[var(--surface-active)] ring-1 ring-inset ring-[var(--ink)]')}
           >
-            <div className="flex items-center justify-between px-3.5 py-2 text-[10.5px] font-semibold uppercase tracking-[0.07em] text-[var(--ink-muted)] border-b border-[var(--border)] bg-[var(--surface-subtle)]">
+            <div className="flex items-center justify-between px-3.5 py-2 text-[12px] font-semibold  text-[var(--ink-muted)] border-b border-[var(--border)] bg-[var(--surface-subtle)]">
               <span>Published</span>
               <span className="font-mono-ui">{published.length}</span>
             </div>
             {published.length === 0 ? (
-              <div className="p-4 text-[11.5px] text-[var(--ink-muted)]">Drag finished cards here to archive.</div>
+              <div className="p-4 text-[13px] text-[var(--ink-muted)]">Drag finished cards here to archive.</div>
             ) : (
               published.map((p) => renderRailItem(p, true))
             )}
@@ -1399,7 +1411,7 @@ export function ProducerView({
                 />
                 <label
                   title="Change the publish date"
-                  className="relative inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-[8px] border border-[var(--border)] bg-[var(--surface-subtle)] px-2.5 text-[12.5px] text-[var(--ink-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--ink)]"
+                  className="relative inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-[8px] border border-[var(--border)] bg-[var(--surface-subtle)] px-2.5 text-[13px] text-[var(--ink-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--ink)]"
                 >
                   <Calendar className="h-3.5 w-3.5 shrink-0 opacity-75" />
                   <span className="whitespace-nowrap leading-none">{formatPrettyDate(current.target_date) || 'Set a date'}</span>
@@ -1448,11 +1460,11 @@ export function ProducerView({
                     aria-current={active ? 'step' : undefined}
                     onClick={() => { if (!active) setStep(s.step) }}
                     className={cn(
-                      '-mb-px flex cursor-pointer items-center gap-2 border-b-2 px-3 py-2.5 text-[13.5px] transition-colors',
+                      '-mb-px flex cursor-pointer items-center gap-2 border-b-2 px-3 py-2.5 text-[14px] transition-colors',
                       active ? 'border-[var(--ink)] font-semibold text-[var(--ink)]' : 'border-transparent text-[var(--ink-secondary)] hover:text-[var(--ink)]'
                     )}
                   >
-                    <span className={cn('inline-flex h-5 w-5 items-center justify-center rounded-full border text-[11px] font-medium', done ? 'border-emerald-600 bg-emerald-600 text-white' : 'border-[var(--border-strong)]')}>
+                    <span className={cn('inline-flex h-5 w-5 items-center justify-center rounded-full border text-[12px] font-medium', done ? 'border-emerald-600 bg-emerald-600 text-white' : 'border-[var(--border-strong)]')}>
                       {done ? <Check className="h-3 w-3 stroke-[3]" aria-label="Done" /> : i + 1}
                     </span>
                     {s.label}
@@ -1462,7 +1474,7 @@ export function ProducerView({
             </nav>
 
             {(tagsOpen || (current.tags || []).length > 0) && (
-              <div className="flex shrink-0 flex-wrap items-center gap-1.5 border-b border-[var(--border)] px-5 py-1.5 text-[12px]">
+              <div className="flex shrink-0 flex-wrap items-center gap-1.5 border-b border-[var(--border)] px-5 py-1.5 text-[13px]">
                 {(current.tags || []).map((tag) => (
                   <span key={tag} className="inline-flex items-center gap-1 rounded-full border border-[var(--border)] bg-[var(--surface)] px-2 py-0.5 text-[var(--ink-secondary)]">
                     {tag}
@@ -1470,7 +1482,7 @@ export function ProducerView({
                       type="button"
                       aria-label={`Remove ${tag}`}
                       onClick={() => handleSaveTags(current.id, (current.tags || []).filter((x) => x !== tag))}
-                      className="cursor-pointer hover:text-rose-500"
+                      className="cursor-pointer hover:text-[var(--brand)]"
                     >
                       ×
                     </button>
@@ -1510,16 +1522,16 @@ export function ProducerView({
 
             {/* Actionable Live Banner (Error or Running only — zero clutter when idle!) */}
             {current.error_text ? (
-              <div className="flex items-center justify-between gap-3 border-b border-[var(--border)] bg-[var(--brand-soft)] px-6 py-2.5 text-[12.5px] text-[var(--brand)]">
+              <div className="flex items-center justify-between gap-3 border-b border-[var(--border)] bg-[var(--brand-soft)] px-6 py-2.5 text-[13px] text-[var(--brand)]">
                 <div className="min-w-0 truncate">
                   <strong className="font-semibold">Error:</strong> {current.error_text}
                 </div>
                 <div className="flex items-center gap-1.5 shrink-0">
                   {!current.busy && current.script_text && current.visuals_status === 'error' && (
-                    <Button variant="brand" size="xs" onClick={handleRebuildVisuals}>Retry Slides</Button>
+                    <Button variant="secondary" size="xs" onClick={handleRebuildVisuals}>Try slides again</Button>
                   )}
                   {!current.busy && !(current.angles || []).length && !current.script_text && (
-                    <Button variant="brand" size="xs" onClick={handleRetryPitch}>Retry Research</Button>
+                    <Button variant="secondary" size="xs" onClick={handleRetryPitch}>Try research again</Button>
                   )}
                   <Button variant="ghost" size="icon-xs" onClick={() => handleClearError(false)} aria-label="Dismiss error">
                     <X className="h-3.5 w-3.5" />
@@ -1527,7 +1539,7 @@ export function ProducerView({
                 </div>
               </div>
             ) : (current.busy || current.visuals_status === 'building') ? (
-              <div className="flex items-center justify-between gap-3 border-b border-[var(--border)] bg-[var(--surface-subtle)] px-6 py-2 text-[12.5px] text-[var(--ink-secondary)]">
+              <div className="flex items-center justify-between gap-3 border-b border-[var(--border)] bg-[var(--surface-subtle)] px-6 py-2 text-[13px] text-[var(--ink-secondary)]">
                 <div className="flex items-center gap-2 min-w-0">
                   <Loader2 className="h-3.5 w-3.5 animate-spin text-[var(--info)] shrink-0" />
                   <span className="truncate">{current.status_message || 'Working…'}</span>
@@ -1591,13 +1603,13 @@ export function ProducerView({
                     <div className="flex items-end gap-3 flex-wrap">
                       <div className="w-[155px] shrink-0 space-y-1">
                         <div className="flex items-center justify-between gap-1.5">
-                          <label className="text-[10px] font-semibold uppercase tracking-[0.06em] text-[var(--ink-muted)]">
+                          <label className="text-[12px] font-semibold  text-[var(--ink-muted)]">
                             Ticker
                           </label>
                           {liveTier && (
                             <span
                               title={`Counts toward ${liveTier.name}`}
-                              className="inline-flex items-center gap-1 text-[9.5px] font-medium text-[var(--ink-secondary)] truncate max-w-[104px]"
+                              className="inline-flex items-center gap-1 text-[11px] font-medium text-[var(--ink-secondary)] truncate max-w-[104px]"
                             >
                               <span
                                 className="h-1.5 w-1.5 rounded-full shrink-0"
@@ -1613,16 +1625,16 @@ export function ProducerView({
                           onKeyDown={(e) => { if (e.key === 'Enter') handleSaveCardOverview() }}
                           onBlur={() => { if (metaDirty) handleSaveCardOverview() }}
                           placeholder="e.g. NBIS"
-                          className="h-8 text-[12.5px] font-mono-ui font-semibold uppercase tracking-wide bg-[var(--surface-subtle)]"
+                          className="h-8 text-[13px] font-mono-ui font-semibold  bg-[var(--surface-subtle)]"
                         />
                       </div>
 
                       <div className="flex-1 min-w-[240px] space-y-1">
                         <div className="flex items-center justify-between gap-2">
-                          <label className="text-[10px] font-semibold uppercase tracking-[0.06em] text-[var(--ink-muted)]">
+                          <label className="text-[12px] font-semibold  text-[var(--ink-muted)]">
                             Title
                           </label>
-                          <span className="text-[10px] text-[var(--ink-muted)]">
+                          <span className="text-[12px] text-[var(--ink-muted)]">
                             {savingMeta ? 'Saving…' : metaDirty ? 'Unsaved changes' : 'Saved'}
                           </span>
                         </div>
@@ -1645,7 +1657,7 @@ export function ProducerView({
                     </div>
 
                     <div className="space-y-1">
-                      <label className="text-[10px] font-semibold uppercase tracking-[0.06em] text-[var(--ink-muted)]">
+                      <label className="text-[12px] font-semibold  text-[var(--ink-muted)]">
                         Notes
                       </label>
                       <Textarea
@@ -1657,7 +1669,7 @@ export function ProducerView({
                         }}
                         onBlur={() => { if (metaDirty) handleSaveCardOverview() }}
                         placeholder="Notes or talking points. These show on the calendar."
-                        className="text-[12.5px] bg-[var(--surface-subtle)] resize-y min-h-[54px]"
+                        className="text-[13px] bg-[var(--surface-subtle)] resize-y min-h-[54px]"
                       />
                     </div>
                   </div>
@@ -1680,22 +1692,22 @@ export function ProducerView({
                 <div className="max-w-[1040px] mx-auto px-6 py-6 space-y-6">
                   {current.pitch_text && (
                     <div className="pb-4 border-b border-[var(--border)]">
-                      <div className="text-[11px] font-semibold uppercase tracking-[0.07em] text-[var(--ink-muted)] mb-1">Input Brief</div>
+                      <div className="text-[12px] font-semibold  text-[var(--ink-muted)] mb-1">Input Brief</div>
                       <p className="text-[13px] text-[var(--ink-secondary)] leading-relaxed line-clamp-3">{current.pitch_text}</p>
                     </div>
                   )}
 
                   {((current.continuity?.fact_ledger || []).length > 0 || (current.continuity?.continuity_summary || []).length > 0) && (
                     <details className="rounded-[10px] border border-[var(--border)] bg-[var(--surface)] px-4 py-3">
-                      <summary className="cursor-pointer text-[12.5px] font-medium text-[var(--ink)] select-none">
+                      <summary className="cursor-pointer text-[13px] font-medium text-[var(--ink)] select-none">
                         Research Fact Ledger &amp; Channel Continuity
                         {current.continuity?.growth_tier && (
-                          <span className="ml-2 font-mono-ui text-[11px] text-[var(--ink-muted)]">· {current.continuity.growth_tier}</span>
+                          <span className="ml-2 font-mono-ui text-[12px] text-[var(--ink-muted)]">· {current.continuity.growth_tier}</span>
                         )}
                       </summary>
-                      <div className="mt-3 pt-3 border-t border-[var(--border)] grid grid-cols-1 md:grid-cols-2 gap-4 text-[12.5px]">
+                      <div className="mt-3 pt-3 border-t border-[var(--border)] grid grid-cols-1 md:grid-cols-2 gap-4 text-[13px]">
                         <div>
-                          <div className="text-[11px] font-semibold uppercase tracking-[0.06em] text-[var(--ink-muted)] mb-1.5">Verified Facts</div>
+                          <div className="text-[12px] font-semibold  text-[var(--ink-muted)] mb-1.5">Verified Facts</div>
                           <ul className="space-y-1.5 text-[var(--ink-secondary)]">
                             {(current.continuity?.fact_ledger || []).map((f, i) => (
                               <li key={i}><strong className="text-[var(--ink)] font-medium">{f.label}:</strong> {f.detail}</li>
@@ -1705,7 +1717,7 @@ export function ProducerView({
                         <div className="space-y-3">
                           {(current.continuity?.continuity_summary || []).length > 0 && (
                             <div>
-                              <div className="text-[11px] font-semibold uppercase tracking-[0.06em] text-[var(--ink-muted)] mb-1.5">Prior Channel Continuity</div>
+                              <div className="text-[12px] font-semibold  text-[var(--ink-muted)] mb-1.5">Prior Channel Continuity</div>
                               <ul className="space-y-1 list-disc pl-4 text-[var(--ink-secondary)]">
                                 {current.continuity.continuity_summary.map((c, i) => <li key={i}>{c}</li>)}
                               </ul>
@@ -1713,7 +1725,7 @@ export function ProducerView({
                           )}
                           {current.continuity?.counterargument && (
                             <div>
-                              <div className="text-[11px] font-semibold uppercase tracking-[0.06em] text-[var(--warn)] mb-1">Strongest Counterargument</div>
+                              <div className="text-[12px] font-semibold  text-[var(--warn)] mb-1">Strongest Counterargument</div>
                               <p className="text-[var(--ink-secondary)]">{current.continuity.counterargument}</p>
                             </div>
                           )}
@@ -1726,9 +1738,9 @@ export function ProducerView({
                     <>
                       <div>
                         <div className="flex items-center justify-between mb-3">
-                          <h2 className="text-[13.5px] font-semibold text-[var(--ink)]">Choose Angle</h2>
+                          <h2 className="text-[14px] font-semibold text-[var(--ink)]">Choose Angle</h2>
                           {current.continuity?.recommendation && (
-                            <span className="text-[12px] text-[var(--ink-secondary)] truncate max-w-[65%]">
+                            <span className="text-[13px] text-[var(--ink-secondary)] truncate max-w-[65%]">
                               {current.continuity.recommendation}
                             </span>
                           )}
@@ -1750,18 +1762,18 @@ export function ProducerView({
                                 )}
                               >
                                 <div className="flex items-center justify-between gap-2 w-full">
-                                  <span className="font-mono-ui text-[11px] font-semibold text-[var(--ink-secondary)]">
+                                  <span className="font-mono-ui text-[12px] font-semibold text-[var(--ink-secondary)]">
                                     Option {a.id || idx + 1} · {a.label}
                                   </span>
                                   {rec && <Tag tone="ok">Recommended</Tag>}
                                 </div>
                                 <div className="text-[14px] font-semibold text-[var(--ink)] leading-snug">{a.title}</div>
-                                <div className="font-mono-ui text-[11px] text-[var(--ink-muted)]">THUMB: {a.thumbnail_hook}</div>
-                                <p className="text-[12px] text-[var(--ink-secondary)] italic leading-relaxed">&ldquo;{a.hook_30s}&rdquo;</p>
-                                <ol className="list-decimal pl-4 space-y-0.5 text-[11.5px] text-[var(--ink-secondary)] mt-1">
+                                <div className="font-mono-ui text-[12px] text-[var(--ink-muted)]">THUMB: {a.thumbnail_hook}</div>
+                                <p className="text-[13px] text-[var(--ink-secondary)] italic leading-relaxed">&ldquo;{a.hook_30s}&rdquo;</p>
+                                <ol className="list-decimal pl-4 space-y-0.5 text-[13px] text-[var(--ink-secondary)] mt-1">
                                   {(a.outline || []).map((o, oi) => <li key={oi}>{o}</li>)}
                                 </ol>
-                                <div className="mt-auto pt-2 border-t border-[var(--border)] text-[11.5px] text-[var(--ok)]">
+                                <div className="mt-auto pt-2 border-t border-[var(--border)] text-[13px] text-[var(--ok)]">
                                   {a.payoff}
                                 </div>
                               </button>
@@ -1773,21 +1785,21 @@ export function ProducerView({
                       {/* Packaging North Star */}
                       <div className="rounded-[12px] border border-[var(--border)] bg-[var(--surface)] p-5 space-y-3.5">
                         <div className="flex items-center justify-between">
-                          <span className="text-[12px] font-semibold text-[var(--ink)]">Packaging North Star</span>
-                          <span className="text-[11.5px] text-[var(--ink-muted)]">Shapes the opening hook &amp; narrative</span>
+                          <span className="text-[13px] font-semibold text-[var(--ink)]">Packaging North Star</span>
+                          <span className="text-[13px] text-[var(--ink-muted)]">Shapes the opening hook &amp; narrative</span>
                         </div>
                         <div className="grid grid-cols-1 md:grid-cols-[1.6fr_0.8fr] gap-3">
                           <div>
-                            <label className="block text-[11px] text-[var(--ink-secondary)] mb-1">Working Title</label>
+                            <label className="block text-[12px] text-[var(--ink-secondary)] mb-1">Working Title</label>
                             <Input value={lockTitle} onChange={(e) => setLockTitle(e.target.value)} />
                           </div>
                           <div>
-                            <label className="block text-[11px] text-[var(--ink-secondary)] mb-1">Thumbnail Hook (2–4 words)</label>
+                            <label className="block text-[12px] text-[var(--ink-secondary)] mb-1">Thumbnail Hook (2–4 words)</label>
                             <Input value={lockThumb} onChange={(e) => setLockThumb(e.target.value)} className="font-mono-ui" />
                           </div>
                         </div>
                         <div>
-                          <label className="block text-[11px] text-[var(--ink-secondary)] mb-1">Opening 30-Second Spoken Hook</label>
+                          <label className="block text-[12px] text-[var(--ink-secondary)] mb-1">Opening 30-Second Spoken Hook</label>
                           <Textarea rows={2} value={lockHook} onChange={(e) => setLockHook(e.target.value)} />
                         </div>
                         <div className="flex items-center gap-3 pt-1 flex-wrap">
@@ -1807,7 +1819,7 @@ export function ProducerView({
                   ) : !current.busy ? (
                     <div className="rounded-[12px] border border-[var(--border)] bg-[var(--surface)] p-6 text-center space-y-3">
                       <h3 className="text-[14px] font-semibold text-[var(--ink)]">No AI angles generated yet for {current.ticker || 'this card'}</h3>
-                      <p className="text-[12.5px] text-[var(--ink-secondary)] max-w-lg mx-auto">
+                      <p className="text-[13px] text-[var(--ink-secondary)] max-w-lg mx-auto">
                         You can skip AI angles and upload/link your ChatGPT script or Phase 3 folder from the Checklist — or run ClipCutter AI research &amp; 3 packaging-first angles right now.
                       </p>
                       <div className="flex items-center justify-center gap-2 pt-1 flex-wrap">
@@ -1829,7 +1841,7 @@ export function ProducerView({
                   {/* Left: Clean Script Prose Workspace */}
                   <div className="flex flex-col overflow-hidden bg-[var(--surface)]">
                     <div className="flex items-center justify-between gap-2 px-5 py-2.5 border-b border-[var(--border)]">
-                      <div className="flex items-center gap-2.5 font-mono-ui text-[11.5px] text-[var(--ink-secondary)] whitespace-nowrap min-w-0">
+                      <div className="flex items-center gap-2.5 font-mono-ui text-[13px] text-[var(--ink-secondary)] whitespace-nowrap min-w-0">
                         <span><strong className="text-[var(--ink)]">{current.script_stats?.word_count || 0}</strong>w</span>
                         <span>{current.script_stats?.est_range_min || '—'}</span>
                         {scriptDirty && <Tag tone="warn">Unsaved</Tag>}
@@ -1856,14 +1868,14 @@ export function ProducerView({
                       value={scriptDraft}
                       onChange={(e) => { setScriptDraft(e.target.value); setScriptDirty(true) }}
                       placeholder="Your voice-calibrated recording script appears here. You can also paste or drop a .txt / .md / .pdf script directly…"
-                      className="flex-1 w-full resize-none bg-transparent px-8 py-6 text-[14.5px] leading-[1.72] text-[var(--ink)] placeholder:text-[var(--ink-muted)] focus:outline-none"
+                      className="flex-1 w-full resize-none bg-transparent px-8 py-6 text-[16px] leading-[1.72] text-[var(--ink)] placeholder:text-[var(--ink-muted)] focus:outline-none"
                     />
                   </div>
 
                   {/* Right Tool Rail: Voice Passes + Slides */}
                   <aside className="flex flex-col overflow-y-auto border-l border-[var(--border)] bg-[var(--bg)] p-4 space-y-5">
                     <div>
-                      <div className="text-[11px] font-semibold uppercase tracking-[0.07em] text-[var(--ink-muted)] mb-2">
+                      <div className="text-[12px] font-semibold  text-[var(--ink-muted)] mb-2">
                         Quick Voice Passes
                       </div>
                       <div className="space-y-1.5">
@@ -1879,7 +1891,7 @@ export function ProducerView({
                             type="button"
                             disabled={current.busy}
                             onClick={() => handleRewrite(m)}
-                            className="w-full text-left rounded-[7px] border border-[var(--border)] bg-[var(--surface)] px-3 py-2 text-[12px] text-[var(--ink)] hover:border-[var(--border-strong)] hover:bg-[var(--surface-hover)] disabled:opacity-45 cursor-pointer transition-colors"
+                            className="w-full text-left rounded-[7px] border border-[var(--border)] bg-[var(--surface)] px-3 py-2 text-[13px] text-[var(--ink)] hover:border-[var(--border-strong)] hover:bg-[var(--surface-hover)] disabled:opacity-45 cursor-pointer transition-colors"
                           >
                             {lbl}
                           </button>
@@ -1890,7 +1902,7 @@ export function ProducerView({
                           value={customRewrite}
                           onChange={(e) => setCustomRewrite(e.target.value)}
                           placeholder="Custom tweak…"
-                          className="h-8 text-[12px]"
+                          className="h-8 text-[13px]"
                           onKeyDown={(e) => e.key === 'Enter' && customRewrite.trim() && handleRewrite('custom', customRewrite.trim())}
                         />
                         <Button
@@ -1906,10 +1918,10 @@ export function ProducerView({
 
                     <div className="pt-4 border-t border-[var(--border)]">
                       <div className="flex items-center justify-between mb-2">
-                        <span className="text-[11px] font-semibold uppercase tracking-[0.07em] text-[var(--ink-muted)]">
+                        <span className="text-[12px] font-semibold  text-[var(--ink-muted)]">
                           Phase 3 Slides
                         </span>
-                        <span className="inline-flex items-center gap-1.5 font-mono-ui text-[11px] text-[var(--ink-secondary)]">
+                        <span className="inline-flex items-center gap-1.5 font-mono-ui text-[12px] text-[var(--ink-secondary)]">
                           <StatusDot
                             tone={
                               current.visuals_status === 'ready'
@@ -1943,14 +1955,14 @@ export function ProducerView({
                       )}
 
                       {(current.visuals_summary?.external_slots || []).length > 0 && (
-                        <div className="mb-3 rounded-[8px] border border-[var(--border)] bg-[var(--surface)] p-2.5 text-[11.5px]">
+                        <div className="mb-3 rounded-[8px] border border-[var(--border)] bg-[var(--surface)] p-2.5 text-[13px]">
                           <div className="font-medium text-[var(--ink)] mb-1">
                             {current.visuals_summary.external_slots.length} External Capture Slot(s)
                           </div>
                           <ul className="space-y-1 text-[var(--ink-secondary)]">
                             {current.visuals_summary.external_slots.map((s, i) => (
                               <li key={i} className="truncate" title={`${s.file} — ${s.note}`}>
-                                <span className="font-mono-ui text-[10.5px] text-[var(--ink)]">{s.file}</span> · {s.note}
+                                <span className="font-mono-ui text-[12px] text-[var(--ink)]">{s.file}</span> · {s.note}
                               </li>
                             ))}
                           </ul>
@@ -1989,10 +2001,10 @@ export function ProducerView({
                   <div className="rounded-[12px] border border-[var(--border)] bg-[var(--surface)] p-5 space-y-4">
                     <div className="flex items-start justify-between gap-3 flex-wrap">
                       <div>
-                        <h2 className="text-[15px] font-semibold text-[var(--ink)]">Rough cut</h2>
+                        <h2 className="text-[16px] font-semibold text-[var(--ink)]">Rough cut</h2>
                         <p className="mt-0.5 text-[13px] text-[var(--ink-secondary)]">Your script and slides are used automatically.</p>
                       </div>
-                      <div className="flex items-center gap-4 text-[12.5px] text-[var(--ink-secondary)]">
+                      <div className="flex items-center gap-4 text-[13px] text-[var(--ink-secondary)]">
                         <span className="inline-flex items-center gap-1.5">
                           <StatusDot tone={current.script_path || current.checklist?.script?.done ? 'ok' : 'muted'} />
                           {current.script_path || current.checklist?.script?.done ? 'Script added' : 'No script'}
@@ -2009,10 +2021,10 @@ export function ProducerView({
                     {current.roughcut_job_id && (
                       <div className="flex items-center justify-between gap-3 rounded-[9px] border border-[var(--border-strong)] bg-[var(--surface-subtle)] px-4 py-3 flex-wrap">
                         <div className="min-w-0">
-                          <div className="truncate text-[13.5px] font-medium text-[var(--ink)]">
+                          <div className="truncate text-[14px] font-medium text-[var(--ink)]">
                             {current.roughcut_job?.video_filename || current.checklist?.raw_video?.label || 'Rough cut'}
                           </div>
-                          <div className="text-[12.5px] text-[var(--ink-secondary)]">
+                          <div className="text-[13px] text-[var(--ink-secondary)]">
                             {current.roughcut_job?.status === 'ready'
                               ? (current.roughcut_job.fcpxml_path ? 'Exported to DaVinci Resolve' : 'Ready to review')
                               : current.roughcut_job?.status_message || (current.roughcut_job?.status === 'error' ? 'Stopped with an error' : 'Working')}
@@ -2032,19 +2044,19 @@ export function ProducerView({
 
                     {(!current.roughcut_job_id || replaceCut) && (
                       <div className="rounded-[10px] border border-dashed border-[var(--border-strong)] bg-[var(--surface-subtle)] p-5 text-center space-y-3">
-                        <div className="text-[13.5px] font-medium text-[var(--ink)]">Drop your recording here</div>
+                        <div className="text-[14px] font-medium text-[var(--ink)]">Drop your recording here</div>
                         <div className="flex items-center gap-2 max-w-[560px] mx-auto">
                           <Input
                             value={videoPath}
                             onChange={(e) => setVideoPath(e.target.value)}
                             placeholder="Or paste its location"
                             aria-label="Recording location"
-                            className="text-[12.5px]"
+                            className="text-[13px]"
                           />
                           <Button variant="secondary" size="sm" onClick={handlePickVideo}>Browse…</Button>
                         </div>
                         <div className="flex items-center justify-center gap-3 flex-wrap">
-                          <Select value={audioSyncMs} onChange={(e) => setAudioSyncMs(e.target.value)} className="text-[12.5px]" title="How far to move the sound so it matches your lips">
+                          <Select value={audioSyncMs} onChange={(e) => setAudioSyncMs(e.target.value)} className="text-[13px]" title="How far to move the sound so it matches your lips">
                             <option value="300">Sound delay: 300 ms (StreamYard)</option>
                             <option value="333">Sound delay: 333 ms (10 frames)</option>
                             <option value="267">Sound delay: 267 ms (8 frames)</option>
@@ -2065,7 +2077,7 @@ export function ProducerView({
                       <div className="flex items-center justify-between gap-3 flex-wrap">
                         <div>
                           <h3 className="text-[14px] font-semibold text-[var(--ink)]">Your pace and voice</h3>
-                          <p className="text-[12px] text-[var(--ink-secondary)] mt-0.5">
+                          <p className="text-[13px] text-[var(--ink-secondary)] mt-0.5">
                             Compares what you said with the script, so future scripts sound more like you.
                           </p>
                         </div>
@@ -2082,36 +2094,36 @@ export function ProducerView({
                           <div className="space-y-4">
                             <div className="grid grid-cols-2 sm:grid-cols-4 border border-[var(--border)] rounded-[9px] divide-x divide-[var(--border)] bg-[var(--surface-subtle)]">
                               <div className="p-3">
-                                <div className="text-[10.5px] uppercase tracking-[0.06em] text-[var(--ink-muted)]">Runtime</div>
+                                <div className="text-[12px]  text-[var(--ink-muted)]">Runtime</div>
                                 <div className={cn('font-mono-ui text-[16px] font-semibold mt-0.5', m.under_20m ? 'text-[var(--ok)]' : 'text-[var(--warn)]')}>
                                   {m.actual_runtime_min}m
                                 </div>
                               </div>
                               <div className="p-3">
-                                <div className="text-[10.5px] uppercase tracking-[0.06em] text-[var(--ink-muted)]">Pace</div>
+                                <div className="text-[12px]  text-[var(--ink-muted)]">Pace</div>
                                 <div className="font-mono-ui text-[16px] font-semibold text-[var(--ink)] mt-0.5">{m.actual_wpm} WPM</div>
                               </div>
                               <div className="p-3">
-                                <div className="text-[10.5px] uppercase tracking-[0.06em] text-[var(--ink-muted)]">Adherence</div>
+                                <div className="text-[12px]  text-[var(--ink-muted)]">Adherence</div>
                                 <div className="font-mono-ui text-[16px] font-semibold text-[var(--ink)] mt-0.5">{m.adherence_pct}%</div>
                               </div>
                               <div className="p-3">
-                                <div className="text-[10.5px] uppercase tracking-[0.06em] text-[var(--ink-muted)]">Length Delta</div>
+                                <div className="text-[12px]  text-[var(--ink-muted)]">Length Delta</div>
                                 <div className="font-mono-ui text-[16px] font-semibold text-[var(--ink)] mt-0.5">
                                   {m.word_delta_pct >= 0 ? '+' : ''}{m.word_delta_pct}%
                                 </div>
                               </div>
                             </div>
 
-                            {cal.summary && <p className="text-[12.5px] text-[var(--ink)] leading-relaxed">{cal.summary}</p>}
+                            {cal.summary && <p className="text-[13px] text-[var(--ink)] leading-relaxed">{cal.summary}</p>}
 
                             {(cal.proposed_rules || []).length > 0 && (
                               <div className="space-y-2 pt-2 border-t border-[var(--border)]">
-                                <div className="text-[11px] font-semibold uppercase tracking-[0.06em] text-[var(--ink-muted)]">
+                                <div className="text-[12px] font-semibold  text-[var(--ink-muted)]">
                                   Proposed Updates to Tevis_Voice_Style.md
                                 </div>
                                 {cal.proposed_rules.map((r, i) => (
-                                  <label key={i} className="flex items-start gap-2.5 text-[12.5px] text-[var(--ink)] cursor-pointer py-1">
+                                  <label key={i} className="flex items-start gap-2.5 text-[13px] text-[var(--ink)] cursor-pointer py-1">
                                     <input
                                       type="checkbox"
                                       checked={!!checkedRules[i]}
@@ -2177,9 +2189,9 @@ export function ProducerView({
                           type="button"
                           onClick={() => setPkgTab(t.id)}
                           className={cn(
-                            'flex items-center justify-between gap-2 rounded-[8px] px-3.5 py-2.5 text-left transition-all cursor-pointer border',
+                            'flex items-center justify-between gap-2 rounded-[7px] px-3.5 py-2.5 text-left transition-all cursor-pointer border',
                             active
-                              ? 'bg-[var(--surface)] border-rose-500/45 shadow-2xs'
+                              ? 'bg-[var(--surface)] border-[var(--ink-secondary)] shadow-2xs'
                               : 'border-transparent hover:bg-[var(--surface-hover)]'
                           )}
                         >
@@ -2188,7 +2200,7 @@ export function ProducerView({
                               <div className={cn('text-[13px] font-semibold truncate', active ? 'text-[var(--ink)]' : 'text-[var(--ink-secondary)]')}>
                                 {t.label}
                               </div>
-                              <div className="text-[10.5px] text-[var(--ink-muted)] truncate">{t.hint}</div>
+                              <div className="text-[12px] text-[var(--ink-muted)] truncate">{t.hint}</div>
                             </div>
                           </div>
                           {t.done && (
@@ -2220,7 +2232,7 @@ export function ProducerView({
                         }}
                       />
                       <div className="flex items-center justify-between gap-2 pt-3 border-t border-[var(--border)] flex-wrap">
-                        <span className="text-[11.5px] text-[var(--ink-muted)]">
+                        <span className="text-[13px] text-[var(--ink-muted)]">
                           Locking your title also starts three thumbnails while you write the description.
                         </span>
                         <div className="flex items-center gap-2">
@@ -2248,10 +2260,10 @@ export function ProducerView({
                       <div className="flex items-center justify-between gap-3 flex-wrap pb-2 border-b border-[var(--border)]">
                         <div>
                           <div className="flex items-center gap-2">
-                            <span className="font-mono-ui text-[11px] font-bold px-1.5 py-0.5 rounded bg-rose-500/15 text-rose-400">02</span>
+                            <span className="font-mono-ui text-[12px] font-bold px-1.5 py-0.5 rounded bg-rose-500/15 text-rose-400">02</span>
                             <h3 className="text-[14px] font-semibold text-[var(--ink)]">YouTube Description Builder</h3>
                           </div>
-                          <p className="text-[12px] text-[var(--ink-secondary)] mt-0.5">
+                          <p className="text-[13px] text-[var(--ink-secondary)] mt-0.5">
                             2-paragraph intro + sponsor links (Kalshi &amp; Fiscal.ai) + live clipboard preview. Saving keeps your card in <strong>Packaging</strong>.
                           </p>
                         </div>
@@ -2279,14 +2291,14 @@ export function ProducerView({
                           value={sponsors.custom || ''}
                           onChange={(e) => setSponsors({ ...sponsors, custom: e.target.value })}
                           placeholder="Optional custom sponsor line…"
-                          className="flex-1 min-w-[220px] h-8 text-[12px]"
+                          className="flex-1 min-w-[220px] h-8 text-[13px]"
                         />
                       </div>
 
                       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
                         <div className="space-y-3">
                           <div>
-                            <label className="block text-[11.5px] text-[var(--ink-secondary)] mb-1">2-Paragraph Intro</label>
+                            <label className="block text-[13px] text-[var(--ink-secondary)] mb-1">2-Paragraph Intro</label>
                             <Textarea
                               rows={7}
                               value={descIntro}
@@ -2295,18 +2307,18 @@ export function ProducerView({
                             />
                           </div>
                           <div>
-                            <label className="block text-[11.5px] text-[var(--ink-secondary)] mb-1">Hashtags (2–4)</label>
+                            <label className="block text-[13px] text-[var(--ink-secondary)] mb-1">Hashtags (2–4)</label>
                             <Input
                               value={hashtags}
                               onChange={(e) => setHashtags(e.target.value)}
                               placeholder="#NVDA #AIStocks #Investing"
-                              className="font-mono-ui text-[12px]"
+                              className="font-mono-ui text-[13px]"
                             />
                           </div>
                         </div>
                         <div>
-                          <label className="block text-[11.5px] text-[var(--ink-secondary)] mb-1">Full description, ready to paste</label>
-                          <pre className="h-[238px] overflow-auto whitespace-pre-wrap rounded-[8px] border border-[var(--border)] bg-[var(--surface-subtle)] p-3 font-mono-ui text-[11px] leading-relaxed text-[var(--ink-secondary)]">
+                          <label className="block text-[13px] text-[var(--ink-secondary)] mb-1">Full description, ready to paste</label>
+                          <pre className="h-[238px] overflow-auto whitespace-pre-wrap rounded-[8px] border border-[var(--border)] bg-[var(--surface-subtle)] p-3 font-mono-ui text-[12px] leading-relaxed text-[var(--ink-secondary)]">
                             {fullDescPreview}
                           </pre>
                         </div>
@@ -2323,7 +2335,7 @@ export function ProducerView({
                             const busy = thumbRace.status === 'running' || provs.some((p) => p?.status === 'running' || p?.gen?.status === 'rendering')
                             return (
                               <span className={cn(
-                                'inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-medium border',
+                                'inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[12px] font-medium border',
                                 busy
                                   ? 'border-amber-400/40 bg-amber-500/10 text-amber-300'
                                   : 'border-emerald-500/40 bg-emerald-500/10 text-emerald-300'
@@ -2355,8 +2367,8 @@ export function ProducerView({
                             <Lock className="h-5 w-5" />
                           </div>
                           <div className="space-y-1 max-w-md mx-auto">
-                            <h3 className="text-[14.5px] font-semibold text-[var(--ink)]">Lock your title first</h3>
-                            <p className="text-[12.5px] text-[var(--ink-secondary)]">
+                            <h3 className="text-[16px] font-semibold text-[var(--ink)]">Lock your title first</h3>
+                            <p className="text-[13px] text-[var(--ink-secondary)]">
                               The thumbnail is designed around your title, so pick and lock the title first.
                             </p>
                           </div>
@@ -2433,12 +2445,12 @@ export function ProducerView({
                       {
                         id: 'xthread',
                         label: 'X thread',
-                        done: distXItem?.status === 'ready' && (distXItem?.strategy?.posts || []).length > 0,
-                        hint: (distXDrafting || distXItem?.status === 'running')
+                        done: xThread.ready,
+                        hint: (distXDrafting || xThread.busy)
                           ? 'Writing…'
-                          : distXItem?.status === 'ready'
-                            ? `${(distXItem?.strategy?.posts || []).length} posts written`
-                            : 'Not written yet',
+                          : xThread.ready
+                            ? (xThread.posts.length === 1 ? 'Written as one post' : `${xThread.posts.length} posts written`)
+                            : xThread.error ? "Didn't finish" : 'Not written yet',
                       },
                     ].map((t) => {
                       const active = distTab === t.id
@@ -2448,9 +2460,9 @@ export function ProducerView({
                           type="button"
                           onClick={() => setDistTab(t.id)}
                           className={cn(
-                            'flex items-center justify-between gap-2 rounded-[8px] px-3.5 py-2.5 text-left transition-all cursor-pointer border',
+                            'flex items-center justify-between gap-2 rounded-[7px] px-3.5 py-2.5 text-left transition-all cursor-pointer border',
                             active
-                              ? 'bg-[var(--surface)] border-indigo-400/50 shadow-2xs'
+                              ? 'bg-[var(--surface)] border-[var(--ink-secondary)] shadow-2xs'
                               : 'border-transparent hover:bg-[var(--surface-hover)]'
                           )}
                         >
@@ -2459,7 +2471,7 @@ export function ProducerView({
                               <div className={cn('text-[13px] font-semibold truncate', active ? 'text-[var(--ink)]' : 'text-[var(--ink-secondary)]')}>
                                 {t.label}
                               </div>
-                              <div className="text-[10.5px] text-[var(--ink-muted)] truncate">{t.hint}</div>
+                              <div className="text-[12px] text-[var(--ink-muted)] truncate">{t.hint}</div>
                             </div>
                           </div>
                           {t.done && (
@@ -2481,7 +2493,7 @@ export function ProducerView({
                             <Smartphone className="h-4 w-4 text-indigo-400" />
                             <h3 className="text-[14px] font-semibold text-[var(--ink)]">Shorts from this video</h3>
                           </div>
-                          <p className="text-[12px] text-[var(--ink-secondary)] mt-0.5">
+                          <p className="text-[13px] text-[var(--ink-secondary)] mt-0.5">
                             Found in your finished cut, with mistakes already removed.
                           </p>
                         </div>
@@ -2504,14 +2516,14 @@ export function ProducerView({
                       </div>
 
                       {distIdeas > 0 && (
-                        <div className="flex flex-wrap items-center justify-between gap-3 rounded-[10px] border border-[var(--border-strong)] bg-[var(--surface-subtle)] px-3.5 py-2.5 text-[12.5px]">
+                        <div className="flex flex-wrap items-center justify-between gap-3 rounded-[10px] border border-[var(--border-strong)] bg-[var(--surface-subtle)] px-3.5 py-2.5 text-[13px]">
                           <span>{distIdeas === 1 ? '1 idea is' : `${distIdeas} ideas are`} waiting for your yes or no.</span>
                           <Button variant="secondary" size="xs" onClick={onOpenShortIdeas}>Pick now</Button>
                         </div>
                       )}
 
                       {distShortsLoading && !distShorts.length ? (
-                        <div className="py-10 flex items-center justify-center gap-2 text-[12.5px] text-[var(--ink-muted)]">
+                        <div className="py-10 flex items-center justify-center gap-2 text-[13px] text-[var(--ink-muted)]">
                           <Loader2 className="h-4 w-4 animate-spin" /> Loading Shorts…
                         </div>
                       ) : distShorts.length === 0 ? (
@@ -2521,7 +2533,7 @@ export function ProducerView({
                               ? 'No Shorts mined from this video yet'
                               : 'Link or finish a Rough Cut to mine Shorts from this video'}
                           </div>
-                          <p className="text-[12px] text-[var(--ink-muted)] max-w-md mx-auto">
+                          <p className="text-[13px] text-[var(--ink-muted)] max-w-md mx-auto">
                             Click <strong>Mine Shorts (Auto)</strong> above (or leave <em>Auto-mine Shorts</em> checked on Resolve Export) and the AI suggests moments from your script. You say yes or no before anything is made.
                           </p>
                         </div>
@@ -2536,7 +2548,7 @@ export function ProducerView({
                                   </div>
                                   <div className="mt-1 flex items-center gap-1.5 flex-wrap">
                                     <span className={cn(
-                                      'font-mono-ui text-[10px] px-1.5 py-0.5 rounded border',
+                                      'font-mono-ui text-[12px] px-1.5 py-0.5 rounded border',
                                       sh.status === 'ready'
                                         ? 'border-emerald-500/40 bg-emerald-500/12 text-emerald-300'
                                         : sh.status === 'error'
@@ -2561,7 +2573,7 @@ export function ProducerView({
                                   className="w-full max-h-[260px] rounded-[8px] bg-black border border-[var(--border)]"
                                 />
                               )}
-                              <div className="flex items-center justify-between gap-2 pt-1.5 border-t border-[var(--border)] text-[11px]">
+                              <div className="flex items-center justify-between gap-2 pt-1.5 border-t border-[var(--border)] text-[12px]">
                                 <span className="text-[var(--ink-muted)]">Posted:</span>
                                 <div className="flex items-center gap-2">
                                   {[
@@ -2574,9 +2586,9 @@ export function ProducerView({
                                       type="button"
                                       onClick={() => handleToggleShortPosted(sh, fld)}
                                       className={cn(
-                                        'px-2 py-0.5 rounded-full border text-[10.5px] font-medium cursor-pointer transition-colors',
+                                        'px-2 py-0.5 rounded-full border text-[12px] font-medium cursor-pointer transition-colors',
                                         sh[fld]
-                                          ? 'border-emerald-500/45 bg-emerald-500/15 text-emerald-300'
+                                          ? 'border-[var(--ink-secondary)] bg-[var(--surface-active)] text-[var(--ink)]'
                                           : 'border-[var(--border)] bg-[var(--surface)] text-[var(--ink-muted)] hover:text-[var(--ink)]'
                                       )}
                                     >
@@ -2608,7 +2620,7 @@ export function ProducerView({
                             <MessageSquareText className="h-4 w-4 text-indigo-400" />
                             <h3 className="text-[14px] font-semibold text-[var(--ink)]">X thread</h3>
                           </div>
-                          <p className="text-[12px] text-[var(--ink-secondary)] mt-0.5">
+                          <p className="text-[13px] text-[var(--ink-secondary)] mt-0.5">
                             A thread about this video with matching slides, ready to post when it goes live.
                           </p>
                         </div>
@@ -2616,18 +2628,21 @@ export function ProducerView({
                           <Button
                             variant="primary"
                             size="xs"
-                            disabled={distXDrafting || distXItem?.status === 'running'}
+                            disabled={distXDrafting || xThread.busy}
                             onClick={handleDraftDistributeXThread}
                           >
-                            {(distXDrafting || distXItem?.status === 'running')
+                            {(distXDrafting || xThread.busy)
                               ? <Loader2 className="h-3.5 w-3.5 animate-spin" />
                               : <Sparkles className="h-3.5 w-3.5" />}
-                            {(distXDrafting || distXItem?.status === 'running')
+                            {(distXDrafting || xThread.busy)
                               ? 'Writing…'
-                              : distXItem?.status === 'ready'
-                                ? 'Write it again'
+                              : xThread.posts.length
+                                ? (confirmRewrite ? 'Replace this draft' : 'Write it again')
                                 : 'Write X thread'}
                           </Button>
+                          {confirmRewrite && (
+                            <Button variant="ghost" size="xs" onClick={() => setConfirmRewrite(false)}>Keep it</Button>
+                          )}
                           <Button variant="ghost" size="icon-xs" onClick={() => loadDistributeData(current)} title="Refresh" aria-label="Refresh">
                             <RefreshCw className="h-3.5 w-3.5" />
                           </Button>
@@ -2640,73 +2655,58 @@ export function ProducerView({
                       </div>
 
                       {distXLoading && !distXItem ? (
-                        <div className="py-10 flex items-center justify-center gap-2 text-[12.5px] text-[var(--ink-muted)]">
-                          <Loader2 className="h-4 w-4 animate-spin" /> Loading X Thread…
+                        <div className="py-10 flex items-center justify-center gap-2 text-[13px] text-[var(--ink-muted)]">
+                          <Loader2 className="h-4 w-4 animate-spin" /> Loading…
                         </div>
-                      ) : distXItem?.status === 'running' ? (
-                        <div className="py-10 flex items-center justify-center gap-2 text-[12.5px] text-[var(--ink-secondary)]">
+                      ) : xThread.busy ? (
+                        <div className="py-10 flex items-center justify-center gap-2 text-[13px] text-[var(--ink-secondary)]">
                           <Loader2 className="h-4 w-4 animate-spin text-indigo-400" /> Writing the thread and matching slides…
                         </div>
-                      ) : (distXItem?.strategy?.posts || []).length === 0 ? (
+                      ) : xThread.posts.length === 0 ? (
                         <div className="rounded-[10px] border border-dashed border-[var(--border-strong)] bg-[var(--surface-subtle)] p-6 text-center space-y-2">
-                          <div className="text-[13px] font-medium text-[var(--ink)]">No X thread for this video yet</div>
-                          <p className="text-[12px] text-[var(--ink-muted)] max-w-md mx-auto">
-                            Choose Write X thread above. It can also start on its own when you export to DaVinci Resolve.
+                          <div className="text-[13px] font-medium text-[var(--ink)]">{xThread.error ? "The thread didn't finish" : 'No X thread for this video yet'}</div>
+                          <p className="text-[13px] text-[var(--ink-muted)] max-w-md mx-auto">
+                            {xThread.error || 'Choose Write X thread above. It can also start on its own when you export to DaVinci Resolve.'}
                           </p>
                         </div>
                       ) : (
                         <div className="space-y-3">
                           <div className="flex items-center justify-between gap-2 flex-wrap">
-                            <span className="text-[11.5px] text-[var(--ink-muted)]">
-                              {(distXItem.strategy.posts || []).length} post{(distXItem.strategy.posts || []).length > 1 ? 's' : ''} ready
-                              {distXItem.scheduled_for ? ` · Suggested: ${distXItem.scheduled_for}` : ''}
+                            <span className="text-[13px] text-[var(--ink-muted)]">
+                              {xThread.posts.length === 1 ? 'One long post, ready' : `${xThread.posts.length} posts ready`}
+                              {xThread.scheduledFor ? ` · Suggested time: ${xThread.scheduledFor}` : ''}
                             </span>
-                            <Button
-                              variant="secondary"
-                              size="xs"
-                              onClick={() => {
-                                const allTxt = (distXItem.strategy.posts || [])
-                                  .map((p, idx) => `${idx + 1}/ ${(p.text || p.body || '').trim()}`)
-                                  .join('\n\n')
-                                navigator.clipboard?.writeText(allTxt)
-                                toast.success('Copied full X Thread to clipboard')
-                              }}
-                            >
-                              <Copy className="h-3 w-3" /> Copy all posts
+                            <Button variant="secondary" size="xs" onClick={() => copyXText(threadText(xThread.posts))}>
+                              <Copy className="h-3 w-3" /> {xThread.posts.length === 1 ? 'Copy post' : 'Copy all posts'}
                             </Button>
                           </div>
-                          {(distXItem.strategy.posts || []).map((post, idx) => {
-                            const txt = (post.text || post.body || '').trim()
-                            return (
-                              <div key={idx} className="rounded-[9px] border border-[var(--border)] bg-[var(--bg)] p-3.5 space-y-2">
-                                <div className="flex items-center justify-between gap-2">
-                                  <span className="font-mono-ui text-[10.5px] font-semibold text-indigo-300">
-                                    Post {idx + 1} / {(distXItem.strategy.posts || []).length}
-                                  </span>
-                                  <Button
-                                    variant="ghost"
-                                    size="xs"
-                                    onClick={() => {
-                                      navigator.clipboard?.writeText(txt)
-                                      toast.success(`Copied Post ${idx + 1}`)
-                                    }}
-                                  >
-                                    <Copy className="h-3 w-3" /> Copy
-                                  </Button>
-                                </div>
-                                <div className="text-[12.5px] text-[var(--ink)] whitespace-pre-wrap leading-relaxed">{txt}</div>
-                                {post.slide_filename && (
-                                  <div className="pt-1">
+                          {[...xThread.posts, ...(xThread.reply ? [{ text: xThread.reply, slides: [], reply: true }] : [])].map((post, idx) => (
+                            <div key={idx} className="rounded-[9px] border border-[var(--border)] bg-[var(--bg)] p-3.5 space-y-2">
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="text-[12px] font-medium text-[var(--ink-secondary)]">
+                                  {post.reply ? 'First reply, with your YouTube link' : xThread.posts.length === 1 ? 'Post' : `Post ${idx + 1} of ${xThread.posts.length}`}
+                                </span>
+                                <Button variant="ghost" size="xs" onClick={() => copyXText(post.text)}>
+                                  <Copy className="h-3 w-3" /> Copy
+                                </Button>
+                              </div>
+                              <div className="text-[13px] text-[var(--ink)] whitespace-pre-wrap leading-relaxed">{post.text}</div>
+                              {post.slides.length > 0 && (
+                                <div className="flex flex-wrap gap-2 pt-1">
+                                  {post.slides.map((name) => (
                                     <img
-                                      src={`/api/x-threads/projects/${current.id}/slide/${encodeURIComponent(post.slide_filename)}`}
-                                      alt={post.slide_filename}
+                                      key={name}
+                                      src={`/api/x-threads/projects/${current.id}/slide/${encodeURIComponent(name)}`}
+                                      alt={name}
+                                      title={name}
+                                      onError={(e) => { e.currentTarget.style.display = 'none' }}
                                       className="max-h-[160px] rounded-[7px] border border-[var(--border)] object-contain bg-black"
                                     />
-                                  </div>
-                                )}
-                              </div>
-                            )
-                          })}
+                                  ))}
+                                </div>
+                              )}
+                            </div>
+                          ))}
                         </div>
                       )}
 
@@ -2732,11 +2732,11 @@ export function ProducerView({
 
       {railDrag && (
         <div
-          className="fixed z-50 pointer-events-none rounded-[8px] border border-[var(--ink)] bg-[var(--surface)] px-3 py-2 text-[11.5px] max-w-[220px]"
+          className="fixed z-50 pointer-events-none rounded-[8px] border border-[var(--ink)] bg-[var(--surface)] px-3 py-2 text-[13px] max-w-[220px]"
           style={{ left: railDrag.x + 12, top: railDrag.y + 12, boxShadow: 'var(--shadow-popover)' }}
         >
-          <div className="font-mono-ui text-[10px] font-semibold text-[var(--ink)]">{realTicker(railDrag.proj.ticker) || 'No ticker'}</div>
-          <div className="text-[11px] text-[var(--ink-secondary)] truncate">{railDrag.proj.title || ''}</div>
+          <div className="font-mono-ui text-[12px] font-semibold text-[var(--ink)]">{realTicker(railDrag.proj.ticker) || 'No ticker'}</div>
+          <div className="text-[12px] text-[var(--ink-secondary)] truncate">{railDrag.proj.title || ''}</div>
         </div>
       )}
     </div>

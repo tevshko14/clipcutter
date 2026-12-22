@@ -400,7 +400,7 @@ TEMPLATE_REGISTRY: list[dict] = [
     },
     {
         "id": "media_showcase",
-        "label": "Royal Gold Exhibit (Phase 3 Screenshot)",
+        "label": "Your slide in a gold frame",
         "category": "core",
         "category_label": "Charts & Cards",
         "transparent": False,
@@ -1040,7 +1040,7 @@ TEMPLATE_REGISTRY: list[dict] = [
     },
     {
         "id": "text_behind_head_hook",
-        "label": "Text Behind Head Hook (RVM Depth)",
+        "label": "Big words behind your head",
         "category": "overlay",
         "category_label": "Overlays",
         "transparent": True,

@@ -350,7 +350,7 @@ export default function App() {
               type="button"
               onClick={() => setCmdOpen(true)}
               title="Command Palette (⌘K)"
-              className="font-mono-ui text-[10px] text-[var(--ink-muted)] hover:text-[var(--ink)] border border-[var(--border-strong)] rounded-[5px] px-1.5 py-0.5 cursor-pointer transition-colors"
+              className="font-mono-ui text-[12px] text-[var(--ink-muted)] hover:text-[var(--ink)] border border-[var(--border-strong)] rounded-[7px] px-1.5 py-0.5 cursor-pointer transition-colors"
             >
               ⌘K
             </button>
@@ -376,7 +376,7 @@ export default function App() {
           <button
             type="button"
             onClick={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
-            className="flex w-full items-center gap-2.5 rounded-[7px] px-2.5 py-2 text-[13.5px] text-[var(--ink-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--ink)] cursor-pointer transition-colors"
+            className="flex w-full items-center gap-2.5 rounded-[7px] px-2.5 py-2 text-[14px] text-[var(--ink-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--ink)] cursor-pointer transition-colors"
           >
             {theme === 'dark' ? <Sun className="h-4 w-4 opacity-75" /> : <Moon className="h-4 w-4 opacity-75" />}
             {theme === 'dark' ? 'Light mode' : 'Dark mode'}
@@ -473,7 +473,7 @@ export default function App() {
             <div className={cn('h-full w-full flex-col', LEGACY_VIEWS.has(view) ? 'flex' : 'hidden')}>
             {legacyTabs && (
               <header className="flex h-[52px] shrink-0 items-center gap-3 border-b border-[var(--border)] bg-[var(--surface)] px-5">
-                <h1 className="text-[15px] font-semibold tracking-[-0.015em]">{legacyTabs.title}</h1>
+                <h1 className="text-[16px] font-semibold tracking-[-0.015em]">{legacyTabs.title}</h1>
                 <SegmentedControl options={legacyTabs.tabs.map(([value, label]) => ({ value, label }))} value={view} onChange={navigate} />
               </header>
             )}
@@ -534,7 +534,7 @@ function NavBtn({ icon: Icon, label, badge, active, onClick }) {
       type="button"
       onClick={onClick}
       className={cn(
-        'flex w-full items-center justify-between rounded-[7px] px-2.5 py-2 text-[13.5px] cursor-pointer transition-colors',
+        'flex w-full items-center justify-between rounded-[7px] px-2.5 py-2 text-[14px] cursor-pointer transition-colors',
         active
           ? 'bg-[var(--surface-active)] text-[var(--ink)] font-medium shadow-2xs'
           : 'text-[var(--ink-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--ink)]'
@@ -545,7 +545,7 @@ function NavBtn({ icon: Icon, label, badge, active, onClick }) {
         <span className="truncate">{label}</span>
       </span>
       {badge && (
-        <span className="font-mono-ui text-[10.5px] text-[var(--ink-muted)]">{badge}</span>
+        <span className="font-mono-ui text-[12px] text-[var(--ink-muted)]">{badge}</span>
       )}
     </button>
   )

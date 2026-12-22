@@ -29,8 +29,8 @@ import { Button, Input, SegmentedControl, Tag } from '@/components/ui/primitives
 import { ThumbnailLiveCanvas, DEFAULT_LAYOUT_RECTS, defaultRectsForFacePos } from '@/components/ThumbnailLiveCanvas'
 
 const STUDIO_TABS = [
-  { value: 'studio', label: '1. Thumbnail Director' },
-  { value: 'library', label: '2. Headshots & Style Library' },
+  { value: 'studio', label: 'Make a thumbnail' },
+  { value: 'library', label: 'Photos and styles' },
 ]
 
 const SURGICAL_CHIPS = [
@@ -601,7 +601,7 @@ export function ThumbnailStudioView({
       handleRender({ mode: 'dual', parentGen: null, compOverride: next })
     } else {
       setStageView('live')
-      toast.success(`Loaded "${c.concept_title}" onto Live Canvas — drag/resize or click Polish!`)
+      toast.success(`Loaded "${c.concept_title}". Drag things around, or polish it with AI.`)
     }
     return next
   }
@@ -764,10 +764,10 @@ export function ThumbnailStudioView({
           if (parentGen) setTweakNote('')
           toast.success(
             roughCompB64
-              ? 'Polishing your Live Canvas layout with Nano Banana 3…'
+              ? 'Polishing your design…'
               : (created.length >= 2
-                ? 'Racing Nano Banana 3 vs. GPT Image 2.6 side-by-side…'
-                : 'Rendering with Gemini Nano Banana 3…')
+                ? 'Making one with Gemini and one with ChatGPT…'
+                : 'Making it with Gemini…')
           )
         }
       } else {
@@ -783,10 +783,10 @@ export function ThumbnailStudioView({
         if (parentGen) setTweakNote('')
         toast.success(
           parentGen
-            ? `Running surgical v${d.version} refinement via ${mode === 'openai' ? 'GPT Image 2.6' : 'Nano Banana 3'}…`
+            ? `Making version ${d.version} with ${mode === 'openai' ? 'ChatGPT' : 'Gemini'}…`
             : (roughCompB64
-              ? `Polishing your Live Canvas layout via ${mode === 'openai' ? 'GPT Image 2.6' : 'Nano Banana 3'}…`
-              : `Rendering via ${mode === 'openai' ? 'GPT Image 2.6' : 'Nano Banana 3'}…`)
+              ? `Polishing your design with ${mode === 'openai' ? 'ChatGPT' : 'Gemini'}…`
+              : `Making it with ${mode === 'openai' ? 'ChatGPT' : 'Gemini'}…`)
         )
       }
     } finally {
@@ -814,7 +814,7 @@ export function ThumbnailStudioView({
         toast.error(d.error)
         return
       }
-      toast.success('Prompt copied & reference folder opened for ChatGPT — drop the result back with "Import PNG"!')
+      toast.success('Prompt copied & reference folder opened for ChatGPT — drop the result back with "Add picture"!')
     } finally {
       setStagingBridge(false)
     }
@@ -913,7 +913,7 @@ export function ThumbnailStudioView({
 
   async function handleDirectSaveCanvas() {
     if (!liveCanvasRef.current?.capturePngDataUrl) {
-      toast.error('Switch to Live Canvas first to save directly')
+      toast.error('Open Design first, then save')
       return
     }
     setSavingDirect(true)
@@ -942,7 +942,7 @@ export function ThumbnailStudioView({
       setActiveGenId(d.id)
       setDualCompareIds([])
       setStageView('render')
-      toast.success(`Saved exact 1280×720 thumbnail v${d.version || 1} — ready to Export or Lock Final!`)
+      toast.success(`Saved exact 1280×720 thumbnail v${d.version || 1} — ready to Export or Use this one!`)
     } finally {
       setSavingDirect(false)
     }
@@ -966,7 +966,7 @@ export function ThumbnailStudioView({
       setGenerations((prev) => [d, ...prev])
       setActiveGenId(d.id)
       setDualCompareIds([])
-      toast.success('Imported external thumbnail — you can now iterate on it with Nano Banana 3 or GPT Image 2.6!')
+      toast.success('Picture added. You can change it with Gemini or ChatGPT.')
     } finally {
       setImportingExternal(false)
       if (e.target) e.target.value = ''
@@ -1023,7 +1023,7 @@ export function ThumbnailStudioView({
         return
       }
       setGenerations((prev) => prev.map((g) => (g.id === gen.id ? { ...g, audit: d.audit || d } : g)))
-      toast.success('Vision CTR audit complete')
+      toast.success('Check finished')
     } finally {
       setAuditingGenId('')
     }
@@ -1136,12 +1136,12 @@ export function ThumbnailStudioView({
         <div className="flex items-center gap-3 flex-wrap min-w-0">
           <div className="flex items-center gap-2">
             {!embedded && (
-              <span className="h-7 w-7 rounded-[8px] bg-rose-500/15 border border-rose-500/30 text-rose-400 inline-flex items-center justify-center">
+              <span className="h-7 w-7 rounded-[8px] bg-[var(--surface-active)] border border-[var(--border)] text-[var(--ink-secondary)] inline-flex items-center justify-center">
                 <ImageIcon className="h-4 w-4" />
               </span>
             )}
             <div>
-              <h1 className="text-[15px] font-semibold text-[var(--ink)] leading-tight">{embedded ? 'Thumbnail' : 'Thumbnail Lab'}</h1>
+              <h1 className="text-[16px] font-semibold text-[var(--ink)] leading-tight">{embedded ? 'Thumbnail' : 'Thumbnail Lab'}</h1>
             </div>
           </div>
 
@@ -1149,9 +1149,9 @@ export function ThumbnailStudioView({
             <select
               value={selectedProjectId}
               onChange={(e) => setSelectedProjectId(e.target.value)}
-              className="h-8 max-w-[300px] rounded-[8px] border border-[var(--border)] bg-[var(--surface)] px-2.5 text-[12px] text-[var(--ink)] focus:outline-none focus:border-rose-400"
+              className="h-8 max-w-[300px] rounded-[8px] border border-[var(--border)] bg-[var(--surface)] px-2.5 text-[13px] text-[var(--ink)] focus:outline-none focus:border-rose-400"
             >
-              <option value="">Scratchpad (No Video Card)</option>
+              <option value="">No video, just trying things</option>
               {projects.map((p) => (
                 <option key={p.id} value={p.id}>
                   {p.ticker ? `[${p.ticker}] ` : ''}{p.title || p.id}
@@ -1162,17 +1162,17 @@ export function ThumbnailStudioView({
         </div>
 
         <div className="flex items-center gap-2 flex-wrap">
-          <div className="hidden md:flex items-center gap-1.5 text-[11px]">
+          <div className="hidden md:flex items-center gap-1.5 text-[12px]">
             <span className={cn('px-2 py-0.5 rounded-full border font-mono-ui', engines.gemini_image_ready ? 'border-emerald-500/35 bg-emerald-500/10 text-emerald-300' : 'border-[var(--border)] text-[var(--ink-muted)]')}>
-              {engines.gemini_image_label || 'Nano Banana 3'} {engines.gemini_image_ready ? '●' : '○'}
+              Gemini {engines.gemini_image_ready ? '●' : '○'}
             </span>
             <span className={cn('px-2 py-0.5 rounded-full border font-mono-ui', engines.openai_image_ready ? 'border-sky-500/35 bg-sky-500/10 text-sky-300' : 'border-[var(--border)] text-[var(--ink-muted)]')}>
-              {engines.openai_image_label || 'GPT Image 2.6'} {engines.openai_image_ready ? '●' : 'Handoff'}
+              ChatGPT {engines.openai_image_ready ? '●' : '○'}
             </span>
           </div>
           {tab === 'studio' && (
             <Button variant="ghost" size="xs" onClick={handleResetAll} title="Reset all 5 building blocks and canvas layout to a clean slate">
-              <RotateCcw className="h-3 w-3" /> Reset All
+              <RotateCcw className="h-3 w-3" /> Start over
             </Button>
           )}
           <SegmentedControl value={tab} onChange={setTab} options={STUDIO_TABS} />
@@ -1184,18 +1184,18 @@ export function ThumbnailStudioView({
         <div className="space-y-4">
           {/* STEP 0: TITLE-FIRST GATE & CREATIVE BRIEF */}
           {(!isTitleLocked || editingLockedTitle) ? (
-            <div className="rounded-[12px] border border-amber-500/40 bg-amber-500/[0.06] p-4 space-y-3">
+            <div className="rounded-[12px] border border-[var(--border)] bg-[var(--surface)] p-4 space-y-3">
               <div className="flex items-start justify-between gap-3 flex-wrap">
                 <div className="flex items-start gap-2.5">
-                  <span className="h-8 w-8 rounded-full bg-amber-500/15 text-amber-400 inline-flex items-center justify-center shrink-0 mt-0.5">
+                  <span className="h-8 w-8 rounded-full bg-[var(--surface-active)] text-[var(--ink-secondary)] inline-flex items-center justify-center shrink-0 mt-0.5">
                     <Lock className="h-4 w-4" />
                   </span>
                   <div>
-                    <h2 className="text-[13.5px] font-semibold text-[var(--ink)]">
-                      {editingLockedTitle ? 'Update Locked Title Brief' : 'Lock Your Video Title First'}
+                    <h2 className="text-[14px] font-semibold text-[var(--ink)]">
+                      {editingLockedTitle ? 'Change the title' : 'Start with the title'}
                     </h2>
-                    <p className="text-[12px] text-[var(--ink-secondary)] mt-0.5">
-                      The Title (plus its emotional angle, primary open loop, and do-not-spoil rules) acts as the Creative Brief for your thumbnail.
+                    <p className="text-[13px] text-[var(--ink-secondary)] mt-0.5">
+                      The thumbnail is built around the title and won't give away the ending.
                     </p>
                   </div>
                 </div>
@@ -1211,17 +1211,17 @@ export function ThumbnailStudioView({
                   value={tickerDraft}
                   onChange={(e) => setTickerDraft(e.target.value.toUpperCase())}
                   placeholder="TICKER"
-                  className="w-[96px] h-9 font-mono-ui uppercase text-[12px]"
+                  className="w-[96px] h-9 font-mono-ui uppercase text-[13px]"
                 />
                 <Input
                   value={titleDraft}
                   onChange={(e) => setTitleDraft(e.target.value)}
                   placeholder="Enter your locked YouTube title (e.g., I'm BUYING This AI Semiconductor Stock BEFORE 2027)…"
-                  className="flex-1 min-w-[260px] h-9 text-[12.5px]"
+                  className="flex-1 min-w-[260px] h-9 text-[13px]"
                 />
                 <Button variant="primary" size="sm" disabled={lockingTitle || !titleDraft.trim()} onClick={handleLockTitle}>
                   {lockingTitle ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Lock className="h-3.5 w-3.5" />}
-                  Lock Title &amp; Unlock Brief
+                  Use this title
                 </Button>
                 {editingLockedTitle && (
                   <Button variant="ghost" size="sm" onClick={() => setEditingLockedTitle(false)}>Cancel</Button>
@@ -1232,21 +1232,21 @@ export function ThumbnailStudioView({
             <div className="rounded-[12px] border border-emerald-500/30 bg-emerald-500/[0.04] px-4 py-3 space-y-2">
               <div className="flex items-center justify-between gap-3 flex-wrap">
                 <div className="flex items-center gap-2 min-w-0 flex-wrap">
-                  <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 border border-emerald-500/35 px-2 py-0.5 text-[10.5px] font-semibold text-emerald-300 shrink-0">
-                    <Lock className="h-3 w-3" /> TITLE BRIEF LOCKED
+                  <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 border border-emerald-500/35 px-2 py-0.5 text-[12px] font-semibold text-emerald-300 shrink-0">
+                    <Lock className="h-3 w-3" /> Title set
                   </span>
                   {(tickerDraft || videoCtx?.ticker) && (
-                    <span className="font-mono-ui text-[11px] font-bold px-1.5 py-0.5 rounded bg-[var(--surface)] border border-[var(--border)] text-[var(--ink)]">
+                    <span className="font-mono-ui text-[12px] font-bold px-1.5 py-0.5 rounded bg-[var(--surface)] border border-[var(--border)] text-[var(--ink)]">
                       {tickerDraft || videoCtx?.ticker}
                     </span>
                   )}
-                  <span className="text-[13.5px] font-semibold text-[var(--ink)] truncate">
+                  <span className="text-[14px] font-semibold text-[var(--ink)] truncate">
                     &ldquo;{titleBrief?.locked_title || titleDraft}&rdquo;
                   </span>
                 </div>
                 <div className="flex items-center gap-2 shrink-0">
                   <Button variant="ghost" size="xs" onClick={() => setEditingLockedTitle(true)}>
-                    Edit Title
+                    Change title
                   </Button>
                   <Button
                     variant="primary"
@@ -1255,11 +1255,11 @@ export function ThumbnailStudioView({
                     onClick={() => handleGenerateConcepts(false)}
                   >
                     {(racingConcepts || raceRunning) ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Sparkles className="h-3.5 w-3.5" />}
-                    {flatConcepts.length ? 'Re-Pitch 3 Concepts' : 'Pitch 3 Narrative Concepts'}
+                    {flatConcepts.length ? 'Three new ideas' : 'Suggest three ideas'}
                   </Button>
                 </div>
               </div>
-              <div className="flex items-center gap-2 flex-wrap text-[11px] text-[var(--ink-secondary)]">
+              <div className="flex items-center gap-2 flex-wrap text-[12px] text-[var(--ink-secondary)]">
                 {titleBrief?.emotional_driver && (
                   <span className="px-2 py-0.5 rounded bg-[var(--surface)] border border-[var(--border)]">
                     Stance: <strong className="text-[var(--ink)]">{titleBrief.emotional_driver}</strong>
@@ -1277,7 +1277,7 @@ export function ThumbnailStudioView({
                 )}
                 {comp.focal_point.hide_branding && (
                   <span className="px-2 py-0.5 rounded bg-rose-500/15 border border-rose-500/35 text-rose-300 font-medium">
-                    Mystery Mode · Hide Ticker/Logo ON
+                    Mystery: ticker and logo hidden
                   </span>
                 )}
               </div>
@@ -1306,20 +1306,20 @@ export function ThumbnailStudioView({
                   >
                     <div className="space-y-1.5">
                       <div className="flex items-center justify-between gap-2">
-                        <span className="text-[11px] font-semibold text-[var(--ink)]">{lbl} Concept</span>
+                        <span className="text-[12px] font-semibold text-[var(--ink)]">{lbl} Concept</span>
                         {c ? (
                           <div className="flex items-center gap-1 flex-wrap justify-end">
                             {c.outlier_format_label && (
-                              <span className="text-[9.5px] font-mono-ui px-1.5 py-0.5 rounded bg-sky-500/12 border border-sky-400/35 text-sky-300">
+                              <span className="text-[11px] font-mono-ui px-1.5 py-0.5 rounded bg-sky-500/12 border border-sky-400/35 text-sky-300">
                                 {c.outlier_format_label}
                               </span>
                             )}
-                            <span className="text-[10px] font-mono-ui px-1.5 py-0.5 rounded bg-[var(--bg)] border border-[var(--border)] text-amber-300">
+                            <span className="text-[12px] font-mono-ui px-1.5 py-0.5 rounded bg-[var(--bg)] border border-[var(--border)] text-amber-300">
                               {puzzleRoleLabel(c.puzzle_role, componentOptions)}
                             </span>
                           </div>
                         ) : (
-                          <span className="inline-flex items-center gap-1 text-[10.5px] text-[var(--ink-muted)]">
+                          <span className="inline-flex items-center gap-1 text-[12px] text-[var(--ink-muted)]">
                             {prov.status === 'error' ? 'Error' : <><Loader2 className="h-3 w-3 animate-spin" /> Designing…</>}
                           </span>
                         )}
@@ -1329,26 +1329,26 @@ export function ThumbnailStudioView({
                           <div className="text-[13px] font-bold tracking-tight text-[var(--ink)]">
                             &ldquo;{`${c.overlay_line1 || ''} ${c.overlay_line2 || ''}`.trim()}&rdquo;
                           </div>
-                          <div className="text-[11px] text-[var(--ink-secondary)] line-clamp-2">
+                          <div className="text-[12px] text-[var(--ink-secondary)] line-clamp-2">
                             {c.loop_check || c.why_click}
                           </div>
-                          <div className="text-[10px] text-[var(--ink-muted)] truncate">
+                          <div className="text-[12px] text-[var(--ink-muted)] truncate">
                             Focal: {c.proof_idea || c.focal_type}
                           </div>
                           {((c.title_overlap_words || []).length > 0 || c.has_question || (c.word_count > 0 && c.word_count <= 2)) && (
                             <div className="flex flex-wrap gap-1 pt-0.5">
                               {(c.title_overlap_words || []).length > 0 && (
-                                <span className="text-[9.5px] font-mono-ui px-1.5 py-0.5 rounded border border-amber-500/40 bg-amber-500/12 text-amber-300">
+                                <span className="text-[11px] font-mono-ui px-1.5 py-0.5 rounded border border-amber-500/40 bg-amber-500/12 text-amber-300">
                                   ⚠ Repeats: {c.title_overlap_words.slice(0, 2).join(', ')}
                                 </span>
                               )}
                               {c.has_question && (
-                                <span className="text-[9.5px] font-mono-ui px-1.5 py-0.5 rounded border border-amber-500/40 bg-amber-500/12 text-amber-300">
+                                <span className="text-[11px] font-mono-ui px-1.5 py-0.5 rounded border border-amber-500/40 bg-amber-500/12 text-amber-300">
                                   ⚠ Thumb ?
                                 </span>
                               )}
                               {c.word_count > 0 && c.word_count <= 2 && !c.has_question && (c.title_overlap_words || []).length === 0 && (
-                                <span className="text-[9.5px] font-mono-ui px-1.5 py-0.5 rounded border border-emerald-500/35 bg-emerald-500/10 text-emerald-300">
+                                <span className="text-[11px] font-mono-ui px-1.5 py-0.5 rounded border border-emerald-500/35 bg-emerald-500/10 text-emerald-300">
                                   ✓ {c.word_count}w Zero Overlap
                                 </span>
                               )}
@@ -1356,8 +1356,8 @@ export function ThumbnailStudioView({
                           )}
                         </>
                       ) : (
-                        <div className="text-[11px] text-[var(--ink-muted)]">
-                          {prov.error || 'Building complementary puzzle piece from your locked Title Brief…'}
+                        <div className="text-[12px] text-[var(--ink-muted)]">
+                          {prov.error || 'Thinking of an idea that fits the title…'}
                         </div>
                       )}
                     </div>
@@ -1400,8 +1400,8 @@ export function ThumbnailStudioView({
               {/* COMPONENT 1: BACKGROUND (LOCKED COMPONENT 2: DARK GRID | DARKER TOPIC BOKEH | STUDIO SPOTLIGHT) */}
               <div className="rounded-[10px] border border-[var(--border)] bg-[var(--surface)] p-3.5 space-y-2.5">
                 <div className="flex items-center justify-between gap-2 flex-wrap">
-                  <span className="text-[11.5px] font-semibold uppercase tracking-wide text-[var(--ink)] whitespace-nowrap">
-                    1 · Background <span className="text-[10px] font-mono-ui text-emerald-300 font-normal normal-case">· Locked</span>
+                  <span className="text-[13px] font-semibold  text-[var(--ink)] whitespace-nowrap">
+                    1 · Background <span className="text-[12px] font-mono-ui text-emerald-300 font-normal normal-case">· Set</span>
                   </span>
                   <div className="inline-flex rounded-[7px] border border-[var(--border)] bg-[var(--bg)] p-0.5 shrink-0">
                     {(componentOptions.background_modes || FALLBACK_COMPONENT_OPTIONS.background_modes).map((m) => (
@@ -1421,9 +1421,9 @@ export function ThumbnailStudioView({
                           },
                         }))}
                         className={cn(
-                          'px-2 py-0.5 rounded-[5px] text-[11px] font-medium whitespace-nowrap transition-colors',
+                          'px-2 py-0.5 rounded-[7px] text-[12px] font-medium whitespace-nowrap transition-colors',
                           (comp.background.mode === 'dark_studio' ? 'dark_grid' : comp.background.mode) === m.id
-                            ? 'bg-rose-500/20 text-rose-300'
+                            ? 'bg-[var(--surface-active)] text-[var(--ink)]'
                             : 'text-[var(--ink-muted)] hover:text-[var(--ink)]'
                         )}
                       >
@@ -1434,7 +1434,7 @@ export function ThumbnailStudioView({
                 </div>
                 {(comp.background.mode === 'dark_grid' || comp.background.mode === 'dark_studio') && (
                   <div className="flex items-center gap-1 flex-wrap">
-                    <span className="text-[10px] uppercase tracking-wide text-[var(--ink-muted)] mr-0.5">Grid</span>
+                    <span className="text-[12px]  text-[var(--ink-muted)] mr-0.5">Grid</span>
                     {[
                       { id: 'grid_obsidian', label: 'Obsidian' },
                       { id: 'grid_royal_navy', label: 'Royal Navy' },
@@ -1452,9 +1452,9 @@ export function ThumbnailStudioView({
                           },
                         }))}
                         className={cn(
-                          'px-2 py-0.5 rounded-[6px] border text-[10.5px] whitespace-nowrap transition-all',
+                          'px-2 py-0.5 rounded-[7px] border text-[12px] whitespace-nowrap transition-all',
                           (comp.background.grid_id || 'grid_obsidian') === gp.id
-                            ? 'border-rose-400 bg-rose-500/15 text-rose-300'
+                            ? 'border-[var(--ink-secondary)] bg-[var(--surface-active)] text-[var(--ink)]'
                             : 'border-[var(--border)] bg-[var(--bg)] text-[var(--ink-muted)] hover:text-[var(--ink)]'
                         )}
                       >
@@ -1465,7 +1465,7 @@ export function ThumbnailStudioView({
                 )}
                 {comp.background.mode === 'topic_scene' && (
                   <div className="flex items-center gap-1 flex-wrap">
-                    <span className="text-[10px] uppercase tracking-wide text-[var(--ink-muted)] mr-0.5">Scene</span>
+                    <span className="text-[12px]  text-[var(--ink-muted)] mr-0.5">Scene</span>
                     {(componentOptions.topic_scene_presets || FALLBACK_COMPONENT_OPTIONS.topic_scene_presets).map((sp) => (
                       <button
                         key={sp.id}
@@ -1479,9 +1479,9 @@ export function ThumbnailStudioView({
                           },
                         }))}
                         className={cn(
-                          'px-2 py-0.5 rounded-[6px] border text-[10.5px] whitespace-nowrap transition-all',
+                          'px-2 py-0.5 rounded-[7px] border text-[12px] whitespace-nowrap transition-all',
                           (comp.background.backdrop_id ? comp.background.backdrop_id === sp.id : (sp.prompt && comp.background.description === sp.prompt))
-                            ? 'border-rose-400 bg-rose-500/15 text-rose-300'
+                            ? 'border-[var(--ink-secondary)] bg-[var(--surface-active)] text-[var(--ink)]'
                             : 'border-[var(--border)] bg-[var(--bg)] text-[var(--ink-muted)] hover:text-[var(--ink)]'
                         )}
                       >
@@ -1494,10 +1494,10 @@ export function ThumbnailStudioView({
                   value={comp.background.description}
                   onChange={(e) => setComp((prev) => ({ ...prev, background: { ...prev.background, description: e.target.value } }))}
                   placeholder={comp.background.mode === 'topic_scene' ? 'e.g. Deeply darkened AI data center corridor (heavy bokeh)' : comp.background.mode === 'studio_mood' ? 'Subtle harmonized directional studio spotlight' : 'Deep near-black navy with faint 6% editorial gridlines'}
-                  className="h-8 text-[12px]"
+                  className="h-8 text-[13px]"
                 />
                 <div className="flex items-center gap-1.5 flex-wrap">
-                  <span className="text-[10.5px] text-[var(--ink-muted)] mr-1">Palette:</span>
+                  <span className="text-[12px] text-[var(--ink-muted)] mr-1">Palette:</span>
                   {palettes.map((p) => (
                     <button
                       key={p.id}
@@ -1505,7 +1505,7 @@ export function ThumbnailStudioView({
                       title={`${p.name} — ${p.mood}`}
                       onClick={() => setComp((prev) => ({ ...prev, background: { ...prev.background, palette_id: p.id } }))}
                       className={cn(
-                        'inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full border text-[10.5px] transition-all',
+                        'inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full border text-[12px] transition-all',
                         comp.background.palette_id === p.id
                           ? 'border-[var(--ink)] bg-[var(--bg)] text-[var(--ink)] font-medium'
                           : 'border-[var(--border)] text-[var(--ink-muted)] hover:text-[var(--ink)]'
@@ -1521,12 +1521,12 @@ export function ThumbnailStudioView({
               {/* COMPONENT 2: HEADSHOT + POP GLOW (LOCKED HS-C BACK-GLOW HALO) */}
               <div className="rounded-[10px] border border-[var(--border)] bg-[var(--surface)] p-3.5 space-y-2.5">
                 <div className="flex items-center justify-between gap-2 flex-wrap">
-                  <span className="text-[11.5px] font-semibold uppercase tracking-wide text-[var(--ink)] whitespace-nowrap">
-                    2 · Headshot + Pop <span className="text-[10px] font-mono-ui text-emerald-300 font-normal normal-case">· Locked</span>
+                  <span className="text-[13px] font-semibold  text-[var(--ink)] whitespace-nowrap">
+                    2 · Your photo <span className="text-[12px] font-mono-ui text-emerald-300 font-normal normal-case">· Set</span>
                   </span>
                   <div className="flex items-center gap-1.5 shrink-0">
                     <Button variant="ghost" size="xs" onClick={cycleNextHeadshot} disabled={!headshots.length}>
-                      <RefreshCw className="h-3 w-3" /> Cycle Face
+                      <RefreshCw className="h-3 w-3" /> Next photo
                     </Button>
                     <Button variant="ghost" size="xs" onClick={() => setTab('library')}>
                       + Add
@@ -1551,8 +1551,8 @@ export function ThumbnailStudioView({
                         }))}
                         title={`${hs.label} (${hs.emotion || 'serious'})`}
                         className={cn(
-                          'relative h-14 w-14 rounded-[8px] border overflow-hidden shrink-0 bg-[#0b1020] transition-all',
-                          active ? 'border-rose-400 ring-2 ring-rose-400/35' : 'border-[var(--border)] opacity-75 hover:opacity-100'
+                          'relative h-14 w-14 rounded-[7px] border overflow-hidden shrink-0 bg-[#0b1020] transition-all',
+                          active ? 'border-[var(--ink-secondary)] ring-2 ring-[var(--ink-secondary)]' : 'border-[var(--border)] opacity-75 hover:opacity-100'
                         )}
                       >
                         <img src={fileUrl(hs.image_path)} alt={hs.label} className="w-full h-full object-contain" />
@@ -1566,9 +1566,9 @@ export function ThumbnailStudioView({
                       setLayoutRects(defaultRectsForFacePos('none'))
                     }}
                     className={cn(
-                      'h-14 px-2.5 rounded-[8px] border text-[10.5px] font-medium shrink-0 transition-all',
+                      'h-14 px-2.5 rounded-[7px] border text-[12px] font-medium shrink-0 transition-all',
                       comp.headshot.position === 'none'
-                        ? 'border-rose-400 bg-rose-500/15 text-rose-300'
+                        ? 'border-[var(--ink-secondary)] bg-[var(--surface-active)] text-[var(--ink)]'
                         : 'border-[var(--border)] bg-[var(--bg)] text-[var(--ink-muted)] hover:text-[var(--ink)]'
                     )}
                   >
@@ -1577,11 +1577,11 @@ export function ThumbnailStudioView({
                 </div>
                 <div className="grid grid-cols-2 gap-2">
                   <div>
-                    <label className="block text-[10.5px] text-[var(--ink-muted)] mb-1">Pop / Rim Glow</label>
+                    <label className="block text-[12px] text-[var(--ink-muted)] mb-1">Glow behind you</label>
                     <select
                       value={comp.headshot.pop_glow}
                       onChange={(e) => setComp((prev) => ({ ...prev, headshot: { ...prev.headshot, pop_glow: e.target.value } }))}
-                      className="w-full h-8 rounded-[7px] border border-[var(--border)] bg-[var(--bg)] px-2 text-[11.5px] text-[var(--ink)]"
+                      className="w-full h-8 rounded-[7px] border border-[var(--border)] bg-[var(--bg)] px-2 text-[13px] text-[var(--ink)]"
                     >
                       {(componentOptions.pop_glows || FALLBACK_COMPONENT_OPTIONS.pop_glows).map((g) => (
                         <option key={g.id} value={g.id}>{g.label}</option>
@@ -1589,7 +1589,7 @@ export function ThumbnailStudioView({
                     </select>
                   </div>
                   <div>
-                    <label className="block text-[10.5px] text-[var(--ink-muted)] mb-1">Placement</label>
+                    <label className="block text-[12px] text-[var(--ink-muted)] mb-1">Placement</label>
                     <div className="grid grid-cols-3 gap-1">
                       {['right', 'center', 'left'].map((pos) => (
                         <button
@@ -1600,9 +1600,9 @@ export function ThumbnailStudioView({
                             setLayoutRects(defaultRectsForFacePos(pos, comp.text.placement || 'bottom_left'))
                           }}
                           className={cn(
-                            'h-8 rounded-[7px] border text-[11px] capitalize font-medium',
+                            'h-8 rounded-[7px] border text-[12px] capitalize font-medium',
                             comp.headshot.position === pos
-                              ? 'border-rose-400 bg-rose-500/15 text-rose-300'
+                              ? 'border-[var(--ink-secondary)] bg-[var(--surface-active)] text-[var(--ink)]'
                               : 'border-[var(--border)] bg-[var(--bg)] text-[var(--ink-muted)]'
                           )}
                         >
@@ -1614,11 +1614,11 @@ export function ThumbnailStudioView({
                 </div>
                 {/* Optional 2nd Face / CEO Reaction Cutout (2027 Multi-Face Lift) */}
                 <div className="pt-2 border-t border-[var(--border)]/60 flex items-center gap-2 flex-wrap">
-                  <span className="text-[10.5px] text-[var(--ink-muted)] shrink-0">2nd Face / CEO:</span>
+                  <span className="text-[12px] text-[var(--ink-muted)] shrink-0">Second person:</span>
                   <select
                     value={comp.headshot.second_face_id || ''}
                     onChange={(e) => setComp((prev) => ({ ...prev, headshot: { ...prev.headshot, second_face_id: e.target.value } }))}
-                    className="flex-1 min-w-[140px] h-7 rounded-[6px] border border-[var(--border)] bg-[var(--bg)] px-2 text-[11px] text-[var(--ink)]"
+                    className="flex-1 min-w-[140px] h-7 rounded-[6px] border border-[var(--border)] bg-[var(--bg)] px-2 text-[12px] text-[var(--ink)]"
                   >
                     <option value="">None (Single Face)</option>
                     {headshots.map((hs) => (
@@ -1632,9 +1632,9 @@ export function ThumbnailStudioView({
                       type="button"
                       onClick={() => setComp((prev) => ({ ...prev, accessories: { ...prev.accessories, vs_badge: !prev.accessories.vs_badge } }))}
                       className={cn(
-                        'px-2 h-7 rounded-[6px] border text-[10.5px] font-semibold cursor-pointer',
+                        'px-2 h-7 rounded-[7px] border text-[12px] font-semibold cursor-pointer',
                         comp.accessories.vs_badge
-                          ? 'border-amber-400 bg-amber-500/20 text-amber-300'
+                          ? 'border-[var(--ink-secondary)] bg-[var(--surface-active)] text-[var(--ink)]'
                           : 'border-[var(--border)] bg-[var(--bg)] text-[var(--ink-muted)] hover:text-[var(--ink)]'
                       )}
                     >
@@ -1647,11 +1647,11 @@ export function ThumbnailStudioView({
               {/* COMPONENT 3: TEXT / HOOK (OPTION D LOCKED + 3 CYCLABLE VARIATIONS) */}
               <div className="rounded-[10px] border border-[var(--border)] bg-[var(--surface)] p-3.5 space-y-2.5">
                 <div className="flex items-center justify-between gap-2 flex-wrap">
-                  <span className="text-[11.5px] font-semibold uppercase tracking-wide text-[var(--ink)] whitespace-nowrap">
-                    3 · Text Hook <span className="text-[10px] font-mono-ui text-emerald-300 font-normal normal-case">· Option D Locked</span>
+                  <span className="text-[13px] font-semibold  text-[var(--ink)] whitespace-nowrap">
+                    3 · Text <span className="text-[12px] font-mono-ui text-emerald-300 font-normal normal-case">· Set</span>
                   </span>
                   <span className={cn(
-                    'text-[10.5px] font-mono-ui px-1.5 py-0.5 rounded border',
+                    'text-[12px] font-mono-ui px-1.5 py-0.5 rounded border',
                     headlineWords.length === 0 ? 'border-[var(--border)] text-[var(--ink-muted)]'
                       : headlineWords.length <= 3 ? 'border-emerald-500/35 bg-emerald-500/10 text-emerald-300'
                       : headlineWords.length === 4 ? 'border-amber-500/35 bg-amber-500/10 text-amber-300'
@@ -1665,25 +1665,25 @@ export function ThumbnailStudioView({
                     value={comp.text.line1}
                     onChange={(e) => setComp((prev) => ({ ...prev, text: { ...prev.text, line1: e.target.value.toUpperCase() } }))}
                     placeholder="Line 1 (e.g. DILUTION)"
-                    className="h-8 font-bold uppercase tracking-wide text-[12px]"
+                    className="h-8 font-bold  text-[13px]"
                   />
                   <Input
                     value={comp.text.line2}
                     onChange={(e) => setComp((prev) => ({ ...prev, text: { ...prev.text, line2: e.target.value.toUpperCase() } }))}
                     placeholder="Line 2 (e.g. NOT GOOD)"
-                    className="h-8 font-bold uppercase tracking-wide text-[12px]"
+                    className="h-8 font-bold  text-[13px]"
                   />
                 </div>
                 <div className="space-y-1.5">
                   <div className="flex items-center gap-1 flex-wrap">
-                    <span className="text-[10px] uppercase tracking-wide text-[var(--ink-muted)] w-[46px] shrink-0">Color</span>
+                    <span className="text-[12px]  text-[var(--ink-muted)] w-[46px] shrink-0">Color</span>
                     {(componentOptions.highlight_colors || FALLBACK_COMPONENT_OPTIONS.highlight_colors).map((hc) => (
                       <button
                         key={hc.id}
                         type="button"
                         onClick={() => setComp((prev) => ({ ...prev, text: { ...prev.text, highlight_color: hc.id } }))}
                         className={cn(
-                          'px-2 py-0.5 rounded-[6px] border text-[10.5px] font-medium whitespace-nowrap transition-all',
+                          'px-2 py-0.5 rounded-[7px] border text-[12px] font-medium whitespace-nowrap transition-all',
                           (comp.text.highlight_color || 'red') === hc.id
                             ? (hc.id === 'green' ? 'border-emerald-400 bg-emerald-500 text-black font-semibold'
                               : hc.id === 'yellow' ? 'border-amber-400 bg-amber-400 text-black font-semibold'
@@ -1697,16 +1697,16 @@ export function ThumbnailStudioView({
                     ))}
                   </div>
                   <div className="flex items-center gap-1 flex-wrap">
-                    <span className="text-[10px] uppercase tracking-wide text-[var(--ink-muted)] w-[46px] shrink-0">Box</span>
+                    <span className="text-[12px]  text-[var(--ink-muted)] w-[46px] shrink-0">Box</span>
                     {(componentOptions.box_shapes || FALLBACK_COMPONENT_OPTIONS.box_shapes).map((bs) => (
                       <button
                         key={bs.id}
                         type="button"
                         onClick={() => setComp((prev) => ({ ...prev, text: { ...prev.text, box_shape: bs.id } }))}
                         className={cn(
-                          'px-2 py-0.5 rounded-[6px] border text-[10.5px] font-medium whitespace-nowrap transition-all',
+                          'px-2 py-0.5 rounded-[7px] border text-[12px] font-medium whitespace-nowrap transition-all',
                           (comp.text.box_shape || 'sharp_rect') === bs.id
-                            ? 'border-rose-400 bg-rose-500/15 text-rose-300'
+                            ? 'border-[var(--ink-secondary)] bg-[var(--surface-active)] text-[var(--ink)]'
                             : 'border-[var(--border)] bg-[var(--bg)] text-[var(--ink-muted)] hover:text-[var(--ink)]'
                         )}
                       >
@@ -1715,16 +1715,16 @@ export function ThumbnailStudioView({
                     ))}
                   </div>
                   <div className="flex items-center gap-1 flex-wrap">
-                    <span className="text-[10px] uppercase tracking-wide text-[var(--ink-muted)] w-[46px] shrink-0">Finish</span>
+                    <span className="text-[12px]  text-[var(--ink-muted)] w-[46px] shrink-0">Finish</span>
                     {(componentOptions.text_finishes || FALLBACK_COMPONENT_OPTIONS.text_finishes).map((tf) => (
                       <button
                         key={tf.id}
                         type="button"
                         onClick={() => setComp((prev) => ({ ...prev, text: { ...prev.text, text_finish: tf.id } }))}
                         className={cn(
-                          'px-2 py-0.5 rounded-[6px] border text-[10.5px] font-medium whitespace-nowrap transition-all',
+                          'px-2 py-0.5 rounded-[7px] border text-[12px] font-medium whitespace-nowrap transition-all',
                           (comp.text.text_finish || 'clean_matte') === tf.id
-                            ? 'border-amber-400 bg-amber-500/15 text-amber-300'
+                            ? 'border-[var(--ink-secondary)] bg-[var(--surface-active)] text-[var(--ink)]'
                             : 'border-[var(--border)] bg-[var(--bg)] text-[var(--ink-muted)] hover:text-[var(--ink)]'
                         )}
                       >
@@ -1733,7 +1733,7 @@ export function ThumbnailStudioView({
                     ))}
                   </div>
                   <div className="flex items-center gap-1 flex-wrap">
-                    <span className="text-[10px] uppercase tracking-wide text-[var(--ink-muted)] w-[46px] shrink-0">Position</span>
+                    <span className="text-[12px]  text-[var(--ink-muted)] w-[46px] shrink-0">Position</span>
                     {[
                       { id: 'bottom_left', label: 'Bottom (Classic)' },
                       { id: 'top_left', label: 'Top (TV-Safe)' },
@@ -1742,11 +1742,11 @@ export function ThumbnailStudioView({
                         key={tp.id}
                         type="button"
                         onClick={() => setTextPlacementMode(tp.id)}
-                        title={tp.id === 'top_left' ? '2027 TV Browse layout: places headline at top above TV scroll fold and proof below' : 'Classic bottom-left Option D headline with proof upper-left'}
+                        title={tp.id === 'top_left' ? '2027 TV Browse layout: places headline at top above TV scroll fold and proof below' : 'Headline bottom left, with proof upper-left'}
                         className={cn(
-                          'px-2 py-0.5 rounded-[6px] border text-[10.5px] font-medium whitespace-nowrap transition-all',
+                          'px-2 py-0.5 rounded-[7px] border text-[12px] font-medium whitespace-nowrap transition-all',
                           (comp.text.placement || 'bottom_left') === tp.id
-                            ? 'border-emerald-400 bg-emerald-500/15 text-emerald-300'
+                            ? 'border-[var(--ink-secondary)] bg-[var(--surface-active)] text-[var(--ink)]'
                             : 'border-[var(--border)] bg-[var(--bg)] text-[var(--ink-muted)] hover:text-[var(--ink)]'
                         )}
                       >
@@ -1762,14 +1762,14 @@ export function ThumbnailStudioView({
                       livePackagingAudit.repeatedWords.length > 0 ? (
                         <span
                           title="2027 Study: Thumbnails with ZERO repeated title words earn +25% median views"
-                          className="text-[10px] font-mono-ui px-1.5 py-0.5 rounded border border-amber-500/45 bg-amber-500/12 text-amber-300"
+                          className="text-[12px] font-mono-ui px-1.5 py-0.5 rounded border border-amber-500/45 bg-amber-500/12 text-amber-300"
                         >
                           ⚠ Repeats Title: {livePackagingAudit.repeatedWords.slice(0, 3).join(', ')}
                         </span>
                       ) : (
                         <span
                           title="Title and thumbnail split the job cleanly (+25% median views in 2027 study)"
-                          className="text-[10px] font-mono-ui px-1.5 py-0.5 rounded border border-emerald-500/35 bg-emerald-500/10 text-emerald-300"
+                          className="text-[12px] font-mono-ui px-1.5 py-0.5 rounded border border-emerald-500/35 bg-emerald-500/10 text-emerald-300"
                         >
                           ✓ Zero Title Overlap (+25%)
                         </span>
@@ -1778,7 +1778,7 @@ export function ThumbnailStudioView({
                     {livePackagingAudit.wordCount <= 2 && !livePackagingAudit.hasQuestion && (
                       <span
                         title="2027 Study: 1–2 word declarative text beats multi-word phrases by +42%"
-                        className="text-[10px] font-mono-ui px-1.5 py-0.5 rounded border border-emerald-500/35 bg-emerald-500/10 text-emerald-300"
+                        className="text-[12px] font-mono-ui px-1.5 py-0.5 rounded border border-emerald-500/35 bg-emerald-500/10 text-emerald-300"
                       >
                         ✓ {livePackagingAudit.wordCount}-Word Punch (+42%)
                       </span>
@@ -1786,7 +1786,7 @@ export function ThumbnailStudioView({
                     {livePackagingAudit.hasQuestion && (
                       <span
                         title="2027 Study: Questions on thumbnails underperform declarative verdicts (advisory only)"
-                        className="text-[10px] font-mono-ui px-1.5 py-0.5 rounded border border-amber-500/45 bg-amber-500/12 text-amber-300"
+                        className="text-[12px] font-mono-ui px-1.5 py-0.5 rounded border border-amber-500/45 bg-amber-500/12 text-amber-300"
                       >
                         ⚠ Thumb Question (?) — declarative verdict usually wins
                       </span>
@@ -1795,14 +1795,14 @@ export function ThumbnailStudioView({
                 )}
                 {(comp.text.highlight_color || 'red') !== 'none' && headlineWords.length > 0 && (
                   <div className="flex items-center gap-1.5 flex-wrap pt-0.5">
-                    <span className="text-[10.5px] text-[var(--ink-muted)]">Highlight word:</span>
+                    <span className="text-[12px] text-[var(--ink-muted)]">Highlight word:</span>
                     {headlineWords.map((w, idx) => (
                       <button
                         key={`${w}_${idx}`}
                         type="button"
                         onClick={() => setComp((prev) => ({ ...prev, text: { ...prev.text, highlight_word: w } }))}
                         className={cn(
-                          'px-2 py-0.5 rounded text-[11px] font-bold uppercase border transition-all',
+                          'px-2 py-0.5 rounded text-[12px] font-bold uppercase border transition-all',
                           comp.text.highlight_word === w
                             ? (comp.text.highlight_color === 'green' ? 'bg-emerald-500 border-emerald-400 text-black' : comp.text.highlight_color === 'yellow' ? 'bg-amber-400 border-amber-300 text-black' : 'bg-red-600 border-red-500 text-white')
                             : 'border-[var(--border)] bg-[var(--bg)] text-[var(--ink-secondary)]'
@@ -1818,10 +1818,10 @@ export function ThumbnailStudioView({
               {/* COMPONENT 4: MAIN FOCAL POINT (LOCKED 4 ARCHETYPES FP-A..D) */}
               <div className="rounded-[10px] border border-[var(--border)] bg-[var(--surface)] p-3.5 space-y-2.5">
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-[11.5px] font-semibold uppercase tracking-wide text-[var(--ink)]">
-                    4 · Main Focal Point <span className="text-[10px] font-mono-ui text-emerald-300 font-normal normal-case">· Locked</span>
+                  <span className="text-[13px] font-semibold  text-[var(--ink)]">
+                    4 · Main object <span className="text-[12px] font-mono-ui text-emerald-300 font-normal normal-case">· Set</span>
                   </span>
-                  <label className="inline-flex items-center gap-1.5 text-[11px] text-[var(--ink-secondary)] cursor-pointer">
+                  <label className="inline-flex items-center gap-1.5 text-[12px] text-[var(--ink-secondary)] cursor-pointer">
                     <input
                       type="checkbox"
                       checked={Boolean(comp.focal_point.hide_branding)}
@@ -1852,9 +1852,9 @@ export function ThumbnailStudioView({
                         }
                       })}
                       className={cn(
-                        'px-2 py-1 rounded-[6px] border text-[10.5px] font-medium truncate transition-all',
+                        'px-2 py-1 rounded-[7px] border text-[12px] font-medium truncate transition-all',
                         normalizeFocalType(comp.focal_point.type) === ft.id
-                          ? 'border-rose-400 bg-rose-500/15 text-rose-300'
+                          ? 'border-[var(--ink-secondary)] bg-[var(--surface-active)] text-[var(--ink)]'
                           : 'border-[var(--border)] bg-[var(--bg)] text-[var(--ink-muted)] hover:text-[var(--ink)]'
                       )}
                     >
@@ -1865,16 +1865,16 @@ export function ThumbnailStudioView({
                 {normalizeFocalType(comp.focal_point.type) === 'blurred_ticker' && (
                   <div className="rounded-[8px] border border-[var(--border)] bg-[var(--bg)] p-2.5 space-y-2">
                     <div className="flex items-center gap-1.5 flex-wrap">
-                      <span className="text-[10px] uppercase tracking-wide text-[var(--ink-muted)] shrink-0">Stamp</span>
+                      <span className="text-[12px]  text-[var(--ink-muted)] shrink-0">Stamp</span>
                       {['REDACTED', 'MY #1 BUY', 'HIDDEN PICK', '?'].map((preset) => (
                         <button
                           key={preset}
                           type="button"
                           onClick={() => setComp((prev) => ({ ...prev, focal_point: { ...prev.focal_point, blur_label: preset } }))}
                           className={cn(
-                            'px-2 py-0.5 rounded-[5px] border text-[10.5px] font-semibold',
+                            'px-2 py-0.5 rounded-[7px] border text-[12px] font-semibold',
                             (comp.focal_point.blur_label || 'REDACTED') === preset
-                              ? 'border-rose-400 bg-rose-500/15 text-rose-300'
+                              ? 'border-[var(--ink-secondary)] bg-[var(--surface-active)] text-[var(--ink)]'
                               : 'border-[var(--border)] text-[var(--ink-muted)] hover:text-[var(--ink)]'
                           )}
                         >
@@ -1885,20 +1885,20 @@ export function ThumbnailStudioView({
                         value={comp.focal_point.blur_label ?? 'REDACTED'}
                         onChange={(e) => setComp((prev) => ({ ...prev, focal_point: { ...prev.focal_point, blur_label: e.target.value.toUpperCase() } }))}
                         placeholder="REDACTED"
-                        className="h-6 w-[110px] text-[10.5px] font-bold uppercase"
+                        className="h-6 w-[110px] text-[12px] font-bold uppercase"
                       />
                     </div>
                     <div className="flex items-center gap-1 flex-wrap">
-                      <span className="text-[10px] uppercase tracking-wide text-[var(--ink-muted)] shrink-0">Accent</span>
+                      <span className="text-[12px]  text-[var(--ink-muted)] shrink-0">Accent</span>
                       {['red', 'green', 'yellow', 'white'].map((col) => (
                         <button
                           key={col}
                           type="button"
                           onClick={() => setComp((prev) => ({ ...prev, focal_point: { ...prev.focal_point, blur_color: col } }))}
                           className={cn(
-                            'px-2 py-0.5 rounded-[5px] border text-[10.5px] capitalize',
+                            'px-2 py-0.5 rounded-[7px] border text-[12px] capitalize',
                             (comp.focal_point.blur_color || 'red') === col
-                              ? 'border-emerald-400 bg-emerald-500/15 text-emerald-300 font-semibold'
+                              ? 'border-[var(--ink-secondary)] bg-[var(--surface-active)] text-[var(--ink)] font-semibold'
                               : 'border-[var(--border)] text-[var(--ink-muted)] hover:text-[var(--ink)]'
                           )}
                         >
@@ -1911,7 +1911,7 @@ export function ThumbnailStudioView({
                 {(normalizeFocalType(comp.focal_point.type) === 'chart_cliff' || normalizeFocalType(comp.focal_point.type) === 'chart_dip') && (
                   <div className="rounded-[8px] border border-[var(--border)] bg-[var(--bg)] p-2.5 space-y-2">
                     <div className="flex items-center gap-1 flex-wrap">
-                      <span className="text-[10px] uppercase tracking-wide text-[var(--ink-muted)] w-[44px] shrink-0">Style</span>
+                      <span className="text-[12px]  text-[var(--ink-muted)] w-[44px] shrink-0">Style</span>
                       {[
                         { id: 'line', label: 'Line Chart' },
                         { id: 'candlestick', label: 'Candlestick' },
@@ -1921,9 +1921,9 @@ export function ThumbnailStudioView({
                           type="button"
                           onClick={() => setComp((prev) => ({ ...prev, focal_point: { ...prev.focal_point, chart_style: cs.id } }))}
                           className={cn(
-                            'px-2 py-0.5 rounded-[5px] border text-[10.5px] font-medium transition-all',
+                            'px-2 py-0.5 rounded-[7px] border text-[12px] font-medium transition-all',
                             (comp.focal_point.chart_style || 'line') === cs.id
-                              ? 'border-emerald-400 bg-emerald-500/15 text-emerald-300'
+                              ? 'border-[var(--ink-secondary)] bg-[var(--surface-active)] text-[var(--ink)]'
                               : 'border-[var(--border)] text-[var(--ink-muted)] hover:text-[var(--ink)]'
                           )}
                         >
@@ -1932,7 +1932,7 @@ export function ThumbnailStudioView({
                       ))}
                     </div>
                     <div className="flex items-center gap-1 flex-wrap">
-                      <span className="text-[10px] uppercase tracking-wide text-[var(--ink-muted)] w-[44px] shrink-0">Trend</span>
+                      <span className="text-[12px]  text-[var(--ink-muted)] w-[44px] shrink-0">Trend</span>
                       {[
                         { id: 'down', label: 'Downtrend' },
                         { id: 'steep_down', label: 'Steep Crash' },
@@ -1945,9 +1945,9 @@ export function ThumbnailStudioView({
                           type="button"
                           onClick={() => setComp((prev) => ({ ...prev, focal_point: { ...prev.focal_point, chart_trend: ct.id } }))}
                           className={cn(
-                            'px-2 py-0.5 rounded-[5px] border text-[10.5px] font-medium transition-all',
+                            'px-2 py-0.5 rounded-[7px] border text-[12px] font-medium transition-all',
                             (comp.focal_point.chart_trend || (normalizeFocalType(comp.focal_point.type) === 'chart_dip' ? 'v' : 'down')) === ct.id
-                              ? 'border-rose-400 bg-rose-500/15 text-rose-300'
+                              ? 'border-[var(--ink-secondary)] bg-[var(--surface-active)] text-[var(--ink)]'
                               : 'border-[var(--border)] text-[var(--ink-muted)] hover:text-[var(--ink)]'
                           )}
                         >
@@ -1956,7 +1956,7 @@ export function ThumbnailStudioView({
                       ))}
                     </div>
                     <div className="flex items-center gap-1 flex-wrap">
-                      <span className="text-[10px] uppercase tracking-wide text-[var(--ink-muted)] w-[44px] shrink-0">Zone</span>
+                      <span className="text-[12px]  text-[var(--ink-muted)] w-[44px] shrink-0">Zone</span>
                       {[
                         { id: 'none', label: 'None' },
                         { id: 'target_ring', label: 'Target Ring (5A)' },
@@ -1974,9 +1974,9 @@ export function ThumbnailStudioView({
                             },
                           }))}
                           className={cn(
-                            'px-2 py-0.5 rounded-[5px] border text-[10.5px] font-medium transition-all',
+                            'px-2 py-0.5 rounded-[7px] border text-[12px] font-medium transition-all',
                             (comp.focal_point.chart_zone || 'none') === cz.id
-                              ? 'border-amber-400 bg-amber-500/15 text-amber-300'
+                              ? 'border-[var(--ink-secondary)] bg-[var(--surface-active)] text-[var(--ink)]'
                               : 'border-[var(--border)] text-[var(--ink-muted)] hover:text-[var(--ink)]'
                           )}
                         >
@@ -1988,7 +1988,7 @@ export function ThumbnailStudioView({
                           value={comp.focal_point.chart_zone_label || ''}
                           onChange={(e) => setComp((prev) => ({ ...prev, focal_point: { ...prev.focal_point, chart_zone_label: e.target.value.toUpperCase() } }))}
                           placeholder="BUY ZONE"
-                          className="h-6 w-[96px] text-[10.5px] font-bold uppercase px-1.5"
+                          className="h-6 w-[96px] text-[12px] font-bold uppercase px-1.5"
                         />
                       )}
                     </div>
@@ -1999,14 +1999,14 @@ export function ThumbnailStudioView({
                     value={comp.focal_point.description}
                     onChange={(e) => setComp((prev) => ({ ...prev, focal_point: { ...prev.focal_point, description: e.target.value } }))}
                     placeholder="Describe a custom prop (e.g. NVIDIA 10-Q with yellow $518B highlight)…"
-                    className="h-8 text-[12px] flex-1"
+                    className="h-8 text-[13px] flex-1"
                   />
                   <Button
                     variant="secondary"
                     size="xs"
                     disabled={generatingProp || !comp.focal_point.description.trim()}
                     onClick={handleGenerateFocalProp}
-                    title="Generate an isolated transparent PNG prop via Nano Banana 3 + SAM 2.1 and place it on the Live Canvas"
+                    title="AI makes the object on its own and puts it on your design"
                     className="shrink-0 h-8"
                   >
                     {generatingProp ? <Loader2 className="h-3 w-3 animate-spin" /> : <Sparkles className="h-3 w-3 text-amber-300" />}
@@ -2016,7 +2016,7 @@ export function ThumbnailStudioView({
                 {/* Reusable Studio Props Shelf (Built-In Cutouts + Saved AI Props) */}
                 {((studioPacks?.props?.length || 0) > 0 || foregrounds.some((f) => f.emotion === 'ai_prop')) && (
                   <div className="space-y-1">
-                    <div className="text-[10px] uppercase tracking-wide text-[var(--ink-muted)]">Reusable Transparent Props (Click to Place)</div>
+                    <div className="text-[12px]  text-[var(--ink-muted)]">Reusable Transparent Props (Click to Place)</div>
                     <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
                       {[
                         ...(studioPacks?.props || []),
@@ -2041,11 +2041,11 @@ export function ThumbnailStudioView({
                             }}
                             className={cn(
                               'flex flex-col items-center gap-0.5 p-1 rounded-[7px] border shrink-0 w-[68px] bg-[#0a0f1c] transition-all',
-                              active ? 'border-emerald-400 ring-1 ring-emerald-400/40' : 'border-[var(--border)] hover:border-[var(--ink-muted)]'
+                              active ? 'border-[var(--ink-secondary)] ring-1 ring-[var(--ink-secondary)]' : 'border-[var(--border)] hover:border-[var(--ink-muted)]'
                             )}
                           >
                             <img src={fileUrl(pr.image_path)} alt={pr.label} className="h-9 w-12 object-contain" />
-                            <span className="text-[9px] text-[var(--ink-secondary)] truncate w-full text-center">{pr.label}</span>
+                            <span className="text-[11px] text-[var(--ink-secondary)] truncate w-full text-center">{pr.label}</span>
                           </button>
                         )
                       })}
@@ -2064,7 +2064,7 @@ export function ThumbnailStudioView({
                     </Button>
                   )}
                   {comp.focal_point.source_image_path && (
-                    <div className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded bg-emerald-500/10 border border-emerald-500/30 text-[10.5px] text-emerald-300">
+                    <div className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded bg-emerald-500/10 border border-emerald-500/30 text-[12px] text-emerald-300">
                       <img src={fileUrl(comp.focal_point.source_image_path)} alt="" className="h-4 w-6 object-cover rounded-[2px]" />
                       Attached
                       <button
@@ -2088,7 +2088,7 @@ export function ThumbnailStudioView({
                           setShowSlidePicker(false)
                           toast.success(`Attached slide "${s.label}"`)
                         }}
-                        className="rounded border border-[var(--border)] overflow-hidden hover:border-rose-400"
+                        className="rounded border border-[var(--border)] overflow-hidden hover:border-[var(--ink-secondary)]"
                       >
                         <img src={s.url} alt={s.label} className="w-full aspect-video object-cover" />
                       </button>
@@ -2100,8 +2100,8 @@ export function ThumbnailStudioView({
               {/* COMPONENT 5: ACCESSORIES (ALL 8 LOCKED STUDIO ACCESSORIES) */}
               <div className="rounded-[10px] border border-[var(--border)] bg-[var(--surface)] p-3.5 space-y-2.5">
                 <div className="flex items-center justify-between gap-2 flex-wrap">
-                  <span className="text-[11.5px] font-semibold uppercase tracking-wide text-[var(--ink)]">
-                    5 · Accessories <span className="text-[10px] font-mono-ui text-emerald-300 font-normal normal-case">· 8 Locked</span>
+                  <span className="text-[13px] font-semibold  text-[var(--ink)]">
+                    5 · Accessories <span className="text-[12px] font-mono-ui text-emerald-300 font-normal normal-case">· 8 Locked</span>
                   </span>
                   <div className="inline-flex items-center gap-1">
                     {[
@@ -2143,9 +2143,9 @@ export function ThumbnailStudioView({
                         accessories: { ...prev.accessories, [item.key]: !prev.accessories[item.key] },
                       }))}
                       className={cn(
-                        'px-2 py-1 rounded-[6px] border text-[10.5px] font-medium transition-all',
+                        'px-2 py-1 rounded-[7px] border text-[12px] font-medium transition-all',
                         comp.accessories[item.key]
-                          ? 'border-rose-400 bg-rose-500/15 text-rose-300'
+                          ? 'border-[var(--ink-secondary)] bg-[var(--surface-active)] text-[var(--ink)]'
                           : 'border-[var(--border)] bg-[var(--bg)] text-[var(--ink-muted)] hover:text-[var(--ink)]'
                       )}
                     >
@@ -2155,7 +2155,7 @@ export function ThumbnailStudioView({
                   <select
                     value={comp.accessories.emoji || ''}
                     onChange={(e) => setComp((prev) => ({ ...prev, accessories: { ...prev.accessories, emoji: e.target.value } }))}
-                    className="h-7 rounded-[6px] border border-[var(--border)] bg-[var(--bg)] px-2 text-[10.5px] text-[var(--ink)]"
+                    className="h-7 rounded-[6px] border border-[var(--border)] bg-[var(--bg)] px-2 text-[12px] text-[var(--ink)]"
                   >
                     {(componentOptions.emojis || FALLBACK_COMPONENT_OPTIONS.emojis).map((em) => (
                       <option key={em || 'none'} value={em}>{em ? `Emoji: ${em}` : 'No Emoji'}</option>
@@ -2166,12 +2166,12 @@ export function ThumbnailStudioView({
                 {/* Inline Editor: #3 Tilted Rounded Stat Pill */}
                 {comp.accessories.stat_pill && (
                   <div className="flex items-center gap-1.5 flex-wrap rounded-[7px] border border-[var(--border)] bg-[var(--bg)] px-2 py-1.5">
-                    <span className="text-[10px] uppercase tracking-wide text-[var(--ink-muted)]">Stat Pill</span>
+                    <span className="text-[12px]  text-[var(--ink-muted)]">Stat Pill</span>
                     <Input
                       value={comp.accessories.stat_text ?? '-54%'}
                       onChange={(e) => setComp((prev) => ({ ...prev, accessories: { ...prev.accessories, stat_text: e.target.value.toUpperCase() } }))}
                       placeholder="-54%"
-                      className="h-6 w-[88px] text-[11px] font-bold uppercase px-1.5"
+                      className="h-6 w-[88px] text-[12px] font-bold uppercase px-1.5"
                     />
                     {['red', 'green', 'yellow', 'white'].map((sc) => (
                       <button
@@ -2179,9 +2179,9 @@ export function ThumbnailStudioView({
                         type="button"
                         onClick={() => setComp((prev) => ({ ...prev, accessories: { ...prev.accessories, stat_color: sc } }))}
                         className={cn(
-                          'px-1.5 py-0.5 rounded text-[10px] capitalize border',
+                          'px-1.5 py-0.5 rounded text-[12px] capitalize border',
                           (comp.accessories.stat_color || 'red') === sc
-                            ? 'border-rose-400 bg-rose-500/15 text-rose-300'
+                            ? 'border-[var(--ink-secondary)] bg-[var(--surface-active)] text-[var(--ink)]'
                             : 'border-[var(--border)] text-[var(--ink-muted)]'
                         )}
                       >
@@ -2194,12 +2194,12 @@ export function ThumbnailStudioView({
                 {/* Inline Editor: #4 Editorial Verdict Stamp (4A Ink | 4B Dark-Backed) */}
                 {comp.accessories.verdict_stamp && (
                   <div className="flex items-center gap-1.5 flex-wrap rounded-[7px] border border-[var(--border)] bg-[var(--bg)] px-2 py-1.5">
-                    <span className="text-[10px] uppercase tracking-wide text-[var(--ink-muted)]">Stamp</span>
+                    <span className="text-[12px]  text-[var(--ink-muted)]">Stamp</span>
                     <Input
                       value={comp.accessories.stamp_text ?? 'LEAKED!'}
                       onChange={(e) => setComp((prev) => ({ ...prev, accessories: { ...prev.accessories, stamp_text: e.target.value.toUpperCase() } }))}
                       placeholder="LEAKED!"
-                      className="h-6 w-[104px] text-[11px] font-bold uppercase px-1.5"
+                      className="h-6 w-[104px] text-[12px] font-bold uppercase px-1.5"
                     />
                     {[
                       { id: 'ink', label: 'Ink (4A)' },
@@ -2210,9 +2210,9 @@ export function ThumbnailStudioView({
                         type="button"
                         onClick={() => setComp((prev) => ({ ...prev, accessories: { ...prev.accessories, stamp_style: st.id } }))}
                         className={cn(
-                          'px-1.5 py-0.5 rounded text-[10px] border',
+                          'px-1.5 py-0.5 rounded text-[12px] border',
                           (comp.accessories.stamp_style || 'ink') === st.id
-                            ? 'border-rose-400 bg-rose-500/15 text-rose-300'
+                            ? 'border-[var(--ink-secondary)] bg-[var(--surface-active)] text-[var(--ink)]'
                             : 'border-[var(--border)] text-[var(--ink-muted)]'
                         )}
                       >
@@ -2225,7 +2225,7 @@ export function ThumbnailStudioView({
                 {(comp.accessories.circle || comp.accessories.arrow || comp.accessories.emoji) && (
                   <div className="space-y-1">
                     {comp.accessories.arrow && (
-                      <div className="text-[10.5px] text-[var(--ink-muted)]">
+                      <div className="text-[12px] text-[var(--ink-muted)]">
                         A→B rule: arrow starts cleanly above the lower-left headline and points up into the circled target.
                       </div>
                     )}
@@ -2233,7 +2233,7 @@ export function ThumbnailStudioView({
                       value={comp.accessories.note}
                       onChange={(e) => setComp((prev) => ({ ...prev, accessories: { ...prev.accessories, note: e.target.value } }))}
                       placeholder="Where to point (e.g. Circle cliff peak + white curved arrow from headline up to circle)"
-                      className="h-8 text-[11.5px]"
+                      className="h-8 text-[13px]"
                     />
                   </div>
                 )}
@@ -2243,28 +2243,28 @@ export function ThumbnailStudioView({
               <div className="rounded-[10px] border border-[var(--border)] bg-[var(--surface)] p-3.5 space-y-2.5">
                 <div className="grid grid-cols-2 gap-2">
                   <div>
-                    <label className="block text-[10.5px] text-[var(--ink-muted)] mb-1">Style Anchor Template</label>
+                    <label className="block text-[12px] text-[var(--ink-muted)] mb-1">Copy the style of</label>
                     <select
                       value={styleAnchorId}
                       onChange={(e) => setStyleAnchorId(e.target.value)}
-                      className="w-full h-8 rounded-[7px] border border-[var(--border)] bg-[var(--bg)] px-2 text-[11.5px] text-[var(--ink)]"
+                      className="w-full h-8 rounded-[7px] border border-[var(--border)] bg-[var(--bg)] px-2 text-[13px] text-[var(--ink)]"
                     >
-                      <option value="">Auto-Match Crisp Winner</option>
+                      <option value="">Pick the best match</option>
                       {pinnedWinners.map((w) => (
                         <option key={w.id} value={w.id}>{w.title?.slice(0, 42)}</option>
                       ))}
                     </select>
                   </div>
                   <div>
-                    <label className="block text-[10.5px] text-[var(--ink-muted)] mb-1">Face Blending</label>
+                    <label className="block text-[12px] text-[var(--ink-muted)] mb-1">Your face</label>
                     <select
                       value={faceMode}
                       onChange={(e) => setFaceMode(e.target.value)}
-                      className="w-full h-8 rounded-[7px] border border-[var(--border)] bg-[var(--bg)] px-2 text-[11.5px] text-[var(--ink)]"
+                      className="w-full h-8 rounded-[7px] border border-[var(--border)] bg-[var(--bg)] px-2 text-[13px] text-[var(--ink)]"
                     >
-                      <option value="full_ai">Full AI Blend (Recommended)</option>
-                      <option value="clean_plate_lock">Clean Plate + Pixel Lock</option>
-                      <option value="no_face">No Face Editorial</option>
+                      <option value="full_ai">Blend in with AI (recommended)</option>
+                      <option value="clean_plate_lock">Keep my photo exactly</option>
+                      <option value="no_face">No face</option>
                     </select>
                   </div>
                 </div>
@@ -2278,14 +2278,14 @@ export function ThumbnailStudioView({
                     onClick={() => handleRender({ mode: 'dual', parentGen: null })}
                   >
                     {rendering ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Sparkles className="h-3.5 w-3.5" />}
-                    {engines.openai_image_ready ? 'Race Nano Banana 3 + GPT 2.6' : 'Generate · Nano Banana 3'}
+                    {engines.openai_image_ready ? 'Make both, Gemini and ChatGPT' : 'Make it with Gemini'}
                   </Button>
                   {engines.openai_image_ready ? (
                     <select
                       value={openaiTier}
                       onChange={(e) => setOpenaiTier(e.target.value)}
                       title="OpenAI GPT Image 2.6 quality tier"
-                      className="h-8 rounded-[7px] border border-[var(--border)] bg-[var(--bg)] px-2 text-[11px] text-[var(--ink)]"
+                      className="h-8 rounded-[7px] border border-[var(--border)] bg-[var(--bg)] px-2 text-[12px] text-[var(--ink)]"
                     >
                       <option value="flare">GPT 2.6 Flare (~$0.05)</option>
                       <option value="sunburst">GPT 2.6 Sunburst (~$0.18)</option>
@@ -2293,7 +2293,7 @@ export function ThumbnailStudioView({
                   ) : (
                     <Button variant="secondary" size="sm" disabled={stagingBridge} onClick={handleStageChatGPTBridge}>
                       <ExternalLink className="h-3.5 w-3.5" />
-                      ChatGPT Handoff
+                      Open in ChatGPT
                     </Button>
                   )}
                 </div>
@@ -2311,25 +2311,25 @@ export function ThumbnailStudioView({
                         type="button"
                         onClick={() => setStageView('live')}
                         className={cn(
-                          'px-2.5 py-0.5 rounded-[5px] text-[11px] font-medium transition-colors',
-                          stageView === 'live' ? 'bg-emerald-500/20 text-emerald-300' : 'text-[var(--ink-muted)] hover:text-[var(--ink)]'
+                          'px-2.5 py-0.5 rounded-[7px] text-[12px] font-medium transition-colors',
+                          stageView === 'live' ? 'bg-[var(--surface-active)] text-[var(--ink)]' : 'text-[var(--ink-muted)] hover:text-[var(--ink)]'
                         )}
                       >
-                        Live Canvas
+                        Design
                       </button>
                       <button
                         type="button"
                         onClick={() => setStageView('render')}
                         className={cn(
-                          'px-2.5 py-0.5 rounded-[5px] text-[11px] font-medium transition-colors',
-                          stageView === 'render' ? 'bg-rose-500/20 text-rose-300' : 'text-[var(--ink-muted)] hover:text-[var(--ink)]'
+                          'px-2.5 py-0.5 rounded-[7px] text-[12px] font-medium transition-colors',
+                          stageView === 'render' ? 'bg-[var(--surface-active)] text-[var(--ink)]' : 'text-[var(--ink-muted)] hover:text-[var(--ink)]'
                         )}
                       >
-                        {activeGen ? `AI Render v${activeGen.version || 1}` : 'AI Render'}
+                        {activeGen ? `AI version ${activeGen.version || 1}` : 'AI version'}
                       </button>
                     </div>
                     {activeGen?.status === 'rendering' && (
-                      <span className="inline-flex items-center gap-1 text-[11px] text-amber-300">
+                      <span className="inline-flex items-center gap-1 text-[12px] text-amber-300">
                         <Loader2 className="h-3 w-3 animate-spin" /> Rendering…
                       </span>
                     )}
@@ -2341,10 +2341,10 @@ export function ThumbnailStudioView({
                         size="xs"
                         disabled={savingDirect}
                         onClick={handleDirectSaveCanvas}
-                        title="Save this exact 1280×720 Live Canvas straight into Version History ($0, 0.1s, zero AI drift)"
+                        title="Save this design as a version, exactly as it looks"
                       >
                         {savingDirect ? <Loader2 className="h-3 w-3 animate-spin" /> : <Download className="h-3 w-3 text-emerald-300" />}
-                        Save 1280×720 Direct
+                        Save as is
                       </Button>
                     )}
                     <Button
@@ -2355,23 +2355,23 @@ export function ThumbnailStudioView({
                     >
                       {rendering ? <Loader2 className="h-3 w-3 animate-spin" /> : <Sparkles className="h-3 w-3" />}
                       {stageView === 'live'
-                        ? (engines.openai_image_ready ? 'AI Polish (Both)' : 'AI Polish Pass →')
-                        : 'New Fresh Render'}
+                        ? (engines.openai_image_ready ? 'Polish with both' : 'Polish with AI')
+                        : 'Make a new one'}
                     </Button>
                     <div className="inline-flex rounded-[7px] border border-[var(--border)] bg-[var(--bg)] p-0.5">
                       <button
                         type="button"
                         onClick={() => setPreviewMode('full')}
-                        className={cn('px-2 py-0.5 rounded-[5px] text-[11px]', previewMode === 'full' ? 'bg-[var(--surface)] text-[var(--ink)] font-medium' : 'text-[var(--ink-muted)]')}
+                        className={cn('px-2 py-0.5 rounded-[7px] text-[12px]', previewMode === 'full' ? 'bg-[var(--surface)] text-[var(--ink)] font-medium' : 'text-[var(--ink-muted)]')}
                       >
-                        16:9 Full
+                        Full size
                       </button>
                       <button
                         type="button"
                         onClick={() => setPreviewMode('mobile')}
-                        className={cn('px-2 py-0.5 rounded-[5px] text-[11px]', previewMode === 'mobile' ? 'bg-[var(--surface)] text-[var(--ink)] font-medium' : 'text-[var(--ink-muted)]')}
+                        className={cn('px-2 py-0.5 rounded-[7px] text-[12px]', previewMode === 'mobile' ? 'bg-[var(--surface)] text-[var(--ink)] font-medium' : 'text-[var(--ink-muted)]')}
                       >
-                        168px Mobile
+                        Phone size
                       </button>
                     </div>
                     {stageView === 'live' && (
@@ -2379,22 +2379,22 @@ export function ThumbnailStudioView({
                         <button
                           type="button"
                           onClick={() => setTextPlacementMode('bottom_left')}
-                          className={cn('px-2 py-0.5 rounded-[5px] text-[11px]', (comp.text.placement || 'bottom_left') !== 'top_left' ? 'bg-[var(--surface)] text-[var(--ink)] font-medium' : 'text-[var(--ink-muted)]')}
+                          className={cn('px-2 py-0.5 rounded-[7px] text-[12px]', (comp.text.placement || 'bottom_left') !== 'top_left' ? 'bg-[var(--surface)] text-[var(--ink)] font-medium' : 'text-[var(--ink-muted)]')}
                         >
-                          Text Bottom
+                          Text at bottom
                         </button>
                         <button
                           type="button"
                           onClick={() => setTextPlacementMode('top_left')}
-                          className={cn('px-2 py-0.5 rounded-[5px] text-[11px]', comp.text.placement === 'top_left' ? 'bg-emerald-500/20 text-emerald-300 font-medium' : 'text-[var(--ink-muted)]')}
+                          className={cn('px-2 py-0.5 rounded-[7px] text-[12px]', comp.text.placement === 'top_left' ? 'bg-[var(--surface-active)] text-[var(--ink)] font-medium' : 'text-[var(--ink-muted)]')}
                         >
-                          Text Top (TV)
+                          Text at top
                         </button>
                       </div>
                     )}
                     <input ref={importGenInputRef} type="file" accept="image/*" className="hidden" onChange={handleImportExternalGen} />
                     <Button variant="ghost" size="xs" disabled={importingExternal} onClick={() => importGenInputRef.current?.click()}>
-                      <Upload className="h-3 w-3" /> Import PNG
+                      <Upload className="h-3 w-3" /> Add picture
                     </Button>
                     {stageView === 'render' && activeGen?.status === 'done' && (
                       <>
@@ -2416,7 +2416,7 @@ export function ThumbnailStudioView({
                             onClick={() => handleApplyToProject(activeGen)}
                           >
                             {applyingGenId === activeGen.id ? <Loader2 className="h-3 w-3 animate-spin" /> : <Check className="h-3 w-3" />}
-                            Lock Final
+                            Use this one
                           </Button>
                         )}
                       </>
@@ -2444,9 +2444,9 @@ export function ThumbnailStudioView({
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     {dualPair.map((g) => (
                       <div key={g.id} className="rounded-[10px] border border-[var(--border)] bg-[var(--bg)] p-2 space-y-2">
-                        <div className="flex items-center justify-between text-[11px]">
+                        <div className="flex items-center justify-between text-[12px]">
                           <span className="font-semibold text-[var(--ink)]">{engineLabel(g)}</span>
-                          <span className="font-mono-ui text-[10px] text-[var(--ink-muted)]">
+                          <span className="font-mono-ui text-[12px] text-[var(--ink-muted)]">
                             {g.status === 'done' ? 'Ready ✓' : g.status === 'error' ? 'Error' : 'Rendering…'}
                           </span>
                         </div>
@@ -2454,16 +2454,16 @@ export function ThumbnailStudioView({
                           {g.status === 'done' && g.image_path ? (
                             <img src={fileUrl(g.image_path)} alt={g.overlay_text || ''} className="w-full h-full object-cover" />
                           ) : g.status === 'error' ? (
-                            <span className="text-[11px] text-rose-400 px-3 text-center">{g.error_text || 'Render failed'}</span>
+                            <span className="text-[12px] text-rose-400 px-3 text-center">{g.error_text || 'Render failed'}</span>
                           ) : (
-                            <div className="flex items-center gap-1.5 text-[11.5px] text-[var(--ink-muted)]">
+                            <div className="flex items-center gap-1.5 text-[13px] text-[var(--ink-muted)]">
                               <Loader2 className="h-4 w-4 animate-spin" /> Generating…
                             </div>
                           )}
                         </div>
                         {g.status === 'done' && (
                           <Button variant="secondary" size="xs" className="w-full" onClick={() => selectGeneration(g)}>
-                            Pick as Base to Iterate →
+                            Start from this one
                           </Button>
                         )}
                       </div>
@@ -2472,19 +2472,19 @@ export function ThumbnailStudioView({
                 ) : activeGen ? (
                   previewMode === 'mobile' ? (
                     <div className="rounded-[10px] border border-[var(--border)] bg-[#0f0f0f] p-4 space-y-3">
-                      <div className="text-[10.5px] font-mono-ui text-[var(--ink-muted)] uppercase">YouTube Mobile Feed Check (168px Thumb + Locked Title)</div>
+                      <div className="text-[12px] font-mono-ui text-[var(--ink-muted)] uppercase">How it looks on a phone</div>
                       <div className="flex items-start gap-3 max-w-[420px]">
                         <div className="relative w-[168px] shrink-0 aspect-video rounded-[8px] overflow-hidden bg-black">
                           {activeGen.image_path && (
                             <img src={fileUrl(activeGen.image_path)} alt="" className="w-full h-full object-cover" />
                           )}
-                          <span className="absolute bottom-1 right-1 bg-black/85 text-white text-[9.5px] font-mono-ui px-1 rounded">14:22</span>
+                          <span className="absolute bottom-1 right-1 bg-black/85 text-white text-[11px] font-mono-ui px-1 rounded">14:22</span>
                         </div>
                         <div className="min-w-0 space-y-1">
                           <div className="text-[13px] font-semibold text-white leading-snug line-clamp-2">
                             {titleBrief?.locked_title || titleDraft || 'Your Locked Video Title'}
                           </div>
-                          <div className="text-[11px] text-zinc-400">Fundamentals of Investing · 18K views · 3 hours ago</div>
+                          <div className="text-[12px] text-zinc-400">Fundamentals of Investing · 18K views · 3 hours ago</div>
                         </div>
                       </div>
                     </div>
@@ -2494,13 +2494,13 @@ export function ThumbnailStudioView({
                         <img src={fileUrl(activeGen.image_path)} alt={activeGen.overlay_text || ''} className="w-full h-full object-cover" />
                       ) : activeGen.status === 'error' ? (
                         <div className="text-center px-6 space-y-2">
-                          <div className="text-[12.5px] text-rose-400">{activeGen.error_text || 'Render failed'}</div>
+                          <div className="text-[13px] text-rose-400">{activeGen.error_text || 'Render failed'}</div>
                           <Button variant="secondary" size="xs" onClick={() => handleRender({ mode: activeGen.engine || 'gemini' })}>
                             Retry Render
                           </Button>
                         </div>
                       ) : (
-                        <div className="flex items-center gap-2 text-[12.5px] text-[var(--ink-muted)]">
+                        <div className="flex items-center gap-2 text-[13px] text-[var(--ink-muted)]">
                           <Loader2 className="h-4 w-4 animate-spin" /> Rendering via {engineLabel(activeGen)}…
                         </div>
                       )}
@@ -2509,20 +2509,20 @@ export function ThumbnailStudioView({
                 ) : (
                   <div className="aspect-video rounded-[10px] border border-dashed border-[var(--border)] bg-[var(--bg)] flex flex-col items-center justify-center text-center px-6 space-y-2">
                     <Sparkles className="h-6 w-6 text-rose-400/70" />
-                    <div className="text-[13px] font-medium text-[var(--ink)]">Ready to Build Your Starting Point</div>
-                    <p className="text-[11.5px] text-[var(--ink-muted)] max-w-sm">
-                      Click <strong>Pitch 3 Narrative Concepts</strong> above or tweak the 5 Building Blocks on the left, then hit <strong>Generate</strong> to race Nano Banana 3 &amp; GPT Image 2.6.
+                    <div className="text-[13px] font-medium text-[var(--ink)]">Nothing made yet</div>
+                    <p className="text-[13px] text-[var(--ink-muted)] max-w-sm">
+                      Choose <strong>Suggest three ideas</strong> above, or set the five parts on the left and make one.
                     </p>
                   </div>
                 )}
 
                 {/* Vision CTR Audit inline readout if present */}
                 {activeGen?.audit?.overall_score != null && (
-                  <div className="rounded-[8px] border border-[var(--border)] bg-[var(--bg)] p-3 text-[11.5px] space-y-1">
+                  <div className="rounded-[8px] border border-[var(--border)] bg-[var(--bg)] p-3 text-[13px] space-y-1">
                     <div className="flex items-center justify-between">
-                      <span className="font-semibold text-[var(--ink)]">Vision CTR Audit: {activeGen.audit.overall_score}/100 · {activeGen.audit.verdict}</span>
+                      <span className="font-semibold text-[var(--ink)]">Thumbnail check: {activeGen.audit.overall_score}/100 · {activeGen.audit.verdict}</span>
                       {activeGen.audit.suggested_text_swap && (
-                        <span className="text-amber-300 font-mono-ui text-[10.5px]">Suggested Text: {activeGen.audit.suggested_text_swap}</span>
+                        <span className="text-amber-300 font-mono-ui text-[12px]">Suggested Text: {activeGen.audit.suggested_text_swap}</span>
                       )}
                     </div>
                     {activeGen.audit.title_synergy_note && (
@@ -2534,15 +2534,15 @@ export function ThumbnailStudioView({
 
               {/* LIVE MODULAR DIFF BANNER (Lights up whenever you change a component on the left while viewing a render!) */}
               {activeGen?.status === 'done' && pendingDiffBadges.length > 0 && (
-                <div className="rounded-[10px] border border-amber-400/50 bg-amber-500/[0.08] px-3.5 py-2.5 flex items-center justify-between gap-3 flex-wrap">
+                <div className="rounded-[10px] border border-[var(--border)] bg-[var(--surface-subtle)] px-3.5 py-2.5 flex items-center justify-between gap-3 flex-wrap">
                   <div className="space-y-1 min-w-0">
-                    <div className="text-[11.5px] font-semibold text-amber-200 flex items-center gap-1.5">
+                    <div className="text-[13px] font-semibold text-amber-200 flex items-center gap-1.5">
                       <Wand2 className="h-3.5 w-3.5 text-amber-400 shrink-0" />
                       {pendingDiffBadges.length} modular change{pendingDiffBadges.length === 1 ? '' : 's'} queued for v{activeGen.version || 1}
                     </div>
                     <div className="flex items-center gap-1.5 flex-wrap">
                       {pendingDiffBadges.map((b, i) => (
-                        <span key={i} className="px-1.5 py-0.5 rounded bg-black/40 border border-amber-400/30 text-[10.5px] font-mono-ui text-amber-100">
+                        <span key={i} className="px-1.5 py-0.5 rounded bg-[var(--surface-active)] border border-[var(--border)] text-[12px] text-[var(--ink)]">
                           {b}
                         </span>
                       ))}
@@ -2555,7 +2555,7 @@ export function ThumbnailStudioView({
                         size="xs"
                         onClick={() => setStageView('live')}
                       >
-                        Preview Live Canvas
+                        See the design
                       </Button>
                     )}
                     <Button
@@ -2593,12 +2593,12 @@ export function ThumbnailStudioView({
                 <div className="rounded-[12px] border border-[var(--border)] bg-[var(--surface)] p-4 space-y-3">
                   <div className="flex items-center justify-between gap-2 flex-wrap">
                     <div>
-                      <div className="text-[12.5px] font-semibold text-[var(--ink)] flex items-center gap-1.5">
+                      <div className="text-[13px] font-semibold text-[var(--ink)] flex items-center gap-1.5">
                         <Wand2 className="h-3.5 w-3.5 text-rose-400" />
                         Surgical Iteration on v{activeGen.version || 1} ({engineLabel(activeGen)})
                       </div>
-                      <p className="text-[11px] text-[var(--ink-muted)]">
-                        Swap any component on the left and/or type a surgical fix below — untouched elements &amp; your face stay locked.
+                      <p className="text-[12px] text-[var(--ink-muted)]">
+                        Change something on the left, or type what to fix. Everything else stays the same.
                       </p>
                     </div>
                   </div>
@@ -2609,7 +2609,7 @@ export function ThumbnailStudioView({
                         key={ch.id}
                         type="button"
                         onClick={() => setTweakNote((prev) => (prev ? `${prev}\n${ch.note}` : ch.note))}
-                        className="px-2 py-1 rounded-full border border-[var(--border)] bg-[var(--bg)] text-[10.5px] text-[var(--ink-secondary)] hover:border-rose-400 hover:text-[var(--ink)] transition-colors"
+                        className="px-2 py-1 rounded-full border border-[var(--border)] bg-[var(--bg)] text-[12px] text-[var(--ink-secondary)] hover:border-[var(--ink-secondary)] hover:text-[var(--ink)] transition-colors"
                       >
                         {ch.label}
                       </button>
@@ -2621,7 +2621,7 @@ export function ThumbnailStudioView({
                     value={tweakNote}
                     onChange={(e) => setTweakNote(e.target.value)}
                     placeholder='e.g. "Add a ? after CRYPTO, move the circle to the top of the cliff, and put a small flat Bitcoin logo top-left"'
-                    className="w-full rounded-[8px] border border-[var(--border)] bg-[var(--bg)] px-3 py-2 text-[12px] text-[var(--ink)] placeholder:text-[var(--ink-muted)] focus:outline-none focus:border-rose-400"
+                    className="w-full rounded-[8px] border border-[var(--border)] bg-[var(--bg)] px-3 py-2 text-[13px] text-[var(--ink)] placeholder:text-[var(--ink-muted)] focus:outline-none focus:border-rose-400"
                   />
 
                   <div className="flex items-center gap-2 flex-wrap">
@@ -2631,7 +2631,7 @@ export function ThumbnailStudioView({
                       disabled={rendering}
                       onClick={() => handleRender({ mode: 'gemini', parentGen: activeGen, customNote: tweakNote })}
                     >
-                      <Send className="h-3 w-3" /> Iterate · Nano Banana 3
+                      <Send className="h-3 w-3" /> Change with Gemini
                     </Button>
                     {engines.openai_image_ready ? (
                       <>
@@ -2641,7 +2641,7 @@ export function ThumbnailStudioView({
                           disabled={rendering}
                           onClick={() => handleRender({ mode: 'openai', parentGen: activeGen, customNote: tweakNote })}
                         >
-                          <Send className="h-3 w-3" /> Iterate · GPT 2.6 ({openaiTier === 'sunburst' ? 'Sunburst' : 'Flare'})
+                          <Send className="h-3 w-3" /> Change with ChatGPT ({openaiTier === 'sunburst' ? 'Sunburst' : 'Flare'})
                         </Button>
                         <Button
                           variant="ghost"
@@ -2649,12 +2649,12 @@ export function ThumbnailStudioView({
                           disabled={rendering}
                           onClick={() => handleRender({ mode: 'dual', parentGen: activeGen, customNote: tweakNote })}
                         >
-                          <Sparkles className="h-3 w-3" /> Both Side-by-Side
+                          <Sparkles className="h-3 w-3" /> Change with both
                         </Button>
                       </>
                     ) : (
                       <Button variant="secondary" size="xs" disabled={stagingBridge} onClick={handleStageChatGPTBridge}>
-                        <ExternalLink className="h-3 w-3" /> Iterate in ChatGPT Web
+                        <ExternalLink className="h-3 w-3" /> Change in ChatGPT
                       </Button>
                     )}
                   </div>
@@ -2664,9 +2664,9 @@ export function ThumbnailStudioView({
               {/* VERSION FILMSTRIP (v1 -> v2 -> v3) */}
               {projectGens.length > 0 && (
                 <div className="rounded-[12px] border border-[var(--border)] bg-[var(--surface)] p-3.5 space-y-2">
-                  <div className="flex items-center justify-between text-[11.5px]">
+                  <div className="flex items-center justify-between text-[13px]">
                     <span className="font-semibold text-[var(--ink)]">Version History ({projectGens.length})</span>
-                    <span className="text-[10.5px] text-[var(--ink-muted)]">Click any version to restore its 5 components &amp; continue iterating</span>
+                    <span className="text-[12px] text-[var(--ink-muted)]">Click any version to restore its 5 components &amp; continue iterating</span>
                   </div>
                   <div className="flex items-center gap-2.5 overflow-x-auto pb-1">
                     {projectGens.map((g) => {
@@ -2684,11 +2684,11 @@ export function ThumbnailStudioView({
                             {g.status === 'done' && g.image_path ? (
                               <img src={fileUrl(g.image_path)} alt="" className="w-full h-full object-cover" />
                             ) : g.status === 'error' ? (
-                              <span className="text-[10px] text-rose-400">Error</span>
+                              <span className="text-[12px] text-rose-400">Error</span>
                             ) : (
                               <Loader2 className="h-3.5 w-3.5 animate-spin text-[var(--ink-muted)]" />
                             )}
-                            <span className="absolute top-1 left-1 bg-black/80 text-white text-[9px] font-mono-ui px-1 rounded">
+                            <span className="absolute top-1 left-1 bg-black/80 text-white text-[11px] font-mono-ui px-1 rounded">
                               v{g.version || 1}
                             </span>
                             {g.starred ? (
@@ -2697,13 +2697,13 @@ export function ThumbnailStudioView({
                             <button
                               type="button"
                               onClick={(e) => { e.stopPropagation(); handleDeleteGen(g) }}
-                              className="opacity-0 group-hover:opacity-100 absolute bottom-1 right-1 h-5 w-5 rounded bg-black/80 text-zinc-300 hover:text-rose-400 inline-flex items-center justify-center transition-opacity"
+                              className="opacity-0 group-hover:opacity-100 absolute bottom-1 right-1 h-5 w-5 rounded bg-black/80 text-[var(--ink)] hover:text-[var(--brand)] inline-flex items-center justify-center transition-opacity"
                               title="Delete version"
                             >
                               <Trash2 className="h-3 w-3" />
                             </button>
                           </div>
-                          <div className="text-[10px] font-mono-ui text-[var(--ink-muted)] truncate">
+                          <div className="text-[12px] font-mono-ui text-[var(--ink-muted)] truncate">
                             {engineLabel(g)}
                           </div>
                         </div>
@@ -2724,8 +2724,8 @@ export function ThumbnailStudioView({
           <div className="rounded-[12px] border border-[var(--border)] bg-[var(--surface)] p-4 space-y-3">
             <div className="flex items-center justify-between gap-3 flex-wrap">
               <div>
-                <h2 className="text-[13.5px] font-semibold text-[var(--ink)]">My Headshot Library ({headshots.length})</h2>
-                <p className="text-[11.5px] text-[var(--ink-muted)]">
+                <h2 className="text-[14px] font-semibold text-[var(--ink)]">My Headshot Library ({headshots.length})</h2>
+                <p className="text-[13px] text-[var(--ink-muted)]">
                   Upload new studio headshots (auto-cutout + emotion tagging). Click any card to edit label, emotion, or gaze side.
                 </p>
               </div>
@@ -2748,9 +2748,9 @@ export function ThumbnailStudioView({
                     </div>
                     {isEd ? (
                       <div className="space-y-1.5">
-                        <Input value={hsLabelDraft} onChange={(e) => setHsLabelDraft(e.target.value)} className="h-7 text-[11px]" placeholder="Label" />
-                        <Input value={hsEmotionDraft} onChange={(e) => setHsEmotionDraft(e.target.value)} className="h-7 text-[11px]" placeholder="serious / skeptical" />
-                        <select value={hsDirDraft} onChange={(e) => setHsDirDraft(e.target.value)} className="w-full h-7 rounded border border-[var(--border)] bg-[var(--surface)] px-1.5 text-[11px] text-[var(--ink)]">
+                        <Input value={hsLabelDraft} onChange={(e) => setHsLabelDraft(e.target.value)} className="h-7 text-[12px]" placeholder="Label" />
+                        <Input value={hsEmotionDraft} onChange={(e) => setHsEmotionDraft(e.target.value)} className="h-7 text-[12px]" placeholder="serious / skeptical" />
+                        <select value={hsDirDraft} onChange={(e) => setHsDirDraft(e.target.value)} className="w-full h-7 rounded border border-[var(--border)] bg-[var(--surface)] px-1.5 text-[12px] text-[var(--ink)]">
                           <option value="right">Right</option>
                           <option value="center">Center</option>
                           <option value="left">Left</option>
@@ -2762,8 +2762,8 @@ export function ThumbnailStudioView({
                       </div>
                     ) : (
                       <div className="space-y-1">
-                        <div className="text-[11.5px] font-medium text-[var(--ink)] truncate">{hs.label}</div>
-                        <div className="text-[10px] font-mono-ui text-[var(--ink-muted)] truncate">
+                        <div className="text-[13px] font-medium text-[var(--ink)] truncate">{hs.label}</div>
+                        <div className="text-[12px] font-mono-ui text-[var(--ink-muted)] truncate">
                           {hs.emotion || 'serious'} · {hs.direction || 'right'}
                         </div>
                         <div className="flex items-center justify-between pt-0.5">
@@ -2775,16 +2775,16 @@ export function ThumbnailStudioView({
                               setHsEmotionDraft(hs.emotion || 'serious')
                               setHsDirDraft(hs.direction || 'right')
                             }}
-                            className="text-[10.5px] text-sky-400 hover:underline"
+                            className="text-[12px] text-[var(--ink-secondary)] hover:underline"
                           >
                             Edit
                           </button>
                           {confirmDeleteHsId === hs.id ? (
-                            <button type="button" onClick={() => handleDeleteHeadshot(hs.id)} className="text-[10.5px] text-rose-400 font-semibold">
+                            <button type="button" onClick={() => handleDeleteHeadshot(hs.id)} className="text-[12px] text-[var(--ink)] font-semibold">
                               Confirm
                             </button>
                           ) : (
-                            <button type="button" onClick={() => setConfirmDeleteHsId(hs.id)} className="text-[10.5px] text-[var(--ink-muted)] hover:text-rose-400">
+                            <button type="button" onClick={() => setConfirmDeleteHsId(hs.id)} className="text-[12px] text-[var(--ink-muted)] hover:text-[var(--brand)]">
                               Delete
                             </button>
                           )}
@@ -2801,9 +2801,9 @@ export function ThumbnailStudioView({
           <div className="rounded-[12px] border border-[var(--border)] bg-[var(--surface)] p-4 space-y-3">
             <div className="flex items-center justify-between gap-3 flex-wrap">
               <div>
-                <h2 className="text-[13.5px] font-semibold text-[var(--ink)]">Style Anchor Templates ({winners.length})</h2>
-                <p className="text-[11.5px] text-[var(--ink-muted)]">
-                  Pin your crispest long-form thumbnails so Nano Banana 3 &amp; GPT Image 2.6 anchor typography, dark contrast, and spacing to your real look.
+                <h2 className="text-[14px] font-semibold text-[var(--ink)]">Styles to copy ({winners.length})</h2>
+                <p className="text-[13px] text-[var(--ink-muted)]">
+                  Pin your best thumbnails. New ones copy their type, contrast and spacing.
                 </p>
               </div>
               <Button variant="secondary" size="xs" disabled={syncingYt} onClick={handleSyncYtWinners}>
@@ -2819,15 +2819,15 @@ export function ThumbnailStudioView({
                   </div>
                   <div className="flex items-center justify-between gap-1.5">
                     <div className="min-w-0">
-                      <div className="text-[11px] font-medium text-[var(--ink)] truncate">{w.title}</div>
-                      {w.ctr ? <div className="text-[10px] font-mono-ui text-emerald-300">{w.ctr}% CTR</div> : null}
+                      <div className="text-[12px] font-medium text-[var(--ink)] truncate">{w.title}</div>
+                      {w.ctr ? <div className="text-[12px] font-mono-ui text-emerald-300">{w.ctr}% click rate</div> : null}
                     </div>
                     <button
                       type="button"
                       onClick={() => handleTogglePinWinner(w)}
                       className={cn(
-                        'px-2 py-0.5 rounded text-[10px] font-medium border shrink-0',
-                        w.pinned ? 'border-amber-400/50 bg-amber-500/15 text-amber-300' : 'border-[var(--border)] text-[var(--ink-muted)]'
+                        'px-2 py-0.5 rounded text-[12px] font-medium border shrink-0',
+                        w.pinned ? 'border-[var(--ink-secondary)] bg-[var(--surface-active)] text-[var(--ink)]' : 'border-[var(--border)] text-[var(--ink-muted)]'
                       )}
                     >
                       {w.pinned ? 'Pinned ★' : 'Pin'}

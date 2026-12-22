@@ -1285,30 +1285,30 @@ def get_contender_statuses() -> List[Dict[str, Any]]:
         cla_status = {"id": "claude", "name": "Claude", "ready": True, "mode": "api", "detail": f"Anthropic API ({cfg.get('title_lab_claude_model') or 'claude-sonnet-4-5'})", "badge": "Connected · API", "auth_action": ""}
     elif claude_bin:
         if _is_claude_cli_logged_in(claude_bin):
-            cla_status = {"id": "claude", "name": "Claude", "ready": True, "mode": "cli", "detail": "Paid Claude CLI ($0 extra API)", "badge": "Connected · Claude CLI", "auth_action": ""}
+            cla_status = {"id": "claude", "name": "Claude", "ready": True, "mode": "cli", "detail": "Uses your Claude plan, no extra cost", "badge": "Connected", "auth_action": ""}
         else:
-            cla_status = {"id": "claude", "name": "Claude", "ready": False, "mode": "cli_needs_login", "detail": "Claude CLI installed — sign in once w/ paid Claude or add API key", "badge": "Sign-In Needed", "auth_action": "claude_login"}
+            cla_status = {"id": "claude", "name": "Claude", "ready": False, "mode": "cli_needs_login", "detail": "Sign in once with your Claude plan, or add a key", "badge": "Sign in needed", "auth_action": "claude_login"}
     else:
-        cla_status = {"id": "claude", "name": "Claude", "ready": False, "mode": "none", "detail": "Install Claude CLI or add Anthropic API key", "badge": "Not Connected", "auth_action": "claude_login"}
+        cla_status = {"id": "claude", "name": "Claude", "ready": False, "mode": "none", "detail": "Sign in with your Claude plan, or add a key", "badge": "Not connected", "auth_action": "claude_login"}
 
     # 2. Gemini / Neon
     if keys["gemini"]:
-        gem_status = {"id": "gemini", "name": "Gemini / Neon", "ready": True, "mode": "api", "detail": f"Gemini API ({cfg.get('title_lab_gemini_model') or 'gemini-3.5-flash'})", "badge": "Connected · API", "auth_action": ""}
+        gem_status = {"id": "gemini", "name": "Gemini", "ready": True, "mode": "api", "detail": f"Gemini API ({cfg.get('title_lab_gemini_model') or 'gemini-3.5-flash'})", "badge": "Connected · API", "auth_action": ""}
     elif agy_bin:
-        gem_status = {"id": "gemini", "name": "Gemini / Neon", "ready": True, "mode": "cli", "detail": "Antigravity Neon CLI ($0 extra API)", "badge": "Connected · Neon CLI", "auth_action": ""}
+        gem_status = {"id": "gemini", "name": "Gemini", "ready": True, "mode": "cli", "detail": "Uses the Antigravity app, no extra cost", "badge": "Connected", "auth_action": ""}
     else:
-        gem_status = {"id": "gemini", "name": "Gemini / Neon", "ready": False, "mode": "none", "detail": "Add Gemini API key or install agy CLI", "badge": "Not Connected", "auth_action": ""}
+        gem_status = {"id": "gemini", "name": "Gemini", "ready": False, "mode": "none", "detail": "Add Gemini API key or install agy CLI", "badge": "Not connected", "auth_action": ""}
 
     # 3. ChatGPT / OpenAI
     if keys["openai"]:
-        oai_status = {"id": "openai", "name": "ChatGPT / OpenAI", "ready": True, "mode": "api", "detail": f"OpenAI API ({cfg.get('title_lab_openai_model') or 'gpt-4.1'})", "badge": "Connected · API", "auth_action": ""}
+        oai_status = {"id": "openai", "name": "ChatGPT", "ready": True, "mode": "api", "detail": f"OpenAI API ({cfg.get('title_lab_openai_model') or 'gpt-4.1'})", "badge": "Connected · API", "auth_action": ""}
     elif codex_bin:
         if _is_codex_cli_logged_in(codex_bin):
-            oai_status = {"id": "openai", "name": "ChatGPT / OpenAI", "ready": True, "mode": "cli", "detail": "Paid ChatGPT Codex CLI ($0 extra API)", "badge": "Connected · Codex CLI", "auth_action": ""}
+            oai_status = {"id": "openai", "name": "ChatGPT", "ready": True, "mode": "cli", "detail": "Uses your ChatGPT plan, no extra cost", "badge": "Connected", "auth_action": ""}
         else:
-            oai_status = {"id": "openai", "name": "ChatGPT / OpenAI", "ready": False, "mode": "cli_needs_login", "detail": "Codex CLI installed — run `codex login` or add OpenAI API key", "badge": "Sign-In Needed", "auth_action": "codex_login"}
+            oai_status = {"id": "openai", "name": "ChatGPT", "ready": False, "mode": "cli_needs_login", "detail": "Sign in once with your ChatGPT plan, or add a key", "badge": "Sign in needed", "auth_action": "codex_login"}
     else:
-        oai_status = {"id": "openai", "name": "ChatGPT / OpenAI", "ready": False, "mode": "none", "detail": "Install Codex CLI (paid ChatGPT) or add OpenAI API key", "badge": "Not Connected", "auth_action": "openai_setup"}
+        oai_status = {"id": "openai", "name": "ChatGPT", "ready": False, "mode": "none", "detail": "Sign in with your ChatGPT plan, or add a key", "badge": "Not connected", "auth_action": "openai_setup"}
 
     return [cla_status, gem_status, oai_status]
 
@@ -1338,9 +1338,9 @@ def test_contender_connection(cid: str) -> Dict[str, Any]:
                 return {"id": cid, "ok": True, "model_label": lbl, "message": f"Verified live ({lbl})", "elapsed_sec": round(time.monotonic() - t0, 2)}
             claude_bin = _find_cli_bin("claude")
             if not claude_bin:
-                return {"id": cid, "ok": False, "message": "Claude CLI not found & no Anthropic API key saved", "auth_action": "claude_login", "elapsed_sec": 0.0}
+                return {"id": cid, "ok": False, "message": "Claude isn't set up yet. Sign in with your Claude plan or paste a key.", "auth_action": "claude_login", "elapsed_sec": 0.0}
             if not _is_claude_cli_logged_in(claude_bin):
-                return {"id": cid, "ok": False, "message": "Claude CLI needs sign-in — click 'Sign In w/ Paid Claude' once", "auth_action": "claude_login", "elapsed_sec": round(time.monotonic() - t0, 2)}
+                return {"id": cid, "ok": False, "message": "Claude needs you to sign in. Choose 'Sign in with your Claude plan'.", "auth_action": "claude_login", "elapsed_sec": round(time.monotonic() - t0, 2)}
             _, lbl = _call_claude_cli_json(ping_prompt, ping_schema, claude_bin)
             return {"id": cid, "ok": True, "model_label": lbl, "message": f"Verified live ({lbl})", "elapsed_sec": round(time.monotonic() - t0, 2)}
 
@@ -1350,9 +1350,9 @@ def test_contender_connection(cid: str) -> Dict[str, Any]:
                 return {"id": cid, "ok": True, "model_label": lbl, "message": f"Verified live ({lbl})", "elapsed_sec": round(time.monotonic() - t0, 2)}
             codex_bin = _find_cli_bin("codex")
             if not codex_bin:
-                return {"id": cid, "ok": False, "message": "No OpenAI API key & Codex CLI not installed — click 'Install & Sign In Paid ChatGPT' or paste an OpenAI key", "auth_action": "openai_setup", "elapsed_sec": 0.0}
+                return {"id": cid, "ok": False, "message": "ChatGPT isn't set up yet. Sign in with your ChatGPT plan or paste a key.", "auth_action": "openai_setup", "elapsed_sec": 0.0}
             if not _is_codex_cli_logged_in(codex_bin):
-                return {"id": cid, "ok": False, "message": "Codex CLI needs login — run `codex login` with your paid ChatGPT account", "auth_action": "codex_login", "elapsed_sec": round(time.monotonic() - t0, 2)}
+                return {"id": cid, "ok": False, "message": "ChatGPT needs you to sign in again.", "auth_action": "codex_login", "elapsed_sec": round(time.monotonic() - t0, 2)}
             _, lbl = _call_codex_cli_json(ping_prompt, codex_bin)
             return {"id": cid, "ok": True, "model_label": lbl, "message": f"Verified live ({lbl})", "elapsed_sec": round(time.monotonic() - t0, 2)}
 
@@ -1677,7 +1677,7 @@ def _run_single_contender(
             else:
                 claude_bin = _find_cli_bin("claude")
                 if not claude_bin:
-                    return {"id": cid, "name": cname, "status": "needs_setup", "error": "Install Claude CLI or add an Anthropic API key.", "titles": [], "elapsed_sec": 0.0}
+                    return {"id": cid, "name": cname, "status": "needs_setup", "error": "Sign in with your Claude plan, or add a key.", "titles": [], "elapsed_sec": 0.0}
                 try:
                     data, model_lbl = _call_claude_cli_json(prompt, TITLE_GEN_SCHEMA, claude_bin)
                 except PermissionError:
@@ -1686,7 +1686,7 @@ def _run_single_contender(
                         "name": cname,
                         "status": "needs_auth",
                         "auth_action": "claude_login",
-                        "error": "Claude CLI is installed — click 'Sign In with Paid Claude' once to race using your Claude subscription ($0 extra API), or paste an Anthropic API key / Claude.app reply.",
+                        "error": "Sign in once with your Claude plan, add a key, or paste a reply from the Claude app.",
                         "titles": [],
                         "elapsed_sec": round(time.monotonic() - t0, 2),
                     }
@@ -1702,7 +1702,7 @@ def _run_single_contender(
                         "name": cname,
                         "status": "needs_setup",
                         "auth_action": "openai_setup",
-                        "error": "Add an OpenAI API key, install Codex CLI (paid ChatGPT sub), or copy the prompt into ChatGPT.app & paste the reply here.",
+                        "error": "Sign in with your ChatGPT plan, add a key, or copy the prompt into ChatGPT and paste the reply here.",
                         "titles": [],
                         "elapsed_sec": 0.0,
                     }
@@ -1714,7 +1714,7 @@ def _run_single_contender(
                         "name": cname,
                         "status": "needs_auth",
                         "auth_action": "codex_login",
-                        "error": "Codex CLI needs login — run `codex login` with your paid ChatGPT account or add an OpenAI API key.",
+                        "error": "Sign in again with your ChatGPT plan, or add a key.",
                         "titles": [],
                         "elapsed_sec": round(time.monotonic() - t0, 2),
                     }

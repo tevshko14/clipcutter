@@ -37,7 +37,7 @@ const PREPROD_ITEMS = [
   {
     key: 'visuals',
     label: 'Slides',
-    hint: 'Choose your Phase 3 folder from ChatGPT, paste a Drive link, or make slides here.',
+    hint: 'Choose your slides folder, paste a Drive link, or make slides here.',
     accept: 'folder',
     uploadLabel: 'Choose folder',
     genLabel: 'Make slides',
@@ -153,7 +153,7 @@ export function StageChecklistBar({
         <div className="flex items-center justify-between gap-3 px-4 py-3 border-b border-[var(--border)] bg-[var(--surface-subtle)]/60 flex-wrap">
           <div className="min-w-0">
             <div className="flex items-center gap-2 flex-wrap">
-              <h2 className="text-[13.5px] font-semibold text-[var(--ink)]">Before you record</h2>
+              <h2 className="text-[14px] font-semibold text-[var(--ink)]">Before you record</h2>
               <Tag tone={doneCount === totalCount ? 'ok' : 'warn'}>
                 {doneCount === totalCount ? 'Ready to record' : `${doneCount} of ${totalCount} done`}
               </Tag>
@@ -186,7 +186,7 @@ export function StageChecklistBar({
                 key={spec.key}
                 className={cn(
                   'px-4 py-3 transition-colors space-y-2',
-                  done ? 'bg-amber-500/[0.03]' : 'hover:bg-[var(--surface-hover)]/40'
+                  done ? '' : 'hover:bg-[var(--surface-hover)]/40'
                 )}
               >
                 <div className="flex items-start justify-between gap-3 flex-wrap sm:flex-nowrap">
@@ -197,9 +197,9 @@ export function StageChecklistBar({
                       onClick={() => toggleItem(spec.key, !done)}
                       aria-label={done ? `Uncheck ${spec.label}` : `Check off ${spec.label}`}
                       className={cn(
-                        'mt-0.5 h-[18px] w-[18px] rounded-[5px] border flex items-center justify-center shrink-0 cursor-pointer transition-colors',
+                        'mt-0.5 h-[18px] w-[18px] rounded-[7px] border flex items-center justify-center shrink-0 cursor-pointer transition-colors',
                         done
-                          ? 'bg-amber-500 border-amber-500 text-black'
+                          ? 'bg-emerald-600 border-emerald-600 text-white'
                           : 'border-[var(--border-strong)] bg-[var(--surface)] hover:border-[var(--ink)]'
                       )}
                     >
@@ -214,17 +214,10 @@ export function StageChecklistBar({
                         {item.source && (
                           <span
                             className={cn(
-                              'font-mono-ui text-[9.5px] uppercase px-1.5 py-0.5 rounded border',
-                              item.source === 'upload' || item.source === 'uploaded' || item.source === 'link' || item.source === 'linked'
-                                ? 'border-sky-500/35 bg-sky-500/10 text-sky-400'
-                                : item.source === 'generated'
-                                  ? 'border-amber-500/35 bg-amber-500/10 text-amber-400'
-                                  : item.source === 'auto'
-                                    ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-400'
-                                    : 'border-[var(--border)] bg-[var(--surface-subtle)] text-[var(--ink-muted)]'
+                              'text-[12px] px-1.5 py-0.5 rounded-[5px] border border-[var(--border)] bg-[var(--surface-subtle)] text-[var(--ink-secondary)]'
                             )}
                           >
-                            {item.source === 'auto' ? 'done for you' : item.source}
+                            {{ auto: 'Done for you', upload: 'Uploaded', uploaded: 'Uploaded', link: 'Linked', linked: 'Linked', generated: 'Made here', manual: 'Checked by you' }[item.source] || item.source}
                           </span>
                         )}
                       </div>
@@ -234,13 +227,13 @@ export function StageChecklistBar({
                           type="button"
                           onClick={() => handleOpenAttachment(item.path_or_url)}
                           title={item.path_or_url || item.label}
-                          className="mt-1 inline-flex items-center gap-1.5 max-w-full rounded-[6px] border border-[var(--border)] bg-[var(--surface-subtle)] px-2 py-0.5 text-[11px] font-mono-ui text-[var(--ink-secondary)] hover:text-[var(--ink)] hover:border-[var(--border-strong)] cursor-pointer"
+                          className="mt-1 inline-flex items-center gap-1.5 max-w-full rounded-[7px] border border-[var(--border)] bg-[var(--surface-subtle)] px-2 py-0.5 text-[12px] font-mono-ui text-[var(--ink-secondary)] hover:text-[var(--ink)] hover:border-[var(--border-strong)] cursor-pointer"
                         >
                           <ExternalLink className="h-3 w-3 shrink-0 opacity-70" />
                           <span className="truncate">{item.label}</span>
                         </button>
                       ) : (
-                        <div className="text-[11.5px] text-[var(--ink-muted)] mt-0.5 leading-snug">
+                        <div className="text-[13px] text-[var(--ink-muted)] mt-0.5 leading-snug">
                           {spec.hint}
                         </div>
                       )}
@@ -267,7 +260,7 @@ export function StageChecklistBar({
                       onClick={() => onJumpStep?.(spec.stepTab)}
                       title={`Open ${spec.genLabel} inside ClipCutter`}
                     >
-                      <Sparkles className="h-3 w-3 text-amber-500" />
+                      <Sparkles className="h-3 w-3 text-[var(--ink-muted)]" />
                       {spec.genLabel}
                     </Button>
                   </div>
@@ -279,7 +272,7 @@ export function StageChecklistBar({
                       value={linkVal}
                       onChange={(e) => setLinkVal(e.target.value)}
                       placeholder="Paste Google Doc / ChatGPT URL or /Users/... local path…"
-                      className="h-7 text-[11.5px] font-mono-ui flex-1"
+                      className="h-7 text-[13px] font-mono-ui flex-1"
                       autoFocus
                       onKeyDown={(e) => { if (e.key === 'Enter') attachLink(spec.key) }}
                     />

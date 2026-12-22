@@ -1443,12 +1443,12 @@ def api_system_storage():
     import cc_db as db_mod
 
     buckets = [
-        {"id": "shorts_cache", "label": "Shorts Temp Cache (RVM + Remotion)", "cleanable": True, **_dir_size_info(APP_DIR / "shorts_cache")},
-        {"id": "custom_motion_cache", "label": "Custom Motion Temp Cache", "cleanable": True, **_dir_size_info(APP_DIR / "custom_motion_cache")},
-        {"id": "roughcut_cache", "label": "Rough Cut Motion Renders", "cleanable": False, **_dir_size_info(APP_DIR / "roughcut")},
-        {"id": "shorts_out", "label": "Exported Shorts (~/ClipCutter_Shorts)", "cleanable": False, **_dir_size_info(Path.home() / "ClipCutter_Shorts")},
-        {"id": "motion_out", "label": "Custom Motion Exports (~/ClipCutter_Motion)", "cleanable": False, **_dir_size_info(CUSTOM_MOTION_OUT_DIR)},
-        {"id": "thumb_gens", "label": "Thumbnail Studio Renders", "cleanable": False, **_dir_size_info(APP_DIR / "thumbnail_studio" / "generations")},
+        {"id": "shorts_cache", "label": "Shorts working files", "cleanable": True, **_dir_size_info(APP_DIR / "shorts_cache")},
+        {"id": "custom_motion_cache", "label": "Graphics working files", "cleanable": True, **_dir_size_info(APP_DIR / "custom_motion_cache")},
+        {"id": "roughcut_cache", "label": "Rough cuts and their graphics", "cleanable": False, **_dir_size_info(APP_DIR / "roughcut")},
+        {"id": "shorts_out", "label": "Finished Shorts", "cleanable": False, **_dir_size_info(Path.home() / "ClipCutter_Shorts")},
+        {"id": "motion_out", "label": "Saved graphics", "cleanable": False, **_dir_size_info(CUSTOM_MOTION_OUT_DIR)},
+        {"id": "thumb_gens", "label": "Thumbnails", "cleanable": False, **_dir_size_info(APP_DIR / "thumbnail_studio" / "generations")},
     ]
     total_mb = round(sum(b["size_bytes"] for b in buckets) / (1024 * 1024), 1)
     cleanable_mb = round(sum(b["size_bytes"] for b in buckets if b["cleanable"]) / (1024 * 1024), 1)

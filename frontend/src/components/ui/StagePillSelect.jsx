@@ -84,8 +84,8 @@ export function StagePillSelect({
         className={cn(
           'relative inline-flex items-center justify-between rounded-full border font-semibold select-none min-w-0 cursor-pointer transition-colors',
           variant === 'header'
-            ? cn('h-7 px-2.5 gap-1.5 text-[11.5px]', stageSelectStyle(st))
-            : cn('h-[22px] pl-1.5 pr-1 gap-0.5 text-[9.5px]', stagePillStyle(st)),
+            ? cn('h-7 px-2.5 gap-1.5 text-[13px]', stageSelectStyle(st))
+            : cn('h-[22px] pl-1.5 pr-1 gap-0.5 text-[11px]', stagePillStyle(st)),
           fullWidth && 'w-full',
           className
         )}
@@ -115,7 +115,7 @@ export function StagePillSelect({
               transform: pos.openUp ? 'translateY(-100%)' : undefined,
               boxShadow: 'var(--shadow-popover)',
             }}
-            className="z-[9999] rounded-[10px] border border-[var(--border-strong)] bg-[var(--surface)] p-1 text-[12px] font-sans text-[var(--ink)] anim-fade"
+            className="z-[9999] rounded-[10px] border border-[var(--border-strong)] bg-[var(--surface)] p-1 text-[13px] font-sans text-[var(--ink)] anim-fade"
           >
             {ALL_STAGE_OPTIONS.map((opt) => {
               const selected = opt.id === st
@@ -131,7 +131,7 @@ export function StagePillSelect({
                     if (opt.id !== st) onChange?.(opt.id)
                   }}
                   className={cn(
-                    'flex w-full items-center justify-between gap-2 rounded-[6px] px-2.5 py-1.5 text-left text-[12px] leading-snug cursor-pointer transition-colors',
+                    'flex w-full items-center justify-between gap-2 rounded-[7px] px-2.5 py-1.5 text-left text-[13px] leading-snug cursor-pointer transition-colors',
                     selected
                       ? 'bg-[var(--surface-active)] text-[var(--ink)] font-medium'
                       : 'text-[var(--ink-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--ink)]'

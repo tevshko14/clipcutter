@@ -60,7 +60,7 @@ function GraphicRows({ spec, value, onChange }) {
       {rows.map((row, i) => (
         <div key={i} className="rounded-[8px] border border-[var(--border)] p-2.5 space-y-2">
           <div className="flex items-center justify-between">
-            <span className="text-[11px] font-semibold text-[var(--ink)]">{row.name || `${spec.one} ${i + 1}`}</span>
+            <span className="text-[12px] font-semibold text-[var(--ink)]">{row.name || `${spec.one} ${i + 1}`}</span>
             {rows.length > 1 && (
               <button
                 type="button"
@@ -74,12 +74,12 @@ function GraphicRows({ spec, value, onChange }) {
           </div>
           <div className="grid grid-cols-2 gap-2">
             {spec.fields.filter((f) => !f[2]).map(([field, label]) => (
-              <label key={field} className="block text-[10.5px] font-medium text-[var(--ink-muted)]">
+              <label key={field} className="block text-[12px] font-medium text-[var(--ink-muted)]">
                 {label}
                 <Input
                   value={String(row[field] ?? '')}
                   onChange={(e) => onChange(setRow(rows, i, field, e.target.value))}
-                  className="mt-1 h-8 text-[12px]"
+                  className="mt-1 h-8 text-[13px]"
                 />
               </label>
             ))}
@@ -620,31 +620,31 @@ export function CustomMotionBuilder({
         {/* 1. Template Picker + Duration */}
         <section className="space-y-2.5">
           <div className="flex items-center justify-between">
-            <span className="text-[11px] font-semibold uppercase tracking-[0.07em] text-[var(--ink-muted)]">
-              1. Pick Motion Template
+            <span className="text-[12px] font-semibold  text-[var(--ink-muted)]">
+              1. Pick a graphic
             </span>
             {currentTpl && (
               <Tag tone={currentTpl.transparent ? 'ok' : 'neutral'}>
-                {currentTpl.transparent ? 'Alpha .mov' : '1080p .mp4'}
+                {currentTpl.transparent ? 'Over your video' : 'Full screen'}
               </Tag>
             )}
           </div>
           <select
             value={tplId}
             onChange={(e) => selectTemplate(e.target.value)}
-            className="w-full h-9 rounded-[8px] border border-[var(--border-strong)] bg-[var(--surface-subtle)] px-2.5 text-[12.5px] font-medium text-[var(--ink)] focus:outline-none focus:border-[var(--info)] cursor-pointer"
+            className="w-full h-9 rounded-[8px] border border-[var(--border-strong)] bg-[var(--surface-subtle)] px-2.5 text-[13px] font-medium text-[var(--ink)] focus:outline-none focus:border-[var(--info)] cursor-pointer"
           >
             {templates.map((t) => (
               <option key={t.id} value={t.id}>
-                {t.label} ({t.id})
+                {t.label}
               </option>
             ))}
           </select>
 
           {Array.isArray(currentTpl?.variants) && currentTpl.variants.length > 1 && (
             <div className="space-y-1">
-              <label className="block text-[10.5px] font-medium text-[var(--ink-muted)]">
-                Visual Variant
+              <label className="block text-[12px] font-medium text-[var(--ink-muted)]">
+                Version
               </label>
               <div className="flex flex-wrap gap-1.5">
                 {currentTpl.variants.map((v) => {
@@ -663,9 +663,9 @@ export function CustomMotionBuilder({
                         })
                       }}
                       className={cn(
-                        'rounded-[6px] border px-2 py-1 text-[11px] font-medium cursor-pointer transition-colors',
+                        'rounded-[7px] border px-2 py-1 text-[12px] font-medium cursor-pointer transition-colors',
                         active
-                          ? 'border-amber-400/60 bg-amber-500/20 text-amber-200'
+                          ? 'border-[var(--ink-secondary)] bg-[var(--surface-active)] text-[var(--ink)]'
                           : 'border-[var(--border-strong)] bg-[var(--surface-subtle)] text-[var(--ink-secondary)] hover:text-[var(--ink)]'
                       )}
                     >
@@ -679,19 +679,19 @@ export function CustomMotionBuilder({
 
           <div className="grid grid-cols-[1fr_92px] gap-2">
             <div>
-              <label className="block text-[10.5px] font-medium text-[var(--ink-muted)] mb-1">
-                Export Name / Label
+              <label className="block text-[12px] font-medium text-[var(--ink-muted)] mb-1">
+                Name
               </label>
               <Input
                 value={label}
                 onChange={(e) => setLabel(e.target.value)}
                 placeholder="e.g. SpaceX Valuation Chart"
-                className="h-8 text-[12px]"
+                className="h-8 text-[13px]"
               />
             </div>
             <div>
-              <label className="block text-[10.5px] font-medium text-[var(--ink-muted)] mb-1">
-                Duration (s)
+              <label className="block text-[12px] font-medium text-[var(--ink-muted)] mb-1">
+                Seconds
               </label>
               <Input
                 type="number"
@@ -700,17 +700,17 @@ export function CustomMotionBuilder({
                 step={0.5}
                 value={durationSec}
                 onChange={(e) => setDurationSec(Math.max(3, Math.min(maxSec, Number(e.target.value) || 6.5)))}
-                className="h-8 text-[12px] font-mono-ui"
+                className="h-8 text-[13px] font-mono-ui"
               />
             </div>
           </div>
         </section>
 
         {/* 2. Optional 1-Sentence AI Quick-Fill */}
-        <section className="rounded-[9px] border border-amber-500/25 bg-amber-500/[0.06] p-2.5 space-y-2">
-          <div className="flex items-center gap-1.5 text-[11px] font-semibold text-amber-300">
+        <section className="rounded-[9px] border border-[var(--border)] bg-[var(--surface-subtle)] p-2.5 space-y-2">
+          <div className="flex items-center gap-1.5 text-[12px] font-semibold text-[var(--ink)]">
             <Sparkles className="h-3.5 w-3.5" />
-            <span>AI Quick-Fill (Optional)</span>
+            <span>Fill it in with AI (optional)</span>
           </div>
           <div className="flex gap-1.5">
             <Input
@@ -718,7 +718,7 @@ export function CustomMotionBuilder({
               onChange={(e) => setAiBrief(e.target.value)}
               onKeyDown={(e) => e.key === 'Enter' && handleAiFill()}
               placeholder='e.g. "SpaceX valuation $100B to $350B" or "NVDA 1Y chart"'
-              className="h-8 text-[11.5px] flex-1"
+              className="h-8 text-[13px] flex-1"
             />
             <Button
               variant="secondary"
@@ -737,17 +737,17 @@ export function CustomMotionBuilder({
         {isChartTpl && (
           <section className="rounded-[9px] border border-[var(--border-strong)] bg-[var(--surface-subtle)] p-3 space-y-2.5">
             <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.06em] text-[var(--ink)]">
+              <div className="flex items-center gap-1.5 text-[12px] font-semibold  text-[var(--ink)]">
                 <TrendingUp className="h-3.5 w-3.5 text-emerald-400" />
-                <span>Stock / Valuation Data</span>
+                <span>Price data</span>
               </div>
               <button
                 type="button"
                 onClick={loadSpaceXValuationPreset}
-                className="text-[10.5px] font-medium text-amber-300 hover:underline cursor-pointer"
+                className="text-[12px] font-medium text-[var(--ink-secondary)] hover:underline cursor-pointer"
                 title="Load a ready-to-tweak SpaceX private valuation curve"
               >
-                Load SpaceX Private Preset
+                Use SpaceX example
               </button>
             </div>
 
@@ -761,7 +761,7 @@ export function CustomMotionBuilder({
                 }}
                 onKeyDown={(e) => e.key === 'Enter' && handleFetchTicker()}
                 placeholder="Ticker (TSLA, DXYZ, SPCX)"
-                className="h-8 text-[12px] font-mono-ui uppercase"
+                className="h-8 text-[13px] font-mono-ui uppercase"
               />
               <select
                 value={timeframeInput}
@@ -769,7 +769,7 @@ export function CustomMotionBuilder({
                   setTimeframeInput(e.target.value)
                   updateProp('timeframe', e.target.value)
                 }}
-                className="h-8 rounded-[7px] border border-[var(--border-strong)] bg-[var(--surface)] px-1.5 font-mono-ui text-[11.5px] text-[var(--ink)]"
+                className="h-8 rounded-[7px] border border-[var(--border-strong)] bg-[var(--surface)] px-1.5 font-mono-ui text-[13px] text-[var(--ink)]"
               >
                 {TIMEFRAMES.map((tf) => (
                   <option key={tf} value={tf}>
@@ -778,19 +778,19 @@ export function CustomMotionBuilder({
                 ))}
               </select>
               <Button
-                variant="brand"
+                variant="primary"
                 size="xs"
                 onClick={handleFetchTicker}
                 disabled={fetchingTicker}
                 className="h-8 px-2.5"
               >
                 {fetchingTicker ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <RefreshCw className="h-3.5 w-3.5" />}
-                <span>Fetch Yahoo</span>
+                <span>Get prices</span>
               </Button>
             </div>
 
             {tickerBadge && (
-              <div className="flex items-center gap-1.5 text-[11px] font-mono-ui text-emerald-300">
+              <div className="flex items-center gap-1.5 text-[12px] font-mono-ui text-emerald-300">
                 <Check className="h-3.5 w-3.5 shrink-0" />
                 <span className="truncate">{tickerBadge}</span>
               </div>
@@ -799,35 +799,35 @@ export function CustomMotionBuilder({
             <button
               type="button"
               onClick={() => setShowCustomPoints((v) => !v)}
-              className="flex items-center gap-1 text-[11px] text-[var(--ink-secondary)] hover:text-[var(--ink)] cursor-pointer"
+              className="flex items-center gap-1 text-[12px] text-[var(--ink-secondary)] hover:text-[var(--ink)] cursor-pointer"
             >
               {showCustomPoints ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />}
-              <span>Custom / Private Company Data Points (for non-public stocks like SpaceX)</span>
+              <span>Your own numbers, for private companies</span>
             </button>
 
             {badSeries && <p role="alert" className="text-xs text-amber-300">{seriesError}</p>}
             {showCustomPoints && (
               <div className="space-y-2 pt-1 border-t border-[var(--border)]">
                 <div>
-                  <label className="block text-[10.5px] text-[var(--ink-muted)] mb-1">
+                  <label className="block text-[12px] text-[var(--ink-muted)] mb-1">
                     Values (comma-separated numbers, e.g. 74, 100, 127, 180, 210, 350)
                   </label>
                   <Input
                     value={pointsCsv}
                     onChange={(e) => applyCustomPoints(e.target.value, datesCsv)}
                     placeholder="74, 100, 127, 180, 210, 350"
-                    className="h-8 font-mono-ui text-[11.5px]"
+                    className="h-8 font-mono-ui text-[13px]"
                   />
                 </div>
                 <div>
-                  <label className="block text-[10.5px] text-[var(--ink-muted)] mb-1">
-                    X-Axis Date Labels (comma-separated, e.g. 2021, 2022, 2023, 2024, 2025)
+                  <label className="block text-[12px] text-[var(--ink-muted)] mb-1">
+                    Dates (comma-separated, e.g. 2021, 2022, 2023, 2024, 2025)
                   </label>
                   <Input
                     value={datesCsv}
                     onChange={(e) => applyCustomPoints(pointsCsv, e.target.value)}
                     placeholder="2021, 2022, 2023, 2024, 2025"
-                    className="h-8 font-mono-ui text-[11.5px]"
+                    className="h-8 font-mono-ui text-[13px]"
                   />
                 </div>
               </div>
@@ -838,10 +838,10 @@ export function CustomMotionBuilder({
               <button
                 type="button"
                 onClick={() => setShowLogoMgr((v) => !v)}
-                className="flex items-center gap-1 text-[11px] text-[var(--ink-secondary)] hover:text-[var(--ink)] cursor-pointer"
+                className="flex items-center gap-1 text-[12px] text-[var(--ink-secondary)] hover:text-[var(--ink)] cursor-pointer"
               >
                 {showLogoMgr ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />}
-                <span>Pinned Brand Logos ({customLogos.length}) — override SPCX / SOFI logos everywhere</span>
+                <span>Logos ({customLogos.length}) — override SPCX / SOFI logos everywhere</span>
               </button>
               {showLogoMgr && (
                 <div className="space-y-2">
@@ -850,11 +850,11 @@ export function CustomMotionBuilder({
                       value={logoTicker}
                       onChange={(e) => setLogoTicker(e.target.value.toUpperCase())}
                       placeholder={tickerInput || 'Ticker (e.g. SPCX)'}
-                      className="h-7 w-28 font-mono-ui text-[11px] uppercase"
+                      className="h-7 w-28 font-mono-ui text-[12px] uppercase"
                     />
-                    <label className="inline-flex h-7 items-center gap-1 rounded-[6px] border border-amber-500/40 bg-amber-500/12 px-2.5 text-[11px] font-medium text-amber-300 hover:bg-amber-500/20 cursor-pointer">
+                    <label className="inline-flex h-7 items-center gap-1 rounded-[6px] border border-[var(--border-strong)] bg-[var(--surface)] px-2.5 text-[12px] font-medium text-[var(--ink)] hover:bg-amber-500/20 cursor-pointer">
                       {uploadingLogo ? <Loader2 className="h-3 w-3 animate-spin" /> : <Plus className="h-3 w-3" />}
-                      <span>Pin PNG Logo</span>
+                      <span>Add logo</span>
                       <input
                         type="file"
                         accept="image/*"
@@ -871,14 +871,14 @@ export function CustomMotionBuilder({
                       {customLogos.map((lg) => (
                         <div
                           key={lg.ticker}
-                          className="inline-flex items-center gap-1.5 rounded-[6px] border border-[var(--border)] bg-[var(--surface)] px-2 py-1 text-[10.5px]"
+                          className="inline-flex items-center gap-1.5 rounded-[6px] border border-[var(--border)] bg-[var(--surface)] px-2 py-1 text-[12px]"
                         >
                           <img src={lg.url} alt={lg.ticker} className="h-4 w-4 rounded-sm object-contain bg-white/10" />
                           <span className="font-mono-ui font-semibold text-[var(--ink)]">${lg.ticker}</span>
                           <button
                             type="button"
                             onClick={() => handleDeleteCustomLogo(lg.ticker)}
-                            className="text-[var(--ink-muted)] hover:text-rose-400 cursor-pointer"
+                            className="text-[var(--ink-muted)] hover:text-[var(--brand)] cursor-pointer"
                             title="Remove override"
                           >
                             ×
@@ -896,16 +896,16 @@ export function CustomMotionBuilder({
         {/* 4. Structured Editable Fields */}
         <section className="space-y-2.5 border-t border-[var(--border)] pt-3">
           <div className="flex items-center justify-between">
-            <span className="text-[11px] font-semibold uppercase tracking-[0.07em] text-[var(--ink-muted)]">
-              2. Customize Content
+            <span className="text-[12px] font-semibold  text-[var(--ink-muted)]">
+              2. Change the words and numbers
             </span>
             <button
               type="button"
               onClick={() => setShowRawJson((v) => !v)}
-              className="inline-flex items-center gap-1 text-[11px] text-[var(--info)] hover:underline cursor-pointer"
+              className="inline-flex items-center gap-1 text-[12px] text-[var(--info)] hover:underline cursor-pointer"
             >
               <Code2 className="h-3 w-3" />
-              <span>{showRawJson ? 'Hide JSON' : 'Advanced JSON'}</span>
+              <span>{showRawJson ? 'Hide raw data' : 'Raw data'}</span>
             </button>
           </div>
 
@@ -929,18 +929,18 @@ export function CustomMotionBuilder({
               if (key === 'sentiment') {
                 return (
                   <div key={key}>
-                    <label className="block text-[10.5px] font-medium text-[var(--ink-muted)] mb-1">
-                      Sentiment Color
+                    <label className="block text-[12px] font-medium text-[var(--ink-muted)] mb-1">
+                      Color
                     </label>
                     <select
                       value={String(val || 'gold')}
                       onChange={(e) => updateProp(key, e.target.value)}
-                      className="w-full h-8 rounded-[7px] border border-[var(--border-strong)] bg-[var(--surface-subtle)] px-2 text-[12px] text-[var(--ink)]"
+                      className="w-full h-8 rounded-[7px] border border-[var(--border-strong)] bg-[var(--surface-subtle)] px-2 text-[13px] text-[var(--ink)]"
                     >
-                      <option value="gold">Gold (Neutral / Highlight)</option>
-                      <option value="bullish">Bullish (Emerald Green)</option>
-                      <option value="bearish">Bearish (Coral Red)</option>
-                      <option value="neutral">Neutral (Royal Slate)</option>
+                      <option value="gold">Gold</option>
+                      <option value="bullish">Green</option>
+                      <option value="bearish">Red</option>
+                      <option value="neutral">Grey</option>
                     </select>
                   </div>
                 )
@@ -948,7 +948,7 @@ export function CustomMotionBuilder({
               if (type === 'number') {
                 return (
                   <div key={key}>
-                    <label className="block text-[10.5px] font-medium text-[var(--ink-muted)] mb-1">
+                    <label className="block text-[12px] font-medium text-[var(--ink-muted)] mb-1">
                       {prettyFieldLabel(key)}
                     </label>
                     <Input
@@ -959,7 +959,7 @@ export function CustomMotionBuilder({
                         const n = parseFloat(e.target.value)
                         updateProp(key, Number.isFinite(n) ? n : 0)
                       }}
-                      className="h-8 font-mono-ui text-[12px]"
+                      className="h-8 font-mono-ui text-[13px]"
                     />
                   </div>
                 )
@@ -969,7 +969,7 @@ export function CustomMotionBuilder({
                 if (isSimpleStringArr) {
                   return (
                     <div key={key}>
-                      <label className="block text-[10.5px] font-medium text-[var(--ink-muted)] mb-1">
+                      <label className="block text-[12px] font-medium text-[var(--ink-muted)] mb-1">
                         {prettyFieldLabel(key)} (one per line)
                       </label>
                       <textarea
@@ -984,14 +984,14 @@ export function CustomMotionBuilder({
                               .filter(Boolean)
                           )
                         }
-                        className="w-full rounded-[7px] border border-[var(--border-strong)] bg-[var(--bg)] p-2 text-[11.5px] text-[var(--ink)] focus:outline-none focus:border-[var(--info)]"
+                        className="w-full rounded-[7px] border border-[var(--border-strong)] bg-[var(--bg)] p-2 text-[13px] text-[var(--ink)] focus:outline-none focus:border-[var(--info)]"
                       />
                     </div>
                   )
                 }
                 return (
                   <div key={key}>
-                    <label className="block text-[10.5px] font-medium text-[var(--ink-muted)] mb-1">
+                    <label className="block text-[12px] font-medium text-[var(--ink-muted)] mb-1">
                       {prettyFieldLabel(key)} (structured JSON)
                     </label>
                     <textarea
@@ -1006,7 +1006,7 @@ export function CustomMotionBuilder({
                           toast.error(`Invalid JSON in ${key}`)
                         }
                       }}
-                      className="w-full rounded-[7px] border border-[var(--border-strong)] bg-[var(--bg)] p-2 font-mono-ui text-[11px] text-[var(--ink)] focus:outline-none focus:border-[var(--info)]"
+                      className="w-full rounded-[7px] border border-[var(--border-strong)] bg-[var(--bg)] p-2 font-mono-ui text-[12px] text-[var(--ink)] focus:outline-none focus:border-[var(--info)]"
                     />
                   </div>
                 )
@@ -1014,7 +1014,7 @@ export function CustomMotionBuilder({
               const isLong = key === 'quote' || key === 'subline' || key === 'body' || String(val || '').length > 55
               return (
                 <div key={key}>
-                  <label className="block text-[10.5px] font-medium text-[var(--ink-muted)] mb-1">
+                  <label className="block text-[12px] font-medium text-[var(--ink-muted)] mb-1">
                     {graphicLabel(tplId, key) || prettyFieldLabel(key)}
                   </label>
                   {isLong ? (
@@ -1022,13 +1022,13 @@ export function CustomMotionBuilder({
                       rows={2}
                       value={String(val ?? '')}
                       onChange={(e) => updateProp(key, e.target.value)}
-                      className="w-full rounded-[7px] border border-[var(--border-strong)] bg-[var(--bg)] p-2 text-[12px] text-[var(--ink)] focus:outline-none focus:border-[var(--info)]"
+                      className="w-full rounded-[7px] border border-[var(--border-strong)] bg-[var(--bg)] p-2 text-[13px] text-[var(--ink)] focus:outline-none focus:border-[var(--info)]"
                     />
                   ) : (
                     <Input
                       value={String(val ?? '')}
                       onChange={(e) => updateProp(key, e.target.value)}
-                      className="h-8 text-[12px]"
+                      className="h-8 text-[13px]"
                     />
                   )}
                 </div>
@@ -1054,9 +1054,9 @@ export function CustomMotionBuilder({
                     setRawJsonErr(err.message)
                   }
                 }}
-                className="w-full rounded-[8px] border border-[var(--border-strong)] bg-[var(--bg)] p-2.5 font-mono-ui text-[11px] text-[var(--ink)]"
+                className="w-full rounded-[8px] border border-[var(--border-strong)] bg-[var(--bg)] p-2.5 font-mono-ui text-[12px] text-[var(--ink)]"
               />
-              {rawJsonErr && <div className="text-[11px] text-rose-400">{rawJsonErr}</div>}
+              {rawJsonErr && <div className="text-[12px] text-rose-400">{rawJsonErr}</div>}
             </div>
           )}
         </section>
@@ -1065,24 +1065,24 @@ export function CustomMotionBuilder({
       {/* Right Live Preview, Render & Export Stage */}
       <div className="flex min-h-0 flex-1 flex-col overflow-y-auto bg-[var(--bg)] p-4 space-y-4">
         {editingCueTarget && (
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-[10px] border border-sky-500/40 bg-sky-500/12 px-3.5 py-2.5 text-[12px]">
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-[10px] border border-sky-500/40 bg-sky-500/12 px-3.5 py-2.5 text-[13px]">
             <div className="min-w-0">
               <div className="font-semibold text-sky-200">
                 Editing Rough Cut Cue on {editingCueTarget.videoFilename}
               </div>
-              <div className="font-mono-ui text-[10.5px] text-sky-300/80">
+              <div className="font-mono-ui text-[12px] text-sky-300/80">
                 @{Math.floor((editingCueTarget.startSec || 0) / 60)}:{String(Math.floor((editingCueTarget.startSec || 0) % 60)).padStart(2, '0')} · Updates &amp; re-renders ONLY this single cue
               </div>
             </div>
             <div className="flex items-center gap-2 shrink-0">
               <Button
-                variant="brand"
+                variant="primary"
                 size="xs"
                 onClick={handleUpdateExistingRoughCutCue}
                 disabled={updatingCue}
               >
                 {updatingCue ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Check className="h-3.5 w-3.5" />}
-                <span>{updatingCue ? 'Re-Rendering Cue…' : 'Save & Re-Render Cue on Video'}</span>
+                <span>{updatingCue ? 'Updating…' : 'Save and update the video'}</span>
               </Button>
               {onReturnToRoughCut && (
                 <Button
@@ -1105,18 +1105,18 @@ export function CustomMotionBuilder({
         <div className="shrink-0 rounded-[12px] border border-[var(--border)] bg-[var(--surface)] overflow-hidden">
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border)] px-3.5 py-2">
             <div className="flex items-center gap-2 min-w-0">
-              <Film className="h-3.5 w-3.5 text-amber-400 shrink-0" />
-              <span className="truncate text-[12.5px] font-semibold text-[var(--ink)]">
-                Live 1920×1080 Preview — {currentTpl?.label}
+              <Film className="h-3.5 w-3.5 text-[var(--ink-muted)] shrink-0" />
+              <span className="truncate text-[13px] font-semibold text-[var(--ink)]">
+                Preview: {currentTpl?.label}
               </span>
             </div>
             <div className="flex items-center gap-2.5">
               <select
                 value={presetId}
                 onChange={(e) => setPresetId(e.target.value)}
-                className="h-7 rounded-[6px] border border-[var(--border-strong)] bg-[var(--surface-subtle)] px-2 text-[11px] text-[var(--ink)]"
+                className="h-7 rounded-[6px] border border-[var(--border-strong)] bg-[var(--surface-subtle)] px-2 text-[12px] text-[var(--ink)]"
               >
-                <option value="active">Active Brand Style</option>
+                <option value="active">Your style</option>
                 {presets.map((p) => (
                   <option key={p.id} value={p.id}>
                     {p.name}
@@ -1166,7 +1166,7 @@ export function CustomMotionBuilder({
           <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[var(--border)] bg-[var(--surface-subtle)] px-3.5 py-2.5">
             <div className="flex flex-wrap items-center gap-2">
               <Button
-                variant="brand"
+                variant="primary"
                 size="sm"
                 onClick={() => handleRender(true)}
                 disabled={rendering}
@@ -1174,8 +1174,8 @@ export function CustomMotionBuilder({
                 {rendering ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Download className="h-3.5 w-3.5" />}
                 <span>
                   {rendering
-                    ? 'Rendering 1080p Locally (~8s)…'
-                    : `Render & Reveal ${currentTpl?.transparent ? '.mov (Alpha)' : '.mp4'}`}
+                    ? 'Making it, about 8 seconds…'
+                    : 'Make and show the file'}
                 </span>
               </Button>
               <Button
@@ -1185,7 +1185,7 @@ export function CustomMotionBuilder({
                 title={`Open ${outDir} in Finder`}
               >
                 <FolderOpen className="h-3.5 w-3.5" />
-                <span>Open Folder</span>
+                <span>Open folder</span>
               </Button>
             </div>
 
@@ -1195,7 +1195,7 @@ export function CustomMotionBuilder({
                 <select
                   value={targetJobId}
                   onChange={(e) => setTargetJobId(e.target.value)}
-                  className="h-8 max-w-[190px] rounded-[7px] border border-[var(--border-strong)] bg-[var(--surface)] px-2 text-[11.5px] text-[var(--ink)]"
+                  className="h-8 max-w-[190px] rounded-[7px] border border-[var(--border-strong)] bg-[var(--surface)] px-2 text-[13px] text-[var(--ink)]"
                 >
                   {roughCuts.map((j) => (
                     <option key={j.id} value={j.id}>
@@ -1208,7 +1208,7 @@ export function CustomMotionBuilder({
                   onChange={(e) => setTargetTimecode(e.target.value)}
                   placeholder="mm:ss"
                   title="Timestamp on Rough Cut timeline (mm:ss)"
-                  className="h-8 w-16 font-mono-ui text-[11.5px] text-center"
+                  className="h-8 w-16 font-mono-ui text-[13px] text-center"
                 />
                 <Button
                   variant="secondary"
@@ -1218,7 +1218,7 @@ export function CustomMotionBuilder({
                   title="Render (if needed) and drop directly onto V3 of this Rough Cut"
                 >
                   {sendingToRc ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Send className="h-3.5 w-3.5" />}
-                  <span>Add to Video V3</span>
+                  <span>Add to video</span>
                 </Button>
               </div>
             )}
@@ -1229,18 +1229,18 @@ export function CustomMotionBuilder({
         <div className="rounded-[12px] border border-[var(--border)] bg-[var(--surface)] p-3.5 space-y-2.5">
           <div className="flex items-center justify-between gap-2">
             <div>
-              <div className="text-[12.5px] font-semibold text-[var(--ink)]">
-                Your Custom Graphics ({history.length})
+              <div className="text-[13px] font-semibold text-[var(--ink)]">
+                Graphics you made ({history.length})
               </div>
-              <div className="font-mono-ui text-[10.5px] text-[var(--ink-muted)]">
-                Saved to {outDir} — drag straight into DaVinci Resolve anytime
+              <div className="font-mono-ui text-[12px] text-[var(--ink-muted)]">
+                Saved to {outDir}. Drag them straight into Resolve.
               </div>
             </div>
           </div>
 
           {history.length === 0 ? (
-            <div className="rounded-[8px] border border-dashed border-[var(--border)] py-6 text-center text-[12px] text-[var(--ink-muted)]">
-              No custom renders yet — pick a ticker or template on the left and click <strong>Render &amp; Reveal</strong>.
+            <div className="rounded-[8px] border border-dashed border-[var(--border)] py-6 text-center text-[13px] text-[var(--ink-muted)]">
+              No custom renders yet — pick a ticker or template on the left and click <strong>Make and show the file</strong>.
             </div>
           ) : (
             <div className="space-y-1.5">
@@ -1251,24 +1251,24 @@ export function CustomMotionBuilder({
                 >
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center gap-2">
-                      <span className="truncate text-[12.5px] font-semibold text-[var(--ink)]">{it.label}</span>
-                      <Tag tone={it.transparent ? 'ok' : 'neutral'}>{it.template}</Tag>
-                      <span className="font-mono-ui text-[10.5px] text-[var(--ink-muted)]">
+                      <span className="truncate text-[13px] font-semibold text-[var(--ink)]">{it.label}</span>
+                      {it.transparent && <Tag tone="neutral">Over your video</Tag>}
+                      <span className="font-mono-ui text-[12px] text-[var(--ink-muted)]">
                         {it.duration_sec}s · {it.size_mb} MB · {it.created_at}
                       </span>
                     </div>
-                    <div className="truncate font-mono-ui text-[10.5px] text-[var(--ink-muted)]">
+                    <div className="truncate font-mono-ui text-[12px] text-[var(--ink-muted)]">
                       {it.filename}
                     </div>
                   </div>
                   <div className="flex items-center gap-1.5 shrink-0">
                     <Button variant="ghost" size="xs" onClick={() => loadHistoryItem(it)}>
                       <Plus className="h-3 w-3" />
-                      <span>Load &amp; Tweak</span>
+                      <span>Change it</span>
                     </Button>
                     <Button variant="secondary" size="xs" onClick={() => handleReveal(it.path)}>
                       <FolderOpen className="h-3 w-3" />
-                      <span>Reveal</span>
+                      <span>Show file</span>
                     </Button>
                     <Button variant="ghost" size="icon-xs" onClick={() => deleteHistoryItem(it.id)} title="Remove from list">
                       <Trash2 className="h-3.5 w-3.5 text-[var(--ink-muted)]" />
