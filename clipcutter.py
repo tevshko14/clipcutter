@@ -183,6 +183,7 @@ import cc_short_video as short_video
 import cc_shorts as shorts_eng
 import cc_shorts_director as shorts_dir
 import cc_x_threads as xthreads_eng
+import cc_changelog
 import cc_prompter as prompter_eng
 import cc_whatsapp as wa_eng
 import cc_autolive as autolive_eng
@@ -1093,6 +1094,10 @@ def legacy_index():
         if candidate.exists():
             return candidate.read_text()
     return "index.html not found", 404
+
+@app.route("/api/changelog")
+def api_changelog():
+    return jsonify(cc_changelog.as_json())
 
 @app.route("/api/check")
 def api_check():

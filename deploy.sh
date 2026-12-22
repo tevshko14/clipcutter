@@ -90,6 +90,7 @@ echo "[3/6] TypeScript check (motion_engine) + Vite production build (frontend).
 (cd "$REPO_DIR/motion_engine" && npx tsc --noEmit)
 (cd "$REPO_DIR/frontend" && npm run build)
 echo "  ✓ Remotion TS + Frontend UI built cleanly."
+python3 "$REPO_DIR/scripts/check_version.py" --installed
 
 if [[ "$SKIP_TESTS" -eq 0 ]]; then
   echo "[4/6] Running full ClipCutter QA test suite..."

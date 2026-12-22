@@ -1,0 +1,99 @@
+"""ClipCutter's version number and change log, shown when Tevis clicks the version in the sidebar.
+
+Every update that reaches the app needs a new entry at the top. deploy.sh and the pre-push check
+(scripts/check_version.py) stop an update that has none.
+
+Numbers: the first goes up for a big new area, the second for new features, the third for fixes only.
+Write each line for Tevis: what he will notice, in plain words, no file or code names.
+"""
+
+KINDS = ("new", "better", "fixed")
+
+RELEASES = [
+    {"version": "6.1.0", "date": "2026-12-22", "title": "Version number and change log", "changes": [
+        ("new", "The version number is at the bottom of the sidebar. Click it to see what changed in each update."),
+        ("new", "An update can't be installed without a new version number and a note saying what changed."),
+    ]},
+    {"version": "6.0.1", "date": "2026-12-22", "title": "Planner shows every video", "changes": [
+        ("fixed", "Older videos no longer disappear from the calendar and monthly counts once you have more than 40 cards."),
+        ("fixed", "Automatic tests no longer run on your real app, where they were leaving blank cards and empty folders."),
+    ]},
+    {"version": "6.0.0", "date": "2026-12-22", "title": "New graphics look and fact check", "changes": [
+        ("new", "Fact check: a graphic with a number or quote you didn't say or script is held back until you approve, edit or remove it."),
+        ("new", "Cleaner navy and gold look for the graphics in long videos and Shorts, with easier-to-read dates on charts."),
+        ("new", "Follow the money: a graphic that builds as you explain who is paying whom."),
+        ("new", "Price target math: a graphic that builds as you work out a target."),
+        ("new", "Moving exhibits: a screenshot can move to the line you're reading. \"Keep it still\" turns it off."),
+        ("new", "A newer graphics planner that picks fewer moments and checks its own work. It's off unless you switch it on in Settings."),
+    ]},
+    {"version": "5.5.0", "date": "2026-12-21", "title": "Create Short, automatic live shows and a reliability check", "changes": [
+        ("new", "Create Short: build a Short from your own footage."),
+        ("new", "Live shows can be set up and ended automatically from your YouTube streams."),
+        ("new", "WhatsApp alerts to your mod chat when a stream is scheduled or live."),
+        ("new", "Optional sound design for Shorts. It's off unless you turn it on."),
+        ("fixed", "Security and reliability fixes across the app after a full audit."),
+    ]},
+    {"version": "5.4.0", "date": "2026-12-18", "title": "Text-based Shorts editing and more graphics", "changes": [
+        ("new", "Edit a Short by cutting and restoring words in its transcript."),
+        ("new", "Text behind your head, slider reveals, counters and a live stock drawdown chart."),
+        ("new", "Automatic check of how a finished Short looks."),
+        ("better", "Shorts re-render much faster after a small change."),
+        ("better", "Title Lab and Thumbnail Studio updated with newer YouTube title and thumbnail ideas."),
+        ("fixed", "Shorts of 2 to 3 minutes no longer get cut off at 1:35."),
+    ]},
+    {"version": "5.3.0", "date": "2026-12-12", "title": "Thumbnail Studio and Shorts from full streams", "changes": [
+        ("new", "Thumbnail Studio with a live canvas you can edit directly."),
+        ("new", "Find Shorts in full livestreams of 2 to 4 hours."),
+        ("new", "Compare Shorts layouts before rendering, and make covers for them."),
+        ("better", "Rough Cut now leads into Packaging, then Shorts and X threads."),
+        ("fixed", "Shorts made from several pieces no longer lose their sound."),
+    ]},
+    {"version": "5.2.0", "date": "2026-12-08", "title": "X threads and daily backups", "changes": [
+        ("new", "Thread Library: draft X threads from your videos."),
+        ("new", "Daily backups of your ClipCutter data."),
+        ("new", "Bring in a Short you've already edited."),
+    ]},
+    {"version": "5.1.0", "date": "2026-12-07", "title": "Studio tools that run on your Mac", "changes": [
+        ("new", "Background removal, image upscaling, voice clean-up and voice patching, all on your own computer."),
+        ("new", "Overlays keep clear of your face, and clips can be reframed for Shorts in one click."),
+        ("better", "Cuts and captions line up more closely with each word."),
+    ]},
+    {"version": "5.0.0", "date": "2026-12-06", "title": "Motion graphics, Title Lab and Thumbnail Lab", "changes": [
+        ("new", "Motion graphics for long videos, planned from what you say and placed on the DaVinci Resolve timeline."),
+        ("new", "Title Lab: Claude, Gemini and ChatGPT each suggest titles."),
+        ("new", "Thumbnail Lab with AI thumbnail ideas."),
+        ("new", "Month view, drag and drop, and a Kalshi ad count on the Planner."),
+        ("better", "Scheduled cards move to Published by themselves on their date."),
+    ]},
+    {"version": "4.1.0", "date": "2026-12-02", "title": "New design, Planner and Producer", "changes": [
+        ("new", "Redesigned app with light and dark modes."),
+        ("new", "Planner with a weekly schedule and a daily market brief."),
+        ("new", "Producer: go from an idea to a script, slides and a PDF."),
+    ]},
+    {"version": "4.0.0", "date": "2026-11-29", "title": "Rough Cut", "changes": [
+        ("new", "Rough Cut: compares your recording with your script, removes dead space and repeated takes, and exports to DaVinci Resolve."),
+        ("new", "Review the takes and pauses before you export."),
+    ]},
+    {"version": "3.2.0", "date": "2026-08-28", "title": "Better live clips", "changes": [
+        ("new", "Merge nearby clips, reject clips, track what you've posted and pull a clip again with new times."),
+        ("new", "Clip transcripts, with a ready-made prompt for turning one into a Short."),
+        ("new", "Optional YouTube login to get past download blocks."),
+    ]},
+    {"version": "3.1.0", "date": "2026-07-16", "title": "One-click clips", "changes": [
+        ("better", "Clips convert by themselves, and the folder opens when they're done."),
+        ("better", "Simpler app with the old, unused screens removed."),
+    ]},
+    {"version": "3.0.0", "date": "2026-07-15", "title": "Live Show", "changes": [
+        ("new", "Mark timestamps and clips while you stream, then get all the clips in one click."),
+    ]},
+    {"version": "2.0.0", "date": "2026-03-29", "title": "First version", "changes": [
+        ("new", "Cut clips from your YouTube streams."),
+    ]},
+]
+
+VERSION = RELEASES[0]["version"]
+
+
+def as_json() -> dict:
+    return {"ok": True, "version": VERSION, "releases": [
+        {**r, "changes": [{"kind": k, "text": t} for k, t in r["changes"]]} for r in RELEASES]}

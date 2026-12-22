@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Automated ClipCutter QA Sweep (run automatically on every git push via .git/hooks/pre-push).
 
-Verifies:
+Verifies that an app change has a new version and change log entry, then:
   1. Python syntax across every *.py module
   2. JavaScript syntax across every <script> block in index.html
   3. TypeScript type-check (tsc --noEmit) across motion_engine/
@@ -26,6 +26,10 @@ def step(msg: str):
 
 
 def main() -> int:
+    # An update that changes the app needs a new version and a change log entry
+    if subprocess.run([sys.executable, str(ROOT / "scripts" / "check_version.py"), "--pushed"]).returncode != 0:
+        return 1
+
     # 1. Python compile check on all top-level modules
     step("1/4 Checking Python syntax across all modules...")
     py_files = sorted(ROOT.glob("*.py"))

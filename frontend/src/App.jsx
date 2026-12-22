@@ -28,6 +28,7 @@ import { ShortsStudioView } from '@/components/ShortsStudioView'
 import { XThreadsView } from '@/components/XThreadsView'
 import { NewVideoModal } from '@/components/NewVideoModal'
 import { CommandPalette } from '@/components/CommandPalette'
+import { ChangeLog } from '@/components/ChangeLog'
 
 const LEGACY_VIEWS = new Set(['live', 'clips', 'history', 'roughcut', 'snipcut', 'settings'])
 
@@ -397,6 +398,7 @@ export default function App() {
               <span>{theme === 'dark' ? 'Light Mode' : 'Dark Mode'}</span>
             </span>
           </button>
+          <ChangeLog />
         </div>
       </aside>
 
