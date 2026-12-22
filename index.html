@@ -6149,7 +6149,7 @@ function renderAutoLiveBar() {
   const host = $('autoLiveBar');
   if (!host) return;
   const st = autoLiveState || {
-    settings: { enabled: true, auto_stage: true, auto_end: true, auto_prompter: false },
+    settings: { enabled: true, auto_stage: true, auto_end: true, auto_cut: true, auto_prompter: false },
     upcoming_streams: []
   };
   const cfg = st.settings || {};
@@ -6172,6 +6172,7 @@ function renderAutoLiveBar() {
         <button class="prompter-pill${cfg.enabled ? ' active' : ''}" onclick="autoLiveToggle('enabled')" title="Automatically start Live Show synced to YouTube's exact start time when you go live">Auto-Start</button>
         <button class="prompter-pill${cfg.auto_stage ? ' active' : ''}" onclick="autoLiveToggle('auto_stage')" title="Automatically pre-create upcoming scheduled shows in your Shows list">Auto-Stage</button>
         <button class="prompter-pill${cfg.auto_end ? ' active' : ''}" onclick="autoLiveToggle('auto_end')" title="Automatically end Live Show once YouTube confirms your broadcast ended">Auto-End</button>
+        <button class="prompter-pill${cfg.auto_cut ? ' active' : ''}" onclick="autoLiveToggle('auto_cut')" title="Cut your Potential Clips automatically once YouTube has processed the stream. Only streams that end while this is on.">Auto-Cut</button>
         <button class="prompter-pill${cfg.auto_prompter ? ' active' : ''}" onclick="autoLiveToggle('auto_prompter')" title="Automatically open YouTube Live Chat on your Elgato Prompter when going live">Auto-Prompter</button>
         <button class="prompter-pill" onclick="autoLiveSyncNow()" ${autoLiveSyncing ? 'disabled' : ''} title="Check YouTube /streams right now">${autoLiveSyncing ? 'Syncing…' : '&#8635; Sync'}</button>
       </div>
@@ -6252,9 +6253,20 @@ async function pollAutoLiveShows(forceRefresh) {
       }
     }
 
+    // The ended show on screen: keep its automatic cutting line current without redrawing the page
+    if (currentShow && currentShow.state === 'ended') {
+      const fresh = shows.find(s => s.id === currentShow.id);
+      if (fresh) {
+        currentShow.auto_cut = fresh.auto_cut;
+        if (fresh.generated_session_id) currentShow.generated_session_id = fresh.generated_session_id;
+        const el = $('autoCutNote');
+        if (el) el.innerHTML = autoCutNote(currentShow);
+      }
+    }
+
     // 3. On the Lobby: refresh list if a new upcoming show was auto-staged (without disturbing active typing)
     if (!currentShow) {
-      const sig = shows.map(s => `${s.id}:${s.state}:${s.timestamp_count}:${s.clip_count}`).join('|');
+      const sig = shows.map(s => `${s.id}:${s.state}:${s.timestamp_count}:${s.clip_count}:${(s.auto_cut || {}).text || ''}`).join('|');
       const activeId = document.activeElement && document.activeElement.id;
       const typingNew = (activeId === 'newShowTitle' || activeId === 'newShowUrl');
       if (!typingNew && (forceRefresh || (lastKnownLobbyIds && sig !== lastKnownLobbyIds))) {
@@ -6324,7 +6336,7 @@ function renderLiveLobby(shows) {
               ${series ? `<span class="show-series-pill ${series.cls}">${esc(series.label)}</span>` : ''}
               ${isLive ? '<span class="show-row-live">&#9679; LIVE</span>' : ''}
             </div>
-            <div class="show-row-date">${date}${s.state === 'pre' ? ' · not started' : ''}</div>
+            <div class="show-row-date">${date}${s.state === 'pre' ? ' · not started' : ''}${s.auto_cut && s.auto_cut.state !== 'skipped' ? ` · <span${s.auto_cut.state === 'stopped' ? ' style="color:var(--yellow);"' : ''}>Auto-Cut: ${s.auto_cut.state === 'stopped' ? 'stopped. Open the show to see why.' : esc(s.auto_cut.text)}</span>` : ''}</div>
           </div>
           <div class="show-row-side">
             <div class="show-stats">
@@ -6674,6 +6686,29 @@ async function deleteEntry(entryId) {
   renderEntryLists();
 }
 
+// What automatic cutting is doing with this ended show, with the button that applies.
+function autoCutNote(s) {
+  const a = s.auto_cut;
+  if (!a) return '';
+  const busy = a.state === 'waiting' || a.state === 'cutting';
+  const dot = { done: 'var(--green)', stopped: 'var(--yellow)' }[a.state] || 'var(--text-dimmer)';
+  return `<div style="display:flex;align-items:center;gap:9px;flex-wrap:wrap;padding:9px 11px;margin-bottom:12px;border:1px solid var(--border-strong);border-radius:8px;font-size:12.5px;line-height:1.45;">
+    <span style="width:7px;height:7px;border-radius:50%;background:${dot};flex:0 0 auto;"></span>
+    <span style="flex:1;min-width:200px;"><strong>Auto-Cut:</strong> <span style="color:var(--text-dim);">${esc(a.text)}</span></span>
+    ${a.session_id ? `<button class="btn-ghost btn-sm" onclick="viewGeneratedSession('${escJs(a.session_id)}')" style="flex:0 0 auto;width:auto;">View clips</button>` : ''}
+    ${busy ? `<button class="btn-ghost btn-sm" onclick="autoCutAction('skip')" style="flex:0 0 auto;width:auto;">Don't cut</button>`
+      : a.state !== 'done' ? `<button class="btn-ghost btn-sm" onclick="autoCutAction('again')" style="flex:0 0 auto;width:auto;">${a.state === 'skipped' ? 'Cut after all' : 'Try again'}</button>` : ''}
+  </div>`;
+}
+
+async function autoCutAction(action) {
+  const d = await api('POST', `/api/shows/${currentShow.id}/auto-cut`, { action });
+  if (d.error) { toast(d.error); return; }
+  currentShow.auto_cut = d.auto_cut;
+  const el = $('autoCutNote');
+  if (el) el.innerHTML = autoCutNote(currentShow);
+}
+
 function renderShowEnded() {
   stopLiveTimer();
   const s = currentShow;
@@ -6696,6 +6731,7 @@ function renderShowEnded() {
       <div class="section-label">Get Clips</div>
       <div style="font-size:12.5px;color:var(--text-dim);line-height:1.5;">No Potential Clips entries on this show. Move a timestamp over with &#8644; or add one below.</div>
       ` : `
+      <div id="autoCutNote">${autoCutNote(s)}</div>
       <div class="live-getclips-head">
         <div class="section-label">Get Clips <span style="color:var(--text-dimmer);">— ${clipCount} potential clip${clipCount === 1 ? '' : 's'}</span></div>
         <div class="live-source-row">
@@ -6868,6 +6904,7 @@ async function toggleTimestampsAdded(checked) {
   try {
     const d = await api('PUT', `/api/shows/${currentShow.id}`, {timestamps_added: checked});
     if (d.error) throw new Error(d.error);
+    pollAutoLiveShows(false);
   } catch (e) { toast('Could not save — try again'); }
 }
 

@@ -10,6 +10,12 @@ Write each line for Tevis: what he will notice, in plain words, no file or code 
 KINDS = ("new", "better", "fixed")
 
 RELEASES = [
+    {"version": "6.3.0", "date": "2026-12-22", "title": "Auto-Cut your marked moments", "changes": [
+        ("new", "Auto-Cut: after a stream ends, the moments you marked are cut for you once YouTube has finished processing it. Turn it off with the Auto-Cut button on the Live Show page."),
+        ("new", "If YouTube isn't ready it tries again later, with longer waits each time. If YouTube blocks downloads it stops and tells you."),
+        ("new", "It waits while you're live, when less than 15 GB of disk space is free, and until you tick that your timestamps are on YouTube."),
+        ("better", "Auto-Cut lines clips up with the exact start of the YouTube video, even if the show was started late."),
+    ]},
     {"version": "6.2.0", "date": "2026-12-22", "title": "Fewer held graphics", "changes": [
         ("new", "When the planner makes up a quote for a long video, the graphic now uses the sentence you read there, credited to Fundamentals of Investing. \"Put it back\" restores the old wording."),
         ("new", "\"Use my words\" does the same for a held quote in a plan you already have."),

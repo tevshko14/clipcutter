@@ -188,6 +188,7 @@ import cc_changelog
 import cc_prompter as prompter_eng
 import cc_whatsapp as wa_eng
 import cc_autolive as autolive_eng
+import cc_autocut as autocut_eng
 import base64
 import zipfile
 
@@ -758,7 +759,7 @@ def _finish_clip(clip_id: str, session_id: str):
         conn.commit()
         claimed = cur.rowcount > 0
 
-    if claimed:
+    if claimed and not autocut_eng.is_auto_session(session_id):  # don't pop a folder up over whatever he's doing
         out_dir = get_session_output_dir(session_id)
         log.info("Session %s complete — opening %s", session_id, out_dir)
         if sys.platform == "darwin":
@@ -2119,12 +2120,13 @@ def _build_clip_specs(clip_entries, merge_groups, offset, duration):
     return specs
 
 
-def _create_clip_session(url: str, local_file: str, clip_specs: list, title: str = "") -> str:
-    """Create a session + clips and kick off workers. Returns session_id.
+def _create_clip_session(url: str, local_file: str, clip_specs: list, title: str = "",
+                         session_id: str = "", run_now: bool = True) -> str:
+    """Create a session + clips and kick off workers (unless run_now is False). Returns session_id.
     clip_specs: [{note, center, duration}] — start/end derived from center±half.
     Source: local ffmpeg extraction when local_file is set, else yt-dlp from url.
     title names the output folder (YYYY-MM-DD_Title)."""
-    session_id = uuid.uuid4().hex[:12]
+    session_id = session_id or uuid.uuid4().hex[:12]
     conn = get_db()
     try:
         conn.execute(
@@ -2150,7 +2152,7 @@ def _create_clip_session(url: str, local_file: str, clip_specs: list, title: str
     finally:
         conn.close()
 
-    for clip_id in clip_ids:
+    for clip_id in clip_ids if run_now else ():
         if local_file:
             threading.Thread(target=extract_clip_local, args=(clip_id, local_file), daemon=True).start()
         else:
@@ -2871,6 +2873,41 @@ def api_open_url():
     return jsonify({"ok": True})
 
 
+# ---------- Automatic cutting of marked moments ----------
+
+def _probe_finished_stream(url: str) -> dict:
+    """Ask YouTube about an ended stream without downloading it."""
+    cmd = [*get_ytdlp_cmd(), "--dump-json", "--skip-download", "--no-playlist", "-f", YTDLP_HD_FORMAT, "--", url]
+    try:
+        res = subprocess.run(cmd, capture_output=True, text=True, timeout=90)
+    except subprocess.TimeoutExpired:
+        return {"error": "YouTube took too long to answer."}
+    if res.returncode != 0:
+        return {"error": _classify_download_error((res.stdout or "") + (res.stderr or ""))}
+    try:
+        d = json.loads(res.stdout.splitlines()[0])
+    except (ValueError, IndexError):
+        return {"error": "YouTube's answer couldn't be read."}
+    return {
+        "ready": d.get("live_status") in ("was_live", "not_live") and bool(d.get("duration")),
+        "full_quality": all(f.get("protocol") == "https" for f in d.get("requested_formats") or [{}]),
+        "duration": d.get("duration"), "release_timestamp": d.get("release_timestamp"),
+    }
+
+
+def _create_auto_session(url: str, marks: tuple, title: str, session_id: str) -> None:
+    entries, groups, offset = marks
+    window = load_config().get("default_clip_window", 5) * 60
+    _create_clip_session(url, "", _build_clip_specs(entries, groups, offset, window), title=title, session_id=session_id, run_now=False)
+
+
+# Late lookups, so the workers can be replaced in tests.
+autocut = autocut_eng.AutoCutter(
+    probe=lambda url: _probe_finished_stream(url), create=_create_auto_session,
+    download=lambda clip_id, url: download_clip(clip_id, url), retry=lambda clip_id: retry_clip(clip_id), disk_path=APP_DIR,
+)
+
+
 # ---------- Live Show Routes (v3) ----------
 
 def _show_state(show: dict) -> str:
@@ -2921,6 +2958,7 @@ def api_list_shows():
             ORDER BY s.created_at DESC
             LIMIT 30
         """).fetchall())
+    auto = autocut.statuses()
     for r in rows:
         r["state"] = _show_state(r)
         r["timestamp_count"] = r["timestamp_count"] or 0
@@ -2928,6 +2966,7 @@ def api_list_shows():
         r["raw_clip_count"] = r["raw_clip_count"] or 0
         r["posted_count"] = r["posted_count"] or 0
         r["rejected_count"] = r["rejected_count"] or 0
+        r["auto_cut"] = auto.get(r["id"])
     return jsonify({"shows": rows})
 
 
@@ -2945,7 +2984,21 @@ def api_get_show(show_id):
         ).fetchall())
     show["state"] = _show_state(show)
     show["entries"] = entries
+    show["auto_cut"] = autocut.statuses().get(show_id)
     return jsonify(show)
+
+
+@app.route("/api/shows/<show_id>/auto-cut", methods=["POST"])
+def api_show_auto_cut(show_id):
+    """Leave this stream out of automatic cutting, or try it again."""
+    action = (request.json or {}).get("action")
+    if action not in ("skip", "again"):
+        return jsonify({"error": "action must be skip|again"}), 400
+    with with_db() as conn:
+        if not conn.execute("SELECT 1 FROM shows WHERE id = ?", (show_id,)).fetchone():
+            return jsonify({"error": "Show not found"}), 404
+    (autocut.skip if action == "skip" else autocut.again)(show_id)
+    return jsonify({"ok": True, "auto_cut": autocut.statuses().get(show_id)})
 
 
 @app.route("/api/shows/<show_id>", methods=["PUT"])
@@ -3389,7 +3442,10 @@ def api_auto_live_settings():
     data = request.json or {}
     if not isinstance(data, dict):
         return jsonify({"ok": False, "error": "Invalid settings payload"}), 400
+    was_on = autolive_eng.get_saved_settings()["auto_cut"]
     saved = autolive_eng.save_auto_live_settings(data)
+    if saved["auto_cut"] and not was_on:
+        autocut_eng.start_from_now()
     wa_eng.whatsapp.wake_watcher()
     return jsonify({"ok": True, "settings": saved})
 
@@ -11184,6 +11240,9 @@ def main():
 
     # Background watcher: auto-notify Moderator WhatsApp Group when a new YouTube livestream is scheduled
     wa_eng.whatsapp.start_background_watcher()
+
+    # Cut the moments he marked, once YouTube has processed a stream that ended
+    autocut.start()
 
     # Check for file passed via sys.argv (right-click "Open With")
     if len(sys.argv) > 1:

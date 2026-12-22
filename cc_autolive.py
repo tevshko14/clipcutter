@@ -28,6 +28,7 @@ DEFAULT_AUTO_LIVE_SETTINGS: dict[str, Any] = {
     "enabled": True,          # Auto-start Live Show when YouTube broadcast goes live
     "auto_stage": True,       # Auto-create pre-live show when upcoming stream is scheduled
     "auto_end": True,         # Auto-end Live Show once YouTube confirms stream ended (was_live)
+    "auto_cut": True,         # Cut the marked moments once YouTube has processed the ended stream (cc_autocut)
     "auto_prompter": False,   # Optional: auto-open YouTube Live Chat on Elgato Prompter when going live
 }
 
@@ -35,7 +36,7 @@ DEFAULT_AUTO_LIVE_SETTINGS: dict[str, Any] = {
 def normalize_settings(raw: dict[str, Any] | None = None) -> dict[str, Any]:
     src = raw if isinstance(raw, dict) else {}
     out = copy.deepcopy(DEFAULT_AUTO_LIVE_SETTINGS)
-    for k in ("enabled", "auto_stage", "auto_end", "auto_prompter"):
+    for k in DEFAULT_AUTO_LIVE_SETTINGS:
         if k in src:
             out[k] = bool(src[k])
     return out

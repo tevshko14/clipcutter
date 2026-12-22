@@ -204,6 +204,7 @@ DEFAULT_CONFIG = {
         "enabled": True,
         "auto_stage": True,
         "auto_end": True,
+        "auto_cut": True,
         "auto_prompter": False,
     },
 }
