@@ -1,0 +1,175 @@
+"""The film reel title: the video being edited pulls back into a reel of earlier clips, then the channel card lands on it.
+
+Only the middle picture changes from video to video. The ten clips around it are fixed and live in
+~/.clipcutter/motion_assets/title_reel (they're his footage, so they are never part of the code).
+"""
+import hashlib
+import logging
+import os
+import shutil
+import subprocess
+import uuid
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from typing import Callable, Optional
+
+from cc_config import APP_DIR
+
+log = logging.getLogger("clipcutter")
+
+REEL_DIR = APP_DIR / "motion_assets" / "title_reel"
+SIDES = {"left": ["left1", "left2", "left3", "left4"], "right": ["right1", "right2", "right3", "right4"], "middle": ["middle1", "middle2"]}
+SAMPLE = REEL_DIR / "sample.mp4"  # stands in on the review screen, where the real one isn't made yet
+LENGTH = 7.4
+BEAT = 0.1  # dark pause before the video goes on
+FPS = 30
+_KEEP = ("file_path", "filename", "media_type", "width", "height", "duration_sec", "end_sec", "gap_sec", "lead_in_sec",
+         "native_duration_sec", "fps_num", "fps_den", "has_audio", "note")
+
+
+class TitleFailed(RuntimeError):
+    """The film reel title couldn't be made, so the export uses the ordinary title card."""
+
+
+def ready() -> bool:
+    return SAMPLE.is_file() and (REEL_DIR / "face.png").is_file() and all((REEL_DIR / f"{n}.mp4").is_file() for s in SIDES.values() for n in s)
+
+
+def wanted(cfg: dict) -> bool:
+    return (cfg.get("title_style") or "reel") == "reel" and ready()
+
+
+def card_cfg(cfg: dict) -> dict:
+    """The title settings used to find its place in a video."""
+    path = (cfg.get("title_card_path") or "").strip()
+    if wanted(cfg) and not os.path.isfile(os.path.expanduser(path)):
+        path = str(SAMPLE)
+    return {
+        "path": path,
+        "duration_sec": float(cfg.get("title_card_duration") or 3.0),
+        "gap_sec": float(cfg.get("title_card_gap_sec") if cfg.get("title_card_gap_sec") is not None else 1.5),
+        "phrases": (cfg.get("title_card_phrases") or "").strip(),
+    }
+
+
+def apply(visuals: Optional[dict], cfg: dict) -> dict:
+    """Give a video's title the style chosen in Settings. Safe to repeat; a title he swapped for his own file is left alone."""
+    visuals = visuals if isinstance(visuals, dict) else {}
+    for p in visuals.get("placements") or []:
+        if p.get("kind") != "title_card":
+            continue
+        if wanted(cfg) and not p.get("own_title"):
+            _use(p)
+        elif p.get("reel"):
+            plain(p)
+    return visuals
+
+
+def _use(p: dict) -> None:
+    if not p.get("reel"):
+        p["plain"] = {k: p[k] for k in _KEEP if k in p}
+        p["reel"] = True
+        if p.pop("no_other_title", None):
+            p["enabled"] = True
+    start = float(p.get("start_sec") or 0.0)
+    split = float(p.get("split_sec") if p.get("split_sec") is not None else start + float(p.get("lead_in_sec") or 0.9))
+    lead = split - start if 0.2 <= split - start <= 5.0 else float(p["plain"].get("lead_in_sec") or 0.9)
+    p.update({
+        "file_path": str(SAMPLE), "filename": "Film reel title", "media_type": "video", "width": 1920, "height": 1080,
+        "duration_sec": LENGTH, "native_duration_sec": LENGTH, "fps_num": FPS, "fps_den": 1, "has_audio": False,
+        "lead_in_sec": round(lead, 3), "gap_sec": round(LENGTH - lead + BEAT, 2),
+        # The rest plays in the pause, so only the words under its start are taken
+        "end_sec": round(start + lead + BEAT, 3),
+        "note": "This video zooms out into your film reel. It's made when you export.",
+    })
+
+
+def plain(p: dict) -> None:
+    """Back to the ordinary title card."""
+    for k in _KEEP:
+        p.pop(k, None)
+    p.update(p.pop("plain", None) or {})
+    p.pop("reel", None)
+    if p.get("file_path") == str(SAMPLE):  # he never had another title
+        p.update(enabled=False, no_other_title=True)
+
+
+def pictures(src: Path, folder: Path, at: float, width: int, count: int, first: int = 1) -> None:
+    """Numbered pictures at 30 a second, from number `first`. If the recording ends first, its last picture stays."""
+    folder.mkdir(parents=True, exist_ok=True)
+    vf = f"fps={FPS},tpad=stop_mode=clone:stop={count},scale={width}:-2:in_color_matrix=bt709:out_color_matrix=bt601:out_range=pc,format=yuvj420p"
+    r = subprocess.run(
+        ["ffmpeg", "-nostdin", "-v", "error", "-y", "-ss", f"{max(0.0, at):.4f}", "-t", f"{count / FPS + 0.5:.3f}", "-i", str(src),
+         "-an", "-vf", vf, "-frames:v", str(count), "-start_number", str(first), "-q:v", "2", str(folder / "%d.jpg")],
+        capture_output=True, text=True, timeout=120,
+    )
+    if r.returncode != 0 or not (folder / f"{first + count - 1}.jpg").is_file():
+        raise TitleFailed(f"Couldn't read {src.name}: {(r.stderr or 'no picture there').strip()[-160:]}")
+
+
+def make(source: str, at: float, out_dir: Path) -> str:
+    """Make the title with `source` from second `at` in the middle. Reuses an earlier one. Returns its path."""
+    if not ready():
+        raise TitleFailed("The film reel clips are missing")
+    count = round(LENGTH * FPS)
+
+    def fill(stage: Path, tag: str) -> dict:
+        with ThreadPoolExecutor(4) as pool:
+            jobs = [pool.submit(pictures, Path(source), stage / "now", at, 1920, count)]
+            jobs += [pool.submit(pictures, REEL_DIR / f"{n}.mp4", stage / n, 0.0, 800, count) for s in SIDES.values() for n in s]
+            for j in jobs:
+                j.result()
+        shutil.copy2(REEL_DIR / "face.png", stage / "face.png")
+        return {"now": f"{tag}/now", "face": f"{tag}/face.png", "durationSec": LENGTH, **{k: [f"{tag}/{n}" for n in s] for k, s in SIDES.items()}}
+
+    clips = sorted((f.name, f.stat().st_size) for f in REEL_DIR.iterdir() if f.is_file())
+    return render("ReelTitle", "titlecard_film_reel", source, (round(at, 3), clips), LENGTH, out_dir, fill)
+
+
+def render(composition: str, name: str, source: str, made_from: tuple, length: float, out_dir: Path, fill: Callable[[Path, str], dict]) -> str:
+    """Render one of the channel's own graphics over `source`, or reuse it when nothing it was made from changed.
+
+    `fill(folder, tag)` puts its pictures in the folder and returns its props. "titlecard" in the name keeps it out of the lessons
+    from finished edits.
+    """
+    import cc_motion as mot
+    from cc_short_video import _get_cached_short_remotion_bundle, _short_remotion_src_fingerprint
+
+    engine_dir = mot.find_motion_engine_dir()
+    if not engine_dir:
+        raise TitleFailed("The graphics engine is missing")
+    st = os.stat(source)
+    key = hashlib.sha1(repr((source, st.st_size, int(st.st_mtime), made_from, _short_remotion_src_fingerprint(engine_dir))).encode()).hexdigest()[:12]
+    out = Path(out_dir) / f"{name}_{key}.mp4"
+    if out.is_file() and mot._probe_video_duration_sec(str(out)) > length - 0.2:
+        return str(out)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    base_cmd, env = mot._build_remotion_runtime(engine_dir)
+    bundle = _get_cached_short_remotion_bundle(engine_dir, base_cmd, env)
+    public = bundle / "public"
+    root = public if public.is_dir() else bundle
+    tag = f"stage/title_{uuid.uuid4().hex[:8]}"
+    stage, tmp = root / tag, out.with_name(out.stem + ".rendering.mp4")
+    worker = None
+    try:
+        props = fill(stage, tag)
+        concurrency = mot._optimal_remotion_concurrency()
+        cmd = mot._build_node_batch_cmd(engine_dir, base_cmd, str(bundle), concurrency)
+        worker = mot._PersistentRemotionWorker(cmd, cwd=engine_dir, env=env) if cmd else None
+        if worker is None or not worker.start():
+            raise TitleFailed("The graphics engine didn't start")
+        status, detail = worker.render_clip({
+            "id": "title", "compositionId": composition, "outputLocation": str(tmp), "inputProps": props,
+            "isOverlay": False, "concurrency": concurrency, "colorSpace": "bt709",  # so its picture matches the video under it
+        }, timeout=240.0)
+        if status != "ok" or mot._probe_video_duration_sec(str(tmp)) < length - 0.2:
+            raise TitleFailed(detail or "It came out too short")
+        os.replace(tmp, out)
+        return str(out)
+    except (OSError, subprocess.SubprocessError) as e:
+        raise TitleFailed(str(e)[:200]) from e
+    finally:
+        if worker is not None:
+            worker.close()
+        shutil.rmtree(stage, ignore_errors=True)
+        tmp.unlink(missing_ok=True)

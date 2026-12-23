@@ -163,6 +163,8 @@ from cc_log import log
 import cc_roughcut as rc
 import cc_visuals as vis
 import cc_llm_editor as llm_ed
+import cc_subscribe as subscribe
+import cc_title_reel as title_reel
 import cc_motion as mot
 import cc_speech_sync as speech_sync
 import cc_director_v2 as director_v2
@@ -1150,6 +1152,8 @@ def _dismiss_production_folder(resolved: str) -> None:
 def api_get_config():
     config = load_config()
     config = _public_settings(config)
+    config["title_reel_ready"] = title_reel.ready()
+    config["subscribe_ready"] = subscribe.ready()
     config["default_content_tiers"] = get_default_content_tiers()
     config["default_motion_style"] = get_default_motion_style()
     config["motion_presets"] = list_all_motion_presets(config)
@@ -1183,6 +1187,13 @@ def api_update_config():
             config["whisperx_word_align"] = val.strip().lower() not in ("0", "false", "off", "no")
         else:
             config["whisperx_word_align"] = bool(val)
+    if data.get("title_style") in ("reel", "file"):
+        config["title_style"] = data["title_style"]
+    if isinstance(data.get("subscribe_page"), bool):
+        config["subscribe_page"] = data["subscribe_page"]
+    for key, most in (("subscribe_count", 12), ("subscribe_about", 400)):
+        if isinstance(data.get(key), str):
+            config[key] = data[key].strip()[:most]
     if "title_card_path" in data:
         raw_tc = (data["title_card_path"] or "").strip()
         if raw_tc:
@@ -1255,6 +1266,8 @@ def api_update_config():
         config["motion_custom_presets"] = normalize_custom_motion_presets(data["motion_custom_presets"])
     save_config(config)
     resp_cfg = _public_settings(config)
+    resp_cfg["title_reel_ready"] = title_reel.ready()
+    resp_cfg["subscribe_ready"] = subscribe.ready()
     resp_cfg["default_content_tiers"] = get_default_content_tiers()
     resp_cfg["default_motion_style"] = get_default_motion_style()
     resp_cfg["motion_presets"] = list_all_motion_presets(config)
@@ -3902,12 +3915,7 @@ def roughcut_process(job_id: str):
             analysis["cut_engine"] = "heuristic-v4"
         lessons.keep_sentence_starts(analysis["units"])
 
-        title_card_cfg = {
-            "path": (cfg.get("title_card_path") or "").strip(),
-            "duration_sec": float(cfg.get("title_card_duration") or 3.0),
-            "gap_sec": float(cfg.get("title_card_gap_sec") if cfg.get("title_card_gap_sec") is not None else 1.5),
-            "phrases": (cfg.get("title_card_phrases") or "").strip(),
-        }
+        title_card_cfg = title_reel.card_cfg(cfg)
         has_title_card = bool(title_card_cfg["path"] and os.path.isfile(title_card_cfg["path"]))
         visuals_data = (
             vis.align_visuals_to_roughcut(
@@ -3916,6 +3924,8 @@ def roughcut_process(job_id: str):
             if (package or has_title_card)
             else {"package_dir": "", "map_source": "", "placements": [], "extra_assets": []}
         )
+        title_reel.apply(visuals_data, cfg)
+        subscribe.apply(visuals_data, analysis["units"], cfg)
 
         settings = dict(rc.DEFAULT_SETTINGS)
         if job.get("settings_json"):
@@ -4252,6 +4262,8 @@ def api_roughcut_get(job_id):
     timeline = _loads(job.pop("timeline_json", ""), {})
     video_info = _loads(job.pop("video_info_json", ""), {})
     visuals_data = _loads(job.pop("visuals_json", ""), {"package_dir": "", "map_source": "", "placements": [], "extra_assets": []})
+    title_reel.apply(visuals_data, load_config())
+    subscribe.apply(visuals_data, analysis.get("units"), load_config())
     prevet_data = _loads(job.pop("prevet_json", ""), None)
     motion_data = _load_job_motion(job, visuals_data, analysis_units=analysis.get("units"))
     job.pop("motion_json", None)
@@ -4762,6 +4774,7 @@ def api_motion_prompt(job_id):
     density = (data.get("density") or motion.get("density") or "high").strip().lower()
     units = analysis.get("units", [])
     cfg = load_config()
+    subscribe.apply(visuals_data, units, cfg)
     hybrid = mot.build_hybrid_context(visuals_data.get("placements") or [], motion["phase3_modes"], units)
     prompt = mot.build_director_prompt(
         units,
@@ -4867,6 +4880,7 @@ def _start_director_v2(job: dict, data: dict, density: str):
         visuals_data = json.loads(job.get("visuals_json") or "{}")
         units = analysis.get("units") or []
         motion = _load_job_motion(job, visuals_data)
+        subscribe.apply(visuals_data, units, cfg)
         hybrid = mot.build_hybrid_context(visuals_data.get("placements") or [], motion["phase3_modes"], units)
         used: dict = {}
         style = resolve_motion_style(cfg, motion.get("style_preset") or "")
@@ -4979,6 +4993,7 @@ def api_motion_generate(job_id):
     if density not in ("high", "balanced", "hook_only"):
         density = "high"
 
+    subscribe.apply(visuals_data, units, load_config())
     hybrid = mot.build_hybrid_context(visuals_data.get("placements") or [], motion["phase3_modes"], units)
     frame_only = bool(data.get("frame_only", False))
     pasted_json = (data.get("pasted_json") or "").strip()
@@ -6291,6 +6306,8 @@ def _run_roughcut_export_core(job_id: str, data: dict, task_id: str = "") -> tup
     timeline = json.loads(job["timeline_json"] or "{}")
     video_info = json.loads(job["video_info_json"] or "{}")
     visuals_data = json.loads(job.get("visuals_json") or "{}")
+    title_reel.apply(visuals_data, load_config() if mode != "dual_track" else {"title_style": "file"})  # that one is only for review
+    subscribe.apply(visuals_data, analysis.get("units"), load_config() if mode != "dual_track" else {"subscribe_page": False})
     prevet_data = json.loads(job.get("prevet_json") or "{}")
     motion_data = _load_job_motion(job, visuals_data, analysis_units=analysis.get("units"))
     motion_cues = motion_data.get("cues") or []
@@ -6300,7 +6317,7 @@ def _run_roughcut_export_core(job_id: str, data: dict, task_id: str = "") -> tup
     for pl in (visuals_data.get("placements") or []):
         kind = (pl.get("kind") or "").strip().lower()
         pid = str(pl.get("id") or "")
-        if kind in ("title_card", "title_slide"):
+        if kind in ("title_card", "title_slide", subscribe.KIND):
             placements.append(pl)
             continue
         if mot.should_suppress_raw_phase3_placement(pl, p3_modes.get(pid), motion_cues):
@@ -6379,11 +6396,52 @@ def _run_roughcut_export_core(job_id: str, data: dict, task_id: str = "") -> tup
     markers_edl_path = ""
     placed: list[dict] = []
 
-    rc.export_fcpxml(
-        export_src_video, video_info, timeline, fcpxml_path,
-        mode=mode, units=analysis.get("units", []), visuals=placements, prevet_data=prevet_data,
-        music_cfg=music_cfg, ad=ad, placed=placed,
-    )
+    titles = []
+
+    def _make_title(second: float) -> str:
+        _set_export_task(task_id, message="Making your film reel title… · about 30 seconds")
+        titles.append(title_reel.make(export_src_video, second, ROUGHCUT_CACHE_DIR / job_id / "motion"))
+        return titles[-1]
+
+    sub_note, subscribe_cfg = "", load_config()
+
+    def _make_subscribe(spot: dict, left_out: list) -> str:
+        nonlocal sub_note
+        sub_note = f"The subscribe page couldn't be made ({spot['error']}), so this export goes without it." if spot.get("error") else ""
+        if spot.get("error"):
+            return ""
+        _set_export_task(task_id, message="Making your subscribe page… · about 30 seconds")
+        try:
+            page = subscribe.make(export_src_video, spot, subscribe_cfg, ROUGHCUT_CACHE_DIR / job_id / "motion")
+        except title_reel.TitleFailed as e:
+            log.warning("Subscribe page skipped on export: %s", e)
+            sub_note = f"The subscribe page couldn't be made ({e}), so this export goes without it."
+            return ""
+        if left_out:
+            names = ", ".join(str(v.get("note") or v.get("filename") or "a graphic")[:60] for v in left_out)
+            sub_note = f"Left out because the subscribe page is on screen there: {names}. Hide the subscribe page under Visuals to keep it."
+        return page
+
+    def _write_timeline():
+        placed.clear()
+        rc.export_fcpxml(
+            export_src_video, video_info, timeline, fcpxml_path,
+            mode=mode, units=analysis.get("units", []), visuals=placements, prevet_data=prevet_data,
+            music_cfg=music_cfg, ad=ad, placed=placed, make_title=_make_title, make_subscribe=_make_subscribe,
+        )
+
+    title_warning, reels = "", [p for p in placements if p.get("reel") and p.get("enabled")]
+    try:
+        _write_timeline()
+        if reels and not titles:
+            raise title_reel.TitleFailed("the sentence it follows isn't in the cut")
+    except title_reel.TitleFailed as e:
+        log.warning("Film reel title skipped on export: %s", e)
+        for p in reels:
+            title_reel.plain(p)
+        title_warning = f"The film reel title couldn't be made ({e})" + (
+            ", so your other title card is in its place." if any(p.get("enabled") for p in reels) else ", so this export has no title.")
+        _write_timeline()
     if mode == "dual_track":  # the recording's own timecode
         placed = [{"src": 0.0, "src_end": float(video_info.get("duration") or 1e6), "at": 0.0, "clean": 0.0}]
     rc.export_srt(analysis.get("units", []), timeline, srt_path, placed=placed)
@@ -6460,7 +6518,7 @@ def _run_roughcut_export_core(job_id: str, data: dict, task_id: str = "") -> tup
         "color_look": color_look,
         "graded_video_path": export_src_video,
         "warning": " ".join(filter(None, [
-            grade_warning, held_note and f"{held_note} (Step 3).",
+            grade_warning, title_warning, sub_note, held_note and f"{held_note} (Step 3).",
             outdated and f"{outdated} graphic(s) have fixes that aren't in this export; press Render in Step 3, then export again.",
         ])),
         "fcpxml_path": fcpxml_path,
@@ -6634,18 +6692,15 @@ def api_roughcut_reanalyze(job_id):
     # Re-align visuals + persistent title card against the updated kept units
     package_dir = (job.get("package_dir") or "").strip()
     package = vis.scan_phase3_package(package_dir) if (package_dir and os.path.isdir(package_dir)) else None
-    title_card_cfg = {
-        "path": (cfg.get("title_card_path") or "").strip(),
-        "duration_sec": float(cfg.get("title_card_duration") or 3.0),
-        "gap_sec": float(cfg.get("title_card_gap_sec") if cfg.get("title_card_gap_sec") is not None else 1.5),
-        "phrases": (cfg.get("title_card_phrases") or "").strip(),
-    }
+    title_card_cfg = title_reel.card_cfg(cfg)
     has_tc = bool(title_card_cfg["path"] and os.path.isfile(title_card_cfg["path"]))
     visuals_data = (
         vis.align_visuals_to_roughcut(package, analysis["units"], float(video_info.get("duration") or 0.0), title_card_cfg=title_card_cfg)
         if (package or has_tc)
         else json.loads(job.get("visuals_json") or '{"package_dir":"","map_source":"","placements":[],"extra_assets":[]}')
     )
+    title_reel.apply(visuals_data, cfg)
+    subscribe.apply(visuals_data, analysis["units"], cfg)
 
     timeline = rc.build_timeline(
         analysis["units"],
@@ -6863,6 +6918,8 @@ def api_roughcut_asset(job_id):
         allowed_roots.append(Path(row["package_dir"]).resolve())
     allowed_files = set()
     cfg_tc = (load_config().get("title_card_path") or "").strip()
+    allowed_files.add(title_reel.SAMPLE.resolve())
+    allowed_files.add((subscribe.PAGE_DIR / "sample.mp4").resolve())
     if cfg_tc:
         allowed_files.add(Path(cfg_tc).expanduser().resolve())
     # Also allow any file explicitly stored in this job's visuals_json (e.g. title card at job creation time)
@@ -6898,6 +6955,7 @@ def api_roughcut_visuals_update(job_id):
     analysis = json.loads(job.get("analysis_json") or "{}")
     video_info = json.loads(job.get("video_info_json") or "{}")
     duration = float(video_info.get("duration") or 0.0)
+    subscribe.apply(visuals_data, analysis.get("units"), load_config())  # videos from before it have no row for it yet
     placements = visuals_data.setdefault("placements", [])
     action = data.get("action") or "update"
 
@@ -6913,11 +6971,15 @@ def api_roughcut_visuals_update(job_id):
             if not os.path.exists(fp):
                 return jsonify({"error": "Replacement image not found"}), 400
             w, h = vis.read_image_size(fp)
+            if item.get("reel"):
+                title_reel.plain(item)
             item["file_path"] = fp
             item["filename"] = Path(fp).name
             item["width"] = w
             item["height"] = h
             item["enabled"] = True
+            if item.get("kind") == "title_card":
+                item["own_title"] = True
         if "start_sec" in data:
             item["start_sec"] = max(0.0, round(float(data["start_sec"]), 3))
         if "duration_sec" in data:
@@ -6977,6 +7039,8 @@ def api_roughcut_visuals_update(job_id):
         vid = data.get("id")
         visuals_data["placements"] = [p for p in placements if p["id"] != vid]
 
+    title_reel.apply(visuals_data, load_config())
+    subscribe.apply(visuals_data, analysis.get("units"), load_config())
     _roughcut_update(job_id, visuals_json=json.dumps(visuals_data))
     return jsonify({"ok": True, "visuals": visuals_data})
 
@@ -7016,6 +7080,8 @@ def api_roughcut_visuals_paste(job_id):
     if target_id:
         item = next((p for p in placements if p["id"] == target_id), None)
         if item:
+            if item.get("reel"):
+                title_reel.plain(item)
             item["file_path"] = out_path
             item["filename"] = fname
             item["width"] = w

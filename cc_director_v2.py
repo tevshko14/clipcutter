@@ -407,7 +407,7 @@ def choose(cands: list[dict], own: list[dict], tl: Timeline, density: str, block
         elif twin:
             left.append({**c, "reason": f"Makes the same point as “{(twin.get('claim') or twin['text'])[:80]}”"})
         elif any(a < y and b > x for x, y in title_cards):
-            left.append({**c, "reason": "The title card is on screen here"})
+            left.append({**c, "reason": "The title card or subscribe page is on screen here"})
         else:
             open_.append(c)
 
@@ -862,7 +862,7 @@ def plan(units: list[dict], *, ask: Callable[[str, str, list], str], sheets: Cal
     thesis = str(seen.get("thesis") or "")[:400]
     cands = _candidates(seen["candidates"], tl)
 
-    title_cards = [(w["start_sec"], w["end_sec"]) for w in hybrid.get("reserved_windows") or [] if w.get("label") == "Auto Title Card"]
+    title_cards = [(w["start_sec"], w["end_sec"]) for w in hybrid.get("reserved_windows") or [] if w.get("label") in ("Auto Title Card", "Subscribe page")]
     price, left = None, []
     if "stock_price_trace" in checker.allowed:
         spots = _price_chart(tl, own, video_filename)

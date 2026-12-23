@@ -56,6 +56,14 @@ DEFAULT_CONFIG = {
     "whisperx_word_align": True,
     # Persistent Rough Cut auto title card (dropped on V3/V2 whenever an intro
     # transition phrase is spoken — works with or without a Phase 3 folder).
+    "title_style": "reel",  # "reel" = this video zooms out into his film reel, "file" = the picture or video below
+    "subscribe_page": True,  # on "subscribe and hit the bell" the video shrinks into its YouTube page
+    "subscribe_count": "39.2K",
+    "subscribe_about": (  # the page's description; its first line is bold
+        "New videos every week   #Stocks #Investing #AIStocks\n"
+        "I share what I'm buying and selling, then go back later to see how it played out.\n"
+        "Nebius, Nvidia, SoFi, Micron, BitMine and the AI buildout, explained with the numbers."
+    ),
     "title_card_path": "",
     "title_card_duration": 3.0,
     "title_card_gap_sec": 1.5,

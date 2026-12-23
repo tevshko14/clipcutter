@@ -4513,21 +4513,41 @@
         </div>
         <h3>Title card</h3>
         <div class="field">
+          <label for="settingsTitleStyle">Style</label>
+          <select id="settingsTitleStyle" onchange="rcShowTitleFields()"><option value="reel">Film reel: this video zooms out into your reel</option><option value="file">My own picture or video</option></select>
+          <div class="hint" id="settingsTitleReelHint">The middle of the reel is the video you're editing. The ten clips around it are the same every time. It's made when you export, which adds about 30 seconds.</div>
+        </div>
+        <div class="field" id="settingsTitleFileField">
           <label for="settingsTitleCardPath">Picture or video</label>
           <div style="display:flex;gap:8px;align-items:center;">
             <input type="text" id="settingsTitleCardPath" placeholder="Choose a .png, .mp4 or .mov">
             <button class="btn-ghost btn-sm" onclick="rcPickTitleCard(true)" style="flex:0 0 auto;">Browse</button>
             <button class="btn-ghost btn-sm" onclick="rcClearTitleCard(true)" style="flex:0 0 auto;">Clear</button>
           </div>
-          <div class="hint">Added automatically when you say one of the phrases below.</div>
         </div>
-        <div class="field set-two">
+        <div class="field set-two" id="settingsTitleTimeField">
           <div><label for="settingsTitleCardDur">Length (seconds)</label><input type="number" id="settingsTitleCardDur" value="3.0" min="1" max="30" step="0.5"></div>
           <div><label for="settingsTitleCardGap">Silence around it (seconds)</label><input type="number" id="settingsTitleCardGap" value="1.5" min="0" max="5" step="0.1"></div>
         </div>
         <div class="field">
           <label for="settingsTitleCardPhrases">Phrases that bring it up, separated by commas</label>
           <input type="text" id="settingsTitleCardPhrases" placeholder="without further ado, let's get into the news, let's get into it">
+          <div class="hint">The title is added automatically when you say one of these.</div>
+        </div>
+        <h3>Subscribe page</h3>
+        <div class="field">
+          <label for="settingsSubscribePage">When you say "subscribe and hit the bell"</label>
+          <select id="settingsSubscribePage"><option value="on">Show the YouTube page and click Subscribe, the bell and Like</option><option value="off">Show nothing extra</option></select>
+          <div class="hint" id="settingsSubscribeHint">It's made when you export, which adds up to 30 seconds. You can also hide it in one video, under Visuals.</div>
+        </div>
+        <div class="field">
+          <label for="settingsSubscribeCount">Subscribers</label>
+          <input type="text" id="settingsSubscribeCount" placeholder="39.2K" maxlength="12">
+        </div>
+        <div class="field">
+          <label for="settingsSubscribeAbout">Description on the page</label>
+          <textarea id="settingsSubscribeAbout" rows="4" maxlength="400"></textarea>
+          <div class="hint">The first line is bold. About three lines fit.</div>
         </div>
       </section>
 
@@ -7883,7 +7903,18 @@ async function openSettings(section) {
     $('settingsWhisperModel').value = config.whisper_model || 'small';
     if ($('settingsWordAlign')) $('settingsWordAlign').value = (config.whisperx_word_align === false) ? 'off' : 'on';
     $('settingsCookiesBrowser').value = config.youtube_cookies_browser || '';
+    if ($('settingsTitleStyle')) {
+      $('settingsTitleStyle').value = config.title_style || 'reel';
+      $('settingsTitleReelHint').dataset.missing = config.title_reel_ready ? '' : '1';
+    }
+    if ($('settingsSubscribePage')) {
+      $('settingsSubscribePage').value = config.subscribe_page === false ? 'off' : 'on';
+      $('settingsSubscribeCount').value = config.subscribe_count || '';
+      $('settingsSubscribeAbout').value = config.subscribe_about || '';
+      if (!config.subscribe_ready) $('settingsSubscribeHint').textContent = "The pictures for this page aren't on this Mac, so it's left out.";
+    }
     if ($('settingsTitleCardPath')) $('settingsTitleCardPath').value = config.title_card_path || '';
+    rcShowTitleFields();
     if ($('settingsTitleCardDur')) $('settingsTitleCardDur').value = config.title_card_duration ?? 3.0;
     if ($('settingsTitleCardGap')) $('settingsTitleCardGap').value = config.title_card_gap_sec ?? 1.5;
     if ($('settingsTitleCardPhrases')) $('settingsTitleCardPhrases').value = config.title_card_phrases || '';
@@ -7981,6 +8012,10 @@ async function saveSettings() {
       whisper_model: $('settingsWhisperModel').value,
       whisperx_word_align: ($('settingsWordAlign')?.value || 'on') !== 'off',
       youtube_cookies_browser: $('settingsCookiesBrowser').value,
+      title_style: $('settingsTitleStyle')?.value || 'reel',
+      subscribe_page: $('settingsSubscribePage')?.value !== 'off',
+      subscribe_count: $('settingsSubscribeCount')?.value || '',
+      subscribe_about: $('settingsSubscribeAbout')?.value || '',
       title_card_path: ($('settingsTitleCardPath')?.value || '').trim(),
       title_card_duration: parseFloat($('settingsTitleCardDur')?.value) || 3.0,
       title_card_gap_sec: $('settingsTitleCardGap') ? parseFloat($('settingsTitleCardGap').value) : 1.5,
@@ -8109,12 +8144,27 @@ async function rcPickScript() {
   } catch(e) { toast('Script picker failed'); }
 }
 
+function rcShowTitleFields() {
+  const hint = $('settingsTitleReelHint');
+  if (!hint) return;
+  const reel = $('settingsTitleStyle').value === 'reel', missing = !!hint.dataset.missing;
+  if (missing) hint.textContent = "The reel's clips aren't on this Mac, so the picture or video below is used.";
+  hint.style.display = reel ? '' : 'none';
+  ['settingsTitleFileField', 'settingsTitleTimeField'].forEach(id => { $(id).style.display = reel && !missing ? 'none' : ''; });
+}
+
 function rcApplyTitleCardBadge(cfg) {
   const lbl = $('rcTitleCardLabel'), clr = $('rcTitleCardClearBtn'), chip = $('rcTitleCardChip');
   if (!lbl) return;
   const p = (cfg && cfg.title_card_path) ? cfg.title_card_path.trim() : '';
   const dur = (cfg && cfg.title_card_duration) ? Number(cfg.title_card_duration) : 4.5;
-  if (p) {
+  if (cfg && (cfg.title_style || 'reel') === 'reel' && cfg.title_reel_ready) {
+    lbl.textContent = 'Film reel';
+    lbl.style.color = 'var(--green)';
+    lbl.title = 'This video zooms out into your film reel. Change it in Settings, under Rough Cut.';
+    if (clr) clr.style.display = 'none';
+    if (chip) chip.style.borderColor = 'rgba(48,164,108,0.35)';
+  } else if (p) {
     const fname = p.split('/').pop();
     lbl.textContent = `${fname} · ${dur}s`;
     lbl.style.color = 'var(--green)';
@@ -8145,7 +8195,7 @@ async function rcPickTitleCard(inModal) {
     if (inModal) {
       if ($('settingsTitleCardPath')) $('settingsTitleCardPath').value = d.path;
     } else {
-      const saved = await api('PUT', '/api/config', { title_card_path: d.path });
+      const saved = await api('PUT', '/api/config', { title_card_path: d.path, title_style: 'file' });
       if (saved.config) rcApplyTitleCardBadge(saved.config);
       toast(`Auto title card saved: ${d.path.split('/').pop()}`);
     }
@@ -8813,7 +8863,7 @@ function rcUpdateVisOverlay(t) {
       img.style.display = 'block';
       if (img.dataset.src !== src) { img.src = src; img.dataset.src = src; }
     }
-    if (tag) tag.textContent = `${active.kind === 'title_card' ? 'TITLE CARD' : 'V2'} · ${active.filename}`;
+    if (tag) tag.textContent = `${active.kind === 'title_card' ? 'TITLE CARD' : active.kind === 'subscribe_page' ? 'EXAMPLE' : 'V2'} · ${active.filename}`;
     ov.classList.add('on');
   } else {
     ov.classList.remove('on');
@@ -9544,7 +9594,7 @@ function rcUpdateStudioStatsAndList() {
           const escP = escJs(sp);
           return `<button class="rc-mini-btn restore" onclick="rcUpdateVisual({action:'update',id:'${safeId}',file_path:'${escP}'})" title="Swap with your Fiscal AI chart">Swap &rarr; ${esc(sname.slice(0, 26))}</button>`;
         }).join(' ');
-        const extraOpts = extraAssets.length
+        const extraOpts = extraAssets.length && v.kind !== 'subscribe_page'
           ? `<select onchange="if(this.value){rcUpdateVisual({action:'update',id:'${safeId}',file_path:this.value});this.value='';}" style="width:auto;font-size:12px;padding:2px 6px;border-radius:5px;background:var(--surface-2);border:1px solid var(--border);color:var(--text-dim);">
                <option value="">Swap with folder image…</option>
                ${extraAssets.map(ex => `<option value="${esc(ex.path)}">${esc(ex.filename)}</option>`).join('')}
@@ -9574,8 +9624,8 @@ function rcUpdateStudioStatsAndList() {
                 ${swapsHtml}
                 ${extraOpts}
                 ${!isVid ? `<a href="${rcAssetUrl(v.file_path)}&download=1" download class="rc-mini-btn" style="text-decoration:none;">&#11015; Download</a>` : ''}
-                <button class="rc-mini-btn" onclick="rcArmPaste('${safeId}')">${isArmed ? 'Waiting for Cmd+V…' : 'Paste ⌘V'}</button>
-                ${v.start_uid !== null ? `<button class="rc-mini-btn" onclick="rcUpdateVisual({action:'update',id:'${safeId}',duration_sec:${Math.max(1.5, (v.duration_sec||8)-2)}})">-2s</button><button class="rc-mini-btn" onclick="rcUpdateVisual({action:'update',id:'${safeId}',duration_sec:${Math.min(45, (v.duration_sec||8)+2)}})">+2s</button>` : ''}
+                ${v.kind === 'subscribe_page' ? '' : `<button class="rc-mini-btn" onclick="rcArmPaste('${safeId}')">${isArmed ? 'Waiting for Cmd+V…' : 'Paste ⌘V'}</button>`}
+                ${v.start_uid !== null && v.kind !== 'subscribe_page' ? `<button class="rc-mini-btn" onclick="rcUpdateVisual({action:'update',id:'${safeId}',duration_sec:${Math.max(1.5, (v.duration_sec||8)-2)}})">-2s</button><button class="rc-mini-btn" onclick="rcUpdateVisual({action:'update',id:'${safeId}',duration_sec:${Math.min(45, (v.duration_sec||8)+2)}})">+2s</button>` : ''}
               </div>
             </div>
             <div style="display:flex;flex-direction:column;gap:5px;align-items:flex-end;">
@@ -11082,13 +11132,15 @@ function pvRenderStep3Motion() {
         // 1. Auto Title Card(s)
         const allVis = (rcCurrentJob.visuals && rcCurrentJob.visuals.placements) || [];
         allVis.forEach(v => {
-          if ((v.kind === 'title_card' || v.kind === 'title_slide') && v.enabled) {
+          if ((v.kind === 'title_card' || v.kind === 'title_slide' || v.kind === 'subscribe_page') && v.enabled) {
+            const sub = v.kind === 'subscribe_page';
             unified.push({
               rowType: 'title_card',
               origin: 'title_raw',
               start_sec: Number(v.start_sec || 0),
               end_sec: Number(v.end_sec || 0),
               duration_sec: Number(v.duration_sec || 3.0),
+              badge: sub ? 'Subscribe page' : 'Title card',
               title: v.note || 'Auto Channel Title Card',
               subtitle: v.filename || 'Animated Title Card + 1.5s Silent Break',
             });
@@ -11239,7 +11291,7 @@ function pvRenderStep3Motion() {
                     </div>
                     <div style="min-width:0;">
                       <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
-                        <span style="font-size:11px;font-weight:700;padding:1.5px 6px;border-radius:4px;background:var(--surface-3);color:var(--text);border:1px solid var(--border-hover);">Title card</span>
+                        <span style="font-size:11px;font-weight:700;padding:1.5px 6px;border-radius:4px;background:var(--surface-3);color:var(--text);border:1px solid var(--border-hover);">${row.badge}</span>
                         <span style="font-size:12px;color:var(--text-dim);">Its spot is kept free</span>
                       </div>
                       <div style="font-size:13px;font-weight:600;color:var(--text);margin-top:2px;">${esc(row.title)}</div>

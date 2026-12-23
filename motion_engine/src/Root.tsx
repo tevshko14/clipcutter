@@ -1,7 +1,13 @@
 import React from 'react';
 import { Composition } from 'remotion';
 import { DynamicMotionClip, MotionClipInputProps } from './DynamicMotionClip';
+import { ReelTitle } from './CleanChannel';
+import { SubscribePage } from './CleanSubscribe';
+import { MotionThemeProvider } from './theme';
 import { DynamicShortClip, ShortClipInputProps } from './DynamicShortClip';
+
+const TitleClip: React.FC<Record<string, unknown>> = (props) => <MotionThemeProvider><ReelTitle props={props} /></MotionThemeProvider>;
+const SubscribeClip: React.FC<Record<string, unknown>> = (props) => <MotionThemeProvider><SubscribePage props={props} /></MotionThemeProvider>;
 
 export const RemotionRoot: React.FC = () => {
   return (
@@ -36,6 +42,26 @@ export const RemotionRoot: React.FC = () => {
             height: 1080,
           };
         }}
+      />
+      <Composition
+        id="ReelTitle"
+        component={TitleClip}
+        durationInFrames={222}
+        fps={30}
+        width={1920}
+        height={1080}
+        defaultProps={{}}
+        calculateMetadata={({ props }) => ({ durationInFrames: Math.round(Number(props.durationSec || 7.4) * 30) })}
+      />
+      <Composition
+        id="SubscribePage"
+        component={SubscribeClip}
+        durationInFrames={262}
+        fps={30}
+        width={1920}
+        height={1080}
+        defaultProps={{}}
+        calculateMetadata={({ props }) => ({ durationInFrames: Math.round(Number(props.durationSec || 8.7) * 30) })}
       />
       <Composition
         id="DynamicShortClip"

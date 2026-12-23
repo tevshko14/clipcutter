@@ -35,6 +35,7 @@ from xml.etree import ElementTree as ET
 
 import numpy as np
 
+import cc_subscribe as subscribe
 from cc_log import log
 
 # ---------- Constants & Dictionaries ----------
@@ -1974,6 +1975,8 @@ def export_fcpxml(
     music_cfg: Optional[dict] = None,
     ad: Optional[dict] = None,
     placed: Optional[list] = None,
+    make_title: Optional[Callable[[float], str]] = None,
+    make_subscribe: Optional[Callable[[dict, list], str]] = None,
 ) -> str:
     """Export a non-destructive DaVinci Resolve FCPXML v1.9 timeline.
 
@@ -1996,6 +1999,9 @@ def export_fcpxml(
 
     `ad` = {"path", "seconds", "src_seconds", "after_sec"}: a finished clip that plays on V1/A1 after that second of
     the recording. Ignored in dual_track, which keeps the recording's own timecode.
+
+    `make_subscribe(spot, left_out)` makes the subscribe page for a spot from cc_subscribe.plan, or returns "" for none.
+    `make_title(second)` makes the film reel title that starts on that second of the recording and returns its file.
 
     `placed` is filled with where each stretch of speech landed, for the captions and markers:
     {"src", "src_end", "at", "clean"} in seconds. "clean" is its place once the spare clips are deleted.
@@ -2066,6 +2072,8 @@ def export_fcpxml(
         v for v in (visuals or [])
         if v.get("enabled") and v.get("file_path") and os.path.exists(v["file_path"]) and (v.get("end_sec", 0) > v.get("start_sec", 0))
     ]
+    sub_visual = next((v for v in active_visuals if v.get("kind") == subscribe.KIND), None)
+    active_visuals = [v for v in active_visuals if v.get("kind") != subscribe.KIND]  # it's made below, for the exact cut
     # Detect persistent Title Card so we can bake in a clean silent audio break between intro & body
     tc_visual = next((v for v in active_visuals if v.get("kind") == "title_card"), None)
     tc_gap_sec = 0.0
@@ -2581,13 +2589,6 @@ def export_fcpxml(
 
             # Bake in the silent audio break right after the intro transition sentence + anchor Title Card!
             if tc_insert_after_idx is not None and c_idx == tc_insert_after_idx and tc_visual is not None:
-                gap_el = ET.SubElement(
-                    spine, "gap",
-                    name="Title Card Break (No Audio)",
-                    offset=_fcpx_time(tl_cursor, fps_num, fps_den),
-                    start="0s",
-                    duration=_fcpx_time(tc_gap_frames, fps_num, fps_den),
-                )
                 abs_tc = os.path.abspath(tc_visual["file_path"])
                 aid_tc, is_vid_tc, aud_aid_tc = img_asset_ids[abs_tc]
                 want_lead_sec = tc_visual.get("lead_in_sec")
@@ -2603,6 +2604,20 @@ def export_fcpxml(
                         max(0, tc_dur_f - tc_gap_frames),
                         max(0, c["duration_frames"] - 2),
                     )
+                if make_title and tc_visual.get("reel"):
+                    # Its middle picture has to continue the frame it covers, so it's made for this exact spot
+                    tc_gap_frames = max(1, tc_dur_f - lead_in_f + _quantize_frame(0.1, fps_num, fps_den))
+                    abs_tc = os.path.abspath(make_title((c["end_frame"] - lead_in_f) / fps))
+                    tc_asset = next(a for a in resources.iter("asset") if a.get("id") == aid_tc)
+                    tc_asset.set("name", Path(abs_tc).name)
+                    tc_asset.find("media-rep").set("src", "file://" + urllib.parse.quote(abs_tc))
+                gap_el = ET.SubElement(
+                    spine, "gap",
+                    name="Title Card Break (No Audio)",
+                    offset=_fcpx_time(tl_cursor, fps_num, fps_den),
+                    start="0s",
+                    duration=_fcpx_time(tc_gap_frames, fps_num, fps_den),
+                )
                 if lead_in_f > 0:
                     tc_anchor_el = clip_el
                     tc_child_off = c["end_frame"] - lead_in_f
@@ -2822,6 +2837,30 @@ def export_fcpxml(
             gap_f = mapped_vis[i + 1]["tl_pos"] - mapped_vis[i]["tl_pos"]
             if gap_f > 0 and mapped_vis[i]["dur_f"] > gap_f - 2:
                 mapped_vis[i]["dur_f"] = max(1, gap_f - 2)
+
+        # The subscribe page shows this very video, so it's made for the pictures it covers, and nothing plays over it
+        if sub_visual and make_subscribe:
+            runs = [(a, b) for a, b, _ in clip_runs]
+            spot = subscribe.plan([(c["start_frame"], c["start_frame"] + c["duration_frames"], off) for c, _, off in clip_els],
+                                  runs, fps, float(sub_visual["sub_sec"]), float(sub_visual["bell_sec"]))
+            host = lambda f: next(t for t in clip_els if t[2] <= f < t[2] + t[0]["duration_frames"])  # noqa: E731
+            trial = [dict(x) for x in mapped_vis]
+            left_out = [] if spot.get("error") else subscribe.make_room(trial, spot["start"], spot["start"] + spot["frames"], fps, runs)
+            page = make_subscribe(spot, [x["v"] for x in left_out])
+            if page and not spot.get("error"):
+                mapped_vis = trial
+                for x in mapped_vis:
+                    if x.pop("waits", False):
+                        hc, x["h_el"], off = host(x["tl_pos"])
+                        x["child_off_f"] = hc["start_frame"] + x["tl_pos"] - off
+                ET.SubElement(resources, "format", id="r_sub_format", name="FFVideoFormat1080p30", frameDuration="1/30s", width="1920", height="1080")
+                asset = ET.SubElement(resources, "asset", id="r_sub", name=Path(page).name, start="0s",
+                                      duration=_fcpx_time(spot["count"], 30, 1), hasVideo="1", format="r_sub_format")
+                ET.SubElement(asset, "media-rep", kind="original-media", src="file://" + urllib.parse.quote(os.path.abspath(page)))
+                hc, h_el, off = host(spot["start"])
+                ET.SubElement(h_el, "asset-clip", name=Path(page).stem, ref="r_sub", lane=vis_lane, tcFormat="NDF", start="0s",
+                              offset=_fcpx_time(hc["start_frame"] + spot["start"] - off, fps_num, fps_den),
+                              duration=_fcpx_time(spot["frames"], fps_num, fps_den))
 
         vis_aud_lane = "-2" if has_v2_outtakes else "-1"
         for item in mapped_vis:

@@ -133,6 +133,7 @@ async function renderOneClip(job) {
           opts.pixelFormat = 'yuv420p';
           opts.imageFormat = 'jpeg';
           opts.jpegQuality = 92;
+          if (job.colorSpace) opts.colorSpace = job.colorSpace;
         }
 
         await renderMedia(opts);

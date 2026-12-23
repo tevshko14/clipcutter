@@ -10,6 +10,13 @@ Write each line for Tevis: what he will notice, in plain words, no file or code 
 KINDS = ("new", "better", "fixed")
 
 RELEASES = [
+    {"version": "6.14.0", "date": "2026-12-23", "title": "A film reel title and a subscribe page", "changes": [
+        ("new", "Your title is now a film reel. The video you're editing zooms out into a reel of your earlier videos, your channel card lands on it, and a subscribe button drops in and gets clicked. The ten clips around the middle are the same every time."),
+        ("new", "ClipCutter makes it when you export and puts it where you say \"let's get into the news\", in the same color look as the rest of the video. The pause there is longer, so the whole title plays before you go on. It adds about 30 seconds to an export."),
+        ("new", "You can switch back to your own title picture or video in Settings, under Rough cut."),
+        ("new", "When you say \"subscribe and hit the bell\", the video shrinks into its own YouTube page. The mouse clicks Subscribe, the bell and Like on your words, then the page closes back into the video. It follows your cuts, so your lips stay in sync, and graphics planned for that moment wait until it closes."),
+        ("new", "The page shows no title, because you pick one later. Change its subscriber count and description, or turn it off, in Settings under Rough cut. You can also hide it in a single video, under Visuals."),
+    ]},
     {"version": "6.13.2", "date": "2026-12-23", "title": "Slide titles you can read", "changes": [
         ("fixed", "The title above a slide that zooms in on the numbers is white and in your font again. It was black on navy, so you could hardly read it. ClipCutter marks a graphic made that way so you can render it again."),
         ("fixed", "The money flow and map graphics keep moving when you stretch the clip in Resolve. They used to freeze where the graphic's own time ended."),

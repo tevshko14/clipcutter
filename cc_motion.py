@@ -166,7 +166,7 @@ def classify_phase3_placements(
         if not isinstance(pl, dict):
             continue
         kind = (pl.get("kind") or "").strip().lower()
-        if kind in ("title_card", "title_slide", "motion_graphic"):
+        if kind in ("title_card", "title_slide", "motion_graphic", "subscribe_page"):
             continue
         fp = (pl.get("file_path") or "").strip()
         if not fp or not os.path.isfile(fp):
@@ -371,14 +371,14 @@ def build_hybrid_context(
 
     # 1. Always reserve the Auto Title Card / Title Slide window so AI motion never overlaps it
     for pl in (placements or []):
-        if (pl.get("kind") or "") in ("title_card", "title_slide") and pl.get("enabled", True):
+        if (pl.get("kind") or "") in ("title_card", "title_slide", "subscribe_page") and pl.get("enabled", True):
             s = float(pl.get("start_sec") or 0.0)
             e = float(pl.get("end_sec") or 0.0)
             if e > s:
                 reserved_windows.append({
                     "start_sec": round(max(0.0, s - 0.5), 2),
                     "end_sec": round(e + 0.5, 2),
-                    "label": "Auto Title Card",
+                    "label": "Subscribe page" if pl.get("kind") == "subscribe_page" else "Auto Title Card",
                 })
 
     kept_units = [u for u in (units or []) if u.get("keep")]
