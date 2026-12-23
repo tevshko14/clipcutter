@@ -129,7 +129,7 @@ class ShortsLook(unittest.TestCase):
         table = src[src.index("export const CLEAN_SHORTS"):]
         self.assertEqual({t for t in sv.CLEAN_SHORT_TEMPLATES if f"  {t}: " in table}, sv.CLEAN_SHORT_TEMPLATES)
         self.assertEqual(table.count("  short_"), len(sv.CLEAN_SHORT_TEMPLATES))
-        self.assertFalse(sv.CLEAN_SHORT_TEMPLATES & sv.OVERLAY_SHORT_TEMPLATES)
+        self.assertEqual(sv.CLEAN_SHORT_TEMPLATES & sv.OVERLAY_SHORT_TEMPLATES, {"short_hook_banner"})
 
     def test_shorts_follow_the_look_in_settings(self):
         sent = []

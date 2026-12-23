@@ -7,6 +7,7 @@ import { cn } from '@/lib/utils'
 import { GROUPS, canApprove, groupOf, lengthOf, listOf, postingText, previewParts, problems } from '@/lib/shortReview'
 import { ActionMenu } from './ui/ActionMenu'
 import { Button, Modal, Select } from './ui/primitives'
+import { NameQuestions } from './NameQuestions'
 import { RecordingPreview } from './ShortIdeas'
 import { CleanupCard } from './ShortsCleanup'
 
@@ -182,7 +183,7 @@ function PostPanel({ job, act, writing, posted }) {
 
 /** Watch a finished Short, then approve it, fix it or skip it. Every detailed control is behind Adjust. */
 export default function ShortReview({
-  jobs, list, counts, onList, source, onSource, job, onSelect, held, unconfirmed, editedMap, layouts, loading, act,
+  jobs, list, counts, onList, source, onSource, job, onSelect, held, names, unconfirmed, editedMap, layouts, loading, act,
   trimming, directing, directorError, slowAi, writing, exporting, checking, version, paused, onAdd, cleanup, onCleanup, titleOf,
 }) {
   const [fixing, setFixing] = useState(false)
@@ -319,6 +320,7 @@ export default function ShortReview({
                   </div>
                 </section>
               )}
+              <NameQuestions key={job.id} names={names} onAnswer={act.name} />
               {notes.length > 0 && (
                 <ul className="space-y-2 rounded-[10px] border border-amber-500/40 bg-amber-500/8 px-3.5 py-3">
                   {notes.map((n) => (

@@ -29,7 +29,7 @@ DEFAULT_GLOSSARY_ENTRIES: List[Dict[str, Any]] = [
     {"canonical": "Nscale", "aliases": ["enscale", "en scale", "inscale", "n scale", "n-scale"]},
     {"canonical": "Nebius", "aliases": [
         "navius", "nebeus", "nebius", "nebious", "nebyus", "neveus", "nevius", "nevis", "nebs",
-        "nebby", "nebbys", "nebbies", "nebias", "neby",
+        "nebby", "nebbys", "nebbies", "nebias", "neby", "nambias", "navias",
     ]},
     {"canonical": "CoreWeave", "aliases": [
         "core weave", "core-weave", "corweave", "cor weave", "cor-weave",
@@ -39,13 +39,13 @@ DEFAULT_GLOSSARY_ENTRIES: List[Dict[str, Any]] = [
         "core weaves", "corewaves", "core waves",
         "coree", "core e", "cor e", "core-e",
         "core reef", "core reefs", "cor reef", "core wreath", "core leaf",
-        "core eve", "core brief", "core grief", "corrie",
+        "core eve", "core brief", "core grief", "corrie", "corwee", "corvii",
     ]},
     {"canonical": "ClickHouse", "aliases": [
         "click house", "click-house", "clickhouse", "click houses",
         "clichouse", "clikhouse", "quick house", "click hows", "click how's",
         "click how", "clique house", "flick house", "clink house",
-        "click now is", "click now's", "click nows",
+        "click now is", "click now's", "click nows", "clickouts", "clickout",
     ]},
     {"canonical": "Avride", "aliases": ["av ride", "av-ride", "a v ride", "abride", "avright"]},
     {"canonical": "Toloka", "aliases": ["to loka", "toloca", "ta loca", "tuloka"]},
@@ -56,8 +56,8 @@ DEFAULT_GLOSSARY_ENTRIES: List[Dict[str, Any]] = [
     {"canonical": "SoFi", "aliases": ["sofie", "sofy", "so fi", "so-fi", "sophie", "sofa"]},
     {"canonical": "NVIDIA", "aliases": ["in vidia", "envidia", "nividia", "n vidia"]},
     {"canonical": "SpaceX", "aliases": ["space x", "space-x", "space next", "spacex"]},
-    {"canonical": "BitMine", "aliases": ["bit mine", "bit-mine", "bitmine"]},
-    {"canonical": "Rocket Lab", "aliases": ["rocketlab", "rocket lab"]},
+    {"canonical": "BitMine", "aliases": ["bit mine", "bit-mine", "bitmine", "bitmind", "bit mind"]},
+    {"canonical": "Rocket Lab", "aliases": ["rocketlab", "rocket lab", "rocklab"]},
     {"canonical": "Ondas", "aliases": ["ondus", "ondas"]},
     {"canonical": "Broadcom", "aliases": ["broad com", "broad-com", "broadcomm"]},
     {"canonical": "Credo", "aliases": ["creedo", "kredo", "credo"]},
@@ -92,9 +92,27 @@ DEFAULT_GLOSSARY_ENTRIES: List[Dict[str, Any]] = [
     {"canonical": "PLTR", "aliases": ["p l t r"]},
     {"canonical": "Fiscal AI", "aliases": ["fiscal a i", "fiscal.ai", "fiscale ai"]},
     {"canonical": "Power Hour", "aliases": []},
+    {"canonical": "BMNR", "aliases": ["b m n r", "bimr"]},
+    {"canonical": "BMNP", "aliases": ["b m n p", "bmmp"]},
+    {"canonical": "mNAV", "aliases": ["m nav", "m-nav"]},
+    {"canonical": "ByteDance", "aliases": ["byte dance", "bite dance", "byte-dance"]},
+    {"canonical": "Lutnick", "aliases": ["lutnik", "lutnic", "ludnick"]},
+    {"canonical": "Etisalat", "aliases": ["etiselet", "eti salat", "eti selet", "etisalad"]},
+    {"canonical": "Crypto.com", "aliases": ["cryptocom", "crypto dot com"]},
+    {"canonical": "OpenAI", "aliases": []},
+    {"canonical": "xAI", "aliases": []},
+    {"canonical": "Anthropic", "aliases": ["anthropik"]},
+    {"canonical": "Tesla", "aliases": []},
+    {"canonical": "Alibaba", "aliases": ["ali baba"]},
+    {"canonical": "Starlink", "aliases": ["star link", "star-link"]},
+    {"canonical": "GPUs", "aliases": ["g p us"]},
+    {"canonical": "TPUs", "aliases": []},
     {"canonical": "Tevis", "aliases": ["teves", "tavis", "tevas", "travis", "tevis"]},
     {"canonical": "Bootleg Weekly", "aliases": ["boot leg weekly"]},
 ]
+
+# Never part of a prompt, so a list of these is something he said: "Tesla, OpenAI, Anthropic, xAI".
+_NEVER_ECHOED = {"BMNR", "BMNP", "mNAV", "ByteDance", "Lutnick", "Etisalat", "Crypto.com", "OpenAI", "xAI", "Anthropic", "Tesla", "Alibaba", "Starlink", "GPUs", "TPUs"}
 
 # Ticker symbols / acronyms that should stay uppercase if spoken as exact tokens
 _KEEP_UPPER_TOKENS = {
@@ -159,10 +177,41 @@ def load_glossary() -> List[Dict[str, Any]]:
 
 def save_glossary(entries: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     """Persist user-edited finance glossary entries cleanly to disk."""
+    return _write(entries, right_as_is())
+
+
+def right_as_is() -> List[str]:
+    """Unknown words he said are spelled right, in lower case. They are never asked about again."""
+    try:
+        data = json.loads(GLOSSARY_PATH.read_text(encoding="utf-8"))
+        return [str(w) for w in data.get("right_as_is") or []] if isinstance(data, dict) else []
+    except (OSError, ValueError):
+        return []
+
+
+def mark_right(word: str) -> None:
+    kept = right_as_is()
+    if word.lower() not in kept:
+        _write(load_glossary(), [*kept, word.lower()])
+
+
+def add_mishearing(right: str, wrong: str) -> None:
+    """Remember that `wrong` is how `right` gets misheard."""
+    entries = load_glossary()
+    entry = next((e for e in entries if e["canonical"].lower() == right.lower()), None)
+    if entry is None:
+        entries.append(entry := {"canonical": right, "aliases": []})
+    entry["canonical"] = right
+    if wrong.lower() not in entry["aliases"]:
+        entry["aliases"].append(wrong.lower())
+    save_glossary(entries)
+
+
+def _write(entries: List[Dict[str, Any]], right: List[str]) -> List[Dict[str, Any]]:
     clean = _normalize_entries(entries)
     GLOSSARY_PATH.parent.mkdir(parents=True, exist_ok=True)
     tmp = GLOSSARY_PATH.with_name(f".{GLOSSARY_PATH.name}.{os.getpid()}.tmp")
-    tmp.write_text(json.dumps({"entries": clean}, indent=2), encoding="utf-8")
+    tmp.write_text(json.dumps({"entries": clean, "right_as_is": right}, indent=2), encoding="utf-8")
     os.replace(tmp, GLOSSARY_PATH)
     return clean
 
@@ -196,7 +245,7 @@ def strip_prompt_echo_hallucinations(words: List[Dict[str, Any]]) -> Tuple[List[
     glossary_canon = {
         re.sub(r"[^a-z0-9]+", "", str(e.get("canonical") or "").lower())
         for e in load_glossary()
-        if e.get("canonical")
+        if e.get("canonical") and e["canonical"] not in _NEVER_ECHOED
     }
     glossary_canon.update({"neocouds", "neoclouds", "nscale", "nebius", "coreweave", "sofi", "nvidia", "broadcom", "apm", "npr", "arq", "tevis"})
 

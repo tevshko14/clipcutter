@@ -623,11 +623,10 @@ LOOK = ("layout", "caption_style", "caption_font_size", "caption_letter_spacing"
 
 def preview(path: str, segments: list[dict], where: str, out: Path) -> str:
     """A small video of the cut itself, framed on him, so he can judge how it plays. "" when it couldn't be made."""
-    crop = {"left": "crop=iw/2:ih:0:0,", "right": "crop=iw/2:ih:iw/2:0,"}.get(where, "")
     args, graph = [], []
     for i, s in enumerate(segments):
         args += ["-ss", f"{s['start']:.3f}", "-t", f"{s['end'] - s['start']:.3f}", "-i", path]
-        graph.append(f"[{i}:v]fps=30,{crop}scale=-2:540,setsar=1,setpts=PTS-STARTPTS[v{i}];[{i}:a]aresample=48000,asetpts=PTS-STARTPTS[a{i}]")
+        graph.append(f"[{i}:v]fps=30,scale=-2:720,setsar=1,setpts=PTS-STARTPTS[v{i}];[{i}:a]aresample=48000,asetpts=PTS-STARTPTS[a{i}]")
     graph.append("".join(f"[v{i}][a{i}]" for i in range(len(segments))) + f"concat=n={len(segments)}:v=1:a=1[v][a]")
     out.parent.mkdir(parents=True, exist_ok=True)
     part = out.with_name(f".{out.stem}.{uuid.uuid4().hex[:6]}.mp4")
@@ -636,6 +635,7 @@ def preview(path: str, segments: list[dict], where: str, out: Path) -> str:
                               "veryfast", "-crf", "24", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "128k", "-movflags", "+faststart", str(part)],
                              capture_output=True, text=True, timeout=600)
         if res.returncode == 0 and part.is_file():
+            _only_him(part, where)
             part.replace(out)
             return str(out)
         log.warning("Draft preview failed: %s", (res.stderr or "")[-200:])
@@ -644,6 +644,26 @@ def preview(path: str, segments: list[dict], where: str, out: Path) -> str:
     finally:
         part.unlink(missing_ok=True)
     return ""
+
+
+def _only_him(video: Path, where: str) -> None:
+    """Reframe a preview on his own camera, through every layout of the stream. Leaves it as it is when that fails."""
+    import cc_camera
+
+    folder = video.with_name(video.stem + "_camera")
+    try:
+        folder.mkdir()
+        him = cc_camera.follow(video, where, folder, ["-c:v", "libx264", "-preset", "veryfast", "-crf", "24", "-pix_fmt", "yuv420p"], only_him=True)
+        if him:
+            both = folder / "both.mp4"
+            res = subprocess.run(["ffmpeg", "-y", "-nostdin", "-v", "error", "-i", str(him), "-i", str(video), "-map", "0:v", "-map", "1:a", "-c", "copy", "-movflags", "+faststart", str(both)],
+                                 capture_output=True, text=True, timeout=300)
+            if res.returncode == 0 and both.is_file():
+                both.replace(video)
+    except Exception as e:
+        log.warning("Preview couldn't follow his camera: %s", e)
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
 
 
 def usual_look() -> dict[str, Any]:
@@ -733,6 +753,7 @@ def spec_for(path: str, lines_said: list[dict], cut: dict, where: str, clip_ids:
         **usual_look(), "source_video": path, "segments": segments, "original_segments": [dict(s) for s in segments], "words": said,
         "duration_est_sec": round(seconds(segments), 2), "speaker_focus": where, "banner": {}, "beats": [], "take_summary": cut["take"],
         "draft_note": cut["note"], "hook_line": texts[0], "closing_line": texts[-1], "editorial_engine": cut["engine"] or "no AI", "live_clips": clip_ids, "keep_full_cut": True,
+        "layout_chosen": True,  # his own look, so the AI doesn't pick another one
     }
 
 

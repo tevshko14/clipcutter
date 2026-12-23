@@ -16,7 +16,9 @@ function useStage(p: Data, over: boolean) {
   const { height } = useVideoConfig();
   if (height < 1400) return { top: 56, h: height - 56 - 170, k: 1 };
   if (over) return { top: 120, h: 800, k: 0.66 };
-  return p.presenterSafe ? { top: 180, h: 850, k: 1 } : { top: 290, h: 990, k: 1 };
+  const box = p.presenterSafe ? { top: 180, h: 850, k: 1 } : { top: 290, h: 990, k: 1 }, floor = Number(p.floorY);
+  // floorY is where the captions begin. Nothing on a card may go below it.
+  return floor > box.top + 300 ? { ...box, h: Math.min(box.h, floor - box.top) } : box;
 }
 type CardProps = { props: Data; over: boolean };
 
@@ -213,13 +215,15 @@ export const ShortVerdict: React.FC<CardProps> = (x) => {
   const notes = bulletsOf(p.bullets, 3), q = Math.min(1, Math.max(0, (c.s - 0.9) / 0.22)), land = q * q, jolt = c.s > 1.12 ? Math.exp(-(c.s - 1.12) * 9) * Math.sin((c.s - 1.12) * 60) * 9 : 0, ring = c.go(1.12, 0.7);
   const one = c.fit(stamp, 170, 780, 850, -0.02), gaps = [...stamp].flatMap((d, i) => (d === ' ' ? [i] : [])), at = gaps.sort((a, b) => Math.abs(a - stamp.length / 2) - Math.abs(b - stamp.length / 2))[0];
   const rows = one < 100 && at ? [stamp.slice(0, at), stamp.slice(at + 1)] : [stamp], size = rows.length > 1 ? Math.min(128, ...rows.map((w) => c.fit(w, 128, 740, 850, -0.02))) : one;
+  // Two lines of title and two of stamp only fit above the captions when both come closer.
+  const T = head(c, title, 76), tight = rows.length > 1 && lines(c, title, T) > 1 && room(p, x.over) < 760;
   return (
     <Card {...x} c={c} mid glow={color}>
       <div style={{ width: W, transform: `translateY(${jolt}px)`, display: 'flex', flexDirection: 'column', alignItems: 'center' }}>
-        <In p={c.go(0.1)} style={{ ...HEAD, fontSize: head(c, title, 76), ...clamp(2) }}>{title}</In>
-        <div style={{ position: 'relative', margin: '62px 0 56px', transform: `rotate(-4deg) scale(${1 + 0.7 * (1 - land)})`, opacity: Math.min(1, q * 1.6) }}>
+        <In p={c.go(0.1)} style={{ ...HEAD, fontSize: tight ? Math.min(66, T) : T, ...clamp(2) }}>{title}</In>
+        <div style={{ position: 'relative', margin: tight ? '34px 0 36px' : '62px 0 56px', transform: `rotate(-4deg) scale(${1 + 0.7 * (1 - land)})`, opacity: Math.min(1, q * 1.6) }}>
           <div style={{ position: 'absolute', inset: 0, border: `6px solid ${color}`, borderRadius: 24, transform: `scale(${1 + 0.16 * ring})`, opacity: 0.6 * (1 - ring) * (q >= 1 ? 1 : 0) }} />
-          <div style={{ border: `10px solid ${color}`, borderRadius: 24, padding: '18px 40px 20px', color, fontSize: size, fontWeight: 850, letterSpacing: '-0.02em', wordSpacing: '0.06em', lineHeight: 1.04, whiteSpace: 'nowrap', background: c.mix(color, 9, c.bg), filter: `drop-shadow(0 0 ${34 * (1 - ring) + 10}px ${c.mix(color, 45)})` }}>{rows.map((r) => <div key={r}>{r}</div>)}</div>
+          <div style={{ border: `10px solid ${color}`, borderRadius: 24, padding: '18px 40px 20px', color, fontSize: tight ? size * 0.88 : size, fontWeight: 850, letterSpacing: '-0.02em', wordSpacing: '0.06em', lineHeight: 1.04, whiteSpace: 'nowrap', background: c.mix(color, 9, c.bg), filter: `drop-shadow(0 0 ${34 * (1 - ring) + 10}px ${c.mix(color, 45)})` }}>{rows.map((r) => <div key={r}>{r}</div>)}</div>
         </div>
         {notes.slice(0, 2).map((t, i) => <In key={i} p={c.go(1.7 + i * 0.7)} style={{ fontSize: c.fit(t, 46, W * 1.75, 600, -0.02), fontWeight: 600, letterSpacing: '-0.02em', lineHeight: 1.16, color: c.soft, marginTop: i ? 22 : 0, ...clamp(2) }}>{t}</In>)}
       </div>
@@ -302,8 +306,34 @@ export const ShortSlice: React.FC<CardProps> = (x) => {
   );
 };
 
+/** The opening title. Fills the empty screen above him, or sits above his head when he is on camera. */
+export const ShortTitle: React.FC<CardProps> = ({ props: p }) => {
+  const c = useClean(), over = Boolean(p.overCamera), top = over ? 130 : 200, floor = Number(p.floorY) || (over ? 620 : 1000), H = floor - top - 90;
+  const ticker = str(p.ticker).replace(/^\$/, '').toUpperCase(), topic = DULL.test(str(p.kicker)) ? '' : calmCase(p.kicker, p), title = calmCase(p.headline || p.kicker || ticker, p), words = title.split(/\s+/);
+  const name = ticker === 'MARKET' ? '' : ticker, line = `${name}  ${topic}`.trim(), one = Math.min(...words.map((w) => c.fit(w, 400, W, 800, -0.04)));
+  const size = Math.max(54, ...[1, 2, 3, 4].map((n) => Math.min(over ? 104 : 148, one, (H - 30) / (n * 1.06), c.fit(title, 400, W * n * (n > 1 ? 0.84 : 1), 800, -0.04))));
+  const end = Number(p.exitSec) || c.d, out = Math.min(1, Math.max(0, (end - c.s) / 0.25)), step = Math.min(0.09, 0.7 / words.length);
+  return (
+    <div style={{ position: 'absolute', inset: 0, color: c.ink, fontFamily: c.font, opacity: out }}>
+      {over ? <div style={{ position: 'absolute', left: 0, right: 0, top: 0, height: floor + 120, opacity: c.go(0, 0.3), background: `linear-gradient(180deg, ${c.shade(94)} 0%, ${c.shade(82)} 55%, transparent 100%)` }} /> : null}
+      <div style={{ position: 'absolute', left: 540 - W / 2, top, width: W, height: floor - top, display: 'flex', flexDirection: 'column', justifyContent: over ? 'flex-start' : 'center' }}>
+        {line ? (
+          <In p={c.go(0, 0.35)} y={12} style={{ fontSize: c.fit(line, 44, W, 650, -0.01), fontWeight: 600, letterSpacing: '-0.01em', color: c.dim, whiteSpace: 'nowrap', marginBottom: 24 }}>
+            {name ? <span style={{ color: c.gold, fontWeight: 800, marginRight: topic ? 18 : 0 }}>{name}</span> : null}{topic}
+          </In>
+        ) : null}
+        <div style={{ ...HEAD, fontSize: size, fontWeight: 800, letterSpacing: '-0.04em' }}>
+          {words.map((w, i) => { const q = c.go(0.06 + i * step, 0.35); return <React.Fragment key={i}><span style={{ display: 'inline-block', opacity: q, transform: `translateY(${(1 - q) * 26}px)` }}>{w}</span>{' '}</React.Fragment>; })}
+        </div>
+        <div style={{ width: 180 * c.go(0.5, 0.6), height: 10, borderRadius: 5, background: c.gold, marginTop: 18, flexShrink: 0 }} />
+      </div>
+    </div>
+  );
+};
+
 /** The clean version of each Shorts card. Keep in step with CLEAN_SHORT_TEMPLATES in cc_short_video.py. */
 export const CLEAN_SHORTS: Record<string, React.FC<CardProps>> = {
+  short_hook_banner: ShortTitle,
   short_stat_punch: ShortStat,
   short_beat_bar: ShortBar,
   short_company_slice: ShortSlice,

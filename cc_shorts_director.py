@@ -1792,9 +1792,10 @@ def direct_short_job(
             "tokens": tight_info["redline"][:450],
         }
 
+    spec, title = sh.spell_names({**job, "spec": spec})
     # The AI call takes up to a minute. Write only what it changed so edits made meanwhile survive.
     changed = {k: v for k, v in spec.items() if k not in spec_before or spec_before[k] != v}
-    updated = sh.patch_short_job_spec(short_id, changed, layout=new_layout)
+    updated = sh.patch_short_job_spec(short_id, changed, layout=new_layout, **({"title": title} if title != job.get("title") else {}))
     return {
         "ok": True,
         "engine": engine_used,

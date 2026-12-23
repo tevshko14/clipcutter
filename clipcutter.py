@@ -10053,7 +10053,7 @@ def api_shorts_job_detail(short_id):
         job = shorts_eng.get_short_job(short_id)
         if not job:
             return jsonify({"error": "Short job not found"}), 404
-        return jsonify({"ok": True, "job": job})
+        return jsonify({"ok": True, "job": job, "names": shorts_eng.names_to_check(job)})
 
     if request.method == "DELETE":
         if not shorts_eng.delete_short_job(short_id):
@@ -10096,6 +10096,19 @@ def api_shorts_approve(short_id):
     if not job:
         return jsonify({"error": "Short job not found"}), 404
     return jsonify({"ok": True, "job": job})
+
+
+@app.route("/api/shorts/jobs/<short_id>/name", methods=["POST"])
+def api_shorts_name(short_id):
+    """Tevis settles a name that looked misspelled: {"word", "right"}. The same word twice means it's right."""
+    data = request.get_json(silent=True) or {}
+    try:
+        job = shorts_eng.answer_name(short_id, str(data.get("word") or ""), str(data.get("right") or ""))
+    except ValueError as e:
+        return jsonify({"error": str(e)}), 400
+    if not job:
+        return jsonify({"error": "Short job not found"}), 404
+    return jsonify({"ok": True, "job": job, "names": shorts_eng.names_to_check(job)})
 
 
 @app.route("/api/shorts/cleanup", methods=["GET", "POST"])

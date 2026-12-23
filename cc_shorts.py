@@ -33,6 +33,8 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 from xml.etree import ElementTree as ET
 
 import cc_factlock as factlock
+import cc_glossary as glossary
+import cc_names
 from cc_config import APP_DIR, load_config
 from cc_db import row_to_dict, rows_to_list, with_db
 from cc_log import log
@@ -239,6 +241,41 @@ def short_fact_check(spec: Dict[str, Any], short_id: str, sources: Optional[Dict
     return {"items": items, "held": sum(1 for f in items.values() if f["verdict"] in factlock.HELD)}
 
 
+def names_to_check(job: Dict[str, Any]) -> List[Dict[str, str]]:
+    """Names in this Short that look misspelled, for Tevis to settle."""
+    try:
+        return cc_names.to_check(job.get("spec") or {}, job.get("title") or "", short_sources(job).get("script") or "")
+    except Exception as e:
+        log.warning("Couldn't check the names in a Short: %s", e)
+        return []
+
+
+def spell_names(job: Dict[str, Any]) -> Tuple[Dict[str, Any], str]:
+    """(spec, title) with the names that are certain spelled right. A problem here never stops a Short."""
+    spec, title = job.get("spec") or {}, job.get("title") or ""
+    try:
+        spec, title, _ = cc_names.fix(spec, title, short_sources(job).get("script") or "")
+    except Exception as e:
+        log.warning("Couldn't fix the names in a Short: %s", e)
+    return spec, title
+
+
+def answer_name(short_id: str, wrong: str, right: str) -> Optional[Dict[str, Any]]:
+    """His answer about one name. The same word both times means it's right as it is. Remembered for every later video."""
+    wrong, right = wrong.strip()[:60], re.sub(r"\s+", " ", right).strip()[:60]
+    if not wrong or not right:
+        raise ValueError("Type the right spelling first.")
+    job = get_short_job(short_id)
+    if not job:
+        return None
+    if wrong == right:
+        glossary.mark_right(wrong)
+        return job
+    glossary.add_mishearing(right, wrong)
+    spec, title = cc_names.replace(job["spec"], job["title"], wrong, right)
+    return patch_short_job_spec(short_id, {k: v for k, v in spec.items() if v != job["spec"].get(k)}, title=title)
+
+
 def get_short_job(short_id: str) -> Optional[Dict[str, Any]]:
     with with_db() as conn:
         row = row_to_dict(conn.execute("SELECT * FROM short_jobs WHERE id = ?", (short_id,)).fetchone())
@@ -265,6 +302,7 @@ def create_short_job(
     spec_obj = dict(spec or {})
     spec_obj.setdefault("layout", layout)
     spec_obj.setdefault("matting_mode", matting_mode)
+    spec_obj, title = spell_names({"source_kind": source_kind, "source_id": source_id, "project_id": project_id, "spec": spec_obj, "title": title or "Untitled Short"})
     with with_db() as conn:
         conn.execute(
             "INSERT INTO short_jobs (id, source_kind, source_id, project_id, ticker, title, layout, matting_mode, "
@@ -378,6 +416,8 @@ def patch_short_job_spec(
         spec = {**before, **spec_patch}
         if typed_ids:
             old, new = _graphics_by_id(before), _graphics_by_id(spec)
+            spec["names_ok"] = sorted({*(before.get("names_ok") or []), *cc_names.typed(
+                [t for i in typed_ids for t in cc_names._texts(old.get(i) or {})], [t for i in typed_ids for t in cc_names._texts(new.get(i) or {})])})
             approvals = dict(spec.get("fact_approvals") or {})
             for item_id in typed_ids:
                 if item_id in old and item_id in new:
@@ -2675,6 +2715,13 @@ def _resolve_short_output_dir(job: Dict[str, Any]) -> Path:
     return SHORTS_OUT_DIR
 
 
+def _place_on_canvas(x: int, y: int, move: str = "") -> str:
+    """ffmpeg filter that puts a strip on a clear 1080x1920 canvas. `move` is its top as an expression of time, when it changes."""
+    if move and not move.isdigit():  # slide a window over a taller canvas
+        return f"pad=1080:ih+3840:{max(0, int(x))}:1920:color=black@0,crop=1080:1920:0:'1920-({move})'"
+    return f"pad=1080:1920:{max(0, int(x))}:{max(0, int(y))}:color=black@0"
+
+
 def _export_caption_asset(meta, out_mp4):
     """Materialize the exact compact strip at the same position as the MP4."""
     strip = meta.get("caption_strip")
@@ -2688,7 +2735,7 @@ def _export_caption_asset(meta, out_mp4):
     try:
         res = subprocess.run(
             ["ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error", "-i", str(strip),
-             "-vf", f"format=yuva444p10le,pad=1080:1920:0:{y}:color=black@0",
+             "-vf", f"format=yuva444p10le,{_place_on_canvas(0, y, str(meta.get('caption_strip_move') or ''))}",
              "-c:v", "prores_ks", "-profile:v", "4444", "-pix_fmt", "yuva444p10le",
              "-an", str(tmp)], capture_output=True, text=True, timeout=1800,
         )
@@ -2744,7 +2791,11 @@ def render_short_job_sync(
     if not job:
         raise FileNotFoundError(f"Short job not found: {short_id}")
 
-    spec = dict(job.get("spec") or {})
+    spec, title = spell_names(job)
+    changed = {k: v for k, v in spec.items() if v != job["spec"].get(k)}
+    if changed or title != job["title"]:
+        patch_short_job_spec(short_id, changed, title=title)
+    spec = dict(spec)
     spec["layout"] = job.get("layout") or spec.get("layout") or "presenter_cutout"
     spec["matting_mode"] = job.get("matting_mode") or spec.get("matting_mode") or "rvm"
     spec["source_text"] = short_sources(job)
@@ -3067,10 +3118,14 @@ def _pad_alpha_mov_to_1080x1920(
     *,
     x: int = 0,
     y: int = 0,
+    move: str = "",
 ) -> Path:
     """Pad a smaller transparent RGBA `.mov` onto a full 1080x1920 ProRes 4444 alpha canvas for DaVinci Resolve."""
     out_mov.parent.mkdir(parents=True, exist_ok=True)
-    if not _export_media_stale(out_mov, src_mov, {"x": int(x), "y": int(y)}):
+    placed: Dict[str, Any] = {"x": int(x), "y": int(y)}
+    if move:
+        placed["move"] = move
+    if not _export_media_stale(out_mov, src_mov, placed):
         return out_mov
     tmp = out_mov.with_name(f".{out_mov.stem}_{uuid.uuid4().hex[:8]}.mov")
     try:
@@ -3078,7 +3133,7 @@ def _pad_alpha_mov_to_1080x1920(
             [
                 "ffmpeg", "-y", "-nostdin", "-hide_banner", "-loglevel", "error",
                 "-i", str(src_mov),
-                "-vf", f"format=yuva444p10le,pad=1080:1920:{max(0, int(x))}:{max(0, int(y))}:color=black@0",
+                "-vf", f"format=yuva444p10le,{_place_on_canvas(x, y, move)}",
                 "-c:v", "prores_ks", "-profile:v", "4444", "-pix_fmt", "yuva444p10le",
                 "-an", str(tmp),
             ],
@@ -3087,7 +3142,7 @@ def _pad_alpha_mov_to_1080x1920(
         if res.returncode != 0 or not tmp.is_file() or tmp.stat().st_size < 1024:
             raise RuntimeError(f"Alpha track pad failed ({src_mov.name}): {(res.stderr or '')[-240:]}")
         os.replace(tmp, out_mov)
-        _mark_export_media(out_mov, src_mov, {"x": int(x), "y": int(y)})
+        _mark_export_media(out_mov, src_mov, placed)
         return out_mov
     finally:
         tmp.unlink(missing_ok=True)
@@ -3416,7 +3471,10 @@ def export_short_job_fcpxml(
     stitched = sorted(work_dir.glob("stitched_*.mp4"), key=lambda p: p.stat().st_mtime, reverse=True) if spans else []
     if spans and not stitched:
         raise FileNotFoundError("A graphic was held back since the last render. Render the Short again, then export.")
-    gap_cam = sv._full_screen_camera(stitched[0], work_dir, spec.get("speaker_focus") or "auto") if spans else None
+    gap_cam = None
+    if spans:
+        host_src, host_focus = sv.host_camera(stitched[0], work_dir, spec, layout)
+        gap_cam = sv._full_screen_camera(host_src, work_dir, host_focus)
     for i, (c0, c1) in enumerate(spans, start=1):
         dst_cam = media_dir / f"04_Full_Screen_Camera_{i:02d}.mp4"
         params = {"start": round(c0, 3), "dur": round(c1 - c0, 3)}
@@ -3453,6 +3511,7 @@ def export_short_job_fcpxml(
             media_dir / "02_Captions_Alpha.mov",
             x=0,
             y=cap_y,
+            move=str(meta.get("caption_strip_move") or ""),
         )
         meta["resolve_captions"] = str(v3_cap)
 
@@ -3601,6 +3660,7 @@ def generate_short_packaging(
     prev_pkg = dict(job.get("packaging") or {})
     if prev_pkg.get("cover"):
         pack["cover"] = prev_pkg["cover"]
+    pack = cc_names.fix_text(pack, spec, job.get("title") or "", short_sources(job).get("script") or "")
 
     updated = update_short_job(short_id, packaging=pack)
     return {"ok": True, "packaging": pack, "job": updated}
@@ -3925,7 +3985,9 @@ def update_short_words(
         cleaned.append({"word": txt, "start": round(s, 3), "end": round(e, 3)})
 
     spec = dict(job.get("spec") or {})
+    before = [str(w.get("word") or "") for w in spec.get("words") or []]
     spec["words"] = cleaned
+    spec["names_ok"] = sorted({*(spec.get("names_ok") or []), *cc_names.typed(before, [w["word"] for w in cleaned])})
 
     # Immediately refresh synced .srt file if one already exists on disk
     srt_path = (job.get("srt_path") or "").strip()

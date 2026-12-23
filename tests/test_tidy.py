@@ -30,6 +30,7 @@ class Tidy(unittest.TestCase):
         for mod in (cc_db, cc):
             self.enterContext(patch.object(mod, "DB_PATH", self.root / "clipcutter.db"))
         self.enterContext(patch.object(td, "APP_DIR", self.root))
+        self.enterContext(patch.object(td.cc_live_shorts, "APP_DIR", self.root))  # not the copy of his own drafts
         self.enterContext(patch.object(td, "SHORTS_OUT", self.shorts))
         self.enterContext(patch.object(td, "seconds_long", lambda p: 300.0 if "short" not in Path(p).name else 12.0))
         cc_db.init_db()

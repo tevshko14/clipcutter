@@ -46,6 +46,7 @@ import { cn } from '@/lib/utils'
 import { api, apiUpload, pollBgTask } from '@/lib/api'
 import { createShortSaves } from '@/lib/shortSaves'
 import { slotToGraphic } from '@/lib/slotGraphic'
+import { NameQuestions } from './NameQuestions'
 import { heldText, listOf, nextId, reviewList, showsUnchecked } from '@/lib/shortReview'
 import {
   hasBeatOrderOrOverlapIssues,
@@ -277,6 +278,7 @@ export function ShortsStudioView({
   const [importAutoRender, setImportAutoRender] = useState(false)
 
   const pollRef = useRef(null)
+  const [namesOf, setNamesOf] = useState({}) // {shortId: names that look misspelled}
   const [factChecks, setFactChecks] = useState({}) // {shortId: {items, held}}, always worked out by the server
   const [saves] = useState(() => createShortSaves(async (id, fields) => {
     const res = await api('PUT', `/api/shorts/jobs/${id}`, fields)
@@ -510,6 +512,7 @@ export function ShortsStudioView({
     const timer = setTimeout(async () => {
       const res = await api('GET', `/api/shorts/jobs/${selectedId}`)
       if (!stale && res.job?.fact_check) setFactChecks((m) => ({ ...m, [selectedId]: res.job.fact_check }))
+      if (!stale && res.names) setNamesOf((m) => ({ ...m, [selectedId]: res.names }))
     }, 700)
     return () => {
       stale = true
@@ -1826,6 +1829,22 @@ export function ShortsStudioView({
     />
   )
 
+  const answerName = async (word, right) => {
+    const id = selectedJob?.id
+    if (!id) return
+    try {
+      await saves.flush(id)
+      const res = await api('POST', `/api/shorts/jobs/${id}/name`, { word, right })
+      if (res?.error) throw new Error(res.error)
+      setJobs((prev) => prev.map((j) => (j.id === id ? res.job : j)))
+      setNamesOf((m) => ({ ...m, [id]: res.names }))
+      if (word !== right && res.job.output_mp4_path) setDirtyMap((d) => ({ ...d, [id]: true }))
+      toast.success(word === right ? `Kept “${word}”` : `Changed to “${right}” everywhere in this Short`)
+    } catch (err) {
+      toast.error(err?.message || "That couldn't be saved. Try again.")
+    }
+  }
+
   const removeBeat = (idx) => {
     if (!selectedJob) return
     const beats = (selectedJob.spec?.beats || []).filter((_, i) => i !== idx)
@@ -2541,6 +2560,7 @@ export function ShortsStudioView({
           job={selectedJob}
           onSelect={setSelectedId}
           held={factCheck.held}
+          names={namesOf[selectedId]}
           unconfirmed={unconfirmed}
           editedMap={dirtyMap}
           layouts={LAYOUT_OPTIONS}
@@ -2559,6 +2579,7 @@ export function ShortsStudioView({
             move: (stage) => setJobLifecycle(selectedJob, stage),
             skip: () => setSelectedId((cur) => nextId(reviewJobs, cur) || cur),
             make: startRender,
+            name: answerName,
             keepVersion,
             trim: adjustClipBounds,
             layout: (id) => switchJobLayout(id),
@@ -4612,6 +4633,8 @@ export function ShortsStudioView({
                           e.target.value = ''
                         }}
                       />
+
+                      <NameQuestions key={selectedJob.id} names={namesOf[selectedJob.id]} onAnswer={answerName} />
 
                       {/* Timed Visual Beats & External Video/Image Inserts */}
                       <div id="short-graphics" className="scroll-mt-3 surface-card rounded-[11px] p-4 space-y-3">

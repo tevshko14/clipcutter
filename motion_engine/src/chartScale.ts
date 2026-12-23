@@ -119,10 +119,10 @@ export function splitPoint(text: unknown): [string, string] {
   return m ? [m[1], m[2]] : [all, ''];
 }
 
-const ACRONYM = /^(AI|NBIS|US|USA|UK|EU|EV|ETF|ETFS|IPO|SEC|EPS|FCF|NAV|ETH|BTC|HBM|GPU|GPUS|CPU|CEO|CFO|ROI|ROE|YOY|QOQ|M&A|API|GAAP|EBITDA|SAAS|ARR|TAM|DRAM|NAND|NYSE|ATM|AEC|DSP|ASIC|LLM|KPI|CAGR|P\/E|S&P|GW|MW|FY\d*|Q[1-4]|YTD|ATH|APY|ARPU|ROAS|SOTP|CPI|PPI|GDP|FOMC|FDA|FBI|DOJ|FTC|DOE|NASA|MENA|UAE|USD|VC|UX|UBS|FUD|PE|AMD|AMZN|AAPL|NVDA|TSLA|GOOGL|INTC|ORCL|APLD|IREN|II|III|[A-Z]*\d[A-Z\d.-]*)$/;
+const ACRONYM = /^(AI|NBIS|US|USA|UK|EU|EV|ETF|ETFS|IPO|SEC|EPS|FCF|NAV|ETH|BTC|HBM|GPU|GPUS|CPU|CEO|CFO|ROI|ROE|YOY|QOQ|M&A|API|GAAP|EBITDA|SAAS|ARR|TAM|DRAM|NAND|NYSE|ATM|AEC|DSP|ASIC|LLM|KPI|CAGR|P\/E|S&P|GW|MW|FY\d*|Q[1-4]|YTD|ATH|APY|ARPU|ROAS|SOTP|CPI|PPI|GDP|FOMC|FDA|FBI|DOJ|FTC|DOE|NASA|MENA|UAE|USD|VC|UX|UBS|FUD|PE|AMD|AMZN|AAPL|NVDA|TSLA|GOOGL|INTC|ORCL|APLD|IREN|II|III|OG|AOC|KYC|[A-Z]*\d[A-Z\d.-]*)$/;
 
 // Names that aren't plain title case, for when the graphic's other text doesn't spell them.
-const NAMES = new Map(['SpaceX', 'SoFi', 'OpenAI', 'xAI', 'ClickHouse', 'CoreWeave', 'BitMine', 'BlackRock', 'CrowdStrike', 'MicroStrategy', 'BofA', 'CapEx', 'OpEx', 'SaaS', 'YoY', 'QoQ', 'MoM'].map((n) => [n.toUpperCase(), n]));
+const NAMES = new Map(['SpaceX', 'SoFi', 'ByteDance', 'mNAV', 'GPUs', 'TPUs', 'Nscale', 'OpenAI', 'xAI', 'ClickHouse', 'CoreWeave', 'BitMine', 'BlackRock', 'CrowdStrike', 'MicroStrategy', 'BofA', 'CapEx', 'OpEx', 'SaaS', 'YoY', 'QoQ', 'MoM'].map((n) => [n.toUpperCase(), n]));
 
 const SMALL = /^(a|an|and|as|at|but|by|for|from|in|into|of|on|or|the|to|vs\.?|with)$/;
 
@@ -145,6 +145,8 @@ export function calmCase(text: unknown, others?: unknown): string {
     const start = first;
     first = false;
     const bare = w.replace(/\.$/, '');
+    const owner = bare.match(/^([A-Z&]+)(['’])S$/);  // NVDA'S: the name keeps its capitals
+    if (owner && (known.has(owner[1]) || NAMES.has(owner[1]))) return `${known.get(owner[1]) || NAMES.get(owner[1])}${owner[2]}s`;
     if (known.has(bare)) return known.get(bare) as string;
     if (NAMES.has(bare)) return NAMES.get(bare) as string;
     // No vowel means a ticker or a short form (BMNP), apart from "vs".

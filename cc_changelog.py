@@ -10,6 +10,16 @@ Write each line for Tevis: what he will notice, in plain words, no file or code 
 KINDS = ("new", "better", "fixed")
 
 RELEASES = [
+    {"version": "6.12.0", "date": "2026-12-23", "title": "You stay on screen in Shorts, and names are spelled right", "changes": [
+        ("fixed", "Shorts from a livestream no longer lose you when the stream switches to a shared screen. ClipCutter finds your camera in every layout, even the small box, and never cuts out your guest or the shared screen by mistake."),
+        ("fixed", "The opening title is no longer cut off at the bottom. It's redone in the new look, bigger, and it sits above your head when you fill the screen."),
+        ("fixed", "Captions stay off your face when you fill the screen. They go under your chin, or above your head when there's no room below."),
+        ("fixed", "Graphics in Shorts always end above the captions, so the two never overlap."),
+        ("new", "Names are spelled right in Shorts. Misheard companies, tickers and people, like Bite Dance for ByteDance or BIMR for BMNR, are fixed in captions, titles, graphics and descriptions before the video is made. It uses no AI."),
+        ("new", "When a name looks wrong but ClipCutter isn't sure, it asks you in Review. Your answer is used everywhere in that Short and remembered for later videos. Names you typed in a script always count as right."),
+        ("better", "Drafts from livestream clips keep your usual look with the navy background. The AI no longer switches some of them to another layout."),
+        ("better", "The Resolve version of a Short and the layout previews use the same camera and caption positions as the finished video."),
+    ]},
     {"version": "6.11.0", "date": "2026-12-22", "title": "Shorts from your livestream clips, and learning from your edits", "changes": [
         ("new", "Open a past livestream's clips and press Draft Shorts. Clips with nearly the same name, like ant, ant 2 and ant 3, are joined where they overlap, your guest is cut out, and you get one clean 2 to 2.5 minute draft in Shorts ideas. Watch it, then say yes to add the background, captions and graphics."),
         ("new", "Turn on Draft Shorts next to Cut clips and the drafts are made by themselves after a stream. It's off until you turn it on. With an AI key it can reorder what you said, usually for under 10 cents a draft. Without one it trims your full answer."),

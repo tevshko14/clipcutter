@@ -1117,8 +1117,7 @@ class TestShortsPackagingAndCoverM3(unittest.TestCase):
             sv_py = (Path(__file__).resolve().parents[1] / "cc_short_video.py").read_text(encoding="utf-8")
             self.assertIn("Math.min(210.0", root_tsx)
             self.assertIn("min(210.0,", sv_py)
-            self.assertNotIn("overlay=0:{caption_strip_y}:shortest=1", sv_py)
-            self.assertIn("overlay=0:{caption_strip_y}:eof_action=pass", sv_py)
+            self.assertIn("overlay=0:'{cap_expr}':eof_action=pass", sv_py)
 
             # 15. Text Behind Head auto-aligns to presenter hairline (~22% subtle overlap, >=75% readable above hair)
             import numpy as _np
