@@ -21,6 +21,7 @@ import { toast } from 'sonner'
 import { api, apiUpload, pollBgTask } from '@/lib/api'
 import { cn } from '@/lib/utils'
 import { emptyLike, GRAPHIC_ROWS, graphicLabel, readRows, ROW_LIMIT, setRow } from '@/lib/graphicRows'
+import { ReceiptFinder } from '@/components/ReceiptFinder'
 import { Button, Input, Tag, ToggleSwitch } from '@/components/ui/primitives'
 
 const CHECKER_BG = {
@@ -36,7 +37,7 @@ const CHECKER_BG = {
 
 const CHART_TEMPLATES = new Set(['stock_price_trace', 'stock_drawdown_chart', 'pip_chart_frame', 'catalyst_chart', 'ticker_bug_overlay'])
 const TIMEFRAMES = ['1M', '3M', '6M', 'YTD', '1Y', '3Y', '5Y']
-const HIDDEN_FORM_KEYS = new Set(['pricePoints', 'dateLabels', 'logoPath', 'logoDataUri', 'imagePath', 'speech'])
+const HIDDEN_FORM_KEYS = new Set(['pricePoints', 'dateLabels', 'logoPath', 'logoDataUri', 'imagePath', 'speech', 'priceDates', 'priceSource', 'clipPath', 'clipUrl', 'saidOn', 'saidIn'])
 
 function safeClone(obj) {
   try {
@@ -706,7 +707,8 @@ export function CustomMotionBuilder({
           </div>
         </section>
 
-        {/* 2. Optional 1-Sentence AI Quick-Fill */}
+        {/* 2. Optional 1-Sentence AI Quick-Fill. Never for a receipt: those have to be his own words. */}
+        {tplId !== 'call_receipt' && (
         <section className="rounded-[9px] border border-[var(--border)] bg-[var(--surface-subtle)] p-2.5 space-y-2">
           <div className="flex items-center gap-1.5 text-[12px] font-semibold text-[var(--ink)]">
             <Sparkles className="h-3.5 w-3.5" />
@@ -732,6 +734,18 @@ export function CustomMotionBuilder({
             </Button>
           </div>
         </section>
+        )}
+
+        {tplId === 'call_receipt' && (
+          <ReceiptFinder
+            props={propsObj}
+            onUse={(next) => {
+              setPropsObj(next)
+              setRawJsonDraft(JSON.stringify(next, null, 2))
+              setLabel(`The receipt: ${next.companyName || next.ticker || ''}`)
+            }}
+          />
+        )}
 
         {/* 3. Live Yahoo Finance Ticker + Private Custom Data Section (for chart templates) */}
         {isChartTpl && (

@@ -1972,6 +1972,8 @@ def export_fcpxml(
     visuals: Optional[list[dict]] = None,
     prevet_data: Optional[dict] = None,
     music_cfg: Optional[dict] = None,
+    ad: Optional[dict] = None,
+    placed: Optional[list] = None,
 ) -> str:
     """Export a non-destructive DaVinci Resolve FCPXML v1.9 timeline.
 
@@ -1991,6 +1993,12 @@ def export_fcpxml(
                         V1/A1 = Kept clips at exact raw timecode (with gaps)
                         V2/A2 = Lifted outtakes/silences sitting directly in the gaps
                         V3    = Timed visual aids (slides, Fiscal AI charts, screenshots)
+
+    `ad` = {"path", "seconds", "src_seconds", "after_sec"}: a finished clip that plays on V1/A1 after that second of
+    the recording. Ignored in dual_track, which keeps the recording's own timecode.
+
+    `placed` is filled with where each stretch of speech landed, for the captions and markers:
+    {"src", "src_end", "at", "clean"} in seconds. "clean" is its place once the spare clips are deleted.
 
     Compatible with DaVinci Resolve Free and Studio (17/18/19/20/21).
     """
@@ -2456,6 +2464,16 @@ def export_fcpxml(
             else:
                 spine_clips.append(c)
 
+        # The ad goes between two sentences. Split the clip only when he talks straight on, so no sliver of silence is left.
+        ad_after_f = _quantize_frame(float(ad["after_sec"]), fps_num, fps_den) if ad else 0
+        for i, c in enumerate(spine_clips if ad else []):
+            if c["start_frame"] < ad_after_f < c["end_frame"] and any(
+                u.get("keep") and ad_after_f - 2 <= float(u["start"]) * fps_num / fps_den < c["end_frame"] for u in units or []
+            ):
+                rest = {**c, "start_frame": ad_after_f, "duration_frames": c["end_frame"] - ad_after_f, "index": -1}  # markers stay on the first half
+                spine_clips[i:i + 1] = [{**c, "end_frame": ad_after_f, "duration_frames": ad_after_f - c["start_frame"]}, rest]
+                break
+
         # Auto-center V1 presenter inside any PiP cutout window (`pip_*_frame`) via native FCPXML <adjust-transform>
         pip_intervals: list[tuple[int, int]] = []
         for v in active_visuals:
@@ -2470,6 +2488,9 @@ def export_fcpxml(
             pip_xform = compute_pip_fcpxml_transform(video_path, width=width, height=height)
             spine_clips = _split_spine_clips_for_pip(spine_clips, pip_intervals, pip_xform)
 
+        before_ad = [i for i, c in enumerate(spine_clips) if ad and c["start_frame"] < ad_after_f]
+        ad_insert_after_idx = max(before_ad, key=lambda i: spine_clips[i]["start_frame"]) if before_ad else None
+
         # Pick the exact intro clip index after which the silent Title Card Break belongs
         tc_insert_after_idx: Optional[int] = None
         if tc_visual and tc_gap_frames > 0 and tc_split_f is not None and spine_clips:
@@ -2477,8 +2498,10 @@ def export_fcpxml(
             if cands:
                 tc_insert_after_idx = cands[-1]
 
+        spare_f = 0  # length of the spare clips so far
+
         def _insert_v2_gap(vs: int, ve: int, vlbl: str, vnote: str):
-            nonlocal tl_cursor
+            nonlocal tl_cursor, spare_f
             vdur = ve - vs
             if vdur <= 0:
                 return
@@ -2519,6 +2542,7 @@ def export_fcpxml(
                 completed="0",
             )
             tl_cursor += vdur
+            spare_f += vdur
 
         tc_placed_via_break = False
         for c_idx, c in enumerate(spine_clips):
@@ -2551,6 +2575,8 @@ def export_fcpxml(
                     note=m.get("note", ""),
                 )
             clip_els.append((c, clip_el, tl_cursor))
+            if placed is not None:
+                placed.append({"src": c["start_frame"] / fps, "src_end": c["end_frame"] / fps, "at": tl_cursor / fps, "clean": (tl_cursor - spare_f) / fps})
             tl_cursor += c["duration_frames"]
 
             # Bake in the silent audio break right after the intro transition sentence + anchor Title Card!
@@ -2609,6 +2635,22 @@ def export_fcpxml(
                     )
                 tl_cursor += tc_gap_frames
                 tc_placed_via_break = True
+
+            if ad_insert_after_idx is not None and c_idx == ad_insert_after_idx:
+                ad_src_f = _quantize_frame(float(ad.get("src_seconds") or 0), fps_num, fps_den)
+                ad_dur_f = max(1, _quantize_frame(float(ad["seconds"]), fps_num, fps_den))
+                ad_asset = ET.SubElement(
+                    resources, "asset", id="r_ad", name=Path(ad["path"]).name, start="0s",
+                    duration=_fcpx_time(ad_src_f + ad_dur_f, fps_num, fps_den), hasVideo="1", format="r1",
+                    hasAudio="1", audioSources="1", audioChannels="2", audioRate="48000",
+                )
+                ET.SubElement(ad_asset, "media-rep", kind="original-media", src="file://" + urllib.parse.quote(ad["path"]))
+                ET.SubElement(
+                    spine, "asset-clip", name=Path(ad["path"]).stem, ref="r_ad",
+                    offset=_fcpx_time(tl_cursor, fps_num, fps_den), start=_fcpx_time(ad_src_f, fps_num, fps_den),
+                    duration=_fcpx_time(ad_dur_f, fps_num, fps_den), tcFormat="NDF",
+                )
+                tl_cursor += ad_dur_f
 
         for vs, ve, vlbl, vnote in pending_v2:
             _insert_v2_gap(vs, ve, vlbl, vnote)
@@ -2888,29 +2930,33 @@ def _fmt_srt_time(sec: float) -> str:
     return f"{h:02d}:{m:02d}:{s:02d},{ms:03d}"
 
 
-def export_srt(units: list[dict], timeline: dict, out_path: str, max_chars: int = 44) -> str:
-    """Export post-cut synced .srt captions matching the exact exported timeline."""
+def _placements(timeline: dict, placed: Optional[list]) -> list[dict]:
+    """Stretches of speech in timeline order. Splits that play straight through count as one, so no word is cut in half."""
+    rows = placed or [{"src": float(c["src_start"]), "src_end": float(c["src_end"]), "at": float(c["tl_start"]), "clean": float(c["tl_start"])}
+                      for c in timeline.get("clips") or []]
+    out: list[dict] = []
+    for r in sorted(rows, key=lambda r: r["at"]):
+        p = out[-1] if out else None
+        if p and abs(p["src_end"] - r["src"]) < 0.002 and abs(p["at"] + p["src_end"] - p["src"] - r["at"]) < 0.002:
+            p["src_end"] = r["src_end"]
+        else:
+            out.append(dict(r))
+    return out
+
+
+def export_srt(units: list[dict], timeline: dict, out_path: str, max_chars: int = 44, placed: Optional[list] = None, clean: bool = False) -> str:
+    """Synced .srt captions. `placed` (from export_fcpxml) makes them match the timeline as it opens in Resolve;
+    with `clean` they match it once the spare clips are deleted."""
+    rows, at = _placements(timeline, placed), "clean" if clean else "at"
     uid_map = {u["uid"]: u for u in units}
     mapped_words = []
-
-    for c in timeline["clips"]:
-        src_start = c["src_start"]
-        src_end = c["src_end"]
-        tl_start = c["tl_start"]
-        for uid in c["unit_ids"]:
-            u = uid_map.get(uid)
-            if not u:
-                continue
-            for w in u.get("words") or []:
-                ws = float(w["start"])
-                we = float(w["end"])
-                if we <= src_start or ws >= src_end:
-                    continue
-                tl_ws = tl_start + max(0.0, ws - src_start)
-                tl_we = tl_start + min(src_end - src_start, max(0.05, we - src_start))
-                txt = (w.get("word") or "").strip()
-                if txt:
-                    mapped_words.append({"word": txt, "start": tl_ws, "end": tl_we})
+    for uid in dict.fromkeys(uid for c in timeline["clips"] for uid in c["unit_ids"]):
+        for w in (uid_map.get(uid) or {}).get("words") or []:
+            ws, we, txt = float(w["start"]), float(w["end"]), (w.get("word") or "").strip()
+            r = max(rows, key=lambda r: min(we, r["src_end"]) - max(ws, r["src"]), default=None)
+            if txt and r and min(we, r["src_end"]) > max(ws, r["src"]):
+                mapped_words.append({"word": txt, "start": r[at] + max(0.0, ws - r["src"]), "end": r[at] + min(r["src_end"] - r["src"], max(0.05, we - r["src"]))})
+    mapped_words.sort(key=lambda w: w["start"])
 
     # Group into crisp subtitle cues (<= max_chars or <= 3.5s or sentence end)
     cues = []
@@ -3491,6 +3537,7 @@ def export_markers_edl(
     out_path: str,
     mode: str = "dual_track",
     title: str = "CLIPCUTTER_MARKERS",
+    placed: Optional[list] = None,
 ) -> str:
     """Export DaVinci Resolve color-coded Timeline Markers EDL (CMX 3600).
 
@@ -3505,17 +3552,16 @@ def export_markers_edl(
     fps = fps_num / max(1, fps_den)
     is_dual = (mode == "dual_track")
 
+    rows = _placements(timeline, placed)
+
     def _raw_to_tl(raw_sec: float) -> Optional[float]:
         if is_dual:
             return raw_sec
-        for c in timeline.get("clips") or []:
-            if c["src_start"] - 0.1 <= raw_sec <= c["src_end"] + 0.1:
-                return c["tl_start"] + max(0.0, raw_sec - c["src_start"])
-        # Closest clip boundary for cut points in rippled mode
-        for c in timeline.get("clips") or []:
-            if c["src_start"] >= raw_sec:
-                return c["tl_start"]
-        return None
+        for r in rows:
+            if r["src"] - 0.1 <= raw_sec <= r["src_end"] + 0.1:
+                return r["at"] + max(0.0, raw_sec - r["src"])
+        # A cut line isn't on the main track: mark the next speech after it
+        return next((r["at"] for r in rows if r["src"] >= raw_sec), None)
 
     events: list[tuple[float, str, str, str]] = []  # (tl_sec, color, name, note)
 

@@ -372,7 +372,7 @@ class TestStorageAndHevcAlpha(unittest.TestCase):
         )
         pro_overlays = ("pip_versus_frame", "risk_alert_overlay", "ticker_bug_overlay", "text_behind_head_hook")
         editorial_1 = ("geo_map_story",)
-        self.assertEqual(len(mot.VALID_TEMPLATES), 36)
+        self.assertEqual(len(mot.VALID_TEMPLATES), 39)
         self.assertIn("stock_drawdown_chart", mot.VALID_TEMPLATES)
         self.assertIn("lower_third_stat", mot.OVERLAY_TEMPLATES)
         for p_tpl in pip_3 + pro_overlays:
@@ -1651,7 +1651,7 @@ class TestTitleLabArena(unittest.TestCase):
         import clipcutter as cc
 
         # 1. Registry completeness: all 36 templates have sample_props, category, label, trigger copy
-        self.assertEqual(len(mot.TEMPLATE_REGISTRY), 36)
+        self.assertEqual(len(mot.TEMPLATE_REGISTRY), 39)
         self.assertIn("geo_map_story", mot.TEMPLATE_BY_ID)
         for entry in mot.TEMPLATE_REGISTRY:
             self.assertIn(entry["id"], mot.VALID_TEMPLATES)
@@ -1704,7 +1704,7 @@ class TestTitleLabArena(unittest.TestCase):
                 self.assertEqual(rg.status_code, 200)
                 dg = rg.get_json()
                 self.assertTrue(dg["ok"])
-                self.assertEqual(len(dg["templates"]), 36)
+                self.assertEqual(len(dg["templates"]), 39)
                 self.assertGreaterEqual(len(dg["presets"]), 4)
                 self.assertEqual(dg["style"]["preset_id"], "royal_navy_gold")
 
@@ -2126,12 +2126,12 @@ class TestTitleLabArena(unittest.TestCase):
         import cc_motion_registry as reg
 
         catalog = reg.get_template_catalog()
-        self.assertEqual(len(catalog), 36)
-        # F07: text_behind_head_hook must use canonical 'overlay' category so category counts sum cleanly to 36
+        self.assertEqual(len(catalog), 39)
+        # F07: text_behind_head_hook must use canonical 'overlay' category so category counts sum cleanly
         tbh = next(t for t in catalog if t["id"] == "text_behind_head_hook")
         self.assertEqual(tbh["category"], "overlay")
         valid_cats = {"core", "editorial", "pro", "overlay"}
-        self.assertEqual(sum(1 for t in catalog if t["category"] in valid_cats), 36)
+        self.assertEqual(sum(1 for t in catalog if t["category"] in valid_cats), 39)
 
         # All 21 upgraded landscape templates default to the new design ("") with "classic" fallback (plus "indexed" on price_vs_fundamentals)
         by_id = {t["id"]: t for t in catalog}

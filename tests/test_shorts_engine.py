@@ -37,7 +37,7 @@ class TestShortsEngineM1(unittest.TestCase):
         self.assertEqual(set(st["layouts"]), set(sv.VALID_SHORT_LAYOUTS))
         self.assertEqual(len(st["layouts"]), 5)
         self.assertEqual(set(st["templates"]), sv.VALID_SHORT_TEMPLATES)
-        self.assertEqual(len(st["templates"]), 14)
+        self.assertEqual(len(st["templates"]), 16)
         self.assertIn("short_drawdown_chart", sv.VALID_SHORT_TEMPLATES)
 
     def test_safe_zone_caption_y_bounds(self):

@@ -24,6 +24,7 @@ from typing import Any, Callable, Iterable, Optional
 import cc_factlock as factlock
 import cc_motion as mot
 import cc_speech_sync as speech_sync
+from cc_edit_lessons import DELETED_NOTE, often_deleted
 from cc_log import log
 
 PROMPT_VERSION = "v2.1"
@@ -41,6 +42,8 @@ _FIELDS = {
     "lower_third_stat": {"kicker", "ticker", "headline", "subline", "sentiment"},
     "money_flow": {"title", "turn", "hub", "hubNote", "parties"},
     "price_math": {"title", "today", "shares", "cases"},
+    "beat_bar": {"title", "label", "expected", "actual", "expectedLabel", "actualLabel"},
+    "company_slice": {"title", "sharesBefore", "sharesAfter", "beforeLabel", "afterLabel", "change", "direction"},
     "pip_stat_frame": {"ticker", "kicker", "title", "heroValue", "heroLabel", "sentiment", "metrics"},
     "pip_bullets_frame": {"ticker", "kicker", "title", "items"},
     "pip_versus_frame": {"ticker", "kicker", "title", "leftLabel", "rightLabel", "rows"},
@@ -504,6 +507,8 @@ _DESIGNS = """- stat_hero: one big number beside Tevis, who stays on camera. {"p
 - lower_third_stat: a small ribbon while Tevis stays on camera, for one figure in passing. {"kicker": "company or period", "ticker": "NVDA", "headline": "$35.1B quarterly revenue", "subline": "optional, one short line", "sentiment": "gold|bullish|bearish"}.
 - money_flow: one company funding, lending to or paying one to three others, full screen, each arriving as he names it. {"title": "the takeaway", "turn": "optional closing line in his words", "hub": "NVIDIA", "hubNote": "2 to 4 words", "parties": [{"name": "Oracle", "sub": "optional, who the lender is", "gives": "$15.7B loan facility", "note": "optional, 1 to 3 words", "planned": true, "returns": false}]}. gives is what that company gets. planned is true for anything proposed, in talks or not paid yet. returns is true only if he says the money comes back to the hub.
 - price_math: a price target worked out on screen, full screen, each figure arriving as he says it. {"title": "the takeaway", "today": "$90", "shares": "optional, 205M", "cases": [{"name": "Bear", "revenue": "$3B", "margin": "20%", "eps": "$2.93", "multiple": "15x", "price": "$44"}]}. One to three cases. Give the figures he says and leave the others out. The app works out profit and price, and rejects the graphic if his price doesn't match the sum.
+- beat_bar: what was expected against what came in, full screen: a line, and a bar that clears it or falls short. {"title": "the takeaway", "label": "NVIDIA Q3 revenue", "expected": "$33.2B", "actual": "$35.1B", "expectedLabel": "Wall Street expected", "actualLabel": "Reported or Company guided"}. Only when he gives both figures for one measure where higher is better. Never write the difference: the app works it out.
+- company_slice: what dilution or a buyback does to one share, full screen. {"title": "the takeaway", "sharesBefore": "205M", "sharesAfter": "250M", "beforeLabel": "a year ago", "afterLabel": "today", "change": "only if he gives no counts: the percentage the share count changed by", "direction": "more|fewer"}. direction is fewer for a buyback. Never write how much smaller a holding gets: the app works it out.
 - pip_stat_frame: one main figure with one to three supporting figures, beside Tevis, who stays on camera. {"kicker": "company or measure", "title": "the takeaway", "heroValue": "75.2%", "heroLabel": "Gross margin, Q3", "sentiment": "gold|bullish|bearish", "metrics": [{"label": "Operating margin", "value": "62.4%"}]}. Only when he gives at least two figures.
 - pip_bullets_frame: two to four reasons or drivers, beside Tevis. {"kicker": "company or topic", "title": "the takeaway", "items": [{"title": "2 to 4 words", "subtitle": "optional, one short line"}]}.
 - pip_versus_frame: two sides compared on two to four points, beside Tevis. {"kicker": "company or topic", "title": "the takeaway", "leftLabel": "Demand", "rightLabel": "Supply", "rows": [{"metric": "what is compared", "leftVal": "1 to 3 words or a figure", "rightVal": "1 to 3 words or a figure", "winner": "left|right"}]}. Leave winner out unless he picks a side.
@@ -530,10 +535,13 @@ _PRICE_CHARTS = {"stock_price_trace", "stock_drawdown_chart", "pip_chart_frame"}
 
 
 def design_prompt(moments: list[dict], tl: Timeline, script: str, thesis: str, own: list[dict],
-                  allowed: Iterable[str], notes: Optional[dict] = None, others: Iterable[str] = ()) -> str:
+                  allowed: Iterable[str], notes: Optional[dict] = None, others: Iterable[str] = (),
+                  avoid: Iterable[str] = ()) -> str:
     """Ask for finished graphics. With `notes`, ask again for the ones that failed a check."""
     allowed = set(allowed)
-    designs = "\n".join(line for line in _DESIGNS.splitlines() if line[2:].split(":")[0] in allowed)
+    avoid = set(avoid)
+    designs = "\n".join(f"{line} {DELETED_NOTE}" if line[2:].split(":")[0] in avoid else line
+                        for line in _DESIGNS.splitlines() if line[2:].split(":")[0] in allowed)
     rows = []
     for m in moments:
         row = (f"<moment id=\"{m['id']}\" lines=\"{', '.join(m['unit_ids'])}\" seconds=\"{m['end_sec'] - m['start_sec']:.0f}\">\n"
@@ -665,7 +673,7 @@ def _design(ask: Callable, checker: Checker, moments: list[dict], context: dict,
     if not moments:
         return [], []
     placed = list(placed)
-    prompt = design_prompt(moments, checker.tl, notes=notes, allowed=checker.allowed, **context)
+    prompt = design_prompt(moments, checker.tl, notes=notes, allowed=checker.allowed, avoid=often_deleted(checker.rules), **context)
     rows = {str(r.get("moment")): r for r in _answer(ask(step, prompt, []), "cues")["cues"]}
     by_id = {m["id"]: m for m in moments}
     good, left, again, spare = [], [], {}, {}
@@ -980,7 +988,7 @@ def design_one(units: list[dict], item: dict, *, ask: Callable[[str, str, list],
     moment = {**item, "unit_ids": ids}
     moment["start_sec"], moment["end_sec"] = tl.window(ids, moment.get("kind") or "")
     checker = Checker(tl, script, approvals, _allowed(template_rules), template_rules)
-    prompt = design_prompt([moment], tl, script, "", own or [], checker.allowed)
+    prompt = design_prompt([moment], tl, script, "", own or [], checker.allowed, avoid=often_deleted(template_rules))
     rows = _answer(ask("design", prompt, []), "cues")["cues"]
     if not rows or not rows[0].get("template"):
         raise DirectorError(str((rows or [{}])[0].get("skip") or "The designer couldn't make a graphic for this moment.")[:200])

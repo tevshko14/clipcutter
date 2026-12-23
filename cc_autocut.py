@@ -5,7 +5,7 @@ YouTube, then its clips are pulled one at a time. YouTube blocks this Mac when i
 the first clip tests the water, waits between tries get longer, and a block stops the show altogether.
 
 It holds off while he is live, while the disk is low, and until he has ticked "I've added the timestamps
-to YouTube" (a lock he asked for). Only streams that end after this was switched on are touched.
+to YouTube" (a lock he asked for, and can switch off). Only streams that end after this was switched on are touched.
 """
 from __future__ import annotations
 
@@ -105,7 +105,8 @@ class AutoCutter:
 
     def __init__(self, probe: Callable[[str], dict], create: Callable[..., None], download: Callable[[str, str], None],
                  retry: Callable[[str], None], disk_path: Path, sleep: Callable[[float], None] = time.sleep,
-                 now: Callable[[], float] = time.time) -> None:
+                 now: Callable[[], float] = time.time, after: Callable[[str], None] = lambda session_id: None) -> None:
+        self.after = after  # told the session id once every clip of a stream is cut
         self.probe, self.create, self.download, self.retry = probe, create, download, retry
         self.disk_path, self.sleep, self.now = disk_path, sleep, now
         self._started = False
@@ -144,7 +145,7 @@ class AutoCutter:
 
     def _hold(self, show: dict, row: Optional[dict]) -> str:
         """Why this show can't be worked on right now, or ""."""
-        if show["stamps"] and not show["timestamps_added"]:
+        if show["stamps"] and not show["timestamps_added"] and get_saved_settings()["auto_cut_wait"]:
             return "Tick \"I've added the timestamps to YouTube\" and your clips will be cut automatically."
         if not (show["youtube_url"] or "").strip():
             return "Add the YouTube link and your clips will be cut automatically."
@@ -306,6 +307,10 @@ class AutoCutter:
         elif all(c["status"] not in ("queued", "error") for c in left):
             n = len(left)
             self._save(show["id"], state=DONE, reason=f"{n} clip{'' if n == 1 else 's'} cut automatically.")
+            try:
+                self.after(session_id)
+            except Exception:  # the clips are cut either way
+                log.exception("What follows automatic cutting failed for session %s", session_id)
         elif failure_kind(trouble) == "other" and attempts + 1 >= MAX_OTHER:
             self._save(show["id"], state=STOPPED, next_at=0, reason=trouble)
         else:

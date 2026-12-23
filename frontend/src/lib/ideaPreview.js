@@ -1,9 +1,15 @@
-/** Where a preview should jump from `t`: null to keep playing, a time to skip to, or 'end'. Parts can be out of order. */
-export function nextJump(segments, t) {
-  if (!segments.length) return null
-  if (segments.some((s) => t >= s.start - 0.3 && t < s.end - 0.05)) return null
-  // Just past the end of a part: carry on with the one that follows it in the Short.
-  const done = segments.findIndex((s) => t >= s.end - 0.05 && t < s.end + 1.5)
-  if (done === -1) return null // he moved the slider somewhere else; let him look around
-  return done + 1 < segments.length ? segments[done + 1].start : 'end'
+/**
+ * Playing only the parts of a recording a Short uses, in its order. `at` is the part being played.
+ * Returns the part to be in and where to jump: null to keep playing, a time to skip to, or 'end'.
+ */
+export function nextPart(segments, t, at) {
+  const inside = (s) => Boolean(s) && t >= s.start - 0.3 && t < s.end - 0.05
+  const now = segments[at]
+  if (!now || inside(now)) return { at, to: null }
+  if (t >= now.end - 0.05 && t < now.end + 1.5) {
+    const next = segments[at + 1]
+    return next ? { at: at + 1, to: next.start } : { at: 0, to: 'end' }
+  }
+  const found = segments.findIndex(inside) // he moved the slider; let him look around
+  return { at: found === -1 ? at : found, to: null }
 }

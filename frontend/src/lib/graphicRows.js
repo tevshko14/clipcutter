@@ -31,6 +31,9 @@ export const ROW_LIMIT = 3
 
 const LABELS = {
   money_flow: { title: 'Headline', turn: 'Closing headline, once the money comes back', hub: 'Main company', hubNote: 'Small line under it' },
+  beat_bar: { title: 'Headline', label: 'What is measured', expected: 'What was expected', actual: 'What came in', expectedLabel: 'Whose expectation', actualLabel: 'Word above the result' },
+  company_slice: { title: 'Headline', sharesBefore: 'Shares before', sharesAfter: 'Shares now', beforeLabel: 'When, before', afterLabel: 'When, now', change: 'Or: share count changed by (like 35%)', direction: 'more or fewer shares' },
+  call_receipt: { title: 'Headline (optional)', quote: 'Your words', companyName: 'Company' },
   price_math: { title: 'Headline', today: 'Share price today', shares: 'Share count (only if there is no earnings per share)' },
 }
 

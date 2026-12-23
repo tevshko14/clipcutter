@@ -295,6 +295,11 @@ _NEEDED = {
     "pip_versus_frame": [(("rows",), 1, "rows")],
     "money_flow": [(("hub",), 1, "main company"), (("parties",), 1, "companies around it")],
     "price_math": [(("cases",), 1, "cases")],
+    "beat_bar": [(("expected",), 1, "expected figure"), (("actual",), 1, "result")],
+    "company_slice": [(("sharesBefore", "change"), 1, "share count or change"), (("sharesAfter", "change"), 1, "share count or change")],
+    "call_receipt": [(("quote",), 1, "quote"), (("saidOn",), 1, "date")],
+    "short_beat_bar": [(("expected",), 1, "expected figure"), (("actual",), 1, "result")],
+    "short_company_slice": [(("sharesBefore", "change"), 1, "share count or change"), (("sharesAfter", "change"), 1, "share count or change")],
     "short_bars_compare": [(("bars", "leftValue"), 1, "bars"), (("bars", "rightValue"), 1, "second value")],
     "short_slider_reveal": [(("leftValue", "beforeValue"), 1, "first value"), (("rightValue", "afterValue"), 1, "second value")],
 }
@@ -381,6 +386,38 @@ def _flow_problem(props: dict) -> str:
     return ""
 
 
+def _bar_problem(props: dict) -> str:
+    kinds, sizes = [], []
+    for k in ("expected", "actual"):
+        text = str(props.get(k) or "")
+        v = amount(text)
+        if not v or v <= 0:
+            return "Both figures have to be above zero for this design"
+        kinds.append("%" if "%" in text else "$" if "$" in text else "x" if re.search(r"\dx\b", text, re.I) else "")
+        sizes.append(v)
+    if kinds[0] != kinds[1]:
+        return "What was expected and the result have to be in the same unit"
+    return "The two figures are too far apart to be the same measure" if max(sizes) > 10 * min(sizes) else ""
+
+
+def _slice_problem(props: dict) -> str:
+    before, after, change = amount(props.get("sharesBefore")), amount(props.get("sharesAfter")), amount(props.get("change"), True)
+    fewer = str(props.get("direction") or "").strip().lower() == "fewer"
+    if before and after:
+        if before <= 0 or after <= 0 or before == after:
+            return "The share counts before and after have to be different"
+        if props.get("direction") and (after < before) != fewer:
+            return "The share counts go the other way from what the graphic says"
+        if change and abs(abs(after / before - 1) - abs(change)) > 0.02:
+            return f"The share counts changed by {abs(after / before - 1) * 100:.3g}%, not {abs(change) * 100:.3g}%"
+        return "The two share counts are too far apart to be right" if max(before, after) > 20 * min(before, after) else ""
+    if before or after:
+        return "It needs the share count before and after, or the percentage it changed by"
+    if not change or change < 0 or (fewer and change >= 0.9):
+        return "It needs the percentage the share count changed by"
+    return ""
+
+
 def review_text(template: str, props: dict) -> str:
     """What the graphic claims, one line per row, with the same figures it draws, so Tevis can check it."""
     if template == "price_math":
@@ -402,6 +439,10 @@ def chart_problem(template: str, props: dict) -> str:
         return _math_problem(props)
     if template == "money_flow":
         return _flow_problem(props)
+    if template in ("beat_bar", "short_beat_bar"):
+        return _bar_problem(props)
+    if template in ("company_slice", "short_company_slice"):
+        return _slice_problem(props)
     if template == "portfolio_allocation":
         weights = [s.get("weight") for s in props.get("slices") or [] if isinstance(s, dict)]
         weights = [float(w) for w in weights if isinstance(w, (int, float))]
@@ -457,7 +498,7 @@ def find_claims(cue: dict) -> list[dict]:
     problem = missing_data(template, props) or chart_problem(template, props)
     if problem:
         claims.append({"field": "chart", "kind": "chart", "shown": problem, "numbers": [],
-                       "key": _claim_key(problem, {"p": repr([props.get(k) for k in ("slices", "bars", "steps", "cases", "parties") if props.get(k)])})})
+                       "key": _claim_key(problem, {"p": repr([props.get(k) for k in ("slices", "bars", "steps", "cases", "parties", "expected", "actual", "sharesBefore", "sharesAfter", "change") if props.get(k)])})})
     elif template in REVIEWED:
         shown = review_text(template, props)
         claims.append({"field": "review", "kind": "review", "shown": shown, "ask": REVIEWED[template], "numbers": [], "key": _claim_key(shown, {"for": template})})

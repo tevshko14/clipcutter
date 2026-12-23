@@ -171,17 +171,17 @@ export const CleanVersus: React.FC<{ props: Data }> = ({ props: p }) => {
   const names = [calmCase(p.leftLabel, p), calmCase(p.rightLabel, p)], head = Math.min(40, ...names.map((t) => c.fit(t, 40, 290, 700, -0.01)));
   const title = str(p.title) || calmCase(p.kicker, p), cell = (t: unknown, main: boolean) => {
     const s = minus(str(t)), one = c.fit(s, 44, 292, 750, -0.03);
-    return <div style={{ width: 296, fontSize: one >= 36 ? one : s.length > 26 ? 32 : 36, fontWeight: 750, letterSpacing: '-0.03em', lineHeight: 1.1, color: main ? c.gold : c.ink, whiteSpace: one >= 36 ? 'nowrap' : 'normal', ...(one >= 36 ? {} : clamp(3)) }}>{s}</div>;
+    return <div style={{ width: 296, fontSize: one >= 36 ? one : 36, fontWeight: 750, letterSpacing: '-0.03em', lineHeight: 1.1, color: main ? c.gold : c.ink, whiteSpace: one >= 36 ? 'nowrap' : 'normal', ...(one >= 36 ? {} : clamp(3)) }}>{s}</div>;
   };
   return (
     <Beside c={c} side={sideOf(p, 'left')} top={100}>
       <In p={c.go(0.1)} style={{ fontSize: 50, fontWeight: 750, letterSpacing: '-0.03em', wordSpacing: '0.05em', lineHeight: 1.1, ...clamp(2) }}>{title}</In>
       <In p={c.go(0.4)} style={{ display: 'flex', gap: 28, marginTop: 34, paddingBottom: 14, borderBottom: `3px solid ${c.zero}` }}>
-        {names.map((t, i) => <div key={i} style={{ width: 296, fontSize: Math.max(32, head), fontWeight: 700, color: c.soft, lineHeight: 1.1, ...clamp(2) }}>{t}</div>)}
+        {names.map((t, i) => <div key={i} style={{ width: 296, fontSize: Math.max(36, head), fontWeight: 700, color: c.soft, lineHeight: 1.1, ...clamp(2) }}>{t}</div>)}
       </In>
       {rows.map((r: any, i: number) => (
         <In key={i} p={c.go(0.8 + i * Math.min(1.5, (c.d - 2.5) / rows.length))} style={{ marginTop: many ? 16 : 24 }}>
-          <div style={{ fontSize: 34, color: c.dim, ...clamp(1) }}>{str(r.metric)}</div>
+          <div style={{ fontSize: 36, color: c.dim, ...clamp(1) }}>{str(r.metric)}</div>
           <div style={{ display: 'flex', gap: 28, marginTop: 6 }}>{cell(r.leftVal, r.winner === 'left')}{cell(r.rightVal, r.winner === 'right')}</div>
         </In>
       ))}
@@ -355,7 +355,7 @@ export const CleanRewind: React.FC<{ props: Data }> = ({ props: p }) => {
       </In>
       <div style={{ position: 'absolute', left: 1140, top: 290, width: 560, height: 310, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', opacity: land, transform: `scale(${0.8 + 0.2 * land})` }}>
         <div style={{ ...NUM, fontSize: c.fit(price, 210, 500), color: c.gold }}>{price}</div>
-        {str(p.subLabel) ? <div style={{ fontSize: str(p.subLabel).length > 24 ? 34 : 38, fontWeight: 600, textAlign: 'center', lineHeight: 1.18, width: 440, marginTop: 14, flexShrink: 0, ...clamp(2) }}>{str(p.subLabel)}</div> : null}
+        {str(p.subLabel) ? <div style={{ fontSize: str(p.subLabel).length > 24 ? 36 : 38, fontWeight: 600, textAlign: 'center', lineHeight: 1.18, width: 440, marginTop: 14, flexShrink: 0, ...clamp(2) }}>{str(p.subLabel)}</div> : null}
       </div>
     </Page>
   );

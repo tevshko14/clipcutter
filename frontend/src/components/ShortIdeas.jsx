@@ -3,7 +3,7 @@ import { toast } from 'sonner'
 import { Check, Loader2, Play, RotateCcw, X } from 'lucide-react'
 import { api } from '@/lib/api'
 import { cn } from '@/lib/utils'
-import { nextJump } from '@/lib/ideaPreview'
+import { nextPart } from '@/lib/ideaPreview'
 
 const BTN = 'flex items-center justify-center gap-1.5 rounded-[8px] border border-[var(--border-strong)] bg-[var(--surface)] px-3 py-1.5 text-[13px] font-medium text-[var(--ink)] hover:bg-[var(--surface-hover)] cursor-pointer disabled:opacity-50'
 const length = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`
@@ -11,6 +11,7 @@ const length = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padSta
 /** Plays only the parts of the recording this idea would use. */
 export function RecordingPreview({ idea }) {
   const ref = useRef(null)
+  const part = useRef(0)
   const [on, setOn] = useState(false)
   const [failed, setFailed] = useState(false)
   if (failed) return <Frame>The recording can't be opened, so there is no preview. You can still read what you say.</Frame>
@@ -21,6 +22,9 @@ export function RecordingPreview({ idea }) {
       </button>
     )
   }
+  if (idea.preview) {
+    return <video controls autoPlay playsInline src={`/api/shorts/jobs/${idea.id}/draft-preview`} onError={() => setFailed(true)} className="aspect-video w-full rounded-[8px] bg-black" />
+  }
   return (
     <video
       ref={ref} controls autoPlay playsInline preload="metadata"
@@ -30,7 +34,8 @@ export function RecordingPreview({ idea }) {
       onTimeUpdate={() => {
         const v = ref.current
         if (v.paused || v.seeking) return
-        const to = nextJump(idea.segments, v.currentTime)
+        const { at, to } = nextPart(idea.segments, v.currentTime, part.current)
+        part.current = at
         if (to === 'end') { v.pause(); v.currentTime = idea.segments[0].start } else if (to !== null) v.currentTime = to
       }}
       className="aspect-video w-full rounded-[8px] bg-black"
@@ -61,6 +66,7 @@ function IdeaCard({ idea, reasons, busy, onAnswer }) {
             {[idea.ticker, length(idea.seconds), idea.score ? `AI score ${idea.score}` : '', idea.source_name].filter(Boolean).join(' · ')}
           </p>
         </div>
+        {idea.draft_note && <p className="text-[13px] text-[var(--ink-muted)]">{idea.draft_note}</p>}
         {idea.take && <p className="text-[13px] text-[var(--ink-secondary)]"><span className="font-medium text-[var(--ink)]">The take: </span>{idea.take}</p>}
         <div className="space-y-1 text-[13px] text-[var(--ink-secondary)]">
           {full ? <p className="max-h-52 overflow-y-auto leading-relaxed">{idea.text}</p> : (

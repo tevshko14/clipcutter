@@ -10,6 +10,19 @@ Write each line for Tevis: what he will notice, in plain words, no file or code 
 KINDS = ("new", "better", "fixed")
 
 RELEASES = [
+    {"version": "6.11.0", "date": "2026-12-22", "title": "Shorts from your livestream clips, and learning from your edits", "changes": [
+        ("new", "Open a past livestream's clips and press Draft Shorts. Clips with nearly the same name, like ant, ant 2 and ant 3, are joined where they overlap, your guest is cut out, and you get one clean 2 to 2.5 minute draft in Shorts ideas. Watch it, then say yes to add the background, captions and graphics."),
+        ("new", "Turn on Draft Shorts next to Cut clips and the drafts are made by themselves after a stream. It's off until you turn it on. With an AI key it can reorder what you said, usually for under 10 cents a draft. Without one it trims your full answer."),
+        ("new", "Three new graphics. The bar to clear shows what was expected, then the real number clears it or falls short. Your slice shows what dilution or a buyback does to each share. Both work in videos and in Shorts."),
+        ("new", "The receipt: search your past videos for a call you made and show it with its date and what the stock did since, right or wrong. Find it in Graphics, under Make your own."),
+        ("new", "After you publish, ClipCutter compares your finished Resolve project with its own cut and remembers what you changed. It only reads the project. See it in Settings under Learned from you, where you can switch any of it off."),
+        ("new", "Place your ad before you export. Pick one of the ads you've used before and one of five suggested breaks, and it's already in the timeline when Resolve opens. It's picked for you on videos marked for a Kalshi ad, and you can choose No ad."),
+        ("better", "Rough cuts keep the start of a sentence more often, like the \"Crypto volumes\" in \"Crypto volumes fell 48%\". That was the thing you put back most."),
+        ("better", "Graphics you usually delete, such as the portfolio chart, get swapped for another design where possible. You still get as many graphics."),
+        ("better", "The smallest words on graphics are bigger, so they can be read on a phone."),
+        ("better", "Shorts clean-up has Untick all. On Livestreams, turn off Timestamps first and your clips are cut without waiting for you to tick that the timestamps are posted."),
+        ("fixed", "Captions now line up in Resolve when the timeline opens with spare clips in it. You also get a second captions file for after you delete those spares."),
+    ]},
     {"version": "6.10.0", "date": "2026-12-22", "title": "Clean up made-up numbers and quotes in Shorts", "changes": [
         ("new", "Review has a Clean up button for Shorts that show a number or quote you never said. You see every fix first and can change any of them, then one button makes the new videos. It uses no AI."),
         ("new", "A made-up quote becomes your own sentence from that moment. A made-up number comes off, and the rest of the graphic stays when it still makes sense. If nothing is left, you're on camera instead."),

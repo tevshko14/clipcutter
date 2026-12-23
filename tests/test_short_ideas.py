@@ -69,7 +69,7 @@ class ShortIdeas(unittest.TestCase):
         res = self.say(sid, answer="yes").get_json()
         self.assertEqual(self.finish(res["task_id"])["status"], "done")
         self.assertEqual(self.say(sid, answer="yes").status_code, 409)
-        self.direct.assert_called_once_with(sid, auto_apply_layout=True, director="v1")
+        self.direct.assert_called_once_with(sid, auto_apply_layout=True, tighten_script=True, director="v1")
         self.render.assert_called_once_with(sid, also_export_fcpxml=True)
         self.assertEqual([(j["id"], j["lifecycle_stage"]) for j in self.get("/api/shorts/jobs")["jobs"]], [(sid, "active")])
 

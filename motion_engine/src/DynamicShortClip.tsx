@@ -50,7 +50,7 @@ export const DynamicShortClip: React.FC<ShortClipInputProps> = ({
     template === 'short_captions_layer' ||
     template === 'short_text_behind_head';
 
-  const Clean = look === 'clean' ? CLEAN_SHORTS[template] : undefined;
+  const Clean = look === 'clean' || template === 'short_beat_bar' || template === 'short_company_slice' ? CLEAN_SHORTS[template] : undefined;
   let body: React.ReactNode = null;
   if (priceInputMissing(template, props)) {
     body = <MissingPrice />;

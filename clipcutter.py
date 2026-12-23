@@ -182,6 +182,8 @@ import cc_thumbnail_studio as tstudio
 import cc_pipeline as pipe
 import cc_short_video as short_video
 import cc_shorts as shorts_eng
+import cc_live_shorts as live_shorts
+import cc_receipts as receipts
 import cc_short_ideas as short_ideas
 import cc_short_cleanup as short_cleanup
 import cc_shorts_director as shorts_dir
@@ -192,6 +194,7 @@ import cc_whatsapp as wa_eng
 import cc_autolive as autolive_eng
 import cc_autocut as autocut_eng
 import cc_tidy as tidy_eng
+import cc_edit_lessons as lessons
 import base64
 import zipfile
 
@@ -1629,6 +1632,42 @@ def api_motion_fetch_ticker():
     })
 
 
+@app.route("/api/receipts", methods=["GET"])
+def api_receipts_search():
+    """Past lines about a stock, for the receipt graphic."""
+    ticker = str(request.args.get("ticker") or "").strip().lstrip("$")
+    if not ticker:
+        return jsonify({"error": "Type a ticker first"}), 400
+    return jsonify({"ok": True, "lines": receipts.search(ticker, str(request.args.get("words") or ""))})
+
+
+@app.route("/api/receipts/use", methods=["POST"])
+def api_receipts_use():
+    data = request.get_json(silent=True) or {}
+    try:
+        return jsonify({"ok": True, **receipts.use(data.get("ticker"), str(data.get("job_id") or ""), data.get("uid"), str(data.get("video") or ""))})
+    except ValueError as e:
+        return jsonify({"error": str(e)}), 400
+
+
+@app.route("/api/receipts/prices", methods=["POST"])
+def api_receipts_prices():
+    data = request.get_json(silent=True) or {}
+    day = str(data.get("date") or "")
+    prices = receipts.since(data.get("ticker"), day) if re.fullmatch(r"\d{4}-\d\d-\d\d", day) else None
+    if not prices:
+        return jsonify({"error": "No prices were found for that ticker since that day"}), 404
+    return jsonify({"ok": True, **prices})
+
+
+@app.route("/api/receipts/clip/<name>", methods=["GET"])
+def api_receipts_clip(name):
+    p = receipts.CLIPS / Path(name).name
+    if not re.fullmatch(r"clip_[0-9a-f]{12}\.mp4", p.name) or not p.is_file():
+        return jsonify({"error": "File not found"}), 404
+    return send_file(str(p), mimetype="video/mp4", conditional=True)
+
+
 @app.route("/api/motion/custom/ai-fill", methods=["POST"])
 def api_motion_custom_ai_fill():
     """Turn a 1-sentence plain-English brief into populated props for any of the 31 motion templates."""
@@ -1638,8 +1677,11 @@ def api_motion_custom_ai_fill():
     if not brief:
         return jsonify({"error": "Enter a short description of the graphic you want"}), 400
 
+    if tpl_id == "call_receipt":
+        return jsonify({"error": "A receipt has to be something you really said. Search your past videos for it."}), 400
+
     rules = normalize_motion_template_rules(load_config().get("motion_template_rules"))
-    catalog = mot.get_template_catalog(rules)
+    catalog = [t for t in mot.get_template_catalog(rules) if t["id"] != "call_receipt"]
     by_id = {t["id"]: t for t in catalog}
     chosen = by_id.get(tpl_id) if tpl_id in by_id else None
 
@@ -1654,7 +1696,7 @@ def api_motion_custom_ai_fill():
             f"Return ONLY valid JSON: {{\"template\": \"{chosen['id']}\", \"label\": \"Short 3-5 word title\", \"duration_sec\": {chosen.get('default_duration_sec', 6.5)}, \"props\": {{...}}}}"
         )
     else:
-        tpl_list = "\n".join(f"- {t['id']}: {t['label']} — {t['when_ai_uses']}" for t in catalog[:26])
+        tpl_list = "\n".join(f"- {t['id']}: {t['label']} — {t['when_ai_uses']}" for t in catalog)
         prompt_txt = (
             f"You are the Motion Graphics Director for 'Fundamentals of Investing' (@FunOfInvesting).\n"
             f"Current year is 2026.\n"
@@ -2735,6 +2777,20 @@ def api_merge_session_clips(session_id):
     return jsonify({"ok": True, "merged_clip_ids": started})
 
 
+@app.route("/api/sessions/<session_id>/live-shorts", methods=["GET", "POST"])
+def api_live_shorts(session_id):
+    """The conversations in this stream's clips. POST {"groups": [[clip id, ...], ...]} drafts a Short from each."""
+    if request.method == "POST":
+        data = request.get_json(silent=True) or {}
+        known = {c["id"] for c in live_shorts._clips(session_id)}
+        wanted = [[i for i in g if i in known] for g in data.get("groups") or [] if isinstance(g, list)]
+        wanted = [g for g in wanted if g]
+        if not wanted:
+            return jsonify({"error": "Pick at least one."}), 400
+        live_shorts.start(session_id, wanted, use_ai=bool(data.get("use_ai", True)))
+    return jsonify({"ok": True, "groups": live_shorts.plan(session_id), "task": live_shorts.running(session_id), "ai": live_shorts.ai_in_use()})
+
+
 @app.route("/api/sessions/<session_id>/merge-clips/undo", methods=["POST"])
 def api_merge_session_clips_undo(session_id):
     """Reverse stitched merges: restore each original's files and row, then move
@@ -2938,6 +2994,7 @@ def _create_auto_session(url: str, marks: tuple, title: str, session_id: str) ->
 autocut = autocut_eng.AutoCutter(
     probe=lambda url: _probe_finished_stream(url), create=_create_auto_session,
     download=lambda clip_id, url: download_clip(clip_id, url), retry=lambda clip_id: retry_clip(clip_id), disk_path=APP_DIR,
+    after=lambda session_id: live_shorts.after_cutting(session_id),
 )
 
 
@@ -3834,6 +3891,7 @@ def roughcut_process(job_id: str):
                 api_key=cfg.get("llm_editor_api_key") or "",
                 model=cfg.get("llm_editor_model") or "",
                 script_text=script_text,
+                lessons=lessons.examples(),
                 progress_cb=lambda pct, msg: _roughcut_update(
                     job_id, progress=round(91.0 + 0.05 * pct, 1), status_message=msg
                 ),
@@ -3842,6 +3900,7 @@ def roughcut_process(job_id: str):
             backend_used = f"{backend_used} + {ed_engine}"
         else:
             analysis["cut_engine"] = "heuristic-v4"
+        lessons.keep_sentence_starts(analysis["units"])
 
         title_card_cfg = {
             "path": (cfg.get("title_card_path") or "").strip(),
@@ -4709,7 +4768,7 @@ def api_motion_prompt(job_id):
         density=density,
         reserved_windows=hybrid["reserved_windows"],
         upgrade_briefs=hybrid["upgrade_briefs"],
-        template_rules=cfg.get("motion_template_rules"),
+        template_rules=lessons.graphics_rules(cfg.get("motion_template_rules")),
         default_duration_sec=(cfg.get("motion_style") or {}).get("default_duration_sec"),
         script_text=_get_job_script_text(job),
     )
@@ -4830,7 +4889,7 @@ def _start_director_v2(job: dict, data: dict, density: str):
                 script=_get_job_script_text(job),
                 video_filename=job.get("video_filename") or "",
                 approvals=motion.get("fact_approvals"),
-                template_rules=cfg.get("motion_template_rules"),
+                template_rules=lessons.graphics_rules(cfg.get("motion_template_rules")),
                 say=say,
             )
         finally:
@@ -4875,7 +4934,7 @@ def api_motion_add_left_out(job_id):
             cue = director_v2.design_one(
                 units, item, ask=director_v2.make_ask(provider, api_key, director_v2.pick_models(cfg, provider), {}),
                 script=_get_job_script_text(job), approvals=_load_job_motion(job).get("fact_approvals"),
-                template_rules=cfg.get("motion_template_rules"),
+                template_rules=lessons.graphics_rules(cfg.get("motion_template_rules")),
             )
         with with_db() as conn:
             fresh = row_to_dict(conn.execute("SELECT * FROM roughcut_jobs WHERE id = ?", (job_id,)).fetchone())
@@ -4962,7 +5021,7 @@ def api_motion_generate(job_id):
                 reserved_windows=hybrid["reserved_windows"],
                 upgrade_briefs=hybrid["upgrade_briefs"],
                 video_filename=job.get("video_filename") or "",
-                template_rules=cfg.get("motion_template_rules"),
+                template_rules=lessons.graphics_rules(cfg.get("motion_template_rules")),
                 default_duration_sec=(cfg.get("motion_style") or {}).get("default_duration_sec"),
                 script_text=job_script,
             )
@@ -5956,7 +6015,7 @@ def api_motion_open_folder(job_id):
     return jsonify({"ok": True, "path": str(out_dir)})
 
 
-def _open_in_davinci_resolve(fcpxml_path: str, srt_path: str = "", reveal_finder: bool = True) -> dict:
+def _open_in_davinci_resolve(fcpxml_path: str, srt_path: str = "", reveal_finder: bool = True, final_srt_path: str = "") -> dict:
     """Launch/focus DaVinci Resolve on macOS and attempt 0-click API timeline import (Resolve Studio).
 
     On DaVinci Resolve Studio (with External Scripting -> Local enabled), directly calls
@@ -6001,7 +6060,7 @@ def _open_in_davinci_resolve(fcpxml_path: str, srt_path: str = "", reveal_finder
                         res["timeline_name"] = str(tl.GetName() or "")
                         if srt_path and os.path.exists(srt_path):
                             try:
-                                mp.ImportMedia([str(srt_path)])
+                                mp.ImportMedia([p for p in (str(srt_path), final_srt_path) if p])
                             except Exception:
                                 pass
                         res["message"] = f"Auto-imported timeline into DaVinci Resolve ({res['timeline_name']})"
@@ -6216,6 +6275,10 @@ def _run_roughcut_export_core(job_id: str, data: dict, task_id: str = "") -> tup
         return {"error": "Job is not ready to export"}, 400
 
     analysis = json.loads(job["analysis_json"] or "{}")
+    try:
+        ad = lessons.ad_for_export(analysis.get("units") or [], data.get("ad")) if mode != "dual_track" else None
+    except ValueError as e:
+        return {"error": str(e)}, 400
     timeline = json.loads(job["timeline_json"] or "{}")
     video_info = json.loads(job["video_info_json"] or "{}")
     visuals_data = json.loads(job.get("visuals_json") or "{}")
@@ -6303,19 +6366,28 @@ def _run_roughcut_export_core(job_id: str, data: dict, task_id: str = "") -> tup
         suffix = "_roughcut.fcpxml"
     fcpxml_path = str(out_dir / f"{stem}{suffix}")
     srt_path = str(out_dir / f"{stem}_roughcut.srt")
+    final_srt_path = str(out_dir / f"{stem}_captions_spare_clips_deleted.srt")
     markers_edl_path = ""
+    placed: list[dict] = []
 
     rc.export_fcpxml(
         export_src_video, video_info, timeline, fcpxml_path,
         mode=mode, units=analysis.get("units", []), visuals=placements, prevet_data=prevet_data,
-        music_cfg=music_cfg,
+        music_cfg=music_cfg, ad=ad, placed=placed,
     )
-    rc.export_srt(analysis.get("units", []), timeline, srt_path)
+    if mode == "dual_track":  # the recording's own timecode
+        placed = [{"src": 0.0, "src_end": float(video_info.get("duration") or 1e6), "at": 0.0, "clean": 0.0}]
+    rc.export_srt(analysis.get("units", []), timeline, srt_path, placed=placed)
+    if any(p["at"] - p["clean"] > 0.01 for p in placed):
+        rc.export_srt(analysis.get("units", []), timeline, final_srt_path, placed=placed, clean=True)
+    else:
+        Path(final_srt_path).unlink(missing_ok=True)  # one from an earlier export would no longer match
+        final_srt_path = ""
     if include_markers_edl:
         markers_edl_path = str(out_dir / f"{stem}_roughcut_markers.edl")
         rc.export_markers_edl(
             analysis.get("units", []), timeline, markers_edl_path,
-            mode=("dual_track" if mode == "dual_track" else "rippled"), title=stem[:32],
+            mode=("dual_track" if mode == "dual_track" else "rippled"), title=stem[:32], placed=placed,
         )
     _roughcut_update(job_id, fcpxml_path=fcpxml_path, srt_path=srt_path)
     # Automation Rule: Exporting to Resolve advances Editing -> Packaging (surfacing video in Title Lab!)
@@ -6331,7 +6403,7 @@ def _run_roughcut_export_core(job_id: str, data: dict, task_id: str = "") -> tup
     _set_export_task(task_id, message="Opening DaVinci Resolve & starting Publish Kit…")
     resolve_info = {"opened": False, "auto_imported": False, "timeline_name": "", "message": ""}
     if auto_open_resolve:
-        resolve_info = _open_in_davinci_resolve(fcpxml_path, srt_path, reveal_finder=True)
+        resolve_info = _open_in_davinci_resolve(fcpxml_path, srt_path, reveal_finder=True, final_srt_path=final_srt_path)
 
     producer_project_id = ""
     publish_kit_started = False
@@ -6384,6 +6456,7 @@ def _run_roughcut_export_core(job_id: str, data: dict, task_id: str = "") -> tup
         ])),
         "fcpxml_path": fcpxml_path,
         "srt_path": srt_path,
+        "final_srt_path": final_srt_path,
         "markers_edl_path": markers_edl_path,
         "resolve": resolve_info,
         "producer_project_id": producer_project_id,
@@ -6407,6 +6480,34 @@ def api_roughcut_export_task_status(task_id):
         return jsonify({"error": "Export task not found"}), 404
     t["elapsed_sec"] = round(time.time() - float(t.get("started_at") or time.time()), 1)
     return jsonify({"ok": True, **t})
+
+
+@app.route("/api/roughcut/jobs/<job_id>/ad", methods=["GET"])
+def api_roughcut_ad(job_id):
+    """The ads he reuses and the best places for one in this video. `planned` is the Kalshi mark on the video's card."""
+    with with_db() as conn:
+        job = row_to_dict(conn.execute("SELECT analysis_json, motion_json FROM roughcut_jobs WHERE id = ?", (job_id,)).fetchone())
+        card = conn.execute("SELECT MAX(kalshi_ad) FROM producer_projects WHERE roughcut_job_id = ?", (job_id,)).fetchone()
+    if not job:
+        return jsonify({"error": "Job not found"}), 404
+    units = json.loads(job["analysis_json"] or "{}").get("units") or []
+    cues = json.loads(job["motion_json"] or "{}").get("cues") or []
+    return jsonify({"ok": True, "planned": bool(card and card[0]), **lessons.ad_choices(units, cues)})
+
+
+@app.route("/api/lessons", methods=["GET", "POST"])
+def api_lessons():
+    """What ClipCutter learned from his finished edits. POST {"item", "off"} drops or restores one thing, or a switch."""
+    if request.method == "POST":
+        data = request.get_json(silent=True) or {}
+        if data.get("item"):
+            lessons.set_off(str(data["item"]), bool(data.get("off", True)))
+        switches = {k: bool(data[k]) for k in ("learn_from_edits", "keep_sentence_starts") if k in data}
+        if switches:
+            lessons.set_switches(switches)
+        if data.get("look"):
+            lessons.scan()
+    return jsonify({"ok": True, **lessons.report()})
 
 
 @app.route("/api/roughcut/jobs/<job_id>/export", methods=["POST"])
@@ -6514,10 +6615,12 @@ def api_roughcut_reanalyze(job_id):
             api_key=cfg.get("llm_editor_api_key") or "",
             model=cfg.get("llm_editor_model") or "",
             script_text=job_script_text,
+            lessons=lessons.examples(),
         )
         analysis["cut_engine"] = ed_engine
     else:
         analysis["cut_engine"] = "heuristic-v4"
+    lessons.keep_sentence_starts(analysis["units"])
 
     # Re-align visuals + persistent title card against the updated kept units
     package_dir = (job.get("package_dir") or "").strip()
@@ -10896,6 +10999,16 @@ def api_shorts_source_video(short_id):
     return send_file(src, mimetype="video/mp4", conditional=True)
 
 
+@app.route("/api/shorts/jobs/<short_id>/draft-preview", methods=["GET"])
+def api_shorts_draft_preview(short_id):
+    """The small stitched preview of a draft made from livestream clips."""
+    job = shorts_eng.get_short_job(short_id)
+    src = str(((job or {}).get("spec") or {}).get("preview_video") or "")
+    if not src or not os.path.isfile(src):
+        return jsonify({"error": "There is no preview for this Short"}), 404
+    return send_file(src, mimetype="video/mp4", conditional=True)
+
+
 @app.route("/api/shorts/jobs/<short_id>/audition-sfx", methods=["POST"])
 def api_shorts_audition_sfx(short_id):
     """Synthesize a standalone Solo SFX WAV stem (#12 Solo Effects Test) for instant muted-VO audition."""
@@ -11352,6 +11465,9 @@ def main():
 
     # Put the working files of published work in the Trash
     tidy.start()
+
+    # Compare finished Resolve edits with the plan, so the next cut is closer
+    lessons.start()
 
     # Check for file passed via sys.argv (right-click "Open With")
     if len(sys.argv) > 1:

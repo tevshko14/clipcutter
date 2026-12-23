@@ -114,7 +114,7 @@ export const CleanMoneyFlow: React.FC<{ props: Data }> = ({ props: p }) => {
         return <React.Fragment key={i}>
           <In p={c.go(at)} y={0} style={{ ...box, left: 1340, top: t, width: 460, height: rh, padding: '0 40px', background: c.mix(c.past, 26, c.bg), border: `3px solid ${c.mix(c.past, 60, c.bg)}` }}>
             <div style={{ fontSize: c.fit(str(r.name), 58, 370), fontWeight: 780, letterSpacing: '-0.035em' }}>{str(r.name)}</div>
-            {r.sub ? <div style={{ fontSize: 33, color: c.soft, marginTop: 6, lineHeight: 1.2, ...clamp(2) }}>{str(r.sub)}</div> : null}
+            {r.sub ? <div style={{ fontSize: 36, color: c.soft, marginTop: 6, lineHeight: 1.2, ...clamp(2) }}>{str(r.sub)}</div> : null}
           </In>
           <In p={c.go(at + 0.55)} y={12} style={{ position: 'absolute', left: xa + 24, top: y - 84, width: 720, display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', whiteSpace: 'nowrap' }}>
             <span style={{ fontSize: size, fontWeight: 750, letterSpacing: '-0.03em' }}>{label}</span>

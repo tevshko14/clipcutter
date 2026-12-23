@@ -204,7 +204,7 @@ export const CleanSidePanel: React.FC<{ props: Data }> = ({ props: p }) => {
       <In p={c.go(0.9)} style={{ fontSize: 42, fontWeight: 650, letterSpacing: '-0.02em', lineHeight: 1.15, marginTop: 14, ...clamp(2) }}>{str(p.heroLabel)}</In>
       {shown.map((m: any, i: number) => (
         <In key={i} p={c.go(2 + i * 1.1)} style={{ marginTop: i ? 20 : 38 }}>
-          <div style={{ fontSize: 34, color: c.dim, ...clamp(1) }}>{m.label}</div>
+          <div style={{ fontSize: 36, color: c.dim, ...clamp(1) }}>{m.label}</div>
           <div style={{ fontSize: c.fit(m.value, 54, 610, 750, -0.03), fontWeight: 750, letterSpacing: '-0.03em', lineHeight: 1.15, color: loss(m.value) ? c.red : c.ink, whiteSpace: 'nowrap' }}>{m.value}</div>
         </In>
       ))}
@@ -246,7 +246,7 @@ export const CleanLowerThird: React.FC<{ props: Data }> = ({ props: p }) => {
         {bar ? <div style={{ position: 'absolute', left: 0, top: 8, bottom: 6, width: 10, borderRadius: 5, transformOrigin: 'top', transform: `scaleY(${bar})`, background: p.mark === 'loss' ? c.red : c.gold }} /> : null}
         {amount ? <In p={c.go(0.15)}><div style={{ ...NUM, fontSize: size, marginLeft: -size * 0.035, color: loss(shown) || p.sentiment === 'bearish' ? c.red : c.gold }}>{shown}</div></In> : null}
         <In p={c.go(amount ? 0.55 : 0.15)} style={{ fontSize: amount ? (rest.length > 40 ? 44 : 50) : rest.length > 32 ? 52 : 64, fontWeight: 720, letterSpacing: '-0.025em', wordSpacing: '0.05em', lineHeight: 1.12, marginTop: amount ? 18 : 0, ...clamp(3) }}>{rest}</In>
-        {detail ? <In p={c.go(1.4)} style={{ fontSize: detail.length > 58 ? 34 : 38, color: c.soft, lineHeight: 1.22, marginTop: 12, ...clamp(3) }}>{calmCase(detail, p)}</In> : null}
+        {detail ? <In p={c.go(1.4)} style={{ fontSize: detail.length > 58 ? 36 : 38, color: c.soft, lineHeight: 1.22, marginTop: 12, ...clamp(4) }}>{calmCase(detail, p)}</In> : null}
       </div>
     </div>
   );

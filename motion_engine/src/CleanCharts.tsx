@@ -166,7 +166,7 @@ export const CleanChartBeside: React.FC<{ props: Data }> = ({ props: p }) => {
         <path d={`${path}L${x} ${box.B}L${box.L} ${box.B}Z`} fill={`url(#${id})`} />
         <path d={path} fill="none" stroke={down ? c.red : c.gold} strokeWidth="7" strokeLinejoin="round" strokeLinecap="round" />
         <circle cx={x} cy={y} r="13" fill={down ? c.red : c.gold} />
-        {ends.length ? [ends[0], ends[ends.length - 1]].map((m, i) => <text key={i} x={i ? 606 : 4} y="284" fill={c.soft} fontSize="32" textAnchor={i ? 'end' : 'start'} opacity={c.go(0.4)}>{m.text}</text>) : null}
+        {ends.length ? [ends[0], ends[ends.length - 1]].map((m, i) => <text key={i} x={i ? 606 : 4} y="286" fill={c.soft} fontSize="36" textAnchor={i ? 'end' : 'start'} opacity={c.go(0.4)}>{m.text}</text>) : null}
       </svg>
       {str(p.callout) ? <In p={c.go(Math.min(c.d - 1.5, 0.9 + draw))} style={{ fontSize: 38, color: c.soft, lineHeight: 1.2, marginTop: 18, ...clamp(2) }}>{str(p.callout)}</In> : null}
     </Beside>

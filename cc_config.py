@@ -69,6 +69,10 @@ DEFAULT_CONFIG = {
     "llm_editor_provider": "off",
     "llm_editor_api_key": "",
     "llm_editor_model": "",
+    # Learn from the videos he finished in Resolve (cc_edit_lessons.py). The AI examples stay off until they are tested.
+    "learn_from_edits": True,
+    "keep_sentence_starts": True,
+    "learn_ai_examples": False,
     # AI Motion Graphics Studio (Step 3 in Pre-Vet -> V3 Royal Navy & Gold clips + A3 music bed)
     "motion_director_provider": "gemini",
     "motion_director_api_key": "",
@@ -209,6 +213,8 @@ DEFAULT_CONFIG = {
         "auto_stage": True,
         "auto_end": True,
         "auto_cut": True,
+        "auto_cut_wait": True,
+        "auto_draft_shorts": False,
         "auto_prompter": False,
     },
 }

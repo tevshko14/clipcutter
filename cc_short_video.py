@@ -67,6 +67,8 @@ VALID_SHORT_TEMPLATES = {
     "short_drawdown_chart",
     "short_stat_punch",
     "short_bars_compare",
+    "short_beat_bar",
+    "short_company_slice",
     "short_exhibit_frame",
     "short_quote_card",
     "short_checklist_save",
@@ -81,7 +83,7 @@ VALID_SHORT_TEMPLATES = {
 # Cards that have a clean version (motion_engine/src/CleanShorts.tsx).
 CLEAN_SHORT_TEMPLATES = frozenset({
     "short_stat_punch", "short_metric_counter", "short_bars_compare", "short_slider_reveal", "short_checklist_save",
-    "short_quote_card", "short_verdict_stamp", "short_stock_trace", "short_drawdown_chart",
+    "short_quote_card", "short_verdict_stamp", "short_stock_trace", "short_drawdown_chart", "short_beat_bar", "short_company_slice",
 })
 
 OVERLAY_SHORT_TEMPLATES = {
@@ -994,6 +996,7 @@ def load_beat_prices(beats: Any) -> List[Any]:
 _CARD_POINT = {
     "short_stat_punch": ("statNumber", "leftValue"), "short_metric_counter": ("toValue",), "short_quote_card": ("quote",),
     "short_bars_compare": ("leftValue", "bars", "statNumber"), "short_slider_reveal": ("leftValue", "beforeValue"),
+    "short_beat_bar": ("expected", "actual"), "short_company_slice": ("sharesBefore", "change"),
     "short_checklist_save": ("items", "bullets"), "short_verdict_stamp": ("stamp", "verdict"),
 }
 

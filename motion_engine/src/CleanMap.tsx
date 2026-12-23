@@ -92,7 +92,7 @@ export const CleanMap: React.FC<{ props: Data }> = ({ props: p }) => {
           {seen.filter((f) => !f.on).map(({ s, rings }) => <path key={`${s.state}${s.name}`} d={path(rings)} fill={land} stroke={line} strokeWidth="2" />)}
           {seen.filter((f) => f.on).map(({ s, rings }) => <path key={`${s.state}${s.name}`} d={path(rings)} fill={c.mix(c.mix(c.gold, 46, c.bg), 100 * glow, land)} stroke={c.mix(c.gold, 100 * glow, line)} strokeWidth={2 + 3 * glow} />)}
         </g>
-        {names.map(({ s, mid, on }) => <text key={s.name} x={X(mid[0])} y={Y(mid[1]) + 11} textAnchor="middle" fontSize={on ? 36 : 32} fontWeight={on ? 700 : 550} fill={on ? c.ink : c.dim} opacity={(on ? 1 : 0.8) * c.go(1.9, 0.6)}>{s.name}</text>)}
+        {names.map(({ s, mid, on }) => <text key={s.name} x={X(mid[0])} y={Y(mid[1]) + 11} textAnchor="middle" fontSize={on ? 40 : 36} letterSpacing={on ? 0 : '-0.035em'} fontWeight={on ? 700 : 550} fill={on ? c.ink : c.dim} opacity={(on ? 1 : 0.8) * c.go(1.9, 0.6)}>{s.name}</text>)}
         {routes.map((r: any, i: number) => {
           const [x1, y1] = spot[Number(r.from)], [x2, y2] = spot[Number(r.to)], q = c.go(when(Math.max(Number(r.from), Number(r.to))) - 0.3, 0.9), far = Math.hypot(x2 - x1, y2 - y1);
           return <path key={i} d={`M${x1} ${y1}Q${(x1 + x2) / 2 - (y2 - y1) * 0.24} ${(y1 + y2) / 2 + (x2 - x1) * 0.24 - (Math.abs(x2 - x1) > Math.abs(y2 - y1) ? far * 0.3 : 0)} ${x2} ${y2}`} fill="none" stroke={c.gold} strokeWidth="7" strokeLinecap="round" pathLength={1} strokeDasharray="1" strokeDashoffset={1 - q} opacity={q > 0.01 ? 1 : 0} />;

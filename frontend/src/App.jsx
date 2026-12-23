@@ -229,6 +229,9 @@ export default function App() {
           ts: Date.now(),
         })
         setView('motionstudio')
+      } else if (m.action === 'openShortIdeas') {
+        setShortsSubView('ideas')
+        setView('shorts')
       } else if (m.action === 'sendClipToShorts' && m.clipId) {
         setShortsSubView('studio')
         setView('shorts')

@@ -150,6 +150,12 @@ export default function ShortsCleanup({ cleanup, editedMap = {}, minutesEach, on
               </p>
             )}
           </div>
+          {shorts.length > 1 && (
+            <div className="flex items-center justify-between gap-3 text-[13px] text-[var(--ink-secondary)]">
+              <span>{chosen.length} of {shorts.length} ticked</span>
+              <Button size="sm" variant="ghost" disabled={starting} onClick={() => setSkipped(chosen.length ? Object.fromEntries(shorts.map((s) => [s.id, true])) : {})}>{chosen.length ? 'Untick all' : 'Tick all'}</Button>
+            </div>
+          )}
           {!shorts.length && <p className="py-10 text-center text-[13px] text-[var(--ink-secondary)]">Nothing to clean up.</p>}
           {shorts.map((s) => {
             const off = !!skipped[s.id], open = !closed[s.id] && !off, asks = openQuestions(s, picks[s.id])

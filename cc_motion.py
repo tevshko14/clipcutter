@@ -1163,7 +1163,7 @@ AVAILABLE TEMPLATES & EXACT `props` SCHEMA:
 
 VISUAL PACING & STRICT TRIGGER RULES:
 - Actively alternate Full-Screen Data Cards, Talking-Head PiP Windows (`pip_*`), and Lightweight Transparent Overlays (`lower_third_stat`, `risk_alert_overlay`, `ticker_bug_overlay`, `checklist_overlay`) so Tevis stays visually present and never shows 3 heavy full-screen cards back-to-back.
-- NEVER force a specialty template (`earnings_scorecard`, `portfolio_allocation`, `valuation_ladder`, `waterfall_bridge`, `scenario_projector`, `geo_map_story`, `money_flow`, `price_math`) unless those exact facts actually appear in the spoken transcript!
+- NEVER force a specialty template (`earnings_scorecard`, `portfolio_allocation`, `valuation_ladder`, `waterfall_bridge`, `scenario_projector`, `geo_map_story`, `money_flow`, `price_math`, `beat_bar`, `company_slice`) unless those exact facts actually appear in the spoken transcript!
 
 OPTIONAL USER-SUPPLIED EXHIBIT & QUOTE OPPORTUNITIES (BONUS — OFF BY DEFAULT):
 - In addition to your active motion cues, flag 1-2 high-impact OPTIONAL moments in this segment where Tevis could drop a **chart, filing, or visual screenshot** (stock price/drawdown, EV/Sales, P/E multiple, revenue/margin/FCF chart, slide, or post) OR paste a verbatim **leadership earnings-call quote** to wrap inside our clean Royal Navy & Brushed Gold branded frame before exporting to DaVinci Resolve:
@@ -2033,12 +2033,12 @@ def ensure_mandatory_stock_price_trace(
 
 # Files, real prices and their dates: data, not wording, so no check may rewrite them.
 _DATA_PROP_KEYS = (
-    "logoPath", "imagePath", "originalImagePath", "dateLabels", "pricePoints", "priceDates", "rendered_path", "render_hash", "speech",
+    "logoPath", "imagePath", "originalImagePath", "dateLabels", "pricePoints", "priceDates", "rendered_path", "render_hash", "speech", "clipPath", "clipUrl", "saidOn", "saidIn",
 )
 _SKIP_AUDIT_PROP_KEYS = {
     "logoPath", "imagePath", "originalImagePath", "dateLabels", "pricePoints", "priceDates",
     "ticker", "exchange", "sentiment", "timeframe", "delaySec", "score",
-    "overlaySide", "positive", "bullish", "highlight", "upscaledScale", "speech",
+    "clipPath", "clipUrl", "saidOn", "saidIn", "overlaySide", "positive", "bullish", "highlight", "upscaledScale", "speech",
     "sourcePill",  # checked separately for years only (sourcePill boilerplate like "FISCAL.AI DATA" has no stats)
 }
 _MONTH_RE = re.compile(r"\b(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t|tember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\b", re.I)
@@ -3232,6 +3232,13 @@ def _stage_cue_media(cue: dict, root: Path, tag: str) -> tuple[dict, Optional[Pa
         if not source or not os.path.isfile(source):
             raise FileNotFoundError(f"Source screenshot missing on disk: {source}")
         name = f"{cue['id']}_{tag}{Path(source).suffix.lower() or '.png'}"
+    elif cue["template"] == "call_receipt":
+        if len(props.get("pricePoints") or []) < 2:
+            raise FileNotFoundError(f"No prices were found for {props.get('ticker') or 'this ticker'} since that day.")
+        source, field = (props.get("clipPath") or "").strip(), "clipStageFile"
+        if not source or not os.path.isfile(source):
+            return props, None  # his words and the date carry it
+        name = f"{cue['id']}_{tag}.mp4"
     elif cue["template"] in ("stock_price_trace", "stock_drawdown_chart", "pip_chart_frame"):
         source, field = (props.get("logoPath") or "").strip(), "logoStageFile"
         if not source and props.get("ticker"):

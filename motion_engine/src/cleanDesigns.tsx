@@ -7,6 +7,7 @@ import {
   CleanBridge, CleanCatalysts, CleanChartBeside, CleanDrawdown, CleanEarnings, CleanGap, CleanPortfolio, CleanPrice, CleanScenarios, CleanTable,
 } from './CleanCharts';
 import { CleanMap } from './CleanMap';
+import { CleanBar, CleanReceipt, CleanSlice } from './CleanMore';
 import { CleanMoneyFlow, CleanPriceMath } from './CleanNext';
 import { CleanBars, CleanCompare, CleanLowerThird, CleanPoints, CleanSidePanel, CleanStat } from './CleanLook';
 
@@ -48,7 +49,10 @@ export const CLEAN_DESIGNS: Record<string, React.FC<{ props: Record<string, any>
   valuation_ladder: CleanTable,
   money_flow: CleanMoneyFlow,
   price_math: CleanPriceMath,
+  beat_bar: CleanBar,
+  company_slice: CleanSlice,
+  call_receipt: CleanReceipt,
 };
 
 /** These have no classic version, so they look the same whichever look is chosen. */
-export const CLEAN_ONLY = new Set(['money_flow', 'price_math']);
+export const CLEAN_ONLY = new Set(['money_flow', 'price_math', 'beat_bar', 'company_slice', 'call_receipt']);

@@ -46,7 +46,8 @@ def _card(job: dict[str, Any], answers: dict[str, dict]) -> dict[str, Any]:
     return {
         "id": job["id"], "title": job["title"], "ticker": job["ticker"], "stage": job["lifecycle_stage"],
         "source_kind": job["source_kind"], "source_id": job["source_id"], "project_id": job["project_id"],
-        "source_name": str(spec.get("source_video") or "").rsplit("/", 1)[-1].rsplit(".", 1)[0],
+        "draft_note": spec.get("draft_note") or "", "preview": bool(spec.get("preview_video")),
+        "source_name": spec.get("source_label") or str(spec.get("source_video") or "").rsplit("/", 1)[-1].rsplit(".", 1)[0],
         "take": spec.get("take_summary") or "", "why": spec.get("why_standalone") or "", "score": spec.get("editorial_score"),
         "opens": spec.get("hook_line") or "", "ends": spec.get("closing_line") or "",
         "text": " ".join(str(w.get("word") or "").strip() for w in spec.get("words") or []),
@@ -124,6 +125,7 @@ def make(short_id: str) -> str:
                     raise FileNotFoundError("This Short was deleted.")
                 done = sdir.direct_short_job(
                     short_id, auto_apply_layout=not job["spec"].get("layout_chosen"),
+                    tighten_script=not job["spec"].get("keep_full_cut"),  # a livestream draft is already cut the way he cuts
                     director="v1",  # v2 is paid per run; he can still pick it on the Short itself
                 )
                 if done["engine"] == "heuristic-director":

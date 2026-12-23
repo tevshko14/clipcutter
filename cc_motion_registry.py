@@ -626,6 +626,82 @@ TEMPLATE_REGISTRY: list[dict] = [
         },
     },
     {
+        "id": "beat_bar",
+        "label": "The bar to clear",
+        "category": "pro",
+        "category_label": "Institutional Pro",
+        "transparent": False,
+        "specialty": True,
+        "director_selectable": True,
+        "default_cap": 2,
+        "default_duration_sec": 8.0,
+        "preview_frame": 200,
+        "when_ai_uses": "USE ONLY when Tevis gives both what was expected and what was reported or guided, for the same measure (cap: 2).",
+        "prompt_spec": (
+            '"beat_bar" (SPECIALTY — USE ONLY WHEN Tevis says BOTH what was expected AND what came in, for the same measure, where higher is better; for several measures at once use earnings_scorecard; max 2 per video):\n'
+            '   props: {"title": "Revenue came in ahead", "label": "NVIDIA Q3 revenue", "expected": "$33.2B", "actual": "$35.1B", "expectedLabel": "Wall Street expected", "actualLabel": "Reported"}\n'
+            '   Copy both figures exactly as he says them, in the same kind of unit. expectedLabel says whose expectation it was; actualLabel is "Reported" or "Company guided". NEVER write the difference: the app works it out.'
+        ),
+        "sample_props": {
+            "title": "Revenue came in ahead",
+            "label": "NVIDIA Q3 revenue",
+            "expected": "$33.2B",
+            "actual": "$35.1B",
+            "expectedLabel": "Wall Street expected",
+            "actualLabel": "Reported",
+        },
+    },
+    {
+        "id": "company_slice",
+        "label": "Your slice (dilution and buybacks)",
+        "category": "pro",
+        "category_label": "Institutional Pro",
+        "transparent": False,
+        "specialty": True,
+        "director_selectable": True,
+        "default_cap": 1,
+        "default_duration_sec": 8.0,
+        "preview_frame": 200,
+        "when_ai_uses": "USE ONLY when Tevis says how much the share count rose (dilution) or fell (buybacks) (cap: 1).",
+        "prompt_spec": (
+            '"company_slice" (SPECIALTY — USE ONLY WHEN Tevis explains dilution or a buyback AND says the share count before and after, or the percentage it changed by; max 1 per video):\n'
+            '   props: {"title": "More shares, smaller piece", "sharesBefore": "205M", "sharesAfter": "250M", "beforeLabel": "a year ago", "afterLabel": "today", "change": "", "direction": "more"}\n'
+            '   Give both counts, or leave them empty and put the percentage the SHARE COUNT changed by in "change". direction is "more" for new shares and "fewer" for a buyback. NEVER write how much smaller a holding gets: the app works it out.'
+        ),
+        "sample_props": {
+            "title": "More shares, smaller piece",
+            "sharesBefore": "205M",
+            "sharesAfter": "250M",
+            "beforeLabel": "a year ago",
+            "afterLabel": "today",
+            "change": "",
+            "direction": "more",
+        },
+    },
+    {
+        "id": "call_receipt",
+        "label": "The receipt (a call you made)",
+        "category": "pro",
+        "category_label": "Institutional Pro",
+        "transparent": False,
+        "specialty": True,
+        "director_selectable": False,
+        "default_cap": 1,
+        "default_duration_sec": 10.0,
+        "preview_frame": 240,
+        "when_ai_uses": "Never on its own. You pick the moment from one of your past videos.",
+        "prompt_spec": "",
+        "sample_props": {
+            "title": "",
+            "quote": "I think the market is mispricing the backlog here, and I'm adding shares.",
+            "saidOn": "2026-10-01",
+            "ticker": "NBIS",
+            "companyName": "Nebius",
+            "pricePoints": [42, 41.2, 44.8, 46.5, 45.2, 51, 53, 57.5, 56, 61, 63, 62, 66, 69, 68.4],
+            "priceDates": ["2026-10-01", "2026-10-06", "2026-10-12", "2026-10-16", "2026-10-22", "2026-10-28", "2026-11-03", "2026-11-09", "2026-11-13", "2026-11-19", "2026-11-25", "2026-12-01", "2026-12-07", "2026-12-14", "2026-12-18"],
+        },
+    },
+    {
         "id": "ecosystem_flywheel",
         "label": "Supply Chain / Business Flywheel",
         "category": "pro",
@@ -1242,6 +1318,10 @@ def build_prompt_template_catalog(template_rules: Optional[dict] = None) -> str:
             first_nl = spec.find("\n")
             if first_nl > 0:
                 spec = f"{spec[:first_nl]} [max {cap} per video]{spec[first_nl:]}"
+        if ((template_rules or {}).get(tid) or {}).get("often_deleted"):
+            from cc_edit_lessons import DELETED_NOTE
+            head, _, rest = spec.partition("\n")
+            spec = f"{head} {DELETED_NOTE}" + (f"\n{rest}" if rest else "")
         lines.append(f"{idx}. {spec}")
         idx += 1
     return "\n".join(lines)

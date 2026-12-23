@@ -18,6 +18,7 @@ import time
 from pathlib import Path
 from typing import Any, Callable, Optional
 
+import cc_live_shorts
 from cc_config import APP_DIR, config_transaction, load_config, save_config
 from cc_db import row_to_dict, rows_to_list, with_db
 from cc_log import log
@@ -162,6 +163,9 @@ class Tidier:
             for key, row in self._rows().items():
                 if row["state"] == WAITING and key in live and self.now() - row["since"] >= WAIT_DAYS * 86400:
                     self._move(key, row, live[key])
+            for f in cc_live_shorts.unused_joins(self.now() - WAIT_DAYS * 86400):
+                self.trash(str(f))
+                f.with_name(f"{f.stem}.words.json").unlink(missing_ok=True)
 
     def ready(self) -> list[dict]:
         """What he can clear now, biggest first."""

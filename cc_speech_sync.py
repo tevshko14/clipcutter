@@ -143,14 +143,44 @@ def _price_math(props: dict, words: list[dict], duration: float) -> dict:
     return {"at": out, "endAt": round(min(end, max(cursor + 1.8, duration - 1.5)), 2)}
 
 
+# ---------- The bar to clear, and your slice ----------
+
+def _first_said(words: list[dict], value: Optional[float], pct: bool, after: float = 0.0) -> Optional[float]:
+    want = (value or 0.0) * (100 if pct else 1)
+    for n in ef._spoken_numbers(words) if want else []:
+        if n["at"] >= after and n["pct"] == pct and abs(n["v"] * n["scale"] - want) <= max(1e-9, abs(want) * 1e-6):
+            return n["at"]
+    return None
+
+
+def _bar(props: dict, words: list[dict], duration: float) -> dict:
+    """The line when he says what was expected, the bar when he says the result. The line always comes first."""
+    said = {k: _first_said(words, factlock.amount(props.get(k), "%" in str(props.get(k))), "%" in str(props.get(k))) for k in ("expected", "actual")}
+    if said["actual"] is None and said["expected"] is None:
+        return {}
+    line = 0.5 if said["expected"] is None or (said["actual"] is not None and said["expected"] > said["actual"]) else max(0.3, said["expected"] - 0.2)
+    bar = max(line + 1.0, (said["actual"] if said["actual"] is not None else line + 1.6) - 0.2)
+    return {"expected": round(min(line, duration * 0.4), 2), "actual": round(min(bar, max(1.2, duration - 3.5)), 2)}
+
+
+def _slice(props: dict, words: list[dict], duration: float) -> dict:
+    after = _first_said(words, factlock.amount(props.get("sharesAfter")), False)
+    if after is None:
+        after = _first_said(words, factlock.amount(props.get("change"), True), True)
+    return {} if after is None else {"after": round(min(max(1.2, after - 0.2), max(1.2, duration - 3.5)), 2)}
+
+
 # ---------- All of them ----------
+
+_FACTS = {"money_flow": _money_flow, "price_math": _price_math, "beat_bar": _bar, "company_slice": _slice}
+
 
 def _wants(cue: dict) -> str:
     props = cue.get("props") or {}
     if cue.get("template") == "media_showcase":
         path = str(props.get("imagePath") or "")
         return path if cue.get("look") == "clean" and not cue.get("hold_still") and path and os.path.isfile(path) else ""
-    return "facts" if cue.get("template") in ("money_flow", "price_math") else ""
+    return "facts" if cue.get("template") in _FACTS else ""
 
 
 def sync(cues: list[dict], units: list[dict], only_cue_ids: Optional[Iterable[str]] = None, exhibits: bool = True) -> int:
@@ -182,7 +212,7 @@ def sync(cues: list[dict], units: list[dict], only_cue_ids: Optional[Iterable[st
         try:
             if c["template"] == "media_showcase":
                 return _exhibit(what, words, duration) if words else {}
-            return (_money_flow if c["template"] == "money_flow" else _price_math)(c["props"], words, duration)
+            return _FACTS[c["template"]](c["props"], words, duration)
         except Exception as e:  # the graphic still works without it
             log.warning("Couldn't time “%s” to his words: %s", c.get("label"), e)
             return {}

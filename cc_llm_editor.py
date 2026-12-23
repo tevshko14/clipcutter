@@ -772,6 +772,7 @@ def refine_cuts_with_llm(
     model: str = "",
     progress_cb: Optional[Callable[[float, str], None]] = None,
     script_text: str = "",
+    lessons: str = "",
 ) -> tuple[list[dict], str]:
     """Run an LLM Editorial Cut Pass over all transcript units (whole-video for cloud models + script context).
 
@@ -838,6 +839,7 @@ def refine_cuts_with_llm(
                 f"TARGET RANGE to evaluate: UIDs [{s_uid}] through [{e_uid}].\n"
                 f"Lines marked [CTX-PREV] or [CTX-NEXT] are surrounding context only — do NOT output cuts for them.\n\n"
                 f"{script_hdr}"
+                f"{lessons + chr(10) * 2 if lessons else ''}"
                 f"TRANSCRIPT:\n{body}"
             )
             if prov == "agy":

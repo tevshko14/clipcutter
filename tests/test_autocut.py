@@ -183,6 +183,14 @@ class AutoCut(unittest.TestCase):
         self.cutter.tick()
         self.assertEqual((self.probes, self.cutter.statuses()), ([], {}))
 
+    def test_can_cut_before_the_timestamps_are_ticked(self):
+        self.show(stamps=2)
+        self.assertIn("timestamps", self.status()["text"])
+        al.save_auto_live_settings({"auto_cut_wait": False})
+        self.assertNotIn("timestamps", self.status()["text"])
+        self.cutter.tick()
+        self.assertTrue(self.probes)
+
     def test_holds_for_his_timestamps_link_stream_and_disk(self):
         self.show(stamps=2)
         self.cutter.tick()

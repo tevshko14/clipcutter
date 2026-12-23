@@ -2,6 +2,7 @@ import React from 'react';
 import { useVideoConfig } from 'remotion';
 import { calmCase, comparableValues, readAmount } from './chartScale';
 import { dateTicks, drawn, priceFacts, sweep, timeline } from './CleanCharts';
+import { figure, gapOf, Pie, sliceOf } from './CleanMore';
 import { bulletsOf, clamp, Clean, Data, In, loss, minus, NUM, str, useClean } from './cleanKit';
 
 // The clean look for Shorts. A card fills the space above the captions, and everything has landed by 4.5 seconds:
@@ -257,9 +258,55 @@ const Trace: React.FC<CardProps & { fall?: boolean }> = ({ fall, ...x }) => {
 export const ShortPrice: React.FC<CardProps> = (x) => <Trace {...x} />;
 export const ShortFall: React.FC<CardProps> = (x) => <Trace {...x} fall />;
 
+/** What was expected is a line across the card. The real number rises past it, or stops short. */
+export const ShortBar: React.FC<CardProps> = (x) => {
+  const p = x.props, c = useClean(), H = room(p, x.over), g = gapOf(p), f = figure(p.actual), title = str(p.title || p.headline), T = head(c, title, 64), TH = title ? T * (1.06 * lines(c, title, T) + 0.12) + 24 : 0;
+  const rise = sweep(c, 1.3, 1.3), done = c.go(2.5, 0.5), tone = g.beat || g.level ? c.gold : c.red, area = H - TH - 90, top = Math.max(g.e, g.a) || 1, h = (v: number) => (v / top) * (area - 20), ey = h(g.e), who = str(p.expectedLabel) || 'Expected', shown = rise >= 1 ? str(p.actual) : f.like(Number((f.value * rise).toFixed(f.places)));
+  return (
+    <Card {...x} c={c}>
+      {title ? <In p={c.go(0.1)} style={{ ...HEAD, fontSize: T, marginBottom: 24, flexShrink: 0, ...clamp(2) }}>{title}</In> : null}
+      <div style={{ position: 'relative', height: area, borderBottom: `4px solid ${c.zero}` }}>
+        <div style={{ position: 'absolute', left: 0, bottom: 0, width: 330, height: h(g.a * rise), background: done > 0.5 ? tone : c.past, borderRadius: '16px 16px 0 0' }} />
+        <div style={{ position: 'absolute', left: 0, bottom: ey - 4, width: W * c.go(0.4), height: 7, background: c.ink, borderRadius: 3, boxShadow: `0 0 0 5px ${c.bg}` }} />
+        <In p={c.go(0.6)} y={12} style={{ position: 'absolute', left: 380, right: 0, bottom: Math.max(8, ey - 128), textAlign: 'right' }}>
+          <div style={{ ...NUM, fontSize: 66 }}>{str(p.expected)}</div><div style={{ fontSize: c.fit(who, 40, 560, 500, 0), color: c.dim, marginTop: 6 }}>{who}</div>
+        </In>
+        <In p={c.go(1.3, 0.4)} style={{ position: 'absolute', left: 380, right: 0, bottom: Math.max(10, Math.min(ey - 420, area * 0.16)) }}>
+          <div style={{ fontSize: 42, color: c.dim, fontWeight: 600 }}>{str(p.actualLabel) || 'Reported'}</div>
+          <div style={{ ...NUM, fontSize: c.fit(str(p.actual), 190, 560), color: done > 0.5 ? tone : c.ink, lineHeight: 1.1 }}>{shown}</div>
+        </In>
+      </div>
+      <In p={done} style={{ fontSize: 48, fontWeight: 700, letterSpacing: '-0.025em', marginTop: 22, color: tone, whiteSpace: 'nowrap' }}>{g.level ? 'Right on what was expected' : `${g.text} ${g.word} what was expected`}</In>
+    </Card>
+  );
+};
+
+/** One share as a slice of the company, before and after the share count changed. */
+export const ShortSlice: React.FC<CardProps> = (x) => {
+  const p = x.props, c = useClean(), H = room(p, x.over), s = sliceOf(p), title = str(p.title || p.headline), T = head(c, title, 64), TH = title ? T * (1.06 * lines(c, title, T) + 0.12) + 24 : 0, done = c.go(2.6, 0.5);
+  const D = Math.min(560, H - TH - 300), r = D / 2 / 1.12, counts = s.b && s.a ? `${str(p.sharesBefore)} → ${str(p.sharesAfter)} shares` : `${s.extra} ${s.more ? 'more' : 'fewer'} shares`;
+  return (
+    <Card {...x} c={c}>
+      {title ? <In p={c.go(0.1)} style={{ ...HEAD, fontSize: T, marginBottom: 24, flexShrink: 0, ...clamp(2) }}>{title}</In> : null}
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+        <svg width={D} height={D} style={{ overflow: 'visible', flexShrink: 0 }}><g transform={`translate(${D / 2} ${D / 2})`}><Pie c={c} p={p} r={r} at={1.1} /></g></svg>
+        <In p={done} style={{ width: W - D - 40 }}>
+          <div style={{ fontSize: 40, color: c.dim, fontWeight: 600, lineHeight: 1.15 }}>Each share now owns</div>
+          <div style={{ ...NUM, fontSize: c.fit(s.size, 190, W - D - 40), color: s.more ? c.red : c.gold, lineHeight: 1.12 }}>{s.size}</div>
+          <div style={{ fontSize: 46, fontWeight: 700, letterSpacing: '-0.025em', lineHeight: 1.12 }}>{s.more ? 'less' : 'more'} of the company</div>
+        </In>
+      </div>
+      <In p={c.go(1.1)} style={{ fontSize: c.fit(counts, 60, W, 700, -0.03), fontWeight: 700, letterSpacing: '-0.03em', marginTop: 30, whiteSpace: 'nowrap' }}>{counts}</In>
+      <In p={c.go(1.4)} style={{ fontSize: 36, color: c.dim, marginTop: 14 }}>Slice drawn large. Its change in size is exact.</In>
+    </Card>
+  );
+};
+
 /** The clean version of each Shorts card. Keep in step with CLEAN_SHORT_TEMPLATES in cc_short_video.py. */
 export const CLEAN_SHORTS: Record<string, React.FC<CardProps>> = {
   short_stat_punch: ShortStat,
+  short_beat_bar: ShortBar,
+  short_company_slice: ShortSlice,
   short_metric_counter: ShortCounter,
   short_bars_compare: ShortCompare,
   short_slider_reveal: ShortReveal,

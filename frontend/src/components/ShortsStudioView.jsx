@@ -97,10 +97,18 @@ const BEAT_TEMPLATES = [
   { id: 'short_slider_reveal', label: 'Before / After Slider Reveal' },
   { id: 'short_verdict_stamp', label: 'Thesis Verdict Stamp' },
   { id: 'short_bars_compare', label: 'Comparison Bars' },
+  { id: 'short_beat_bar', label: 'The bar to clear (expected and reported)' },
+  { id: 'short_company_slice', label: 'Your slice (dilution and buybacks)' },
   { id: 'short_quote_card', label: 'CEO / Source Quote' },
   { id: 'short_checklist_save', label: 'Saveable 3-Bullet Card (IG/YT)' },
   { id: 'short_exhibit_frame', label: 'Chart / Slide Exhibit' },
 ]
+
+// The figures these two cards are drawn from. The app works out the difference.
+const CARD_FIGURES = {
+  short_beat_bar: [['expected', 'Expected, like $33.2B'], ['actual', 'Came in at, like $35.1B']],
+  short_company_slice: [['sharesBefore', 'Shares before, like 205M'], ['sharesAfter', 'Shares now, like 250M']],
+}
 
 const SHORT_BEAT_VARIANTS = {
   short_stock_trace: [
@@ -5004,9 +5012,35 @@ export function ShortsStudioView({
                                         onChange={(props) => updateBeat(idx, { props }, true)}
                                       />
                                     )}
+                                    {(CARD_FIGURES[b.template] || []).map(([field, hint]) => (
+                                      <input
+                                        key={field}
+                                        value={b.props?.[field] || ''}
+                                        aria-label={hint}
+                                        placeholder={hint}
+                                        onChange={(e) => {
+                                          const next = { ...(b.props || {}), [field]: e.target.value }
+                                          // New counts decide which way it goes, so an old "more" can't contradict them.
+                                          if (b.template === 'short_company_slice') Object.assign(next, { change: '', direction: '' })
+                                          updateBeat(idx, { props: next }, true)
+                                        }}
+                                        className="h-7 rounded border border-[var(--border-strong)] bg-[var(--surface)] px-2 text-[13px]"
+                                      />
+                                    ))}
                                     {(() => {
                                       // Edit the line this card draws, not a field it ignores.
                                       const isQuote = b.template === 'short_quote_card'
+                                      if (CARD_FIGURES[b.template]) {
+                                        return (
+                                          <input
+                                            value={b.props?.title || ''}
+                                            onChange={(e) => updateBeat(idx, { props: { ...(b.props || {}), title: e.target.value } }, true)}
+                                            placeholder="Headline"
+                                            aria-label="Headline"
+                                            className="h-7 rounded border border-[var(--border-strong)] bg-[var(--surface)] px-2 text-[13px]"
+                                          />
+                                        )
+                                      }
                                       return (
                                         <input
                                           value={(isQuote ? b.props?.quote : b.props?.label || b.props?.headline) || ''}
