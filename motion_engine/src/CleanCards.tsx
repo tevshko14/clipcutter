@@ -2,13 +2,10 @@ import React from 'react';
 import { Img, staticFile } from 'remotion';
 import { calmCase, leadingAmount } from './chartScale';
 import { CleanLowerThird } from './CleanLook';
-import { Beside, bulletsOf, clamp, Clean, Data, Full, In, loss, minus, NUM, sideOf, str, titleSize, useClean } from './cleanKit';
+import { Logo, logoRoom, Beside, bulletsOf, clamp, Clean, Data, Full, In, loss, minus, NUM, sideOf, str, Slide as Page, titleSize, useClean } from './cleanKit';
 import { ExhibitFocus } from './CleanNext';
 
 const BIG: React.CSSProperties = { fontWeight: 780, letterSpacing: '-0.035em', wordSpacing: '0.06em', lineHeight: 1.08 };
-const Page: React.FC<{ c: Clean; children: React.ReactNode }> = ({ c, children }) => (
-  <div style={{ position: 'absolute', inset: 0, background: c.bg, color: c.ink, fontFamily: c.font }}>{children}</div>
-);
 /** Splits `text` around `part`, ignoring case. */
 const around = (text: string, part: string): [string, string, string] | null => {
   const i = part ? text.toLowerCase().indexOf(part.toLowerCase()) : -1;
@@ -133,7 +130,7 @@ export const CleanTicker: React.FC<{ props: Data }> = ({ props: p }) => {
     <div style={{ position: 'absolute', inset: 0, fontFamily: c.font, color: c.ink }}>
       <div style={{ position: 'absolute', inset: 0, opacity: c.go(0, 0.4), background: `radial-gradient(ellipse 900px 520px at ${right ? '100%' : '0%'} 0%, ${c.shade(95)} 0%, ${c.shade(82)} 46%, transparent 100%)` }} />
       <div style={{ position: 'absolute', top: 76, ...(right ? { left: 1330 } : { left: 110 }), width: 500 }}>
-        <In p={c.go(0.1)} style={{ ...NUM, fontSize: 100 }}>{str(p.ticker).replace(/^\$/, '')}</In>
+        <In p={c.go(0.1)} style={{ ...NUM, fontSize: c.fit(str(p.ticker), 100, 500 - logoRoom(p, p.ticker, 92)) }}><Logo p={p} of={p.ticker} size={92} />{str(p.ticker).replace(/^\$/, '')}</In>
         {price ? <In p={c.go(0.4)} style={{ fontSize: c.fit(price, 56, 500, 700, -0.03), fontWeight: 700, letterSpacing: '-0.03em', marginTop: 14, whiteSpace: 'nowrap' }}>{price}</In> : null}
         {change ? <In p={c.go(0.7)} style={{ fontSize: c.fit(change, 56, 500, 750, -0.03), fontWeight: 750, letterSpacing: '-0.03em', marginTop: 8, whiteSpace: 'nowrap', color: bad ? c.red : c.gold }}>{change}</In> : null}
         {str(p.sublabel) ? <In p={c.go(1.1)} style={{ fontSize: 36, color: c.soft, marginTop: 12, ...clamp(2) }}>{calmCase(p.sublabel, p)}</In> : null}
@@ -168,7 +165,7 @@ export const CleanBullets: React.FC<{ props: Data }> = ({ props: p }) => {
 export const CleanVersus: React.FC<{ props: Data }> = ({ props: p }) => {
   const c = useClean();
   const rows = (Array.isArray(p.rows) ? p.rows : []).filter((r: any) => r && (str(r.leftVal) || str(r.rightVal))).slice(0, 4), many = rows.length > 3;
-  const names = [calmCase(p.leftLabel, p), calmCase(p.rightLabel, p)], head = Math.min(40, ...names.map((t) => c.fit(t, 40, 290, 700, -0.01)));
+  const names = [calmCase(p.leftLabel, p), calmCase(p.rightLabel, p)], head = Math.min(40, ...names.map((t) => c.fit(t, 40, 290 - logoRoom(p, t, 58), 700, -0.01)));
   const title = str(p.title) || calmCase(p.kicker, p), cell = (t: unknown, main: boolean) => {
     const s = minus(str(t)), one = c.fit(s, 44, 292, 750, -0.03);
     return <div style={{ width: 296, fontSize: one >= 36 ? one : 36, fontWeight: 750, letterSpacing: '-0.03em', lineHeight: 1.1, color: main ? c.gold : c.ink, whiteSpace: one >= 36 ? 'nowrap' : 'normal', ...(one >= 36 ? {} : clamp(3)) }}>{s}</div>;
@@ -177,7 +174,7 @@ export const CleanVersus: React.FC<{ props: Data }> = ({ props: p }) => {
     <Beside c={c} side={sideOf(p, 'left')} top={100}>
       <In p={c.go(0.1)} style={{ fontSize: 50, fontWeight: 750, letterSpacing: '-0.03em', wordSpacing: '0.05em', lineHeight: 1.1, ...clamp(2) }}>{title}</In>
       <In p={c.go(0.4)} style={{ display: 'flex', gap: 28, marginTop: 34, paddingBottom: 14, borderBottom: `3px solid ${c.zero}` }}>
-        {names.map((t, i) => <div key={i} style={{ width: 296, fontSize: Math.max(36, head), fontWeight: 700, color: c.soft, lineHeight: 1.1, ...clamp(2) }}>{t}</div>)}
+        {names.map((t, i) => <div key={i} style={{ width: 296, fontSize: Math.max(36, head), fontWeight: 700, color: c.soft, lineHeight: 1.1, display: 'flex', alignItems: 'center' }}><Logo p={p} of={t} size={58} /><span style={clamp(2)}>{t}</span></div>)}
       </In>
       {rows.map((r: any, i: number) => (
         <In key={i} p={c.go(0.8 + i * Math.min(1.5, (c.d - 2.5) / rows.length))} style={{ marginTop: many ? 16 : 24 }}>

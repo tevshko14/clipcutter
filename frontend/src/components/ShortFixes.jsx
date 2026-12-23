@@ -7,6 +7,7 @@ import { Button } from './ui/primitives'
 import { api } from '@/lib/api'
 
 const clock = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`
+const OFF = { kind: 'camera' } // he fills the screen instead
 const field = 'w-full rounded-[7px] border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1.5 text-[13px] text-[var(--ink)]'
 
 /** What he says after the Short ends. Picking a sentence adds it and any before it. */
@@ -35,6 +36,106 @@ export function NextLines({ job, off, onAdd }) {
           </li>
         ))}
       </ul>
+    </div>
+  )
+}
+
+function BeforeAfter({ beat, next, pictures }) {
+  return (
+    <div className="grid grid-cols-2 gap-2 text-[13px]">
+      {[['before', 'Now', beat], ['after', 'New', next]].map(([k, label, card]) => (
+        <figure key={k} className="min-w-0 space-y-1">
+          <figcaption className="text-[var(--ink-secondary)]">{label}</figcaption>
+          {pictures?.[k]
+            ? <img src={pictures[k]} alt={`${label}: ${cardLine(card)}`} className="w-full rounded-[7px]" />
+            : <p className="rounded-[7px] border border-[var(--border)] p-2">{card ? cardLine(card) : 'No graphic here. You fill the screen.'}</p>}
+        </figure>
+      ))}
+    </div>
+  )
+}
+
+/** Graphics that say very little, written again from his own words. Nothing changes until he picks one. */
+function WeakGraphics({ job, list, act, off }) {
+  const [weak, setWeak] = useState({})
+  const [ideas, setIdeas] = useState([])
+  const [busy, setBusy] = useState(false)
+  const [note, setNote] = useState('')
+  const [error, setError] = useState('')
+  const alive = useRef(true)
+  const url = `/api/shorts/jobs/${job.id}/graphics`
+  const cards = JSON.stringify(list.map(({ beat }) => [beat.template, beat.props]))
+
+  useEffect(() => { alive.current = true; return () => { alive.current = false } }, [])
+  useEffect(() => {
+    let gone = false
+    const wait = setTimeout(() => api('GET', `${url}/weak`).then((res) => { if (!gone) setWeak(res?.weak || {}) }).catch(() => {}), 700) // after a change is saved
+    return () => { gone = true; clearTimeout(wait) }
+  }, [url, cards])
+
+  const rewrite = async () => {
+    setBusy(true)
+    setError('')
+    setNote('')
+    try {
+      if (!(await act.saveFirst())) return
+      const res = await api('POST', `${url}/weak`)
+      if (!alive.current) return
+      if (res?.error) return setError(res.error)
+      setIdeas(res?.ideas || [])
+      if (!res?.ideas?.length) {
+        setWeak({})
+        setNote('Nothing better came up, so your graphics stay as they are.')
+      }
+    } catch (e) {
+      if (alive.current) setError(e?.message || "That didn't work. Try again.")
+    } finally {
+      if (alive.current) setBusy(false)
+    }
+  }
+  const settle = (picked) => {
+    const ids = picked.map((i) => i.id)
+    setIdeas((all) => all.filter((i) => !ids.includes(i.id)))
+    setWeak((all) => Object.fromEntries(Object.entries(all).filter(([id]) => !ids.includes(id))))
+  }
+  const use = (picked) => {
+    const changes = picked.map((i) => ({ index: list.find(({ key }) => key === i.id)?.index, patch: i.new || OFF })).filter((c) => c.index !== undefined)
+    if (changes.length) act.changeGraphics(changes, changes.length === 1 ? 'Graphic changed' : `${changes.length} graphics changed`)
+    settle(picked)
+  }
+  const keep = (idea) => {
+    settle([idea])
+    api('POST', `${url}/keep`, { signs: [idea.sign] }).catch(() => {})
+  }
+
+  const shown = ideas.map((i) => ({ ...i, beat: list.find(({ key }) => key === i.id)?.beat })).filter((i) => i.beat)
+  const count = list.filter(({ key }) => weak[key]).length
+  if (note) return <p role="status" className="text-[13px] text-[var(--ink-secondary)]">{note}</p>
+  if (!shown.length && !count) return null
+  return (
+    <div className="space-y-2 rounded-[10px] border border-[var(--border-strong)] p-2.5 text-[13px]">
+      <div className="flex flex-wrap items-center gap-2">
+        <p className="min-w-0 flex-1 font-medium">{shown.length ? 'Written again from what you say' : count === 1 ? "1 graphic doesn't say much" : `${count} graphics don't say much`}</p>
+        {shown.length
+          ? shown.length > 1 && <Button variant="primary" disabled={off} onClick={() => use(shown)}>Use all {shown.length}</Button>
+          : <Button disabled={off || busy} onClick={rewrite}>{busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Wand2 className="h-4 w-4" />}{busy ? 'Working on it' : count === 1 ? 'Rewrite it' : 'Rewrite them'}</Button>}
+      </div>
+      {!shown.length && (
+        <ul className="space-y-0.5 text-[var(--ink-secondary)]">
+          {list.filter(({ key }) => weak[key]).map(({ key, beat }) => <li key={key}>{clock(beat.start || 0)} {weak[key]}</li>)}
+        </ul>
+      )}
+      {error && <p role="alert" className="text-rose-500">{error}</p>}
+      {shown.map((i) => (
+        <div key={i.id} className="space-y-2 border-t border-[var(--border)] pt-2">
+          <p className="text-[var(--ink-secondary)]">{clock(i.beat.start || 0)} {i.why}</p>
+          <BeforeAfter beat={i.beat} next={i.new} pictures={i.pictures} />
+          <div className="flex flex-wrap gap-2">
+            <Button variant={shown.length > 1 ? undefined : 'primary'} disabled={off} onClick={() => use([i])}>{i.new ? 'Use this' : 'Take it off'}</Button>
+            <Button onClick={() => keep(i)}>Keep the old one</Button>
+          </div>
+        </div>
+      ))}
     </div>
   )
 }
@@ -91,21 +192,12 @@ function Graphic({ job, beat, index, open, onOpen, act, off }) {
           </label>
           <div className="flex flex-wrap items-center gap-2">
             <Button variant="primary" disabled={off || busy || !note.trim()} onClick={ask}>{busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Wand2 className="h-4 w-4" />}{busy ? 'Working on it' : 'Fix it'}</Button>
-            <Button disabled={off || busy} onClick={() => act.removeGraphic(index)}><Trash2 className="h-4 w-4" />Take it off</Button>
+            <Button disabled={off || busy} onClick={() => act.changeGraphics([{ index, patch: OFF }], 'Graphic taken off')}><Trash2 className="h-4 w-4" />Take it off</Button>
           </div>
           {error && <p role="alert" className="text-[13px] text-rose-500">{error}</p>}
           {idea && (
             <div className="space-y-2 rounded-[10px] border border-[var(--border-strong)] p-2.5">
-              <div className="grid grid-cols-2 gap-2 text-[13px]">
-                {[['before', 'Now'], ['after', 'New']].map(([k, label]) => (
-                  <figure key={k} className="min-w-0 space-y-1">
-                    <figcaption className="text-[var(--ink-secondary)]">{label}</figcaption>
-                    {idea.pictures?.[k]
-                      ? <img src={idea.pictures[k]} alt={`${label}: ${cardLine(k === 'after' ? idea : beat)}`} className="w-full rounded-[7px]" />
-                      : <p className="rounded-[7px] border border-[var(--border)] p-2">{cardLine(k === 'after' ? idea : beat)}</p>}
-                  </figure>
-                ))}
-              </div>
+              <BeforeAfter beat={beat} next={idea} pictures={idea.pictures} />
               {idea.unsaid?.length > 0 && <p className="text-[13px] text-[var(--ink-secondary)]">You don't say this in the video: {idea.unsaid.join(', ')}. Use it only if it's right.</p>}
               <div className="flex flex-wrap gap-2">
                 <Button variant="primary" onClick={use}>Use this</Button>
@@ -148,6 +240,7 @@ export function GraphicFixes({ job, act, off, videoRef, live }) {
   return (
     <div className="space-y-1.5">
       <h4 className="text-[13px] font-medium">Graphics</h4>
+      <WeakGraphics job={job} list={list} act={act} off={off} />
       <ul className="overflow-hidden rounded-[8px] border border-[var(--border)]">
         {list.map(({ key, beat, index }) => (
           <Graphic key={key} job={job} beat={beat} index={index} open={open === key} onOpen={() => show(key, beat)} act={act} off={off} />

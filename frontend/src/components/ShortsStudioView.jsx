@@ -2587,10 +2587,13 @@ export function ShortsStudioView({
             direct: runAiProducer,
             saveFirst: () => saves.flush(selectedJob.id),
             changeGraphic: (idx, patch) => updateBeat(idx, patch, true),
-            removeGraphic: (idx) => {
+            // [{ index, patch }] in one save. Taking a graphic off puts him on camera for that time.
+            changeGraphics: (changes, done) => {
               const before = selectedJob.spec?.beats || []
-              removeBeat(idx)
-              toast.success('Graphic taken off', { action: { label: 'Undo', onClick: () => updateSpecField({ beats: before }) } })
+              const beats = [...before]
+              for (const { index, patch } of changes) beats[index] = { ...beats[index], ...patch, user_edited: true }
+              updateSpecField({ beats }, { typed_ids: changes.map(({ index }) => beatKey(beats[index], index)) })
+              toast.success(done, { action: { label: 'Undo', onClick: () => updateSpecField({ beats: before }) } })
             },
             cutWords: () => { openAdjust('script'); void loadScriptEditor(12, 12, false) },
             captions: () => { openAdjust('script'); openCaptionEditor() },

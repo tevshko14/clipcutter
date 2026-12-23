@@ -3,7 +3,7 @@ import { useVideoConfig } from 'remotion';
 import { calmCase, comparableValues, readAmount } from './chartScale';
 import { dateTicks, drawn, priceFacts, sweep, timeline } from './CleanCharts';
 import { figure, gapOf, Pie, sliceOf } from './CleanMore';
-import { bulletsOf, clamp, Clean, Data, In, loss, minus, NUM, str, useClean } from './cleanKit';
+import { bulletsOf, clamp, Clean, Data, In, Logo, logoOf, logoRoom, loss, minus, NUM, str, useClean } from './cleanKit';
 
 // The clean look for Shorts. A card fills the space above the captions, and everything has landed by 4.5 seconds:
 // the engine renders 5.5 seconds at most and holds the last frame.
@@ -30,8 +30,8 @@ const Card: React.FC<CardProps & { c: Clean; mid?: boolean; glow?: string; child
       {glow ? <div style={{ position: 'absolute', left: -120, right: -120, top: box.top - 60, height: box.h * box.k + 120, opacity: c.go(0.1, 1), background: `radial-gradient(closest-side, ${c.mix(glow, 17)} 0%, transparent 100%)` }} /> : null}
       <div style={{ position: 'absolute', left: 540 - W / 2, top: box.top, width: W, height: box.h, transform: box.k === 1 ? undefined : `scale(${box.k})`, transformOrigin: 'top center', display: 'flex', flexDirection: 'column' }}>
         {line ? (
-          <In p={c.go(0, 0.4)} y={12} style={{ fontSize: c.fit(line, 42, W, 650, -0.01), fontWeight: 600, letterSpacing: '-0.01em', color: c.dim, whiteSpace: 'nowrap', textAlign: mid ? 'center' : 'left', flexShrink: 0, marginBottom: 26 }}>
-            {name ? <span style={{ color: c.gold, fontWeight: 800, marginRight: topic ? 18 : 0 }}>{name}</span> : null}{topic}
+          <In p={c.go(0, 0.4)} y={12} style={{ fontSize: c.fit(line, 42, W - logoRoom(p, name || p.logoOf, 68), 650, -0.01), fontWeight: 600, letterSpacing: '-0.01em', color: c.dim, whiteSpace: 'nowrap', textAlign: mid ? 'center' : 'left', flexShrink: 0, marginBottom: 26 }}>
+            <Logo p={p} of={name || p.logoOf} size={68} />{name ? <span style={{ color: c.gold, fontWeight: 800, marginRight: topic ? 18 : 0 }}>{name}</span> : null}{topic}
           </In>
         ) : null}
         <div style={{ position: 'relative', flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column', justifyContent: 'center', alignItems: mid ? 'center' : 'stretch', textAlign: mid ? 'center' : 'left' }}>{children}</div>
@@ -126,7 +126,7 @@ const Compare: React.FC<CardProps> = (x) => {
         return (
           <div key={i} style={{ borderTop: scaled ? 0 : `3px solid ${c.zero}`, padding: scaled ? '0 0 34px' : '26px 0 30px' }}>
             <In p={c.go(at)} style={{ display: 'flex', flexDirection: two ? 'column' : 'row', alignItems: two ? 'stretch' : 'center', justifyContent: 'space-between' }}>
-              <div style={{ fontSize: c.fit(r.name, 46, two ? W : 490, 650, -0.02), fontWeight: 650, letterSpacing: '-0.02em', color: main ? c.ink : c.dim, whiteSpace: 'nowrap', marginBottom: two ? 6 : 0 }}>{r.name}</div>{num}
+              <div style={{ fontSize: c.fit(r.name, 46, (two ? W : 490) - logoRoom(p, r.name, 64), 650, -0.02), fontWeight: 650, letterSpacing: '-0.02em', color: main ? c.ink : c.dim, whiteSpace: 'nowrap', marginBottom: two ? 6 : 0 }}><Logo p={p} of={r.name} size={64} />{r.name}</div>{num}
             </In>
             {scaled ? <div style={{ height: bar, width: Math.max(14, (W * (values as number[])[i]) / top) * c.go(at + 0.2, 1), borderRadius: 10, background: color, marginTop: 14 }} /> : null}
             {notes && r.note ? <In p={c.go(at + 0.5)} style={{ fontSize: 40, color: c.dim, lineHeight: 1.18, marginTop: 14, ...clamp(1) }}>{r.note}</In> : null}
@@ -143,6 +143,7 @@ export const ShortReveal: React.FC<CardProps> = (x) => {
   const sides = [['left', 'before'], ['right', 'after']].map(([a, b]) => ({ name: calmCase(p[`${a}Label`] || p[`${b}Label`], p), shown: minus(calmCase(p[`${a}Value`] || p[`${b}Value`], p)), sub: str(p[`${a}Sub`] || p[`${b}Sub`]) }));
   const half = W / 2 - 60, longest = (t: string) => (/\d/.test(t) && t.length < 9 ? [t] : t.split(' '));
   const size = Math.min(...sides.map((s) => (s.shown.split(' ').length > 2 ? 57 : 128)), ...sides.map((s) => (c.fit(s.shown, 128, half) >= 84 ? c.fit(s.shown, 128, half) : Math.min(84, ...longest(s.shown).map((w) => c.fit(w, 84, half))))));
+  const named = Math.min(42, ...sides.map((s) => c.fit(s.name, 42, half - 78, 650, -0.02))), marks = named >= 34 && sides.some((s) => logoOf(p, s.name));
   const panel = Math.min(520, H - (verdict ? 210 : 40)), mark = c.go(2, 0.5);
   return (
     <Card {...x} c={c} mid>
@@ -150,7 +151,7 @@ export const ShortReveal: React.FC<CardProps> = (x) => {
         {sides.map((s, i) => (
           <div key={i} style={{ position: 'absolute', top: 0, bottom: 0, left: i ? W / 2 : 0, width: i ? W / 2 : wide, background: i ? undefined : c.mix(c.past, 30, c.bg), zIndex: i ? 0 : 1, overflow: 'hidden' }}>
             <div style={{ position: 'absolute', top: 0, bottom: 0, left: i ? 0 : (wide - W / 2) / 2, width: W / 2, padding: '0 30px', boxSizing: 'border-box', display: 'flex', flexDirection: 'column', justifyContent: 'center', alignItems: 'center', opacity: i ? q : c.go(0.1) }}>
-              <div style={{ fontSize: Math.min(42, ...s.name.split(' ').map((w) => c.fit(w, 42, half, 650, -0.02))), fontWeight: 650, letterSpacing: '-0.02em', lineHeight: 1.1, height: 94, display: 'flex', alignItems: 'flex-end', color: i ? c.ink : c.soft }}>{s.name}</div>
+              <div style={{ fontSize: marks ? named : Math.min(42, ...s.name.split(' ').map((w) => c.fit(w, 42, half, 650, -0.02))), fontWeight: 650, letterSpacing: '-0.02em', lineHeight: 1.1, height: 94, display: 'flex', alignItems: 'flex-end', color: i ? c.ink : c.soft }}><span>{marks ? <Logo p={p} of={s.name} size={60} /> : null}{s.name}</span></div>
               <div style={{ ...NUM, fontSize: size, lineHeight: 1.04, whiteSpace: 'normal', height: Math.max(size * 1.04, 178), display: 'flex', alignItems: 'center', color: i ? (loss(s.shown) ? c.red : c.gold) : c.ink, transform: i ? `scale(${1 + 0.06 * Math.sin(Math.PI * mark)})` : undefined }}>{s.shown}</div>
               <div style={{ fontSize: 38, lineHeight: 1.16, height: 90, color: i ? c.soft : c.dim, ...clamp(2) }}>{s.sub}</div>
             </div>
@@ -170,7 +171,7 @@ export const ShortList: React.FC<CardProps> = (x) => {
     .map((i: any) => ({ label: str(i.label || i.text), metric: minus(calmCase(i.metric ?? i.value, p)) }));
   const n = Math.max(1, items.length), save = /save/i.test(str(p.badge)), each = Math.min(200, (H - T * 2.4 - (save ? 90 : 0)) / n), step = Math.min(0.9, 2.6 / n);
   // Side by side only when every row fits at a good size.
-  const label = Math.min(...items.map((i: any) => c.fit(i.label, 50, i.metric ? 480 : W, 650, -0.025))), metric = Math.min(...items.map((i: any) => c.fit(i.metric || '0', 84, 420))), stacked = n < 4 && (label < 40 || metric < 58 || !items.some((i: any) => /\d/.test(i.metric)));
+  const label = Math.min(...items.map((i: any) => c.fit(i.label, 50, (i.metric ? 480 : W) - logoRoom(p, i.label, 66), 650, -0.025))), metric = Math.min(...items.map((i: any) => c.fit(i.metric || '0', 84, 420))), stacked = n < 4 && (label < 40 || metric < 58 || !items.some((i: any) => /\d/.test(i.metric)));
   return (
     <Card {...x} c={c}>
       <In p={c.go(0.1)} style={{ ...HEAD, fontSize: T, marginBottom: 36, flexShrink: 0, ...clamp(2) }}>{title}</In>
@@ -179,7 +180,7 @@ export const ShortList: React.FC<CardProps> = (x) => {
         return (
           <div key={k} style={{ position: 'relative', height: each, display: 'flex', flexDirection: stacked ? 'column' : 'row', alignItems: stacked ? 'flex-start' : 'center', justifyContent: stacked ? 'center' : 'space-between', gap: stacked ? 4 : 20 }}>
             <div style={{ position: 'absolute', left: 0, top: 0, height: 3, width: W * draw, background: c.zero }} />
-            <In p={p1} style={{ fontSize: stacked ? Math.min(42, ...items.map((t: any) => c.fit(t.label, 42, W, 600, -0.02))) : label, fontWeight: 650, letterSpacing: '-0.025em', color: stacked ? c.dim : c.ink, whiteSpace: 'nowrap' }}>{i.label}</In>
+            <In p={p1} style={{ fontSize: stacked ? Math.min(42, ...items.map((t: any) => c.fit(t.label, 42, W - logoRoom(p, t.label, 46), 600, -0.02))) : label, fontWeight: 650, letterSpacing: '-0.025em', color: stacked ? c.dim : c.ink, whiteSpace: 'nowrap' }}><Logo p={p} of={i.label} size={stacked ? 46 : 66} />{i.label}</In>
             {i.metric ? <In p={c.go(0.6 + k * step)}><div style={{ ...NUM, fontSize: stacked ? Math.min(78, each * 0.44, ...items.map((t: any) => c.fit(t.metric, 78, W))) : metric, lineHeight: 1.1, color: loss(i.metric) ? c.red : c.gold }}>{i.metric}</div></In> : null}
           </div>
         );
@@ -255,7 +256,7 @@ const Trace: React.FC<CardProps & { fall?: boolean }> = ({ fall, ...x }) => {
   const draw = Math.min(2.4, Math.max(1, c.d - 1.4)), { v, x: ex, y: ey, path } = drawn(pts, xs, sweep(c, 0.5, draw), X, Y), ends = dateTicks(p, xs, dated, { ...box }, X, true), done = c.go(0.5 + draw, 0.6), hx = X(xs[topAt]), seen = Math.min(1, Math.max(0, (ex - hx) / 40)), left = hx > W * 0.6;
   // One subject per card: the company, not the topic label the plan wrote.
   return (
-    <Card {...x} props={{ ...p, ticker: '', kicker: f.company === name ? `${name} ${f.kind}` : `${f.company} ${f.kind}` }} c={c}>
+    <Card {...x} props={{ ...p, ticker: '', logoOf: name, kicker: f.company === name ? `${name} ${f.kind}` : `${f.company} ${f.kind}` }} c={c}>
       <In p={c.go(0.1)} style={{ ...HEAD, fontSize: T, flexShrink: 0 }}>{lead} {big ? <span style={{ color, whiteSpace: 'nowrap' }}>{big}</span> : null} {tail}</In>
       <In p={c.go(0.3)} style={{ ...NUM, fontSize: P, marginTop: 30, flexShrink: 0 }}>{money(v)}</In>
       <svg width={W} height={box.B + 66} style={{ marginTop: 10, overflow: 'visible', flexShrink: 0 }} fontFamily={c.font}>
@@ -330,8 +331,8 @@ export const ShortTitle: React.FC<CardProps> = ({ props: p }) => {
       {over ? <div style={{ position: 'absolute', left: 0, right: 0, top: 0, height: floor + 120, opacity: c.go(0, 0.3), background: `linear-gradient(180deg, ${c.shade(94)} 0%, ${c.shade(82)} 55%, transparent 100%)` }} /> : null}
       <div style={{ position: 'absolute', left: 540 - W / 2, top, width: W, height: floor - top, display: 'flex', flexDirection: 'column', justifyContent: over ? 'flex-start' : 'center' }}>
         {line ? (
-          <In p={c.go(0, 0.35)} y={12} style={{ fontSize: c.fit(line, 44, W, 650, -0.01), fontWeight: 600, letterSpacing: '-0.01em', color: c.dim, whiteSpace: 'nowrap', marginBottom: 24 }}>
-            {name ? <span style={{ color: c.gold, fontWeight: 800, marginRight: topic ? 18 : 0 }}>{name}</span> : null}{topic}
+          <In p={c.go(0, 0.35)} y={12} style={{ fontSize: c.fit(line, 44, W - logoRoom(p, name, 72), 650, -0.01), fontWeight: 600, letterSpacing: '-0.01em', color: c.dim, whiteSpace: 'nowrap', marginBottom: 24 }}>
+            <Logo p={p} of={name} size={72} />{name ? <span style={{ color: c.gold, fontWeight: 800, marginRight: topic ? 18 : 0 }}>{name}</span> : null}{topic}
           </In>
         ) : null}
         <div style={{ ...HEAD, fontSize: size, fontWeight: 800, letterSpacing: '-0.04em' }}>

@@ -768,6 +768,7 @@ DYNAMIC WORD-SYNCED VISUAL CUE SHEET ({sheet_title}):
 ANTI-SLOP / BROADCAST TASTE GUARDRAILS (NEVER):
 - NEVER use hype/AI-slop kickers or stamps ("GAME CHANGER", "INSANE", "MIND BLOWN", "UNLEASHED", "REVOLUTIONARY") — use sharp institutional finance language ("10-Q FILING", "MISPRICED", "CAPEX SHOCK", "THE CATCH", "REAL RISK").
 - NEVER overcrowd cards: keep headlines <= 5 words, bullets <= 7 words, and `text_behind_head.text` strictly 1–3 punchy words (never a full sentence).
+- NEVER fill a card with words that say nothing. A value is a number, a name, a date, or what happened, never a lone High, Low, Active, Required, Positive or Restricted. A label names the real thing, never "Catalyst A" or "Factor 2". Someone who reads only the card, with the sound off, must learn something Tevis says.
 - NEVER fire back-to-back identical templates or force a stock chart when Tevis is explaining business mechanics/contracts instead of price action.
 - NEVER invent numbers, prices, dates, or quotes not spoken verbatim in the transcript below (or explicitly supplied in Research & Exact Script Notes above).
 {research_block}{assets_block}
@@ -1259,6 +1260,33 @@ def _on_spoken_words(beat: Dict[str, Any], words: List[Dict[str, Any]], total_du
     return {**beat, "start": round(start, 2), "end": round(min(total_dur, start + max(_V2_MIN_SEC, length)), 2), "trigger_matched": spoken}
 
 
+def with_his_graphics(beats: List[Dict[str, Any]], his: List[Dict[str, Any]], words: List[Dict[str, Any]], total_dur: float, hold: float = 0.0) -> List[Dict[str, Any]]:
+    """A quick plan with the graphics Tevis changed or took off put back at their words; planned ones make room."""
+    mine: List[Dict[str, Any]] = []
+    for b in sorted((_on_spoken_words(b, words, total_dur, hold) for b in his), key=lambda b: b["start"]):
+        if b["start"] >= total_dur - 0.8:
+            continue
+        if mine and mine[-1]["end"] > b["start"]:
+            mine[-1]["end"] = b["start"]
+        mine.append(b)
+    if not mine:
+        return beats
+    taken = {str(b.get("id")) for b in mine}
+    fresh = (f"b{i}" for i in range(1, 1000) if f"b{i}" not in taken)
+    planned = []
+    for b in beats:
+        start, end = float(b["start"]), float(b["end"])
+        if any(m["start"] - 0.05 <= start < m["end"] for m in mine):
+            continue
+        end = min([end, *(m["start"] for m in mine if m["start"] > start)])
+        if end - start >= 1.2:
+            planned.append({**b, "end": end})
+    out = sorted([*mine, *planned], key=lambda b: float(b["start"]))
+    for b, after in zip(out, out[1:]):
+        b["end"] = after["start"]  # in this plan one graphic runs until the next
+    return [b if str(b.get("id")) in taken and b in mine else {**b, "id": next(fresh)} for b in out]
+
+
 def place_short_graphics(beats: List[Dict[str, Any]], words: List[Dict[str, Any]], total_dur: float, hold: float = 0.0) -> List[Dict[str, Any]]:
     """Re-time a v2 plan after the Short's cut changes, leaving Tevis on camera in between."""
     placed: List[Dict[str, Any]] = []
@@ -1556,6 +1584,7 @@ def direct_short_job(
     `director` ("v1" or "v2") overrides the `motion_director_version` setting. When v2 fails it raises
     DirectorError and the Short is left as it was; it never switches to another model or to v1 by itself.
     """
+    import cc_short_cards as short_cards
     import cc_short_cleanup as cleanup
     import cc_short_video as sv
     import cc_shorts as sh
@@ -1645,6 +1674,7 @@ def direct_short_job(
         if ai_data:
             engine_used = lbl
 
+    planned_by_ai = bool(ai_data)
     if not ai_data:
         ai_data = _heuristic_direct_short(
             ticker=job.get("ticker") or "",
@@ -1710,7 +1740,15 @@ def direct_short_job(
     )
     if not v2:
         # The quick planner makes up quotes and round numbers. Put his own words on those cards, or take the line off.
-        cleanup.tidy_new_plan(directed_beats, {**spec, "source_text": sources}, active_words)
+        if not only_custom:
+            his = [b for b in spec.get("beats") or [] if b.get("user_edited") and not b.get("asset_id") and str(b.get("kind") or "motion").lower() in ("motion", "camera")]
+            directed_beats = with_his_graphics(directed_beats, his, active_words, total_dur, intro_hold_sec)
+        with_sources = {**spec, "source_text": sources}
+        cleanup.tidy_new_plan(directed_beats, with_sources, active_words)
+        if planned_by_ai:
+            # One more small call: cards that say very little are written again from his own words.
+            fine = short_cards.improve_plan(job.get("title") or "", job.get("ticker") or "", directed_beats, with_sources, active_words)
+            spec["cards_ok"] = sorted({*(spec.get("cards_ok") or []), *fine})
         placed_asset_ids = {str(b.get("asset_id") or "") for b in directed_beats if b.get("asset_id")}
         user_media_beats = [
             b for b in (spec.get("beats") or [])
@@ -1849,7 +1887,9 @@ def toggle_short_tightening(short_id: str, tighten: bool = True) -> Dict[str, An
         if spec.get("camera_between_beats"):
             spec["beats"] = place_short_graphics(motion_b, words, max(1.0, tot))
         else:
-            spec["beats"] = resolve_directed_beats(motion_b, words=words, total_dur=max(1.0, tot), fallback_ticker=job.get("ticker") or "", motion_density=str(spec.get("motion_density") or "balanced"))
+            his = [b for b in motion_b if b.get("user_edited") or str(b.get("kind") or "").lower() == "camera"]
+            planned = resolve_directed_beats([b for b in motion_b if b not in his], words=words, total_dur=max(1.0, tot), fallback_ticker=job.get("ticker") or "", motion_density=str(spec.get("motion_density") or "balanced"))
+            spec["beats"] = with_his_graphics(planned, his, words, max(1.0, tot))
         spec["beats"] += media_b
 
     updated = sh.update_short_job(short_id, spec=spec)

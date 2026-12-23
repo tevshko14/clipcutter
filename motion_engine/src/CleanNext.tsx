@@ -1,6 +1,6 @@
 import React from 'react';
 import { Img, staticFile } from 'remotion';
-import { Clean, Data, Full, In, NUM, clamp, str, titleSize, useClean } from './cleanKit';
+import { Logo, logoRoom, Clean, Data, Full, In, NUM, Slide, clamp, str, titleSize, useClean } from './cleanKit';
 
 // Designs that move with what he says. The app works the times out from the transcript (cc_speech_sync.py) and saves them in `props.speech`.
 // Without them (a preview, or words that weren't found) each design spreads itself over the clip.
@@ -30,7 +30,7 @@ export const ExhibitFocus: React.FC<{ props: Data; title?: string; sub?: string 
   // His headline sits over the whole page, and makes way when the camera moves in.
   const away = stops.length ? ramp(c, stops[0].at, 0.6) : 0, drop = (head / 2) * (1 - away);
   return (
-    <div style={{ position: 'absolute', inset: 0, background: c.bg, color: c.ink, fontFamily: c.font, overflow: 'hidden' }}>
+    <Slide c={c} style={{ overflow: 'hidden' }}>
       <div style={{ position: 'absolute', inset: 0, transformOrigin: '0 0', transform: `translate(${W / 2 - x * cam.k}px, ${H / 2 + drop - y * cam.k}px) scale(${cam.k})`, opacity: c.go(0, 0.4) }}>
         {src ? <Img src={src} style={{ position: 'absolute', left: x0, top: y0, width: w, height: h, borderRadius: 10 }} /> : null}
         <svg width={W} height={H} style={{ position: 'absolute', inset: 0, overflow: 'visible' }}>
@@ -63,7 +63,7 @@ export const ExhibitFocus: React.FC<{ props: Data; title?: string; sub?: string 
           {sub ? <div style={{ fontSize: 36, color: c.dim, marginTop: 8, ...clamp(1) }}>{sub}</div> : null}
         </div>
       ) : null}
-    </div>
+    </Slide>
   );
 };
 
@@ -96,6 +96,7 @@ export const CleanMoneyFlow: React.FC<{ props: Data }> = ({ props: p }) => {
   return (
     <Full c={c} title={<span style={{ position: 'relative', display: 'block' }}><span style={{ opacity: 1 - turned }}>{title}</span>{turn ? <span style={{ position: 'absolute', left: 0, top: 0, fontSize: titleSize(c, turn), whiteSpace: 'nowrap', color: c.gold, opacity: turned }}>{turn}</span> : null}</span>} size={titleSize(c, title)}>
       <div style={{ ...box, left: 120, top, width: 430, height: H, padding: 36, alignItems: 'center', textAlign: 'center', opacity: c.go(0.1), background: c.mix(c.gold, 8 + 10 * turned, c.bg), border: `3px solid ${c.mix(c.gold, 45 + 55 * turned, c.bg)}`, boxShadow: `0 0 ${90 * turned}px ${c.mix(c.gold, 26)}` }}>
+        {logoRoom(p, p.hub, 120) ? <div style={{ height: 120, marginBottom: 34 }}><Logo p={p} of={p.hub} size={120} gap={0} /></div> : null}
         <div style={{ fontSize: c.fit(str(p.hub), 78, 350), fontWeight: 800, letterSpacing: '-0.04em' }}>{str(p.hub)}</div>
         {p.hubNote ? <div style={{ fontSize: 38, color: c.dim, marginTop: 14, lineHeight: 1.2 }}>{str(p.hubNote)}</div> : null}
       </div>
@@ -113,8 +114,8 @@ export const CleanMoneyFlow: React.FC<{ props: Data }> = ({ props: p }) => {
         const noteWidth = note ? 36000 / c.fit(note, 1e6, 1000, 400, 0) + 50 : 0, size = c.fit(label, 54, 690 - noteWidth, 750, -0.03);
         return <React.Fragment key={i}>
           <In p={c.go(at)} y={0} style={{ ...box, left: 1340, top: t, width: 460, height: rh, padding: '0 40px', background: c.mix(c.past, 26, c.bg), border: `3px solid ${c.mix(c.past, 60, c.bg)}` }}>
-            <div style={{ fontSize: c.fit(str(r.name), 58, 370), fontWeight: 780, letterSpacing: '-0.035em' }}>{str(r.name)}</div>
-            {r.sub ? <div style={{ fontSize: 36, color: c.soft, marginTop: 6, lineHeight: 1.2, ...clamp(2) }}>{str(r.sub)}</div> : null}
+            <div style={{ fontSize: c.fit(str(r.name), 58, 370 - logoRoom(p, r.name, 74)), fontWeight: 780, letterSpacing: '-0.035em', whiteSpace: 'nowrap' }}><Logo p={p} of={r.name} size={74} />{str(r.name)}</div>
+            {r.sub ? <div style={{ fontSize: 36, color: c.soft, marginTop: logoRoom(p, r.name, 74) ? 18 : 6, lineHeight: 1.2, ...clamp(2) }}>{str(r.sub)}</div> : null}
           </In>
           <In p={c.go(at + 0.55)} y={12} style={{ position: 'absolute', left: xa + 24, top: y - 84, width: 720, display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', whiteSpace: 'nowrap' }}>
             <span style={{ fontSize: size, fontWeight: 750, letterSpacing: '-0.03em' }}>{label}</span>

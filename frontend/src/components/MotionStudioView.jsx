@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react'
 import { Player, Thumbnail } from '@remotion/player'
 import { DynamicMotionClip } from '@motion/DynamicMotionClip'
+import { PLAIN_BACKDROP } from '@motion/cleanKit'
 import {
   Check,
   ChevronDown,
@@ -102,6 +103,7 @@ function LazyThumbnailCard({
       props: tpl.sample_props || {},
       style: styleTokens,
       look,
+      backdrop: look === 'clean' ? PLAIN_BACKDROP : null,
     }),
     [tpl.id, tpl.default_duration_sec, tpl.transparent, tpl.sample_props, styleTokens, look]
   )
@@ -687,6 +689,7 @@ export function MotionStudioView({
                         props: propsOverride || selectedTemplate.sample_props || {},
                         style: inspectorStyle,
                         look,
+                        backdrop: look === 'clean' ? PLAIN_BACKDROP : null,
                       }}
                       durationInFrames={Math.max(90, Math.round((selectedTemplate.default_duration_sec || 6.5) * 30))}
                       compositionWidth={1920}
@@ -1161,6 +1164,7 @@ export function MotionStudioView({
                     props: tpl.sample_props || {},
                     style,
                     look,
+                    backdrop: look === 'clean' ? PLAIN_BACKDROP : null,
                   }
                   return (
                     <div

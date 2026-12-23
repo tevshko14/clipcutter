@@ -39,7 +39,7 @@ import {
   WaterfallBridgeTemplate,
 } from './templates_pro';
 import { prettyDates } from './chartScale';
-import { TailContext } from './cleanKit';
+import { BackdropContext, BackdropInput, TailContext } from './cleanKit';
 import { CLEAN_DESIGNS, CLEAN_ONLY } from './cleanDesigns';
 import { GeoMapStoryTemplate } from './template_geo_map';
 import { MotionStyleConfig, MotionThemeProvider, resolveMotionTheme, SceneTransition } from './theme';
@@ -52,6 +52,8 @@ export interface MotionClipInputProps {
   transparent?: boolean;
   /** 'clean' draws the newer version of a design where one exists. */
   look?: string;
+  /** The moving background for full-screen slides. */
+  backdrop?: BackdropInput | null;
   props: Record<string, any>;
   style?: Partial<MotionStyleConfig> | null;
 }
@@ -61,6 +63,7 @@ export const DynamicMotionClip: React.FC<MotionClipInputProps> = ({
   transparent = false,
   tailSec = 0,
   look,
+  backdrop,
   props: rawProps = {},
   style,
 }) => {
@@ -83,7 +86,7 @@ export const DynamicMotionClip: React.FC<MotionClipInputProps> = ({
   if (priceInputMissing(template, props)) {
     body = <MissingPrice />;
   } else if (Clean) {
-    body = <TailContext.Provider value={tailSec}><Clean props={props} /></TailContext.Provider>;
+    body = <TailContext.Provider value={tailSec}><BackdropContext.Provider value={isOverlay ? null : backdrop || null}><Clean props={props} /></BackdropContext.Provider></TailContext.Provider>;
   } else switch (template) {
     case 'stat_hero':
       body = <StatHeroTemplate props={props} />;

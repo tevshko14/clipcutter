@@ -64,12 +64,17 @@ MOTION_MUSIC_DIR = MOTION_AUDIO_DIR / "music"
 MOTION_ASSETS_DIR = APP_DIR / "motion_assets"
 
 MOTION_EXTEND_HANDLE_SEC = 10.0
-# These never stand still (money flows, a pin pulses), so a still frame after them looks like a freeze. Their extra seconds are animated.
+# These never stand still (money flows, a pin pulses), and neither does a slide's background, so a still frame after them looks like a freeze.
+# Their extra seconds are animated.
 ALWAYS_MOVING = {"money_flow", "geo_map_story"}
 
 
+# How a graphic is drawn, apart from what it says. Part of the render hash.
+LOOK_KEYS = ("look", "logos", "backdrop")
+
+
 def _moving_tail_sec(cue: dict) -> float:
-    moving = cue.get("template") in ALWAYS_MOVING and (cue.get("look") == "clean" or cue.get("template") == "money_flow")
+    moving = cue.get("backdrop") or (cue.get("template") in ALWAYS_MOVING and (cue.get("look") == "clean" or cue.get("template") == "money_flow"))
     return MOTION_EXTEND_HANDLE_SEC if moving else 0.0
 
 PHASE3_VALID_MODES = ("frame_gold", "upgrade_motion", "keep_raw", "skip")
@@ -340,14 +345,34 @@ def apply_look(cues: list[dict], only_cue_ids: Optional[Iterable[str]] = None, l
         # The clean big number sits beside Tevis; the classic one is a full-screen card.
         overlay = c.get("template") in OVERLAY_TEMPLATES or (clean and c.get("template") == "stat_hero")
         if clean and c.get("look") == "clean" and bool(c.get("transparent")) == overlay:
+            changed += _stamp_extras(c, c.get("id") in wanted)
             continue
         c.pop("look", None)
         if clean:
             c["look"] = "clean"
         c["transparent"] = overlay
         c["status"] = "planned"
+        _stamp_extras(c, True)
         changed += 1
     return changed
+
+
+def _stamp_extras(cue: dict, asked: bool) -> int:
+    """Note the company logos and the background this graphic is drawn with. A finished graphic keeps its look unless it is the one asked for."""
+    import cc_logos
+    import cc_slide_frame
+
+    if cue.get("status") == "rendered" and not asked:
+        return 0
+    now = {"logos": cc_logos.stamp(cue), "backdrop": cc_slide_frame.stamp(cue)}
+    if all(v == (cue.get(k) or "") for k, v in now.items()):
+        return 0
+    for k, v in now.items():
+        cue.pop(k, None)
+        if v:
+            cue[k] = v
+    cue["status"] = "planned"
+    return 1
 
 
 def price_history_missing(cue: dict) -> bool:
@@ -467,8 +492,7 @@ def weave_cues_with_framed_phase3(
     merged_framed = []
     for fc in (framed_cues or []):
         prev = prev_by_pid.get(fc.get("source_placement_id"))
-        if prev and prev.get("look"):
-            fc = {**fc, "look": prev["look"]}  # part of the render hash
+        fc = {**fc, **{k: prev[k] for k in LOOK_KEYS if prev and prev.get(k)}}
         if prev and prev.get("hold_still"):
             fc = {**fc, "hold_still": True}
         speech = (prev or {}).get("props", {}).get("speech")
@@ -480,6 +504,7 @@ def weave_cues_with_framed_phase3(
                 "rendered_path": prev["rendered_path"],
                 "render_hash": prev["render_hash"],
                 "status": "rendered",
+                **({"tag": prev["tag"]} if prev.get("tag") else {}),
             }
         merged_framed.append(fc)
 
@@ -779,7 +804,8 @@ def normalize_timeframe(raw: str) -> str:
     return tf if tf in _TIMEFRAME_TO_YF else "1Y"
 
 
-_SKIP_STALE_PARQET_LOGOS = {"SPCX"}  # Parqet still returns legacy AXS SPAC ETF logo for SPCX
+# Parqet has another company's logo for these: an old SPAC fund, Grayscale, and one that isn't ServiceNow.
+_SKIP_STALE_PARQET_LOGOS = {"SPCX", "BTC", "NOW"}
 CUSTOM_LOGOS_DIR = MOTION_ASSETS_DIR / "custom_logos"
 
 
@@ -2484,8 +2510,7 @@ def _cue_hash(cue: dict, motion_style: Optional[dict] = None) -> str:
     }
     if cue.get("design_v"):
         payload_obj["design_v"] = cue["design_v"]
-    if cue.get("look"):
-        payload_obj["look"] = cue["look"]
+    payload_obj.update({k: cue[k] for k in LOOK_KEYS if cue.get(k)})
     if isinstance(motion_style, dict) and not is_default_motion_style(motion_style):
         payload_obj["style_sig"] = motion_style_signature(motion_style)
     payload = json.dumps(payload_obj, sort_keys=True)
@@ -3178,6 +3203,8 @@ class _PersistentRemotionWorker:
         timeout: float = 180.0,
     ) -> tuple[str, str]:
         """Submit one clip to the warm worker. Returns ('ok'|'cancelled'|'error', detail)."""
+        if cancel_event and cancel_event.is_set():
+            return ("cancelled", "")
         if not self.proc or self.proc.poll() is not None or not self.proc.stdin:
             return ("error", "Persistent Remotion worker is not running")
         try:
@@ -3240,6 +3267,10 @@ class _PersistentRemotionWorker:
 def _stage_cue_media(cue: dict, root: Path, tag: str) -> tuple[dict, Optional[Path]]:
     """Copy a cue's screenshot or logo where Chrome can load it. Returns (props to render, the copy to delete after)."""
     props = dict(cue.get("props") or {})
+    if cue.get("logos"):
+        import cc_logos
+
+        props["logos"] = cc_logos.for_props(props)
     if price_history_missing(cue):
         raise FileNotFoundError(f"No price history was found for {props.get('ticker') or 'this chart'}. Check the ticker.")
     if cue["template"] == "media_showcase":
@@ -3272,8 +3303,33 @@ def _stage_cue_media(cue: dict, root: Path, tag: str) -> tuple[dict, Optional[Pa
     return props, stage / name
 
 
+def _pick_tags(pending: list[dict], cues: list[dict], around: Optional[list], worker: "_PersistentRemotionWorker", root: Path, out_dir: Path,
+               style: Optional[dict], cancel_event: Optional[threading.Event]) -> None:
+    """Choose the slides that get his picture, X handle and Subscribe. Draws small checks with the renderer that is already running."""
+    import cc_slide_frame
+
+    def corner(cue: dict) -> str:
+        staged = None
+        try:
+            props, staged = _stage_cue_media(cue, root, "corner")
+            inputs = {"template": cue["template"], "durationSec": float(cue.get("duration_sec") or 5.0), "transparent": False, "look": cue.get("look") or "", "props": props}
+            if style is not None:
+                inputs["style"] = style
+            return cc_slide_frame.find_corner(cue, inputs, lambda bare, frame, path: worker.render_clip(
+                {"id": cue["id"], "compositionId": "DynamicMotionClip", "outputLocation": str(path), "inputProps": bare,
+                 "still": True, "frame": frame, "isOverlay": False}, cancel_event=cancel_event, timeout=60.0)[0] == "ok", out_dir)
+        except OSError:  # the render itself reports a missing picture
+            return ""
+        finally:
+            if staged is not None:
+                staged.unlink(missing_ok=True)
+
+    cc_slide_frame.pick(pending, cues, around, corner)
+
+
 def render_motion_stills(cues: list[dict], out_dir: Path, motion_style: Optional[dict] = None) -> dict[str, str]:
     """Draw one settled 1920x1080 frame per cue without rendering video. Returns {cue id: png path}."""
+    import cc_slide_frame
     from cc_short_video import _get_cached_short_remotion_bundle  # one bundle holds both compositions
 
     engine_dir = find_motion_engine_dir()
@@ -3302,6 +3358,7 @@ def render_motion_stills(cues: list[dict], out_dir: Path, motion_style: Optional
                           "look": cue.get("look") or ""}
                 if style is not None:
                     inputs["style"] = style
+                inputs = cc_slide_frame.dress(cue, inputs)
                 status, detail = worker.render_clip({
                     "id": cue["id"], "compositionId": "DynamicMotionClip", "outputLocation": str(out_png),
                     "inputProps": inputs, "still": True, "frame": int(duration * 30 * 0.8), "isOverlay": overlay,
@@ -3330,8 +3387,14 @@ def render_motion_cues_batch(
     active_proc_cb: Optional[Callable[[Optional[subprocess.Popen]], None]] = None,
     only_cue_ids: Optional[set[str]] = None,
     motion_style: Optional[dict] = None,
+    title_times: Optional[list] = None,
 ) -> list[dict]:
-    """Render enabled motion cues locally via Remotion (Option A: warm persistent browser + overlapped VideoToolbox ffmpeg + atomic Resume)."""
+    """Render enabled motion cues locally via Remotion (Option A: warm persistent browser + overlapped VideoToolbox ffmpeg + atomic Resume).
+
+    title_times: when the title and subscribe page play, for a whole video. Leave it out for one graphic on its own.
+    """
+    import cc_slide_frame
+
     engine_dir = find_motion_engine_dir()
     if not engine_dir:
         raise RuntimeError(
@@ -3424,6 +3487,9 @@ def render_motion_cues_batch(
                     active_proc_cb(worker.proc)
             else:
                 log.info("Persistent Remotion worker unavailable — falling back cleanly to CLI render path")
+
+    if worker is not None:
+        _pick_tags(pending_cues, enabled_cues, title_times, worker, bundle_dir, out_dir, effective_style, cancel_event)
 
     state_lock = threading.Lock()
     post_futures: list = []
@@ -3540,6 +3606,7 @@ def render_motion_cues_batch(
             }
             if effective_style is not None:
                 input_props["style"] = effective_style
+            input_props = cc_slide_frame.dress(cue, input_props)
 
             # Atomic render target: render into .rendering.<ext> and only os.replace() to out_file once 100% done!
             tmp_out = out_file.with_name(f"{out_file.stem}.rendering{ext}")
@@ -3756,6 +3823,9 @@ def merge_render_results_into_motion(
                 if ren.get("native_duration_sec"):
                     updated["native_duration_sec"] = ren["native_duration_sec"]
                 updated["render_hash"] = ren.get("render_hash", "")
+                updated.pop("tag", None)
+                if ren.get("tag"):
+                    updated["tag"] = ren["tag"]
                 updated["status"] = "rendered"
                 updated.pop("error", None)
             elif ren.get("status") == "error":

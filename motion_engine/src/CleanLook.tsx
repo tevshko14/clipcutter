@@ -2,7 +2,7 @@ import React from 'react';
 import {
   Amount, calmCase, changeLabel, comparableValues, isBeforeAfter, leadingAmount, oneIn, readAmount, sameUnit, signedBars, splitPoint,
 } from './chartScale';
-import { Beside, bulletsOf, clamp, Data, Full, In, loss, minus, Notes, NUM, sideOf, str, titleSize, useClean } from './cleanKit';
+import { Logo, logoRoom, Beside, bulletsOf, clamp, Data, Full, In, loss, minus, Notes, NUM, sideOf, str, titleSize, useClean } from './cleanKit';
 
 export const CleanStat: React.FC<{ props: Data }> = ({ props: p }) => {
   const c = useClean();
@@ -91,7 +91,7 @@ export const CleanCompare: React.FC<{ props: Data }> = ({ props: p }) => {
           const at = 0.6 + i * 1.7, size = c.fit(x.shown, 104, 420), w = Math.max(14, (1230 * [a, b][i]!.value) / top) * c.go(at + 0.2, 1);
           return (
             <div key={i} style={{ position: 'absolute', left: 120, top: 330 + i * 345, width: 1680 }}>
-              <In p={c.go(at)} style={{ fontSize: 44, fontWeight: 600 }}>{x.name}</In>
+              <In p={c.go(at)} style={{ fontSize: 44, fontWeight: 600 }}><Logo p={p} of={x.name} size={54} />{x.name}</In>
               <div style={{ position: 'relative', height: 116, marginTop: 16 }}>
                 <div style={{ width: w, height: 116, borderRadius: 10, background: i ? c.gold : c.past }} />
                 <div style={{ ...NUM, position: 'absolute', left: w + 28, top: (116 - size) / 2, fontSize: size, opacity: c.go(at + 0.5) }}>{x.shown}</div>
@@ -113,7 +113,7 @@ export const CleanCompare: React.FC<{ props: Data }> = ({ props: p }) => {
         const at = 0.5 + i * 1.6;
         return (
           <div key={i} style={{ position: 'absolute', left: 120 + i * 900, top: 340, width: 780 }}>
-            <In p={c.go(at)} style={{ fontSize: 44, fontWeight: 600, color: c.dim, ...clamp(1) }}>{x.name}</In>
+            <In p={c.go(at)} style={{ fontSize: 44, fontWeight: 600, color: c.dim, display: 'flex', alignItems: 'center' }}><Logo p={p} of={x.name} size={80} /><span style={clamp(1)}>{x.name}</span></In>
             <In p={c.go(at + 0.2)}><div style={{ ...NUM, fontSize: Math.max(72, size), lineHeight: 1.1, marginTop: 22, color: i ? c.gold : c.ink, whiteSpace: size < 72 ? 'normal' : 'nowrap' }}>{calmCase(x.shown, p)}</div></In>
             <div style={{ marginTop: 34 }}><Notes c={c} rows={x.notes} at={at + 0.7} size={40} /></div>
           </div>
@@ -140,7 +140,7 @@ export const CleanBars: React.FC<{ props: Data }> = ({ props: p }) => {
       <Full c={c} title={title} size={titleSize(c, title)} sub={sub}>
         {bars.map((b: any, i: number) => (
           <In key={i} p={c.go(at(i))} style={{ position: 'absolute', left: 120, top: 330 + i * room, width: 1680, height: room, borderTop: `2px solid ${c.zero}`, display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-            <div style={{ fontSize: c.fit(b.label, 56, 860, 650, -0.025), fontWeight: 650, letterSpacing: '-0.025em', color: b.key ? c.ink : c.dim, whiteSpace: 'nowrap' }}>{b.label}</div>
+            <div style={{ fontSize: c.fit(b.label, 56, 860 - logoRoom(p, b.label, 80), 650, -0.025), fontWeight: 650, letterSpacing: '-0.025em', color: b.key ? c.ink : c.dim, whiteSpace: 'nowrap' }}><Logo p={p} of={b.label} size={80} />{b.label}</div>
             <div style={{ ...NUM, fontSize: num, color: b.key ? c.gold : c.ink }}>{b.shown}</div>
           </In>
         ))}
@@ -161,7 +161,7 @@ export const CleanBars: React.FC<{ props: Data }> = ({ props: p }) => {
             <div style={{ position: 'absolute', left, width: w, height: h, top: v < 0 ? zero + 2 : zero - 2 - h, background: main ? (v < 0 ? c.red : c.gold) : c.past, borderRadius: v < 0 ? '0 0 10px 10px' : '10px 10px 0 0' }} />
             <div style={{ ...NUM, position: 'absolute', left, width: w, textAlign: 'center', fontSize: size, opacity: shown, color: c.ink,
               top: v < 0 ? zero + h + 22 : zero - h - size - 20 }}>{b.shown}</div>
-            <div style={{ position: 'absolute', left: left - gap / 2 + 4, width: w + gap - 8, textAlign: 'center', fontSize: c.fit(b.label, 40, w + gap - 12, 600, 0), fontWeight: 600, color: main ? c.ink : c.dim, opacity: c.go(at(i)), top: 978, whiteSpace: 'nowrap' }}>{b.label}</div>
+            <div style={{ position: 'absolute', left: left - gap / 2 + 4, width: w + gap - 8, textAlign: 'center', fontSize: c.fit(b.label, 40, w + gap - 12 - logoRoom(p, b.label, 54), 600, 0), fontWeight: 600, color: main ? c.ink : c.dim, opacity: c.go(at(i)), top: 978, whiteSpace: 'nowrap' }}><Logo p={p} of={b.label} size={54} />{b.label}</div>
           </div>
         );
       })}

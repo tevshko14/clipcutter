@@ -1,7 +1,7 @@
 import React from 'react';
 import { calmCase, readAmount, roundTicks, sameUnit, splitPoint } from './chartScale';
 import { CleanBars, CleanCompare } from './CleanLook';
-import { Beside, clamp, Clean, Data, Full, In, loss, minus, NUM, sideOf, str, titleSize, useClean } from './cleanKit';
+import { Logo, logoRoom, Beside, clamp, Clean, Data, Full, In, loss, minus, NUM, sideOf, str, titleSize, useClean } from './cleanKit';
 
 const SPAN: Record<string, [string, string, string]> = {
   '1M': ['in a month', 'past month', 'one-month high'], '3M': ['in three months', 'past 3 months', 'three-month high'], '6M': ['in six months', 'past 6 months', 'six-month high'],
@@ -79,8 +79,8 @@ export const CleanPrice: React.FC<{ props: Data }> = ({ props: p }) => {
   const topShown = topX < R - 330 ? Math.min(1, Math.max(0, (x - topX) / 60)) : 0;
   const tag = c.fit(money(hi0).length > money(pts[last]).length ? money(hi0) : money(pts[last]), 98, 285);
   return (
-    <Full c={c} size={titleSize(c, plain)} sub={sub}
-      title={<>{name} is {flat ? 'flat' : <>{dir} <span style={{ color: f.pct < 0 ? c.red : c.gold }}>{f.amount}</span></>} {f.spans[0]}</>}>
+    <Full c={c} size={titleSize(c, plain, logoRoom(p, name, 96))} sub={sub}
+      title={<><Logo p={p} of={name} size={96} />{name} is {flat ? 'flat' : <>{dir} <span style={{ color: f.pct < 0 ? c.red : c.gold }}>{f.amount}</span></>} {f.spans[0]}</>}>
       <svg width="1920" height="1080" style={{ position: 'absolute', inset: 0 }} fontFamily={c.font}>
         <defs>
           <linearGradient id={id} x1="0" y1="0" x2="0" y2="1"><stop offset="0" stopColor={c.gold} stopOpacity=".28" /><stop offset="1" stopColor={c.gold} stopOpacity="0" /></linearGradient>
@@ -120,8 +120,8 @@ export const CleanDrawdown: React.FC<{ props: Data }> = ({ props: p }) => {
   const num = c.fit(show(Math.min(...down)), 92, 285), done = c.go(0.6 + draw, 0.5), worst = down.indexOf(Math.min(...down)), wx = X(xs[worst]);
   const wShown = wx < R - 260 && Math.abs(down[worst] - down[last]) > 1.5 ? Math.min(1, Math.max(0, (x - wx) / 60)) : 0;
   return (
-    <Full c={c} size={titleSize(c, plain)} sub={[`${f.company}, ${f.money(pts[last])} now, ${f.money(Math.max(...pts))} at the high`, str(p.priceSource)].filter(Boolean).join('  ·  ')}
-      title={at ? plain : <>{name} is <span style={{ color: c.red }}>{now.toFixed(1)}%</span> below its {span}</>}>
+    <Full c={c} size={titleSize(c, plain, logoRoom(p, name, 96))} sub={[`${f.company}, ${f.money(pts[last])} now, ${f.money(Math.max(...pts))} at the high`, str(p.priceSource)].filter(Boolean).join('  ·  ')}
+      title={at ? <><Logo p={p} of={name} size={96} />{plain}</> : <><Logo p={p} of={name} size={96} />{name} is <span style={{ color: c.red }}>{now.toFixed(1)}%</span> below its {span}</>}>
       <svg width="1920" height="1080" style={{ position: 'absolute', inset: 0 }} fontFamily={c.font}>
         <defs>
           <linearGradient id={id} x1="0" y1="0" x2="0" y2="1"><stop offset="0" stopColor={c.red} stopOpacity=".05" /><stop offset="1" stopColor={c.red} stopOpacity=".38" /></linearGradient>
@@ -160,7 +160,7 @@ export const CleanChartBeside: React.FC<{ props: Data }> = ({ props: p }) => {
     <Beside c={c} side={sideOf(p, 'left')} top={100}>
       <In p={c.go(0.1)} style={{ fontSize: 50, fontWeight: 750, letterSpacing: '-0.03em', wordSpacing: '0.05em', lineHeight: 1.1, ...clamp(2) }}>{title}</In>
       <In p={c.go(0.4)}><div style={{ ...NUM, fontSize: c.fit(widest, 128, 600), marginTop: 28, marginLeft: -4, color: down ? c.red : c.gold }}>{f.money(v)}</div></In>
-      <In p={c.go(0.7)} style={{ fontSize: 40, fontWeight: 650, marginTop: 10 }}>{f.name}: {change.charAt(0).toLowerCase() + change.slice(1)}</In>
+      <In p={c.go(0.7)} style={{ fontSize: 40, fontWeight: 650, marginTop: 18 }}><Logo p={p} of={f.name} size={60} />{f.name}: {change.charAt(0).toLowerCase() + change.slice(1)}</In>
       <svg width="620" height="296" viewBox="0 0 620 296" style={{ display: 'block', marginTop: 24, overflow: 'visible' }} fontFamily={c.font}>
         <defs><linearGradient id={id} x1="0" y1="0" x2="0" y2="1"><stop offset="0" stopColor={down ? c.red : c.gold} stopOpacity=".34" /><stop offset="1" stopColor={down ? c.red : c.gold} stopOpacity="0" /></linearGradient></defs>
         <path d={`${path}L${x} ${box.B}L${box.L} ${box.B}Z`} fill={`url(#${id})`} />
@@ -315,7 +315,7 @@ export const CleanPortfolio: React.FC<{ props: Data }> = ({ props: p }) => {
         return (
           <div key={i} style={{ position: 'absolute', left: 120, top: 330 + i * room, width: 1680, height: room }}>
             <In p={c.go(at)} style={{ position: 'absolute', left: 0, top: 0, width: 570 }}>
-              <div style={{ fontSize: c.fit(r.label, 50, 560, 700, -0.03), fontWeight: 700, letterSpacing: '-0.025em', whiteSpace: 'nowrap' }}>{r.label}</div>
+              <div style={{ fontSize: c.fit(r.label, 50, 560 - logoRoom(p, r.label, 56), 700, -0.03), fontWeight: 700, letterSpacing: '-0.025em', whiteSpace: 'nowrap' }}><Logo p={p} of={r.label} size={56} />{r.label}</div>
               {r.note ? <div style={{ fontSize: 36, color: c.dim, marginTop: 6, ...clamp(1) }}>{r.note}</div> : null}
             </In>
             <div style={{ position: 'absolute', left: 600, top: 2, height: Math.min(110, room - 50), width: w, borderRadius: 10, background: i ? c.past : c.gold }} />
@@ -337,7 +337,8 @@ export const CleanEarnings: React.FC<{ props: Data }> = ({ props: p }) => {
   const when = [str(p.ticker).replace(/^\$/, ''), str(p.quarter)].filter(Boolean).join(' '), title = str(p.headlineNote) || when, n = Math.max(1, rows.length), w = (1680 - 70 * (n - 1)) / n;
   const size = Math.min(210, ...rows.map((r: any) => c.fit(r.actual, 210, w - 45)));
   return (
-    <Full c={c} title={title} size={titleSize(c, title)} sub={title === when ? '' : when}>
+    <Full c={c} title={title === when ? <><Logo p={p} of={p.ticker} size={96} />{title}</> : title} size={titleSize(c, title, title === when ? logoRoom(p, p.ticker, 96) : 0)}
+      sub={title === when ? '' : <><Logo p={p} of={p.ticker} size={48} />{when}</>}>
       {rows.map((r: any, i: number) => {
         const at = 0.5 + i * Math.min(1.4, (c.d - 2.5) / n);
         return (
@@ -389,7 +390,7 @@ export const CleanTable: React.FC<{ props: Data }> = ({ props: p }) => {
         const at = 0.6 + i * Math.min(0.9, (c.d - 2.5) / rows.length);
         return (
           <In key={i} p={c.go(at)} style={{ position: 'absolute', left: 120, top: 405 + i * room, width: 1680, height: room, borderTop: `2px solid ${c.zero}`, color: r.highlight ? c.gold : c.ink }}>
-            <div style={{ position: 'absolute', left: 0, top: 0, width: first - 20, lineHeight: `${room}px`, fontSize: c.fit(str(r.name) || str(r.ticker), 54, first - 30, 720, -0.03), fontWeight: 720, letterSpacing: '-0.025em', whiteSpace: 'nowrap' }}>{str(r.name) || str(r.ticker)}</div>
+            <div style={{ position: 'absolute', left: 0, top: 0, width: first - 20, lineHeight: `${room}px`, fontSize: c.fit(str(r.name) || str(r.ticker), 54, first - 30 - logoRoom(p, str(r.name) || str(r.ticker), 74), 720, -0.03), fontWeight: 720, letterSpacing: '-0.025em', whiteSpace: 'nowrap' }}><Logo p={p} of={str(r.name) || str(r.ticker)} size={74} />{str(r.name) || str(r.ticker)}</div>
             {cols.map((_, k) => <div key={k} style={{ position: 'absolute', left: first + k * w, width: w, top: 0, lineHeight: `${room}px`, textAlign: 'right', fontSize: size, fontWeight: 750, letterSpacing: '-0.03em', fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>{minus(str(r.values?.[k]))}</div>)}
           </In>
         );

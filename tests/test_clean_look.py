@@ -63,7 +63,7 @@ class Look(unittest.TestCase):
         """Without them the browser draws black Times on navy, which is what happened to a slide's title."""
         roots = [(f.name, line.strip()) for f in (Path(mot.__file__).parent / "motion_engine/src").glob("*.tsx") for line in f.read_text().splitlines()
                  if re.search(r"inset: 0,.*background: c\.bg\b", line)]
-        self.assertGreaterEqual(len(roots), 4)
+        self.assertEqual([name for name, _ in roots], ["cleanKit.tsx"], "full-screen designs share the one page, Slide, with its background")
         for name, line in roots:
             self.assertTrue("color: c.ink" in line and "fontFamily: c.font" in line, (name, line[:120]))
 

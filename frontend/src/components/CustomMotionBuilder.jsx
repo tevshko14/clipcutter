@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useMemo, useCallback } from 'react'
 import { Player } from '@remotion/player'
 import { DynamicMotionClip } from '@motion/DynamicMotionClip'
+import { PLAIN_BACKDROP } from '@motion/cleanKit'
 import {
   Check,
   ChevronDown,
@@ -282,7 +283,7 @@ export function CustomMotionBuilder({
     if (!file) return
     const sym = String(logoTicker || tickerInput || propsObj.ticker || '').trim().toUpperCase().replace(/^\$/, '')
     if (!sym) {
-      toast.error('Enter a ticker symbol first (e.g. SPCX, SOFI)')
+      toast.error('Type the ticker or company name first')
       return
     }
     setUploadingLogo(true)
@@ -297,19 +298,45 @@ export function CustomMotionBuilder({
       }
       setCustomLogos(d.logos || [])
       setLogoTicker('')
-      toast.success(`Pinned verified logo for $${d.logo.ticker} (used across Shorts, Motion & Thumbnails!)`)
+      toast.success(`${d.logo.ticker} logo saved. New graphics will show it.`)
     } finally {
       setUploadingLogo(false)
     }
   }
 
-  const handleDeleteCustomLogo = async (sym) => {
-    const d = await api('DELETE', `/api/motion/logos/${sym}`)
-    if (d?.ok) {
-      setCustomLogos(d.logos || [])
-      toast.success(`Removed custom logo for $${sym}`)
-    }
+  const handleDeleteCustomLogo = async (lg) => {
+    const file = await fetch(lg.url).then((r) => (r.ok ? r.blob() : null)).catch(() => null)
+    const d = await api('DELETE', `/api/motion/logos/${lg.ticker}`)
+    if (!d?.ok) return
+    setCustomLogos(d.logos || [])
+    toast.success(`${lg.ticker} logo removed`, {
+      duration: 10000,
+      action: file && {
+        label: 'Undo',
+        onClick: async () => {
+          const fd = new FormData()
+          fd.append('ticker', lg.ticker)
+          fd.append('file', file, `${lg.ticker}.png`)
+          const back = await apiUpload('/api/motion/logos', fd)
+          if (back?.ok) setCustomLogos(back.logos || [])
+          else toast.error(back?.error || "The logo couldn't be put back")
+        },
+      },
+    })
   }
+
+  // The live preview shows the same logos the finished graphic gets.
+  const [previewLogos, setPreviewLogos] = useState(null)
+  useEffect(() => {
+    let stale = false
+    const wait = setTimeout(async () => {
+      try {
+        const d = await api('POST', '/api/motion/logos/for', { props: propsObj })
+        if (!stale) setPreviewLogos(d?.logos || null)
+      } catch {}
+    }, 300)
+    return () => { stale = true; clearTimeout(wait) }
+  }, [propsObj, customLogos])
 
   const effectiveStyle = useMemo(() => {
     if (presetId === 'active') return style
@@ -608,8 +635,9 @@ export function CustomMotionBuilder({
     if (p.imagePath && !p.imageUrl && editingCueTarget?.jobId) {
       p.imageUrl = `/api/roughcut/jobs/${editingCueTarget.jobId}/asset?path=${encodeURIComponent(p.imagePath)}`
     }
+    if (previewLogos) p.logos = previewLogos
     return p
-  }, [propsObj, editingCueTarget?.jobId])
+  }, [propsObj, previewLogos, editingCueTarget?.jobId])
 
   const maxSec = currentTpl?.max_duration_sec || 16
   const durFrames = Math.max(90, Math.round(durationSec * 30))
@@ -846,66 +874,67 @@ export function CustomMotionBuilder({
                 </div>
               </div>
             )}
+          </section>
+        )}
 
-            {/* Verified Brand Logo Overrides (fixes stale/404 Parqet logos like SPCX & SOFI!) */}
-            <div className="pt-1 border-t border-[var(--border)] space-y-2">
-              <button
-                type="button"
-                onClick={() => setShowLogoMgr((v) => !v)}
-                className="flex items-center gap-1 text-[12px] text-[var(--ink-secondary)] hover:text-[var(--ink)] cursor-pointer"
-              >
-                {showLogoMgr ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />}
-                <span>Logos ({customLogos.length}) — override SPCX / SOFI logos everywhere</span>
-              </button>
-              {showLogoMgr && (
-                <div className="space-y-2">
-                  <div className="flex items-center gap-1.5">
-                    <Input
-                      value={logoTicker}
-                      onChange={(e) => setLogoTicker(e.target.value.toUpperCase())}
-                      placeholder={tickerInput || 'Ticker (e.g. SPCX)'}
-                      className="h-7 w-28 font-mono-ui text-[12px] uppercase"
-                    />
-                    <label className="inline-flex h-7 items-center gap-1 rounded-[6px] border border-[var(--border-strong)] bg-[var(--surface)] px-2.5 text-[12px] font-medium text-[var(--ink)] hover:bg-amber-500/20 cursor-pointer">
-                      {uploadingLogo ? <Loader2 className="h-3 w-3 animate-spin" /> : <Plus className="h-3 w-3" />}
-                      <span>Add logo</span>
-                      <input
-                        type="file"
-                        accept="image/*"
-                        className="hidden"
-                        onChange={(e) => {
-                          handleUploadCustomLogo(e.target.files?.[0])
-                          e.target.value = ''
-                        }}
-                      />
-                    </label>
-                  </div>
-                  {customLogos.length > 0 && (
-                    <div className="flex flex-wrap gap-1.5">
-                      {customLogos.map((lg) => (
-                        <div
-                          key={lg.ticker}
-                          className="inline-flex items-center gap-1.5 rounded-[6px] border border-[var(--border)] bg-[var(--surface)] px-2 py-1 text-[12px]"
-                        >
-                          <img src={lg.url} alt={lg.ticker} className="h-4 w-4 rounded-sm object-contain bg-white/10" />
-                          <span className="font-mono-ui font-semibold text-[var(--ink)]">${lg.ticker}</span>
-                          <button
-                            type="button"
-                            onClick={() => handleDeleteCustomLogo(lg.ticker)}
-                            className="text-[var(--ink-muted)] hover:text-[var(--brand)] cursor-pointer"
-                            title="Remove override"
-                          >
-                            ×
-                          </button>
-                        </div>
-                      ))}
+        {/* The confirmed logos, drawn beside company names */}
+        <section className="space-y-2">
+          <button
+            type="button"
+            onClick={() => setShowLogoMgr((v) => !v)}
+            className="flex items-center gap-1 text-[12px] text-[var(--ink-secondary)] hover:text-[var(--ink)] cursor-pointer"
+          >
+            {showLogoMgr ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />}
+            <span>Company logos ({customLogos.length})</span>
+          </button>
+          {showLogoMgr && (
+            <div className="space-y-2">
+              <div className="flex items-center gap-1.5">
+                <Input
+                  value={logoTicker}
+                  onChange={(e) => setLogoTicker(e.target.value.toUpperCase())}
+                  placeholder={tickerInput || 'Ticker or company'}
+                  className="h-7 w-40 text-[12px]"
+                />
+                <label className="inline-flex h-7 items-center gap-1 rounded-[6px] border border-[var(--border-strong)] bg-[var(--surface)] px-2.5 text-[12px] font-medium text-[var(--ink)] hover:bg-amber-500/20 cursor-pointer">
+                  {uploadingLogo ? <Loader2 className="h-3 w-3 animate-spin" /> : <Plus className="h-3 w-3" />}
+                  <span>Add logo</span>
+                  <input
+                    type="file"
+                    accept="image/*"
+                    className="hidden"
+                    onChange={(e) => {
+                      handleUploadCustomLogo(e.target.files?.[0])
+                      e.target.value = ''
+                    }}
+                  />
+                </label>
+              </div>
+              {customLogos.length > 0 && (
+                <div className="flex flex-wrap gap-1.5">
+                  {customLogos.map((lg) => (
+                    <div
+                      key={lg.ticker}
+                      className="inline-flex items-center gap-1.5 rounded-[6px] border border-[var(--border)] bg-[var(--surface)] px-2 py-1 text-[12px]"
+                    >
+                      <img src={lg.url} alt={lg.ticker} className="h-6 w-6 rounded-[5px] object-contain" />
+                      <span className="font-mono-ui font-semibold text-[var(--ink)]">{lg.ticker}</span>
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteCustomLogo(lg)}
+                        className="text-[var(--ink-muted)] hover:text-[var(--brand)] cursor-pointer"
+                        title={`Remove the ${lg.ticker} logo`}
+                        aria-label={`Remove the ${lg.ticker} logo`}
+                      >
+                        ×
+                      </button>
                     </div>
-                  )}
+                  ))}
                 </div>
               )}
             </div>
-          </section>
-        )}
+          )}
+        </section>
 
         {/* 4. Structured Editable Fields */}
         <section className="space-y-2.5 border-t border-[var(--border)] pt-3">
@@ -1162,6 +1191,7 @@ export function CustomMotionBuilder({
                   props: previewProps,
                   style: effectiveStyle,
                   look,
+                  backdrop: look === 'clean' ? PLAIN_BACKDROP : null,
                 }}
                 durationInFrames={durFrames}
                 compositionWidth={1920}

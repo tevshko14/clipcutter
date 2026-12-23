@@ -1,6 +1,6 @@
 import React from 'react';
 import { calmCase } from './chartScale';
-import { clamp, Data, Full, In, NUM, str, titleSize, useClean } from './cleanKit';
+import { clamp, Data, Full, In, NUM, Slide, str, titleSize, useClean } from './cleanKit';
 import { COUNTRIES, STATES } from './mapOutlines';
 
 type Point = [number, number];
@@ -42,6 +42,8 @@ function lens([lon0, lat0]: Point) {
   };
 }
 
+// The land fades out behind the title and the list of places.
+const FADE = 'linear-gradient(180deg, transparent 17%, #000 34%), linear-gradient(270deg, transparent 38%, rgba(0,0,0,0.2) 43%, #000 56%)';
 export const CleanMap: React.FC<{ props: Data }> = ({ props: p }) => {
   const c = useClean();
   const all = world(), title = str(p.title) || calmCase(p.kicker, p);
@@ -86,8 +88,8 @@ export const CleanMap: React.FC<{ props: Data }> = ({ props: p }) => {
   });
   const room = Math.min(235, 680 / stops.length);
   return (
-    <div style={{ position: 'absolute', inset: 0, background: c.bg, color: c.ink, fontFamily: c.font }}>
-      <svg width="1920" height="1080" style={{ position: 'absolute', inset: 0, opacity: c.go(0, 0.5) }} fontFamily={c.font}>
+    <Slide c={c}>
+      <svg width="1920" height="1080" style={{ position: 'absolute', inset: 0, opacity: c.go(0, 0.5), maskImage: FADE, WebkitMaskImage: FADE, maskComposite: 'intersect', WebkitMaskComposite: 'source-in' }} fontFamily={c.font}>
         <g strokeLinejoin="round">
           {seen.filter((f) => !f.on).map(({ s, rings }) => <path key={`${s.state}${s.name}`} d={path(rings)} fill={land} stroke={line} strokeWidth="2" />)}
           {seen.filter((f) => f.on).map(({ s, rings }) => <path key={`${s.state}${s.name}`} d={path(rings)} fill={c.mix(c.mix(c.gold, 46, c.bg), 100 * glow, land)} stroke={c.mix(c.gold, 100 * glow, line)} strokeWidth={2 + 3 * glow} />)}
@@ -108,7 +110,6 @@ export const CleanMap: React.FC<{ props: Data }> = ({ props: p }) => {
           );
         })}
       </svg>
-      <div style={{ position: 'absolute', inset: 0, background: `linear-gradient(180deg, ${c.bg} 17%, transparent 34%), linear-gradient(270deg, ${c.bg} 38%, ${c.mix(c.bg, 80)} 43%, transparent 56%)` }} />
       <In p={c.go(0)} style={{ position: 'absolute', left: 120, top: 96, width: 1680 }}>
         <div style={{ fontSize: titleSize(c, title), fontWeight: 750, letterSpacing: '-0.035em', wordSpacing: '0.05em', lineHeight: 1.04 }}>{title}</div>
         {str(p.subtitle) ? <div style={{ fontSize: 38, color: c.dim, marginTop: 18, letterSpacing: '-0.01em', ...clamp(1) }}>{str(p.subtitle)}</div> : null}
@@ -128,6 +129,6 @@ export const CleanMap: React.FC<{ props: Data }> = ({ props: p }) => {
           </In>
         );
       })}
-    </div>
+    </Slide>
   );
 };

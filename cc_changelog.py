@@ -10,6 +10,16 @@ Write each line for Tevis: what he will notice, in plain words, no file or code 
 KINDS = ("new", "better", "fixed")
 
 RELEASES = [
+    {"version": "6.16.0", "date": "2026-12-23", "title": "Graphics that say something", "changes": [
+        ("new", "ClipCutter now spots graphics in a Short that don't say much, like \"Catalyst A\", \"High\" and \"Low\", or only a year. In a new Short it writes them again from what you say at that moment, or now and then leaves you on camera. This takes one more small AI call per Short, only when it finds one."),
+        ("new", "For Shorts you already have, press Fix. It lists the graphics that don't say much. Press Rewrite them to see old and new next to each other, then use all of them, pick one by one, or keep the old one. A graphic you keep isn't brought up again."),
+        ("new", "Company logos on your graphics, in Shorts and long videos: a small logo in the company's own colors next to its name or ticker, in titles, comparisons, lists, tables and stock charts. Only the 139 logos you confirmed are used, including the Magnificent 7 and most other top stocks. A company without one just shows its name."),
+        ("new", "You can add, swap or remove a logo yourself in Graphics, Make your own, Company logos, by ticker or by name. Graphics you already made stay as they are until you render them again."),
+        ("new", "Full-screen slides in long videos have a moving background: faint chart paper with dark edges and a soft light passing over it. It keeps moving when you stretch a slide in Resolve. Slides you already made stay as they are until you render them again."),
+        ("new", "Your picture, X handle and a Subscribe button now sit in the corner of up to three full-screen slides per video. ClipCutter picks calm ones first, like chapter titles, quotes and news, a few minutes apart and away from your title and subscribe page, and only where the corner is empty."),
+        ("better", "When you take a graphic off in Fix, you fill the screen there instead of standing small in front of an empty background."),
+        ("fixed", "Let the AI edit it again now really keeps the graphics you changed or took off, as the screen says. It used to replace them. They also stay when you switch a Short between tightened and original."),
+    ]},
     {"version": "6.15.1", "date": "2026-12-23", "title": "Captions stay on your voice", "changes": [
         ("fixed", "In a Short with many cuts, captions and graphics slowly ran ahead of your voice, up to half a second near the end. Now they stay in step the whole way. Shorts you already have get this when you make them again."),
     ]},

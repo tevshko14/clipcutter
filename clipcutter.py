@@ -191,6 +191,7 @@ import cc_short_cleanup as short_cleanup
 import cc_shorts_director as shorts_dir
 import cc_x_threads as xthreads_eng
 import cc_changelog
+import cc_logos
 import cc_prompter as prompter_eng
 import cc_whatsapp as wa_eng
 import cc_autolive as autolive_eng
@@ -1418,10 +1419,18 @@ def api_motion_logos_upload():
             import base64
             raw = base64.b64decode(b64)
     try:
-        item = mot.save_custom_logo(ticker, raw)
+        item = mot.save_custom_logo(cc_logos.symbol(ticker), raw)
         return jsonify({"ok": True, "logo": item, "logos": mot.list_custom_logos()})
     except Exception as e:
         return jsonify({"error": str(e)}), 400
+
+
+@app.route("/api/motion/logos/for", methods=["POST"])
+def api_motion_logos_for():
+    """The logos a graphic would show, for the live preview."""
+    data = request.get_json(silent=True) or {}
+    props = data.get("props")
+    return jsonify({"ok": True, "logos": cc_logos.for_props(props) if isinstance(props, dict) else None})
 
 
 @app.route("/api/motion/logos/<ticker>", methods=["DELETE"])
@@ -1914,7 +1923,7 @@ def _run_custom_motion_render_sync(data: dict) -> dict:
         "template": tpl,
         "template_label": mot.TEMPLATE_LABELS.get(tpl, tpl),
         "transparent": bool(cue.get("transparent")),
-        "look": cue.get("look") or "",
+        **{k: cue[k] for k in mot.LOOK_KEYS if cue.get(k)},
         "label": label,
         "duration_sec": round(dur, 2),
         "style_preset": preset_id,
@@ -1997,8 +2006,7 @@ def api_motion_custom_send_to_roughcut():
         "props": dict(item.get("props") or {}),
         "status": "rendered",
     }
-    if item.get("look"):
-        new_cue["look"] = item["look"]
+    new_cue.update({k: item[k] for k in mot.LOOK_KEYS if item.get(k)})
     # Store the clip under the name the renderer expects, so a later batch render recognises it
     # as finished instead of rendering it again.
     style = resolve_motion_style(load_config(), motion_data.get("style_preset") or "")
@@ -2096,7 +2104,7 @@ def _update_roughcut_cue_sync(data: dict) -> dict:
 
     target.pop("own_words", None)
     target.pop("fact", None)  # he asked to see this one, so render it even if a claim is still unconfirmed
-    mot.apply_look([target])
+    mot.apply_look([target], {cue_id})
     speech_sync.sync([target], analysis.get("units") or [])
     mot.render_motion_cues_batch([target], job_motion_dir, only_cue_ids={cue_id}, motion_style=style)
     # The render takes seconds: replace only this cue in the *current* plan so edits made
@@ -5673,6 +5681,17 @@ def api_motion_save_quote(job_id):
     return jsonify({"ok": True, "cue": target_cue, "motion": motion, "replaced_count": replaced_cnt})
 
 
+def _title_times(job: dict, units: list) -> list[tuple[float, float]]:
+    """When the title and the subscribe page play in this video, in seconds of the recording."""
+    visuals = json.loads(job.get("visuals_json") or "{}")
+    try:
+        subscribe.apply(visuals, units, load_config())
+    except Exception as e:  # only used to keep other things away from it
+        log.warning("Subscribe page time not found: %s", e)
+    return [(float(p.get("start_sec") or 0), float(p.get("end_sec") or p.get("start_sec") or 0)) for p in visuals.get("placements") or []
+            if p.get("kind") in ("title_card", "title_slide", subscribe.KIND) and p.get("enabled", True)]
+
+
 def _motion_render_worker(job_id: str, only_cue_ids=None):
     state = _motion_render_state.setdefault(job_id, {})
     cancel_ev = _motion_render_cancels.get(job_id)
@@ -5730,6 +5749,7 @@ def _motion_render_worker(job_id: str, only_cue_ids=None):
             active_proc_cb=_set_active_proc,
             only_cue_ids=only_cue_ids,
             motion_style=effective_style,
+            title_times=_title_times(job, units),
         )
         _save_progress(rendered)
         held_note = factlock.notes(rendered)
@@ -10880,6 +10900,34 @@ def api_shorts_next_lines(short_id):
         return jsonify({"error": "This Short no longer exists."}), 404
     import cc_short_fix as short_fix
     return jsonify({"lines": short_fix.next_lines(job)})
+
+
+@app.route("/api/shorts/jobs/<short_id>/graphics/weak", methods=["GET", "POST"])
+def api_shorts_weak_graphics(short_id):
+    """Graphics that say very little. POST writes them again (one AI call) and returns both versions; it changes no graphic."""
+    import cc_short_cards as short_cards
+    try:
+        if request.method == "GET":
+            return jsonify({"weak": short_cards.weak_in(short_id)})
+        return jsonify(short_cards.suggest_all(short_id))
+    except FileNotFoundError as e:
+        return jsonify({"error": str(e)}), 404
+    except Exception as e:
+        return jsonify({"error": str(e)}), 502
+
+
+@app.route("/api/shorts/jobs/<short_id>/graphics/keep", methods=["POST"])
+def api_shorts_keep_graphics(short_id):
+    """Tevis keeps these graphics as they are, so they aren't brought up again."""
+    signs = (request.get_json(silent=True) or {}).get("signs")
+    if not isinstance(signs, list):
+        return jsonify({"error": "Say which graphics to keep."}), 400
+    import cc_short_cards as short_cards
+    try:
+        short_cards.keep(short_id, signs)
+    except FileNotFoundError as e:
+        return jsonify({"error": str(e)}), 404
+    return jsonify({"ok": True})
 
 
 @app.route("/api/shorts/jobs/<short_id>/graphics/<beat_id>/suggest", methods=["POST"])

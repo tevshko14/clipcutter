@@ -994,6 +994,11 @@ def _enrich_short_cue_props(template: str, props: Dict[str, Any]) -> Dict[str, A
                 mime = mime or "image/png"
                 b64 = base64.b64encode(img_p.read_bytes()).decode("ascii")
                 p["imageUrl"] = f"data:{mime};base64,{b64}"
+    import cc_logos
+
+    logos = cc_logos.for_props(p)
+    if logos:
+        p["logos"] = logos
     return p
 
 
