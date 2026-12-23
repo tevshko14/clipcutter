@@ -31,8 +31,15 @@ _scan_lock = threading.Lock()
 # The first words of a sentence, cut because they look like a false start. He put most of these back.
 START_GAP_SEC = 0.4       # he runs straight on; after a real false start he stops first
 START_REPEAT = 0.34       # share of its words said again in the lines that follow; higher means it's a retake
+NO_PAUSE_SEC = 0.1        # not even a breath: the same sentence
 START_CATS = {"sliver", "stumble", "retake", "para_retake", "abandoned_pass"}
 
+OPENERS = re.compile(r"(however|first|second|third|meanwhile|[a-z]{4,}ly)$")
+LONE_FILLERS = {"so", "well", "now", "like", "okay", "ok", "um", "uh"}
+SMALL_WORDS = set("a an and as at be but by for from had has have he i if in into is it it's its me my of on or our so that the their there these "
+                  "they this to was we were what when which who will with you your".split())
+
+COMPARED_AS = 2  # raise it when compare() reads an edit better, and finished videos are compared again
 GRAPHIC_MIN_USES, GRAPHIC_MIN_VIDEOS, GRAPHIC_KEPT_SHARE = 6, 4, 0.4
 AD_MIN_VIDEOS, AD_MIN_SEC, AD_MAX_SEC, AD_LOOKBACK_DAYS = 3, 12, 120, 120
 KINDS = ("start", "take", "back", "repeat", "cut")
@@ -70,16 +77,33 @@ def _share(a: str, b: str) -> float:
     return len(x & y) / min(len(x), len(y)) if x and y else 0.0
 
 
+def _said_again(words: list[str], units: list[dict], i: int, near: int) -> float:
+    """How much of `words` comes back at the start of one of the lines after line i. High means he started over."""
+    return max((sum(w in line for w in words) / len(words) for v in units[i + 1:i + 7] if (line := _words(v.get("text"))[:near])), default=0.0)
+
+
 def _starts_sentence(units: list[dict], i: int) -> bool:
     """True when line i is the first part of a sentence that the next, kept line finishes."""
     u, nxt = units[i], units[i + 1] if i + 1 < len(units) else None
     if not nxt or not nxt.get("keep") or u.get("cut_category") not in START_CATS:
         return False
-    words, text = _words(u.get("text")), str(u.get("text") or "").rstrip()
-    if len(words) < 2 or re.search(r"[-–—]$", text) or float(nxt["start"]) - float(u["end"]) >= START_GAP_SEC:
+    words, text = _words(u.get("text")), str(u.get("text") or "").strip()
+    if not words or re.search(r"[-–—]$", text) or (len(words) == 1 and words[0] in LONE_FILLERS):
         return False
-    later = [_words(v.get("text"))[:len(words) + 3] for v in units[i + 1:i + 7]]
-    return max(sum(w in line for w in words) / len(words) for line in later) < START_REPEAT
+    pause, near = float(nxt["start"]) - float(u["end"]), len(words) + 3
+    again = _said_again(words, units, i, near)
+    if len(words) > 1 and (pause < START_GAP_SEC and again < START_REPEAT or pause < NO_PAUSE_SEC and again <= 0.5):
+        return True
+    if len(words) == 1 and OPENERS.match(words[0]) and pause < 0.5 and again < START_REPEAT:
+        return True
+    # The line before is in the video, and this one leaves its sentence open.
+    if not (i and units[i - 1].get("keep")) or (re.search(r"[.?!]$", text) and not text.endswith("...")):
+        return False
+    telling = [w for w in words if w not in SMALL_WORDS]  # "in" turning up again doesn't make "In Missouri" a retake
+    if (_said_again(telling, units, i, near) if telling else again) >= START_REPEAT:
+        return False
+    goes_on = str(nxt.get("text") or "").lstrip(" -—…")[:1].islower()
+    return pause < 0.62 if goes_on else len(words) > 1 and pause < 0.47
 
 
 def keep_sentence_starts(units: list[dict]) -> int:
@@ -184,14 +208,16 @@ def scan(roots: Optional[Iterable[Path]] = None) -> int:
             jobs = rows_to_list(conn.execute(
                 "SELECT id, video_filename, stage, created_at, updated_at FROM roughcut_jobs WHERE status = 'ready'").fetchall())
             seen = {r["path"]: r["mtime"] for r in rows_to_list(conn.execute("SELECT path, mtime FROM edit_lessons_seen").fetchall())}
-            done = {r["job_id"]: r for r in rows_to_list(conn.execute("SELECT job_id, path, mtime FROM edit_lessons").fetchall())}
+            done = {r["job_id"]: r for r in rows_to_list(conn.execute(
+                "SELECT job_id, path, mtime, json_extract(result_json, '$.as') AS read_as FROM edit_lessons").fetchall())}
         published = [j for j in jobs if (j["stage"] or "") == "published"]
+        again = {r["path"] for r in done.values() if (r["read_as"] or 1) < COMPARED_AS}
         oldest = time.time() - AD_LOOKBACK_DAYS * 86400
         count = 0
         for db in rr.project_files(roots):
             mtime = db.stat().st_mtime
             waiting = [j for j in published if j["id"] not in done]
-            if mtime < oldest or (seen.get(str(db)) == mtime and not waiting):
+            if mtime < oldest or (seen.get(str(db)) == mtime and not waiting and str(db) not in again):
                 continue
             try:
                 tls = rr.timelines(db)
@@ -207,7 +233,8 @@ def scan(roots: Optional[Iterable[Path]] = None) -> int:
             if not job or job not in published:
                 continue
             was = done.get(job["id"])
-            if was and (was["path"] != str(db) and (was["mtime"] or 0) >= mtime or (was["path"], was["mtime"]) == (str(db), mtime)):
+            if was and (was["path"] != str(db) and (was["mtime"] or 0) >= mtime
+                        or (was["path"], was["mtime"]) == (str(db), mtime) and str(db) not in again):
                 continue
             with with_db() as conn:
                 row = row_to_dict(conn.execute("SELECT analysis_json, timeline_json, motion_json FROM roughcut_jobs WHERE id = ?", (job["id"],)).fetchone())
@@ -215,12 +242,13 @@ def scan(roots: Optional[Iterable[Path]] = None) -> int:
             if not plan.get("units") or not timeline.get("fps"):
                 continue
             result = compare(plan["units"], float(timeline["fps"]), json.loads(row["motion_json"] or "{}").get("cues") or [], tl)
+            result["as"] = COMPARED_AS
             result["ai"] = str(plan.get("cut_engine") or "").startswith(("gemini", "openai", "anthropic", "agy", "mlx"))
             with with_db() as conn:
                 conn.execute("INSERT OR REPLACE INTO edit_lessons VALUES (?,?,?,?,?,?,?,?)",
                              (job["id"], db.parent.name, str(db), mtime, job["video_filename"], job["created_at"], time.time(), json.dumps(result)))
                 conn.commit()
-            done[job["id"]] = {"job_id": job["id"], "path": str(db), "mtime": mtime}
+            done[job["id"]] = {"job_id": job["id"], "path": str(db), "mtime": mtime, "read_as": COMPARED_AS}
             count += 1
         if count:
             log.info("Edit lessons: compared %d finished video(s)", count)

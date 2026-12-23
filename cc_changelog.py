@@ -10,6 +10,10 @@ Write each line for Tevis: what he will notice, in plain words, no file or code 
 KINDS = ("new", "better", "fixed")
 
 RELEASES = [
+    {"version": "6.16.1", "date": "2026-12-23", "title": "Fewer cut-off sentence starts", "changes": [
+        ("better", "New rough cuts keep more of the first words of your sentences, like \"In Missouri,\" or \"But what I do like here is\". Tested on your 24 finished videos, it finds about 60 of the 87 you had to put back yourself; before it was 43. Now and then a stray word stays in that you'd cut."),
+        ("fixed", "After you publish, ClipCutter again sees which graphics you kept. With the new look it thought you had deleted all of them. Your Nebius video is checked again by itself."),
+    ]},
     {"version": "6.16.0", "date": "2026-12-23", "title": "Graphics that say something", "changes": [
         ("new", "ClipCutter now spots graphics in a Short that don't say much, like \"Catalyst A\", \"High\" and \"Low\", or only a year. In a new Short it writes them again from what you say at that moment, or now and then leaves you on camera. This takes one more small AI call per Short, only when it finds one."),
         ("new", "For Shorts you already have, press Fix. It lists the graphics that don't say much. Press Rewrite them to see old and new next to each other, then use all of them, pick one by one, or keep the old one. A graphic you keep isn't brought up again."),

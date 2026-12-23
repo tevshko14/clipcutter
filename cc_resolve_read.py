@@ -13,7 +13,8 @@ from typing import Any, Iterable, Optional
 from urllib.parse import quote, unquote
 
 DB_LIST = Path.home() / "Library/Preferences/Blackmagic Design/DaVinci Resolve/dblist.conf"
-GRAPHIC_FILE = re.compile(r"^((?:m|p\d|opt)_[0-9a-f]{8})_([a-z_]+)_[0-9a-f]{12}\.(?:mp4|mov|webm)$", re.I)
+# As cc_motion._cue_file_prefix names them; "-clean" is the new look.
+GRAPHIC_FILE = re.compile(r"^((?:m|p\d|opt)_[0-9a-f]{8})_([a-z_]+)(?:-clean)?_[0-9a-f]{12}\.(?:mp4|mov|webm)$", re.I)
 SAFETY_NET = re.compile(r"\[(?:Auto-Cut|Deferred Take)", re.I)  # names our own export gives the spare clips on track 2
 
 _ITEMS = """SELECT i.Name, i.Start, i.Duration, i."In", i.MediaFilePath, t.Type, a.DbOwner, a.DbIndex

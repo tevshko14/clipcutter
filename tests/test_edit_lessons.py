@@ -13,6 +13,7 @@ import cc_config
 import cc_db
 import cc_director_v2 as v2
 import cc_edit_lessons as el
+import cc_motion as mot
 import cc_motion_registry as reg
 import cc_resolve_read as rr
 import cc_roughcut as rc
@@ -107,6 +108,24 @@ class SentenceStarts(Base):
         self.assertEqual(self.cut(line(1, 0, "Crypto volumes really", False, "retake", 1.0), line(2, 1.1, "sorry."),
                                   line(3, 4, "Crypto volumes really fell."))[0], 0)
 
+    def test_more_first_words_he_puts_back(self):
+        before = line(0, -2.4, "That is the deal.")
+        for start, pause, nxt in (("Nebius", .36, "is supposed to provide 12 billion of capacity."), ("In Missouri,", .46, "Octus reported in December that a judge ruled."),
+                                  ("But what I do like here is", .06, "I do like the repeat business."), ("If Ethereum", .42, "can stay above the level and hold it,"),
+                                  ("Secondly...", .48, "As prediction markets become larger, revenue grows.")):
+            got = self.cut(dict(before), line(1, 0, start, False, "sliver", 1.0), line(2, 1 + pause, nxt), line(3, 6, "Now something in the other direction."))
+            self.assertEqual(got[1], [True] * 4, start)
+
+    def test_loose_words_still_go(self):
+        before = line(0, -2.4, "That is the deal.")
+        for start, pause, nxt in (("So", .1, "my exposure is a lot right now."), ("Index,", .58, "27 billion."), ("The development", .3, "the development is big."),
+                                  ("Much more.", .45, "The stock would fall harder."), ("And for", .8, "everyone at home this matters.")):
+            got = self.cut(dict(before), line(1, 0, start, False, "sliver", 1.0), line(2, 1 + pause, nxt))
+            self.assertEqual(got[1], [True, False, True], start)
+        # Nothing in the video leads into it: it belongs to a take that is cut too.
+        got = self.cut(line(0, -2.4, "That is the", False, "retake"), line(1, 0, "If Ethereum", False, "sliver", 1.0), line(2, 1.42, "can stay above it,"))
+        self.assertEqual(got[1], [False, False, True])
+
     def test_switch(self):
         self.web.post("/api/lessons", json={"keep_sentence_starts": False}, base_url=BASE, headers=HERE)
         self.assertEqual(self.cut(line(1, 0, "Crypto volumes", False, "sliver", 1.0), line(2, 1.1, "fell 48%."))[0], 0)
@@ -139,6 +158,14 @@ class Comparing(Base):
         r = self.result([line(1, 0, "Hi there.")], [(0, 2)], cues, [left])
         self.assertEqual([(g["label"], g["kept"]) for g in r["graphics"]], [("A", True), ("B", False)])
 
+    def test_graphics_are_known_by_the_names_they_are_saved_under(self):
+        for look in (None, "clean"):
+            for t in ("stat_hero", "pip_stat_frame"):
+                cue = {"id": "m_0000000a", "template": t, "status": "rendered", "label": "A", **({"look": look} if look else {})}
+                name = mot.expected_cue_output_path(cue, Path("/x"))[0].name
+                r = self.result([line(1, 0, "Hi there.")], [(0, 2)], [cue], [clip(0, 90, file=name, audio=False)])
+                self.assertTrue(r["graphics"][0]["kept"], name)
+
 
 class Scanning(Base):
     def job(self, jid="j1", stem="900 - test", stage="published", units=None, cues=()):
@@ -165,6 +192,19 @@ class Scanning(Base):
         self.assertEqual((el.scan(), el.scan()), (1, 0))
         v = el.report()["videos"][0]
         self.assertEqual((v["project"], v["lines"]["back"], v["lines"]["gone"]), ("901 - test", 1, 0))
+
+    def test_a_comparison_from_before_a_correction_is_made_again(self):
+        self.job()
+        self.edit()
+        self.assertEqual(el.scan(), 1)
+        with cc_db.with_db() as c:
+            old = json.loads(c.execute("SELECT result_json FROM edit_lessons").fetchone()[0])
+            self.assertEqual(old.pop("as"), el.COMPARED_AS)
+            c.execute("UPDATE edit_lessons SET result_json = ?", (json.dumps({**old, "lines": {"kept": 999}}),))
+            c.commit()
+        self.assertEqual((el.scan(), el.scan()), (1, 0))
+        with cc_db.with_db() as c:
+            self.assertNotEqual(json.loads(c.execute("SELECT result_json FROM edit_lessons").fetchone()[0])["lines"]["kept"], 999)
 
     def test_resolve_files_are_not_touched(self):
         self.job()
