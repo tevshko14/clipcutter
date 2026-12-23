@@ -369,6 +369,37 @@ def _token_spans_from_emits(
     return spans
 
 
+def hear(wave: np.ndarray, offset_sec: float = 0.0, model_id: str = DEFAULT_ALIGN_MODEL_ID) -> List[Dict[str, Any]]:
+    """What the sound says letter by letter, repeats and all: [{"word", "start", "end", "sure"}]. Whisper leaves stutters out."""
+    import torch  # type: ignore
+
+    model, processor, device, vocab, blank_id, delim_id = _get_aligner(model_id)
+    letters = {v: k for k, v in vocab.items()}
+    out: List[Dict[str, Any]] = []
+    size = int(MAX_CHUNK_SEC * SAMPLE_RATE)
+    for at in range(0, len(wave), size):
+        part = np.asarray(wave[at: at + size], dtype=np.float32)
+        if len(part) < SAMPLE_RATE // 10:
+            break
+        inputs = processor(part, sampling_rate=SAMPLE_RATE, return_tensors="pt", padding=False)
+        with _INFER_LOCK, torch.no_grad():
+            scores = torch.softmax(model(inputs.input_values.to(device)).logits[0], dim=-1).cpu().numpy()
+        best, frame = scores.argmax(1), len(part) / SAMPLE_RATE / len(scores)
+        word: List[Tuple[str, int, float]] = []
+        before = -1
+        for i, token in enumerate([*best, delim_id]):
+            if token == delim_id:
+                if word:
+                    base = offset_sec + at / SAMPLE_RATE
+                    out.append({"word": "".join(c for c, _, _ in word).lower(), "start": round(base + word[0][1] * frame, 3),
+                                "end": round(base + (word[-1][1] + 1) * frame, 3), "sure": round(float(np.mean([p for _, _, p in word])), 3)})
+                word = []
+            elif token != blank_id and token != before:
+                word.append((letters.get(int(token), ""), i, float(scores[i, token])))
+            before = token
+    return out
+
+
 def align_words_on_audio(
     seg_audio: np.ndarray,
     words: List[Dict[str, Any]],

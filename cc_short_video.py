@@ -337,9 +337,9 @@ def _extract_stitched_source(
         t0 = max(0.0, float(s.get("start", 0.0)))
         t1 = min(src_dur, float(s.get("end", src_dur))) if src_dur > 0 else float(s.get("end", 0.0))
         if t1 > t0 + 0.15:
-            segs.append((t0, t1))
+            segs.append((t0, t1, max(0.015, min(0.12, float(s.get("fade") or 0)))))
     if not segs:
-        segs = [(0.0, min(src_dur, 60.0) if src_dur > 0 else 30.0)]
+        segs = [(0.0, min(src_dur, 60.0) if src_dur > 0 else 30.0, 0.015)]
 
     out_mp4.parent.mkdir(parents=True, exist_ok=True)
     # Smart stage cache: reuse already-stitched CFR source when source file, segments, color_look & clean_voice match!
@@ -352,7 +352,7 @@ def _extract_stitched_source(
                 "src": str(src_p.resolve()),
                 "sz": st_stat.st_size,
                 "mt": int(st_stat.st_mtime),
-                "segs": [[round(a, 3), round(b, 3)] for a, b in segs],
+                "segs": [[round(a, 3), round(b, 3), *([round(f, 3)] if f > 0.015 else [])] for a, b, f in segs],
                 "fps": fps,
                 "clean": bool(clean_voice),
                 "look": look_id,
@@ -372,9 +372,9 @@ def _extract_stitched_source(
     v_enc = _h264_encode_args(bitrate="14M", crf="16")
     has_audio = bool(info.get("has_audio", True))
 
-    def _stitch_batch(batch_segs: List[Tuple[float, float]], dest_mp4: Path) -> None:
+    def _stitch_batch(batch_segs: List[Tuple[float, float, float]], dest_mp4: Path) -> None:
         if len(batch_segs) == 1:
-            t0, t1 = batch_segs[0]
+            t0, t1, _ = batch_segs[0]
             dur = max(0.05, t1 - t0)
             cmd = [
                 "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
@@ -395,10 +395,11 @@ def _extract_stitched_source(
             f_parts: List[str] = []
             concat_in: List[str] = []
             color_suffix = f",{vf_color}" if vf_color else ""
-            for idx, (t0, t1) in enumerate(batch_segs):
+            for idx, (t0, t1, fade_out) in enumerate(batch_segs):
                 seg_d = max(0.05, t1 - t0)
                 fade_d = min(0.015, seg_d * 0.25)
-                fade_out_st = max(0.0, seg_d - fade_d)
+                fade_out_d = min(fade_out, seg_d * 0.25)
+                fade_out_st = max(0.0, seg_d - fade_out_d)
                 inputs += ["-ss", f"{t0:.3f}", "-t", f"{seg_d:.3f}", "-i", str(src_p)]
                 f_parts.append(f"[{idx}:v]fps={fps},setpts=PTS-STARTPTS{color_suffix}[v{idx}]")
                 if has_audio:
@@ -406,7 +407,7 @@ def _extract_stitched_source(
                     f_parts.append(
                         f"[{idx}:a]aresample=48000:async=1:first_pts=0,aformat=channel_layouts=stereo,"
                         f"asetpts=PTS-STARTPTS,"
-                        f"afade=t=in:st=0:d={fade_d:.3f},afade=t=out:st={fade_out_st:.3f}:d={fade_d:.3f}[a{idx}]"
+                        f"afade=t=in:st=0:d={fade_d:.3f},afade=t=out:st={fade_out_st:.3f}:d={fade_out_d:.3f}[a{idx}]"
                     )
                     concat_in.append(f"[v{idx}][a{idx}]")
                 else:
@@ -689,7 +690,7 @@ def matte_presenter_video(
     fps = float(info["fps"] or SHORT_FPS)
     face_probe = face_tracker.probe_video_speaker_face(src_p, num_samples=6, speaker_focus=speaker_focus)
     cx, cy, cw, ch = _compute_presenter_bust_crop(
-        src_w, src_h, face_probe, aspect_w_over_h=0.92, speaker_focus=speaker_focus
+        src_w, src_h, face_probe, aspect_w_over_h=min(0.92, SHORT_W / max(1, target_h)), speaker_focus=speaker_focus
     )
 
     out_h = max(360, int(target_h) - (int(target_h) % 2))
@@ -2232,21 +2233,43 @@ def host_camera(stitched_src: Path, work_dir: Path, short_spec: Dict[str, Any], 
     return (him, "auto") if him else (stitched_src, focus)
 
 
-CAPTION_HALF = 96      # half the height of two caption lines
+CAPTION_HALF = 58      # half the height of a caption, which is always one line
 CAPTION_GAP = 18
+CAPTION_SET = 114      # caption_y is set for this much between its middle and the card; a caption one line high sits closer
+HEAD_GAP = 44          # between the captions and his hair
+BUST = (0.44, 0.66)    # how tall his cutout may be, as a share of the screen
 CARD_ROOM = 760        # the least height a graphic needs above the captions
 
 
+def caption_half(spec: Dict[str, Any]) -> int:
+    return max(CAPTION_HALF, int(round(int(spec.get("caption_font_size") or 60) * 0.62 + 21)))
+
+
+def bust_height(spec: Dict[str, Any], caption_y: int, head_in_cutout: Optional[Tuple[float, float]]) -> int:
+    """How tall to draw his cutout: his hair comes just under the captions, so no empty band is left between them."""
+    low, high = BUST
+    share = low
+    if spec.get("presenter_scale"):
+        share = max(0.32, min(0.7, float(spec["presenter_scale"])))
+    elif head_in_cutout:
+        half = caption_half(spec)
+        under = caption_places("presenter_cutout", caption_y, None, None, 0, half=half)["graphic"] + half + HEAD_GAP
+        share = max(low, min(high, (SHORT_H - under) / (SHORT_H * max(0.2, 1 - head_in_cutout[0]))))
+    return int(round(SHORT_H * share)) // 2 * 2
+
+
 def caption_places(layout: str, caption_y: int, head_in_cutout: Optional[Tuple[float, float]],
-                   head_full: Optional[Tuple[float, float]], bust_h: int, title_on_camera: bool = False) -> Dict[str, int]:
+                   head_full: Optional[Tuple[float, float]], bust_h: int, title_on_camera: bool = False, half: int = CAPTION_HALF) -> Dict[str, int]:
     """Where captions sit: {"graphic", "camera"} centres, and "floor", the lowest line a graphic may reach.
 
     Over a graphic they stay where he put them, above his head and below the card. While he fills the screen they go under
     his chin, or above his hair when there is no room before the buttons the apps draw at the bottom.
     """
-    clear = CAPTION_HALF + CAPTION_GAP
+    clear = half + CAPTION_GAP
     top = 290 if layout == "full_bleed_cutaway" else 180
     graphic = caption_y
+    if layout == "presenter_cutout":
+        graphic -= max(0, CAPTION_SET - clear)
     if layout == "presenter_cutout" and head_in_cutout:
         graphic = min(graphic, int(SHORT_H - bust_h * (1 - head_in_cutout[0])) - clear)
     if layout in ("presenter_cutout", "full_bleed_cutaway"):
@@ -2254,7 +2277,7 @@ def caption_places(layout: str, caption_y: int, head_in_cutout: Optional[Tuple[f
     low = _default_caption_y_for_layout("full_bleed_cutaway")
     on_camera = max(low, caption_y) if layout != "full_bleed_cutaway" else (caption_y if caption_y > 1200 else low)
     if head_full:
-        under, above = int(head_full[1] * SHORT_H) + clear, int(head_full[0] * SHORT_H) - clear
+        under, above = int(head_full[1] * SHORT_H) + clear, int(head_full[0] * SHORT_H) - half - HEAD_GAP
         if on_camera < under:
             on_camera = under if under <= 1500 or layout == "floating_card" or above < (620 if title_on_camera else 330) else above
     return {"graphic": graphic, "camera": min(on_camera, 1640), "floor": graphic - clear}
@@ -2263,13 +2286,13 @@ def caption_places(layout: str, caption_y: int, head_in_cutout: Optional[Tuple[f
 TITLE_H = 1060
 
 
-def _title_floor(places: Dict[str, int], head_full: Optional[Tuple[float, float]], on_camera: bool, layout: str) -> int:
+def _title_floor(places: Dict[str, int], head_full: Optional[Tuple[float, float]], on_camera: bool, layout: str, half: int = CAPTION_HALF) -> int:
     """The lowest line the opening title may reach: above the captions, and above his hair when he fills the screen."""
     if layout == "split_media_top":
         return 900
     if not on_camera:
         return places["floor"]
-    floor = places["camera"] - CAPTION_HALF - CAPTION_GAP
+    floor = places["camera"] - half - CAPTION_GAP
     return max(330, min(floor, int(head_full[0] * SHORT_H) - CAPTION_GAP if head_full else 620, 760))
 
 
@@ -2369,7 +2392,6 @@ def compose_vertical_short(
     caption_y = int(short_spec.get("caption_y") or _default_caption_y_for_layout(layout))
     banner = short_spec.get("banner")
     motion_style = short_spec.get("motion_style")
-    presenter_scale = max(0.32, min(0.54, float(short_spec.get("presenter_scale") or 0.44)))
     presenter_x = str(short_spec.get("presenter_x") or "center").strip().lower()
 
     owns_tmp = work_dir is None
@@ -2435,8 +2457,6 @@ def compose_vertical_short(
 
         import cc_camera
 
-        bust_h = int(round(SHORT_H * presenter_scale))
-        bust_h -= bust_h % 2
         cam_spans = on_camera_spans(beats, total_dur, layout)
         try:
             head_full = cc_camera.head(camera_src, cam_spans, camera_focus) if cam_spans else None
@@ -2446,7 +2466,8 @@ def compose_vertical_short(
             log.warning("Couldn't measure where his head is: %s", e)
             head_full = head_in_cutout = None
         opens_on_camera = bool(cam_spans) and cam_spans[0][0] < 0.1
-        places = caption_places(layout, caption_y, head_in_cutout, head_full, bust_h, title_on_camera=banner_enabled and opens_on_camera)
+        bust_h, half = bust_height(short_spec, caption_y, head_in_cutout), caption_half(short_spec)
+        places = caption_places(layout, caption_y, head_in_cutout, head_full, bust_h, title_on_camera=banner_enabled and opens_on_camera, half=half)
 
         for b in beats:
             b_kind = str(b.get("kind") or "motion").lower()
@@ -2510,7 +2531,7 @@ def compose_vertical_short(
                 "canvas_width": SHORT_W,
                 "canvas_height": TITLE_H if title_clean else 380,
                 "props": {**banner, "exitSec": b_exit_clamped, "topY": int(banner.get("topY") or 92),
-                          **({"overCamera": opens_on_camera, "floorY": _title_floor(places, head_full, opens_on_camera, layout)} if title_clean else {})},
+                          **({"overCamera": opens_on_camera, "floorY": _title_floor(places, head_full, opens_on_camera, layout, half)} if title_clean else {})},
             })
 
         # Compact 1080x340 WhisperX 20ms Kinetic Caption Strip (caption_y = exact vertical center in 0..1920)
@@ -3578,6 +3599,9 @@ def render_short_layout_previews(
         pass
     cx_norm = float(face_probe.get("cx", default_cx)) if face_probe.get("detected") else default_cx
 
+    own_layout = str(short_spec.get("layout") or "presenter_cutout")
+    bust_h, half = bust_height(short_spec, int(short_spec.get("caption_y") or _default_caption_y_for_layout("presenter_cutout")), head_full), caption_half(short_spec)
+
     # Matte presenter bust for the 3 frames (~0.25s total on MPS) if presenter_cutout is included
     matted_busts: List[Any] = []
     if "presenter_cutout" in target_layouts:
@@ -3585,13 +3609,13 @@ def render_short_layout_previews(
             frames_rgb[0].shape[1],
             frames_rgb[0].shape[0],
             face_probe,
-            aspect_w_over_h=0.92,
+            aspect_w_over_h=min(0.92, SHORT_W / bust_h),
             speaker_focus=preview_focus,
         )
         matted_busts = _matte_single_frames_rgba(
             frames_rgb,
             crop_box,
-            target_h=844,
+            target_h=bust_h,
             matting_mode=str(short_spec.get("matting_mode") or "rvm"),
         )
 
@@ -3602,8 +3626,7 @@ def render_short_layout_previews(
     title = str(short_spec.get("title") or "")
     hook_banner_text = str(short_spec.get("hook_banner") or "").strip()
 
-    own_layout = str(short_spec.get("layout") or "presenter_cutout")
-    preview_places = caption_places(own_layout, int(short_spec.get("caption_y") or _default_caption_y_for_layout(own_layout)), head_full, head_full, 844)
+    preview_places = caption_places(own_layout, int(short_spec.get("caption_y") or _default_caption_y_for_layout(own_layout)), head_full, head_full, bust_h, half=half)
     if use_remotion:
         moment_beats = [
             {**b, "kind": "camera"} if b and (b.get("price_missing") or nothing_to_show(b)) else b for b in load_beat_prices(moment_beats)
@@ -3617,7 +3640,7 @@ def render_short_layout_previews(
             if any(l in target_layouts for l in ("presenter_cutout", "full_bleed_cutaway")):
                 p_safe = dict(b_props)
                 p_safe.setdefault("presenterSafe", True)
-                p_safe["floorY"] = preview_places["graphic"] - CAPTION_HALF - CAPTION_GAP
+                p_safe["floorY"] = preview_places["floor"]
                 still_jobs.append({
                     "id": f"m{idx}_full",
                     "template": tpl,
@@ -3815,7 +3838,7 @@ def render_short_layout_previews(
 
             # Authentic sample kinetic caption at layout's exact safe-zone Y (respecting clean_bold vs gold_box vs off)
             if layout != "dual_host_stack":
-                spots = caption_places(layout, cap_y, head_full, head_full, 844)
+                spots = caption_places(layout, cap_y, head_full, head_full, bust_h, half=half)
                 filling = on_camera or layout == "floating_card" or (layout == "full_bleed_cutaway" and idx != 1)
                 shown_y = spots["camera" if filling else "graphic"]
             else:

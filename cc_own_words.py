@@ -145,6 +145,44 @@ def find(cue: dict, units: list[dict], script: str = "", asked: bool = False) ->
     return best[1]
 
 
+def _exact_quote(shown: str, units: list[dict], script: str, start: float, end: float) -> str:
+    """The real quote, from the quotation marks in his script, when a graphic shows a reworded version of one he read out here."""
+    spoken = _words(" ".join(str(u.get("text") or "") for u in units
+                             if float(u.get("end") or 0) >= start - NEAR_SEC and float(u.get("start") or 0) <= end + NEAR_SEC))
+    topic, best = _topic(shown), (MIN_ALIKE, "")
+    for quote in re.findall(r"[“\"]([^”\"]{8,900})[”\"]", script or ""):
+        quote = " ".join(quote.split())
+        if MIN_WORDS <= len(quote.split()) and len(quote) <= MAX_CHARS and _said_share(_words(quote), spoken) >= MIN_SAID:
+            score = _alike(_topic(quote), topic)
+            if score > best[0]:
+                best = (score, quote)
+    return best[1]
+
+
+def _reworded(cue: dict, units: list[dict], script: str, approvals: Optional[dict], evidence: factlock.Evidence, asked: bool) -> Optional[dict]:
+    """The graphic's props with real words on it: the exact quote when his script has it, else his own sentence."""
+    old = cue.get("props") or {}
+    shown, speaker = factlock._quote_of("quote_highlight", old)
+    start = float(cue.get("start_sec") or 0.0)
+    exact = "" if factlock._is_own(speaker) else _exact_quote(shown, units, script, start, float(cue.get("end_sec") or start + 5.0))
+    passage = exact or find(cue, units, script, asked)
+    if not passage:
+        return None
+    before, highlight, after = _highlight(passage, str(old.get("highlightText") or shown))
+    props = {**copy.deepcopy(old), "beforeText": before, "highlightText": highlight, "afterText": after}
+    if not exact and (not factlock._is_own(speaker) or not speaker.strip()):
+        props.update(source=OWN_SOURCE, pill="KEY POINT")  # the old label named someone else's document
+    return props if factlock.check_cue({**cue, "props": props}, evidence, approvals)["verdict"] == "verified" else None
+
+
+def suggestion(cue: dict, units: list[dict], script: str, approvals: Optional[dict], evidence: factlock.Evidence) -> str:
+    """What "Change it to how I said it" would put on this quote graphic, or ""."""
+    if cue.get("template") != "quote_highlight" or not any(c["kind"] == "quote" and c["verdict"] in factlock.HELD for c in cue["fact"]["claims"]):
+        return ""
+    props = _reworded(cue, units, script, approvals, evidence, True)
+    return factlock._quote_of("quote_highlight", props)[0] if props else ""
+
+
 def fix(cue: dict, units: list[dict], script: str = "", approvals: Optional[dict] = None,
         evidence: Optional[factlock.Evidence] = None, asked: bool = False) -> bool:
     """Put his own words on a held quote graphic. True if it changed. What it replaces is kept in cue["own_words"].
@@ -159,26 +197,19 @@ def fix(cue: dict, units: list[dict], script: str = "", approvals: Optional[dict
     fact = factlock.check_cue(cue, evidence, approvals)
     if not any(c["kind"] == "quote" and c["verdict"] in factlock.HELD for c in fact["claims"]):
         return False
-    passage = find(cue, units, script, asked)
-    if not passage:
-        return False
     old = cue.get("props") or {}
     shown, speaker = factlock._quote_of("quote_highlight", old)
-    before, highlight, after = _highlight(passage, str(old.get("highlightText") or shown))
-    props = {**copy.deepcopy(old), "beforeText": before, "highlightText": highlight, "afterText": after}
-    if not factlock._is_own(speaker) or not speaker.strip():
-        props.update(source=OWN_SOURCE, pill="KEY POINT")  # the old label named someone else's document
-    trial = {**cue, "props": props}
-    if factlock.check_cue(trial, evidence, approvals)["verdict"] != "verified":
+    props = _reworded(cue, units, script, approvals, evidence, asked)
+    if not props:
         return False
     cue.update(props=props, status="planned", rendered_path="", render_hash="",
-               own_words={"was": shown[:600], "credited": speaker.strip()[:120], "props": copy.deepcopy(old)})
+               own_words={"was": shown[:600], "credited": "" if props.get("source") == old.get("source") else speaker.strip()[:120], "props": copy.deepcopy(old)})
     cue.pop("own_words_off", None)
     return True
 
 
 def undo(cue: dict) -> bool:
-    """Put the planner's wording back. The fact check will hold it again."""
+    """Put the planner's wording back. The fact check will flag it again."""
     kept = cue.get("own_words")
     if not isinstance(kept, dict) or not isinstance(kept.get("props"), dict):
         return False

@@ -3439,6 +3439,12 @@ def extract_prevet_data(
                 continue
             e_start, e_end = float(e_units[0]["start"]), float(e_units[-1]["end"])
             k_start, k_end = float(k_units[0]["start"]), float(k_units[-1]["end"])
+            # The same rule as above: a scrap of a sentence is not a take he can pick.
+            if e_end - e_start < 1.0 or k_end - k_start < 1.0 or not _has_comparable_length(e_end - e_start, k_end - k_start):
+                if not any(u.get("keep") for u in e_units):
+                    auto_stumble_count += len(e_units)
+                    auto_stumble_sec += max(0.1, e_end - e_start)
+                continue
             conf = str(spec.get("confidence") or "possible").strip().lower()
             is_possible = (conf == "possible")
             reason = str(spec.get("reason") or "Repeated point detected").strip()[:140]

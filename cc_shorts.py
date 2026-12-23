@@ -260,6 +260,20 @@ def spell_names(job: Dict[str, Any]) -> Tuple[Dict[str, Any], str]:
     return spec, title
 
 
+def finish_cuts(job: Dict[str, Any]) -> Dict[str, Any]:
+    """A Short cut from a livestream, with stutters said once and no word cut off as it ends. A problem here never stops it."""
+    import cc_cuts
+
+    spec = job.get("spec") or {}
+    if not (spec.get("live_clips") or job.get("source_kind") == "clip"):
+        return job
+    try:
+        return {**job, "spec": {**spec, **cc_cuts.finish_spec(spec)}}
+    except Exception as e:
+        log.warning("Couldn't finish the cuts of a Short: %s", e)
+        return job
+
+
 def answer_name(short_id: str, wrong: str, right: str) -> Optional[Dict[str, Any]]:
     """His answer about one name. The same word both times means it's right as it is. Remembered for every later video."""
     wrong, right = wrong.strip()[:60], re.sub(r"\s+", " ", right).strip()[:60]
@@ -2791,10 +2805,12 @@ def render_short_job_sync(
     if not job:
         raise FileNotFoundError(f"Short job not found: {short_id}")
 
-    spec, title = spell_names(job)
+    spec, title = spell_names(finish_cuts(job))
     changed = {k: v for k, v in spec.items() if v != job["spec"].get(k)}
     if changed or title != job["title"]:
-        patch_short_job_spec(short_id, changed, title=title)
+        fixed = patch_short_job_spec(short_id, changed, title=title)
+        if fixed:
+            cleanup.own_fixes(short_id, job["spec"], fixed["spec"])
     spec = dict(spec)
     spec["layout"] = job.get("layout") or spec.get("layout") or "presenter_cutout"
     spec["matting_mode"] = job.get("matting_mode") or spec.get("matting_mode") or "rvm"
@@ -4852,6 +4868,7 @@ def apply_short_script_cuts(
     spec["duration_est_sec"] = new_dur
     spec["beats"] = beats
     spec["tightened_mode"] = False
+    spec["cut_by_hand"] = True  # a word he left in twice is there on purpose
     if sp_first:
         spec["hook_line"] = sp_first
     if sp_last:

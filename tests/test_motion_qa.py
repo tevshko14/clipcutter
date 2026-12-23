@@ -1052,6 +1052,22 @@ class TestTitleLabArena(unittest.TestCase):
         self.assertEqual(len(poss), 1)
         self.assertTrue(all(t["checked"] for t in poss[0]["takes"]))
 
+    def test_a_scrap_of_a_sentence_is_never_a_take(self):
+        import numpy as np
+
+        def cards(*earlier_end):
+            units = [{"uid": i, "start": a, "end": b, "text": t, "keep": k, "cut_category": "" if k else "retake"} for i, (a, b, t, k) in enumerate((
+                (0.0, 4.0, "SpaceX alone is a very large customer for them this year.", True),
+                (5.0, *earlier_end, "will be able to make a profit.", False),
+                (9.0, 12.1, "would roughly account for 34% of NVIDIA's revenue.", True)))]
+            found = [{"earlier_uids": [1], "kept_uids": [2], "confidence": "high", "kind": "retake", "reason": "Redone"}]
+            pv = rc.extract_prevet_data(units, np.full(2000, -25.0, dtype=np.float32), {"energy_thresh_db": -40.0}, duration=20.0, ai_repeat_clusters=found)
+            return len(pv["take_clusters"]), pv["auto_stumble_count"]
+        self.assertEqual(cards(5.135)[0], 0)
+        self.assertGreaterEqual(cards(5.135)[1], 1, "it still counts as a stumble that was cut")
+        self.assertEqual(cards(5.9)[0], 0)
+        self.assertEqual(cards(7.4)[0], 1)
+
     def test_packaging_save_never_auto_publishes_and_manual_schedule_works(self):
         """Verify saving/copying Packaging description keeps stage in packaging (never auto-published) until manually scheduled."""
         import clipcutter as cc

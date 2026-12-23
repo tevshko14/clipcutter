@@ -197,6 +197,15 @@ class ShortCleanup(unittest.TestCase):
         after = sh.get_short_job(sid)
         self.assertEqual((after["status"], after["error_text"], after["spec"]), ("ready", before["error_text"], before["spec"]))
 
+    def test_fixes_made_while_it_renders_do_not_stop_the_old_one_coming_back(self):
+        self.render(fail=True)
+        sid = self.short(QUOTE, STAT)
+        before = sh.get_short_job(sid)
+        with patch.object(sh, "finish_cuts", side_effect=lambda job: {**job, "spec": {**job["spec"], "cuts_finished": "x"}}):
+            with self.assertRaises(RuntimeError):
+                cl.apply_and_render(sid, {}, self.signs(sid))
+        self.assertEqual(sh.get_short_job(sid)["spec"], before["spec"])
+
     def test_a_short_that_changed_since_the_list_is_left_alone(self):
         self.render()
         sid = self.short(QUOTE, STAT)

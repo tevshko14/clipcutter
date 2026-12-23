@@ -48,6 +48,19 @@ class HisOwnWords(unittest.TestCase):
         self.assertEqual(cue["own_words"]["credited"], "BitMine Prospectus")
         self.assertEqual(fl.check_cue(cue, fl.Evidence(UNITS, SCRIPT))["verdict"], "verified")
 
+    def test_a_reworded_quote_gets_its_exact_words_back_and_keeps_its_credit(self):
+        script = "Listen to what Nebius said.\n\n“We have secured all the power and components we plan to bring online in 2027.”\n"
+        said = [{"start": 0.0, "end": 9.0, "keep": True, "text": "They said, quote, we have secured. All the power and components that we plan to bring online in 2027."}]
+        cue = quote("Management confirmed:", "We have secured all power and components planned to bring online in 2027.", "Q3 Shareholder Letter")
+        mot.check_cue_facts([cue], said, script)
+        exact = "We have secured all the power and components we plan to bring online in 2027."
+        self.assertEqual(cue["fact"]["your_words"], exact)
+        self.assertTrue(ow.fix(cue, said, script))
+        self.assertEqual(fl._quote_of("quote_highlight", cue["props"]), (exact, "Q3 Shareholder Letter"))
+        self.assertEqual(cue["own_words"]["credited"], "")
+        other = [{"start": 0.0, "end": 9.0, "keep": True, "text": "Let's talk about something else that has nothing to do with it at all."}]
+        self.assertFalse(ow.fix(quote("", "We have secured all power for 2027.", "Q3 Letter"), other, script), "he didn't read it here")
+
     def test_putting_it_back_holds_it_again_and_it_stays_that_way(self):
         cue = quote()
         before = copy.deepcopy(cue["props"])

@@ -29,7 +29,10 @@ class CaptionPlaces(unittest.TestCase):
                 self.assertGreaterEqual(got["floor"] - top, sv.CARD_ROOM)
 
     def test_his_usual_height_is_kept(self):
-        self.assertEqual(sv.caption_places("presenter_cutout", 1075, None, None, 844)["graphic"], 1075)
+        got = sv.caption_places("presenter_cutout", 1075, None, None, 844)
+        self.assertEqual(got["floor"], 961, "the graphic keeps its room")
+        self.assertEqual(got["graphic"] - sv.CAPTION_HALF - sv.CAPTION_GAP, 961, "and the captions, one line, sit right under it")
+        self.assertEqual(sv.caption_places("full_bleed_cutaway", 1200, None, None, 844)["graphic"], 1200)
 
     def test_on_camera_they_go_under_his_chin(self):
         for chin in (0.60, 0.66, 0.70):

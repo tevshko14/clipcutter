@@ -5,7 +5,11 @@ import { fieldText } from '@/lib/cardText'
 const BTN = 'rounded border border-[var(--border-strong)] bg-[var(--surface)] px-2 py-0.5 text-[12px] text-[var(--ink)] hover:bg-[var(--surface-subtle)] cursor-pointer disabled:opacity-50'
 const FIELD = 'w-full rounded border border-[var(--border-strong)] bg-[var(--surface)] px-2 py-1 text-[13px]'
 
-/** Why a graphic was left out of the video, with Correct / Edit / Remove for each unconfirmed claim. */
+function Line({ name, children }) {
+  return <div className="flex gap-2"><span className="w-[84px] shrink-0 text-[12px] text-[var(--ink-muted)]">{name}</span><span className="min-w-0">{children}</span></div>
+}
+
+/** What a graphic shows next to what he said: change it, keep it, edit it or leave it out. */
 export default function FactNote({ fact, props, showing, jobId, itemId, beforeApprove, onApproved, onEdit, onRemove }) {
   const [open, setOpen] = useState(null) // { key, mode: 'edit' | 'source' }
   const [draft, setDraft] = useState('')
@@ -51,18 +55,24 @@ export default function FactNote({ fact, props, showing, jobId, itemId, beforeAp
       {claims.map((c) => (
         <div key={c.key} className="space-y-1.5">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <span className="min-w-0 text-[var(--ink-secondary)]">
-              {c.kind !== 'chart' && <strong className="text-[var(--ink)]">“{c.shown}” </strong>}
-              {c.reason}
-            </span>
-            <span className="flex gap-1.5">
+            <div className="min-w-0 space-y-0.5 text-[var(--ink-secondary)]">
+              {c.kind === 'chart' ? c.reason : (
+                <>
+                  <Line name="Graphic says"><strong className="text-[var(--ink)]">{c.kind === 'quote' ? `“${c.shown}”` : c.shown}</strong></Line>
+                  <Line name={c.you_said ? 'You said' : 'Problem'}>{c.you_said ? <strong>{c.you_said}</strong> : c.reason}</Line>
+                  {c.script_says && c.script_says !== c.you_said && <Line name="Script says"><strong>{c.script_says}</strong></Line>}
+                </>
+              )}
+            </div>
+            <span className="flex flex-wrap gap-1.5">
               {c.kind !== 'chart' && (
                 <>
-                  <button type="button" className={BTN} disabled={busy} onClick={() => approve(c)}>Correct</button>
+                  {c.new_text && <button type="button" className={BTN} disabled={busy} title={`Shows ${c.new_text} instead`} onClick={() => onEdit(c.field, c.new_text)}>Change to {c.change_to}</button>}
+                  <button type="button" className={BTN} disabled={busy} title="It's right. Don't ask again." onClick={() => approve(c)}>Keep as written</button>
                   <button type="button" className={BTN} disabled={busy} onClick={() => show(c.key, 'edit', fieldText(props, c.field))}>Edit</button>
                 </>
               )}
-              {onRemove && <button type="button" className={BTN} disabled={busy} onClick={onRemove}>Remove</button>}
+              {onRemove && <button type="button" className={BTN} disabled={busy} onClick={onRemove}>Leave it out</button>}
             </span>
           </div>
           {open?.key === c.key && open.mode === 'edit' && (
@@ -96,7 +106,7 @@ export default function FactNote({ fact, props, showing, jobId, itemId, beforeAp
           )}
         </div>
       ))}
-      {fact.said && <div className="text-[var(--ink-muted)]">You said here: “{fact.said}”</div>}
+      {fact.said && <div className="text-[var(--ink-muted)]">Your line here: “{fact.said}”</div>}
       {error && <div role="alert" className="text-red-400">{error}</div>}
     </div>
   )

@@ -27,6 +27,7 @@ from typing import Any, Callable, Optional
 
 import numpy as np
 
+import cc_cuts
 import cc_shorts as sh
 from cc_config import APP_DIR, load_config
 from cc_db import rows_to_list, with_db
@@ -625,8 +626,10 @@ def preview(path: str, segments: list[dict], where: str, out: Path) -> str:
     """A small video of the cut itself, framed on him, so he can judge how it plays. "" when it couldn't be made."""
     args, graph = [], []
     for i, s in enumerate(segments):
+        fade = float(s.get("fade") or 0.015)
         args += ["-ss", f"{s['start']:.3f}", "-t", f"{s['end'] - s['start']:.3f}", "-i", path]
-        graph.append(f"[{i}:v]fps=30,scale=-2:720,setsar=1,setpts=PTS-STARTPTS[v{i}];[{i}:a]aresample=48000,asetpts=PTS-STARTPTS[a{i}]")
+        graph.append(f"[{i}:v]fps=30,scale=-2:720,setsar=1,setpts=PTS-STARTPTS[v{i}];[{i}:a]aresample=48000,asetpts=PTS-STARTPTS,"
+                     f"afade=t=out:st={max(0.0, s['end'] - s['start'] - fade):.3f}:d={fade:.3f}[a{i}]")
     graph.append("".join(f"[v{i}][a{i}]" for i in range(len(segments))) + f"concat=n={len(segments)}:v=1:a=1[v][a]")
     out.parent.mkdir(parents=True, exist_ok=True)
     part = out.with_name(f".{out.stem}.{uuid.uuid4().hex[:6]}.mp4")
@@ -719,11 +722,12 @@ def draft(session_id: str, clip_ids: list[str], say: Callable[[str], None] = lam
     say("Choosing the cut")
     sound = _sound(path, 0, 24 * 3600)
     cut = write(said, names, sound, past_cuts(), asker=ask if use_ai else _no_ai)
-    if cut["engine"]:  # keep the names it spelled right; the graphics and captions read this file again
-        media = Path(path)
-        sh._save_words_cache(media, media.with_name(f"{media.stem}.words.json"), [w for l in said for w in l["words"]], "mlx-whisper + wav2vec2-20ms")
     say("Tidying the pauses")
-    spec = spec_for(path, said, cut, side(path, said), [c["id"] for c in clips])
+    everything, cut["segments"], stutters = finish_cuts(path, [w for l in said for w in l["words"]], without_pauses(said, cut["segments"]))
+    media = Path(path)  # the graphics and captions read this file again, so it keeps the names he'd want and one copy of a stutter
+    sh._save_words_cache(media, media.with_name(f"{media.stem}.words.json"), everything, "mlx-whisper + wav2vec2-20ms")
+    spec = spec_for(path, everything, cut, side(path, said), [c["id"] for c in clips])
+    spec["stutters_removed"] = stutters
     spec["source_label"] = " + ".join(names)
     say("Making the preview")
     home = APP_DIR / "sessions" / session_id / "joined"
@@ -745,14 +749,24 @@ def _title(text: str, names: list[str]) -> str:
     return text or (names[0][:1].upper() + names[0][1:] if names else "Livestream Short")
 
 
-def spec_for(path: str, lines_said: list[dict], cut: dict, where: str, clip_ids: list[str]) -> dict:
-    segments = without_pauses(lines_said, cut["segments"])
-    said = sh.remap_words_for_segments([w for l in lines_said for w in l["words"]], segments)
+def finish_cuts(path: str, words: list[dict], segments: list[dict]) -> tuple[list[dict], list[dict], int]:
+    """Stutters said once and no word cut off. The draft is still made when that can't be worked out."""
+    try:
+        return cc_cuts.finish(path, words, segments)
+    except Exception as e:
+        log.warning("Couldn't finish the cuts of a draft: %s", e)
+        return words, segments, 0
+
+
+def spec_for(path: str, words: list[dict], cut: dict, where: str, clip_ids: list[str]) -> dict:
+    segments = cut["segments"]
+    said = sh.remap_words_for_segments(words, segments)
     texts = re.split(r"(?<=[.?!])\s+", " ".join(str(w["word"]).strip() for w in said))
     return {
         **usual_look(), "source_video": path, "segments": segments, "original_segments": [dict(s) for s in segments], "words": said,
         "duration_est_sec": round(seconds(segments), 2), "speaker_focus": where, "banner": {}, "beats": [], "take_summary": cut["take"],
         "draft_note": cut["note"], "hook_line": texts[0], "closing_line": texts[-1], "editorial_engine": cut["engine"] or "no AI", "live_clips": clip_ids, "keep_full_cut": True,
+        "cuts_finished": cc_cuts.signature(segments),
         "layout_chosen": True,  # his own look, so the AI doesn't pick another one
     }
 

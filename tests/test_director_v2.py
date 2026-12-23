@@ -615,7 +615,7 @@ class InTheApp(unittest.TestCase):
         self.ai(design={"cues": [stat("m2", 77, ["u21"])]})
         t = self.post("left-out", {"id": "m2"})
         self.assertEqual(t["status"], "done", t)
-        self.assertIn("held until you check", t["result"]["message"])
+        self.assertIn("something to check", t["result"]["message"])
         plan = self.saved()
         self.assertEqual(plan["left_out"], [])
         added = next(c for c in plan["cues"] if c["props"]["statNumber"] == 77)

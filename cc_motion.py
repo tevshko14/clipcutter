@@ -1819,7 +1819,7 @@ def should_suppress_raw_phase3_placement(
         ps = float(placement.get("start_sec") or 0.0)
         pe = float(placement.get("end_sec") or 0.0)
         for c in (motion_cues or []):
-            if not c.get("enabled") or c.get("source_placement_id") or factlock.is_held(c):
+            if not c.get("enabled") or c.get("source_placement_id") or factlock.left_out(c):
                 continue
             if c.get("status") != "rendered" or not c.get("rendered_path") or not os.path.exists(c["rendered_path"]):
                 continue
@@ -2141,9 +2141,14 @@ def _check_cue_fact(cue: dict, evidence: factlock.Evidence, approvals: Optional[
 
 def check_cue_facts(cues: list[dict], units: list[dict], script_text: str = "", approvals: Optional[dict] = None) -> None:
     """Set cue["fact"]: whether every number and quote on the graphic is verified (see cc_factlock)."""
-    evidence = factlock.Evidence(_kept_units(units), script_text)
+    kept = _kept_units(units)
+    evidence = factlock.Evidence(kept, script_text)
     for cue in cues or []:
         _check_cue_fact(cue, evidence, approvals)
+        if factlock.is_held(cue):
+            words = own_words.suggestion(cue, kept, script_text, approvals, evidence)
+            if words:
+                cue["fact"]["your_words"] = words
 
 
 def audit_motion_cues_against_transcript(
@@ -3024,7 +3029,7 @@ def reconcile_motion_cues_with_disk(
                 elif not is_running and cue.get("status") == "rendering":
                     cue["status"] = "planned"
 
-    enabled = [c for c in (cues or []) if isinstance(c, dict) and c.get("enabled") and not factlock.is_held(c)]
+    enabled = [c for c in (cues or []) if isinstance(c, dict) and c.get("enabled") and not factlock.left_out(c)]
     rendered_cnt = sum(1 for c in enabled if c.get("status") == "rendered")
     error_cnt = sum(1 for c in enabled if c.get("status") == "error")
     remaining_cnt = len(enabled) - rendered_cnt
@@ -3333,7 +3338,7 @@ def render_motion_cues_batch(
     if (summary["recovered_count"] or summary["invalidated_count"]) and save_cb:
         save_cb(cues)
 
-    enabled_cues = [c for c in cues if c.get("enabled") and not factlock.is_held(c)]
+    enabled_cues = [c for c in cues if c.get("enabled") and not factlock.left_out(c)]
     if only_cue_ids:
         target_cues = [c for c in enabled_cues if c.get("id") in only_cue_ids]
     else:
@@ -3759,11 +3764,11 @@ def merge_render_results_into_motion(
 def motion_cues_to_visual_placements(cues: list[dict]) -> list[dict]:
     """Convert rendered motion cues into standard V3 video visual placement dicts for export_fcpxml().
 
-    A graphic held by the fact check stays off the timeline even if an older render of it exists.
+    A graphic with nothing to show stays off the timeline even if an older render of it exists.
     """
     placements = []
     for c in (cues or []):
-        if not c.get("enabled") or factlock.is_held(c):
+        if not c.get("enabled") or factlock.left_out(c):
             continue
         rp = (c.get("rendered_path") or "").strip()
         if not rp or not os.path.exists(rp):

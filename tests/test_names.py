@@ -106,6 +106,14 @@ class Names(unittest.TestCase):
         words = said("I like Tesla, OpenAI, Anthropic, xAI, Alibaba, and more")
         self.assertEqual(glossary.strip_prompt_echo_hallucinations(words), (words, 0))
 
+    def test_split_tickers_are_put_back_together(self):
+        out, _, n = self.fixed("buy back BM &R shares versus BM&P, not R &D or AT &T or the S &P")
+        self.assertEqual((spoken(out), n), ("buy back BMNR shares versus BMNP, not R &D or AT &T or the S &P", 1))
+        self.assertEqual((out["words"][2]["start"], out["words"][2]["end"]), (0.6, 1.15))
+
+    def test_what_gets_fixed_by_itself_is_no_question(self):
+        self.assertEqual(names.to_check({"words": said("so it rents"), "beats": [card(label="BYTE DANCE")]}), [])
+
     def test_bad_answers(self):
         self.assertEqual(self.answer("sh_none", "A", "B").status_code, 404)
         job = sh.create_short_job(source_kind="clip", title="T", spec={"words": said("hello")})

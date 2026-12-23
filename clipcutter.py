@@ -2107,7 +2107,7 @@ def _update_roughcut_cue_sync(data: dict) -> dict:
         "job_id": job_id,
         "video_filename": job.get("video_filename") or job_id,
         "message": f"Updated & re-rendered '{label}' on {job.get('video_filename') or job_id}!"
-        + (" It stays held back until you confirm it in Step 3." if factlock.is_held(target) else ""),
+        + (" It has something to check in Step 3." if factlock.is_held(target) else ""),
     }
 
 
@@ -4950,7 +4950,7 @@ def api_motion_add_left_out(job_id):
         _check_motion_facts(fresh, motion, units)
         _save_job_motion(job_id, motion)
         added = next(c for c in motion["cues"] if c["id"] == cue["id"])
-        message = "Added." if not factlock.is_held(added) else "Added, but held until you check its facts."
+        message = "Added." if not factlock.is_held(added) else "Added. It has something to check."
         if replaced:
             message += f" Turned off {replaced} graphic{'s' if replaced > 1 else ''} at the same moment."
         return {"ok": True, "motion": motion, "message": message}
@@ -5244,7 +5244,9 @@ def api_motion_update(job_id):
 
 @app.route("/api/roughcut/jobs/<job_id>/motion/approve", methods=["POST"])
 def api_motion_approve(job_id):
-    """Tevis says a held graphic is correct. Someone else's quote also needs the passage it came from."""
+    """Tevis settles a graphic's note: "keep" it as written, use the numbers he said ("as_said"), or OK single claims (keys).
+
+    Someone else's quote also needs the passage it came from."""
     data = request.json or {}
     with with_db() as conn:
         job = row_to_dict(conn.execute("SELECT * FROM roughcut_jobs WHERE id = ?", (job_id,)).fetchone())
@@ -5254,14 +5256,23 @@ def api_motion_approve(job_id):
     cue = next((c for c in motion.get("cues") or [] if c.get("id") == data.get("cue_id")), None)
     if not cue:
         return jsonify({"error": "That graphic is no longer in this plan."}), 404
+    units = (json.loads(job.get("analysis_json") or "{}")).get("units") or []
+    approvals = motion.setdefault("fact_approvals", {})
     try:
-        factlock.approve(
-            cue, motion.setdefault("fact_approvals", {}), data.get("keys") or [],
-            source=str(data.get("source") or ""), passage=str(data.get("passage") or ""),
-        )
+        if data.get("as_said"):
+            _check_motion_facts(job, motion, units)
+            kept = [u for u in units if u.get("status") != "cut" and u.get("keep", True)]
+            changed = factlock.as_he_said(cue, approvals)
+            changed += own_words.fix(cue, kept, _get_job_script_text(job), approvals, asked=True)
+            if not changed:
+                raise ValueError("That graphic has changed. Check it again.")
+            cue["user_edited"], cue["status"] = True, "planned"
+        elif data.get("keep"):
+            factlock.keep(cue, approvals)
+        else:
+            factlock.approve(cue, approvals, data.get("keys") or [], source=str(data.get("source") or ""), passage=str(data.get("passage") or ""))
     except ValueError as e:
         return jsonify({"error": str(e)}), 400
-    units = (json.loads(job.get("analysis_json") or "{}")).get("units") or []
     motion["fact_audit"] = mot.audit_motion_cues_against_transcript(
         motion["cues"], units, script_text=_get_job_script_text(job), approvals=motion["fact_approvals"]
     )
@@ -5708,8 +5719,8 @@ def _motion_render_worker(job_id: str, only_cue_ids=None):
             motion_style=effective_style,
         )
         _save_progress(rendered)
-        held_note = factlock.held_text(sum(1 for c in rendered if c.get("enabled") and factlock.is_held(c)))
-        enabled_all = [c for c in rendered if c.get("enabled") and not factlock.is_held(c)]
+        held_note = factlock.notes(rendered)
+        enabled_all = [c for c in rendered if c.get("enabled") and not factlock.left_out(c)]
         total_en = len(enabled_all)
         rendered_ok = sum(1 for c in enabled_all if c.get("status") == "rendered")
         errors = sum(1 for c in enabled_all if c.get("status") == "error")
@@ -5761,9 +5772,9 @@ def api_motion_render(job_id):
 
     motion = _load_job_motion(job)
     wanted = [c for c in (motion.get("cues") or []) if c.get("enabled")]
-    enabled = [c for c in wanted if not factlock.is_held(c)]
-    if wanted and (not enabled or (only_cue_ids and any(factlock.is_held(c) for c in wanted if c.get("id") in only_cue_ids))):
-        return jsonify({"error": "This needs your OK first: press Correct or Edit on the held graphic."}), 400
+    enabled = [c for c in wanted if not factlock.left_out(c)]
+    if wanted and (not enabled or (only_cue_ids and any(factlock.left_out(c) for c in wanted if c.get("id") in only_cue_ids))):
+        return jsonify({"error": "This graphic has nothing to show yet. Press Edit and fill in what's missing."}), 400
     if not enabled:
         return jsonify({"error": "No enabled motion cues to render."}), 400
     if only_cue_ids and not any(c.get("id") in only_cue_ids for c in enabled):
@@ -5942,7 +5953,7 @@ def api_motion_download_all(job_id):
             c for c in (motion.get("cues") or [])
             if isinstance(c, dict)
             and c.get("status") != "awaiting_asset"
-            and not factlock.is_held(c)
+            and not factlock.left_out(c)
             and (include_disabled or c.get("enabled", True))
         ],
         key=lambda c: float(c.get("start_sec") or 0.0),
@@ -6299,7 +6310,7 @@ def _run_roughcut_export_core(job_id: str, data: dict, task_id: str = "") -> tup
         placements.append(pl)
 
     motion_placements = mot.motion_cues_to_visual_placements(motion_cues)
-    held_note = factlock.held_text(sum(1 for c in motion_cues if c.get("enabled") and factlock.is_held(c)))
+    held_note = factlock.notes(motion_cues)
     outdated = mot.repair_cues(
         [{**c} for c in motion_cues if c.get("enabled") and c.get("rendered_path")], motion_data.get("phase3_items")
     )

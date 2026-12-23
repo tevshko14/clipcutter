@@ -10,6 +10,20 @@ Write each line for Tevis: what he will notice, in plain words, no file or code 
 KINDS = ("new", "better", "fixed")
 
 RELEASES = [
+    {"version": "6.13.0", "date": "2026-12-23", "title": "Cleaner cuts, and a bigger you", "changes": [
+        ("fixed", "Shorts from livestream clips no longer cut you off as you finish a word. When you talk straight on, the last sound rings out instead of stopping short."),
+        ("new", "Stutters are said once. When you repeat a small word, like \"to, to, to\" or \"or or\", only one stays, and the captions and graphics move along. It listens on your Mac, so it uses no AI."),
+        ("better", "You are bigger in the cutout look. Your head sits just under the captions, which fills the empty space and lifts your face away from the buttons apps draw at the bottom."),
+        ("better", "Captions in Shorts are always one line, and they sit closer to the graphic above them."),
+        ("fixed", "Tickers the captions split up, like \"BM &R\" for BMNR, are put back together."),
+        ("fixed", "ClipCutter no longer asks about a name it already knows how to fix."),
+        ("better", "Number checks in a video now show what the graphic says next to what you said, with one choice for each graphic: Change to how I said it, Keep as written, Edit, or Leave it out."),
+        ("better", "Rounding out loud is fine. \"Around 34%\" matches 34.4% and \"nearly $2 million\" matches $1.94M, so those are no longer flagged."),
+        ("better", "Graphics in a video are made even when something on them needs a check. Delete what you don't like in Resolve. Only a graphic with no figure to show is left out."),
+        ("better", "A quote that got reworded is put back to the exact words when your script has them in quotation marks."),
+        ("fixed", "Repeated takes no longer offers a scrap of a sentence, like a 0.1 second take. Every take you can pick is a second or longer and close in length to the others."),
+        ("fixed", "Deleting a take no longer starts playing the other one."),
+    ]},
     {"version": "6.12.0", "date": "2026-12-23", "title": "You stay on screen in Shorts, and names are spelled right", "changes": [
         ("fixed", "Shorts from a livestream no longer lose you when the stream switches to a shared screen. ClipCutter finds your camera in every layout, even the small box, and never cuts out your guest or the shared screen by mistake."),
         ("fixed", "The opening title is no longer cut off at the bottom. It's redone in the new look, bigger, and it sits above your head when you fill the screen."),

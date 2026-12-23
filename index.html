@@ -9093,7 +9093,7 @@ let _rcUnrenderedMotionOverrideCb = null;
 
 function _rcGetUnrenderedMotionInfo(job) {
   const cues = ((job && job.motion && job.motion.cues) || []).filter(c => c && c.status !== 'awaiting_asset');
-  const enabled = cues.filter(c => Boolean(c.enabled) && !pvCueHeld(c)); // held graphics aren't waiting on a render
+  const enabled = cues.filter(c => Boolean(c.enabled) && !pvCueEmpty(c)); // one with nothing to show isn't waiting on a render
   const rendered = enabled.filter(c => c.status === 'rendered');
   const failed = enabled.filter(c => c.status === 'error');
   const unrendered = enabled.filter(c => c.status !== 'rendered');
@@ -10233,7 +10233,7 @@ async function pvToggleDeleteTake(tabIdx, ev) {
     const updCard = (rcCurrentJob.prevet.take_clusters || [])[pvStackIdx];
     const nextIdx = updCard ? Number(updCard.active_tab ?? 0) : 0;
     if (updCard && updCard.takes[nextIdx] && !updCard.takes[nextIdx].deleted) {
-      pvSeekActiveTake(true);
+      pvSeekActiveTake(false); // show the other take, but let him press play
     }
   }
 }
@@ -10548,7 +10548,7 @@ function pvRenderStep3Motion() {
   const optSlots = cues.filter(c => c.status === 'awaiting_asset');
   const customWrappedCount = activeCues.filter(c => c.user_custom).length;
   const heldCues = activeCues.filter(c => c.enabled && pvCueHeld(c));
-  const enCues = activeCues.filter(c => c.enabled && !pvCueHeld(c));
+  const enCues = activeCues.filter(c => c.enabled && !pvCueEmpty(c));
   const renCues = enCues.filter(c => c.status === 'rendered');
   const errCues = enCues.filter(c => c.status === 'error');
   const remCues = enCues.filter(c => c.status !== 'rendered');
@@ -11183,9 +11183,9 @@ function pvRenderStep3Motion() {
             <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0;font-size:13px;">
               ${cntFlagged > 0 ? `
                 <span style="font-weight:700;color:${cntDateErr > 0 ? 'var(--red)' : 'var(--yellow)'};">
-                  &#9888; Check numbers: ${cntDateErr > 0 ? `${cntDateErr} stale date error${cntDateErr === 1 ? '' : 's'}` : ''}${cntDateErr > 0 && cntHeld > 0 ? ' &middot; ' : ''}${cntHeld > 0 ? `${cntHeld} graphic${cntHeld === 1 ? '' : 's'} held back` : (cntDateErr > 0 ? '' : `${cntFlagged} to review`)}
+                  &#9888; Check numbers: ${cntDateErr > 0 ? `${cntDateErr} stale date error${cntDateErr === 1 ? '' : 's'}` : ''}${cntDateErr > 0 && cntHeld > 0 ? ' &middot; ' : ''}${cntHeld > 0 ? `${cntHeld} graphic${cntHeld === 1 ? '' : 's'} to check` : (cntDateErr > 0 ? '' : `${cntFlagged} to review`)}
                 </span>
-                <span style="color:var(--text-dim);">${cntHeld > 0 ? 'They stay out until you confirm the number or quote.' : `Review only flagged slides instead of auditing all ${activeCues.length}.`}</span>
+                <span style="color:var(--text-dim);">${cntHeld > 0 ? 'They are made either way. Settle these now, or delete what you don&rsquo;t like in Resolve.' : `Review only flagged slides instead of auditing all ${activeCues.length}.`}</span>
               ` : `
                 <span style="font-weight:700;color:var(--green);">&#10003; Numbers checked</span>
                 <span style="color:var(--text-dim);">0 date or ungrounded stat warnings across ${activeCues.length} slides${cntHealed > 0 ? ` (${cntHealed} stale year${cntHealed === 1 ? '' : 's'} auto-fixed)` : ''}.</span>
@@ -11313,7 +11313,7 @@ function pvRenderStep3Motion() {
                         ${row.matchedP3 && row.origin === 'upgraded_phase3' ? `<span style="font-family:var(--mono);font-size:11px;color:var(--blue);">from ${esc(row.matchedP3.filename)}</span>` : ''}
                         ${c.has_real_prices ? '<span style="font-size:11px;font-weight:700;padding:1px 5px;border-radius:4px;background:rgba(59,130,246,0.18);color:var(--blue);">Real prices</span>' : ''}
                         ${(() => {
-                          if (c.enabled && pvCueHeld(c)) return '<span style="font-size:11px;font-weight:700;padding:1px 6px;border-radius:4px;background:rgba(251,191,36,0.2);color:var(--yellow);border:1px solid rgba(251,191,36,0.45);">Held back</span>';
+                          if (c.enabled && pvCueHeld(c)) return '<span style="font-size:11px;font-weight:700;padding:1px 6px;border-radius:4px;background:rgba(251,191,36,0.2);color:var(--yellow);border:1px solid rgba(251,191,36,0.45);">' + (pvCueEmpty(c) ? 'Left out: nothing to show' : 'Check') + '</span>';
                           const fl = pvCueFlags(c);
                           const errF = fl.find(f => f.severity === 'error');
                           const warnF = fl.find(f => f.severity === 'warning');
@@ -11487,12 +11487,17 @@ async function pvDeleteVoicePatch(patchId) {
   }
 }
 
-// ── Fact check: held graphics stay out of the video until Tevis confirms the number or quote ──
+// ── Fact check: a graphic with a number or quote he didn't say gets a note, and is made anyway ──
 let pvFactSourceKey = ''; // the claim whose "paste the passage" form is open
 let pvFactError = {};     // {cueId: message}
 
 function pvCueHeld(c) {
   return ['blocked', 'check'].includes(((c && c.fact) || {}).verdict);
+}
+
+// Has no figure of its own, so it would show a sample one. The only kind that is left out.
+function pvCueEmpty(c) {
+  return (((c && c.fact) || {}).claims || []).some(x => x.empty && x.verdict !== 'verified');
 }
 
 // Number, quote and chart problems are shown with their controls by pvFactNote instead.
@@ -11529,36 +11534,74 @@ function pvFactFixed(c, busy) {
     </div>`;
 }
 
+// One question for each graphic: what it shows next to what he said, then change it, keep it, edit it or leave it out.
 function pvFactNote(c) {
-  const btn = 'flex:0 0 auto;width:auto;padding:2px 9px;font-size:12px;';
+  const btn = 'flex:0 0 auto;width:auto;padding:3px 10px;font-size:12px;';
   const field = 'width:100%;box-sizing:border-box;padding:6px 8px;border-radius:6px;border:1px solid var(--border-strong);background:var(--surface);color:var(--text);font:inherit;font-size:13px;';
   const claims = c.fact.claims.filter(x => x.verdict !== 'verified');
+  const said = c.fact.your_words || '';
+  const canChange = said || claims.some(x => x.new_text);
+  const canKeep = claims.some(x => x.kind !== 'chart');
+  const line = (name, html, strong) => `
+    <div style="display:flex;gap:10px;align-items:baseline;">
+      <span style="flex:0 0 96px;color:var(--text-dim);font-size:12px;">${name}</span>
+      <span style="flex:1;min-width:0;white-space:pre-line;${strong ? 'color:var(--text);font-weight:600;' : 'color:var(--text-soft, var(--text));'}">${html}</span>
+    </div>`;
+  let lineShown = false; // his line is quoted once, however many things there are to check
+  const heard = () => { lineShown = true; return c.fact.said ? `&ldquo;${esc(c.fact.said)}&rdquo;` : 'Nothing close to it here'; };
+  const rows = claims.map(x => {
+    if (x.kind === 'chart') return `<div style="color:var(--text);">${esc(x.reason)}</div>`;
+    if (x.kind === 'review') return `
+      <div style="font-weight:600;color:var(--text);">${esc(x.reason)}</div>
+      ${line('Graphic says', esc(x.shown), true)}${lineShown ? '' : line('You said', heard())}`;
+    if (x.kind === 'quote') return `
+      ${line('Graphic says', `&ldquo;${esc(x.shown)}&rdquo;`, true)}
+      ${line('You said', said ? `&ldquo;${esc(said)}&rdquo;` : heard())}`;
+    return `
+      ${line('Graphic says', esc(x.shown), true)}
+      ${line(x.you_said ? 'You said' : 'Problem', x.you_said ? `<strong>${esc(x.you_said)}</strong>` : esc(x.reason))}
+      ${x.script_says && x.script_says !== x.you_said ? line('Script says', `<strong>${esc(x.script_says)}</strong>`) : ''}`;
+  });
+  const to = [...new Set(claims.map(x => x.new_text).filter(Boolean))].join(', ');
+  const open = claims.find(x => pvFactSourceKey === c.id + x.key);
   return `
-    <div data-fact-note="${esc(c.id)}" style="grid-column:1/-1;padding:8px 10px;border-radius:7px;border:1px solid rgba(251,191,36,0.4);background:rgba(120,53,15,0.18);font-size:13px;display:flex;flex-direction:column;gap:6px;">
-      ${claims.map(x => `
-        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
-          ${x.kind === 'review'
-            ? `<span style="flex:1;min-width:0;"><strong>${esc(x.reason)}</strong><br><span style="color:var(--text-dim);white-space:pre-line;">${esc(x.shown)}</span></span>`
-            : `<span style="min-width:0;color:var(--text-dim);">${x.kind === 'chart' ? '' : `<strong style="color:var(--text);">&ldquo;${esc(x.shown)}&rdquo;</strong> `}${esc(x.reason)}</span>`}
-          ${x.kind === 'chart' ? '' : `<button type="button" class="btn-ghost btn-sm" onclick="pvMotionApprove('${escJs(c.id)}', '${escJs(x.key)}', '${escJs(x.kind)}')" style="${btn}">Correct</button>`}
-        </div>
-        ${pvFactSourceKey === c.id + x.key ? `
-          <form onsubmit="event.preventDefault();pvMotionApprove('${escJs(c.id)}', '${escJs(x.key)}', '${escJs(x.kind)}', this)" style="display:flex;flex-direction:column;gap:6px;">
-            <div style="color:var(--text-dim);">This is someone else&rsquo;s quote. Paste the passage it comes from.</div>
-            <textarea name="passage" required rows="3" aria-label="Passage" style="${field}"></textarea>
-            <div style="display:flex;gap:6px;">
-              <input name="source" aria-label="Source" placeholder="Link or source name (optional)" style="${field}">
-              <button type="submit" class="btn-ghost btn-sm" style="${btn}">Confirm</button>
-            </div>
-          </form>` : ''}`).join('')}
-      ${c.fact.said ? `<div style="color:var(--text-dim);">You said here: &ldquo;${esc(c.fact.said)}&rdquo;</div>` : ''}
+    <div data-fact-note="${esc(c.id)}" style="grid-column:1/-1;padding:10px 12px;border-radius:7px;border:1px solid rgba(251,191,36,0.4);background:rgba(120,53,15,0.18);font-size:13px;display:flex;flex-direction:column;gap:8px;">
+      ${rows.map(r => `<div style="display:flex;flex-direction:column;gap:3px;">${r}</div>`).join('')}
+      ${!lineShown && c.fact.said && claims.some(x => x.kind === 'number') ? `<div style="color:var(--text-dim);font-size:12px;">Your line here: &ldquo;${esc(c.fact.said)}&rdquo;</div>` : ''}
+      ${open ? `
+        <form onsubmit="event.preventDefault();pvMotionApprove('${escJs(c.id)}', '${escJs(open.key)}', '${escJs(open.kind)}', this)" style="display:flex;flex-direction:column;gap:6px;">
+          <div style="color:var(--text-dim);">These words are credited to someone else. To clear this note, paste the passage where they said it. The graphic is made either way.</div>
+          <textarea name="passage" required rows="3" aria-label="Passage" style="${field}"></textarea>
+          <div style="display:flex;gap:6px;">
+            <input name="source" aria-label="Source" placeholder="Link or source name (optional)" style="${field}">
+            <button type="submit" class="btn-ghost btn-sm" style="${btn}">Confirm</button>
+          </div>
+        </form>` : ''}
       ${pvFactError[c.id] ? `<div role="alert" style="color:var(--red);">${esc(pvFactError[c.id])}</div>` : ''}
-      <div style="display:flex;gap:6px;">
-        ${c.template === 'quote_highlight' && claims.some(x => x.kind === 'quote') ? `<button type="button" class="btn-ghost btn-sm" onclick="pvMotionUpdateCue('${escJs(c.id)}', {own_words:true})" title="Replace this with the sentence you read here" style="${btn}">Use my words</button>` : ''}
+      <div style="display:flex;gap:6px;flex-wrap:wrap;">
+        ${canChange ? `<button type="button" class="btn-primary btn-sm" onclick="pvMotionSettle('${escJs(c.id)}', 'as_said')" title="${esc(to ? `Shows ${to} instead` : 'Shows your words instead')}" style="${btn}">Change to how I said it</button>` : ''}
+        ${canKeep ? `<button type="button" class="btn-ghost btn-sm" onclick="pvMotionSettle('${escJs(c.id)}', 'keep')" title="It's right. Don't ask again." style="${btn}">Keep as written</button>` : ''}
         <button type="button" class="btn-ghost btn-sm" onclick="pvMotionEditInBuilder('${escJs(c.id)}')" style="${btn}">Edit</button>
-        <button type="button" class="btn-ghost btn-sm" onclick="pvMotionUpdateCue('${escJs(c.id)}', {enabled:false})" title="Leave this graphic out. Tick its box to bring it back." style="${btn}">Remove</button>
+        <button type="button" class="btn-ghost btn-sm" onclick="pvMotionUpdateCue('${escJs(c.id)}', {enabled:false})" title="Tick its box to bring it back." style="${btn}">Leave it out</button>
       </div>
     </div>`;
+}
+
+// "Keep as written" or "Change to how I said it", for everything on the graphic at once.
+async function pvMotionSettle(cueId, how) {
+  if (!rcCurrentJobId) return;
+  const d = await api('POST', `/api/roughcut/jobs/${rcCurrentJobId}/motion/approve`, { cue_id: cueId, [how]: true });
+  delete pvFactError[cueId];
+  pvFactSourceKey = '';
+  if (d.error) {
+    pvFactError[cueId] = d.error;
+  } else {
+    rcCurrentJob.motion = d.motion;
+    const cue = (d.motion.cues || []).find(x => x.id === cueId);
+    const left = how === 'keep' && pvCueHeld(cue) ? cue.fact.claims.find(x => x.verdict !== 'verified' && x.kind === 'quote') : null;
+    if (left) pvFactSourceKey = cueId + left.key;
+  }
+  pvRenderStage();
 }
 
 async function pvMotionApprove(cueId, key, kind, form) {

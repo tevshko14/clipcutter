@@ -6,10 +6,12 @@ transcript, the approved script and Tevis's own approvals. Text written by a mod
 A number also passes when it follows from two others on the same graphic that do ("$359M - $211M").
 
 Verdicts: "verified" renders. "check" (unit missing, or said elsewhere in the video) and "blocked"
-(not found) are held back until Tevis marks them correct, edits them or removes the graphic.
+(not found) are flagged. In a Short they stay out until Tevis settles them. In a long video they are made anyway and
+flagged, because he sees every graphic in Resolve.
 """
 from __future__ import annotations
 
+import copy
 import datetime
 import hashlib
 import re
@@ -18,6 +20,9 @@ from typing import Any, Iterable, Optional
 HELD = ("check", "blocked")
 _RANK = {"verified": 0, "check": 1, "blocked": 2}
 WINDOW_SEC = 30.0
+NEAR_NUMBER = 0.1  # how far off a graphic's number can be and still be a slip for the one he said
+_SAYS_NOTHING = set("about above after almost around been below billio could from have into just less million more nearly only over percen "
+                    "than that their them then there these they this times trilli under were when which will with would year years your".split())
 
 # ---------- Reading numbers ----------
 
@@ -173,7 +178,7 @@ def match_number(shown: tuple, evidence: Iterable[tuple]) -> str:
     """verified | check (value matches but no unit was said) | blocked."""
     value, unit, step, _ = shown
     result = "blocked"
-    for ev, ev_unit, _, _ in evidence:
+    for ev, ev_unit, ev_step, _ in evidence:
         options = [(ev, ev_unit)]
         if ev_unit == "%":
             options.append((ev * 100, "bps"))
@@ -186,9 +191,33 @@ def match_number(shown: tuple, evidence: Iterable[tuple]) -> str:
                 # "Tesla is 1.6 trillion": amounts this large are dollars even when he doesn't say so.
                 if unit in ("", u) or (unit == "$" and u == "" and value >= 1e9):
                     return "verified"
+                if u == "" and unit == "%" and step < 1 and ev_step < 1:
+                    return "verified"  # "from 38.7 to 37.8": nobody says percent every time, and the decimals leave no doubt
                 if u == "":
                     result = "check"
+            elif unit and unit == u and v == ev and (_rounds_to(value, ev, ev_step) or _round_figure(value, unit, ev, ev_step)):
+                return "verified"
     return result
+
+
+def _rounds_to(exact: float, said: float, step: float) -> bool:
+    """He says "around 34%" for 34.4% and "nearly $2 million" for $1.94M. The same number, rounded the way people talk."""
+    off = abs(exact - said)
+    return off <= min(step * 0.5, 0.05 * abs(exact)) + 1e-9 * abs(exact)
+
+
+def _round_figure(exact: float, unit: str, said: float, step: float) -> bool:
+    """"$800 billion" for $798.2B: a figure ending in zeros, within 1%. Not for percentages, where 100% and 99.3% differ."""
+    return unit != "%" and said / step >= 10 and round(said / step) % 10 == 0 and abs(exact - said) <= 0.01 * abs(exact)
+
+
+def _short(value: float, unit: str, step: float, like: str = "") -> str:
+    """A number he said, written the way a graphic shows it: "2 billion dollars" as "$2B"."""
+    size, letter = next(((s, l) for s, l in ((1e12, "T"), (1e9, "B"), (1e6, "M")) if abs(value) >= s), (1.0, ""))
+    places = next((d for d in range(4) if step / size >= 0.999 * 10 ** -d), 3)
+    word = {"T": " trillion", "B": " billion", "M": " million"}.get(letter, "")
+    digits = f"{value / size:,.{places}f}" + (word if word and word.strip() in like.lower() else letter)
+    return {"$": f"${digits}", "%": f"{digits}%", "x": f"{digits}x", "bps": f"{digits} bps", "gw": f"{digits} GW", "mw": f"{digits} MW"}.get(unit, digits)
 
 
 # ---------- What a graphic shows ----------
@@ -497,7 +526,7 @@ def find_claims(cue: dict) -> list[dict]:
                            "key": _claim_key(shown, node)})
     problem = missing_data(template, props) or chart_problem(template, props)
     if problem:
-        claims.append({"field": "chart", "kind": "chart", "shown": problem, "numbers": [],
+        claims.append({"field": "chart", "kind": "chart", "shown": problem, "numbers": [], "empty": bool(missing_data(template, props)),
                        "key": _claim_key(problem, {"p": repr([props.get(k) for k in ("slices", "bars", "steps", "cases", "parties", "expected", "actual", "sharesBefore", "sharesAfter", "change") if props.get(k)])})})
     elif template in REVIEWED:
         shown = review_text(template, props)
@@ -624,6 +653,24 @@ class Evidence:
         text = " ".join(t for s, e, t in self.units if e >= start - WINDOW_SEC and s <= end + WINDOW_SEC)
         return read_evidence(text) + self.script_numbers
 
+    def closest(self, shown: tuple, about: str, start: float, end: float) -> dict:
+        """What he said, and what the script has, for the number a graphic shows: {"you_said", "script_says", "change_to"}.
+
+        A number that is merely near in size is often about something else, so it also has to be said next to a word of `about`."""
+        value, unit, _, raw = shown
+        topic = _about(about)
+        text = " ".join(t for s, e, t in self.units if e >= start - WINDOW_SEC and s <= end + WINDOW_SEC)
+        out: dict[str, str] = {}
+        for name, nums in (("you_said", read_numbers(text)), ("script_says", read_numbers(self.script))):
+            near = [n for n in nums if unit and n[1] == unit and value and abs(n[0] - value) <= NEAR_NUMBER * abs(value)
+                    and len(topic & _about(_beside(text if name == "you_said" else self.script, n[3]))) >= (1 if name == "you_said" else 2)]
+            if near:
+                best = min(near, key=lambda n: abs(n[0] - value))
+                out[name] = best[3]
+                if name == "you_said":
+                    out["change_to"] = _short(best[0], unit, best[2], raw)
+        return out
+
     def nearest_line(self, start: float, end: float) -> str:
         text = " ".join(t for s, e, t in self.units if e >= start - 1.0 and s <= end + 1.0)
         return text if len(text) <= 180 else text[:180].rsplit(" ", 1)[0] + "…"
@@ -637,6 +684,17 @@ class Evidence:
     def quoted_in_script(self, quote: str) -> bool:
         q = f" {_quote_norm(quote)} "
         return any(q in s for s in self._script_quotes)
+
+
+def _about(text: str) -> set[str]:
+    """What a few words are about: "investment" and "invested" count as the same."""
+    return {w[:6] for w in re.findall(r"[a-z]{4,}", text.lower())} - _SAYS_NOTHING
+
+
+def _beside(text: str, number: str) -> str:
+    """The words either side of a number, everywhere it was said."""
+    text = words_to_digits(text)
+    return " ".join(text[max(0, m.start() - 45):m.end() + 45] for m in re.finditer(re.escape(number), text))
 
 
 def _is_own(speaker: str) -> bool:
@@ -699,6 +757,8 @@ def check_cue(cue: dict, evidence: Evidence, approvals: Optional[dict] = None, w
             "found": next((n[3] for n in claim["numbers"] if n[3] in reason), ""),
             "verdict": state, "reason": reason, "approved": claim["key"] in approvals,
             **({"sum": reason} if state == "verified" and reason else {}),
+            **({"empty": True} if claim.get("empty") else {}),
+            **(_other_numbers(claim, reason, evidence, start, end) if claim["kind"] == "number" and state == "blocked" else {}),
         })
         if _RANK[state] > _RANK[verdict]:
             verdict = state
@@ -708,6 +768,49 @@ def check_cue(cue: dict, evidence: Evidence, approvals: Optional[dict] = None, w
     return fact
 
 
+def _other_numbers(claim: dict, reason: str, evidence: Evidence, start: float, end: float) -> dict:
+    """For a number nobody said: the one he did say, and the graphic's text with that one in it."""
+    found = [n for n in claim["numbers"] if n[3] in reason]
+    if not found:
+        return {}
+    out = evidence.closest(found[0], f"{claim['shown']} {claim.get('beside') or ''}", start, end)
+    if len(claim["numbers"]) > 1 or "change_to" not in out:
+        out.pop("change_to", None)
+    elif not re.search(r"(?:toValue|statNumber)$", claim["field"]):  # a big number is stored on its own, without its label
+        out["new_text"] = claim["shown"].replace(found[0][3], out["change_to"], 1)
+    else:
+        out["new_text"] = out["change_to"]
+    return out
+
+
+_STEP = re.compile(r"[^.\[\]]+")
+
+
+def with_text(props: dict, field: str, text: str) -> dict:
+    """A copy of `props` with the text at `field` ("parties[0].gives") replaced. Bars keep matching the number on them."""
+    out = copy.deepcopy(props)
+    *way, last = _STEP.findall(field)
+    node: Any = out
+    for k in way:
+        node = node[int(k)] if isinstance(node, list) else node[k]
+    if last in _NUMBER_FIELDS:
+        m = re.match(r"([^\d.]*)(\d[\d,]*(?:\.\d+)?)\s*(.*)$", text)
+        digits = m.group(2).replace(",", "")
+        node[last] = float(digits) if "." in digits else int(digits)
+        node.update(prefix=m.group(1), suffix=m.group(3), decimals=len(digits.partition(".")[2]))
+    elif isinstance(node, list):
+        node[int(last)] = text
+    else:
+        old, new = read_numbers(str(node.get(last) or ""), display=True), read_numbers(text, display=True)
+        if last == "display" and isinstance(node.get("value"), (int, float)) and old and new and old[0][0]:
+            node["value"] = node["value"] * new[0][0] / old[0][0]
+        elif isinstance(node.get(last), (int, float)) and new:
+            node[last] = new[0][0]
+            return out
+        node[last] = text
+    return out
+
+
 def exempt(cue: dict) -> bool:
     """Exhibits and graphics Tevis supplied himself are his to vouch for."""
     return bool(cue.get("user_custom")) or (cue.get("template") == "media_showcase" and bool(cue.get("source_placement_id")))
@@ -715,6 +818,29 @@ def exempt(cue: dict) -> bool:
 
 def is_held(item: Optional[dict]) -> bool:
     return bool(item) and (item.get("fact") or {}).get("verdict") in HELD
+
+
+def left_out(cue: Optional[dict]) -> bool:
+    """Long-form graphics are made even when a number needs a look: he sees each one in Resolve before anything goes out.
+
+    Only one with nothing to show stays out, because it would show a sample figure."""
+    return any(c.get("empty") and c["verdict"] in HELD for c in ((cue or {}).get("fact") or {}).get("claims") or [])
+
+
+def as_he_said(cue: dict, approvals: dict) -> int:
+    """Put the numbers he said on this graphic. He read the rest of its note too, so that counts as fine. Returns how many changed."""
+    changes = [c for c in (cue.get("fact") or {}).get("claims") or [] if c["verdict"] in HELD and c.get("new_text")]
+    for c in changes:
+        cue["props"] = with_text(cue.get("props") or {}, c["field"], c["new_text"])
+    if changes:
+        keep(cue, approvals)
+    return len(changes)
+
+
+def keep(cue: dict, approvals: dict) -> int:
+    """He wants this graphic the way it is. Only a chart that contradicts itself and someone else's words stay open."""
+    mine = [c["key"] for c in find_claims(cue) if c["key"] not in approvals and c["kind"] != "chart" and (c["kind"] != "quote" or _is_own(c["speaker"]))]
+    return approve(cue, approvals, mine) if mine else 0
 
 
 # ---------- Approvals (stored beside the plan as {claim key: record}) ----------
@@ -805,6 +931,20 @@ def lock_short_spec(spec: dict, words: Optional[list] = None) -> dict:
 def text_block(name: str, block: dict) -> dict:
     """A Short's banner or hook text in the shape check_cue() reads."""
     return {"template": name, "props": {k: block[k] for k in ("kicker", "headline", "badge", "text", "subtext") if k in block}}
+
+
+def check_text(count: int) -> str:
+    return f"{count} graphic{'s have' if count != 1 else ' has'} something to check" if count else ""
+
+
+def left_out_text(count: int) -> str:
+    return f"{count} graphic{'s' if count != 1 else ''} left out: nothing to show yet" if count else ""
+
+
+def notes(cues: Iterable[dict]) -> str:
+    on = [c for c in cues or [] if isinstance(c, dict) and c.get("enabled")]
+    out = [c for c in on if left_out(c)]
+    return " · ".join(filter(None, [check_text(sum(is_held(c) for c in on) - len(out)), left_out_text(len(out))]))
 
 
 def held_text(count: int) -> str:

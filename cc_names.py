@@ -237,11 +237,30 @@ class Names:
         return "".join(out) + text[last:]
 
 
+def _whole_tickers(words: list[dict]) -> list[dict]:
+    """ "BM" "&R" is how BMNR gets written down: the N is heard as "and". Put back together when that makes a real ticker."""
+    out: list[dict] = []
+    for w in words:
+        for both in ([out[-1], w], [w]) if out else ([w],):
+            text = "".join(str(x.get("word") or "").strip() for x in both)
+            m = re.fullmatch(r"([A-Z]{1,3})&([A-Z]{1,2})((?:['’]s)?[.,?!;:]*)", text)
+            if m and f"{m[1]}N{m[2]}" in TICKERS:
+                out[len(out) - len(both) + 1:] = [{**both[0], "word": f"{m[1]}N{m[2]}{m[3]}", "end": w.get("end")}]
+                break
+        else:
+            out.append(w)
+    return out
+
+
 def fix(spec: dict[str, Any], title: str = "", script: str = "", captions: bool = True) -> tuple[dict[str, Any], str, int]:
     """(spec, title, how many words changed). Changes only what is certain, and nothing he typed himself."""
+    whole = _whole_tickers(spec.get("words") or []) if captions else []
+    joined = whole != (spec.get("words") or []) if captions else False
+    if joined:
+        spec = {**spec, "words": whole}
     names = Names(spec, title, script)
     sure = names.sure(spec, title)
-    out, count = dict(spec), 0
+    out, count = dict(spec), int(joined)
 
     def text(t: str) -> str:
         nonlocal count
@@ -284,6 +303,7 @@ def to_check(spec: dict[str, Any], title: str = "", script: str = "") -> list[di
     """Words that look wrong but could be right: [{"word", "guess", "where", "around"}]."""
     if not _dictionary():
         return []
+    spec, title, _ = fix(spec, title, script)  # what gets fixed by itself is no question
     names, out = Names(spec, title, script), {}
     said = [str(w.get("word") or "") for w in spec.get("words") or []]
     for i, t in enumerate(said):

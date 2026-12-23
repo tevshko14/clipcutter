@@ -269,23 +269,57 @@ class Shorts(unittest.TestCase):
         self.assertLess(lanes["Full-screen camera"], lanes["WhisperX Kinetic Captions"])
 
 
+class RoundedOutLoud(unittest.TestCase):
+    def verdict(self, shown, said, script=""):
+        cue = {"template": "lower_third_stat", "start_sec": 0, "end_sec": 5, "props": {"headline": shown}}
+        return fl.check_cue(cue, fl.Evidence([{"start": 0, "end": 9, "text": said}], script))
+
+    def test_the_way_people_round_is_the_same_number(self):
+        for shown, said in (("34.4% of revenue", "would roughly account for 34% of revenue"), ("$1.94M fine", "nearly $2 million in fines"),
+                            ("$14.3B in debt", "about 14 billion dollars"), ("$798.2B revenue", "roughly $800 billion"), ("38.7% margin", "it went from 38.7 to 37.8"), ("28.4x sales", "28 times sales")):
+            self.assertEqual(self.verdict(shown, said)["verdict"], "verified", shown)
+
+    def test_a_different_number_is_not(self):
+        for shown, said in (("36% of revenue", "34% of revenue"), ("$1.6B deal", "a $2 billion deal"), ("3.4% yield", "a 3% yield"),
+                            ("$34.4M", "34% of revenue"), ("34.6%", "34%"), ("99.3% owned", "100% owned"), ("$780B revenue", "$800 billion")):
+            self.assertIn(self.verdict(shown, said)["verdict"], fl.HELD, shown)
+
+    def test_it_says_what_he_said_and_what_the_script_says(self):
+        claim = self.verdict("$2.17B Nebius Investment", "a $2 billion investment", "They have $2.1B invested in Nebius.")["claims"][0]
+        self.assertEqual((claim["you_said"], claim["script_says"], claim["new_text"]), ("$2 billion", "$2.1B", "$2B Nebius Investment"))
+
+    def test_it_never_offers_a_number_about_something_else(self):
+        for shown, said, script in (("$900B Investment", "a $2 billion investment", ""), ("38.7% cash conversion", "receivables grew 41% this year", ""),
+                                    ("Robinhood (HOOD) 35%", "I added to it", "That would mean about 33% downside. If Robinhood meets expectations")):
+            claim = self.verdict(shown, said, script)["claims"][0]
+            self.assertFalse({"you_said", "script_says", "change_to", "new_text"} & set(claim), (shown, claim))
+        script_only = self.verdict("Nvidia swing of $500B", "what a day", "Nvidia had a swing of $518B")["claims"][0]
+        self.assertEqual((script_only["script_says"], script_only.get("change_to")), ("$518B", None), "he didn't say it, so it isn't how he said it")
+
+    def test_a_number_is_changed_wherever_it_is_kept(self):
+        self.assertEqual(fl.with_text({"parties": [{"gives": "$2.4B loan"}]}, "parties[0].gives", "$2B loan"), {"parties": [{"gives": "$2B loan"}]})
+        self.assertEqual(fl.with_text({"statNumber": 34.4, "suffix": "%"}, "statNumber", "40%"), {"statNumber": 40, "prefix": "", "suffix": "%", "decimals": 0})
+        self.assertEqual(fl.with_text({"bars": [{"display": "$4B", "value": 40}]}, "bars[0].display", "$5B"), {"bars": [{"display": "$5B", "value": 50}]})
+
+
 class LongForm(unittest.TestCase):
     def cue(self, cid, headline, **extra):
         return {"id": cid, "enabled": True, "template": "lower_third_stat", "start_sec": 1, "end_sec": 5,
                 "props": {"headline": headline}, **extra}
 
-    def test_held_graphics_never_reach_the_render_or_the_timeline(self):
+    def test_a_graphic_to_check_is_made_and_only_an_empty_one_is_left_out(self):
         with tempfile.NamedTemporaryFile(suffix=".mp4") as f:
             done = {"rendered_path": f.name, "status": "rendered", "duration_sec": 4, "native_duration_sec": 4}
             cues = [self.cue("good", "Up 40%", **done), self.cue("bad", "Up 900%", **done),
-                    self.cue("mine", "Up 900%", user_custom=True, **done)]
+                    self.cue("mine", "Up 900%", user_custom=True, **done), {**self.cue("empty", "", **done), "template": "stat_hero"}]
             mot.check_cue_facts(cues, [{"start": 0, "end": 6, "text": "it is up 40%"}])
-            self.assertEqual([p["id"] for p in mot.motion_cues_to_visual_placements(cues)], ["good", "mine"])
+            self.assertEqual([p["id"] for p in mot.motion_cues_to_visual_placements(cues)], ["good", "bad", "mine"])
+            self.assertEqual(fl.notes(cues), "1 graphic has something to check · 1 graphic left out: nothing to show yet")
             raw = {"id": "slide", "start_sec": 1, "end_sec": 5}
-            self.assertFalse(mot.should_suppress_raw_phase3_placement(raw, "upgrade_motion", [cues[1]]))
+            self.assertFalse(mot.should_suppress_raw_phase3_placement(raw, "upgrade_motion", [cues[3]]))
             self.assertTrue(mot.should_suppress_raw_phase3_placement(raw, "upgrade_motion", [cues[0]]))
         with tempfile.TemporaryDirectory() as d, mock.patch.object(mot, "_build_remotion_runtime") as started:
-            mot.render_motion_cues_batch([cues[1]], Path(d))
+            mot.render_motion_cues_batch([cues[3]], Path(d))
             started.assert_not_called()
 
     def test_cut_words_are_not_evidence(self):
@@ -371,12 +405,38 @@ class LongFormEndpoints(unittest.TestCase):
         job = self.client.get(f"/api/roughcut/jobs/{self.jid}").get_json()
         self.assertTrue(fl.is_held(self.cues(job.get("job", job)["motion"])["num"]))
 
-    def test_typed_edit_counts_and_a_held_graphic_cannot_be_rendered(self):
+    def put(self, **cue):
+        motion = self.stored()
+        motion["cues"].append({"id": "x", "enabled": True, "start_sec": 1, "end_sec": 5, "duration_sec": 4, "status": "rendered", **cue})
+        with self.cc.with_db() as conn:
+            units = [{"id": "u1", "start": 0, "end": 6, "text": "trading is up 40%", "keep": True}]
+            conn.execute("UPDATE roughcut_jobs SET motion_json = ?, analysis_json = ? WHERE id = ?", (json.dumps(motion), json.dumps({"units": units}), self.jid))
+            conn.commit()
+
+    def settle(self, how, cue="x"):
+        res = self.client.post(f"/api/roughcut/jobs/{self.jid}/motion/approve", json={"cue_id": cue, how: True})
+        return self.cues(res.get_json()["motion"])[cue] if res.status_code == 200 else res.get_json()
+
+    def test_one_answer_changes_or_keeps_everything_on_a_graphic(self):
+        self.put(template="lower_third_stat", props={"headline": "Trading up 43%"})
+        job = self.client.get(f"/api/roughcut/jobs/{self.jid}").get_json()
+        claim = self.cues(job.get("job", job)["motion"])["x"]["fact"]["claims"][0]
+        self.assertEqual((claim["you_said"], claim["change_to"], claim["new_text"]), ("40%", "40%", "Trading up 40%"))
+        cue = self.settle("as_said")
+        self.assertEqual((cue["props"]["headline"], cue["status"], fl.is_held(cue)), ("Trading up 40%", "planned", False))
+        self.assertIn("error", self.settle("as_said"), "nothing left to change")
+        self.assertFalse(fl.is_held(self.settle("keep", "num")))
+        self.assertTrue(fl.is_held(self.settle("keep", "theirs")), "someone else's quote still needs its source")
+
+    def test_typed_edit_counts_and_a_graphic_to_check_can_be_rendered(self):
         url = f"/api/roughcut/jobs/{self.jid}/motion"
-        with mock.patch.object(self.cc.threading, "Thread") as thread:
-            res = self.client.post(url + "/render", json={"cue_id": "num"})
-            self.assertEqual(res.status_code, 400)
+        self.put(template="stat_hero", props={"label": "Revenue"})
+        with mock.patch.object(self.cc.threading, "Thread") as thread, mock.patch.object(self.cc.mot, "find_motion_engine_dir", return_value=Path("/tmp")):
+            self.assertEqual(self.client.post(url + "/render", json={"cue_id": "x"}).status_code, 400)
             thread.assert_not_called()
+            self.assertEqual(self.client.post(url + "/render", json={"cue_id": "num"}).status_code, 200)
+            thread.assert_called_once()
+        self.addCleanup(self.cc._motion_render_state.pop, self.jid, None)
         res = self.client.put(url, json={"cue_id": "num", "props": {"headline": "Up 90%"}}).get_json()
         self.assertFalse(fl.is_held(self.cues(res["motion"])["num"]))
 

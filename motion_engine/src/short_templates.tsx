@@ -1901,6 +1901,20 @@ export const ShortCaptionsLayerTemplate: React.FC<{ props: Record<string, any> }
     return null;
   }, [lines, t]);
 
+  // Captions are always one line: a line that would be too wide is set a little smaller instead of wrapping.
+  const fit = useMemo(() => {
+    if (!activeLine) return 1;
+    const pen = document.createElement('canvas').getContext('2d');
+    if (!pen) return 1;
+    pen.font = `${isWordCut ? 800 : 900} ${fontSize}px ${isWordCut ? BRAND.fontSans : BRAND.fontDisplay}`;
+    const pad = isGoldBox || isMarker ? 32 : 8;
+    const wide = activeLine.words.reduce((sum, w) => {
+      const txt = isWordCut ? w.word : w.word.toUpperCase();
+      return sum + pen.measureText(txt).width + txt.length * letterSpacingEm * fontSize + pad;
+    }, (activeLine.words.length - 1) * wordGapPx + (isGoldBox ? 60 : 40));
+    return Math.max(0.55, Math.min(1, 900 / wide));
+  }, [activeLine, fontSize, isWordCut, isGoldBox, isMarker, letterSpacingEm, wordGapPx]);
+
   const linePop = activeLine
     ? BRAND.spring({
         frame: Math.max(0, Math.round((t - activeLine.lineStart) * fps)),
@@ -1932,11 +1946,10 @@ export const ShortCaptionsLayerTemplate: React.FC<{ props: Record<string, any> }
             style={{
               maxWidth: 900,
               display: 'inline-flex',
-              flexWrap: 'wrap',
+              flexWrap: 'nowrap',
               justifyContent: 'center',
               alignItems: 'center',
-              rowGap: Math.round(wordGapPx * 0.55),
-              columnGap: wordGapPx,
+              columnGap: Math.round(wordGapPx * fit),
               padding: isGoldBox ? '16px 28px' : '10px 20px',
               borderRadius: 22,
               background: isGoldBox ? 'rgba(5, 9, 32, 0.80)' : 'transparent',
@@ -1986,7 +1999,7 @@ export const ShortCaptionsLayerTemplate: React.FC<{ props: Record<string, any> }
                   key={`${wi}_${w.start}`}
                   style={{
                     fontFamily: isWordCut ? BRAND.fontSans : BRAND.fontDisplay,
-                    fontSize,
+                    fontSize: fontSize * fit,
                     fontWeight: isWordCut ? 800 : 900,
                     textTransform: isWordCut ? 'none' : 'uppercase',
                     letterSpacing: `${letterSpacingEm}em`,

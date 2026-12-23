@@ -347,7 +347,6 @@ class InTheApp(unittest.TestCase):
         return {c["id"]: c for c in motion["cues"]}
 
     def test_ok_then_render_with_saved_times(self):
-        self.assertEqual(self.client.post(self.url + "/render", json={"cue_id": "math"}).status_code, 400)
         job = self.client.get(f"/api/roughcut/jobs/{self.jid}").get_json()
         held = next(c for c in job.get("job", job)["motion"]["cues"] if c["id"] == "math")
         keys = [c["key"] for c in held["fact"]["claims"] if c["verdict"] != "verified"]

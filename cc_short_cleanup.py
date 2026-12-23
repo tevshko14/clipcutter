@@ -345,6 +345,15 @@ def _put_back(short_id: str, before: dict, applied_spec: str = "") -> None:
         conn.commit()
 
 
+def own_fixes(short_id: str, before: dict, after: dict) -> None:
+    """The video maker fixed names or cuts by itself. That is part of the clean-up, not a newer edit of his."""
+    was = previous(short_id)
+    if was and was["state"] == "making" and json.loads(was["applied_spec"]) == before:
+        with with_db() as conn:
+            conn.execute("UPDATE short_versions SET applied_spec = ? WHERE short_id = ?", (json.dumps(after), short_id))
+            conn.commit()
+
+
 def recover() -> int:
     """After a restart: a Short whose new version was never finished goes back to the video it had."""
     with with_db() as conn:
