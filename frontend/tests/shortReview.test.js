@@ -1,14 +1,20 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { canApprove, cardFields, cardLine, graphicsOf, heldText, lengthOf, listOf, nextId, postingText, previewParts, problems, reviewList } from '../src/lib/shortReview.js'
+import { canApprove, cardFields, cardLine, graphicsOf, heldText, isPosted, lengthOf, listOf, nextId, postingText, previewParts, problems, reviewList } from '../src/lib/shortReview.js'
 
 const job = (id, over = {}) => ({ id, lifecycle_stage: 'active', status: 'ready', output_mp4_path: '/x.mp4', source_kind: 'clip', spec: {}, ...over })
 
 test('older Shorts land in the right list', () => {
   assert.equal(listOf({}), 'decide')
-  assert.equal(listOf(job('a', { lifecycle_stage: 'scheduled' })), 'post')
-  assert.equal(listOf(job('a', { lifecycle_stage: 'posted' })), 'posted')
-  assert.equal(listOf(job('a', { lifecycle_stage: 'archived' })), 'posted')
+  assert.equal(listOf(job('a', { lifecycle_stage: 'scheduled' })), 'approved')
+  assert.equal(listOf(job('a', { lifecycle_stage: 'posted' })), 'approved')
+  assert.equal(listOf(job('a', { lifecycle_stage: 'archived' })), 'approved')
+})
+
+test('approved Shorts share one list, with the posted ones last', () => {
+  const jobs = [job('old', { lifecycle_stage: 'posted' }), job('ticked', { lifecycle_stage: 'scheduled', posted_yt: true }), job('new', { lifecycle_stage: 'scheduled' }), job('open')]
+  assert.deepEqual(reviewList(jobs, 'approved').map((j) => j.id), ['new', 'old', 'ticked'])
+  assert.deepEqual(jobs.map(isPosted), [true, true, false, false])
 })
 
 test('the ones he can watch come first and keep their order', () => {

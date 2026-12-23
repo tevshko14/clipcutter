@@ -1,12 +1,9 @@
 import { cardMetric } from './cardText.js'
 // Deciding on finished Shorts: which list one is in, the order to go through them, and what needs his attention.
 
-/** 'decide' (not answered yet), 'post' (approved) or 'posted'. Stored as lifecycle_stage active / scheduled / posted. */
-export function listOf(job) {
-  const stage = job?.lifecycle_stage || 'active'
-  if (stage === 'active') return 'decide'
-  return stage === 'scheduled' ? 'post' : 'posted'
-}
+/** 'decide' (not answered yet) or 'approved', posted or not. Stored as lifecycle_stage active / scheduled / posted. */
+export const listOf = (job) => ((job?.lifecycle_stage || 'active') === 'active' ? 'decide' : 'approved')
+export const isPosted = (job) => !!(job && (job.lifecycle_stage === 'posted' || job.posted_yt || job.posted_ig || job.posted_tt))
 
 export const GROUPS = [
   { id: 'watch', label: 'Ready to watch' },
@@ -15,13 +12,13 @@ export const GROUPS = [
 ]
 export const groupOf = (job) => (job.status === 'ready' && job.output_mp4_path ? 'watch' : job.status === 'rendering' ? 'making' : 'unmade')
 
-/** One list, with the ones he can watch right now first. */
+/** One list, with the ones he can watch right now first, and the ones already posted last. */
 export function reviewList(jobs, list, source = 'all') {
   const rank = (j) => GROUPS.findIndex((g) => g.id === groupOf(j))
   return jobs
     .filter((j) => listOf(j) === list && (source === 'all' || j.source_kind === source))
     .map((job, i) => ({ job, i }))
-    .sort((a, b) => rank(a.job) - rank(b.job) || a.i - b.i)
+    .sort((a, b) => (list === 'approved' && isPosted(a.job) - isPosted(b.job)) || rank(a.job) - rank(b.job) || a.i - b.i)
     .map(({ job }) => job)
 }
 

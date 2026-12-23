@@ -10166,6 +10166,14 @@ def api_shorts_job_detail(short_id):
         return jsonify({"error": f"Invalid layout: {fields['layout']}"}), 400
     if "spec" in fields and not isinstance(fields["spec"], dict):
         return jsonify({"error": "spec must be an object"}), 400
+    ticks = ("posted_yt", "posted_ig", "posted_tt")
+    if any(k in fields for k in ticks) and "lifecycle_stage" not in fields:  # one tick is posted, no ticks is only approved
+        now = shorts_eng.get_short_job(short_id) or {}
+        if any(fields.get(k, now.get(k)) for k in ticks):
+            if now.get("lifecycle_stage") in ("active", "scheduled"):
+                fields["lifecycle_stage"] = "posted"
+        elif now.get("lifecycle_stage") == "posted":
+            fields["lifecycle_stage"] = "scheduled"
     if fields.get("lifecycle_stage") == "posted":  # posting settles it: the version he posted is the one he keeps
         short_cleanup.choose(short_id, "new", _trash_file)
     if "spec" in fields:

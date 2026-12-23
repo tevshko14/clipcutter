@@ -4,7 +4,7 @@ import {
   MoreHorizontal, Plus, RotateCcw, Scissors, ShieldCheck, SkipForward, SlidersHorizontal, Trash2, Type, Video, Wand2, Wrench,
 } from 'lucide-react'
 import { cn } from '@/lib/utils'
-import { GROUPS, canApprove, groupOf, lengthOf, listOf, postingText, previewParts, problems } from '@/lib/shortReview'
+import { GROUPS, canApprove, groupOf, isPosted, lengthOf, listOf, postingText, previewParts, problems } from '@/lib/shortReview'
 import { ActionMenu } from './ui/ActionMenu'
 import { Button, Modal, Select } from './ui/primitives'
 import { NameQuestions } from './NameQuestions'
@@ -12,11 +12,10 @@ import { RecordingPreview } from './ShortIdeas'
 import { GraphicFixes, NextLines } from './ShortFixes'
 import { CleanupCard } from './ShortsCleanup'
 
-const LISTS = [['decide', 'To decide'], ['post', 'To post'], ['posted', 'Posted']]
+const LISTS = [['decide', 'To decide'], ['approved', 'Approved']]
 const EMPTY = {
   decide: ['Nothing left to decide', 'Say yes to an idea, or pick a source video, and the Short shows up here.'],
-  post: ['Nothing to post', 'Shorts you approve wait here until you post them.'],
-  posted: ['Nothing posted yet', 'Shorts you mark as posted end up here.'],
+  approved: ['Nothing approved yet', 'Shorts you approve end up here, with their titles and captions to copy.'],
 }
 const SOURCES = [['all', 'All Shorts'], ['clip', 'From livestreams'], ['roughcut', 'From rough cuts'], ['edited_video', 'From edited videos'], ['edited_short', 'Edited elsewhere'], ['companion', 'Recorded as a Short']]
 const APPS = [['posted_yt', 'YouTube'], ['posted_ig', 'Instagram'], ['posted_tt', 'TikTok']]
@@ -46,14 +45,14 @@ function Queue({ jobs, list, counts, onList, source, onSource, selectedId, onSel
       {list === 'decide' && <CleanupCard cleanup={cleanup} titleOf={titleOf} onOpen={onCleanup} />}
       <div className="flex-1 overflow-y-auto p-2">
         {jobs.length === 0 && <p className="px-3 py-6 text-center text-[13px] text-[var(--ink-secondary)]">{loading ? 'Loading your Shorts…' : source === 'all' ? EMPTY[list][0] : 'None from this source.'}</p>}
-        {GROUPS.map((g) => {
-          const inGroup = jobs.filter((j) => groupOf(j) === g.id)
+        {(list === 'decide' ? GROUPS : [{ id: 'all' }]).map((g) => {
+          const inGroup = g.id === 'all' ? jobs : jobs.filter((j) => groupOf(j) === g.id)
           if (!inGroup.length) return null
           return (
             <section key={g.id} className="mb-3">
               {list === 'decide' && <h2 className="px-2.5 pb-1 pt-1.5 text-[13px] text-[var(--ink-muted)]">{g.label} ({inGroup.length})</h2>}
               {inGroup.map((j) => {
-                const note = j.status === 'rendering' ? `${Math.round(j.progress || 0)}%` : j.status === 'error' ? 'Stopped' : edited[j.id] ? 'Changed' : cleanup.waiting.includes(j.id) ? 'New version' : ''
+                const note = j.status === 'rendering' ? `${Math.round(j.progress || 0)}%` : j.status === 'error' ? 'Stopped' : edited[j.id] ? 'Changed' : cleanup.waiting.includes(j.id) ? 'New version' : list === 'approved' && isPosted(j) ? 'Posted' : ''
                 return (
                   <button key={j.id} type="button" data-short={j.id} aria-current={j.id === selectedId || undefined} onClick={() => onSelect(j.id)}
                     className={cn('block w-full rounded-[7px] px-2.5 py-2 text-left cursor-pointer', j.id === selectedId ? 'bg-[var(--surface-active)]' : 'hover:bg-[var(--surface-hover)]')}>
@@ -141,7 +140,7 @@ function FixPanel({ job, act, layouts, trimming, directing, slowAi, onClose, vid
   )
 }
 
-function PostPanel({ job, act, writing, posted }) {
+function PostPanel({ job, act, writing }) {
   const text = postingText(job)
   return (
     <section aria-label="Post this Short" className="space-y-4">
@@ -172,13 +171,8 @@ function PostPanel({ job, act, writing, posted }) {
         </div>
       </div>
       <div className="flex flex-wrap gap-2">
-        {posted
-          ? <Button onClick={() => act.move('active')}><RotateCcw className="h-4 w-4" />Back to deciding</Button>
-          : <>
-              <Button variant="primary" onClick={() => act.move('posted')}><CheckCircle2 className="h-4 w-4" />I've posted it</Button>
-              <Button onClick={act.reveal}><FolderOpen className="h-4 w-4" />Show the file</Button>
-              <Button variant="ghost" onClick={() => act.move('active')}>Not ready after all</Button>
-            </>}
+        {job.output_mp4_path && <Button onClick={act.reveal}><FolderOpen className="h-4 w-4" />Show the file</Button>}
+        <Button variant="ghost" onClick={() => act.move('active')}><RotateCcw className="h-4 w-4" />Back to deciding</Button>
       </div>
     </section>
   )
@@ -297,7 +291,7 @@ export default function ShortReview({
                   job.output_mp4_path && { label: 'Save a copy to Downloads', icon: Download, onSelect: act.download },
                   { label: 'Export for Resolve', icon: Layers, onSelect: act.resolve },
                   watchable && { label: 'Check the video for problems', icon: ShieldCheck, onSelect: act.check },
-                  where !== 'posted' && { label: 'Mark as posted', icon: CheckCircle2, onSelect: () => act.move('posted') },
+                  where === 'decide' && { label: 'Already posted', icon: CheckCircle2, onSelect: () => act.move('posted') },
                   { label: 'Delete', icon: Trash2, danger: true, onSelect: () => setDeleting(true) },
                 ]}>
                   <Button size="icon" className="h-9 w-9" aria-label="More for this Short"><MoreHorizontal className="h-4 w-4" /></Button>
@@ -360,7 +354,7 @@ export default function ShortReview({
               {where !== 'decide' && (
                 <>
                   {!canApprove(job, edited) && <Button disabled={job.status === 'rendering'} onClick={run.make}><Video className="h-4 w-4" />{makeLabel}</Button>}
-                  <PostPanel job={job} act={act} writing={writing} posted={where === 'posted'} />
+                  <PostPanel job={job} act={act} writing={writing} />
                 </>
               )}
 

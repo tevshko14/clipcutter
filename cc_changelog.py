@@ -10,6 +10,10 @@ Write each line for Tevis: what he will notice, in plain words, no file or code 
 KINDS = ("new", "better", "fixed")
 
 RELEASES = [
+    {"version": "6.17.1", "date": "2026-12-23", "title": "Two lists for Shorts", "changes": [
+        ("better", "Shorts now has two lists: To decide and Approved. To post and Posted are one list, with the ones you haven't posted yet on top."),
+        ("better", "There's no \"I've posted it\" button any more. Tick YouTube, Instagram or TikTok on an approved Short and it's marked as posted. Untick it and it isn't."),
+    ]},
     {"version": "6.17.0", "date": "2026-12-23", "title": "Shorts cut more like yours", "changes": [
         ("new", "When you say yes to a Short from a long video, ClipCutter now writes the cut the way you do. It reads the whole video, opens on the news, brings in the results from wherever you said them, and ends on your view. Before, it took one stretch of the video and stopped where that stopped. Expect Shorts of about 1:20 to 2:30, often longer than the idea you said yes to."),
         ("fixed", "Shorts from your rough cuts keep your natural pauses. They were cut hard after every sentence, about 16 cuts a minute where your own rough cut has 4."),

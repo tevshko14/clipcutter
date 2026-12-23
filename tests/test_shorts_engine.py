@@ -926,6 +926,12 @@ class TestShortsPackagingAndCoverM3(unittest.TestCase):
         r_sch = self.client.get("/api/shorts/jobs?lifecycle_stage=scheduled").get_json()["jobs"]
         self.assertFalse(any(x["id"] == j["id"] for x in r_act))
         self.assertTrue(any(x["id"] == j["id"] for x in r_sch))
+        stage = lambda **ticks: self.client.put(f"/api/shorts/jobs/{j['id']}", json=ticks).get_json()["job"]["lifecycle_stage"]
+        self.assertEqual(stage(posted_yt=1), "posted")
+        self.assertEqual(stage(posted_ig=1), "posted")
+        self.assertEqual(stage(posted_yt=0), "posted")
+        self.assertEqual(stage(posted_ig=0), "scheduled")  # no ticks left: approved, not posted
+        self.assertEqual(stage(title="New name"), "scheduled")
         self.shorts.update_short_job(j["id"], lifecycle_stage="archived")
         self.assertEqual(self.shorts.get_short_job(j["id"])["lifecycle_stage"], "archived")
 

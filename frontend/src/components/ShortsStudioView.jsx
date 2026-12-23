@@ -243,7 +243,7 @@ export function ShortsStudioView({
   const [covSparkline, setCovSparkline] = useState(false)
   const [ytDescDraft, setYtDescDraft] = useState('')
   const [ideasNonce, setIdeasNonce] = useState(0)
-  const [reviewing, setReviewing] = useState('decide') // 'decide' | 'post' | 'posted'
+  const [reviewing, setReviewing] = useState('decide') // 'decide' | 'approved'
   // Shorts changed since their video was made. Kept across restarts, so an out-of-date video can't be approved.
   const [dirtyMap, setDirtyMap] = useState(() => {
     try { return JSON.parse(localStorage.getItem('cc_shorts_changed') || '{}') } catch { return {} }
@@ -1403,7 +1403,7 @@ export function ShortsStudioView({
     }
     setJobs((cur) => cur.map((j) => (j.id === jobObj.id ? res.job : j)))
     setSelectedId((cur) => (cur === jobObj.id ? after : cur))
-    toast.success({ active: 'Back in To decide', scheduled: 'Approved. It\u2019s in To post.', posted: 'Marked as posted' }[nextStage], {
+    toast.success({ active: 'Back in To decide', scheduled: 'Approved', posted: 'In Approved, marked as posted' }[nextStage], {
       description: jobObj.title,
       action: {
         label: 'Undo',
@@ -1431,10 +1431,10 @@ export function ShortsStudioView({
     toast.success('Short deleted')
   }
 
+  // The first tick makes it posted and the last one off makes it only approved. It stays in Approved either way.
   const tickPosted = (key, on) => {
-    const all = ['posted_yt', 'posted_ig', 'posted_tt'].every((k) => (k === key ? on : selectedJob[k]))
-    if (all && listOf(selectedJob) !== 'posted') void setJobLifecycle(selectedJob, 'posted', { [key]: 1 })
-    else void patchSelected({ [key]: on ? 1 : 0 }, true)
+    const any = ['posted_yt', 'posted_ig', 'posted_tt'].some((k) => (k === key ? on : selectedJob[k]))
+    void patchSelected({ [key]: on ? 1 : 0, lifecycle_stage: any ? 'posted' : 'scheduled' }, true)
   }
 
   // Adjust opens on the part he asked for: 'design', 'packaging', or a section inside Design.
@@ -1852,7 +1852,7 @@ export function ShortsStudioView({
     updateSpecField({ beats })
   }
 
-  const listCounts = { decide: 0, post: 0, posted: 0 }
+  const listCounts = { decide: 0, approved: 0 }
   for (const j of jobs) listCounts[listOf(j)] += 1
 
   // Distinct show names (ordered by most recent clip first) + date-range & sort logic
