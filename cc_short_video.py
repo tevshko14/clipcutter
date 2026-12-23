@@ -313,6 +313,18 @@ def _probe_media(path: str | Path) -> Dict[str, Any]:
     }
 
 
+def _whole_frames(segs: List[Tuple[float, float, float]], fps: int) -> List[int]:
+    """How many frames each piece gets, so the joined video never drifts from the plan by more than half a frame.
+
+    Rounding every piece up made captions run ahead of his voice, 0.4 seconds after 24 cuts."""
+    out, at, done = [], 0.0, 0
+    for t0, t1, *_ in segs:
+        at += t1 - t0
+        out.append(max(1, round(at * fps) - done))
+        done += out[-1]
+    return out
+
+
 def _extract_stitched_source(
     source_video: str | Path,
     segments: Optional[List[Dict[str, float]]],
@@ -348,7 +360,7 @@ def _extract_stitched_source(
         st_stat = src_p.stat()
         key_blob = json.dumps(
             {
-                "v": 3,
+                "v": 4,  # 4: pieces join on whole frames
                 "src": str(src_p.resolve()),
                 "sz": st_stat.st_size,
                 "mt": int(st_stat.st_mtime),
@@ -372,7 +384,11 @@ def _extract_stitched_source(
     v_enc = _h264_encode_args(bitrate="14M", crf="16")
     has_audio = bool(info.get("has_audio", True))
 
-    def _stitch_batch(batch_segs: List[Tuple[float, float, float]], dest_mp4: Path) -> None:
+    frames = _whole_frames(segs, fps)
+
+    def _stitch_batch(batch_segs: List[Tuple[float, float, float]], dest_mp4: Path, batch_frames: List[int]) -> None:
+        # Joining compressed sound pads every join, so the parts of a long list stay uncompressed (.mov).
+        sound = ["-c:a", "pcm_s16le"] if dest_mp4.suffix == ".mov" else ["-c:a", "aac", "-b:a", "256k"]
         if len(batch_segs) == 1:
             t0, t1, _ = batch_segs[0]
             dur = max(0.05, t1 - t0)
@@ -384,7 +400,7 @@ def _extract_stitched_source(
                 cmd += ["-vf", vf_color]
             cmd += ["-r", str(fps), *v_enc]
             if has_audio:
-                cmd += ["-c:a", "aac", "-b:a", "256k", "-ar", "48000", "-ac", "2"]
+                cmd += [*sound, "-ar", "48000", "-ac", "2"]
             else:
                 cmd += ["-an"]
             cmd += ["-movflags", "+faststart", str(dest_mp4)]
@@ -400,21 +416,24 @@ def _extract_stitched_source(
                 fade_d = min(0.015, seg_d * 0.25)
                 fade_out_d = min(fade_out, seg_d * 0.25)
                 fade_out_st = max(0.0, seg_d - fade_out_d)
-                inputs += ["-ss", f"{t0:.3f}", "-t", f"{seg_d:.3f}", "-i", str(src_p)]
-                f_parts.append(f"[{idx}:v]fps={fps},setpts=PTS-STARTPTS{color_suffix}[v{idx}]")
+                n = batch_frames[idx]
+                # A little extra is read, then picture and sound are cut to the same whole frames. The fade keeps the extra silent.
+                inputs += ["-ss", f"{t0:.3f}", "-t", f"{seg_d + 0.1:.3f}", "-i", str(src_p)]
+                f_parts.append(f"[{idx}:v]fps={fps},setpts=PTS-STARTPTS,tpad=stop_mode=clone:stop_duration=0.2,trim=end_frame={n},setpts=PTS-STARTPTS{color_suffix}[v{idx}]")
                 if has_audio:
                     # Smooth 15ms audio micro-ramps eliminate clicks/pops across tightened pause & filler cuts
                     f_parts.append(
                         f"[{idx}:a]aresample=48000:async=1:first_pts=0,aformat=channel_layouts=stereo,"
                         f"asetpts=PTS-STARTPTS,"
-                        f"afade=t=in:st=0:d={fade_d:.3f},afade=t=out:st={fade_out_st:.3f}:d={fade_out_d:.3f}[a{idx}]"
+                        f"afade=t=in:st=0:d={fade_d:.3f},afade=t=out:st={fade_out_st:.3f}:d={fade_out_d:.3f},"
+                        f"apad,atrim=end={n / fps:.6f}[a{idx}]"
                     )
                     concat_in.append(f"[v{idx}][a{idx}]")
                 else:
                     concat_in.append(f"[v{idx}]")
             if has_audio:
                 f_parts.append(f"{''.join(concat_in)}concat=n={len(batch_segs)}:v=1:a=1[vout][aout]")
-                map_args = ["-map", "[vout]", "-map", "[aout]", "-c:a", "aac", "-b:a", "256k", "-ar", "48000", "-ac", "2"]
+                map_args = ["-map", "[vout]", "-map", "[aout]", *sound, "-ar", "48000", "-ac", "2"]
             else:
                 f_parts.append(f"{''.join(concat_in)}concat=n={len(batch_segs)}:v=1:a=0[vout]")
                 map_args = ["-map", "[vout]", "-an"]
@@ -435,15 +454,15 @@ def _extract_stitched_source(
     target_mp4 = _partial_path(publish_mp4)
 
     if len(segs) <= 20:
-        _stitch_batch(segs, target_mp4)
+        _stitch_batch(segs, target_mp4, frames)
     else:
         # For heavily tightened Shorts with >20 micro-cuts, stitch in fast-seeked batches of 20 then stream-copy concat
         part_files: List[Path] = []
         concat_txt = out_mp4.parent / f"stitch_concat_{uuid.uuid4().hex[:8]}.txt"
         try:
             for b_idx, start_i in enumerate(range(0, len(segs), 20)):
-                p_mp4 = out_mp4.parent / f"stitch_part_{uuid.uuid4().hex[:6]}_{b_idx:02d}.mp4"
-                _stitch_batch(segs[start_i : start_i + 20], p_mp4)
+                p_mp4 = out_mp4.parent / f"stitch_part_{uuid.uuid4().hex[:6]}_{b_idx:02d}.mov"
+                _stitch_batch(segs[start_i : start_i + 20], p_mp4, frames[start_i : start_i + 20])
                 part_files.append(p_mp4)
             concat_txt.write_text(
                 "\n".join(f"file '{str(p.resolve()).replace(chr(39), chr(39) + chr(92) + chr(39) + chr(39))}'" for p in part_files) + "\n",
@@ -452,7 +471,7 @@ def _extract_stitched_source(
             c_cmd = [
                 "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
                 "-f", "concat", "-safe", "0", "-i", str(concat_txt),
-                "-c", "copy", "-movflags", "+faststart",
+                "-c:v", "copy", "-c:a", "aac", "-b:a", "256k", "-movflags", "+faststart",
                 str(target_mp4),
             ]
             c_res = subprocess.run(c_cmd, capture_output=True, text=True)

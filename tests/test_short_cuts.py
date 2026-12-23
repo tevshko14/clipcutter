@@ -130,5 +130,26 @@ class Layout(unittest.TestCase):
         self.assertLessEqual(round(1080 * min(0.92, sv.SHORT_W / 1266)) * 1266 / 1080, sv.SHORT_W + 2)
 
 
+class InSync(unittest.TestCase):
+    def test_after_many_cuts_picture_and_sound_are_still_where_the_plan_says(self):
+        """26 awkward pieces of a recording that beeps and flashes at the start of each. Two batches, so the join counts too."""
+        import subprocess
+        with TemporaryDirectory() as d:
+            src, starts, length = Path(d) / "src.mp4", [round(0.5 + i * 1.1, 3) for i in range(26)], 0.411
+            on = "+".join(f"between(t,{s + 0.1:.3f},{s + 0.2:.3f})" for s in starts)
+            subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "color=black:s=160x90:r=30:d=30", "-f", "lavfi", "-i", f"aevalsrc='0.5*sin(2*PI*880*t)*({on})':s=48000:d=30",
+                            "-vf", f"drawbox=color=white:t=fill:enable='{on}'", "-c:v", "libx264", "-g", "15", "-c:a", "aac", str(src)], check=True)
+            out, seconds, _ = sv._extract_stitched_source(src, [{"start": s, "end": s + length} for s in starts], Path(d) / "o.mp4", color_look="raw")
+            self.assertAlmostEqual(seconds, 26 * length, delta=0.05)
+            sound = np.abs(np.frombuffer(subprocess.run(["ffmpeg", "-v", "error", "-i", str(out), "-ac", "1", "-ar", "16000", "-f", "s16le", "-"], capture_output=True, check=True).stdout, "<i2").astype(float))
+            light = np.frombuffer(subprocess.run(["ffmpeg", "-v", "error", "-i", str(out), "-vf", "scale=1:1,format=gray", "-f", "rawvideo", "-"], capture_output=True, check=True).stdout, np.uint8)
+            for i in (0, 7, 19, 20, 25):
+                due = i * length + 0.1
+                a = int((due - 0.08) * RATE)
+                self.assertAlmostEqual((a + int(np.argmax(sound[a:a + RATE // 3] > 4000))) / RATE, due, delta=0.04, msg=f"sound of piece {i}")
+                f = int((due - 0.08) * 30)
+                self.assertAlmostEqual((f + int(np.argmax(light[f:f + 10] > 128))) / 30, due, delta=0.06, msg=f"picture of piece {i}")
+
+
 if __name__ == "__main__":
     unittest.main()

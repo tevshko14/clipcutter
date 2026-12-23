@@ -10,6 +10,9 @@ Write each line for Tevis: what he will notice, in plain words, no file or code 
 KINDS = ("new", "better", "fixed")
 
 RELEASES = [
+    {"version": "6.15.1", "date": "2026-12-23", "title": "Captions stay on your voice", "changes": [
+        ("fixed", "In a Short with many cuts, captions and graphics slowly ran ahead of your voice, up to half a second near the end. Now they stay in step the whole way. Shorts you already have get this when you make them again."),
+    ]},
     {"version": "6.15.0", "date": "2026-12-23", "title": "Tell it what's wrong with a graphic", "changes": [
         ("new", "Every graphic in a Short is now listed under Fix. Stop the video on one, press Fix, type what's wrong in your own words, and you see the old and new graphic next to each other. Nothing changes until you press Use this. You can also retype its words or take it off."),
         ("new", "Fix also shows the next sentences you say after a Short ends. Click one and the Short runs to the end of it, without the takes you cut."),
