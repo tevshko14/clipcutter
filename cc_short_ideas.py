@@ -13,6 +13,7 @@ from typing import Any
 
 import cc_shorts as sh
 from cc_db import rows_to_list, with_db
+from cc_live_shorts import usual_look
 
 log = logging.getLogger("clipcutter")
 
@@ -104,6 +105,21 @@ def undo_no(short_id: str) -> bool:
     return bool(moved)
 
 
+def cut_his_way(job: dict[str, Any], task: dict[str, Any]) -> dict[str, Any]:
+    """An idea from a long video, rewritten as one of his own Shorts. Whatever goes wrong, the found cut is still there."""
+    import cc_short_cut
+
+    try:
+        task["message"] = "Writing the cut"
+        new = cc_short_cut.rewrite(job)
+        return (sh.patch_short_job_spec(job["id"], new) or job) if new else job
+    except Exception as e:
+        log.warning("Short %s: kept the found cut: %s", job["id"], e)
+        return job
+    finally:
+        task["message"] = "AI is editing this Short"
+
+
 def make(short_id: str) -> str:
     """Edit and render a Short he said yes to, one at a time. Returns a task id for /api/shorts/mine-tasks."""
     task = {
@@ -123,9 +139,11 @@ def make(short_id: str) -> str:
                 job = sh.update_short_job(short_id, status_message=task["message"])
                 if not job:
                     raise FileNotFoundError("This Short was deleted.")
+                job = cut_his_way(job, task)
                 done = sdir.direct_short_job(
                     short_id, auto_apply_layout=not job["spec"].get("layout_chosen"),
-                    tighten_script=not job["spec"].get("keep_full_cut"),  # a livestream draft is already cut the way he cuts
+                    tighten_script=not job["spec"].get("keep_full_cut"),  # already cut the way he cuts
+                    motion_density=job["spec"].get("motion_density") or usual_look().get("motion_density") or "high",  # his own Shorts change picture about every 4 seconds
                     director="v1",  # v2 is paid per run; he can still pick it on the Short itself
                 )
                 if done["engine"] == "heuristic-director":

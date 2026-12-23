@@ -10,6 +10,11 @@ Write each line for Tevis: what he will notice, in plain words, no file or code 
 KINDS = ("new", "better", "fixed")
 
 RELEASES = [
+    {"version": "6.17.0", "date": "2026-12-23", "title": "Shorts cut more like yours", "changes": [
+        ("new", "When you say yes to a Short from a long video, ClipCutter now writes the cut the way you do. It reads the whole video, opens on the news, brings in the results from wherever you said them, and ends on your view. Before, it took one stretch of the video and stopped where that stopped. Expect Shorts of about 1:20 to 2:30, often longer than the idea you said yes to."),
+        ("fixed", "Shorts from your rough cuts keep your natural pauses. They were cut hard after every sentence, about 16 cuts a minute where your own rough cut has 4."),
+        ("better", "New Shorts change picture as often as the last Short you made yourself."),
+    ]},
     {"version": "6.16.1", "date": "2026-12-23", "title": "Fewer cut-off sentence starts", "changes": [
         ("better", "New rough cuts keep more of the first words of your sentences, like \"In Missouri,\" or \"But what I do like here is\". Tested on your 24 finished videos, it finds about 60 of the 87 you had to put back yourself; before it was 43. Now and then a stray word stays in that you'd cut."),
         ("fixed", "After you publish, ClipCutter again sees which graphics you kept. With the new look it thought you had deleted all of them. Your Nebius video is checked again by itself."),

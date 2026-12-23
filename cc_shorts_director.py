@@ -95,8 +95,8 @@ def extract_kept_timeline_spans(roughcut_job: Dict[str, Any]) -> List[Tuple[floa
             continue
         if c.get("keep") is False or c.get("deleted") is True:
             continue
-        s = c.get("source_start", c.get("start"))
-        e = c.get("source_end", c.get("end"))
+        s = c.get("src_start", c.get("source_start", c.get("start")))  # src_*: what the rough cut's own timeline uses
+        e = c.get("src_end", c.get("source_end", c.get("end")))
         if s is not None and e is not None:
             try:
                 t0, t1 = float(s), float(e)
