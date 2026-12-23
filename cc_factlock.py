@@ -316,7 +316,7 @@ def _quote_of(template: str, props: dict) -> tuple[str, str]:
 # Each entry: any of these fields, at least this many items, what to call it.
 _NEEDED = {
     "stat_hero": [(("statNumber", "toValue"), 1, "number")],
-    "short_stat_punch": [(("statNumber", "toValue"), 1, "number")],
+    "short_stat_punch": [(("statNumber", "toValue", "statement", "statUnit"), 1, "number")],
     "short_metric_counter": [(("toValue",), 1, "number")],
     "lower_third_stat": [(("headline",), 1, "headline")],
     "time_rewind": [(("priceText",), 1, "price")],

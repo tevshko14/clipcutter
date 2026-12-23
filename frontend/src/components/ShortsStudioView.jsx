@@ -1226,7 +1226,7 @@ export function ShortsStudioView({
     }
   }
 
-  const adjustClipBounds = async ({ deltaStart = 0, deltaEnd = 0, finishSentence = false }) => {
+  const adjustClipBounds = async ({ deltaStart = 0, deltaEnd = 0, finishSentence = false, through = 0 }) => {
     if (!selectedJob) return
     const targetId = selectedJob.id
     if (!(await saves.flush(targetId))) return
@@ -1236,6 +1236,7 @@ export function ShortsStudioView({
         delta_start_sec: deltaStart,
         delta_end_sec: deltaEnd,
         extend_to_sentence_end: finishSentence,
+        through_sec: through,
       })
       if (res.error) {
         toast.error(res.error)
@@ -2584,6 +2585,13 @@ export function ShortsStudioView({
             trim: adjustClipBounds,
             layout: (id) => switchJobLayout(id),
             direct: runAiProducer,
+            saveFirst: () => saves.flush(selectedJob.id),
+            changeGraphic: (idx, patch) => updateBeat(idx, patch, true),
+            removeGraphic: (idx) => {
+              const before = selectedJob.spec?.beats || []
+              removeBeat(idx)
+              toast.success('Graphic taken off', { action: { label: 'Undo', onClick: () => updateSpecField({ beats: before }) } })
+            },
             cutWords: () => { openAdjust('script'); void loadScriptEditor(12, 12, false) },
             captions: () => { openAdjust('script'); openCaptionEditor() },
             adjust: openAdjust,

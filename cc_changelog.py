@@ -10,6 +10,14 @@ Write each line for Tevis: what he will notice, in plain words, no file or code 
 KINDS = ("new", "better", "fixed")
 
 RELEASES = [
+    {"version": "6.15.0", "date": "2026-12-23", "title": "Tell it what's wrong with a graphic", "changes": [
+        ("new", "Every graphic in a Short is now listed under Fix. Stop the video on one, press Fix, type what's wrong in your own words, and you see the old and new graphic next to each other. Nothing changes until you press Use this. You can also retype its words or take it off."),
+        ("new", "Fix also shows the next sentences you say after a Short ends. Click one and the Short runs to the end of it, without the takes you cut."),
+        ("new", "Shorts have a new background: chart paper with a stock line and its moving average drifting behind you, darker at the top. It's in Shorts where you stand in front of the graphics."),
+        ("better", "The subscribe button in Shorts is a little bigger."),
+        ("fixed", "When you didn't say a number, a graphic no longer fills in 0, 1 or 100%. It shows your words big instead. Shorts you already have get this when you make them again."),
+        ("fixed", "Changing the start or end of a Short no longer doubles words in the captions, like \"a a\" for \"a few\". Doubled captions you already have are put right when you make the Short again."),
+    ]},
     {"version": "6.14.0", "date": "2026-12-23", "title": "A film reel title and a subscribe page", "changes": [
         ("new", "Your title is now a film reel. The video you're editing zooms out into a reel of your earlier videos, your channel card lands on it, and a subscribe button drops in and gets clicked. The ten clips around the middle are the same every time."),
         ("new", "ClipCutter makes it when you export and puts it where you say \"let's get into the news\", in the same color look as the rest of the video. The pause there is longer, so the whole title plays before you go on. It adds about 30 seconds to an export."),

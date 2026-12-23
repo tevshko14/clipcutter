@@ -119,7 +119,7 @@ export function splitPoint(text: unknown): [string, string] {
   return m ? [m[1], m[2]] : [all, ''];
 }
 
-const ACRONYM = /^(AI|NBIS|US|USA|UK|EU|EV|ETF|ETFS|IPO|SEC|EPS|FCF|NAV|ETH|BTC|HBM|GPU|GPUS|CPU|CEO|CFO|ROI|ROE|YOY|QOQ|M&A|API|GAAP|EBITDA|SAAS|ARR|TAM|DRAM|NAND|NYSE|ATM|AEC|DSP|ASIC|LLM|KPI|CAGR|P\/E|S&P|GW|MW|FY\d*|Q[1-4]|YTD|ATH|APY|ARPU|ROAS|SOTP|CPI|PPI|GDP|FOMC|FDA|FBI|DOJ|FTC|DOE|NASA|MENA|UAE|USD|VC|UX|UBS|FUD|PE|AMD|AMZN|AAPL|NVDA|TSLA|GOOGL|INTC|ORCL|APLD|IREN|II|III|OG|AOC|KYC|[A-Z]*\d[A-Z\d.-]*)$/;
+const ACRONYM = /^(AI|NBIS|US|USA|UK|EU|EV|ETF|ETFS|IPO|SEC|EPS|FCF|NAV|ETH|BTC|HBM|GPU|GPUS|CPU|CEO|CFO|ROI|ROE|YOY|QOQ|M&A|API|GAAP|EBITDA|SAAS|ARR|TAM|DRAM|NAND|NYSE|ATM|AEC|DSP|ASIC|LLM|KPI|CAGR|P\/E|S&P|GW|MW|FY\d*|Q[1-4]|YTD|ATH|APY|ARPU|ROAS|SOTP|CPI|PPI|GDP|FOMC|FDA|FBI|DOJ|FTC|DOE|NASA|MENA|UAE|USD|VC|UX|UBS|FUD|PE|AMD|AMZN|AAPL|NVDA|TSLA|GOOGL|INTC|ORCL|APLD|IREN|II|III|OG|AOC|KYC|PA|CA|GA|VA|WA|IA|AR|AZ|AK|UT|MA|MI|LA|RI|[A-Z]*\d[A-Z\d.-]*)$/;
 
 // Names that aren't plain title case, for when the graphic's other text doesn't spell them.
 const NAMES = new Map(['SpaceX', 'SoFi', 'ByteDance', 'mNAV', 'GPUs', 'TPUs', 'Nscale', 'OpenAI', 'xAI', 'ClickHouse', 'CoreWeave', 'BitMine', 'BlackRock', 'CrowdStrike', 'MicroStrategy', 'BofA', 'CapEx', 'OpEx', 'SaaS', 'YoY', 'QoQ', 'MoM'].map((n) => [n.toUpperCase(), n]));
@@ -140,7 +140,8 @@ export function calmCase(text: unknown, others?: unknown): string {
   };
   read(others);
   let first = true;
-  return s.split(/([^A-Z\d&'’.\/-]+)/).map((w) => {
+  const parts = s.split(/([^A-Z\d&'’.\/-]+)/), last = parts.reduce((at, w, i) => (/[A-Z]/.test(w) ? i : at), 0);
+  return parts.map((w, i) => {
     if (!/[A-Z]/.test(w)) return w;
     const start = first;
     first = false;
@@ -152,7 +153,7 @@ export function calmCase(text: unknown, others?: unknown): string {
     // No vowel means a ticker or a short form (BMNP), apart from "vs".
     if (ACRONYM.test(bare) || (/^[B-DF-HJ-NP-TV-XZ]{2,5}$/.test(bare) && bare !== 'VS')) return w;
     const low = w.toLowerCase();
-    return !start && SMALL.test(low) ? low : low.replace(/(^|[-/])([a-z])/g, (_, a, b) => a + b.toUpperCase());
+    return !start && i !== last && SMALL.test(low) ? low : low.replace(/(^|[-/])([a-z])/g, (_, a, b) => a + b.toUpperCase());
   }).join('');
 }
 

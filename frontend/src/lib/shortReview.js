@@ -1,3 +1,4 @@
+import { cardMetric } from './cardText.js'
 // Deciding on finished Shorts: which list one is in, the order to go through them, and what needs his attention.
 
 /** 'decide' (not answered yet), 'post' (approved) or 'posted'. Stored as lifecycle_stage active / scheduled / posted. */
@@ -102,4 +103,49 @@ export function postingText(job) {
     ['Instagram caption', ig?.caption],
     ['TikTok caption', tt?.caption],
   ].filter(([, text]) => text)
+}
+
+// ---------- Fixing one graphic ----------
+
+const HIDDEN = new Set(['ticker', 'sentiment', 'mode', 'prefix', 'suffix', 'decimals', 'fromValue', 'toValue', 'statNumber', 'value', 'timeframe', 'companyName', 'direction', 'highlightPhrase', 'accent', 'badge', 'highlight', 'presenterSafe', 'overCamera', 'floorY', 'priceData', 'data', 'series', 'points', 'color', 'theme'])
+const NAMES = {
+  kicker: 'Small line at the top', headline: 'Headline', title: 'Headline', label: 'Headline', statement: 'Big words', statUnit: 'Line under the number', sublabel: 'Line under the number',
+  quote: 'Quote', speaker: 'Who said it', role: 'Their role', stamp: 'Stamp', verdict: 'Bottom line', callout: 'Note on the chart', metric: 'Value', display: 'Value',
+}
+
+/** The graphics he can fix, in order, with their place in the plan. */
+export const graphicsOf = (spec) => (spec?.beats || [])
+  .map((beat, index) => ({ key: String(beat?.id || `b${index + 1}`), beat, index }))
+  .filter(({ beat }) => beat && (beat.kind || 'motion') === 'motion')
+  .sort((a, b) => (a.beat.start || 0) - (b.beat.start || 0))
+
+/** Every piece of text on a graphic he can retype: {path, name}, by the names cardText.js reads. */
+export function cardFields({ props = {} } = {}) {
+  const found = []
+  const number = ['statNumber', 'toValue'].find((k) => props[k] !== undefined && props[k] !== null) // also when he just cleared it
+  if (number) found.push({ path: number, name: 'Number' })
+  const walk = (node, path, name) => {
+    if (typeof node === 'string') { if (node.trim() || path) found.push({ path, name }) }
+    else if (Array.isArray(node)) node.forEach((v, i) => walk(v, `${path}[${i}]`, `${name} ${i + 1}`))
+    else if (node && typeof node === 'object') {
+      for (const [k, v] of Object.entries(node)) {
+        if (HIDDEN.has(k)) continue
+        const own = NAMES[k] || k.replace(/([A-Z])/g, ' $1').toLowerCase().replace(/^./, (c) => c.toUpperCase())
+        walk(v, path ? `${path}.${k}` : k, name ? `${name}, ${own.toLowerCase()}` : own)
+      }
+    }
+  }
+  walk(props, '', '')
+  return found
+}
+
+/** One line that says which graphic this is. */
+export function cardLine({ props = {} } = {}) {
+  const p = props || {}
+  const big = cardMetric(p) || p.statement || p.stamp || (p.statNumber === '' && p.statUnit)
+    || (p.leftValue && p.rightValue ? `${p.leftValue} to ${p.rightValue}` : '')
+    || (p.expected && p.actual ? `${p.expected} expected, ${p.actual} actual` : '')
+  if (p.quote) return `“${p.quote}”`
+  const about = p.headline || p.title || p.label || p.kicker || ''
+  return [big, about].filter(Boolean).join(' · ') || (p.ticker ? `${p.ticker} chart` : 'Graphic')
 }

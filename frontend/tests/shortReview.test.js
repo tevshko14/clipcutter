@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { canApprove, heldText, lengthOf, listOf, nextId, postingText, previewParts, problems, reviewList } from '../src/lib/shortReview.js'
+import { canApprove, cardFields, cardLine, graphicsOf, heldText, lengthOf, listOf, nextId, postingText, previewParts, problems, reviewList } from '../src/lib/shortReview.js'
 
 const job = (id, over = {}) => ({ id, lifecycle_stage: 'active', status: 'ready', output_mp4_path: '/x.mp4', source_kind: 'clip', spec: {}, ...over })
 
@@ -67,4 +67,15 @@ test('trimmed pauses do not break up the preview, reordered parts do', () => {
 test('posting text lists only what has been written', () => {
   assert.deepEqual(postingText(job('a')), [])
   assert.deepEqual(postingText(job('a', { packaging: { youtube_shorts: { titles: [{ title: 'T' }] }, tiktok: { caption: 'C' } } })), [['YouTube title', 'T'], ['TikTok caption', 'C']])
+})
+
+test('each graphic gets one line and the words he can retype', () => {
+  const stat = { id: 'b1', start: 5, props: { ticker: 'NBIS', headline: 'The Operative Word', statNumber: 0, statUnit: 'If they deliver', sentiment: 'gold' } }
+  assert.equal(cardLine(stat), '0 · The Operative Word')
+  assert.equal(cardLine({ props: { headline: 'The word', statement: 'IF' } }), 'IF · The word')
+  assert.equal(cardLine({ props: { quote: 'It works' } }), '“It works”')
+  assert.equal(cardLine({ props: { ticker: 'NBIS' } }), 'NBIS chart')
+  assert.deepEqual(cardFields(stat).map((f) => f.path).sort(), ['headline', 'statNumber', 'statUnit'])
+  const list = graphicsOf({ beats: [stat, { kind: 'broll', start: 1 }, { start: 2, props: {} }] })
+  assert.deepEqual(list.map((g) => [g.key, g.index]), [['b3', 2], ['b1', 0]])
 })

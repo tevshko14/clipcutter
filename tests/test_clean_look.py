@@ -209,7 +209,7 @@ class LayoutRules(unittest.TestCase):
           point: [c.splitPoint('+$47.7M Inflows: Replaces only 1.4%'), c.splitPoint('ETF Outflows ($3.4B)'), c.splitPoint('One point')],
           dates: c.prettyDates({ priceDates: ['2025-12-22', '2026-01-05'], dateLabels: ["Dec '25", 'Dec 02', '2026'], imagePath: '/x/2025-12-22/a.png',
             events: [{ date: '2026-03-01', n: 3 }], note: 'As of 2026-12-18, FY 2026-27', id: 'a-2025-12-22-b' }),
-          calm: ['BALANCE SHEET DRAIN', 'CLICKHOUSE VS. THE AI ETF', 'BMNR Q3 FCF', '$12.67', 'Already Fine', 'BMNP PREFERRED', 'NET GAP: $1.5B', 'SPACEX CAPEX ATH'].map((x) => c.calmCase(x, p)),
+          calm: ['BALANCE SHEET DRAIN', 'CLICKHOUSE VS. THE AI ETF', 'BMNR Q3 FCF', '$12.67', 'Already Fine', 'BMNP PREFERRED', 'NET GAP: $1.5B', 'SPACEX CAPEX ATH', 'CATALYST A', 'NJ & PA'].map((x) => c.calmCase(x, p)),
         }));"""
         out = subprocess.run(["node", "--input-type=module", "-e", js], cwd=ROOT, capture_output=True, text=True)
         self.assertEqual(out.returncode, 0, out.stderr)
@@ -225,7 +225,7 @@ class LayoutRules(unittest.TestCase):
         self.assertEqual(got["dates"], {"priceDates": ["Dec 22, 2025", "Jan 5, 2026"], "dateLabels": ["Dec 2025", "Dec 2", "2026"],
                                         "imagePath": "/x/2025-12-22/a.png", "events": [{"date": "Mar 1, 2026", "n": 3}],
                                         "note": "As of Dec 18, 2026, FY 2026-27", "id": "a-2025-12-22-b"})
-        self.assertEqual(got["calm"], ["Balance Sheet Drain", "ClickHouse vs. the AI ETF", "BMNR Q3 FCF", "$12.67", "Already Fine", "BMNP Preferred", "Net Gap: $1.5B", "SpaceX CapEx ATH"])
+        self.assertEqual(got["calm"], ["Balance Sheet Drain", "ClickHouse vs. the AI ETF", "BMNR Q3 FCF", "$12.67", "Already Fine", "BMNP Preferred", "Net Gap: $1.5B", "SpaceX CapEx ATH", "Catalyst A", "NJ & PA"])
 
 
 if __name__ == "__main__":

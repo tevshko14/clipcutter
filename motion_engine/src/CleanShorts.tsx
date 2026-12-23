@@ -40,9 +40,9 @@ const Card: React.FC<CardProps & { c: Clean; mid?: boolean; glow?: string; child
   );
 };
 const room = (p: Data, over: boolean) => useStage(p, over).h - 88;
-const FELL = /\b(down|drop|fall|fell|loss|losses|decline|below|cut|cuts|crash|slash|plunge|sell-?off|outflow|burn|miss|wipe|drain|dilut|shrink|collapse)/i;
+const FELL = /\b(down|drop|fall|fell|loss|losses|decline|below|cut|cuts|crash|slash|plunge|sell-?off|outflow|burn|miss|wipe|drain|dilut|shrink|collapse|worse|delay)/i;
 /** Red only for a loss: a minus sign, or a bearish card whose own words say something fell. */
-const tone = (c: Clean, p: Data, shown = '') => (loss(shown) || (/^bear/i.test(str(p.sentiment)) && FELL.test([p.kicker, p.headline, p.label, p.statUnit, p.sublabel].map(str).join(' '))) ? c.red : c.gold);
+const tone = (c: Clean, p: Data, shown = '') => (loss(shown) || (/^bear/i.test(str(p.sentiment)) && FELL.test([p.kicker, p.headline, p.label, p.statement, p.statUnit, p.sublabel].map(str).join(' '))) ? c.red : c.gold);
 const lines = (c: Clean, t: string, size: number, width = W) => (c.fit(t, size, width, 750, -0.035) >= size ? 1 : 2);
 /** A headline as large as two lines allow. */
 const head = (c: Clean, t: string, max: number, width = W) => Math.max(50, Math.min(max, c.fit(t, 400, width * 1.72, 750, -0.035)));
@@ -56,7 +56,19 @@ const numberText = (p: Data, n: number, raw: unknown, places: number) => {
   return { words: calmCase(words, p), show, whole: Number.isFinite(n) ? show(n) : minus(`${prefix}${str(raw)}${suffix}`), counts: Number.isFinite(n) && !year };
 };
 
-export const ShortStat: React.FC<CardProps> = (x) => (!str(x.props.statNumber) && str(x.props.leftValue) ? <ShortCompare {...x} /> : <Stat {...x} />);
+export const ShortStat: React.FC<CardProps> = (x) => (str(x.props.statNumber) ? <Stat {...x} /> : str(x.props.leftValue) ? <ShortCompare {...x} /> : str(x.props.statement) || str(x.props.statUnit) ? <Statement {...x} /> : <Stat {...x} />);
+/** A point with no number in it: his words are the big line. */
+const Statement: React.FC<CardProps> = (x) => {
+  const p = x.props, c = useClean(), color = tone(c, p), raw = str(p.statement) || str(p.statUnit), solo = !/\s/.test(raw), point = solo && raw.length < 5 ? raw : calmCase(raw, p), title = calmCase(p.headline, p), under = str(p.statement) ? calmCase(p.statUnit, p) : '';
+  return (
+    <Card {...x} c={c} mid glow={color}>
+      {title ? <In p={c.go(0.1)} style={{ ...HEAD, fontSize: head(c, title, 72), color: c.soft, marginBottom: 40, ...clamp(2) }}>{title}</In> : null}
+      <In p={c.go(title ? 0.45 : 0.15, 0.6)}><div style={{ ...HEAD, fontSize: solo ? c.fit(point, 340, W - 40, 800, -0.035) : head(c, point, 190), fontWeight: 800, color, ...clamp(3) }}>{point}</div></In>
+      <div style={{ width: 220 * c.go(0.9, 0.7), height: 8, borderRadius: 4, background: color, marginTop: 44 }} />
+      {under ? <In p={c.go(1.2)} style={{ fontSize: 50, fontWeight: 600, letterSpacing: '-0.02em', lineHeight: 1.14, color: c.dim, marginTop: 34, ...clamp(2) }}>{under}</In> : null}
+    </Card>
+  );
+};
 const Stat: React.FC<CardProps> = (x) => {
   const p = x.props, c = useClean(), n = str(p.statNumber) ? Number(p.statNumber) : NaN, places = Number.isInteger(p.decimals) ? p.decimals : (str(p.statNumber).split('.')[1] || '').length;
   const { words, show, whole, counts } = numberText(p, n, p.statNumber, places), color = tone(c, p, whole), title = str(p.headline), under = [words, str(p.statUnit)].filter(Boolean);

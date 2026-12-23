@@ -9,6 +9,7 @@ import { ActionMenu } from './ui/ActionMenu'
 import { Button, Modal, Select } from './ui/primitives'
 import { NameQuestions } from './NameQuestions'
 import { RecordingPreview } from './ShortIdeas'
+import { GraphicFixes, NextLines } from './ShortFixes'
 import { CleanupCard } from './ShortsCleanup'
 
 const LISTS = [['decide', 'To decide'], ['post', 'To post'], ['posted', 'Posted']]
@@ -103,7 +104,7 @@ function Nudge({ label, steps, disabled, onNudge }) {
   )
 }
 
-function FixPanel({ job, act, layouts, trimming, directing, slowAi, onClose }) {
+function FixPanel({ job, act, layouts, trimming, directing, slowAi, onClose, videoRef, live }) {
   const off = trimming || !!directing || job.status === 'rendering'
   return (
     <section aria-label="Fix this Short" className="space-y-4 rounded-[12px] border border-[var(--border-strong)] bg-[var(--surface)] p-4">
@@ -116,8 +117,10 @@ function FixPanel({ job, act, layouts, trimming, directing, slowAi, onClose }) {
             <Button size="sm" disabled={off} onClick={() => act.trim({ finishSentence: true })}>Finish the last sentence</Button>
             {trimming && <Loader2 className="h-4 w-4 animate-spin text-[var(--ink-muted)]" />}
           </div>
+          <NextLines job={job} off={off} onAdd={(through) => act.trim({ through })} />
         </div>
       )}
+      <GraphicFixes key={job.id} job={job} act={act} off={off} videoRef={videoRef} live={live} />
       {(job.spec?.words || []).length > 0 && (
         <div className="flex flex-wrap gap-2">
           <Button disabled={off} onClick={act.cutWords}><Scissors className="h-4 w-4" />Cut or bring back words</Button>
@@ -352,7 +355,7 @@ export default function ShortReview({
               )}
 
               {where === 'decide' && fixing && (
-                <FixPanel job={job} act={run} layouts={layouts} trimming={trimming} directing={directing} slowAi={slowAi} onClose={() => setFixing(false)} />
+                <FixPanel job={job} act={run} layouts={layouts} trimming={trimming} directing={directing} slowAi={slowAi} onClose={() => setFixing(false)} videoRef={videoRef} live={showing === 'final'} />
               )}
               {where !== 'decide' && (
                 <>

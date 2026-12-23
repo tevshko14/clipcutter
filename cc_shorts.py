@@ -2799,6 +2799,7 @@ def render_short_job_sync(
 ) -> Dict[str, Any]:
     """Synchronously render a Short job's ready-to-post 1080x1920 MP4 (+ optional Resolve FCPXML & SRT)."""
     import cc_short_cleanup as cleanup
+    import cc_short_fix as short_fix
     import cc_short_video as sv
 
     job = get_short_job(short_id)
@@ -2806,6 +2807,7 @@ def render_short_job_sync(
         raise FileNotFoundError(f"Short job not found: {short_id}")
 
     spec, title = spell_names(finish_cuts(job))
+    spec = short_fix.before_render(job, spec)
     changed = {k: v for k, v in spec.items() if v != job["spec"].get(k)}
     if changed or title != job["title"]:
         fixed = patch_short_job_spec(short_id, changed, title=title)
@@ -4026,6 +4028,7 @@ def adjust_short_bounds(
     delta_start_sec: float = 0.0,
     delta_end_sec: float = 0.0,
     extend_to_sentence_end: bool = False,
+    through_sec: float = 0.0,
 ) -> Dict[str, Any]:
     """Extend or trim the opening/closing edge of a Short WITHOUT regenerating beats or re-mining!
 
@@ -4034,7 +4037,9 @@ def adjust_short_bounds(
       while preserving any manual caption edits Tevis already made to earlier words.
     - When `extend_to_sentence_end=True`, snaps the end cleanly to the next sentence boundary (. ? !)
       plus a crisp 0.28s breath so cut-off last sentences finish naturally.
+    - `through_sec` adds everything he says up to that moment of the recording (see cc_short_fix.next_lines).
     """
+    import cc_short_fix as short_fix
     import cc_shorts_director as sdir
     import cc_short_video as sv
 
@@ -4076,7 +4081,12 @@ def adjust_short_bounds(
     new_end = old_end
     snapped_note = ""
 
-    if extend_to_sentence_end:
+    if through_sec:
+        longer = short_fix.extend_through(job, segs, float(through_sec))
+        if longer[-1]["end"] <= old_end:
+            raise ValueError("That line is already in this Short.")
+        segs, new_end = longer, longer[-1]["end"]
+    elif extend_to_sentence_end:
         # Case A: Look for completion of a cut-off sentence right after old_end (within 14s, no outtake gap)
         found_end = None
         next_kept_seg = None
@@ -4154,14 +4164,7 @@ def adjust_short_bounds(
     if source_words:
         remapped = remap_words_for_segments(source_words, segs)
         if prev_words and remapped:
-            # Shift previous word times by -actual_delta_start to align with new timeline coordinates
-            prev_by_t = [(round(float(w.get("start", 0.0)) - actual_delta_start, 2), str(w.get("word") or "")) for w in prev_words]
-            for rw in remapped:
-                rt = float(rw["start"])
-                for pt, ptxt in prev_by_t:
-                    if abs(rt - pt) <= 0.08 and ptxt.strip():
-                        rw["word"] = ptxt
-                        break
+            remapped = short_fix.keep_caption_edits(remapped, prev_words, actual_delta_start)
         new_words = remapped if remapped else prev_words
     else:
         # If no source transcript, shift existing words cleanly if start moved

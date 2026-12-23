@@ -996,7 +996,7 @@ def load_beat_prices(beats: Any) -> List[Any]:
 
 # What each card is about. Without it there is nothing true to draw.
 _CARD_POINT = {
-    "short_stat_punch": ("statNumber", "leftValue"), "short_metric_counter": ("toValue",), "short_quote_card": ("quote",),
+    "short_stat_punch": ("statNumber", "leftValue", "statement", "statUnit"), "short_metric_counter": ("toValue",), "short_quote_card": ("quote",),
     "short_bars_compare": ("leftValue", "bars", "statNumber"), "short_slider_reveal": ("leftValue", "beforeValue"),
     "short_beat_bar": ("expected", "actual"), "short_company_slice": ("sharesBefore", "change"),
     "short_checklist_save": ("items", "bullets"), "short_verdict_stamp": ("stamp", "verdict"),
@@ -1408,6 +1408,44 @@ def _make_navy_backdrop_video(target_w: int, target_h: int, dur_sec: float, out_
     if res.returncode != 0 or not out_mp4.is_file():
         raise RuntimeError(f"Backdrop gen failed: {(res.stderr or '')[:200]}")
     return out_mp4
+
+
+# What sits behind Tevis and his cards: made by scripts/make_short_backdrop.py, 32 seconds that repeat.
+BACKDROP = Path(__file__).resolve().parent / "brand_assets" / "short_backdrop.mp4"
+BACKDROP_LOOP_SEC = 32
+_NAVY_YUV = (27, 145, 123)  # what #050B2F is in the finished reel
+
+
+def _backdrop_start(short_id: str) -> int:
+    """Where in the loop a Short starts, so they don't all open on the same piece of line."""
+    return int(hashlib.sha1(str(short_id).encode("utf-8")).hexdigest()[:6], 16) % BACKDROP_LOOP_SEC
+
+
+def _backdrop_filter(beats: List[Dict[str, Any]], start: int = 0, reel: str = "[0:v]", loop: str = "[2:v]", out: str = "[bg]") -> str:
+    """Swap the reel's plain navy for the moving backdrop and leave what is drawn on it alone.
+
+    Only the difference from plain navy is added, so white text stays white. Pictures and clips he
+    added fill the screen themselves, so nothing is drawn over them. The start is cut here and not with
+    -ss, which would also repeat from there and make the line jump."""
+    y, u, v = (128 - n for n in _NAVY_YUV)
+    own = [(float(b.get("start") or 0.0), float(b.get("end") or 0.0)) for b in beats if str(b.get("kind") or "motion").lower() in ("video", "image")]
+    enable = f":enable='not({_during(own)})'" if own else ""
+    return (
+        f"{loop}trim=start={start},setpts=PTS-STARTPTS,fps={SHORT_FPS},lutyuv=y='clip(val{y:+d},0,255)':u='clip(val{u:+d},0,255)':v='clip(val{v:+d},0,255)',setsar=1[lift];"
+        f"{reel}format=yuv420p,setsar=1[plain];[plain][lift]blend=all_mode=grainmerge:shortest=1{enable}{out};"
+    )
+
+
+def _still_on_backdrop(card: Any, at_sec: float) -> Any:
+    """One frame of what _backdrop_filter does, for the layout pictures."""
+    from PIL import Image
+
+    back = _extract_single_frame_rgb(BACKDROP, at_sec) if BACKDROP.is_file() else None
+    if back is None or back.shape[:2] != (card.height, card.width):
+        return card
+    lift = back.astype(np.int16) - np.array([5, 11, 47], dtype=np.int16)
+    rgb = np.clip(np.array(card.convert("RGB")).astype(np.int16) + lift, 0, 255).astype(np.uint8)
+    return Image.fromarray(rgb).convert("RGBA")
 
 
 def _build_beat_reel(
@@ -1942,8 +1980,12 @@ def _default_caption_y_for_layout(layout: str) -> int:
     return 1380      # Classic Shorts sweet spot (safely below face & above YT/IG/TT bottom UI)
 
 
+BADGE_SIZE = (544, 140)
+BADGE_XY = (14, 1740)
+
+
 def _render_channel_subscribe_badge_png(out_png: Path) -> Path:
-    """Render a sleek 460x118 branded Subscribe / @FunOfInvesting badge PNG covering the bottom-left OBS name-tag cutout region."""
+    """The Subscribe / @FunOfInvesting badge. It also covers the name tag OBS leaves in the bottom left of his cutout."""
     from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
     W, H = 460, 118
@@ -2006,7 +2048,7 @@ def _render_channel_subscribe_badge_png(out_png: Path) -> Path:
     pd.text((tx, pad + 12), "SUBSCRIBE", font=font_sub, fill=(255, 255, 255, 255))
     pd.text((tx + 1, pad + 60), "@FunOfInvesting", font=font_handle, fill=(243, 204, 126, 240))
 
-    im = Image.alpha_composite(im, pill)
+    im = Image.alpha_composite(im, pill).resize(BADGE_SIZE, Image.Resampling.LANCZOS)
     out_png.parent.mkdir(parents=True, exist_ok=True)
     im.save(out_png, "PNG")
     return out_png
@@ -2660,6 +2702,7 @@ def compose_vertical_short(
                         "bg": [str(bg_reel.name), bg_reel.stat().st_size if bg_reel.is_file() else 0],
                         "fg": [str(alpha_mov.name), alpha_mov.stat().st_size if alpha_mov.is_file() else 0],
                         "xy": [px, py],
+                        "back": [BACKDROP.stat().st_size, _backdrop_filter(beats, _backdrop_start(wdir.name))] if BACKDROP.is_file() else None,
                     },
                     sort_keys=True,
                 ).encode("utf-8")
@@ -2672,12 +2715,16 @@ def compose_vertical_short(
             else:
                 if progress_cb:
                     progress_cb(80.0, "Compositing presenter over 9:16 slides & captions…")
-                fc = f"[0:v][1:v]overlay=x={px}:y={py}:shortest=1,format=yuv420p[vbase]"
+                fc, back_in = f"[0:v][1:v]overlay=x={px}:y={py}:shortest=1,format=yuv420p[vbase]", []
+                if BACKDROP.is_file():
+                    fc = _backdrop_filter(beats, _backdrop_start(wdir.name)) + fc.replace("[0:v]", "[bg]")
+                    back_in = ["-stream_loop", "-1", "-i", str(BACKDROP)]
                 base_part = _partial_path(cached_base)
                 cmd = [
                     "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
                     "-i", str(bg_reel),
                     "-i", str(alpha_mov),
+                    *back_in,
                     "-filter_complex", fc,
                     "-map", "[vbase]",
                     *_h264_encode_args(bitrate="14M", crf="16"),
@@ -2991,8 +3038,7 @@ def compose_vertical_short(
             badge_png = _render_channel_subscribe_badge_png(wdir / "subscribe_badge_overlay.png")
             inputs += ["-i", str(badge_png)]
             out_lbl = f"[vsub{next_in}]"
-            # Covers x=18..478, y=1758..1876 -> completely obscures bottom-left OBS name-tag artifact (x=30..405, y=1775..1868)
-            f_parts.append(f"{v_chain}[{next_in}:v]overlay=18:1758{out_lbl}")
+            f_parts.append(f"{v_chain}[{next_in}:v]overlay={BADGE_XY[0]}:{BADGE_XY[1]}{out_lbl}")
             v_chain = out_lbl
             next_in += 1
 
@@ -3776,6 +3822,8 @@ def render_short_layout_previews(
                 canvas = _crop_cover_rgba(rgb, SHORT_W, SHORT_H, cx_norm=cx_norm)
             elif layout == "presenter_cutout":
                 canvas = _load_still_or_fallback(f"m{idx}_full", SHORT_W, SHORT_H, transparent=False)
+                if str((moment_beats[idx] or {}).get("kind") or "motion").lower() not in ("video", "image"):
+                    canvas = _still_on_backdrop(canvas, idx * 5.0)
                 if idx < len(matted_busts):
                     bust = matted_busts[idx]
                     px = max(0, (SHORT_W - bust.width) // 2)
@@ -3834,7 +3882,7 @@ def render_short_layout_previews(
 
             # Subscribe badge over bottom-left OBS name-tag when enabled
             if show_sub and badge_im is not None:
-                canvas.alpha_composite(badge_im, (18, 1758))
+                canvas.alpha_composite(badge_im, BADGE_XY)
 
             # Authentic sample kinetic caption at layout's exact safe-zone Y (respecting clean_bold vs gold_box vs off)
             if layout != "dual_host_stack":

@@ -10863,12 +10863,38 @@ def api_shorts_adjust_bounds(short_id):
             delta_start_sec=float(data.get("delta_start_sec") or 0.0),
             delta_end_sec=float(data.get("delta_end_sec") or 0.0),
             extend_to_sentence_end=bool(data.get("extend_to_sentence_end", False)),
+            through_sec=float(data.get("through_sec") or 0.0),
         )
         return jsonify(res)
     except FileNotFoundError as e:
         return jsonify({"error": str(e)}), 404
     except Exception as e:
         return jsonify({"error": str(e)}), 400
+
+
+@app.route("/api/shorts/jobs/<short_id>/next-lines", methods=["GET"])
+def api_shorts_next_lines(short_id):
+    """What he says right after the Short ends, one sentence at a time."""
+    job = shorts_eng.get_short_job(short_id)
+    if not job:
+        return jsonify({"error": "This Short no longer exists."}), 404
+    import cc_short_fix as short_fix
+    return jsonify({"lines": short_fix.next_lines(job)})
+
+
+@app.route("/api/shorts/jobs/<short_id>/graphics/<beat_id>/suggest", methods=["POST"])
+def api_shorts_suggest_graphic(short_id, beat_id):
+    """Correct one graphic from what Tevis typed. Returns the new version with pictures; saves nothing."""
+    data = request.get_json(silent=True) or {}
+    import cc_short_fix as short_fix
+    try:
+        return jsonify(short_fix.suggest(short_id, beat_id, data.get("note") or ""))
+    except FileNotFoundError as e:
+        return jsonify({"error": str(e)}), 404
+    except ValueError as e:
+        return jsonify({"error": str(e)}), 400
+    except Exception as e:
+        return jsonify({"error": str(e)}), 502
 
 
 @app.route("/api/shorts/jobs/<short_id>/script-editor", methods=["GET"])

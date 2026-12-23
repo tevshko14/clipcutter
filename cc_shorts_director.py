@@ -601,6 +601,20 @@ def normalize_motion_density(raw: Optional[str]) -> str:
     return val if val in VALID_MOTION_DENSITIES else "balanced"
 
 
+# Every graphic a Short can have, with its exact props. Also used to correct one graphic (cc_short_fix.py).
+CARD_DESIGNS = r"""  - `short_quote_card`: {"ticker":"SOFI","kicker":"CEO SOUNDBITE","speaker":"Anthony Noto","role":"CEO","quote":"Short verbatim quote","highlightPhrase":"key words"}
+  - `short_stat_punch`: {"ticker":"SOFI","kicker":"ANNUALIZED REVENUE","headline":"At 1M Subscribers","prefix":"$","statNumber":120,"suffix":"M","statUnit":"Per Year","sentiment":"gold|bullish|bearish"} (ONLY for a number he says. When the point has no number, leave out `statNumber` and write {"ticker":"NBIS","kicker":"THE CONDITION","headline":"The Operative Word","statement":"If They Deliver"} instead. NEVER fill in 0, 1 or 100%.)
+  - `short_metric_counter`: {"ticker":"NVDA","kicker":"ROLLING METRIC","label":"OpenAI Guarantee Exposure","sublabel":"Disclosed in 10-Q filing","prefix":"$","fromValue":0,"toValue":118,"suffix":"B","decimals":0,"sentiment":"gold|bull|bear"} (USE for big dramatic numbers that pop with an odometer roll!)
+  - `short_slider_reveal`: {"ticker":"SOFI","kicker":"BEFORE VS. AFTER","leftLabel":"LAST YEAR","leftValue":"$2.10","leftSub":"Earnings per share","rightLabel":"THIS YEAR","rightValue":"$2.85","rightSub":"Earnings per share","verdict":"Up on accelerating demand","sentiment":"bull|bear"} (USE whenever comparing Bull vs Bear, or Then vs Now!)
+  - `short_beat_bar`: {"ticker":"NVDA","kicker":"Q3 REVENUE","title":"Short takeaway","expected":"$33.2B","actual":"$35.1B","expectedLabel":"Wall Street expected","actualLabel":"Reported or Company guided"} (USE INSTEAD OF `short_slider_reveal` when he gives BOTH the expected and the actual figure for one measure where higher is better. Never write the difference: the app works it out.)
+  - `short_company_slice`: {"ticker":"RKLB","kicker":"SHARE COUNT","title":"Short takeaway","sharesBefore":"205M","sharesAfter":"250M","change":"","direction":"more|fewer"} (USE ONLY for dilution or buybacks when he says both share counts, or put the percentage the share count changed by in `change`. `fewer` is a buyback.)
+  - `short_verdict_stamp`: {"ticker":"NBIS","kicker":"THE VERDICT","stamp":"MISPRICED","headline":"Why the drawdown misses the backlog","bullets":["Contracted capacity already sold out","Margin expansion ahead of schedule"],"sentiment":"bull|bear|gold"} (USE ONCE near the closing payoff to slam home the conviction!)
+  - `short_stock_trace`: {"ticker":"SOFI","companyName":"SoFi","timeframe":"1Y","headline":"Short 4-5 word chart title","callout":"Key level or catalyst"}
+  - `short_drawdown_chart`: {"ticker":"HOOD","companyName":"Robinhood","timeframe":"1Y","headline":"40% Off Highs","callout":"Peak-to-trough selloff"} (USE INSTEAD OF `short_stock_trace` whenever the stock is down, in a pullback, selloff, or drawdown!)
+  - `short_bars_compare`: {"mode":"compare","ticker":"SOFI","kicker":"GROWTH TARGET","title":"Short title","leftTitle":"NOW","leftValue":"275K","leftBullets":["Short bullet 1","Short bullet 2"],"rightTitle":"2027 TARGET","rightValue":"1M","rightBullets":["Short bullet 1","Short bullet 2"],"sentiment":"bullish"}
+  - `short_checklist_save`: {"ticker":"SOFI","kicker":"SAVE THIS BREAKDOWN","title":"Why It Matters","badge":"SAVE FOR LATER","sentiment":"gold|bullish","items":[{"label":"Short point 1","metric":"$120M"},{"label":"Short point 2","metric":"4x"},{"label":"Short point 3","metric":"Prime Model"}]}"""
+
+
 def _build_shorts_director_prompt(
     *,
     ticker: str,
@@ -749,17 +763,7 @@ DYNAMIC WORD-SYNCED VISUAL CUE SHEET ({sheet_title}):
 - Every beat MUST include `trigger_phrase`: 2–5 VERBATIM consecutive words from the transcript below marking the exact moment that graphic should pop in!
 - Include `short_stock_trace` or `short_drawdown_chart` ONLY when Tevis actually discusses stock price action, a rally/drop, drawdown, valuation, or chart movement (do NOT force an unrelated stock chart during pure 10-K/contract/business-model explanations — use `short_stat_punch`, `short_bars_compare`, or `short_checklist_save` instead!). **WHEN A STOCK IS DOWN / IN A DRAWDOWN / SELLOFF / PULLBACK:** prefer `short_drawdown_chart` (our branded underwater % off-peak chart) over `short_stock_trace`!
 - Available templates & exact `props`:
-  - `short_quote_card`: {{"ticker":"SOFI","kicker":"CEO SOUNDBITE","speaker":"Anthony Noto","role":"CEO","quote":"Short verbatim quote","highlightPhrase":"key words"}}
-  - `short_stat_punch`: {{"ticker":"SOFI","kicker":"ANNUALIZED REVENUE","headline":"At 1M Subscribers","prefix":"$","statNumber":120,"suffix":"M","statUnit":"Per Year","sentiment":"gold|bullish|bearish"}}
-  - `short_metric_counter`: {{"ticker":"NVDA","kicker":"ROLLING METRIC","label":"OpenAI Guarantee Exposure","sublabel":"Disclosed in 10-Q filing","prefix":"$","fromValue":0,"toValue":118,"suffix":"B","decimals":0,"sentiment":"gold|bull|bear"}} (USE for big dramatic numbers that pop with an odometer roll!)
-  - `short_slider_reveal`: {{"ticker":"SOFI","kicker":"BEFORE VS. AFTER","leftLabel":"LAST YEAR","leftValue":"$2.10","leftSub":"Earnings per share","rightLabel":"THIS YEAR","rightValue":"$2.85","rightSub":"Earnings per share","verdict":"Up on accelerating demand","sentiment":"bull|bear"}} (USE whenever comparing Bull vs Bear, or Then vs Now!)
-  - `short_beat_bar`: {{"ticker":"NVDA","kicker":"Q3 REVENUE","title":"Short takeaway","expected":"$33.2B","actual":"$35.1B","expectedLabel":"Wall Street expected","actualLabel":"Reported or Company guided"}} (USE INSTEAD OF `short_slider_reveal` when he gives BOTH the expected and the actual figure for one measure where higher is better. Never write the difference: the app works it out.)
-  - `short_company_slice`: {{"ticker":"RKLB","kicker":"SHARE COUNT","title":"Short takeaway","sharesBefore":"205M","sharesAfter":"250M","change":"","direction":"more|fewer"}} (USE ONLY for dilution or buybacks when he says both share counts, or put the percentage the share count changed by in `change`. `fewer` is a buyback.)
-  - `short_verdict_stamp`: {{"ticker":"NBIS","kicker":"THE VERDICT","stamp":"MISPRICED","headline":"Why the drawdown misses the backlog","bullets":["Contracted capacity already sold out","Margin expansion ahead of schedule"],"sentiment":"bull|bear|gold"}} (USE ONCE near the closing payoff to slam home the conviction!)
-  - `short_stock_trace`: {{"ticker":"SOFI","companyName":"SoFi","timeframe":"1Y","headline":"Short 4-5 word chart title","callout":"Key level or catalyst"}}
-  - `short_drawdown_chart`: {{"ticker":"HOOD","companyName":"Robinhood","timeframe":"1Y","headline":"40% Off Highs","callout":"Peak-to-trough selloff"}} (USE INSTEAD OF `short_stock_trace` whenever the stock is down, in a pullback, selloff, or drawdown!)
-  - `short_bars_compare`: {{"mode":"compare","ticker":"SOFI","kicker":"GROWTH TARGET","title":"Short title","leftTitle":"NOW","leftValue":"275K","leftBullets":["Short bullet 1","Short bullet 2"],"rightTitle":"2027 TARGET","rightValue":"1M","rightBullets":["Short bullet 1","Short bullet 2"],"sentiment":"bullish"}}
-  - `short_checklist_save`: {{"ticker":"SOFI","kicker":"SAVE THIS BREAKDOWN","title":"Why It Matters","badge":"SAVE FOR LATER","sentiment":"gold|bullish","items":[{{"label":"Short point 1","metric":"$120M"}},{{"label":"Short point 2","metric":"4x"}},{{"label":"Short point 3","metric":"Prime Model"}}]}}
+{CARD_DESIGNS}
 
 ANTI-SLOP / BROADCAST TASTE GUARDRAILS (NEVER):
 - NEVER use hype/AI-slop kickers or stamps ("GAME CHANGER", "INSANE", "MIND BLOWN", "UNLEASHED", "REVOLUTIONARY") — use sharp institutional finance language ("10-Q FILING", "MISPRICED", "CAPEX SHOCK", "THE CATCH", "REAL RISK").

@@ -294,7 +294,9 @@ def _apply(spec: dict, changes: list[dict], choices: dict[str, str]) -> dict:
 def tidy_new_plan(beats: list[dict], spec: dict, words: list[dict]) -> int:
     """For a plan the AI just wrote: fix what can be fixed. What can't stays held, so he can still correct it."""
     evidence, approvals = factlock.short_evidence(spec, words), spec.get("fact_approvals") or {}
-    fixed, used = 0, set()
+    import cc_short_fix as short_fix
+
+    fixed, used = short_fix.drop_fillers(beats, spec, words), set()
     for i, b in enumerate(beats):
         if _is_graphic(b) and not b.get("user_edited"):
             change = _change(str(b.get("id") or f"b{i + 1}"), b, spec, words, evidence, approvals, used)
