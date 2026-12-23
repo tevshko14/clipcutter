@@ -10,6 +10,9 @@ Write each line for Tevis: what he will notice, in plain words, no file or code 
 KINDS = ("new", "better", "fixed")
 
 RELEASES = [
+    {"version": "6.13.1", "date": "2026-12-23", "title": "Keep as written just keeps it", "changes": [
+        ("fixed", "Keep as written keeps the graphic with one click, in videos and in Shorts. It never asks for a source or a passage, also not for someone else's quote."),
+    ]},
     {"version": "6.13.0", "date": "2026-12-23", "title": "Cleaner cuts, and a bigger you", "changes": [
         ("fixed", "Shorts from livestream clips no longer cut you off as you finish a word. When you talk straight on, the last sound rings out instead of stopping short."),
         ("new", "Stutters are said once. When you repeat a small word, like \"to, to, to\" or \"or or\", only one stays, and the captions and graphics move along. It listens on your Mac, so it uses no AI."),

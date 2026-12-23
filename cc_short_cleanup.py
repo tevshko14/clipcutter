@@ -158,8 +158,7 @@ def _change(item_id: str, beat: dict, spec: dict, words: list[dict], evidence: f
         "id": item_id, "start": round(float(beat.get("start") or 0.0), 1), "seconds": round(float(beat.get("end") or 0) - float(beat.get("start") or 0), 1),
         "template": template, "was": _text_of(template, props), "why": [c["reason"] for c in held],
         "wrong": [c["shown"] for c in held if c["kind"] != "chart"], 
-        # Someone else's quote he didn't read out needs the passage it came from, which Adjust asks for.
-        "can_keep": all(c["kind"] == "number" or (c["kind"] == "quote" and (factlock._is_own(str(props.get("speaker") or "")) or evidence.said(c["shown"]))) for c in held),
+        "can_keep": all(not c.get("empty") for c in held),
         "keys": [], "props": None, "now": "", "kind": "off",
     }
 
@@ -182,7 +181,7 @@ def _change(item_id: str, beat: dict, spec: dict, words: list[dict], evidence: f
         own = None if spec.get("is_multi_host") else _own_quote(beat, words, evidence.script)
         if own and own["quote"] not in used and settle("words", {**beat, "props": own}):
             used.add(own["quote"])
-        elif row["can_keep"] and not factlock._is_own(str(props.get("speaker") or "")):
+        elif all(evidence.said(c["shown"]) for c in held if c["kind"] == "quote") and not factlock._is_own(str(props.get("speaker") or "")):
             row.update(kind="ask", why=[f"You read this out. Are these {str(props['speaker']).strip()}'s exact words?"])
     else:
         fewer = _without(beat, [c for c in held if not only_unit_missing(c)])
@@ -252,7 +251,7 @@ def _apply(spec: dict, changes: list[dict], choices: dict[str, str]) -> dict:
         if choice == "keep" and change["can_keep"]:
             if "template" in item:
                 item["template"] = change["template"]
-            keys = [c["key"] for c in factlock.find_claims(item) if c["kind"] != "chart"]
+            keys = [c["key"] for c in factlock.find_claims(item)]
             for key in keys:
                 approvals.setdefault(key, factlock._approval(change["was"], "kept in the Shorts clean-up"))
             return "on"

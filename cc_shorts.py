@@ -388,9 +388,9 @@ def _graphics_by_id(spec: Dict[str, Any]) -> Dict[str, Dict[str, Any]]:
 
 
 def approve_short_claims(
-    short_id: str, item_id: str, keys: List[str], source: str = "", passage: str = ""
+    short_id: str, item_id: str, keys: List[str]
 ) -> Optional[Dict[str, Any]]:
-    """Record Tevis's "Correct" on a held graphic. Raises ValueError when it can't be approved as is."""
+    """Record Tevis's "Keep as written" on a held graphic. Raises ValueError when it can't be approved as is."""
     with with_db() as conn:
         conn.execute("BEGIN IMMEDIATE")
         row = conn.execute("SELECT spec_json FROM short_jobs WHERE id = ?", (short_id,)).fetchone()
@@ -401,7 +401,7 @@ def approve_short_claims(
         if item is None:
             raise ValueError("That graphic is no longer in this Short.")
         approvals = dict(spec.get("fact_approvals") or {})
-        factlock.approve(item, approvals, keys, source=source, passage=passage)
+        factlock.approve(item, approvals, keys)
         spec["fact_approvals"] = approvals
         conn.execute(
             "UPDATE short_jobs SET spec_json = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?", (json.dumps(spec), short_id)

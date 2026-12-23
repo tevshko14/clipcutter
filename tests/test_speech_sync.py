@@ -187,9 +187,10 @@ class Checks(unittest.TestCase):
         self.assertEqual(fl.chart_problem("price_math", {"cases": CASES}), "")
         wrong = [{**CASES[0], "price": "$52"}]
         self.assertEqual(fl.chart_problem("price_math", {"cases": wrong}), "Bear: this comes to $44 a share, not $52")
-        with self.assertRaises(ValueError):
-            c = cue("price_math", {"cases": wrong}, units(MATH))
-            fl.approve(c, {}, [x["key"] for x in fl.find_claims(c)])
+        c, approvals = cue("price_math", {"cases": wrong}, units(MATH)), {}
+        self.assertTrue(fl.is_held({"fact": fl.check_cue(c, fl.Evidence(units(MATH), ""), approvals)}))
+        fl.keep(c, approvals)
+        self.assertFalse(fl.is_held({"fact": fl.check_cue(c, fl.Evidence(units(MATH), ""), approvals)}), "he was told, and it's his call")
 
     def test_a_sum_with_a_piece_missing_is_stopped(self):
         case = {"name": "Bull", "revenue": "$4B", "margin": "30%", "multiple": "22x"}

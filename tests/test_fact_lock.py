@@ -137,22 +137,21 @@ class Approvals(unittest.TestCase):
             changed = {**beat, "props": {**beat["props"], **change}}
             self.assertEqual(fl.check_cue(changed, ev, approvals)["verdict"], "blocked", change)
 
-    def test_someone_elses_quote_needs_the_passage(self):
+    def test_someone_elses_quote_is_kept_without_a_source(self):
         card = {"template": "exec_quote_card", "props": {"quote": "Rates will help us.", "speaker": "Anthony Noto"}}
         key = fl.find_claims(card)[0]["key"]
-        with self.assertRaises(ValueError):
-            fl.approve(card, {}, [key])
-        with self.assertRaises(ValueError):
-            fl.approve(card, {}, [key], passage="Noto said rates may help.")
         approvals = {}
-        fl.approve(card, approvals, [key], source="CNBC, Dec 3", passage="Noto: “Rates will help us,” he said.")
-        self.assertEqual(approvals[key]["source"], "CNBC, Dec 3")
+        fl.approve(card, approvals, [key])
+        self.assertEqual(fl.check_cue(card, said("nothing"), approvals)["verdict"], "verified")
 
-    def test_broken_chart_cannot_be_marked_correct(self):
+    def test_anything_can_be_kept_but_a_graphic_with_nothing_to_show(self):
         chart = {"template": "portfolio_allocation", "props": {"slices": [{"weight": 50}, {"weight": 60}]}}
-        key = next(c["key"] for c in fl.find_claims(chart) if c["kind"] == "chart")
-        with self.assertRaises(ValueError):
-            fl.approve(chart, {}, [key])
+        approvals = {}
+        self.assertTrue(fl.keep(chart, approvals))
+        self.assertEqual(fl.check_cue(chart, said("nothing"), approvals)["verdict"], "verified")
+        empty = {"template": "stat_hero", "props": {"label": "Revenue"}}
+        fl.keep(empty, approvals)
+        self.assertTrue(fl.left_out({**empty, "fact": fl.check_cue(empty, said("nothing"), approvals)}), "it would show a sample figure")
 
     def test_typing_a_new_number_approves_only_that_number(self):
         before = {"template": "metric_compare", "props": {"leftValue": "77%", "rightValue": "88%"}}
@@ -380,14 +379,12 @@ class LongFormEndpoints(unittest.TestCase):
         keys = [c["key"] for c in cue["fact"]["claims"]]
         return self.client.post(f"/api/roughcut/jobs/{self.jid}/motion/approve", json={"cue_id": cue["id"], "keys": keys, **extra})
 
-    def test_correct_and_sources(self):
+    def test_keeping_a_number_and_a_quote(self):
         job = self.client.get(f"/api/roughcut/jobs/{self.jid}").get_json()
         cues = self.cues(job.get("job", job)["motion"])
         self.assertEqual({k: fl.is_held(c) for k, c in cues.items()}, {"num": True, "theirs": True, "fine": False})
         self.assertFalse(fl.is_held(self.cues(self.approve(cues["num"]).get_json()["motion"])["num"]))
-        self.assertEqual(self.approve(cues["theirs"]).status_code, 400)
-        self.assertEqual(self.approve(cues["theirs"], passage="He never said it").status_code, 400)
-        done = self.approve(cues["theirs"], passage="Lee: five percent is a hard cap.", source="Interview").get_json()["motion"]
+        done = self.approve(cues["theirs"]).get_json()["motion"]
         self.assertFalse(fl.is_held(self.cues(done)["theirs"]))
         stored = self.stored()
         self.assertEqual(len(stored["fact_approvals"]), 2)
@@ -426,7 +423,7 @@ class LongFormEndpoints(unittest.TestCase):
         self.assertEqual((cue["props"]["headline"], cue["status"], fl.is_held(cue)), ("Trading up 40%", "planned", False))
         self.assertIn("error", self.settle("as_said"), "nothing left to change")
         self.assertFalse(fl.is_held(self.settle("keep", "num")))
-        self.assertTrue(fl.is_held(self.settle("keep", "theirs")), "someone else's quote still needs its source")
+        self.assertFalse(fl.is_held(self.settle("keep", "theirs")), "someone else's quote too, with no questions")
 
     def test_typed_edit_counts_and_a_graphic_to_check_can_be_rendered(self):
         url = f"/api/roughcut/jobs/{self.jid}/motion"

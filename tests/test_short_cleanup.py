@@ -180,7 +180,7 @@ class ShortCleanup(unittest.TestCase):
         job = sh.get_short_job(sid)
         by_id = {b["id"]: b for b in job["spec"]["beats"]}
         self.assertEqual((by_id["s"]["props"]["verdict"], by_id["n"]["kind"], by_id["u"]["kind"]), ("Best in 45 quarters", "motion", "camera"))
-        self.assertEqual(by_id["q"]["props"]["speaker"], "Tevis", "a quote with no source can't be kept")
+        self.assertEqual(by_id["q"]["props"]["speaker"], "Tom Lee", "kept as written, no source needed")
         self.assertEqual(job["fact_check"]["held"], 0)
 
     def test_a_failed_video_or_a_restart_brings_the_old_one_back(self):

@@ -5244,9 +5244,7 @@ def api_motion_update(job_id):
 
 @app.route("/api/roughcut/jobs/<job_id>/motion/approve", methods=["POST"])
 def api_motion_approve(job_id):
-    """Tevis settles a graphic's note: "keep" it as written, use the numbers he said ("as_said"), or OK single claims (keys).
-
-    Someone else's quote also needs the passage it came from."""
+    """Tevis settles a graphic's note: "keep" it as written, use the numbers he said ("as_said"), or OK single claims (keys)."""
     data = request.json or {}
     with with_db() as conn:
         job = row_to_dict(conn.execute("SELECT * FROM roughcut_jobs WHERE id = ?", (job_id,)).fetchone())
@@ -5270,7 +5268,7 @@ def api_motion_approve(job_id):
         elif data.get("keep"):
             factlock.keep(cue, approvals)
         else:
-            factlock.approve(cue, approvals, data.get("keys") or [], source=str(data.get("source") or ""), passage=str(data.get("passage") or ""))
+            factlock.approve(cue, approvals, data.get("keys") or [])
     except ValueError as e:
         return jsonify({"error": str(e)}), 400
     motion["fact_audit"] = mot.audit_motion_cues_against_transcript(
@@ -10095,12 +10093,11 @@ def api_shorts_job_detail(short_id):
 
 @app.route("/api/shorts/jobs/<short_id>/approve", methods=["POST"])
 def api_shorts_approve(short_id):
-    """Tevis says a held graphic is correct. Someone else's quote also needs the passage it came from."""
+    """Tevis keeps a held graphic as written."""
     data = request.get_json(silent=True) or {}
     try:
         job = shorts_eng.approve_short_claims(
             short_id, str(data.get("item_id") or ""), data.get("keys") or [],
-            source=str(data.get("source") or ""), passage=str(data.get("passage") or ""),
         )
     except ValueError as e:
         return jsonify({"error": str(e)}), 400

@@ -2,11 +2,11 @@
 
 /** The answers a row offers, the suggested one first. `null` value means he hasn't answered a question yet. */
 export function answersFor(change) {
-  const keep = { value: 'keep', label: 'Keep it as it was' }
+  const keep = { value: 'keep', label: 'Keep as written' }
   const off = { value: 'off', label: 'Take it off' }
   if (change.kind === 'ask') return [{ value: 'keep', label: 'Yes, keep it' }, { value: 'off', label: 'No, take it off' }]
   if (change.kind === 'confirm') return [{ value: 'fix', label: 'Keep it' }, off]
-  if (change.kind === 'off') return change.can_keep ? [off, { ...keep, label: "It's right, keep it" }] : [off]
+  if (change.kind === 'off') return change.can_keep ? [off, { ...keep, label: 'Keep as written' }] : [off]
   return [{ value: 'fix', label: change.kind === 'words' ? 'Use my words' : 'Take the line off' }, ...(change.can_keep ? [keep] : []), { ...off, label: 'Take the card off' }]
 }
 

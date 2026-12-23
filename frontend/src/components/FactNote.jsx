@@ -11,9 +11,8 @@ function Line({ name, children }) {
 
 /** What a graphic shows next to what he said: change it, keep it, edit it or leave it out. */
 export default function FactNote({ fact, props, showing, jobId, itemId, beforeApprove, onApproved, onEdit, onRemove }) {
-  const [open, setOpen] = useState(null) // { key, mode: 'edit' | 'source' }
+  const [open, setOpen] = useState(null) // the key of the claim being edited
   const [draft, setDraft] = useState('')
-  const [source, setSource] = useState('')
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   if (!fact) return null
@@ -23,23 +22,20 @@ export default function FactNote({ fact, props, showing, jobId, itemId, beforeAp
   }
   const claims = fact.claims.filter((c) => c.verdict !== 'verified')
 
-  const show = (key, mode, text) => {
-    setOpen({ key, mode })
+  const show = (key, text) => {
+    setOpen(key)
     setDraft(text)
-    setSource('')
     setError('')
   }
 
-  const approve = async (claim, extra = {}) => {
+  const approve = async (claim) => {
     setBusy(true)
     setError('')
     try {
       if (!(await beforeApprove())) return
-      const res = await api('POST', `/api/shorts/jobs/${jobId}/approve`, { item_id: itemId, keys: [claim.key], ...extra })
+      const res = await api('POST', `/api/shorts/jobs/${jobId}/approve`, { item_id: itemId, keys: [claim.key] })
       if (res.error) {
-        // Only someone else's quote can need more than an OK, so ask for the passage it came from.
-        if (claim.kind === 'quote' && !extra.passage) show(claim.key, 'source', '')
-        else setError(res.error)
+        setError(res.error)
         return
       }
       setOpen(null)
@@ -65,17 +61,13 @@ export default function FactNote({ fact, props, showing, jobId, itemId, beforeAp
               )}
             </div>
             <span className="flex flex-wrap gap-1.5">
-              {c.kind !== 'chart' && (
-                <>
-                  {c.new_text && <button type="button" className={BTN} disabled={busy} title={`Shows ${c.new_text} instead`} onClick={() => onEdit(c.field, c.new_text)}>Change to {c.change_to}</button>}
-                  <button type="button" className={BTN} disabled={busy} title="It's right. Don't ask again." onClick={() => approve(c)}>Keep as written</button>
-                  <button type="button" className={BTN} disabled={busy} onClick={() => show(c.key, 'edit', fieldText(props, c.field))}>Edit</button>
-                </>
-              )}
+              {c.new_text && <button type="button" className={BTN} disabled={busy} title={`Shows ${c.new_text} instead`} onClick={() => onEdit(c.field, c.new_text)}>Change to {c.change_to}</button>}
+              {!c.empty && <button type="button" className={BTN} disabled={busy} title="It's right. Don't ask again." onClick={() => approve(c)}>Keep as written</button>}
+              {c.kind !== 'chart' && <button type="button" className={BTN} disabled={busy} onClick={() => show(c.key, fieldText(props, c.field))}>Edit</button>}
               {onRemove && <button type="button" className={BTN} disabled={busy} onClick={onRemove}>Leave it out</button>}
             </span>
           </div>
-          {open?.key === c.key && open.mode === 'edit' && (
+          {open === c.key && (
             <form
               className="flex gap-1.5"
               onSubmit={(e) => {
@@ -86,22 +78,6 @@ export default function FactNote({ fact, props, showing, jobId, itemId, beforeAp
             >
               <input autoFocus aria-label="New text" value={draft} onChange={(e) => setDraft(e.target.value)} className={FIELD} />
               <button type="submit" className={BTN}>Save</button>
-            </form>
-          )}
-          {open?.key === c.key && open.mode === 'source' && (
-            <form
-              className="space-y-1.5"
-              onSubmit={(e) => {
-                e.preventDefault()
-                approve(c, { source, passage: draft })
-              }}
-            >
-              <div className="text-[var(--ink-secondary)]">This is someone else’s quote. Paste the passage it comes from.</div>
-              <textarea autoFocus required rows={3} aria-label="Passage" value={draft} onChange={(e) => setDraft(e.target.value)} className={FIELD} />
-              <div className="flex gap-1.5">
-                <input aria-label="Source" placeholder="Link or source name (optional)" value={source} onChange={(e) => setSource(e.target.value)} className={FIELD} />
-                <button type="submit" className={BTN} disabled={busy}>Confirm</button>
-              </div>
             </form>
           )}
         </div>

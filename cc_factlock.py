@@ -838,32 +838,29 @@ def as_he_said(cue: dict, approvals: dict) -> int:
 
 
 def keep(cue: dict, approvals: dict) -> int:
-    """He wants this graphic the way it is. Only a chart that contradicts itself and someone else's words stay open."""
-    mine = [c["key"] for c in find_claims(cue) if c["key"] not in approvals and c["kind"] != "chart" and (c["kind"] != "quote" or _is_own(c["speaker"]))]
+    """He wants this graphic the way it is, whatever is on it. Never ask him why. Only a graphic with nothing to show can't be kept."""
+    mine = [c["key"] for c in find_claims(cue) if c["key"] not in approvals and not c.get("empty")]
     return approve(cue, approvals, mine) if mine else 0
 
 
 # ---------- Approvals (stored beside the plan as {claim key: record}) ----------
 
-def _approval(shown: str, how: str, source: str = "", passage: str = "") -> dict:
+def _approval(shown: str, how: str) -> dict:
     return {
-        "by": "tevis", "how": how, "shown": shown[:200], "source": source.strip()[:500],
-        "passage": passage.strip()[:2000], "at": datetime.datetime.now().isoformat(timespec="seconds"),
+        "by": "tevis", "how": how, "shown": shown[:200],
+        "at": datetime.datetime.now().isoformat(timespec="seconds"),
     }
 
 
-def approve(cue: dict, approvals: dict, keys: Iterable[str], source: str = "", passage: str = "") -> int:
-    """Record Tevis's "Correct" on claims of this graphic. Raises ValueError when a rule isn't met."""
+def approve(cue: dict, approvals: dict, keys: Iterable[str]) -> int:
+    """Record Tevis's "Keep as written" on claims of this graphic. His word is enough, for quotes too."""
     wanted, count = set(keys or []), 0
     for claim in find_claims(cue):
         if claim["key"] not in wanted or claim["key"] in approvals:
             continue
-        if claim["kind"] == "chart":
-            raise ValueError(f"{claim['shown']}. Edit the graphic to fix it.")
-        if claim["kind"] == "quote" and not _is_own(claim["speaker"]):
-            if f" {_quote_norm(claim['shown'])} " not in f" {_quote_norm(passage)} ":
-                raise ValueError("The quote has to appear word for word in the passage you paste.")
-        approvals[claim["key"]] = _approval(claim["shown"], "marked correct", source, passage)
+        if claim.get("empty"):
+            raise ValueError(f"{claim['shown']}. Edit the graphic to add it.")
+        approvals[claim["key"]] = _approval(claim["shown"], "kept as written")
         count += 1
     if not count:
         raise ValueError("That graphic has changed. Check it again.")
@@ -883,8 +880,6 @@ def approve_edits(before: dict, after: dict, approvals: dict) -> int:
             continue
         if claim["kind"] == "review" and not any(c["kind"] == "review" and c["key"] in approvals for c in old):
             continue  # changing one word isn't an OK for the whole thing
-        if claim["kind"] == "quote" and not _is_own(claim["speaker"]):
-            continue  # someone else's words still need the passage they came from
         same_text = old_texts.get(_norm(claim["shown"]))
         if same_text is None or any(k in approvals for k in same_text):
             approvals[claim["key"]] = _approval(claim["shown"], "typed")
