@@ -2,6 +2,7 @@
 import json
 import shutil
 import subprocess
+import re
 import tempfile
 import unittest
 import xml.etree.ElementTree as ET
@@ -57,6 +58,32 @@ class Look(unittest.TestCase):
         c = cue("news_callout", look="clean", transparent=True)  # was a big number beside Tevis
         self.assertEqual(mot.apply_look([c], look="clean"), 1)
         self.assertEqual((c["look"], c["transparent"], c["status"]), ("clean", False, "planned"))
+
+    def test_every_full_screen_design_sets_its_text_color_and_font(self):
+        """Without them the browser draws black Times on navy, which is what happened to a slide's title."""
+        roots = [(f.name, line.strip()) for f in (Path(mot.__file__).parent / "motion_engine/src").glob("*.tsx") for line in f.read_text().splitlines()
+                 if re.search(r"inset: 0,.*background: c\.bg\b", line)]
+        self.assertGreaterEqual(len(roots), 4)
+        for name, line in roots:
+            self.assertTrue("color: c.ink" in line and "fontFamily: c.font" in line, (name, line[:120]))
+
+    def test_a_design_that_never_stands_still_keeps_moving_when_stretched(self):
+        self.assertEqual([mot._moving_tail_sec(cue(t, look="clean")) for t in ("money_flow", "geo_map_story", "stat_hero")], [mot.MOTION_EXTEND_HANDLE_SEC] * 2 + [0.0])
+        src = Path(mot.__file__).parent / "motion_engine/src"
+        self.assertIn("p.tailSec", (src / "Root.tsx").read_text())
+        self.assertIn("durationInFrames / fps - tail", (src / "cleanKit.tsx").read_text(), "the extra seconds mustn't slow the graphic down")
+        # Anything new that loops has to be listed too
+        loops = {f.name for f in src.glob("Clean*.tsx") if f.name != "CleanShorts.tsx" and re.search(r"c\.s - [^;\n]*\) % ", f.read_text())}
+        self.assertEqual(loops, {"CleanNext.tsx", "CleanMap.tsx"})
+
+    def test_a_slide_with_the_black_title_is_made_again_once(self):
+        def slide(**props):
+            return cue("media_showcase", look="clean", status="rendered", props={"headline": "NVDA Revenue", "speech": {"focus": [{"at": 1}]}, **props})
+        hit, no_title, still = slide(), slide(headline=""), slide(speech={})
+        self.assertEqual(mot.repair_cues([hit, no_title, still]), 1)
+        self.assertEqual([c["status"] for c in (hit, no_title, still)], ["planned", "rendered", "rendered"])
+        hit["status"] = "rendered"
+        self.assertEqual(mot.repair_cues([hit]), 0)
 
     def test_a_finished_exhibit_is_kept_when_the_plan_is_made_again(self):
         with tempfile.TemporaryDirectory() as d:

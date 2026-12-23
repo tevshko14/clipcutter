@@ -275,12 +275,12 @@ class RoundedOutLoud(unittest.TestCase):
 
     def test_the_way_people_round_is_the_same_number(self):
         for shown, said in (("34.4% of revenue", "would roughly account for 34% of revenue"), ("$1.94M fine", "nearly $2 million in fines"),
-                            ("$14.3B in debt", "about 14 billion dollars"), ("$798.2B revenue", "roughly $800 billion"), ("38.7% margin", "it went from 38.7 to 37.8"), ("28.4x sales", "28 times sales")):
+                            ("$14.3B in debt", "about 14 billion dollars"), ("$798.2B revenue", "roughly $800 billion"), ("38.7% margin", "it went from 38.7 to 37.8"), ("28.4x sales", "28 times sales"), ("34.4% share", "34% of revenue")):
             self.assertEqual(self.verdict(shown, said)["verdict"], "verified", shown)
 
     def test_a_different_number_is_not(self):
         for shown, said in (("36% of revenue", "34% of revenue"), ("$1.6B deal", "a $2 billion deal"), ("3.4% yield", "a 3% yield"),
-                            ("$34.4M", "34% of revenue"), ("34.6%", "34%"), ("99.3% owned", "100% owned"), ("$780B revenue", "$800 billion")):
+                            ("$34.4M", "34% of revenue"), ("34.6%", "34%"), ("99.3% owned", "100% owned"), ("$1.94B Investment", "NVIDIA announced a $2 billion investment"), ("$780B revenue", "$800 billion")):
             self.assertIn(self.verdict(shown, said)["verdict"], fl.HELD, shown)
 
     def test_it_says_what_he_said_and_what_the_script_says(self):

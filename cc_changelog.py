@@ -10,6 +10,11 @@ Write each line for Tevis: what he will notice, in plain words, no file or code 
 KINDS = ("new", "better", "fixed")
 
 RELEASES = [
+    {"version": "6.13.2", "date": "2026-12-23", "title": "Slide titles you can read", "changes": [
+        ("fixed", "The title above a slide that zooms in on the numbers is white and in your font again. It was black on navy, so you could hardly read it. ClipCutter marks a graphic made that way so you can render it again."),
+        ("fixed", "The money flow and map graphics keep moving when you stretch the clip in Resolve. They used to freeze where the graphic's own time ended."),
+        ("fixed", "Rounding only counts when you round out loud, like \"nearly $2 million\", or when the numbers are almost the same. If you say \"a $2 billion investment\" and the graphic says $1.94B, it asks you again."),
+    ]},
     {"version": "6.13.1", "date": "2026-12-23", "title": "Keep as written just keeps it", "changes": [
         ("fixed", "Keep as written keeps the graphic with one click, in videos and in Shorts. It never asks for a source or a passage, also not for someone else's quote."),
     ]},

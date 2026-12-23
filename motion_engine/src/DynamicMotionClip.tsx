@@ -39,6 +39,7 @@ import {
   WaterfallBridgeTemplate,
 } from './templates_pro';
 import { prettyDates } from './chartScale';
+import { TailContext } from './cleanKit';
 import { CLEAN_DESIGNS, CLEAN_ONLY } from './cleanDesigns';
 import { GeoMapStoryTemplate } from './template_geo_map';
 import { MotionStyleConfig, MotionThemeProvider, resolveMotionTheme, SceneTransition } from './theme';
@@ -46,6 +47,8 @@ import { MotionStyleConfig, MotionThemeProvider, resolveMotionTheme, SceneTransi
 export interface MotionClipInputProps {
   template: string;
   durationSec?: number;
+  /** Extra seconds after durationSec, for designs that never stand still. */
+  tailSec?: number;
   transparent?: boolean;
   /** 'clean' draws the newer version of a design where one exists. */
   look?: string;
@@ -56,6 +59,7 @@ export interface MotionClipInputProps {
 export const DynamicMotionClip: React.FC<MotionClipInputProps> = ({
   template,
   transparent = false,
+  tailSec = 0,
   look,
   props: rawProps = {},
   style,
@@ -79,7 +83,7 @@ export const DynamicMotionClip: React.FC<MotionClipInputProps> = ({
   if (priceInputMissing(template, props)) {
     body = <MissingPrice />;
   } else if (Clean) {
-    body = <Clean props={props} />;
+    body = <TailContext.Provider value={tailSec}><Clean props={props} /></TailContext.Provider>;
   } else switch (template) {
     case 'stat_hero':
       body = <StatHeroTemplate props={props} />;

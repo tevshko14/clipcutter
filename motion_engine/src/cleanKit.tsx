@@ -9,7 +9,11 @@ export type Side = 'left' | 'right';
 
 const canvas = typeof document === 'undefined' ? null : document.createElement('canvas').getContext('2d');
 
+/** Seconds added after the graphic's own length so a moving design keeps moving when the clip is stretched in Resolve. */
+export const TailContext = React.createContext(0);
+
 export function useClean() {
+  const tail = React.useContext(TailContext);
   const b = useMotionTheme();
   const frame = useCurrentFrame();
   const { fps, durationInFrames } = useVideoConfig();
@@ -17,7 +21,7 @@ export function useClean() {
   const mix = (a: string, pct: number, c = 'transparent') => `color-mix(in srgb, ${a} ${pct}%, ${c})`;
   return {
     s,
-    d: durationInFrames / fps,
+    d: durationInFrames / fps - tail,
     go: (at: number, len = 0.6) => 1 - (1 - Math.min(1, Math.max(0, (s - at) / len))) ** 3,
     font: b.fontSans,
     bg: b.bgNavy,

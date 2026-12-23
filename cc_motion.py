@@ -64,6 +64,13 @@ MOTION_MUSIC_DIR = MOTION_AUDIO_DIR / "music"
 MOTION_ASSETS_DIR = APP_DIR / "motion_assets"
 
 MOTION_EXTEND_HANDLE_SEC = 10.0
+# These never stand still (money flows, a pin pulses), so a still frame after them looks like a freeze. Their extra seconds are animated.
+ALWAYS_MOVING = {"money_flow", "geo_map_story"}
+
+
+def _moving_tail_sec(cue: dict) -> float:
+    moving = cue.get("template") in ALWAYS_MOVING and (cue.get("look") == "clean" or cue.get("template") == "money_flow")
+    return MOTION_EXTEND_HANDLE_SEC if moving else 0.0
 
 PHASE3_VALID_MODES = ("frame_gold", "upgrade_motion", "keep_raw", "skip")
 
@@ -266,7 +273,10 @@ def _repair_price_dates(dates: Any) -> Any:
 def _design_version(cue: dict) -> int:
     """2 when this graphic uses a design whose earlier version drew it wrongly, so an old render must be redone."""
     p, tpl = cue.get("props") or {}, cue.get("template")
-    if tpl == "waterfall_bridge":
+    if tpl in ("waterfall_bridge", "money_flow"):  # the money used to stop dead when the clip was stretched
+        return 2
+    # The title over a slide the camera moves in on used to be black on navy.
+    if tpl == "media_showcase" and cue.get("look") == "clean" and (p.get("speech") or {}).get("focus") and str(p.get("headline") or "").strip():
         return 2
     # Dates used to be drawn as 2025-12-22.
     if tpl in ("stock_price_trace", "stock_drawdown_chart", "pip_chart_frame") and (p.get("priceDates") or p.get("dateLabels")):
@@ -3430,7 +3440,7 @@ def render_motion_cues_batch(
             if is_ov:
                 compress_alpha_overlay_hevc(tmp_path, env=env, extend_handle_sec=MOTION_EXTEND_HANDLE_SEC)
             else:
-                append_opaque_tail_handle(tmp_path, extend_handle_sec=MOTION_EXTEND_HANDLE_SEC, env=env)
+                append_opaque_tail_handle(tmp_path, extend_handle_sec=0.2 if _moving_tail_sec(cue_ref) else MOTION_EXTEND_HANDLE_SEC, env=env)
             nat_d = _probe_video_duration_sec(str(tmp_path))
             with state_lock:
                 if nat_d < 0.5:
@@ -3523,6 +3533,7 @@ def render_motion_cues_batch(
             input_props = {
                 "template": cue["template"],
                 "durationSec": float(cue.get("duration_sec") or 5.0),
+                "tailSec": _moving_tail_sec(cue),
                 "transparent": is_overlay,
                 "look": cue.get("look") or "",
                 "props": render_props,

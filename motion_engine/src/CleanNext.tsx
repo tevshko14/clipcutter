@@ -30,7 +30,7 @@ export const ExhibitFocus: React.FC<{ props: Data; title?: string; sub?: string 
   // His headline sits over the whole page, and makes way when the camera moves in.
   const away = stops.length ? ramp(c, stops[0].at, 0.6) : 0, drop = (head / 2) * (1 - away);
   return (
-    <div style={{ position: 'absolute', inset: 0, background: c.bg, overflow: 'hidden' }}>
+    <div style={{ position: 'absolute', inset: 0, background: c.bg, color: c.ink, fontFamily: c.font, overflow: 'hidden' }}>
       <div style={{ position: 'absolute', inset: 0, transformOrigin: '0 0', transform: `translate(${W / 2 - x * cam.k}px, ${H / 2 + drop - y * cam.k}px) scale(${cam.k})`, opacity: c.go(0, 0.4) }}>
         {src ? <Img src={src} style={{ position: 'absolute', left: x0, top: y0, width: w, height: h, borderRadius: 10 }} /> : null}
         <svg width={W} height={H} style={{ position: 'absolute', inset: 0, overflow: 'visible' }}>
@@ -110,7 +110,7 @@ export const CleanMoneyFlow: React.FC<{ props: Data }> = ({ props: p }) => {
       </svg>
       {all.map((r: any, i: number) => {
         const t = top + i * (rh + gap), y = t + rh / 2 - (r.returns ? 22 : 0), at = n(r.at), note = str(r.note), label = str(r.gives);
-        const size = c.fit(label, 54, note ? 690 - Math.min(330, note.length * 18) : 690, 750, -0.03);
+        const noteWidth = note ? 36000 / c.fit(note, 1e6, 1000, 400, 0) + 50 : 0, size = c.fit(label, 54, 690 - noteWidth, 750, -0.03);
         return <React.Fragment key={i}>
           <In p={c.go(at)} y={0} style={{ ...box, left: 1340, top: t, width: 460, height: rh, padding: '0 40px', background: c.mix(c.past, 26, c.bg), border: `3px solid ${c.mix(c.past, 60, c.bg)}` }}>
             <div style={{ fontSize: c.fit(str(r.name), 58, 370), fontWeight: 780, letterSpacing: '-0.035em' }}>{str(r.name)}</div>

@@ -130,6 +130,14 @@ def _finish_range(m: re.Match) -> str:
     return f"{lead}{cur}{low}{tail} {sep.strip()} {cur}{high}{tail} "
 
 
+class Loosely(str):
+    """The text of a number he said was rounded: "around 34%", "nearly $2 million"."""
+
+
+_LOOSE = re.compile(r"\b(?:about|around|roughly|nearly|almost|approximately|approx|over|under|above|below|more than|less than|close to|north of|south of|some|like|"
+                    r"just shy of|up to|at least|or so)\W*(?:an?\W+)?$|~\s*$", re.I)
+
+
 def read_numbers(text: str, display: bool = False) -> list[tuple[float, str, float, str]]:
     """Return (value, unit, smallest step shown, original text) for each number in `text`."""
     text = re.sub(r"(\d)\s+\.\s*(\d)", r"\1.\2", text or "")  # Whisper writes "$6 .3 billion"
@@ -157,7 +165,7 @@ def read_numbers(text: str, display: bool = False) -> list[tuple[float, str, flo
         scale = SCALE.get(letter, 1)
         decimals = len(raw.split(".")[1]) if "." in raw else 0
         out.append((value * scale, _unit_kind(m.group("cur"), unit),
-                    10 ** -decimals * scale, m.group(0).strip(" -")))
+                    10 ** -decimals * scale, (Loosely if _LOOSE.search(text[max(0, m.start() - 24):m.start()]) else str)(m.group(0).strip(" -"))))
     return out
 
 
@@ -178,7 +186,7 @@ def match_number(shown: tuple, evidence: Iterable[tuple]) -> str:
     """verified | check (value matches but no unit was said) | blocked."""
     value, unit, step, _ = shown
     result = "blocked"
-    for ev, ev_unit, ev_step, _ in evidence:
+    for ev, ev_unit, ev_step, said in evidence:
         options = [(ev, ev_unit)]
         if ev_unit == "%":
             options.append((ev * 100, "bps"))
@@ -195,15 +203,17 @@ def match_number(shown: tuple, evidence: Iterable[tuple]) -> str:
                     return "verified"  # "from 38.7 to 37.8": nobody says percent every time, and the decimals leave no doubt
                 if u == "":
                     result = "check"
-            elif unit and unit == u and v == ev and (_rounds_to(value, ev, ev_step) or _round_figure(value, unit, ev, ev_step)):
+            elif unit and unit == u and v == ev and (_rounds_to(value, ev, ev_step, isinstance(said, Loosely)) or _round_figure(value, unit, ev, ev_step)):
                 return "verified"
     return result
 
 
-def _rounds_to(exact: float, said: float, step: float) -> bool:
-    """He says "around 34%" for 34.4% and "nearly $2 million" for $1.94M. The same number, rounded the way people talk."""
+def _rounds_to(exact: float, said: float, step: float, loosely: bool) -> bool:
+    """He says "around 34%" for 34.4% and "nearly $2 million" for $1.94M. The same number, rounded the way people talk.
+
+    A flat "$2 billion investment" is the number itself, so $1.94B is a slip there, not a rounding."""
     off = abs(exact - said)
-    return off <= min(step * 0.5, 0.05 * abs(exact)) + 1e-9 * abs(exact)
+    return off <= min(step * 0.5, (0.05 if loosely else 0.015) * abs(exact)) + 1e-9 * abs(exact)
 
 
 def _round_figure(exact: float, unit: str, said: float, step: float) -> bool:
