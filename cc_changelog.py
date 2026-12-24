@@ -10,6 +10,20 @@ Write each line for Tevis: what he will notice, in plain words, no file or code 
 KINDS = ("new", "better", "fixed")
 
 RELEASES = [
+    {"version": "6.21.0", "date": "2026-12-24", "title": "Take timestamps from any screen, and a better Market Desk", "changes": [
+        ("new", "While you're live, a bar at the bottom of every screen shows the stream time. Press T for a timestamp or C for a clip, or click the buttons. The time is saved the moment you press, and you can type a note after. It all lands in the same lists as on your livestream page."),
+        ("new", "While you're live, every story in Market Desk has a Mark button. It saves a timestamp with the headline as its note."),
+        ("fixed", "A half typed note on the livestream page no longer disappears when you look at another screen and come back."),
+        ("new", "Open Full breakdown on a story when you need more to say on stream: the background, why it matters in depth, the good case, the bad case and what to watch. The next news run writes one for the main stories. For any other story, click Write a full breakdown and it takes about a minute."),
+        ("better", "Top stories always have their own block, with More news below. Both show the newest first. You can switch to Most important, by sector, and it remembers your choice."),
+        ("better", "Bigger titles, larger text and more room between the parts of a story."),
+        ("new", "Filter the news by ticker, by time (last hour, last 3 or 12 hours, today only), or both."),
+        ("new", "The menu on the left folds down to icons, so the news gets the whole window. Click the bottom icon to bring it back. It stays the way you left it."),
+        ("new", "Futures, the 10-year yield and crypto run across the top as one ticker tape. It pauses while your mouse is on it."),
+        ("better", "Coming up today replaces the mortgage rates table: today's economic data, earnings and other events by time, with the results once they're in."),
+        ("better", "Click anywhere in a story to open or close it, not only on its headline."),
+        ("better", "Tickers in the news, your watchlist and Coming up are pills with the company's logo. Anthropic's logo now shows for ANT, on your calendar too."),
+    ]},
     {"version": "6.20.0", "date": "2026-12-24", "title": "Market Desk is your news list", "changes": [
         ("new", "Market Desk now has the day's market news: the top stories for your show, then everything else in one line each, grouped by sector. Open a story for what happened, the numbers, why it matters, what isn't settled, a question to ask on air, and links to the articles."),
         ("new", "It checks by itself on market days at 6:40 AM and 1:40 PM Eastern, before both shows. If your Mac was asleep, it starts as soon as ClipCutter is awake. The first stories show up in about two minutes, the whole list in about four. Check now looks any time. It uses only your Claude plan, at no extra cost."),

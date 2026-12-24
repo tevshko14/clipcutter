@@ -1,9 +1,12 @@
-import React, { useCallback, useEffect, useState } from 'react'
-import { CalendarPlus, Check, ChevronDown, ExternalLink, FileText, Loader2, RefreshCw } from 'lucide-react'
+import React, { useCallback, useEffect, useRef, useState } from 'react'
+import { Bookmark, CalendarPlus, Check, ChevronDown, ExternalLink, FileText, Loader2, RefreshCw, X } from 'lucide-react'
 import { toast } from 'sonner'
 import { api } from '@/lib/api'
 import { cn } from '@/lib/utils'
-import { arrange, clock, isoDay, laterShow, pct, watchRows } from '@/lib/marketNews'
+import { agenda, arrange, clock, isoDay, lastTime, laterShow, pct, tickerCounts, watchRows } from '@/lib/marketNews'
+import { useLive } from '@/components/LiveBar'
+import { hms, markedAt } from '@/lib/liveShow'
+import { TickerBadge } from '@/components/ui/TickerBadge'
 import { Button, Input, Modal, SegmentedControl, Select, StatusDot, Tag, ToggleSwitch } from '@/components/ui/primitives'
 
 const TONE = { good: 'ok', bad: 'danger', mixed: 'warn' }
@@ -28,8 +31,12 @@ export function MarketNews({ onOpenCard, onCardsChanged }) {
   const [mode, setMode] = useState('') // '' lets the day decide: everything for the first show, only what's new for a later one
   const [open, setOpen] = useState({})
   const [older, setOlder] = useState(false)
+  const [sort, setSort] = useState(() => localStorage.getItem('cc_news_sort') || 'time')
+  const [ticker, setTicker] = useState('')
+  const [time, setTime] = useState('')
   const [making, setMaking] = useState(null)
   const [busy, setBusy] = useState('')
+  const [asking, setAsking] = useState('')
 
   const load = useCallback(async () => {
     const d = await api('GET', `/api/news${day ? `?day=${day}` : ''}`)
@@ -64,9 +71,12 @@ export function MarketNews({ onOpenCard, onCardsChanged }) {
     )
   }
 
-  const canSplit = arrange(data, false).added + arrange(data, false).updated > 0
+  const whole = arrange(data, false)
+  const canSplit = whole.added + whole.updated > 0
   const since = canSplit && (mode ? mode === 'since' : laterShow(data))
-  const view = arrange(data, since)
+  const view = arrange(data, since, { sort, filter: { ticker, time } })
+  const filtered = Boolean(ticker || time)
+  const plan = agenda(data)
   const last = [...data.batches].reverse().find((b) => b.finished)
   const worked = [...data.batches].reverse().find((b) => b.finished && !b.problem)
   const firstClock = view.first ? at(view.first.started) : ''
@@ -81,8 +91,7 @@ export function MarketNews({ onOpenCard, onCardsChanged }) {
     const d = await api('POST', '/api/news/check', {})
     setBusy('')
     if (d.error) { toast.error(d.error); return }
-    setDay('')
-    setMode('')
+    pickDay('')
     setData(d)
   }
 
@@ -100,9 +109,31 @@ export function MarketNews({ onOpenCard, onCardsChanged }) {
     else setData((x) => ({ ...x, settings: d.settings, next: d.next }))
   }
 
+  async function explain(s) {
+    setAsking(s.id)
+    const d = await api('POST', `/api/news/${data.day}/stories/${s.id}/explain`, {})
+    setAsking('')
+    if (d.error) toast.error(d.error)
+    else setData(d)
+  }
+
+  function pickSort(v) {
+    localStorage.setItem('cc_news_sort', v)
+    setSort(v)
+  }
+
+  function pickDay(v) {
+    setDay(v)
+    setMode('')
+    setOpen({})
+    setTicker('')
+    setTime('')
+  }
+
   const isOpen = (s, i, top) => open[s.id] ?? (top && i === 0)
   const row = (s, i, top) => (
-    <Story key={s.id} story={s} day={data.day} first={view.first} big={top} open={isOpen(s, i, top)}
+    <Story key={s.id} story={s} ticker={ticker} day={data.day} first={view.first} big={top} open={isOpen(s, i, top)}
+      explaining={asking === s.id || data.explaining?.includes(s.id)} onExplain={() => explain(s)}
       onToggle={() => setOpen((o) => ({ ...o, [s.id]: !isOpen(s, i, top) }))} onMake={() => setMaking(s)} onOpenCard={onOpenCard} />
   )
 
@@ -110,7 +141,7 @@ export function MarketNews({ onOpenCard, onCardsChanged }) {
     <div className="bg-[var(--surface)]">
       <header className="flex flex-wrap items-center justify-between gap-x-4 gap-y-3 border-b border-[var(--border)] px-6 py-4">
         <div className="min-w-0 flex-1 basis-[320px]">
-          <h1 className="text-[18px] font-semibold tracking-[-0.02em] text-[var(--ink)]">{longDay(data.day)}</h1>
+          <h1 className="text-[24px] font-semibold tracking-[-0.025em] text-[var(--ink)]">{longDay(data.day)}</h1>
           <p className="mt-0.5 text-[13px] text-[var(--ink-secondary)]">
             {worked ? `Updated ${at(worked.finished)}` : isToday ? 'Not checked yet' : 'No news saved'}
             {canSplit && ` · ${[view.added && `${view.added} new`, view.updated && `${view.updated} updated`].filter(Boolean).join(', ')} since ${firstClock}`}
@@ -123,7 +154,7 @@ export function MarketNews({ onOpenCard, onCardsChanged }) {
               options={[{ value: 'since', label: `Since ${sinceLabel}` }, { value: 'all', label: 'Whole day' }]} />
           )}
           {data.days.length > 1 && (
-            <Select value={data.day} onChange={(e) => { setDay(e.target.value); setMode(''); setOpen({}) }} className="h-8 text-[13px]" aria-label="Day">
+            <Select value={data.day} onChange={(e) => pickDay(e.target.value)} className="h-8 text-[13px]" aria-label="Day">
               {data.days.map((d) => <option key={d} value={d}>{d === data.today ? 'Today' : shortDay(d)}</option>)}
             </Select>
           )}
@@ -141,13 +172,7 @@ export function MarketNews({ onOpenCard, onCardsChanged }) {
       </header>
 
       {shownPrices?.market?.length > 0 && (
-        <div className="flex flex-wrap gap-x-7 gap-y-1.5 border-b border-[var(--border)] px-6 py-3 text-[13px]">
-          {shownPrices.market.map((m) => (
-            <span key={m.symbol} className="whitespace-nowrap text-[var(--ink-secondary)]">
-              {m.name} <span className="font-medium tabular-nums text-[var(--ink)]">{m.price}</span> <Move v={m.pct} plain={m.symbol === 'US10Y'} />
-            </span>
-          ))}
-        </div>
+        <Tape market={shownPrices.market} />
       )}
 
       {data.run && <Progress run={data.run} />}
@@ -166,10 +191,36 @@ export function MarketNews({ onOpenCard, onCardsChanged }) {
               {isToday && <p className="mt-1 text-[13px] text-[var(--ink-secondary)]">Click Check now. The first stories show up in about two minutes, the whole list in about four.</p>}
             </div>
           )}
+          {!empty && (
+            <div className="mb-4 flex flex-wrap items-center gap-2">
+              <Select value={sort} onChange={(e) => pickSort(e.target.value)} title="Sort">
+                <option value="time">Newest first</option>
+                <option value="rank">Most important, by sector</option>
+              </Select>
+              <TickerFilter counts={tickerCounts(data.stories)} value={ticker} onChange={setTicker} />
+              <Select value={time} onChange={(e) => setTime(e.target.value)} title="Filter by time">
+                <option value="">Any time</option>
+                {isToday && <option value="1">Last hour</option>}
+                {isToday && <option value="3">Last 3 hours</option>}
+                {isToday && <option value="12">Last 12 hours</option>}
+                <option value="day">{isToday ? 'Today only' : 'That day only'}</option>
+              </Select>
+              {filtered && (
+                <>
+                  <span className="text-[13px] text-[var(--ink-secondary)]">
+                    {view.shown} of {data.stories.length} stories{view.untimed > 0 && `, ${view.untimed} without a time left out`}
+                  </span>
+                  <Button variant="ghost" size="xs" onClick={() => { setTicker(''); setTime('') }}><X className="h-3 w-3" />Clear</Button>
+                </>
+              )}
+            </div>
+          )}
+          {filtered && view.shown === 0 && <p className="py-10 text-center text-[13px] text-[var(--ink-secondary)]">No stories match. Clear the filters to see the whole list.</p>}
           {view.top.length > 0 && (
             <Group name={since ? 'New for the show' : 'Top stories for the show'}>{view.top.map((s, i) => row(s, i, true))}</Group>
           )}
-          {view.sectors.length > 0 && view.top.length > 0 && <h2 className="mt-8 text-[14px] font-semibold text-[var(--ink)]">More news</h2>}
+          {view.more.length > 0 && <Group name="More news" later={view.top.length > 0}>{view.more.map((s, i) => row(s, i, false))}</Group>}
+          {view.sectors.length > 0 && view.top.length > 0 && <h2 className="mt-10 text-[20px] font-semibold tracking-[-0.02em] text-[var(--ink)]">More news</h2>}
           {view.sectors.map((x) => <Group key={x.key} name={x.name} small>{x.stories.map((s, i) => row(s, i, false))}</Group>)}
           {view.older.length > 0 && (
             <section className="mt-8">
@@ -184,15 +235,15 @@ export function MarketNews({ onOpenCard, onCardsChanged }) {
         </div>
 
         <aside className="space-y-7 border-t border-[var(--border)] px-6 py-5 lg:border-l lg:border-t-0">
-          {data.releases.map((r) => <Release key={r.name} release={r} day={data.day} />)}
+          {data.batches.length > 0 && <Today items={plan.today} name={isToday ? 'Coming up today' : 'On the calendar that day'} />}
           {shownPrices?.stocks?.length > 0 && <Watchlist rows={watchRows(shownPrices, before, since)} since={since} from={firstClock} />}
-          {data.coming.length > 0 && (
+          {plan.later.length > 0 && (
             <section>
-              <h2 className="border-b border-[var(--border)] pb-2 text-[13px] font-semibold text-[var(--ink)]">Coming up</h2>
-              {data.coming.map((c) => (
+              <h2 className="border-b border-[var(--border)] pb-2 text-[14px] font-semibold text-[var(--ink)]">Later dates</h2>
+              {plan.later.map((c) => (
                 <div key={c.date + c.what} className="grid grid-cols-[84px_1fr] gap-3 border-b border-[var(--border)] py-2 text-[13px] last:border-0">
-                  <span className="text-[var(--ink-muted)]">{c.date === data.day ? 'Today' : shortDay(c.date)}</span>
-                  <span className="text-[var(--ink-secondary)]">{c.tickers.length > 0 && <b className="font-medium text-[var(--ink)]">{c.tickers.join(' ')} </b>}{c.what}</span>
+                  <span className="text-[var(--ink-muted)]">{shortDay(c.date)}{c.time && <span className="block text-[12px]">{hour(c.time)}</span>}</span>
+                  <span className="text-[var(--ink-secondary)]">{c.tickers.length > 0 && <span className="mr-1 inline-flex flex-wrap gap-1 align-middle">{c.tickers.slice(0, 3).map((t) => <TickerBadge key={t} ticker={t} />)}</span>}{c.what}</span>
                 </div>
               ))}
             </section>
@@ -241,12 +292,55 @@ function Progress({ run }) {
   )
 }
 
-function Group({ name, small, children }) {
+function Group({ name, small, later, children }) {
   return (
-    <section className={small ? 'mt-4' : ''}>
-      <h2 className={cn('border-b border-[var(--border)] pb-2', small ? 'text-[13px] text-[var(--ink-muted)]' : 'text-[14px] font-semibold text-[var(--ink)]')}>{name}</h2>
+    <section className={small ? 'mt-6' : later ? 'mt-10' : ''}>
+      <h2 className={cn('border-b border-[var(--border)] pb-2.5', small ? 'text-[14px] font-medium text-[var(--ink-secondary)]' : 'text-[20px] font-semibold tracking-[-0.02em] text-[var(--ink)]')}>{name}</h2>
       <div className="divide-y divide-[var(--border)]">{children}</div>
     </section>
+  )
+}
+
+function TickerFilter({ counts, value, onChange }) {
+  const [open, setOpen] = useState(false)
+  const [find, setFind] = useState('')
+  const box = useRef(null)
+  useEffect(() => {
+    if (!open) return
+    const away = (e) => { if (!box.current?.contains(e.target)) setOpen(false) }
+    window.addEventListener('pointerdown', away, true)
+    return () => window.removeEventListener('pointerdown', away, true)
+  }, [open])
+  const hits = counts.filter(([t]) => t.startsWith(find.trim().toUpperCase()))
+  const pick = (t) => { onChange(t); setOpen(false); setFind('') }
+  return (
+    <div ref={box} className="relative" onKeyDown={(e) => e.key === 'Escape' && setOpen(false)}>
+      <button type="button" aria-haspopup="listbox" aria-expanded={open} onClick={() => setOpen(!open)}
+        className="inline-flex h-8 cursor-pointer items-center gap-2 rounded-[7px] border border-[var(--border-strong)] bg-[var(--surface)] pl-3 pr-2.5 text-[13px] text-[var(--ink)] hover:bg-[var(--surface-hover)]">
+        {value ? <TickerBadge key={value} ticker={value} /> : 'All tickers'}
+        <ChevronDown className={cn('h-3.5 w-3.5 text-[var(--ink-muted)] transition-transform', open && 'rotate-180')} />
+      </button>
+      {open && (
+        <div className="absolute left-0 top-9 z-30 w-[220px] rounded-[10px] border border-[var(--border-strong)] bg-[var(--surface)] p-1.5" style={{ boxShadow: 'var(--shadow-popover)' }}>
+          <Input autoFocus value={find} onChange={(e) => setFind(e.target.value)} placeholder="Type a ticker" aria-label="Type a ticker"
+            onKeyDown={(e) => { if (e.key === 'Enter' && hits.length) pick(hits[0][0]) }} />
+          <div role="listbox" className="mt-1.5 max-h-[260px] overflow-y-auto">
+            {!find && <Pick on={!value} onClick={() => pick('')}>All tickers</Pick>}
+            {hits.map(([t, n]) => <Pick key={t} on={t === value} n={n} onClick={() => pick(t)}><TickerBadge ticker={t} /></Pick>)}
+            {!hits.length && <p className="px-2.5 py-2 text-[13px] text-[var(--ink-muted)]">Not in the news on this day</p>}
+          </div>
+        </div>
+      )}
+    </div>
+  )
+}
+
+function Pick({ on, n, onClick, children }) {
+  return (
+    <button type="button" role="option" aria-selected={on} onClick={onClick}
+      className={cn('flex w-full cursor-pointer items-center justify-between rounded-[7px] px-2.5 py-1.5 text-left text-[13px] text-[var(--ink)] hover:bg-[var(--surface-hover)]', on && 'bg-[var(--surface-active)]')}>
+      {children}<span className="text-[12px] tabular-nums text-[var(--ink-muted)]">{n}</span>
+    </button>
   )
 }
 
@@ -258,59 +352,103 @@ function Links({ links }) {
   ))
 }
 
-function Story({ story: s, day, first, big, open, onToggle, onMake, onOpenCard }) {
+const PARTS = [['background', 'Background'], ['analysis', 'Why it matters, in depth'], ['good', 'The good case'], ['bad', 'The bad case'], ['watch', 'What to watch']]
+
+function Story({ story: s, day, first, ticker, big, open, explaining, onExplain, onToggle, onMake, onOpenCard }) {
+  const [deep, setDeep] = useState(false)
+  const live = useLive()
+  const marked = live.show ? markedAt(live.entries, s.headline) : null
   const news = s.updates.filter((u) => u.batch !== first?.id)
   const newest = news[news.length - 1]
+  const more = PARTS.filter(([k]) => s.more?.[k])
+  // The whole story opens and closes it, except its links and buttons, or when he is selecting text.
+  const click = (e) => {
+    if (e.target.closest('a, button:not([data-toggle])') || (window.getSelection()?.toString() && !e.target.closest('[data-toggle]'))) return
+    onToggle()
+  }
   return (
-    <article className={big ? 'py-3' : 'py-2'}>
-      <button type="button" onClick={onToggle} aria-expanded={open} className="group flex w-full cursor-pointer items-start gap-3 text-left">
-        <span title={TONE_SAYS[s.tone]} className={cn('flex shrink-0 items-center', big ? 'h-[21px]' : 'h-[19px]')}><StatusDot tone={TONE[s.tone]} /><span className="sr-only">{TONE_SAYS[s.tone]}</span></span>
+    <article onClick={click} className={cn('-mx-3 cursor-pointer px-3 transition-colors', big ? 'py-5' : 'py-3.5', !open && 'hover:bg-[var(--surface-hover)]')}>
+      <div className="flex items-start gap-3">
+      <button type="button" data-toggle aria-expanded={open} className="flex min-w-0 flex-1 cursor-pointer items-start gap-4 text-left">
         <span className="min-w-0 flex-1">
-          <span className={cn('leading-snug text-[var(--ink)]', big ? 'text-[15px] font-semibold' : 'text-[14px]')}>
-            {s.tickers.length > 0 && <span className="mr-2 text-[13px] font-semibold text-[var(--ink-secondary)]">{s.tickers.slice(0, 3).join(' ')}</span>}
-            {s.headline}
+          <span className={cn('block text-balance font-semibold text-[var(--ink)]', big ? 'text-[20px] leading-[1.3] tracking-[-0.015em]' : 'text-[16px] leading-[1.4]')}>{s.headline}</span>
+          <span className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-[13px] text-[var(--ink-secondary)]">
+            <span title={TONE_SAYS[s.tone]} className="flex items-center"><StatusDot tone={TONE[s.tone]} /><span className="sr-only">{TONE_SAYS[s.tone]}</span></span>
+            {[...s.tickers].sort((a, b) => (b === ticker) - (a === ticker)).slice(0, 4).map((t) => <TickerBadge key={t} ticker={t} />)}
+            <span className="whitespace-nowrap tabular-nums">{clock(lastTime(s), day) || 'Time not shown'}</span>
+            <span className="text-[var(--ink-muted)]">{(newest || s.links[0]).source}</span>
+            {s.mark && <Tag tone={s.mark === 'New' ? 'ok' : 'info'}>{s.mark}</Tag>}
+            {s.project_id && <span className="inline-flex items-center gap-1 text-[var(--ok)]"><Check className="h-3.5 w-3.5" />On your calendar</span>}
           </span>
-          {newest && !open && <span className="mt-0.5 block text-[13px] text-[var(--ink-secondary)]">{newest.text}</span>}
+          {newest && !open && <span className="mt-1.5 block text-[14px] leading-normal text-[var(--ink)]">{newest.text}</span>}
         </span>
-        <span className="flex shrink-0 items-center gap-2 pt-0.5 text-[12px] text-[var(--ink-muted)]">
-          {s.project_id && <Check className="h-3.5 w-3.5 text-[var(--ok)]" aria-label="On your calendar" />}
-          {s.mark && <Tag tone={s.mark === 'New' ? 'ok' : 'info'}>{s.mark}</Tag>}
-          <span className="hidden whitespace-nowrap tabular-nums sm:inline">{clock(newest?.time || s.time, day) || 'Time not shown'}</span>
-          <ChevronDown className={cn('h-3.5 w-3.5 transition-transform', !open && '-rotate-90')} />
-        </span>
+        <ChevronDown className={cn('mt-1.5 h-4 w-4 shrink-0 text-[var(--ink-muted)] transition-transform', !open && '-rotate-90')} />
       </button>
+      {live.show && (marked === null ? (
+        <Button variant="secondary" size="xs" className="w-[78px] shrink-0" onClick={() => live.mark('timestamp', s.headline)} title="Save a timestamp with this headline"><Bookmark className="h-3 w-3" />Mark</Button>
+      ) : (
+        <span className="inline-flex h-7 w-[78px] shrink-0 items-center justify-center gap-1 text-[13px] tabular-nums text-[var(--ok)]" title="Your timestamp for this story"><Check className="h-3.5 w-3.5" />{hms(marked)}</span>
+      ))}
+      </div>
 
       {open && (
-        <div className="mt-2 max-w-[760px] space-y-2.5 pl-[19px] text-[14px] leading-relaxed text-[var(--ink-secondary)]">
+        <div className="mt-4 max-w-[720px] space-y-5 text-[16px] leading-[1.6] text-[var(--ink)]">
           {[...s.updates].reverse().map((u) => (
-            <div key={u.id} className="border-l-2 border-[var(--info)] pl-3">
-              <p className="text-[var(--ink)]"><span className="mr-1.5 text-[13px] text-[var(--ink-muted)]">{clock(u.time, day) || 'Time not shown'}</span>{u.text}</p>
-              <p className="text-[13px]">{STATUS[u.status]} · <Links links={[u]} /></p>
+            <div key={u.id} className="border-l-2 border-[var(--info)] pl-4">
+              <p>{u.text}</p>
+              <p className="mt-0.5 text-[13px] text-[var(--ink-secondary)]">{clock(u.time, day) || 'Time not shown'} · {STATUS[u.status]} · <Links links={[u]} /></p>
             </div>
           ))}
-          {s.updates.length > 0 && <p className="text-[13px] text-[var(--ink-muted)]">Earlier{s.time && `, ${clock(s.time, day)}`}</p>}
-          {s.what && <p className="text-[var(--ink)]">{s.what}</p>}
-          {s.table && <Table columns={s.table.columns} rows={s.table.rows} />}
+          {s.updates.length > 0 && <p className="text-[13px] text-[var(--ink-secondary)]">Earlier{s.time && `, ${clock(s.time, day)}`}</p>}
+          {s.what && <p>{s.what}</p>}
           {s.numbers.length > 0 && (
-            <dl className="flex flex-wrap gap-x-7 gap-y-1.5 text-[13px]">
-              {s.numbers.map((n) => <div key={n.label}><dt className="inline">{n.label} </dt><dd className="inline font-semibold tabular-nums text-[var(--ink)]">{n.value}</dd></div>)}
+            <dl className="grid grid-cols-[repeat(auto-fit,minmax(150px,1fr))] gap-x-6 gap-y-3">
+              {s.numbers.map((n) => (
+                <div key={n.label} className="flex flex-col-reverse justify-end">
+                  <dt className="text-[13px] leading-snug text-[var(--ink-secondary)]">{n.label}</dt>
+                  <dd className="text-[18px] font-semibold leading-snug tabular-nums">{n.value}</dd>
+                </div>
+              ))}
             </dl>
           )}
-          {s.why && <p><b className="font-medium text-[var(--ink)]">Why it matters:</b> {s.why}</p>}
-          {s.unknown && <p><b className="font-medium text-[var(--ink)]">Not settled:</b> {s.unknown}</p>}
-          {s.ask && <p><b className="font-medium text-[var(--ink)]">Ask on air:</b> {s.ask}</p>}
-          <div className="flex flex-wrap items-center gap-x-4 gap-y-2 pt-0.5 text-[13px]">
-            <span>{STATUS[s.status]}</span>
-            <Links links={s.links} />
-            {s.project_id ? (
-              <Button variant="ghost" size="xs" onClick={() => onOpenCard(s.project_id)}><Check className="h-3 w-3" />Open the card</Button>
+          {s.table && <Table columns={s.table.columns} rows={s.table.rows} />}
+          {s.why && <Part name="Why it matters">{s.why}</Part>}
+          {s.unknown && <Part name="Not settled">{s.unknown}</Part>}
+          {s.ask && <Part name="Ask on air">{s.ask}</Part>}
+          {deep && more.length > 0 && (
+            <div className="space-y-5 border-t border-[var(--border)] pt-5">
+              {more.map(([k, name]) => <Part key={k} name={name}>{s.more[k]}</Part>)}
+            </div>
+          )}
+          <div className="flex flex-wrap items-center gap-2">
+            {more.length > 0 ? (
+              <Button variant="secondary" size="sm" aria-expanded={deep} onClick={() => setDeep(!deep)}>
+                <ChevronDown className={cn('h-3.5 w-3.5 transition-transform', deep && 'rotate-180')} />{deep ? 'Hide the breakdown' : 'Full breakdown'}
+              </Button>
             ) : (
-              <Button variant="secondary" size="xs" onClick={onMake}><CalendarPlus className="h-3 w-3" />Make a video</Button>
+              <Button variant="secondary" size="sm" disabled={explaining} onClick={onExplain}>
+                {explaining ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <ChevronDown className="h-3.5 w-3.5" />}{explaining ? 'Writing the breakdown, about a minute' : 'Write a full breakdown'}
+              </Button>
             )}
+            {s.project_id ? (
+              <Button variant="ghost" size="sm" onClick={() => onOpenCard(s.project_id)}><Check className="h-3.5 w-3.5" />Open the card</Button>
+            ) : (
+              <Button variant="secondary" size="sm" onClick={onMake}><CalendarPlus className="h-3.5 w-3.5" />Make a video</Button>
+            )}
+            <span className="ml-1 flex flex-wrap items-center gap-x-3 text-[13px] text-[var(--ink-secondary)]">{STATUS[s.status]}<Links links={s.links} /></span>
           </div>
         </div>
       )}
     </article>
+  )
+}
+
+function Part({ name, children }) {
+  return (
+    <div>
+      <h3 className="text-[14px] font-semibold text-[var(--ink-secondary)]">{name}</h3>
+      <p className="mt-0.5">{children}</p>
+    </div>
   )
 }
 
@@ -325,15 +463,47 @@ function Table({ columns, rows }) {
   )
 }
 
-function Release({ release: r, day }) {
-  const out = r.rows.some((x) => x.actual)
+/** Futures, rates and crypto as one line that keeps running. It stops while the mouse is on it. */
+function Tape({ market }) {
+  const half = (copy) => (
+    <div key={copy} aria-hidden={copy > 0 || undefined} className="flex min-w-[100cqw] shrink-0 justify-around">
+      {market.map((m) => (
+        <span key={m.symbol} className="whitespace-nowrap px-5 text-[var(--ink-secondary)]">
+          {m.name} <span className="font-medium tabular-nums text-[var(--ink)]">{m.price}</span> <Move v={m.pct} plain={m.symbol === 'US10Y'} />
+        </span>
+      ))}
+    </div>
+  )
+  return (
+    <div className="overflow-hidden border-b border-[var(--border)] py-3 text-[14px] [container-type:inline-size]">
+      <div className="tape flex w-max" style={{ '--tape-time': `${market.length * 6}s` }}>{[0, 1].map(half)}</div>
+    </div>
+  )
+}
+
+/** Today's reminders by the clock: reports with their numbers, and everything else worth a mention. */
+function Today({ items, name }) {
   return (
     <section>
-      <div className="flex items-baseline justify-between gap-3 pb-1">
-        <h2 className="text-[13px] font-semibold text-[var(--ink)]">{r.name}</h2>
-        {out ? <Tag tone="ok">Results in</Tag> : <span className="text-[12px] text-[var(--ink-muted)]">{clock(r.time, day)}</span>}
-      </div>
-      <Table columns={['', 'Expected', 'Actual']} rows={r.rows.map((x) => [x.label, x.expected || '?', x.actual || (out ? '?' : 'Not out yet')])} />
+      <h2 className="border-b border-[var(--border)] pb-2 text-[14px] font-semibold text-[var(--ink)]">{name}</h2>
+      {items.length === 0 && <p className="pt-2 text-[13px] text-[var(--ink-secondary)]">Nothing big on the calendar.</p>}
+      {items.map((x) => (
+        <div key={x.time + x.what} className="grid grid-cols-[68px_1fr] gap-3 border-b border-[var(--border)] py-2.5 text-[13px] last:border-0">
+          <span className={cn('whitespace-nowrap tabular-nums', x.past ? 'text-[var(--ink-muted)]' : 'font-medium text-[var(--ink)]')}>{x.time ? hour(x.time) : 'Any time'}</span>
+          <div className="min-w-0">
+            <p className={cn('leading-snug', x.past && !x.out ? 'text-[var(--ink-muted)]' : 'text-[var(--ink)]')}>
+              {x.tickers.length > 0 && <span className="mr-1 inline-flex flex-wrap gap-1 align-middle">{x.tickers.slice(0, 3).map((t) => <TickerBadge key={t} ticker={t} />)}</span>}
+              {x.what}
+            </p>
+            {x.rows.map((row) => (
+              <p key={row.label} className="mt-1 leading-snug text-[var(--ink-secondary)]">
+                {row.label}: {row.actual && <b className="font-semibold text-[var(--ink)]">{row.actual}</b>}{row.actual && row.expected && ', '}{row.expected && `expected ${row.expected}`}
+              </p>
+            ))}
+            {x.report && x.past && !x.out && <p className="mt-1 text-[12px] text-[var(--ink-muted)]">The result comes with the next check.</p>}
+          </div>
+        </div>
+      ))}
     </section>
   )
 }
@@ -343,14 +513,14 @@ function Watchlist({ rows, since, from }) {
   return (
     <section>
       <div className="flex items-baseline justify-between gap-3 border-b border-[var(--border)] pb-2">
-        <h2 className="text-[13px] font-semibold text-[var(--ink)]">Watchlist</h2>
+        <h2 className="text-[14px] font-semibold text-[var(--ink)]">Watchlist</h2>
         <span className="text-[12px] text-[var(--ink-muted)]">{since ? `Biggest moves since ${from}` : early ? 'Premarket' : 'Last price'}</span>
       </div>
       <table className="w-full text-[13px] tabular-nums">
         <tbody>
           {rows.map((r) => (
             <tr key={r.symbol} className="border-b border-[var(--border)] last:border-0">
-              <td className="py-1.5 font-medium text-[var(--ink)]">{r.symbol}</td>
+              <td className="py-1.5"><TickerBadge ticker={r.symbol} /></td>
               <td className="py-1.5 text-right text-[var(--ink-secondary)]">${r.price.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td>
               {since && <td className="py-1.5 pl-3 text-right" title={`Since ${from}`}><Move v={r.since} /></td>}
               <td className="py-1.5 pl-3 text-right" title="Today"><Move v={r.pct} plain={since} /></td>

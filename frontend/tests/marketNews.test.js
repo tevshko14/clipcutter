@@ -1,8 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { arrange, clock, isoDay, laterShow, pct, watchRows } from '../src/lib/marketNews.js'
+import { agenda, arrange, clock, isoDay, lastTime, laterShow, matches, pct, tickerCounts, watchRows } from '../src/lib/marketNews.js'
 
-const story = (id, batch, rank, more = {}) => ({ id, batch, rank, sector: 'chips', time: '', updates: [], ...more })
+const story = (id, batch, rank, more = {}) => ({ id, batch, rank, sector: 'chips', tickers: [], time: '', updates: [], ...more })
 const data = {
   sectors: [{ key: 'macro', name: 'Markets' }, { key: 'chips', name: 'Chips' }],
   batches: [{ id: 'empty' }, { id: 'morning' }, { id: 'afternoon' }],
@@ -10,7 +10,7 @@ const data = {
 }
 
 test('the afternoon shows only what is new or changed, and keeps the rest below', () => {
-  const v = arrange(data, true)
+  const v = arrange(data, true, { sort: 'rank' })
   assert.deepEqual(v.top.map((s) => [s.id, s.mark]), [['b', 'Updated']])
   assert.deepEqual(v.sectors.map((x) => [x.key, x.stories.map((s) => s.id)]), [['chips', ['c']]])
   assert.deepEqual(v.older.map((s) => s.id), ['a', 'd'])
@@ -18,7 +18,7 @@ test('the afternoon shows only what is new or changed, and keeps the rest below'
 })
 
 test('the whole day has every story exactly once', () => {
-  const v = arrange(data, false)
+  const v = arrange(data, false, { sort: 'rank' })
   assert.deepEqual([...v.top, ...v.sectors.flatMap((x) => x.stories)].map((s) => s.id).sort(), ['a', 'b', 'c', 'd'])
   assert.equal(v.older.length, 0)
 })
@@ -53,4 +53,53 @@ test('checking again before the same show keeps the whole list on screen', () =>
   assert.equal(laterShow(day('07')), false)
   assert.equal(laterShow(day('13')), true)
   assert.equal(laterShow({ stories: [], batches: [] }), false)
+})
+
+test('top stories stay their own block, and both blocks go newest first', () => {
+  const list = { ...data, day: '2026-12-24', stories: [
+    story('big-old', 'morning', 9, { time: '2026-12-23T16:05' }), story('big-new', 'morning', 7, { time: '2026-12-24T06:00' }),
+    story('none', 'morning', 5), story('fresh', 'morning', 3, { time: '2026-12-24T06:30' }),
+    story('moved', 'morning', 3, { time: '2026-12-23T16:01', updates: [{ batch: 'morning', time: '2026-12-24T07:10' }, { batch: 'morning', time: '' }] }),
+  ] }
+  const v = arrange(list, false)
+  assert.deepEqual([v.top.map((s) => s.id), v.more.map((s) => s.id), v.sectors.length], [['big-new', 'big-old'], ['moved', 'fresh', 'none'], 0])
+  assert.equal(lastTime(list.stories[2]), '')
+})
+
+test('filters by ticker and by time', () => {
+  const day = '2026-12-24', now = '2026-12-24T07:20'
+  const s = story('a', 'm', 5, { tickers: ['HOOD', 'COIN'], time: '2026-12-24T06:25' })
+  const got = (f, x = s) => matches(x, f, day, now)
+  assert.deepEqual([got({}), got({ ticker: 'COIN' }), got({ ticker: 'CO' }), got({ time: '1' }), got({ time: '0.5' }), got({ time: 'day' })], [true, true, false, true, false, true])
+  const eve = { ...s, time: '2026-12-23T23:50' }
+  assert.deepEqual([got({ time: 'day' }, eve), got({ time: '12' }, eve), got({ time: '3' }, eve), got({ time: '12' }, { ...s, time: '' })], [false, true, false, false])
+  assert.deepEqual(tickerCounts([s, { tickers: ['COIN'] }]), [['COIN', 2], ['HOOD', 1]])
+})
+
+test("a filter doesn't change what counts as new", () => {
+  const v = arrange({ ...data, day: 'x' }, true, { filter: { ticker: 'RKLB' } })
+  assert.deepEqual([v.first.id, v.added, v.updated, v.shown], ['morning', 1, 1, 0])
+})
+
+test('the calendar for the day goes by the clock, with results, and nothing twice', () => {
+  const v = agenda({
+    day: '2026-12-24', today: '2026-12-24', now: '2026-12-24T09:00',
+    releases: [
+      { name: 'Freddie Mac weekly mortgage rates', time: '2026-12-24T12:00', rows: [{ label: '30-year', expected: '', actual: '' }] },
+      { name: 'November retail sales', time: '2026-12-24T08:30', rows: [{ label: 'Sales', expected: '0.3%', actual: '0.5%' }, { label: 'x', expected: '', actual: '' }] },
+    ],
+    coming: [
+      { date: '2026-12-24', what: 'US stocks close early at 1 p.m. Eastern', tickers: [] },
+      { date: '2026-12-24', time: '08:30', what: 'Retail sales for November', tickers: [] },
+      { date: '2026-12-24', time: '10:00', what: 'November new home sales', tickers: [] },
+      { date: '2026-12-24', time: '', what: 'Nike earnings after the close', tickers: ['NKE'] },
+      { date: '2027-01-08', what: 'December jobs report, 8:30 a.m. Eastern', tickers: [] },
+    ],
+  })
+  assert.deepEqual(v.today.map((x) => [x.time, x.what, x.rows.length, x.past]), [
+    ['08:30', 'November retail sales', 1, true], ['10:00', 'November new home sales', 0, false],
+    ['12:00', 'Freddie Mac weekly mortgage rates', 0, false], ['13:00', 'US stocks close early', 0, false], ['', 'Nike earnings after the close', 0, false],
+  ])
+  assert.deepEqual(v.later.map((x) => [x.date, x.time, x.what]), [['2027-01-08', '08:30', 'December jobs report']])
+  assert.deepEqual(agenda({ day: 'x' }), { today: [], later: [] })
 })

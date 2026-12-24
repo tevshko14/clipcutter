@@ -24,21 +24,79 @@ export function mark(story, first) {
   return (story.updates || []).some((u) => u.batch !== first.id) ? 'Updated' : ''
 }
 
-const byRank = (a, b) => b.rank - a.rank || String(b.time).localeCompare(String(a.time))
+/** When something last happened in a story: its own time, or its newest update's. */
+export function lastTime(story) {
+  return [story.time, ...(story.updates || []).map((u) => u.time)].filter(Boolean).sort().pop() || ''
+}
 
-export function arrange(data, sinceFirst) {
+const byRank = (a, b) => b.rank - a.rank || lastTime(b).localeCompare(lastTime(a))
+const byTime = (a, b) => lastTime(b).localeCompare(lastTime(a)) || b.rank - a.rank
+
+/** Stories can be narrowed to one ticker, and to what happened in the last hours or on the day itself. */
+export function matches(story, { ticker = '', time = '' } = {}, day = '', now = '') {
+  if (ticker && !story.tickers.includes(ticker)) return false
+  if (!time) return true
+  const at = lastTime(story)
+  if (!at) return false
+  if (time === 'day') return at.slice(0, 10) === day
+  const minutes = (iso) => Date.parse(`${iso.slice(0, 16)}:00Z`) / 60000
+  return minutes(now) - minutes(at) <= Number(time) * 60
+}
+
+const FILLER = /^(january|february|march|april|may|june|july|august|september|october|november|december|weekly|monthly|report|data|the|for|and|of|a|m|p|am|pm|eastern|et|\d+)$/
+const words = (text) => new Set(String(text).toLowerCase().match(/[a-z0-9]+/g)?.filter((w) => !FILLER.test(w)) || [])
+const within = (a, b) => a.size > 0 && [...a].every((w) => b.has(w))
+
+/** A time written into the text ("8:30 a.m. Eastern") and the text without it. Older lists have it there. */
+function splitTime(what) {
+  const m = /,?\s*(?:at\s+)?\b(\d{1,2})(?::(\d\d))?\s*([ap])\.?m\.?(?:\s*(?:Eastern|ET))?/i.exec(what)
+  if (!m) return { time: '', what }
+  const h = (Number(m[1]) % 12) + (m[3].toLowerCase() === 'p' ? 12 : 0)
+  return { time: `${String(h).padStart(2, '0')}:${m[2] || '00'}`, what: (what.slice(0, m.index) + what.slice(m.index + m[0].length)).trim() }
+}
+
+/** What's on the calendar: the day itself by the clock, with results where they exist, and the dates after it. */
+export function agenda(data) {
+  const dates = (data.coming || []).map((c) => ({ ...c, ...(c.time ? {} : splitTime(c.what)) }))
+  const reports = (data.releases || []).map((r) => ({
+    what: r.name, time: (r.time || '').slice(11, 16), tickers: [], report: r.rows.some((x) => x.expected || x.actual),
+    rows: r.rows.filter((x) => x.expected || x.actual), out: r.rows.some((x) => x.actual),
+  }))
+  const known = reports.map((r) => words(r.what))
+  const rest = dates.filter((c) => c.date === data.day && !known.some((k) => within(k, words(c.what)) || within(words(c.what), k)))
+  const now = data.day === data.today ? (data.now || '').slice(11, 16) : ''
+  const today = [...reports, ...rest.map((c) => ({ ...c, rows: [], report: false, out: false }))]
+    .map((x) => ({ ...x, past: Boolean(now && x.time && x.time <= now) }))
+    .sort((a, b) => (a.time || '99').localeCompare(b.time || '99'))
+  return { today, later: dates.filter((c) => c.date > data.day) }
+}
+
+/** Every ticker on the list, the most mentioned first. */
+export function tickerCounts(stories) {
+  const n = new Map()
+  for (const s of stories || []) for (const t of s.tickers) n.set(t, (n.get(t) || 0) + 1)
+  return [...n].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+}
+
+/** Top stories are always their own block. Within each block: newest first, or most important first and by sector. */
+export function arrange(data, sinceFirst, { sort = 'time', filter = {} } = {}) {
   const first = firstBatch(data)
-  const all = (data.stories || []).map((s) => ({ ...s, mark: mark(s, first) })).sort(byRank)
+  const every = (data.stories || []).map((s) => ({ ...s, mark: mark(s, first) }))
+  const all = every.filter((s) => matches(s, filter, data.day, data.now)).sort(byRank)
   const shown = sinceFirst ? all.filter((s) => s.mark) : all
   const top = shown.filter((s) => s.rank >= 6).slice(0, TOP)
   const rest = shown.filter((s) => !top.includes(s))
+  if (sort === 'time') [top, rest].forEach((list) => list.sort(byTime))
   return {
     first,
+    shown: all.length,
+    untimed: filter.time ? every.filter((s) => !lastTime(s) && matches(s, { ticker: filter.ticker })).length : 0,
     top,
-    sectors: (data.sectors || []).map((x) => ({ ...x, stories: rest.filter((s) => s.sector === x.key) })).filter((x) => x.stories.length),
+    more: sort === 'time' ? rest : [],
+    sectors: sort === 'time' ? [] : (data.sectors || []).map((x) => ({ ...x, stories: rest.filter((s) => s.sector === x.key) })).filter((x) => x.stories.length),
     older: sinceFirst ? all.filter((s) => !s.mark) : [],
-    added: all.filter((s) => s.mark === 'New').length,
-    updated: all.filter((s) => s.mark === 'Updated').length,
+    added: every.filter((s) => s.mark === 'New').length,
+    updated: every.filter((s) => s.mark === 'Updated').length,
   }
 }
 

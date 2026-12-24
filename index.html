@@ -6667,6 +6667,8 @@ async function endShow() {
 
 function renderShowLive() {
   const s = currentShow;
+  // Coming back from another screen redraws this page. A half typed note stays, with its time.
+  const typed = ['timestamp', 'clip'].map(t => [t, $(`capture-${t}`)?.value || '']);
   $('liveContent').innerHTML = `
     <div class="show-head">
       <div class="show-head-text">
@@ -6683,6 +6685,7 @@ function renderShowLive() {
       ${renderCaptureSection('timestamp', 'Timestamps', 'A moment worth noting, for chapters or later')}
       ${renderCaptureSection('clip', 'Potential clips', 'A moment that should become a Short')}
     </div>`;
+  typed.forEach(([t, text]) => { $(`capture-${t}`).value = text; captureInputChanged(t); });
   startLiveTimerDisplay();
   renderEntryLists();
 }

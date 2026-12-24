@@ -3085,6 +3085,19 @@ def api_list_shows():
     return jsonify({"shows": rows})
 
 
+@app.route("/api/live-now", methods=["GET"])
+def api_live_now():
+    """The show that is live and its marks, for the bar on every screen. Asked often, so it does nothing else."""
+    with with_db() as conn:
+        show = row_to_dict(conn.execute(
+            "SELECT id, title, started_at FROM shows WHERE started_at IS NOT NULL AND ended_at IS NULL ORDER BY started_at DESC LIMIT 1"
+        ).fetchone())
+        entries = rows_to_list(conn.execute(
+            "SELECT id, type, note, elapsed_seconds FROM show_entries WHERE show_id = ? ORDER BY elapsed_seconds", (show["id"],)
+        ).fetchall()) if show else []
+    return jsonify({"show": show or None, "entries": entries})
+
+
 @app.route("/api/shows/<show_id>", methods=["GET"])
 def api_get_show(show_id):
     with with_db() as conn:
@@ -8091,6 +8104,22 @@ def api_news_card(day, story_id):
     return jsonify({"ok": True, "project": card, **news.state(day)})
 
 
+@app.route("/api/news/<day>/stories/<story_id>/explain", methods=["POST"])
+def api_news_explain(day, story_id):
+    """Write the full breakdown for a story that has none, on his Claude plan."""
+    try:
+        news.find(news.load(day), story_id)
+        done = news.explain(day, [story_id])
+    except ValueError as e:
+        return jsonify({"error": str(e)}), 404
+    except news.Away as e:
+        log.info("Market Desk breakdown: %s", e)
+        return jsonify({"error": f"{news.PLAN_AWAY} Try again in a bit."}), 503
+    if not done and story_id not in news.EXPLAINING:
+        return jsonify({"error": "There wasn't enough to go on for a full breakdown."}), 502
+    return jsonify({"ok": True, **news.state(day)})
+
+
 @app.route("/api/news/<day>/pdf", methods=["POST"])
 def api_news_pdf(day):
     if not re.fullmatch(r"\d{4}-\d\d-\d\d", day):
@@ -9694,7 +9723,8 @@ def api_ticker_logo(ticker):
         return ("", 404)
     if sym in _TICKER_LOGO_MISSES:
         return ("", 404)
-    logo_path = mot.fetch_ticker_logo(sym)
+    # A company he confirmed under its name (Anthropic) also has a ticker (ANT).
+    logo_path = mot.fetch_ticker_logo(cc_logos._ALIASES.get(sym, sym))
     if not logo_path or not os.path.isfile(logo_path):
         _TICKER_LOGO_MISSES.add(sym)
         return ("", 404)

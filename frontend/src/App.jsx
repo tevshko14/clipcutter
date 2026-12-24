@@ -5,8 +5,11 @@ import {
   Clapperboard,
   Layers,
   Moon,
+  PanelLeftClose,
+  PanelLeftOpen,
   Radio,
   Scissors,
+  Search,
   Settings,
   Smartphone,
   Sun,
@@ -22,6 +25,7 @@ import { XThreadsView } from '@/components/XThreadsView'
 import { NewVideoModal } from '@/components/NewVideoModal'
 import { CommandPalette } from '@/components/CommandPalette'
 import { ChangeLog } from '@/components/ChangeLog'
+import { LiveBar, LiveProvider, useLive } from '@/components/LiveBar'
 import { SegmentedControl } from '@/components/ui/primitives'
 
 // `views` are the screens that keep the item lit. Title Lab, Thumbnail Lab, X threads and Rough Cut open from a video or the Tools menu on Videos.
@@ -50,6 +54,7 @@ export default function App() {
   const [studioRefreshNonce, setStudioRefreshNonce] = useState(0)
   const [theme, setTheme] = useState(() => localStorage.getItem('cc_theme') || 'dark')
   const [cmdOpen, setCmdOpen] = useState(false)
+  const [slim, setSlim] = useState(() => localStorage.getItem('cc_menu_slim') === '1') // side menu folded to icons
 
   // New Video Modal state
   const [newVideoOpen, setNewVideoOpen] = useState(false)
@@ -338,15 +343,23 @@ export default function App() {
     })()
   }, [navigate])
 
+  function foldMenu() {
+    localStorage.setItem('cc_menu_slim', slim ? '0' : '1')
+    setSlim(!slim)
+  }
+
   const legacyTabs = LEGACY_TABS.find((g) => g.tabs.some(([id]) => id === view))
 
   return (
-    <>
-      <div className="fixed inset-0 grid grid-cols-[180px_minmax(0,1fr)] xl:grid-cols-[216px_minmax(0,1fr)] grid-rows-[minmax(0,1fr)] overflow-hidden bg-[var(--bg)] text-[var(--ink)]">
+    <LiveProvider view={view}>
+      <div className={cn('fixed inset-0 grid grid-rows-[minmax(0,1fr)] overflow-hidden bg-[var(--bg)] text-[var(--ink)]', slim ? 'grid-cols-[56px_minmax(0,1fr)]' : 'grid-cols-[180px_minmax(0,1fr)] xl:grid-cols-[216px_minmax(0,1fr)]')}>
         {/* Unified Left Sidebar */}
-        <aside className="flex h-full min-h-0 min-w-0 flex-col justify-between overflow-y-auto border-r border-[var(--border)] bg-[var(--sidebar)] px-2.5 xl:px-3 py-3.5 select-none">
+        <aside className={cn('flex h-full min-h-0 min-w-0 flex-col justify-between overflow-y-auto border-r border-[var(--border)] bg-[var(--sidebar)] py-3.5 select-none', slim ? 'px-2' : 'px-2.5 xl:px-3')}>
         <div className="space-y-5">
           {/* Brand + Command Palette trigger */}
+          {slim ? (
+            <NavBtn slim icon={Search} label="Command Palette (⌘K)" onClick={() => setCmdOpen(true)} />
+          ) : (
           <div className="flex items-center justify-between px-2">
             <div className="flex items-center gap-2.5">
               <div className="flex h-6 w-6 items-center justify-center rounded-[6px] bg-[var(--brand)] text-white shadow-xs">
@@ -363,11 +376,13 @@ export default function App() {
               ⌘K
             </button>
           </div>
+          )}
 
           <nav className="space-y-1">
             {MENU.map(({ label, icon, to, views }) => (
               <NavBtn
                 key={label}
+                slim={slim}
                 icon={icon}
                 label={label}
                 badge={label === 'Shorts' && ideasCount > 0 ? String(ideasCount) : null}
@@ -380,16 +395,10 @@ export default function App() {
 
         {/* Footer Utilities + Light/Dark Adaptive Toggle */}
         <div className="space-y-1 pt-3 border-t border-[var(--border)]">
-          <NavBtn icon={Settings} label="Settings" active={view === 'settings' || view === 'snipcut'} onClick={() => navigate('settings')} />
-          <button
-            type="button"
-            onClick={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
-            className="flex w-full items-center gap-2.5 rounded-[7px] px-2.5 py-2 text-[14px] text-[var(--ink-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--ink)] cursor-pointer transition-colors"
-          >
-            {theme === 'dark' ? <Sun className="h-4 w-4 opacity-75" /> : <Moon className="h-4 w-4 opacity-75" />}
-            {theme === 'dark' ? 'Light mode' : 'Dark mode'}
-          </button>
-          <ChangeLog />
+          <NavBtn slim={slim} icon={Settings} label="Settings" active={view === 'settings' || view === 'snipcut'} onClick={() => navigate('settings')} />
+          <NavBtn slim={slim} icon={theme === 'dark' ? Sun : Moon} label={theme === 'dark' ? 'Light mode' : 'Dark mode'} onClick={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))} />
+          <NavBtn slim={slim} icon={slim ? PanelLeftOpen : PanelLeftClose} label={slim ? 'Show the menu' : 'Fold the menu'} onClick={foldMenu} />
+          {!slim && <ChangeLog />}
         </div>
       </aside>
 
@@ -504,6 +513,7 @@ export default function App() {
             </div>
           )}
           </div>
+          <LiveBar hidden={view === 'live'} onOpenShow={() => navigate('live')} />
         </div>
       </div>
 
@@ -533,18 +543,27 @@ export default function App() {
         }}
       />
 
-      <Toaster theme={theme} position="bottom-right" richColors={false} closeButton />
-    </>
+      <Toasts theme={theme} view={view} />
+    </LiveProvider>
   )
 }
 
-function NavBtn({ icon: Icon, label, badge, active, onClick }) {
+// Messages stay clear of the live bar.
+function Toasts({ theme, view }) {
+  const above = useLive().show && view !== 'live'
+  return <Toaster theme={theme} position="bottom-right" richColors={false} closeButton offset={above ? { bottom: 68, right: 24 } : undefined} />
+}
+
+function NavBtn({ icon: Icon, label, badge, active, slim = false, onClick }) {
   return (
     <button
       type="button"
       onClick={onClick}
+      title={slim ? label : undefined}
+      aria-label={slim ? label : undefined}
       className={cn(
-        'flex w-full items-center justify-between rounded-[7px] px-2.5 py-2 text-[14px] cursor-pointer transition-colors',
+        'relative flex w-full items-center rounded-[7px] px-2.5 py-2 text-[14px] cursor-pointer transition-colors',
+        slim ? 'justify-center' : 'justify-between',
         active
           ? 'bg-[var(--surface-active)] text-[var(--ink)] font-medium shadow-2xs'
           : 'text-[var(--ink-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--ink)]'
@@ -552,10 +571,10 @@ function NavBtn({ icon: Icon, label, badge, active, onClick }) {
     >
       <span className="flex items-center gap-2.5 min-w-0">
         <Icon className={cn('h-4 w-4 shrink-0', active ? 'text-[var(--ink)]' : 'opacity-75')} />
-        <span className="truncate">{label}</span>
+        {!slim && <span className="truncate">{label}</span>}
       </span>
       {badge && (
-        <span className="font-mono-ui text-[12px] text-[var(--ink-muted)]">{badge}</span>
+        <span className={cn('font-mono-ui text-[var(--ink-muted)]', slim ? 'absolute right-0.5 top-0 text-[10px]' : 'text-[12px]')}>{badge}</span>
       )}
     </button>
   )

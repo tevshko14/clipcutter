@@ -148,6 +148,18 @@
   animation: fadeIn 140ms var(--ease-out) both;
 }
 
+/* Market Desk ticker tape: two identical halves, moved by exactly one half, so the loop has no seam. */
+@keyframes tape {
+  to { transform: translateX(-50%); }
+}
+.tape {
+  animation: tape var(--tape-time, 45s) linear infinite;
+  will-change: transform;
+}
+.tape:hover {
+  animation-play-state: paused;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .anim-sheet, .anim-fade {
     animation: none;

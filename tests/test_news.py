@@ -45,6 +45,8 @@ class Base(unittest.TestCase):
             conn.commit()
 
     def search(self, prompt, claude):
+        if prompt.startswith("A host"):
+            return {"stories": []}, set()
         topic = next(k for k, _, t in news.TOPICS if t in prompt)
         self.asked.append((topic, prompt))
         answer = self.answers.get(topic, {"stories": []})
@@ -149,6 +151,60 @@ class ListTests(Base):
         self.assertEqual((len(data["releases"]), data["releases"][0]["rows"][0]["actual"]), (1, "3.4%"))
 
 
+    def test_dates_keep_their_time_and_go_by_the_clock(self):
+        data = news.load(DAY)
+        news.add_answer(data, {"stories": [], "coming": [
+            {"date": DAY, "time": "16:05", "what": "Nike earnings"}, {"date": DAY, "time": "soon", "what": "Court ruling on tariffs"},
+            {"date": DAY, "time": "9:45", "what": "Fed governor speaks"}]}, "markets", "a", SINCE, NOW, set())
+        self.assertEqual([c["time"] for c in data["coming"]], ["09:45", "16:05", ""])
+        self.assertIn("9:45 AM", news.page(data))
+
+
+    def test_a_spoiled_answer_keeps_the_stories_that_can_be_read(self):
+        two = [json.dumps(raw(more=BreakdownTests.MORE)), json.dumps(raw("https://a.com/two", "Broadcom signs a deal"))]
+        got = news.salvage('Here: {"stories":[' + two[0] + ',{"tickers":["X"],"headline":"He said "no" today"},' + two[1] + '],"updates":[]}')
+        self.assertEqual(([s["headline"] for s in got["stories"]], got["partial"]), ([raw()["headline"], "Broadcom signs a deal"], True))
+        self.assertEqual(news.salvage('{"stories":[{"headline":"line\nbreak"}]}'), {"stories": [{"headline": "line\nbreak"}]})
+        self.assertEqual((news.salvage("Sorry."), news.salvage("{")), ({}, {}))
+
+
+class BreakdownTests(Base):
+    MORE = {"background": "Micron makes memory.", "analysis": "More plants, more supply.", "good": "", "bad": "Prices could fall.", "watch": "January."}
+
+    def test_a_story_comes_with_its_breakdown_and_the_card_has_it(self):
+        s = news.clean_story(raw(more=self.MORE), "chips", "b", SINCE, NOW, keys("https://a.com/one"))
+        self.assertEqual(s["more"], self.MORE)
+        self.assertIn("In depth: More plants, more supply.", news.card_text(s, DAY))
+        for bad in (None, "x", {}, {"good": "x"}, {"analysis": 4 and ""}):
+            self.assertEqual(news.clean_more(bad), {})
+
+    def test_missing_breakdowns_are_written_after_the_run_and_never_twice(self):
+        self.answers = {"chips": {"stories": [raw(), raw("https://a.com/two", "Broadcom signs a networking deal", tickers=["AVGO"], more=self.MORE)]}}
+        calls = []
+
+        def search(prompt, claude):
+            if not prompt.startswith("A host"):
+                return self.search(prompt, claude)
+            calls.append(prompt)
+            return {"stories": [{"id": s["id"], "more": {**self.MORE, "background": "Later."}} for s in news.load(DAY)["stories"]]}, set()
+        with mock.patch.object(news, "search", search):
+            got = self.run_now("morning")["stories"]
+            self.assertEqual([s["more"]["background"] for s in got], ["Later.", "Micron makes memory."])
+            self.assertEqual((len(calls), "Broadcom" in calls[0]), (1, False))
+            self.assertEqual(news.explain(DAY, [s["id"] for s in got]), 0)
+        self.assertEqual((len(calls), news.EXPLAINING), (1, set()))
+
+    def test_when_the_plan_is_away_the_story_stays_as_it_is(self):
+        self.answers = {"chips": {"stories": [raw(rank=4)]}}
+        sid = self.run_now("morning")["stories"][0]["id"]
+        cc.app.config["TESTING"] = True
+        http = cc.app.test_client()
+        with mock.patch.object(news, "search", side_effect=news.Away("limit")):
+            self.assertEqual(http.post(f"/api/news/{DAY}/stories/{sid}/explain").status_code, 503)
+        self.assertEqual((news.load(DAY)["stories"][0]["more"], news.EXPLAINING), ({}, set()))
+        self.assertEqual(http.post(f"/api/news/{DAY}/stories/n_gone/explain").status_code, 404)
+
+
 class RunTests(Base):
     def test_one_failed_topic_keeps_the_rest(self):
         self.answers = {"chips": {"stories": [raw()]}, "ai": news.Away("limit")}
@@ -220,6 +276,28 @@ class ScheduleTests(Base):
         self.run_now("morning", ["ai"])
         self.assertIsNone(news.due(self.at(8)))
 
+    def test_reopening_the_app_never_builds_the_list_again(self):
+        self.answers = {"chips": {"stories": [raw()]}}
+        before = self.run_now("morning")
+        self.asked.clear()
+        for minutes in (1, 10, 60, 240):  # a new start knows nothing but what was saved
+            news.RUN.clear()
+            self.assertIsNone(news.due(NOW + dt.timedelta(minutes=minutes)))
+        self.assertEqual((self.asked, news.load(DAY)), ([], before))
+
+    def test_closing_the_app_halfway_only_finishes_what_was_left(self):
+        self.answers = {"chips": {"stories": [raw()]}}
+        self.run_now("morning", ["chips"])
+        news.change(DAY, lambda d: d["batches"][0].update(finished=""))
+        slot, left = news.due(NOW + dt.timedelta(minutes=1))
+        self.assertEqual((slot, "chips" in left, len(left)), ("morning", False, len(news.TOPICS) - 1))
+
+    def test_part_of_an_answer_is_kept_and_looked_at_again(self):
+        self.answers = {"chips": {"stories": [raw()], "partial": True}}
+        d = self.run_now("morning")
+        self.assertEqual((len(d["stories"]), d["batches"][0]["failed"], "chips" in d["checked"]), (1, ["chips"], False))
+        self.assertEqual(news.due(NOW + dt.timedelta(minutes=10)), ("morning", ["chips"]))
+
     def test_off_means_off(self):
         self.addCleanup(news.set_auto, True)
         news.set_auto(False)
@@ -270,6 +348,13 @@ class RouteTests(Base):
         data["stories"][0]["headline"] = "<script>x</script>"
         self.assertNotIn("<script>", news.page(data))
         self.assertIn("No news yet", news.page({**data, "stories": []}))
+
+    def test_a_ticker_finds_the_logo_filed_under_the_company_name(self):
+        with mock.patch.object(cc.mot, "fetch_ticker_logo", return_value="") as asked:
+            self.http.get("/api/ticker-logo/ANT")
+            self.http.get("/api/ticker-logo/MUX")
+        cc._TICKER_LOGO_MISSES.difference_update({"ANT", "MUX"})
+        self.assertEqual([c.args[0] for c in asked.call_args_list], ["ANTHROPIC", "MUX"])
 
     def test_no_prices_is_not_an_error(self):
         with mock.patch.object(news, "prices", side_effect=OSError("offline")):
