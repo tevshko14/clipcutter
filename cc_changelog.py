@@ -10,6 +10,12 @@ Write each line for Tevis: what he will notice, in plain words, no file or code 
 KINDS = ("new", "better", "fixed")
 
 RELEASES = [
+    {"version": "6.22.0", "date": "2026-12-24", "title": "Your live show next to the news", "changes": [
+        ("new", "While you're live, the side bar in Market Desk starts with your show: a big timer, the stream's name, buttons for a timestamp and a clip, and your marks with their notes, newest on top. It stays in place while you scroll the news. Coming up today and the watchlist sit below it. Your other screens keep the bar at the bottom."),
+        ("new", "Click a mark in that list to change its note. The X removes it."),
+        ("better", "The button that folds the menu on the left is now a round arrow on the menu's edge, always in view. Double-clicking an empty spot in the menu does the same."),
+        ("better", "The T and C keys are gone. Only a click makes a mark, so typing in another window or on another screen can't leave one by accident."),
+    ]},
     {"version": "6.21.0", "date": "2026-12-24", "title": "Take timestamps from any screen, and a better Market Desk", "changes": [
         ("new", "While you're live, a bar at the bottom of every screen shows the stream time. Press T for a timestamp or C for a clip, or click the buttons. The time is saved the moment you press, and you can type a note after. It all lands in the same lists as on your livestream page."),
         ("new", "While you're live, every story in Market Desk has a Mark button. It saves a timestamp with the headline as its note."),

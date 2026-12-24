@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { elapsed, hms, markedAt, markKey } from '../src/lib/liveShow.js'
+import { elapsed, hms, markedAt, markRows } from '../src/lib/liveShow.js'
 
 test('the clock counts from the start and never goes below zero', () => {
   const show = { started_at: '2026-12-24T12:30:00.500000+00:00' }
@@ -9,11 +9,13 @@ test('the clock counts from the start and never goes below zero', () => {
   assert.deepEqual([hms(0), hms(754), hms(3754), hms(36000)], ['0:00', '12:34', '1:02:34', '10:00:00'])
 })
 
-test('T and C mark, but not while typing or with a modifier', () => {
-  const at = (inside) => ({ closest: () => inside })
-  const key = (k, more = {}) => markKey({ key: k, target: at(null), ...more })
-  assert.deepEqual([key('t'), key('T'), key('c'), key('x')], ['timestamp', 'timestamp', 'clip', ''])
-  assert.deepEqual([key('c', { metaKey: true }), key('t', { repeat: true }), key('t', { target: at({}) })], ['', '', ''])
+test('the marks are listed newest first, with the one being worked on in its place', () => {
+  const list = [{ id: 'a', type: 'timestamp', note: 'One', elapsed_seconds: 5 }, { id: 'b', type: 'clip', note: '', elapsed_seconds: 90 }]
+  const see = (last) => markRows(list, last).map((r) => [r.id, r.note, Boolean(r.current)])
+  assert.deepEqual(see(null), [['b', '', false], ['a', 'One', false]])
+  assert.deepEqual(see({ key: 7, id: '', type: 'clip', at: 100, note: '' })[0], [7, '', true]) // not saved yet, already on the list
+  assert.deepEqual(see({ key: 7, id: 'a', type: 'timestamp', at: 5, note: 'Changed' }), [['b', '', false], ['a', 'Changed', true]]) // never listed twice
+  assert.deepEqual(markRows(undefined, null), [])
 })
 
 test('a story shows its own latest mark', () => {

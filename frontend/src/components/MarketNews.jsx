@@ -4,7 +4,7 @@ import { toast } from 'sonner'
 import { api } from '@/lib/api'
 import { cn } from '@/lib/utils'
 import { agenda, arrange, clock, isoDay, lastTime, laterShow, pct, tickerCounts, watchRows } from '@/lib/marketNews'
-import { useLive } from '@/components/LiveBar'
+import { LivePanel, useLive } from '@/components/LiveBar'
 import { hms, markedAt } from '@/lib/liveShow'
 import { TickerBadge } from '@/components/ui/TickerBadge'
 import { Button, Input, Modal, SegmentedControl, Select, StatusDot, Tag, ToggleSwitch } from '@/components/ui/primitives'
@@ -235,6 +235,7 @@ export function MarketNews({ onOpenCard, onCardsChanged }) {
         </div>
 
         <aside className="space-y-7 border-t border-[var(--border)] px-6 py-5 lg:border-l lg:border-t-0">
+          <LivePanel />
           {data.batches.length > 0 && <Today items={plan.today} name={isToday ? 'Coming up today' : 'On the calendar that day'} />}
           {shownPrices?.stocks?.length > 0 && <Watchlist rows={watchRows(shownPrices, before, since)} since={since} from={firstClock} />}
           {plan.later.length > 0 && (

@@ -1,19 +1,6 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react'
 import { Toaster, toast } from 'sonner'
-import {
-  ArrowLeft,
-  Clapperboard,
-  Layers,
-  Moon,
-  PanelLeftClose,
-  PanelLeftOpen,
-  Radio,
-  Scissors,
-  Search,
-  Settings,
-  Smartphone,
-  Sun,
-} from 'lucide-react'
+import { ArrowLeft, Clapperboard, Layers, Moon, Radio, Scissors, Search, Settings, Smartphone, Sun, ChevronLeft, ChevronRight } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { api } from '@/lib/api'
 import { ProducerView } from '@/components/ProducerView'
@@ -151,6 +138,8 @@ export default function App() {
       setTimeout(() => sendLegacy(msg), 60)
     }
   }, [sendLegacy, theme])
+
+  const openLive = useCallback(() => navigate('live'), [navigate])
 
   const openNewVideo = useCallback((mode = 'card', seedObj = null) => {
     setNewVideoMode(mode)
@@ -348,20 +337,25 @@ export default function App() {
     setSlim(!slim)
   }
 
+  // A double-click on an empty spot of the menu folds it. Windows opened from the menu also report here, so those are left out.
+  function foldOnEmpty(e) {
+    if (e.currentTarget.contains(e.target) && !e.target.closest('button, a, input, [data-brand]')) foldMenu()
+  }
+
   const legacyTabs = LEGACY_TABS.find((g) => g.tabs.some(([id]) => id === view))
 
   return (
-    <LiveProvider view={view}>
+    <LiveProvider view={view} onOpenShow={openLive}>
       <div className={cn('fixed inset-0 grid grid-rows-[minmax(0,1fr)] overflow-hidden bg-[var(--bg)] text-[var(--ink)]', slim ? 'grid-cols-[56px_minmax(0,1fr)]' : 'grid-cols-[180px_minmax(0,1fr)] xl:grid-cols-[216px_minmax(0,1fr)]')}>
         {/* Unified Left Sidebar */}
-        <aside className={cn('flex h-full min-h-0 min-w-0 flex-col justify-between overflow-y-auto border-r border-[var(--border)] bg-[var(--sidebar)] py-3.5 select-none', slim ? 'px-2' : 'px-2.5 xl:px-3')}>
+        <aside onDoubleClick={foldOnEmpty} className={cn('flex h-full min-h-0 min-w-0 flex-col justify-between overflow-y-auto border-r border-[var(--border)] bg-[var(--sidebar)] py-3.5 select-none', slim ? 'px-2' : 'px-2.5 xl:px-3')}>
         <div className="space-y-5">
           {/* Brand + Command Palette trigger */}
           {slim ? (
             <NavBtn slim icon={Search} label="Command Palette (⌘K)" onClick={() => setCmdOpen(true)} />
           ) : (
           <div className="flex items-center justify-between px-2">
-            <div className="flex items-center gap-2.5">
+            <div data-brand className="flex items-center gap-2.5">
               <div className="flex h-6 w-6 items-center justify-center rounded-[6px] bg-[var(--brand)] text-white shadow-xs">
                 <Scissors className="h-3.5 w-3.5" />
               </div>
@@ -397,10 +391,14 @@ export default function App() {
         <div className="space-y-1 pt-3 border-t border-[var(--border)]">
           <NavBtn slim={slim} icon={Settings} label="Settings" active={view === 'settings' || view === 'snipcut'} onClick={() => navigate('settings')} />
           <NavBtn slim={slim} icon={theme === 'dark' ? Sun : Moon} label={theme === 'dark' ? 'Light mode' : 'Dark mode'} onClick={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))} />
-          <NavBtn slim={slim} icon={slim ? PanelLeftOpen : PanelLeftClose} label={slim ? 'Show the menu' : 'Fold the menu'} onClick={foldMenu} />
           {!slim && <ChangeLog />}
         </div>
       </aside>
+        <button type="button" onClick={foldMenu} aria-label={slim ? 'Show the menu' : 'Fold the menu'}
+          title={`${slim ? 'Show' : 'Fold'} the menu. Double-clicking an empty spot in it does the same.`}
+          className={cn('absolute top-1/2 z-30 flex h-7 w-7 -translate-x-1/2 -translate-y-1/2 cursor-pointer items-center justify-center rounded-full border border-[var(--border-strong)] bg-[var(--surface)] text-[var(--ink)] shadow-md transition-colors hover:bg-[var(--surface-active)]', slim ? 'left-[56px]' : 'left-[180px] xl:left-[216px]')}>
+          {slim ? <ChevronRight className="h-4 w-4" /> : <ChevronLeft className="h-4 w-4" />}
+        </button>
 
         {/* Main Content Canvas */}
         <div className="relative flex h-full w-full min-h-0 min-w-0 flex-col overflow-hidden">
@@ -513,7 +511,7 @@ export default function App() {
             </div>
           )}
           </div>
-          <LiveBar hidden={view === 'live'} onOpenShow={() => navigate('live')} />
+          <LiveBar hidden={view === 'live'} />
         </div>
       </div>
 
@@ -550,7 +548,8 @@ export default function App() {
 
 // Messages stay clear of the live bar.
 function Toasts({ theme, view }) {
-  const above = useLive().show && view !== 'live'
+  const { show, panel } = useLive()
+  const above = show && !panel && view !== 'live'
   return <Toaster theme={theme} position="bottom-right" richColors={false} closeButton offset={above ? { bottom: 68, right: 24 } : undefined} />
 }
 

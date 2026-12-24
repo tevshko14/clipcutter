@@ -12,15 +12,15 @@ export function hms(sec) {
   return h ? `${h}:${two(Math.floor((s % 3600) / 60))}:${two(s % 60)}` : `${Math.floor(s / 60)}:${two(s % 60)}`
 }
 
-/** Which mark a key press asks for. Nothing while he's typing, in a window on top, or using a shortcut like ⌘C. */
-export function markKey(e) {
-  if (e.repeat || e.metaKey || e.ctrlKey || e.altKey || e.defaultPrevented) return ''
-  if (e.target?.closest?.('input, textarea, select, [contenteditable], [role="menu"], [role="listbox"], [role="dialog"]')) return ''
-  return { t: 'timestamp', c: 'clip' }[String(e.key).toLowerCase()] || ''
-}
-
 /** The last timestamp that carries this headline, so a story shows when it was marked. */
 export function markedAt(entries, headline) {
   const hit = (entries || []).filter((e) => e.type === 'timestamp' && e.note === headline).pop()
   return hit ? hit.elapsed_seconds : null
+}
+
+/** The marks so far, newest on top, with the one being worked on in its place even before it's saved. */
+export function markRows(entries, last) {
+  const rows = (entries || []).filter((e) => !last || e.id !== last.id).map((e) => ({ id: e.id, type: e.type, note: e.note || '', at: e.elapsed_seconds }))
+  if (last) rows.push({ id: last.id || last.key, type: last.type, note: last.note, at: last.at, current: true })
+  return rows.reverse().sort((a, b) => b.at - a.at)
 }
