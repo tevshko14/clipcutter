@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { canApprove, cardFields, cardLine, graphicsOf, heldText, isPosted, lengthOf, listOf, nextId, postingText, previewParts, problems, reviewList } from '../src/lib/shortReview.js'
+import { canApprove, cardFields, cardLine, graphicsOf, heldText, isPosted, lengthOf, listOf, nextId, postedLabel, postedOn, postingText, previewParts, problems, reviewList, tickChange } from '../src/lib/shortReview.js'
 
 const job = (id, over = {}) => ({ id, lifecycle_stage: 'active', status: 'ready', output_mp4_path: '/x.mp4', source_kind: 'clip', spec: {}, ...over })
 
@@ -84,4 +84,24 @@ test('each graphic gets one line and the words he can retype', () => {
   assert.deepEqual(cardFields(stat).map((f) => f.path).sort(), ['headline', 'statNumber', 'statUnit'])
   const list = graphicsOf({ beats: [stat, { kind: 'broll', start: 1 }, { start: 2, props: {} }] })
   assert.deepEqual(list.map((g) => [g.key, g.index]), [['b3', 2], ['b1', 0]])
+})
+
+test('hashtags go along with the caption, each one once', () => {
+  const packaging = { instagram_reels: { caption: 'Words', hashtags: ['#BMNR', '#ETH'] }, tiktok: { caption: 'Words #BMNR', hashtags: ['#bmnr', '#ETH'] } }
+  assert.deepEqual(postingText(job('a', { packaging })), [['Instagram caption', 'Words\n\n#BMNR #ETH'], ['TikTok caption', 'Words #BMNR #ETH']])
+})
+
+test('one tick for everywhere, with single apps when he needs them', () => {
+  const approved = job('a', { lifecycle_stage: 'scheduled' })
+  const all = tickChange(approved, 'all', true)
+  assert.deepEqual(all, { posted_yt: 1, posted_ig: 1, posted_tt: 1, lifecycle_stage: 'posted' })
+  assert.equal(postedLabel({ ...approved, ...all }), 'Posted everywhere')
+  const two = { ...approved, ...all, ...tickChange({ ...approved, ...all }, 'posted_tt', false) }
+  assert.equal(postedLabel(two), 'Posted on YouTube and Instagram only')
+  assert.equal(two.lifecycle_stage, 'posted')
+  assert.equal(tickChange(two, 'all', false).lifecycle_stage, 'scheduled')
+  // Marked as posted before there were ticks
+  const old = job('b', { lifecycle_stage: 'posted' })
+  assert.equal(postedOn(old).length, 3)
+  assert.deepEqual(tickChange(old, 'posted_ig', false), { posted_yt: 1, posted_ig: 0, posted_tt: 1, lifecycle_stage: 'posted' })
 })

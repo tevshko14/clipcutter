@@ -7049,12 +7049,14 @@ const showShortsNo = (i, reason) => showShortsAnswer(i, { answer: 'no', reason, 
 
 async function showShortsApprove(i) {
   const { id } = ssRow(i).short;
-  if (await showShortsSend(i, () => api('PUT', `/api/shorts/jobs/${id}`, { lifecycle_stage: 'scheduled' }))) toast('Approved');
+  if (await showShortsSend(i, () => api('POST', `/api/shorts/jobs/${id}/yes`))) showShortsGo(id);  // on to its texts, ready to post
 }
 
-function showShortsOpen(i) {
-  window.parent.postMessage({ source: 'cc-legacy', action: 'openShort', shortId: ssRow(i).short.id }, window.location.origin);
+function showShortsGo(id) {
+  window.parent.postMessage({ source: 'cc-legacy', action: 'openShort', shortId: id }, window.location.origin);
 }
+
+const showShortsOpen = (i) => showShortsGo(ssRow(i).short.id);
 
 function autoCutNote(s) {
   const a = s.auto_cut;

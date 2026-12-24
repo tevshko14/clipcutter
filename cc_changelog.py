@@ -10,6 +10,12 @@ Write each line for Tevis: what he will notice, in plain words, no file or code 
 KINDS = ("new", "better", "fixed")
 
 RELEASES = [
+    {"version": "6.19.0", "date": "2026-12-23", "title": "Approve, and it's ready to post", "changes": [
+        ("new", "When you approve a Short, the video is saved to your Downloads, the Short stays on screen under Approved, and its titles, descriptions and captions start writing by themselves. That uses only your Claude plan, at no extra cost. Approving on a livestream's page takes you to the same place."),
+        ("new", "Every approved Short also gets a post for X, written as something worth reading without the video. There are two to pick from: Your take, and an Open question to get people talking. Type in it, or say what should change and have it written again. If it has a number you don't say in the video, it points that out."),
+        ("better", "One tick, Posted everywhere, covers YouTube, Instagram and TikTok. Open the list next to it when you posted on only some of them. X has its own tick."),
+        ("fixed", "Copying an Instagram or TikTok caption now includes its hashtags. They were written but never shown."),
+    ]},
     {"version": "6.18.0", "date": "2026-12-23", "title": "Shorts right on the livestream page", "changes": [
         ("new", "After a stream, open it under Livestreams and you'll find Shorts from this stream. Every potential clip you marked becomes a draft by itself, and marks about the same thing are joined into one. Play the draft there, say yes or no, then watch the finished Short and approve it, all on the same page."),
         ("new", "Older streams have a Make Shorts button that does the same. If the recording is on this Mac you can pick it and skip the wait for YouTube."),

@@ -536,17 +536,21 @@ class PlanAway(Exception):
     """His Claude plan didn't answer, and this draft may not use a paid key instead."""
 
 
-def ask_plan(prompt: str) -> tuple[dict, str]:
-    """His Claude plan and nothing else."""
+def plan_json(prompt: str, schema: dict, timeout_sec: int = 180) -> tuple[dict, str]:
+    """An answer from his Claude plan and nothing else."""
     import cc_title_lab as tlab
 
     claude = tlab._find_cli_bin("claude", [load_config().get("claude_bin") or ""])
     if not claude or not tlab._is_claude_cli_logged_in(claude):
         raise PlanAway("Claude isn't signed in on this Mac.")
     try:
-        data, model = tlab._call_claude_cli_json(prompt, SCHEMA, claude, timeout_sec=180)
+        return tlab._call_claude_cli_json(prompt, schema, claude, timeout_sec=timeout_sec)
     except Exception as e:  # over its limit, offline, too slow
         raise PlanAway(str(e)[:200]) from e
+
+
+def ask_plan(prompt: str) -> tuple[dict, str]:
+    data, model = plan_json(prompt, SCHEMA)
     if isinstance(data, dict) and isinstance(data.get("cut"), list) and data["cut"]:
         return data, model
     raise RuntimeError("The AI's answer had no cut in it.")

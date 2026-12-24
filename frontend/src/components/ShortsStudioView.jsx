@@ -467,9 +467,10 @@ export function ShortsStudioView({
   }
 
   // Lightweight render-progress poller: ONLY merges render status/progress/output paths (NEVER overwrites edits in progress!)
-  const hasRendering = jobs.some((j) => j.status === 'rendering')
+  const writingTexts = (j) => j.posting?.texts?.state === 'writing'
+  const waiting = jobs.some((j) => j.status === 'rendering' || writingTexts(j))
   useEffect(() => {
-    if (!hasRendering) {
+    if (!waiting) {
       if (pollRef.current) clearInterval(pollRef.current)
       pollRef.current = null
       return
@@ -488,8 +489,13 @@ export function ShortsStudioView({
             if (cur.status === 'rendering' && fresh.status === 'ready') {
               toast.success('Your Short is ready to watch', { description: fresh.title })
             }
+            if (writingTexts(cur) && !fresh.posting?.texts) {
+              toast.success('Your titles, captions and post for X are ready', { description: fresh.title })
+            }
             return {
               ...cur,
+              ...(writingTexts(cur) ? { packaging: fresh.packaging } : {}),
+              posting: fresh.posting,
               status: fresh.status,
               progress: fresh.progress,
               status_message: fresh.status_message,
@@ -507,7 +513,7 @@ export function ShortsStudioView({
     return () => {
       if (pollRef.current) clearInterval(pollRef.current)
     }
-  }, [hasRendering])
+  }, [waiting])
 
   const selectedJob = jobs.find((j) => j.id === selectedId) || null
   const factCheck = factChecks[selectedId] || { items: {}, held: 0 }
@@ -530,6 +536,20 @@ export function ShortsStudioView({
   // For code that resumes after an await and must not work from the render it started in.
   const jobsRef = useRef(jobs)
   jobsRef.current = jobs
+
+  // Texts that were written while this Short was open also show up in Adjust.
+  const textsAt = selectedJob?.packaging?.generated_at
+  useEffect(() => {
+    const { youtube_shorts: yt, cover_brief: cb = {} } = selectedJob?.packaging || {}
+    if (!yt) return
+    setYtDescDraft(yt.description || '')
+    setCustomTitleInput(yt.best_title || selectedJob.title || '')
+    if (cb.headline) setCovHeadline(cb.headline)
+    if (cb.kicker) setCovKicker(cb.kicker)
+    setCovStatBadge(cb.stat_badge || '')
+    if (cb.sentiment) setCovSentiment(cb.sentiment)
+    if (cb.recommended_palette) setCovPalette(cb.recommended_palette)
+  }, [selectedId, textsAt]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // Sync Cover Studio & Voice Hook form inputs when switching selected Short
   useEffect(() => {
@@ -1369,7 +1389,8 @@ export function ShortsStudioView({
         toast.error(res.error)
         return
       }
-      toast.success(res.message || `Saved ${res.filename} to Downloads!`)
+      if (res.copied_to_downloads) setJobs((cur) => cur.map((j) => (j.id === selectedJob.id ? { ...j, posting: { ...j.posting, copy: { name: res.filename, path: res.path } } } : j)))
+      toast.success(res.message)
     } finally {
       setDownloadingMp4(false)
     }
@@ -1390,7 +1411,7 @@ export function ShortsStudioView({
     if (!selectedJob) return
     setReviewing(listOf(selectedJob))
     if (sourceFilter !== 'all' && selectedJob.source_kind !== sourceFilter) setSourceFilter('all')
-  }, [selectedId, !selectedJob]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [selectedId, selectedJob && listOf(selectedJob)]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const showList = (list, source) => {
     setReviewing(list)
@@ -1411,7 +1432,7 @@ export function ShortsStudioView({
     }
     setJobs((cur) => cur.map((j) => (j.id === jobObj.id ? res.job : j)))
     setSelectedId((cur) => (cur === jobObj.id ? after : cur))
-    toast.success({ active: 'Back in To decide', scheduled: 'Approved', posted: 'In Approved, marked as posted' }[nextStage], {
+    toast.success({ active: 'Back in To decide', posted: 'In Approved, marked as posted' }[nextStage], {
       description: jobObj.title,
       action: {
         label: 'Undo',
@@ -1423,6 +1444,48 @@ export function ShortsStudioView({
         },
       },
     })
+  }
+
+  // Yes to a finished video. It stays on screen, now under Approved, with its file in Downloads and its texts on the way.
+  const approving = useRef(false)
+  const approveSelected = async () => {
+    if (!selectedJob || approving.current) return
+    const { id, title } = selectedJob
+    approving.current = true
+    try {
+      if (!(await saves.flush(id))) return
+      const res = await api('POST', `/api/shorts/jobs/${id}/yes`)
+      if (res.error) { toast.error(res.error); return }
+      setJobs((cur) => cur.map((j) => (j.id === id ? res.job : j)))
+      toast.success(res.job.posting?.copy?.name ? 'Approved and saved to Downloads' : 'Approved', {
+        description: title,
+        action: {
+          label: 'Undo',
+          onClick: async () => {
+            const undo = await api('PUT', `/api/shorts/jobs/${id}`, { lifecycle_stage: 'active' })
+            if (!undo?.job) { toast.error(undo?.error || 'Could not undo that'); return }
+            setJobs((cur) => cur.map((j) => (j.id === id ? undo.job : j)))
+            setSelectedId(id)
+          },
+        },
+      })
+    } finally {
+      approving.current = false
+    }
+  }
+
+  const tookJob = (res) => {
+    if (res?.job) setJobs((cur) => cur.map((j) => (j.id === res.job.id ? { ...j, packaging: res.job.packaging, posting: res.job.posting } : j)))
+    if (res?.error) toast.error(res.error)
+    return !!res?.job
+  }
+  const writeTexts = async () => tookJob(await api('POST', `/api/shorts/jobs/${selectedJob.id}/texts`))
+  const saveXPost = async (side, text, id = selectedJob.id) => tookJob(await api('PUT', `/api/shorts/jobs/${id}/x-post`, { side, text }))
+  const rewriteXPost = async (side, note, before) => {
+    const { id } = selectedJob
+    if (!tookJob(await pollBgTask(await api('POST', `/api/shorts/jobs/${id}/x-post`, { side, note })))) return false
+    toast.success('Written again', { action: { label: 'Undo', onClick: () => void saveXPost(side, before, id) } })
+    return true
   }
 
   const deleteSelected = async () => {
@@ -1439,11 +1502,7 @@ export function ShortsStudioView({
     toast.success('Short deleted')
   }
 
-  // The first tick makes it posted and the last one off makes it only approved. It stays in Approved either way.
-  const tickPosted = (key, on) => {
-    const any = ['posted_yt', 'posted_ig', 'posted_tt'].some((k) => (k === key ? on : selectedJob[k]))
-    void patchSelected({ [key]: on ? 1 : 0, lifecycle_stage: any ? 'posted' : 'scheduled' }, true)
-  }
+  const tickPosted = (fields) => void patchSelected(fields, true)
 
   // Adjust opens on the part he asked for: 'design', 'packaging', or a section inside Design.
   const openAdjust = (part = 'design') => {
@@ -2578,14 +2637,14 @@ export function ShortsStudioView({
           directing={selectedJob ? busyMap[`dir:${selectedJob.id}`] || '' : ''}
           directorError={directorError && directorError.jobId === selectedId ? directorError.text : ''}
           slowAi={directorV2}
-          writing={!!busyMap.packaging}
           exporting={exportingXml ? exportXmlStatus || 'Exporting…' : downloadingMp4 ? 'Saving a copy…' : ''}
           checking={runningVisualQa}
           version={[selectedJob?.render_meta?.elapsed_sec, selectedJob?.render_meta?.file_size_mb, audioCacheBust].join('-')}
           paused={showRefModal || showVisualQaModal || showImportEditedModal}
           onAdd={() => onSubViewChange?.('library')}
           act={{
-            move: (stage) => setJobLifecycle(selectedJob, stage),
+            approve: approveSelected,
+            move: (stage, fields) => setJobLifecycle(selectedJob, stage, fields),
             skip: () => setSelectedId((cur) => nextId(reviewJobs, cur) || cur),
             make: startRender,
             name: answerName,
@@ -2607,7 +2666,9 @@ export function ShortsStudioView({
             captions: () => { openAdjust('script'); openCaptionEditor() },
             adjust: openAdjust,
             copy: copyText,
-            write: runPackagingPack,
+            write: writeTexts,
+            xSave: saveXPost,
+            xAgain: rewriteXPost,
             tick: tickPosted,
             reveal: revealOutput,
             download: downloadShortMp4,

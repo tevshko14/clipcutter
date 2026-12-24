@@ -185,6 +185,7 @@ import cc_pipeline as pipe
 import cc_short_video as short_video
 import cc_shorts as shorts_eng
 import cc_live_shorts as live_shorts
+import cc_short_post as short_post
 import cc_show_shorts as show_shorts
 import cc_receipts as receipts
 import cc_short_ideas as short_ideas
@@ -10207,7 +10208,7 @@ def api_shorts_job_detail(short_id):
     data = request.get_json(silent=True) or {}
     allowed = {
         "title", "ticker", "layout", "matting_mode", "spec", "packaging",
-        "posted_yt", "posted_ig", "posted_tt", "lifecycle_stage", "status", "status_message",
+        "posted_yt", "posted_ig", "posted_tt", "posted_x", "lifecycle_stage", "status", "status_message",
     }
     fields = {k: v for k, v in data.items() if k in allowed}
     typed_ids = [str(i) for i in data.get("typed_ids") or []]
@@ -10215,7 +10216,10 @@ def api_shorts_job_detail(short_id):
         return jsonify({"error": f"Invalid layout: {fields['layout']}"}), 400
     if "spec" in fields and not isinstance(fields["spec"], dict):
         return jsonify({"error": "spec must be an object"}), 400
-    ticks = ("posted_yt", "posted_ig", "posted_tt")
+    if isinstance(fields.get("packaging"), dict):  # the post for X has its own route, and this screen may hold an older one
+        sent = {k: v for k, v in fields.pop("packaging").items() if k != "x_post"}
+        shorts_eng.merge_packaging(short_id, {**sent, "texts_edited": True})
+    ticks = ("posted_yt", "posted_ig", "posted_tt")  # X is on its own: posting there doesn't make the Short posted
     if any(k in fields for k in ticks) and "lifecycle_stage" not in fields:  # one tick is posted, no ticks is only approved
         now = shorts_eng.get_short_job(short_id) or {}
         if any(fields.get(k, now.get(k)) for k in ticks):
@@ -10232,6 +10236,45 @@ def api_shorts_job_detail(short_id):
     if not updated:
         return jsonify({"error": "Short job not found"}), 404
     return jsonify({"ok": True, "job": updated})
+
+
+@app.route("/api/shorts/jobs/<short_id>/yes", methods=["POST"])
+def api_shorts_yes(short_id):
+    """He approves the finished video: a copy goes to Downloads and its texts get written."""
+    try:
+        job = short_post.approve(short_id)
+    except ValueError as e:
+        return jsonify({"error": str(e)}), 400
+    if not job:
+        return jsonify({"error": "Short job not found"}), 404
+    return jsonify({"ok": True, "job": job})
+
+
+@app.route("/api/shorts/jobs/<short_id>/texts", methods=["POST"])
+def api_shorts_texts(short_id):
+    """Write whatever is still missing of its titles, captions and post for X."""
+    short_post.start(short_id)
+    job = shorts_eng.get_short_job(short_id)
+    return jsonify({"ok": True, "job": job}) if job else (jsonify({"error": "Short job not found"}), 404)
+
+
+@app.route("/api/shorts/jobs/<short_id>/x-post", methods=["PUT", "POST"])
+def api_shorts_x_post(short_id):
+    """PUT keeps the words he typed. POST has one of the two posts written again, with what he wants changed."""
+    data = request.get_json(silent=True) or {}
+    side = str(data.get("side") or "")
+    if side not in short_post.SIDES:
+        return jsonify({"error": "Unknown post"}), 400
+    if request.method == "PUT":
+        job = short_post.edit_x(short_id, side, str(data.get("text") or ""))
+        return jsonify({"ok": True, "job": job}) if job else (jsonify({"error": "Short job not found"}), 404)
+
+    def write(_tid):
+        try:
+            return {"ok": True, "job": short_post.write_x(short_id, side, str(data.get("note") or ""))}
+        except live_shorts.PlanAway:
+            raise RuntimeError("Your Claude plan can't be used right now. Try again later.") from None
+    return _start_bg_task("short_x_post", "Writing it again", write)
 
 
 @app.route("/api/shorts/jobs/<short_id>/approve", methods=["POST"])
@@ -11122,21 +11165,8 @@ def api_shorts_download_mp4(short_id):
     if not mp4_str or not os.path.isfile(mp4_str):
         return jsonify({"error": "Render the 9:16 MP4 first before downloading."}), 400
 
-    src_p = Path(mp4_str)
-    dl_dir = Path.home() / "Downloads"
-    dest_p = src_p
-    copied_to_downloads = False
-    try:
-        if dl_dir.is_dir():
-            cand = dl_dir / src_p.name
-            if cand.resolve() != src_p.resolve():
-                shutil.copy2(src_p, cand)
-            dest_p = cand
-            copied_to_downloads = True
-    except Exception as e:
-        log.info("Shorts MP4 copy to Downloads skipped (%s); revealing original in %s", e, src_p.parent)
-        dest_p = src_p
-
+    copied = short_post.save_copy(job)
+    dest_p = copied or Path(mp4_str)
     if sys.platform == "darwin" and not app.config.get("TESTING"):
         try:
             subprocess.Popen(["open", "-R", str(dest_p)])
@@ -11149,12 +11179,8 @@ def api_shorts_download_mp4(short_id):
         "path": str(dest_p),
         "filename": dest_p.name,
         "size_mb": size_mb,
-        "copied_to_downloads": copied_to_downloads,
-        "message": (
-            f"Saved {dest_p.name} ({size_mb} MB) to Downloads & revealed in Finder"
-            if copied_to_downloads
-            else f"Revealed {dest_p.name} ({size_mb} MB) in Finder"
-        ),
+        "copied_to_downloads": bool(copied),
+        "message": f"Saved to Downloads: {dest_p.name}" if copied else f"Downloads can't be used, so here is the original: {dest_p.name}",
     })
 
 
@@ -11488,8 +11514,10 @@ def api_shorts_reveal(short_id):
     if not job:
         return jsonify({"error": "Short job not found"}), 404
     cov = (job.get("packaging") or {}).get("cover") or {}
+    copy = (job["posting"].get("copy") or {}).get("path") or ""
     target = (
-        job.get("output_mp4_path")
+        (copy if os.path.exists(copy) else "")
+        or job.get("output_mp4_path")
         or job.get("fcpxml_path")
         or cov.get("cover_916_path")
         or ""

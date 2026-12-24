@@ -126,6 +126,11 @@ VALID_SHORT_LIFECYCLE_STAGES = ("active", "scheduled", "posted", "archived", "id
 _NOT_YET_SHORTS = "COALESCE(lifecycle_stage, '') NOT IN ('idea', 'passed')"  # waiting for Tevis's yes, or got a no
 
 
+# What is going on around posting an approved Short, until the app closes: {short_id: {"texts": {state, why}, "copy": {name, path}}}
+POSTING: Dict[str, Dict[str, Any]] = {}
+_PACKAGING_LOCK = threading.Lock()
+
+
 def _hydrate_short_row(row: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
     if not row:
         return None
@@ -136,6 +141,8 @@ def _hydrate_short_row(row: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]
     out["posted_yt"] = bool(out.get("posted_yt"))
     out["posted_ig"] = bool(out.get("posted_ig"))
     out["posted_tt"] = bool(out.get("posted_tt"))
+    out["posted_x"] = bool(out.get("posted_x"))
+    out["posting"] = POSTING.get(str(out.get("id"))) or {}
     ls = str(out.get("lifecycle_stage") or "").strip().lower()
     if ls not in VALID_SHORT_LIFECYCLE_STAGES:
         ls = "posted" if (out["posted_yt"] and out["posted_ig"] and out["posted_tt"]) else "active"
@@ -345,7 +352,7 @@ def update_short_job(short_id: str, **fields: Any) -> Optional[Dict[str, Any]]:
         "title", "ticker", "layout", "matting_mode", "status", "progress",
         "status_message", "error_text", "spec_json", "packaging_json",
         "render_meta_json", "output_mp4_path", "fcpxml_path", "srt_path",
-        "posted_yt", "posted_ig", "posted_tt", "lifecycle_stage",
+        "posted_yt", "posted_ig", "posted_tt", "posted_x", "lifecycle_stage",
     }
     updates: Dict[str, Any] = {}
     for k, v in fields.items():
@@ -374,6 +381,28 @@ def update_short_job(short_id: str, **fields: Any) -> Optional[Dict[str, Any]]:
         conn.execute(f"UPDATE short_jobs SET {sets} WHERE id = ?", vals)
         conn.commit()
     return get_short_job(short_id)
+
+
+def short_spoken(job: Dict[str, Any]) -> str:
+    """Everything he says in a Short, as one text."""
+    spec = job.get("spec") or {}
+    said = " ".join(str(w.get("word") or "") for w in spec.get("words") or []).strip()
+    return said or str(spec.get("companion_script") or spec.get("hook_line") or job.get("title") or "").strip()
+
+
+def said_key(job: Dict[str, Any]) -> str:
+    """Changes when he says something else in it, so texts written for an earlier cut can be told apart."""
+    return hashlib.sha1(short_spoken(job).encode()).hexdigest()[:12]
+
+
+def merge_packaging(short_id: str, change: Dict[str, Any] | Callable[[Dict[str, Any]], Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+    """Change some of a Short's texts and leave the rest, as several of them can be written at the same time."""
+    with _PACKAGING_LOCK:
+        job = get_short_job(short_id)
+        if not job:
+            return None
+        now = dict(job.get("packaging") or {})
+        return update_short_job(short_id, packaging={**now, **(change(now) if callable(change) else change)})
 
 
 def _graphics_by_id(spec: Dict[str, Any]) -> Dict[str, Dict[str, Any]]:
@@ -3650,6 +3679,7 @@ def generate_short_packaging(
     short_id: str,
     use_llm: bool = True,
     long_form_url: str = "",
+    plan_only: bool = False,
 ) -> Dict[str, Any]:
     """Generate & persist a 3-Platform Packaging Pack (YT Shorts, IG Reels, TikTok + Cover brief) for a Short job."""
     import cc_title_lab as tlab
@@ -3659,11 +3689,7 @@ def generate_short_packaging(
         raise FileNotFoundError(f"Short job not found: {short_id}")
 
     spec = dict(job.get("spec") or {})
-    words = spec.get("words") or []
-    transcript = " ".join(str(w.get("word") or "") for w in words).strip()
-    if not transcript:
-        transcript = str(spec.get("companion_script") or spec.get("hook_line") or job.get("title") or "").strip()
-
+    transcript = short_spoken(job)
     pack = tlab.generate_shorts_packaging_pack(
         transcript=transcript,
         ticker=job.get("ticker") or "",
@@ -3672,15 +3698,11 @@ def generate_short_packaging(
         banner=spec.get("banner") if isinstance(spec.get("banner"), dict) else None,
         long_form_url=long_form_url,
         use_llm=use_llm,
+        plan_only=plan_only,
     )
-
-    # Preserve any previously rendered cover paths when refreshing text packaging
-    prev_pkg = dict(job.get("packaging") or {})
-    if prev_pkg.get("cover"):
-        pack["cover"] = prev_pkg["cover"]
     pack = cc_names.fix_text(pack, spec, job.get("title") or "", short_sources(job).get("script") or "")
 
-    updated = update_short_job(short_id, packaging=pack)
+    updated = merge_packaging(short_id, {**pack, "texts_for": said_key(job), "texts_edited": False})
     return {"ok": True, "packaging": pack, "job": updated}
 
 
@@ -3736,8 +3758,7 @@ def render_short_cover(
         render_ig45_crop=True,
     )
 
-    pkg["cover"] = res
-    pkg["cover_brief"] = {
+    brief = {
         **cb,
         "headline": res["headline"],
         "kicker": res["kicker"],
@@ -3745,7 +3766,7 @@ def render_short_cover(
         "sentiment": eff_sent,
         "recommended_palette": res["palette_id"],
     }
-    updated = update_short_job(short_id, packaging=pkg)
+    updated = merge_packaging(short_id, {"cover": res, "cover_brief": brief})
     return {"ok": True, "cover": res, "job": updated}
 
 

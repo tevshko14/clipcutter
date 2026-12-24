@@ -1,16 +1,17 @@
 import React, { useEffect, useRef, useState } from 'react'
 import {
-  AlertTriangle, Check, CheckCircle2, ChevronRight, Copy, Download, Film, FolderOpen, Layers, List, Loader2,
-  MoreHorizontal, Plus, RotateCcw, Scissors, ShieldCheck, SkipForward, SlidersHorizontal, Trash2, Type, Video, Wand2, Wrench,
+  AlertTriangle, Check, CheckCircle2, ChevronRight, Download, Film, FolderOpen, Layers, List, Loader2,
+  MoreHorizontal, Plus, Scissors, ShieldCheck, SkipForward, SlidersHorizontal, Trash2, Type, Video, Wand2, Wrench,
 } from 'lucide-react'
 import { cn } from '@/lib/utils'
-import { GROUPS, canApprove, groupOf, isPosted, lengthOf, listOf, postingText, previewParts, problems } from '@/lib/shortReview'
+import { GROUPS, canApprove, groupOf, isPosted, lengthOf, listOf, previewParts, problems, tickChange } from '@/lib/shortReview'
 import { ActionMenu } from './ui/ActionMenu'
 import { Button, Modal, Select } from './ui/primitives'
 import { NameQuestions } from './NameQuestions'
 import { RecordingPreview } from './ShortIdeas'
 import { GraphicFixes, NextLines } from './ShortFixes'
 import { CleanupCard } from './ShortsCleanup'
+import { PostPanel } from './ShortPosting'
 
 const LISTS = [['decide', 'To decide'], ['approved', 'Approved']]
 const EMPTY = {
@@ -18,7 +19,6 @@ const EMPTY = {
   approved: ['Nothing approved yet', 'Shorts you approve end up here, with their titles and captions to copy.'],
 }
 const SOURCES = [['all', 'All Shorts'], ['clip', 'From livestreams'], ['roughcut', 'From rough cuts'], ['edited_video', 'From edited videos'], ['edited_short', 'Edited elsewhere'], ['companion', 'Recorded as a Short']]
-const APPS = [['posted_yt', 'YouTube'], ['posted_ig', 'Instagram'], ['posted_tt', 'TikTok']]
 const clock = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`
 const Label = ({ children }) => <h3 className="text-[13px] font-semibold">{children}</h3>
 const Key = ({ children }) => <kbd className="ml-0.5 rounded border border-current px-1 font-mono-ui text-[12px] font-normal opacity-50">{children}</kbd>
@@ -52,7 +52,7 @@ function Queue({ jobs, list, counts, onList, source, onSource, selectedId, onSel
             <section key={g.id} className="mb-3">
               {list === 'decide' && <h2 className="px-2.5 pb-1 pt-1.5 text-[13px] text-[var(--ink-muted)]">{g.label} ({inGroup.length})</h2>}
               {inGroup.map((j) => {
-                const note = j.status === 'rendering' ? `${Math.round(j.progress || 0)}%` : j.status === 'error' ? 'Stopped' : edited[j.id] ? 'Changed' : cleanup.waiting.includes(j.id) ? 'New version' : list === 'approved' && isPosted(j) ? 'Posted' : ''
+                const note = j.status === 'rendering' ? `${Math.round(j.progress || 0)}%` : j.status === 'error' ? 'Stopped' : edited[j.id] ? 'Changed' : cleanup.waiting.includes(j.id) ? 'New version' : list === 'approved' && isPosted(j) ? 'Posted' : j.posted_x ? 'On X' : ''
                 return (
                   <button key={j.id} type="button" data-short={j.id} aria-current={j.id === selectedId || undefined} onClick={() => onSelect(j.id)}
                     className={cn('block w-full rounded-[7px] px-2.5 py-2 text-left cursor-pointer', j.id === selectedId ? 'bg-[var(--surface-active)]' : 'hover:bg-[var(--surface-hover)]')}>
@@ -140,48 +140,10 @@ function FixPanel({ job, act, layouts, trimming, directing, slowAi, onClose, vid
   )
 }
 
-function PostPanel({ job, act, writing }) {
-  const text = postingText(job)
-  return (
-    <section aria-label="Post this Short" className="space-y-4">
-      <div className="space-y-1.5">
-        <Label>Titles and captions</Label>
-        {(text.length ? text : [['Title', job.title]]).map(([label, value]) => (
-          <div key={label} className="flex items-start gap-3 rounded-[8px] border border-[var(--border)] bg-[var(--surface)] px-3 py-2">
-            <div className="min-w-0 flex-1">
-              <div className="text-[13px] text-[var(--ink-muted)]">{label}</div>
-              <div className="line-clamp-2 text-[13px]">{value}</div>
-            </div>
-            <Button size="sm" onClick={() => act.copy(value, label)} aria-label={`Copy ${label}`}><Copy className="h-3.5 w-3.5" />Copy</Button>
-          </div>
-        ))}
-        <div className="flex flex-wrap items-center gap-2 pt-1">
-          {!text.length && <Button disabled={writing} onClick={act.write}>{writing ? <Loader2 className="h-4 w-4 animate-spin" /> : <Wand2 className="h-4 w-4" />}{writing ? 'Writing…' : 'Write them with AI'}</Button>}
-          <Button variant={text.length ? 'secondary' : 'ghost'} onClick={() => act.adjust('packaging')}>{text.length ? 'Edit or rewrite' : 'Cover and more'}</Button>
-        </div>
-      </div>
-      <div className="space-y-2">
-        <Label>Where it's posted</Label>
-        <div className="flex flex-wrap gap-5">
-          {APPS.map(([key, label]) => (
-            <label key={key} className="flex cursor-pointer items-center gap-2 text-[13px]">
-              <input type="checkbox" checked={!!job[key]} onChange={(e) => act.tick(key, e.target.checked)} className="h-4 w-4 cursor-pointer accent-emerald-500" />{label}
-            </label>
-          ))}
-        </div>
-      </div>
-      <div className="flex flex-wrap gap-2">
-        {job.output_mp4_path && <Button onClick={act.reveal}><FolderOpen className="h-4 w-4" />Show the file</Button>}
-        <Button variant="ghost" onClick={() => act.move('active')}><RotateCcw className="h-4 w-4" />Back to deciding</Button>
-      </div>
-    </section>
-  )
-}
-
 /** Watch a finished Short, then approve it, fix it or skip it. Every detailed control is behind Adjust. */
 export default function ShortReview({
   jobs, list, counts, onList, source, onSource, job, onSelect, held, names, unconfirmed, editedMap, layouts, loading, act,
-  trimming, directing, directorError, slowAi, writing, exporting, checking, version, paused, onAdd, cleanup, onCleanup, titleOf,
+  trimming, directing, directorError, slowAi, exporting, checking, version, paused, onAdd, cleanup, onCleanup, titleOf,
 }) {
   const [fixing, setFixing] = useState(false)
   const [reading, setReading] = useState(false)
@@ -198,6 +160,7 @@ export default function ShortReview({
   const watchingOld = twoVersions && view === 'old'
 
   useEffect(() => { setFixing(false); setReading(false); setView('final'); movedAt.current = Date.now() }, [job?.id])
+  useEffect(() => { document.querySelector(`[data-short="${job?.id}"]`)?.scrollIntoView({ block: 'nearest' }) }, [job?.id, list])
 
   const go = (run) => { setPlayNext(true); run() }
   const run = {
@@ -205,7 +168,12 @@ export default function ShortReview({
     trim: (change) => { setView('recording'); act.trim(change) },
     make: () => { setFixing(false); setView('final'); act.make() },
   }
-  const approve = () => canApprove(job, edited) && go(() => act.move('scheduled'))
+  const approve = () => {
+    if (!canApprove(job, edited)) return
+    videoRef.current?.pause()
+    setPlayNext(false)
+    act.approve()
+  }
 
   const onKey = useRef(null)
   onKey.current = (e) => {
@@ -291,7 +259,7 @@ export default function ShortReview({
                   job.output_mp4_path && { label: 'Save a copy to Downloads', icon: Download, onSelect: act.download },
                   { label: 'Export for Resolve', icon: Layers, onSelect: act.resolve },
                   watchable && { label: 'Check the video for problems', icon: ShieldCheck, onSelect: act.check },
-                  where === 'decide' && { label: 'Already posted', icon: CheckCircle2, onSelect: () => act.move('posted') },
+                  where === 'decide' && { label: 'Already posted', icon: CheckCircle2, onSelect: () => act.move('posted', tickChange(job, 'all', true)) },
                   { label: 'Delete', icon: Trash2, danger: true, onSelect: () => setDeleting(true) },
                 ]}>
                   <Button size="icon" className="h-9 w-9" aria-label="More for this Short"><MoreHorizontal className="h-4 w-4" /></Button>
@@ -354,7 +322,7 @@ export default function ShortReview({
               {where !== 'decide' && (
                 <>
                   {!canApprove(job, edited) && <Button disabled={job.status === 'rendering'} onClick={run.make}><Video className="h-4 w-4" />{makeLabel}</Button>}
-                  <PostPanel job={job} act={act} writing={writing} />
+                  <PostPanel key={job.id} job={job} act={act} />
                 </>
               )}
 

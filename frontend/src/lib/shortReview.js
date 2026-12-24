@@ -93,13 +93,45 @@ export function previewParts(spec) {
 /** Everything he pastes when posting, by app. Empty until the titles and captions have been written. */
 export function postingText(job) {
   const { youtube_shorts: yt, instagram_reels: ig, tiktok: tt } = job?.packaging || {}
+  // The hashtags are kept apart from the caption, which sometimes has a few of them already.
+  const tagged = (part) => {
+    const text = part?.caption || ''
+    const own = new Set((text.match(/#\w+/g) || []).map((t) => t.toLowerCase()))
+    const more = text ? (part.hashtags || []).filter((t) => !own.has(t.toLowerCase())) : []
+    return more.length ? `${text}${own.size ? ' ' : '\n\n'}${more.join(' ')}` : text
+  }
   return [
     ['YouTube title', yt?.best_title || yt?.titles?.[0]?.title],
     ['YouTube description', yt?.description],
     ['YouTube pinned comment', yt?.pinned_comment],
-    ['Instagram caption', ig?.caption],
-    ['TikTok caption', tt?.caption],
+    ['Instagram caption', tagged(ig)],
+    ['TikTok caption', tagged(tt)],
   ].filter(([, text]) => text)
+}
+
+/** The two posts for X he can pick from. */
+export const X_SIDES = [['take', 'Your take'], ['question', 'Open question']]
+
+// ---------- Where it's posted ----------
+
+export const APPS = [['posted_yt', 'YouTube'], ['posted_ig', 'Instagram'], ['posted_tt', 'TikTok']]
+
+/** The apps it's on. One marked as posted before there were ticks counts as everywhere. X is on its own. */
+export function postedOn(job) {
+  const on = APPS.filter(([key]) => job?.[key]).map(([, name]) => name)
+  return !on.length && job?.lifecycle_stage === 'posted' ? APPS.map(([, name]) => name) : on
+}
+
+export function postedLabel(job) {
+  const on = postedOn(job)
+  return on.length && on.length < APPS.length ? `Posted on ${on.join(' and ')} only` : 'Posted everywhere'
+}
+
+/** What to save when he ticks one app, or 'all' of them. The last tick off makes it only approved again. */
+export function tickChange(job, key, on) {
+  const now = postedOn(job)
+  const fields = Object.fromEntries(APPS.map(([k, name]) => [k, (key === 'all' || k === key ? on : now.includes(name)) ? 1 : 0]))
+  return { ...fields, lifecycle_stage: Object.values(fields).some(Boolean) ? 'posted' : 'scheduled' }
 }
 
 // ---------- Fixing one graphic ----------

@@ -2292,6 +2292,7 @@ def generate_shorts_packaging_pack(
     banner: Optional[Dict[str, Any]] = None,
     long_form_url: str = "",
     use_llm: bool = True,
+    plan_only: bool = False,
 ) -> Dict[str, Any]:
     """Generate a complete 3-platform Shorts Packaging Pack (YT Shorts, IG Reels, TikTok + 9:16 Cover brief)."""
     tk = (ticker or "").strip().upper()
@@ -2338,7 +2339,12 @@ DELIVERABLES (return ONLY strict JSON matching schema):
 
     raw: Optional[Dict[str, Any]] = None
     engine_used = "heuristic-offline"
-    if use_llm:
+    if plan_only:  # written without being asked: no paid key, and no stand-in texts either
+        import cc_live_shorts as live
+        raw, engine_used = live.plan_json(prompt, SHORTS_PACKAGING_SCHEMA)
+        if not raw.get("youtube_shorts"):
+            raise RuntimeError("The AI's answer had no titles in it.")
+    elif use_llm:
         cfg = load_config()
         keys = _get_provider_keys(cfg)
         # Prioritize $0 paid-subscription CLIs (Claude CLI -> Codex CLI) before pay-per-token APIs
