@@ -298,14 +298,6 @@ class InTheApp(unittest.TestCase):
         sh.create_short_job(source_kind="edited_short", spec={"caption_style": "gold_box", "caption_y": 1114, "layout": "presenter_cutout"})
         self.assertEqual((ls.usual_look()["caption_style"], ls.usual_look()["caption_y"]), ("gold_box", 1114))
 
-    def test_automatic_only_when_he_turned_it_on(self):
-        with patch.object(ls, "start") as go:
-            ls.after_cutting("s1")
-            go.assert_not_called()
-            self.web.put("/api/auto-live/settings", json={"auto_draft_shorts": True}, base_url=BASE, headers={"Origin": BASE})
-            ls.after_cutting("s1")
-            go.assert_called_once_with("s1", [["c0", "c1"], ["c2"]])
-
     def test_old_joined_recordings_are_let_go_only_when_no_short_needs_them(self):
         folder = self.dir / "sessions" / "s1" / "joined"
         folder.mkdir(parents=True)

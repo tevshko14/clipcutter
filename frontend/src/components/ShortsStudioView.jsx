@@ -186,6 +186,8 @@ export function ShortsStudioView({
   onSubViewChange,
   ideasCount = 0,
   onIdeasCountChange,
+  shortToOpen = '',
+  onShortOpened,
   pendingClipConvert = null,
   onPendingClipHandled,
 }) {
@@ -442,6 +444,12 @@ export function ShortsStudioView({
   useEffect(() => {
     loadAll()
   }, [loadAll])
+  useEffect(() => {
+    if (!shortToOpen) return
+    setSelectedId(shortToOpen)
+    onShortOpened?.()
+    void loadAll(true) // it may be newer than this list
+  }, [shortToOpen]) // eslint-disable-line react-hooks/exhaustive-deps
   const cleanup = useShortsCleanup((done) => {
     if (done.length) setDirtyMap((d) => ({ ...d, ...Object.fromEntries(done.map((id) => [id, false])) }))
     void loadAll(true)
@@ -1382,7 +1390,7 @@ export function ShortsStudioView({
     if (!selectedJob) return
     setReviewing(listOf(selectedJob))
     if (sourceFilter !== 'all' && selectedJob.source_kind !== sourceFilter) setSourceFilter('all')
-  }, [selectedId]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [selectedId, !selectedJob]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const showList = (list, source) => {
     setReviewing(list)

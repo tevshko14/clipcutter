@@ -65,6 +65,7 @@ export default function App() {
 
   // Shorts section state
   const [shortsSubView, setShortsSubView] = useState('studio') // 'create' | 'ideas' | 'studio' | 'library'
+  const [shortToOpen, setShortToOpen] = useState('') // a Short another screen asked for
   const [ideasCount, setIdeasCount] = useState(0)
   const [pendingClipConvert, setPendingClipConvert] = useState(null)
   const [pendingMotionCueEdit, setPendingMotionCueEdit] = useState(null)
@@ -232,6 +233,10 @@ export default function App() {
       } else if (m.action === 'openShortIdeas') {
         setShortsSubView('ideas')
         setView('shorts')
+      } else if (m.action === 'openShort' && m.shortId) {
+        setShortsSubView('studio')
+        setView('shorts')
+        setShortToOpen(m.shortId)
       } else if (m.action === 'sendClipToShorts' && m.clipId) {
         setShortsSubView('studio')
         setView('shorts')
@@ -459,6 +464,8 @@ export default function App() {
             <ShortsStudioView
               subView={shortsSubView}
               onSubViewChange={setShortsSubView}
+              shortToOpen={shortToOpen}
+              onShortOpened={() => setShortToOpen('')}
               pendingClipConvert={pendingClipConvert}
               onPendingClipHandled={() => setPendingClipConvert(null)}
               ideasCount={ideasCount}

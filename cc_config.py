@@ -222,7 +222,7 @@ DEFAULT_CONFIG = {
         "auto_end": True,
         "auto_cut": True,
         "auto_cut_wait": True,
-        "auto_draft_shorts": False,
+        "auto_draft_shorts": True,
         "auto_prompter": False,
     },
 }

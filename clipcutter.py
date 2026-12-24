@@ -185,6 +185,7 @@ import cc_pipeline as pipe
 import cc_short_video as short_video
 import cc_shorts as shorts_eng
 import cc_live_shorts as live_shorts
+import cc_show_shorts as show_shorts
 import cc_receipts as receipts
 import cc_short_ideas as short_ideas
 import cc_short_cleanup as short_cleanup
@@ -3009,13 +3010,14 @@ def _create_auto_session(url: str, marks: tuple, title: str, session_id: str) ->
     entries, groups, offset = marks
     window = load_config().get("default_clip_window", 5) * 60
     _create_clip_session(url, "", _build_clip_specs(entries, groups, offset, window), title=title, session_id=session_id, run_now=False)
+    show_shorts.cutting_started(session_id)
 
 
 # Late lookups, so the workers can be replaced in tests.
 autocut = autocut_eng.AutoCutter(
     probe=lambda url: _probe_finished_stream(url), create=_create_auto_session,
     download=lambda clip_id, url: download_clip(clip_id, url), retry=lambda clip_id: retry_clip(clip_id), disk_path=APP_DIR,
-    after=lambda session_id: live_shorts.after_cutting(session_id),
+    asked=lambda show_id: show_shorts.wanted(show_id),
 )
 
 
@@ -3109,7 +3111,54 @@ def api_show_auto_cut(show_id):
         if not conn.execute("SELECT 1 FROM shows WHERE id = ?", (show_id,)).fetchone():
             return jsonify({"error": "Show not found"}), 404
     (autocut.skip if action == "skip" else autocut.again)(show_id)
+    if action == "skip":
+        show_shorts.stop(show_id)
     return jsonify({"ok": True, "auto_cut": autocut.statuses().get(show_id)})
+
+
+@app.route("/api/shows/<show_id>/shorts", methods=["GET", "POST"])
+def api_show_shorts(show_id):
+    """Shorts from this stream, topic by topic. POST {"action": "make" | "stop"}, or {"action": "one", "clips": [...]}."""
+    with with_db() as conn:
+        show = row_to_dict(conn.execute("SELECT * FROM shows WHERE id = ?", (show_id,)).fetchone())
+        marks = rows_to_list(conn.execute("SELECT id, note, elapsed_seconds, type FROM show_entries WHERE show_id = ? ORDER BY elapsed_seconds", (show_id,)).fetchall())
+    if not show:
+        return jsonify({"error": "Show not found"}), 404
+    clips = [m for m in marks if m["type"] == "clip"]
+    if request.method == "POST":
+        data = request.get_json(silent=True) or {}
+        action = data.get("action")
+        if action == "make":
+            if not show["ended_at"]:
+                return jsonify({"error": "End the show first."}), 400
+            if not clips:
+                return jsonify({"error": "There are no Potential Clips on this show yet."}), 400
+            if data.get("local_file") and not show["generated_session_id"]:
+                if len(clips) < len(marks) and not show["timestamps_added"]:
+                    return jsonify({"error": "Add your timestamps to YouTube first, then tick the box."}), 409
+                try:
+                    local_file = str(resolve_user_path(data["local_file"]))
+                except FileNotFoundError as e:
+                    return jsonify({"error": f"File not found: {e}"}), 400
+                specs = _build_clip_specs(clips, autocut_eng.merge_groups(clips), 0, load_config().get("default_clip_window", 5) * 60)
+                show["generated_session_id"] = _create_clip_session(show["youtube_url"] or "", local_file, specs, title=show["title"])
+                with with_db() as conn:
+                    conn.execute("UPDATE shows SET generated_session_id = ? WHERE id = ?", (show["generated_session_id"], show_id))
+                    conn.commit()
+            show_shorts.want(show_id)
+            if not show["generated_session_id"]:
+                autocut.again(show_id)  # when it had stopped, or was left out
+        elif action == "stop":
+            show_shorts.stop(show_id)
+        elif action == "one":
+            if why := show_shorts.one(show, [str(c) for c in data.get("clips") or []]):
+                return jsonify({"error": why}), 409
+        else:
+            return jsonify({"error": "action must be make, stop or one"}), 400
+    window = load_config().get("default_clip_window", 5) * 60
+    cutting = autocut.statuses().get(show_id)
+    found = show_shorts.topics(show, lambda: _build_clip_specs(clips, autocut_eng.merge_groups(clips), 0, window), cutting)
+    return jsonify({"ok": True, "auto_cut": cutting, "session_id": show["generated_session_id"] or "", "reasons": short_ideas.REASONS, "ai": live_shorts.ai_in_use()["name"], **found})
 
 
 @app.route("/api/shows/<show_id>", methods=["PUT"])
@@ -11631,6 +11680,7 @@ def main():
 
     # Cut the moments he marked, once YouTube has processed a stream that ended
     autocut.start()
+    show_shorts.start(autocut.someone_live)
 
     # Put the working files of published work in the Trash
     tidy.start()

@@ -10,6 +10,11 @@ Write each line for Tevis: what he will notice, in plain words, no file or code 
 KINDS = ("new", "better", "fixed")
 
 RELEASES = [
+    {"version": "6.18.0", "date": "2026-12-23", "title": "Shorts right on the livestream page", "changes": [
+        ("new", "After a stream, open it under Livestreams and you'll find Shorts from this stream. Every potential clip you marked becomes a draft by itself, and marks about the same thing are joined into one. Play the draft there, say yes or no, then watch the finished Short and approve it, all on the same page."),
+        ("new", "Older streams have a Make Shorts button that does the same. If the recording is on this Mac you can pick it and skip the wait for YouTube."),
+        ("better", "Drafting from streams is now on from the start. It uses only your Claude plan, at no extra cost. When the plan can't be used, the drafts wait and it tries again by itself. To turn it off, click Draft Shorts at the top of Livestreams."),
+    ]},
     {"version": "6.17.1", "date": "2026-12-23", "title": "Two lists for Shorts", "changes": [
         ("better", "Shorts now has two lists: To decide and Approved. To post and Posted are one list, with the ones you haven't posted yet on top."),
         ("better", "There's no \"I've posted it\" button any more. Tick YouTube, Instagram or TikTok on an approved Short and it's marked as posted. Untick it and it isn't."),

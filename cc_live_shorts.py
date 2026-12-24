@@ -532,6 +532,26 @@ def prompt_for(said: list[dict], names: list[str], examples: list[str] = (), wro
     return f"{text}\n\nYour last answer had a problem: {wrong}\nFix that and answer again in the same JSON." if wrong else text
 
 
+class PlanAway(Exception):
+    """His Claude plan didn't answer, and this draft may not use a paid key instead."""
+
+
+def ask_plan(prompt: str) -> tuple[dict, str]:
+    """His Claude plan and nothing else."""
+    import cc_title_lab as tlab
+
+    claude = tlab._find_cli_bin("claude", [load_config().get("claude_bin") or ""])
+    if not claude or not tlab._is_claude_cli_logged_in(claude):
+        raise PlanAway("Claude isn't signed in on this Mac.")
+    try:
+        data, model = tlab._call_claude_cli_json(prompt, SCHEMA, claude, timeout_sec=180)
+    except Exception as e:  # over its limit, offline, too slow
+        raise PlanAway(str(e)[:200]) from e
+    if isinstance(data, dict) and isinstance(data.get("cut"), list) and data["cut"]:
+        return data, model
+    raise RuntimeError("The AI's answer had no cut in it.")
+
+
 def ask(prompt: str) -> tuple[dict, str]:
     """The best AI he has set up: his Claude plan first (no extra cost), then his API keys."""
     import cc_title_lab as tlab
@@ -704,7 +724,7 @@ def _clips(session_id: str) -> list[dict]:
                                          "FROM clips WHERE session_id = ? AND COALESCE(rejected, 0) = 0", (session_id,)).fetchall())
 
 
-def draft(session_id: str, clip_ids: list[str], say: Callable[[str], None] = lambda text: None, use_ai: bool = True) -> dict:
+def draft(session_id: str, clip_ids: list[str], say: Callable[[str], None] = lambda text: None, use_ai: bool = True, plan_only: bool = False) -> dict:
     """Make one draft from these clips and leave it with his Short ideas."""
     from cc_voice_id import who
 
@@ -721,7 +741,7 @@ def draft(session_id: str, clip_ids: list[str], say: Callable[[str], None] = lam
     said = lines(words, who(path))
     say("Choosing the cut")
     sound = _sound(path, 0, 24 * 3600)
-    cut = write(said, names, sound, past_cuts(), asker=ask if use_ai else _no_ai)
+    cut = write(said, names, sound, past_cuts(), asker=(ask_plan if plan_only else ask) if use_ai else _no_ai)
     say("Tidying the pauses")
     everything, cut["segments"], stutters = finish_cuts(path, [w for l in said for w in l["words"]], without_pauses(said, cut["segments"]))
     media = Path(path)  # the graphics and captions read this file again, so it keeps the names he'd want and one copy of a stutter
@@ -814,13 +834,13 @@ def running(session_id: str) -> Optional[dict]:
         return dict(max(mine, key=lambda t: t["started_at"])) if mine else None
 
 
-def start(session_id: str, wanted: list[list[str]], use_ai: bool = True) -> str:
+def start(session_id: str, wanted: list[list[str]], use_ai: bool = True, plan_only: bool = False) -> str:
     """Make these drafts one after another in the background. Returns a task id for /api/shorts/mine-tasks."""
     now = running(session_id)
     if now and now["status"] == "running":
         return now["task_id"]
     task = {"task_id": f"live_{uuid.uuid4().hex[:10]}", "source_kind": SOURCE_KIND, "target_id": session_id, "status": "running",
-            "message": "Waiting for another job to finish", "started_at": time.time(), "result": None, "error": ""}
+            "message": "Waiting for another job to finish", "started_at": time.time(), "result": None, "error": "", "wanted": wanted, "now": []}
     with sh._MINE_TASKS_LOCK:
         sh._prune_finished_tasks()
         sh._MINE_TASKS[task["task_id"]] = task
@@ -830,12 +850,17 @@ def start(session_id: str, wanted: list[list[str]], use_ai: bool = True) -> str:
         with _RUN_LOCK, sh._MINE_EXEC_LOCK:
             for n, ids in enumerate(wanted, 1):
                 head = f"{n} of {len(wanted)}: " if len(wanted) > 1 else ""
+                task["now"] = ids
 
                 def say(text: str) -> None:
                     task["message"] = head + text
 
                 try:
-                    made.append(draft(session_id, ids, say, use_ai)["id"])
+                    made.append(draft(session_id, ids, say, use_ai, plan_only)["id"])
+                except PlanAway as e:  # the others would get the same answer
+                    log.warning("Live Shorts are waiting for the Claude plan: %s", e)
+                    failed += [{"clips": w, "why": f"Your Claude plan didn't answer. {e}"[:240], "plan": True} for w in wanted[n - 1:]]
+                    break
                 except Exception as e:  # one bad clip must not stop the others
                     log.warning("Live Short from %s failed: %s", ids, e)
                     failed.append({"clips": ids, "why": str(e)[:240]})
@@ -845,17 +870,6 @@ def start(session_id: str, wanted: list[list[str]], use_ai: bool = True) -> str:
 
     threading.Thread(target=work, daemon=True, name="live-shorts").start()
     return task["task_id"]
-
-
-def after_cutting(session_id: str) -> None:
-    """Automatic cutting has finished for a stream. Draft its Shorts if he turned that on."""
-    from cc_autolive import get_saved_settings
-
-    if not get_saved_settings().get("auto_draft_shorts"):
-        return
-    todo = [g["clips"] for g in plan(session_id) if g["ready"] and not g["drafts"]]
-    if todo:
-        start(session_id, todo)
 
 
 def unused_joins(older_than: float) -> list[Path]:

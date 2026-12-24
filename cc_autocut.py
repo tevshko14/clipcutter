@@ -105,8 +105,8 @@ class AutoCutter:
 
     def __init__(self, probe: Callable[[str], dict], create: Callable[..., None], download: Callable[[str, str], None],
                  retry: Callable[[str], None], disk_path: Path, sleep: Callable[[float], None] = time.sleep,
-                 now: Callable[[], float] = time.time, after: Callable[[str], None] = lambda session_id: None) -> None:
-        self.after = after  # told the session id once every clip of a stream is cut
+                 now: Callable[[], float] = time.time, asked: Callable[[str], bool] = lambda show_id: False) -> None:
+        self.asked = asked  # he wants Shorts from this stream, so it is cut whatever the switch and its age say
         self.probe, self.create, self.download, self.retry = probe, create, download, retry
         self.disk_path, self.sleep, self.now = disk_path, sleep, now
         self._started = False
@@ -140,8 +140,10 @@ class AutoCutter:
             return False
         if row and row["session_id"]:
             return True  # finish what was started
+        if not show["marks"] or show["generated_session_id"]:
+            return False
         ended = epoch(show["ended_at"])
-        return bool(show["marks"]) and not show["generated_session_id"] and ended >= since and self.now() - ended < KEEP_DAYS * 86400
+        return self.asked(show["id"]) or (ended >= since and self.now() - ended < KEEP_DAYS * 86400)
 
     def _hold(self, show: dict, row: Optional[dict]) -> str:
         """Why this show can't be worked on right now, or ""."""
@@ -169,7 +171,7 @@ class AutoCutter:
                 if row["session_id"] == (show["generated_session_id"] or ""):
                     out[show["id"]] = {"state": row["state"], "text": row["reason"], "session_id": row["session_id"]}
                 continue
-            if not on or not self._eligible(show, row, since):
+            if not (on or self.asked(show["id"])) or not self._eligible(show, row, since):
                 continue
             text = self._hold(show, row)
             state = row["state"] if row else WAITING
@@ -203,10 +205,11 @@ class AutoCutter:
 
     def tick(self) -> None:
         """Do whatever is due. One show at a time, oldest first."""
-        if not get_saved_settings()["auto_cut"]:
-            return
+        on = get_saved_settings()["auto_cut"]
         shows, rows, since = self._rows()
         for show in sorted(shows, key=lambda s: s["ended_at"]):
+            if not on and not self.asked(show["id"]):
+                continue
             row = rows.get(show["id"])
             if not self._eligible(show, row, since) or self._hold(show, row):
                 continue
@@ -278,7 +281,7 @@ class AutoCutter:
             if n:
                 self.sleep(GAP_SEC)
             fresh, row = self._now_state(show["id"])
-            if not fresh or not row or row["state"] != CUTTING or not get_saved_settings()["auto_cut"]:
+            if not fresh or not row or row["state"] != CUTTING or not (get_saved_settings()["auto_cut"] or self.asked(show["id"])):
                 return
             if self._hold(fresh, row):
                 return  # the next tick carries on when it clears
@@ -307,10 +310,6 @@ class AutoCutter:
         elif all(c["status"] not in ("queued", "error") for c in left):
             n = len(left)
             self._save(show["id"], state=DONE, reason=f"{n} clip{'' if n == 1 else 's'} cut automatically.")
-            try:
-                self.after(session_id)
-            except Exception:  # the clips are cut either way
-                log.exception("What follows automatic cutting failed for session %s", session_id)
         elif failure_kind(trouble) == "other" and attempts + 1 >= MAX_OTHER:
             self._save(show["id"], state=STOPPED, next_at=0, reason=trouble)
         else:

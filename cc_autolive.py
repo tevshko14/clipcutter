@@ -30,7 +30,7 @@ DEFAULT_AUTO_LIVE_SETTINGS: dict[str, Any] = {
     "auto_end": True,         # Auto-end Live Show once YouTube confirms stream ended (was_live)
     "auto_cut": True,         # Cut the marked moments once YouTube has processed the ended stream (cc_autocut)
     "auto_cut_wait": True,    # ...but only after he ticked that the timestamps are on YouTube
-    "auto_draft_shorts": False,  # Draft Shorts from the clips once they are cut (cc_live_shorts); may use his AI key, so it is his choice
+    "auto_draft_shorts": True,  # Draft Shorts from the clips once they are cut (cc_show_shorts); his Claude plan only, never a paid key
     "auto_prompter": False,   # Optional: auto-open YouTube Live Chat on Elgato Prompter when going live
 }
 
