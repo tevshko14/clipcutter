@@ -1,6 +1,7 @@
 """The moving slide background and his tag: only on full-screen slides, a few tags per video, only in an empty corner, and finished slides keep their look."""
 import tempfile
 import unittest
+from unittest import mock
 from pathlib import Path
 from unittest.mock import patch
 
@@ -142,7 +143,9 @@ class Pick(Frame):
         import clipcutter as cc
 
         rows = [{"kind": "title_card", "start_sec": 53, "end_sec": 57}, {"kind": "title_card", "start_sec": 1, "end_sec": 2, "enabled": False}, {"kind": "image", "start_sec": 5, "end_sec": 9}]
-        self.assertEqual(cc._title_times({"visuals_json": json.dumps({"placements": rows})}, []), [(53.0, 57.0)])
+        for reel, times in ((False, (53.0, 57.0)), (True, (47.98, 54.0))):  # the film reel starts over the end of the hook
+            with mock.patch.object(cc.title_reel, "wanted", return_value=reel):
+                self.assertEqual(cc._title_times({"visuals_json": json.dumps({"placements": rows})}, []), [times])
 
 
 class Stamps(Frame):

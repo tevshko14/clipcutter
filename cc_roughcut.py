@@ -36,6 +36,7 @@ from xml.etree import ElementTree as ET
 import numpy as np
 
 import cc_subscribe as subscribe
+import cc_title_reel as title_reel
 from cc_log import log
 
 # ---------- Constants & Dictionaries ----------
@@ -1975,7 +1976,8 @@ def export_fcpxml(
     music_cfg: Optional[dict] = None,
     ad: Optional[dict] = None,
     placed: Optional[list] = None,
-    make_title: Optional[Callable[[float], str]] = None,
+    make_title: Optional[Callable[[list], str]] = None,
+    under_title: Optional[list[dict]] = None,
     make_subscribe: Optional[Callable[[dict, list], str]] = None,
 ) -> str:
     """Export a non-destructive DaVinci Resolve FCPXML v1.9 timeline.
@@ -2001,7 +2003,8 @@ def export_fcpxml(
     the recording. Ignored in dual_track, which keeps the recording's own timecode.
 
     `make_subscribe(spot, left_out)` makes the subscribe page for a spot from cc_subscribe.plan, or returns "" for none.
-    `make_title(second)` makes the film reel title that starts on that second of the recording and returns its file.
+    `make_title(shown)` makes the film reel title over those pictures (cc_title_reel.spans) and returns its file.
+    `under_title` is filled with the graphics that had no room left because the title plays there.
 
     `placed` is filled with where each stretch of speech landed, for the captions and markers:
     {"src", "src_end", "at", "clean"} in seconds. "clean" is its place once the spare clips are deleted.
@@ -2553,6 +2556,7 @@ def export_fcpxml(
             spare_f += vdur
 
         tc_placed_via_break = False
+        tc_cover: Optional[tuple[int, int]] = None  # where the film reel title plays
         for c_idx, c in enumerate(spine_clips):
             while pending_v2 and pending_v2[0][1] <= c["start_frame"] + int(0.5 * fps):
                 vs, ve, vlbl, vnote = pending_v2.pop(0)
@@ -2591,6 +2595,7 @@ def export_fcpxml(
             if tc_insert_after_idx is not None and c_idx == tc_insert_after_idx and tc_visual is not None:
                 abs_tc = os.path.abspath(tc_visual["file_path"])
                 aid_tc, is_vid_tc, aud_aid_tc = img_asset_ids[abs_tc]
+                tc_host, tc_host_el, tc_host_at = clip_els[-1]
                 want_lead_sec = tc_visual.get("lead_in_sec")
                 if want_lead_sec is not None:
                     lead_in_f = min(
@@ -2605,9 +2610,20 @@ def export_fcpxml(
                         max(0, c["duration_frames"] - 2),
                     )
                 if make_title and tc_visual.get("reel"):
-                    # Its middle picture has to continue the frame it covers, so it's made for this exact spot
+                    # It covers the end of the hook while the voice goes on, so its middle picture has to show what is under it.
+                    # It may start in an earlier clip, but never across a spare clip.
+                    run_at = tl_cursor
+                    for hc, _hel, h_at in reversed(clip_els):
+                        if h_at + hc["duration_frames"] != run_at:
+                            break
+                        run_at = h_at
+                    lead_in_f = min(_quantize_frame(float(want_lead_sec or 0), fps_num, fps_den), tl_cursor - run_at)
                     tc_gap_frames = max(1, tc_dur_f - lead_in_f + _quantize_frame(0.1, fps_num, fps_den))
-                    abs_tc = os.path.abspath(make_title((c["end_frame"] - lead_in_f) / fps))
+                    tc_at = tl_cursor - lead_in_f
+                    tc_host, tc_host_el, tc_host_at = next(t for t in reversed(clip_els) if t[2] <= tc_at)
+                    tc_cover = (tc_at, tl_cursor + tc_gap_frames)
+                    abs_tc = os.path.abspath(make_title(title_reel.spans(
+                        [(hc["start_frame"], hc["end_frame"], h_at) for hc, _hel, h_at in clip_els], tc_at, fps)))
                     tc_asset = next(a for a in resources.iter("asset") if a.get("id") == aid_tc)
                     tc_asset.set("name", Path(abs_tc).name)
                     tc_asset.find("media-rep").set("src", "file://" + urllib.parse.quote(abs_tc))
@@ -2619,8 +2635,8 @@ def export_fcpxml(
                     duration=_fcpx_time(tc_gap_frames, fps_num, fps_den),
                 )
                 if lead_in_f > 0:
-                    tc_anchor_el = clip_el
-                    tc_child_off = c["end_frame"] - lead_in_f
+                    tc_anchor_el = tc_host_el
+                    tc_child_off = tc_host["start_frame"] + tl_cursor - lead_in_f - tc_host_at
                 else:
                     tc_anchor_el = gap_el
                     tc_child_off = 0
@@ -2837,6 +2853,17 @@ def export_fcpxml(
             gap_f = mapped_vis[i + 1]["tl_pos"] - mapped_vis[i]["tl_pos"]
             if gap_f > 0 and mapped_vis[i]["dur_f"] > gap_f - 2:
                 mapped_vis[i]["dur_f"] = max(1, gap_f - 2)
+
+        # Nothing plays over the title: a graphic before it ends sooner, one that would start under it is left out
+        if tc_cover:
+            for x in list(mapped_vis):
+                if x["tl_pos"] >= tc_cover[1] or x["tl_pos"] + x["dur_f"] <= tc_cover[0]:
+                    continue
+                x["dur_f"] = tc_cover[0] - 2 - x["tl_pos"]
+                if x["dur_f"] < int(round(1.5 * fps)):
+                    mapped_vis.remove(x)
+                    if under_title is not None:
+                        under_title.append(x["v"])
 
         # The subscribe page shows this very video, so it's made for the pictures it covers, and nothing plays over it
         if sub_visual and make_subscribe:

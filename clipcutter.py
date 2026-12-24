@@ -3997,7 +3997,7 @@ def roughcut_process(job_id: str):
             if (package or has_title_card)
             else {"package_dir": "", "map_source": "", "placements": [], "extra_assets": []}
         )
-        title_reel.apply(visuals_data, cfg)
+        title_reel.apply(visuals_data, cfg, analysis["units"])
         subscribe.apply(visuals_data, analysis["units"], cfg)
 
         settings = dict(rc.DEFAULT_SETTINGS)
@@ -4335,7 +4335,7 @@ def api_roughcut_get(job_id):
     timeline = _loads(job.pop("timeline_json", ""), {})
     video_info = _loads(job.pop("video_info_json", ""), {})
     visuals_data = _loads(job.pop("visuals_json", ""), {"package_dir": "", "map_source": "", "placements": [], "extra_assets": []})
-    title_reel.apply(visuals_data, load_config())
+    title_reel.apply(visuals_data, load_config(), analysis.get("units"))
     subscribe.apply(visuals_data, analysis.get("units"), load_config())
     prevet_data = _loads(job.pop("prevet_json", ""), None)
     motion_data = _load_job_motion(job, visuals_data, analysis_units=analysis.get("units"))
@@ -5750,6 +5750,7 @@ def _title_times(job: dict, units: list) -> list[tuple[float, float]]:
     """When the title and the subscribe page play in this video, in seconds of the recording."""
     visuals = json.loads(job.get("visuals_json") or "{}")
     try:
+        title_reel.apply(visuals, load_config(), units)
         subscribe.apply(visuals, units, load_config())
     except Exception as e:  # only used to keep other things away from it
         log.warning("Subscribe page time not found: %s", e)
@@ -6391,7 +6392,7 @@ def _run_roughcut_export_core(job_id: str, data: dict, task_id: str = "") -> tup
     timeline = json.loads(job["timeline_json"] or "{}")
     video_info = json.loads(job["video_info_json"] or "{}")
     visuals_data = json.loads(job.get("visuals_json") or "{}")
-    title_reel.apply(visuals_data, load_config() if mode != "dual_track" else {"title_style": "file"})  # that one is only for review
+    title_reel.apply(visuals_data, load_config() if mode != "dual_track" else {"title_style": "file"}, analysis.get("units"))  # that one is only for review
     subscribe.apply(visuals_data, analysis.get("units"), load_config() if mode != "dual_track" else {"subscribe_page": False})
     prevet_data = json.loads(job.get("prevet_json") or "{}")
     motion_data = _load_job_motion(job, visuals_data, analysis_units=analysis.get("units"))
@@ -6483,9 +6484,11 @@ def _run_roughcut_export_core(job_id: str, data: dict, task_id: str = "") -> tup
 
     titles = []
 
-    def _make_title(second: float) -> str:
+    under_title: list[dict] = []
+
+    def _make_title(shown: list) -> str:
         _set_export_task(task_id, message="Making your film reel title… · about 30 seconds")
-        titles.append(title_reel.make(export_src_video, second, ROUGHCUT_CACHE_DIR / job_id / "motion"))
+        titles.append(title_reel.make(export_src_video, shown, ROUGHCUT_CACHE_DIR / job_id / "motion"))
         return titles[-1]
 
     sub_note, subscribe_cfg = "", load_config()
@@ -6509,10 +6512,11 @@ def _run_roughcut_export_core(job_id: str, data: dict, task_id: str = "") -> tup
 
     def _write_timeline():
         placed.clear()
+        under_title.clear()
         rc.export_fcpxml(
             export_src_video, video_info, timeline, fcpxml_path,
             mode=mode, units=analysis.get("units", []), visuals=placements, prevet_data=prevet_data,
-            music_cfg=music_cfg, ad=ad, placed=placed, make_title=_make_title, make_subscribe=_make_subscribe,
+            music_cfg=music_cfg, ad=ad, placed=placed, make_title=_make_title, make_subscribe=_make_subscribe, under_title=under_title,
         )
 
     title_warning, reels = "", [p for p in placements if p.get("reel") and p.get("enabled")]
@@ -6527,6 +6531,9 @@ def _run_roughcut_export_core(job_id: str, data: dict, task_id: str = "") -> tup
         title_warning = f"The film reel title couldn't be made ({e})" + (
             ", so your other title card is in its place." if any(p.get("enabled") for p in reels) else ", so this export has no title.")
         _write_timeline()
+    if under_title:
+        names = ", ".join(str(v.get("note") or v.get("filename") or "a graphic")[:60] for v in under_title)
+        title_warning = f"{title_warning} Left out because your title plays there: {names}.".strip()
     if mode == "dual_track":  # the recording's own timecode
         placed = [{"src": 0.0, "src_end": float(video_info.get("duration") or 1e6), "at": 0.0, "clean": 0.0}]
     rc.export_srt(analysis.get("units", []), timeline, srt_path, placed=placed)
@@ -6676,8 +6683,13 @@ def api_roughcut_export(job_id):
             else "Exporting DaVinci Resolve timeline…"
         )
         with _roughcut_export_lock:
+            # A second click on Export while the same one is running follows that one
+            running = next((t for t in _roughcut_export_tasks.values() if t["status"] == "running" and t["job_id"] == job_id and t["asked"] == data), None)
+            if running:
+                return jsonify({"ok": True, "async": True, "task_id": running["task_id"], "status": "running", "message": running["message"]})
             _roughcut_export_tasks[tid] = {
                 "task_id": tid,
+                "asked": data,
                 "job_id": job_id,
                 "status": "running",
                 "message": init_msg,
@@ -6784,7 +6796,7 @@ def api_roughcut_reanalyze(job_id):
         if (package or has_tc)
         else json.loads(job.get("visuals_json") or '{"package_dir":"","map_source":"","placements":[],"extra_assets":[]}')
     )
-    title_reel.apply(visuals_data, cfg)
+    title_reel.apply(visuals_data, cfg, analysis["units"])
     subscribe.apply(visuals_data, analysis["units"], cfg)
 
     timeline = rc.build_timeline(
@@ -7124,7 +7136,7 @@ def api_roughcut_visuals_update(job_id):
         vid = data.get("id")
         visuals_data["placements"] = [p for p in placements if p["id"] != vid]
 
-    title_reel.apply(visuals_data, load_config())
+    title_reel.apply(visuals_data, load_config(), analysis.get("units"))
     subscribe.apply(visuals_data, analysis.get("units"), load_config())
     _roughcut_update(job_id, visuals_json=json.dumps(visuals_data))
     return jsonify({"ok": True, "visuals": visuals_data})

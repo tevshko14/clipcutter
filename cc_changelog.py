@@ -10,6 +10,12 @@ Write each line for Tevis: what he will notice, in plain words, no file or code 
 KINDS = ("new", "better", "fixed")
 
 RELEASES = [
+    {"version": "6.23.1", "date": "2026-12-24", "title": "The title plays over the end of your hook", "changes": [
+        ("better", "The film reel title now starts while you're still talking. It covers the last six seconds or so of your hook, about 80% of the title, with your voice going on under it. Then it finishes on its own and the video goes on. Before, it only started on your last words."),
+        ("better", "The picture of you inside the title is the same moment you hear, also when there's a cut in that stretch."),
+        ("better", "Other graphics keep clear of the title. If one had to be left out for it, the export tells you which."),
+        ("fixed", "The subscribe page could go missing when the same video was exported twice at once. A second click on Export now follows the one that's already running."),
+    ]},
     {"version": "6.23.0", "date": "2026-12-24", "title": "Ideas from the news and your own numbers", "changes": [
         ("new", "Ideas is a new tab next to Market Desk. It takes the day's news and puts up to five stories on top: big news, on stocks that do well on your channel, that you haven't just covered. Open one for the story, an angle to start from, and your best and latest videos on that stock."),
         ("new", "One video can cover several stories. In Make a video, click Add another story and pick from the day's news. Every story, its numbers and its links go in the description, and the other tickers go on the card."),

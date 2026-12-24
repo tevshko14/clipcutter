@@ -49,16 +49,6 @@ def find(units: Optional[list]) -> Optional[dict]:
     return None
 
 
-def _back(units: list, sec: float, by: float) -> float:
-    """The second of the recording that plays `by` seconds before `sec` in the cut."""
-    for u in sorted((u for u in units if u.get("keep") and float(u["start"]) < sec), key=lambda u: -float(u["start"])):
-        a, b = float(u["start"]), min(sec, float(u["end"]))
-        if b - a >= by:
-            return b - by
-        by, sec = by - max(0.0, b - a), a
-    return sec
-
-
 def apply(visuals: Optional[dict], units: Optional[list], cfg: dict) -> dict:
     """Keep the page's place in a video up to date with its cut. Safe to repeat; hiding it in one video sticks."""
     visuals = visuals if isinstance(visuals, dict) else {}
@@ -67,7 +57,7 @@ def apply(visuals: Optional[dict], units: Optional[list], cfg: dict) -> dict:
     spot = find(units) if wanted(cfg) else None
     rows[:] = [p for p in rows if p.get("kind") != KIND]
     if spot:
-        start, u = round(_back(units, spot["sub_sec"], LEAD), 3), spot["unit"]
+        start, u = round(reel.back(units, spot["sub_sec"], LEAD), 3), spot["unit"]
         end = round(spot["bell_sec"] + 2.7, 3)
         rows.append({
             "id": KIND, "kind": KIND, "enabled": bool(old.get("enabled", True)) if old else True,
