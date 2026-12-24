@@ -869,6 +869,11 @@ def card_text(story: dict, day: str) -> str:
     return "\n\n".join(out)
 
 
+def cards_text(stories: list[dict], day: str, joining: bool = False) -> str:
+    """Several stories in one card's description. Every story but the card's own first one says that it joined."""
+    return "\n\n".join(("" if i == 0 and not joining else f"ALSO IN THIS VIDEO: {s['headline']}\n\n") + card_text(s, day) for i, s in enumerate(stories))
+
+
 def _said_clock(t: str) -> str:
     h = int(t[:2])
     return f"{h % 12 or 12}:{t[3:]} {'AM' if h < 12 else 'PM'}"

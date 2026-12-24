@@ -35,7 +35,7 @@ const LEGACY_VIEWS = new Set(['live', 'clips', 'history', 'roughcut', 'snipcut',
 
 export default function App() {
   const [view, setView] = useState('studio')
-  const [studioSubView, setStudioSubView] = useState('calendar') // 'calendar' | 'board' | 'market_desk'
+  const [studioSubView, setStudioSubView] = useState('calendar') // 'calendar' | 'board' | 'market_desk' | 'ideas'
   const [openCardNonce, setOpenCardNonce] = useState(0)
   const [returnHomeNonce, setReturnHomeNonce] = useState(0)
   const [studioRefreshNonce, setStudioRefreshNonce] = useState(0)
@@ -64,7 +64,6 @@ export default function App() {
 
   // Native Finder drag-and-drop bridge events
   const [plannerCsvDrop, setPlannerCsvDrop] = useState(null)
-  const [plannerBriefDrop, setPlannerBriefDrop] = useState(null)
   const [producerDropEvt, setProducerDropEvt] = useState(null)
 
   // Legacy iframe bridge (for Live Show, Clips, History, Rough Cut, CFR Convert, Settings)
@@ -278,9 +277,7 @@ export default function App() {
 
           const docIt = items.find((it) => !it.is_dir && docExts.some((e) => it.path.toLowerCase().endsWith(e)))
           if (docIt) {
-            if (studioSubView === 'market_desk') {
-              setPlannerBriefDrop(`${docIt.path}::${Date.now()}`)
-            } else if (selectedProjectId) {
+            if (selectedProjectId && !['market_desk', 'ideas'].includes(studioSubView)) {
               setProducerDropEvt({ kind: 'doc', path: docIt.path, ts: Date.now() })
             } else {
               const d = await api('POST', '/api/producer/extract-doc', { path: docIt.path })
@@ -440,7 +437,6 @@ export default function App() {
               onProjectsChange={setProjects}
               externalDropEvent={producerDropEvt}
               externalCsvDrop={plannerCsvDrop}
-              externalBriefDrop={plannerBriefDrop}
             />
           )}
 
@@ -533,12 +529,6 @@ export default function App() {
         onNavigate={navigate}
         onOpenNewVideo={openNewVideo}
         onSelectProject={(pid) => jumpToProducer(pid)}
-        onGenerateBrief={async () => {
-          navigate('studio:market_desk')
-          const d = await api('POST', '/api/planner/brief/generate', {})
-          if (d.error) toast.error(d.error)
-          else toast.success("Scanning today's market news…")
-        }}
       />
 
       <Toasts theme={theme} view={view} />

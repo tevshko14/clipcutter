@@ -14,6 +14,7 @@ import {
   Library,
   MessageSquareText,
   Moon,
+  Lightbulb,
   Newspaper,
   Plus,
   Radio,
@@ -35,7 +36,6 @@ export function CommandPalette({
   onNavigate,
   onOpenNewVideo,
   onSelectProject,
-  onGenerateBrief,
 }) {
   useEffect(() => {
     const onKey = (e) => {
@@ -95,9 +95,6 @@ export function CommandPalette({
                 <CmdItem icon={Sparkles} onSelect={() => run(() => onOpenNewVideo('publish'))}>
                   Title, description and thumbnail only
                 </CmdItem>
-                <CmdItem icon={Calendar} onSelect={() => run(onGenerateBrief)}>
-                  Write today&apos;s market brief
-                </CmdItem>
               </Command.Group>
 
               {projects.length > 0 && (
@@ -115,6 +112,7 @@ export function CommandPalette({
                 <CmdItem icon={Calendar} onSelect={() => run(() => onNavigate('studio:calendar'))}>Calendar</CmdItem>
                 <CmdItem icon={Kanban} onSelect={() => run(() => onNavigate('studio:board'))}>Board</CmdItem>
                 <CmdItem icon={Newspaper} onSelect={() => run(() => onNavigate('studio:market_desk'))}>Market Desk</CmdItem>
+                <CmdItem icon={Lightbulb} onSelect={() => run(() => onNavigate('studio:ideas'))}>Ideas</CmdItem>
                 <CmdItem icon={Scissors} onSelect={() => run(() => onNavigate('roughcut'))}>Rough cuts</CmdItem>
                 <CmdItem icon={Layers} onSelect={() => run(() => onNavigate('motionstudio'))}>Graphics</CmdItem>
                 <CmdItem icon={Sparkles} onSelect={() => run(() => onNavigate('titlelab'))}>Title Lab</CmdItem>

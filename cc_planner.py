@@ -300,15 +300,26 @@ def refresh_analytics_csv(source_csv_path: str) -> Dict[str, Any]:
     src = Path(source_csv_path).expanduser().resolve()
     if not src.exists():
         raise FileNotFoundError(f"CSV not found: {source_csv_path}")
+    # Read it before it replaces anything: YouTube's own export has no Ticker or Type, and the app can't use it without them.
+    with open(src, newline="", encoding="utf-8-sig", errors="replace") as f:
+        rows = csv.DictReader(f)
+        missing = [c for c in ("Content", "Video title", "Ticker", "Type", "Video publish date", "Views") if c not in (rows.fieldnames or [])]
+        usable = not missing and any((r.get("Type") or "").strip() == "Video" and _parse_date(r.get("Video publish date")) for r in rows)
+    if missing:
+        raise ValueError(f"That file has no {' or '.join(missing)} column. Your numbers stay as they were.")
+    if not usable:
+        raise ValueError("That file has no videos in it. Your numbers stay as they were.")
     neon = prod.get_neon_dir()
     dest = neon / "Production" / "_Analytics" / "youtube_analytics_latest.csv"
     dest.parent.mkdir(parents=True, exist_ok=True)
     if src != dest:
+        if dest.exists():
+            shutil.copy2(dest, dest.with_name("youtube_analytics_previous.csv"))
         shutil.copy2(src, dest)
     analyzer = neon / "brand_engine" / "analyze_channel.py"
     if analyzer.exists():
         r = subprocess.run(
-            ["python3", str(analyzer), "--csv", str(dest)],
+            ["python3", str(analyzer), "--csv", str(dest), "--out", str(dest.with_name("Monthly_Scorecard_LATEST.md"))],
             capture_output=True,
             text=True,
             timeout=30,

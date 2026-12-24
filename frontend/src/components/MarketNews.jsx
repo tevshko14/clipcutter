@@ -1,9 +1,9 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react'
-import { Bookmark, CalendarPlus, Check, ChevronDown, ExternalLink, FileText, Loader2, RefreshCw, X } from 'lucide-react'
+import { Bookmark, CalendarPlus, Check, ChevronDown, ExternalLink, FileText, Loader2, Plus, RefreshCw, X } from 'lucide-react'
 import { toast } from 'sonner'
 import { api } from '@/lib/api'
 import { cn } from '@/lib/utils'
-import { agenda, arrange, clock, isoDay, lastTime, laterShow, pct, tickerCounts, watchRows } from '@/lib/marketNews'
+import { agenda, arrange, clock, isoDay, joinable, lastTime, laterShow, openVideos, pct, tickerCounts, watchRows } from '@/lib/marketNews'
 import { LivePanel, useLive } from '@/components/LiveBar'
 import { hms, markedAt } from '@/lib/liveShow'
 import { TickerBadge } from '@/components/ui/TickerBadge'
@@ -534,34 +534,110 @@ function Watchlist({ rows, since, from }) {
   )
 }
 
-function MakeVideo({ story, day, today, onClose, onMade }) {
+export function MakeVideo({ story, day, today, onClose, onMade }) {
   const [title, setTitle] = useState(story.headline)
   const [ticker, setTicker] = useState(story.tickers[0] || '')
   const [date, setDate] = useState(today)
   const [saving, setSaving] = useState(false)
+  const [stories, setStories] = useState([]) // the day's list, to add more stories from
+  const [videos, setVideos] = useState([]) // cards this can go into instead
+  const [where, setWhere] = useState('new')
+  const [into, setInto] = useState('')
+  const [also, setAlso] = useState([])
+  const [adding, setAdding] = useState(false)
+  const [query, setQuery] = useState('')
 
+  useEffect(() => {
+    let gone = false
+    api('GET', `/api/news?day=${day}`).then((d) => { if (!gone && d.stories) setStories(d.stories) })
+    api('GET', '/api/producer/projects').then((d) => { if (!gone && d.projects) setVideos(openVideos(d.projects)) })
+    return () => { gone = true }
+  }, [day])
+
+  const ready = where === 'new' ? title.trim() && date : into
   async function save() {
-    if (!title.trim() || !date || saving) return
+    if (!ready || saving) return
     setSaving(true)
-    const d = await api('POST', `/api/news/${day}/stories/${story.id}/card`, { title: title.trim(), ticker: ticker.trim(), target_date: date })
+    const d = await api('POST', `/api/news/${day}/stories/${story.id}/card`,
+      { also: also.map((s) => s.id), ...(where === 'new' ? { title: title.trim(), ticker: ticker.trim(), target_date: date } : { into }) })
     setSaving(false)
     if (d.error) { toast.error(d.error); return }
-    toast.success(`On your calendar for ${shortDay(date)}`)
+    toast.success(where === 'new' ? `On your calendar for ${shortDay(date)}` : `Added to ${d.project.title}`)
     onMade(d)
   }
+  function add(s) {
+    setAlso((a) => [...a, s])
+    setAdding(false)
+    setQuery('')
+  }
+  const found = joinable(stories, [story.id, ...also.map((s) => s.id)], query)
 
   return (
-    <Modal open onOpenChange={(o) => !o && onClose()} title="Make a video" description="The story, its numbers and its links go in the description." maxWidth="max-w-[520px]">
-      <form className="space-y-4" onSubmit={(e) => { e.preventDefault(); save() }}>
-        <div className="grid grid-cols-[1fr_96px] gap-3">
-          <label className="text-[13px] text-[var(--ink-secondary)]">Title
-            <Input value={title} onChange={(e) => setTitle(e.target.value)} autoFocus className="mt-1" />
-          </label>
-          <label className="text-[13px] text-[var(--ink-secondary)]">Ticker
-            <Input value={ticker} onChange={(e) => setTicker(e.target.value.toUpperCase())} maxLength={12} className="mt-1" />
-          </label>
+    <Modal open onOpenChange={(o) => !o && onClose()} title="Make a video" description="Each story, its numbers and its links go in the description." maxWidth="max-w-[560px]">
+      <form className="max-h-[74vh] space-y-4 overflow-y-auto px-0.5 pb-0.5" onSubmit={(e) => { e.preventDefault(); save() }}>
+        {videos.length > 0 && (
+          <SegmentedControl value={where} onChange={setWhere} options={[{ value: 'new', label: 'New video' }, { value: 'old', label: 'Add to a video you have' }]} />
+        )}
+        {where === 'old' && (
+          <>
+            <div className="flex items-center gap-2 text-[14px] text-[var(--ink)]">
+              {story.tickers[0] && <TickerBadge ticker={story.tickers[0]} />}<span className="min-w-0 truncate">{story.headline}</span>
+            </div>
+            <div role="radiogroup" aria-label="Your videos" className="max-h-[230px] divide-y divide-[var(--border)] overflow-y-auto rounded-[8px] border border-[var(--border)]">
+              {videos.map((v) => (
+                <button key={v.id} type="button" role="radio" aria-checked={into === v.id} onClick={() => setInto(v.id)}
+                  className={cn('flex w-full cursor-pointer items-center gap-2.5 px-3 py-2 text-left text-[13px]', into === v.id ? 'bg-[var(--surface-active)]' : 'hover:bg-[var(--surface-hover)]')}>
+                  <Check className={cn('h-3.5 w-3.5 shrink-0', into === v.id ? 'text-[var(--ok)]' : 'opacity-0')} />
+                  <TickerBadge ticker={v.ticker} />
+                  <span className="min-w-0 flex-1 truncate text-[var(--ink)]">{v.title}</span>
+                  <span className="shrink-0 text-[12px] text-[var(--ink-muted)]">{v.target_date ? shortDay(v.target_date.slice(0, 10)) : 'No day'}</span>
+                </button>
+              ))}
+            </div>
+          </>
+        )}
+        {where === 'new' && (
+          <div className="grid grid-cols-[1fr_96px] gap-3">
+            <label className="text-[13px] text-[var(--ink-secondary)]">Title
+              <Input value={title} onChange={(e) => setTitle(e.target.value)} autoFocus className="mt-1" />
+            </label>
+            <label className="text-[13px] text-[var(--ink-secondary)]">Ticker
+              <Input value={ticker} onChange={(e) => setTicker(e.target.value.toUpperCase())} maxLength={12} className="mt-1" />
+            </label>
+          </div>
+        )}
+
+        <div>
+          <p className="text-[13px] text-[var(--ink-secondary)]">Also in this video</p>
+          {also.map((s) => (
+            <div key={s.id} className="mt-1.5 flex items-center gap-2 rounded-[8px] border border-[var(--border)] px-2.5 py-1.5 text-[13px] text-[var(--ink)]">
+              {s.tickers[0] && <TickerBadge ticker={s.tickers[0]} />}
+              <span className="min-w-0 flex-1 truncate" title={s.headline}>{s.headline}</span>
+              <Button variant="ghost" size="icon-xs" aria-label={`Take out ${s.headline}`} onClick={() => setAlso((a) => a.filter((x) => x.id !== s.id))}><X className="h-3.5 w-3.5" /></Button>
+            </div>
+          ))}
+          {!adding && <Button size="sm" className="mt-1.5" onClick={() => setAdding(true)}><Plus className="h-3.5 w-3.5" />Add another story</Button>}
+          {adding && (
+            <div className="mt-1.5 rounded-[8px] border border-[var(--border)]">
+              <input value={query} onChange={(e) => setQuery(e.target.value)} autoFocus aria-label="Find a story" placeholder="Find a story by ticker or word"
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') { e.preventDefault(); if (query && found[0]) add(found[0]) }
+                  if (e.key === 'Escape') { e.stopPropagation(); setAdding(false); setQuery('') }
+                }}
+                className="w-full border-b border-[var(--border)] bg-transparent px-3 py-2 text-[13px] text-[var(--ink)] outline-none placeholder:text-[var(--ink-muted)]" />
+              <div className="max-h-[190px] overflow-y-auto py-1">
+                {found.map((s) => (
+                  <button key={s.id} type="button" onClick={() => add(s)} className="flex w-full cursor-pointer items-center gap-2 px-3 py-1.5 text-left text-[13px] text-[var(--ink)] hover:bg-[var(--surface-hover)]">
+                    {s.tickers[0] && <TickerBadge ticker={s.tickers[0]} />}<span className="min-w-0 truncate">{s.headline}</span>
+                  </button>
+                ))}
+                {found.length === 0 && <p className="px-3 py-2 text-[13px] text-[var(--ink-muted)]">No story with that on this day's list.</p>}
+              </div>
+            </div>
+          )}
         </div>
-        <fieldset>
+
+        {where === 'new' && <fieldset>
           <legend className="text-[13px] text-[var(--ink-secondary)]">Day</legend>
           <div className="mt-1.5 grid grid-cols-7 gap-1.5">
             {Array.from({ length: 7 }, (_, i) => isoDay(today, i)).map((d, i) => (
@@ -575,11 +651,11 @@ function MakeVideo({ story, day, today, onClose, onMade }) {
           <label className="mt-2 flex items-center gap-2 text-[13px] text-[var(--ink-secondary)]">Another day
             <Input type="date" min={today} value={date} onChange={(e) => setDate(e.target.value)} className="w-[150px]" />
           </label>
-        </fieldset>
+        </fieldset>}
         <div className="flex justify-end gap-2">
           <Button variant="ghost" size="sm" onClick={onClose}>Cancel</Button>
-          <Button variant="primary" size="sm" type="submit" disabled={saving || !title.trim() || !date}>
-            {saving ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <CalendarPlus className="h-3.5 w-3.5" />}Add to calendar
+          <Button variant="primary" size="sm" type="submit" disabled={saving || !ready}>
+            {saving ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <CalendarPlus className="h-3.5 w-3.5" />}{where === 'new' ? 'Add to calendar' : 'Add to this video'}
           </Button>
         </div>
       </form>

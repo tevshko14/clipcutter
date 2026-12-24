@@ -343,6 +343,46 @@ class RouteTests(Base):
         self.assertEqual(self.card(title="x")[0], 400)
         self.assertEqual(self.http.post(f"/api/news/{DAY}/stories/n_gone/card", json={"target_date": "2026-12-23"}).status_code, 404)
 
+    def two_more(self):
+        self.answers = {"fintech": {"stories": [raw("https://a.com/hood", "Robinhood pays its CEO in stock", tickers=["HOOD"], what="A big award."),
+                                                raw("https://a.com/gold", "Gold jumps again as the dollar slips", tickers=[], what="Up 2%.")]}}
+        found = {s["headline"][:4]: s["id"] for s in self.run_now("afternoon")["stories"]}
+        return found["Robi"], found["Gold"]
+
+    def test_one_video_can_cover_several_stories(self):
+        hood, gold = self.two_more()
+        code, d = self.card(title="Two stories", ticker="MU", target_date="2026-12-23", also=[hood, gold, hood, self.sid])
+        p = d["project"]
+        self.assertEqual((code, p["ticker"], p["tags"]), (200, "MU", ["HOOD"]))
+        text = p["pitch_text"]
+        self.assertTrue(text.startswith("Micron will spend more."))
+        self.assertLess(text.index("ALSO IN THIS VIDEO: Robinhood pays its CEO in stock"), text.index("ALSO IN THIS VIDEO: Gold jumps"))
+        self.assertEqual((text.count("ALSO IN THIS VIDEO"), text.count("https://a.com/hood"), text.count("Micron will spend more.")), (2, 1, 1))
+        self.assertEqual({s["project_id"] for s in d["stories"]}, {p["id"]})
+
+    def test_a_story_can_go_into_a_video_that_is_already_there(self):
+        hood, gold = self.two_more()
+        mine = self.card(title="My Micron video", ticker="MU", target_date="2026-12-23")[1]["project"]
+        self.http.put(f"/api/pipeline/projects/{mine['id']}", json={"pitch_text": "My own notes", "tags": ["Urgent"]})
+        r = self.http.post(f"/api/news/{DAY}/stories/{hood}/card", json={"into": mine["id"], "also": [gold]})
+        p = r.get_json()["project"]
+        self.assertEqual((r.status_code, p["id"], p["title"], p["ticker"], p["target_date"], p["tags"]), (200, mine["id"], "My Micron video", "MU", "2026-12-23", ["Urgent", "HOOD"]))
+        self.assertTrue(p["pitch_text"].startswith("My own notes\n\nALSO IN THIS VIDEO: Robinhood pays"))
+        self.assertIn("ALSO IN THIS VIDEO: Gold jumps", p["pitch_text"])
+        self.assertEqual(self.http.post(f"/api/news/{DAY}/stories/{hood}/card", json={"into": mine["id"]}).status_code, 409)
+
+    def test_a_story_with_its_own_card_can_be_mentioned_in_another(self):
+        hood, gold = self.two_more()
+        own = self.http.post(f"/api/news/{DAY}/stories/{hood}/card", json={"target_date": "2026-12-23"}).get_json()["project"]
+        d = self.card(title="Both", ticker="MU", target_date="2026-12-24", also=[hood])[1]
+        self.assertIn("Robinhood pays", d["project"]["pitch_text"])
+        self.assertEqual(next(s for s in d["stories"] if s["id"] == hood)["project_id"], own["id"])
+
+    def test_nothing_is_saved_when_a_story_or_video_is_gone(self):
+        self.assertEqual(self.card(title="x", target_date="2026-12-23", also=["n_gone"])[0], 404)
+        self.assertEqual(self.card(into="gone")[0], 404)
+        self.assertEqual(self.http.get("/api/news").get_json()["stories"][0]["project_id"], "")
+
     def test_the_pdf_page_is_safe_to_print(self):
         data = news.load(DAY)
         data["stories"][0]["headline"] = "<script>x</script>"

@@ -128,3 +128,18 @@ export function isoDay(from, ahead) {
   const t = new Date(y, m - 1, d + ahead)
   return `${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, '0')}-${String(t.getDate()).padStart(2, '0')}`
 }
+
+/** Stories that can join a video: the biggest first, by ticker or words, without the ones already in it. */
+export function joinable(stories, taken, query = '') {
+  const words = query.toLowerCase().split(/\s+/).filter(Boolean)
+  return stories
+    .filter((s) => !taken.includes(s.id) && words.every((w) => `${s.tickers.join(' ')} ${s.headline}`.toLowerCase().includes(w)))
+    .sort(byRank)
+}
+
+/** Videos a story can still go into: not published yet, the next one up first, those without a day last. */
+export function openVideos(projects) {
+  return projects
+    .filter((p) => !['published', 'archived'].includes(p.stage))
+    .sort((a, b) => (a.target_date || '9999').localeCompare(b.target_date || '9999'))
+}

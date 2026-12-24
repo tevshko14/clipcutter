@@ -186,6 +186,7 @@ import cc_short_video as short_video
 import cc_shorts as shorts_eng
 import cc_live_shorts as live_shorts
 import cc_short_post as short_post
+import cc_channel as channel
 import cc_news as news
 import cc_show_shorts as show_shorts
 import cc_receipts as receipts
@@ -8084,23 +8085,42 @@ def api_news_prices():
 
 @app.route("/api/news/<day>/stories/<story_id>/card", methods=["POST"])
 def api_news_card(day, story_id):
-    """Turn a story into a video card on the day he picked."""
+    """Turn one or more stories into a video card on the picked day, or put them into a card that is already there (`into`)."""
     data = request.json or {}
-    target = str(data.get("target_date") or "")
-    if not re.fullmatch(r"\d{4}-\d\d-\d\d", target):
+    target, into = str(data.get("target_date") or ""), str(data.get("into") or "")
+    if not into and not re.fullmatch(r"\d{4}-\d\d-\d\d", target):
         return jsonify({"error": "Pick a day first."}), 400
+    also = data.get("also") if isinstance(data.get("also"), list) else []
     try:
-        story = news.find(news.load(day), story_id)
+        found = news.load(day)
+        stories = [news.find(found, i) for i in dict.fromkeys([story_id, *map(str, also)])]
     except ValueError as e:
         return jsonify({"error": str(e)}), 404
-    if story["project_id"] and prod.get_project(story["project_id"]):
+    story = stories[0]
+    free = [s["id"] for s in stories if not (s["project_id"] and prod.get_project(s["project_id"]))]
+    if story_id not in free:
         return jsonify({"error": "This story already has a card on your calendar."}), 409
-    card = _create_card({
-        "title": (data.get("title") or "").strip() or story["headline"],
-        "ticker": (data["ticker"] if "ticker" in data else (story["tickers"] or [""])[0]) or "VIDEO",
-        "target_date": target, "pitch_text": news.card_text(story, day), "stage": "idea",
-    })
-    news.change(day, lambda d: news.find(d, story_id).update(project_id=card["id"]))
+    tickers = [s["tickers"][0] for s in stories if s["tickers"]]
+    if into:
+        card = prod.get_project(into)
+        if not card:
+            return jsonify({"error": "That video isn't there any more."}), 404
+        tags = list(dict.fromkeys([*(card.get("tags") or []), *(t for t in tickers if t != card["ticker"])]))
+        with with_db() as conn:  # added in the database itself, so notes typed a moment ago stay
+            conn.execute("UPDATE producer_projects SET pitch_text = TRIM(COALESCE(pitch_text, '') || ?, char(10)), tags_json = ? WHERE id = ?",
+                         ("\n\n" + news.cards_text(stories, day, joining=True), json.dumps(tags), into))
+            conn.execute("UPDATE planner_slots SET notes = (SELECT pitch_text FROM producer_projects WHERE id = ?) WHERE producer_project_id = ?", (into, into))
+            conn.commit()
+        card = prod.get_project(into)
+    else:
+        ticker = ((data["ticker"] if "ticker" in data else (story["tickers"] or [""])[0]) or "VIDEO").strip().upper()
+        others = [s["tickers"][0] for s in stories[1:] if s["tickers"]]
+        card = _create_card({
+            "title": (data.get("title") or "").strip() or story["headline"], "ticker": ticker,
+            "target_date": target, "pitch_text": news.cards_text(stories, day), "stage": "idea",
+            "tags": [t for t in dict.fromkeys(others) if t != ticker],
+        })
+    news.change(day, lambda d: [news.find(d, i).update(project_id=card["id"]) for i in free])
     return jsonify({"ok": True, "project": card, **news.state(day)})
 
 
@@ -8131,6 +8151,26 @@ def api_news_pdf(day):
         return jsonify({"error": "The PDF couldn't be made."}), 500
     prod.open_file_macos(str(pdf))
     return jsonify({"ok": True, "path": str(pdf)})
+
+
+@app.route("/api/ideas", methods=["GET"])
+def api_ideas():
+    """Today's news against how each stock has done on the channel. Nothing is looked up or written here."""
+    today = news.now_et().date()
+    day = today.isoformat()
+    data = news.state(day)
+    if not data["stories"] and news.days(1):  # before the first check of the day, the last list is what there is
+        day = news.days(1)[0]
+        data = news.state(day)
+    videos = [{**v, "date": v["date"].date()} for v in plan._load_analytics_videos()]
+    cards = []
+    for p in prod.list_projects():
+        when = plan._parse_date(p.get("published_at") or "")
+        if when and (p.get("stage") == "published" or p.get("status") == "published"):
+            cards.append({"ticker": p.get("ticker") or "", "also": p.get("tags") or [], "title": p.get("title") or "", "published": when.date()})
+    out = channel.overview(videos, cards, data, today)
+    wanted = {i["story"] for i in out["picks"] + out["quiet"]}
+    return jsonify({"ok": True, **out, "day": day, "today": today.isoformat(), "stories": {s["id"]: s for s in data["stories"] if s["id"] in wanted}})
 
 
 # ---------- Planner Studio API (Weekly Quota Calendar, Daily Market Brief & Analytics-Scored Ideas) ----------

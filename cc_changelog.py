@@ -10,6 +10,14 @@ Write each line for Tevis: what he will notice, in plain words, no file or code 
 KINDS = ("new", "better", "fixed")
 
 RELEASES = [
+    {"version": "6.23.0", "date": "2026-12-24", "title": "Ideas from the news and your own numbers", "changes": [
+        ("new", "Ideas is a new tab next to Market Desk. It takes the day's news and puts up to five stories on top: big news, on stocks that do well on your channel, that you haven't just covered. Open one for the story, an angle to start from, and your best and latest videos on that stock."),
+        ("new", "One video can cover several stories. In Make a video, click Add another story and pick from the day's news. Every story, its numbers and its links go in the description, and the other tickers go on the card."),
+        ("new", "A story can also go into a video you already have. In Make a video, choose Add to a video you have. Your notes on that card stay, and the story goes below them."),
+        ("new", "Ideas also shows stocks that do well for you but haven't had a video in a week or more, the typical views for each stock next to your usual video, and your latest videos."),
+        ("better", "This replaces the old video ideas and channel stats below the news. The targets are still on your calendar."),
+        ("fixed", "Updating your channel numbers with a file ClipCutter can't use no longer replaces the good one. The file before is always kept next to the new one."),
+    ]},
     {"version": "6.22.0", "date": "2026-12-24", "title": "Your live show next to the news", "changes": [
         ("new", "While you're live, the side bar in Market Desk starts with your show: a big timer, the stream's name, buttons for a timestamp and a clip, and your marks with their notes, newest on top. It stays in place while you scroll the news. Coming up today and the watchlist sit below it. Your other screens keep the bar at the bottom."),
         ("new", "Click a mark in that list to change its note. The X removes it."),

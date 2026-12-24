@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { agenda, arrange, clock, isoDay, lastTime, laterShow, matches, pct, tickerCounts, watchRows } from '../src/lib/marketNews.js'
+import { agenda, arrange, clock, isoDay, joinable, lastTime, laterShow, matches, openVideos, pct, tickerCounts, watchRows } from '../src/lib/marketNews.js'
 
 const story = (id, batch, rank, more = {}) => ({ id, batch, rank, sector: 'chips', tickers: [], time: '', updates: [], ...more })
 const data = {
@@ -102,4 +102,16 @@ test('the calendar for the day goes by the clock, with results, and nothing twic
   ])
   assert.deepEqual(v.later.map((x) => [x.date, x.time, x.what]), [['2027-01-08', '08:30', 'December jobs report']])
   assert.deepEqual(agenda({ day: 'x' }), { today: [], later: [] })
+})
+
+test('stories that can join a video: biggest first, found by ticker or word, never one twice', () => {
+  const s = [story('mu', 'm', 4, { tickers: ['MU'], headline: 'Micron builds' }), story('hood', 'm', 8, { tickers: ['HOOD'], headline: 'Robinhood pays its CEO' }), story('bmnr', 'm', 9, { tickers: ['BMNR'], headline: 'Tom Lee on pay' })]
+  assert.deepEqual(joinable(s, ['bmnr']).map((x) => x.id), ['hood', 'mu'])
+  assert.deepEqual(joinable(s, [], 'hood ceo').map((x) => x.id), ['hood'])
+  assert.deepEqual(joinable(s, [], 'zzz'), [])
+})
+
+test('only videos that are not out yet can take a story, the next one up first', () => {
+  const v = [{ id: 'later', stage: 'idea', target_date: '2026-12-30' }, { id: 'out', stage: 'published', target_date: '2026-12-20' }, { id: 'open', stage: 'scripting', target_date: '' }, { id: 'next', stage: 'editing', target_date: '2026-12-25' }]
+  assert.deepEqual(openVideos(v).map((x) => x.id), ['next', 'later', 'open'])
 })
