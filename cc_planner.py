@@ -764,6 +764,11 @@ def render_brief_pdf(brief_data: Dict[str, Any], brief_date: str) -> Path:
 </body>
 </html>"""
 
+    return html_to_pdf(doc_html, pdf_path) or Path("")
+
+
+def html_to_pdf(doc_html: str, pdf_path: Path) -> Optional[Path]:
+    """Print a page to a letter-size PDF. None when the printing failed."""
     py = prod.find_brand_engine_python()
     html_fd, html_path = tempfile.mkstemp(prefix="cc_brief_", suffix=".html")
     try:
@@ -780,7 +785,7 @@ def render_brief_pdf(brief_data: Dict[str, Any], brief_date: str) -> Path:
         r = subprocess.run([py, "-c", script, html_path, str(pdf_path)], capture_output=True, text=True, timeout=45)
         if r.returncode != 0:
             log.warning("Brief PDF render warning: %s", r.stderr)
-            return Path("")
+            return None
         return pdf_path
     finally:
         try:

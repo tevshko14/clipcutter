@@ -10,6 +10,15 @@ Write each line for Tevis: what he will notice, in plain words, no file or code 
 KINDS = ("new", "better", "fixed")
 
 RELEASES = [
+    {"version": "6.20.0", "date": "2026-12-24", "title": "Market Desk is your news list", "changes": [
+        ("new", "Market Desk now has the day's market news: the top stories for your show, then everything else in one line each, grouped by sector. Open a story for what happened, the numbers, why it matters, what isn't settled, a question to ask on air, and links to the articles."),
+        ("new", "It checks by itself on market days at 6:40 AM and 1:40 PM Eastern, before both shows. If your Mac was asleep, it starts as soon as ClipCutter is awake. The first stories show up in about two minutes, the whole list in about four. Check now looks any time. It uses only your Claude plan, at no extra cost."),
+        ("new", "Later checks only add. New stories are marked New. When something changes in a story you already have, the news goes on top with its time and link, and what you read before stays. For the afternoon show you see only what's new or changed; Whole day shows everything."),
+        ("new", "Make a video turns a story into a card. Change the title if you like, pick the day, and the ticker, story, numbers and links are filled in."),
+        ("new", "Next to the news: your watchlist with live prices, also before the market opens, what's coming up, and expected and actual numbers for economic reports. The PDF button makes a page to print."),
+        ("better", "The video ideas, imported briefs and channel stats are still there, below the news."),
+        ("better", "The notes on a video card open tall enough to read."),
+    ]},
     {"version": "6.19.0", "date": "2026-12-23", "title": "Approve, and it's ready to post", "changes": [
         ("new", "When you approve a Short, the video is saved to your Downloads, the Short stays on screen under Approved, and its titles, descriptions and captions start writing by themselves. That uses only your Claude plan, at no extra cost. Approving on a livestream's page takes you to the same place."),
         ("new", "Every approved Short also gets a post for X, written as something worth reading without the video. There are two to pick from: Your take, and an Open question to get people talking. Type in it, or say what should change and have it written again. If it has a number you don't say in the video, it points that out."),

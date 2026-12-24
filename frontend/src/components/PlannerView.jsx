@@ -373,7 +373,7 @@ export function PlannerView({
 
   if (loading || !dash) {
     return (
-      <div className="flex h-full items-center justify-center text-[13px] text-[var(--ink-muted)] gap-2">
+      <div className={cn('flex items-center justify-center text-[13px] text-[var(--ink-muted)] gap-2', marketDeskOnly ? 'py-10' : 'h-full')}>
         <Loader2 className="h-4 w-4 animate-spin" />
         Loading…
       </div>
@@ -392,14 +392,14 @@ export function PlannerView({
       : 0
 
   return (
-    <div className="flex h-full flex-col overflow-hidden bg-[var(--bg)]">
+    <div className={cn('flex flex-col bg-[var(--bg)]', !marketDeskOnly && 'h-full overflow-hidden')}>
       {/* Top Bar (Full header in standalone mode, compact Market Desk bar when embedded in Studio) */}
       {marketDeskOnly ? (
         <div className="flex shrink-0 items-center justify-between gap-3 border-b border-[var(--border)] px-5 py-2.5 bg-[var(--surface)]/80 flex-wrap">
           <div className="flex items-center gap-2 min-w-0">
-            <span className="text-[13px] font-semibold text-[var(--ink)]">Market Desk</span>
+            <span className="text-[13px] font-semibold text-[var(--ink)]">Video ideas and channel stats</span>
             <span className="text-[13px] text-[var(--ink-muted)] hidden sm:inline">
-              Video ideas from the day&apos;s market news
+              Scored against your upload plan
             </span>
           </div>
           <div className="flex items-center gap-2 shrink-0">
@@ -413,7 +413,7 @@ export function PlannerView({
             </Button>
             <Button variant="primary" size="xs" onClick={handleGenerateBrief} disabled={isGen}>
               {isGen ? <Loader2 className="h-3 w-3 animate-spin" /> : <Sparkles className="h-3 w-3" />}
-              {isGen ? 'Scanning…' : "Today's Brief"}
+              {isGen ? 'Scanning…' : 'New ideas'}
             </Button>
           </div>
         </div>
@@ -476,7 +476,7 @@ export function PlannerView({
       )}
 
       {/* Scrollable Body */}
-      <div className="flex-1 overflow-y-auto">
+      <div className={cn(!marketDeskOnly && 'flex-1 overflow-y-auto')}>
         {/* 4-Column Full-Bleed Hairline KPI Strip */}
         <section className="grid grid-cols-2 lg:grid-cols-4 border-b border-[var(--border)] bg-[var(--surface)]">
           <MetricCell
@@ -661,7 +661,7 @@ export function PlannerView({
             <div className="flex items-center gap-6" role="tablist">
               {[
                 ['ideas', `Ideas (${ideas.length})`],
-                ['brief', 'News'],
+                ['brief', 'Brief'],
                 ['scorecard', 'Scorecard'],
               ].map(([id, lbl]) => {
                 const active = subTab === id

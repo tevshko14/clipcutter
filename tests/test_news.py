@@ -1,0 +1,287 @@
+"""Market Desk's news list: it only grows, keeps no made-up links, and is ready before the shows."""
+
+import datetime as dt
+import json
+import threading
+import time
+import unittest
+from unittest import mock
+
+import cc_news as news
+import clipcutter as cc
+
+DAY = "2026-12-22"
+NOW = dt.datetime(2026, 12, 22, 7, 0, tzinfo=news.ET)
+SINCE = dt.datetime(2026, 12, 21, 16, 0, tzinfo=news.ET)
+
+
+def raw(url="https://a.com/one", headline="Micron doubles its Idaho plant budget", **more):
+    return {"tickers": ["MU"], "sector": "chips", "headline": headline, "tone": "good", "status": "confirmed", "time": "2026-12-22 06:10", "source": "Reuters",
+            "url": url, "what": "Micron will spend more.", "numbers": [{"label": "Budget", "value": "$50B"}], "why": "More supply.", "unknown": "", "ask": "Is it enough?", "rank": 7, **more}
+
+
+def keys(*urls):
+    return {news.link_key(u) for u in urls}
+
+
+class Base(unittest.TestCase):
+    def setUp(self):
+        cc.init_db()
+        news._table()
+        self.clean()
+        self.addCleanup(self.clean)
+        self.now = NOW
+        for name, fn in (("now_et", lambda: self.now), ("prices", mock.Mock(return_value={"at": 1.0, "market": [], "stocks": [{"symbol": "NVDA", "price": 100, "pct": 1}]})),
+                         ("_claude", lambda: "claude"), ("search", self.search), ("tidy", lambda *a: None)):
+            p = mock.patch.object(news, name, fn)
+            p.start()
+            self.addCleanup(p.stop)
+        self.asked = []
+        self.answers = {}
+
+    def clean(self):
+        with cc.with_db() as conn:
+            conn.execute("DELETE FROM news_desk")
+            conn.commit()
+
+    def search(self, prompt, claude):
+        topic = next(k for k, _, t in news.TOPICS if t in prompt)
+        self.asked.append((topic, prompt))
+        answer = self.answers.get(topic, {"stories": []})
+        if isinstance(answer, Exception):
+            raise answer
+        return answer, keys(*(x["url"] for k in ("stories", "updates") for x in answer.get(k, [])))
+
+    def run_now(self, batch="", topics=None):
+        news.start(batch, topics)
+        for _ in range(400):
+            if not news.RUN:
+                return news.load(DAY)
+            time.sleep(0.01)
+        self.fail("the run never ended")
+
+
+class ListTests(Base):
+    def test_a_second_run_only_adds(self):
+        self.answers = {"chips": {"stories": [raw()]}}
+        first = self.run_now("morning")
+        story = first["stories"][0]
+        self.now = NOW.replace(hour=14)
+        self.answers = {"chips": {"stories": [raw(headline="Micron budget rewritten by a later search")],
+                                  "updates": [{"id": story["id"], "text": "Shares rose 4%.", "time": "2026-12-22 13:05", "source": "CNBC", "url": "https://b.com/two", "status": "reported", "rank": 9}]},
+                        "space": {"stories": [raw("https://c.com/three", "Rocket Lab wins a launch deal", tickers=["RKLB"], sector="space")]}}
+        second = self.run_now("afternoon")
+        self.assertEqual([s["headline"] for s in second["stories"]], [story["headline"], "Rocket Lab wins a launch deal"])
+        kept = second["stories"][0]
+        self.assertEqual({k: kept[k] for k in ("what", "why", "headline", "time", "links", "batch")}, {k: story[k] for k in ("what", "why", "headline", "time", "links", "batch")})
+        self.assertEqual([u["text"] for u in kept["updates"]], ["Shares rose 4%."])
+        self.assertEqual(second["batches"][1]["new"], 2)
+
+    def test_the_second_search_knows_the_list_and_looks_back_only_to_the_last_one(self):
+        self.answers = {"chips": {"stories": [raw()]}}
+        sid = self.run_now("morning")["stories"][0]["id"]
+        self.assertIn("December 21, 2026, 4:00 PM", self.asked[0][1])
+        self.asked.clear()
+        self.now = NOW.replace(hour=14)
+        self.run_now("afternoon")
+        for _, prompt in self.asked:
+            self.assertIn(f"[{sid}] MU: Micron doubles", prompt)
+            self.assertIn("December 22, 2026, 6:15 AM", prompt)
+
+    def test_the_same_update_isnt_added_twice(self):
+        self.answers = {"chips": {"stories": [raw()]}}
+        sid = self.run_now("morning")["stories"][0]["id"]
+        up = {"id": sid, "text": "Shares rose.", "time": "", "source": "CNBC", "url": "https://b.com/two?utm_source=x"}
+        self.now = NOW.replace(hour=14)
+        self.answers = {"chips": {"stories": [], "updates": [up]}, "core": {"stories": [], "updates": [{**up, "url": "https://b.com/two"}]}}
+        self.assertEqual(len(self.run_now("afternoon")["stories"][0]["updates"]), 1)
+
+    def test_a_link_the_search_never_saw_is_dropped(self):
+        data = news.load(DAY)
+        added = news.add_answer(data, {"stories": [raw("https://made.up/story"), raw("https://a.com/"), raw("javascript:alert(1)"), raw("https://a.com/real")]},
+                                "chips", "b", SINCE, NOW, keys("https://a.com/", "https://a.com/real"))
+        self.assertEqual((added, data["stories"][0]["links"][0]["url"]), (1, "https://a.com/real"))
+
+    def test_a_wrong_x_link_is_dropped_and_the_story_stays(self):
+        seen = keys("https://a.com/one", "https://x.com/someone/status/12", "https://x.com/someone")
+        got = [news.clean_story(raw(x_url=u), "chips", "b", SINCE, NOW, seen)["links"][1:] for u in ("https://x.com/someone/status/12", "https://x.com/someone", "https://x.com/a/status/9")]
+        self.assertEqual([len(x) for x in got], [1, 0, 0])
+
+    def test_old_news_and_times_in_the_future(self):
+        seen = keys("https://a.com/one")
+        self.assertIsNone(news.clean_story(raw(time="2026-12-19 09:00"), "chips", "b", SINCE, NOW, seen))
+        self.assertEqual(news.clean_story(raw(time="2026-12-22 23:00"), "chips", "b", SINCE, NOW, seen)["time"], "")
+        self.assertEqual(news.clean_story(raw(time="about noon"), "chips", "b", SINCE, NOW, seen)["time"], "")
+
+    def test_padding_is_left_out(self):
+        self.assertIsNone(news.clean_story(raw(rank=2), "chips", "b", SINCE, NOW, keys("https://a.com/one")))
+
+    def test_nonsense_answers_dont_break_the_list(self):
+        data = news.load(DAY)
+        bad = {"stories": [None, "x", {"url": 5}, raw(numbers="x", rank="high", tickers="MU", table={"columns": ["a"]}, tone="great", status=3, sector="?")],
+               "updates": [None, {"id": "n_none"}], "releases": [3, {"name": "x"}], "coming": ["x", {"date": "soon", "what": "x"}]}
+        for topic in ("markets", "chips"):
+            news.add_answer(data, bad, topic, "b", SINCE, NOW, keys("https://a.com/one"))
+        self.assertEqual([(s["rank"], s["tone"], s["status"], s["tickers"], s["numbers"], s["table"]) for s in data["stories"]], [(5, "mixed", "reported", [], [], None)])
+
+    def test_the_same_story_from_two_searches_is_one(self):
+        self.answers = {"chips": {"stories": [raw()]}, "core": {"stories": [raw("https://b.com/x", "Micron doubles Idaho plant budget to $50B")]}}
+        got = self.run_now("morning")["stories"]
+        self.assertEqual((len(got), len(got[0]["links"])), (1, 2))
+        a = news.clean_story(raw(headline="Nvidia raises buyback by $50B", tickers=["NVDA"]), "chips", "b", SINCE, NOW, keys("https://a.com/one"))
+        b = news.clean_story(raw("https://b.com/x", "Nvidia faces new export probe", tickers=["NVDA"]), "chips", "b", SINCE, NOW, keys("https://b.com/x"))
+        self.assertFalse(news.same_story(a, b))
+
+    def test_joining_repeats_never_removes_what_was_there_before(self):
+        data = {"stories": [dict(news.clean_story(raw(f"https://a.com/{i}", f"Story number {i} here"), "chips", b, SINCE, NOW, keys(f"https://a.com/{i}")), id=f"n_{i}", time=t)
+                            for i, b, t in ((1, "morning", "2026-12-22T06:00"), (2, "morning", "2026-12-22T06:00"), (3, "afternoon", "2026-12-22T13:00"), (4, "afternoon", "2026-12-22T05:00"))]}
+        news.join_same(data, [["n_1", "n_2", "n_3"], ["n_2", "n_4"], "x", ["n_9"]], "afternoon")
+        self.assertEqual([s["id"] for s in data["stories"]], ["n_1", "n_2"])
+        self.assertEqual([len(s["updates"]) for s in data["stories"]], [1, 0])
+        self.assertEqual(len(data["stories"][1]["links"]), 2)
+
+    def test_releases_fill_in_and_never_early(self):
+        data = news.load(DAY)
+        rel = lambda actual, at="2026-12-22 08:30": {"stories": [], "releases": [{"name": "November PCE inflation", "time": at, "rows": [{"label": "Core PCE, yearly", "expected": "3.4%", "actual": actual}]}]}
+        news.add_answer(data, rel("3.5%"), "markets", "a", SINCE, NOW, set())
+        self.assertEqual(data["releases"][0]["rows"][0], {"label": "Core PCE, yearly", "expected": "3.4%", "actual": ""})
+        news.add_answer(data, rel("3.4%"), "markets", "b", SINCE, NOW.replace(hour=9), set())
+        self.assertEqual((len(data["releases"]), data["releases"][0]["rows"][0]["actual"]), (1, "3.4%"))
+
+
+class RunTests(Base):
+    def test_one_failed_topic_keeps_the_rest(self):
+        self.answers = {"chips": {"stories": [raw()]}, "ai": news.Away("limit")}
+        got = self.run_now("morning")
+        self.assertEqual((len(got["stories"]), got["batches"][0]["failed"], got["batches"][0]["problem"]), (1, ["ai"], ""))
+        self.assertNotIn("ai", got["checked"])
+
+    def test_when_the_plan_is_away_it_says_so_and_changes_nothing(self):
+        self.answers = {"chips": {"stories": [raw()]}}
+        before = self.run_now("morning")["stories"]
+        self.answers = {k: news.Away("limit") for k, _, _ in news.TOPICS}
+        got = self.run_now("afternoon")
+        self.assertEqual(got["stories"], before)
+        self.assertEqual(got["batches"][1]["problem"], news.PLAN_AWAY)
+
+    def test_a_second_click_joins_the_run(self):
+        gate = threading.Event()
+        with mock.patch.object(news, "search", lambda p, c: (gate.wait(5), ({"stories": []}, set()))[1]):
+            a, b = news.start("morning"), news.start()
+            gate.set()
+            for _ in range(400):
+                if not news.RUN:
+                    break
+                time.sleep(0.01)
+        self.assertEqual(a["batch"], b["batch"])
+        self.assertEqual(len(news.load(DAY)["batches"]), 1)
+
+    def test_never_a_paid_key(self):
+        done = mock.Mock(stdout=json.dumps({"type": "result", "result": '{"stories":[]}'}), stderr="")
+        with mock.patch.dict("os.environ", {"ANTHROPIC_API_KEY": "k", "ANTHROPIC_AUTH_TOKEN": "t"}), mock.patch.object(news.subprocess, "run", return_value=done) as ran:
+            self.real_search("p", "/bin/claude")
+        self.assertFalse({"ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"} & set(ran.call_args.kwargs["env"]))
+
+    real_search = staticmethod(news.search)
+
+    def test_reading_the_answer(self):
+        out = "\n".join(map(json.dumps, [
+            {"type": "assistant", "message": {"content": [{"type": "tool_use", "id": "t1", "name": "WebFetch", "input": {"url": "https://a.com/fetched"}}, {"type": "tool_use", "id": "t2", "name": "WebFetch", "input": {"url": "https://a.com/broken"}}]}},
+            {"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "t1", "content": "fine"}, {"type": "tool_result", "tool_use_id": "t2", "is_error": True, "content": "no"},
+                                                     {"type": "tool_result", "tool_use_id": "t3", "content": 'Links: [{"title":"x","url":"https://b.com/found?a=1"}]'}]}},
+            {"type": "result", "result": 'Here: {"stories": []}'}]))
+        answer, seen = news.read_stream("noise\n" + out)
+        self.assertEqual((answer, seen), ({"stories": []}, {"a.com/fetched", "b.com/found?a=1"}))
+        for bad in ("", json.dumps({"type": "result", "is_error": True, "result": "limit"}), json.dumps({"type": "result", "result": "sorry"})):
+            self.assertRaises(news.Away, news.read_stream, bad)
+
+
+class ScheduleTests(Base):
+    def at(self, h, m=0, day=22):
+        return dt.datetime(2026, 12, day, h, m, tzinfo=news.ET)
+
+    def test_when_it_runs(self):
+        self.assertIsNone(news.due(self.at(6, 30)))
+        self.assertEqual(news.due(self.at(6, 40)), ("morning", None))
+        self.assertEqual(news.due(self.at(7, 18)), ("morning", None))  # the Mac was asleep
+        self.assertIsNone(news.due(self.at(12, 30)))
+        self.assertEqual(news.due(self.at(13, 45)), ("afternoon", None))
+        self.assertIsNone(news.due(self.at(17, 30)))
+        self.assertIsNone(news.due(self.at(7, 0, 26)))  # Saturday
+        self.assertIsNone(news.due(self.at(7, 0, 25)))  # Christmas
+
+    def test_it_runs_once_and_retries_only_what_failed(self):
+        self.answers = {"ai": news.Away("limit")}
+        self.run_now("morning")
+        self.assertIsNone(news.due(news.now_et() + dt.timedelta(minutes=2)))
+        self.assertEqual(news.due(news.now_et() + dt.timedelta(minutes=6)), ("morning", ["ai"]))
+        self.now = NOW + dt.timedelta(minutes=6)
+        self.answers = {}
+        self.run_now("morning", ["ai"])
+        self.assertIsNone(news.due(self.at(8)))
+
+    def test_off_means_off(self):
+        self.addCleanup(news.set_auto, True)
+        news.set_auto(False)
+        self.assertIsNone(news.due(self.at(7)))
+        self.assertEqual(news.next_run(self.at(7)), "")
+
+    def test_market_days(self):
+        closed = [(2026, 1, 1), (2026, 1, 19), (2026, 2, 16), (2026, 4, 3), (2026, 5, 25), (2026, 6, 19), (2026, 7, 3), (2026, 9, 7), (2026, 11, 26), (2026, 12, 25), (2027, 1, 1), (2027, 3, 26), (2027, 6, 18), (2027, 7, 5), (2027, 12, 24)]
+        self.assertEqual([d for d in closed if news.market_day(dt.date(*d))], [])
+        self.assertTrue(all(news.market_day(dt.date(*d)) for d in ((2026, 12, 24), (2026, 11, 27), (2027, 12, 31), (2026, 12, 28))))
+        self.assertEqual(news.note_for(dt.date(2026, 12, 24)), "Stocks close early today, at 1 PM. Closed tomorrow.")
+        self.assertEqual(news.last_close(dt.datetime(2026, 12, 28, 7, tzinfo=news.ET)).date(), dt.date(2026, 12, 24))
+
+
+class RouteTests(Base):
+    def setUp(self):
+        super().setUp()
+        cc.app.config["TESTING"] = True
+        self.http = cc.app.test_client()
+        self.answers = {"chips": {"stories": [raw()]}}
+        self.sid = self.run_now("morning")["stories"][0]["id"]
+
+    def card(self, **body):
+        r = self.http.post(f"/api/news/{DAY}/stories/{self.sid}/card", json=body)
+        return r.status_code, r.get_json()
+
+    def test_a_story_becomes_a_card_once(self):
+        code, d = self.card(title="Micron's Big Bet", ticker="MU", target_date="2026-12-23")
+        p = d["project"]
+        self.assertEqual((code, p["title"], p["ticker"], p["target_date"], p["stage"], p["busy"]), (200, "Micron's Big Bet", "MU", "2026-12-23", "idea", 0))
+        for part in ("Micron will spend more.", "- Budget: $50B", "Why it matters: More supply.", "Question: Is it enough?", "Reuters: https://a.com/one"):
+            self.assertIn(part, p["pitch_text"])
+        self.assertEqual(d["stories"][0]["project_id"], p["id"])
+        self.assertEqual(self.card(title="x", target_date="2026-12-23")[0], 409)
+        with cc.with_db() as conn:
+            conn.execute("DELETE FROM producer_projects WHERE id = ?", (p["id"],))
+            conn.commit()
+        self.assertEqual(self.http.get("/api/news").get_json()["stories"][0]["project_id"], "")
+        code, d = self.card(title="", ticker="", target_date="2026-12-24")
+        self.assertEqual((code, d["project"]["title"], d["project"]["ticker"]), (200, raw()["headline"], "VIDEO"))
+
+    def test_a_card_needs_a_real_day_and_story(self):
+        self.assertEqual(self.card(title="x")[0], 400)
+        self.assertEqual(self.http.post(f"/api/news/{DAY}/stories/n_gone/card", json={"target_date": "2026-12-23"}).status_code, 404)
+
+    def test_the_pdf_page_is_safe_to_print(self):
+        data = news.load(DAY)
+        data["stories"][0]["headline"] = "<script>x</script>"
+        self.assertNotIn("<script>", news.page(data))
+        self.assertIn("No news yet", news.page({**data, "stories": []}))
+
+    def test_no_prices_is_not_an_error(self):
+        with mock.patch.object(news, "prices", side_effect=OSError("offline")):
+            r = self.http.get("/api/news/prices")
+        self.assertEqual((r.status_code, r.get_json()["ok"]), (200, False))
+
+    def test_premarket_moves_are_from_the_last_close(self):
+        q = {"symbol": "NVDA", "code": 0, "last": "140.81", "change_pct": "+4.36%", "curmktstatus": "PRE_MKT", "ExtendedMktQuote": {"last": "1,140.87", "change_pct": "+0.04%"}}
+        got = lambda **more: news.read_quotes({"FormattedQuoteResult": {"FormattedQuote": [{**q, **more}, {"symbol": "ZZ", "code": 1}]}})["stocks"]
+        self.assertEqual([(r["price"], r["pct"], r["premarket"]) for r in got()], [(1140.87, 0.04, True)])
+        self.assertEqual([(r["price"], r["pct"], r["premarket"]) for r in got(curmktstatus="REG_MKT", change_pct="UNCH")], [(140.81, 0.0, False)])
+
+
+if __name__ == "__main__":
+    unittest.main()

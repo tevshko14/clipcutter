@@ -48,6 +48,7 @@ import { doneSteps, nextStep, openingScreen, VIDEO_STEPS } from '@/lib/nextStep'
 import { realTicker } from '@/lib/ticker'
 import { ActionMenu } from '@/components/ui/ActionMenu'
 import { WeeklyCalendarView, matchProjectToTier, TIER_COLORS, FALLBACK_TIERS } from '@/components/WeeklyCalendarView'
+import { MarketNews } from '@/components/MarketNews'
 import { PlannerView } from '@/components/PlannerView'
 import { StageChecklistBar } from '@/components/StageChecklistBar'
 
@@ -1294,19 +1295,27 @@ export function ProducerView({
         )}
 
         {viewMode === 'market_desk' && (
-          <PlannerView
-            marketDeskOnly
-            onOpenNewVideo={onOpenNewVideo}
-            onJumpToProducer={(pid, initStep) => {
-              setReturnView('calendar')
-              onSelectProjectId?.(pid)
-              if (initStep) setStep(initStep)
-              setViewMode('detail')
-            }}
-            onCardsChanged={() => { loadList(false); loadDash() }}
-            externalCsvDrop={externalCsvDrop}
-            externalBriefDrop={externalBriefDrop}
-          />
+          <div className="min-h-0 flex-1 overflow-y-auto">
+            <MarketNews
+              onOpenCard={(pid) => { setReturnView('calendar'); onSelectProjectId?.(pid); setViewMode('detail') }}
+              onCardsChanged={() => { loadList(false); loadDash() }}
+            />
+            <div className="border-t-8 border-[var(--bg)]">
+              <PlannerView
+                marketDeskOnly
+                onOpenNewVideo={onOpenNewVideo}
+                onJumpToProducer={(pid, initStep) => {
+                  setReturnView('calendar')
+                  onSelectProjectId?.(pid)
+                  if (initStep) setStep(initStep)
+                  setViewMode('detail')
+                }}
+                onCardsChanged={() => { loadList(false); loadDash() }}
+                externalCsvDrop={externalCsvDrop}
+                externalBriefDrop={externalBriefDrop}
+              />
+            </div>
+          </div>
         )}
       </div>
     )
@@ -1661,7 +1670,7 @@ export function ProducerView({
                         Notes
                       </label>
                       <Textarea
-                        rows={2}
+                        rows={Math.min(12, Math.max(2, cardNotesDraft.split("\n").length + 1))}
                         value={cardNotesDraft}
                         onChange={(e) => setCardNotesDraft(e.target.value)}
                         onKeyDown={(e) => {

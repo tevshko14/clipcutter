@@ -186,6 +186,7 @@ import cc_short_video as short_video
 import cc_shorts as shorts_eng
 import cc_live_shorts as live_shorts
 import cc_short_post as short_post
+import cc_news as news
 import cc_show_shorts as show_shorts
 import cc_receipts as receipts
 import cc_short_ideas as short_ideas
@@ -8040,6 +8041,69 @@ def api_planner_import_csv():
         return jsonify({"error": str(e)}), 500
 
 
+# ---------- Market Desk: the day's news list ----------
+
+
+@app.route("/api/news", methods=["GET"])
+def api_news():
+    return jsonify({"ok": True, **news.state(request.args.get("day") or "")})
+
+
+@app.route("/api/news/check", methods=["POST"])
+def api_news_check():
+    news.start()
+    return jsonify({"ok": True, **news.state()})
+
+
+@app.route("/api/news/settings", methods=["PUT"])
+def api_news_settings():
+    return jsonify({"ok": True, "settings": news.set_auto(bool((request.json or {}).get("auto"))), "next": news.next_run(news.now_et())})
+
+
+@app.route("/api/news/prices", methods=["GET"])
+def api_news_prices():
+    try:
+        return jsonify({"ok": True, **news.prices(news.movers())})
+    except Exception as e:
+        log.info("Market Desk prices: %s", str(e)[:160])
+        return jsonify({"ok": False, "stocks": [], "market": []})
+
+
+@app.route("/api/news/<day>/stories/<story_id>/card", methods=["POST"])
+def api_news_card(day, story_id):
+    """Turn a story into a video card on the day he picked."""
+    data = request.json or {}
+    target = str(data.get("target_date") or "")
+    if not re.fullmatch(r"\d{4}-\d\d-\d\d", target):
+        return jsonify({"error": "Pick a day first."}), 400
+    try:
+        story = news.find(news.load(day), story_id)
+    except ValueError as e:
+        return jsonify({"error": str(e)}), 404
+    if story["project_id"] and prod.get_project(story["project_id"]):
+        return jsonify({"error": "This story already has a card on your calendar."}), 409
+    card = _create_card({
+        "title": (data.get("title") or "").strip() or story["headline"],
+        "ticker": (data["ticker"] if "ticker" in data else (story["tickers"] or [""])[0]) or "VIDEO",
+        "target_date": target, "pitch_text": news.card_text(story, day), "stage": "idea",
+    })
+    news.change(day, lambda d: news.find(d, story_id).update(project_id=card["id"]))
+    return jsonify({"ok": True, "project": card, **news.state(day)})
+
+
+@app.route("/api/news/<day>/pdf", methods=["POST"])
+def api_news_pdf(day):
+    if not re.fullmatch(r"\d{4}-\d\d-\d\d", day):
+        return jsonify({"error": "That isn't a day."}), 400
+    try:
+        pdf = news.make_pdf(day)
+    except Exception as e:
+        log.warning("Market Desk PDF: %s", e)
+        return jsonify({"error": "The PDF couldn't be made."}), 500
+    prod.open_file_macos(str(pdf))
+    return jsonify({"ok": True, "path": str(pdf)})
+
+
 # ---------- Planner Studio API (Weekly Quota Calendar, Daily Market Brief & Analytics-Scored Ideas) ----------
 
 
@@ -9653,7 +9717,10 @@ def api_pipeline_meta():
 @app.route("/api/pipeline/cards", methods=["POST"])
 def api_pipeline_create_card():
     """Quick-create a unified Video Card directly onto a Weekly Calendar day or Kanban stage."""
-    data = request.json or {}
+    return jsonify({"ok": True, "project": _create_card(request.json or {})})
+
+
+def _create_card(data):
     ticker = (data.get("ticker") or "VIDEO").strip().upper()[:18]
     title = (data.get("title") or ticker).strip()
     stage = (data.get("stage") or "idea").strip().lower()
@@ -9682,7 +9749,7 @@ def api_pipeline_create_card():
             (pid, ticker, title, legacy_st, stage, json.dumps(clean_tags), target_date, pitch_text, pdf_dark, json.dumps(sponsors), kalshi_ad),
         )
         conn.commit()
-    return jsonify({"ok": True, "project": prod.get_project(pid)})
+    return prod.get_project(pid)
 
 
 @app.route("/api/pipeline/projects/<project_id>", methods=["PUT"])
@@ -11709,6 +11776,9 @@ def main():
     # Cut the moments he marked, once YouTube has processed a stream that ended
     autocut.start()
     show_shorts.start(autocut.someone_live)
+
+    # Market Desk's news list, ready before his shows
+    news.begin_loop()
 
     # Put the working files of published work in the Trash
     tidy.start()
