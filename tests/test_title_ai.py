@@ -28,7 +28,7 @@ class EmptyAnswers(unittest.TestCase):
         asked = mock.Mock(side_effect=[tl.EmptyAnswer("x"), ({}, "agy")])
         with mock.patch.object(tl, "_call_agy_once", asked), mock.patch.object(tl.time, "sleep"):
             tl._call_agy_json("Write it.", {}, "agy")
-        self.assertEqual([c.args[0] for c in asked.call_args_list], ["Write it." + cc_config.AGY_RULES, "Write it." + cc_config.AGY_NO_COMMANDS])
+        self.assertEqual([c.args[0] for c in asked.call_args_list], ["Write it." + cc_config.AGY_RULES, "Write it." + cc_config.AGY_NO_TOOLS])
 
 
 class PaidClaude(unittest.TestCase):

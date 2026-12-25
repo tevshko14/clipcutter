@@ -10,6 +10,10 @@ Write each line for Tevis: what he will notice, in plain words, no file or code 
 KINDS = ("new", "better", "fixed")
 
 RELEASES = [
+    {"version": "6.35.1", "date": "2026-12-25", "title": "Descriptions get written", "changes": [
+        ("fixed", "YouTube descriptions still failed with \"The AI came back without an answer\". ClipCutter sent only the first part of a long script, so the AI went looking for the rest in Downloads, where it isn't allowed, and stopped. It now gets the whole script."),
+        ("better", "When the AI stops on a file or command it may not use, it goes on from what it has read. Descriptions and X posts get one more try after that."),
+    ]},
     {"version": "6.35.0", "date": "2026-12-25", "title": "Graphics get a second look", "changes": [
         ("new", "ClipCutter looks over every graphic while it's made. Words on top of each other, cut off, off the edge, too small or too dark, and numbers shown rounded get a note in the graphics list. One click on It's fine and it won't come up again. Nothing is held back, and Settings > Graphics has a switch."),
         ("new", "Both color looks are made while you review, so switching looks right before an export costs no wait. The one you don't use is removed when your next video comes in. Settings > Graphics has a switch."),

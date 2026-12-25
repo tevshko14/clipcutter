@@ -809,7 +809,7 @@ def start_synthesize_worker(
                 custom_direction=custom_direction,
             )
 
-            cid, structured = prod.call_agy(prompt, X_THREAD_SCHEMA, conversation_id="", timeout_sec=300)
+            cid, structured = prod.call_agy(prompt, X_THREAD_SCHEMA, conversation_id="", timeout_sec=300, all_in_prompt=True)
 
             rec_fmt = str(structured.get("recommended_format") or "thread").strip().lower()
             if rec_fmt not in VALID_FORMATS:
@@ -1066,7 +1066,7 @@ Ticker: ${ticker} | Title: {title}
 Return ONLY valid JSON matching the schema."""
 
     cid = str(row.get("agy_conversation_id") or "").strip()
-    new_cid, structured = prod.call_agy(prompt, SINGLE_POST_REWRITE_SCHEMA, conversation_id="", timeout_sec=180)
+    new_cid, structured = prod.call_agy(prompt, SINGLE_POST_REWRITE_SCHEMA, conversation_id="", timeout_sec=180, all_in_prompt=True)
     new_text = str(structured.get("text") or "").strip()
     if not new_text:
         raise RuntimeError("AI returned an empty rewrite — please try again.")

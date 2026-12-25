@@ -27,7 +27,7 @@ from difflib import SequenceMatcher
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
-from cc_config import AGY_NO_COMMANDS, AGY_RULES, load_config
+from cc_config import AGY_GO_ON, AGY_NO_COMMANDS, AGY_NO_TOOLS, AGY_RULES, load_config
 from cc_db import producer_update, row_to_dict, rows_to_list, with_db
 from cc_log import log
 import cc_work
@@ -499,7 +499,11 @@ def _extract_json_fallback(raw: str) -> Optional[Dict[str, Any]]:
 
 
 class EmptyAnswer(RuntimeError):
-    """The AI finished without an answer."""
+    """The AI finished without an answer. It can go on from `conversation_id`."""
+
+    def __init__(self, message: str, conversation_id: str = ""):
+        super().__init__(message)
+        self.conversation_id = conversation_id
 
 
 def call_agy(
@@ -507,19 +511,36 @@ def call_agy(
     schema: Dict[str, Any],
     conversation_id: str = "",
     timeout_sec: int = 360,
+    all_in_prompt: bool = False,
 ) -> Tuple[str, Dict[str, Any]]:
-    """`_call_agy_once`, asked a second time when it comes back empty: it stops there when it tries a command it may not run."""
+    """`_call_agy_once`, and what to do when it comes back empty: it stops there when it tries a file or command it may not use.
+
+    It is first told to go on with what it has read. `all_in_prompt` is for questions that hold everything needed: those get
+    one more try away from any folder, where there is nothing to go looking for.
+    """
     try:
         return _call_agy_once(prompt + AGY_RULES, schema, conversation_id, timeout_sec)
-    except EmptyAnswer:
+    except EmptyAnswer as e:
+        stopped = e.conversation_id
+    time.sleep(3)
+    if stopped:
+        try:
+            return _call_agy_once(AGY_GO_ON, schema, stopped, timeout_sec)
+        except EmptyAnswer:
+            if not all_in_prompt:
+                raise
+        except RuntimeError as e:
+            log.warning("Antigravity couldn't go on where it stopped, asking again: %s", e)
         time.sleep(3)
+    if all_in_prompt:
+        return _call_agy_once(prompt + AGY_NO_TOOLS, schema, "", timeout_sec, alone=True)
     return _call_agy_once(prompt + AGY_NO_COMMANDS, schema, conversation_id, timeout_sec)
 
 
-def _call_agy_once(prompt: str, schema: Dict[str, Any], conversation_id: str, timeout_sec: int) -> Tuple[str, Dict[str, Any]]:
+def _call_agy_once(prompt: str, schema: Dict[str, Any], conversation_id: str, timeout_sec: int, alone: bool = False) -> Tuple[str, Dict[str, Any]]:
     """Run local `agy` CLI in non-interactive JSON-schema mode.
 
-    Returns (conversation_id, structured_output_dict). Raises RuntimeError on failure.
+    Returns (conversation_id, structured_output_dict). Raises RuntimeError on failure. `alone` starts it in an empty folder.
     """
     agy_bin = get_agy_bin()
     neon_dir = get_neon_dir()
@@ -527,6 +548,7 @@ def _call_agy_once(prompt: str, schema: Dict[str, Any], conversation_id: str, ti
     model = (cfg.get("producer_model") or "").strip()
 
     schema_fd, schema_path = tempfile.mkstemp(prefix="cc_agy_schema_", suffix=".json")
+    empty = tempfile.TemporaryDirectory(prefix="cc_agy_") if alone else None
     try:
         with os.fdopen(schema_fd, "w", encoding="utf-8") as f:
             json.dump(schema, f)
@@ -542,7 +564,7 @@ def _call_agy_once(prompt: str, schema: Dict[str, Any], conversation_id: str, ti
             "--sandbox",
             "--disable-slash-commands",
         ]
-        if neon_dir.exists():
+        if neon_dir.exists() and not alone:
             cmd.extend(["--add-dir", str(neon_dir)])
         if model:
             cmd.extend(["--model", model])
@@ -559,7 +581,7 @@ def _call_agy_once(prompt: str, schema: Dict[str, Any], conversation_id: str, ti
         try:
             proc = subprocess.run(
                 cmd,
-                cwd=str(neon_dir) if neon_dir.exists() else None,
+                cwd=empty.name if empty else str(neon_dir) if neon_dir.exists() else None,
                 capture_output=True,
                 text=True,
                 timeout=timeout_sec,
@@ -593,10 +615,12 @@ def _call_agy_once(prompt: str, schema: Dict[str, Any], conversation_id: str, ti
         if not isinstance(structured, dict):
             said = {k: v for k, v in envelope.items() if k != "json_schema"}  # the schema is long and hides the rest
             log.warning("Antigravity gave no answer: %s", json.dumps(said, default=str)[:600])
-            raise EmptyAnswer("The AI came back without an answer. Try again in a minute.")
+            raise EmptyAnswer("The AI came back without an answer. Try again in a minute.", cid)
 
         return cid, structured
     finally:
+        if empty:
+            empty.cleanup()
         try:
             os.unlink(schema_path)
         except OSError:
@@ -1014,6 +1038,9 @@ def _build_visual_map_prompt(script_text: str, ticker: str) -> str:
     )
 
 
+PUBLISH_SCRIPT_CHARS = 40000  # his scripts run to 14,000; with only a part of it the AI goes looking for the file, and may not open it
+
+
 def _build_publish_prompt(project: Dict[str, Any], phase4_summary: str = "") -> str:
     dev_block = (
         f"\nACTUAL POST-CUT RECORDING DEVIATIONS FROM CLIPCUTTER:\n\"\"\"\n{phase4_summary[:4000]}\n\"\"\"\n"
@@ -1024,7 +1051,7 @@ def _build_publish_prompt(project: Dict[str, Any], phase4_summary: str = "") -> 
     if not (project.get("agy_conversation_id") or "").strip():
         src_txt = (project.get("script_text") or project.get("pitch_text") or "").strip()
         if src_txt:
-            script_excerpt = f"\nVIDEO SCRIPT / NOTES CONTEXT:\n\"\"\"\n{src_txt[:8000]}\n\"\"\"\n"
+            script_excerpt = f"\nVIDEO SCRIPT / NOTES CONTEXT ({'the first part' if len(src_txt) > PUBLISH_SCRIPT_CHARS else 'complete'}):\n\"\"\"\n{src_txt[:PUBLISH_SCRIPT_CHARS]}\n\"\"\"\n"
     return (
         "Execute Domino 4 (Phase 4 Publish Kit): Generate final YouTube packaging grounded in the actual recording.\n"
         f"Ticker: {project.get('ticker', '')} · Working Title: {project.get('title', '')}\n"
@@ -1416,6 +1443,7 @@ def _start_publish_kit(project_id: str, phase4_summary: str) -> None:
                 _build_publish_prompt(proj, phase4_summary=phase4_summary),
                 PUBLISH_SCHEMA,
                 conversation_id=proj.get("agy_conversation_id") or "",
+                all_in_prompt=not proj.get("agy_conversation_id"),
             )
             titles = pdata.get("titles") or []
             rec_idx = next((i for i, t in enumerate(titles) if t.get("recommended")), 0)

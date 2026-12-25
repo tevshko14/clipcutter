@@ -714,13 +714,24 @@ def config_transaction(fn):
 # Nobody is there to approve what the Antigravity AI wants to run. It may list a folder and read files; one other command, even a
 # calendar, ends its run with an empty answer.
 AGY_RULES = (
-    "\n\nRUNNING COMMANDS: read files with your file reading tool. If you need to see what is in a folder, a plain `ls` works. "
-    "Any other shell command (find, grep, cat, python, cal, date) is refused and ends this run without an answer, so never use one. "
+    "\n\nFILES AND COMMANDS: only open files inside your workspace folder. Everything else (Downloads, Desktop, other folders) is refused and ends this run "
+    "without an answer, so never open it, even when a note or a log gives its path. A script or text given above is all there is of it: don't look for its file. "
+    "If you need to see what is in a workspace folder, a plain `ls` works. "
+    "Any other shell command (find, grep, cat, python, cal, date) is refused too and ends this run, so never use one. "
     "If something isn't where you expect it, go on without it."
 )
+AGY_GO_ON = (
+    "You stopped before giving the answer, because you tried to open a file or run a command that isn't allowed here. Do not try it again. "
+    "Use no more tools: no files and no shell commands, not even `ls`. With what you have already read, do what you were asked and give the full answer now. "
+    "Leave out what you couldn't check, and never fill it in from memory."
+)
 AGY_NO_COMMANDS = (
-    "\n\nYOUR LAST TRY ENDED WITHOUT AN ANSWER because it tried to run a shell command. Run no shell commands at all this time, not even `ls`. "
-    "Use what is written above and files whose exact path you know, then give the answer."
+    "\n\nYOUR LAST TRY ENDED WITHOUT AN ANSWER because it did something that isn't allowed. Run no shell commands at all this time, not even `ls`, "
+    "and open nothing outside your workspace folder. Use what is written above and workspace files whose exact path you know, then give the answer."
+)
+AGY_NO_TOOLS = (
+    "\n\nYOUR LAST TRY ENDED WITHOUT AN ANSWER because it did something that isn't allowed. Use no tools at all this time: no files and no shell commands, not even `ls`. "
+    "Everything you may use is written above. Leave out what isn't there, never fill it in from memory, and give the answer now."
 )
 
 
