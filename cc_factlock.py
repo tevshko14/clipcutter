@@ -238,6 +238,7 @@ _HIDDEN_KEYS = {
     "priceDates", "dateLabels", "timeframe", "sentiment", "kind", "actionTone", "accent", "currency",
     "exchange", "priceSource", "variant", "mode", "severity", "status", "region", "winner", "overlaySide",
     "sourcePill", "highlightPhrase", "partNumber", "step", "unit", "speech",
+    "business", "businessName", "priceName", "figuresTitle", "figuresSub", "since", "ahead",
 }
 # Numeric fields that only position or time things. `score` drives the gauge needle, `fromValue` the
 # start of a count-up animation. Any numeric field not listed here is treated as shown on screen.
@@ -513,6 +514,8 @@ def find_claims(cue: dict) -> list[dict]:
     claims: list[dict] = []
     if not isinstance(props, dict):
         return claims
+    if props.get("business"):  # drawn from company filings: of his words only the title is left on it
+        props = {} if props.get("figuresTitle") else {"title": props.get("title")}
     is_quote = template in QUOTE_TEMPLATES
     if is_quote:
         quote, speaker = _quote_of(template, props)

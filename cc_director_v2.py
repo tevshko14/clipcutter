@@ -22,6 +22,7 @@ from pathlib import Path
 from typing import Any, Callable, Iterable, Optional
 
 import cc_factlock as factlock
+import cc_labels as labels
 import cc_motion as mot
 import cc_speech_sync as speech_sync
 from cc_edit_lessons import DELETED_NOTE, often_deleted
@@ -564,6 +565,7 @@ Every number, date, name and quote must come from the transcript or the script. 
 Designs:
 {designs}
 {_own_block(own)}{f'{chr(10)}Other graphics in the set, not to be repeated:{already}{chr(10)}' if already else ''}{_script_block(script)}
+{labels.for_director(script)}
 {chr(10).join(rows)}
 
 Return one JSON object:

@@ -4595,6 +4595,14 @@
           <div class="hint">While a graphic is made, ClipCutter looks for words on top of each other, cut off, off the edge, too small or too dark, and numbers shown rounded. It leaves a note on the graphic. Nothing is held back.</div>
         </div>
         <div class="field">
+          <label style="display:flex;gap:8px;align-items:flex-start;"><input type="checkbox" id="settingsCheckLabels" style="width:auto;margin-top:3px;"><span>Check tickers, quarters and words</span></label>
+          <div class="hint">Holds them against your script and what you say. A ticker that doesn't exist is changed to the right one before the graphic is made, and you can put it back. Anything less certain only gets a note.</div>
+        </div>
+        <div class="field">
+          <label style="display:flex;gap:8px;align-items:flex-start;"><input type="checkbox" id="settingsRealFigures" style="width:auto;margin-top:3px;"><span>Real figures on price vs. business cards</span></label>
+          <div class="hint">When you compare a share price with the business, the card shows both as lines: revenue or profit from company filings, and real share prices. Without recent figures it stays in words.</div>
+        </div>
+        <div class="field">
           <label style="display:flex;gap:8px;align-items:flex-start;"><input type="checkbox" id="settingsBothLooks" style="width:auto;margin-top:3px;"><span>Prepare both color looks</span></label>
           <div class="hint">Makes Look 1 and Look 2 while you review, so switching before an export costs no wait. The one you don't use takes about 3 GB and is removed when your next video comes in.</div>
         </div>
@@ -8191,6 +8199,8 @@ async function openSettings(section) {
     if ($('settingsMotionLook')) $('settingsMotionLook').value = config.motion_look || 'clean';
     if ($('settingsBothLooks')) $('settingsBothLooks').checked = config.both_color_looks !== false;
     if ($('settingsCheckGraphics')) $('settingsCheckGraphics').checked = config.check_graphics !== false;
+    if ($('settingsCheckLabels')) $('settingsCheckLabels').checked = config.check_labels !== false;
+    if ($('settingsRealFigures')) $('settingsRealFigures').checked = config.real_figures !== false;
     configureKeyDraft('settingsMotionApiKey', 'motion_director_api_key', config.configured_keys?.motion_director_api_key);
     configureKeyDraft('settingsTlClaudeKey', 'title_lab_anthropic_api_key', config.configured_keys?.title_lab_anthropic_api_key);
     if ($('settingsTlClaudeModel')) $('settingsTlClaudeModel').value = config.title_lab_claude_model || 'claude-sonnet-5-6';
@@ -8292,6 +8302,8 @@ async function saveSettings() {
       motion_director_version: $('settingsMotionVersion')?.value || 'v1',
       motion_look: $('settingsMotionLook')?.value || 'clean',
       check_graphics: $('settingsCheckGraphics')?.checked !== false,
+      check_labels: $('settingsCheckLabels')?.checked !== false,
+      real_figures: $('settingsRealFigures')?.checked !== false,
       both_color_looks: $('settingsBothLooks')?.checked !== false,
       motion_director_api_key: ($('settingsMotionApiKey')?.value || '').trim(),
       title_lab_anthropic_api_key: ($('settingsTlClaudeKey')?.value || '').trim(),
@@ -11449,9 +11461,9 @@ function pvRenderStep3Motion() {
         const cntUp = unified.filter(u => u.origin === 'upgraded_phase3').length;
         const cntEx = unified.filter(u => u.origin === 'phase3_exhibit').length;
         const cntTr = unified.filter(u => u.origin === 'title_raw').length;
-        const isRowFlagged = (u) => u.rowType === 'cue' && ((u.cue.enabled && (pvCueHeld(u.cue) || pvLayoutNotes(u.cue).length)) || pvCueFlags(u.cue).some(f => f.severity === 'error' || f.severity === 'warning'));
+        const isRowFlagged = (u) => u.rowType === 'cue' && ((u.cue.enabled && (pvCueHeld(u.cue) || pvLooks(u.cue).length)) || pvCueFlags(u.cue).some(f => f.severity === 'error' || f.severity === 'warning'));
         const cntFlagged = unified.filter(isRowFlagged).length;
-        const onlyLooks = activeCues.some(c => pvLayoutNotes(c).length) && !unified.some(u => u.rowType === 'cue' && ((u.cue.enabled && pvCueHeld(u.cue)) || pvCueFlags(u.cue).some(f => f.severity === 'error' || f.severity === 'warning')));
+        const hasLooks = activeCues.some(c => c.enabled && pvLooks(c).length);
         const cntDateErr = unified.filter(u => u.rowType === 'cue' && (u.cue.audit_flags || []).some(f => f.severity === 'error')).length;
         const cntHeld = heldCues.length;
         const cntHealed = unified.filter(u => u.rowType === 'cue' && (u.cue.audit_flags || []).some(f => f.type === 'auto_healed_year')).length;
@@ -11493,7 +11505,7 @@ function pvRenderStep3Motion() {
             <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0;font-size:13px;">
               ${cntFlagged > 0 ? `
                 <span style="font-weight:700;color:${cntDateErr > 0 ? 'var(--red)' : 'var(--yellow)'};">
-                  &#9888; ${onlyLooks ? 'Look at these' : 'Check numbers'}: ${cntDateErr > 0 ? `${cntDateErr} stale date error${cntDateErr === 1 ? '' : 's'}` : ''}${cntDateErr > 0 && cntHeld > 0 ? ' &middot; ' : ''}${cntHeld > 0 ? `${cntHeld} graphic${cntHeld === 1 ? '' : 's'} to check` : (cntDateErr > 0 ? '' : `${cntFlagged} to review`)}
+                  &#9888; ${hasLooks ? 'Look at these' : 'Check numbers'}: ${cntDateErr > 0 ? `${cntDateErr} stale date error${cntDateErr === 1 ? '' : 's'}` : ''}${cntDateErr > 0 && cntHeld > 0 ? ' &middot; ' : ''}${cntHeld > 0 ? `${cntDateErr > 0 ? cntHeld : cntFlagged} graphic${(cntDateErr > 0 ? cntHeld : cntFlagged) === 1 ? '' : 's'} to check` : (cntDateErr > 0 ? '' : `${cntFlagged} to review`)}
                 </span>
                 <span style="color:var(--text-dim);">${cntHeld > 0 ? 'They are made either way. Settle these now, or delete what you don&rsquo;t like in Resolve.' : `Review only flagged slides instead of auditing all ${activeCues.length}.`}</span>
               ` : `
@@ -11664,7 +11676,7 @@ function pvRenderStep3Motion() {
                     ${!rs.running ? `<button class="btn-ghost btn-sm" onclick="pvMotionEditInBuilder('${c.id}')" title="Customize ticker, headline, stats or chart in Motion Studio Custom Builder & re-render just this cue" style="flex:0 0 auto;padding:3px 8px;font-size:12px;">Edit</button>` : ''}
                     <button class="btn-ghost btn-sm" onclick="pvMotionDeleteCue('${c.id}')" title="Remove cue" style="flex:0 0 auto;padding:3px 7px;font-size:12px;color:var(--text-dim);">&times;</button>
                   </div>
-                  ${c.enabled ? (pvCueHeld(c) ? pvFactNote(c) : pvFactFixed(c, rs.running)) + pvLayoutNote(c, rs.running) : ''}
+                  ${c.enabled ? (pvCueHeld(c) ? pvFactNote(c) : pvFactFixed(c, rs.running)) + pvLabelNote(c, rs.running) + pvFiguresNote(c, rs.running) + pvLayoutNote(c, rs.running) : ''}
                 </div>`;
             }).join('')}
           </div>
@@ -11835,6 +11847,57 @@ function pvLayoutNote(c, busy) {
         <button type="button" class="btn-ghost btn-sm" onclick="pvMotionUpdateCue('${escJs(c.id)}', {layout_ok:true})" title="Don't bring it up again." style="${btn}">It's fine</button>
       </div>
     </div>`;
+}
+
+// Everything to look at that isn't a number or a quote
+function pvLooks(c) {
+  return [...(c.label_notes || []), ...pvLayoutNotes(c), ...(pvFiguresLook(c) ? [c.figures.why_not] : [])];
+}
+
+// The real figures don't show what this card says
+function pvFiguresLook(c) {
+  return c.template === 'price_vs_fundamentals' && !!(c.figures || {}).look && !c.figures.ok;
+}
+
+// A share price next to the business: which figures it shows, or why it stays in words.
+function pvFiguresNote(c, busy) {
+  const f = c.figures || {};
+  if (c.template !== 'price_vs_fundamentals' || !(f.text || f.why_not || c.words_only)) return '';
+  const btn = 'flex:0 0 auto;width:auto;padding:3px 10px;font-size:12px;';
+  if (pvFiguresLook(c)) return `
+    <div data-figures-note="${esc(c.id)}" style="grid-column:1/-1;padding:10px 12px;border-radius:7px;border:1px solid rgba(251,191,36,0.4);background:rgba(120,53,15,0.18);font-size:13px;display:flex;flex-direction:column;gap:8px;">
+      <div>${esc(f.why_not)} It stays in words.</div>
+      <div style="display:flex;gap:6px;flex-wrap:wrap;">
+        ${busy ? '' : `<button type="button" class="btn-ghost btn-sm" onclick="pvMotionUpdateCue('${escJs(c.id)}', {figures_show:true})" title="Draw both lines anyway, under a neutral title." style="${btn}">Show figures</button>`}
+        ${busy ? '' : `<button type="button" class="btn-ghost btn-sm" onclick="pvMotionEditInBuilder('${escJs(c.id)}')" style="${btn}">Edit</button>`}
+        <button type="button" class="btn-ghost btn-sm" onclick="pvMotionUpdateCue('${escJs(c.id)}', {figures_ok:true})" title="Don't bring it up again." style="${btn}">It's fine</button>
+      </div>
+    </div>`;
+  const text = c.words_only ? 'Shown in words, as you chose.' : (f.text ? `<strong style="color:var(--text);">Real figures.</strong> ${esc(f.text)}. ${esc(f.note || '')}` : `Shown in words. ${esc(f.why_not)}`);
+  return `
+    <div data-figures="${esc(c.id)}" style="grid-column:1/-1;display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:12px;color:var(--text-dim);">
+      <span style="flex:1;min-width:0;">${text}</span>
+      ${busy || !(f.text || c.words_only) ? '' : `<button type="button" class="btn-ghost btn-sm" onclick="pvMotionUpdateCue('${escJs(c.id)}', {words_only:${!c.words_only}})" style="${btn}">${c.words_only ? 'Use real figures' : 'Show words instead'}</button>`}
+    </div>`;
+}
+
+// Tickers, quarters and words: what was put right already, and what is left to look at.
+function pvLabelNote(c, busy) {
+  const btn = 'flex:0 0 auto;width:auto;padding:3px 10px;font-size:12px;';
+  const fixed = [c.label_fixed && `<strong style="color:var(--text);">Changed ${esc(c.label_fixed.was)} to ${esc(c.label_fixed.now)}.</strong> ${esc(c.label_fixed.text)}`, c.word_fixed && `<strong style="color:var(--text);">Fixed a double word.</strong> ${esc(c.word_fixed)}`].filter(Boolean);
+  const notes = c.label_notes || [];
+  return (fixed.length ? `
+    <div data-label-fixed="${esc(c.id)}" style="grid-column:1/-1;display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:12px;color:var(--text-dim);">
+      <span style="flex:1;min-width:0;">${fixed.join(' ')}</span>
+      ${c.label_fixed && !busy ? `<button type="button" class="btn-ghost btn-sm" onclick="pvMotionUpdateCue('${escJs(c.id)}', {label_fixed:false})" style="flex:0 0 auto;width:auto;font-size:12px;padding:2px 9px;">Put it back</button>` : ''}
+    </div>` : '') + (notes.length ? `
+    <div data-label-note="${esc(c.id)}" style="grid-column:1/-1;padding:10px 12px;border-radius:7px;border:1px solid rgba(251,191,36,0.4);background:rgba(120,53,15,0.18);font-size:13px;display:flex;flex-direction:column;gap:8px;">
+      <div style="display:flex;flex-direction:column;gap:3px;">${notes.map(t => `<div>${esc(t)}</div>`).join('')}</div>
+      <div style="display:flex;gap:6px;flex-wrap:wrap;">
+        ${busy ? '' : `<button type="button" class="btn-ghost btn-sm" onclick="pvMotionEditInBuilder('${escJs(c.id)}')" style="${btn}">Edit</button>`}
+        <button type="button" class="btn-ghost btn-sm" onclick="pvMotionUpdateCue('${escJs(c.id)}', {labels_ok:true})" title="Don't bring it up again." style="${btn}">It's fine</button>
+      </div>
+    </div>` : '');
 }
 
 // Whether one of his exhibits follows what he reads. Worked out when it renders, so nothing shows before that.

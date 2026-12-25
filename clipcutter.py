@@ -169,6 +169,8 @@ import cc_motion as mot
 import cc_speech_sync as speech_sync
 import cc_director_v2 as director_v2
 import cc_factlock as factlock
+import cc_figures as figures
+import cc_labels as labels
 import cc_own_words as own_words
 import cc_producer as prod
 import cc_planner as plan
@@ -1260,7 +1262,7 @@ def api_update_config():
         config["motion_director_version"] = data["motion_director_version"]
     if data.get("motion_look") in ("clean", "classic"):
         config["motion_look"] = data["motion_look"]
-    for key in ("check_graphics", "both_color_looks"):
+    for key in ("check_graphics", "check_labels", "real_figures", "both_color_looks"):
         if isinstance(data.get(key), bool):
             config[key] = data[key]
     if "motion_density" in data:
@@ -2138,6 +2140,8 @@ def _update_roughcut_cue_sync(data: dict) -> dict:
                 style = normalize_motion_style(pr["style"])
                 break
 
+    figures.fill([target], missing=True)  # he may have changed the ticker
+    figures.own_title(target, before.get("props"))
     target.pop("own_words", None)
     target.pop("fact", None)  # he asked to see this one, so render it even if a claim is still unconfirmed
     mot.apply_look([target], {cue_id})
@@ -4840,7 +4844,9 @@ def _check_motion_facts(job: dict, motion: dict, units=None) -> None:
             units = (json.loads(job.get("analysis_json") or "{}")).get("units") or []
         except ValueError:
             units = []
-    mot.check_cue_facts(motion["cues"], units, _get_job_script_text(job), motion.get("fact_approvals"))
+    script = _get_job_script_text(job)
+    mot.check_cue_facts(motion["cues"], units, script, motion.get("fact_approvals"))
+    labels.review(motion["cues"], units, script)
 
 
 def _get_job_script_text(job: dict) -> str:
@@ -5037,6 +5043,7 @@ def _start_director_v2(job: dict, data: dict, density: str):
             )
         finally:
             shutil.rmtree(stills_dir, ignore_errors=True)
+        labels.fix(result["cues"], units, _get_job_script_text(job))
         run = {**result["run"], **used, "seconds": round(time.time() - started)}
         saved = _store_motion_plan(job_id, data, units, visuals_data, hybrid, result["cues"], f"{provider}:{used['model']}",
                                    density, v2={"left_out": result["left_out"], "director_run": run})
@@ -5323,8 +5330,23 @@ def api_motion_update(job_id):
                             return jsonify({"error": "No sentence you read here is close enough. Edit the graphic instead."}), 400
                     elif not own_words.undo(c):
                         return jsonify({"error": "There is no earlier wording to put back."}), 400
+                if data.get("label_fixed") is False and not labels.put_back(c):
+                    return jsonify({"error": "There is no earlier ticker to put back."}), 400
+                if data.get("labels_ok"):
+                    labels.fine(c)
+                if data.get("figures_ok") and c.get("figures"):
+                    c["figures"] = {**c["figures"], "ok": True}
+                if data.get("figures_show") and c.get("template") == figures.CARD and (c.get("figures") or {}).get("look"):
+                    c["props"] = {**c["props"], "ahead": figures.ANY}
+                    figures.fill([c])
+                if "words_only" in data and c.get("template") == figures.CARD:  # his choice for this card: words, or the real figures
+                    c.pop("words_only", None)
+                    if data["words_only"]:
+                        c["words_only"] = True
+                    figures.fill([c])
                 if "props" in data:
-                    c.pop("own_words", None)  # it's his wording now
+                    for k in ("own_words", "label_fixed", "word_fixed"):  # it's his wording now
+                        c.pop(k, None)
                 if any(k in data for k in ("label", "start_sec", "end_sec", "props")):
                     c["user_edited"] = True
                 if "enabled" in data:
@@ -5365,7 +5387,8 @@ def api_motion_update(job_id):
                     c["status"] = "planned"
                 if "props" in data and isinstance(data["props"], dict):
                     before = {**c}
-                    c["props"] = data["props"]
+                    was, c["props"] = c.get("props"), data["props"]
+                    figures.own_title(c, was)
                     factlock.approve_edits(before, c, motion.setdefault("fact_approvals", {}))
                     c["status"] = "planned"
                 break
@@ -5832,6 +5855,8 @@ def _motion_render_worker(job_id: str, only_cue_ids=None):
         changed += mot.apply_look(cues, only_cue_ids)
         state["message"] = "Matching graphics to your words…"
         units = json.loads(job.get("analysis_json") or "{}").get("units") or []
+        changed += labels.fix(cues, units, _get_job_script_text(job), only_cue_ids)
+        changed += figures.fill([c for c in cues if c.get("enabled")], missing=True, only=only_cue_ids)
         if speech_sync.sync(cues, units, only_cue_ids) or changed:
             _save_job_motion(job_id, motion)  # these fields are part of the render hash, so save them first
         out_dir = ROUGHCUT_CACHE_DIR / job_id / "motion"
@@ -5877,7 +5902,8 @@ def _motion_render_worker(job_id: str, only_cue_ids=None):
             title_times=_title_times(job, units),
         )
         _save_progress(rendered)
-        held_note = factlock.notes(rendered)
+        labels.review(rendered, units, _get_job_script_text(job))
+        held_note = " · ".join(filter(None, [factlock.notes(rendered), labels.text(rendered)]))
         enabled_all = [c for c in rendered if c.get("enabled") and not factlock.left_out(c)]
         total_en = len(enabled_all)
         rendered_ok = sum(1 for c in enabled_all if c.get("status") == "rendered")
@@ -6472,7 +6498,7 @@ def _run_roughcut_export_core(job_id: str, data: dict, task_id: str = "") -> tup
         placements.append(pl)
 
     motion_placements = mot.motion_cues_to_visual_placements(motion_cues)
-    held_note = factlock.notes(motion_cues)
+    held_note = " · ".join(filter(None, [factlock.notes(motion_cues), labels.text(motion_cues)]))
     outdated = mot.repair_cues(
         [{**c} for c in motion_cues if c.get("enabled") and c.get("rendered_path")], motion_data.get("phase3_items")
     )

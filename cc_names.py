@@ -23,7 +23,7 @@ DICTIONARY = Path("/usr/share/dict/words")
 TOKEN = re.compile(r"[A-Za-z][A-Za-z0-9]*(?:[-&.'’][A-Za-z0-9]+)*")
 # Text on a graphic that isn't words on the screen
 NOT_TEXT = {"id", "template", "kind", "accent", "icon", "color", "tone", "sentiment", "direction", "style", "date", "url", "src", "path", "file", "image",
-            "rendered_path", "timeframe", "look", "cta", "asset", "layout", "handle"}
+            "rendered_path", "timeframe", "since", "ahead", "businessName", "priceName", "figuresSub", "look", "cta", "asset", "layout", "handle"}
 
 # Said on the channel, but missing from the Mac's (old) dictionary
 FINE = set("""

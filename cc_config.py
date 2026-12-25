@@ -102,6 +102,10 @@ DEFAULT_CONFIG = {
     "motion_look": "clean",
     # Looks over each graphic as it renders for words on top of each other, cut off, too small or too dark (cc_layout.py).
     "check_graphics": True,
+    # Holds the tickers, quarters and wording on graphics against what he said (cc_labels.py).
+    "check_labels": True,
+    # Draws the price vs fundamentals card from company filings and share prices (cc_figures.py).
+    "real_figures": True,
     # Also makes the color look he didn't pick, so changing it at export costs no wait.
     "both_color_looks": True,
     "motion_density": "high",

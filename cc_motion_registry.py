@@ -334,8 +334,8 @@ TEMPLATE_REGISTRY: list[dict] = [
         "preview_frame": 96,
         "when_ai_uses": "Contrasting flat/falling stock price against rising earnings/revenue to illustrate a valuation discount.",
         "prompt_spec": (
-            '"price_vs_fundamentals" (Full-screen divergence / valuation disconnect — BEST when contrasting rising fundamentals vs flat/down stock price; optionally supply `variant: "paired-change"` or `"indexed"` plus paired `observations: [{period, a, b}]` when exact figures are spoken):\n'
-            '   props: {"pill": "Conviction Check", "title": "Why Drawdowns Create Mispricing", "subtitle": "Business growth vs. stock price", "topSeries": "Business Fundamentals", "bottomSeries": "Stock Price", "gapTitle": "THE DISCOUNT GAP", "gapSub": "Bigger business, same price"}'
+            '"price_vs_fundamentals" (Full-screen: how a share price moved against the revenue or profit of that company. ONLY when Tevis compares a share price with the business behind it. For any other contrast use `metric_compare` or `thesis_split`. ClipCutter draws both lines from company filings and real prices, so never put figures in it. `ticker`: the stock. `metric`: "revenue" or "profit", whichever he means ("revenue" for "the business" or "fundamentals"). `since`: "YYYY-MM" if he names the moment he compares with, else "". `ahead`: "business" when the business grew more than the price, "price" when the price ran ahead):\n'
+            '   props: {"ticker": "SOFI", "metric": "revenue", "since": "2025-11", "ahead": "business", "pill": "Conviction Check", "title": "Why Drawdowns Create Mispricing", "subtitle": "Business growth vs. stock price", "topSeries": "Business Fundamentals", "bottomSeries": "Stock Price", "gapTitle": "THE DISCOUNT GAP", "gapSub": "Bigger business, same price"}'
         ),
         "sample_props": {
             "pill": "VALUATION DISCONNECT",

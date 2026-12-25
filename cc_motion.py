@@ -34,6 +34,8 @@ from pathlib import Path
 from typing import Any, Callable, Iterable, Optional
 
 import cc_factlock as factlock
+import cc_figures as figures
+import cc_labels as labels
 import cc_layout as layout
 import cc_own_words as own_words
 from cc_config import (
@@ -1185,7 +1187,7 @@ RECORDING DATE & STRICT FACTUALITY CONTRACT (CRITICAL — ZERO TOLERANCE FOR WRO
 PACING TARGET:
 {target_desc}
 {reserved_block}{upgrade_block}{script_block}
-STRICT CREATIVE RULES:
+{labels.for_director(script_text)}STRICT CREATIVE RULES:
 1. Pull EVERY graphic directly from what Tevis actually says — anchored to spoken timestamps, using **exact unrounded numbers from the approved script** whenever available (e.g., script `5.8%` over spoken `6%`). Never invent fake numbers or stale years (remember: today is {ref_date_str}, current year is {cur_year}).
 2. MANDATORY STOCK PRICE CHART RULE: Whenever this video discusses a publicly traded stock/company (e.g. NVDA, NBIS, MU, SMCI, SOFI, PLTR, GOOGL, TSLA, AAPL, MSFT, META, AMZN, AMD, etc.), you MUST include at least ONE `"stock_price_trace"` cue for the primary stock ticker! Choose `"timeframe"` (`"1M"`, `"3M"`, `"6M"`, `"YTD"`, `"1Y"`, or `"5Y"`) matching the discussion context (default `"1Y"`). ClipCutter automatically fetches real Yahoo Finance price history + the company logo. **DRAWDOWN RULE:** Whenever Tevis discusses a stock being down, off its highs, crashing, selling off, or in a pullback/drawdown (e.g., "down 40%", "cut in half", "in a drawdown"), actively use `"stock_drawdown_chart"` (our branded underwater % off-peak chart with real Yahoo Finance history) instead of repeating plain price charts!
 3. NEVER use the same template twice in a row. Actively mix full-screen graphics with Talking-Head Window frames (`pip_stat_frame`, `pip_chart_frame`, `pip_bullets_frame` — where Tevis talks live inside a sleek gold-framed window surrounded by animated charts/stats/bullets!) and lightweight transparent overlays (`lower_third_stat`, `checklist_overlay`, `drawdown_overlay`) so Tevis stays connected on camera while keeping high visual momentum.
@@ -1690,6 +1692,7 @@ def suggest_optional_wrapper_slots(
             continue
         if any(abs(s - t) < 22.0 for t in existing_opt_times):
             continue
+        about = labels.only_one(txt) or primary_tk  # a sentence on SpaceX in a Tesla video gets a SpaceX frame
 
         # Gather surrounding kept transcript sentences so Tevis always sees full context
         ctx_parts: list[str] = []
@@ -1722,16 +1725,16 @@ def suggest_optional_wrapper_slots(
                     "template_label": "Exec Quote Card (Optional)",
                     "transparent": False,
                     "has_real_prices": False,
-                    "label": f"{primary_tk + ' · ' if primary_tk else ''}Leadership Earnings Quote",
+                    "label": f"{about + ' · ' if about else ''}Leadership Earnings Quote",
                     "start_sec": round(s, 2),
                     "end_sec": round(s + dur, 2),
                     "duration_sec": round(dur, 2),
                     "props": {
                         "kicker": "EARNINGS CALL QUOTE",
-                        "speaker": f"{primary_tk} Management" if primary_tk else "Management",
+                        "speaker": f"{about} Management" if about else "Management",
                         "role": "Leadership Team",
                         "source": "Earnings Call",
-                        "ticker": primary_tk,
+                        "ticker": about,
                         "quote": "",
                         "highlightPhrase": "",
                     },
@@ -1747,7 +1750,7 @@ def suggest_optional_wrapper_slots(
             if pat.search(txt):
                 dur = max(6.0, min(9.0, max(e - s, 7.0)))
                 snippet = _smart_truncate(txt, 88)
-                lbl = f"{primary_tk + ' ' if primary_tk else ''}{title_suffix}"[:72]
+                lbl = f"{about + ' ' if about else ''}{title_suffix}"[:72]
                 candidates.append((
                     1,
                     s,
@@ -1768,7 +1771,7 @@ def suggest_optional_wrapper_slots(
                         "duration_sec": round(dur, 2),
                         "props": {
                             "sourcePill": "",
-                            "ticker": primary_tk,
+                            "ticker": about,
                             "headline": "",
                             "subline": "",
                             "imagePath": "",
@@ -1912,7 +1915,7 @@ def detect_primary_stock_ticker(
             continue
         low = txt.lower()
         t_u = float(u.get("start") or 0.0)
-        for cname, sym in _COMPANY_TO_TICKER.items():
+        for cname, sym in labels.companies().items():
             if re.search(rf"\b{re.escape(cname)}\b", low):
                 _bump(sym, 3, t_u)
         for m in re.finditer(r"(?:\$([A-Z]{2,5})\b|\(([A-Z]{2,5})\))", txt):
@@ -1923,12 +1926,12 @@ def detect_primary_stock_ticker(
     if video_filename:
         stem = Path(video_filename).stem
         low_stem = stem.lower()
-        for cname, sym in _COMPANY_TO_TICKER.items():
+        for cname, sym in labels.companies().items():
             if re.search(rf"\b{re.escape(cname)}\b", low_stem):
                 _bump(sym, 6)
         for tok in re.findall(r"[A-Za-z]{2,5}", stem):
             up = tok.upper()
-            if up in _COMPANY_TO_TICKER.values():
+            if up in labels.companies().values():
                 _bump(up, 6)
 
     if not scores:
@@ -2057,6 +2060,7 @@ def ensure_mandatory_stock_price_trace(
 # Files, real prices and their dates: data, not wording, so no check may rewrite them.
 _DATA_PROP_KEYS = (
     "logoPath", "imagePath", "originalImagePath", "dateLabels", "pricePoints", "priceDates", "rendered_path", "render_hash", "speech", "clipPath", "clipUrl", "saidOn", "saidIn",
+    "business", "businessName", "priceName", "figuresTitle", "figuresSub", "since", "ahead",
 )
 _MONTH_RE = re.compile(r"\b(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t|tember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\b", re.I)
 _YEAR_RE = re.compile(r"\b(202[0-9]|203[0-2])\b")
@@ -2411,6 +2415,8 @@ def generate_motion_cues(
         reserved_windows=reserved_windows,
         template_rules=template_rules,
     )
+    labels.fix(cues, units, script_text)  # before the price chart is added, which goes by the tickers on the graphics
+    figures.fill(cues)
     cues = ensure_mandatory_stock_price_trace(
         cues,
         units,
@@ -2460,6 +2466,8 @@ def parse_pasted_cue_plan(
         reserved_windows=reserved_windows,
         template_rules=template_rules,
     )
+    labels.fix(cues, units, script_text)  # before the price chart is added, which goes by the tickers on the graphics
+    figures.fill(cues)
     cues = ensure_mandatory_stock_price_trace(
         cues,
         units,

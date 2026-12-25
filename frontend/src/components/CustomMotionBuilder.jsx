@@ -38,7 +38,7 @@ const CHECKER_BG = {
 
 const CHART_TEMPLATES = new Set(['stock_price_trace', 'stock_drawdown_chart', 'pip_chart_frame', 'catalyst_chart', 'ticker_bug_overlay'])
 const TIMEFRAMES = ['1M', '3M', '6M', 'YTD', '1Y', '3Y', '5Y']
-const HIDDEN_FORM_KEYS = new Set(['pricePoints', 'dateLabels', 'logoPath', 'logoDataUri', 'imagePath', 'speech', 'priceDates', 'priceSource', 'clipPath', 'clipUrl', 'saidOn', 'saidIn'])
+const HIDDEN_FORM_KEYS = new Set(['pricePoints', 'dateLabels', 'logoPath', 'logoDataUri', 'imagePath', 'speech', 'priceDates', 'priceSource', 'clipPath', 'clipUrl', 'saidOn', 'saidIn', 'business', 'businessName', 'priceName', 'figuresTitle', 'figuresSub', 'metric', 'since', 'ahead'])
 
 function safeClone(obj) {
   try {

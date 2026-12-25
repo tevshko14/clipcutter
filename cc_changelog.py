@@ -10,6 +10,16 @@ Write each line for Tevis: what he will notice, in plain words, no file or code 
 KINDS = ("new", "better", "fixed")
 
 RELEASES = [
+    {"version": "6.38.0", "date": "2026-12-25", "title": "The right ticker and real figures", "changes": [
+        ("new", "When you compare a share price with the business, the card now shows both as lines: revenue or profit from company filings, and real share prices. It used to show only words."),
+        ("new", "If the real figures say the opposite of a card, it gets a note. A growing share count is mentioned too. Without recent figures, or when one side grew so much that the other would look flat (Nebius), the card stays in words. You can switch each card back to words, or all of them in Settings, under Graphics."),
+        ("new", "Tickers on graphics are held against your script and what you say. One that doesn't exist is changed to the right one before the graphic is made. The list says what changed on screen, and one click puts it back."),
+        ("new", "A graphic gets a note when it names a quarter you never mention, a company you don't name, or something that looks like a typo, like \"Dect Margin\" in the Forgent video. Notes never hold anything back, and \"It's fine\" makes one go away for good."),
+        ("fixed", "A word that is there twice in a row, like \"compute compute\", is taken out."),
+        ("better", "The AI that writes the graphics now gets the ticker from your script and may no longer guess one."),
+        ("better", "Frames for your own charts take the name of the company in that sentence, not always the main stock of the video. Companies like SpaceX now count too."),
+        ("new", "The switch is in Settings, under Graphics: Check tickers, quarters and words."),
+    ]},
     {"version": "6.37.0", "date": "2026-12-25", "title": "Revenue and subscribers count too", "changes": [
         ("new", "Videos by stock and Livestreams by show put new subscribers next to watch hours and revenue. A number is green or orange when it's reliably above or below your usual."),
         ("new", "When they disagree, it says so: a show with average watch hours can still be the one that brings your subscribers. Watch hours still lead."),

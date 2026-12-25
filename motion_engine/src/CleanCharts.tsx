@@ -220,11 +220,46 @@ export const CleanCatalysts: React.FC<{ props: Data }> = ({ props: p }) => {
   );
 };
 
+/** A company's revenue or profit against its share price, from filings and real closes (cc_figures.py). Both start at zero on the same day. */
+export const CleanFigures: React.FC<{ props: Data }> = ({ props: p }) => {
+  const c = useClean();
+  const pts = pointsOf(p), { dated, xs } = timeline(p, pts.length), title = str(p.figuresTitle) || str(p.title);
+  const told = p.business.map((b: any) => ({ x: Date.parse(`${str(b.date)} 12:00 UTC`), v: Number(b.value) }));
+  const bx = told.map((b: any) => b.x), last = xs.length - 1, change = (vals: number[]) => vals.map((v) => 100 * (v / vals[0] - 1));
+  const lines = [{ v: change(told.map((b: any) => b.v)), xs: [xs[0], ...bx.slice(1)], name: str(p.businessName), color: c.gold, ink: c.gold }, { v: change(pts), xs, name: str(p.priceName), color: c.past, ink: c.ink }];
+  const all = lines.flatMap((l) => l.v), lo = Math.min(0, ...all), hi = Math.max(0, ...all), pad = (hi - lo || 10) * 0.08;
+  const box = { L: 250, R: 1400, T: 350, B: 930 }, X = (d: number) => box.L + ((d - xs[0]) / (xs[last] - xs[0])) * (box.R - box.L), Y = (v: number) => box.B - ((v - lo + pad) / (hi - lo + 2 * pad)) * (box.B - box.T);
+  const pc = (v: number) => `${v > 0 ? '+' : v < 0 ? '−' : ''}${Math.abs(v).toFixed(0)}%`, long = Math.max(2.5, Math.min(7, c.d - 3)), now = xs[0] + sweep(c, 0.6, long) * (xs[last] - xs[0]);
+  const ends = lines.map((l) => Y(l.v[l.v.length - 1])), top = ends[0] <= ends[1] ? 0 : 1, gap = 190, spread = Math.max(0, gap - Math.abs(ends[0] - ends[1])) / 2;
+  return (
+    <Full c={c} title={title} size={titleSize(c, title)} sub={str(p.figuresSub)}>
+      <svg width="1920" height="1080" style={{ position: 'absolute', inset: 0 }} fontFamily={c.font}>
+        {roundTicks(lo - pad, hi + pad).map((g) => <g key={g} opacity={c.go(0.2)}><line x1={box.L} x2={box.R} y1={Y(g)} y2={Y(g)} stroke={g ? c.line : c.zero} strokeWidth={g ? 2 : 4} /><text x={box.L - 24} y={Y(g) + 12} fill={c.dim} fontSize="36" textAnchor="end">{pc(g)}</text></g>)}
+        {dateTicks(p, xs, dated, box, X).map((m, k) => <text key={k} x={m.x} y="1000" fill={c.dim} fontSize="36" textAnchor="middle" opacity={c.go(0.3)}>{m.text}</text>)}
+        {[1, 0].map((i) => { const l = lines[i], end = l.xs[l.xs.length - 1], d = drawn(l.v, l.xs, Math.min(1, Math.max(0, (now - l.xs[0]) / (end - l.xs[0]))), X, Y); return (
+          <g key={i}>
+            <path d={d.path} fill="none" stroke={l.color} strokeWidth="8" strokeLinejoin="round" strokeLinecap="round" />
+            {i === 0 && l.xs.map((x, k) => (k && x <= now ? <circle key={k} cx={X(x)} cy={Y(l.v[k])} r="10" fill={l.color} /> : null))}
+            <circle cx={d.x} cy={d.y} r="15" fill={l.color} />
+          </g>
+        ); })}
+      </svg>
+      {lines.map((l, i) => (
+        <In key={i} p={c.go(Math.min(c.d - 1.6, 0.6 + long + i * 0.4))} style={{ position: 'absolute', left: box.R + 50, width: 440, top: ends[i] + (i === top ? -spread : spread) - 80 }}>
+          <div style={{ ...NUM, fontSize: 92, color: l.ink }}>{pc(l.v[l.v.length - 1])}</div>
+          <div style={{ fontSize: 38, color: c.soft, lineHeight: 1.15, marginTop: 6, ...clamp(2) }}>{l.name}</div>
+        </In>
+      ))}
+    </Full>
+  );
+};
+
 /** Two things pulling apart: real lines or bars when there are figures, otherwise the gap in words. No invented curves. */
 export const CleanGap: React.FC<{ props: Data }> = ({ props: p }) => {
   const c = useClean();
   const rows = (Array.isArray(p.observations) ? p.observations : []).map((r: any) => ({ period: str(r?.period), a: Number(r?.a), b: Number(r?.b) })).filter((r: any) => r.period && r.a > 0 && r.b > 0);
   const names = [str(p.topSeries), str(p.bottomSeries)], title = str(p.title) || calmCase(p.pill, p);
+  if (Array.isArray(p.business) && p.business.length >= 3 && pointsOf(p).length >= 2) return <CleanFigures props={p} />;
   if (rows.length >= 2) {
     const lines = [rows.map((r: any) => 100 * (r.a / rows[0].a - 1)), rows.map((r: any) => 100 * (r.b / rows[0].b - 1))], xs = rows.map((_: any, i: number) => i), last = rows.length - 1;
     const lo = Math.min(0, ...lines[0], ...lines[1]), hi = Math.max(0, ...lines[0], ...lines[1]), pad = (hi - lo || 10) * 0.08;
