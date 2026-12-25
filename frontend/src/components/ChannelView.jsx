@@ -70,7 +70,7 @@ export function ChannelView({ tab, onTabChange, dropped, onDroppedHandled, onWai
           { value: 'overview', label: 'Overview' }, { value: 'insights', label: 'Insights' }, { value: 'videos', label: 'Videos' }, { value: 'check', label: data.waiting ? `To check (${data.waiting})` : 'To check' },
         ]} />
         <div className="ml-auto flex items-center gap-2 text-[13px] text-[var(--ink-secondary)]">
-          {data.draft && tab !== 'check' && sort(data.draft).canSave && <Button size="sm" variant="ghost" className="text-[var(--warn)]" onClick={() => onTabChange('check')}>Export not saved yet</Button>}
+          {data.draft && tab !== 'check' && sort(data.draft).canSave && <Button size="sm" variant="ghost" className="text-[var(--warn)]" onClick={() => onTabChange('check')}>{data.draft.auto ? 'New videos to check' : 'Export not saved yet'}</Button>}
           <span className="mr-1 whitespace-nowrap">{data.videos ? `${many(data.videos, 'video')}, through ${day(data.through)}` : 'No numbers yet'}</span>
           <Button size="sm" variant="ghost" onClick={copy} disabled={!data.videos} title="Save all numbers as a file in your sheet's format"><Download className="h-3.5 w-3.5" />Save a copy</Button>
           <Button size="sm" disabled={reading} onClick={() => pick.current?.click()} title="Pick the file you downloaded from YouTube Studio">
@@ -81,7 +81,7 @@ export function ChannelView({ tab, onTabChange, dropped, onDroppedHandled, onWai
       </header>
       <div className="min-h-0 flex-1 overflow-y-auto">
         {tab === 'videos' && <ChannelVideos labels={data.labels} through={data.through} since={data.since} onChanged={load} />}
-        {tab === 'check' && <ChannelCheck draft={data.draft} last={data.last} labels={data.labels} reading={reading} onPick={() => pick.current?.click()} act={act} />}
+        {tab === 'check' && <ChannelCheck draft={data.draft} last={data.last} labels={data.labels} reading={reading} onPick={() => pick.current?.click()} onRead={load} act={act} />}
         {tab === 'insights' && <ChannelInsights />}
         {tab === 'overview' && <ChannelOverview data={data} />}
       </div>

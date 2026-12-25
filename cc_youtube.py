@@ -1,4 +1,4 @@
-"""His own YouTube sign-in, only to read. Used for the one thing YouTube shows nobody else: where viewers leave.
+"""His own YouTube sign-in, only to read: where viewers leave, and the numbers that used to come from his exports.
 
 Google's page opens in his browser, so ClipCutter never sees the password. What Google hands back is kept in a file only
 his account on this Mac can read, never in the database, a log or the page. It allows reading, not posting or changing.
@@ -29,7 +29,11 @@ TOKEN = "https://oauth2.googleapis.com/token"
 REVOKE = "https://oauth2.googleapis.com/revoke"
 REPORTS = "https://youtubeanalytics.googleapis.com/v2/reports"
 READ = "https://www.googleapis.com/auth/yt-analytics.readonly"
-SCOPES = (READ, "https://www.googleapis.com/auth/youtube.readonly")
+MONEY = "https://www.googleapis.com/auth/yt-analytics-monetary.readonly"
+SCOPES = (READ, "https://www.googleapis.com/auth/youtube.readonly", MONEY)
+DATA = "https://www.googleapis.com/youtube/v3/"
+BULK = "https://youtubereporting.googleapis.com/"
+SERVICES = (("youtubereporting", "YouTube Reporting API"), ("youtube.googleapis.com", "YouTube Data API v3"))
 WAIT = 600  # seconds he has to finish signing in
 
 _LOCK = threading.Lock()
@@ -70,18 +74,24 @@ def connected() -> bool:
     return bool(_saved().get("refresh"))
 
 
+def money() -> bool:
+    """Whether he also ticked the box for revenue."""
+    return bool(_saved().get("money"))
+
+
 def status() -> dict:
     return {"connected": connected(), "app": bool(_saved().get("client_id")), "waiting": bool(_login.get("server")), "error": _login.get("error", "")}
 
 
 # ---------- asking Google ----------
 
-def _ask(url: str, form: dict | None = None, token: str = "") -> dict:
-    data = urllib.parse.urlencode(form).encode() if form is not None else None
-    req = urllib.request.Request(url, data=data, headers={"Authorization": f"Bearer {token}"} if token else {})
+def _ask(url: str, form: dict | None = None, token: str = "", body: dict | None = None, text: bool = False) -> Any:
+    data = json.dumps(body).encode() if body is not None else urllib.parse.urlencode(form).encode() if form is not None else None
+    req = urllib.request.Request(url, data=data, headers={**({"Authorization": f"Bearer {token}"} if token else {}), **({"Content-Type": "application/json"} if body is not None else {})})
     try:
-        with urllib.request.urlopen(req, timeout=30) as r:
-            return json.loads(r.read().decode("utf-8") or "{}")
+        with urllib.request.urlopen(req, timeout=60 if text else 30) as r:
+            got = r.read().decode("utf-8-sig")
+            return got if text else json.loads(got or "{}")
     except urllib.error.HTTPError as e:
         raise _why(e.code, e.read().decode("utf-8", "replace")) from None
     except (OSError, ValueError) as e:
@@ -99,7 +109,8 @@ def _why(code: int, body: str) -> Refused:
     if err in ("invalid_client", "invalid_request"):
         return Refused("app", "Google doesn't accept the client ID and secret. Check that both were copied completely.")
     if "accessNotConfigured" in text or "SERVICE_DISABLED" in text:
-        return Refused("off", "The YouTube Analytics API isn't switched on in your Google project yet. Switch it on, wait a few minutes and try again.")
+        name = next((says for has, says in SERVICES if has in text), "YouTube Analytics API")
+        return Refused("off", f"The {name} isn't switched on in your Google project yet. Switch it on, wait a few minutes and try again.")
     if code == 403 and not any(w in text for w in ("quota", "rateLimit", "RATE_LIMIT")):
         return Refused("channel", "This Google account can't read your channel's numbers. Sign in with the account that owns the channel.")
     log.info("Google answered %s: %s", code, text[:200])
@@ -126,6 +137,23 @@ def report(ask: Callable[..., dict] = _ask, **query: str) -> list[dict]:
     return [dict(zip(names, row)) for row in d.get("rows") or []]
 
 
+def data(ask: Callable[..., Any] = _ask, what: str = "", **query: str) -> dict:
+    """The channel's list of uploads, and what each one is."""
+    return ask(DATA + what + "?" + urllib.parse.urlencode(query), token=token(ask))
+
+
+def bulk(ask: Callable[..., Any] = _ask, what: str = "", body: dict | None = None, **query: str) -> dict:
+    """The reports YouTube makes once a day."""
+    return ask(BULK + "v1/" + what + ("?" + urllib.parse.urlencode(query) if query else ""), token=token(ask), **({"body": body} if body is not None else {}))
+
+
+def fetch(ask: Callable[..., Any], url: str) -> str:
+    """One of those reports. The sign-in goes to YouTube's own address and nowhere else."""
+    if not url.startswith(BULK):
+        raise Refused("later", "YouTube sent an address ClipCutter doesn't know, so it didn't go there.")
+    return ask(url, token=token(ask), text=True)
+
+
 # ---------- signing in and out ----------
 
 _DONE = """<!doctype html><meta charset="utf-8"><title>ClipCutter</title><body style="font:17px -apple-system,sans-serif;display:grid;place-items:center;height:90vh;text-align:center"><p>{}</p>"""
@@ -138,7 +166,7 @@ def begin(client_id: str = "", client_secret: str = "", ask: Callable[..., dict]
     if not client_id.endswith(".apps.googleusercontent.com"):
         raise ValueError("That isn't a client ID. It ends in .apps.googleusercontent.com.")
     stop()
-    _save({**({"refresh": s["refresh"]} if s.get("refresh") and s.get("client_id") == client_id else {}), "client_id": client_id, "client_secret": client_secret})
+    _save({**({k: s[k] for k in ("refresh", "money") if k in s} if s.get("refresh") and s.get("client_id") == client_id else {}), "client_id": client_id, "client_secret": client_secret})
     state, verifier = secrets.token_urlsafe(24), secrets.token_urlsafe(64)
 
     class Door(BaseHTTPRequestHandler):
@@ -200,7 +228,7 @@ def _finish(code: str, verifier: str, back: str, client_id: str, client_secret: 
     if not got.get("refresh_token"):
         raise Refused("login", "Google didn't allow ClipCutter to stay signed in. Please try again.")
     with _LOCK:
-        _save({"client_id": client_id, "client_secret": client_secret, "refresh": got["refresh_token"]})
+        _save({"client_id": client_id, "client_secret": client_secret, "refresh": got["refresh_token"], "money": MONEY in got.get("scope", "").split()})
         _token.clear()
         _token.update({"pass": got["access_token"], "until": time.time() + int(got.get("expires_in", 3600))})
 

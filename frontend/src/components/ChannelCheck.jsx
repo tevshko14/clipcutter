@@ -4,6 +4,7 @@ import { toast } from 'sonner'
 import { api } from '@/lib/api'
 import { cn } from '@/lib/utils'
 import { count, day, length, many, money, percent, sort } from '@/lib/channel'
+import { AutoNumbers } from '@/components/AutoNumbers'
 import { Label, LabelForm } from '@/components/ChannelLabel'
 import { Button } from '@/components/ui/primitives'
 
@@ -17,7 +18,7 @@ const NUMBERS = [
   ['rev', 'Revenue', money], ['imp', 'Impressions', count], ['ctr', 'Click rate', percent], ['engaged', 'Engaged views', count],
 ]
 
-export function ChannelCheck({ draft, last, labels, reading, onPick, act }) {
+export function ChannelCheck({ draft, last, labels, reading, onPick, onRead, act }) {
   const [busy, setBusy] = useState(false)
 
   async function run(method, url, body) {
@@ -48,6 +49,7 @@ export function ChannelCheck({ draft, last, labels, reading, onPick, act }) {
   if (!draft) {
     return (
       <div className="mx-auto max-w-[760px] px-6 py-8">
+        <AutoNumbers act={act} onRead={onRead} />
         <button type="button" onClick={onPick} className="flex w-full cursor-pointer flex-col items-center rounded-[14px] border border-dashed border-[var(--border-strong)] px-6 py-12 text-center transition-colors hover:bg-[var(--surface-hover)]">
           <Upload className="mb-3 h-5 w-5 text-[var(--ink-secondary)]" />
           <span className="text-[17px] font-semibold tracking-[-0.015em]">Drop your YouTube Studio export here</span>
@@ -122,9 +124,10 @@ export function ChannelCheck({ draft, last, labels, reading, onPick, act }) {
           {draft.file}, {many(draft.seen, 'video')}, newest from {day(draft.newest)}.{' '}
           {draft.public === null && "YouTube's public view counts couldn't be reached, so that check was skipped."}
           {draft.public > 0 && `${many(draft.public, 'long video')} also checked against YouTube's public view count.`}
-          {draft.engaged === false && ' It has no Engaged views column.'}
+          {!draft.auto && draft.engaged === false && ' It has no Engaged views column.'}
         </p>
       </div>
+      <div className="mt-8 [&>section]:mb-0 [&>section]:border-0 [&>section]:pb-0"><AutoNumbers act={act} onRead={onRead} /></div>
       <LastSave last={last} busy={busy} onUndo={undo} />
       <Rules />
     </div>

@@ -10,6 +10,12 @@ Write each line for Tevis: what he will notice, in plain words, no file or code 
 KINDS = ("new", "better", "fixed")
 
 RELEASES = [
+    {"version": "6.33.0", "date": "2026-12-25", "title": "Your numbers without an export", "changes": [
+        ("new", "ClipCutter can read your YouTube numbers every day with your own sign-in: views, watch time, subscribers, revenue, impressions and click rate."),
+        ("new", "It first compares every number with your last export, and shows you how many match. It uses none before they do."),
+        ("new", "The first time you look through all changes and press Save. After that your videos stay up to date, and new ones still wait for your OK."),
+        ("better", "An answer you gave under To check stays when newer numbers come in before you save."),
+    ]},
     {"version": "6.32.0", "date": "2026-12-25", "title": "What got clicked, next to your titles", "changes": [
         ("new", "While you make a title, you see which of your earlier titles about that stock got more or fewer clicks than usual, with their thumbnails."),
         ("new", "Each AI writes one extra title from those results, in its own block. Your playbook, the other titles and the best pick work exactly as before, and you can switch the extra one off."),

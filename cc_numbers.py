@@ -158,6 +158,8 @@ def _row(e: dict) -> dict:
 
 SHRUNK = 0.9    # a total under this share of the saved one isn't a correction, the export left views out
 WHOLE = 5       # so many known videos have to be complete before the start of an export is believed
+AUTO = "Straight from YouTube"
+SLACK = 0.02    # YouTube takes this much back afterwards without anything being wrong
 SETTLED = 7     # days after which a video's public count barely moves
 
 
@@ -197,8 +199,8 @@ def impossible(e: dict) -> str:
     return ""
 
 
-def doubt(e: dict, old: dict | None, public: dict[str, int], newest: str) -> str:
-    """Why this number can't be saved without him, or nothing."""
+def doubt(e: dict, old: dict | None, public: dict[str, int], newest: str, slack: float = 0) -> str:
+    """Why this number can't be saved without him, or nothing. slack: the small corrections YouTube makes afterwards."""
     why = impossible(e)
     if why:
         return why
@@ -206,9 +208,9 @@ def doubt(e: dict, old: dict | None, public: dict[str, int], newest: str) -> str
     if seen is not None and (e["views"] > seen * 1.1 + 50 or ((dt.date.fromisoformat(newest) - dt.date.fromisoformat(e["date"])).days >= SETTLED and e["views"] < seen * 0.9 - 50)):
         return f"YouTube's public page says {seen:,} views"
     if old:
-        if (old["views"] or 0) > e["views"]:
+        if (old["views"] or 0) * (1 - slack) - 100 * slack > e["views"]:
             return "Fewer views than last time"
-        if (old["imp"] or 0) * 0.98 > (e["imp"] or 0):
+        if e["imp"] is not None and (old["imp"] or 0) * 0.98 > e["imp"]:
             return "Fewer impressions than last time"
         if (old["watch"] or 0) * 0.95 - 1 > (e["watch"] or 0):
             return "Less watch time than last time"
@@ -439,18 +441,34 @@ def begin(raw: bytes, name: str, channel_url: str = "", look: Callable[..., dict
             looked = bool(public)
         except Exception as e:  # no internet: the other checks still stand
             log.info("Couldn't see the public view counts: %s", str(e)[:160])
+    return _sort(rows, name, starts, public if looked else None)
+
+
+def take(rows: list[dict], public: dict[str, int], through: str, first: bool) -> dict | None:
+    """The same, for numbers that came straight from YouTube. first: he looks at them before they are used at all."""
+    return _sort(rows, AUTO, "", public, {"auto": True, "through": through, "first": first}) if rows else None
+
+
+def _sort(rows: list[dict], name: str, starts: str, public: dict[str, int] | None, auto: dict | None = None) -> dict:
+    """What is new, what changed, and what has to wait for him."""
+    looked, public = public is not None, public or {}
+    slack, kept = (SLACK, json.loads(_state("auto_kept") or "{}")) if auto else (0, {})
     with _LOCK:
         saved = {v["id"]: v for v in videos()}
         ok, known, ends, his, newest = trusted(), cards(), endings_of(saved.values()), his_tickers(saved.values()), max(e["date"] for e in rows)
         out = {"id": uuid.uuid4().hex[:10], "at": time.time(), "file": name[:120], "starts": starts, "newest": newest, "seen": len(rows), "public": sum(e["id"] in public for e in rows) if looked else None,
-               "engaged": any(e["engaged"] is not None for e in rows),
+               "engaged": any(e["engaged"] is not None for e in rows), **(auto or {}),
                "new": [], "changed": [], "held": [], "same": 0, "left": [], "missed": []}
         for e in rows:
             old = saved.get(e["id"])
             if starts and e["date"] < starts:
                 out["left" if old else "missed"].append({"id": e["id"], "title": e["title"], "date": e["date"]})
                 continue
-            why = doubt(e, old, public, newest)
+            why = doubt(e, old, public, newest, slack)
+            no, n = kept.get(e["id"]), e["views"] or 0
+            if old and why and no is not None and no * (1 - SLACK) - 2 <= n <= max(old["views"] or 0, no * (1 + SLACK) + 2):
+                out["same"] += 1  # he already said to keep the old one, and it is still the higher one
+                continue
             if old:
                 fresh = {**e, **{k: old[k] for k in NUMS if e[k] is None}, "type": old["type"], "ticker": old["ticker"]}  # an empty cell never wipes a number
                 if why:
@@ -465,6 +483,11 @@ def begin(raw: bytes, name: str, channel_url: str = "", look: Callable[..., dict
         here = {e["id"] for e in rows} | set(saved)
         if before:  # what still waited from the last export keeps waiting, and labels he approved stay approved
             said = {n["id"]: n for n in before["new"] if n["ok"]}
+            reason = lambda n: re.sub(r"[\d,]+", "", n["why"])  # a view count in it moves every day
+            use = {n["id"]: (reason(n), n["use"]) for n in [*before["new"], *before["held"]]}
+            for n in [*out["new"], *out["held"]]:
+                if n["why"] and use.get(n["id"], ("",))[0] == reason(n):
+                    n["use"] = use[n["id"]][1]
             for n in out["new"]:
                 if n["id"] in said:
                     n.update({k: said[n["id"]][k] for k in ("type", "ticker", "ok")})
@@ -488,8 +511,11 @@ def ready(n: dict) -> bool:
 
 
 def open_questions(d: dict | None) -> int:
-    """How many videos still need his answer."""
-    return sum(not ready(n) and n["use"] is not False for n in d["new"]) + sum(h["use"] is None for h in d["held"]) if d else 0
+    """How many videos still need his answer. Numbers that came by themselves also count while they only need Save, or he wouldn't know."""
+    if not d:
+        return 0
+    n = sum(not ready(n) and n["use"] is not False for n in d["new"]) + sum(h["use"] is None for h in d["held"])
+    return n or (sum(map(ready, d["new"])) or int(d["first"]) if d.get("auto") else 0)
 
 
 def _clean_label(kind: Any, ticker: Any) -> tuple[str, str]:
@@ -556,14 +582,14 @@ def _put(data: bytes) -> None:
         tmp.unlink(missing_ok=True)
 
 
-def _copy() -> str:
+def _copy(when: str = "before", keep: int = KEEP_COPIES) -> str:
     """The file as it is now, set aside so this save can be undone."""
     folder = APP_DIR / "channel_numbers"
     folder.mkdir(parents=True, exist_ok=True)
     p = path()
-    to = folder / f"before {dt.datetime.now():%Y-%m-%d %H.%M.%S} {uuid.uuid4().hex[:4]}.csv"
+    to = folder / f"{when} {dt.datetime.now():%Y-%m-%d %H.%M.%S} {uuid.uuid4().hex[:4]}.csv"
     to.write_bytes(p.read_bytes() if p.is_file() else b"")
-    for old in sorted(folder.glob("before *.csv"))[:-KEEP_COPIES]:
+    for old in sorted(folder.glob(f"{when} *.csv"))[:-keep]:
         old.unlink(missing_ok=True)
     return str(to)
 
@@ -602,8 +628,51 @@ def save() -> dict:
         d["new"] = [n for n in d["new"] if n["id"] not in done]
         d["held"] = [h for h in d["held"] if h["id"] not in done]
         d["changed"] = []
+        if d.get("auto"):  # he looked at them and saved: from now on they keep themselves up to date
+            no = {h["id"]: h["new"]["views"] for h in json.loads(last_save()["draft"])["held"] if h["use"] is False}
+            _state("auto_kept", json.dumps({**json.loads(_state("auto_kept") or "{}"), **no}))
+            _state("auto_through", d["through"])
+            _state("auto", "on")
+            d["first"] = False
         _keep(d if d["new"] or d["held"] else None)
         return {"added": len(add), "updated": len(change), "waiting": len(d["new"]) + len(d["held"])}
+
+
+def refresh() -> int:
+    """New numbers for the videos he has, straight from YouTube. Nothing is added, and what doesn't look right waits."""
+    with _LOCK:
+        d = draft()
+        if not d or not d.get("auto"):
+            return 0
+        heads, rows = _load()
+        at = {r["Content"].strip(): r for r in rows}
+        change = [c["new"] for c in d["changed"] if c["id"] in at]
+        if change:
+            ours = _mark(path()) == _state("mark")
+            _copy("daily", 7)
+            for e in change:
+                at[e["id"]].update({"Video title": e["title"], **_cells(e)})
+            _write(heads, rows)
+            if ours:  # otherwise an undo would lose what changed outside ClipCutter
+                _state("mark", _mark(path()))
+        _state("auto_through", d["through"])
+        d["changed"] = []
+        _keep(d if d["new"] or d["held"] else None)
+        return len(change)
+
+
+def last_export() -> dict | None:
+    """The last export he saved."""
+    _tables()
+    with with_db() as conn:
+        row = conn.execute("SELECT id, at, starts, draft FROM channel_saves WHERE undone = 0 AND file != ? ORDER BY id DESC LIMIT 1", (AUTO,)).fetchone()
+    return dict(row) if row else None
+
+
+def export_waits() -> bool:
+    """An export he brought in and didn't save yet goes first."""
+    d, s = draft(), last_save()
+    return bool(d and not d.get("auto") and not (s and s["draft"] and json.loads(s["draft"])["id"] == d["id"]))
 
 
 def last_save() -> dict | None:
@@ -622,6 +691,10 @@ def undo() -> None:
         if _mark(path()) != _state("mark"):
             raise ValueError("Your numbers file was changed outside ClipCutter since then, so undoing would lose that change.")
         _put(Path(s["copy"]).read_bytes())
+        was = json.loads(s["draft"])
+        _state("auto_through", "")  # the copy may be from before the last daily update
+        if was.get("first"):
+            _state("auto", "")
         with with_db() as conn:
             later = conn.execute("SELECT video, part, chosen FROM channel_labels WHERE save_id IS NULL AND at > ? ORDER BY id", (s["at"],)).fetchall()
             conn.execute("DELETE FROM channel_labels WHERE save_id = ?", (s["id"],))
@@ -636,7 +709,7 @@ def undo() -> None:
             _write(heads, rows)
         _state("mark", _mark(path()))
         now = draft()
-        if not now or now["id"] == json.loads(s["draft"])["id"]:  # a newer export that waits is the one that counts
+        if not now or now["id"] == was["id"]:  # a newer export that waits is the one that counts
             _state("draft", s["draft"])
 
 
@@ -685,8 +758,12 @@ def taken(vs: list[dict]) -> dt.date | None:
     """The day the saved numbers were read from YouTube."""
     if not vs:
         return None
-    s, newest = last_save(), dt.date.fromisoformat(max(v["date"] for v in vs))
-    return max(newest, dt.date.fromtimestamp(json.loads(s["draft"])["at"])) if s and s["draft"] else newest
+    s, days = last_export(), [dt.date.fromisoformat(max(v["date"] for v in vs))]
+    if s and s["draft"]:
+        days.append(dt.date.fromtimestamp(json.loads(s["draft"])["at"]))
+    if _state("auto_through"):
+        days.append(dt.date.fromisoformat(_state("auto_through")))
+    return max(days)
 
 
 def new_count(v: dict) -> bool:

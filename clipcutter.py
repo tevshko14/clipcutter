@@ -192,6 +192,7 @@ import cc_channel as channel
 import cc_early as early
 import cc_review as review
 import cc_leave as where_left
+import cc_auto as auto_numbers
 import cc_youtube as youtube
 import cc_numbers as numbers
 import cc_news as news
@@ -8286,6 +8287,30 @@ def _read_curves() -> None:
     where_left.read(numbers.videos(), news.now_et().date())
 
 
+def _signed_in() -> None:
+    threading.Thread(target=_read_curves, daemon=True).start()  # a minute or two, and the numbers don't need to wait for it
+    auto_numbers.run(news.now_et().date(), changed=plan.numbers_changed)
+
+
+@app.route("/api/channel/auto", methods=["GET", "POST", "DELETE"])
+def api_channel_auto():
+    """The numbers straight from YouTube. POST reads now, or with use brings them into To check. DELETE goes back to exports."""
+    if request.method == "DELETE":
+        auto_numbers.stop()
+    elif request.method == "POST":
+        if not youtube.connected():
+            return jsonify({"error": "ClipCutter isn't connected to YouTube."}), 409
+        if (request.get_json(silent=True) or {}).get("use"):
+            try:
+                if not auto_numbers.run(news.now_et().date(), changed=plan.numbers_changed, first=True):
+                    return jsonify({"error": "The numbers aren't complete yet. ClipCutter keeps looking."}), 409
+            except ValueError as e:
+                return jsonify({"error": str(e)}), 409
+        else:
+            threading.Thread(target=auto_numbers.run, args=(news.now_et().date(),), kwargs={"changed": plan.numbers_changed}, daemon=True).start()
+    return jsonify({**_channel_state(), "auto": auto_numbers.page()})
+
+
 @app.route("/api/channel/leave", methods=["GET", "POST"])
 def api_channel_leave():
     """Where viewers leave. POST reads what is due from YouTube now."""
@@ -8307,7 +8332,7 @@ def api_youtube_login():
         return jsonify({"ok": True, **youtube.status()})
     d = request.get_json(silent=True) or {}
     try:
-        url = youtube.begin(str(d.get("client_id") or ""), str(d.get("client_secret") or ""), then=_read_curves)
+        url = youtube.begin(str(d.get("client_id") or ""), str(d.get("client_secret") or ""), then=_signed_in)
     except ValueError as e:
         return jsonify({"error": str(e)}), 400
     subprocess.Popen(["open", url])
@@ -12128,6 +12153,7 @@ def main():
     news.begin_loop()
     early.begin_loop(_channel_url)
     where_left.begin_loop(numbers.videos, lambda: news.now_et().date())
+    auto_numbers.begin_loop(lambda: news.now_et().date(), plan.numbers_changed)
 
     # Put the working files of published work in the Trash
     tidy.start()

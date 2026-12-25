@@ -93,7 +93,7 @@ function Reading({ data, load }) {
   async function out() {
     const d = await api('DELETE', '/api/youtube/login')
     if (d.error) toast.error(d.error)
-    else toast('ClipCutter is signed out of YouTube', { description: 'The curves it already read stay here.' })
+    else toast('ClipCutter is signed out of YouTube', { description: 'What it already read stays here, and nothing new comes in.' })
     void load()
   }
   if (!login.connected) return null
@@ -178,7 +178,7 @@ function Curve({ u, tall }) {
 }
 
 /** The one-time setup, or just the sign-in when the setup is done. */
-function Connect({ login, problem, load, again = false }) {
+export function Connect({ login, problem, load, again = false }) {
   const [id, setId] = useState('')
   const [secret, setSecret] = useState('')
   const [fresh, setFresh] = useState(false) // he wants to enter another ID
@@ -210,7 +210,10 @@ function Connect({ login, problem, load, again = false }) {
           <ol className="mt-5 grid max-w-[76ch] gap-3 text-[14px] leading-relaxed">
             <Step n={1}><Out url="https://console.cloud.google.com/auth/overview/personal">Open Google's page for personal apps</Out> with the Google account that owns your channel. Pick <b className="font-semibold">Desktop app</b> as the type and continue.</Step>
             <Step n={2}>Google shows a <b className="font-semibold">client ID</b> and a <b className="font-semibold">client secret</b>. Copy both in here. Google shows the secret only once.</Step>
-            <Step n={3}><Out url="https://console.cloud.google.com/apis/library/youtubeanalytics.googleapis.com">Switch on the YouTube Analytics API</Out> for that same project.</Step>
+            <Step n={3}>
+              For that same project, switch on these three, each with the blue button on its page: <Out url="https://console.cloud.google.com/apis/library/youtubeanalytics.googleapis.com">YouTube Analytics API</Out>, <Out url="https://console.cloud.google.com/apis/library/youtubereporting.googleapis.com">YouTube Reporting API</Out> and <Out url="https://console.cloud.google.com/apis/library/youtube.googleapis.com">YouTube Data API v3</Out>.
+            </Step>
+            <Step n={4}>Sign in below and tick every box on Google's page. They only allow reading.</Step>
           </ol>
           <div className="mt-5 grid max-w-[560px] gap-3">
             <label className="grid gap-1 text-[13px] font-medium">Client ID<Input value={id} onChange={(e) => setId(e.target.value)} placeholder="…apps.googleusercontent.com" autoComplete="off" spellCheck={false} /></label>
