@@ -2143,33 +2143,6 @@ def export_fcpxml(
     asset = ET.SubElement(resources, "asset", **asset_attrs)
     ET.SubElement(asset, "media-rep", kind="original-media", src=file_url)
 
-    # Split video-only (r2v) & audio-only (r2a) aliases for V2/A2 outtakes so DaVinci Resolve
-    # strictly locks V1/A1=Kept, V2/A2=Outtakes (lane 1 / -1), V3/A3=Motion (lane 2 / -2), A4=Music (lane -3)!
-    src_has_audio = bool(video_info.get("has_audio", True))
-    r2v_asset = ET.SubElement(
-        resources, "asset",
-        id="r2v",
-        name=Path(abs_video).name,
-        start="0s",
-        duration=_fcpx_time(src_frames, fps_num, fps_den),
-        hasVideo="1",
-        format="r1",
-    )
-    ET.SubElement(r2v_asset, "media-rep", kind="original-media", src=file_url)
-    if src_has_audio:
-        r2a_asset = ET.SubElement(
-            resources, "asset",
-            id="r2a",
-            name=Path(abs_video).name,
-            start="0s",
-            duration=_fcpx_time(src_frames, fps_num, fps_den),
-            hasAudio="1",
-            audioSources="1",
-            audioChannels=str(audio_ch),
-            audioRate=str(audio_rate),
-        )
-        ET.SubElement(r2a_asset, "media-rep", kind="original-media", src=file_url)
-
     # Register still-image / video-clip <format> and <asset> resources for enabled visual aids.
     # For video clips with audio (motion graphics & animated Title Card), split video-only (V3 lane="2")
     # and audio-only (A3 lane="-2") assets so Resolve NEVER mixes motion SFX onto A2!
@@ -2275,6 +2248,13 @@ def export_fcpxml(
     # so DaVinci Resolve's Edit -> Delete Gaps always closes 100% of gaps cleanly!).
     spine_index: list[tuple[ET.Element, int, int, int, bool]] = []
 
+    def _spare_clip(gap: ET.Element, name: str, start_f: int, dur_f: int) -> ET.Element:
+        """A spare clip on track 2, over its own gap in track 1. Picture and sound are one clip, as on track 1, or Resolve leaves them unlinked."""
+        return ET.SubElement(
+            gap, "asset-clip", lane="1", name=name, ref="r2", offset="0s",
+            start=_fcpx_time(start_f, fps_num, fps_den), duration=_fcpx_time(dur_f, fps_num, fps_den), tcFormat="NDF",
+        )
+
     if is_dual:
         kept_spans = []
         for c in sorted(timeline["clips"], key=lambda x: x["start_frame"]):
@@ -2298,27 +2278,7 @@ def export_fcpxml(
                 start="0s",
                 duration=_fcpx_time(g_dur, fps_num, fps_den),
             )
-            cut_clip = ET.SubElement(
-                gap_el, "asset-clip",
-                lane="1",
-                name=f"{stem} [{label}]",
-                ref="r2v",
-                offset="0s",
-                start=_fcpx_time(g_start, fps_num, fps_den),
-                duration=_fcpx_time(g_dur, fps_num, fps_den),
-                tcFormat="NDF",
-            )
-            if src_has_audio:
-                ET.SubElement(
-                    gap_el, "asset-clip",
-                    lane="-1",
-                    name=f"{stem} [{label}]",
-                    ref="r2a",
-                    offset="0s",
-                    start=_fcpx_time(g_start, fps_num, fps_den),
-                    duration=_fcpx_time(g_dur, fps_num, fps_den),
-                    tcFormat="NDF",
-                )
+            cut_clip = _spare_clip(gap_el, f"{stem} [{label}]", g_start, g_dur)
             mk_attrs = {
                 "start": _fcpx_time(g_start, fps_num, fps_den),
                 "duration": frame_dur,
@@ -2523,27 +2483,7 @@ def export_fcpxml(
                 start="0s",
                 duration=_fcpx_time(vdur, fps_num, fps_den),
             )
-            alt_clip = ET.SubElement(
-                gap_el, "asset-clip",
-                lane="1",
-                name=f"{stem} [{vlbl[:24]}]",
-                ref="r2v",
-                offset="0s",
-                start=_fcpx_time(vs, fps_num, fps_den),
-                duration=_fcpx_time(vdur, fps_num, fps_den),
-                tcFormat="NDF",
-            )
-            if src_has_audio:
-                ET.SubElement(
-                    gap_el, "asset-clip",
-                    lane="-1",
-                    name=f"{stem} [{vlbl[:24]}]",
-                    ref="r2a",
-                    offset="0s",
-                    start=_fcpx_time(vs, fps_num, fps_den),
-                    duration=_fcpx_time(vdur, fps_num, fps_den),
-                    tcFormat="NDF",
-                )
+            alt_clip = _spare_clip(gap_el, f"{stem} [{vlbl[:24]}]", vs, vdur)
             ET.SubElement(
                 alt_clip, "marker",
                 start=_fcpx_time(vs, fps_num, fps_den),

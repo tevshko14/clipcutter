@@ -34,6 +34,7 @@ from pathlib import Path
 from typing import Any, Callable, Iterable, Optional
 
 import cc_factlock as factlock
+import cc_layout as layout
 import cc_own_words as own_words
 from cc_config import (
     APP_DIR,
@@ -280,6 +281,8 @@ def _design_version(cue: dict) -> int:
     p, tpl = cue.get("props") or {}, cue.get("template")
     if tpl in ("waterfall_bridge", "money_flow"):  # the money used to stop dead when the clip was stretched
         return 2
+    if tpl == "price_math":  # labels at the same price were drawn over each other, and 11.5x was shown as 12x
+        return 2
     # The title over a slide the camera moves in on used to be black on navy.
     if tpl == "media_showcase" and cue.get("look") == "clean" and (p.get("speech") or {}).get("focus") and str(p.get("headline") or "").strip():
         return 2
@@ -504,7 +507,7 @@ def weave_cues_with_framed_phase3(
                 "rendered_path": prev["rendered_path"],
                 "render_hash": prev["render_hash"],
                 "status": "rendered",
-                **({"tag": prev["tag"]} if prev.get("tag") else {}),
+                **{k: prev[k] for k in ("tag", "layout", "layout_ok") if prev.get(k)},
             }
         merged_framed.append(fc)
 
@@ -3103,6 +3106,7 @@ class _PersistentRemotionWorker:
         self.env = env
         self.proc: Optional[subprocess.Popen] = None
         self._events: queue.Queue = queue.Queue()
+        self.layout: list[dict] = []  # where the text was in the last clip, see cc_layout.py
         self._stderr_tail: list[str] = []
         self._reader_thread: Optional[threading.Thread] = None
         self._stderr_thread: Optional[threading.Thread] = None
@@ -3205,6 +3209,7 @@ class _PersistentRemotionWorker:
                 continue
             etype = ev.get("event")
             if etype == "done" and (not target_id or ev.get("id") == target_id):
+                self.layout = ev.get("layout") or []
                 return ("ok", f"{ev.get('elapsed_sec', 0)}s")
             if etype == "error" and (not target_id or ev.get("id") == target_id):
                 return ("error", str(ev.get("error") or "Remotion render failed")[-300:])
@@ -3401,6 +3406,7 @@ def render_motion_cues_batch(
 
     base_cmd, env = _build_remotion_runtime(engine_dir)
     concurrency = _optimal_remotion_concurrency()
+    checking = bool(load_config().get("check_graphics", True))
 
     # Check which target cues actually still need rendering
     pending_cues = []
@@ -3479,8 +3485,10 @@ def render_motion_cues_batch(
         cue_hash: str,
         is_ov: bool,
         staged_p: Optional[Path],
+        samples: Optional[list] = None,
     ) -> None:
         try:
+            notes = layout.look_over(cue_ref, samples, layout.frame_of(str(tmp_path))) if samples else []
             if is_ov:
                 compress_alpha_overlay_hevc(tmp_path, env=env, extend_handle_sec=MOTION_EXTEND_HANDLE_SEC)
             else:
@@ -3497,6 +3505,7 @@ def render_motion_cues_batch(
                     cue_ref["render_hash"] = cue_hash
                     cue_ref["status"] = "rendered"
                     cue_ref["has_preview"] = True
+                    cue_ref["layout"] = {"for": cue_hash, "notes": notes}
                     cue_ref.pop("error", None)
                 done_now = sum(1 for c in enabled_cues if c.get("status") == "rendered")
                 if progress_cb:
@@ -3600,7 +3609,7 @@ def render_motion_cues_batch(
                     {
                         "id": cue["id"],
                         "outputLocation": str(tmp_out),
-                        "inputProps": input_props,
+                        "inputProps": {**input_props, "check": True} if checking else input_props,
                         "isOverlay": is_overlay,
                         "concurrency": concurrency,
                     },
@@ -3626,7 +3635,7 @@ def render_motion_cues_batch(
                     break
                 if status == "ok" and tmp_out.is_file() and tmp_out.stat().st_size > 10_000:
                     # Hand off VideoToolbox ffmpeg + atomic promote to background thread and IMMEDIATELY render next clip!
-                    fut = post_pool.submit(_finalize_clip, cue, tmp_out, out_file, h, is_overlay, staged_file)
+                    fut = post_pool.submit(_finalize_clip, cue, tmp_out, out_file, h, is_overlay, staged_file, list(worker.layout))
                     post_futures.append(fut)
                     continue
                 # Error in persistent worker: record error & try to restart worker cleanly for remaining clips
@@ -3804,6 +3813,8 @@ def merge_render_results_into_motion(
                 updated.pop("tag", None)
                 if ren.get("tag"):
                     updated["tag"] = ren["tag"]
+                if ren.get("layout"):
+                    updated["layout"] = ren["layout"]
                 updated["status"] = "rendered"
                 updated.pop("error", None)
             elif ren.get("status") == "error":

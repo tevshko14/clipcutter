@@ -10,6 +10,19 @@ Write each line for Tevis: what he will notice, in plain words, no file or code 
 KINDS = ("new", "better", "fixed")
 
 RELEASES = [
+    {"version": "6.35.0", "date": "2026-12-25", "title": "Graphics get a second look", "changes": [
+        ("new", "ClipCutter looks over every graphic while it's made. Words on top of each other, cut off, off the edge, too small or too dark, and numbers shown rounded get a note in the graphics list. One click on It's fine and it won't come up again. Nothing is held back, and Settings > Graphics has a switch."),
+        ("new", "Both color looks are made while you review, so switching looks right before an export costs no wait. The one you don't use is removed when your next video comes in. Settings > Graphics has a switch."),
+        ("fixed", "Livestreams by show left out every livestream of the last week, so BEFORE THE BELL showed only one. A livestream has nearly all its watch hours after a day, so it now counts after two days. Videos still wait a week, as they keep growing."),
+        ("better", "Livestreams that are newer still show as open dots, so none seem to be missing."),
+        ("fixed", "New uploads also compares a livestream with your usual one after two days, not a week."),
+        ("fixed", "New uploads could take counts from a video's first days for its final ones when your last export was more than a week old."),
+        ("fixed", "Signing in with Google could hang in some browsers. And if a box isn't ticked, ClipCutter now says so right away."),
+        ("fixed", "YouTube descriptions, X posts and titles could fail with \"The AI came back without an answer\". The AI had tried to run a command it isn't allowed to run. It's now told what it may do, and the second try is stricter."),
+        ("fixed", "Clips on track 2 in DaVinci now come in with picture and sound linked, like on track 1. Trim or move one and the other follows."),
+        ("fixed", "Price Target Math printed two names over each other when both cases came to the same price. They now share one label, and 11.5x and 25.5% are no longer rounded, so the sum on screen adds up. Render it once more to get the new version."),
+        ("fixed", "When an export or a Short fails, you see the reason again. Sometimes it said \"list.remove(x)\" instead."),
+    ]},
     {"version": "6.34.0", "date": "2026-12-25", "title": "Your openings on the viewer curves", "changes": [
         ("new", "Where they leave, on the Insights page, marks the opening of each video you cut here: the first graphic, \"let's get into the news\", the subscribe line and where the story starts. Click The opening to see its first minutes up close."),
         ("new", "It works out whether more people leave during that part than right before and after it."),

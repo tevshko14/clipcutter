@@ -110,6 +110,21 @@ class Early(unittest.TestCase):
         self.assertEqual((young["against"], old["against"], old["label"]), (None, {"days": 0, "times": 1.5, "usual": 1000, "of": 5}, "SOFI"))
         self.assertEqual(hot["against"]["times"], 2, "already past where the others ended")
 
+    def test_a_livestream_is_compared_after_two_days(self):
+        saved = [{"id": f"o{i}", "title": "x", "type": "Livestream", "ticker": "SHOW", "date": "2026-12-01", "views": 1000} for i in range(5)]
+        self.put("three", 3, [(2.9, 500)], "Livestream")
+        self.put("new", 1, [(0.9, 500)], "Livestream")
+        got = self.view(saved, "Livestream")
+        self.assertEqual({u["id"]: u["against"] for u in got["uploads"]}, {"new": None, "three": {"days": 0, "times": 0.5, "usual": 1000, "of": 5}})
+        self.assertEqual((got["days"], self.view(saved)["days"]), (2, 7))
+
+    def test_counts_that_were_read_too_early_are_not_where_others_ended(self):
+        save = lambda i, day, views: {"id": i, "title": i, "type": "Video", "ticker": "SOFI", "date": day, "views": views}
+        saved = [save(f"o{i}", "2026-11-20", 1000) for i in range(5)] + [save(f"n{i}", "2026-12-09", 10) for i in range(9)]
+        self.put("mine", 8, [(7.9, 1500)])
+        got = ea.view(saved, lambda *a: "MU", NOW, read=dt.date(2026, 12, 10))["kinds"]["Video"]["uploads"]
+        self.assertEqual(next(u for u in got if u["id"] == "mine")["against"], {"days": 0, "times": 1.5, "usual": 1000, "of": 5})
+
     def test_older_ones_of_these_weeks_come_from_the_export(self):
         save = lambda i, day, views=1000: {"id": i, "title": i, "type": "Video", "ticker": "SOFI", "date": day, "views": views}
         saved = [save(f"o{i}", "2026-11-20") for i in range(5)] + [save("missing", "2026-12-10", 1500), save("both", "2026-12-20", 700)]

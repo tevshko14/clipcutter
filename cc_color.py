@@ -26,7 +26,7 @@ from typing import Any, Callable, Dict, Optional, Set
 import numpy as np
 from PIL import Image, ImageFilter
 
-from cc_config import APP_DIR
+from cc_config import APP_DIR, load_config
 from cc_log import log
 import cc_work
 
@@ -66,6 +66,10 @@ def _get_grade_lock(key: str) -> threading.Lock:
         return lk
 
 LUTS_DIR = APP_DIR / "luts"
+SPARE_DIR = APP_DIR / "color_spare"  # the look he didn't pick, until he does or the next video comes
+SPARE_ROOM = 25_000_000_000  # leave this much of the disk free
+SPARE_YIELDS = {"Rough cut", "Graphics render", "Short render"}  # he is waiting for these: coloring next to them makes graphics a quarter slower
+SPARE_CHECK_SEC, SPARE_GIVE_UP_SEC = 3.0, 4 * 3600
 LUTS_DIR.mkdir(parents=True, exist_ok=True)
 
 DEFAULT_COLOR_LOOK = "look1"
@@ -463,6 +467,7 @@ def render_graded_video_if_needed(
     progress_cb: Optional[Callable[[int, Optional[int]], None]] = None,
     cancel_event: Optional[threading.Event] = None,
     low_priority: bool = False,
+    spare: bool = False,
 ) -> str:
     """Non-destructively produce (or reuse cached) graded MP4 via Apple Silicon VideoToolbox hardware encode.
 
@@ -480,7 +485,7 @@ def render_graded_video_if_needed(
         return str(src_p)
 
     out_mp4 = _graded_output_path(src_p, lid, out_dir=out_dir)
-    out_key = str(out_mp4)
+    out_key = str(out_mp4)  # the same for a spare, so an export waits for it instead of starting over
     lock = _get_grade_lock(out_key)
 
     # If background pre-bake already holds this lock, forward its live % progress until it finishes!
@@ -495,7 +500,9 @@ def render_graded_video_if_needed(
             time.sleep(0.5)
 
     with lock:
-        if out_mp4.is_file() and out_mp4.stat().st_size > 50_000:
+        if spare and not _ready(out_mp4):
+            out_mp4 = _spare_path(src_p, lid)
+        if _ready(out_mp4) or (not spare and _take_spare(src_p, lid, out_mp4)):
             _GRADE_PROGRESS[out_key] = {"status": "done", "pct": 100, "eta_sec": 0, "look_id": lid}
             if progress_cb:
                 try:
@@ -588,7 +595,7 @@ def get_prebake_status(src_video: str | Path, look_id: str) -> Dict[str, Any]:
     if lid == "raw" or not src_p.is_file():
         return {"status": "raw", "pct": 100, "cached": True, "look_id": lid}
     out_mp4 = _graded_output_path(src_p, lid)
-    if out_mp4.is_file() and out_mp4.stat().st_size > 50_000:
+    if _ready(out_mp4) or _ready(_spare_path(src_p, lid)):
         return {"status": "done", "pct": 100, "cached": True, "look_id": lid, "path": str(out_mp4)}
     st = _GRADE_PROGRESS.get(str(out_mp4)) or {}
     return {
@@ -600,8 +607,89 @@ def get_prebake_status(src_video: str | Path, look_id: str) -> Dict[str, Any]:
     }
 
 
+def _spare_path(src_p: Path, lid: str) -> Path:
+    return SPARE_DIR / _graded_output_path(src_p, lid).name
+
+
+def _ready(path: Path) -> bool:
+    return path.is_file() and path.stat().st_size > 50_000
+
+
+def _take_spare(src_p: Path, lid: str, out_mp4: Path) -> bool:
+    """Move the look made just in case to where finished ones go. Called with that look's lock held."""
+    spare = _spare_path(src_p, lid)
+    if _ready(out_mp4) or not _ready(spare):
+        return _ready(out_mp4)
+    part = out_mp4.parent / f".{out_mp4.stem}_{os.getpid()}_{threading.get_ident()}_tmp.mp4"
+    try:
+        shutil.move(str(spare), str(part))
+        os.replace(part, out_mp4)
+    except OSError as e:
+        part.unlink(missing_ok=True)
+        log.warning("Couldn't use the color look made ahead of time, making it again: %s", e)
+    return _ready(out_mp4)
+
+
+def _drop_spares(but: str = "") -> None:
+    """Remove the looks nobody picked, unless one is being made right now."""
+    with _PREBAKE_STATE_LOCK:
+        if any(v.get("making") and v["thread"].is_alive() for v in _PREBAKE_BY_SRC.values()):
+            return
+    for old in SPARE_DIR.glob("*.mp4"):
+        if not but or not old.name.lstrip(".").startswith(but):
+            old.unlink(missing_ok=True)
+
+
+class _InTheWay:
+    """Stops a spare look when its video is dropped, and also when he goes live or waits for something else."""
+
+    def __init__(self, dropped: threading.Event):
+        self.dropped, self.checked, self.live = dropped, 0.0, False
+
+    def is_set(self) -> bool:
+        if self.dropped.is_set() or cc_work.anything_of(SPARE_YIELDS):
+            return True
+        if time.monotonic() - self.checked >= SPARE_CHECK_SEC:
+            self.checked, self.live = time.monotonic(), cc_work.someone_live()
+        return self.live
+
+
+def _make_spares(src_p: Path, chosen: str, state: Dict[str, Any]) -> None:
+    """Make the looks he didn't pick too, so changing his mind at export costs no wait. Only the newest video keeps them."""
+    if not load_config().get("both_color_looks", True):
+        _drop_spares()
+        return
+    for lid in COLOR_LOOKS:
+        if lid in ("raw", chosen) or state["cancel_event"].is_set() or _ready(_graded_output_path(src_p, lid)) or _ready(_spare_path(src_p, lid)):
+            continue
+        SPARE_DIR.mkdir(parents=True, exist_ok=True)
+        _drop_spares(but=f"{src_p.stem}_look")
+        size = _probe_duration_sec(src_p) * 22e6 / 8
+        in_the_way, until = _InTheWay(state["cancel_event"]), time.monotonic() + SPARE_GIVE_UP_SEC
+        while time.monotonic() < until:
+            if in_the_way.is_set():
+                if state["cancel_event"].wait(SPARE_CHECK_SEC):
+                    return
+                continue
+            if shutil.disk_usage(SPARE_DIR).free < size + SPARE_ROOM:
+                return
+            with _PREBAKE_STATE_LOCK:
+                if state["cancel_event"].is_set():
+                    return
+                state["making"] = lid
+            try:
+                with cc_work.work("Other color look ahead of time", src_p.name):
+                    render_graded_video_if_needed(src_p, lid, cancel_event=in_the_way, low_priority=True, spare=True)
+                break
+            except RuntimeError as e:
+                if "cancelled" not in str(e).lower():
+                    raise
+            finally:
+                state["making"] = ""
+
+
 def start_background_prebake(src_video: str | Path, look_id: str) -> Dict[str, Any]:
-    """Silently pre-bake `look_id` at low priority while Tevis reviews Rough Cut & Motion Graphics.
+    """Silently pre-bake `look_id` at low priority while Tevis reviews Rough Cut & Motion Graphics, then the look he didn't pick.
 
     Cancels any stale pre-bake on the same video for a different look immediately so only ONE encode runs.
     """
@@ -613,32 +701,35 @@ def start_background_prebake(src_video: str | Path, look_id: str) -> Dict[str, A
         cancel_background_prebake(src_p)
         return {"status": "raw", "cached": True}
 
-    out_mp4 = _graded_output_path(src_p, lid)
-    if out_mp4.is_file() and out_mp4.stat().st_size > 50_000:
-        # A cached selection also supersedes a different, still-running grade.
-        cancel_background_prebake(src_p)
-        return {"status": "done", "pct": 100, "cached": True, "look_id": lid}
-
+    status = get_prebake_status(src_p, lid)
     src_key = str(src_p.resolve())
     with _PREBAKE_STATE_LOCK:
         prev = _PREBAKE_BY_SRC.get(src_key)
+        if prev and not prev["cancel_event"].is_set() and prev.get("thread") and prev["thread"].is_alive():
+            # Already on it, or making a spare that is this look or that can go on next to a finished one.
+            if prev.get("making") == lid or (prev.get("look_id") == lid) or (prev.get("making") and status.get("cached")):
+                prev["look_id"] = lid
+                return status
         if prev:
-            if prev.get("look_id") == lid and not prev["cancel_event"].is_set() and prev.get("thread") and prev["thread"].is_alive():
-                return get_prebake_status(src_p, lid)
             # Switching look -> cancel previous look immediately!
             prev["cancel_event"].set()
-        cancel_ev = threading.Event()
+        state: Dict[str, Any] = {"look_id": lid, "out_mp4": str(_graded_output_path(src_p, lid)), "cancel_event": threading.Event(), "making": ""}
 
         def _worker():
             try:
-                with cc_work.work("Color look ahead of time", src_p.name):
-                    render_graded_video_if_needed(src_p, lid, cancel_event=cancel_ev, low_priority=True)
+                if not status.get("cached"):
+                    with cc_work.work("Color look ahead of time", src_p.name):
+                        render_graded_video_if_needed(src_p, lid, cancel_event=state["cancel_event"], low_priority=True)
+                _make_spares(src_p, lid, state)
             except Exception as e:
                 if "cancelled" not in str(e).lower():
                     log.warning("Background color pre-bake (%s) stopped: %s", lid, e)
 
         t = threading.Thread(target=_worker, daemon=True, name=f"color-prebake-{lid}")
-        _PREBAKE_BY_SRC[src_key] = {"look_id": lid, "out_mp4": str(out_mp4), "cancel_event": cancel_ev, "thread": t}
+        state["thread"] = t
+        _PREBAKE_BY_SRC[src_key] = state
         t.start()
+    if status.get("cached"):
+        return status
     log.info("Started background Studio Color Grade pre-bake (%s) for %s", lid, src_p.name)
     return {"status": "running", "pct": 1, "cached": False, "look_id": lid}

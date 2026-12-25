@@ -17,7 +17,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from http.server import BaseHTTPRequestHandler, HTTPServer
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any, Callable
 
 from cc_config import APP_DIR
@@ -30,7 +30,8 @@ REVOKE = "https://oauth2.googleapis.com/revoke"
 REPORTS = "https://youtubeanalytics.googleapis.com/v2/reports"
 READ = "https://www.googleapis.com/auth/yt-analytics.readonly"
 MONEY = "https://www.googleapis.com/auth/yt-analytics-monetary.readonly"
-SCOPES = (READ, "https://www.googleapis.com/auth/youtube.readonly", MONEY)
+LIST = "https://www.googleapis.com/auth/youtube.readonly"
+SCOPES = (READ, LIST, MONEY)
 DATA = "https://www.googleapis.com/youtube/v3/"
 BULK = "https://youtubereporting.googleapis.com/"
 SERVICES = (("youtubereporting", "YouTube Reporting API"), ("youtube.googleapis.com", "YouTube Data API v3"))
@@ -170,6 +171,8 @@ def begin(client_id: str = "", client_secret: str = "", ask: Callable[..., dict]
     state, verifier = secrets.token_urlsafe(24), secrets.token_urlsafe(64)
 
     class Door(BaseHTTPRequestHandler):
+        timeout = 10
+
         def do_GET(self):
             q = {k: v[0] for k, v in urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query).items()}
             if not secrets.compare_digest(q.get("state", ""), state):  # not the answer to this sign-in
@@ -199,7 +202,7 @@ def begin(client_id: str = "", client_secret: str = "", ask: Callable[..., dict]
         def log_message(self, *_):  # the address holds the code
             pass
 
-    server = HTTPServer(("127.0.0.1", 0), Door)
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Door)  # Chrome often opens a spare connection first and says nothing on it
     server.timeout, server.answered = 1, False
     back = f"http://127.0.0.1:{server.server_port}"
     _login.clear()
@@ -223,8 +226,8 @@ def begin(client_id: str = "", client_secret: str = "", ask: Callable[..., dict]
 
 def _finish(code: str, verifier: str, back: str, client_id: str, client_secret: str, ask: Callable[..., dict]) -> None:
     got = ask(TOKEN, {"client_id": client_id, "client_secret": client_secret, "code": code, "code_verifier": verifier, "redirect_uri": back, "grant_type": "authorization_code"})
-    if READ not in got.get("scope", READ).split():
-        raise Refused("login", "The box for YouTube Analytics wasn't ticked on Google's page. Please sign in again and tick it.")
+    if not {READ, LIST} <= set(got.get("scope", f"{READ} {LIST}").split()):
+        raise Refused("login", "A box wasn't ticked on Google's page. Please sign in again and tick every box.")
     if not got.get("refresh_token"):
         raise Refused("login", "Google didn't allow ClipCutter to stay signed in. Please try again.")
     with _LOCK:

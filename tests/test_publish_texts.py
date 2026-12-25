@@ -23,6 +23,16 @@ class EmptyAnswers(unittest.TestCase):
     def test_an_empty_answer_is_asked_for_once_more(self):
         self.assertEqual(self.ask((EMPTY, 0), (GOOD, 0)), (("c2", GOOD["structured_output"]), 2))
 
+    def test_it_is_told_which_commands_work_and_the_second_time_none(self):
+        asked = mock.Mock(side_effect=[prod.EmptyAnswer("x"), ("c", {})])
+        with mock.patch.object(prod, "_call_agy_once", asked), mock.patch.object(prod.time, "sleep"):
+            prod.call_agy("Write it.", {})
+        first, second = (c.args[0] for c in asked.call_args_list)
+        self.assertTrue(first.startswith("Write it.") and second.startswith("Write it."))
+        self.assertIn("a plain `ls` works", first)
+        self.assertIn("not even `ls`", second)
+        self.assertNotIn("a plain `ls` works", second)
+
     def test_two_empty_answers_give_a_plain_message(self):
         text, count = self.ask((EMPTY, 0), (EMPTY, 0))
         self.assertEqual(count, 2)

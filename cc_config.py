@@ -100,6 +100,10 @@ DEFAULT_CONFIG = {
     "motion_review_model": "",
     # "clean" is the look Tevis chose on 2026-12-21; "classic" keeps the earlier versions of the same designs.
     "motion_look": "clean",
+    # Looks over each graphic as it renders for words on top of each other, cut off, too small or too dark (cc_layout.py).
+    "check_graphics": True,
+    # Also makes the color look he didn't pick, so changing it at export costs no wait.
+    "both_color_looks": True,
     "motion_density": "high",
     "motion_music_mode": "off",
     "motion_music_track": "01_Royal_Ambient_Piano.wav",
@@ -705,6 +709,19 @@ def config_transaction(fn):
         with CONFIG_LOCK:
             return fn(*args, **kwargs)
     return _locked
+
+
+# Nobody is there to approve what the Antigravity AI wants to run. It may list a folder and read files; one other command, even a
+# calendar, ends its run with an empty answer.
+AGY_RULES = (
+    "\n\nRUNNING COMMANDS: read files with your file reading tool. If you need to see what is in a folder, a plain `ls` works. "
+    "Any other shell command (find, grep, cat, python, cal, date) is refused and ends this run without an answer, so never use one. "
+    "If something isn't where you expect it, go on without it."
+)
+AGY_NO_COMMANDS = (
+    "\n\nYOUR LAST TRY ENDED WITHOUT AN ANSWER because it tried to run a shell command. Run no shell commands at all this time, not even `ls`. "
+    "Use what is written above and files whose exact path you know, then give the answer."
+)
 
 
 def current_claude(name: Any) -> str:

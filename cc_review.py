@@ -19,7 +19,7 @@ from typing import Callable
 
 import cc_numbers as numbers
 import cc_opening
-from cc_advice import AROUND, ENOUGH, NEEDED, SETTLED, _day, since
+from cc_advice import AROUND, ENOUGH, NEEDED, _day, settled, since
 from cc_db import with_db
 
 GOOD, POOR = 1.25, 0.75  # watch hours next to the usual ones, for a Short its views
@@ -153,7 +153,7 @@ def live(ms: list[dict]) -> dict:
 
 def page(vs: list[dict], today: dt.date, read: dt.date, kind: str = "Video") -> dict:
     """Every upload of one kind from the last half year, newest first: the settled ones with a verdict, the others with their numbers so far."""
-    start, last = since(today), min(today, read - dt.timedelta(days=SETTLED))
+    start, last = since(today), min(today, read - settled(kind))
     mine = [v for v in vs if v["type"] == kind and start <= _day(v) <= today]
     ms = measure([v for v in mine if _day(v) <= last], kind)
     shown = defaultdict(list)
@@ -180,7 +180,7 @@ def page(vs: list[dict], today: dt.date, read: dt.date, kind: str = "Video") -> 
                 "is": {"watch": v["watch"], "shown": v["views"] if kind == "Short" else v["imp"], "clicked": v["ctr"], "stayed": _held(v) if v["views"] and v["watch"] is not None else None}}
                for v in sorted(mine, key=_day, reverse=True) if v["id"] not in judged]
     total = lambda k: sum(v[k] or 0 for v in mine)
-    return {"videos": out, "waiting": waiting, "since": start.isoformat(), "new": sum(_day(v) > last for v in mine), "needed": NEEDED + 1, "settled": sum(_day(v) <= last for v in mine),
+    return {"videos": out, "waiting": waiting, "since": start.isoformat(), "new": sum(_day(v) > last for v in mine), "needed": NEEDED + 1, "days": settled(kind).days, "settled": sum(_day(v) <= last for v in mine),
             "total": {"n": len(mine), **{k: total(k) for k in ("views", "watch", "rev", "subs")}, "share": total("watch") / (sum(v["watch"] or 0 for v in vs if start <= _day(v) <= today) or 1)},
             "habits": habits(ms) if kind != "Short" and ms else {"clear": [], "unclear": []}, "live": live(ms) if kind == "Livestream" and ms else None}
 

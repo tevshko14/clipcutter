@@ -41,6 +41,7 @@ import {
 import { prettyDates } from './chartScale';
 import { BackdropContext, BackdropInput, TailContext } from './cleanKit';
 import { CLEAN_DESIGNS, CLEAN_ONLY } from './cleanDesigns';
+import { LayoutCheck } from './LayoutCheck';
 import { GeoMapStoryTemplate } from './template_geo_map';
 import { MotionStyleConfig, MotionThemeProvider, resolveMotionTheme, SceneTransition } from './theme';
 
@@ -54,6 +55,8 @@ export interface MotionClipInputProps {
   look?: string;
   /** The moving background for full-screen slides. */
   backdrop?: BackdropInput | null;
+  /** Report where the text is while rendering, for cc_layout.py. */
+  check?: boolean;
   props: Record<string, any>;
   style?: Partial<MotionStyleConfig> | null;
 }
@@ -64,11 +67,13 @@ export const DynamicMotionClip: React.FC<MotionClipInputProps> = ({
   tailSec = 0,
   look,
   backdrop,
+  check = false,
   props: rawProps = {},
   style,
 }) => {
   const props = React.useMemo(() => prettyDates(rawProps), [rawProps]);
   const resolvedTheme = resolveMotionTheme(style);
+  const root = React.useRef<HTMLDivElement>(null);
   const isOverlay =
     transparent ||
     template === 'checklist_overlay' ||
@@ -200,6 +205,7 @@ export const DynamicMotionClip: React.FC<MotionClipInputProps> = ({
   return (
     <MotionThemeProvider style={style}>
       <div
+        ref={root}
         style={{
           position: 'relative',
           width: 1920,
@@ -209,6 +215,7 @@ export const DynamicMotionClip: React.FC<MotionClipInputProps> = ({
       >
         <SceneTransition transparent={isOverlay}>{body}</SceneTransition>
       </div>
+      {check ? <LayoutCheck root={root} /> : null}
     </MotionThemeProvider>
   );
 };

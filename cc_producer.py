@@ -27,7 +27,7 @@ from difflib import SequenceMatcher
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
-from cc_config import load_config
+from cc_config import AGY_NO_COMMANDS, AGY_RULES, load_config
 from cc_db import producer_update, row_to_dict, rows_to_list, with_db
 from cc_log import log
 import cc_work
@@ -508,12 +508,12 @@ def call_agy(
     conversation_id: str = "",
     timeout_sec: int = 360,
 ) -> Tuple[str, Dict[str, Any]]:
-    """`_call_agy_once`, asked a second time when it comes back empty: it sometimes reports success with no answer in it."""
+    """`_call_agy_once`, asked a second time when it comes back empty: it stops there when it tries a command it may not run."""
     try:
-        return _call_agy_once(prompt, schema, conversation_id, timeout_sec)
+        return _call_agy_once(prompt + AGY_RULES, schema, conversation_id, timeout_sec)
     except EmptyAnswer:
         time.sleep(3)
-    return _call_agy_once(prompt, schema, conversation_id, timeout_sec)
+    return _call_agy_once(prompt + AGY_NO_COMMANDS, schema, conversation_id, timeout_sec)
 
 
 def _call_agy_once(prompt: str, schema: Dict[str, Any], conversation_id: str, timeout_sec: int) -> Tuple[str, Dict[str, Any]]:

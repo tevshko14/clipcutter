@@ -68,6 +68,7 @@ class Timing(unittest.TestCase):
         for cut in (None, 2):
             U = units(MATH, cut_after=cut)
             c = cue("price_math", {"title": "t", "today": "$90", "cases": CASES}, U)
+            self.assertEqual(mot._design_version(c), 2, "an old render had labels over each other")
             self.assertEqual(ss.sync([c], U), 1)
             bear, base = c["props"]["speech"]["at"]
             self.assertEqual((bear["revenue"], bear["margin"], bear["multiple"], bear["price"]),

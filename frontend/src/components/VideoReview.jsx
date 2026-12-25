@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react'
 import { ChevronDown, Loader2 } from 'lucide-react'
 import { api } from '@/lib/api'
-import { PARTS, PLURAL, TYPES, count, day, fits, length, many, money, plural, reason } from '@/lib/channel'
+import { PARTS, PLURAL, TYPES, count, day, fits, length, many, money, plural, reason, waited } from '@/lib/channel'
 import { cn } from '@/lib/utils'
 import { Label } from '@/components/ChannelLabel'
 import { Tip } from '@/components/ui/Tip'
@@ -54,7 +54,7 @@ function Kind({ kind }) {
         {short
           ? `Judged on views, because nobody clicks a Short in the feed. In ${his} of those ${poor.length} people swiped away sooner than usual.`
           : `In ${his} of those ${poor.length} fewer people clicked or they left sooner. In ${topic} people clicked and stayed about as usual, but YouTube showed the ${one} less, which points to the topic. YouTube also shows a ${one} less when few click or stay, so those two come first.`}
-        {data.new > 0 && ` ${many(data.new, `newer ${one}`)} ${data.new > 1 ? 'were' : 'was'} less than a week old in your last export. ${data.new > 1 ? 'They are' : 'It is'} in the list with the numbers so far, and compared after your next one.`}
+        {data.new > 0 && ` ${many(data.new, `newer ${one}`)} ${data.new > 1 ? 'were' : 'was'} less than ${waited(data.days)} old in your last export. ${data.new > 1 ? 'They are' : 'It is'} in the list with the numbers so far, and compared after your next one.`}
       </p>
       {habits.clear.map((h) => (
         <p key={h.name} className="mt-2 max-w-[82ch] text-[14px] leading-relaxed">
@@ -124,7 +124,7 @@ const Few = ({ data, one, short }) => (
   <div className="pb-2 pt-5">
     <h2 className="text-[26px] font-semibold leading-tight tracking-[-0.025em]">Too few {one}s to compare yet</h2>
     <p className="mt-2 max-w-[82ch] text-[14px] leading-relaxed text-[var(--ink-secondary)]">
-      It takes {data.needed} that were at least a week old in your last export. So far there {data.settled === 1 ? 'is' : 'are'} {data.settled} since {day(data.since)}, when YouTube changed how it counts views{data.new > 0 && `, and ${data.new} newer ${data.new > 1 ? 'ones' : 'one'} that will count after your next export`}. Until then, these are their own numbers.
+      It takes {data.needed} that were at least {waited(data.days)} old in your last export. So far there {data.settled === 1 ? 'is' : 'are'} {data.settled} since {day(data.since)}, when YouTube changed how it counts views{data.new > 0 && `, and ${data.new} newer ${data.new > 1 ? 'ones' : 'one'} that will count after your next export`}. Until then, these are their own numbers.
     </p>
     {short && data.total.n > 0 && <Brought data={data} />}
   </div>

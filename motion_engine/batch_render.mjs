@@ -21,6 +21,7 @@ import { openBrowser, renderMedia, renderStill, selectComposition } from '@remot
 
 const PREFIX = '__CC_BATCH__:';
 const RECYCLE_EVERY = 30;
+const LAYOUT_PREFIX = '__CC_LAYOUT__:'; // printed by src/LayoutCheck.tsx
 
 function emit(obj) {
   process.stdout.write(`${PREFIX}${JSON.stringify(obj)}\n`);
@@ -82,6 +83,13 @@ async function renderOneClip(job) {
 
   let lastErr = null;
   for (let attempt = 1; attempt <= 2; attempt++) {
+    const layout = [];
+    const onBrowserLog = ({ text }) => {
+      if (!text.startsWith(LAYOUT_PREFIX)) return;
+      try {
+        layout.push(JSON.parse(text.slice(LAYOUT_PREFIX.length)));
+      } catch {}
+    };
     try {
       const br = await ensureWarmBrowser();
       const composition = await selectComposition({
@@ -109,6 +117,7 @@ async function renderOneClip(job) {
           frame: stillFrame,
           imageFormat: 'png',
           logLevel: 'error',
+          onBrowserLog,
         });
       } else {
         const opts = {
@@ -119,6 +128,7 @@ async function renderOneClip(job) {
           puppeteerInstance: br,
           concurrency,
           logLevel: 'error',
+          onBrowserLog,
           hardwareAcceleration: 'if-possible',
         };
 
@@ -140,7 +150,7 @@ async function renderOneClip(job) {
       }
       renderedWithCurrentBrowser += 1;
       const elapsedSec = Math.round(((Date.now() - t0) / 1000) * 100) / 100;
-      return { ok: true, elapsed_sec: elapsedSec, attempts: attempt };
+      return { ok: true, elapsed_sec: elapsedSec, attempts: attempt, layout };
     } catch (err) {
       lastErr = err;
       // Close and refresh browser before transient 1x retry
@@ -184,7 +194,7 @@ async function main() {
     }
     const res = await renderOneClip(msg);
     if (res.ok) {
-      emit({ event: 'done', id: msg.id, elapsed_sec: res.elapsed_sec, attempts: res.attempts });
+      emit({ event: 'done', id: msg.id, elapsed_sec: res.elapsed_sec, attempts: res.attempts, layout: res.layout });
     } else {
       emit({ event: 'error', id: msg.id, error: res.error });
     }

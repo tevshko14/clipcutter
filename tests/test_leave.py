@@ -2,6 +2,7 @@
 
 import datetime as dt
 import json
+import socket
 import stat
 import time
 import unittest
@@ -102,8 +103,20 @@ class Leave(unittest.TestCase):
     def test_the_box_that_was_not_ticked(self):
         self.google.scope = yt.SCOPES[1]
         _, words, _ = self.sign_in(lambda q: {"state": q["state"], "code": "c"})
-        self.assertIn("tick it", words)
+        self.assertIn("tick every box", words)
         self.assertFalse(yt.connected())
+        self.google.scope = yt.READ  # the list of his uploads is needed too
+        self.assertIn("tick every box", self.sign_in(lambda q: {"state": q["state"], "code": "c"})[1])
+        self.assertFalse(yt.connected())
+
+    def test_a_connection_that_says_nothing_does_not_hold_up_the_sign_in(self):
+        def answer(q):
+            self.idle = socket.create_connection(("127.0.0.1", urllib.parse.urlparse(q["redirect_uri"]).port))
+            time.sleep(0.2)
+            return {"state": q["state"], "code": "c"}
+        self.assertIn("connected", self.sign_in(answer)[1])
+        self.idle.close()
+        self.assertEqual((yt.connected(), yt.status()["waiting"]), (True, False))
 
     def test_a_wrong_client_id(self):
         with self.assertRaises(ValueError):

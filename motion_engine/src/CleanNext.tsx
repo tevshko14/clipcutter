@@ -133,7 +133,7 @@ const money = (v: number) => {
 };
 /** He rounds out loud ("about $229"). Show his figure when it is close to the sum; the fact lock stops a price more than 2% off. */
 const spoken = (k: Case) => (k.said && Math.abs(k.said / k.price - 1) <= 0.02 ? k.said : k.price);
-const share = (v: number) => `$${v.toLocaleString('en-US', v < 10 ? { minimumFractionDigits: 2, maximumFractionDigits: 2 } : { maximumFractionDigits: 0 })}`;
+const share = (v: number, cents = false) => `$${v.toLocaleString('en-US', v < 10 || cents ? { minimumFractionDigits: 2, maximumFractionDigits: 2 } : { maximumFractionDigits: 0 })}`;
 
 type Case = { name: string; at: Data; revenue: number; margin: number; multiple: number; profit: number; eps: number; price: number; said: number };
 type Key = 'revenue' | 'margin' | 'profit' | 'eps' | 'multiple' | 'price';
@@ -167,19 +167,36 @@ export const CleanPriceMath: React.FC<{ props: Data }> = ({ props: p }) => {
   const i = Math.max(0, cases.filter((k) => c.s >= n(k.at.start)).length - 1), cur = cases[i];
   if (!cur) return null;
   const finish = ramp(c, endAt, 0.7);
+  // 11.5x shown as 12x would make a sum that doesn't add up, so a decimal or cents he gave stay on screen.
+  const tenths = (key: Key, by = 1) => (cases.some((k) => Math.abs(k[key] * by - Math.round(k[key] * by)) >= 0.05) ? 1 : 0), top = Math.max(today, ...cases.map((k) => k.price));
+  const cents = top < 100 && [p.today, ...p.cases.map((k: any) => k.price)].some((v) => /\.\d/.test(str(v))), price = (k: Case) => share(spoken(k), cents);
+  const margins = tenths('margin', 100), multiples = tenths('multiple');
   // The last case's numbers fade back until he says the new ones, so a half-changed sum is never on screen as fact.
   const term = (key: Key, fmt: (v: number) => string) => {
     const at = n(cur.at[key === 'eps' ? 'profit' : key]), q = c.go(at, 0.55), prev = i ? cases[i - 1][key] : cur[key] * 0.6;
     const fade = i ? 1 - 0.8 * ramp(c, n(cur.at.start), 0.35) : 0;
     return { text: fmt(q > 0 ? prev + (cur[key] - prev) * q : prev), on: Math.max(q, fade), lit: q };
   };
-  const rev = term('revenue', (v) => money(v === cur.revenue ? v : Math.round(v / 1e8) * 1e8 || v)), mar = term('margin', (v) => `${(v * 100).toFixed(0)}%`), pro = term('profit', money), eps = term('eps', share), mul = term('multiple', (v) => `${v.toFixed(0)}×`), res = term('price', (v) => share(v === cur.price ? spoken(cur) : v));
-  const tone = (k: Case) => (k.price < today ? c.red : c.gold), shown = c.s >= n(cur.at.price) || !i ? cur : cases[i - 1];
+  const rev = term('revenue', (v) => money(cases.some((k) => k.revenue === v) ? v : Math.round(v / 1e8) * 1e8 || v)), mar = term('margin', (v) => `${(v * 100).toFixed(margins)}%`), pro = term('profit', money), eps = term('eps', (v) => share(v, v < 100)), mul = term('multiple', (v) => `${v.toFixed(multiples)}×`), res = term('price', (v) => { const k = cases.find((x) => x.price === v); return k ? price(k) : share(v, cents); });
+  const tone = (k: Case) => (k.price < today * 0.99 ? c.red : c.gold), shown = c.s >= n(cur.at.price) || !i ? cur : cases[i - 1];
   const whole = cur.profit > 0; // otherwise he starts from earnings per share
   const cols = whole ? [{ t: rev, l: 'Revenue', x: 120, w: 345 }, { t: mar, l: 'Profit margin', x: 590, w: 330 }, { t: mul, l: 'Times earnings', x: 1020, w: 300 }]
     : [{ t: eps, l: 'Earnings a share', x: 300, w: 420 }, { t: mul, l: 'Times earnings', x: 890, w: 380 }];
-  const max = Math.max(1, today, ...cases.map((k) => k.price)) * 1.08, X = (v: number) => 120 + (v / max) * 1680, sy = 880;
+  const max = Math.max(1, top) * 1.08, X = (v: number) => 120 + (v / max) * 1680, sy = 880;
   const sign = (t: string, x: number, on: number) => <div style={{ position: 'absolute', left: x - 50, top: 368, width: 100, textAlign: 'center', fontSize: 84, fontWeight: 500, color: c.dim, opacity: on, lineHeight: 1 }}>{t}</div>;
+  // One label for each price: cases that come to the same price share it, and labels side by side never touch.
+  const wide = (t: string, size: number, weight: number) => (size * 1000) / c.fit(t, 1e6, 1000, weight, 0);
+  const spots = [...cases].sort((a, b) => a.price - b.price).reduce<Case[][]>((all, k) => { const g = all.find((o) => price(o[0]) === price(k)); if (g) g.push(k); else all.push([k]); return all; }, []).map((g) => {
+    const said = [...g].sort((a, b) => n(a.at.price) - n(b.at.price)), pct = Math.round((g[0].price / today - 1) * 100);
+    const change = !today ? '' : price(g[0]) === share(today, cents) ? 'same as today' : pct ? `${pct < 0 ? '−' : '+'}${Math.abs(pct)}%` : 'about the same';
+    const names = said.map((k, j) => { const text = `${j ? (j === said.length - 1 ? ' and ' : ', ') : ''}${k.name}`; return { text, w: wide(text, 38, 500), on: c.go(n(k.at.price) + 1, 0.4) }; });
+    const head = wide(price(g[0]), 58, 800) + (change ? 16 + wide(change, 38, 700) : 0), w = Math.min(1680, Math.max(head, names.reduce((sum, k) => sum + k.w, 0)) + 12);
+    return { k: said[0], names, change, head, w, x: X(g[0].price), left: 0 };
+  });
+  let edge = 120;
+  spots.forEach((g) => { g.left = Math.max(edge, g.x - g.w / 2); edge = g.left + g.w + 44; });
+  edge = 1800;
+  [...spots].reverse().forEach((g) => { g.left = Math.max(120, Math.min(g.left, edge - g.w)); edge = g.left - 44; });
   return (
     <Full c={c} title={str(p.title)} size={titleSize(c, str(p.title))}>
       <div style={{ position: 'absolute', left: 120, top: 226, display: 'flex', gap: 18 }}>
@@ -202,19 +219,24 @@ export const CleanPriceMath: React.FC<{ props: Data }> = ({ props: p }) => {
       </div>
       <div style={{ position: 'absolute', left: 120, top: sy, width: 1680, height: 6, borderRadius: 3, background: c.line, opacity: c.go(0.3) }} />
       {cases.map((k, j) => {
-        const q = ramp(c, n(k.at.price) + 0.35, 0.8), a = X(today), b = X(k.price), pct = Math.round((k.price / today - 1) * 100);
+        const q = ramp(c, n(k.at.price) + 0.35, 0.8), a = X(today), b = X(k.price);
         if (q <= 0) return null;
         return <React.Fragment key={j}>
           <div style={{ position: 'absolute', opacity: today ? 1 : 0, left: Math.min(a, a + (b - a) * q), top: sy, width: Math.abs(b - a) * q, height: 6, background: tone(k) }} />
           <div style={{ position: 'absolute', left: b - 17, top: sy - 14, width: 34, height: 34, borderRadius: 17, background: tone(k), opacity: c.go(n(k.at.price) + 1, 0.3), boxShadow: `0 0 0 9px ${c.mix(tone(k), 22)}` }} />
-          <In p={c.go(n(k.at.price) + 1, 0.4)} y={-14} style={{ position: 'absolute', left: Math.min(1520, Math.max(120, b - 140)), top: sy + 34, width: 280, textAlign: 'center' }}>
-            <div style={{ ...NUM, fontSize: 58, color: tone(k), lineHeight: 1.05 }}>{share(spoken(k))}</div>
-            <div style={{ fontSize: 38, color: c.soft, marginTop: 4 }}>{k.name}{today ? <b style={{ color: c.ink }}> {pct < 0 ? `−${-pct}` : `+${pct}`}%</b> : null}</div>
-          </In>
         </React.Fragment>;
       })}
+      {spots.map((g) => {
+        const near = (w: number) => Math.min(g.left + g.w - w, Math.max(g.left, g.x - w / 2)), line = g.names.reduce((sum, k) => sum + k.w * k.on, 0);
+        return <In key={g.k.name} p={g.names[0].on} y={-14} style={{ position: 'absolute', left: 0, top: sy + 34, whiteSpace: 'nowrap' }}>
+          <div style={{ position: 'absolute', left: near(g.head), display: 'flex', alignItems: 'baseline', gap: 16 }}>
+            <span style={{ ...NUM, fontSize: 58, color: tone(g.k), lineHeight: 1.05 }}>{price(g.k)}</span>{g.change ? <b style={{ fontSize: 38 }}>{g.change}</b> : null}
+          </div>
+          <div style={{ position: 'absolute', left: near(line), top: 66, fontSize: 38, color: c.soft, whiteSpace: 'pre' }}>{g.names.map((k) => <span key={k.text} style={{ opacity: k.on }}>{k.text}</span>)}</div>
+        </In>;
+      })}
       {today ? <In p={c.go(0.5)} y={-12} style={{ position: 'absolute', left: X(today) - 160, top: sy - 92, width: 320, textAlign: 'center' }}>
-        <div style={{ fontSize: 38, fontWeight: 700 }}>{share(today)} <span style={{ color: c.dim, fontWeight: 500 }}>today</span></div>
+        <div style={{ fontSize: 38, fontWeight: 700 }}>{share(today, cents)} <span style={{ color: c.dim, fontWeight: 500 }}>today</span></div>
         <div style={{ width: 6, height: 52, borderRadius: 3, background: c.ink, margin: '6px auto 0' }} />
       </In> : null}
     </Full>

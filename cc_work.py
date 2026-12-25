@@ -21,8 +21,15 @@ KEEP = 5000  # rows of times
 
 _CHANGED = threading.Condition()
 _running = 0
+_names: list = []  # what is running right now, one name per job
 _keeping = False  # set by the watcher itself, so one that never got going isn't counted on
 _mine = threading.local()  # the jobs this thread is inside of
+
+
+def anything_of(names) -> bool:
+    """Is one of these jobs running right now?"""
+    with _CHANGED:
+        return any(n in names for n in _names)
 
 
 def someone_live() -> bool:
@@ -112,14 +119,18 @@ def work(name: str, item: Any = "") -> Iterator[None]:
     jobs.append(job)
     started, t0 = time.time(), time.monotonic()
     _count(1)
+    with _CHANGED:
+        _names.append(name)
     try:
         yield
     except BaseException:
         job["ok"] = False
         raise
     finally:
+        with _CHANGED:
+            _names.remove(name)
         _count(-1)
-        jobs.remove(job)
+        jobs[:] = [j for j in jobs if j is not job]  # .remove() would take out a bigger job that looks the same
         seconds = time.monotonic() - t0
         if seconds >= LEAST_SEC:
             _save(name, str(item or ""), started, seconds, job["ok"])

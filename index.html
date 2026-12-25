@@ -4591,6 +4591,14 @@
           <div class="hint">Covers every graphic in long videos and the nine cards in Shorts. A graphic changes the next time you render it.</div>
         </div>
         <div class="field">
+          <label style="display:flex;gap:8px;align-items:flex-start;"><input type="checkbox" id="settingsCheckGraphics" style="width:auto;margin-top:3px;"><span>Look over every graphic</span></label>
+          <div class="hint">While a graphic is made, ClipCutter looks for words on top of each other, cut off, off the edge, too small or too dark, and numbers shown rounded. It leaves a note on the graphic. Nothing is held back.</div>
+        </div>
+        <div class="field">
+          <label style="display:flex;gap:8px;align-items:flex-start;"><input type="checkbox" id="settingsBothLooks" style="width:auto;margin-top:3px;"><span>Prepare both color looks</span></label>
+          <div class="hint">Makes Look 1 and Look 2 while you review, so switching before an export costs no wait. The one you don't use takes about 3 GB and is removed when your next video comes in.</div>
+        </div>
+        <div class="field">
           <label for="settingsMotionVersion">Planner</label>
           <select id="settingsMotionVersion"><option value="v1">v1: quick, one pass</option><option value="v2">v2: same pace, reads the whole video, checks its own graphics (testing)</option></select>
           <div class="hint">v2 ignores the model below. With a Gemini key it uses Gemini Helium, which has a free tier. With a Claude key it uses Claude Opus 5.6, which is paid. It takes several minutes. To check its work it sends stills of your graphics, including frames of you on camera, to that provider.</div>
@@ -8181,6 +8189,8 @@ async function openSettings(section) {
     if ($('settingsMotionModel')) $('settingsMotionModel').value = normMotionModel;
     if ($('settingsMotionVersion')) $('settingsMotionVersion').value = config.motion_director_version || 'v1';
     if ($('settingsMotionLook')) $('settingsMotionLook').value = config.motion_look || 'clean';
+    if ($('settingsBothLooks')) $('settingsBothLooks').checked = config.both_color_looks !== false;
+    if ($('settingsCheckGraphics')) $('settingsCheckGraphics').checked = config.check_graphics !== false;
     configureKeyDraft('settingsMotionApiKey', 'motion_director_api_key', config.configured_keys?.motion_director_api_key);
     configureKeyDraft('settingsTlClaudeKey', 'title_lab_anthropic_api_key', config.configured_keys?.title_lab_anthropic_api_key);
     if ($('settingsTlClaudeModel')) $('settingsTlClaudeModel').value = config.title_lab_claude_model || 'claude-sonnet-5-6';
@@ -8281,6 +8291,8 @@ async function saveSettings() {
       motion_director_model: $('settingsMotionModel')?.value || 'gemini-2.5-pro',
       motion_director_version: $('settingsMotionVersion')?.value || 'v1',
       motion_look: $('settingsMotionLook')?.value || 'clean',
+      check_graphics: $('settingsCheckGraphics')?.checked !== false,
+      both_color_looks: $('settingsBothLooks')?.checked !== false,
       motion_director_api_key: ($('settingsMotionApiKey')?.value || '').trim(),
       title_lab_anthropic_api_key: ($('settingsTlClaudeKey')?.value || '').trim(),
       title_lab_claude_model: $('settingsTlClaudeModel')?.value || 'claude-sonnet-5-6',
@@ -11437,8 +11449,9 @@ function pvRenderStep3Motion() {
         const cntUp = unified.filter(u => u.origin === 'upgraded_phase3').length;
         const cntEx = unified.filter(u => u.origin === 'phase3_exhibit').length;
         const cntTr = unified.filter(u => u.origin === 'title_raw').length;
-        const isRowFlagged = (u) => u.rowType === 'cue' && ((u.cue.enabled && pvCueHeld(u.cue)) || pvCueFlags(u.cue).some(f => f.severity === 'error' || f.severity === 'warning'));
+        const isRowFlagged = (u) => u.rowType === 'cue' && ((u.cue.enabled && (pvCueHeld(u.cue) || pvLayoutNotes(u.cue).length)) || pvCueFlags(u.cue).some(f => f.severity === 'error' || f.severity === 'warning'));
         const cntFlagged = unified.filter(isRowFlagged).length;
+        const onlyLooks = activeCues.some(c => pvLayoutNotes(c).length) && !unified.some(u => u.rowType === 'cue' && ((u.cue.enabled && pvCueHeld(u.cue)) || pvCueFlags(u.cue).some(f => f.severity === 'error' || f.severity === 'warning')));
         const cntDateErr = unified.filter(u => u.rowType === 'cue' && (u.cue.audit_flags || []).some(f => f.severity === 'error')).length;
         const cntHeld = heldCues.length;
         const cntHealed = unified.filter(u => u.rowType === 'cue' && (u.cue.audit_flags || []).some(f => f.type === 'auto_healed_year')).length;
@@ -11480,7 +11493,7 @@ function pvRenderStep3Motion() {
             <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0;font-size:13px;">
               ${cntFlagged > 0 ? `
                 <span style="font-weight:700;color:${cntDateErr > 0 ? 'var(--red)' : 'var(--yellow)'};">
-                  &#9888; Check numbers: ${cntDateErr > 0 ? `${cntDateErr} stale date error${cntDateErr === 1 ? '' : 's'}` : ''}${cntDateErr > 0 && cntHeld > 0 ? ' &middot; ' : ''}${cntHeld > 0 ? `${cntHeld} graphic${cntHeld === 1 ? '' : 's'} to check` : (cntDateErr > 0 ? '' : `${cntFlagged} to review`)}
+                  &#9888; ${onlyLooks ? 'Look at these' : 'Check numbers'}: ${cntDateErr > 0 ? `${cntDateErr} stale date error${cntDateErr === 1 ? '' : 's'}` : ''}${cntDateErr > 0 && cntHeld > 0 ? ' &middot; ' : ''}${cntHeld > 0 ? `${cntHeld} graphic${cntHeld === 1 ? '' : 's'} to check` : (cntDateErr > 0 ? '' : `${cntFlagged} to review`)}
                 </span>
                 <span style="color:var(--text-dim);">${cntHeld > 0 ? 'They are made either way. Settle these now, or delete what you don&rsquo;t like in Resolve.' : `Review only flagged slides instead of auditing all ${activeCues.length}.`}</span>
               ` : `
@@ -11611,6 +11624,7 @@ function pvRenderStep3Motion() {
                         ${c.has_real_prices ? '<span style="font-size:11px;font-weight:700;padding:1px 5px;border-radius:4px;background:rgba(59,130,246,0.18);color:var(--blue);">Real prices</span>' : ''}
                         ${(() => {
                           if (c.enabled && pvCueHeld(c)) return '<span style="font-size:11px;font-weight:700;padding:1px 6px;border-radius:4px;background:rgba(251,191,36,0.2);color:var(--yellow);border:1px solid rgba(251,191,36,0.45);">' + (pvCueEmpty(c) ? 'Left out: nothing to show' : 'Check') + '</span>';
+                          if (c.enabled && pvLayoutNotes(c).length) return '<span style="font-size:11px;font-weight:700;padding:1px 6px;border-radius:4px;background:rgba(251,191,36,0.2);color:var(--yellow);border:1px solid rgba(251,191,36,0.45);">Look at this one</span>';
                           const fl = pvCueFlags(c);
                           const errF = fl.find(f => f.severity === 'error');
                           const warnF = fl.find(f => f.severity === 'warning');
@@ -11650,7 +11664,7 @@ function pvRenderStep3Motion() {
                     ${!rs.running ? `<button class="btn-ghost btn-sm" onclick="pvMotionEditInBuilder('${c.id}')" title="Customize ticker, headline, stats or chart in Motion Studio Custom Builder & re-render just this cue" style="flex:0 0 auto;padding:3px 8px;font-size:12px;">Edit</button>` : ''}
                     <button class="btn-ghost btn-sm" onclick="pvMotionDeleteCue('${c.id}')" title="Remove cue" style="flex:0 0 auto;padding:3px 7px;font-size:12px;color:var(--text-dim);">&times;</button>
                   </div>
-                  ${c.enabled ? (pvCueHeld(c) ? pvFactNote(c) : pvFactFixed(c, rs.running)) : ''}
+                  ${c.enabled ? (pvCueHeld(c) ? pvFactNote(c) : pvFactFixed(c, rs.running)) + pvLayoutNote(c, rs.running) : ''}
                 </div>`;
             }).join('')}
           </div>
@@ -11799,6 +11813,28 @@ function pvCueEmpty(c) {
 // Number, quote and chart problems are shown with their controls by pvFactNote instead.
 function pvCueFlags(c) {
   return (c.audit_flags || []).filter(f => !['ungrounded_number', 'unverified_quote', 'unverified_chart', 'unverified_review'].includes(f.type));
+}
+
+// What looked wrong on the finished picture, without the things he said are fine. Gone once the graphic changes.
+function pvLayoutNotes(c) {
+  const seen = c.layout || {};
+  if (c.status !== 'rendered' || seen.for !== c.render_hash) return [];
+  return (seen.notes || []).filter(n => !(c.layout_ok || []).includes(n.text));
+}
+
+function pvLayoutNote(c, busy) {
+  const notes = pvLayoutNotes(c);
+  if (!notes.length) return '';
+  const btn = 'flex:0 0 auto;width:auto;padding:3px 10px;font-size:12px;';
+  return `
+    <div data-layout-note="${esc(c.id)}" style="grid-column:1/-1;padding:10px 12px;border-radius:7px;border:1px solid rgba(251,191,36,0.4);background:rgba(120,53,15,0.18);font-size:13px;display:flex;flex-direction:column;gap:8px;">
+      <div style="display:flex;flex-direction:column;gap:3px;">${notes.map(n => `<div>${esc(n.text)}</div>`).join('')}</div>
+      <div style="display:flex;gap:6px;flex-wrap:wrap;">
+        <button type="button" class="btn-ghost btn-sm" onclick="pvMotionPreviewCueId='${escJs(c.id)}';pvRenderStage();" style="${btn}">Play it</button>
+        ${busy ? '' : `<button type="button" class="btn-ghost btn-sm" onclick="pvMotionEditInBuilder('${escJs(c.id)}')" style="${btn}">Edit</button>`}
+        <button type="button" class="btn-ghost btn-sm" onclick="pvMotionUpdateCue('${escJs(c.id)}', {layout_ok:true})" title="Don't bring it up again." style="${btn}">It's fine</button>
+      </div>
+    </div>`;
 }
 
 // Whether one of his exhibits follows what he reads. Worked out when it renders, so nothing shows before that.

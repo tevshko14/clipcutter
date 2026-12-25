@@ -76,6 +76,9 @@ export function matching(labels, text) {
   return q ? [...starts, ...labels.filter((l) => !l.startsWith(q) && l.includes(q))] : labels
 }
 
+/** How long an upload waits before it counts, in words. */
+export const waited = (days) => (days === 7 ? 'a week' : `${days} days`)
+
 /** How long an upload has been out. */
 export function ageOf(days) {
   const hours = Math.max(1, Math.round(days * 24))

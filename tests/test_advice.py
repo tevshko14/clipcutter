@@ -88,8 +88,15 @@ class Advice(unittest.TestCase):
         vs = channel("Livestream") + [up("GOOD", 9, 7, "Livestream")] + [up("BELL", 9, d, "Livestream") for d in (0, 1, 3, 6)] + [up("BELL", 40, 7 + i, "Livestream") for i in range(1)] + [up("DEBUT", 9, 2, "Livestream")]
         k = ad.page(vs, TODAY, TODAY)["kinds"]["Livestream"]
         rows = {r["label"]: r for r in k["rows"]}
-        self.assertEqual({n: (r["n"], r["new"]) for n, r in rows.items()}, {"GOOD": (6, 0), "OKAY": (10, 0), "POOR": (5, 0), "BELL": (1, 4), "DEBUT": (0, 1)})
-        self.assertEqual((k["n"], k["new"], rows["BELL"]["last"], rows["DEBUT"]["ratio"], rows["DEBUT"]["say"]), (22, 5, TODAY.isoformat(), None, "early"))
+        self.assertEqual({n: (r["n"], r["new"]) for n, r in rows.items()}, {"GOOD": (6, 0), "OKAY": (10, 0), "POOR": (5, 0), "BELL": (3, 2), "DEBUT": (1, 0)})
+        self.assertEqual((k["n"], k["new"], k["days"], rows["BELL"]["last"], rows["DEBUT"]["say"]), (25, 2, 2, TODAY.isoformat(), "early"))
+        self.assertEqual([(d["date"][-2:], d.get("new", False)) for d in rows["BELL"]["dots"]][-2:], [((TODAY - dt.timedelta(days=n)).isoformat()[-2:], True) for n in (0, 1)])
+        self.assertEqual(sum(len(r["dots"]) for r in k["rows"]), k["n"] + k["new"])  # none is missing
+
+    def test_a_video_still_waits_a_week(self):
+        k = ad.page(channel() + [up("BELL", 9, d) for d in (0, 3, 6)], TODAY, TODAY)["kinds"]["Video"]
+        bell = next(r for r in k["rows"] if r["label"] == "BELL")
+        self.assertEqual((k["days"], bell["n"], bell["new"], bell["dots"]), (7, 0, 3, []))
 
     def test_a_show_tag_comes_only_from_its_own_folder(self):
         web, folder = cc.app.test_client(), cc.mot.MOTION_ASSETS_DIR / "show_tags"

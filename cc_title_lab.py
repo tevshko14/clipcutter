@@ -31,7 +31,7 @@ from pathlib import Path
 from statistics import mean, median
 from typing import Any, Dict, List, Optional, Tuple
 
-from cc_config import current_claude, load_config
+from cc_config import AGY_NO_COMMANDS, AGY_RULES, current_claude, load_config
 from cc_config import VIEW_SHIFT_DATE, classify_ticker_to_tier, get_content_tiers
 from cc_log import log
 
@@ -1431,12 +1431,12 @@ class EmptyAnswer(RuntimeError):
 
 
 def _call_agy_json(prompt: str, schema: Dict[str, Any], agy_bin: str) -> Tuple[Dict[str, Any], str]:
-    """`_call_agy_once`, asked a second time when it comes back empty: it sometimes reports success with no answer in it."""
+    """`_call_agy_once`, asked a second time when it comes back empty: it stops there when it tries a command it may not run."""
     try:
-        return _call_agy_once(prompt, schema, agy_bin)
+        return _call_agy_once(prompt + AGY_RULES, schema, agy_bin)
     except EmptyAnswer:
         time.sleep(3)
-    return _call_agy_once(prompt, schema, agy_bin)
+    return _call_agy_once(prompt + AGY_NO_COMMANDS, schema, agy_bin)
 
 
 def _call_agy_once(prompt: str, schema: Dict[str, Any], agy_bin: str) -> Tuple[Dict[str, Any], str]:

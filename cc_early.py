@@ -16,6 +16,7 @@ import time
 from collections import defaultdict
 from typing import Any, Callable
 
+import cc_advice as advice
 import cc_numbers as numbers
 from cc_db import with_db
 
@@ -152,7 +153,9 @@ def view(saved: list[dict], label: Callable[[str, str, str], str], now: float | 
         listed = {u["video"] for u in uploads}
         extra = [{"video": v["id"], "title": v["title"], "published": _noon(v["date"]), "saved": True} for v in saved
                  if read and v["type"] == kind and v["views"] and v["id"] not in listed and now - _noon(v["date"]) <= (SHOWN + 0.5) * DAY]  # the export only knows the day
-        settled = [(v["id"], v["views"]) for v in saved if v["type"] == kind and v["views"] and numbers.new_count(v) and 7 * DAY <= now - _noon(v["date"]) <= LOOK_BACK * DAY]
+        days = advice.settled(kind).days
+        then = _noon(read.isoformat()) if read else now  # how old they were when they were read, not how old they are today
+        settled = [(v["id"], v["views"]) for v in saved if v["type"] == kind and v["views"] and numbers.new_count(v) and days * DAY <= then - _noon(v["date"]) and now - _noon(v["date"]) <= LOOK_BACK * DAY]
         out = []
         for u in sorted([u for u in mine if now - u["published"] <= SHOWN * DAY] + extra, key=lambda u: -u["published"]):
             mark = ages.get(u["video"]) or dict.fromkeys(AGES)
@@ -168,8 +171,8 @@ def view(saved: list[dict], label: Callable[[str, str, str], str], now: float | 
             old = (at - u["published"]) / DAY
             rest = [n for i, n in settled if i != u["video"]]
             ends = statistics.median(rest) if len(rest) >= ENOUGH else 0
-            # After a week a video has most of its views, so where the others ended up is fair. A younger one is only held against that once it is past it.
-            if ends and ((old >= 7 and (not against or against["days"] < 7)) or (not against and views >= ends)):
+            # After a week a video has most of its views, a livestream after two days, so where the others ended up is fair. A younger one is only held against that once it is past it.
+            if ends and ((old >= days and (not against or against["days"] < days)) or (not against and views >= ends)):
                 against = {"days": 0, "times": views / ends, "usual": ends, "of": len(rest)}
             day = views_at(seen, at - DAY, DAY / 2)
             was, when = known.get(u["video"]), dt.datetime.fromtimestamp(u["published"], dt.timezone.utc).date().isoformat()
@@ -177,7 +180,7 @@ def view(saved: list[dict], label: Callable[[str, str, str], str], now: float | 
             out.append({"id": u["video"], "title": u["title"], "label": was["ticker"] if was else label(u["title"], kind, when), "published": u["published"], "age": round((now - u["published"]) / DAY, 2),
                         "views": views, "day": views - day if day is not None else None, "marks": {str(a): mark[a] for a in AGES}, "against": against,
                         "saved": bool(u.get("saved")), "line": [] if u.get("saved") else [[round((t - u["published"]) / DAY, 2), n] for t, n in seen if t - u["published"] <= CLOSE * DAY], "next": next_age})
-        kinds[kind] = {"uploads": out, "known": {str(a): sum(1 for u in mine if ages[u["video"]][a]) for a in AGES}}
+        kinds[kind] = {"uploads": out, "days": days, "known": {str(a): sum(1 for u in mine if ages[u["video"]][a]) for a in AGES}}
     return {"kinds": kinds, "read": _when("counts_read") or None, "tried": _when("counts_tried") or None, "since": min((c[0][0] for c in counts.values() if c), default=None), "enough": ENOUGH, "ages": list(AGES)}
 
 

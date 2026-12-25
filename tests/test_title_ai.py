@@ -24,6 +24,12 @@ class EmptyAnswers(unittest.TestCase):
         self.assertEqual(self.ask(empty, good), ({"titles": ["a"]}, 2))
         self.assertEqual(self.ask(empty, empty), ("The AI came back without an answer. Try again in a minute.", 2))
 
+    def test_told_which_commands_work_and_the_second_time_none(self):
+        asked = mock.Mock(side_effect=[tl.EmptyAnswer("x"), ({}, "agy")])
+        with mock.patch.object(tl, "_call_agy_once", asked), mock.patch.object(tl.time, "sleep"):
+            tl._call_agy_json("Write it.", {}, "agy")
+        self.assertEqual([c.args[0] for c in asked.call_args_list], ["Write it." + cc_config.AGY_RULES, "Write it." + cc_config.AGY_NO_COMMANDS])
+
 
 class PaidClaude(unittest.TestCase):
     def ask(self, model, **answer):

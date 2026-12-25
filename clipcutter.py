@@ -1258,6 +1258,9 @@ def api_update_config():
         config["motion_director_version"] = data["motion_director_version"]
     if data.get("motion_look") in ("clean", "classic"):
         config["motion_look"] = data["motion_look"]
+    for key in ("check_graphics", "both_color_looks"):
+        if isinstance(data.get(key), bool):
+            config[key] = data[key]
     if "motion_density" in data:
         md = (data["motion_density"] or "high").strip().lower()
         if md in ("high", "balanced", "hook_only"):
@@ -1961,6 +1964,7 @@ def _run_custom_motion_render_sync(data: dict) -> dict:
         "media_url": f"/api/motion/custom/file/{out_name}",
         "size_mb": size_mb,
         "elapsed_sec": elapsed,
+        "layout": res_cue.get("layout") or {},
         "created_at": time.strftime("%Y-%m-%d %H:%M"),
     }
     hist = _load_custom_motion_history()
@@ -2044,6 +2048,8 @@ def api_motion_custom_send_to_roughcut():
     shutil.copy2(src_p, dst_p)
     new_cue["rendered_path"] = str(dst_p)
     new_cue["render_hash"] = cue_hash
+    if (item.get("layout") or {}).get("notes"):
+        new_cue["layout"] = {"for": cue_hash, "notes": item["layout"]["notes"]}
     cues.append(new_cue)
     cues.sort(key=lambda c: float(c.get("start_sec") or 0.0))
     motion_data["cues"] = cues
@@ -5324,6 +5330,8 @@ def api_motion_update(job_id):
                     if want_en and c.get("status") == "awaiting_asset":
                         return jsonify({"error": "Attach a Fiscal.ai screenshot or paste a quote first to enable this wrapper."}), 400
                     c["enabled"] = want_en
+                if data.get("layout_ok"):  # it's fine as it is, so don't bring it up again
+                    c["layout_ok"] = sorted({*(c.get("layout_ok") or []), *(n["text"] for n in (c.get("layout") or {}).get("notes") or [])})
                 if "hold_still" in data and c.get("template") == "media_showcase":
                     c.pop("hold_still", None)
                     if data["hold_still"]:

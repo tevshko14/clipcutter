@@ -81,6 +81,14 @@ class Timer(Fresh):
                 done = True
         self.assertTrue(done)
 
+    def test_the_real_reason_comes_through_after_a_step_that_worked(self):
+        with self.assertRaisesRegex(KeyError, "the real reason"):
+            with cc_work.work("Export"):
+                with cc_work.work("Step"):
+                    pass
+                raise KeyError("the real reason")
+        self.assertEqual(cc_work._mine.jobs, [])
+
     def test_failed_outside_a_job_is_harmless(self):
         cc_work.failed()
 

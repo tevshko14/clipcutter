@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useState } from 'react'
 import { Loader2, RefreshCw } from 'lucide-react'
 import { toast } from 'sonner'
 import { api } from '@/lib/api'
-import { PLURAL, TYPES, afterDays, ageOf, count, day, plural } from '@/lib/channel'
+import { PLURAL, TYPES, afterDays, ageOf, count, day, plural, waited } from '@/lib/channel'
 import { Label } from '@/components/ChannelLabel'
 import { Tip } from '@/components/ui/Tip'
 import { Button, SegmentedControl } from '@/components/ui/primitives'
@@ -63,7 +63,7 @@ export function NewUploads() {
       {late && <p className="mt-1 text-[13px] text-[var(--warn)]">These counts are more than a day old. ClipCutter was closed, or YouTube didn't answer.</p>}
       {uploads.length > 0 && learning.length > 0 && (
         <p className="mt-1 max-w-[82ch] text-[13px] leading-relaxed text-[var(--ink-secondary)]">
-          Still learning what's usual after {afterDays(learning)}. That takes {data.enough} other {plural(kind)}s followed from the start, and counting began {day(new Date(data.since * 1000).toLocaleDateString('en-CA'))}. {learning.includes(7) && uploads.some((u) => u.against?.days === 0) && `Until then, ${plural(kind)}s from a week on are compared with where the others ended up.`}
+          Still learning what's usual after {afterDays(learning)}. That takes {data.enough} other {plural(kind)}s followed from the start, and counting began {day(new Date(data.since * 1000).toLocaleDateString('en-CA'))}. {learning.includes(7) && uploads.some((u) => u.against?.days === 0) && `Until then, ${plural(kind)}s from ${waited(data.kinds[kind].days)} on are compared with where the others ended up.`}
         </p>
       )}
 
@@ -88,7 +88,7 @@ export function NewUploads() {
                   <td className="pl-4 text-[14px] font-semibold">{count(u.views)}</td>
                   <td className="pl-4">{u.day === null ? <None /> : `+${count(Math.max(0, u.day))}`}</td>
                   {data.ages.map((a) => <td key={a} className="pl-4">{u.marks[a] === null ? <None /> : count(u.marks[a])}</td>)}
-                  <td className="pl-5"><Against u={u} kind={kind} known={known} enough={data.enough} /></td>
+                  <td className="pl-5"><Against u={u} kind={kind} known={known} enough={data.enough} days={data.kinds[kind].days} /></td>
                 </tr>
               ))}
             </tbody>
@@ -102,11 +102,11 @@ export function NewUploads() {
 
 const None = () => <span className="text-[var(--ink-muted)]">–</span>
 
-function Against({ u, kind, known, enough }) {
+function Against({ u, kind, known, enough, days }) {
   const a = u.against
   if (!a) {
     return (
-      <Tip text={u.age < 1 ? 'The first comparison is after one day.' : known[1] <= enough ? `There's no usual to compare with yet. Uploads that were already out when counting began have no first days.` : 'It came out before counting began, so its first days are missing. It gets compared once it is a week old.'}>
+      <Tip text={u.age < 1 ? 'The first comparison is after one day.' : known[1] <= enough ? `There's no usual to compare with yet. Uploads that were already out when counting began have no first days.` : `It came out before counting began, so its first days are missing. It gets compared once it is ${waited(days)} old.`}>
         <span className="text-[var(--ink-muted)]">Too early</span>
       </Tip>
     )

@@ -76,13 +76,29 @@ class TestP0Fixes(unittest.TestCase):
             rc.export_fcpxml(str(src), vinfo, tl, str(out_xml), mode="prevet_multitrack", units=[], visuals=visuals, prevet_data={})
 
             root = ET.parse(out_xml).getroot()
-            v2_vis = [el for el in root.iter("asset-clip") if el.attrib.get("lane") == "1" and el.attrib.get("ref") != "r2v"]
+            v2_vis = [el for el in root.iter("asset-clip") if el.attrib.get("lane") == "1" and el.attrib.get("ref") != "r2"]
             v3_vis = [el for el in root.iter("asset-clip") if el.attrib.get("lane") == "2"]
             self.assertEqual(len(v3_vis), 0, f"Expected 0 motion graphics on V3, got {len(v3_vis)}")
             self.assertEqual(len(v2_vis), 2, f"Expected both visuals exported on V2 (lane=1), got {len(v2_vis)}")
             durs = sorted(_fcpx_dur_sec(el.attrib["duration"]) for el in v2_vis)
             self.assertGreater(durs[0], 7.0, f"Visual crushed to flash duration: {durs}")
             self.assertGreater(durs[1], 9.0, f"Visual crushed to flash duration: {durs}")
+
+    def test_spare_clips_on_track_2_keep_picture_and_sound_together(self):
+        """Resolve only links the two when they come as one clip. As two clips, each has to be trimmed by hand."""
+        vinfo = {"width": 1920, "height": 1080, "fps": 30.0, "fps_num": 30, "fps_den": 1, "duration": 30.0, "has_audio": True}
+        clips = [{"index": i, "start": a, "end": b, "start_frame": a * 30, "end_frame": b * 30, "duration_frames": (b - a) * 30, "label": "x"} for i, (a, b) in enumerate([(0, 10), (20, 30)])]
+        tl = {"fps": 30.0, "fps_num": 30, "fps_den": 1, "total_frames": 600, "raw_duration": 30.0, "kept_duration": 20.0, "clip_count": 2, "clips": clips}
+        units = [{"uid": 1, "start": 0, "end": 10, "text": "One.", "keep": True}, {"uid": 2, "start": 12, "end": 15, "text": "Oops, again.", "keep": False}, {"uid": 3, "start": 20, "end": 30, "text": "Two.", "keep": True}]
+        with tempfile.TemporaryDirectory() as td:
+            src = Path(td) / "src.mp4"
+            src.write_bytes(b"0" * 512)
+            for mode, start, length in (("prevet_multitrack", 12, 3), ("dual_track", 10, 10)):
+                rc.export_fcpxml(str(src), vinfo, tl, str(Path(td) / "o.fcpxml"), mode=mode, units=units, visuals=[], prevet_data={"take_clusters": []})
+                root = ET.parse(Path(td) / "o.fcpxml").getroot()
+                both = {a.get("id") for a in root.iter("asset") if a.get("hasVideo") and a.get("hasAudio")}
+                spare = [k for gap in root.iter("gap") for k in gap if k.tag == "asset-clip"]
+                self.assertEqual([(k.get("lane"), k.get("ref") in both, _fcpx_dur_sec(k.get("start")), _fcpx_dur_sec(k.get("duration"))) for k in spare], [("1", True, start, length)], mode)
 
     def test_p0_1_real_job_zero_dropped_and_zero_flash_clips(self):
         """Regression test against Tevis's real 18-min 768 - nvda job if present on disk."""
@@ -111,15 +127,15 @@ class TestP0Fixes(unittest.TestCase):
                 mode="prevet_multitrack", units=analysis["units"], visuals=pls, prevet_data=pv,
             )
             root = ET.parse(out_xml).getroot()
-            v2_vis = [el for el in root.iter("asset-clip") if el.attrib.get("lane") == "1" and el.attrib.get("ref") != "r2v"]
+            v2_vis = [el for el in root.iter("asset-clip") if el.attrib.get("lane") == "1" and el.attrib.get("ref") != "r2"]
             v3_vis = [el for el in root.iter("asset-clip") if el.attrib.get("lane") == "2"]
             self.assertEqual(len(v3_vis), 0, f"Expected 0 visuals on V3 (all should sit on V2 lane=1), got {len(v3_vis)}")
             self.assertEqual(len(v2_vis), len(pls), f"Dropped {len(pls) - len(v2_vis)} visuals on real job!")
-            # Verify zero visual/motion clip sits inside an outtake <gap> alongside an r2v outtake
+            # Verify zero visual/motion clip sits inside an outtake <gap> alongside an outtake
             for gap_el in root.iter("gap"):
                 kids = list(gap_el)
-                has_outtake = any(k.attrib.get("ref") == "r2v" and k.attrib.get("lane") == "1" for k in kids)
-                has_vis = any(k.attrib.get("ref") not in ("r2v", "r2a") and k.attrib.get("lane") == "1" for k in kids)
+                has_outtake = any(k.attrib.get("ref") == "r2" and k.attrib.get("lane") == "1" for k in kids)
+                has_vis = any(k.attrib.get("ref") != "r2" and k.attrib.get("lane") == "1" for k in kids)
                 self.assertFalse(has_outtake and has_vis, "Visual overlapped an outtake on V2 inside the same gap!")
             too_short = [
                 (el.attrib["name"], _fcpx_dur_sec(el.attrib["duration"]))
@@ -2282,7 +2298,7 @@ class TestTitleLabArena(unittest.TestCase):
                 p_tl = _fcpx_dur_sec(parent_clip.attrib["offset"])
                 p_src = _fcpx_dur_sec(parent_clip.attrib["start"])
                 for child in parent_clip.findall("asset-clip"):
-                    if child.attrib.get("lane") == "1" and child.attrib.get("ref") != "r2v":
+                    if child.attrib.get("lane") == "1" and child.attrib.get("ref") != "r2":
                         c_off = _fcpx_dur_sec(child.attrib["offset"])
                         c_dur = _fcpx_dur_sec(child.attrib["duration"])
                         tl_s = p_tl + (c_off - p_src)
