@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react'
-import { CalendarPlus, Check, ChevronDown, Loader2, RefreshCw } from 'lucide-react'
+import { CalendarPlus, Check, ChevronDown, Loader2, RefreshCw, X } from 'lucide-react'
 import { toast } from 'sonner'
 import { api } from '@/lib/api'
 import { cn } from '@/lib/utils'
@@ -19,6 +19,7 @@ export function VideoIdeas({ numbers, onOpenNewVideo, onOpenCard, onCardsChanged
   const [open, setOpen] = useState('')
   const [making, setMaking] = useState(null)
   const [busy, setBusy] = useState(false)
+  const [showCleared, setShowCleared] = useState(false)
 
   const load = useCallback(async () => {
     const d = await api('GET', '/api/ideas')
@@ -30,6 +31,14 @@ export function VideoIdeas({ numbers, onOpenNewVideo, onOpenCard, onCardsChanged
     window.addEventListener('focus', load)
     return () => window.removeEventListener('focus', load)
   }, [load, numbers])
+
+  /** Take an idea away or put it back. `item` is {day, story} or {day, ticker}. */
+  async function clear(item, name, gone = true) {
+    const d = await api('POST', '/api/ideas/clear', { ...item, gone })
+    if (d.error) { toast.error(d.error); return }
+    setData(d)
+    if (gone) toast('Cleared from Ideas', { description: name, action: { label: 'Undo', onClick: () => clear(item, name, false) } })
+  }
 
   async function update() {
     setBusy(true)
@@ -81,6 +90,7 @@ export function VideoIdeas({ numbers, onOpenNewVideo, onOpenCard, onCardsChanged
                   {s.project_id
                     ? <Button size="sm" variant="ghost" className="shrink-0" onClick={() => onOpenCard(s.project_id)}><Check className="h-3.5 w-3.5" />On your calendar</Button>
                     : <Button size="sm" className="shrink-0" onClick={() => setMaking(s)}><CalendarPlus className="h-3.5 w-3.5" />Make a video</Button>}
+                  <ClearButton name={s.headline} onClick={() => clear({ day: data.day, story: s.id }, s.headline)} />
                 </div>
                 {on && (
                   <div className="mt-3 max-w-[70ch] space-y-3 text-[15px] leading-relaxed text-[var(--ink)]">
@@ -105,9 +115,24 @@ export function VideoIdeas({ numbers, onOpenNewVideo, onOpenCard, onCardsChanged
                     <p className="mt-1 truncate text-[13px] text-[var(--ink-secondary)]">{story ? `In the news: ${data.stories[story].headline}` : `Your best: ${r.best.title} (${k(r.best.views)})`}</p>
                   </div>
                   <Button size="sm" className="shrink-0" onClick={() => onOpenNewVideo('card', { ticker: r.ticker })}><CalendarPlus className="h-3.5 w-3.5" />Make a video</Button>
+                  <ClearButton name={r.ticker} onClick={() => clear({ day: data.day, ticker: r.ticker }, r.ticker)} />
                 </div>
               ))}
             </>
+          )}
+
+          {data.cleared.length > 0 && (
+            <div className="mt-6 text-[13px] text-[var(--ink-secondary)]">
+              <button type="button" aria-expanded={showCleared} onClick={() => setShowCleared(!showCleared)} className="flex cursor-pointer items-center gap-1 py-1 hover:text-[var(--ink)]">
+                {data.cleared.length} cleared this week<ChevronDown className={cn('h-3.5 w-3.5 transition-transform', showCleared && 'rotate-180')} />
+              </button>
+              {showCleared && data.cleared.map((c) => (
+                <div key={c.day + (c.story || c.ticker)} className="flex items-center gap-4 border-b border-[var(--border)] py-2 last:border-0">
+                  <span className="min-w-0 flex-1 truncate" title={c.name}>{c.name}</span>
+                  <Button size="xs" variant="ghost" className="shrink-0" onClick={() => clear({ day: c.day, story: c.story, ticker: c.ticker }, c.name, false)}>Put back</Button>
+                </div>
+              ))}
+            </div>
           )}
         </div>
 
@@ -155,6 +180,10 @@ export function VideoIdeas({ numbers, onOpenNewVideo, onOpenCard, onCardsChanged
     </div>
   )
 }
+
+const ClearButton = ({ name, onClick }) => (
+  <Button size="icon" variant="ghost" className="shrink-0" title="Clear from Ideas" aria-label={`Clear from Ideas: ${name}`} onClick={onClick}><X className="h-4 w-4" /></Button>
+)
 
 /** One line: the stock, how it does, and when it was last covered. */
 function Record({ r, top = false }) {

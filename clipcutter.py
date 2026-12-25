@@ -6583,8 +6583,7 @@ def _run_roughcut_export_core(job_id: str, data: dict, task_id: str = "") -> tup
                     )
                 except Exception as e:
                     log.warning("Could not build phase4 summary on export: %s", e)
-                prod.start_publish_kit_worker(producer_project_id, phase4_summary=phase4_summary)
-                publish_kit_started = True
+                publish_kit_started = prod.start_publish_kit_worker(producer_project_id, phase4_summary=phase4_summary)
     except Exception as e:
         log.warning("Auto-publish handoff after Resolve export failed: %s", e)
 
@@ -8167,6 +8166,24 @@ def api_news_pdf(day):
 
 @app.route("/api/ideas", methods=["GET"])
 def api_ideas():
+    return jsonify({"ok": True, **_ideas()})
+
+
+@app.route("/api/ideas/clear", methods=["POST"])
+def api_ideas_clear():
+    """Take an idea off the list, or put it back with `gone` false."""
+    data = request.json or {}
+    story, ticker = str(data.get("story") or ""), str(data.get("ticker") or "").strip().upper()
+    if not (story or ticker):
+        return jsonify({"error": "Pick an idea first."}), 400
+    try:
+        news.clear_idea(str(data.get("day") or ""), story=story, ticker=ticker, gone=data.get("gone") is not False)
+    except ValueError as e:
+        return jsonify({"error": str(e)}), 404
+    return jsonify({"ok": True, **_ideas()})
+
+
+def _ideas() -> dict:
     """Today's news against how each stock has done on the channel. Nothing is looked up or written here."""
     today = news.now_et().date()
     day = today.isoformat()
@@ -8180,9 +8197,12 @@ def api_ideas():
         when = plan._parse_date(p.get("published_at") or "")
         if when and (p.get("stage") == "published" or p.get("status") == "published"):
             cards.append({"ticker": p.get("ticker") or "", "also": p.get("tags") or [], "title": p.get("title") or "", "published": when.date()})
-    out = channel.overview(videos, cards, data, today)
+    gone, stocks = news.cleared_ideas(today)
+    data["stories"] = [s for s in data["stories"] if not any(s["id"] == g["id"] or news.same_story(g, s) for g in gone)]
+    out = channel.overview(videos, cards, data, today, hide={s["ticker"] for s in stocks})
     wanted = {i["story"] for i in out["picks"] + out["quiet"]}
-    return jsonify({"ok": True, **out, "day": day, "today": today.isoformat(), "stories": {s["id"]: s for s in data["stories"] if s["id"] in wanted}})
+    return {**out, "day": day, "today": today.isoformat(), "stories": {s["id"]: s for s in data["stories"] if s["id"] in wanted},
+            "cleared": [{"story": s["id"], "day": s["day"], "name": s["headline"]} for s in gone] + [{"ticker": s["ticker"], "day": s["day"], "name": s["ticker"]} for s in stocks]}
 
 
 # ---------- Planner Studio API (Weekly Quota Calendar, Daily Market Brief & Analytics-Scored Ideas) ----------

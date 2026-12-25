@@ -10,6 +10,13 @@ Write each line for Tevis: what he will notice, in plain words, no file or code 
 KINDS = ("new", "better", "fixed")
 
 RELEASES = [
+    {"version": "6.24.0", "date": "2026-12-24", "title": "Clear an idea you've already covered", "changes": [
+        ("new", "Every idea has an X now. Click it and the idea is gone, and the next best one moves up. It stays away for a week, also when the news brings the same story again. Market Desk keeps the story."),
+        ("new", "Cleared one by mistake? Click Undo, or open the cleared list under your ideas and put it back."),
+        ("fixed", "The picture of you inside the title and the subscribe page could run one frame beside your voice. Your recordings start their picture one frame after the sound, and the color step now fills that gap."),
+        ("fixed", "When the AI came back empty while writing your YouTube description or X post, you got a long error in computer language. ClipCutter now asks once more by itself, and if that fails too, it tells you in plain words."),
+        ("fixed", "Exporting twice could ask for the same description twice, and one failed try left a red error on a page where everything was ready. It's now asked for once, and a finished description clears the old error."),
+    ]},
     {"version": "6.23.1", "date": "2026-12-24", "title": "The title plays over the end of your hook", "changes": [
         ("better", "The film reel title now starts while you're still talking. It covers the last six seconds or so of your hook, about 80% of the title, with your voice going on under it. Then it finishes on its own and the video goes on. Before, it only started on your last words."),
         ("better", "The picture of you inside the title is the same moment you hear, also when there's a cut in that stretch."),

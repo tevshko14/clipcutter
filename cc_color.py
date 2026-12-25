@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import atexit
 import hashlib
+import json
 import os
 import shutil
 import subprocess
@@ -355,6 +356,25 @@ def ffmpeg_color_filter(look_id: str) -> str:
     return ",".join(parts)
 
 
+def _from_zero(src_p: Path) -> str:
+    """A filter that makes the picture start with the sound, or "" when it already does.
+
+    Recordings can start their picture a frame late. Players then disagree on which picture belongs to a second, and the title and
+    the subscribe page end up a frame beside the video under them. The first picture is held to fill the gap.
+    """
+    try:
+        r = subprocess.run(
+            ["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=start_time,r_frame_rate:format=start_time", "-of", "json", str(src_p)],
+            capture_output=True, text=True, timeout=10,
+        )
+        data = json.loads(r.stdout)
+        v = data["streams"][0]
+        late = float(v["start_time"]) - float(data["format"]["start_time"])
+        return f"fps={v['r_frame_rate']}:start_time=0" if late > 0.001 else ""
+    except (OSError, subprocess.SubprocessError, ValueError, KeyError, IndexError, TypeError):
+        return ""
+
+
 def _probe_duration_sec(src_p: Path) -> float:
     try:
         r = subprocess.run(
@@ -491,6 +511,7 @@ def render_graded_video_if_needed(
             raise RuntimeError("Color grade cancelled")
 
         total_sec = _probe_duration_sec(src_p)
+        vf = ",".join(filter(None, [_from_zero(src_p), vf]))
         _GRADE_PROGRESS[out_key] = {"status": "running", "pct": 1, "eta_sec": None, "look_id": lid}
         tmp_mp4 = out_mp4.parent / f".{out_mp4.stem}_{os.getpid()}_{threading.get_ident()}_tmp.mp4"
 

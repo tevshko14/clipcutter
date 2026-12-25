@@ -109,5 +109,59 @@ class NumbersTests(unittest.TestCase):
         self.assertFalse(self.now.with_name("youtube_analytics_previous.csv").exists())
 
 
+class Clearing(unittest.TestCase):
+    def setUp(self):
+        self.web = cc.app.test_client()
+        now = cc.news.now_et().replace(year=2026, month=12, day=24, hour=10)
+        self.days = {"2026-12-23": [], "2026-12-24": []}
+        for p in (mock.patch.object(cc.news, "now_et", lambda: self.now), mock.patch.object(plan, "_load_analytics_videos", return_value=[
+                {**v, "date": dt.datetime.combine(v["date"], dt.time())} for v in VIDEOS])):
+            p.start()
+            self.addCleanup(p.stop)
+        self.now = now
+        cc.news.change("2026-12-24", lambda d: d.update(stories=[self.told("n_a", "Good company hands its boss a giant stock award", "GOOD"), self.told("n_b", "Okay company opens a plant in Ohio", "OKAY")], quiet_gone=[]))
+        self.addCleanup(lambda: cc.news.change("2026-12-24", lambda d: d.update(stories=[], quiet_gone=[])))
+
+    def told(self, i, headline, *tickers):
+        return {"id": i, "headline": headline, "tickers": list(tickers), "rank": 8, "project_id": "", "links": [{"url": f"https://example.com/{i}", "source": "x"}], "updates": [], "batch": "b"}
+
+    def clear(self, **data):
+        return self.web.post("/api/ideas/clear", json=data).get_json()
+
+    def shown(self, d):
+        return [p["story"] for p in d["picks"]]
+
+    def test_a_cleared_story_is_gone_and_can_be_put_back(self):
+        self.assertEqual(self.shown(self.web.get("/api/ideas").get_json()), ["n_a", "n_b"])
+        d = self.clear(day="2026-12-24", story="n_a")
+        self.assertEqual((self.shown(d), [c["story"] for c in d["cleared"]]), (["n_b"], ["n_a"]))
+        self.assertEqual(self.shown(self.web.get("/api/ideas").get_json()), ["n_b"])
+        self.assertEqual(len(cc.news.load("2026-12-24")["stories"]), 2, "Market Desk keeps it")
+        d = self.clear(day="2026-12-24", story="n_a", gone=False)
+        self.assertEqual((self.shown(d), d["cleared"]), (["n_a", "n_b"], []))
+
+    def test_the_same_story_stays_away_the_next_day_but_not_forever(self):
+        self.clear(day="2026-12-24", story="n_a")
+        self.addCleanup(lambda: cc.news.change("2026-12-25", lambda d: d.update(stories=[])))
+        cc.news.change("2026-12-25", lambda d: d.update(stories=[self.told("n_c", "Good company gives its boss a giant stock award", "GOOD"), self.told("n_d", "Good company buys a rival in Texas", "GOOD")]))
+        self.now += dt.timedelta(1)
+        self.assertEqual(self.shown(self.web.get("/api/ideas").get_json()), ["n_d"], "other news on the same stock still shows")
+        self.now += dt.timedelta(6)
+        self.assertEqual(self.web.get("/api/ideas").get_json()["cleared"], [])
+
+    def test_a_quiet_stock_can_be_cleared_too(self):
+        cc.news.change("2026-12-24", lambda d: d.update(stories=[]))
+        cc.news.change("2026-12-24", lambda d: d.update(stories=[self.told("n_z", "Nothing big", "ZZ")]))
+        d = self.clear(day="2026-12-24", ticker="GOOD")
+        self.assertEqual([q["record"]["ticker"] for q in d["quiet"]], ["OKAY"])
+        self.assertEqual([q["record"]["ticker"] for q in self.clear(day="2026-12-24", ticker="GOOD", gone=False)["quiet"]], ["GOOD", "OKAY"])
+
+    def test_wrong_requests_change_nothing(self):
+        self.assertEqual(self.web.post("/api/ideas/clear", json={"day": "2026-12-24"}).status_code, 400)
+        self.assertEqual(self.web.post("/api/ideas/clear", json={"day": "2026-12-24", "story": "n_none"}).status_code, 404)
+        self.assertEqual(self.web.post("/api/ideas/clear", json={"day": "1999-01-01", "ticker": "GOOD"}).status_code, 404)
+        self.assertNotIn("1999-01-01", cc.news.days(400))
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -25,8 +25,8 @@ def name(ticker: str) -> str:
     return SAME.get(t, t)
 
 
-def overview(videos: list[dict], cards: list[dict], news: dict, today: dt.date) -> dict:
-    """videos: id, title, ticker, date, views, ctr, subs. cards: ticker, title, published (a date), also (other stocks in that video). news: one Market Desk day."""
+def overview(videos: list[dict], cards: list[dict], news: dict, today: dt.date, hide: frozenset | set = frozenset()) -> dict:
+    """videos: id, title, ticker, date, views, ctr, subs. cards: ticker, title, published (a date), also (other stocks in that video). news: one Market Desk day. hide: stocks to leave out of the quiet ones."""
     recent = [v for v in videos if 0 <= (today - v["date"]).days < WINDOW]
     year = [v for v in videos if WINDOW <= (today - v["date"]).days < 365]
     usual = statistics.median(v["views"] for v in recent) if recent else 0
@@ -86,7 +86,7 @@ def overview(videos: list[dict], cards: list[dict], news: dict, today: dt.date) 
     stocks = [record(t) for t in by if t not in NOT_STOCKS]
     quiet = []
     for r in sorted(stocks, key=lambda r: -r["typical"]):
-        if r["ticker"] not in picked and r["level"] in ("well", "usual") and (r["days"] or 0) >= QUIET and r["ratio"] >= 1:
+        if r["ticker"] not in picked and r["ticker"] not in hide and r["level"] in ("well", "usual") and (r["days"] or 0) >= QUIET and r["ratio"] >= 1:
             story = next((s for s in sorted(news.get("stories", []), key=lambda s: -s.get("rank", 0)) if r["ticker"] in [name(t) for t in s["tickers"]]), None)
             quiet.append({"record": r, "story": story["id"] if story else ""})
     return {

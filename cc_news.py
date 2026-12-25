@@ -839,6 +839,32 @@ def find(data: dict, story_id: str) -> dict:
     return story
 
 
+CLEARED_FOR = 7  # days a cleared idea stays away, also when a later list brings the same story again
+
+
+def clear_idea(day: str, story: str = "", ticker: str = "", gone: bool = True) -> None:
+    """Take a story, or a stock without one, off the Ideas tab or put it back. Market Desk keeps the story."""
+    def mark(d: dict) -> None:
+        if story:
+            find(d, story)["idea_gone"] = gone
+        else:
+            d["quiet_gone"] = sorted({*d.get("quiet_gone", []), ticker} if gone else {*d.get("quiet_gone", [])} - {ticker})
+    if day not in days(400):
+        raise ValueError("That day has no list.")
+    change(day, mark)
+
+
+def cleared_ideas(today: dt.date) -> tuple[list[dict], list[dict]]:
+    """What was cleared in the last days: (stories, stocks), each with its day."""
+    first, stories, stocks = (today - dt.timedelta(CLEARED_FOR - 1)).isoformat(), [], []
+    for day in days(CLEARED_FOR * 2):
+        if first <= day <= today.isoformat():
+            d = load(day)
+            stories += [{**s, "day": day} for s in d["stories"] if s.get("idea_gone")]
+            stocks += [{"ticker": t, "day": day} for t in d.get("quiet_gone", [])]
+    return stories, stocks
+
+
 def _time(iso: str, day: str) -> str:
     if not iso:
         return ""

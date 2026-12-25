@@ -20,6 +20,7 @@ import shutil
 import subprocess
 import tempfile
 import threading
+import time
 import uuid
 from datetime import datetime
 from difflib import SequenceMatcher
@@ -496,12 +497,25 @@ def _extract_json_fallback(raw: str) -> Optional[Dict[str, Any]]:
     return None
 
 
+class EmptyAnswer(RuntimeError):
+    """The AI finished without an answer."""
+
+
 def call_agy(
     prompt: str,
     schema: Dict[str, Any],
     conversation_id: str = "",
     timeout_sec: int = 360,
 ) -> Tuple[str, Dict[str, Any]]:
+    """`_call_agy_once`, asked a second time when it comes back empty: it sometimes reports success with no answer in it."""
+    try:
+        return _call_agy_once(prompt, schema, conversation_id, timeout_sec)
+    except EmptyAnswer:
+        time.sleep(3)
+    return _call_agy_once(prompt, schema, conversation_id, timeout_sec)
+
+
+def _call_agy_once(prompt: str, schema: Dict[str, Any], conversation_id: str, timeout_sec: int) -> Tuple[str, Dict[str, Any]]:
     """Run local `agy` CLI in non-interactive JSON-schema mode.
 
     Returns (conversation_id, structured_output_dict). Raises RuntimeError on failure.
@@ -576,7 +590,9 @@ def call_agy(
             # Fallback: try parsing envelope["response"] as JSON
             structured = _extract_json_fallback(str(envelope.get("response") or ""))
         if not isinstance(structured, dict):
-            raise RuntimeError(f"Antigravity CLI response missing structured_output: {stdout[:300]}")
+            said = {k: v for k, v in envelope.items() if k != "json_schema"}  # the schema is long and hides the rest
+            log.warning("Antigravity gave no answer: %s", json.dumps(said, default=str)[:600])
+            raise EmptyAnswer("The AI came back without an answer. Try again in a minute.")
 
         return cid, structured
     finally:
@@ -1358,7 +1374,25 @@ def start_rebuild_visuals_worker(project_id: str, script_override: str = "") -> 
     threading.Thread(target=_run, daemon=True).start()
 
 
-def start_publish_kit_worker(project_id: str, phase4_summary: str = "") -> None:
+_PUBLISH_KITS: set = set()  # projects whose texts are being written right now
+_PUBLISH_KITS_LOCK = threading.Lock()
+
+
+def start_publish_kit_worker(project_id: str, phase4_summary: str = "") -> bool:
+    """Write the titles and description in the background. False when that's already happening for this project."""
+    with _PUBLISH_KITS_LOCK:
+        if project_id in _PUBLISH_KITS:
+            return False
+        _PUBLISH_KITS.add(project_id)
+    try:
+        _start_publish_kit(project_id, phase4_summary)
+    except BaseException:
+        _PUBLISH_KITS.discard(project_id)
+        raise
+    return True
+
+
+def _start_publish_kit(project_id: str, phase4_summary: str) -> None:
     # Mark busy synchronously before starting thread so immediate UI redirects see live progress with zero race.
     producer_update(
         project_id,
@@ -1419,6 +1453,7 @@ def start_publish_kit_worker(project_id: str, phase4_summary: str = "") -> None:
                 status="packaging",
                 packaging_json=json.dumps(pdata),
                 status_message="YouTube description ready — review sponsors & thumbnail CTR, then Schedule when done",
+                error_text="",
             )
         except Exception as e:
             log.exception("Producer publish kit failed: %s", e)
@@ -1426,11 +1461,17 @@ def start_publish_kit_worker(project_id: str, phase4_summary: str = "") -> None:
                 project_id,
                 busy=0,
                 status="error",
-                error_text=str(e)[:600],
+                error_text=f"The YouTube description wasn't written. {e}"[:600],
                 status_message="Publish Kit failed",
             )
 
-    threading.Thread(target=_run, daemon=True).start()
+    def _guarded():
+        try:
+            _run()
+        finally:
+            _PUBLISH_KITS.discard(project_id)
+
+    threading.Thread(target=_guarded, daemon=True).start()
 
 
 def finalize_and_archive_memory(

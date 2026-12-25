@@ -114,7 +114,8 @@ def pictures(src: Path, folder: Path, at: float, width: int, count: int, first: 
     folder.mkdir(parents=True, exist_ok=True)
     vf = f"fps={FPS},tpad=stop_mode=clone:stop={count},scale={width}:-2:in_color_matrix=bt709:out_color_matrix=bt601:out_range=pc,format=yuvj420p"
     r = subprocess.run(
-        ["ffmpeg", "-nostdin", "-v", "error", "-y", "-ss", f"{max(0.0, at):.4f}", "-t", f"{count / FPS + 0.5:.3f}", "-i", str(src),
+        ["ffmpeg", "-nostdin", "-v", "error", "-y", "-ss", f"{max(0.0, at - 0.002):.4f}",  # a hair early, or rounding can skip the first picture
+         "-t", f"{count / FPS + 0.5:.3f}", "-i", str(src),
          "-an", "-vf", vf, "-frames:v", str(count), "-start_number", str(first), "-q:v", "2", str(folder / "%d.jpg")],
         capture_output=True, text=True, timeout=120,
     )
