@@ -1,0 +1,179 @@
+"""How new uploads do in their first days, from the view counts anyone can see on YouTube.
+
+No key and no login: three small public feeds list the channel's 15 newest videos, livestreams and Shorts with their
+views. They are read a few times a day, so two uploads can be compared at the same age instead of "so far".
+"""
+
+from __future__ import annotations
+
+import datetime as dt
+import html
+import logging
+import re
+import statistics
+import threading
+import time
+from collections import defaultdict
+from typing import Any, Callable
+
+import cc_numbers as numbers
+from cc_db import with_db
+
+log = logging.getLogger("clipcutter.early")
+
+FEEDS = {"Video": "UULF", "Livestream": "UULV", "Short": "UUSH"}
+EVERY = 6 * 3600     # seconds between two looks
+AGAIN = 3600         # after a look that failed
+ASK = 600            # his own button does nothing sooner than this after the last look
+DAY = 86400
+AGES = (1, 2, 3, 7)  # days after which uploads are compared
+CLOSE = 8            # up to this age every look is kept, later one a day
+SHOWN = 21           # days an upload stays on the list
+LOOK_BACK = 90       # days of uploads that make the usual one
+ENOUGH = 5           # with fewer there is no usual one yet
+
+_LOCK = threading.Lock()
+_started = False
+
+
+def _tables() -> None:
+    with with_db() as conn:
+        conn.execute("CREATE TABLE IF NOT EXISTS channel_uploads (video TEXT PRIMARY KEY, kind TEXT, title TEXT, published REAL)")
+        conn.execute("CREATE TABLE IF NOT EXISTS channel_counts (video TEXT, at REAL, views INTEGER, PRIMARY KEY (video, at))")
+        conn.commit()
+
+
+# ---------- reading ----------
+
+def read_feed(text: str) -> list[dict]:
+    """id, title, published and views of each upload in one feed."""
+    out = []
+    for entry in text.split("<entry>")[1:]:
+        vid, title, when, views = (re.search(p, entry) for p in (r"<yt:videoId>([\w-]+)<", r"<title>([^<]*)<", r"<published>([^<]+)<", r'views="(\d+)"'))
+        if vid and title and when and views:
+            out.append({"id": vid.group(1), "title": html.unescape(title.group(1)), "published": dt.datetime.fromisoformat(when.group(1).replace("Z", "+00:00")).timestamp(), "views": int(views.group(1))})
+    return out
+
+
+def look(channel_url: str, get: Callable[[str], str] = numbers._get, now: float | None = None) -> int:
+    """Read the feeds once and keep what they say. Returns how many uploads were seen."""
+    now = now or time.time()
+    _tables()
+    with _LOCK:
+        numbers._state("counts_tried", str(now))
+        channel, seen, failed = numbers.channel_id(channel_url, get), 0, 0
+        if not channel:
+            raise ValueError("YouTube didn't say which channel this is.")
+        for kind, feed in FEEDS.items():
+            try:
+                found = read_feed(get(f"https://www.youtube.com/feeds/videos.xml?playlist_id={feed}{channel[2:]}"))
+            except Exception as e:  # one feed missing doesn't cost the other two
+                log.info("No public counts for %ss: %s", kind, str(e)[:160])
+                failed += 1
+                continue
+            seen += len(found)
+            with with_db() as conn:
+                for u in found:
+                    if not u["views"]:  # a stream that is planned or still on
+                        continue
+                    conn.execute("INSERT INTO channel_uploads (video, kind, title, published) VALUES (?,?,?,?) ON CONFLICT(video) DO UPDATE SET title = excluded.title, published = excluded.published", (u["id"], kind, u["title"], u["published"]))
+                    last = conn.execute("SELECT MAX(at) AS at FROM channel_counts WHERE video = ?", (u["id"],)).fetchone()["at"]
+                    if not last or now - u["published"] <= CLOSE * DAY or now - last >= 20 * 3600:
+                        conn.execute("INSERT OR REPLACE INTO channel_counts (video, at, views) VALUES (?,?,?)", (u["id"], now, u["views"]))
+                conn.commit()
+        if not failed:
+            numbers._state("counts_read", str(now))
+        if not seen:
+            raise ValueError("YouTube didn't answer.")
+        return seen
+
+
+def _when(name: str) -> float:
+    return float(numbers._state(name) or 0)
+
+
+def due(now: float) -> bool:
+    tried, read = _when("counts_tried"), _when("counts_read")
+    return now - read >= EVERY and now - tried >= (AGAIN if tried > read else EVERY) or tried > now + 60  # a clock that was set back
+
+
+def begin_loop(channel_url: Callable[[], str], sleep: Callable[[float], None] = time.sleep) -> None:
+    global _started
+    if _started:
+        return
+    _started = True
+
+    def loop() -> None:
+        while True:
+            sleep(60)
+            try:
+                if due(time.time()):
+                    look(channel_url())
+            except Exception as e:
+                log.info("Public view counts couldn't be read: %s", str(e)[:160])
+
+    threading.Thread(target=loop, daemon=True, name="channel-counts").start()
+
+
+# ---------- comparing ----------
+
+def views_at(counts: list[tuple[float, int]], want: float, apart: float) -> int | None:
+    """The views at a moment, between the looks just before and after it. Nothing if those are too far apart to say."""
+    before = max((c for c in counts if c[0] <= want), default=None)
+    after = min((c for c in counts if c[0] >= want), default=None)
+    if not before or not after or after[0] - before[0] > apart:
+        return None
+    if after[0] == before[0]:
+        return after[1]
+    return round(before[1] + (after[1] - before[1]) * (want - before[0]) / (after[0] - before[0]))
+
+
+def at_age(published: float, counts: list[tuple[float, int]], days: float) -> int | None:
+    return views_at(counts, published + days * DAY, days * DAY / 2)
+
+
+def view(saved: list[dict], label: Callable[[str, str, str], str], now: float | None = None) -> dict:
+    """The newest uploads of each kind next to the usual one at the same age. saved: the videos of the last export. label: (title, kind, day) -> stock or show."""
+    now = now or time.time()
+    _tables()
+    with with_db() as conn:
+        uploads = [dict(r) for r in conn.execute("SELECT * FROM channel_uploads WHERE published >= ? ORDER BY published DESC", (now - (LOOK_BACK + SHOWN) * DAY,)).fetchall()]
+        rows = conn.execute("SELECT video, at, views FROM channel_counts WHERE at >= ? ORDER BY at", (now - (LOOK_BACK + SHOWN) * DAY,)).fetchall()
+    counts: dict[str, list[tuple[float, int]]] = defaultdict(list)
+    for r in rows:
+        counts[r["video"]].append((r["at"], r["views"]))
+    known = {v["id"]: v for v in saved}
+    ages = {u["video"]: {a: at_age(u["published"], counts[u["video"]], a) for a in AGES} for u in uploads}
+
+    kinds: dict[str, Any] = {}
+    for kind in FEEDS:
+        mine = [u for u in uploads if u["kind"] == kind and counts[u["video"]]]
+        settled = [v["views"] for v in saved if v["type"] == kind and v["views"] and numbers.new_count(v) and 7 * DAY <= now - _noon(v["date"]) <= LOOK_BACK * DAY]
+        out = []
+        for u in (u for u in mine if now - u["published"] <= SHOWN * DAY):
+            mark, seen = ages[u["video"]], counts[u["video"]]
+            at, views = seen[-1]
+            others = lambda a: [n for o in mine if o is not u and 0 <= now - o["published"] <= LOOK_BACK * DAY for n in [ages[o["video"]][a]] if n]
+            against = None
+            for a in sorted((a for a in AGES if mark[a]), reverse=True):
+                if len(others(a)) >= ENOUGH:
+                    usual = statistics.median(others(a))
+                    against = {"days": a, "times": round(mark[a] / usual, 2), "usual": round(usual), "of": len(others(a))}
+                    break
+            old = (at - u["published"]) / DAY
+            ends = statistics.median(settled) if len(settled) >= ENOUGH else 0
+            # After a week a video has most of its views, so where the others ended up is fair. A younger one is only held against that once it is past it.
+            if ends and ((old >= 7 and (not against or against["days"] < 7)) or (not against and views >= ends)):
+                against = {"days": 0, "times": round(views / ends, 2), "usual": round(ends), "of": len(settled)}
+            day = views_at(seen, at - DAY, DAY / 2)
+            was, when = known.get(u["video"]), dt.datetime.fromtimestamp(u["published"], dt.timezone.utc).date().isoformat()
+            next_age = next((a for a in AGES if a > old), None)
+            out.append({"id": u["video"], "title": u["title"], "label": was["ticker"] if was else label(u["title"], kind, when), "published": u["published"], "age": round((now - u["published"]) / DAY, 2),
+                        "views": views, "day": views - day if day is not None else None, "marks": {str(a): mark[a] for a in AGES}, "against": against,
+                        "line": [[round((t - u["published"]) / DAY, 2), n] for t, n in seen if t - u["published"] <= CLOSE * DAY], "next": next_age})
+        kinds[kind] = {"uploads": out, "known": {str(a): sum(1 for u in mine if ages[u["video"]][a]) for a in AGES}}
+    return {"kinds": kinds, "read": _when("counts_read") or None, "tried": _when("counts_tried") or None, "since": min((c[0][0] for c in counts.values() if c), default=None), "enough": ENOUGH, "ages": list(AGES)}
+
+
+def _noon(day: str) -> float:
+    return dt.datetime.combine(dt.date.fromisoformat(day), dt.time(12), dt.timezone.utc).timestamp()

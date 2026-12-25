@@ -188,6 +188,7 @@ import cc_live_shorts as live_shorts
 import cc_short_post as short_post
 import cc_advice as advice
 import cc_channel as channel
+import cc_early as early
 import cc_numbers as numbers
 import cc_news as news
 import cc_show_shorts as show_shorts
@@ -8263,6 +8264,23 @@ def api_channel_advice():
     return jsonify({"ok": True, **advice.page(vs, today, numbers.taken(vs) or today)})
 
 
+def _channel_url() -> str:
+    return wa_eng.get_saved_settings().get("channel_url") or wa_eng.DEFAULT_CHANNEL_STREAMS_URL
+
+
+@app.route("/api/channel/new", methods=["GET", "POST"])
+def api_channel_new():
+    """The newest uploads by their public view counts. POST looks at YouTube now, unless that just happened."""
+    if request.method == "POST" and time.time() - early._when("counts_tried") >= early.ASK:
+        try:
+            early.look(_channel_url())
+        except Exception as e:
+            early.log.info("Public view counts couldn't be read: %s", str(e)[:160])
+            return jsonify({"error": "YouTube didn't answer. ClipCutter tries again by itself within the hour."}), 502
+    vs = numbers.videos()
+    return jsonify({"ok": True, **early.view(vs, numbers.labeler(vs))})
+
+
 @app.route("/api/channel/videos", methods=["GET"])
 def api_channel_videos():
     return jsonify({"ok": True, "videos": numbers.videos()})
@@ -12021,6 +12039,7 @@ def main():
 
     # Market Desk's news list, ready before his shows
     news.begin_loop()
+    early.begin_loop(_channel_url)
 
     # Put the working files of published work in the Trash
     tidy.start()

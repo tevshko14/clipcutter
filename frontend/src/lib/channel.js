@@ -76,6 +76,13 @@ export function matching(labels, text) {
   return q ? [...starts, ...labels.filter((l) => !l.startsWith(q) && l.includes(q))] : labels
 }
 
+/** How long an upload has been out. */
+export function ageOf(days) {
+  const hours = Math.max(1, Math.round(days * 24))
+  return hours < 48 ? `${many(hours, 'hour')} old` : `${Math.floor(days)} days old`
+}
+export const afterDays = (list) => `${listed(list.map(String))} ${list.length === 1 && list[0] === 1 ? 'day' : 'days'}`
+
 /** Names in a sentence: "A", "A and B", "A, B and C". */
 export const listed = (names) => (names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`)
 

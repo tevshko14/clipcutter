@@ -222,15 +222,23 @@ def _get(url: str) -> str:
         return r.read(8_000_000).decode("utf-8", "replace")
 
 
-def public_views(channel_url: str, get: Callable[[str], str] = _get) -> dict[str, int]:
-    """The view counts anyone can see on the channel's 15 newest long videos. No key, no login."""
+def channel_id(channel_url: str, get: Callable[[str], str] = _get) -> str:
+    """The channel's own number, looked up once."""
     channel = _state("channel_id")
     if not channel:
         found = re.search(r'"(?:externalId|channelId)":"(UC[\w-]{22})"', get(re.sub(r"/(streams|videos|shorts)/?$", "", channel_url)))
         if not found:
-            return {}
+            return ""
         channel = found.group(1)
         _state("channel_id", channel)
+    return channel
+
+
+def public_views(channel_url: str, get: Callable[[str], str] = _get) -> dict[str, int]:
+    """The view counts anyone can see on the channel's 15 newest long videos. No key, no login."""
+    channel = channel_id(channel_url, get)
+    if not channel:
+        return {}
     feed = get(f"https://www.youtube.com/feeds/videos.xml?playlist_id=UULF{channel[2:]}")
     out = {}
     for entry in feed.split("<entry>")[1:]:
@@ -762,6 +770,16 @@ def track_record(vs: list[dict]) -> list[dict]:
         n[rule] += 1
         hit[rule] += tick == v["ticker"]
     return [{"rule": k, "part": part, "says": says, "auto": k in ok, "right": hit[k], "of": n[k]} for k, (part, says, _) in RULES.items()]
+
+
+def labeler(vs: list[dict]) -> Callable[[str, str, str], str]:
+    """The label a new upload would get by itself: (title, kind, day) -> stock or show, nothing when a rule isn't sure."""
+    known, ends, his, ok = cards(), endings_of(vs), his_tickers(vs), trusted()
+
+    def label(title: str, kind: str, date: str) -> str:
+        said, rule = about(title, kind, known, ends, his, date)
+        return said if rule in ok else ""
+    return label
 
 
 # ---------- how one video did, for its card ----------

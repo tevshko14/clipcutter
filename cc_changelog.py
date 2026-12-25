@@ -10,6 +10,11 @@ Write each line for Tevis: what he will notice, in plain words, no file or code 
 KINDS = ("new", "better", "fixed")
 
 RELEASES = [
+    {"version": "6.29.0", "date": "2026-12-25", "title": "How your new uploads are doing", "changes": [
+        ("new", "ClipCutter now saves the public view counts of your newest videos, livestreams and Shorts by itself, about every 6 hours while it's open. It needs no login and no export."),
+        ("new", "New uploads, on the Insights page, shows each one's views after 1, 2, 3 and 7 days next to your usual one at the same age. It starts comparing once it has followed enough uploads from the start."),
+        ("better", "More or less is now called Insights."),
+    ]},
     {"version": "6.28.0", "date": "2026-12-25", "title": "What to make more of, and less", "changes": [
         ("new", "Channel has a new page, More or less. It says which stocks to make more and fewer videos about, and which livestream shows do best, with every upload behind it as a dot."),
         ("new", "It only gives advice after 5 uploads. With fewer it says it's too early. You can also see how often this same advice was right over the last year."),

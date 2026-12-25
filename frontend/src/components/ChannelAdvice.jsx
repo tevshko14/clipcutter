@@ -4,7 +4,7 @@ import { api } from '@/lib/api'
 import { count, day, doublings, listed, many, money, place } from '@/lib/channel'
 import { Label } from '@/components/ChannelLabel'
 import { Tip } from '@/components/ui/Tip'
-import { Button, SegmentedControl } from '@/components/ui/primitives'
+import { Button } from '@/components/ui/primitives'
 
 const WORDS = {
   Video: { one: 'video', what: 'Stock', more: 'Make more', usual: 'Keep going as you are', less: 'Make less' },
@@ -17,20 +17,14 @@ const COLS = { gridTemplateColumns: '132px minmax(170px,1fr) 56px 76px 76px 70px
 const LIVE_COLS = { gridTemplateColumns: '158px minmax(170px,1fr) 56px 76px 76px 82px 70px 142px 50px' }
 
 /** Which stocks and shows to do more and less of, with every upload behind it. */
-export function ChannelAdvice() {
+export function ChannelAdvice({ kind }) {
   const [data, setData] = useState(null)
   const [error, setError] = useState('')
-  const [kind, setKind] = useState('Video')
   useEffect(() => { void api('GET', '/api/channel/advice').then((d) => (d.error ? setError(d.error) : setData(d))) }, [])
 
   if (error) return <p className="py-20 text-center text-[14px] text-[var(--ink-secondary)]">{error}</p>
   if (!data) return <div className="flex justify-center py-20"><Loader2 className="h-5 w-5 animate-spin text-[var(--ink-muted)]" /></div>
-  return (
-    <div className="mx-auto max-w-[1180px] px-6 py-6">
-      <SegmentedControl value={kind} onChange={setKind} options={[{ value: 'Video', label: 'Videos by stock' }, { value: 'Livestream', label: 'Livestreams by show' }]} />
-      <Kind key={kind} k={data.kinds[kind]} words={WORDS[kind]} live={kind === 'Livestream'} since={data.since} enough={data.enough} />
-    </div>
-  )
+  return <Kind k={data.kinds[kind]} words={WORDS[kind]} live={kind === 'Livestream'} since={data.since} enough={data.enough} />
 }
 
 function Kind({ k, words, live, since, enough }) {

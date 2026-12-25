@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { doublings, find, held, length, listed, matching, monthName, openNote, place, ready, sort, steps } from '../src/lib/channel.js'
+import { afterDays, ageOf, doublings, find, held, length, listed, matching, monthName, openNote, place, ready, sort, steps } from '../src/lib/channel.js'
 
 const item = (more = {}) => ({ id: 'a', type: 'Video', ticker: 'MU', sure: { type: true, ticker: true }, why: '', use: null, ok: false, ...more })
 const unsure = { type: true, ticker: false }
@@ -68,4 +68,9 @@ test('times the usual sit on an axis in doublings', () => {
   assert.equal(place(1, [-2, 2]), 50)
   assert.equal(place(100, [-2, 2]), 100)
   assert.deepEqual([listed([]), listed(['A']), listed(['A', 'B', 'C'])], ['', 'A', 'A, B and C'])
+})
+
+test('an upload says how long it has been out', () => {
+  assert.deepEqual([0.01, 1, 1.9, 2.4, 9].map(ageOf), ['1 hour old', '24 hours old', '46 hours old', '2 days old', '9 days old'])
+  assert.deepEqual([afterDays([1]), afterDays([1, 2, 7])], ['1 day', '1, 2 and 7 days'])
 })
