@@ -10,7 +10,7 @@ from __future__ import annotations
 import datetime as dt
 import statistics
 from bisect import bisect_left, bisect_right
-from collections import defaultdict
+from collections import Counter, defaultdict
 from typing import Callable, Iterable
 
 from cc_config import VIEW_SHIFT_DATE
@@ -122,13 +122,16 @@ def page(vs: list[dict], today: dt.date, read: dt.date) -> dict:
         for v in mine:
             latest[v["ticker"]] = max(latest.get(v["ticker"], ""), v["date"])
         mid = lambda of, get: (lambda xs: statistics.median(xs) if xs else None)([x for x in map(get, of) if x is not None])
-        rows = []
+        fresh = [v for v in mine if _day(v) > read - dt.timedelta(days=SETTLED) and since(today) <= _day(v) <= today]
+        new = Counter(v["ticker"] for v in fresh)
+        rows = [{"label": label or "NO LABEL", "n": 0, "ratio": None, "above": 0, "say": "early", "lean": "", "watch": None, "rev": None, "per_hour": None,
+                 "uploads": 0, "hours": 0, "new": n, "last": latest[label], "dots": []} for label, n in new.items() if label not in by]
         for label, r in by.items():
             of = [v for v, _, _ in r["of"]]
             rows.append({"label": label or "NO LABEL", **{k: r[k] for k in ("n", "ratio", "above", "say", "lean")},
                          "watch": mid(of, lambda v: v["watch"]), "rev": mid(of, lambda v: v["rev"]), "per_hour": mid(of, lambda v: v["watch"] * 3600 / v["sec"] if v["sec"] else None),
-                         "uploads": len(of) / len(done), "hours": sum(v["watch"] for v in of) / hours, "last": latest[label],
+                         "uploads": len(of) / len(done), "hours": sum(v["watch"] for v in of) / hours, "new": new[label], "last": latest[label],
                          "dots": [{"id": v["id"], "title": v["title"], "date": v["date"], "watch": v["watch"], "times": round(t, 3)} for v, _, t in r["of"]]})
-        kinds[kind] = {"n": len(done), "watch": mid(done, lambda v: v["watch"]), "rev": mid(done, lambda v: v["rev"]), "rows": sorted(rows, key=lambda r: -r["ratio"]),
+        kinds[kind] = {"n": len(done), "new": len(fresh), "watch": mid(done, lambda v: v["watch"]), "rev": mid(done, lambda v: v["rev"]), "rows": sorted(rows, key=lambda r: -(r["ratio"] or 0)),
                        "through": max((v["date"] for v in done), default=""), "record": record(mine, kind, today, read), "again": again(mine, kind, today, read)}
     return {"kinds": kinds, "since": since(today).isoformat(), "enough": ENOUGH}

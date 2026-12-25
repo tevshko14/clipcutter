@@ -84,6 +84,26 @@ class Advice(unittest.TestCase):
         self.assertAlmostEqual(sum(r["uploads"] for r in k["rows"]), 1)
         self.assertAlmostEqual(sum(r["hours"] for r in k["rows"]), 1)
 
+    def test_uploads_too_new_to_count_are_named(self):
+        vs = channel("Livestream") + [up("GOOD", 9, 7, "Livestream")] + [up("BELL", 9, d, "Livestream") for d in (0, 1, 3, 6)] + [up("BELL", 40, 7 + i, "Livestream") for i in range(1)] + [up("DEBUT", 9, 2, "Livestream")]
+        k = ad.page(vs, TODAY, TODAY)["kinds"]["Livestream"]
+        rows = {r["label"]: r for r in k["rows"]}
+        self.assertEqual({n: (r["n"], r["new"]) for n, r in rows.items()}, {"GOOD": (6, 0), "OKAY": (10, 0), "POOR": (5, 0), "BELL": (1, 4), "DEBUT": (0, 1)})
+        self.assertEqual((k["n"], k["new"], rows["BELL"]["last"], rows["DEBUT"]["ratio"], rows["DEBUT"]["say"]), (22, 5, TODAY.isoformat(), None, "early"))
+
+    def test_a_show_tag_comes_only_from_its_own_folder(self):
+        web, folder = cc.app.test_client(), cc.mot.MOTION_ASSETS_DIR / "show_tags"
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / "MADE UP SHOW.png").write_bytes(b"picture")
+        try:
+            r = web.get("/api/show-tag/Made%20Up%20Show")
+            self.assertEqual((r.status_code, r.data), (200, b"picture"))
+            r.close()
+            for name in ("Other", "..%2Fcustom_logos%2FSOFI", "a.b"):
+                self.assertEqual(web.get("/api/show-tag/" + name).status_code, 404, name)
+        finally:
+            (folder / "MADE UP SHOW.png").unlink()
+
     def test_nothing_saved_yet(self):
         with mock.patch.object(cc.numbers, "videos", return_value=[]):
             d = cc.app.test_client().get("/api/channel/advice").get_json()

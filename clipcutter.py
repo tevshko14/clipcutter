@@ -9963,6 +9963,17 @@ def api_ticker_logo(ticker):
     return resp
 
 
+@app.route("/api/show-tag/<name>", methods=["GET"])
+def api_show_tag(name):
+    """A livestream show's title in the lettering of its thumbnail, if there is one on this Mac."""
+    path = mot.MOTION_ASSETS_DIR / "show_tags" / f"{name.strip().upper()}.png"
+    if not re.fullmatch(r"[A-Za-z0-9 ]{1,40}", name) or not path.is_file():
+        return ("", 404)
+    resp = send_file(path, mimetype="image/png")
+    resp.headers["Cache-Control"] = "public, max-age=86400"
+    return resp
+
+
 @app.route("/api/pipeline/meta", methods=["GET"])
 def api_pipeline_meta():
     """Return canonical Kanban stages & 7-item deliverable checklist specification."""

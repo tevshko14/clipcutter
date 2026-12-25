@@ -3,13 +3,14 @@ import { createPortal } from 'react-dom'
 import { Check } from 'lucide-react'
 import { TYPES, matching } from '@/lib/channel'
 import { cn } from '@/lib/utils'
+import { ShowTag } from '@/components/ui/ShowTag'
 import { TickerBadge } from '@/components/ui/TickerBadge'
 import { Button, Input, Select } from '@/components/ui/primitives'
 
-/** A stock gets its badge, a show or a topic is plain text. */
+/** A stock gets its badge, a show or a topic its tag. */
 export function Label({ ticker }) {
   if (!ticker) return <span className="text-[var(--ink-muted)]">No label</span>
-  return /^[A-Z]{1,5}$/.test(ticker) && !['OTHER', 'SOLO', 'BUYS'].includes(ticker) ? <TickerBadge ticker={ticker} /> : <span className="text-[12px] font-medium">{ticker}</span>
+  return /^[A-Z]{1,5}$/.test(ticker) && !['OTHER', 'SOLO', 'BUYS'].includes(ticker) ? <TickerBadge ticker={ticker} /> : <ShowTag key={ticker} name={ticker} />
 }
 
 /** A box to type a label in, with the ones already used right under it. Our own list, because the app's window shows the browser's one in a corner. */

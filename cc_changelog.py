@@ -10,6 +10,11 @@ Write each line for Tevis: what he will notice, in plain words, no file or code 
 KINDS = ("new", "better", "fixed")
 
 RELEASES = [
+    {"version": "6.29.1", "date": "2026-12-25", "title": "Your shows in their own lettering", "changes": [
+        ("new", "Power Hour, Before the Bell, Fiesta Friday and Bootleg Weekly have tags in the lettering of their thumbnails, everywhere on the Channel page. Siesta Saturday gets the Fiesta Friday one."),
+        ("better", "The other shows and topics have a plain tag, so every label looks tidy."),
+        ("fixed", "Insights says how many uploads are too new to count. Before the Bell looked like one show, because the other four were less than a week old."),
+    ]},
     {"version": "6.29.0", "date": "2026-12-25", "title": "How your new uploads are doing", "changes": [
         ("new", "ClipCutter now saves the public view counts of your newest videos, livestreams and Shorts by itself, about every 6 hours while it's open. It needs no login and no export."),
         ("new", "New uploads, on the Insights page, shows each one's views after 1, 2, 3 and 7 days next to your usual one at the same age. It starts comparing once it has followed enough uploads from the start."),

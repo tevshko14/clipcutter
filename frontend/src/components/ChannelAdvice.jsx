@@ -29,11 +29,11 @@ export function ChannelAdvice({ kind }) {
 
 function Kind({ k, words, live, since, enough }) {
   const [rest, setRest] = useState(false)
-  if (!k.rows.length) return <p className="py-20 text-center text-[14px] text-[var(--ink-secondary)]">Not enough {words.one}s with numbers since {day(since)} yet.</p>
+  if (!k.n) return <p className="py-20 text-center text-[14px] text-[var(--ink-secondary)]">Not enough {words.one}s with numbers since {day(since)} yet.</p>
 
   const say = (what) => k.rows.filter((r) => r.say === what)
   const [more, usual, less, early] = ['more', 'usual', 'less', 'early'].map(say)
-  const some = early.filter((r) => r.lean), few = early.filter((r) => !r.lean)
+  const some = early.filter((r) => r.n + r.new >= 3), few = early.filter((r) => r.n + r.new < 3)
   const range = doublings(k.rows.flatMap((r) => r.dots.map((d) => d.times)))
   const rows = (list) => list.map((r) => <Row key={r.label} r={r} range={range} live={live} />)
   const names = (list) => listed(list.map((r) => r.label))
@@ -47,6 +47,7 @@ function Kind({ k, words, live, since, enough }) {
       </h2>
       <p className="mt-2 max-w-[78ch] text-[14px] leading-relaxed text-[var(--ink-secondary)]">
         From {many(k.n, words.one)} between {day(since)} and {day(k.through)}. Your usual one gets {count(k.watch)} watch hours and {money(k.rev)}. Each is compared with the others from the weeks around it, so a slow month doesn't count against it.
+        {k.new > 0 && ` ${many(k.new, `newer ${words.one}`)} ${k.new > 1 ? 'were' : 'was'} less than a week old in your last export, so ${k.new > 1 ? 'they count' : 'it counts'} from your next one on.`}
         {live && ' The day, the time and the guest also play a part, not only the show.'}
       </p>
       {perHour && <p className="mt-2 max-w-[78ch] text-[14px] leading-relaxed"><b className="font-semibold">{perHour.label}</b> brings the most for your time: {count(perHour.per_hour)} watch hours for every hour you're live.</p>}
@@ -57,7 +58,7 @@ function Kind({ k, words, live, since, enough }) {
           {more.length > 0 && <Group name={words.more} tone="text-[var(--ok)]">{rows(more)}</Group>}
           {less.length > 0 && <Group name={words.less} tone="text-[var(--warn)]">{rows(less)}</Group>}
           {usual.length > 0 && <Group name={words.usual}>{rows(usual)}</Group>}
-          {some.length > 0 && <Group name="Too early to say" note={`Fewer than ${enough} ${words.one}s. A few good or bad ones can be luck.`}>{rows(some)}</Group>}
+          {some.length > 0 && <Group name="Too early to say" note={`Fewer than ${enough} ${words.one}s old enough to count. A few good or bad ones can be luck.`}>{rows(some)}</Group>}
           {rest && <Group name="Only one or two">{rows(few)}</Group>}
         </div>
       </div>
@@ -95,7 +96,7 @@ function Row({ r, range, live }) {
   return (
     <div className={`${GRID} border-b border-[var(--border)] py-2.5 text-right text-[13px] tabular-nums last:border-0`} style={live ? LIVE_COLS : COLS}>
       <span className="truncate text-left" title={r.label}><Label ticker={r.label} /></span>
-      <span role="img" aria-label={`${many(r.n, 'upload')}, ${r.above} above your usual, typically ${times(r.ratio)}`} className="relative mx-2 h-6">
+      <span role="img" aria-label={`${many(r.n, 'upload')}, ${r.above} above your usual, ${r.n ? `typically ${times(r.ratio)}` : 'none old enough to count'}`} className="relative mx-2 h-6">
         <span className="absolute inset-x-0 top-1/2 h-px bg-[var(--border)]" />
         <span className="absolute inset-y-0 w-px bg-[var(--ink-muted)]" style={{ left: `${place(1, range)}%` }} />
         {r.dots.map((d) => (
@@ -104,12 +105,15 @@ function Row({ r, range, live }) {
           </Tip>
         ))}
       </span>
-      <b className="text-[14px] font-semibold">{times(r.ratio)}</b>
-      <span>{r.above} of {r.n}</span>
-      <span>{count(r.watch)}</span>
-      {live && <span>{count(r.per_hour)}</span>}
-      <span>{money(r.rev)}</span>
-      <span>{share(r.uploads)}, <b className={`font-semibold ${r.hours > r.uploads * 1.1 ? 'text-[var(--ok)]' : ''}`}>{share(r.hours)}</b></span>
+      <b className="text-[14px] font-semibold">{r.n ? times(r.ratio) : '–'}</b>
+      <span>
+        {r.n ? `${r.above} of ${r.n}` : '–'}
+        {r.new > 0 && <span className="block"><Tip text={`${many(r.new, 'more upload')} ${r.new > 1 ? 'were' : 'was'} less than a week old in your last export. New uploads shows how ${r.new > 1 ? 'they are' : 'it is'} doing.`} className="cursor-help text-[12px] text-[var(--ink-secondary)]">+{r.new} new</Tip></span>}
+      </span>
+      <span>{r.n ? count(r.watch) : '–'}</span>
+      {live && <span>{r.n ? count(r.per_hour) : '–'}</span>}
+      <span>{r.n ? money(r.rev) : '–'}</span>
+      <span>{r.n ? <>{share(r.uploads)}, <b className={`font-semibold ${r.hours > r.uploads * 1.1 ? 'text-[var(--ok)]' : ''}`}>{share(r.hours)}</b></> : '–'}</span>
       <span className="text-[var(--ink-secondary)]">{day(r.last)}</span>
     </div>
   )
