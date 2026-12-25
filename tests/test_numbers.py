@@ -248,16 +248,72 @@ class Showing(Base):
     def test_the_charts_add_up(self):
         nb._write(list(nb.COLUMNS), [nb._row(e) for e in [saved(0, views=100), saved(1, views=300), saved(2, kind="Short", views=50, ticker="SOFI"), {**saved(3, views=10), "date": "2025-06-01"}]])
         o = nb.overview(nb.videos(), ["MU", "SOFI"])
-        y = o["years"][0]
-        self.assertEqual(([v["year"] for v in o["years"]], y["types"]["Video"]["views"], y["types"]["Short"]["n"], y["all"]["n"], o["years"][1]["thin"]), ([2026, 2025], 200, 1, 3, True))
-        self.assertEqual((y["months"][0]["n"], y["months"][0]["core"], y["months"][0]["views"]), ({"Video": 2, "Livestream": 0, "Short": 1}, {"MU": 200, "SOFI": None}, 150))
-        self.assertEqual(nb.overview([], ["MU"])["years"], [])
+        y, month = o["periods"][0], o["periods"][0]["months"][0]["kinds"]
+        self.assertEqual(([p["label"] for p in o["periods"]], y["kinds"]["Video"]["views"], y["kinds"]["Short"]["n"], y["all"]["n"], o["periods"][1]["thin"]), (["2026 to Aug 26", "2025"], 200, 1, 3, True))
+        self.assertEqual(({t: month[t]["n"] for t in nb.TYPES}, {k: v["views"] for k, v in month["Video"]["lines"].items()}, month["Video"]["all"]), ({"Video": 2, "Livestream": 0, "Short": 1}, {"MU": 200, "SOFI": None}, {"watch": 100, "rev": 9, "subs": 10}))
+        self.assertEqual((nb.overview([], ["MU"])["periods"], nb.overview([], ["MU"])["read"]), ([], ""))
+
+    def test_no_average_mixes_the_two_ways_of_counting(self):
+        on = lambda i, date, views, **more: fresh(i, f"Micron {i}", date=date, views=views, **more)
+        vs = [on(1, "2026-08-26", 100), on(2, "2026-08-27", 900), on(3, "2026-09-02", 1100), on(4, "2025-08-30", 50)]
+        o = nb.overview(vs, ["MU"], dt.date(2026, 9, 20))
+        self.assertEqual([(p["key"], p["new"], p["kinds"]["Video"]["views"], [(m["month"], m["part"]) for m in p["months"]]) for p in o["periods"]],
+                         [("new", True, 1000, [("2026-08", "from"), ("2026-09", "")]), ("2026", False, 100, [("2026-08", "to")]), ("2025", False, 50, [("2025-08", "")])])
+        self.assertEqual([(y["label"], y["all"]["views"]) for y in o["years"]], [("2026 since Aug 27", 1000), ("2026 to Aug 26", 100), ("2025", 50)])
+        self.assertEqual([m["month"] for m in o["long"]], ["2025-08", "2026-08", "2026-09"])
+        o = nb.overview(vs + [on(5, "2027-01-04", 2000)], ["MU"], dt.date(2027, 1, 20))
+        self.assertEqual([(p["key"], p["label"], p["kinds"]["Video"]["n"]) for p in o["periods"]],
+                         [("new", "Since Aug 27, 2026", 3), ("2027", "2027", 1), ("2026new", "2026 since Aug 27", 2), ("2026", "2026 to Aug 26", 1), ("2025", "2025", 1)])
+
+    def test_a_month_says_when_it_is_not_finished(self):
+        vs = [fresh(i, f"Micron {i}", date=f"2026-{m:02}-05") for i, m in enumerate((10, 11, 12))]
+        states = lambda today, read: [m["open"] for m in nb.overview(vs, ["MU"], today, read)["periods"][0]["months"]]
+        self.assertEqual(states(dt.date(2026, 12, 25), dt.date(2026, 12, 25)), ["", "", "running"])
+        self.assertEqual(states(dt.date(2026, 12, 25), dt.date(2026, 11, 30)), ["", "early", "running"])
+        self.assertEqual(states(dt.date(2027, 1, 20), dt.date(2027, 1, 3)), ["", "", "early"])
+        self.assertEqual(states(dt.date(2027, 1, 20), dt.date(2027, 1, 7)), ["", "", ""])
+
+    def test_livestreams_are_split_by_their_most_frequent_shows(self):
+        shows = ["POWER HOUR"] * 4 + ["FIESTA FRIDAY"] * 3 + ["SOLO"]
+        vs = [fresh(i, s, 7000, date=f"2026-10-{i + 1:02}", type="Livestream", ticker=s) for i, s in enumerate(shows)] + [fresh(20, "Micron", date="2026-10-20")]
+        p = nb.overview(vs, ["MU"])["periods"][0]["kinds"]
+        self.assertEqual((p["Livestream"]["lines"], [r["ticker"] for r in p["Livestream"]["by"]], p["Video"]["lines"], p["Short"]["n"]), (["POWER HOUR", "FIESTA FRIDAY"], ["POWER HOUR", "FIESTA FRIDAY", "SOLO"], ["MU"], 0))
+
+    def test_the_day_the_numbers_are_from_is_the_day_of_the_export(self):
+        self.assertEqual((nb.taken([]), nb.taken(nb.videos()).isoformat()), (None, self.old[-1]["date"]))
+        self.bring()
+        nb.save()
+        self.assertEqual(nb.taken(nb.videos()), dt.date.today() if dt.date.today().isoformat() > self.old[-1]["date"] else dt.date.fromisoformat(self.old[-1]["date"]))
+        nb.undo()
+        self.assertEqual(nb.taken(nb.videos()).isoformat(), self.old[-1]["date"])
+
+    def test_engaged_views_are_kept_when_the_export_has_them(self):
+        self.assertFalse(self.bring()["engaged"])
+        head = EXPORT.replace("Views,", "Views,Engaged views,", 1)
+        put = lambda e, n: line(e).replace(f",{e['views']},", f",{e['views']},{n},", 1)
+        d = nb.begin((head + put(self.old[0], 5000) + "".join(put(e, 700) for e in self.old[1:])).encode(), "x")
+        self.assertEqual((d["engaged"], len(d["changed"]), [h["why"] for h in d["held"]]), (True, 11, ["More engaged views than views"]))
+        nb.save()
+        self.assertEqual((self.now()["old1"]["engaged"], self.now()["old0"]["engaged"], self.now()["old1"]["views"]), (700, None, 1000))
+        self.bring()  # an export without the column leaves them alone
+        nb.save()
+        self.assertEqual((self.now()["old1"]["engaged"], self.now()["old1"]["views"]), (700, 1010))
+        self.assertTrue(nb.overview(nb.videos(), [])["engaged"])
 
     def test_a_card_shows_its_video_next_to_the_usual(self):
         nb._write(list(nb.COLUMNS), [nb._row(e) for e in self.old] + [nb._row(fresh(1, "Micron Just Did It", date="2026-05-01", views=3000))])
         r = nb.result({"title": "Micron just did it!", "published_at": "2026-05-02T10:00:00"}, nb.videos(), [])
         self.assertEqual((r["views"], r["usual"]["views"], r["early"], r["minutes"], r["by_title"]), (3000, 1000, True, 1.0, True))
         self.assertIsNone(nb.result({"title": "Micron just did it!", "published_at": ""}, nb.videos(), []))
+
+    def test_a_card_is_compared_only_with_videos_counted_the_same_way(self):
+        after = [fresh(i, f"Nvidia {i}", date=f"2026-09-{i + 1:02}", views=7000) for i in range(5)]
+        vs = self.old + after + [fresh(9, "Micron Just Did It", date="2026-09-20", views=8000)]
+        card = {"title": "Micron just did it", "published_at": "2026-09-20"}
+        r = nb.result(card, vs, [], dt.date(2026, 10, 1))
+        self.assertEqual((r["usual"]["views"], r["of"], r["early"], r["since"]), (7000, 5, False, "2026-08-27"))
+        r = nb.result(card, self.old + after[1:] + vs[-1:], [])
+        self.assertEqual((r["usual"]["views"], r["of"], r["early"]), (None, 0, True), "four videos don't make a usual one")
 
     def test_a_card_whose_title_changed_is_found_by_stock_and_day_if_only_one_video_fits(self):
         nb._write(list(nb.COLUMNS), [nb._row(e) for e in self.old] + [nb._row(fresh(1, "Micron Just Did It", date="2026-06-01"))])

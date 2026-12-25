@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react'
-import { short, steps } from '@/lib/channel'
+import { OPEN, short, steps } from '@/lib/channel'
 
-const LEFT = 46, TOP = 10, BOTTOM = 24, RIGHT = 12
+const LEFT = 46, TOP = 10, RIGHT = 12
 
 function useWidth() {
   const ref = useRef(null)
@@ -15,7 +15,9 @@ function useWidth() {
 }
 
 /** The frame every chart shares: axis, one column per label, and what a column holds on hover. Charts under each other line up. */
-function Frame({ name, labels, series, height, format, highest, children }) {
+function Frame({ name, labels, series, height: tall, format, highest, open = [], children }) {
+  const BOTTOM = open.some(Boolean) ? 38 : 24 // a month that isn't finished says so under its name
+  const height = tall + BOTTOM - 24
   const [ref, width] = useWidth()
   const [at, setAt] = useState(null)
   const ticks = steps(highest)
@@ -36,19 +38,25 @@ function Frame({ name, labels, series, height, format, highest, children }) {
           ))}
           {at !== null && <line x1={x(at)} x2={x(at)} y1={TOP} y2={height - BOTTOM} stroke="var(--border-strong)" />}
           {children({ x, y, slot })}
-          {labels.map((l, i) => <text key={l} x={x(i)} y={height - 6} textAnchor="middle" fill={at === i ? 'var(--ink)' : 'var(--ink-muted)'}>{l}</text>)}
-          {labels.map((l, i) => <rect key={l} x={LEFT + slot * i} y={0} width={slot} height={height} fill="transparent" onMouseEnter={() => setAt(i)} />)}
+          {labels.map((l, i) => (
+            <g key={i} textAnchor="middle">
+              <text x={x(i)} y={height - BOTTOM + 18} fill={at === i ? 'var(--ink)' : 'var(--ink-muted)'}>{l}</text>
+              {open[i] && <text x={x(i)} y={height - BOTTOM + 32} fill="var(--warn)">{OPEN[open[i].state]}</text>}
+            </g>
+          ))}
+          {labels.map((l, i) => <rect key={i} x={LEFT + slot * i} y={0} width={slot} height={height} fill="transparent" onMouseEnter={() => setAt(i)} />)}
         </svg>
       )}
       {point?.length > 0 && (
-        <div className="pointer-events-none absolute z-10 whitespace-nowrap rounded-[8px] border border-[var(--border-strong)] bg-[var(--surface)] px-2.5 py-1.5 text-[12px] shadow-md"
+        <div className="pointer-events-none absolute z-10 max-w-[250px] rounded-[8px] border border-[var(--border-strong)] bg-[var(--surface)] px-2.5 py-1.5 text-[12px] shadow-md"
           style={{ top: TOP, ...(x(at) > width / 2 ? { right: width - x(at) + 10 } : { left: x(at) + 10 }) }}>
           <p className="mb-0.5 font-medium">{labels[at]}</p>
           {point.map((s) => (
-            <p key={s.name} className="flex items-center gap-2 tabular-nums">
+            <p key={s.name} className="flex items-center gap-2 whitespace-nowrap tabular-nums">
               <i className="h-2 w-2 rounded-full" style={{ background: s.color }} /><span className="text-[var(--ink-secondary)]">{s.name}</span><b className="ml-auto pl-3 font-semibold">{format(s.value)}</b>
             </p>
           ))}
+          {open[at] && <p className="mt-1 border-t border-[var(--border)] pt-1 leading-snug text-[var(--ink-secondary)]">{open[at].text}</p>}
         </div>
       )}
     </div>
@@ -57,15 +65,15 @@ function Frame({ name, labels, series, height, format, highest, children }) {
 
 const reach = (series) => Math.max(0, ...series.flatMap((s) => s.values.map((v) => v || 0)))
 
-/** Lines with a dot per month. A month without a video leaves a gap. */
+/** Lines with a dot per month. A month without a video leaves a gap. One that isn't finished has a hollow dot on a dotted line. */
 export function Lines({ height = 200, ...props }) {
   return (
     <Frame {...props} height={height} highest={reach(props.series)}>
       {({ x, y }) => props.series.map((s) => (
         <g key={s.name}>
           {s.values.map((v, i) => (i > 0 && v !== null && s.values[i - 1] !== null
-            ? <line key={i} x1={x(i - 1)} y1={y(s.values[i - 1])} x2={x(i)} y2={y(v)} stroke={s.color} strokeWidth="2" strokeLinecap="round" /> : null))}
-          {s.values.map((v, i) => v !== null && <circle key={i} cx={x(i)} cy={y(v)} r="4" fill={s.color} stroke="var(--surface)" strokeWidth="2" />)}
+            ? <line key={i} x1={x(i - 1)} y1={y(s.values[i - 1])} x2={x(i)} y2={y(v)} stroke={s.color} strokeWidth="2" strokeLinecap="round" strokeDasharray={props.open?.[i] ? '1 6' : undefined} /> : null))}
+          {s.values.map((v, i) => v !== null && <circle key={i} cx={x(i)} cy={y(v)} r={props.open?.[i] ? 3.5 : 4} fill={props.open?.[i] ? 'var(--surface)' : s.color} stroke={props.open?.[i] ? s.color : 'var(--surface)'} strokeWidth="2" />)}
         </g>
       ))}
     </Frame>
@@ -79,11 +87,11 @@ function bar(x, y, w, h, round) {
 }
 
 export function Stacks({ height = 160, ...props }) {
-  const { labels, series } = props
+  const { labels, series, open = [] } = props
   const totals = labels.map((_, i) => series.reduce((sum, s) => sum + (s.values[i] || 0), 0))
   return (
     <Frame {...props} height={height} highest={Math.max(0, ...totals)}>
-      {({ x, y, slot }) => labels.map((l, i) => {
+      {({ x, y, slot }) => labels.map((_, i) => {
         const w = Math.min(24, slot * 0.6)
         const parts = series.filter((s) => s.values[i] > 0)
         let under = 0
@@ -91,7 +99,7 @@ export function Stacks({ height = 160, ...props }) {
           const from = y(under)
           under += s.values[i]
           const h = Math.max(1, from - y(under) - (n ? 2 : 0))
-          return <path key={l + s.name} d={bar(x(i) - w / 2, y(under), w, h, n === parts.length - 1)} fill={s.color} />
+          return <path key={i + s.name} d={bar(x(i) - w / 2, y(under), w, h, n === parts.length - 1)} fill={s.color} fillOpacity={open[i] ? 0.5 : 1} />
         })
       })}
     </Frame>

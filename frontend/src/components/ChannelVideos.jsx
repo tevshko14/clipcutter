@@ -2,22 +2,23 @@ import React, { useEffect, useMemo, useState } from 'react'
 import { ArrowDown, ArrowUp, Loader2, Pencil, Search } from 'lucide-react'
 import { toast } from 'sonner'
 import { api } from '@/lib/api'
+import { cn } from '@/lib/utils'
 import { TYPES, count, day, find, held, length, many, money, percent } from '@/lib/channel'
 import { Label, LabelForm } from '@/components/ChannelLabel'
 import { Button, Input, Select } from '@/components/ui/primitives'
 
 const PAGE = 100
 const COLUMNS = [
-  ['date', 'Published', (v) => day(v.date, true)], ['sec', 'Length', (v) => length(v.sec)], ['views', 'Views', (v) => count(v.views)],
+  ['date', 'Published', (v) => day(v.date, true)], ['sec', 'Length', (v) => length(v.sec)], ['views', 'Views', (v) => count(v.views)], ['engaged', 'Engaged views', (v) => count(v.engaged)],
   ['held', 'Minutes watched', (v) => (held(v) === null ? '–' : held(v).toFixed(1))], ['ctr', 'Click rate', (v) => percent(v.ctr)], ['imp', 'Impressions', (v) => count(v.imp)],
   ['subs', 'Subscribers', (v) => count(v.subs)], ['rev', 'Revenue', (v) => money(v.rev)],
 ]
 
 /** Every video like in the sheet. Clicking a label corrects it. */
-export function ChannelVideos({ labels, through, onChanged }) {
+export function ChannelVideos({ labels, through, since, onChanged }) {
   const [videos, setVideos] = useState(null)
   const [error, setError] = useState('')
-  const [q, setQ] = useState({ text: '', type: '', year: '', ticker: '', by: 'date', down: true })
+  const [q, setQ] = useState({ text: '', type: '', year: '', since: '', ticker: '', by: 'date', down: true })
   const [shown, setShown] = useState(PAGE)
   const [editing, setEditing] = useState('')
   const [busy, setBusy] = useState(false)
@@ -25,6 +26,7 @@ export function ChannelVideos({ labels, through, onChanged }) {
   useEffect(() => {
     void api('GET', '/api/channel/videos').then((d) => { if (d.error) setError(d.error); else { setVideos(d.videos); setError('') } })
   }, [through])
+  const cols = useMemo(() => COLUMNS.filter(([key]) => key !== 'engaged' || videos?.some((v) => v.engaged !== null)), [videos])
   const list = useMemo(() => find(videos || [], q), [videos, q])
   const years = useMemo(() => [...new Set((videos || []).map((v) => v.date.slice(0, 4)))].sort().reverse(), [videos])
   const set = (more) => { setQ((old) => ({ ...old, ...more })); setShown(PAGE) }
@@ -60,20 +62,20 @@ export function ChannelVideos({ labels, through, onChanged }) {
           <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--ink-muted)]" />
           <Input aria-label="Search videos" placeholder="Search titles" value={q.text} onChange={(e) => set({ text: e.target.value })} className="h-8 w-[220px] pl-8" />
         </div>
-        <Select title="Year" value={q.year} onChange={(e) => set({ year: e.target.value })}><option value="">Any year</option>{years.map((y) => <option key={y}>{y}</option>)}</Select>
+        <Select title="Year" value={q.since ? 'new' : q.year} onChange={(e) => set(e.target.value === 'new' ? { year: '', since } : { year: e.target.value, since: '' })}><option value="">Any time</option><option value="new">Since {day(since, true)}</option>{years.map((y) => <option key={y}>{y}</option>)}</Select>
         <Select title="Kind of video" value={q.type} onChange={(e) => set({ type: e.target.value })}><option value="">Any kind</option>{TYPES.map((t) => <option key={t}>{t}</option>)}</Select>
         <Select title="Ticker or show" value={q.ticker} onChange={(e) => set({ ticker: e.target.value })} className="max-w-[200px]"><option value="">Any label</option>{labels.map((t) => <option key={t}>{t}</option>)}</Select>
         <span className="ml-1 text-[13px] text-[var(--ink-secondary)]">{many(list.length, 'video')}</span>
       </div>
       <div className="overflow-x-auto">
         <table className="w-full text-[13px] tabular-nums">
-          <thead className="text-[12px] text-[var(--ink-muted)]"><tr className="border-b border-[var(--border)]">{head('title', 'Title', true)}{head('type', 'Kind', true)}{head('ticker', 'Label', true)}{COLUMNS.map(([key, name]) => head(key, name))}</tr></thead>
+          <thead className="text-[12px] text-[var(--ink-muted)]"><tr className="border-b border-[var(--border)]">{head('title', 'Title', true)}{head('type', 'Kind', true)}{head('ticker', 'Label', true)}{cols.map(([key, name]) => head(key, name))}</tr></thead>
           <tbody>
             {list.slice(0, shown).map((v) => (
               <tr key={v.id} className="border-b border-[var(--border)] hover:bg-[var(--surface-hover)]">
                 <td className="max-w-[260px] truncate py-2 pr-3 2xl:max-w-[420px]" title={v.title}>{v.title}</td>
                 {editing === v.id
-                  ? <td colSpan={COLUMNS.length + 2} className="py-1"><LabelForm type={v.type} ticker={v.ticker} labels={labels} button="Save" busy={busy} onCancel={() => setEditing('')} onSubmit={(type, ticker) => relabel(v, type, ticker)} /></td>
+                  ? <td colSpan={cols.length + 2} className="py-1"><LabelForm type={v.type} ticker={v.ticker} labels={labels} button="Save" busy={busy} onCancel={() => setEditing('')} onSubmit={(type, ticker) => relabel(v, type, ticker)} /></td>
                   : (
                     <>
                       <td className="pr-4 text-[var(--ink-secondary)]">{v.type || '–'}</td>
@@ -82,7 +84,10 @@ export function ChannelVideos({ labels, through, onChanged }) {
                           <Label ticker={v.ticker} /><Pencil className="h-3 w-3 text-[var(--ink-muted)] opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100" />
                         </button>
                       </td>
-                      {COLUMNS.map(([key, , show]) => <td key={key} className="whitespace-nowrap pl-3 text-right">{show(v)}</td>)}
+                      {cols.map(([key, , show]) => {
+                        const old = ['views', 'held'].includes(key) && v.date < since
+                        return <td key={key} className={cn('whitespace-nowrap pl-3 text-right', old && 'text-[var(--ink-muted)]')} title={old ? `Counted the old way, so it doesn't compare with videos from ${day(since, true)} on` : undefined}>{show(v)}</td>
+                      })}
                     </>
                   )}
               </tr>

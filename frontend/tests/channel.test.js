@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { find, held, length, ready, sort, steps } from '../src/lib/channel.js'
+import { find, held, length, monthName, openNote, ready, sort, steps } from '../src/lib/channel.js'
 
 const item = (more = {}) => ({ id: 'a', type: 'Video', ticker: 'MU', sure: { type: true, ticker: true }, why: '', use: null, ok: false, ...more })
 const unsure = { type: true, ticker: false }
@@ -39,4 +39,17 @@ test('lengths, minutes and axis steps read well', () => {
   assert.deepEqual(steps(11347), [0, 5000, 10000, 15000])
   assert.deepEqual(steps(62), [0, 20, 40, 60, 80])
   assert.deepEqual(steps(0), [0, 1])
+})
+
+test('a month says which part of it counts, and why it is not finished', () => {
+  const since = '2026-08-27'
+  assert.deepEqual([['2026-08', 'from'], ['2026-08', 'to'], ['2026-09', ''], ['2027-01', '']].map(([month, part]) => monthName({ month, part }, since)), ['Aug 27+', 'Aug 1-26', 'Sep', 'Jan 2027'])
+  assert.equal(openNote({ month: '2026-11', open: '' }, '2026-12-25'), null)
+  assert.match(openNote({ month: '2026-12', open: 'running' }, '2026-12-25').text, /^Dec is still running\. These numbers are from Dec 25/)
+  assert.match(openNote({ month: '2026-11', open: 'early' }, '2026-11-30').text, /next export completes/)
+})
+
+test('the list can start where the new way of counting starts', () => {
+  const v = (id, date) => ({ id, title: id, ticker: 'MU', type: 'Video', date })
+  assert.deepEqual(find([v('a', '2026-08-26'), v('b', '2026-08-27'), v('c', '2027-01-02')], { since: '2026-08-27' }).map((x) => x.id), ['c', 'b'])
 })

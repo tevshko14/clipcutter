@@ -10,6 +10,14 @@ Write each line for Tevis: what he will notice, in plain words, no file or code 
 KINDS = ("new", "better", "fixed")
 
 RELEASES = [
+    {"version": "6.27.0", "date": "2026-12-25", "title": "A fair starting line for your numbers", "changes": [
+        ("better", "YouTube changed what counts as a view in late August, so older views can't be compared with new ones. The Channel page now starts fresh on August 27, and no average, chart or ranking mixes the two. Older periods are still there in the menu at the top right."),
+        ("new", "Videos, livestreams and Shorts each have their own view: videos by stock, livestreams by show. All together shows what each kind brings in."),
+        ("new", "Charts can show views, watch hours, revenue or click rate. Watch hours and revenue are still counted like before, so those two also look back over the last 13 months."),
+        ("new", "A month that isn't finished is marked on every chart and table, with a hollow dot or a paler bar. Hold the mouse over it to see why its numbers will still change."),
+        ("better", "Ideas and the numbers on a video's card only compare with videos since August 27. Videos less than a week old say early in Ideas and don't count toward what's typical yet."),
+        ("new", "If your export has YouTube's stricter Engaged views column, ClipCutter keeps it and shows it."),
+    ]},
     {"version": "6.26.0", "date": "2026-12-25", "title": "Your channel numbers, without the spreadsheet work", "changes": [
         ("new", "Channel, a new page in the left menu. Drop your YouTube Studio export on it, also the zip as it comes. ClipCutter updates the videos you have, adds the new ones, and works out the kind, ticker, month and week."),
         ("new", "What's certain is filled in by itself: Shorts, livestreams, show names, and the ticker on the video's card. Everything else waits in To check with a suggestion you approve or change. A kind of suggestion you approve 50 times in a row starts filling in by itself, and one correction makes it ask again."),

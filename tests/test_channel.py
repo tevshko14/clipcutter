@@ -52,10 +52,24 @@ class ChannelTests(unittest.TestCase):
         self.assertEqual([q["record"]["ticker"] for q in self.view(cards=[fresh])["quiet"]], ["OKAY"])
 
     def test_few_videos_borrow_from_the_year_or_say_little(self):
-        o = self.view(story("a", 8, "RARE"), videos=VIDEOS + [video("RARE", 9000, 20), video("RARE", 9000, 200), video("RARE", 9000, 300)])
-        r = o["picks"][0]["record"]
+        rare = VIDEOS + [video("RARE", 9000, 20), video("RARE", 9000, 200), video("RARE", 9000, 300)]
+        with mock.patch.object(ch, "VIEW_SHIFT_DATE", dt.datetime(2020, 1, 1)):
+            r = self.view(story("a", 8, "RARE"), videos=rare)["picks"][0]["record"]
         self.assertEqual((r["videos"], r["months"], r["level"]), (3, 12, "usual"))
+        r = self.view(story("a", 8, "RARE"), videos=rare)["picks"][0]["record"]
+        self.assertEqual((r["videos"], r["level"]), (1, "new"), "views counted the old way are never borrowed")
         self.assertEqual(self.view(story("a", 8, "NEVER"))["picks"][0]["record"]["level"], "new")
+
+    def test_views_counted_the_old_way_and_brand_new_videos_stay_out(self):
+        shift = (TODAY - ch.VIEW_SHIFT_DATE.date()).days
+        more = [video("GOOD", 90000, shift + 1), video("GOOD", 90000, shift + 9), video("GOOD", 100, 2, "Just out")]
+        o = self.view(videos=VIDEOS + more)
+        good = next(s for s in o["stocks"] if s["ticker"] == "GOOD")
+        self.assertEqual((good["videos"], good["typical"], good["days"], o["usual"], o["since"]), (3, 20000, 2, self.view()["usual"], "2026-08-27"))
+        self.assertEqual([(v["title"], v["early"]) for v in o["recent"][:2]], [("Just out", True), ("A video", False)])
+        self.assertEqual(self.view(videos=VIDEOS + [video("GOOD", 90000, shift)])["stocks"][0]["videos"], 4, "the first day counts")
+        late = ch.overview(VIDEOS, [], {"stories": []}, TODAY, read=TODAY - dt.timedelta(days=30))
+        self.assertEqual({s["ticker"]: s["videos"] for s in late["stocks"]}, {"GOOD": 2, "OKAY": 4, "POOR": 2}, "older numbers settle later")
 
     def test_market_funds_are_the_economy(self):
         self.assertEqual(self.picks(story("a", 8, "SPY", "QQQ")), ["MACRO"])
@@ -79,7 +93,7 @@ class Clearing(unittest.TestCase):
         self.web = cc.app.test_client()
         now = cc.news.now_et().replace(year=2026, month=12, day=24, hour=10)
         self.days = {"2026-12-23": [], "2026-12-24": []}
-        for p in (mock.patch.object(cc.news, "now_et", lambda: self.now), mock.patch.object(plan, "_load_analytics_videos", return_value=[
+        for p in (mock.patch.object(cc.news, "now_et", lambda: self.now), mock.patch.object(cc.numbers, "taken", return_value=TODAY), mock.patch.object(plan, "_load_analytics_videos", return_value=[
                 {**v, "date": dt.datetime.combine(v["date"], dt.time())} for v in VIDEOS])):
             p.start()
             self.addCleanup(p.stop)

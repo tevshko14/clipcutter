@@ -16,8 +16,13 @@ import threading
 import time
 import json
 import re
+from datetime import datetime
 from pathlib import Path
 from typing import Any
+
+# YouTube counts a view the moment a video starts since late August 2026. From this day on every upload is counted that way,
+# so views from before it never go into the same average, chart or ranking.
+VIEW_SHIFT_DATE = datetime(2026, 8, 27)
 
 # ---------- Paths ----------
 

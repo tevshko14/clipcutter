@@ -79,7 +79,7 @@ export function ChannelView({ tab, onTabChange, dropped, onDroppedHandled, onWai
         </div>
       </header>
       <div className="min-h-0 flex-1 overflow-y-auto">
-        {tab === 'videos' && <ChannelVideos labels={data.labels} through={data.through} onChanged={load} />}
+        {tab === 'videos' && <ChannelVideos labels={data.labels} through={data.through} since={data.since} onChanged={load} />}
         {tab === 'check' && <ChannelCheck draft={data.draft} last={data.last} labels={data.labels} reading={reading} onPick={() => pick.current?.click()} act={act} />}
         {tab === 'overview' && <ChannelOverview data={data} />}
       </div>

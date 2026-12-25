@@ -29,7 +29,7 @@ from pathlib import Path
 from statistics import mean, median
 from typing import Any, Dict, List, Optional
 
-from cc_config import classify_ticker_to_tier, get_content_tiers
+from cc_config import VIEW_SHIFT_DATE, classify_ticker_to_tier, get_content_tiers
 from cc_db import planner_brief_update, row_to_dict, rows_to_list, with_db
 from cc_log import log
 import cc_work
@@ -37,7 +37,6 @@ import cc_producer as prod
 
 # ---------- Taxonomy (Synced with brand_engine/analyze_channel.py) ----------
 
-VIEW_SHIFT_DATE = datetime(2026, 8, 27)
 TIER1_CORE = ["SOFI", "BMNR", "NBIS"]
 TIER2_VALIDATION = ["MU", "ONDS", "RKLB", "NOW", "TTWO"]
 TIER3_WRAPPERS = {"5 STOCKS", "MY BUYS", "MACRO NEWS", "OTHER", "PORTFOLIO", "MACRO"}

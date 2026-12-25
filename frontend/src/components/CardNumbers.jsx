@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react'
 import { api } from '@/lib/api'
 import { cn } from '@/lib/utils'
-import { count, percent } from '@/lib/channel'
+import { count, day, percent } from '@/lib/channel'
 
 const PARTS = [
   ['views', 'views', count], ['ctr', 'click rate', percent], ['minutes', 'minutes watched on average', (n) => n.toFixed(1)], ['subs', 'new subscribers', count],
@@ -18,7 +18,7 @@ export function CardNumbers({ projectId }) {
   }, [projectId])
   if (!n) return null
   return (
-    <div className="flex shrink-0 flex-wrap items-baseline gap-x-7 gap-y-1 border-b border-[var(--border)] bg-[var(--surface)] px-5 py-2.5 text-[13px] tabular-nums" title={`On YouTube: ${n.title}`}>
+    <div className="flex shrink-0 flex-wrap items-baseline gap-x-7 gap-y-1 border-b border-[var(--border)] bg-[var(--surface)] px-5 py-2.5 text-[13px] tabular-nums" title={`On YouTube: ${n.title}\n${n.of ? `Usual is the middle of the ${n.of} videos before it${n.since ? `, since YouTube changed how it counts views on ${day(n.since)}` : ''}.` : 'There are too few videos before it to say what is usual.'}`}>
       {PARTS.filter(([key]) => n[key] !== null).map(([key, name, show]) => {
         const usual = n.usual[key]
         return (

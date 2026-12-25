@@ -14,7 +14,7 @@ const WHY = {
 }
 const NUMBERS = [
   ['views', 'Views', count], ['watch', 'Watch hours', (n) => (n === null ? '–' : n.toFixed(1))], ['subs', 'Subscribers', count],
-  ['rev', 'Revenue', money], ['imp', 'Impressions', count], ['ctr', 'Click rate', percent],
+  ['rev', 'Revenue', money], ['imp', 'Impressions', count], ['ctr', 'Click rate', percent], ['engaged', 'Engaged views', count],
 ]
 
 export function ChannelCheck({ draft, last, labels, reading, onPick, act }) {
@@ -55,6 +55,9 @@ export function ChannelCheck({ draft, last, labels, reading, onPick, act }) {
         </button>
         <p className="mt-5 text-[14px] leading-relaxed text-[var(--ink-secondary)]">
           In YouTube Studio, open Analytics, then Advanced mode. Set the dates to <b className="font-semibold text-[var(--ink)]">Lifetime</b> and download it as a CSV. The zip file it gives you works as it is.
+        </p>
+        <p className="mt-2 text-[14px] leading-relaxed text-[var(--ink-secondary)]">
+          If you can, add the <b className="font-semibold text-[var(--ink)]">Engaged views</b> column first, with the plus next to the columns. That's YouTube's stricter count: only people who stayed past the first seconds. ClipCutter keeps it when it's in the file.
         </p>
         <LastSave last={last} busy={busy} onUndo={undo} />
         <Rules />
@@ -119,6 +122,7 @@ export function ChannelCheck({ draft, last, labels, reading, onPick, act }) {
           {draft.file}, {many(draft.seen, 'video')}, newest from {day(draft.newest)}.{' '}
           {draft.public === null && "YouTube's public view counts couldn't be reached, so that check was skipped."}
           {draft.public > 0 && `${many(draft.public, 'long video')} also checked against YouTube's public view count.`}
+          {draft.engaged === false && ' It has no Engaged views column.'}
         </p>
       </div>
       <LastSave last={last} busy={busy} onUndo={undo} />
@@ -228,7 +232,7 @@ function Held({ h, busy, answer }) {
         </div>
       </div>
       <dl className="mt-2.5 grid grid-cols-3 gap-x-6 gap-y-2 text-[13px] tabular-nums sm:grid-cols-6">
-        {NUMBERS.map(([key, name, show]) => (
+        {NUMBERS.filter(([key]) => key !== 'engaged' || (h.new.engaged ?? null) !== null).map(([key, name, show]) => (
           <div key={key}>
             <dt className="text-[12px] text-[var(--ink-muted)]">{name}</dt>
             <dd>{show(h.old[key]) !== show(h.new[key]) && <span className="text-[var(--ink-secondary)]">{show(h.old[key])} to </span>}<b className="font-semibold">{show(h.new[key])}</b></dd>

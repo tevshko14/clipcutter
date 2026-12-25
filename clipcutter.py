@@ -8232,7 +8232,7 @@ def _ideas() -> dict:
             cards.append({"ticker": p.get("ticker") or "", "also": p.get("tags") or [], "title": p.get("title") or "", "published": when.date()})
     gone, stocks = news.cleared_ideas(today)
     data["stories"] = [s for s in data["stories"] if not any(s["id"] == g["id"] or news.same_idea(g, s) for g in gone)]
-    out = channel.overview(videos, cards, data, today, hide={s["ticker"] for s in stocks})
+    out = channel.overview(videos, cards, data, today, hide={s["ticker"] for s in stocks}, read=numbers.taken([{"date": v["date"].isoformat()} for v in videos]))
     wanted = {i["story"] for i in out["picks"] + out["quiet"]}
     return {**out, "day": day, "today": today.isoformat(), "stories": {s["id"]: s for s in data["stories"] if s["id"] in wanted},
             "cleared": [{"story": s["id"], "day": s["day"], "name": s["headline"]} for s in gone] + [{"ticker": s["ticker"], "day": s["day"], "name": s["ticker"]} for s in stocks]}
@@ -8252,7 +8252,7 @@ def api_channel():
     if request.args.get("count"):
         return jsonify({"ok": True, "waiting": numbers.open_questions(numbers.draft())})
     vs = numbers.videos()
-    return jsonify({**_channel_state(), **numbers.overview(vs, plan.TIER1_CORE), "labels": sorted({v["ticker"] for v in vs if v["ticker"]})})
+    return jsonify({**_channel_state(), **numbers.overview(vs, plan.TIER1_CORE, news.now_et().date(), numbers.taken(vs)), "labels": sorted({v["ticker"] for v in vs if v["ticker"]})})
 
 
 @app.route("/api/channel/videos", methods=["GET"])
@@ -8354,7 +8354,8 @@ def api_producer_numbers(project_id):
     p = prod.get_project(project_id)
     if not p:
         return jsonify({"error": "Project not found"}), 404
-    return jsonify({"ok": True, "numbers": numbers.result(p, numbers.videos(), numbers.cards())})
+    vs = numbers.videos()
+    return jsonify({"ok": True, "numbers": numbers.result(p, vs, numbers.cards(), numbers.taken(vs))})
 
 
 # ---------- Planner Studio API (Weekly Quota Calendar, Daily Market Brief & Analytics-Scored Ideas) ----------

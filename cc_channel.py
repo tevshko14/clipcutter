@@ -10,7 +10,10 @@ import datetime as dt
 import statistics
 from collections import defaultdict
 
+from cc_config import VIEW_SHIFT_DATE
+
 WINDOW = 180          # days that say how a stock does now
+SETTLED = 7           # days a video needs before its views say something
 ENOUGH = 3            # fewer videos than this say nothing about a stock
 RUNS_WELL, RUNS_LOW = 1.25, 0.7   # times the usual views
 QUIET = 7             # days without a video before a good stock counts as quiet
@@ -24,10 +27,14 @@ def name(ticker: str) -> str:
     return SAME.get(t, t)
 
 
-def overview(videos: list[dict], cards: list[dict], news: dict, today: dt.date, hide: frozenset | set = frozenset()) -> dict:
-    """videos: id, title, ticker, date, views, ctr, subs. cards: ticker, title, published (a date), also (other stocks in that video). news: one Market Desk day. hide: stocks to leave out of the quiet ones."""
-    recent = [v for v in videos if 0 <= (today - v["date"]).days < WINDOW]
-    year = [v for v in videos if WINDOW <= (today - v["date"]).days < 365]
+def overview(videos: list[dict], cards: list[dict], news: dict, today: dt.date, hide: frozenset | set = frozenset(), read: dt.date | None = None) -> dict:
+    """videos: id, title, ticker, date, views, ctr, subs. cards: ticker, title, published (a date), also (other stocks in that video). news: one Market Desk day. hide: stocks to leave out of the quiet ones. read: the day the numbers are from.
+
+    Only videos counted the new way are compared with each other, and only once their views have settled."""
+    read, shift = read or today, VIEW_SHIFT_DATE.date()
+    fair = [v for v in videos if v["date"] >= shift and (read - v["date"]).days >= SETTLED]
+    recent = [v for v in fair if 0 <= (today - v["date"]).days < WINDOW]
+    year = [v for v in fair if WINDOW <= (today - v["date"]).days < 365]
     usual = statistics.median(v["views"] for v in recent) if recent else 0
     through = max((v["date"] for v in videos), default=None)
     newer = [c for c in cards if not through or c["published"] > through]
@@ -89,9 +96,10 @@ def overview(videos: list[dict], cards: list[dict], news: dict, today: dt.date, 
             story = next((s for s in sorted(news.get("stories", []), key=lambda s: -s.get("rank", 0)) if r["ticker"] in [name(t) for t in s["tickers"]]), None)
             quiet.append({"record": r, "story": story["id"] if story else ""})
     return {
-        "usual": round(usual), "through": through.isoformat() if through else "", "waiting": len(newer), "window": WINDOW,
+        "usual": round(usual), "through": through.isoformat() if through else "", "waiting": len(newer), "since": max(shift, today - dt.timedelta(days=WINDOW - 1)).isoformat(),
         "picks": picks, "quiet": quiet[:4],
         "stocks": sorted((r for r in stocks if r["videos"] >= 2), key=lambda r: -r["typical"]),
         "recent": [{"id": v["id"], "title": v["title"], "ticker": name(v["ticker"]), "date": v["date"].isoformat(), "views": round(v["views"]), "ctr": v["ctr"],
-                    "ratio": round(v["views"] / usual, 2) if usual else 0} for v in sorted(recent, key=lambda v: v["date"], reverse=True)[:10]],
+                    "ratio": round(v["views"] / usual, 2) if usual else 0, "early": (read - v["date"]).days < SETTLED}
+                   for v in sorted((v for v in videos if v["date"] >= shift and 0 <= (today - v["date"]).days < WINDOW), key=lambda v: v["date"], reverse=True)[:10]],
     }

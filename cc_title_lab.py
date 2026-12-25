@@ -32,12 +32,10 @@ from statistics import mean, median
 from typing import Any, Dict, List, Optional, Tuple
 
 from cc_config import current_claude, load_config
-from cc_config import classify_ticker_to_tier, get_content_tiers
+from cc_config import VIEW_SHIFT_DATE, classify_ticker_to_tier, get_content_tiers
 from cc_log import log
 
 # ---------- Channel Analytics Taxonomy (Synced with Channel_Analytics_Playbook_2026Q4.md) ----------
-
-VIEW_SHIFT_DATE = datetime(2026, 8, 27)
 
 TIER1_CORE = {"SOFI", "BMNR", "NBIS"}
 TIER2_VALIDATION = {"MU", "ONDS", "RKLB", "NOW", "TTWO"}

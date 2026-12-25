@@ -7,12 +7,36 @@ export const count = (n) => (none(n) ? '–' : Math.round(n).toLocaleString('en-
 export const money = (n) => (none(n) ? '–' : `$${n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`)
 export const percent = (n) => (none(n) ? '–' : `${n.toFixed(2)}%`)
 export const many = (n, one, more = `${one}s`) => `${count(n)} ${n === 1 ? one : more}`
+export const plural = (kind) => ({ Video: 'video', Livestream: 'livestream', Short: 'Short' })[kind]
+export const MEASURES = [
+  { value: 'views', label: 'Views', long: 'Average views', show: count }, { value: 'watch', label: 'Watch hours', long: 'Average watch hours', show: count },
+  { value: 'rev', label: 'Revenue', long: 'Average revenue', show: money }, { value: 'ctr', label: 'Click rate', long: 'Average click rate', show: percent },
+]
 export const short = (n) => (n >= 1000 ? `${(n / 1000).toFixed(n >= 100000 ? 0 : 1).replace('.0', '')}k` : String(Math.round(n)))
 
 export function day(iso, year = false) {
   if (!iso) return ''
   const [y, m, d] = iso.split('-').map(Number)
   return `${MONTHS[m - 1]} ${d}${year ? `, ${y}` : ''}`
+}
+
+export const OPEN = { running: 'in progress', early: 'not final' }
+
+/** A month on a chart's axis. The one YouTube changed its counting in says which part of it this is, and January says its year. */
+export function monthName({ month, part }, since) {
+  const [y, m] = month.split('-').map(Number)
+  const cut = Number(since.slice(8))
+  if (part) return part === 'from' ? `${MONTHS[m - 1]} ${cut}+` : `${MONTHS[m - 1]} 1-${cut - 1}`
+  return m === 1 ? `Jan ${y}` : MONTHS[m - 1]
+}
+
+/** Why a month's numbers will still change, or nothing. */
+export function openNote({ month, open }, read) {
+  if (!open) return null
+  const name = MONTHS[Number(month.slice(5)) - 1]
+  return { state: open, text: open === 'running'
+    ? `${name} is still running. These numbers are from ${day(read)}, and the newest uploads are still collecting views.`
+    : `These numbers are from ${day(read)}, when the last uploads of ${name} were still collecting views. Your next export completes them.` }
 }
 
 const two = (n) => String(n).padStart(2, '0')
@@ -47,15 +71,15 @@ export function sort(draft) {
 
 const SORTS = {
   date: (v) => v.date, title: (v) => v.title.toLowerCase(), type: (v) => v.type, ticker: (v) => v.ticker, sec: (v) => v.sec, views: (v) => v.views,
-  held, ctr: (v) => v.ctr, imp: (v) => v.imp, subs: (v) => v.subs, rev: (v) => v.rev,
+  held, engaged: (v) => v.engaged, ctr: (v) => v.ctr, imp: (v) => v.imp, subs: (v) => v.subs, rev: (v) => v.rev,
 }
 
-export function find(videos, { text = '', type = '', year = '', ticker = '', by = 'date', down = true }) {
+export function find(videos, { text = '', type = '', year = '', since = '', ticker = '', by = 'date', down = true }) {
   const q = text.trim().toLowerCase()
   const of = SORTS[by]
   return videos
     .filter((v) => (!q || v.title.toLowerCase().includes(q) || v.ticker.toLowerCase().includes(q)) && (!type || v.type === type) &&
-      (!year || v.date.startsWith(year)) && (!ticker || v.ticker === ticker))
+      (!year || v.date.startsWith(year)) && (!since || v.date >= since) && (!ticker || v.ticker === ticker))
     .sort((a, b) => {
       const x = of(a), y = of(b)
       if (none(x) || none(y)) return none(x) === none(y) ? 0 : none(x) ? 1 : -1 // a missing number is always last

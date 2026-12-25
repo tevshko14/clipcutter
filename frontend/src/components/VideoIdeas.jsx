@@ -51,7 +51,7 @@ export function VideoIdeas({ onUpdateNumbers, onOpenNewVideo, onOpenCard, onCard
         <div>
           <h1 className="text-[24px] font-semibold tracking-[-0.025em] text-[var(--ink)]">What to make next</h1>
           <p className="mt-0.5 text-[13px] text-[var(--ink-secondary)]">
-            {data.day === data.today ? "Today's" : `${day(data.day)}'s`} news, next to how each stock does on your channel. Your usual video gets {k(data.usual)} views.
+            {data.day === data.today ? "Today's" : `${day(data.day)}'s`} news, next to how each stock does on your channel. Your usual video since {day(data.since)} gets {k(data.usual)} views.
           </p>
         </div>
         <div className="flex items-center gap-3 text-[13px] text-[var(--ink-secondary)]">
@@ -129,7 +129,7 @@ export function VideoIdeas({ onUpdateNumbers, onOpenNewVideo, onOpenCard, onCard
           <section>
             <div className="flex items-baseline justify-between border-b border-[var(--border)] pb-2">
               <h2 className="text-[14px] font-semibold text-[var(--ink)]">Typical views by stock</h2>
-              <span className="text-[12px] text-[var(--ink-muted)]">Last 6 months</span>
+              <span className="text-[12px] text-[var(--ink-muted)]" title="YouTube changed how it counts views on Aug 27, 2026, so older videos aren't mixed in">Since {day(data.since)}</span>
             </div>
             <div className="relative pt-2">
               {data.stocks.map((s) => (
@@ -157,7 +157,9 @@ export function VideoIdeas({ onUpdateNumbers, onOpenNewVideo, onOpenCard, onCard
                 </div>
                 <div className="text-right tabular-nums">
                   <p className="font-medium text-[var(--ink)]">{k(v.views)}</p>
-                  <p className={cn('text-[12px]', v.ratio >= 1 ? 'text-[var(--ok)]' : 'text-[var(--ink-muted)]')}>{v.ratio >= 1 ? '+' : ''}{Math.round((v.ratio - 1) * 100)}%</p>
+                  {v.early
+                    ? <p className="text-[12px] text-[var(--ink-muted)]" title="Less than a week old when these numbers were read, so it isn't compared yet">early</p>
+                    : <p className={cn('text-[12px]', v.ratio >= 1 ? 'text-[var(--ok)]' : 'text-[var(--ink-muted)]')}>{v.ratio >= 1 ? '+' : ''}{Math.round((v.ratio - 1) * 100)}%</p>}
                 </div>
               </div>
             ))}

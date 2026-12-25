@@ -673,7 +673,7 @@ export function WeeklyCalendarView({
           <div className="flex items-center gap-3 text-[12px] text-[var(--ink-secondary)] shrink-0 flex-wrap">
             {dash && (
               <>
-                <span className="inline-flex items-center gap-1.5 whitespace-nowrap tabular-nums" title={`90d median ${fmtNum(pm.channel_median_views)}`}>
+                <span className="inline-flex items-center gap-1.5 whitespace-nowrap tabular-nums" title={`90d median ${fmtNum(pm.channel_median_views)}. Videos from the last week are still collecting views, so this can still go up.`}>
                   <StatusDot tone={medDelta >= 0 ? 'ok' : 'warn'} />
                   <span className="text-[var(--ink-muted)]">Typical views, 14 days</span>
                   <span className="font-semibold text-[var(--ink)]">{fmtNum(pm.recent_median_views)}</span>

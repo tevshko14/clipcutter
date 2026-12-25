@@ -27,22 +27,24 @@ from typing import Any, Callable, Iterable
 import cc_logos
 import cc_names
 import cc_producer as prod
-from cc_config import APP_DIR
+from cc_config import APP_DIR, VIEW_SHIFT_DATE
 from cc_db import with_db
 from cc_log import log
 
 COLUMNS = ["Content", "Video title", "Ticker", "Type", "Video publish date", "Duration (mins)", "Duration (seconds)", "Views", "Watch time (hours)",
-           "Subscribers", "Estimated revenue (USD)", "Impressions", "Impressions CTR (%)", "Month (Clean)", "Weekly Breakdown (as of Mon)"]
+           "Subscribers", "Estimated revenue (USD)", "Impressions", "Impressions CTR (%)", "Month (Clean)", "Weekly Breakdown (as of Mon)", "Engaged views"]
 # our name -> what YouTube Studio or his own sheet calls it
 HEADS = {
     "id": ("Content",), "title": ("Video title",), "date": ("Video publish time", "Video publish date"), "sec": ("Duration", "Duration (seconds)"),
     "views": ("Views",), "watch": ("Watch time (hours)",), "subs": ("Subscribers",), "rev": ("Estimated revenue (USD)",),
     "imp": ("Thumbnail impressions", "Impressions"), "ctr": ("Thumbnail click-through rate (%)", "Impressions click-through rate (%)", "Impressions CTR (%)"),
-    "type": ("Type",), "ticker": ("Ticker",),
+    "engaged": ("Engaged views",), "type": ("Type",), "ticker": ("Ticker",),
 }
 NUMS = {"views": ("Views", "{:,.0f}"), "watch": ("Watch time (hours)", "{:.1f}"), "subs": ("Subscribers", "{:.0f}"),
-        "rev": ("Estimated revenue (USD)", "${:.2f}"), "imp": ("Impressions", "{:,.0f}"), "ctr": ("Impressions CTR (%)", "{:.2f}%")}
+        "rev": ("Estimated revenue (USD)", "${:.2f}"), "imp": ("Impressions", "{:,.0f}"), "ctr": ("Impressions CTR (%)", "{:.2f}%"),
+        "engaged": ("Engaged views", "{:,.0f}")}  # only there when he adds the column in YouTube Studio
 TYPES = ("Video", "Livestream", "Short")
+SHIFT = VIEW_SHIFT_DATE.date()
 KEEP_COPIES = 24
 BIGGEST = 20_000_000  # bytes; a real export is well under one million
 _LOCK = threading.RLock()
@@ -188,6 +190,8 @@ def impossible(e: dict) -> str:
         return "A number is below zero or over 100%"
     if (e["imp"] or 0) * (e["ctr"] or 0) / 100 > e["views"] * 1.02 + 2:
         return "More clicks than views"
+    if (e.get("engaged") or 0) > e["views"] * 1.02 + 2:
+        return "More engaged views than views"
     if e["sec"] and (e["watch"] or 0) * 3600 > e["views"] * e["sec"] * (3 if e["sec"] <= 180 else 1.05) + 60:  # Shorts loop
         return "Watched for longer than the video lasts"
     return ""
@@ -431,6 +435,7 @@ def begin(raw: bytes, name: str, channel_url: str = "", look: Callable[..., dict
         saved = {v["id"]: v for v in videos()}
         ok, known, ends, his, newest = trusted(), cards(), endings_of(saved.values()), his_tickers(saved.values()), max(e["date"] for e in rows)
         out = {"id": uuid.uuid4().hex[:10], "at": time.time(), "file": name[:120], "starts": starts, "newest": newest, "seen": len(rows), "public": sum(e["id"] in public for e in rows) if looked else None,
+               "engaged": any(e["engaged"] is not None for e in rows),
                "new": [], "changed": [], "held": [], "same": 0, "left": [], "missed": []}
         for e in rows:
             old = saved.get(e["id"])
@@ -663,31 +668,78 @@ def _mean(xs: Iterable[float | None]) -> float | None:
 
 def _sum_up(vs: list[dict]) -> dict:
     r = lambda x, n=0: None if x is None else round(x, n) if n else round(x)
-    return {"n": len(vs), "views": r(_mean(v["views"] for v in vs)), "rev": r(_mean(v["rev"] for v in vs), 2), "ctr": r(_mean(v["ctr"] for v in vs), 2)}
+    mean = lambda k, n=0: r(_mean(v.get(k) for v in vs), n)
+    total = lambda k: round(sum(v.get(k) or 0 for v in vs))
+    return {"n": len(vs), "views": mean("views"), "engaged": mean("engaged"), "watch": mean("watch"), "rev": mean("rev", 2), "ctr": mean("ctr", 2), "subs": mean("subs", 1),
+            "all": {"watch": total("watch"), "rev": total("rev"), "subs": total("subs")}}
 
 
-def overview(vs: list[dict], core: Iterable[str]) -> dict:
-    """His pivot tables, from the same rows."""
-    years: dict[int, dict] = {}
-    for y in sorted({int(v["date"][:4]) for v in vs}, reverse=True):
-        of = [v for v in vs if v["date"].startswith(str(y))]
+def taken(vs: list[dict]) -> dt.date | None:
+    """The day the saved numbers were read from YouTube."""
+    if not vs:
+        return None
+    s, newest = last_save(), dt.date.fromisoformat(max(v["date"] for v in vs))
+    return max(newest, dt.date.fromtimestamp(json.loads(s["draft"])["at"])) if s and s["draft"] else newest
+
+
+def new_count(v: dict) -> bool:
+    return v["date"] >= SHIFT.isoformat()
+
+
+def _unfinished(month: str, read: dt.date, today: dt.date) -> str:
+    """Why a month's numbers will still move: it is running, or was when they were read."""
+    y, m = map(int, month.split("-"))
+    after = dt.date(y + m // 12, m % 12 + 1, 1)
+    return "running" if today < after else "early" if (read - after).days < SETTLED - 1 else ""
+
+
+def _by_month(vs: list[dict]) -> list[tuple[str, list[dict]]]:
+    by: dict[str, list[dict]] = defaultdict(list)
+    for v in vs:
+        by[v["date"][:7]].append(v)
+    return sorted(by.items())
+
+
+def _period(key: str, label: str, vs: list[dict], core: list[str], read: dt.date, today: dt.date) -> dict:
+    """One stretch of time in which every view was counted the same way, each kind of video on its own."""
+    kinds = {}
+    for t in TYPES:
+        mine = [v for v in vs if v["type"] == t]
+        groups: dict[str, list[dict]] = defaultdict(list)
+        for v in mine:
+            groups[v["ticker"] or "NO LABEL"].append(v)
+        by = sorted(({"ticker": k, **_sum_up(g)} for k, g in groups.items()), key=lambda r: (-r["n"], -(r["views"] or 0)))
+        lines = core if t == "Video" else [r["ticker"] for r in by if r["n"] >= 3][:3] if t == "Livestream" else []
+        kinds[t] = {**_sum_up(mine), "by": by, "lines": lines}
+    months = []
+    for m, of in _by_month(vs):
         by = {t: [v for v in of if v["type"] == t] for t in TYPES}
-        months = []
-        for m in range(1, 13):
-            mine = [v for v in of if int(v["date"][5:7]) == m]
-            if mine:
-                months.append({"month": m, "n": {t: sum(v["type"] == t for v in mine) for t in TYPES}, "views": _sum_up(mine)["views"], "subs": round(sum(v["subs"] or 0 for v in mine)),
-                               "core": {c: _sum_up([v for v in mine if v["type"] == "Video" and v["ticker"] == c])["views"] for c in core}})
-        tables = {}
-        for t in TYPES:
-            groups: dict[str, list[dict]] = defaultdict(list)
-            for v in by[t]:
-                groups[v["ticker"] or "NO LABEL"].append(v)
-            tables[t] = sorted(({"ticker": k, **_sum_up(g)} for k, g in groups.items()), key=lambda r: (-r["n"], -(r["views"] or 0)))
-        long = [v["views"] or 0 for v in by["Video"]]
-        years[y] = {"year": y, "types": {t: _sum_up(by[t]) for t in TYPES}, "all": _sum_up(of), "months": months, "tables": tables,
-                    "thin": bool(long) and statistics.median(long) < 100}  # saved from exports that didn't count everything
-    return {"years": list(years.values()), "core": list(core), "through": max((v["date"] for v in vs), default=""), "videos": len(vs)}
+        months.append({"month": m, "open": _unfinished(m, read, today), "part": (("from" if new_count(of[0]) else "to") if m == f"{SHIFT:%Y-%m}" else ""),
+                       "kinds": {t: {**_sum_up(by[t]), "lines": {c: _sum_up([v for v in by[t] if v["ticker"] == c]) for c in kinds[t]["lines"]}} for t in TYPES}})
+    long = [v["views"] or 0 for v in vs if v["type"] == "Video"]
+    return {"key": key, "label": label, "new": new_count(vs[0]), "kinds": kinds, "all": _sum_up(vs), "months": months,
+            "thin": bool(long) and statistics.median(long) < 100}  # saved from exports that didn't count everything
+
+
+def overview(vs: list[dict], core: Iterable[str], today: dt.date | None = None, read: dt.date | None = None) -> dict:
+    """His pivot tables, from the same rows. No period mixes the old and the new way of counting views."""
+    today, core, last = today or dt.date.today(), list(core), max((v["date"] for v in vs), default="")
+    read = read or (dt.date.fromisoformat(last) if last else today)
+    cut = f"{SHIFT:%b} {SHIFT.day}"
+    parts: dict[tuple[int, bool], list[dict]] = defaultdict(list)
+    for v in vs:
+        parts[(int(v["date"][:4]), new_count(v))].append(v)
+    years = []
+    for (y, new), of in sorted(parts.items(), reverse=True):
+        name = str(y) if y != SHIFT.year else f"{y} since {cut}" if new else f"{y} to {SHIFT - dt.timedelta(days=1):%b} {(SHIFT - dt.timedelta(days=1)).day}"
+        years.append(_period(f"{y}{'new' if new and y == SHIFT.year else ''}", name, of, core, read, today))
+    fresh = [v for v in vs if new_count(v)]
+    since = [_period("new", f"Since {cut}, {SHIFT.year}", fresh, core, read, today)] if fresh else []
+    only = sum(p["new"] for p in years) == 1  # until 2027 has videos, that year is the whole new count
+    recent = _by_month([v for v in vs if v["type"] in TYPES])[-13:]
+    return {"periods": since + [p for p in years if not (only and p["new"])], "years": [{k: p[k] for k in ("key", "label", "new", "kinds", "all", "thin")} for p in years],
+            "long": [{"month": m, "open": _unfinished(m, read, today), "kinds": {t: _sum_up([v for v in of if v["type"] == t]) for t in TYPES}} for m, of in recent],
+            "since": SHIFT.isoformat(), "read": read.isoformat() if vs else "", "through": last, "videos": len(vs), "engaged": any(v.get("engaged") is not None for v in vs)}
 
 
 def track_record(vs: list[dict]) -> list[dict]:
@@ -736,17 +788,20 @@ def _find(project: dict, vs: list[dict], others: list[dict]) -> tuple[dict | Non
     return (same[0], False) if len(same) == 1 else (None, False)
 
 
-def result(project: dict, vs: list[dict], others: list[dict]) -> dict | None:
-    """The numbers of the video a card became, next to the usual video of the half year before it."""
+ENOUGH = 5  # with fewer videos there is no usual one yet
+
+
+def result(project: dict, vs: list[dict], others: list[dict], read: dt.date | None = None) -> dict | None:
+    """The numbers of the video a card became, next to the usual video of the half year before it, counted the same way."""
     best, by_title = _find(project, vs, others)
     if not best:
         return None
     d = dt.date.fromisoformat(best["date"])
-    usual = [v for v in vs if v["type"] == "Video" and v["id"] != best["id"] and 0 <= (d - dt.date.fromisoformat(v["date"])).days <= 180]
+    usual = [v for v in vs if v["type"] == "Video" and v["id"] != best["id"] and 0 <= (d - dt.date.fromisoformat(v["date"])).days <= 180 and new_count(v) == new_count(best)]
+    usual = usual if len(usual) >= ENOUGH else []
     mid = lambda f: (lambda xs: round(statistics.median(xs), 2) if xs else None)([x for x in map(f, usual) if x is not None])
     held = lambda v: v["watch"] * 60 / v["views"] if v["watch"] is not None and v["views"] else None
-    through = max(v["date"] for v in vs)
     return {"id": best["id"], "title": best["title"], "date": best["date"], "of": len(usual), "by_title": by_title,
             "views": best["views"], "ctr": best["ctr"], "minutes": round(held(best), 2) if held(best) else None, "subs": best["subs"],
             "usual": {"views": mid(lambda v: v["views"]), "ctr": mid(lambda v: v["ctr"]), "minutes": mid(held), "subs": mid(lambda v: v["subs"])},
-            "early": (dt.date.fromisoformat(through) - d).days < SETTLED}
+            "early": ((read or dt.date.fromisoformat(max(v["date"] for v in vs))) - d).days < SETTLED, "since": SHIFT.isoformat() if new_count(best) and (d - SHIFT).days < 180 else ""}
