@@ -1,0 +1,45 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { between, heading, linePoints, outcome, replayed, rough, spell, title, why } from '../src/lib/nextMoves.js'
+
+test('a guess is never shown as exact', () => {
+  assert.deepEqual([417, 3312, 76, 3, 1249].map(rough), [400, 3300, 80, 10, 1200])
+  assert.equal(between({ low: 417, high: 3312 }), '400 to 3,300')
+})
+
+test('every move says what and why', () => {
+  const due = { kind: 'due', ticker: 'GOOD', days: 12, n: 6, above: 5, watch: 1234.2, range: { low: 417, high: 3312 } }
+  assert.equal(title(due), 'Make a GOOD video')
+  assert.equal(why(due), 'Your last one was 12 days ago. 5 of your last 6 beat your usual video, typically with 1,234 watch hours. The next one will likely get 400 to 3,300.')
+  assert.ok(!why({ ...due, range: null }).includes('likely'))
+  const hold = { kind: 'hold', ticker: 'COOL', now: 500, was: 1000 }
+  assert.match(why(hold, [{ watch: 640 }, { watch: 320 }]), /The newest 2 have 640 and 320 so far\./)
+  assert.ok(!why(hold).includes('so far'))
+  assert.match(why({ kind: 'interview', n: 5, above: 4, times: 1.96, days: 41, best: [{ title: 'CEO', watch: 2345 }] }), /4 of your last 5 .* 2\.0x\. The last one was 41 days ago\. Your best: CEO \(2,345 watch hours\)\./)
+})
+
+test('what came of a move', () => {
+  assert.deepEqual([{ state: 'done', times: 2.1 }, { state: 'done', times: 0.6 }, { state: 'missed' }].map((r) => outcome(r)[0]), ['Made it, 2.1x your usual', 'Made it, 0.6x your usual', 'Not made'])
+})
+
+test('a peak says its months', () => {
+  assert.deepEqual([['2025-11-16', '2025-12-14'], ['2025-12-20', '2026-01-10'], ['2026-05-01', '2026-05-23']].map(([from, to]) => spell({ from, to })), ['Nov to Dec 2025', 'Dec 2025 to Jan 2026', 'May 2026'])
+})
+
+test('stocks that move come first, and long gone ones are left out', () => {
+  const t = (way, now, last = '2026-12-01') => ({ way, now, last })
+  assert.deepEqual(heading({ A: t('steady', 9), B: t('rising', 1), C: t('cooling', 1), D: t('quiet', 1, '2025-02-01'), E: t('', 1), F: t('steady', 20) }, '2026-12-25').map((s) => s.ticker), ['C', 'B', 'F', 'A'])
+})
+
+test('a line runs from old to new, and one hit does not bend it', () => {
+  const dots = [['2026-06-01', 100], ['2026-08-01', 100], ['2026-10-01', 1600], ['2026-12-25', 100]].map(([date, watch]) => ({ date, watch }))
+  const { dots: at, path } = linePoints(dots, '2026-12-25', 540, 100, 100)
+  assert.deepEqual([at[3].x, Math.round(at[3].y), at[2].y], [100, 5, 0])
+  assert.ok(at[0].x < at[1].x && path.endsWith('L100.0 4.8'))
+  assert.deepEqual(linePoints([], '2026-12-25', 540, 100, 100), { dots: [], path: '' })
+})
+
+test('the replay needs enough videos to say something', () => {
+  assert.equal(replayed({ followed: { n: 4, above: 4 }, other: { n: 100, above: 50 } }), '')
+  assert.equal(replayed({ followed: { n: 10, above: 8 }, other: { n: 100, above: 50 } }), '8 of the 10 videos that fit a move beat your usual one. Of the other 100, 50 did.')
+})

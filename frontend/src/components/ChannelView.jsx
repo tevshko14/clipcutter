@@ -10,7 +10,7 @@ import { ChannelVideos } from '@/components/ChannelVideos'
 import { Button, SegmentedControl } from '@/components/ui/primitives'
 
 /** The channel's numbers: the charts, every video, and what an export brought that still needs an OK. */
-export function ChannelView({ tab, onTabChange, dropped, onDroppedHandled, onWaitingChange }) {
+export function ChannelView({ tab, onTabChange, dropped, onDroppedHandled, onWaitingChange, onMake, onOpenCard }) {
   const [data, setData] = useState(null)
   const [error, setError] = useState('')
   const [reading, setReading] = useState(false)
@@ -82,7 +82,7 @@ export function ChannelView({ tab, onTabChange, dropped, onDroppedHandled, onWai
       <div className="min-h-0 flex-1 overflow-y-auto">
         {tab === 'videos' && <ChannelVideos labels={data.labels} through={data.through} since={data.since} onChanged={load} />}
         {tab === 'check' && <ChannelCheck draft={data.draft} last={data.last} labels={data.labels} reading={reading} onPick={() => pick.current?.click()} onRead={load} act={act} />}
-        {tab === 'insights' && <ChannelInsights />}
+        {tab === 'insights' && <ChannelInsights onMake={onMake} onOpenCard={onOpenCard} />}
         {tab === 'overview' && <ChannelOverview data={data} />}
       </div>
     </div>

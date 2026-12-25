@@ -234,7 +234,7 @@ def plan(job: dict, cache: Optional[dict] = None) -> Optional[dict]:
     after = _apply(job["spec"], changes, {})
     gap = _longest_gap(after["beats"], total)
     return {
-        "id": job["id"], "title": job["title"], "ticker": job["ticker"], "seconds": round(total), "changes": sorted(changes, key=lambda c: c["start"]),
+        "id": job["id"], "title": job["title"], "ticker": job["ticker"], "created_at": job.get("created_at") or "", "seconds": round(total), "changes": sorted(changes, key=lambda c: c["start"]),
         "graphics": sum(_is_graphic(b) for b in beats), "left": sum(_is_graphic(b) for b in after["beats"]),
         "gap": round(gap) if gap > LONG_GAP_SEC and gap > _longest_gap(beats, total) + 0.5 else 0,
     }

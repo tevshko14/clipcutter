@@ -3,6 +3,7 @@ import { Loader2 } from 'lucide-react'
 import { api } from '@/lib/api'
 import { count, day, doublings, listed, many, money, place, waited } from '@/lib/channel'
 import { Label } from '@/components/ChannelLabel'
+import { Way } from '@/components/NextMoves'
 import { Tip } from '@/components/ui/Tip'
 
 const WORDS = {
@@ -31,6 +32,7 @@ function Kind({ k, words, live, since, enough }) {
 
   const say = (what) => k.rows.filter((r) => r.say === what)
   const [more, usual, less, early] = ['more', 'usual', 'less', 'early'].map(say)
+  const strong = more.filter((r) => r.way?.way !== 'cooling') // one that is cooling has its own line right below
   const some = early.filter((r) => r.n + r.new >= 3), few = early.filter((r) => r.n + r.new < 3)
   const range = doublings(k.rows.flatMap((r) => r.dots.map((d) => d.times)))
   const rows = (list) => list.map((r) => <Row key={r.label} r={r} range={range} live={live} days={k.days} />)
@@ -39,15 +41,18 @@ function Kind({ k, words, live, since, enough }) {
   return (
     <>
       <h2 className="mt-6 max-w-[30ch] text-[26px] font-semibold leading-tight tracking-[-0.025em]">
-        {!more.length && !less.length ? 'Nothing stands out yet'
-          : live ? <>{more.length > 0 && `${names(more)} ${more.length > 1 ? 'beat' : 'beats'} your usual`}{more.length > 0 && less.length > 0 && ', '}{less.length > 0 && `${names(less)} ${less.length > 1 ? 'fall' : 'falls'} short`}</>
-            : <>{more.length > 0 && `Make more ${names(more)}`}{more.length > 0 && less.length > 0 && ', and less '}{less.length > 0 && `${more.length ? '' : 'Make less '}${names(less)}`}</>}
+        {!strong.length && !less.length ? 'Nothing stands out yet'
+          : live ? <>{strong.length > 0 && `${names(strong)} ${strong.length > 1 ? 'beat' : 'beats'} your usual`}{strong.length > 0 && less.length > 0 && ', '}{less.length > 0 && `${names(less)} ${less.length > 1 ? 'fall' : 'falls'} short`}</>
+            : <>{strong.length > 0 && `Make more ${names(strong)}`}{strong.length > 0 && less.length > 0 && ', and less '}{less.length > 0 && `${strong.length ? '' : 'Make less '}${names(less)}`}</>}
       </h2>
       <p className="mt-2 max-w-[78ch] text-[14px] leading-relaxed text-[var(--ink-secondary)]">
         From {many(k.n, words.one)} between {day(since)} and {day(k.through)}. Your usual one gets {count(k.watch)} watch hours and {money(k.rev)}. Each is compared with the others from the weeks around it, so a slow month doesn't count against it.
         {k.new > 0 && ` ${many(k.new, `newer ${words.one}`)} ${k.new > 1 ? 'were' : 'was'} less than ${waited(k.days)} old in your last export, so ${k.new > 1 ? 'they count' : 'it counts'} from your next one on.`}
         {live && ' The day, the time and the guest also play a part, not only the show.'}
       </p>
+      {more.filter((r) => r.way?.way === 'cooling').map((r) => (
+        <p key={r.label} className="mt-2 max-w-[78ch] text-[14px] leading-relaxed"><b className="font-semibold">{r.label} is cooling.</b> It still beats your usual, but your last 3 typically got {count(r.way.now)} watch hours, and the 4 before {count(r.way.was)}.</p>
+      ))}
       {perHour && <p className="mt-2 max-w-[78ch] text-[14px] leading-relaxed"><b className="font-semibold">{perHour.label}</b> brings the most for your time: {count(perHour.per_hour)} watch hours for every hour you're live.</p>}
 
       <div className="mt-5 overflow-x-auto">
@@ -92,7 +97,7 @@ const Group = ({ name, note, tone = '', children }) => (
 function Row({ r, range, live, days }) {
   return (
     <div className={`${GRID} border-b border-[var(--border)] py-2.5 text-right text-[13px] tabular-nums last:border-0`} style={live ? LIVE_COLS : COLS}>
-      <span className="truncate text-left" title={r.label}><Label ticker={r.label} /></span>
+      <span className="truncate text-left" title={r.label}><Label ticker={r.label} />{['rising', 'cooling'].includes(r.way?.way) && <span className="mt-1 block"><Way way={r.way.way} /></span>}</span>
       <span role="img" aria-label={`${many(r.n, 'upload')}, ${r.above} above your usual, ${r.n ? `typically ${times(r.ratio)}` : 'none old enough to count'}`} className="relative mx-2 h-6">
         <span className="absolute inset-x-0 top-1/2 h-px bg-[var(--border)]" />
         <span className="absolute inset-y-0 w-px bg-[var(--ink-muted)]" style={{ left: `${place(1, range)}%` }} />

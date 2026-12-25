@@ -496,7 +496,7 @@ export default function App() {
           )}
 
           {view === 'channel' && (
-            <ChannelView tab={channelTab} onTabChange={setChannelTab} dropped={numbersFile} onDroppedHandled={clearNumbersFile} onWaitingChange={setNumbersWaiting} />
+            <ChannelView tab={channelTab} onTabChange={setChannelTab} dropped={numbersFile} onDroppedHandled={clearNumbersFile} onWaitingChange={setNumbersWaiting} onMake={(seed) => openNewVideo('card', seed)} onOpenCard={jumpToProducer} />
           )}
 
           {view === 'xthreads' && (

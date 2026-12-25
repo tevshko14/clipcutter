@@ -5,6 +5,14 @@ import { cardMetric } from './cardText.js'
 export const listOf = (job) => ((job?.lifecycle_stage || 'active') === 'active' ? 'decide' : 'approved')
 export const isPosted = (job) => !!(job && (job.lifecycle_stage === 'posted' || job.posted_yt || job.posted_ig || job.posted_tt))
 
+/** The day a Short was created, as "Dec 24", with the year once that is another one. Saved in UTC, shown in local time. */
+export function madeOn(job, now = new Date()) {
+  const m = /^(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2}:\d{2})/.exec(job?.created_at || '')
+  const d = m && new Date(`${m[1]}T${m[2]}Z`)
+  if (!d || Number.isNaN(d.getTime())) return ''
+  return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', ...(d.getFullYear() !== now.getFullYear() && { year: 'numeric' }) })
+}
+
 export const GROUPS = [
   { id: 'watch', label: 'Ready to watch' },
   { id: 'making', label: 'Being made' },

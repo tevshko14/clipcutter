@@ -3,6 +3,7 @@ import { toast } from 'sonner'
 import { Check, Loader2, Play, RotateCcw, X } from 'lucide-react'
 import { api } from '@/lib/api'
 import { cn } from '@/lib/utils'
+import { madeOn } from '@/lib/shortReview'
 import { nextPart } from '@/lib/ideaPreview'
 
 const BTN = 'flex items-center justify-center gap-1.5 rounded-[8px] border border-[var(--border-strong)] bg-[var(--surface)] px-3 py-1.5 text-[13px] font-medium text-[var(--ink)] hover:bg-[var(--surface-hover)] cursor-pointer disabled:opacity-50'
@@ -63,7 +64,7 @@ function IdeaCard({ idea, reasons, busy, onAnswer }) {
         <div>
           <h3 className="text-[16px] font-semibold leading-snug">{idea.title}</h3>
           <p className="mt-0.5 text-[13px] text-[var(--ink-muted)]">
-            {[idea.ticker, length(idea.seconds), idea.score ? `AI score ${idea.score}` : '', idea.source_name].filter(Boolean).join(' · ')}
+            {[idea.ticker, length(idea.seconds), idea.score ? `AI score ${idea.score}` : '', madeOn(idea), idea.source_name].filter(Boolean).join(' · ')}
           </p>
         </div>
         {idea.draft_note && <p className="text-[13px] text-[var(--ink-muted)]">{idea.draft_note}</p>}

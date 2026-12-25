@@ -4,7 +4,7 @@ import {
   MoreHorizontal, Plus, Scissors, ShieldCheck, SkipForward, SlidersHorizontal, Trash2, Type, Video, Wand2, Wrench,
 } from 'lucide-react'
 import { cn } from '@/lib/utils'
-import { GROUPS, canApprove, groupOf, isPosted, lengthOf, listOf, previewParts, problems, tickChange } from '@/lib/shortReview'
+import { GROUPS, canApprove, groupOf, isPosted, lengthOf, listOf, madeOn, previewParts, problems, tickChange } from '@/lib/shortReview'
 import { ActionMenu } from './ui/ActionMenu'
 import { Button, Modal, Select } from './ui/primitives'
 import { NameQuestions } from './NameQuestions'
@@ -58,7 +58,7 @@ function Queue({ jobs, list, counts, onList, source, onSource, selectedId, onSel
                     className={cn('block w-full rounded-[7px] px-2.5 py-2 text-left cursor-pointer', j.id === selectedId ? 'bg-[var(--surface-active)]' : 'hover:bg-[var(--surface-hover)]')}>
                     <span className="line-clamp-2 text-[13px] font-medium leading-snug text-[var(--ink)]">{j.title || 'Untitled Short'}</span>
                     <span className="mt-0.5 flex justify-between gap-2 text-[13px] text-[var(--ink-muted)]">
-                      <span>{[j.ticker, lengthOf(j) ? clock(lengthOf(j)) : ''].filter(Boolean).join(' · ')}</span>
+                      <span title={madeOn(j) && `Created ${madeOn(j)}`}>{[j.ticker, lengthOf(j) ? clock(lengthOf(j)) : '', madeOn(j)].filter(Boolean).join(' · ')}</span>
                       {note && <span className={j.status === 'error' ? 'text-rose-500' : 'text-[var(--ink-secondary)]'}>{note}</span>}
                     </span>
                   </button>
@@ -250,7 +250,7 @@ export default function ShortReview({
                 <div className="min-w-0 flex-1">
                   <h2 className="text-[20px] font-semibold leading-tight tracking-[-0.015em]">{job.title || 'Untitled Short'}</h2>
                   <p className="mt-1 text-[13px] text-[var(--ink-secondary)]">
-                    {[job.ticker, lengthOf(job, edited) ? clock(lengthOf(job, edited)) : '', layouts.find((l) => l.id === job.layout)?.name].filter(Boolean).join(' · ')}
+                    {[job.ticker, lengthOf(job, edited) ? clock(lengthOf(job, edited)) : '', layouts.find((l) => l.id === job.layout)?.name, madeOn(job) && `Created ${madeOn(job)}`.replaceAll(' ', '\u00A0')].filter(Boolean).join(' · ')}
                   </p>
                 </div>
                 <Button onClick={() => act.adjust()} title="Every detailed control for this Short"><SlidersHorizontal className="h-4 w-4" />Adjust</Button>

@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { canApprove, cardFields, cardLine, graphicsOf, heldText, isPosted, lengthOf, listOf, nextId, postedLabel, postedOn, postingText, previewParts, problems, reviewList, tickChange } from '../src/lib/shortReview.js'
+import { canApprove, cardFields, cardLine, graphicsOf, heldText, isPosted, lengthOf, listOf, madeOn, nextId, postedLabel, postedOn, postingText, previewParts, problems, reviewList, tickChange } from '../src/lib/shortReview.js'
 
 const job = (id, over = {}) => ({ id, lifecycle_stage: 'active', status: 'ready', output_mp4_path: '/x.mp4', source_kind: 'clip', spec: {}, ...over })
 
@@ -84,6 +84,15 @@ test('each graphic gets one line and the words he can retype', () => {
   assert.deepEqual(cardFields(stat).map((f) => f.path).sort(), ['headline', 'statNumber', 'statUnit'])
   const list = graphicsOf({ beats: [stat, { kind: 'broll', start: 1 }, { start: 2, props: {} }] })
   assert.deepEqual(list.map((g) => [g.key, g.index]), [['b3', 2], ['b1', 0]])
+})
+
+test('the day a Short was created, in local time', () => {
+  const now = new Date(2026, 11, 26, 12)
+  const utc = (d) => d.toISOString().slice(0, 19).replace('T', ' ')
+  assert.equal(madeOn({ created_at: utc(new Date(2026, 11, 24, 23, 30)) }, now), 'Dec 24', 'late in the evening is still that day')
+  assert.equal(madeOn({ created_at: utc(new Date(2026, 11, 24, 0, 10)) }, now), 'Dec 24')
+  assert.equal(madeOn({ created_at: utc(new Date(2026, 11, 23, 12)) }, new Date(2027, 0, 2)), 'Dec 23, 2026')
+  for (const nothing of [null, {}, { created_at: '' }, { created_at: 'soon' }]) assert.equal(madeOn(nothing, now), '')
 })
 
 test('hashtags go along with the caption, each one once', () => {

@@ -10,6 +10,13 @@ Write each line for Tevis: what he will notice, in plain words, no file or code 
 KINDS = ("new", "better", "fixed")
 
 RELEASES = [
+    {"version": "6.36.0", "date": "2026-12-25", "title": "Next moves", "changes": [
+        ("new", "Insights opens with Next moves: what to make or ease off this week, why, and how sure it is. From next week it also shows what you made and how it did. The switch is on the same page."),
+        ("new", "Every stock you cover often shows where it's heading: rising, steady or cooling, and when its peak was."),
+        ("new", "Ideas say how many watch hours a video will likely get."),
+        ("better", "Videos by stock says so when a stock you do well on is cooling."),
+        ("new", "Every Short shows the day it was created, like Dec 24: in the list, next to the open Short, on ideas and in Clean up."),
+    ]},
     {"version": "6.35.1", "date": "2026-12-25", "title": "Descriptions get written", "changes": [
         ("fixed", "YouTube descriptions still failed with \"The AI came back without an answer\". ClipCutter sent only the first part of a long script, so the AI went looking for the rest in Downloads, where it isn't allowed, and stopped. It now gets the whole script."),
         ("better", "When the AI stops on a file or command it may not use, it goes on from what it has read. Descriptions and X posts get one more try after that."),

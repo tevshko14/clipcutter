@@ -3,6 +3,7 @@ import { AlertTriangle, ArrowLeft, ArrowRight, ChevronDown, Loader2, Sparkles } 
 import { toast } from 'sonner'
 import { api } from '@/lib/api'
 import { cn } from '@/lib/utils'
+import { madeOn } from '@/lib/shortReview'
 import { answerOf, answersFor, graphicsAfter, longGap, openQuestions, payload, runText, shownChanges, timeText, totals, why } from '@/lib/shortCleanup'
 import { Button } from './ui/primitives'
 
@@ -167,7 +168,7 @@ export default function ShortsCleanup({ cleanup, editedMap = {}, minutesEach, on
                   <button type="button" aria-expanded={open} disabled={off} onClick={() => setClosed((m) => ({ ...m, [s.id]: open }))} className="flex min-w-0 flex-1 cursor-pointer items-center gap-3 text-left">
                     <span className="min-w-0 flex-1">
                       <span className="block truncate text-[14px] font-medium">{s.title}</span>
-                      <span className="block text-[13px] text-[var(--ink-secondary)]">{[s.ticker, clock(s.seconds), left === s.graphics ? `keeps all ${plural(s.graphics, 'graphic')}` : `${plural(s.graphics, 'graphic')}, ${left} after`].filter(Boolean).join(' \u00B7 ')}</span>
+                      <span className="block text-[13px] text-[var(--ink-secondary)]">{[s.ticker, clock(s.seconds), madeOn(s), left === s.graphics ? `keeps all ${plural(s.graphics, 'graphic')}` : `${plural(s.graphics, 'graphic')}, ${left} after`].filter(Boolean).join(' \u00B7 ')}</span>
                     </span>
                     {asks > 0 && <span className="flex shrink-0 items-center gap-1.5 text-[13px]"><span className="h-1.5 w-1.5 rounded-full bg-amber-500" />{plural(asks, 'question')}</span>}
                     <ChevronDown className={cn('h-4 w-4 shrink-0 text-[var(--ink-muted)] transition-transform', open && 'rotate-180')} />

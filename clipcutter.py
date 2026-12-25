@@ -188,6 +188,7 @@ import cc_shorts as shorts_eng
 import cc_live_shorts as live_shorts
 import cc_short_post as short_post
 import cc_advice as advice
+import cc_moves as next_moves
 import cc_channel as channel
 import cc_early as early
 import cc_review as review
@@ -8249,6 +8250,12 @@ def _ideas() -> dict:
     gone, stocks = news.cleared_ideas(today)
     data["stories"] = [s for s in data["stories"] if not any(s["id"] == g["id"] or news.same_idea(g, s) for g in gone)]
     out = channel.overview(videos, cards, data, today, hide={s["ticker"] for s in stocks}, read=numbers.taken(saved))
+    try:
+        beside = next_moves.beside_ideas(saved, today, numbers.taken(saved) or today)
+        for i in out["picks"] + out["quiet"]:
+            i["record"] |= beside(i["record"]["ticker"])
+    except (OSError, ValueError) as e:  # the ideas matter more than what they may bring
+        log.warning("Couldn't work out what the ideas may bring: %s", e)
     wanted = {i["story"] for i in out["picks"] + out["quiet"]}
     return {**out, "day": day, "today": today.isoformat(), "stories": {s["id"]: s for s in data["stories"] if s["id"] in wanted},
             "cleared": [{"story": s["id"], "day": s["day"], "name": s["headline"]} for s in gone] + [{"ticker": s["ticker"], "day": s["day"], "name": s["ticker"]} for s in stocks]}
@@ -8274,7 +8281,38 @@ def api_channel():
 @app.route("/api/channel/advice", methods=["GET"])
 def api_channel_advice():
     vs, today = numbers.videos(), news.now_et().date()
-    return jsonify({"ok": True, **advice.page(vs, today, numbers.taken(vs) or today)})
+    read = numbers.taken(vs) or today
+    out = advice.page(vs, today, read)
+    if next_moves.on():
+        ways = next_moves.trends(vs, today, read)
+        for r in out["kinds"]["Video"]["rows"]:
+            r["way"] = {k: ways.get(channel.name(r["label"]), {}).get(k) for k in ("way", "now", "was")}
+    return jsonify({"ok": True, **out})
+
+
+@app.route("/api/channel/moves", methods=["GET", "POST"])
+def api_channel_moves():
+    """What to do next. POST switches it on or off with `on`, or takes the move `key` off this week's list with `skip`."""
+    vs, today = numbers.videos(), news.now_et().date()
+    if request.method == "POST":
+        data = request.json or {}
+        if isinstance(data.get("on"), bool):
+            next_moves.switch(data["on"])
+        elif data.get("key"):
+            try:
+                next_moves.skip(str(data["key"]), data.get("skip") is not False, today)
+            except ValueError as e:
+                return jsonify({"error": str(e)}), 404
+        else:
+            return jsonify({"error": "Pick a move first."}), 400
+    out = next_moves.page(vs, today, numbers.taken(vs) or today)
+    planned = {}
+    for p in prod.list_projects() if out["on"] else []:
+        if str(p.get("target_date") or "") >= today.isoformat() and not p.get("published_at") and p.get("stage") != "published":
+            planned.setdefault(channel.name(p.get("ticker") or ""), {"id": p["id"], "title": p.get("title") or "", "date": p["target_date"]})
+    for m in out.get("moves", []):
+        m["card"] = planned.get(m.get("ticker"))
+    return jsonify({"ok": True, **out})
 
 
 @app.route("/api/channel/review", methods=["GET"])

@@ -3,6 +3,8 @@ import { CalendarPlus, Check, ChevronDown, Loader2, RefreshCw, X } from 'lucide-
 import { toast } from 'sonner'
 import { api } from '@/lib/api'
 import { cn } from '@/lib/utils'
+import { Way } from '@/components/NextMoves'
+import { between } from '@/lib/nextMoves'
 import { MakeVideo } from '@/components/MarketNews'
 import { TickerBadge } from '@/components/ui/TickerBadge'
 import { Button, Tag } from '@/components/ui/primitives'
@@ -183,9 +185,11 @@ function Record({ r, top = false }) {
     <span className={cn('flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[13px] text-[var(--ink-secondary)]', !top && 'mt-2')}>
       <TickerBadge ticker={r.ticker} />
       <Tag tone={tone}>{label}</Tag>
+      {['rising', 'cooling'].includes(r.way) && <Way way={r.way} />}
       {r.level !== 'new' && <span><b className="font-semibold text-[var(--ink)]">{r.ratio.toFixed(1)}x</b> your usual watch hours over {r.videos} videos{r.months > 6 && ' in a year'}</span>}
       {r.level === 'new' && <span>{r.videos ? `${r.videos} video${r.videos === 1 ? '' : 's'} with numbers` : 'No numbers yet'}</span>}
       <span>{r.days === null ? 'Never covered' : `Last one ${ago(r.days)}`}</span>
+      {r.range && <span title="About two out of three videos land in this range, going by your last months">Likely {between(r.range)} watch hours</span>}
     </span>
   )
 }
