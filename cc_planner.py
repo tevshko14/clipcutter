@@ -18,7 +18,6 @@ import html
 import json
 import os
 import re
-import shutil
 import subprocess
 import tempfile
 import threading
@@ -288,42 +287,24 @@ def sync_experiment_tracker_from_csv(csv_videos: Optional[List[Dict[str, Any]]] 
     return {"updated": updated, "matched": matched}
 
 
-def refresh_analytics_csv(source_csv_path: str) -> Dict[str, Any]:
-    """Copy a fresh YouTube Studio CSV into Production/_Analytics/, re-run analyze_channel.py,
-    and auto-backfill `Experiment_Tracker.md` published rows."""
-    src = Path(source_csv_path).expanduser().resolve()
-    if not src.exists():
-        raise FileNotFoundError(f"CSV not found: {source_csv_path}")
-    # Read it before it replaces anything: YouTube's own export has no Ticker or Type, and the app can't use it without them.
-    with open(src, newline="", encoding="utf-8-sig", errors="replace") as f:
-        rows = csv.DictReader(f)
-        missing = [c for c in ("Content", "Video title", "Ticker", "Type", "Video publish date", "Views") if c not in (rows.fieldnames or [])]
-        usable = not missing and any((r.get("Type") or "").strip() == "Video" and _parse_date(r.get("Video publish date")) for r in rows)
-    if missing:
-        raise ValueError(f"That file has no {' or '.join(missing)} column. Your numbers stay as they were.")
-    if not usable:
-        raise ValueError("That file has no videos in it. Your numbers stay as they were.")
+def numbers_changed() -> Dict[str, Any]:
+    """The channel's numbers are new: redo the scorecard and the test log that are made from them."""
     neon = prod.get_neon_dir()
     dest = neon / "Production" / "_Analytics" / "youtube_analytics_latest.csv"
-    dest.parent.mkdir(parents=True, exist_ok=True)
-    if src != dest:
-        if dest.exists():
-            shutil.copy2(dest, dest.with_name("youtube_analytics_previous.csv"))
-        shutil.copy2(src, dest)
     analyzer = neon / "brand_engine" / "analyze_channel.py"
     if analyzer.exists():
-        r = subprocess.run(
-            ["python3", str(analyzer), "--csv", str(dest), "--out", str(dest.with_name("Monthly_Scorecard_LATEST.md"))],
-            capture_output=True,
-            text=True,
-            timeout=30,
-        )
-        if r.returncode != 0:
-            log.warning("analyze_channel.py returned %d: %s", r.returncode, r.stderr)
-    sync_res = sync_experiment_tracker_from_csv()
-    dash = compute_channel_dashboard()
-    dash["tracker_sync"] = sync_res
-    return dash
+        try:
+            r = subprocess.run(
+                ["python3", str(analyzer), "--csv", str(dest), "--out", str(dest.with_name("Monthly_Scorecard_LATEST.md"))],
+                capture_output=True,
+                text=True,
+                timeout=30,
+            )
+            if r.returncode != 0:
+                log.warning("analyze_channel.py returned %d: %s", r.returncode, r.stderr)
+        except (OSError, subprocess.TimeoutExpired) as e:  # the numbers themselves are saved either way
+            log.warning("The scorecard couldn't be redone: %s", e)
+    return sync_experiment_tracker_from_csv()
 
 
 def _monday_of_week(ref: datetime) -> datetime:

@@ -187,6 +187,7 @@ import cc_shorts as shorts_eng
 import cc_live_shorts as live_shorts
 import cc_short_post as short_post
 import cc_channel as channel
+import cc_numbers as numbers
 import cc_news as news
 import cc_show_shorts as show_shorts
 import cc_receipts as receipts
@@ -8098,20 +8099,6 @@ def api_producer_retry_pitch(project_id):
     return jsonify({"ok": True, "project": prod.get_project(project_id)})
 
 
-@app.route("/api/planner/analytics/import-csv", methods=["POST"])
-def api_planner_import_csv():
-    data = request.json or {}
-    raw_path = (data.get("path") or "").strip()
-    if not raw_path:
-        return jsonify({"error": "CSV path is required"}), 400
-    try:
-        resolved = resolve_user_path(raw_path)
-        dash = plan.refresh_analytics_csv(str(resolved))
-        return jsonify({"ok": True, "dashboard": dash})
-    except Exception as e:
-        return jsonify({"error": str(e)}), 500
-
-
 # ---------- Market Desk: the day's news list ----------
 
 
@@ -8249,6 +8236,125 @@ def _ideas() -> dict:
     wanted = {i["story"] for i in out["picks"] + out["quiet"]}
     return {**out, "day": day, "today": today.isoformat(), "stories": {s["id"]: s for s in data["stories"] if s["id"] in wanted},
             "cleared": [{"story": s["id"], "day": s["day"], "name": s["headline"]} for s in gone] + [{"ticker": s["ticker"], "day": s["day"], "name": s["ticker"]} for s in stocks]}
+
+
+# ---------- Channel: the YouTube numbers ----------
+
+
+def _channel_state() -> dict:
+    d, last = numbers.draft(), numbers.last_save()
+    return {"ok": True, "draft": d, "waiting": numbers.open_questions(d),
+            "last": {k: last[k] for k in ("at", "file", "added", "updated")} | {"undo": bool(last["draft"])} if last else None}
+
+
+@app.route("/api/channel", methods=["GET"])
+def api_channel():
+    if request.args.get("count"):
+        return jsonify({"ok": True, "waiting": numbers.open_questions(numbers.draft())})
+    vs = numbers.videos()
+    return jsonify({**_channel_state(), **numbers.overview(vs, plan.TIER1_CORE), "labels": sorted({v["ticker"] for v in vs if v["ticker"]})})
+
+
+@app.route("/api/channel/videos", methods=["GET"])
+def api_channel_videos():
+    return jsonify({"ok": True, "videos": numbers.videos()})
+
+
+@app.route("/api/channel/rules", methods=["GET"])
+def api_channel_rules():
+    return jsonify({"ok": True, "rules": numbers.track_record(numbers.videos()), "earned": numbers.EARNED})
+
+
+@app.route("/api/channel/import", methods=["POST"])
+def api_channel_import():
+    """Read and check a YouTube Studio export. His numbers don't change before he saves."""
+    f = request.files.get("file")
+    if not f:
+        return jsonify({"error": "Pick a file first."}), 400
+    cfg = wa_eng.get_saved_settings()
+    try:
+        numbers.begin(f.read(numbers.BIGGEST + 1), f.filename or "", cfg.get("channel_url") or wa_eng.DEFAULT_CHANNEL_STREAMS_URL)
+    except ValueError as e:
+        return jsonify({"error": str(e)}), 400
+    return jsonify(_channel_state())
+
+
+@app.route("/api/channel/check", methods=["PUT"])
+def api_channel_check():
+    items = (request.json or {}).get("items")
+    if not isinstance(items, list) or not all(isinstance(i, dict) for i in items):
+        return jsonify({"error": "Nothing was picked."}), 400
+    try:
+        numbers.answer(items)
+    except ValueError as e:
+        return jsonify({"error": str(e)}), 400
+    return jsonify(_channel_state())
+
+
+@app.route("/api/channel/check", methods=["DELETE"])
+def api_channel_discard():
+    numbers.discard()
+    return jsonify(_channel_state())
+
+
+@app.route("/api/channel/save", methods=["POST"])
+def api_channel_save():
+    try:
+        done = numbers.save()
+    except ValueError as e:
+        return jsonify({"error": str(e)}), 400
+    plan.numbers_changed()
+    return jsonify({**_channel_state(), "saved": done})
+
+
+@app.route("/api/channel/undo", methods=["POST"])
+def api_channel_undo():
+    try:
+        numbers.undo()
+    except ValueError as e:
+        return jsonify({"error": str(e)}), 409
+    plan.numbers_changed()
+    return jsonify(_channel_state())
+
+
+@app.route("/api/channel/videos/<vid>", methods=["PUT"])
+def api_channel_label(vid):
+    data = request.json or {}
+    try:
+        v = numbers.set_label(vid, data.get("type"), data.get("ticker"))
+    except ValueError as e:
+        return jsonify({"error": str(e)}), 400
+    plan.numbers_changed()
+    return jsonify({"ok": True, "video": v})
+
+
+@app.route("/api/channel/copy", methods=["POST"])
+def api_channel_copy():
+    """Save a copy of the numbers in his sheet's format, wherever he picks."""
+    win = webview.windows[0] if webview.windows else None
+    if not win:
+        return jsonify({"error": "Open ClipCutter's own window to save a copy."}), 400
+    if not numbers.path().is_file():
+        return jsonify({"error": "There are no numbers yet."}), 400
+    try:
+        to = win.create_file_dialog(webview.SAVE_DIALOG, save_filename=f"YouTube metrics {time.strftime('%Y-%m-%d')}.csv")
+        to = to[0] if isinstance(to, (list, tuple)) and to else to
+        if not to:
+            return jsonify({"ok": True, "path": ""})
+        Path(to).write_bytes(numbers.path().read_bytes())
+    except Exception as e:
+        log.warning("Copy of the numbers: %s", e)
+        return jsonify({"error": "The copy couldn't be saved there."}), 500
+    return jsonify({"ok": True, "path": str(to)})
+
+
+@app.route("/api/producer/projects/<project_id>/numbers", methods=["GET"])
+def api_producer_numbers(project_id):
+    """How a published video did, next to the usual one."""
+    p = prod.get_project(project_id)
+    if not p:
+        return jsonify({"error": "Project not found"}), 404
+    return jsonify({"ok": True, "numbers": numbers.result(p, numbers.videos(), numbers.cards())})
 
 
 # ---------- Planner Studio API (Weekly Quota Calendar, Daily Market Brief & Analytics-Scored Ideas) ----------
@@ -8455,28 +8561,6 @@ def api_planner_send_to_producer():
 
     prod.start_pitch_worker(pid, pitch_seed, runtime_tier="tight")
     return jsonify({"ok": True, "project_id": pid, "project": prod.get_project(pid)})
-
-
-@app.route("/api/planner/analytics/pick-csv", methods=["POST"])
-def api_planner_pick_csv():
-    win = webview.windows[0] if webview.windows else None
-    if not win:
-        return jsonify({"error": "Window not available"}), 400
-    try:
-        result = win.create_file_dialog(
-            webview.OPEN_DIALOG,
-            allow_multiple=False,
-            file_types=("YouTube Analytics CSV (*.csv)", "All files (*.*)"),
-        )
-    except Exception as e:
-        return jsonify({"error": f"File picker failed: {e}"}), 500
-    if not result:
-        return jsonify({"path": ""})
-    try:
-        dash = plan.refresh_analytics_csv(result[0])
-        return jsonify({"ok": True, "dashboard": dash})
-    except Exception as e:
-        return jsonify({"error": str(e)}), 500
 
 
 # ---------- Title Lab (Analytics-Fed Multi-LLM YouTube Title Arena) ----------

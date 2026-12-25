@@ -10,6 +10,15 @@ Write each line for Tevis: what he will notice, in plain words, no file or code 
 KINDS = ("new", "better", "fixed")
 
 RELEASES = [
+    {"version": "6.26.0", "date": "2026-12-25", "title": "Your channel numbers, without the spreadsheet work", "changes": [
+        ("new", "Channel, a new page in the left menu. Drop your YouTube Studio export on it, also the zip as it comes. ClipCutter updates the videos you have, adds the new ones, and works out the kind, ticker, month and week."),
+        ("new", "What's certain is filled in by itself: Shorts, livestreams, show names, and the ticker on the video's card. Everything else waits in To check with a suggestion you approve or change. A kind of suggestion you approve 50 times in a row starts filling in by itself, and one correction makes it ask again."),
+        ("new", "Numbers are checked before they count. If views went down, clicks don't add up, or YouTube's public page says something else, the old number stays and you see both. An empty cell never wipes a number, and older videos keep theirs when an export only covers part of the time."),
+        ("new", "Nothing changes until you press Save, and Undo puts everything back."),
+        ("new", "Overview has your charts and tables: kinds, months, SOFI, BMNR and NBIS, every ticker and show, and year by year. Videos lists every upload, where you can sort, search and correct a label. Save a copy gives you the file in your sheet's format."),
+        ("new", "A published video's card shows how it did next to your usual video."),
+        ("better", "Update numbers in Ideas and Update stats on the calendar now open the same page, so every new export goes through the same checks."),
+    ]},
     {"version": "6.25.0", "date": "2026-12-25", "title": "Shorts and exports finish sooner", "changes": [
         ("better", "Your Mac used to slow ClipCutter to about a quarter of its speed once you worked in another app for half a minute, and Shorts took far longer for it. ClipCutter now asks for full speed while a job is running, and stops asking when it's done. During a live show it doesn't ask, so your stream keeps the room."),
         ("better", "Shorts cut you out and make the graphics at the same time instead of one after the other. The Short itself looks the same."),

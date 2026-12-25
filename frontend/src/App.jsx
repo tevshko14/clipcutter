@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react'
 import { Toaster, toast } from 'sonner'
-import { ArrowLeft, Clapperboard, Layers, Moon, Radio, Scissors, Search, Settings, Smartphone, Sun, ChevronLeft, ChevronRight } from 'lucide-react'
+import { ArrowLeft, ChartColumn, Clapperboard, Layers, Moon, Radio, Scissors, Search, Settings, Smartphone, Sun, ChevronLeft, ChevronRight } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { api } from '@/lib/api'
 import { ProducerView } from '@/components/ProducerView'
@@ -9,6 +9,7 @@ import { MotionStudioView } from '@/components/MotionStudioView'
 import { ThumbnailStudioView } from '@/components/ThumbnailStudioView'
 import { ShortsStudioView } from '@/components/ShortsStudioView'
 import { XThreadsView } from '@/components/XThreadsView'
+import { ChannelView } from '@/components/ChannelView'
 import { NewVideoModal } from '@/components/NewVideoModal'
 import { CommandPalette } from '@/components/CommandPalette'
 import { ChangeLog } from '@/components/ChangeLog'
@@ -21,6 +22,7 @@ const MENU = [
   { label: 'Shorts', icon: Smartphone, to: 'shorts', views: ['shorts'] },
   { label: 'Livestreams', icon: Radio, to: 'live', views: ['live', 'clips', 'history'] },
   { label: 'Graphics', icon: Layers, to: 'motionstudio', views: ['motionstudio'] },
+  { label: 'Channel', icon: ChartColumn, to: 'channel', views: ['channel'] },
 ]
 
 // Older screens that share one menu item get tabs across the top.
@@ -59,11 +61,16 @@ export default function App() {
   const [shortsSubView, setShortsSubView] = useState('studio') // 'create' | 'ideas' | 'studio' | 'library'
   const [shortToOpen, setShortToOpen] = useState('') // a Short another screen asked for
   const [ideasCount, setIdeasCount] = useState(0)
+
+  // Channel section state
+  const [channelTab, setChannelTab] = useState('overview') // 'overview' | 'videos' | 'check'
+  const [numbersWaiting, setNumbersWaiting] = useState(0)
+  const [numbersFile, setNumbersFile] = useState(null) // a dropped YouTube export
+
   const [pendingClipConvert, setPendingClipConvert] = useState(null)
   const [pendingMotionCueEdit, setPendingMotionCueEdit] = useState(null)
 
   // Native Finder drag-and-drop bridge events
-  const [plannerCsvDrop, setPlannerCsvDrop] = useState(null)
   const [producerDropEvt, setProducerDropEvt] = useState(null)
 
   // Legacy iframe bridge (for Live Show, Clips, History, Rough Cut, CFR Convert, Settings)
@@ -86,6 +93,8 @@ export default function App() {
     const check = async () => {
       const res = await api('GET', '/api/shorts/ideas?count=1')
       if (res?.ok) setIdeasCount(res.waiting)
+      const numbers = await api('GET', '/api/channel?count=1')
+      if (numbers?.ok) setNumbersWaiting(numbers.waiting)
     }
     void check()
     const timer = setInterval(check, 60_000)
@@ -123,6 +132,11 @@ export default function App() {
       setView('shorts')
       return
     }
+    if (nextView === 'channel' || nextView.startsWith('channel:')) {
+      setChannelTab(nextView.split(':')[1] || 'overview')
+      setView('channel')
+      return
+    }
     if (nextView === 'xthreads' || nextView.startsWith('xthreads:')) {
       setView('xthreads')
       return
@@ -138,6 +152,7 @@ export default function App() {
     }
   }, [sendLegacy, theme])
 
+  const clearNumbersFile = useCallback(() => setNumbersFile(null), [])
   const openLive = useCallback(() => navigate('live'), [navigate])
 
   const openNewVideo = useCallback((mode = 'card', seedObj = null) => {
@@ -259,6 +274,11 @@ export default function App() {
     const onDrop = (e) => {
       if (e.dataTransfer?.types && Array.from(e.dataTransfer.types).includes('Files')) {
         e.preventDefault()
+        // The page reads an export itself, so ClipCutter needs no access to the folder it came from.
+        const table = view === 'channel' ? /\.(csv|zip)$/i : view === 'studio' ? /\.csv$/i : null
+        const file = table && Array.from(e.dataTransfer.files || []).find((f) => table.test(f.name))
+        if (file) { setNumbersFile(file); navigate('channel:check') }
+        else if (view === 'channel') toast('Drop the CSV or zip file from YouTube Studio')
       }
     }
     window.addEventListener('dragover', onDragOver)
@@ -272,8 +292,7 @@ export default function App() {
         const imgExts = ['.png', '.jpg', '.jpeg', '.webp']
 
         if (view === 'studio') {
-          const csvIt = items.find((it) => !it.is_dir && it.path.toLowerCase().endsWith('.csv'))
-          if (csvIt) { setPlannerCsvDrop(`${csvIt.path}::${Date.now()}`); return }
+          if (items.some((it) => !it.is_dir && it.path.toLowerCase().endsWith('.csv'))) return // onDrop has it
 
           const docIt = items.find((it) => !it.is_dir && docExts.some((e) => it.path.toLowerCase().endsWith(e)))
           if (docIt) {
@@ -317,7 +336,7 @@ export default function App() {
       window.removeEventListener('drop', onDrop)
       delete window.ccHandleNativeDrop
     }
-  }, [view, studioSubView, selectedProjectId, openNewVideo, sendLegacy])
+  }, [view, studioSubView, selectedProjectId, openNewVideo, sendLegacy, navigate])
 
   // Check pending Open-With file on launch
   useEffect(() => {
@@ -376,7 +395,7 @@ export default function App() {
                 slim={slim}
                 icon={icon}
                 label={label}
-                badge={label === 'Shorts' && ideasCount > 0 ? String(ideasCount) : null}
+                badge={String((label === 'Shorts' && ideasCount) || (label === 'Channel' && numbersWaiting) || '') || null}
                 active={views.includes(view)}
                 onClick={() => navigate(to)}
               />
@@ -436,7 +455,7 @@ export default function App() {
               onOpenTierSettings={() => navigate('settings', { action: 'switchView', view: 'settings', focusSection: 'tiers' })}
               onProjectsChange={setProjects}
               externalDropEvent={producerDropEvt}
-              externalCsvDrop={plannerCsvDrop}
+              onUpdateNumbers={() => navigate('channel:check')}
             />
           )}
 
@@ -474,6 +493,10 @@ export default function App() {
               ideasCount={ideasCount}
               onIdeasCountChange={setIdeasCount}
             />
+          )}
+
+          {view === 'channel' && (
+            <ChannelView tab={channelTab} onTabChange={setChannelTab} dropped={numbersFile} onDroppedHandled={clearNumbersFile} onWaitingChange={setNumbersWaiting} />
           )}
 
           {view === 'xthreads' && (

@@ -12942,19 +12942,14 @@ window.ccHandleNativeDrop = function(items, clientX, clientY) {
     return;
   }
 
-  // 1a. Planner tab drop (ChatGPT Market Brief PDF/txt OR YouTube Analytics CSV)
+  // 1a. Planner tab drop (ChatGPT Market Brief PDF/txt)
   if ($('view-planner')?.classList.contains('active')) {
-    const csvIt = items.find(it => !it.is_dir && it.path.toLowerCase().endsWith('.csv'));
-    if (csvIt) {
-      planImportCsvPath(csvIt.path);
-      return;
-    }
     const briefIt = items.find(it => !it.is_dir && scriptExts.some(ext => it.path.toLowerCase().endsWith(ext)));
     if (briefIt) {
       planImportBriefFile(briefIt.path);
       return;
     }
-    toast('Drop a YouTube Analytics .csv or Market Briefing (.pdf / .txt / .md)');
+    toast('Drop a Market Briefing (.pdf / .txt / .md)');
     return;
   }
 
@@ -14641,7 +14636,6 @@ function renderPlannerView() {
         <div class="rc-page-sub">Weekly quota · Prime-day calendar · Daily brief &amp; scored ideas</div>
       </div>
       <div class="prod-head-actions" style="flex-shrink:0;">
-        <button class="btn-ghost btn-sm" onclick="planUpdateAnalyticsCsv()" title="Import fresh YouTube Studio CSV export">${PROD_ICONS.refresh} Update CSV</button>
         <button class="btn-ghost btn-sm" onclick="planShowImportDrawer=!planShowImportDrawer;renderPlannerView()">${PROD_ICONS.doc} Import Brief</button>
         <button class="btn-primary" ${isGen ? 'disabled' : ''} onclick="planGenerateTodayBrief()">${PROD_ICONS.plus} Generate Today's Brief</button>
       </div>
@@ -15095,28 +15089,6 @@ async function planStartSlotInProducer(slotId, ticker, title, pitchSeed) {
 function planJumpToProducer(projectId) {
   prodCurrentId = projectId;
   switchView('producer');
-}
-
-async function planImportCsvPath(csvPath) {
-  const d = await api('POST', '/api/planner/analytics/import-csv', { path: csvPath });
-  if (d.error) { toast(d.error); return; }
-  if (d.dashboard) {
-    planDash = d.dashboard;
-    renderPlannerView();
-    const upd = d.dashboard.tracker_sync?.updated || 0;
-    toast(upd ? `YouTube CSV loaded & ${upd} Experiment Tracker row${upd === 1 ? '' : 's'} backfilled!` : 'YouTube analytics refreshed from dropped CSV!');
-  }
-}
-
-async function planUpdateAnalyticsCsv() {
-  const d = await api('POST', '/api/planner/analytics/pick-csv', {});
-  if (d.error) { toast(d.error); return; }
-  if (d.dashboard) {
-    planDash = d.dashboard;
-    renderPlannerView();
-    const upd = d.dashboard.tracker_sync?.updated || 0;
-    toast(upd ? `YouTube analytics refreshed & ${upd} Experiment Tracker row${upd === 1 ? '' : 's'} backfilled!` : 'YouTube analytics refreshed!');
-  }
 }
 
 async function planSyncExperimentTracker() {

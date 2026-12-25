@@ -174,7 +174,7 @@ export function WeeklyCalendarView({
   onRoughcutStage,
   onOpenScriptPdf,
   openingPdfId = '',
-  onPickCsv,
+  onUpdateNumbers,
 }) {
   const [calMode, setCalMode] = useState(() => localStorage.getItem('cc_cal_mode_v2') || 'month') // 'month' | 'week'
   const [weekOffset, setWeekOffset] = useState(0)
@@ -858,7 +858,7 @@ export function WeeklyCalendarView({
               {allTags.map((t) => <option key={t} value={t}>#{t}</option>)}
             </Select>
           )}
-          <Button variant="ghost" size="xs" onClick={onPickCsv} title="Load a new YouTube analytics file">
+          <Button variant="ghost" size="xs" onClick={onUpdateNumbers} title="Add a new YouTube Studio export">
             <RefreshCw className="h-3 w-3" /> Update stats
           </Button>
         </div>

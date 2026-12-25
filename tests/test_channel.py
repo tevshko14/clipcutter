@@ -1,9 +1,7 @@
-"""What to make next: the news against made-up channel numbers, and an update that can't lose the old file."""
+"""What to make next: the news against made-up channel numbers."""
 
 import datetime as dt
-import tempfile
 import unittest
-from pathlib import Path
 from unittest import mock
 
 import cc_channel as ch
@@ -11,7 +9,6 @@ import cc_planner as plan
 import clipcutter as cc
 
 TODAY = dt.date(2026, 12, 24)
-HEAD = "Content,Video title,Ticker,Type,Video publish date,Views,Subscribers,Impressions CTR (%)\n"
 
 
 def video(ticker, views, ago, title="A video"):
@@ -75,38 +72,6 @@ class ChannelTests(unittest.TestCase):
                 mock.patch.object(cc.news, "now_et", return_value=dt.datetime(2026, 12, 24, 8, tzinfo=cc.news.ET)):
             d = cc.app.test_client().get("/api/ideas").get_json()
         self.assertEqual((d["ok"], d["day"], [p["story"] for p in d["picks"]], list(d["stories"])), (True, "2026-12-24", ["a"], ["a"]))
-
-
-class NumbersTests(unittest.TestCase):
-    def setUp(self):
-        tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(tmp.cleanup)
-        self.home = Path(tmp.name)
-        self.now = self.home / "Production" / "_Analytics" / "youtube_analytics_latest.csv"
-        self.now.parent.mkdir(parents=True)
-        self.now.write_text(HEAD + 'a,Old,MU,Video,"Nov 30, 2026",100,1,5\n', encoding="utf-8")
-        p = mock.patch.object(plan.prod, "get_neon_dir", return_value=self.home)
-        p.start()
-        self.addCleanup(p.stop)
-
-    def give(self, text):
-        new = self.home / "new.csv"
-        new.write_text(text, encoding="utf-8")
-        return plan.refresh_analytics_csv(str(new))
-
-    def test_a_good_file_takes_over_and_the_old_one_is_kept(self):
-        before = self.now.read_text()
-        self.give(HEAD + 'b,New,MU,Video,"Dec 20, 2026",200,1,5\n')
-        self.assertEqual([v["title"] for v in plan._load_analytics_videos()], ["New"])
-        self.assertEqual(self.now.with_name("youtube_analytics_previous.csv").read_text(), before)
-
-    def test_a_file_the_app_cannot_use_changes_nothing(self):
-        before = self.now.read_text()
-        for text, said in (("Content,Video title,Video publish time,Views\na,T,x,1\n", "Ticker or Type"), (HEAD, "no videos"), ("", "column")):
-            with self.assertRaisesRegex(ValueError, said):
-                self.give(text)
-        self.assertEqual(self.now.read_text(), before)
-        self.assertFalse(self.now.with_name("youtube_analytics_previous.csv").exists())
 
 
 class Clearing(unittest.TestCase):

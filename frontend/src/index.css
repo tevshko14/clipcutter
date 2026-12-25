@@ -32,6 +32,14 @@
   --brand-soft: rgba(229, 72, 77, 0.1);
   --ok: #16a34a;
   --warn: #d97706;
+
+  /* Charts: videos, livestreams, Shorts, then the three main stocks. Checked for color blindness on this background. */
+  --chart-1: #257de0;
+  --chart-2: #f47230;
+  --chart-3: #00b894;
+  --chart-4: #6a4ce2;
+  --chart-5: #ee7fac;
+  --chart-6: #008a17;
   --info: #2563eb;
   --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.04), 0 6px 20px rgba(0, 0, 0, 0.03), 0 0 0 1px rgba(0, 0, 0, 0.045);
   --shadow-popover: 0 10px 34px rgba(0, 0, 0, 0.12), 0 0 0 1px rgba(0, 0, 0, 0.07);
@@ -57,6 +65,13 @@
   --brand-soft: rgba(229, 72, 77, 0.14);
   --ok: #30a46c;
   --warn: #f5a524;
+
+  --chart-1: #338ced;
+  --chart-2: #e76624;
+  --chart-3: #00a888;
+  --chart-4: #9887ef;
+  --chart-5: #e24d8b;
+  --chart-6: #0aac23;
   --info: #5b9bf8;
   --shadow-card: 0 0 0 1px rgba(255, 255, 255, 0.07);
   --shadow-popover: 0 16px 48px rgba(0, 0, 0, 0.58), 0 0 0 1px rgba(255, 255, 255, 0.1);

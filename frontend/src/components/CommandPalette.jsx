@@ -4,6 +4,7 @@ import { realTicker } from '@/lib/ticker'
 import * as Dialog from '@radix-ui/react-dialog'
 import {
   Calendar,
+  ChartColumn,
   Clapperboard,
   FileText,
   Film,
@@ -124,6 +125,7 @@ export function CommandPalette({
                 <CmdItem icon={Radio} onSelect={() => run(() => onNavigate('live'))}>Livestreams</CmdItem>
                 <CmdItem icon={Film} onSelect={() => run(() => onNavigate('clips'))}>Livestream clips</CmdItem>
                 <CmdItem icon={History} onSelect={() => run(() => onNavigate('history'))}>Livestream history</CmdItem>
+                <CmdItem icon={ChartColumn} onSelect={() => run(() => onNavigate('channel'))}>Channel numbers</CmdItem>
                 <CmdItem icon={MessageSquareText} onSelect={() => run(() => onNavigate('xthreads'))}>X threads</CmdItem>
                 <CmdItem icon={Settings} onSelect={() => run(() => onNavigate('settings'))}>Settings</CmdItem>
                 <CmdItem icon={RefreshCw} onSelect={() => run(() => onNavigate('snipcut'))}>Convert a video for DaVinci Resolve</CmdItem>

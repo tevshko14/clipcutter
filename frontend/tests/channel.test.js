@@ -1,0 +1,42 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { find, held, length, ready, sort, steps } from '../src/lib/channel.js'
+
+const item = (more = {}) => ({ id: 'a', type: 'Video', ticker: 'MU', sure: { type: true, ticker: true }, why: '', use: null, ok: false, ...more })
+const unsure = { type: true, ticker: false }
+
+test('a video is ready when its labels are sure or approved and its numbers stand', () => {
+  assert.equal(ready(item()), true)
+  assert.equal(ready(item({ sure: unsure })), false)
+  assert.equal(ready(item({ sure: unsure, ok: true })), true)
+  assert.equal(ready(item({ ticker: '', ok: true })), false)
+  assert.equal(ready(item({ why: 'More clicks than views' })), false)
+  assert.equal(ready(item({ why: 'More clicks than views', use: true })), true)
+})
+
+test('what needs an OK is kept apart from what filled in by itself', () => {
+  const s = sort({
+    new: [item(), item({ id: 'b', sure: unsure }), item({ id: 'c', ticker: '', sure: unsure }), item({ id: 'd', why: 'x' })],
+    changed: [{}], held: [{ use: null }, { use: true }, { use: false }],
+  })
+  assert.deepEqual([s.auto.length, s.ask.length, s.suggested.length, s.add, s.update, s.waiting, s.canSave], [1, 3, 1, 1, 2, 4, true])
+  assert.equal(sort({ new: [item({ sure: unsure })], changed: [], held: [{ use: null }] }).canSave, false)
+})
+
+test('the list sorts both ways and keeps missing numbers last', () => {
+  const v = (id, views, date = '2026-01-01') => ({ id, title: `Video ${id}`, ticker: 'MU', type: 'Video', date, sec: 60, views, watch: 1, ctr: null, imp: 0, subs: 0, rev: 0 })
+  const all = [v('a', 5), v('b', null), v('c', 9, '2025-01-01')]
+  assert.deepEqual(find(all, { by: 'views' }).map((x) => x.id), ['c', 'a', 'b'])
+  assert.deepEqual(find(all, { by: 'views', down: false }).map((x) => x.id), ['a', 'c', 'b'])
+  assert.deepEqual(find(all, { year: '2025' }).map((x) => x.id), ['c'])
+  assert.deepEqual(find(all, { text: 'VIDEO A' }).map((x) => x.id), ['a'])
+})
+
+test('lengths, minutes and axis steps read well', () => {
+  assert.deepEqual([length(57), length(1127), length(8092)], ['0:57', '18:47', '2:14:52'])
+  assert.equal(held({ watch: 10, views: 200 }), 3)
+  assert.equal(held({ watch: 10, views: 0 }), null)
+  assert.deepEqual(steps(11347), [0, 5000, 10000, 15000])
+  assert.deepEqual(steps(62), [0, 20, 40, 60, 80])
+  assert.deepEqual(steps(0), [0, 1])
+})

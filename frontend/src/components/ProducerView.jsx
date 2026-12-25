@@ -48,6 +48,7 @@ import { realTicker } from '@/lib/ticker'
 import { ActionMenu } from '@/components/ui/ActionMenu'
 import { WeeklyCalendarView, matchProjectToTier, TIER_COLORS, FALLBACK_TIERS } from '@/components/WeeklyCalendarView'
 import { MarketNews } from '@/components/MarketNews'
+import { CardNumbers } from '@/components/CardNumbers'
 import { VideoIdeas } from '@/components/VideoIdeas'
 import { StageChecklistBar } from '@/components/StageChecklistBar'
 
@@ -88,7 +89,7 @@ export function ProducerView({
   onOpenTierSettings,
   onProjectsChange,
   externalDropEvent,
-  externalCsvDrop,
+  onUpdateNumbers,
 }) {
   const [projects, setProjects] = useState([])
   const [unlinkedRoughcuts, setUnlinkedRoughcuts] = useState([])
@@ -304,20 +305,6 @@ export function ProducerView({
       setViewMode('detail')
     }
   }, [openCardNonce, selectedProjectId])
-
-  // Refresh KPIs when a CSV is dropped on Studio Calendar/Board
-  useEffect(() => {
-    if (!externalCsvDrop) return
-    const path = String(externalCsvDrop).split('::')[0]
-    ;(async () => {
-      const d = await api('POST', '/api/planner/analytics/import-csv', { path })
-      if (d.error) toast.error(d.error)
-      else if (d.dashboard) {
-        setDash(d.dashboard)
-        toast.success('Your channel numbers are updated')
-      }
-    })()
-  }, [externalCsvDrop])
 
   useEffect(() => {
     if (!refreshNonce) return
@@ -1082,15 +1069,6 @@ export function ProducerView({
     }
   }
 
-  async function handlePickCsv() {
-    const d = await api('POST', '/api/planner/analytics/pick-csv', {})
-    if (d.error) { toast.error(d.error); return }
-    if (d.dashboard) {
-      setDash(d.dashboard)
-      toast.success('YouTube analytics CSV refreshed')
-    }
-  }
-
   function switchStudioView(nextView) {
     setViewMode(nextView)
     if (nextView === 'calendar' || nextView === 'board') {
@@ -1266,7 +1244,7 @@ export function ProducerView({
             onRoughcutStage={handleRoughcutStage}
             onOpenScriptPdf={(pid) => handleOpenProjectPdf(pid, false)}
             openingPdfId={openingPdfId}
-            onPickCsv={handlePickCsv}
+            onUpdateNumbers={onUpdateNumbers}
           />
         )}
 
@@ -1306,7 +1284,7 @@ export function ProducerView({
 
         {viewMode === 'ideas' && (
           <div className="min-h-0 flex-1 overflow-y-auto">
-            <VideoIdeas numbers={dash} onOpenNewVideo={onOpenNewVideo} onOpenCard={(pid) => { setReturnView('ideas'); onSelectProjectId?.(pid); setViewMode('detail') }}
+            <VideoIdeas onUpdateNumbers={onUpdateNumbers} onOpenNewVideo={onOpenNewVideo} onOpenCard={(pid) => { setReturnView('ideas'); onSelectProjectId?.(pid); setViewMode('detail') }}
               onCardsChanged={() => { loadList(false); loadDash() }} />
           </div>
         )}
@@ -1450,6 +1428,8 @@ export function ProducerView({
                 )}
               </div>
             </header>
+
+            {current.stage === 'published' && <CardNumbers projectId={current.id} />}
 
             <nav aria-label="Steps" className="flex shrink-0 gap-1 border-b border-[var(--border)] bg-[var(--surface)] px-5">
               {VIDEO_STEPS.map((s, i) => {

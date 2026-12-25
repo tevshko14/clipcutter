@@ -13,12 +13,11 @@ const day = (iso) => { const [y, m, d] = iso.split('-').map(Number); return new 
 const ago = (n) => (n === 0 ? 'today' : n === 1 ? 'yesterday' : `${n} days ago`)
 
 /** What to make next: today's news next to how each stock has done on the channel. */
-export function VideoIdeas({ numbers, onOpenNewVideo, onOpenCard, onCardsChanged }) {
+export function VideoIdeas({ onUpdateNumbers, onOpenNewVideo, onOpenCard, onCardsChanged }) {
   const [data, setData] = useState(null)
   const [error, setError] = useState('')
   const [open, setOpen] = useState('')
   const [making, setMaking] = useState(null)
-  const [busy, setBusy] = useState(false)
   const [showCleared, setShowCleared] = useState(false)
 
   const load = useCallback(async () => {
@@ -30,7 +29,7 @@ export function VideoIdeas({ numbers, onOpenNewVideo, onOpenCard, onCardsChanged
     void load()
     window.addEventListener('focus', load)
     return () => window.removeEventListener('focus', load)
-  }, [load, numbers])
+  }, [load])
 
   /** Take an idea away or put it back. `item` is {day, story} or {day, ticker}. */
   async function clear(item, name, gone = true) {
@@ -38,14 +37,6 @@ export function VideoIdeas({ numbers, onOpenNewVideo, onOpenCard, onCardsChanged
     if (d.error) { toast.error(d.error); return }
     setData(d)
     if (gone) toast('Cleared from Ideas', { description: name, action: { label: 'Undo', onClick: () => clear(item, name, false) } })
-  }
-
-  async function update() {
-    setBusy(true)
-    const d = await api('POST', '/api/planner/analytics/pick-csv', {})
-    setBusy(false)
-    if (d.error) { toast.error(d.error); return }
-    if (d.dashboard) { toast.success('Your channel numbers are updated'); void load(); onCardsChanged?.() }
   }
 
   if (!data) {
@@ -65,9 +56,7 @@ export function VideoIdeas({ numbers, onOpenNewVideo, onOpenCard, onCardsChanged
         </div>
         <div className="flex items-center gap-3 text-[13px] text-[var(--ink-secondary)]">
           <span>{data.through ? `Numbers through ${day(data.through)}` : 'No channel numbers yet'}{data.waiting > 0 && `, ${data.waiting} newer videos not counted`}</span>
-          <Button size="sm" onClick={update} disabled={busy} title="Pick a fresh export from YouTube Studio">
-            {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <RefreshCw className="h-3.5 w-3.5" />}Update numbers
-          </Button>
+          <Button size="sm" onClick={onUpdateNumbers} title="Add a new YouTube Studio export"><RefreshCw className="h-3.5 w-3.5" />Update numbers</Button>
         </div>
       </header>
 
