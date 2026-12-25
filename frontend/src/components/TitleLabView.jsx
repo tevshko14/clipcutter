@@ -28,6 +28,7 @@ import { toast } from 'sonner'
 import { api } from '@/lib/api'
 import { cn } from '@/lib/utils'
 import { realTicker } from '@/lib/ticker'
+import { ExtraTitles, TitleResults } from '@/components/TitleResults'
 import { Button, Input, Tag, Textarea } from '@/components/ui/primitives'
 
 function scoreTone(score) {
@@ -79,6 +80,7 @@ export function TitleLabView({
   const [philosophyId, setPhilosophyId] = useState('')
   const [philosophyStats, setPhilosophyStats] = useState({})
   const [analytics, setAnalytics] = useState(null)
+  const [fromResults, setFromResults] = useState(() => localStorage.getItem('titles.fromResults') !== 'off')
   const [leaderboard, setLeaderboard] = useState({ counts: { claude: 0, gemini: 0, openai: 0, hybrid: 0, manual: 0 }, total_picked: 0 })
   const [recentRaces, setRecentRaces] = useState([])
   const [projects, setProjects] = useState([])
@@ -370,6 +372,7 @@ export function TitleLabView({
         angle_hint: angleHint.trim(),
         runtime_min: runtimeMin || 0,
         philosophy_id: philosophyId || defaultPhilosophyId || '',
+        from_results: fromResults,
       })
       if (d.error) { toast.error(d.error); return }
       setPromptPreview(d.prompt || '')
@@ -406,6 +409,7 @@ export function TitleLabView({
         contenders: activeIds,
         count: 5,
         philosophy_id: usePhilId,
+        from_results: fromResults,
       })
       if (d.error) { toast.error(d.error); setRacing(false); return }
       setRaceId(d.race_id || '')
@@ -858,6 +862,11 @@ export function TitleLabView({
                     )}
                   </div>
                   <div className="text-[13px] text-[var(--ink-secondary)] truncate mt-0.5">{r.winner_title || r.topic}</div>
+                  {r.did && (
+                    <div className="mt-1 text-[12px] tabular-nums text-[var(--ink-secondary)]" title={r.did.title}>
+                      {r.did.times ? <><b className={cn('font-semibold', r.did.times >= 1.1 ? 'text-[var(--ok)]' : r.did.times <= 0.9 ? 'text-[var(--warn)]' : 'text-[var(--ink)]')}>{r.did.times.toFixed(1)}x</b> your usual clicks, {r.did.ctr.toFixed(1)}% clicked</> : 'Clicks come with your next export'}
+                    </div>
+                  )}
                 </button>
               ))}
             </div>
@@ -1231,6 +1240,8 @@ export function TitleLabView({
             </div>
           )}
 
+          <TitleResults ticker={th?.ticker || ticker} extra={fromResults} onExtra={(on) => { setFromResults(on); localStorage.setItem('titles.fromResults', on ? 'on' : 'off'); setShowPromptPreview(false) }} />
+
           {/* Title Philosophy Playbook Selector (Default: Expanded Playbook v1.0 · Fallback: Concise) */}
           {philosophies.length > 0 && (() => {
             const activePhil = philosophies.find((p) => p.id === philosophyId) || philosophies[0]
@@ -1398,7 +1409,9 @@ export function TitleLabView({
 
         {/* Best pick Hero + Default-Closed Accordion for All Other Options */}
         {race && (race.contenders || []).length > 0 && (() => {
-          const okLanes = race.contenders.filter((c) => c.status === 'ok' && (c.recommended_title || (c.titles || []).length > 0))
+          // The extra titles from his results get their own block, so these lists stay what the playbook made
+          const lanes = race.contenders.map((c) => ({ ...c, titles: (c.titles || []).filter((t) => !t.from_results) }))
+          const okLanes = lanes.filter((c) => c.status === 'ok' && (c.recommended_title || c.titles.length > 0))
           const runningLanes = race.contenders.filter((c) => c.status === 'running')
           // Pick the single #1 Top Recommended Title (preferring synthesis #1 if run, else highest-scoring LLM #1 pick)
           let topPick = null
@@ -1559,6 +1572,9 @@ export function TitleLabView({
               )
             })()}
 
+            <ExtraTitles lanes={race.contenders} picked={winnerTitle} useLabel={embedded && project ? 'Use this title' : 'Pick this one'} usedLabel={embedded && project ? 'Added to the video' : 'Picked'}
+              onPick={(t, id) => handlePickWinner(t, id, !!(embedded && project))} onCopy={(t) => handleCopyText(t, 'Copied title!')} onTweak={handleTweakTitle} />
+
             {/* DEFAULT-CLOSED ACCORDION FOR ALL OTHER OPTIONS */}
             <div className="rounded-[11px] border border-[var(--border)] bg-[var(--surface)] overflow-hidden">
               <button
@@ -1617,7 +1633,7 @@ export function TitleLabView({
                       ? 'space-y-4'
                       : cn('grid gap-4', race.contenders.length === 1 ? 'grid-cols-1' : race.contenders.length === 2 ? 'grid-cols-1 lg:grid-cols-2' : 'grid-cols-1 xl:grid-cols-3')
                   )}>
-                    {race.contenders.map((lane) => {
+                    {lanes.map((lane) => {
                       const acc = contenderAccent(lane.id)
                       return (
                         <div key={lane.id} className={cn('rounded-[10px] border bg-[var(--surface)] flex flex-col overflow-hidden', acc.ring)}>

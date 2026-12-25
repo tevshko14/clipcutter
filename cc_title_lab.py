@@ -155,6 +155,7 @@ TITLE_GEN_SCHEMA: Dict[str, Any] = {
                     "mechanism": {"type": "string"},
                     "why_tevis": {"type": "string"},
                     "recommended": {"type": "boolean"},
+                    "from_results": {"type": "boolean"},
                 },
                 "required": ["title", "thumbnail_hook", "angle_type", "mechanism", "why_tevis", "recommended"],
             },
@@ -1617,6 +1618,7 @@ def _normalize_contender_titles(
     contender_id: str,
 ) -> List[Dict[str, Any]]:
     out: List[Dict[str, Any]] = []
+    extra: List[Dict[str, Any]] = []  # made from his results (cc_title_results): always last, never the recommended one
     seen = set()
     for item in (raw_titles or []):
         if isinstance(item, str):
@@ -1638,15 +1640,17 @@ def _normalize_contender_titles(
             continue
         seen.add(title_txt.lower())
         scored = score_title_against_playbook(title_txt, ticker=ticker, tier_info=tier_info)
-        out.append({
+        from_results = isinstance(item, dict) and item.get("from_results") is True
+        (extra if from_results else out).append({
             "title": title_txt,
             "thumbnail_hook": hook,
             "angle_type": angle_type,
             "mechanism": mechanism,
             "why_tevis": why,
-            "recommended": rec if isinstance(item, dict) else False,
+            "recommended": rec if isinstance(item, dict) and not from_results else False,
             "contender": contender_id,
             **scored,
+            **({"from_results": True} if from_results else {}),
         })
     # Ensure exactly 1 recommended title per LLM (preserve LLM's own #1 pick; fallback to highest Playbook score)
     rec_idxs = [i for i, x in enumerate(out) if x.get("recommended")]
@@ -1659,7 +1663,12 @@ def _normalize_contender_titles(
             out[i]["recommended"] = (i == keep_i)
     # Pin each LLM's #1 Recommended title first, then sort remaining by Playbook score descending
     out.sort(key=lambda x: (not x.get("recommended"), -x["score"]))
-    return out
+    return out + extra
+
+
+def _by_the_playbook(titles: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """The ones an AI is judged on, without the extra one from his results."""
+    return [t for t in titles if not t.get("from_results")] or titles
 
 
 def _run_single_contender(
@@ -1738,8 +1747,8 @@ def _run_single_contender(
         if not titles:
             return {"id": cid, "name": cname, "status": "error", "model_label": model_lbl, "error": "Model returned 0 valid titles", "titles": [], "elapsed_sec": round(time.monotonic() - t0, 2)}
 
-        top_score = max(x["score"] for x in titles)
-        avg_score = int(round(mean([x["score"] for x in titles])))
+        top_score = max(x["score"] for x in _by_the_playbook(titles))
+        avg_score = int(round(mean([x["score"] for x in _by_the_playbook(titles)])))
         rec_item = next((x for x in titles if x.get("recommended")), titles[0])
         return {
             "id": cid,
@@ -1775,8 +1784,11 @@ def prepare_title_race(
     hook_excerpt: str = "",
     runtime_min: float = 0.0,
     philosophy_id: str = "",
+    extra: str = "",
 ) -> Dict[str, Any]:
-    """Prepare prompt, analytics, and initial running-state race snapshot for instant async UI response."""
+    """Prepare prompt, analytics, and initial running-state race snapshot for instant async UI response.
+
+    extra: goes after the whole prompt, which stays as it is (cc_title_results.ask)."""
     cfg = load_config()
     selected = [c for c in (contenders or ["claude", "gemini", "openai"]) if c in ("claude", "gemini", "openai")]
     if not selected:
@@ -1794,7 +1806,7 @@ def prepare_title_race(
         hook_excerpt=hook_excerpt,
         runtime_min=runtime_min,
         philosophy_id=phil["id"],
-    )
+    ) + extra
     names = {"gemini": "Gemini / Neon", "claude": "Claude", "openai": "ChatGPT / OpenAI"}
     ui_analytics = {k: v for k, v in analytics_ctx.items() if k not in ("playbook_excerpt", "voice_excerpt")}
     display_topic = (topic or "").strip() or (
@@ -1915,8 +1927,8 @@ def parse_manual_contender_reply(
         "strategy_note": strategy_note or "Imported manually & scored against Channel Playbook",
         "recommended_title": rec_item,
         "titles": titles,
-        "top_score": max(x["score"] for x in titles),
-        "avg_score": int(round(mean([x["score"] for x in titles]))),
+        "top_score": max(x["score"] for x in _by_the_playbook(titles)),
+        "avg_score": int(round(mean([x["score"] for x in _by_the_playbook(titles)]))),
         "elapsed_sec": 0.0,
     }
 
@@ -1937,7 +1949,7 @@ def synthesize_best_hybrid_titles(
         if c.get("status") != "ok":
             continue
         cname = c.get("name") or c.get("id")
-        for t in (c.get("titles") or []):
+        for t in _by_the_playbook(c.get("titles") or []):
             entries.append(
                 f"- [{cname} | Playbook {t.get('score', 0)}/100] \"{t.get('title', '')}\" "
                 f"(Thumb: {t.get('thumbnail_hook', '')} · {t.get('mechanism', '')})"

@@ -10,6 +10,11 @@ Write each line for Tevis: what he will notice, in plain words, no file or code 
 KINDS = ("new", "better", "fixed")
 
 RELEASES = [
+    {"version": "6.32.0", "date": "2026-12-25", "title": "What got clicked, next to your titles", "changes": [
+        ("new", "While you make a title, you see which of your earlier titles about that stock got more or fewer clicks than usual, with their thumbnails."),
+        ("new", "Each AI writes one extra title from those results, in its own block. Your playbook, the other titles and the best pick work exactly as before, and you can switch the extra one off."),
+        ("new", "Titles you picked earlier show how many clicks they got next to your usual, once an export has them."),
+    ]},
     {"version": "6.31.0", "date": "2026-12-25", "title": "Where viewers leave", "changes": [
         ("new", "Where they leave, on the Insights page, draws who is still watching at every moment of each video, livestream and Short, next to your usual one."),
         ("new", "It marks the moments where clearly more people left than usual, and what was watched twice. Click one to open the video on YouTube just before it."),

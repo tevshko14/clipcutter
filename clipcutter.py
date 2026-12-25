@@ -180,6 +180,7 @@ import cc_audio_clean as audio_clean
 import cc_voice_patch as voice_patch
 import cc_color as color_eng
 import cc_title_lab as tlab
+import cc_title_results as title_results
 import cc_thumbnail_studio as tstudio
 import cc_pipeline as pipe
 import cc_short_video as short_video
@@ -8677,7 +8678,32 @@ def _title_lab_recent_races(conn, limit: int = 12) -> list:
             pass
         r["philosophy_id"] = pid or "concise"
         r["philosophy_label"] = plbl or ("Playbook v1.0" if pid.startswith("expanded") else "Concise")
+    try:
+        did = title_results.picked(rows, numbers.videos(), news.now_et().date())
+    except (OSError, ValueError) as e:  # the titles matter more than how they did
+        log.warning("Couldn't read how the picked titles did: %s", e)
+        did = {}
+    for r in rows:
+        r["did"] = did.get(r["id"])
     return rows
+
+
+def _extra_title(data: dict, count: int = 5) -> str:
+    """What the AIs are told about his results, unless he switched the extra title off."""
+    if not data.get("from_results"):
+        return ""
+    ticker = tlab.load_title_analytics_context(ticker=str(data.get("ticker") or ""), topic=f"{data.get('topic') or ''} {str(data.get('hook_excerpt') or '')[:300]}")["ticker"]
+    try:
+        return title_results.ask(title_results.clicked(numbers.videos(), ticker, news.now_et().date()), max(3, min(8, count)))
+    except (OSError, ValueError) as e:
+        log.warning("Couldn't read what got clicked: %s", e)
+        return ""
+
+
+@app.route("/api/title-lab/results", methods=["GET"])
+def api_title_lab_results():
+    """The titles about a stock that got more or fewer clicks than usual."""
+    return jsonify({"ok": True, **title_results.clicked(numbers.videos(), request.args.get("ticker", ""), news.now_et().date())})
 
 
 def _title_lab_philosophy_stats(conn) -> dict:
@@ -8958,7 +8984,7 @@ def api_title_lab_preview_prompt():
         hook_excerpt=hook_excerpt,
         runtime_min=runtime_min,
         philosophy_id=philosophy_id,
-    )
+    ) + _extra_title(data)
     return jsonify({"ok": True, "prompt": prompt})
 
 
@@ -8992,6 +9018,7 @@ def api_title_lab_race():
             hook_excerpt=hook_excerpt,
             runtime_min=runtime_min,
             philosophy_id=philosophy_id,
+            extra=_extra_title(data, count),
         )
     except Exception as e:
         log.error("Title Lab race init failed: %s", e)
