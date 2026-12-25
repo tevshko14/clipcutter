@@ -120,3 +120,21 @@ export function steps(highest) {
   while (out[out.length - 1] < highest) out.push(Number((out.length * step).toPrecision(12)))
   return out
 }
+
+// ---------- why a video did what it did ----------
+
+/** What watch hours are made of, in the order it happens. */
+export const PARTS = [['shown', 'Shown'], ['clicked', 'Clicked'], ['stayed', 'Stayed']]
+const POOR = { clicked: 'Few clicked', stayed: 'People left early', shown: 'Shown too little', sec: 'Shorter than usual' }
+const GOOD = { clicked: 'More clicked', stayed: 'People stayed longer', shown: 'YouTube showed it more', sec: 'Longer than usual' }
+
+export function reason(v, kind) {
+  if (v.how === 'usual') return 'About as usual'
+  if (kind === 'Livestream' && v.why[0] === 'sec') return v.how === 'poor' ? 'You were live for less time' : 'You were live longer'
+  const said = v.why.map((w) => (v.how === 'poor' ? POOR : GOOD)[w])
+  if (!said.length) return v.how === 'poor' ? 'A bit less of everything' : 'A bit more of everything'
+  return said.length > 1 ? `${said[0]}, and ${said[1][0].toLowerCase()}${said[1].slice(1)}` : said[0]
+}
+
+/** Whether a video belongs under a filter: one of the reasons it fell short, or that it did well. */
+export const fits = (v, only) => only === 'all' || (only === 'good' ? v.how === 'good' : v.how === 'poor' && v.why.includes(only))

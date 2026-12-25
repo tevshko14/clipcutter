@@ -4,7 +4,6 @@ import { api } from '@/lib/api'
 import { count, day, doublings, listed, many, money, place } from '@/lib/channel'
 import { Label } from '@/components/ChannelLabel'
 import { Tip } from '@/components/ui/Tip'
-import { Button } from '@/components/ui/primitives'
 
 const WORDS = {
   Video: { one: 'video', what: 'Stock', more: 'Make more', usual: 'Keep going as you are', less: 'Make less' },
@@ -28,7 +27,6 @@ export function ChannelAdvice({ kind }) {
 }
 
 function Kind({ k, words, live, since, enough }) {
-  const [rest, setRest] = useState(false)
   if (!k.n) return <p className="py-20 text-center text-[14px] text-[var(--ink-secondary)]">Not enough {words.one}s with numbers since {day(since)} yet.</p>
 
   const say = (what) => k.rows.filter((r) => r.say === what)
@@ -59,10 +57,9 @@ function Kind({ k, words, live, since, enough }) {
           {less.length > 0 && <Group name={words.less} tone="text-[var(--warn)]">{rows(less)}</Group>}
           {usual.length > 0 && <Group name={words.usual}>{rows(usual)}</Group>}
           {some.length > 0 && <Group name="Too early to say" note={`Fewer than ${enough} ${words.one}s old enough to count. A few good or bad ones can be luck.`}>{rows(some)}</Group>}
-          {rest && <Group name="Only one or two">{rows(few)}</Group>}
+          {few.length > 0 && <Group name="Only one or two">{rows(few)}</Group>}
         </div>
       </div>
-      {few.length > 0 && <Button size="sm" variant="ghost" className="mt-2" onClick={() => setRest(!rest)}>{rest ? 'Hide' : 'Show'} the {few.length} with only one or two</Button>}
 
       <Sure k={k} words={words} enough={enough} />
     </>
@@ -126,7 +123,7 @@ function Sure({ k, words, enough }) {
     <tr className="border-b border-[var(--border)] last:border-0">
       <td className="py-2 pr-6">{name}</td>
       <td className="pr-6 tabular-nums">{r.n ? <><b className="font-semibold">{r.above} of {r.n}</b> beat your usual {words.one}</> : <span className="text-[var(--ink-secondary)]">Didn't come up, so it's untested</span>}</td>
-      <td className="text-[var(--ink-secondary)]">{r.labels.length > 0 && listed(r.labels.length > 5 ? [...r.labels.slice(0, 4), `${r.labels.length - 4} others`] : r.labels)}</td>
+      <td className="max-w-[52ch] text-[var(--ink-secondary)]">{listed(r.labels)}</td>
     </tr>
   )
   return (

@@ -63,7 +63,7 @@ export function NewUploads() {
       {late && <p className="mt-1 text-[13px] text-[var(--warn)]">These counts are more than a day old. ClipCutter was closed, or YouTube didn't answer.</p>}
       {uploads.length > 0 && learning.length > 0 && (
         <p className="mt-1 max-w-[82ch] text-[13px] leading-relaxed text-[var(--ink-secondary)]">
-          Still learning what's usual after {afterDays(learning)}. That takes {data.enough} other {plural(kind)}s followed from the start, and counting began {day(new Date(data.since * 1000).toLocaleDateString('en-CA'))}. {learning.includes(7) && `Until then, ${plural(kind)}s from a week on are compared with where the others ended up.`}
+          Still learning what's usual after {afterDays(learning)}. That takes {data.enough} other {plural(kind)}s followed from the start, and counting began {day(new Date(data.since * 1000).toLocaleDateString('en-CA'))}. {learning.includes(7) && uploads.some((u) => u.against?.days === 0) && `Until then, ${plural(kind)}s from a week on are compared with where the others ended up.`}
         </p>
       )}
 
@@ -82,7 +82,7 @@ export function NewUploads() {
                 <tr key={u.id} className="border-b border-[var(--border)] text-right last:border-0">
                   <td className="max-w-[360px] py-2.5 text-left">
                     <p className="truncate text-[14px] font-medium" title={u.title}>{u.title}</p>
-                    <p className="mt-0.5 flex items-center gap-2 text-[12px] text-[var(--ink-secondary)]">{u.label && <Label ticker={u.label} />}{ageOf(u.age)}</p>
+                    <p className="mt-0.5 flex items-center gap-2 text-[12px] text-[var(--ink-secondary)]">{u.label && <Label ticker={u.label} />}{ageOf(u.age)}{u.saved && <Tip text="YouTube's public list only has your 15 newest of each kind, so this one's views are from your last export." className="cursor-help underline decoration-dotted underline-offset-2">from your export</Tip>}</p>
                   </td>
                   <td className="pl-4"><Curve line={u.line} most={most} /></td>
                   <td className="pl-4 text-[14px] font-semibold">{count(u.views)}</td>

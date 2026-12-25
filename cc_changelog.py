@@ -10,6 +10,16 @@ Write each line for Tevis: what he will notice, in plain words, no file or code 
 KINDS = ("new", "better", "fixed")
 
 RELEASES = [
+    {"version": "6.30.0", "date": "2026-12-25", "title": "Why each upload did what it did", "changes": [
+        ("new", "One by one, on the Insights page, shows for every video and livestream whether YouTube showed it less, fewer people clicked or they left early, each next to your usual at the time."),
+        ("new", "Click a video to see its thumbnail and title next to your video about the same stock that did that part best, with the words of its first 30 seconds and how many graphics were in them."),
+        ("new", "For livestreams it shows what a longer one brings, and whether earnings or the day of the week clearly made a difference."),
+        ("better", "Every list on the Insights page is now complete: newer uploads and Shorts are in it with their numbers so far, stocks with one or two videos are always shown, and the actual figure is under every comparison."),
+        ("fixed", "New uploads really lists all of the last three weeks. It stopped after your 15 newest of each kind, which is all YouTube shows publicly. The rest now comes from your export."),
+        ("fixed", "Some figures on the Insights page were rounded twice, so 1.248 showed as 1.3x instead of 1.2x. Each one is now rounded once."),
+        ("new", "Shorts are judged on views, on their own. The page starts comparing them once nine have settled since YouTube changed how it counts."),
+        ("new", "It says which ways of writing a title clearly got more or fewer clicks, and which made no difference."),
+    ]},
     {"version": "6.29.1", "date": "2026-12-25", "title": "Your shows in their own lettering", "changes": [
         ("new", "Power Hour, Before the Bell, Fiesta Friday and Bootleg Weekly have tags in the lettering of their thumbnails, everywhere on the Channel page. Siesta Saturday gets the Fiesta Friday one."),
         ("better", "The other shows and topics have a plain tag, so every label looks tidy."),

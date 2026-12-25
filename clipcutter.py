@@ -189,6 +189,7 @@ import cc_short_post as short_post
 import cc_advice as advice
 import cc_channel as channel
 import cc_early as early
+import cc_review as review
 import cc_numbers as numbers
 import cc_news as news
 import cc_show_shorts as show_shorts
@@ -8264,6 +8265,20 @@ def api_channel_advice():
     return jsonify({"ok": True, **advice.page(vs, today, numbers.taken(vs) or today)})
 
 
+@app.route("/api/channel/review", methods=["GET"])
+def api_channel_review():
+    vs, today = numbers.videos(), news.now_et().date()
+    kind = request.args.get("kind", "Video")
+    if kind not in numbers.TYPES:
+        return jsonify({"error": "There is no such kind of upload."}), 400
+    return jsonify({"ok": True, **review.page(vs, today, numbers.taken(vs) or today, kind)})
+
+
+@app.route("/api/channel/review/<vid>", methods=["GET"])
+def api_channel_review_details(vid):
+    return jsonify({"ok": True, **review.details(vid, numbers.videos())})
+
+
 def _channel_url() -> str:
     return wa_eng.get_saved_settings().get("channel_url") or wa_eng.DEFAULT_CHANNEL_STREAMS_URL
 
@@ -8278,7 +8293,7 @@ def api_channel_new():
             early.log.info("Public view counts couldn't be read: %s", str(e)[:160])
             return jsonify({"error": "YouTube didn't answer. ClipCutter tries again by itself within the hour."}), 502
     vs = numbers.videos()
-    return jsonify({"ok": True, **early.view(vs, numbers.labeler(vs))})
+    return jsonify({"ok": True, **early.view(vs, numbers.labeler(vs), read=numbers.taken(vs))})
 
 
 @app.route("/api/channel/videos", methods=["GET"])

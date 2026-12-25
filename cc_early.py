@@ -132,8 +132,9 @@ def at_age(published: float, counts: list[tuple[float, int]], days: float) -> in
     return views_at(counts, published + days * DAY, days * DAY / 2)
 
 
-def view(saved: list[dict], label: Callable[[str, str, str], str], now: float | None = None) -> dict:
-    """The newest uploads of each kind next to the usual one at the same age. saved: the videos of the last export. label: (title, kind, day) -> stock or show."""
+def view(saved: list[dict], label: Callable[[str, str, str], str], now: float | None = None, read: dt.date | None = None) -> dict:
+    """The newest uploads of each kind next to the usual one at the same age. saved: the videos of the last export. label: (title, kind, day) -> stock or show.
+    read: the day of that export. YouTube's public list ends after 15 of a kind, so older ones of these weeks come from the export."""
     now = now or time.time()
     _tables()
     with with_db() as conn:
@@ -148,29 +149,34 @@ def view(saved: list[dict], label: Callable[[str, str, str], str], now: float | 
     kinds: dict[str, Any] = {}
     for kind in FEEDS:
         mine = [u for u in uploads if u["kind"] == kind and counts[u["video"]]]
-        settled = [v["views"] for v in saved if v["type"] == kind and v["views"] and numbers.new_count(v) and 7 * DAY <= now - _noon(v["date"]) <= LOOK_BACK * DAY]
+        listed = {u["video"] for u in uploads}
+        extra = [{"video": v["id"], "title": v["title"], "published": _noon(v["date"]), "saved": True} for v in saved
+                 if read and v["type"] == kind and v["views"] and v["id"] not in listed and now - _noon(v["date"]) <= (SHOWN + 0.5) * DAY]  # the export only knows the day
+        settled = [(v["id"], v["views"]) for v in saved if v["type"] == kind and v["views"] and numbers.new_count(v) and 7 * DAY <= now - _noon(v["date"]) <= LOOK_BACK * DAY]
         out = []
-        for u in (u for u in mine if now - u["published"] <= SHOWN * DAY):
-            mark, seen = ages[u["video"]], counts[u["video"]]
+        for u in sorted([u for u in mine if now - u["published"] <= SHOWN * DAY] + extra, key=lambda u: -u["published"]):
+            mark = ages.get(u["video"]) or dict.fromkeys(AGES)
+            seen = [(_noon(read.isoformat()), known[u["video"]]["views"])] if u.get("saved") else counts[u["video"]]
             at, views = seen[-1]
             others = lambda a: [n for o in mine if o is not u and 0 <= now - o["published"] <= LOOK_BACK * DAY for n in [ages[o["video"]][a]] if n]
             against = None
             for a in sorted((a for a in AGES if mark[a]), reverse=True):
                 if len(others(a)) >= ENOUGH:
                     usual = statistics.median(others(a))
-                    against = {"days": a, "times": round(mark[a] / usual, 2), "usual": round(usual), "of": len(others(a))}
+                    against = {"days": a, "times": mark[a] / usual, "usual": usual, "of": len(others(a))}
                     break
             old = (at - u["published"]) / DAY
-            ends = statistics.median(settled) if len(settled) >= ENOUGH else 0
+            rest = [n for i, n in settled if i != u["video"]]
+            ends = statistics.median(rest) if len(rest) >= ENOUGH else 0
             # After a week a video has most of its views, so where the others ended up is fair. A younger one is only held against that once it is past it.
             if ends and ((old >= 7 and (not against or against["days"] < 7)) or (not against and views >= ends)):
-                against = {"days": 0, "times": round(views / ends, 2), "usual": round(ends), "of": len(settled)}
+                against = {"days": 0, "times": views / ends, "usual": ends, "of": len(rest)}
             day = views_at(seen, at - DAY, DAY / 2)
             was, when = known.get(u["video"]), dt.datetime.fromtimestamp(u["published"], dt.timezone.utc).date().isoformat()
             next_age = next((a for a in AGES if a > old), None)
             out.append({"id": u["video"], "title": u["title"], "label": was["ticker"] if was else label(u["title"], kind, when), "published": u["published"], "age": round((now - u["published"]) / DAY, 2),
                         "views": views, "day": views - day if day is not None else None, "marks": {str(a): mark[a] for a in AGES}, "against": against,
-                        "line": [[round((t - u["published"]) / DAY, 2), n] for t, n in seen if t - u["published"] <= CLOSE * DAY], "next": next_age})
+                        "saved": bool(u.get("saved")), "line": [] if u.get("saved") else [[round((t - u["published"]) / DAY, 2), n] for t, n in seen if t - u["published"] <= CLOSE * DAY], "next": next_age})
         kinds[kind] = {"uploads": out, "known": {str(a): sum(1 for u in mine if ages[u["video"]][a]) for a in AGES}}
     return {"kinds": kinds, "read": _when("counts_read") or None, "tried": _when("counts_tried") or None, "since": min((c[0][0] for c in counts.values() if c), default=None), "enough": ENOUGH, "ages": list(AGES)}
 

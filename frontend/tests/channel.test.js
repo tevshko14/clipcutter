@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { afterDays, ageOf, doublings, find, held, length, listed, matching, monthName, openNote, place, ready, sort, steps } from '../src/lib/channel.js'
+import { afterDays, ageOf, doublings, fits, reason, find, held, length, listed, matching, monthName, openNote, place, ready, sort, steps } from '../src/lib/channel.js'
 
 const item = (more = {}) => ({ id: 'a', type: 'Video', ticker: 'MU', sure: { type: true, ticker: true }, why: '', use: null, ok: false, ...more })
 const unsure = { type: true, ticker: false }
@@ -73,4 +73,13 @@ test('times the usual sit on an axis in doublings', () => {
 test('an upload says how long it has been out', () => {
   assert.deepEqual([0.01, 1, 1.9, 2.4, 9].map(ageOf), ['1 hour old', '24 hours old', '46 hours old', '2 days old', '9 days old'])
   assert.deepEqual([afterDays([1]), afterDays([1, 2, 7])], ['1 day', '1, 2 and 7 days'])
+})
+
+test('a video says in words where it lost or won', () => {
+  const v = (how, ...why) => ({ how, why })
+  assert.deepEqual([v('usual'), v('poor', 'clicked', 'stayed'), v('poor', 'shown'), v('poor'), v('good', 'stayed'), v('good')].map(reason),
+    ['About as usual', 'Few clicked, and people left early', 'Shown too little', 'A bit less of everything', 'People stayed longer', 'A bit more of everything'])
+  assert.deepEqual([reason(v('good', 'sec')), reason(v('good', 'sec'), 'Livestream')], ['Longer than usual', 'You were live longer'])
+  assert.deepEqual(['all', 'clicked', 'shown', 'good'].map((f) => fits(v('poor', 'clicked'), f)), [true, true, false, false])
+  assert.deepEqual([fits(v('good', 'clicked'), 'clicked'), fits(v('good', 'clicked'), 'good')], [false, true])
 })

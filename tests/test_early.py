@@ -102,13 +102,21 @@ class Early(unittest.TestCase):
         self.assertEqual((v["uploads"][0]["against"], v["known"]["1"]), (None, 5))
 
     def test_a_week_old_upload_is_compared_with_where_the_others_ended(self):
-        saved = [{"id": f"o{i}", "title": "x", "type": "Video", "ticker": "SOFI", "date": "2026-12-01", "views": 1000} for i in range(5)] + [{"id": "past", "title": "x", "type": "Video", "ticker": "SOFI", "date": "2026-08-01", "views": 9}]
+        saved = [{"id": f"o{i}", "title": "x", "type": "Video", "ticker": "SOFI", "date": "2026-12-01", "views": 1000} for i in range(6)] + [{"id": "past", "title": "x", "type": "Video", "ticker": "SOFI", "date": "2026-08-01", "views": 9}]
         self.put("o0", 8, [(7.9, 1500)])
         self.put("young", 5, [(4.9, 900)])
         self.put("hot", 2, [(1.9, 2000)])
         hot, young, old = self.view(saved)["uploads"]
         self.assertEqual((young["against"], old["against"], old["label"]), (None, {"days": 0, "times": 1.5, "usual": 1000, "of": 5}, "SOFI"))
         self.assertEqual(hot["against"]["times"], 2, "already past where the others ended")
+
+    def test_older_ones_of_these_weeks_come_from_the_export(self):
+        save = lambda i, day, views=1000: {"id": i, "title": i, "type": "Video", "ticker": "SOFI", "date": day, "views": views}
+        saved = [save(f"o{i}", "2026-11-20") for i in range(5)] + [save("missing", "2026-12-10", 1500), save("both", "2026-12-20", 700)]
+        self.put("both", 5, [(4.9, 900)])
+        got = ea.view(saved, lambda *a: "MU", NOW, read=dt.date(2026, 12, 25))["kinds"]["Video"]["uploads"]
+        self.assertEqual([(u["id"], u["views"], u["saved"]) for u in got], [("both", 900, False), ("missing", 1500, True)], "each once, and the public count is the newer one")
+        self.assertEqual((got[1]["against"], got[1]["line"], got[1]["day"], got[1]["marks"]["1"]), ({"days": 0, "times": 1.5, "usual": 1000, "of": 5}, [], None, None))
 
     def test_the_last_24_hours(self):
         self.put("v", 3, [(1.75, 1000), (2, 1100), (2.5, 1300), (3, 1600)])
