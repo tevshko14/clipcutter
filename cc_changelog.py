@@ -10,6 +10,12 @@ Write each line for Tevis: what he will notice, in plain words, no file or code 
 KINDS = ("new", "better", "fixed")
 
 RELEASES = [
+    {"version": "6.31.0", "date": "2026-12-25", "title": "Where viewers leave", "changes": [
+        ("new", "Where they leave, on the Insights page, draws who is still watching at every moment of each video, livestream and Short, next to your usual one."),
+        ("new", "It marks the moments where clearly more people left than usual, and what was watched twice. Click one to open the video on YouTube just before it."),
+        ("new", "This needs your own YouTube sign-in, once. It opens in your browser, ClipCutter never sees the password, and it can only read numbers, not post or change anything."),
+        ("fixed", "Some monthly totals on the Overview page were off by one, because they added up numbers that were already rounded."),
+    ]},
     {"version": "6.30.0", "date": "2026-12-25", "title": "Why each upload did what it did", "changes": [
         ("new", "One by one, on the Insights page, shows for every video and livestream whether YouTube showed it less, fewer people clicked or they left early, each next to your usual at the time."),
         ("new", "Click a video to see its thumbnail and title next to your video about the same stock that did that part best, with the words of its first 30 seconds and how many graphics were in them."),

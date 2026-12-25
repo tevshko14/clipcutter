@@ -1,6 +1,7 @@
 import React, { useState } from 'react'
 import { ChannelAdvice } from '@/components/ChannelAdvice'
 import { NewUploads } from '@/components/NewUploads'
+import { WhereTheyLeave } from '@/components/WhereTheyLeave'
 import { VideoReview } from '@/components/VideoReview'
 import { SegmentedControl } from '@/components/ui/primitives'
 
@@ -9,8 +10,8 @@ export function ChannelInsights() {
   const [part, setPart] = useState('new')
   return (
     <div className="mx-auto max-w-[1180px] px-6 py-6">
-      <SegmentedControl value={part} onChange={setPart} options={[{ value: 'new', label: 'New uploads' }, { value: 'review', label: 'One by one' }, { value: 'Video', label: 'Videos by stock' }, { value: 'Livestream', label: 'Livestreams by show' }]} />
-      {part === 'new' ? <NewUploads /> : part === 'review' ? <VideoReview /> : <ChannelAdvice key={part} kind={part} />}
+      <SegmentedControl value={part} onChange={setPart} options={[{ value: 'new', label: 'New uploads' }, { value: 'review', label: 'One by one' }, { value: 'leave', label: 'Where they leave' }, { value: 'Video', label: 'Videos by stock' }, { value: 'Livestream', label: 'Livestreams by show' }]} />
+      {part === 'new' ? <NewUploads /> : part === 'review' ? <VideoReview /> : part === 'leave' ? <WhereTheyLeave /> : <ChannelAdvice key={part} kind={part} />}
     </div>
   )
 }

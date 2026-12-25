@@ -138,3 +138,11 @@ export function reason(v, kind) {
 
 /** Whether a video belongs under a filter: one of the reasons it fell short, or that it did well. */
 export const fits = (v, only) => only === 'all' || (only === 'good' ? v.how === 'good' : v.how === 'poor' && v.why.includes(only))
+
+// ---------- where viewers leave ----------
+
+/** A share as a whole percentage. */
+export const part = (n) => (none(n) ? '–' : `${Math.round(n * 100)}%`)
+
+/** A line through every value. */
+export const curvePath = (values, x, y) => values.map((n, i) => `${i ? 'L' : 'M'}${x(i).toFixed(1)} ${y(n).toFixed(1)}`).join('')

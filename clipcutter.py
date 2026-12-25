@@ -190,6 +190,8 @@ import cc_advice as advice
 import cc_channel as channel
 import cc_early as early
 import cc_review as review
+import cc_leave as where_left
+import cc_youtube as youtube
 import cc_numbers as numbers
 import cc_news as news
 import cc_show_shorts as show_shorts
@@ -8279,6 +8281,38 @@ def api_channel_review_details(vid):
     return jsonify({"ok": True, **review.details(vid, numbers.videos())})
 
 
+def _read_curves() -> None:
+    where_left.read(numbers.videos(), news.now_et().date())
+
+
+@app.route("/api/channel/leave", methods=["GET", "POST"])
+def api_channel_leave():
+    """Where viewers leave. POST reads what is due from YouTube now."""
+    kind = request.args.get("kind", "Video")
+    if kind not in numbers.TYPES:
+        return jsonify({"error": "There is no such kind of upload."}), 400
+    if request.method == "POST":
+        if not youtube.connected():
+            return jsonify({"error": "ClipCutter isn't connected to YouTube."}), 409
+        threading.Thread(target=_read_curves, daemon=True).start()
+    return jsonify({"ok": True, **where_left.page(numbers.videos(), news.now_et().date(), kind)})
+
+
+@app.route("/api/youtube/login", methods=["POST", "DELETE"])
+def api_youtube_login():
+    """Open Google's sign-in in his browser, or sign out."""
+    if request.method == "DELETE":
+        youtube.leave()
+        return jsonify({"ok": True, **youtube.status()})
+    d = request.get_json(silent=True) or {}
+    try:
+        url = youtube.begin(str(d.get("client_id") or ""), str(d.get("client_secret") or ""), then=_read_curves)
+    except ValueError as e:
+        return jsonify({"error": str(e)}), 400
+    subprocess.Popen(["open", url])
+    return jsonify({"ok": True, **youtube.status()})
+
+
 def _channel_url() -> str:
     return wa_eng.get_saved_settings().get("channel_url") or wa_eng.DEFAULT_CHANNEL_STREAMS_URL
 
@@ -12066,6 +12100,7 @@ def main():
     # Market Desk's news list, ready before his shows
     news.begin_loop()
     early.begin_loop(_channel_url)
+    where_left.begin_loop(numbers.videos, lambda: news.now_et().date())
 
     # Put the working files of published work in the Trash
     tidy.start()

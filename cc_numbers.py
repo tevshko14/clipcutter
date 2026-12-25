@@ -675,10 +675,9 @@ def _mean(xs: Iterable[float | None]) -> float | None:
 
 
 def _sum_up(vs: list[dict]) -> dict:
-    r = lambda x, n=0: None if x is None else round(x, n) if n else round(x)
-    mean = lambda k, n=0: r(_mean(v.get(k) for v in vs), n)
-    total = lambda k: round(sum(v.get(k) or 0 for v in vs))
-    return {"n": len(vs), "views": mean("views"), "engaged": mean("engaged"), "watch": mean("watch"), "rev": mean("rev", 2), "ctr": mean("ctr", 2), "subs": mean("subs", 1),
+    """Exact on purpose: the page adds some of these up, and rounds only what it shows."""
+    total = lambda k: sum(v.get(k) or 0 for v in vs)
+    return {"n": len(vs), **{k: _mean(v.get(k) for v in vs) for k in ("views", "engaged", "watch", "rev", "ctr", "subs")},
             "all": {"watch": total("watch"), "rev": total("rev"), "subs": total("subs")}}
 
 

@@ -253,6 +253,11 @@ class Showing(Base):
         self.assertEqual(({t: month[t]["n"] for t in nb.TYPES}, {k: v["views"] for k, v in month["Video"]["lines"].items()}, month["Video"]["all"]), ({"Video": 2, "Livestream": 0, "Short": 1}, {"MU": 200, "SOFI": None}, {"watch": 100, "rev": 9, "subs": 10}))
         self.assertEqual((nb.overview([], ["MU"])["periods"], nb.overview([], ["MU"])["read"]), ([], ""))
 
+    def test_totals_are_not_rounded_before_the_page_adds_them_up(self):
+        vs = [{**nb.videos()[0], "id": k, "type": k, "rev": 1.4, "watch": 10.4} for k in nb.TYPES]
+        m = nb.overview(vs, [])["periods"][0]["months"][0]["kinds"]
+        self.assertEqual([round(sum(m[k]["all"][q] for k in nb.TYPES)) for q in ("rev", "watch")], [4, 31])
+
     def test_no_average_mixes_the_two_ways_of_counting(self):
         on = lambda i, date, views, **more: fresh(i, f"Micron {i}", date=date, views=views, **more)
         vs = [on(1, "2026-08-26", 100), on(2, "2026-08-27", 900), on(3, "2026-09-02", 1100), on(4, "2025-08-30", 50)]
