@@ -76,6 +76,16 @@ export function matching(labels, text) {
   return q ? [...starts, ...labels.filter((l) => !l.startsWith(q) && l.includes(q))] : labels
 }
 
+/** Names in a sentence: "A", "A and B", "A, B and C". */
+export const listed = (names) => (names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`)
+
+/** The range of a times-your-usual axis, in doublings. The usual is always on it, and one runaway hit can't squeeze the rest. */
+export function doublings(times) {
+  const logs = times.map(Math.log2)
+  return [Math.max(-4, Math.floor(Math.min(-1, ...logs))), Math.min(4, Math.ceil(Math.max(1, ...logs)))]
+}
+export const place = (times, [low, high]) => (100 * (Math.min(high, Math.max(low, Math.log2(times))) - low)) / (high - low)
+
 const SORTS = {
   date: (v) => v.date, title: (v) => v.title.toLowerCase(), type: (v) => v.type, ticker: (v) => v.ticker, sec: (v) => v.sec, views: (v) => v.views,
   held, engaged: (v) => v.engaged, ctr: (v) => v.ctr, imp: (v) => v.imp, subs: (v) => v.subs, rev: (v) => v.rev,

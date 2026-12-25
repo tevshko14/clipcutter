@@ -10,6 +10,12 @@ Write each line for Tevis: what he will notice, in plain words, no file or code 
 KINDS = ("new", "better", "fixed")
 
 RELEASES = [
+    {"version": "6.28.0", "date": "2026-12-25", "title": "What to make more of, and less", "changes": [
+        ("new", "Channel has a new page, More or less. It says which stocks to make more and fewer videos about, and which livestream shows do best, with every upload behind it as a dot."),
+        ("new", "It only gives advice after 5 uploads. With fewer it says it's too early. You can also see how often this same advice was right over the last year."),
+        ("better", "Ideas now judges stocks the same way, by watch hours. They say more about how your next video will do than views."),
+        ("better", "When every upload is checked, the page now says you still need to press Save."),
+    ]},
     {"version": "6.27.1", "date": "2026-12-25", "title": "Label lists open where they should", "changes": [
         ("fixed", "On the Channel page, the list of tickers and shows opened in a corner of the window. It now opens right under the box, and gets shorter as you type."),
         ("fixed", "Long dropdown lists closed as soon as you scrolled in them, so you couldn't reach the bottom."),

@@ -5,21 +5,24 @@ import unittest
 from unittest import mock
 
 import cc_channel as ch
-import cc_planner as plan
 import clipcutter as cc
 
 TODAY = dt.date(2026, 12, 24)
 
 
 def video(ticker, views, ago, title="A video"):
-    return {"id": f"{ticker}{ago}", "title": title, "ticker": ticker, "date": TODAY - dt.timedelta(days=ago), "views": views, "subs": 10, "ctr": 6.0}
+    return {"id": f"{ticker}{ago}", "title": title, "ticker": ticker, "date": TODAY - dt.timedelta(days=ago), "type": "Video", "views": views, "watch": views / 20, "subs": 10, "ctr": 6.0}
+
+
+def saved():
+    return [{**v, "date": v["date"].isoformat()} for v in VIDEOS]
 
 
 def story(i, rank, *tickers):
     return {"id": i, "rank": rank, "tickers": list(tickers), "headline": i, "project_id": ""}
 
 
-VIDEOS = [video("GOOD", 20000, d) for d in (30, 40, 50)] + [video("OKAY", 10000, d) for d in (31, 41, 51, 61, 71)] + [video("POOR", 3000, d) for d in (32, 42, 52)]
+VIDEOS = [video("GOOD", 20000, d) for d in (30, 40, 50, 60, 70)] + [video("OKAY", 10000, d) for d in (31, 41, 51, 61, 71)] + [video("POOR", 3000, d) for d in (32, 42, 52, 62, 72)]
 
 
 class ChannelTests(unittest.TestCase):
@@ -53,9 +56,9 @@ class ChannelTests(unittest.TestCase):
 
     def test_few_videos_borrow_from_the_year_or_say_little(self):
         rare = VIDEOS + [video("RARE", 9000, 20), video("RARE", 9000, 200), video("RARE", 9000, 300)]
-        with mock.patch.object(ch, "VIEW_SHIFT_DATE", dt.datetime(2020, 1, 1)):
+        with mock.patch.object(ch.advice, "VIEW_SHIFT_DATE", dt.datetime(2020, 1, 1)):
             r = self.view(story("a", 8, "RARE"), videos=rare)["picks"][0]["record"]
-        self.assertEqual((r["videos"], r["months"], r["level"]), (3, 12, "usual"))
+        self.assertEqual((r["videos"], r["months"], r["level"]), (3, 12, "early"))
         r = self.view(story("a", 8, "RARE"), videos=rare)["picks"][0]["record"]
         self.assertEqual((r["videos"], r["level"]), (1, "new"), "views counted the old way are never borrowed")
         self.assertEqual(self.view(story("a", 8, "NEVER"))["picks"][0]["record"]["level"], "new")
@@ -65,11 +68,17 @@ class ChannelTests(unittest.TestCase):
         more = [video("GOOD", 90000, shift + 1), video("GOOD", 90000, shift + 9), video("GOOD", 100, 2, "Just out")]
         o = self.view(videos=VIDEOS + more)
         good = next(s for s in o["stocks"] if s["ticker"] == "GOOD")
-        self.assertEqual((good["videos"], good["typical"], good["days"], o["usual"], o["since"]), (3, 20000, 2, self.view()["usual"], "2026-08-27"))
+        self.assertEqual((good["videos"], good["typical"], good["days"], o["usual"], o["since"]), (5, 1000, 2, self.view()["usual"], "2026-08-27"))
         self.assertEqual([(v["title"], v["early"]) for v in o["recent"][:2]], [("Just out", True), ("A video", False)])
-        self.assertEqual(self.view(videos=VIDEOS + [video("GOOD", 90000, shift)])["stocks"][0]["videos"], 4, "the first day counts")
+        self.assertEqual(self.view(videos=VIDEOS + [video("GOOD", 90000, shift)])["stocks"][0]["videos"], 6, "the first day counts")
         late = ch.overview(VIDEOS, [], {"stories": []}, TODAY, read=TODAY - dt.timedelta(days=30))
-        self.assertEqual({s["ticker"]: s["videos"] for s in late["stocks"]}, {"GOOD": 2, "OKAY": 4, "POOR": 2}, "older numbers settle later")
+        self.assertEqual({s["ticker"]: s["videos"] for s in late["stocks"]}, {"GOOD": 4, "OKAY": 4, "POOR": 4}, "older numbers settle later")
+
+    def test_a_few_weak_videos_do_not_rule_a_stock_out(self):
+        few = [v for v in VIDEOS if v["ticker"] != "POOR"] + [video("POOR", 3000, d) for d in (32, 42, 52)]
+        o = self.view(story("a", 8, "POOR"), videos=few)
+        self.assertEqual([(p["record"]["ticker"], p["record"]["level"]) for p in o["picks"]], [("POOR", "early")])
+        self.assertLess(o["picks"][0]["score"], 5, "it still counts for less")
 
     def test_market_funds_are_the_economy(self):
         self.assertEqual(self.picks(story("a", 8, "SPY", "QQQ")), ["MACRO"])
@@ -82,7 +91,7 @@ class ChannelTests(unittest.TestCase):
         cc.init_db()
         cc.app.config["TESTING"] = True
         news = {"stories": [story("a", 8, "GOOD")]}
-        with mock.patch.object(cc.news, "state", return_value=news), mock.patch.object(cc.news, "cleared_ideas", return_value=([], [])), mock.patch.object(cc.plan, "_load_analytics_videos", return_value=[{**v, "date": dt.datetime.combine(v["date"], dt.time())} for v in VIDEOS]), \
+        with mock.patch.object(cc.news, "state", return_value=news), mock.patch.object(cc.news, "cleared_ideas", return_value=([], [])), mock.patch.object(cc.numbers, "videos", side_effect=saved), \
                 mock.patch.object(cc.news, "now_et", return_value=dt.datetime(2026, 12, 24, 8, tzinfo=cc.news.ET)):
             d = cc.app.test_client().get("/api/ideas").get_json()
         self.assertEqual((d["ok"], d["day"], [p["story"] for p in d["picks"]], list(d["stories"])), (True, "2026-12-24", ["a"], ["a"]))
@@ -93,8 +102,7 @@ class Clearing(unittest.TestCase):
         self.web = cc.app.test_client()
         now = cc.news.now_et().replace(year=2026, month=12, day=24, hour=10)
         self.days = {"2026-12-23": [], "2026-12-24": []}
-        for p in (mock.patch.object(cc.news, "now_et", lambda: self.now), mock.patch.object(cc.numbers, "taken", return_value=TODAY), mock.patch.object(plan, "_load_analytics_videos", return_value=[
-                {**v, "date": dt.datetime.combine(v["date"], dt.time())} for v in VIDEOS])):
+        for p in (mock.patch.object(cc.news, "now_et", lambda: self.now), mock.patch.object(cc.numbers, "taken", return_value=TODAY), mock.patch.object(cc.numbers, "videos", side_effect=saved)):
             p.start()
             self.addCleanup(p.stop)
         self.now = now

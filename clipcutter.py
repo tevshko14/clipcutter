@@ -186,6 +186,7 @@ import cc_short_video as short_video
 import cc_shorts as shorts_eng
 import cc_live_shorts as live_shorts
 import cc_short_post as short_post
+import cc_advice as advice
 import cc_channel as channel
 import cc_numbers as numbers
 import cc_news as news
@@ -8224,7 +8225,8 @@ def _ideas() -> dict:
     if not data["stories"] and news.days(1):  # before the first check of the day, the last list is what there is
         day = news.days(1)[0]
         data = news.state(day)
-    videos = [{**v, "date": v["date"].date()} for v in plan._load_analytics_videos()]
+    saved = numbers.videos()
+    videos = [{**v, "date": numbers.day(v["date"])} for v in saved if v["type"] == "Video"]
     cards = []
     for p in prod.list_projects():
         when = plan._parse_date(p.get("published_at") or "")
@@ -8232,7 +8234,7 @@ def _ideas() -> dict:
             cards.append({"ticker": p.get("ticker") or "", "also": p.get("tags") or [], "title": p.get("title") or "", "published": when.date()})
     gone, stocks = news.cleared_ideas(today)
     data["stories"] = [s for s in data["stories"] if not any(s["id"] == g["id"] or news.same_idea(g, s) for g in gone)]
-    out = channel.overview(videos, cards, data, today, hide={s["ticker"] for s in stocks}, read=numbers.taken([{"date": v["date"].isoformat()} for v in videos]))
+    out = channel.overview(videos, cards, data, today, hide={s["ticker"] for s in stocks}, read=numbers.taken(saved))
     wanted = {i["story"] for i in out["picks"] + out["quiet"]}
     return {**out, "day": day, "today": today.isoformat(), "stories": {s["id"]: s for s in data["stories"] if s["id"] in wanted},
             "cleared": [{"story": s["id"], "day": s["day"], "name": s["headline"]} for s in gone] + [{"ticker": s["ticker"], "day": s["day"], "name": s["ticker"]} for s in stocks]}
@@ -8253,6 +8255,12 @@ def api_channel():
         return jsonify({"ok": True, "waiting": numbers.open_questions(numbers.draft())})
     vs = numbers.videos()
     return jsonify({**_channel_state(), **numbers.overview(vs, plan.TIER1_CORE, news.now_et().date(), numbers.taken(vs)), "labels": sorted({v["ticker"] for v in vs if v["ticker"]})})
+
+
+@app.route("/api/channel/advice", methods=["GET"])
+def api_channel_advice():
+    vs, today = numbers.videos(), news.now_et().date()
+    return jsonify({"ok": True, **advice.page(vs, today, numbers.taken(vs) or today)})
 
 
 @app.route("/api/channel/videos", methods=["GET"])

@@ -63,7 +63,7 @@ export default function App() {
   const [ideasCount, setIdeasCount] = useState(0)
 
   // Channel section state
-  const [channelTab, setChannelTab] = useState('overview') // 'overview' | 'videos' | 'check'
+  const [channelTab, setChannelTab] = useState('overview') // 'overview' | 'advice' | 'videos' | 'check'
   const [numbersWaiting, setNumbersWaiting] = useState(0)
   const [numbersFile, setNumbersFile] = useState(null) // a dropped YouTube export
 

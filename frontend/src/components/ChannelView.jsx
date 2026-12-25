@@ -3,6 +3,7 @@ import { Download, Loader2, Upload } from 'lucide-react'
 import { toast } from 'sonner'
 import { api, apiUpload } from '@/lib/api'
 import { day, many, sort } from '@/lib/channel'
+import { ChannelAdvice } from '@/components/ChannelAdvice'
 import { ChannelCheck } from '@/components/ChannelCheck'
 import { ChannelOverview } from '@/components/ChannelOverview'
 import { ChannelVideos } from '@/components/ChannelVideos'
@@ -66,7 +67,7 @@ export function ChannelView({ tab, onTabChange, dropped, onDroppedHandled, onWai
       <header className="flex min-h-[52px] shrink-0 flex-wrap items-center gap-x-4 gap-y-2 border-b border-[var(--border)] px-5 py-2">
         <h1 className="text-[16px] font-semibold tracking-[-0.015em]">Channel</h1>
         <SegmentedControl value={tab} onChange={onTabChange} options={[
-          { value: 'overview', label: 'Overview' }, { value: 'videos', label: 'Videos' }, { value: 'check', label: data.waiting ? `To check (${data.waiting})` : 'To check' },
+          { value: 'overview', label: 'Overview' }, { value: 'advice', label: 'More or less' }, { value: 'videos', label: 'Videos' }, { value: 'check', label: data.waiting ? `To check (${data.waiting})` : 'To check' },
         ]} />
         <div className="ml-auto flex items-center gap-2 text-[13px] text-[var(--ink-secondary)]">
           {data.draft && tab !== 'check' && sort(data.draft).canSave && <Button size="sm" variant="ghost" className="text-[var(--warn)]" onClick={() => onTabChange('check')}>Export not saved yet</Button>}
@@ -81,6 +82,7 @@ export function ChannelView({ tab, onTabChange, dropped, onDroppedHandled, onWai
       <div className="min-h-0 flex-1 overflow-y-auto">
         {tab === 'videos' && <ChannelVideos labels={data.labels} through={data.through} since={data.since} onChanged={load} />}
         {tab === 'check' && <ChannelCheck draft={data.draft} last={data.last} labels={data.labels} reading={reading} onPick={() => pick.current?.click()} act={act} />}
+        {tab === 'advice' && <ChannelAdvice />}
         {tab === 'overview' && <ChannelOverview data={data} />}
       </div>
     </div>

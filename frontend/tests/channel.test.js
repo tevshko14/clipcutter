@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { find, held, length, matching, monthName, openNote, ready, sort, steps } from '../src/lib/channel.js'
+import { doublings, find, held, length, listed, matching, monthName, openNote, place, ready, sort, steps } from '../src/lib/channel.js'
 
 const item = (more = {}) => ({ id: 'a', type: 'Video', ticker: 'MU', sure: { type: true, ticker: true }, why: '', use: null, ok: false, ...more })
 const unsure = { type: true, ticker: false }
@@ -60,4 +60,12 @@ test('typing a label offers the ones already used', () => {
   assert.deepEqual(matching(labels, ' m'), ['MACRO NEWS', 'MU', 'AMZN'])
   assert.deepEqual(matching(labels, 'hour'), ['POWER HOUR'])
   assert.deepEqual(matching(labels, 'brand new'), [])
+})
+
+test('times the usual sit on an axis in doublings', () => {
+  assert.deepEqual(doublings([1, 1.2]), [-1, 1])
+  assert.deepEqual(doublings([0.2, 3, 40]), [-3, 4])
+  assert.equal(place(1, [-2, 2]), 50)
+  assert.equal(place(100, [-2, 2]), 100)
+  assert.deepEqual([listed([]), listed(['A']), listed(['A', 'B', 'C'])], ['', 'A', 'A, B and C'])
 })

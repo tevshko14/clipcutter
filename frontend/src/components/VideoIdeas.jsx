@@ -7,7 +7,7 @@ import { MakeVideo } from '@/components/MarketNews'
 import { TickerBadge } from '@/components/ui/TickerBadge'
 import { Button, Tag } from '@/components/ui/primitives'
 
-const LEVEL = { well: ['Runs well for you', 'ok'], usual: ['About your usual', 'info'], low: ['Runs low for you', 'warn'], new: ['Little history', 'neutral'] }
+const LEVEL = { well: ['Runs well for you', 'ok'], usual: ['About your usual', 'info'], low: ['Runs low for you', 'warn'], early: ['Too early to say', 'neutral'], new: ['Little history', 'neutral'] }
 const k = (n) => (n >= 1000 ? `${(n / 1000).toFixed(n >= 100000 ? 0 : 1).replace('.0', '')}k` : String(n))
 const day = (iso) => { const [y, m, d] = iso.split('-').map(Number); return new Date(y, m - 1, d).toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) }
 const ago = (n) => (n === 0 ? 'today' : n === 1 ? 'yesterday' : `${n} days ago`)
@@ -51,7 +51,7 @@ export function VideoIdeas({ onUpdateNumbers, onOpenNewVideo, onOpenCard, onCard
         <div>
           <h1 className="text-[24px] font-semibold tracking-[-0.025em] text-[var(--ink)]">What to make next</h1>
           <p className="mt-0.5 text-[13px] text-[var(--ink-secondary)]">
-            {data.day === data.today ? "Today's" : `${day(data.day)}'s`} news, next to how each stock does on your channel. Your usual video since {day(data.since)} gets {k(data.usual)} views.
+            {data.day === data.today ? "Today's" : `${day(data.day)}'s`} news, next to how each stock does on your channel. Your usual video since {day(data.since)} gets {k(data.usual)} watch hours.
           </p>
         </div>
         <div className="flex items-center gap-3 text-[13px] text-[var(--ink-secondary)]">
@@ -128,8 +128,8 @@ export function VideoIdeas({ onUpdateNumbers, onOpenNewVideo, onOpenCard, onCard
         <aside className="space-y-8 border-t border-[var(--border)] px-6 py-5 lg:border-l lg:border-t-0">
           <section>
             <div className="flex items-baseline justify-between border-b border-[var(--border)] pb-2">
-              <h2 className="text-[14px] font-semibold text-[var(--ink)]">Typical views by stock</h2>
-              <span className="text-[12px] text-[var(--ink-muted)]" title="YouTube changed how it counts views on Aug 27, 2026, so older videos aren't mixed in">Since {day(data.since)}</span>
+              <h2 className="text-[14px] font-semibold text-[var(--ink)]">Typical watch hours by stock</h2>
+              <span className="text-[12px] text-[var(--ink-muted)]" title="Your new starting line, from when YouTube changed how it counts views">Since {day(data.since)}</span>
             </div>
             <div className="relative pt-2">
               {data.stocks.map((s) => (
@@ -145,7 +145,7 @@ export function VideoIdeas({ onUpdateNumbers, onOpenNewVideo, onOpenCard, onCard
                 </div>
               ))}
             </div>
-            <p className="mt-2 text-[12px] text-[var(--ink-muted)]">The line marks your usual video, {k(data.usual)} views.</p>
+            <p className="mt-2 text-[12px] text-[var(--ink-muted)]">The line marks your usual video, {k(data.usual)} watch hours.</p>
           </section>
           <section>
             <h2 className="border-b border-[var(--border)] pb-2 text-[14px] font-semibold text-[var(--ink)]">Latest videos with numbers</h2>
@@ -156,7 +156,7 @@ export function VideoIdeas({ onUpdateNumbers, onOpenNewVideo, onOpenCard, onCard
                   <p className="text-[12px] text-[var(--ink-muted)]">{day(v.date)}{v.ctr !== null && `, ${v.ctr.toFixed(1)}% click rate`}</p>
                 </div>
                 <div className="text-right tabular-nums">
-                  <p className="font-medium text-[var(--ink)]">{k(v.views)}</p>
+                  <p className="font-medium text-[var(--ink)]">{k(v.watch)} hours</p>
                   {v.early
                     ? <p className="text-[12px] text-[var(--ink-muted)]" title="Less than a week old when these numbers were read, so it isn't compared yet">early</p>
                     : <p className={cn('text-[12px]', v.ratio >= 1 ? 'text-[var(--ok)]' : 'text-[var(--ink-muted)]')}>{v.ratio >= 1 ? '+' : ''}{Math.round((v.ratio - 1) * 100)}%</p>}
@@ -183,7 +183,7 @@ function Record({ r, top = false }) {
     <span className={cn('flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[13px] text-[var(--ink-secondary)]', !top && 'mt-2')}>
       <TickerBadge ticker={r.ticker} />
       <Tag tone={tone}>{label}</Tag>
-      {r.level !== 'new' && <span><b className="font-semibold text-[var(--ink)]">{k(r.typical)}</b> typical views over {r.videos} videos{r.months > 6 && ' in a year'}</span>}
+      {r.level !== 'new' && <span><b className="font-semibold text-[var(--ink)]">{r.ratio.toFixed(1)}x</b> your usual watch hours over {r.videos} videos{r.months > 6 && ' in a year'}</span>}
       {r.level === 'new' && <span>{r.videos ? `${r.videos} video${r.videos === 1 ? '' : 's'} with numbers` : 'No numbers yet'}</span>}
       <span>{r.days === null ? 'Never covered' : `Last one ${ago(r.days)}`}</span>
     </span>

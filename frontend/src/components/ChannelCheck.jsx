@@ -70,9 +70,9 @@ export function ChannelCheck({ draft, last, labels, reading, onPick, act }) {
     <div className="mx-auto max-w-[1080px] px-6 pb-10">
       <div className="sticky top-0 z-10 -mx-6 flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border)] bg-[var(--surface)] px-6 py-4">
         <div>
-          <h2 className="text-[18px] font-semibold tracking-[-0.02em]">{s.waiting ? `${many(s.waiting, 'video')} to check` : 'Everything is checked'}</h2>
+          <h2 className="text-[18px] font-semibold tracking-[-0.02em]">{s.waiting ? `${many(s.waiting, 'video')} to check` : s.canSave ? 'All checked. Press Save to finish' : 'Everything is checked'}</h2>
           <p className="mt-0.5 text-[13px] text-[var(--ink-secondary)]">
-            Ready to save: {many(s.add, 'new video')} and {many(s.update, 'update')}.{s.waiting > 0 && ' What you leave open keeps waiting here.'}
+            Ready to save: {many(s.add, 'new video')} and {many(s.update, 'update')}.{s.waiting > 0 ? ' What you leave open keeps waiting here.' : s.canSave && " Your charts don't have them yet."}
           </p>
         </div>
         <div className="flex items-center gap-2">
