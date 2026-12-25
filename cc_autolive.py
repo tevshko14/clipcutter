@@ -20,7 +20,7 @@ import uuid
 from typing import Any, Callable
 
 from cc_config import load_config, save_config, config_transaction
-from cc_db import row_to_dict, rows_to_list, with_db
+from cc_db import rows_to_list, with_db
 from cc_log import log
 from cc_prompter import extract_youtube_video_id, youtube_live_chat_url
 

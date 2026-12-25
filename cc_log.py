@@ -28,7 +28,7 @@ def _build_logger() -> logging.Logger:
 
     fmt = logging.Formatter(
         "%(asctime)s %(levelname)-5s %(name)s: %(message)s",
-        datefmt="%H:%M:%S",
+        datefmt="%Y-%m-%d %H:%M:%S",
     )
 
     # Rotating file: 2 MB per file, keep last 3 — plenty for a desktop app.

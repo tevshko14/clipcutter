@@ -134,7 +134,7 @@ check_and_install_pip_deps()
 
 from typing import Optional
 
-from flask import Flask, Response, render_template_string, request, jsonify, send_file
+from flask import Flask, Response, request, jsonify, send_file
 from werkzeug.exceptions import HTTPException
 import webview
 
@@ -428,7 +428,7 @@ def download_clip(clip_id: str, url: str):
             result = subprocess.run(cmd, capture_output=True, text=True, timeout=600)
         combined_output = (result.stdout or "") + (result.stderr or "")
         if result.returncode != 0:
-            log.error("Download failed (rc=%s). Output tail: %s", result.returncode, combined_output[-300:])
+            log.error("Download of “%s” failed (rc=%s): %s", clip["note"], result.returncode, _meaningful_error_line(combined_output))
 
         if result.returncode == 0:
             valid, bad_reason = _validate_clip_media(output_path)
@@ -8198,7 +8198,7 @@ def _ideas() -> dict:
         if when and (p.get("stage") == "published" or p.get("status") == "published"):
             cards.append({"ticker": p.get("ticker") or "", "also": p.get("tags") or [], "title": p.get("title") or "", "published": when.date()})
     gone, stocks = news.cleared_ideas(today)
-    data["stories"] = [s for s in data["stories"] if not any(s["id"] == g["id"] or news.same_story(g, s) for g in gone)]
+    data["stories"] = [s for s in data["stories"] if not any(s["id"] == g["id"] or news.same_idea(g, s) for g in gone)]
     out = channel.overview(videos, cards, data, today, hide={s["ticker"] for s in stocks})
     wanted = {i["story"] for i in out["picks"] + out["quiet"]}
     return {**out, "day": day, "today": today.isoformat(), "stories": {s["id"]: s for s in data["stories"] if s["id"] in wanted},

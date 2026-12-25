@@ -23,7 +23,7 @@ import tempfile
 import time
 import wave
 from pathlib import Path
-from typing import Any, Dict, Optional
+from typing import Any, Dict
 
 import numpy as np
 

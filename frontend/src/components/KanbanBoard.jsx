@@ -4,7 +4,6 @@ import {
   Calendar as CalendarIcon,
   Check,
   CheckCircle2,
-  ChevronDown,
   FileText,
   FolderOpen,
   HardDrive,
@@ -32,10 +31,6 @@ import {
 } from '@/lib/stages'
 
 export { ALL_STAGE_OPTIONS, KANBAN_ACTIVE_STAGES, stageDisplayLabel }
-
-export function stageBadgeTone(stage) {
-  return getStageMeta(stage).tone
-}
 
 export function KanbanBoard({
   projects = [],

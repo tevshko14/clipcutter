@@ -7,7 +7,6 @@ import {
   Calendar,
   CalendarCheck,
   Check,
-  ChevronDown,
   Copy,
   BadgeDollarSign,
   Ellipsis,
@@ -24,7 +23,6 @@ import {
   Newspaper,
   Plus,
   RefreshCw,
-  RotateCcw,
   Scissors,
   Smartphone,
   Sparkles,
@@ -43,7 +41,7 @@ import { TickerBadge } from '@/components/ui/TickerBadge'
 import { KalshiAdToggle } from '@/components/ui/KalshiAdBadge'
 import { ThumbnailStudioView } from '@/components/ThumbnailStudioView'
 import { TitleLabView } from '@/components/TitleLabView'
-import { ALL_STAGE_OPTIONS, KanbanBoard, stageDisplayLabel } from '@/components/KanbanBoard'
+import {  KanbanBoard, stageDisplayLabel } from '@/components/KanbanBoard'
 import { formatPrettyDate } from '@/lib/stages'
 import { doneSteps, nextStep, openingScreen, VIDEO_STEPS } from '@/lib/nextStep'
 import { realTicker } from '@/lib/ticker'

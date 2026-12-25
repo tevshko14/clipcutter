@@ -4,10 +4,7 @@ import { DynamicMotionClip } from '@motion/DynamicMotionClip'
 import { PLAIN_BACKDROP } from '@motion/cleanKit'
 import {
   Check,
-  ChevronDown,
   Code2,
-  Eye,
-  Film,
   Grid2x2,
   Layers,
   MapPin,

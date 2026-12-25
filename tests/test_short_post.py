@@ -8,6 +8,7 @@ from unittest import mock
 
 import cc_live_shorts as live
 import cc_short_post as post
+import cc_title_lab as tlab
 import cc_shorts as sh
 import clipcutter as cc
 
@@ -38,7 +39,7 @@ class PostTests(unittest.TestCase):
         p.start()
         self.addCleanup(p.stop)
         for name in ("_call_gemini_json", "_call_anthropic_api_json", "_call_openai_api_json", "_call_codex_cli_json"):
-            q = mock.patch.object(post.tlab, name, side_effect=AssertionError("a paid key was used"))
+            q = mock.patch.object(tlab, name, side_effect=AssertionError("a paid key was used"))
             q.start()
             self.addCleanup(q.stop)
 

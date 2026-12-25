@@ -140,6 +140,7 @@ def make(source: str, spot: dict, cfg: dict, out_dir: Path) -> str:
     videos = _videos()
     if not ready():
         raise reel.TitleFailed("its thumbnails are missing")
+    shown = reel.on_picture(source, spot["spans"])
     lines = [s.strip() for s in str(cfg.get("subscribe_about") or "").splitlines() if s.strip()]
     props = {
         "durationSec": spot["length"], "subAt": spot["sub_at"], "bellAt": spot["bell_at"], "likeAt": spot["like_at"], "channel": "Tevis",
@@ -150,7 +151,7 @@ def make(source: str, spot: dict, cfg: dict, out_dir: Path) -> str:
 
     def fill(stage: Path, tag: str) -> dict:
         n = 0
-        for sec, count in spot["spans"]:
+        for sec, count in shown:
             reel.pictures(Path(source), stage / "now", sec, 1920, count, first=n + 1)
             n += count
         for i, f in enumerate(files):
@@ -158,5 +159,5 @@ def make(source: str, spot: dict, cfg: dict, out_dir: Path) -> str:
         return {**props, "now": f"{tag}/now", "face": f"{tag}/0{files[0].suffix}",
                 "videos": [{**v, "image": f"{tag}/{i}{files[i].suffix}"} for i, v in enumerate(videos, 1)]}
 
-    return reel.render("SubscribePage", "titlecard_subscribe_page", source, (spot["spans"], props, [(f.name, f.stat().st_size) for f in files]),
+    return reel.render("SubscribePage", "titlecard_subscribe_page", source, (shown, props, [(f.name, f.stat().st_size) for f in files]),
                        spot["length"], out_dir, fill)

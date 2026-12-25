@@ -16,7 +16,6 @@ Uses Google's official MediaPipe Tasks `FaceDetector` (`blaze_face_short_range.t
 
 from __future__ import annotations
 
-import math
 import subprocess
 import threading
 import time

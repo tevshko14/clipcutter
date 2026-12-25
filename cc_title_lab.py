@@ -4,7 +4,7 @@ Feeds Tevis's real YouTube channel analytics (`youtube_analytics_latest.csv`,
 `Channel_Analytics_Playbook_2026Q4.md`, `Monthly_Scorecard_LATEST.md`, and
 `Tevis_Voice_Style.md`) into parallel LLM contenders:
   1. Gemini / Neon  — Gemini REST API (`gemini-3.5-flash` / `gemini-pro-latest`) or `agy` CLI ($0 extra API)
-  2. Claude         — Anthropic API (`claude-sonnet-4-5`) or local `claude` CLI ($0 extra API w/ paid Claude)
+  2. Claude         — Anthropic API or local `claude` CLI ($0 extra API w/ paid Claude)
   3. ChatGPT/OpenAI — OpenAI API (`gpt-4.1`) or local `codex` CLI ($0 extra API w/ paid ChatGPT)
 
 Every title (generated, synthesized, or pasted/edited) is scored 0-100 against the
@@ -31,7 +31,7 @@ from pathlib import Path
 from statistics import mean, median
 from typing import Any, Dict, List, Optional, Tuple
 
-from cc_config import load_config
+from cc_config import current_claude, load_config
 from cc_config import classify_ticker_to_tier, get_content_tiers
 from cc_log import log
 
@@ -1282,7 +1282,7 @@ def get_contender_statuses() -> List[Dict[str, Any]]:
 
     # 1. Claude
     if keys["claude"]:
-        cla_status = {"id": "claude", "name": "Claude", "ready": True, "mode": "api", "detail": f"Anthropic API ({cfg.get('title_lab_claude_model') or 'claude-sonnet-4-5'})", "badge": "Connected · API", "auth_action": ""}
+        cla_status = {"id": "claude", "name": "Claude", "ready": True, "mode": "api", "detail": f"Anthropic API ({current_claude(cfg.get('title_lab_claude_model'))})", "badge": "Connected · API", "auth_action": ""}
     elif claude_bin:
         if _is_claude_cli_logged_in(claude_bin):
             cla_status = {"id": "claude", "name": "Claude", "ready": True, "mode": "cli", "detail": "Uses your Claude plan, no extra cost", "badge": "Connected", "auth_action": ""}
@@ -1334,7 +1334,7 @@ def test_contender_connection(cid: str) -> Dict[str, Any]:
 
         if cid == "claude":
             if keys["claude"]:
-                _, lbl = _call_anthropic_api_json(ping_prompt, keys["claude"], cfg.get("title_lab_claude_model") or "claude-sonnet-4-5")
+                _, lbl = _call_anthropic_api_json(ping_prompt, keys["claude"], cfg.get("title_lab_claude_model") or "")
                 return {"id": cid, "ok": True, "model_label": lbl, "message": f"Verified live ({lbl})", "elapsed_sec": round(time.monotonic() - t0, 2)}
             claude_bin = _find_cli_bin("claude")
             if not claude_bin:
@@ -1427,7 +1427,20 @@ def _call_gemini_json(prompt: str, api_key: str, model: str = "gemini-2.5-flash"
     raise RuntimeError(last_err)
 
 
+class EmptyAnswer(RuntimeError):
+    """The AI finished without an answer."""
+
+
 def _call_agy_json(prompt: str, schema: Dict[str, Any], agy_bin: str) -> Tuple[Dict[str, Any], str]:
+    """`_call_agy_once`, asked a second time when it comes back empty: it sometimes reports success with no answer in it."""
+    try:
+        return _call_agy_once(prompt, schema, agy_bin)
+    except EmptyAnswer:
+        time.sleep(3)
+    return _call_agy_once(prompt, schema, agy_bin)
+
+
+def _call_agy_once(prompt: str, schema: Dict[str, Any], agy_bin: str) -> Tuple[Dict[str, Any], str]:
     schema_fd, schema_path = tempfile.mkstemp(prefix="cc_tlab_agy_", suffix=".json")
     try:
         with os.fdopen(schema_fd, "w", encoding="utf-8") as f:
@@ -1454,7 +1467,7 @@ def _call_agy_json(prompt: str, schema: Dict[str, Any], agy_bin: str) -> Tuple[D
                     return inner, "Antigravity (Neon CLI)"
             if any(k in parsed for k in ("titles", "winners", "shorts", "beats", "cues", "ok")):
                 return parsed, "Antigravity (Neon CLI)"
-        raise RuntimeError("Antigravity CLI did not return valid JSON")
+        raise EmptyAnswer("The AI came back without an answer. Try again in a minute.")
     finally:
         try:
             os.unlink(schema_path)
@@ -1462,25 +1475,27 @@ def _call_agy_json(prompt: str, schema: Dict[str, Any], agy_bin: str) -> Tuple[D
             pass
 
 
-def _call_anthropic_api_json(prompt: str, api_key: str, model: str = "claude-sonnet-4-5") -> Tuple[Dict[str, Any], str]:
+def ask_claude_api(prompt: str, api_key: str, model: str = "", timeout_sec: int = 150) -> Tuple[str, str]:
+    """One question to Claude with a paid key: (what it wrote, the model)."""
+    model = current_claude(model)
+    body: Dict[str, Any] = {"model": model, "max_tokens": 16000, "messages": [{"role": "user", "content": prompt}]}
+    if "haiku-4-5" not in model:
+        body["output_config"] = {"effort": "low"}  # these models always think first; more of it only makes him wait
     req = urllib.request.Request(
         "https://api.anthropic.com/v1/messages",
-        data=json.dumps({
-            "model": model,
-            "max_tokens": 4096,
-            "temperature": 0.75,
-            "messages": [{"role": "user", "content": prompt}],
-        }).encode("utf-8"),
-        headers={
-            "Content-Type": "application/json",
-            "x-api-key": api_key,
-            "anthropic-version": "2023-06-01",
-        },
+        data=json.dumps(body).encode("utf-8"),
+        headers={"Content-Type": "application/json", "x-api-key": api_key, "anthropic-version": "2023-06-01"},
         method="POST",
     )
-    with urllib.request.urlopen(req, timeout=60) as resp:
+    with urllib.request.urlopen(req, timeout=timeout_sec) as resp:
         data = json.loads(resp.read().decode("utf-8"))
-    text = "".join(b.get("text", "") for b in (data.get("content") or []))
+    if data.get("stop_reason") in ("refusal", "max_tokens"):
+        raise RuntimeError("Claude declined this one." if data["stop_reason"] == "refusal" else "Claude's answer was cut off.")
+    return "".join(b.get("text", "") for b in (data.get("content") or []) if b.get("type") == "text"), model
+
+
+def _call_anthropic_api_json(prompt: str, api_key: str, model: str = "") -> Tuple[Dict[str, Any], str]:
+    text, model = ask_claude_api(prompt, api_key, model)
     parsed = _extract_json_obj(text)
     if not parsed:
         raise RuntimeError("Claude API returned non-JSON output")
@@ -1673,7 +1688,7 @@ def _run_single_contender(
 
         elif cid == "claude":
             if keys["claude"]:
-                data, model_lbl = _call_anthropic_api_json(prompt, keys["claude"], cfg.get("title_lab_claude_model") or "claude-sonnet-4-5")
+                data, model_lbl = _call_anthropic_api_json(prompt, keys["claude"], cfg.get("title_lab_claude_model") or "")
             else:
                 claude_bin = _find_cli_bin("claude")
                 if not claude_bin:
@@ -1865,32 +1880,6 @@ def execute_title_race_prepared(
         except Exception:
             pass
     return final_race
-
-
-def run_title_race(
-    topic: str,
-    ticker: str = "",
-    script_excerpt: str = "",
-    angle_hint: str = "",
-    contenders: Optional[List[str]] = None,
-    count: int = 5,
-    hook_excerpt: str = "",
-    runtime_min: float = 0.0,
-    philosophy_id: str = "",
-) -> Dict[str, Any]:
-    """Race Claude, Gemini/Neon, and ChatGPT/OpenAI in parallel on the exact same analytics brief."""
-    prep = prepare_title_race(
-        topic=topic,
-        ticker=ticker,
-        script_excerpt=script_excerpt,
-        angle_hint=angle_hint,
-        contenders=contenders,
-        count=count,
-        hook_excerpt=hook_excerpt,
-        runtime_min=runtime_min,
-        philosophy_id=philosophy_id,
-    )
-    return execute_title_race_prepared(prep)
 
 
 def parse_manual_contender_reply(

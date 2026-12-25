@@ -227,15 +227,6 @@ def ensure_cube_lut(look_id: str, sync_resolve_dir: bool = True) -> Optional[Pat
     return cube_path
 
 
-def ensure_all_luts(sync_resolve_dir: bool = True) -> Dict[str, str]:
-    out: Dict[str, str] = {}
-    for lid in ("look1", "look2"):
-        p = ensure_cube_lut(lid, sync_resolve_dir=sync_resolve_dir)
-        if p:
-            out[lid] = str(p)
-    return out
-
-
 # ---------- Instant Per-Video Frame Preview ----------
 
 def _apply_luma_clarity(rgb: np.ndarray, amount: float = 0.35, mid_detail: float = 0.12) -> np.ndarray:
@@ -356,12 +347,8 @@ def ffmpeg_color_filter(look_id: str) -> str:
     return ",".join(parts)
 
 
-def _from_zero(src_p: Path) -> str:
-    """A filter that makes the picture start with the sound, or "" when it already does.
-
-    Recordings can start their picture a frame late. Players then disagree on which picture belongs to a second, and the title and
-    the subscribe page end up a frame beside the video under them. The first picture is held to fill the gap.
-    """
+def _picture_start(src_p: Path) -> tuple[float, str]:
+    """(how much later than the sound the picture starts, its frame rate); (0, "") when it can't be read."""
     try:
         r = subprocess.run(
             ["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=start_time,r_frame_rate:format=start_time", "-of", "json", str(src_p)],
@@ -369,10 +356,19 @@ def _from_zero(src_p: Path) -> str:
         )
         data = json.loads(r.stdout)
         v = data["streams"][0]
-        late = float(v["start_time"]) - float(data["format"]["start_time"])
-        return f"fps={v['r_frame_rate']}:start_time=0" if late > 0.001 else ""
+        return max(0.0, float(v["start_time"]) - float(data["format"]["start_time"])), str(v["r_frame_rate"])
     except (OSError, subprocess.SubprocessError, ValueError, KeyError, IndexError, TypeError):
-        return ""
+        return 0.0, ""
+
+
+def _from_zero(src_p: Path) -> str:
+    """A filter that makes the picture start with the sound, or "" when it already does.
+
+    Recordings can start their picture a frame late. Players then disagree on which picture belongs to a second, and the title and
+    the subscribe page end up a frame beside the video under them. The first picture is held to fill the gap.
+    """
+    late, rate = _picture_start(src_p)
+    return f"fps={rate}:start_time=0" if late > 0.001 else ""
 
 
 def _probe_duration_sec(src_p: Path) -> float:

@@ -15,7 +15,6 @@ import os
 import re
 import urllib.error
 import urllib.request
-from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 from cc_config import APP_DIR, load_config

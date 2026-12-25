@@ -3,7 +3,6 @@ import {
   Archive,
   Calendar as CalendarIcon,
   Check,
-  ChevronDown,
   ChevronLeft,
   ChevronRight,
   FileText,

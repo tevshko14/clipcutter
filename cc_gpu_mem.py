@@ -13,9 +13,6 @@ import threading
 
 from cc_log import log
 
-DEFAULT_MLX_CACHE_LIMIT_BYTES = 256 * 1024 * 1024  # 256 MB cap (vs unbounded multi-GB default)
-
-
 class _CheckableRLock:
     """Reentrant lock exposing `.locked()` so callers and GPU cleanup share one transcription lock safely."""
 

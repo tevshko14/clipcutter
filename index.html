@@ -4608,7 +4608,7 @@
               <option value="gemini-flash-latest">Gemini Flash Latest</option>
               <option value="gemini-3.5-flash-lite">Gemini 3.5 Flash-Lite (fastest)</option>
               <option value="gpt-4.1">OpenAI GPT-4.1</option>
-              <option value="claude-sonnet-4-5">Claude Sonnet 4.5</option>
+              <option value="claude-sonnet-5-6">Claude Sonnet 5.6</option>
             </select>
           </div>
         </div>
@@ -4634,7 +4634,7 @@
         <div class="field set-two">
           <div><label for="settingsTlClaudeKey">Key</label><input type="password" id="settingsTlClaudeKey" placeholder="Paste a key, or sign in below"></div>
           <div><label for="settingsTlClaudeModel">Model</label>
-            <select id="settingsTlClaudeModel"><option value="claude-sonnet-4-5">Claude Sonnet 4.5 (recommended)</option><option value="claude-opus-4-1">Claude Opus 4.1</option><option value="claude-haiku-4-5-20251001">Claude Haiku 4.5 (fast)</option></select></div>
+            <select id="settingsTlClaudeModel"><option value="claude-sonnet-5-6">Claude Sonnet 5.6 (recommended)</option><option value="claude-opus-5-6">Claude Opus 5.6</option><option value="claude-haiku-4-5-20251001">Claude Haiku 4.5 (fast)</option></select></div>
         </div>
         <button type="button" class="btn-ghost btn-sm" onclick="settingsOpenCliLogin('claude_login')">Sign in with your Claude plan</button>
         <h3>ChatGPT</h3>
@@ -5016,12 +5016,6 @@ function renderClips(session) {
 function clipNumber(clip, idx) {
   const m = (clip.export_file || '').split(/[\\/]/).pop().match(/^(\d+)_/);
   return m ? m[1] : String(idx + 1).padStart(2, '0');
-}
-
-function fmtTime(sec) {
-  const m = Math.floor(sec / 60);
-  const s = Math.floor(sec % 60);
-  return `${m}:${s.toString().padStart(2, '0')}`;
 }
 
 // --- Merge already-extracted clips (collapse near-duplicates) ---
@@ -7523,12 +7517,6 @@ async function snipcutRetry(jobId) {
   loadSnipcutJobs();
 }
 
-async function snipcutCleanup(jobId) {
-  await api('POST', `/api/snipcut/jobs/${jobId}/cleanup`);
-  toast('Transcript data cleared from DB');
-  loadSnipcutJobs();
-}
-
 async function snipcutDelete(jobId) {
   await api('DELETE', `/api/snipcut/jobs/${jobId}`);
   loadSnipcutJobs();
@@ -8195,7 +8183,7 @@ async function openSettings(section) {
     if ($('settingsMotionLook')) $('settingsMotionLook').value = config.motion_look || 'clean';
     configureKeyDraft('settingsMotionApiKey', 'motion_director_api_key', config.configured_keys?.motion_director_api_key);
     configureKeyDraft('settingsTlClaudeKey', 'title_lab_anthropic_api_key', config.configured_keys?.title_lab_anthropic_api_key);
-    if ($('settingsTlClaudeModel')) $('settingsTlClaudeModel').value = config.title_lab_claude_model || 'claude-sonnet-4-5';
+    if ($('settingsTlClaudeModel')) $('settingsTlClaudeModel').value = config.title_lab_claude_model || 'claude-sonnet-5-6';
     configureKeyDraft('settingsTlOpenaiKey', 'title_lab_openai_api_key', config.configured_keys?.title_lab_openai_api_key);
     if ($('settingsTlOpenaiModel')) $('settingsTlOpenaiModel').value = config.title_lab_openai_model || 'gpt-4.1';
     configureKeyDraft('settingsTlGeminiKey', 'title_lab_gemini_api_key', config.configured_keys?.title_lab_gemini_api_key);
@@ -8236,7 +8224,7 @@ async function settingsTestTitleLabLLMs() {
       title_lab_anthropic_api_key: ($('settingsTlClaudeKey')?.value || '').trim(),
       title_lab_openai_api_key: ($('settingsTlOpenaiKey')?.value || '').trim(),
       title_lab_gemini_api_key: ($('settingsTlGeminiKey')?.value || '').trim(),
-      title_lab_claude_model: $('settingsTlClaudeModel')?.value || 'claude-sonnet-4-5',
+      title_lab_claude_model: $('settingsTlClaudeModel')?.value || 'claude-sonnet-5-6',
       title_lab_openai_model: $('settingsTlOpenaiModel')?.value || 'gpt-4.1',
       title_lab_gemini_model: $('settingsTlGeminiModel')?.value || 'gemini-3.5-flash',
     });
@@ -8262,7 +8250,7 @@ function syncMotionModelOptions() {
   if (!sel) return;
   if (prov === 'gemini' && !sel.value.startsWith('gemini')) sel.value = 'gemini-pro-latest';
   if (prov === 'openai' && !sel.value.startsWith('gpt')) sel.value = 'gpt-4.1';
-  if (prov === 'anthropic' && !sel.value.startsWith('claude')) sel.value = 'claude-sonnet-4-5';
+  if (prov === 'anthropic' && !sel.value.startsWith('claude')) sel.value = 'claude-sonnet-5-6';
 }
 
 function closeSettings() {
@@ -8295,7 +8283,7 @@ async function saveSettings() {
       motion_look: $('settingsMotionLook')?.value || 'clean',
       motion_director_api_key: ($('settingsMotionApiKey')?.value || '').trim(),
       title_lab_anthropic_api_key: ($('settingsTlClaudeKey')?.value || '').trim(),
-      title_lab_claude_model: $('settingsTlClaudeModel')?.value || 'claude-sonnet-4-5',
+      title_lab_claude_model: $('settingsTlClaudeModel')?.value || 'claude-sonnet-5-6',
       title_lab_openai_api_key: ($('settingsTlOpenaiKey')?.value || '').trim(),
       title_lab_openai_model: $('settingsTlOpenaiModel')?.value || 'gpt-4.1',
       title_lab_gemini_api_key: ($('settingsTlGeminiKey')?.value || '').trim(),
@@ -10253,16 +10241,6 @@ async function pvSetSilenceAction(silId, silAction) {
   rcRenderStudio(rcCurrentJob);
 }
 
-async function pvToggleSilence(silId) {
-  if (!rcCurrentJobId) return;
-  const d = await api('PUT', `/api/roughcut/jobs/${rcCurrentJobId}/prevet`, { action: 'silence_toggle', id: silId });
-  if (d.error) { toast(d.error); return; }
-  rcCurrentJob.prevet = d.prevet;
-  rcCurrentJob.timeline = d.timeline;
-  rcCurrentJob.units = d.units;
-  rcRenderStudio(rcCurrentJob);
-}
-
 async function pvBulkSilence(mode) {
   if (!rcCurrentJobId) return;
   const d = await api('PUT', `/api/roughcut/jobs/${rcCurrentJobId}/prevet`, { action: 'silence_bulk', mode });
@@ -12080,13 +12058,6 @@ async function pvMotionPickImage(slotId) {
     // Fall back to standard browser file picker
   }
   _pvMotionOpenBrowserFilePicker(slotId);
-}
-
-function pvMotionHandleFileChart(inputEl, slotId) {
-  const f = inputEl && inputEl.files && inputEl.files[0];
-  if (!f) return;
-  _pvMotionUploadChartBlob(f, slotId);
-  inputEl.value = '';
 }
 
 function pvMotionHandleDropChart(ev, slotId, el) {

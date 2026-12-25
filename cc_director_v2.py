@@ -530,7 +530,6 @@ _DESIGNS = """- stat_hero: one big number beside Tevis, who stays on camera. {"p
 - time_rewind: a past date and the share price then, full screen. {"targetDate": "MAR 2026", "ticker": "NBIS", "companyName": "Nebius", "priceText": "$80", "subLabel": "per share"}. Only when he gives both.
 """
 # These leave Tevis in the picture.
-_BESIDE = set(mot.OVERLAY_TEMPLATES) | {"stat_hero"}
 _PRICE_CHARTS = {"stock_price_trace", "stock_drawdown_chart", "pip_chart_frame"}
 
 

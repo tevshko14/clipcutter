@@ -1362,29 +1362,13 @@ def _call_openai_director(prompt: str, api_key: str, model: str = "gpt-4.1") -> 
     return data["choices"][0]["message"]["content"], mdl
 
 
-def _call_anthropic_director(prompt: str, api_key: str, model: str = "claude-sonnet-4-5") -> tuple[str, str]:
+def _call_anthropic_director(prompt: str, api_key: str, model: str = "") -> tuple[str, str]:
+    from cc_title_lab import ask_claude_api
+
     key = (api_key or "").strip()
     if not key:
         raise ValueError("Anthropic API key is required — add it in ClipCutter Settings")
-    mdl = model or "claude-sonnet-4-5"
-    req = urllib.request.Request(
-        "https://api.anthropic.com/v1/messages",
-        data=json.dumps({
-            "model": mdl,
-            "max_tokens": 8192,
-            "temperature": 0.45,
-            "messages": [{"role": "user", "content": prompt}],
-        }).encode("utf-8"),
-        headers={
-            "Content-Type": "application/json",
-            "x-api-key": key,
-            "anthropic-version": "2023-06-01",
-        },
-        method="POST",
-    )
-    with urllib.request.urlopen(req, timeout=90) as resp:
-        data = json.loads(resp.read().decode("utf-8"))
-    return "".join(b.get("text", "") for b in (data.get("content") or [])), mdl
+    return ask_claude_api(prompt, key, model)
 
 
 def _plain_figures(template: str, props: dict) -> dict:
@@ -2071,12 +2055,6 @@ def ensure_mandatory_stock_price_trace(
 _DATA_PROP_KEYS = (
     "logoPath", "imagePath", "originalImagePath", "dateLabels", "pricePoints", "priceDates", "rendered_path", "render_hash", "speech", "clipPath", "clipUrl", "saidOn", "saidIn",
 )
-_SKIP_AUDIT_PROP_KEYS = {
-    "logoPath", "imagePath", "originalImagePath", "dateLabels", "pricePoints", "priceDates",
-    "ticker", "exchange", "sentiment", "timeframe", "delaySec", "score",
-    "clipPath", "clipUrl", "saidOn", "saidIn", "overlaySide", "positive", "bullish", "highlight", "upscaledScale", "speech",
-    "sourcePill",  # checked separately for years only (sourcePill boilerplate like "FISCAL.AI DATA" has no stats)
-}
 _MONTH_RE = re.compile(r"\b(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t|tember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\b", re.I)
 _YEAR_RE = re.compile(r"\b(202[0-9]|203[0-2])\b")
 _PRESENT_RELATIVE_RE = re.compile(
@@ -2395,7 +2373,7 @@ def generate_motion_cues(
         elif prov == "openai":
             raw, used_m = _call_openai_director(prompt, api_key, model or "gpt-4.1")
         else:
-            raw, used_m = _call_anthropic_director(prompt, api_key, model or "claude-sonnet-4-5")
+            raw, used_m = _call_anthropic_director(prompt, api_key, model)
         return _extract_json_array(raw), used_m
 
     all_raw_cues: list[dict] = []

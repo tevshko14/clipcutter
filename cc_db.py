@@ -46,6 +46,18 @@ def rows_to_list(rows):
     return [dict(r) for r in rows]
 
 
+def safe_json(raw, fallback):
+    """What a text column holds, or `fallback` when it's empty or broken."""
+    if isinstance(raw, (dict, list)):
+        return raw
+    if not raw:
+        return fallback
+    try:
+        return json.loads(raw)
+    except Exception:
+        return fallback
+
+
 def init_db():
     """Create tables and set persistent PRAGMAs. Idempotent."""
     conn = get_db()

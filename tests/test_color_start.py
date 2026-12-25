@@ -55,7 +55,27 @@ class PictureStart(unittest.TestCase):
                 nearest = min(range(len(seen)), key=lambda k: abs(seen[k] - got))
                 self.assertIn(nearest, (0, 1) if at + i < 2 else (at + i,), (at, i))  # 0 and 1 are the same picture
 
+    def test_a_late_recording_without_a_color_step_matches_too(self):
+        src = self.recording(1)
+        for at in (3, 29, 44):
+            ((sec, n),) = tr.on_picture(str(src), [(at / 30, 10)])
+            tr.pictures(src, self.dir / "p", sec, 320, n)
+            for i in range(10):  # picture number k is 40 + 2 x k bright, and DaVinci counts from the first one
+                self.assertAlmostEqual(self.number(cv2.imread(str(self.dir / "p" / f"{i + 1}.jpg"))), self.nth(src, at + i), delta=0.6, msg=(at, i))
+
+    @staticmethod
+    def number(img):
+        return float(img.mean())
+
+    def nth(self, src, k):
+        cap = cv2.VideoCapture(str(src))
+        for _ in range(k + 1):
+            ok, f = cap.read()
+        self.assertTrue(ok)
+        return float(f.mean())
+
     def test_a_recording_that_starts_together_is_left_alone(self):
+        self.assertEqual(tr.on_picture(str(self.recording(0)), [(1.0, 5)]), [(1.0, 5)])
         self.assertEqual(col._from_zero(self.recording(0)), "")
         self.assertEqual(col._from_zero(self.dir / "missing.mp4"), "")
 

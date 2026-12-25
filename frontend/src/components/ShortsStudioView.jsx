@@ -2,7 +2,6 @@ import React, { useState, useEffect, useCallback, useRef } from 'react'
 import { toast } from 'sonner'
 import { replaceCaptionText } from '@/lib/replaceCaptionText'
 import {
-  Archive,
   ArrowLeft,
   ArrowUpDown,
   Calendar,
@@ -10,7 +9,6 @@ import {
   CheckCircle2,
   ChevronDown,
   ChevronUp,
-  Clock,
   Copy,
   Download,
   Eye,

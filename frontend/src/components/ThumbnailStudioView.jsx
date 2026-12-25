@@ -14,7 +14,6 @@ import {
   RefreshCw,
   RotateCcw,
   Send,
-  ShieldCheck,
   Sparkles,
   Star,
   Trash2,
@@ -25,7 +24,7 @@ import {
 import { toast } from 'sonner'
 import { api, apiUpload } from '@/lib/api'
 import { cn } from '@/lib/utils'
-import { Button, Input, SegmentedControl, Tag } from '@/components/ui/primitives'
+import { Button, Input, SegmentedControl } from '@/components/ui/primitives'
 import { ThumbnailLiveCanvas, DEFAULT_LAYOUT_RECTS, defaultRectsForFacePos } from '@/components/ThumbnailLiveCanvas'
 
 const STUDIO_TABS = [

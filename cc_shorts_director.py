@@ -32,7 +32,7 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 import cc_director_v2 as director_v2
 import cc_factlock as factlock
 from cc_config import load_config
-from cc_db import row_to_dict, with_db
+from cc_db import row_to_dict, with_db, safe_json as _safe_json
 from cc_log import log
 
 # ---------- Filler & Word Normalization Helpers ----------
@@ -59,17 +59,6 @@ _NON_ALNUM_RE = re.compile(r"[^a-z0-9$%]+")
 
 def _norm_tok(w: str) -> str:
     return _NON_ALNUM_RE.sub("", (w or "").lower()).strip()
-
-
-def _safe_json(raw: Any, fallback: Any) -> Any:
-    if isinstance(raw, (dict, list)):
-        return raw
-    if not raw:
-        return fallback
-    try:
-        return json.loads(raw)
-    except Exception:
-        return fallback
 
 
 # ---------- 1. Strict Rough Cut Outtake Elimination Guard ----------

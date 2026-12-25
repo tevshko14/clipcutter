@@ -17,6 +17,7 @@ import time
 import json
 import re
 from pathlib import Path
+from typing import Any
 
 # ---------- Paths ----------
 
@@ -37,6 +38,9 @@ SUPPORTED_VIDEO_EXTS = (".mp4", ".mkv", ".mov", ".webm", ".avi",
                         ".ts", ".mts", ".flv", ".m4v", ".wmv")
 
 # ---------- User config ----------
+
+CLAUDE_MODEL = "claude-sonnet-5-6"
+_CLAUDE_GONE = re.compile(r"claude-(3|(sonnet|opus)-4-(5|1|0|2025))")
 
 DEFAULT_CONFIG = {
     "default_clip_window": 5,
@@ -136,7 +140,7 @@ DEFAULT_CONFIG = {
     "title_lab_anthropic_api_key": "",
     "title_lab_openai_api_key": "",
     "title_lab_gemini_model": "gemini-3.5-flash",
-    "title_lab_claude_model": "claude-sonnet-4-5",
+    "title_lab_claude_model": CLAUDE_MODEL,
     "title_lab_openai_model": "gpt-4.1",
     # Thumbnail Studio — Semi-Locked Channel Style DNA
     "thumbnail_style_dna": {
@@ -698,6 +702,14 @@ def config_transaction(fn):
     return _locked
 
 
+def current_claude(name: Any) -> str:
+    """The Claude model to ask. Ones Anthropic has switched off become today's."""
+    name = str(name or "").strip()
+    if name and not _CLAUDE_GONE.match(name):
+        return name
+    return "claude-opus-5-6" if "opus" in name else CLAUDE_MODEL
+
+
 def load_config():
     if CONFIG_PATH.exists():
         # Migrate existing ordinary files on first use. Never chmod a symlink.
@@ -710,6 +722,9 @@ def load_config():
                 raise ValueError("settings file is not a JSON object")
             # Deep copy: callers mutate nested settings and must never edit DEFAULT_CONFIG itself.
             merged = {**copy.deepcopy(DEFAULT_CONFIG), **saved}
+            merged["title_lab_claude_model"] = current_claude(merged.get("title_lab_claude_model"))
+            if str(merged.get("motion_director_model") or "").startswith("claude"):
+                merged["motion_director_model"] = current_claude(merged["motion_director_model"])
             merged["content_tiers"] = normalize_content_tiers(merged.get("content_tiers"))
             merged["motion_style"] = normalize_motion_style(merged.get("motion_style"))
             merged["motion_template_rules"] = normalize_motion_template_rules(merged.get("motion_template_rules"))

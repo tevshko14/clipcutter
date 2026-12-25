@@ -46,13 +46,6 @@ TIER5_COLD = ["META", "RDDT", "AEHR", "AVGO", "VST", "UBER", "APP", "ANT", "10K 
 
 PRIME_DAYS = {"Tue", "Thu", "Sat", "Sun"}
 
-WEEKLY_QUOTA_TARGETS = [
-    {"key": "tier1", "label": "Tier 1 Core", "tickers": "SOFI · BMNR · NBIS", "min": 2, "max": 3},
-    {"key": "tier2", "label": "Tier 2 Validation", "tickers": "MU · ONDS · RKLB · NOW · TTWO", "min": 1, "max": 2},
-    {"key": "tier3", "label": "Tier 3 Wrapper", "tickers": "5 STOCKS · MY BUYS · MACRO", "min": 1, "max": 1},
-    {"key": "exploratory", "label": "Exploratory Lab", "tickers": "Max 1/wk R&D (IREN queued)", "min": 0, "max": 1},
-]
-
 # ---------- JSON Schema for `agy` Daily Brief + Analytics-Scored Ideas ----------
 
 BRIEF_AND_IDEAS_SCHEMA: Dict[str, Any] = {

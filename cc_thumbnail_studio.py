@@ -42,7 +42,7 @@ from typing import Any, Dict, List, Optional, Tuple
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
 from cc_config import APP_DIR, load_config, save_config, config_transaction
-from cc_db import row_to_dict, rows_to_list, with_db
+from cc_db import row_to_dict, rows_to_list, with_db, safe_json as _safe_json
 from cc_log import log
 import cc_cutout as cutout
 import cc_upscale as upscaler
@@ -906,15 +906,6 @@ def get_studio_bootstrap(project_id: str = "") -> Dict[str, Any]:
             "contenders": tlab.get_contender_statuses(),
         },
     }
-
-
-def _safe_json(raw: Any, default: Any) -> Any:
-    if isinstance(raw, (dict, list)):
-        return raw
-    try:
-        return json.loads(raw or "")
-    except Exception:
-        return default
 
 
 def _download_yt_thumb(video_id: str, dest_dir: Path) -> Optional[Path]:
@@ -2345,7 +2336,7 @@ def start_concept_race(
                     raw, model = tlab._call_agy_json(prompt, CONCEPT_RACE_SCHEMA, agy)
             elif cid == "claude":
                 if keys.get("anthropic"):
-                    raw, model = tlab._call_anthropic_api_json(prompt, keys["anthropic"], cfg.get("title_lab_claude_model") or "claude-sonnet-4-5")
+                    raw, model = tlab._call_anthropic_api_json(prompt, keys["anthropic"], cfg.get("title_lab_claude_model") or "")
                 else:
                     cbin = tlab._find_cli_bin("claude")
                     if not cbin:

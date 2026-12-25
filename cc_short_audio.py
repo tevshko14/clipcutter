@@ -18,8 +18,6 @@ Implements four proven editing-craft audio techniques in a strictly opt-in,
 from __future__ import annotations
 
 import math
-import os
-import shutil
 import subprocess
 import tempfile
 import wave
@@ -29,7 +27,6 @@ from typing import Any, Dict, List, Optional, Tuple
 import numpy as np
 
 from cc_config import APP_DIR
-from cc_log import log
 
 SR = 48000
 MOTION_AUDIO_DIR = APP_DIR / "motion_audio"

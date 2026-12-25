@@ -233,8 +233,8 @@ class RunTests(Base):
         self.assertEqual(len(news.load(DAY)["batches"]), 1)
 
     def test_never_a_paid_key(self):
-        done = mock.Mock(stdout=json.dumps({"type": "result", "result": '{"stories":[]}'}), stderr="")
-        with mock.patch.dict("os.environ", {"ANTHROPIC_API_KEY": "k", "ANTHROPIC_AUTH_TOKEN": "t"}), mock.patch.object(news.subprocess, "run", return_value=done) as ran:
+        done = mock.Mock(**{"communicate.return_value": (json.dumps({"type": "result", "result": '{"stories":[]}'}), ""), "poll.return_value": 0})
+        with mock.patch.dict("os.environ", {"ANTHROPIC_API_KEY": "k", "ANTHROPIC_AUTH_TOKEN": "t"}), mock.patch.object(news, "_stay_awake"), mock.patch.object(news.subprocess, "Popen", return_value=done) as ran:
             self.real_search("p", "/bin/claude")
         self.assertFalse({"ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"} & set(ran.call_args.kwargs["env"]))
 
@@ -250,6 +250,98 @@ class RunTests(Base):
         self.assertEqual((answer, seen), ({"stories": []}, {"a.com/fetched", "b.com/found?a=1"}))
         for bad in ("", json.dumps({"type": "result", "is_error": True, "result": "limit"}), json.dumps({"type": "result", "result": "sorry"})):
             self.assertRaises(news.Away, news.read_stream, bad)
+
+
+    def test_an_odd_answer_never_stops_the_run(self):
+        odd = [raw(numbers={"a": 1}), raw(sector=["chips"]), raw(tone=["good"]), raw(status={}), raw(url="https://[bad/x"), raw(rank="inf"), raw(tickers="MU"), "text", None]
+        for story in odd:
+            news.add_answer(news.load(DAY), {"stories": [story]}, "chips", "b", SINCE, NOW, keys("https://a.com/one"))
+        for answer in ({"stories": {"a": 1}}, {"updates": {"id": "x"}}, {"updates": [{"id": ["n_1"]}]}, {"releases": [{"name": "PCE inflation", "rows": {"a": 1}}]}, {"coming": "x"}):
+            self.assertEqual(news.add_answer(news.load(DAY), answer, "markets", "b", SINCE, NOW, set()), 0)
+        self.answers = {"chips": {"stories": [raw()]}, "ai": KeyError("odd")}
+        got = self.run_now("morning")
+        self.assertEqual((len(got["stories"]), got["batches"][0]["failed"], got["batches"][0]["problem"]), (1, ["ai"], ""))
+
+    def test_a_run_that_cannot_be_saved_still_ends(self):
+        change = news.change
+        with mock.patch.object(news, "change", lambda day, fn: (_ for _ in ()).throw(OSError("disk")) if fn.__name__ == "end" else change(day, fn)):
+            self.run_now("morning")
+        self.assertEqual(news.RUN, {})
+
+
+class SleepTests(Base):
+    real_search = staticmethod(news.search)
+
+    def test_a_run_the_mac_slept_through_ends_and_the_rest_starts_again(self):
+        self.answers = {"chips": {"stories": [raw()]}}
+        slept, waiting = [0.0], threading.Event()
+
+        def search(prompt, claude):
+            if "Neoclouds" in prompt:  # still being asked when the lid closes
+                waiting.wait(5)
+                raise news.Away("The Mac went to sleep during the search.")
+            return self.search(prompt, claude)
+        with mock.patch.object(news, "search", search), mock.patch.object(news, "asleep_sec", lambda: slept[0]), mock.patch.object(news, "fill_in") as more:
+            news.start("morning")
+            for _ in range(300):
+                if len(news.load(DAY)["checked"]) == len(news.TOPICS) - 1:
+                    break
+                time.sleep(0.01)
+            slept[0] = 30.0
+            self.assertFalse(news.stop_if_slept())  # a short nap is fine
+            slept[0] = 900.0
+            self.assertTrue(news.stop_if_slept())
+            waiting.set()
+            for _ in range(400):
+                if not news.RUN:
+                    break
+                time.sleep(0.01)
+        d = news.load(DAY)
+        self.assertEqual((d["batches"][0]["failed"], d["batches"][0]["problem"], d["batches"][0]["tries"], len(d["stories"])), (["infra"], "", 0, 1))
+        more.assert_not_called()
+        self.assertEqual(news.due(NOW + dt.timedelta(seconds=20)), ("morning", ["infra"]))  # at once, not after five minutes
+        self.run_now("morning", ["infra"])
+        self.assertIsNone(news.due(NOW + dt.timedelta(minutes=30)))
+
+    def test_the_search_itself_is_ended(self):
+        real = news.subprocess.Popen
+
+        def popen(cmd, **kw):
+            return real(["sleep", "30"], **kw)
+        out = []
+
+        def ask():
+            try:
+                self.real_search("p", "/bin/claude")
+            except news.Away as e:
+                out.append(str(e))
+        with mock.patch.object(news, "_stay_awake"), mock.patch.object(news.subprocess, "Popen", popen), mock.patch.dict(news.RUN, {"day": DAY, "asleep": 0.0}), mock.patch.object(news, "asleep_sec", lambda: 500.0):
+            t = threading.Thread(target=ask)
+            t.start()
+            for _ in range(200):
+                if news._SEARCHES:
+                    break
+                time.sleep(0.01)
+            news.stop_if_slept()
+            t.join(5)
+        self.assertEqual((out, news._SEARCHES), (["The Mac went to sleep during the search."], set()))
+
+    def test_only_a_real_wake_up_counts(self):
+        for said, awake in (("Current System Capabilities are: CPU Graphics Audio Network \nCurrent Power State: 4", True), ("Current System Capabilities are: CPU Network \n", False), ("", True)):
+            with mock.patch.object(news.subprocess, "run", return_value=mock.Mock(stdout=said)):
+                self.assertEqual(news.really_awake(), awake)
+        with mock.patch.object(news.subprocess, "run", side_effect=OSError):
+            self.assertTrue(news.really_awake())
+
+    def test_nothing_starts_while_the_lid_is_closed(self):
+        for awake, starts in ((False, 0), (True, 1)):
+            ticks = iter([None, None])
+            thread = mock.Mock()
+            with mock.patch.object(news, "_started", False), mock.patch.object(news.threading, "Thread", thread), mock.patch.object(news, "really_awake", return_value=awake), mock.patch.object(news, "start") as began:
+                news.begin_loop(lambda _s: next(ticks))
+                with self.assertRaises((StopIteration, RuntimeError)):
+                    thread.call_args.kwargs["target"]()
+                self.assertEqual(began.call_count > 0, bool(starts))
 
 
 class ScheduleTests(Base):

@@ -54,6 +54,8 @@ PLAN_AWAY = "Your Claude plan can't be used right now."
 
 _LOCK = threading.RLock()
 RUN: dict[str, Any] = {}  # the run in progress: day, batch, topics {key: waiting|searching|done|failed}
+_SEARCHES: set[subprocess.Popen] = set()  # what is being asked right now
+SLEPT_SEC = 60  # a search doesn't survive the Mac sleeping longer than this
 
 MORE = """- "more": the full breakdown, for a host who has to talk about this live without having read up on it. Spoken, plain language, and explain any term a normal viewer wouldn't know.
   "background": 2 to 4 sentences. Who this is, what led up to it, and what happened before.
@@ -222,6 +224,14 @@ def days(limit: int = 30) -> list[str]:
 
 # ---------- cleaning up what a search says ----------
 
+def _list(v: Any) -> list:
+    return v if isinstance(v, list) else []
+
+
+def _pick(v: Any, allowed: Any, other: str) -> str:
+    return v if isinstance(v, str) and v in allowed else other
+
+
 def _text(v: Any, most: int) -> str:
     t = re.sub(r"\s+", " ", str(v if v is not None else "")).strip()
     t = re.sub(r"\s*—\s*|\s+–\s+", ", ", t)
@@ -229,7 +239,10 @@ def _text(v: Any, most: int) -> str:
 
 
 def link_key(url: str) -> str:
-    p = urllib.parse.urlsplit(str(url or "").strip())
+    try:
+        p = urllib.parse.urlsplit(str(url or "").strip())
+    except ValueError:  # "https://[" and the like
+        return ""
     if p.scheme not in ("http", "https") or not p.netloc:
         return ""
     q = [(k, v) for k, v in urllib.parse.parse_qsl(p.query) if not k.lower().startswith(("utm_", "guc")) and k.lower() not in ("ref", "src", "cmpid", "mod", "s", "t")]
@@ -264,7 +277,7 @@ def _tickers(raw: Any) -> list[str]:
 def _rank(v: Any) -> int:
     try:
         return max(1, min(10, int(float(v))))
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return 5
 
 
@@ -290,15 +303,15 @@ def clean_story(raw: Any, topic: str, batch: str, since: dt.datetime, now: dt.da
     at = _when(raw.get("time"), now=now)
     if not url or not headline or _rank(raw.get("rank")) < 3 or (at and at < since - dt.timedelta(hours=6)):
         return None
-    sector = raw.get("sector") if raw.get("sector") in dict(SECTORS) else {"markets": "macro", "core": "other"}.get(topic, topic)
+    sector = _pick(raw.get("sector"), dict(SECTORS), {"markets": "macro", "core": "other"}.get(topic, topic))
     x = _x_link(raw.get("x_url"), seen)
     return {
         "id": "n_" + uuid.uuid4().hex[:8], "batch": batch, "tickers": _tickers(raw.get("tickers")), "sector": sector, "headline": headline.rstrip("."),
-        "tone": raw.get("tone") if raw.get("tone") in ("good", "bad", "mixed") else "mixed",
-        "status": raw.get("status") if raw.get("status") in ("confirmed", "reported", "claim") else "reported",
+        "tone": _pick(raw.get("tone"), ("good", "bad", "mixed"), "mixed"),
+        "status": _pick(raw.get("status"), ("confirmed", "reported", "claim"), "reported"),
         "time": at.strftime("%Y-%m-%dT%H:%M") if at else "", "what": _text(raw.get("what"), 320), "why": _text(raw.get("why"), 340),
         "unknown": _text(raw.get("unknown"), 200), "ask": _text(raw.get("ask"), 220), "rank": _rank(raw.get("rank")), "table": _rows(raw.get("table")),
-        "numbers": [{"label": _text(n.get("label"), 48), "value": _text(n.get("value"), 40)} for n in (raw.get("numbers") or [])[:4] if isinstance(n, dict) and n.get("value")],
+        "numbers": [{"label": _text(n.get("label"), 48), "value": _text(n.get("value"), 40)} for n in _list(raw.get("numbers"))[:4] if isinstance(n, dict) and n.get("value")],
         "more": clean_more(raw.get("more")),
         "links": [{"source": _text(raw.get("source"), 40) or urllib.parse.urlsplit(url).netloc, "url": url}] + ([{"source": "X post", "url": x}] if x else []),
         "updates": [], "project_id": "",
@@ -341,21 +354,21 @@ def add_answer(data: dict, answer: dict, topic: str, batch: str, since: dt.datet
     """Put one search's answer into the day's list. Returns how many things were new."""
     added = 0
     by_id = {s["id"]: s for s in data["stories"]}
-    for raw in (answer.get("updates") or [])[:12]:
-        if not isinstance(raw, dict) or raw.get("id") not in by_id:
+    for raw in _list(answer.get("updates"))[:12]:
+        if not isinstance(raw, dict) or str(raw.get("id")) not in by_id:
             continue
-        story, url, text = by_id[raw["id"]], _link(raw.get("url"), seen), _text(raw.get("text"), 340)
+        story, url, text = by_id[str(raw["id"])], _link(raw.get("url"), seen), _text(raw.get("text"), 340)
         at = _when(raw.get("time"), now=now)
         have = {link_key(x["url"]) for x in story["links"] + story["updates"] if x.get("url")}
         if not url or not text or link_key(url) in have or (at and at < since - dt.timedelta(hours=1)):
             continue
         story["updates"].append({"id": "u_" + uuid.uuid4().hex[:8], "batch": batch, "time": at.strftime("%Y-%m-%dT%H:%M") if at else "", "text": text,
-                                 "status": raw.get("status") if raw.get("status") in ("confirmed", "reported", "claim") else "reported",
+                                 "status": _pick(raw.get("status"), ("confirmed", "reported", "claim"), "reported"),
                                  "source": _text(raw.get("source"), 40) or urllib.parse.urlsplit(url).netloc, "url": url})
         if raw.get("rank") is not None:
             story["rank"] = max(story["rank"], _rank(raw["rank"]))
         added += 1
-    for raw in (answer.get("stories") or [])[:10]:
+    for raw in _list(answer.get("stories"))[:10]:
         story = clean_story(raw, topic, batch, since, now, seen)
         if not story:
             continue
@@ -376,7 +389,7 @@ def _add_releases(data: dict, raw: Any, now: dt.datetime) -> None:
         if not isinstance(r, dict):
             continue
         name, at = _text(r.get("name"), 60), _when(r.get("time"))
-        rows = [{k: _text(x.get(k), 40) for k in ("label", "expected", "actual")} for x in (r.get("rows") or [])[:8] if isinstance(x, dict) and x.get("label")]
+        rows = [{k: _text(x.get(k), 40) for k in ("label", "expected", "actual")} for x in _list(r.get("rows"))[:8] if isinstance(x, dict) and x.get("label")]
         if not name or not rows or (at and at.date() != now.date()):
             continue
         if at and at > now:
@@ -427,11 +440,59 @@ def search(prompt: str, claude: str) -> tuple[dict, set[str]]:
         env.pop(k, None)  # the plan only, never a paid key
     cmd = [claude, "-p", "--output-format", "stream-json", "--verbose", "--no-session-persistence", "--tools", "WebSearch,WebFetch",
            "--allowedTools", "WebSearch,WebFetch", "--strict-mcp-config", "--mcp-config", '{"mcpServers":{}}']
+    asked = subprocess.Popen(["nice", "-n", "5", *cmd], env=env, cwd=tempfile.gettempdir(), stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    _SEARCHES.add(asked)
     try:
-        res = subprocess.run(["nice", "-n", "5", *cmd], input=prompt, env=env, cwd=tempfile.gettempdir(), capture_output=True, text=True, timeout=SEARCH_SEC)
+        _stay_awake(asked.pid)
+        out, err = asked.communicate(prompt, timeout=SEARCH_SEC)
     except subprocess.TimeoutExpired as e:
         raise Away("The search took too long.") from e
-    return read_stream(res.stdout or "", res.stderr or "")
+    finally:
+        _SEARCHES.discard(asked)
+        if asked.poll() is None:
+            asked.kill()
+            asked.communicate()
+    if RUN.get("slept"):
+        raise Away("The Mac went to sleep during the search.")
+    return read_stream(out or "", err or "")
+
+
+# ---------- a Mac that sleeps ----------
+
+def _stay_awake(pid: int) -> None:
+    """Don't doze off while this search runs. A closed lid still sleeps."""
+    try:
+        subprocess.Popen(["/usr/bin/caffeinate", "-i", "-w", str(pid)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except OSError:
+        pass
+
+
+def really_awake() -> bool:
+    """False during the short wake-ups macOS does by itself with the lid closed: no screen then, and back to sleep within seconds."""
+    try:
+        said = subprocess.run(["/usr/bin/pmset", "-g", "systemstate"], capture_output=True, text=True, timeout=5).stdout
+    except (OSError, subprocess.SubprocessError):
+        return True
+    return "Capabilities are:" not in said or "Graphics" in said
+
+
+def asleep_sec() -> float:
+    """How long the Mac has slept since it was started."""
+    try:
+        return time.clock_gettime(time.CLOCK_MONOTONIC_RAW) - time.clock_gettime(time.CLOCK_UPTIME_RAW)
+    except (AttributeError, OSError):
+        return 0.0
+
+
+def stop_if_slept() -> bool:
+    """End a run the Mac slept through, so it can start afresh. Whatever it found already stays."""
+    if not RUN or RUN.get("slept") or asleep_sec() - RUN.get("asleep", 0) < SLEPT_SEC:
+        return False
+    RUN["slept"] = True
+    log.info("News: the Mac slept during this run, so it ends here and starts again when the Mac is open.")
+    for asked in list(_SEARCHES):
+        asked.kill()
+    return True
 
 
 def salvage(text: str) -> dict:
@@ -464,10 +525,12 @@ def read_stream(out: str, err: str = "") -> tuple[dict, set[str]]:
             ev = json.loads(line)
         except ValueError:
             continue
+        if not isinstance(ev, dict):
+            continue
         if ev.get("type") == "result":
             final = ev
         content = (ev.get("message") or {}).get("content") if isinstance(ev.get("message"), dict) else None
-        for part in content if isinstance(content, list) else []:
+        for part in (x for x in _list(content) if isinstance(x, dict)):
             if part.get("type") == "tool_use" and part.get("name") == "WebFetch":
                 asked[part.get("id")] = (part.get("input") or {}).get("url") or ""
             if part.get("type") == "tool_result":
@@ -598,10 +661,10 @@ def start(batch: str = "", topics: list[str] | None = None) -> dict:
             if not entry:
                 entry = {"id": batch, "started": now.isoformat(), "tries": 0, "new": 0, "failed": []}
                 d["batches"].append(entry)
-            entry.update(tries=entry["tries"] + 1, finished="", problem="")
+            entry.update(tries=entry["tries"] + 1, finished="", problem="", slept=False)
         change(day, begin)
         todo = [k for k, _, _ in TOPICS if not topics or k in topics]
-        RUN.update(day=day, batch=batch, started=time.time(), topics={k: "waiting" for k in todo})
+        RUN.update(day=day, batch=batch, started=time.time(), asleep=asleep_sec(), topics={k: "waiting" for k in todo})
     threading.Thread(target=_run, args=(day, batch, todo, now), daemon=True, name="news").start()
     return dict(RUN)
 
@@ -617,7 +680,7 @@ def _run(day: str, batch: str, todo: list[str], now: dt.datetime) -> None:
         base = load(day)
 
         def one(topic: str) -> str:
-            if topic not in RUN.get("topics", {}):
+            if topic not in RUN.get("topics", {}) or RUN.get("slept"):
                 return ""
             RUN["topics"][topic] = "searching"
             last = base["checked"].get(topic)
@@ -632,12 +695,17 @@ def _run(day: str, batch: str, todo: list[str], now: dt.datetime) -> None:
                 RUN["topics"][topic] = "failed"
                 log.info("News: %s failed: %s", topic, e)
                 return str(e)
+            except Exception as e:  # the other topics go on
+                RUN["topics"][topic] = "failed"
+                log.exception("News: %s went wrong", topic)
+                return str(e) or "Something went wrong."
 
         # Everything at once when it's quiet, gently while he's live.
         with ThreadPoolExecutor(3 if _busy() else len(TOPICS)) as pool:
             problems = [p for p in pool.map(one, todo) if p]
-        problem = PLAN_AWAY if len(problems) == len(todo) else ""
-        if len(problems) < len(todo):
+        slept = bool(RUN.get("slept"))
+        problem = PLAN_AWAY if len(problems) == len(todo) and not slept else ""
+        if len(problems) < len(todo) and not slept:
             tidy(day, batch)
             fill_in(day, claude)
     except Away:
@@ -650,10 +718,16 @@ def _run(day: str, batch: str, todo: list[str], now: dt.datetime) -> None:
 
         def end(d: dict) -> None:
             entry = next(b for b in d["batches"] if b["id"] == batch)
+            if RUN.get("slept"):
+                entry.update(slept=True, tries=max(0, entry["tries"] - 1))  # sleeping isn't a try
             entry.update(finished=now_et().isoformat(), failed=failed, problem=problem,
                          new=sum(s["batch"] == batch for s in d["stories"]) + sum(u["batch"] == batch for s in d["stories"] for u in s["updates"] if s["batch"] != batch))
-        change(day, end)
-        RUN.clear()
+        try:
+            change(day, end)
+        except Exception:
+            log.exception("News: the end of this run couldn't be saved")
+        finally:
+            RUN.clear()
 
 
 def _store(d: dict, answer: dict, topic: str, batch: str, since: dt.datetime, now: dt.datetime, seen: set[str]) -> int:
@@ -707,7 +781,7 @@ def due(now: dt.datetime) -> tuple[str, list[str] | None] | None:
         if entry:
             left = [k for k, _, _ in TOPICS if dt.datetime.fromisoformat(data["checked"].get(k) or "2000-01-01T00:00+00:00") < dt.datetime.fromisoformat(entry["started"])]
             ended = dt.datetime.fromisoformat(entry["finished"]) if entry.get("finished") else dt.datetime.fromisoformat(entry["started"])
-            if left and entry["tries"] < TRIES and (not entry.get("finished") or (now - ended).total_seconds() >= RETRY_SEC):
+            if left and entry["tries"] < TRIES and (not entry.get("finished") or entry.get("slept") or (now - ended).total_seconds() >= RETRY_SEC):
                 return slot, left
         elif not any(b.get("finished") and not b["failed"] and dt.datetime.fromisoformat(b["started"]) >= begins - dt.timedelta(minutes=30) for b in data["batches"]):
             return slot, None  # he hasn't just checked by hand
@@ -740,8 +814,9 @@ def begin_loop(sleep: Callable[[float], None] = time.sleep) -> None:
         while True:
             sleep(15)  # short, so opening the Mac is noticed right away
             try:
+                stop_if_slept()
                 todo = None if RUN else due(now_et())
-                if todo:
+                if todo and really_awake():
                     start(*todo)
             except Exception:
                 log.exception("News schedule check failed")
@@ -825,7 +900,8 @@ def state(day: str = "") -> dict:
             there = {r["id"] for r in conn.execute(f"SELECT id FROM producer_projects WHERE id IN ({','.join('?' * len(made))})", made).fetchall()}
         for s in data["stories"]:
             s["project_id"] = s["project_id"] if s["project_id"] in there else ""
-    run = dict(RUN) if RUN.get("day") == day else None
+    run = {k: v for k, v in dict(RUN).items() if k not in ("asleep", "slept")}
+    run = run if run.get("day") == day else None
     if run:
         run["topics"] = [{"key": k, "name": NAMES[k], "state": v} for k, v in run["topics"].items()]
     return {**data, "explaining": sorted(EXPLAINING), "today": today, "now": now.strftime("%Y-%m-%dT%H:%M"), "run": run, "note": note_for(dt.date.fromisoformat(day)), "days": sorted(set(days()) | {today}, reverse=True),
@@ -837,6 +913,23 @@ def find(data: dict, story_id: str) -> dict:
     if not story:
         raise ValueError("That story isn't on the list any more.")
     return story
+
+
+def _money(story: dict) -> list[float]:
+    text = " ".join([story["headline"], story.get("what") or "", *(n["value"] for n in story.get("numbers") or [])]).lower().replace(",", "")
+    return [float(n) * {"t": 1e12, "b": 1e9, "m": 1e6}[u] for n, u in re.findall(r"\$(\d+(?:\.\d+)?)\s*(t|b|m)(?:rillion|illion|n)?\b", text)]
+
+
+def same_idea(a: dict, b: dict) -> bool:
+    """Looser than `same_story`, for what he has cleared: the same main stock, and the same sum of money or much the same words."""
+    if same_story(a, b):
+        return True
+    if not a["tickers"] or not b["tickers"] or a["tickers"][0] != b["tickers"][0]:
+        return False
+    if any(abs(x - y) <= 0.05 * max(x, y) for x in _money(a) for y in _money(b)):
+        return True
+    x, y = (_words(f"{s['headline']} {s.get('what') or ''}") for s in (a, b))
+    return len(x & y) >= 6 and len(x & y) >= 0.4 * min(len(x), len(y))
 
 
 CLEARED_FOR = 7  # days a cleared idea stays away, also when a later list brings the same story again

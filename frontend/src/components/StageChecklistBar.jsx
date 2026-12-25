@@ -12,7 +12,7 @@ import {
 import { toast } from 'sonner'
 import { api } from '@/lib/api'
 import { cn } from '@/lib/utils'
-import { Button, Input, Select, Tag } from '@/components/ui/primitives'
+import { Button, Input, Tag } from '@/components/ui/primitives'
 import { getStageMeta } from '@/lib/stages'
 
 const PREPROD_ITEMS = [

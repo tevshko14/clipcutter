@@ -10,6 +10,16 @@ Write each line for Tevis: what he will notice, in plain words, no file or code 
 KINDS = ("new", "better", "fixed")
 
 RELEASES = [
+    {"version": "6.24.1", "date": "2026-12-24", "title": "News that's ready when you open your Mac", "changes": [
+        ("fixed", "The news check could start while your Mac was closed, crawl for hours and miss topics. It now waits until your Mac is really open. If your Mac sleeps in the middle of a check, that check ends, keeps what it found, and the rest starts again as soon as you're back."),
+        ("better", "Your Mac no longer dozes off by itself while a news check is running. Closing the lid still puts it to sleep."),
+        ("fixed", "One oddly written answer could spoil a whole news check. That topic is now looked at again and the others carry on."),
+        ("fixed", "News could stay on searching until you restarted ClipCutter."),
+        ("fixed", "Title ideas now ask once more by themselves when the AI comes back empty."),
+        ("fixed", "The picture of you inside the title and the subscribe page now also matches your voice on videos color graded before the last update, and on exports without a color look."),
+        ("better", "An idea you cleared stays away when another outlet tells the same story in very different words."),
+        ("better", "If you ever add a paid Claude key, it uses the current Claude model. The old one has been switched off."),
+    ]},
     {"version": "6.24.0", "date": "2026-12-24", "title": "Clear an idea you've already covered", "changes": [
         ("new", "Every idea has an X now. Click it and the idea is gone, and the next best one moves up. It stays away for a week, also when the news brings the same story again. Market Desk keeps the story."),
         ("new", "Cleared one by mistake? Click Undo, or open the cleared list under your ideas and put it back."),

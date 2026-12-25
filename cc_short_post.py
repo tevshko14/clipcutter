@@ -20,7 +20,6 @@ import cc_live_shorts as live
 import cc_names as names
 import cc_producer as producer
 import cc_shorts as sh
-import cc_title_lab as tlab
 from cc_log import log
 
 SIDES = {"take": "Your take", "question": "Open question"}

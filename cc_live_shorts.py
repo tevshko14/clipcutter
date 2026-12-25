@@ -567,7 +567,7 @@ def ask(prompt: str) -> tuple[dict, str]:
     if claude and tlab._is_claude_cli_logged_in(claude):
         tries.append(lambda: tlab._call_claude_cli_json(prompt, SCHEMA, claude, timeout_sec=180))
     if keys.get("claude"):
-        tries.append(lambda: tlab._call_anthropic_api_json(prompt, keys["claude"], cfg.get("title_lab_claude_model") or "claude-sonnet-4-5"))
+        tries.append(lambda: tlab._call_anthropic_api_json(prompt, keys["claude"], cfg.get("title_lab_claude_model") or ""))
     if keys.get("openai"):
         tries.append(lambda: tlab._call_openai_api_json(prompt, keys["openai"], cfg.get("title_lab_openai_model") or "gpt-4.1"))
     if keys.get("gemini"):

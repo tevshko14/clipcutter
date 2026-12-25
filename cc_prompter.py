@@ -28,8 +28,6 @@ from cc_config import load_config, save_config, config_transaction
 from cc_log import log
 
 LOCAL_CALIBRATION_URL = "http://127.0.0.1:5557/prompter-chat"
-STREAMYARD_DASHBOARD_URL = "https://streamyard.com/dashboard"
-
 # Clean Safari macOS user agent so StreamYard / YouTube never flag WKWebView.
 SAFARI_MAC_USER_AGENT = (
     "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "

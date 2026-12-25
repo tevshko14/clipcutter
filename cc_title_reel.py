@@ -109,6 +109,14 @@ def plain(p: dict) -> None:
         p.update(enabled=False, no_other_title=True)
 
 
+def on_picture(source: str, shown: list[tuple[float, int]]) -> list[tuple[float, int]]:
+    """`shown` in the recording's own clock. DaVinci counts from the first picture, which some recordings start a frame late."""
+    import cc_color
+
+    late = cc_color._picture_start(Path(source))[0]
+    return [(s + late, n) for s, n in shown] if late > 0.001 else shown
+
+
 def pictures(src: Path, folder: Path, at: float, width: int, count: int, first: int = 1) -> None:
     """Numbered pictures at 30 a second, from number `first`. If the recording ends first, its last picture stays."""
     folder.mkdir(parents=True, exist_ok=True)
@@ -144,7 +152,7 @@ def make(source: str, shown: list[tuple[float, int]], out_dir: Path) -> str:
     """Make the title with those pictures of `source` (from `spans`) in the middle. Reuses an earlier one. Returns its path."""
     if not ready():
         raise TitleFailed("The film reel clips are missing")
-    count = round(LENGTH * FPS)
+    count, shown = round(LENGTH * FPS), on_picture(source, shown)
 
     def middle(folder: Path) -> None:
         n = 0

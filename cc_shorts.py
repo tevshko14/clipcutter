@@ -19,7 +19,6 @@ from __future__ import annotations
 import functools
 import hashlib
 import json
-import math
 import os
 import re
 import shutil
@@ -36,7 +35,7 @@ import cc_factlock as factlock
 import cc_glossary as glossary
 import cc_names
 from cc_config import APP_DIR, load_config
-from cc_db import row_to_dict, rows_to_list, with_db
+from cc_db import row_to_dict, rows_to_list, with_db, safe_json as _safe_json
 from cc_log import log
 
 SHORTS_CACHE_DIR = APP_DIR / "shorts_cache"
@@ -105,17 +104,6 @@ SHORT_MINER_SCHEMA: Dict[str, Any] = {
 
 
 # ---------- Helpers ----------
-
-def _safe_json(raw: Any, fallback: Any) -> Any:
-    if isinstance(raw, (dict, list)):
-        return raw
-    if not raw:
-        return fallback
-    try:
-        return json.loads(raw)
-    except Exception:
-        return fallback
-
 
 def _sanitize_slug(raw: str, fallback: str = "SHORT") -> str:
     cleaned = re.sub(r"[^A-Za-z0-9_-]+", "_", (raw or "").strip()).strip("_")
@@ -1443,7 +1431,7 @@ def _call_short_miner_llm(
         if claude_cli_ok:
             attempts.append(("claude_cli", lambda: tlab._call_claude_cli_json(prompt, SHORT_MINER_SCHEMA, cbin, timeout_sec=95)))
         if keys.get("claude"):
-            attempts.append(("claude_api", lambda: tlab._call_anthropic_api_json(prompt, keys["claude"], cfg.get("title_lab_claude_model") or "claude-sonnet-4-5")))
+            attempts.append(("claude_api", lambda: tlab._call_anthropic_api_json(prompt, keys["claude"], cfg.get("title_lab_claude_model") or "")))
         if keys.get("openai"):
             attempts.append(("openai_api", lambda: tlab._call_openai_api_json(prompt, keys["openai"], cfg.get("title_lab_openai_model") or "gpt-4.1")))
         if keys.get("gemini"):
@@ -1477,7 +1465,7 @@ def _call_short_miner_llm(
                 ),
             ))
         if keys.get("claude"):
-            attempts.append(("claude_api", lambda: tlab._call_anthropic_api_json(prompt, keys["claude"], cfg.get("title_lab_claude_model") or "claude-sonnet-4-5")))
+            attempts.append(("claude_api", lambda: tlab._call_anthropic_api_json(prompt, keys["claude"], cfg.get("title_lab_claude_model") or "")))
         if keys.get("openai"):
             attempts.append(("openai_api", lambda: tlab._call_openai_api_json(prompt, keys["openai"], cfg.get("title_lab_openai_model") or "gpt-4.1")))
         if claude_cli_ok:

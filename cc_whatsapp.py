@@ -26,7 +26,7 @@ from typing import Any
 from urllib.parse import urlparse
 
 from cc_config import APP_DIR, load_config, save_config, config_transaction
-from cc_db import row_to_dict, rows_to_list, with_db
+from cc_db import rows_to_list, with_db
 from cc_log import log
 import cc_autolive as autolive_eng
 import cc_prompter as prompter_eng

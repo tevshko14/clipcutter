@@ -19,7 +19,6 @@ Antigravity CLI (`agy --json-schema`, $0 extra API cost):
 from __future__ import annotations
 
 import json
-import os
 import re
 import threading
 import uuid

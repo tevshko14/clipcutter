@@ -149,6 +149,17 @@ class Clearing(unittest.TestCase):
         self.now += dt.timedelta(6)
         self.assertEqual(self.web.get("/api/ideas").get_json()["cleared"], [])
 
+    def test_other_words_for_the_same_story_are_known(self):
+        def s(headline, what="", *tickers):
+            return {**self.told("n_x", headline, *(tickers or ("HOOD",))), "what": what, "links": [{"url": f"https://example.com/{hash(headline)}", "source": "x"}]}
+        award = s("Robinhood grants CEO Tenev stock award worth up to $17.3B", "A filing shows Robinhood gave Vlad Tenev 20.75 million performance stock units in five steps, running through 2038.")
+        self.assertTrue(cc.news.same_idea(award, s("Robinhood board approves huge pay package", "The plan for Vlad Tenev could be worth $17 billion.")))
+        self.assertTrue(cc.news.same_idea(award, s("Vlad Tenev's giant payday", "Robinhood gave its CEO 20.75 million performance stock units, running through 2038.")))
+        for other in (s("Robinhood CEO wants staff running AI agents around the clock", "Vlad Tenev said on a podcast that he expects every worker to manage a team of AI agents that keeps working while they sleep."),
+                      s("Needham trims Robinhood target to $102, keeps Buy rating", "Needham analyst John Todaro lowered his Robinhood price target to $102 from $105."),
+                      s("Fund raises $17.3 billion", "", "COIN")):
+            self.assertFalse(cc.news.same_idea(award, other), other["headline"])
+
     def test_a_quiet_stock_can_be_cleared_too(self):
         cc.news.change("2026-12-24", lambda d: d.update(stories=[]))
         cc.news.change("2026-12-24", lambda d: d.update(stories=[self.told("n_z", "Nothing big", "ZZ")]))

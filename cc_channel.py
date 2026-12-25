@@ -9,7 +9,6 @@ from __future__ import annotations
 import datetime as dt
 import statistics
 from collections import defaultdict
-from typing import Any
 
 WINDOW = 180          # days that say how a stock does now
 ENOUGH = 3            # fewer videos than this say nothing about a stock

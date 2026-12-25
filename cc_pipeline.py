@@ -20,13 +20,12 @@ across `producer_projects`, `roughcut_jobs`, and `planner_slots`.
 from __future__ import annotations
 
 import json
-import os
 import re
 from datetime import date, datetime
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from cc_db import row_to_dict, rows_to_list, with_db
+from cc_db import row_to_dict, rows_to_list, with_db, safe_json as _safe_json
 from cc_log import log
 
 STAGES: List[Dict[str, str]] = [
@@ -203,17 +202,6 @@ def stage_to_legacy_status(stage: str) -> str:
         "archived": "published",
     }
     return mapping.get(stage, "pitching")
-
-
-def _safe_json(raw: Any, fallback: Any) -> Any:
-    if isinstance(raw, (dict, list)):
-        return raw
-    if not raw:
-        return fallback
-    try:
-        return json.loads(raw)
-    except Exception:
-        return fallback
 
 
 def normalize_checklist(project_row: Dict[str, Any]) -> Dict[str, Dict[str, Any]]:
