@@ -3,14 +3,16 @@ import { ArrowDownRight, ArrowRight, ArrowUpRight, CalendarPlus, Check, Loader2,
 import { toast } from 'sonner'
 import { api } from '@/lib/api'
 import { count, day, many } from '@/lib/channel'
-import { SURE, WAYS, heading, linePoints, outcome, replayed, spell, title, told, why } from '@/lib/nextMoves'
+import { SURE, WAYS, heading, linePoints, outcome, replayed, spell, title, told, why, yearMarks } from '@/lib/nextMoves'
+import { agrees, fell } from '@/lib/worth'
 import { Label } from '@/components/ChannelLabel'
+import { getTickerBrand } from '@/components/ui/TickerBadge'
 import { Tip } from '@/components/ui/Tip'
 import { Button, Tag, ToggleSwitch } from '@/components/ui/primitives'
 
 const ARROWS = { rising: ArrowUpRight, cooling: ArrowDownRight, steady: ArrowRight, quiet: ArrowRight }
-const DAYS = 540
-const COLS = { gridTemplateColumns: '84px minmax(200px,1fr) 100px 76px 76px 190px 60px' }
+const DAYS = 730
+const COLS = { gridTemplateColumns: '78px minmax(300px,1fr) 88px 52px 58px 128px 50px' }
 const OFF = 'cc_next_moves_off' // only so Insights opens on the right tab; the app itself keeps the real switch
 export const movesOff = () => localStorage.getItem(OFF) === '1'
 
@@ -74,7 +76,7 @@ export function NextMoves({ onMake, onOpenCard }) {
               <h3 className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[17px] font-semibold tracking-[-0.015em]">{title(m)}
                 {m.kind === 'hold' ? <Way way="cooling" /> : <Tag tone={m.sure === 'strong' ? 'ok' : 'neutral'}>{SURE[m.sure]}</Tag>}
               </h3>
-              <p className="mt-1 max-w-[74ch] text-[14px] leading-relaxed text-[var(--ink-secondary)]">{why(m, data.trends[m.ticker]?.fresh)}</p>
+              <p className="mt-1 max-w-[74ch] text-[14px] leading-relaxed text-[var(--ink-secondary)]">{why(m, data.trends[m.ticker]?.fresh, m.fell ? fell(m.fell) : '')}{m.also ? agrees(m.also) : ''}</p>
               {['done', 'waiting'].includes(m.result.state) && <p className="mt-1 text-[13px]"><Check className="mr-1 inline h-3.5 w-3.5 text-[var(--ok)]" />{m.result.title}</p>}
             </div>
             <div className="flex shrink-0 items-center gap-1.5">
@@ -95,22 +97,26 @@ export function NextMoves({ onMake, onOpenCard }) {
 
 function Heading({ stocks, called, today }) {
   const { cooling: c, rising: r } = called
+  const marks = yearMarks(today, DAYS)
   return (
     <section className="mt-10">
       <h2 className="text-[18px] font-semibold tracking-[-0.02em]">Where each stock is heading</h2>
       <p className="mt-0.5 max-w-[78ch] text-[13px] leading-relaxed text-[var(--ink-secondary)]">
-        Your last 3 videos on a stock against the 4 before, in watch hours. The peak is the best run of 5 in a row, so an old run doesn't pass for a current one. Each line has its own scale.
+        Your last 3 videos on a stock against the 4 before, in watch hours. The peak is the best run of 5 in a row, so an old run doesn't pass for a current one. Each line has its own scale. A <i className="mx-0.5 inline-block h-[7px] w-[7px] rounded-full bg-[var(--ok)]" /> green dot beat your usual video of those weeks, a gray one didn't.
         {c.n + r.n >= 10 && ` Over the last year the next video agreed ${c.right} of ${c.n} times when a stock was cooling, and ${r.right} of ${r.n} times when it was rising.`}
       </p>
       <div className="mt-3 overflow-x-auto">
         <div className="min-w-[860px]">
           <div className="grid items-center gap-x-4 border-b border-[var(--border)] pb-1.5 text-right text-[12px] text-[var(--ink-muted)]" style={COLS}>
-            <span className="text-left">Stock</span><span className="flex justify-between"><span>18 months ago</span><span>now</span></span><span className="text-left">Direction</span><span>Last 3</span><span>4 before</span><span>Peak</span><span>Last one</span>
+            <span className="text-left">Stock</span><span className="relative mx-1.5 h-4">
+              {marks.map((m) => <span key={m.label + m.x} className={`absolute whitespace-nowrap ${m.x > 2 ? '-translate-x-1/2' : ''} ${m.year ? 'font-medium text-[var(--ink)]' : ''}`} style={{ left: `${m.x}%` }}>{m.label}</span>)}
+              <span className="absolute right-0">now</span>
+            </span><span className="text-left">Direction</span><span>Last 3</span><span>4 before</span><span>Peak</span><span>Last one</span>
           </div>
           {stocks.map((s) => (
             <div key={s.ticker} data-heading={s.ticker} className="grid items-center gap-x-4 border-b border-[var(--border)] py-2.5 text-right text-[13px] tabular-nums last:border-0" style={COLS}>
               <span className="text-left"><Label ticker={s.ticker} /></span>
-              <Line dots={s.dots} today={today} name={s.ticker} />
+              <Line dots={s.dots} today={today} name={s.ticker} marks={marks} />
               <span className="text-left"><Way way={s.way} /></span>
               <b className="text-[14px] font-semibold">{count(s.now)}</b>
               <span>{count(s.was)}</span>
@@ -124,14 +130,16 @@ function Heading({ stocks, called, today }) {
   )
 }
 
-function Line({ dots, today, name }) {
+function Line({ dots, today, name, marks }) {
   const { dots: at, path } = linePoints(dots, today, DAYS, 100, 100)
+  const brand = getTickerBrand(name), above = dots.filter((d) => d.times > 1).length
   return (
-    <span role="img" aria-label={`${name}, ${many(dots.length, 'video')} in 18 months`} className="relative mx-1.5 my-1 h-9">
-      <svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true" className="absolute inset-0 h-full w-full overflow-visible"><path d={path} fill="none" stroke="var(--ink-secondary)" strokeWidth="2" strokeLinejoin="round" vectorEffect="non-scaling-stroke" /></svg>
+    <span role="img" aria-label={`${name}, ${many(dots.length, 'video')} in two years, ${above} above your usual`} className="relative mx-1.5 my-1 h-14" style={{ '--on-dark': brand.text, '--on-light': `color-mix(in srgb, ${brand.dot} 75%, black)` }}>
+      {marks.map((m) => m.x > 0 && <span key={m.x} aria-hidden="true" className={`absolute -bottom-[14px] -top-[14px] w-px bg-[var(--border)] ${m.year ? '' : 'opacity-50'}`} style={{ left: `${m.x}%` }} />)}
+      <svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true" className="absolute inset-0 h-full w-full overflow-visible"><path d={path} fill="none" className="stroke-[color:var(--on-light)] dark:stroke-[color:var(--on-dark)]" strokeWidth="2" strokeLinejoin="round" strokeLinecap="round" vectorEffect="non-scaling-stroke" /></svg>
       {at.map((d) => (
         <Tip key={d.id} focusable={false} text={told(d)} className="absolute -translate-x-1/2 -translate-y-1/2 p-[3px] hover:z-10" style={{ left: `${d.x}%`, top: `${d.y}%` }}>
-          <i className="h-[6px] w-[6px] rounded-full bg-[var(--ink-muted)]" />
+          <i className={`rounded-full ${d.times > 1 ? 'h-[6px] w-[6px] bg-[var(--ok)]' : 'h-[4px] w-[4px] bg-[var(--ink-muted)]'}`} />
         </Tip>
       ))}
     </span>

@@ -35,18 +35,18 @@ def _day(v: dict) -> dt.date:
     return v["date"] if isinstance(v["date"], dt.date) else dt.date.fromisoformat(v["date"])
 
 
-def beside(vs: list[dict]) -> list[tuple[dict, dt.date, float]]:
-    """Each upload with its day and its watch hours next to the usual of the weeks around it. 1 is usual."""
-    dated = sorted(((_day(v), v) for v in vs if v.get("watch")), key=lambda p: p[0])
+def beside(vs: list[dict], what: str = "watch") -> list[tuple[dict, dt.date, float]]:
+    """Each upload with its day and its watch hours (or `what`) next to the usual of the weeks around it. 1 is usual."""
+    dated = sorted(((_day(v), v) for v in vs if v.get("watch") and v.get(what) is not None), key=lambda p: p[0])
     days = [d for d, _ in dated]
     out = []
     for i, (d, v) in enumerate(dated):
         a, b = bisect_left(days, d - dt.timedelta(days=AROUND)), bisect_right(days, d + dt.timedelta(days=AROUND))
-        near = [dated[j][1]["watch"] for j in range(a, b) if j != i]
+        near = [dated[j][1][what] for j in range(a, b) if j != i]
         if len(near) < NEEDED:
-            near = [p["watch"] for j, (_, p) in enumerate(dated) if j != i]
-        if len(near) >= NEEDED:
-            out.append((v, d, v["watch"] / statistics.median(near)))
+            near = [p[what] for j, (_, p) in enumerate(dated) if j != i]
+        if len(near) >= NEEDED and statistics.median(near) > 0:
+            out.append((v, d, v[what] / statistics.median(near)))
     return out
 
 

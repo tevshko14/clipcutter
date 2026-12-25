@@ -74,6 +74,15 @@ class Moves(unittest.TestCase):
         vs = channel(good=0) + [up("GOOD", 900, mv.BACK + 10 + 9 * i) for i in range(8)]
         self.assertEqual(keys(vs), [])
 
+    def test_the_dots_say_the_same_as_videos_by_stock(self):
+        vs = channel()
+        ways = mv.mark(mv.trends(vs, TODAY, TODAY), vs, TODAY, TODAY)
+        self.assertTrue(all(d["times"] > 1 for d in ways["GOOD"]["dots"]))
+        page = {d["id"]: d["times"] for r in mv.advice.page(vs, TODAY, TODAY)["kinds"]["Video"]["rows"] for d in r["dots"]}
+        mine = {d["id"]: d["times"] for h in ways.values() for d in h["dots"]}
+        self.assertEqual({k: mine[k] for k in page}, page)
+        self.assertEqual(len(mv.trends(vs + [up("AAA", 100, 700), up("AAA", 100, 740)], TODAY, TODAY)["AAA"]["dots"]), len(ways["AAA"]["dots"]) + 1, "two years")
+
     def test_a_kind_of_story_needs_a_record_and_a_rest(self):
         talks = [up(t, 400, ago, f"I asked the CEO {ago}") for t, ago in (("AAA", 31), ("BBB", 40), ("CCC", 50))]
         told = lambda vs, **more: [k for k in keys(vs, **more) if k == "interview:"]

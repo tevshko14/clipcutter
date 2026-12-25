@@ -10,6 +10,14 @@ Write each line for Tevis: what he will notice, in plain words, no file or code 
 KINDS = ("new", "better", "fixed")
 
 RELEASES = [
+    {"version": "6.37.0", "date": "2026-12-25", "title": "Revenue and subscribers count too", "changes": [
+        ("new", "Videos by stock and Livestreams by show put new subscribers next to watch hours and revenue. A number is green or orange when it's reliably above or below your usual."),
+        ("new", "When they disagree, it says so: a show with average watch hours can still be the one that brings your subscribers. Watch hours still lead."),
+        ("better", "A livestream show that is good at any of the three no longer counts as average or poor."),
+        ("better", "Next moves says whether revenue and subscribers agree. When a stock is cooling, it says what else fell."),
+        ("better", "Where each stock is heading now covers two years with 2025 and 2026 marked. Lines have the color of the stock, and a dot is green when that video beat your usual one. A line stops where you made no video for four months."),
+        ("new", "One switch, on Videos by stock and Livestreams by show, turns all of this off."),
+    ]},
     {"version": "6.36.0", "date": "2026-12-25", "title": "Next moves", "changes": [
         ("new", "Insights opens with Next moves: what to make or ease off this week, why, and how sure it is. From next week it also shows what you made and how it did. The switch is on the same page."),
         ("new", "Every stock you cover often shows where it's heading: rising, steady or cooling, and when its peak was."),

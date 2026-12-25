@@ -4,16 +4,23 @@ import { api } from '@/lib/api'
 import { count, day, doublings, listed, many, money, place, waited } from '@/lib/channel'
 import { Label } from '@/components/ChannelLabel'
 import { Way } from '@/components/NextMoves'
+import { headline, held, odd } from '@/lib/worth'
 import { Tip } from '@/components/ui/Tip'
+import { ToggleSwitch } from '@/components/ui/primitives'
+import { toast } from 'sonner'
 
 const WORDS = {
   Video: { one: 'video', what: 'Stock', more: 'Make more', usual: 'Keep going as you are', less: 'Make less' },
   Livestream: { one: 'livestream', what: 'Show', more: 'Above your usual livestream', usual: 'About your usual', less: 'Below your usual livestream' },
 }
+const cols = (live, worth) => (worth ? (live ? MORE_LIVE_COLS : MORE_COLS) : live ? LIVE_COLS : COLS)
+const tone = (say) => (say === 'more' ? 'font-semibold text-[var(--ok)]' : say === 'less' ? 'font-semibold text-[var(--warn)]' : '')
 const share = (n) => `${Math.round(n * 100)}%`
 const times = (n) => `${n >= 10 ? Math.round(n) : n.toFixed(1)}x`
 const GRID = 'grid items-center gap-x-4'
 const COLS = { gridTemplateColumns: '132px minmax(170px,1fr) 56px 76px 76px 70px 142px 50px' }
+const MORE_COLS = { gridTemplateColumns: '132px minmax(170px,1fr) 56px 76px 76px 70px 84px 142px 50px' }
+const MORE_LIVE_COLS = { gridTemplateColumns: '158px minmax(150px,1fr) 56px 76px 76px 82px 70px 84px 142px 50px' }
 const LIVE_COLS = { gridTemplateColumns: '158px minmax(170px,1fr) 56px 76px 76px 82px 70px 142px 50px' }
 
 /** Which stocks and shows to do more and less of, with every upload behind it. */
@@ -22,29 +29,38 @@ export function ChannelAdvice({ kind }) {
   const [error, setError] = useState('')
   useEffect(() => { void api('GET', '/api/channel/advice').then((d) => (d.error ? setError(d.error) : setData(d))) }, [])
 
+  async function show(worth) {
+    const d = await api('POST', '/api/channel/advice', { worth })
+    if (d.error) toast.error(d.error)
+    else setData(d)
+  }
+
   if (error) return <p className="py-20 text-center text-[14px] text-[var(--ink-secondary)]">{error}</p>
   if (!data) return <div className="flex justify-center py-20"><Loader2 className="h-5 w-5 animate-spin text-[var(--ink-muted)]" /></div>
-  return <Kind k={data.kinds[kind]} words={WORDS[kind]} live={kind === 'Livestream'} since={data.since} enough={data.enough} />
+  return <Kind k={data.kinds[kind]} words={WORDS[kind]} live={kind === 'Livestream'} since={data.since} enough={data.enough} worth={data.worth} onWorth={show} />
 }
 
-function Kind({ k, words, live, since, enough }) {
+function Kind({ k, words, live, since, enough, worth, onWorth }) {
   if (!k.n) return <p className="py-20 text-center text-[14px] text-[var(--ink-secondary)]">Not enough {words.one}s with numbers since {day(since)} yet.</p>
 
-  const say = (what) => k.rows.filter((r) => r.say === what)
+  const say = (what) => k.rows.filter((r) => (r.group || r.say) === what)
   const [more, usual, less, early] = ['more', 'usual', 'less', 'early'].map(say)
   const strong = more.filter((r) => r.way?.way !== 'cooling') // one that is cooling has its own line right below
   const some = early.filter((r) => r.n + r.new >= 3), few = early.filter((r) => r.n + r.new < 3)
   const range = doublings(k.rows.flatMap((r) => r.dots.map((d) => d.times)))
-  const rows = (list) => list.map((r) => <Row key={r.label} r={r} range={range} live={live} days={k.days} />)
+  const rows = (list) => list.map((r) => <Row key={r.label} r={r} range={range} live={live} days={k.days} worth={worth} />)
   const names = (list) => listed(list.map((r) => r.label))
   const perHour = live && k.rows.filter((r) => r.say !== 'early').sort((a, b) => b.per_hour - a.per_hour)[0]
   return (
     <>
-      <h2 className="mt-6 max-w-[30ch] text-[26px] font-semibold leading-tight tracking-[-0.025em]">
-        {!strong.length && !less.length ? 'Nothing stands out yet'
+      <div className="mt-6 flex items-start justify-between gap-6">
+      <h2 className={`${live && worth ? 'max-w-[44ch]' : 'max-w-[30ch]'} text-[26px] font-semibold leading-tight tracking-[-0.025em]`}>
+        {live && worth && (strong.length || less.length) ? headline(strong, less) : !strong.length && !less.length ? 'Nothing stands out yet'
           : live ? <>{strong.length > 0 && `${names(strong)} ${strong.length > 1 ? 'beat' : 'beats'} your usual`}{strong.length > 0 && less.length > 0 && ', '}{less.length > 0 && `${names(less)} ${less.length > 1 ? 'fall' : 'falls'} short`}</>
             : <>{strong.length > 0 && `Make more ${names(strong)}`}{strong.length > 0 && less.length > 0 && ', and less '}{less.length > 0 && `${strong.length ? '' : 'Make less '}${names(less)}`}</>}
       </h2>
+        <div className="shrink-0 pt-1.5"><ToggleSwitch id="worth-on" checked={worth} onCheckedChange={onWorth} label="Revenue and subscribers" /></div>
+      </div>
       <p className="mt-2 max-w-[78ch] text-[14px] leading-relaxed text-[var(--ink-secondary)]">
         From {many(k.n, words.one)} between {day(since)} and {day(k.through)}. Your usual one gets {count(k.watch)} watch hours and {money(k.rev)}. Each is compared with the others from the weeks around it, so a slow month doesn't count against it.
         {k.new > 0 && ` ${many(k.new, `newer ${words.one}`)} ${k.new > 1 ? 'were' : 'was'} less than ${waited(k.days)} old in your last export, so ${k.new > 1 ? 'they count' : 'it counts'} from your next one on.`}
@@ -53,12 +69,15 @@ function Kind({ k, words, live, since, enough }) {
       {more.filter((r) => r.way?.way === 'cooling').map((r) => (
         <p key={r.label} className="mt-2 max-w-[78ch] text-[14px] leading-relaxed"><b className="font-semibold">{r.label} is cooling.</b> It still beats your usual, but your last 3 typically got {count(r.way.now)} watch hours, and the 4 before {count(r.way.was)}.</p>
       ))}
+      {worth && k.rows.map((r) => [r, odd(r)]).filter(([, text]) => text).map(([r, text]) => (
+        <p key={r.label} data-odd={r.label} className="mt-2 max-w-[78ch] text-[14px] leading-relaxed"><b className="font-semibold">{r.label}</b> {text}</p>
+      ))}
       {perHour && <p className="mt-2 max-w-[78ch] text-[14px] leading-relaxed"><b className="font-semibold">{perHour.label}</b> brings the most for your time: {count(perHour.per_hour)} watch hours for every hour you're live.</p>}
 
       <div className="mt-5 overflow-x-auto">
-        <div className="min-w-[940px]">
-          <Head words={words} range={range} live={live} />
-          {more.length > 0 && <Group name={words.more} tone="text-[var(--ok)]">{rows(more)}</Group>}
+        <div className={!worth ? 'min-w-[940px]' : live ? 'min-w-[1080px]' : 'min-w-[1000px]'}>
+          <Head words={words} range={range} live={live} worth={worth} />
+          {more.length > 0 && <Group name={live && worth ? 'Good at something' : words.more} tone="text-[var(--ok)]">{rows(more)}</Group>}
           {less.length > 0 && <Group name={words.less} tone="text-[var(--warn)]">{rows(less)}</Group>}
           {usual.length > 0 && <Group name={words.usual}>{rows(usual)}</Group>}
           {some.length > 0 && <Group name="Too early to say" note={`Fewer than ${enough} ${words.one}s old enough to count. A few good or bad ones can be luck.`}>{rows(some)}</Group>}
@@ -66,13 +85,13 @@ function Kind({ k, words, live, since, enough }) {
         </div>
       </div>
 
-      <Sure k={k} words={words} enough={enough} />
+      <Sure k={k} words={words} enough={enough} worth={worth} />
     </>
   )
 }
 
-const Head = ({ words, range, live }) => (
-  <div className={`${GRID} border-b border-[var(--border)] pb-1.5 text-right text-[12px] text-[var(--ink-muted)]`} style={live ? LIVE_COLS : COLS}>
+const Head = ({ words, range, live, worth }) => (
+  <div className={`${GRID} border-b border-[var(--border)] pb-1.5 text-right text-[12px] text-[var(--ink-muted)]`} style={cols(live, worth)}>
     <span className="text-left">{words.what}</span>
     <span className="relative mx-2 h-4">
       {Array.from({ length: range[1] - range[0] + 1 }, (_, i) => range[0] + i).filter((p) => p % 2 === 0 || range[1] - range[0] <= 4).map((p) => (
@@ -82,6 +101,7 @@ const Head = ({ words, range, live }) => (
     <span>Typical</span><span>Beat usual</span><span>Watch hours</span>
     {live && <Tip text="Watch hours for every hour you were live, so a long show doesn't look better just for being long." className="cursor-help justify-end">Per hour live</Tip>}
     <span>Revenue</span>
+    {worth && <Tip text="New subscribers a typical one brings. In green or orange, a number is reliably above or below your usual." className="cursor-help justify-end">Subscribers</Tip>}
     <Tip text={`How much of your ${words.one}s this is, and how much of their watch hours it brought.`} className="cursor-help justify-end">Share of uploads, hours</Tip>
     <span>Last one</span>
   </div>
@@ -94,9 +114,9 @@ const Group = ({ name, note, tone = '', children }) => (
   </section>
 )
 
-function Row({ r, range, live, days }) {
+function Row({ r, range, live, days, worth }) {
   return (
-    <div className={`${GRID} border-b border-[var(--border)] py-2.5 text-right text-[13px] tabular-nums last:border-0`} style={live ? LIVE_COLS : COLS}>
+    <div className={`${GRID} border-b border-[var(--border)] py-2.5 text-right text-[13px] tabular-nums last:border-0`} style={cols(live, worth)}>
       <span className="truncate text-left" title={r.label}><Label ticker={r.label} />{['rising', 'cooling'].includes(r.way?.way) && <span className="mt-1 block"><Way way={r.way.way} /></span>}</span>
       <span role="img" aria-label={`${many(r.n, 'upload')}, ${r.above} above your usual, ${r.n ? `typically ${times(r.ratio)}` : 'none old enough to count'}`} className="relative mx-2 h-6">
         <span className="absolute inset-x-0 top-1/2 h-px bg-[var(--border)]" />
@@ -112,17 +132,23 @@ function Row({ r, range, live, days }) {
         {r.n ? `${r.above} of ${r.n}` : '–'}
         {r.new > 0 && <span className="block"><Tip text={`${many(r.new, 'more upload')} ${r.new > 1 ? 'were' : 'was'} less than ${waited(days)} old in your last export. New uploads shows how ${r.new > 1 ? 'they are' : 'it is'} doing.`} className="cursor-help text-[12px] text-[var(--ink-secondary)]">+{r.new} new</Tip></span>}
       </span>
-      <span>{r.n ? count(r.watch) : '–'}</span>
+      <span className={worth ? tone(r.say) : ''}>{r.n ? count(r.watch) : '–'}</span>
       {live && <span>{r.n ? count(r.per_hour) : '–'}</span>}
-      <span>{r.n ? money(r.rev) : '–'}</span>
+      {worth ? <Side of={r.by?.rev}>{r.n ? money(r.rev) : '–'}</Side> : <span>{r.n ? money(r.rev) : '–'}</span>}
+      {worth && <Side of={r.by?.subs}>{r.by?.subs ? count(r.by.subs.typical) : '–'}</Side>}
       <span>{r.n ? <>{share(r.uploads)}, <b className={`font-semibold ${r.hours > r.uploads * 1.1 ? 'text-[var(--ok)]' : ''}`}>{share(r.hours)}</b></> : '–'}</span>
       <span className="text-[var(--ink-secondary)]">{day(r.last)}</span>
     </div>
   )
 }
 
+/** Revenue or subscribers of a row, with how it compares on hover. */
+const Side = ({ of, children }) => (of
+  ? <Tip focusable={false} text={`Typically ${times(of.ratio)} your usual, ${of.above} of ${of.n} above it`} className={`cursor-help justify-end ${tone(of.say)}`}>{children}</Tip>
+  : <span>{children}</span>)
+
 /** What the same rule said over the last year, and how it turned out. */
-function Sure({ k, words, enough }) {
+function Sure({ k, words, enough, worth }) {
   const { more, less, usual } = k.record
   const line = (name, r) => (
     <tr className="border-b border-[var(--border)] last:border-0">
@@ -138,6 +164,7 @@ function Sure({ k, words, enough }) {
         ClipCutter replayed the last year and judged every {words.one} only by what came before it. It gives advice from {enough} uploads on, when at least three out of four are on the same side.
       </p>
       <table className="mt-3 text-left text-[13px]"><tbody>{line('It said more', more)}{line('It said less', less)}{line('It said usual', usual)}</tbody></table>
+      {worth && held(k.worth?.subs) && <p className="mt-3 max-w-[78ch] text-[14px] leading-relaxed">Those are watch hours, which lead. {held(k.worth.subs)}</p>}
       {k.again && k.again.ratio >= k.again.first * 0.93 && (
         <p className="mt-3 max-w-[78ch] text-[14px] leading-relaxed">
           Doing the same one often hasn't worn it out. {many(k.again.n, words.one)} came out after at least two others on the same {words.what.toLowerCase()} within two weeks, and they did as well as the rest.

@@ -188,6 +188,7 @@ import cc_shorts as shorts_eng
 import cc_live_shorts as live_shorts
 import cc_short_post as short_post
 import cc_advice as advice
+import cc_worth as worth
 import cc_moves as next_moves
 import cc_channel as channel
 import cc_early as early
@@ -8278,8 +8279,14 @@ def api_channel():
     return jsonify({**_channel_state(), **numbers.overview(vs, plan.TIER1_CORE, news.now_et().date(), numbers.taken(vs)), "labels": sorted({v["ticker"] for v in vs if v["ticker"]})})
 
 
-@app.route("/api/channel/advice", methods=["GET"])
+@app.route("/api/channel/advice", methods=["GET", "POST"])
 def api_channel_advice():
+    """What to make more and less of. POST switches revenue and subscribers next to it on or off with `worth`."""
+    if request.method == "POST":
+        to = (request.json or {}).get("worth")
+        if not isinstance(to, bool):
+            return jsonify({"error": "Say on or off."}), 400
+        worth.switch(to)
     vs, today = numbers.videos(), news.now_et().date()
     read = numbers.taken(vs) or today
     out = advice.page(vs, today, read)
@@ -8287,7 +8294,7 @@ def api_channel_advice():
         ways = next_moves.trends(vs, today, read)
         for r in out["kinds"]["Video"]["rows"]:
             r["way"] = {k: ways.get(channel.name(r["label"]), {}).get(k) for k in ("way", "now", "was")}
-    return jsonify({"ok": True, **out})
+    return jsonify({"ok": True, **worth.beside_advice(out, vs, today, read)})
 
 
 @app.route("/api/channel/moves", methods=["GET", "POST"])
@@ -8312,6 +8319,7 @@ def api_channel_moves():
             planned.setdefault(channel.name(p.get("ticker") or ""), {"id": p["id"], "title": p.get("title") or "", "date": p["target_date"]})
     for m in out.get("moves", []):
         m["card"] = planned.get(m.get("ticker"))
+    worth.beside_moves(out.get("moves", []), vs, today, numbers.taken(vs) or today)
     return jsonify({"ok": True, **out})
 
 

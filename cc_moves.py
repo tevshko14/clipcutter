@@ -25,7 +25,7 @@ from cc_db import with_db
 LAST, BEFORE = 3, 4         # uploads that say where a stock is now, and the ones they are held against
 COOLING, RISING = 0.7, 1.43  # times the ones before. Replayed on his last year, the next video agreed about 4 times out of 5.
 CURRENT = 120               # days after which a stock's last video says nothing about now
-SHOWN = 540                 # days of uploads a stock's line shows
+SHOWN = 730                 # days of uploads a stock's line shows
 PEAK = 5                    # uploads in a row that make a peak, so one hit isn't one
 REST = 7                    # days without a video before a good stock is due
 MOST = 4                    # moves a week
@@ -100,6 +100,16 @@ def trends(vs: list[dict], today: dt.date, read: dt.date) -> dict[str, dict]:
     return {t: {**heading(of, today, new[t]), "n": len(of), "last": max(v["day"] for v in [*of, *new[t]]).isoformat(),
                 "fresh": [{"title": v["title"], "date": v["day"].isoformat(), "watch": v["watch"]} for v in new[t]],
                 "dots": [{"id": v["id"], "title": v["title"], "date": v["day"].isoformat(), "watch": v["watch"]} for v in of if (today - v["day"]).days <= SHOWN]} for t, of in by.items() if t not in NOT_STOCKS}
+
+
+def mark(ways: dict[str, dict], vs: list[dict], today: dt.date, read: dt.date) -> dict[str, dict]:
+    """Every dot of the lines with how it did next to the usual video of the weeks around it, the same as Videos by stock says."""
+    times = {v["id"]: t for v, _, t in advice.beside(_videos(vs, min(today, read)))}
+    times |= {v["id"]: t for r in advice.labels(vs, "Video", today, read).values() for v, _, t in r["of"]}
+    for h in ways.values():
+        for d in h["dots"]:
+            d["times"] = times.get(d["id"])
+    return ways
 
 
 def called(vs: list[dict], today: dt.date, read: dt.date) -> dict[str, dict]:
@@ -330,7 +340,7 @@ def page(vs: list[dict], today: dt.date, read: dt.date) -> dict:
             conn.commit()
         now = [score(m) for m in _rows(week)]
     return {"on": True, "week": week, "moves": now, "past": [m for m in told if m["week"] < week and m["kind"] != "hold"], "stopped": sorted(drop),
-            "trends": trends(vs, today, read), "read": read.isoformat(), "numbers_old": (today - read).days,
+            "trends": mark(trends(vs, today, read), vs, today, read), "read": read.isoformat(), "numbers_old": (today - read).days,
             "replay": _once("replay", vs, today, lambda: replay(vs, today, read)), "called": _once("called", vs, today, lambda: called(vs, today, read))}
 
 

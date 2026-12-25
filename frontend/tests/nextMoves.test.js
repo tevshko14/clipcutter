@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { between, heading, linePoints, outcome, replayed, rough, spell, title, why } from '../src/lib/nextMoves.js'
+import { between, heading, linePoints, outcome, replayed, rough, spell, title, told, why, yearMarks } from '../src/lib/nextMoves.js'
 
 test('a guess is never shown as exact', () => {
   assert.deepEqual([417, 3312, 76, 3, 1249].map(rough), [400, 3300, 80, 10, 1200])
@@ -37,6 +37,24 @@ test('a line runs from old to new, and one hit does not bend it', () => {
   assert.deepEqual([at[3].x, Math.round(at[3].y), at[2].y], [100, 5, 0])
   assert.ok(at[0].x < at[1].x && path.endsWith('L100.0 4.8'))
   assert.deepEqual(linePoints([], '2026-12-25', 540, 100, 100), { dots: [], path: '' })
+})
+
+test('a long break stops the line instead of drawing a trend through it', () => {
+  const path = (dates) => linePoints(dates.map((date) => ({ date, watch: 100 })), '2026-12-25', 730, 100, 100).path.replace(/[^ML]/g, '')
+  assert.equal(path(['2026-01-01', '2026-09-01', '2026-10-01', '2026-11-01']), 'MMLL')
+  assert.equal(path(['2026-08-01', '2026-09-01', '2026-10-01']), 'MLL')
+})
+
+test('the years are marked, wherever today is', () => {
+  const at = (today) => yearMarks(today, 730).map((m) => `${m.label} ${Math.round(m.x)}`)
+  assert.deepEqual(at('2026-12-25'), ['2025 1', 'Jul 26', '2026 51', 'Jul 76'])
+  assert.deepEqual(at('2027-01-05'), ['2025 0', 'Jul 24', '2026 49', 'Jul 74'])
+  assert.deepEqual(at('2027-06-15'), ['2025 0', '2026 27', 'Jul 52', '2027 77'])
+})
+
+test('a dot says how it did next to the usual', () => {
+  assert.equal(told({ title: 'A', date: '2026-10-01', watch: 200, times: 2 }), 'A. Oct 1, 2026, 200 watch hours, 2.0x your usual then')
+  assert.ok(!told({ title: 'A', date: '2026-10-01', watch: 200, times: null }).includes('usual'))
 })
 
 test('the replay needs enough videos to say something', () => {
