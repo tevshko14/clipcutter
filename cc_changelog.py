@@ -10,6 +10,12 @@ Write each line for Tevis: what he will notice, in plain words, no file or code 
 KINDS = ("new", "better", "fixed")
 
 RELEASES = [
+    {"version": "6.34.0", "date": "2026-12-25", "title": "Your openings on the viewer curves", "changes": [
+        ("new", "Where they leave, on the Insights page, marks the opening of each video you cut here: the first graphic, \"let's get into the news\", the subscribe line and where the story starts. Click The opening to see its first minutes up close."),
+        ("new", "It works out whether more people leave during that part than right before and after it."),
+        ("new", "The marks come from your finished edit in DaVinci Resolve, which is only read. A switch turns them off, and the page is then the same as before."),
+        ("fixed", "One by one counted the graphics in the first 30 seconds from the rough cut. It now counts what is in your finished video, with the ones you added yourself."),
+    ]},
     {"version": "6.33.0", "date": "2026-12-25", "title": "Your numbers without an export", "changes": [
         ("new", "ClipCutter can read your YouTube numbers every day with your own sign-in: views, watch time, subscribers, revenue, impressions and click rate."),
         ("new", "It first compares every number with your last export, and shows you how many match. It uses none before they do."),

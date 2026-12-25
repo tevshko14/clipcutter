@@ -18,6 +18,7 @@ from collections import defaultdict
 from typing import Callable
 
 import cc_numbers as numbers
+import cc_opening
 from cc_advice import AROUND, ENOUGH, NEEDED, SETTLED, _day, since
 from cc_db import with_db
 
@@ -214,19 +215,19 @@ def opening(timeline: dict, analysis: dict, visuals: dict, motion: dict) -> dict
 
 
 def made(vs: list[dict]) -> dict[str, dict]:
-    """How each video that was cut here opens, by its id on YouTube."""
-    others, out = numbers.cards(), {}
-    with with_db() as conn:
-        rows = conn.execute("SELECT p.id, p.title, p.ticker, p.published_at, j.id AS job, j.updated_at AS at FROM producer_projects p JOIN roughcut_jobs j ON j.id = p.roughcut_job_id WHERE p.published_at != ''").fetchall()
-        for r in map(dict, rows):
-            video, _ = numbers._find(r, vs, others)
-            if not video:
-                continue
-            if _READ.get(r["job"], ("",))[0] != r["at"]:
+    """How each video that was cut here opens, by its id on YouTube. From his finished edit when that is known, else from the rough cut."""
+    out = {}
+    for video, r in cc_opening.linked(vs):
+        if _READ.get(r["job"], ("",))[0] != r["at"]:
+            with with_db() as conn:
                 j = conn.execute("SELECT timeline_json, analysis_json, visuals_json, motion_json FROM roughcut_jobs WHERE id = ?", (r["job"],)).fetchone()
-                _READ[r["job"]] = (r["at"], opening(*(json.loads(j[k] or "{}") for k in ("timeline_json", "analysis_json", "visuals_json", "motion_json"))) or {})
-            if _READ[r["job"]][1]:
-                out[video["id"]] = _READ[r["job"]][1]
+            _READ[r["job"]] = (r["at"], opening(*(json.loads(j[k] or "{}") for k in ("timeline_json", "analysis_json", "visuals_json", "motion_json"))) or {})
+        found = _READ[r["job"]][1]
+        if done := cc_opening.seen(video, r["job"]):
+            on = done["on"]
+            found = {"words": " ".join(w for at, w in done["words"] if at < OPENING), "first": round(on[0], 1) if on else None, "early": sum(a < OPENING for a in on), "per_minute": round(len(on) / (done["sec"] / 60), 1)}
+        if found:
+            out[video["id"]] = found
     return out
 
 

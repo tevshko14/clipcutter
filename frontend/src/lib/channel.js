@@ -2,7 +2,7 @@ export const TYPES = ['Video', 'Livestream', 'Short']
 export const PLURAL = { Video: 'Videos', Livestream: 'Livestreams', Short: 'Shorts' }
 export const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
 
-const none = (n) => n === null || n === undefined
+export const none = (n) => n === null || n === undefined
 export const count = (n) => (none(n) ? '–' : Math.round(n).toLocaleString('en-US'))
 export const money = (n) => (none(n) ? '–' : `$${n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`)
 export const percent = (n) => (none(n) ? '–' : `${n.toFixed(2)}%`)

@@ -1,10 +1,11 @@
 import React, { useCallback, useEffect, useState } from 'react'
-import { ExternalLink, Loader2, RefreshCw } from 'lucide-react'
+import { ChevronDown, ExternalLink, Loader2, RefreshCw } from 'lucide-react'
 import { toast } from 'sonner'
 import { api } from '@/lib/api'
 import { PLURAL, TYPES, curvePath, day, length, many, part, plural } from '@/lib/channel'
 import { Label } from '@/components/ChannelLabel'
-import { Button, Input, SegmentedControl } from '@/components/ui/primitives'
+import { OpeningChart, OverNote } from '@/components/OpeningMarks'
+import { Button, Input, SegmentedControl, ToggleSwitch } from '@/components/ui/primitives'
 
 const go = (url) => void api('POST', '/api/open-url', { url })
 const spot = (sec) => (sec >= 60 ? `${sec / 60} minutes` : `${sec} seconds`)
@@ -43,6 +44,9 @@ function Curves({ data, kind, load }) {
   const one = plural(kind)
   const tall = Math.min(1.5, Math.max(1, ...uploads.flatMap((u) => u.curve)))
   const later = data.missing - data.young
+  const [marks, setMarks] = useState(() => localStorage.getItem('cc_opening_marks') !== 'off')
+  const known = uploads.some((u) => u.opening)
+  const flip = (on) => { setMarks(on); localStorage.setItem('cc_opening_marks', on ? 'on' : 'off') }
   return (
     <>
       <h2 className="mt-5 text-[26px] font-semibold leading-tight tracking-[-0.025em]">
@@ -61,10 +65,13 @@ function Curves({ data, kind, load }) {
 
       {uploads.length > 0 && (
         <>
+          {marks && data.over && <OverNote over={data.over} />}
           <p className="mt-5 flex items-center gap-5 text-[12px] text-[var(--ink-secondary)]">
             <span className="flex items-center gap-1.5"><svg width="18" height="4" aria-hidden="true"><line x1="0" x2="18" y1="2" y2="2" stroke="var(--chart-1)" strokeWidth="2" /></svg>This {one}</span>
             {data.usual && <span className="flex items-center gap-1.5"><svg width="18" height="4" aria-hidden="true"><line x1="0" x2="18" y1="2" y2="2" stroke="var(--ink-muted)" strokeWidth="1.5" strokeDasharray="3 3" /></svg>Your usual {one}</span>}
             {data.usual && <span className="flex items-center gap-1.5"><i className="h-2 w-2 rounded-full bg-[var(--warn)]" />Lost more than usual</span>}
+            {marks && known && <span className="flex items-center gap-1.5"><i className="h-3 w-2 bg-[var(--ink-muted)] opacity-35" />"Let's get into the news" and the subscribe line</span>}
+            {known && <span className="ml-auto"><ToggleSwitch checked={marks} onCheckedChange={flip} label="Opening moments" /></span>}
           </p>
           <div className="mt-1 overflow-x-auto">
             <table className="w-full min-w-[760px] text-[13px] tabular-nums">
@@ -73,7 +80,7 @@ function Curves({ data, kind, load }) {
                   <th className="py-1.5 text-left font-medium">{kind}</th><th className="pl-4 text-left font-medium">Still watching</th><th className="pl-4 font-medium">After {spot(data.mark)}</th><th className="pl-4 font-medium">Halfway</th><th className="pl-6 text-left font-medium">Where you lost more than usual</th>
                 </tr>
               </thead>
-              <tbody>{uploads.map((u) => <Row key={u.id} u={u} tall={tall} />)}</tbody>
+              <tbody>{uploads.map((u) => <Row key={u.id} u={marks ? u : { ...u, opening: undefined }} tall={tall} />)}</tbody>
             </table>
           </div>
         </>
@@ -108,13 +115,17 @@ function Reading({ data, load }) {
 }
 
 function Row({ u, tall }) {
+  const [open, setOpen] = useState(false)
   const link = (sec) => `https://www.youtube.com/watch?v=${u.id}&t=${Math.max(0, sec - 5)}s` // a little before, to see what happened
   const next = (n, usual) => <>{n === null ? '–' : <b className="text-[14px] font-semibold">{part(n)}</b>}{n !== null && usual !== null && <span className="block whitespace-nowrap text-[12px] text-[var(--ink-secondary)]">usually {part(usual)}</span>}</>
+  const wide = open && u.opening
   return (
-    <tr className="border-b border-[var(--border)] text-right align-middle last:border-0">
+    <>
+    <tr className={`text-right align-middle ${wide ? '' : 'border-b border-[var(--border)] last:border-0'}`}>
       <td className="max-w-[270px] py-2.5 text-left">
         <p className="line-clamp-2 text-[14px] font-medium leading-snug">{u.title}</p>
         <p className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-[12px] text-[var(--ink-secondary)]"><span className="shrink-0"><Label ticker={u.label} /></span><span className="whitespace-nowrap">{day(u.date)}, {length(u.sec)}</span></p>
+        {u.opening && <button type="button" aria-expanded={!!wide} onClick={() => setOpen(!open)} className="mt-1 flex cursor-pointer items-center gap-1 text-[12px] font-medium hover:underline">The opening<ChevronDown className={`h-3.5 w-3.5 transition-transform ${wide ? 'rotate-180' : ''}`} /></button>}
       </td>
       <td className="pl-4"><Curve u={u} tall={tall} /></td>
       <td className="pl-4">{next(u.start, u.start_usual)}</td>
@@ -133,6 +144,8 @@ function Row({ u, tall }) {
         {!u.drops.length && !u.again.length && <span className="text-[var(--ink-secondary)]">{u.usual ? 'Nowhere in particular' : '–'}</span>}
       </td>
     </tr>
+    {wide && <tr className="border-b border-[var(--border)] last:border-0"><td colSpan={5} className="pb-5 pt-1"><OpeningChart opening={u.opening} go={(sec) => go(link(sec))} /></td></tr>}
+    </>
   )
 }
 
@@ -155,6 +168,7 @@ function Curve({ u, tall }) {
   const [on, setOn] = useState(null)
   const W = useCurveWidth()
   const x = (i) => ((i + 0.5) / u.curve.length) * W, y = (n) => H - 2 - (Math.min(n, tall) / tall) * (H - 6)
+  const [over, story] = ['over', 'story'].map((k) => u.opening?.marks.find((m) => m.key === k))
   const move = (e) => {
     const r = e.currentTarget.getBoundingClientRect()
     setOn(Math.max(0, Math.min(u.curve.length - 1, Math.floor(((e.clientX - r.left) / r.width) * u.curve.length))))
@@ -163,6 +177,7 @@ function Curve({ u, tall }) {
     <div className="relative" style={{ width: W }}>
       <svg width={W} height={H} role="img" aria-label={`Still watching: ${part(u.curve[0])} at the start, ${part(u.half)} halfway, ${part(u.curve[u.curve.length - 1])} at the end`} className="block" onMouseMove={move} onMouseLeave={() => setOn(null)}>
         <line x1="0" x2={W} y1={H - 1} y2={H - 1} stroke="var(--border)" />
+        {over && story && <rect x={(over.sec / u.sec) * W} width={Math.max(3, ((story.sec - over.sec) / u.sec) * W)} y="0" height={H - 1} fill="var(--ink-muted)" opacity="0.35" />}
         {u.usual && <path d={curvePath(u.usual, x, y)} fill="none" stroke="var(--ink-muted)" strokeWidth="1.5" strokeDasharray="3 3" />}
         <path d={curvePath(u.curve, x, y)} fill="none" stroke="var(--chart-1)" strokeWidth="2" strokeLinejoin="round" />
         {u.drops.map((m) => <circle key={m.i} cx={x(m.i)} cy={y(u.curve[m.i])} r="4" fill="var(--warn)" stroke="var(--surface)" strokeWidth="1.5" />)}

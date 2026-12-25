@@ -16,6 +16,7 @@ import time
 from typing import Any, Callable
 
 import cc_numbers as numbers
+import cc_opening
 import cc_youtube as youtube
 from cc_advice import ENOUGH, _day, since
 from cc_db import with_db
@@ -175,7 +176,13 @@ def page(vs: list[dict], today: dt.date, kind: str) -> dict:
         out.append({"id": v["id"], "title": v["title"], "label": v["ticker"], "date": v["date"], "sec": v["sec"], "curve": curve, "usual": usual, "drops": drops, "again": again,
                     "start": at(curve, mark, v["sec"]), "start_usual": mid([x for o, c in rest for x in [at(c, mark, o["sec"])] if x is not None]), "half": curve[PARTS // 2], "half_usual": mid([c[PARTS // 2] for _, c in rest]),
                     "beside": statistics.median(beside), "day": curves[v["id"]]["day"]})
+    over = None
+    if kind == "Video":
+        try:
+            over = cc_opening.add(out, vs)
+        except Exception as e:  # the marks are an extra: the curves are there without them
+            log.warning("The openings couldn't be marked: %s", str(e)[:160])
     whole = [statistics.median(c[i] for _, c, _ in have) for i in range(PARTS)] if len(have) > ENOUGH else None
-    return {"uploads": out, "usual": whole, "mark": mark, "start": mid([u["start"] for u in out if u["start"] is not None]), "half": mid([u["half"] for u in out]), "beside": mid([u["beside"] for u in out]),
+    return {"uploads": out, "over": over, "usual": whole, "mark": mark, "start": mid([u["start"] for u in out if u["start"] is not None]), "half": mid([u["half"] for u in out]), "beside": mid([u["beside"] for u in out]),
             "missing": len(mine) - len(out), "young": sum(_day(v) > today - dt.timedelta(days=FIRST) for v in mine), "since": since(today).isoformat(), "enough": ENOUGH + 1, "read": float(numbers._state("curves_read") or 0) or None,
             "login": youtube.status(), "work": dict(_now)}
