@@ -4603,6 +4603,10 @@
           <div class="hint">When you compare a share price with the business, the card shows both as lines: revenue or profit from company filings, and real share prices. Without recent figures it stays in words.</div>
         </div>
         <div class="field">
+          <label style="display:flex;gap:8px;align-items:flex-start;"><input type="checkbox" id="settingsEvenLoudness" style="width:auto;margin-top:3px;"><span>Same sound level on everything</span></label>
+          <div class="hint">Brings Shorts and the recording in your DaVinci export up to the level YouTube plays at, without distorting. Your original recording is never changed. Every finished file is measured, and you get a note if one is off.</div>
+        </div>
+        <div class="field">
           <label style="display:flex;gap:8px;align-items:flex-start;"><input type="checkbox" id="settingsBothLooks" style="width:auto;margin-top:3px;"><span>Prepare both color looks</span></label>
           <div class="hint">Makes Look 1 and Look 2 while you review, so switching before an export costs no wait. The one you don't use takes about 3 GB and is removed when your next video comes in.</div>
         </div>
@@ -8197,6 +8201,7 @@ async function openSettings(section) {
     if ($('settingsMotionModel')) $('settingsMotionModel').value = normMotionModel;
     if ($('settingsMotionVersion')) $('settingsMotionVersion').value = config.motion_director_version || 'v1';
     if ($('settingsMotionLook')) $('settingsMotionLook').value = config.motion_look || 'clean';
+    if ($('settingsEvenLoudness')) $('settingsEvenLoudness').checked = config.even_loudness !== false;
     if ($('settingsBothLooks')) $('settingsBothLooks').checked = config.both_color_looks !== false;
     if ($('settingsCheckGraphics')) $('settingsCheckGraphics').checked = config.check_graphics !== false;
     if ($('settingsCheckLabels')) $('settingsCheckLabels').checked = config.check_labels !== false;
@@ -8304,6 +8309,7 @@ async function saveSettings() {
       check_graphics: $('settingsCheckGraphics')?.checked !== false,
       check_labels: $('settingsCheckLabels')?.checked !== false,
       real_figures: $('settingsRealFigures')?.checked !== false,
+      even_loudness: $('settingsEvenLoudness')?.checked !== false,
       both_color_looks: $('settingsBothLooks')?.checked !== false,
       motion_director_api_key: ($('settingsMotionApiKey')?.value || '').trim(),
       title_lab_anthropic_api_key: ($('settingsTlClaudeKey')?.value || '').trim(),

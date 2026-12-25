@@ -10,6 +10,12 @@ Write each line for Tevis: what he will notice, in plain words, no file or code 
 KINDS = ("new", "better", "fixed")
 
 RELEASES = [
+    {"version": "6.39.0", "date": "2026-12-25", "title": "Everything at the right volume", "changes": [
+        ("new", "Shorts and the recording in your DaVinci export now come out at the volume YouTube plays at. They used to be about 5 dB quieter than most videos next to them. Peaks are held down so nothing distorts, and your original recording is never changed."),
+        ("new", "Every finished Short and export is measured. You get a note if one is clearly too quiet or too loud. Nothing is held back."),
+        ("better", "When the export makes your recording louder, the ad and background music go up by the same amount, so the balance stays the way you know it."),
+        ("new", "The switch is in Settings, under Graphics: Same sound level on everything. Shorts you already have stay as they are until you make them again."),
+    ]},
     {"version": "6.38.0", "date": "2026-12-25", "title": "The right ticker and real figures", "changes": [
         ("new", "When you compare a share price with the business, the card now shows both as lines: revenue or profit from company filings, and real share prices. It used to show only words."),
         ("new", "If the real figures say the opposite of a card, it gets a note. A growing share count is mentioned too. Without recent figures, or when one side grew so much that the other would look flat (Nebius), the card stays in words. You can switch each card back to words, or all of them in Settings, under Graphics."),

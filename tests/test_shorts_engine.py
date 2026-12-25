@@ -1533,6 +1533,7 @@ class TestShortsPackagingAndCoverM3(unittest.TestCase):
                     "-f", "lavfi", "-i", "testsrc2=size=1080x1920:rate=30:duration=6",
                     "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=6",
                     "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p",
+                    "-af", "volume=4.8dB",  # a clean Short is at the usual sound level too
                     "-c:a", "aac", "-b:a", "96k", str(clean_mp4),
                 ],
                 check=True,

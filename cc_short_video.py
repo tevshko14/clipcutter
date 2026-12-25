@@ -36,6 +36,7 @@ import numpy as np
 import cc_factlock as factlock
 from cc_config import APP_DIR, load_config
 from cc_log import log
+import cc_loudness as loudness
 import cc_work
 
 # ---------- Verified Official Local Matting Model URLs ----------
@@ -3298,6 +3299,10 @@ def compose_vertical_short(
             tmp_backup = voice_backup.with_name(f".{voice_backup.stem}.{uuid.uuid4().hex[:8]}.m4a")
             shutil.copy2(staged_voice, tmp_backup)
             os.replace(tmp_backup, voice_backup)
+        if loudness.on() and loudness.plan(out_p)["filter"]:
+            # Sound effects and music are mixed for the voice as it was recorded, so that is what a remix has to start from.
+            if short_audio.ensure_clean_voice_backup(out_p):
+                loudness.level_in_place(out_p)
         elapsed = time.time() - t0
         if progress_cb:
             progress_cb(100.0, f"Short ready ({round(out_p.stat().st_size / (1024 * 1024), 1)} MB in {elapsed:.1f}s)")

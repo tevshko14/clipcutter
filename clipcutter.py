@@ -191,6 +191,7 @@ import cc_live_shorts as live_shorts
 import cc_short_post as short_post
 import cc_advice as advice
 import cc_worth as worth
+import cc_loudness as loudness
 import cc_moves as next_moves
 import cc_channel as channel
 import cc_early as early
@@ -1262,7 +1263,7 @@ def api_update_config():
         config["motion_director_version"] = data["motion_director_version"]
     if data.get("motion_look") in ("clean", "classic"):
         config["motion_look"] = data["motion_look"]
-    for key in ("check_graphics", "check_labels", "real_figures", "both_color_looks"):
+    for key in ("check_graphics", "check_labels", "real_figures", "both_color_looks", "even_loudness"):
         if isinstance(data.get(key), bool):
             config[key] = data[key]
     if "motion_density" in data:
@@ -6552,6 +6553,14 @@ def _run_roughcut_export_core(job_id: str, data: dict, task_id: str = "") -> tup
             grade_warning = f"{look_lbl} color grade failed ({str(ce)[:140]}) — exported using raw ungraded video."
             export_src_video = src_video
 
+    raise_db, sound = 0.0, {}
+    if loudness.on():
+        _set_export_task(task_id, message="Setting the sound level…")
+        if export_src_video == src_video:
+            export_src_video = loudness.copy_of(src_video)
+        raise_db = loudness.plan(src_video)["gain"] if export_src_video != src_video else 0.0
+        sound = loudness.check(export_src_video)
+
     _set_export_task(task_id, message="Writing DaVinci Resolve .fcpxml & .srt timeline…")
     out_dir = Path(data.get("output_dir") or Path(src_video).parent)
     stem = Path(job["video_path"]).stem
@@ -6607,6 +6616,7 @@ def _run_roughcut_export_core(job_id: str, data: dict, task_id: str = "") -> tup
             export_src_video, video_info, timeline, fcpxml_path,
             mode=mode, units=analysis.get("units", []), visuals=placements, prevet_data=prevet_data,
             music_cfg=music_cfg, ad=ad, placed=placed, make_title=_make_title, make_subscribe=_make_subscribe, under_title=under_title,
+            raise_db=raise_db,
         )
 
     title_warning, reels = "", [p for p in placements if p.get("reel") and p.get("enabled")]
@@ -6698,8 +6708,9 @@ def _run_roughcut_export_core(job_id: str, data: dict, task_id: str = "") -> tup
         "mode": mode,
         "color_look": color_look,
         "graded_video_path": export_src_video,
+        "sound": sound,
         "warning": " ".join(filter(None, [
-            grade_warning, title_warning, sub_note, held_note and f"{held_note} (Step 3).",
+            grade_warning, title_warning, sub_note, sound.get("note"), held_note and f"{held_note} (Step 3).",
             outdated and f"{outdated} graphic(s) have fixes that aren't in this export; press Render in Step 3, then export again.",
         ])),
         "fcpxml_path": fcpxml_path,

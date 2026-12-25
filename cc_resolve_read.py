@@ -86,7 +86,7 @@ def timelines(db: Path) -> list[dict[str, Any]]:
 
 def is_recording(file_name: str, stem: str) -> bool:
     """783 - bmnr.mp4 comes back from an export as 783 - bmnr_synced+300ms_look2_3daba500.mp4."""
-    return bool(stem) and re.match(re.escape(stem) + r"(_synced|_cfr|_look\d|\.)", file_name) is not None
+    return bool(stem) and re.match(re.escape(stem) + r"(_synced|_cfr|_look\d|_level_|\.)", file_name) is not None
 
 
 def finished_timeline(tls: list[dict[str, Any]], stem: str) -> Optional[dict[str, Any]]:

@@ -26,6 +26,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 import numpy as np
 
+import cc_loudness as loudness
 from cc_config import APP_DIR
 
 SR = 48000
@@ -791,6 +792,7 @@ def remix_short_audio_in_place(mp4_path: Path, short_spec: Dict[str, Any]) -> Di
             raise RuntimeError(f"Audio remix failed: {(res.stderr or '')[:260]}")
 
     tmp_out.replace(mp4_path)
+    loudness.level_in_place(mp4_path)
     return {
         "ok": True,
         "restored_original": (not stems["sfx_wav"] and not stems["music_wav"]),

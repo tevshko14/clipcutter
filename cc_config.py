@@ -106,6 +106,8 @@ DEFAULT_CONFIG = {
     "check_labels": True,
     # Draws the price vs fundamentals card from company filings and share prices (cc_figures.py).
     "real_figures": True,
+    # Brings Shorts and exported recordings to the level YouTube plays at (cc_loudness.py).
+    "even_loudness": True,
     # Also makes the color look he didn't pick, so changing it at export costs no wait.
     "both_color_looks": True,
     "motion_density": "high",

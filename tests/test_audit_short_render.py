@@ -5,6 +5,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+import cc_loudness as loudness
 import cc_short_audio as short_audio
 import cc_short_video as sv
 import cc_shorts as sh
@@ -113,6 +114,12 @@ class SoundDesign(RenderCase):
         self.assertGreater(_tone_level(backup, 300), -35)
         self.assertGreater(_tone_level(backup, 2000), -50)
         self.assertLess(_tone_level(backup, 5000), -55)
+
+    def test_a_finished_short_is_at_the_usual_level(self):
+        res = self.compose(layout="full_bleed_cutaway", beats=[])
+        self.assertAlmostEqual(loudness.measure(res["output_path"])["lufs"], loudness.TARGET, delta=0.7)
+        voice = short_audio.clean_voice_backup_path(Path(res["output_path"]))
+        self.assertLess(loudness.measure(voice)["lufs"], loudness.TARGET - 3)  # as recorded, for a later remix
 
     def test_failed_render_keeps_the_old_backup(self):
         out = self.root / "out.mp4"

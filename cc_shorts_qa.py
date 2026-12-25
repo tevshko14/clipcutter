@@ -34,6 +34,7 @@ import uuid
 from typing import Any, Dict, List, Optional, Tuple
 
 import cc_factlock as factlock
+import cc_loudness as loudness
 from cc_config import APP_DIR, load_config
 from cc_db import row_to_dict, rows_to_list, with_db
 from cc_log import log
@@ -483,6 +484,9 @@ def run_short_visual_qa(
     probe = cs["probe"]
     mean_vol_db = _check_audio_mean_volume_db(vid_p) if probe.get("has_audio") else None
     issues = _audit_short_spec_deterministically(spec, probe, cs["frame_stats"], mean_vol_db, held)
+    sound = loudness.check(vid_p) if probe.get("has_audio") else {}
+    if sound.get("note"):
+        issues.append({"timestamp": "", "severity": "warn", "category": "sound", "description": sound["note"], "fix": "Make this Short again."})
 
     vision_used = False
     vision_model = ""
@@ -555,6 +559,7 @@ def run_short_visual_qa(
         "vision_model": vision_model,
         "audio_ok": bool(probe.get("has_audio")) and (mean_vol_db is None or mean_vol_db >= -68.0),
         "mean_volume_db": mean_vol_db,
+        "sound": sound,
         "duration_sec": round(float(probe.get("duration") or 0.0), 2),
         "checked_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
     }

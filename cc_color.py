@@ -28,6 +28,7 @@ from PIL import Image, ImageFilter
 
 from cc_config import APP_DIR, load_config
 from cc_log import log
+import cc_loudness as loudness
 import cc_work
 
 _GRADE_LOCKS_GUARD = threading.Lock()
@@ -393,7 +394,7 @@ def _graded_output_path(src_p: Path, lid: str, out_dir: Optional[str | Path] = N
     target_dir.mkdir(parents=True, exist_ok=True)
     st = src_p.stat()
     # v2 cache tag reflects fast trilinear + no-CPU-vignette sequential VideoToolbox encode
-    sig = hashlib.md5(f"{src_p.resolve()}|{st.st_size}|{int(st.st_mtime)}|{lid}|v2".encode()).hexdigest()[:8]
+    sig = hashlib.md5(f"{src_p.resolve()}|{st.st_size}|{int(st.st_mtime)}|{lid}|v2{loudness.TAG if loudness.on() else ''}".encode()).hexdigest()[:8]
     return target_dir / f"{src_p.stem}_{lid}_{sig}.mp4"
 
 
@@ -484,6 +485,7 @@ def render_graded_video_if_needed(
     if not vf:
         return str(src_p)
 
+    leveled = loudness.on()
     out_mp4 = _graded_output_path(src_p, lid, out_dir=out_dir)
     out_key = str(out_mp4)  # the same for a spare, so an export waits for it instead of starting over
     lock = _get_grade_lock(out_key)
@@ -519,13 +521,14 @@ def render_graded_video_if_needed(
         _GRADE_PROGRESS[out_key] = {"status": "running", "pct": 1, "eta_sec": None, "look_id": lid}
         tmp_mp4 = out_mp4.parent / f".{out_mp4.stem}_{os.getpid()}_{threading.get_ident()}_tmp.mp4"
 
+        sound = loudness.audio_args(src_p) if leveled else ["-c:a", "copy"]
         cmd_hw = [
             "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
             "-hwaccel", "videotoolbox", "-filter_threads", "12",
             "-i", str(src_p),
             "-vf", vf,
             "-c:v", "h264_videotoolbox", "-b:v", "22M", "-allow_sw", "1", "-pix_fmt", "yuv420p",
-            "-c:a", "copy",
+            *sound,
             "-movflags", "+faststart",
             "-progress", "pipe:1", "-nostats",
             str(tmp_mp4),
@@ -547,7 +550,7 @@ def render_graded_video_if_needed(
                 "-i", str(src_p),
                 "-vf", vf,
                 "-c:v", "libx264", "-preset", "fast", "-crf", "17", "-pix_fmt", "yuv420p",
-                "-c:a", "copy",
+                *sound,
                 "-movflags", "+faststart",
                 "-progress", "pipe:1", "-nostats",
                 str(tmp_mp4),

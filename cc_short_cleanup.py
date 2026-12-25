@@ -372,7 +372,7 @@ def files_of(row: dict) -> list[Path]:
     if not mp4:
         return []
     p = Path(mp4)
-    sides = [p, *(p.with_name(p.stem + end) for end in ("_clean_base_av.mp4", "_captions.mov")), *(Path(row[k]) for k in ("fcpxml_path", "srt_path") if row.get(k))]
+    sides = [p, *(p.with_name(p.stem + end) for end in ("_clean_base_av.mp4", "_captions.mov", "_clean_voice.m4a")), *(Path(row[k]) for k in ("fcpxml_path", "srt_path") if row.get(k))]
     return [f for f in dict.fromkeys(sides) if f.is_file()]
 
 

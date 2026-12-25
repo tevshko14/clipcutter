@@ -1979,6 +1979,7 @@ def export_fcpxml(
     make_title: Optional[Callable[[list], str]] = None,
     under_title: Optional[list[dict]] = None,
     make_subscribe: Optional[Callable[[dict, list], str]] = None,
+    raise_db: float = 0.0,  # how much louder the recording was made, so the ad and the music keep up with it
 ) -> str:
     """Export a non-destructive DaVinci Resolve FCPXML v1.9 timeline.
 
@@ -2616,11 +2617,13 @@ def export_fcpxml(
                     hasAudio="1", audioSources="1", audioChannels="2", audioRate="48000",
                 )
                 ET.SubElement(ad_asset, "media-rep", kind="original-media", src="file://" + urllib.parse.quote(ad["path"]))
-                ET.SubElement(
+                ad_el = ET.SubElement(
                     spine, "asset-clip", name=Path(ad["path"]).stem, ref="r_ad",
                     offset=_fcpx_time(tl_cursor, fps_num, fps_den), start=_fcpx_time(ad_src_f, fps_num, fps_den),
                     duration=_fcpx_time(ad_dur_f, fps_num, fps_den), tcFormat="NDF",
                 )
+                if raise_db:
+                    ET.SubElement(ad_el, "adjust-volume", amount=f"{raise_db:.1f}dB")
                 tl_cursor += ad_dur_f
 
         for vs, ve, vlbl, vnote in pending_v2:
@@ -2900,7 +2903,7 @@ def export_fcpxml(
             else:
                 target_f = tl_cursor
 
-            gain_db = float(m_cfg.get("gain_db", -26.0))
+            gain_db = float(m_cfg.get("gain_db", -26.0)) + raise_db
             first_c, first_el, first_tl_off = clip_els[0]
             placed_m = 0
             while placed_m < target_f:
