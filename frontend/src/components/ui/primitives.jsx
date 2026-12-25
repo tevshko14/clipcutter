@@ -222,7 +222,9 @@ export function Select({ className, children, value, defaultValue, onChange, dis
     const onKey = (e) => {
       if (e.key === 'Escape') setOpen(false)
     }
-    const onScroll = () => setOpen(false)
+    const onScroll = (e) => {
+      if (!menuRef.current?.contains(e.target)) setOpen(false) // scrolling the menu itself keeps it open
+    }
     window.addEventListener('pointerdown', onDown, true)
     window.addEventListener('keydown', onKey)
     window.addEventListener('scroll', onScroll, true)

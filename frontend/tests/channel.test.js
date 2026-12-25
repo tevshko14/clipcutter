@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { find, held, length, monthName, openNote, ready, sort, steps } from '../src/lib/channel.js'
+import { find, held, length, matching, monthName, openNote, ready, sort, steps } from '../src/lib/channel.js'
 
 const item = (more = {}) => ({ id: 'a', type: 'Video', ticker: 'MU', sure: { type: true, ticker: true }, why: '', use: null, ok: false, ...more })
 const unsure = { type: true, ticker: false }
@@ -52,4 +52,12 @@ test('a month says which part of it counts, and why it is not finished', () => {
 test('the list can start where the new way of counting starts', () => {
   const v = (id, date) => ({ id, title: id, ticker: 'MU', type: 'Video', date })
   assert.deepEqual(find([v('a', '2026-08-26'), v('b', '2026-08-27'), v('c', '2027-01-02')], { since: '2026-08-27' }).map((x) => x.id), ['c', 'b'])
+})
+
+test('typing a label offers the ones already used', () => {
+  const labels = ['AMZN', 'MACRO NEWS', 'MU', 'POWER HOUR']
+  assert.deepEqual(matching(labels, ''), labels)
+  assert.deepEqual(matching(labels, ' m'), ['MACRO NEWS', 'MU', 'AMZN'])
+  assert.deepEqual(matching(labels, 'hour'), ['POWER HOUR'])
+  assert.deepEqual(matching(labels, 'brand new'), [])
 })

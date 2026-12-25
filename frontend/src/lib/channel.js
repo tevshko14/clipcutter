@@ -69,6 +69,13 @@ export function sort(draft) {
   }
 }
 
+/** The labels that fit what was typed: the ones that start with it first. */
+export function matching(labels, text) {
+  const q = text.trim().toUpperCase()
+  const starts = labels.filter((l) => l.startsWith(q))
+  return q ? [...starts, ...labels.filter((l) => !l.startsWith(q) && l.includes(q))] : labels
+}
+
 const SORTS = {
   date: (v) => v.date, title: (v) => v.title.toLowerCase(), type: (v) => v.type, ticker: (v) => v.ticker, sec: (v) => v.sec, views: (v) => v.views,
   held, engaged: (v) => v.engaged, ctr: (v) => v.ctr, imp: (v) => v.imp, subs: (v) => v.subs, rev: (v) => v.rev,

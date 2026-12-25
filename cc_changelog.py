@@ -10,6 +10,10 @@ Write each line for Tevis: what he will notice, in plain words, no file or code 
 KINDS = ("new", "better", "fixed")
 
 RELEASES = [
+    {"version": "6.27.1", "date": "2026-12-25", "title": "Label lists open where they should", "changes": [
+        ("fixed", "On the Channel page, the list of tickers and shows opened in a corner of the window. It now opens right under the box, and gets shorter as you type."),
+        ("fixed", "Long dropdown lists closed as soon as you scrolled in them, so you couldn't reach the bottom."),
+    ]},
     {"version": "6.27.0", "date": "2026-12-25", "title": "A fair starting line for your numbers", "changes": [
         ("better", "YouTube changed what counts as a view in late August, so older views can't be compared with new ones. The Channel page now starts fresh on August 27, and no average, chart or ranking mixes the two. Older periods are still there in the menu at the top right."),
         ("new", "Videos, livestreams and Shorts each have their own view: videos by stock, livestreams by show. All together shows what each kind brings in."),
