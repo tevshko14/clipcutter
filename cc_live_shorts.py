@@ -32,6 +32,7 @@ import cc_shorts as sh
 from cc_config import APP_DIR, load_config
 from cc_db import rows_to_list, with_db
 from cc_log import log
+import cc_work
 
 SOURCE_KIND = "live_draft"
 MAX_GAP_SEC, MAX_GROUP_SEC = 90, 15 * 60
@@ -860,7 +861,8 @@ def start(session_id: str, wanted: list[list[str]], use_ai: bool = True, plan_on
                     task["message"] = head + text
 
                 try:
-                    made.append(draft(session_id, ids, say, use_ai, plan_only)["id"])
+                    with cc_work.work("Short draft from a stream", session_id):
+                        made.append(draft(session_id, ids, say, use_ai, plan_only)["id"])
                 except PlanAway as e:  # the others would get the same answer
                     log.warning("Live Shorts are waiting for the Claude plan: %s", e)
                     failed += [{"clips": w, "why": f"Your Claude plan didn't answer. {e}"[:240], "plan": True} for w in wanted[n - 1:]]

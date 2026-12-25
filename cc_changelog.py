@@ -10,6 +10,12 @@ Write each line for Tevis: what he will notice, in plain words, no file or code 
 KINDS = ("new", "better", "fixed")
 
 RELEASES = [
+    {"version": "6.25.0", "date": "2026-12-25", "title": "Shorts and exports finish sooner", "changes": [
+        ("better", "Your Mac used to slow ClipCutter to about a quarter of its speed once you worked in another app for half a minute, and Shorts took far longer for it. ClipCutter now asks for full speed while a job is running, and stops asking when it's done. During a live show it doesn't ask, so your stream keeps the room."),
+        ("better", "Shorts cut you out and make the graphics at the same time instead of one after the other. The Short itself looks the same."),
+        ("better", "A new video starts on the color look you used last, and that's the one ClipCutter gets ready while you review. Before, it always got Look 1 ready, so choosing Look 2 meant waiting at the export."),
+        ("new", "ClipCutter now keeps how long every job took, so we can see what's slow and whether a change really helped."),
+    ]},
     {"version": "6.24.1", "date": "2026-12-24", "title": "News that's ready when you open your Mac", "changes": [
         ("fixed", "The news check could start while your Mac was closed, crawl for hours and miss topics. It now waits until your Mac is really open. If your Mac sleeps in the middle of a check, that check ends, keeps what it found, and the rest starts again as soon as you're back."),
         ("better", "Your Mac no longer dozes off by itself while a news check is running. Closing the lid still puts it to sleep."),

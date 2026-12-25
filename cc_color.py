@@ -28,6 +28,7 @@ from PIL import Image, ImageFilter
 
 from cc_config import APP_DIR
 from cc_log import log
+import cc_work
 
 _GRADE_LOCKS_GUARD = threading.Lock()
 _GRADE_LOCKS: Dict[str, threading.Lock] = {}
@@ -630,7 +631,8 @@ def start_background_prebake(src_video: str | Path, look_id: str) -> Dict[str, A
 
         def _worker():
             try:
-                render_graded_video_if_needed(src_p, lid, cancel_event=cancel_ev, low_priority=True)
+                with cc_work.work("Color look ahead of time", src_p.name):
+                    render_graded_video_if_needed(src_p, lid, cancel_event=cancel_ev, low_priority=True)
             except Exception as e:
                 if "cancelled" not in str(e).lower():
                     log.warning("Background color pre-bake (%s) stopped: %s", lid, e)

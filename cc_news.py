@@ -30,6 +30,7 @@ import cc_title_lab as tlab
 from cc_config import config_transaction, load_config, save_config
 from cc_db import with_db
 from cc_log import log
+import cc_work
 
 ET = ZoneInfo("America/New_York")
 WATCH = "NVDA AMD AVGO MU NBIS CRWV IREN META AMZN GOOGL MSFT ANT SOFI HOOD SPCX RKLB BMNR TSLA".split()
@@ -669,6 +670,7 @@ def start(batch: str = "", topics: list[str] | None = None) -> dict:
     return dict(RUN)
 
 
+@cc_work.timed("News")
 def _run(day: str, batch: str, todo: list[str], now: dt.datetime) -> None:
     problem = ""
     try:
@@ -704,6 +706,8 @@ def _run(day: str, batch: str, todo: list[str], now: dt.datetime) -> None:
         with ThreadPoolExecutor(3 if _busy() else len(TOPICS)) as pool:
             problems = [p for p in pool.map(one, todo) if p]
         slept = bool(RUN.get("slept"))
+        if problems:
+            cc_work.failed()
         problem = PLAN_AWAY if len(problems) == len(todo) and not slept else ""
         if len(problems) < len(todo) and not slept:
             tidy(day, batch)

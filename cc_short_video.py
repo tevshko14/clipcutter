@@ -19,6 +19,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import queue
 import shutil
 import subprocess
 import tempfile
@@ -28,13 +29,14 @@ import urllib.request
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, Iterable, Iterator, List, Optional, Tuple
 
 import numpy as np
 
 import cc_factlock as factlock
 from cc_config import APP_DIR, load_config
 from cc_log import log
+import cc_work
 
 # ---------- Verified Official Local Matting Model URLs ----------
 
@@ -675,6 +677,104 @@ def _compute_presenter_bust_crop(
     return x, 0, cw, ch
 
 
+class Stopped(RuntimeError):
+    """This step was told to stop because the one beside it failed."""
+
+
+def side_by_side(beside: Callable[[], Any], here: Callable[[], Any], stop: threading.Event) -> Tuple[Any, Any]:
+    """Run `beside` on its own thread while `here` runs on this one. If one fails, `stop` is set for the other, and both are over before this returns."""
+    got: Dict[str, Any] = {}
+
+    def run() -> None:
+        try:
+            got["value"] = beside()
+        except BaseException as e:
+            got["error"] = e
+            stop.set()
+
+    other = threading.Thread(target=run, daemon=True, name="short-beside")
+    other.start()
+    try:
+        mine = here()
+    except Stopped:
+        other.join()
+        raise got.get("error") or RuntimeError("The render was stopped.")
+    except BaseException:
+        stop.set()
+        other.join()
+        raise
+    other.join()
+    if "error" in got:
+        raise got["error"]
+    return got["value"], mine
+
+
+def _read_ahead(items: Iterable[Any], size: int = 8) -> Iterator[Any]:
+    """The same items in the same order, made on another thread a few ahead of where they're used."""
+    ready: "queue.Queue[Tuple[str, Any]]" = queue.Queue(size)
+    stop = threading.Event()
+
+    def put(kind: str, value: Any) -> bool:
+        while not stop.is_set():
+            try:
+                ready.put((kind, value), timeout=0.2)
+                return True
+            except queue.Full:
+                pass
+        return False
+
+    def run() -> None:
+        try:
+            for item in items:
+                if not put("item", item):
+                    return
+            put("end", None)
+        except BaseException as e:
+            put("error", e)
+
+    reader = threading.Thread(target=run, daemon=True, name="frames-in")
+    reader.start()
+    try:
+        while True:
+            kind, value = ready.get()
+            if kind == "error":
+                raise value
+            if kind == "end":
+                return
+            yield value
+    finally:
+        stop.set()
+        reader.join()
+
+
+class _WriteBehind:
+    """Hands frames to `write` on another thread, in order. An error there is raised by the next put() or by close()."""
+
+    def __init__(self, write: Callable[[Any], Any], size: int = 8):
+        self._write, self._todo, self._error = write, queue.Queue(size), None
+        self._thread = threading.Thread(target=self._run, daemon=True, name="frames-out")
+        self._thread.start()
+
+    def _run(self) -> None:
+        while (item := self._todo.get()) is not None:
+            if self._error is None:  # after an error the rest is only taken off the queue, so put() never hangs
+                try:
+                    self._write(item)
+                except BaseException as e:
+                    self._error = e
+
+    def put(self, item: Any) -> None:
+        if self._error is not None:
+            raise self._error
+        self._todo.put(item)
+
+    def close(self, check: bool = True) -> None:
+        self._todo.put(None)
+        self._thread.join()
+        if check and self._error is not None:
+            raise self._error
+
+
 def matte_presenter_video(
     src_video: str | Path,
     out_alpha_mov: str | Path,
@@ -685,6 +785,7 @@ def matte_presenter_video(
     chroma_blend: float = 0.08,
     speaker_focus: str = "auto",
     progress_cb: Optional[Callable[[float, str], None]] = None,
+    stop: Optional[threading.Event] = None,
 ) -> Dict[str, Any]:
     """Generate a crisp transparent RGBA `.mov` of the presenter (AI Virtual Green Screen OR Physical Chroma Key).
 
@@ -828,17 +929,24 @@ def matte_presenter_video(
         torch_mod = _torch
         side_fade_t = _torch.from_numpy(side_fade).to(device=rvm_mps_dev, dtype=_torch.float32)
 
-    frames_written = 0
-    try:
+    def _crops() -> Iterator[np.ndarray]:
         while True:
             ok, bgr = cap.read()
             if not ok or bgr is None:
-                break
-
+                return
             crop = bgr[cy : cy + ch, cx : cx + cw]
             if crop.shape[1] != out_w or crop.shape[0] != out_h:
                 crop = cv2.resize(crop, (out_w, out_h), interpolation=cv2.INTER_AREA)
-            rgb = cv2.cvtColor(crop, cv2.COLOR_BGR2RGB)
+            yield cv2.cvtColor(crop, cv2.COLOR_BGR2RGB)
+
+    frames_written = 0
+    # Reading and saving each have their own thread, so the cutout itself never waits for either.
+    frames, saver = _read_ahead(_crops()), _WriteBehind(lambda rgba: enc.stdin.write(rgba.tobytes()))
+    finished = False
+    try:
+        for rgb in frames:
+            if stop is not None and stop.is_set():
+                raise Stopped("The cutout was stopped.")
 
             if use_rvm and rvm_mps_model is not None and torch_mod is not None:
                 with torch_mod.no_grad():
@@ -900,7 +1008,7 @@ def matte_presenter_video(
                 alpha_u8 = (np.clip(pha_2d, 0.0, 1.0) * 255.0).astype(np.uint8)
                 rgba = np.dstack([rgb, alpha_u8])
 
-            enc.stdin.write(rgba.tobytes())
+            saver.put(rgba)
             frames_written += 1
 
             if use_rvm and frames_written % 150 == 0:
@@ -912,12 +1020,21 @@ def matte_presenter_video(
             if progress_cb and (frames_written % 30 == 0 or frames_written == total_frames):
                 pct = min(98.0, 100.0 * frames_written / float(total_frames))
                 progress_cb(pct, f"Matting presenter ({frames_written}/{total_frames} frames)…")
+        saver.close()
+        finished = True
     finally:
+        frames.close()  # the reader is done with `cap` before it is released
         cap.release()
+        if not finished:
+            enc.kill()
+            saver.close(check=False)
         try:
             enc.stdin.close()
         except Exception:
             pass
+        if not finished:
+            enc.wait()
+            enc.stderr.close()
         if mp_segmenter is not None:
             try:
                 mp_segmenter.close()
@@ -1120,6 +1237,7 @@ def render_short_remotion_clips(
     out_dir: Path,
     motion_style: Optional[Dict[str, Any]] = None,
     progress_cb: Optional[Callable[[float, str], None]] = None,
+    stop: Optional[threading.Event] = None,
 ) -> Dict[str, str]:
     """Render one or more `DynamicShortClip` jobs (opaque H.264 MP4 or transparent ProRes 4444 MOV) via warm Remotion worker.
 
@@ -1198,6 +1316,8 @@ def render_short_remotion_clips(
 
         total = len(pending)
         for idx, (jid, tpl, dur, is_overlay, input_props, out_file, ext) in enumerate(pending):
+            if stop is not None and stop.is_set():
+                raise Stopped("The graphics were stopped.")
             if progress_cb:
                 progress_cb(15.0 + 80.0 * (idx / float(total)), f"Rendering 9:16 graphic {idx + 1}/{total} ({tpl})…")
 
@@ -2628,13 +2748,16 @@ def compose_vertical_short(
                 },
             })
 
-        if progress_cb:
-            progress_cb(28.0, f"Rendering {len(remotion_jobs)} native 9:16 Remotion clips…")
-        rendered_map = render_short_remotion_clips(
-            remotion_jobs,
-            out_dir=wdir / "remotion_cache",
-            motion_style=motion_style,
-        )
+        stop = threading.Event()
+
+        def _render_graphics() -> Dict[str, str]:
+            with cc_work.work("Short step: graphics", wdir.name):
+                return render_short_remotion_clips(remotion_jobs, out_dir=wdir / "remotion_cache", motion_style=motion_style, stop=stop)
+
+        if layout != "presenter_cutout":  # there the graphics are made while he is cut out, below
+            if progress_cb:
+                progress_cb(28.0, f"Rendering {len(remotion_jobs)} native 9:16 Remotion clips…")
+            rendered_map = _render_graphics()
 
         # 4. Layout-Specific Base Video Construction
         matting_meta: Optional[Dict[str, Any]] = None
@@ -2648,20 +2771,25 @@ def compose_vertical_short(
             use_whip_pan = False  # the wipe would smear the empty backdrop in as the camera ends
 
         if layout == "presenter_cutout":
-            # Layer 0: Full-bleed 1080x1920 motion / chart / B-roll reel
-            if progress_cb:
-                progress_cb(52.0, "Assembling 9:16 slide & video backdrop reel…")
-            bg_reel, audio_events = _build_beat_reel(
-                beats,
-                total_dur=total_dur,
-                target_w=SHORT_W,
-                target_h=SHORT_H,
-                work_dir=wdir,
-                rendered_motion_map=rendered_map,
-                fallback_video=None,
-                fps=SHORT_FPS,
-                whip_pan=use_whip_pan,
-            )
+            def _backdrop() -> Tuple[Dict[str, str], Path, List[Dict[str, Any]]]:
+                """Layer 0: the graphics, joined into one full-size reel. Then the full-screen camera, which only needs the recording."""
+                rendered = _render_graphics()
+                with cc_work.work("Short step: graphics reel", wdir.name):
+                    reel, events = _build_beat_reel(
+                        beats,
+                        total_dur=total_dur,
+                        target_w=SHORT_W,
+                        target_h=SHORT_H,
+                        work_dir=wdir,
+                        rendered_motion_map=rendered,
+                        fallback_video=None,
+                        fps=SHORT_FPS,
+                        whip_pan=use_whip_pan,
+                    )
+                if full_cam_spans and not stop.is_set():
+                    with cc_work.work("Short step: full-screen camera", wdir.name):
+                        _full_screen_camera(camera_src, wdir, camera_focus)  # kept, and picked up further down
+                return rendered, reel, events
 
             # Layer 1: Keyed presenter foreground (cached across banner/caption/beat re-renders -> 0s on tweaks!)
             chroma_col = str(short_spec.get("chroma_color") or "0x00b140")
@@ -2692,22 +2820,35 @@ def compose_vertical_short(
                     "cached": True,
                 }
                 if progress_cb:
-                    progress_cb(76.0, "Reusing cached virtual green screen presenter (0s)…")
+                    progress_cb(28.0, f"Making {len(remotion_jobs)} graphics (your cutout is kept from last time)…")
+                rendered_map, bg_reel, audio_events = _backdrop()
             else:
                 if progress_cb:
-                    progress_cb(60.0, f"Generating virtual green screen presenter ({matting_mode} on GPU)…")
+                    progress_cb(28.0, f"Cutting you out and making {len(remotion_jobs)} graphics at the same time…")
                 alpha_part = _partial_path(alpha_mov)
-                matting_meta = matte_presenter_video(
-                    camera_src,
-                    alpha_part,
-                    matting_mode=matting_mode,
-                    target_h=bust_h,
-                    chroma_color=chroma_col,
-                    chroma_similarity=chroma_sim,
-                    chroma_blend=chroma_bld,
-                    speaker_focus=camera_focus,
-                )
-                os.replace(alpha_part, alpha_mov)
+
+                def _cut_out() -> Dict[str, Any]:
+                    with cc_work.work("Short step: cutout", wdir.name):
+                        meta = matte_presenter_video(
+                            camera_src,
+                            alpha_part,
+                            matting_mode=matting_mode,
+                            target_h=bust_h,
+                            chroma_color=chroma_col,
+                            chroma_similarity=chroma_sim,
+                            chroma_blend=chroma_bld,
+                            speaker_focus=camera_focus,
+                            stop=stop,
+                        )
+                    os.replace(alpha_part, alpha_mov)  # kept even if a graphic fails, so a retry is quick
+                    if progress_cb:
+                        progress_cb(65.0, "You're cut out, finishing the rest of the picture…")
+                    return meta
+
+                try:
+                    (rendered_map, bg_reel, audio_events), matting_meta = side_by_side(_backdrop, _cut_out, stop)
+                finally:
+                    alpha_part.unlink(missing_ok=True)
                 matting_meta["output_path"] = str(alpha_mov)
             pw, ph = matting_meta["size"]
             if presenter_x == "left":

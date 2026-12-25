@@ -44,6 +44,7 @@ from PIL import Image, ImageDraw, ImageFilter, ImageFont
 from cc_config import APP_DIR, load_config, save_config, config_transaction
 from cc_db import row_to_dict, rows_to_list, with_db, safe_json as _safe_json
 from cc_log import log
+import cc_work
 import cc_cutout as cutout
 import cc_upscale as upscaler
 import cc_title_lab as tlab
@@ -2418,6 +2419,7 @@ def start_concept_race(
                 )
                 conn.commit()
         except Exception as e:
+            cc_work.failed()
             log.warning("thumb_race %s failed: %s", race_id, e)
             with with_db() as conn:
                 conn.execute(
@@ -2426,7 +2428,7 @@ def start_concept_race(
                 )
                 conn.commit()
 
-    threading.Thread(target=_worker, daemon=True).start()
+    threading.Thread(target=cc_work.timed("Thumbnail ideas", _worker, race_id), daemon=True).start()
     return get_concept_race(race_id)
 
 
@@ -3411,6 +3413,7 @@ def start_render_job(payload: Dict[str, Any]) -> Dict[str, Any]:
                 )
                 conn.commit()
         except Exception as e:
+            cc_work.failed()
             log.warning("thumb_gen %s failed: %s", gen_id, e)
             with with_db() as conn:
                 conn.execute(
@@ -3419,7 +3422,7 @@ def start_render_job(payload: Dict[str, Any]) -> Dict[str, Any]:
                 )
                 conn.commit()
 
-    threading.Thread(target=_worker, daemon=True).start()
+    threading.Thread(target=cc_work.timed("Thumbnail picture", _worker, gen_id), daemon=True).start()
     return get_generation(gen_id)
 
 

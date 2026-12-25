@@ -149,7 +149,7 @@ from cc_config import (
     list_all_motion_presets, resolve_motion_style,
 )
 from cc_db import (
-    get_db, with_db, init_db, row_to_dict, rows_to_list,
+    get_db, with_db, init_db, row_to_dict, rows_to_list, safe_json,
     get_session_output_dir, snipcut_update as _snipcut_update,
     roughcut_update as _roughcut_update,
     producer_update as _producer_update,
@@ -202,6 +202,7 @@ import cc_autolive as autolive_eng
 import cc_autocut as autocut_eng
 import cc_tidy as tidy_eng
 import cc_edit_lessons as lessons
+import cc_work
 import base64
 import zipfile
 
@@ -425,7 +426,10 @@ def download_clip(clip_id: str, url: str):
         with _intake_sem:
             conn.execute("UPDATE clips SET status = 'downloading' WHERE id = ?", (clip_id,))
             conn.commit()
-            result = subprocess.run(cmd, capture_output=True, text=True, timeout=600)
+            with cc_work.work("Clip from YouTube", clip_id):
+                result = subprocess.run(cmd, capture_output=True, text=True, timeout=600)
+                if result.returncode != 0:
+                    cc_work.failed()
         combined_output = (result.stdout or "") + (result.stderr or "")
         if result.returncode != 0:
             log.error("Download of “%s” failed (rc=%s): %s", clip["note"], result.returncode, _meaningful_error_line(combined_output))
@@ -512,7 +516,10 @@ def extract_clip_local(clip_id: str, source_path: str):
         with _intake_sem:
             conn.execute("UPDATE clips SET status = 'downloading' WHERE id = ?", (clip_id,))
             conn.commit()
-            result = subprocess.run(cmd, capture_output=True, text=True, timeout=120)
+            with cc_work.work("Clip from a recording", clip_id):
+                result = subprocess.run(cmd, capture_output=True, text=True, timeout=120)
+                if result.returncode != 0:
+                    cc_work.failed()
         if result.returncode == 0 and output_path.exists():
             conn.execute(
                 "UPDATE clips SET status = 'ready', raw_file = ? WHERE id = ?",
@@ -605,7 +612,7 @@ def transcribe_clip(clip_id: str):
         glossary = None
         hotwords = ""
     try:
-        with _transcribe_lock:
+        with _transcribe_lock, cc_work.work("Clip transcript", clip_id):
             model = _get_whisper()
             try:
                 segments, _ = model.transcribe(src, language="en", hotwords=hotwords or None)
@@ -704,8 +711,10 @@ def export_clip(clip_id: str):
             str(output_path),
         ]
 
-        with _export_lock:
+        with _export_lock, cc_work.work("Clip finished copy", clip_id):
             result = subprocess.run(cmd, capture_output=True, text=True, timeout=1800)
+            if result.returncode != 0:
+                cc_work.failed()
 
         if result.returncode == 0:
             exp_ok, exp_bad = _validate_session_clip(output_path, from_youtube)
@@ -1026,6 +1035,7 @@ def _snipcut_checkpoint(candidate, source):
         return None
 
 
+@cc_work.timed("SnipCut")
 def snipcut_process(job_id: str):
     """Probe and CFR-convert a video. Checkpoint-safe: if the CFR file
     already exists we skip re-conversion, useful for retries."""
@@ -1068,6 +1078,7 @@ def snipcut_process(job_id: str):
         _snipcut_update(job_id, status="done")
 
     except Exception as e:
+        cc_work.failed()
         _snipcut_update(job_id, status="error", error_text=str(e)[:400])
 
 
@@ -1340,6 +1351,10 @@ _bg_tasks: dict[str, dict] = {}
 _bg_tasks_lock = threading.Lock()
 
 
+# How long each kind took is kept under these names; the rest go by their kind.
+BG_NAMES = {"motion_director": "Graphics plan", "motion_left_out": "Adding a left-out graphic", "short_x_post": "X post"}
+
+
 def _start_bg_task(kind: str, init_message: str, worker_fn):
     """Run any heavy render or LLM call in a daemon thread and return a pollable `task_id` immediately."""
     tid = f"bg_{uuid.uuid4().hex[:10]}"
@@ -1363,7 +1378,8 @@ def _start_bg_task(kind: str, init_message: str, worker_fn):
 
     def _run():
         try:
-            res = worker_fn(tid)
+            with cc_work.work(BG_NAMES.get(kind) or kind.replace("_", " ").capitalize()):
+                res = worker_fn(tid)
             with _bg_tasks_lock:
                 t = _bg_tasks.get(tid)
                 if t is not None:
@@ -2428,6 +2444,7 @@ def api_transcribe_clip(clip_id):
 _short_916_jobs: dict = {}
 
 
+@cc_work.timed("Upright copy of a clip")
 def _run_short_916_worker(clip_id: str, src_path: str, out_path: str, layout: str = "active_speaker"):
     state = _short_916_jobs.setdefault(clip_id, {})
     try:
@@ -2447,6 +2464,7 @@ def _run_short_916_worker(clip_id: str, src_path: str, out_path: str, layout: st
             "meta": res,
         })
     except Exception as e:
+        cc_work.failed()
         log.warning("Short 9:16 export failed for clip %s: %s", clip_id, e)
         state.update({"status": "error", "error": str(e), "message": f"Failed: {e}"})
 
@@ -2503,6 +2521,7 @@ def api_clip_short_916(clip_id):
 _clean_voice_jobs: dict = {}
 
 
+@cc_work.timed("Clean voice on a clip")
 def _run_clean_voice_worker(clip_id: str, src_path: str, out_path: str, atten_lim_db: float = 35.0):
     state = _clean_voice_jobs.setdefault(clip_id, {})
     try:
@@ -2524,6 +2543,7 @@ def _run_clean_voice_worker(clip_id: str, src_path: str, out_path: str, atten_li
             "meta": res,
         })
     except Exception as e:
+        cc_work.failed()
         log.warning("Clean Voice polish failed for clip %s: %s", clip_id, e)
         state.update({"status": "error", "error": str(e), "message": f"Failed: {e}"})
 
@@ -2695,6 +2715,7 @@ def _stitch_pieces(clips):
     return pieces
 
 
+@cc_work.timed("Joining clips")
 def _stitch_merge_worker(session_id, merged_id, originals, out_path):
     """Concatenate the originals' export files into one wider clip, then (on
     success) move the originals to the trash and drop their rows, recording an
@@ -2747,6 +2768,7 @@ def _mark_merge_error(merged_id, msg):
     with with_db() as conn:
         conn.execute("UPDATE clips SET status='error', error_text=? WHERE id=?", (msg, merged_id))
         conn.commit()
+    cc_work.failed()
     log.error("Stitch merge %s failed: %s", merged_id, msg)
 
 
@@ -3849,6 +3871,22 @@ def _safe_extract_package_zip(
                 shutil.copyfileobj(src_f, out_f)
 
 
+def _start_with_last_look(job_id: str) -> None:
+    """A new video starts on the color look he used last, so the one being prepared is the one he exports. Raw isn't carried over."""
+    try:
+        with with_db() as conn:
+            rows = conn.execute("SELECT id, motion_json FROM roughcut_jobs ORDER BY id = ? DESC, created_at DESC", (job_id,)).fetchall()
+        plans = [(r["id"], safe_json(r["motion_json"], {})) for r in rows]
+        if not plans or plans[0][0] != job_id or plans[0][1].get("color_look"):
+            return
+        look = next((p["color_look"] for _, p in plans[1:] if p.get("color_look") in color_eng.COLOR_LOOKS and p["color_look"] != "raw"), "")
+        if look:
+            _roughcut_update(job_id, motion_json=json.dumps({**plans[0][1], "color_look": look}))
+    except Exception as e:  # it starts on Look 1, as before
+        log.warning("Couldn't start %s on the last color look: %s", job_id, e)
+
+
+@cc_work.timed("Rough cut")
 def roughcut_process(job_id: str):
     """Background worker: probe -> optional CFR -> chunked GPU Whisper -> script align -> timeline."""
     with with_db() as conn:
@@ -4078,6 +4116,7 @@ def roughcut_process(job_id: str):
                     analysis["cut_engine"] = f"{analysis.get('cut_engine', 'heuristic-v4')} + {' + '.join(notes)}"
                 backend_used = f"{backend_used} + take-ai"
 
+        _start_with_last_look(job_id)
         _roughcut_update(
             job_id,
             status="ready",
@@ -4093,7 +4132,7 @@ def roughcut_process(job_id: str):
         log.info("RoughCut %s ready (%s): %.1fs -> %.1fs (-%.1f%%, %d clips)",
                  job_id, backend_used, timeline["raw_duration"],
                  timeline["kept_duration"], timeline["cut_pct"], timeline["clip_count"])
-        # Silently pre-bake default Studio Color Grade in background while Tevis reviews takes & Motion Graphics!
+        # Silently pre-bake this video's Studio Color Grade in background while Tevis reviews takes & Motion Graphics!
         try:
             with with_db() as _conn:
                 _jrow = row_to_dict(_conn.execute("SELECT cfr_path, video_path, motion_json FROM roughcut_jobs WHERE id = ?", (job_id,)).fetchone())
@@ -4108,6 +4147,7 @@ def roughcut_process(job_id: str):
         except Exception as _pe:
             log.debug("Background color pre-bake skip for %s: %s", job_id, _pe)
     except Exception as e:
+        cc_work.failed()
         log.exception("RoughCut %s failed", job_id)
         _roughcut_update(job_id, status="error", error_text=str(e)[:400], status_message="Failed")
 
@@ -5758,6 +5798,7 @@ def _title_times(job: dict, units: list) -> list[tuple[float, float]]:
             if p.get("kind") in ("title_card", "title_slide", subscribe.KIND) and p.get("enabled", True)]
 
 
+@cc_work.timed("Graphics render")
 def _motion_render_worker(job_id: str, only_cue_ids=None):
     state = _motion_render_state.setdefault(job_id, {})
     cancel_ev = _motion_render_cancels.get(job_id)
@@ -5848,6 +5889,7 @@ def _motion_render_worker(job_id: str, only_cue_ids=None):
                 "error": "",
             })
     except Exception as e:
+        cc_work.failed()
         log.error("Motion render batch failed for %s: %s", job_id, e)
         state.update({"running": False, "paused": False, "error": str(e), "message": f"Render failed: {e}"})
     finally:
@@ -6367,6 +6409,7 @@ def _set_export_task(task_id: str, **updates):
             t.update(updates)
 
 
+@cc_work.timed("Export to DaVinci")
 def _run_roughcut_export_core(job_id: str, data: dict, task_id: str = "") -> tuple[dict, int]:
     mode = data.get("mode", "prevet_multitrack")
     if mode not in ("prevet_multitrack", "prevet", "dual_track", "rippled"):
@@ -6456,9 +6499,10 @@ def _run_roughcut_export_core(job_id: str, data: dict, task_id: str = "") -> tup
             _set_export_task(task_id, progress=pct, message=f"Baking {look_lbl} Color Grade · {pct}%{eta_s}")
 
         try:
-            export_src_video = color_eng.render_graded_video_if_needed(
-                src_video, color_look, progress_cb=_on_grade_progress
-            )
+            with cc_work.work("Color look at export", job_id):
+                export_src_video = color_eng.render_graded_video_if_needed(
+                    src_video, color_look, progress_cb=_on_grade_progress
+                )
         except Exception as ce:
             log.warning("Studio color grade (%s) skipped on export; using raw source: %s", color_look, ce)
             grade_warning = f"{look_lbl} color grade failed ({str(ce)[:140]}) — exported using raw ungraded video."
@@ -6488,7 +6532,8 @@ def _run_roughcut_export_core(job_id: str, data: dict, task_id: str = "") -> tup
 
     def _make_title(shown: list) -> str:
         _set_export_task(task_id, message="Making your film reel title… · about 30 seconds")
-        titles.append(title_reel.make(export_src_video, shown, ROUGHCUT_CACHE_DIR / job_id / "motion"))
+        with cc_work.work("Title page", job_id):
+            titles.append(title_reel.make(export_src_video, shown, ROUGHCUT_CACHE_DIR / job_id / "motion"))
         return titles[-1]
 
     sub_note, subscribe_cfg = "", load_config()
@@ -6500,7 +6545,8 @@ def _run_roughcut_export_core(job_id: str, data: dict, task_id: str = "") -> tup
             return ""
         _set_export_task(task_id, message="Making your subscribe page… · about 30 seconds")
         try:
-            page = subscribe.make(export_src_video, spot, subscribe_cfg, ROUGHCUT_CACHE_DIR / job_id / "motion")
+            with cc_work.work("Subscribe page", job_id):
+                page = subscribe.make(export_src_video, spot, subscribe_cfg, ROUGHCUT_CACHE_DIR / job_id / "motion")
         except title_reel.TitleFailed as e:
             log.warning("Subscribe page skipped on export: %s", e)
             sub_note = f"The subscribe page couldn't be made ({e}), so this export goes without it."
@@ -8824,7 +8870,8 @@ def api_title_lab_race():
 
     def _worker():
         try:
-            tlab.execute_title_race_prepared(prep, on_update=_save_snapshot)
+            with cc_work.work("Titles", project_id):
+                tlab.execute_title_race_prepared(prep, on_update=_save_snapshot)
         except Exception as e:
             log.error("Title Lab background race %s failed: %s", race_id, e)
             failed = {**init_race, "running": False, "error": str(e)[:240]}

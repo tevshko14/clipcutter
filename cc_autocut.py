@@ -20,6 +20,7 @@ from typing import Any, Callable, Optional
 from cc_autolive import get_saved_settings
 from cc_db import row_to_dict, rows_to_list, with_db
 from cc_log import log
+import cc_work
 
 FIRST_TRY_MIN = 20  # YouTube is never ready sooner than this
 WAITS_MIN = (20, 30, 45, 60, 90, 120, 180, 240, 360)  # after each try that came too early; about 19 hours in all
@@ -119,10 +120,7 @@ class AutoCutter:
         except OSError:
             return 0.0
 
-    @staticmethod
-    def someone_live() -> bool:
-        with with_db() as conn:
-            return conn.execute("SELECT 1 FROM shows WHERE started_at IS NOT NULL AND ended_at IS NULL LIMIT 1").fetchone() is not None
+    someone_live = staticmethod(cc_work.someone_live)
 
     def _rows(self) -> tuple[list[dict], dict[str, dict], float]:
         ensure_tables()

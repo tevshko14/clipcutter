@@ -33,6 +33,7 @@ from typing import Any, Dict, List, Optional
 from cc_config import classify_ticker_to_tier, get_content_tiers
 from cc_db import planner_brief_update, row_to_dict, rows_to_list, with_db
 from cc_log import log
+import cc_work
 import cc_producer as prod
 
 # ---------- Taxonomy (Synced with brand_engine/analyze_channel.py) ----------
@@ -886,7 +887,8 @@ def start_brief_and_ideas_worker(
                     "Return ONLY valid JSON matching the required schema."
                 )
 
-            _, data = prod.call_agy(prompt, BRIEF_AND_IDEAS_SCHEMA, timeout_sec=360)
+            with cc_work.work("Market brief", brief_id):
+                _, data = prod.call_agy(prompt, BRIEF_AND_IDEAS_SCHEMA, timeout_sec=360)
 
             brief_date = datetime.now().strftime("%Y-%m-%d")
             brief_obj = {

@@ -30,6 +30,7 @@ from typing import Any, Dict, List, Optional, Tuple
 from cc_config import load_config
 from cc_db import producer_update, row_to_dict, rows_to_list, with_db
 from cc_log import log
+import cc_work
 
 # ---------- Constants & Sponsor Boilerplate ----------
 
@@ -1093,6 +1094,7 @@ def start_pitch_worker(project_id: str, pitch_text: str, runtime_tier: str = "ti
                 status_message="3 angles ready — click an angle card to auto-build script, PDF & slides",
             )
         except Exception as e:
+            cc_work.failed()
             log.exception("Producer pitch failed: %s", e)
             producer_update(
                 project_id,
@@ -1102,9 +1104,10 @@ def start_pitch_worker(project_id: str, pitch_text: str, runtime_tier: str = "ti
                 status_message="Pitch failed",
             )
 
-    threading.Thread(target=_run, daemon=True).start()
+    threading.Thread(target=cc_work.timed("Video angles", _run, project_id), daemon=True).start()
 
 
+@cc_work.timed("Script, recording PDF and slides")
 def _cascade_script_pdf_and_visuals(
     project_id: str,
     prompt: str,
@@ -1220,6 +1223,7 @@ def _cascade_script_pdf_and_visuals(
             ),
         )
     except Exception as e:
+        cc_work.failed()
         log.exception("Producer script/visuals cascade failed: %s", e)
         cur = get_project(project_id) or {}
         has_script_and_pdf = bool(cur.get("script_text") and cur.get("pdf_path"))
@@ -1360,6 +1364,7 @@ def start_rebuild_visuals_worker(project_id: str, script_override: str = "") -> 
                 status_message=f"Slides ready — {vis_summary['rendered_count']} branded 1080p slides rendered from your script",
             )
         except Exception as e:
+            cc_work.failed()
             log.exception("Producer visuals rebuild failed: %s", e)
             cur = get_project(project_id) or {}
             producer_update(
@@ -1371,7 +1376,7 @@ def start_rebuild_visuals_worker(project_id: str, script_override: str = "") -> 
                 status_message="Slide build failed — click Retry Slides",
             )
 
-    threading.Thread(target=_run, daemon=True).start()
+    threading.Thread(target=cc_work.timed("Script slides", _run, project_id), daemon=True).start()
 
 
 _PUBLISH_KITS: set = set()  # projects whose texts are being written right now
@@ -1456,6 +1461,7 @@ def _start_publish_kit(project_id: str, phase4_summary: str) -> None:
                 error_text="",
             )
         except Exception as e:
+            cc_work.failed()
             log.exception("Producer publish kit failed: %s", e)
             producer_update(
                 project_id,
@@ -1471,7 +1477,7 @@ def _start_publish_kit(project_id: str, phase4_summary: str) -> None:
         finally:
             _PUBLISH_KITS.discard(project_id)
 
-    threading.Thread(target=_guarded, daemon=True).start()
+    threading.Thread(target=cc_work.timed("YouTube description", _guarded, project_id), daemon=True).start()
 
 
 def finalize_and_archive_memory(
@@ -1726,6 +1732,7 @@ def start_thumbnail_audit_worker(
                 status_message=f"Thumbnail audit ready — {audit.get('overall_score', '?')}/10 ({audit.get('verdict', '')})",
             )
         except Exception as e:
+            cc_work.failed()
             log.exception("Thumbnail audit failed: %s", e)
             producer_update(
                 project_id,
@@ -1734,7 +1741,7 @@ def start_thumbnail_audit_worker(
                 status_message="Thumbnail audit failed",
             )
 
-    threading.Thread(target=_run, daemon=True).start()
+    threading.Thread(target=cc_work.timed("Thumbnail check", _run, project_id), daemon=True).start()
 
 
 # ---------- Self-Learning Voice & Runtime Calibration ----------
@@ -1904,6 +1911,7 @@ def start_voice_calibration_worker(project_id: str) -> None:
                 status_message=f"Voice calibrated — {metrics['actual_runtime_min']}m @ {metrics['actual_wpm']} WPM",
             )
         except Exception as e:
+            cc_work.failed()
             log.exception("Voice calibration failed: %s", e)
             producer_update(
                 project_id,
@@ -1912,7 +1920,7 @@ def start_voice_calibration_worker(project_id: str) -> None:
                 status_message="Voice calibration failed",
             )
 
-    threading.Thread(target=_run, daemon=True).start()
+    threading.Thread(target=cc_work.timed("Voice check", _run, project_id), daemon=True).start()
 
 
 def apply_voice_calibration_rules(project_id: str, rules: List[str]) -> Dict[str, Any]:
@@ -2135,6 +2143,7 @@ def start_from_research_worker(
                 status_message="3 angles built from your research — lock hook to auto-build script, PDF & slides",
             )
         except Exception as e:
+            cc_work.failed()
             log.exception("Producer research entry failed: %s", e)
             producer_update(
                 project_id,
@@ -2144,7 +2153,7 @@ def start_from_research_worker(
                 status_message="Research import failed",
             )
 
-    threading.Thread(target=_run, daemon=True).start()
+    threading.Thread(target=cc_work.timed("Video angles", _run, project_id), daemon=True).start()
 
 
 def start_from_script_worker(
@@ -2263,6 +2272,7 @@ def start_from_script_worker(
                 ),
             )
         except Exception as e:
+            cc_work.failed()
             log.exception("Producer script-to-slides entry failed: %s", e)
             cur = get_project(project_id) or {}
             has_script = bool(cur.get("script_text"))
@@ -2275,7 +2285,7 @@ def start_from_script_worker(
                 status_message="Script saved — slide build failed (click Retry Slides)" if has_script else "Script import failed",
             )
 
-    threading.Thread(target=_run, daemon=True).start()
+    threading.Thread(target=cc_work.timed("Script slides", _run, project_id), daemon=True).start()
 
 
 def init_publish_only_project(

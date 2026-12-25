@@ -25,6 +25,7 @@ import cc_own_words as own_words
 import cc_shorts as sh
 from cc_db import row_to_dict, with_db
 from cc_log import log
+import cc_work
 
 CHOICES = ("fix", "keep", "off")
 LONG_GAP_SEC = 15.0
@@ -475,7 +476,8 @@ def start(shorts: list[dict]) -> bool:
                     _RUN["now"] = s["id"]
                     _RUN["todo"].remove(s["id"])
                 try:
-                    where = "done" if apply_and_render(s["id"], s.get("choices") or {}, s.get("signs") or {}, bool(s.get("edited"))) else "skipped"
+                    with cc_work.work("Short clean-up", s["id"]):
+                        where = "done" if apply_and_render(s["id"], s.get("choices") or {}, s.get("signs") or {}, bool(s.get("edited"))) else "skipped"
                     entry: Any = s["id"]
                 except Exception as e:
                     log.warning("Shorts clean-up: %s kept its old video: %s", s["id"], e)

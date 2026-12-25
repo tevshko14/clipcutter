@@ -29,6 +29,7 @@ from typing import Any, Dict, List, Optional
 import cc_producer as prod
 from cc_db import row_to_dict, rows_to_list, with_db, x_thread_update
 from cc_log import log
+import cc_work
 
 ELIGIBLE_STAGES = {"packaging", "scheduled", "published"}
 VALID_X_STATUSES = {"not_started", "draft_ready", "scheduled_x", "posted_x"}
@@ -875,6 +876,7 @@ def start_synthesize_worker(
             )
             log.info("X Threads synthesized %s (%s, %d posts)", project_id, rec_fmt, len(clean_posts))
         except Exception as e:
+            cc_work.failed()
             log.exception("X Threads synthesis failed for %s", project_id)
             x_thread_update(
                 project_id,
@@ -883,7 +885,7 @@ def start_synthesize_worker(
                 error_text=str(e),
             )
 
-    threading.Thread(target=_run, daemon=True, name=f"xthread-{project_id[:8]}").start()
+    threading.Thread(target=cc_work.timed("X thread", _run, project_id), daemon=True, name=f"xthread-{project_id[:8]}").start()
     return get_library_item(project_id) or {}
 
 

@@ -37,6 +37,7 @@ import cc_names
 from cc_config import APP_DIR, load_config
 from cc_db import row_to_dict, rows_to_list, with_db, safe_json as _safe_json
 from cc_log import log
+import cc_work
 
 SHORTS_CACHE_DIR = APP_DIR / "shorts_cache"
 SHORTS_OUT_DIR = Path.home() / "ClipCutter_Shorts"
@@ -3829,7 +3830,7 @@ def start_mine_shorts_task(
 
     def _worker():
         try:
-            with _MINE_EXEC_LOCK:
+            with _MINE_EXEC_LOCK, cc_work.work("Shorts ideas", target_id_str):
                 def _prog(msg: str) -> None:
                     task["message"] = msg
 
@@ -3909,15 +3910,16 @@ def start_direct_short_task(
         try:
             import cc_shorts_director as sdir
 
-            res = sdir.direct_short_job(
-                short_id,
-                use_llm=use_llm,
-                auto_apply_layout=auto_apply_layout,
-                tighten_script=tighten_script,
-                motion_density=motion_density,
-                director=director,
-                say=lambda message: task.update(message=message),
-            )
+            with cc_work.work("Short AI edit", short_id):
+                res = sdir.direct_short_job(
+                    short_id,
+                    use_llm=use_llm,
+                    auto_apply_layout=auto_apply_layout,
+                    tighten_script=tighten_script,
+                    motion_density=motion_density,
+                    director=director,
+                    say=lambda message: task.update(message=message),
+                )
             task["status"] = "done"
             task["result"] = res
             task["message"] = f"Directed {res.get('producer_brief', {}).get('beats_count', 0)} dynamic beats ({res.get('engine', 'AI')})"
@@ -3972,7 +3974,7 @@ def start_render_short_job(short_id: str, also_export_fcpxml: bool = True) -> Di
 
     def _run():
         try:
-            with _RENDER_EXEC_LOCK:
+            with _RENDER_EXEC_LOCK, cc_work.work("Short render", short_id):
                 render_short_job_sync(short_id, also_export_fcpxml=also_export_fcpxml)
         except Exception as exc:
             fail_if_active(exc)

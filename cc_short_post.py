@@ -21,6 +21,7 @@ import cc_names as names
 import cc_producer as producer
 import cc_shorts as sh
 from cc_log import log
+import cc_work
 
 SIDES = {"take": "Your take", "question": "Open question"}
 _two_at_once = threading.Semaphore(2)  # he may approve several in a row
@@ -185,10 +186,11 @@ def start(short_id: str) -> bool:
 
     def one(part: str) -> None:
         try:
-            if part == "x":
-                write_x(short_id)
-            else:
-                sh.generate_short_packaging(short_id, plan_only=True)
+            with cc_work.work("X post" if part == "x" else "Short texts", short_id):
+                if part == "x":
+                    write_x(short_id)
+                else:
+                    sh.generate_short_packaging(short_id, plan_only=True)
         except live.PlanAway as e:
             log.info("Short texts: plan away: %s", e)
             problems.append("Your Claude plan can't be used right now.")

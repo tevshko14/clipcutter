@@ -14,6 +14,7 @@ from typing import Any
 import cc_shorts as sh
 from cc_db import rows_to_list, with_db
 from cc_live_shorts import usual_look
+import cc_work
 
 log = logging.getLogger("clipcutter")
 
@@ -134,7 +135,7 @@ def make(short_id: str) -> str:
         import cc_shorts_director as sdir
 
         try:
-            with _MAKE_LOCK:
+            with _MAKE_LOCK, cc_work.work("Short AI edit", short_id):
                 task["message"] = "AI is editing this Short"
                 job = sh.update_short_job(short_id, status_message=task["message"])
                 if not job:

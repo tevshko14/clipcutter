@@ -71,7 +71,7 @@ class ChannelTests(unittest.TestCase):
         cc.init_db()
         cc.app.config["TESTING"] = True
         news = {"stories": [story("a", 8, "GOOD")]}
-        with mock.patch.object(cc.news, "state", return_value=news), mock.patch.object(cc.plan, "_load_analytics_videos", return_value=[{**v, "date": dt.datetime.combine(v["date"], dt.time())} for v in VIDEOS]), \
+        with mock.patch.object(cc.news, "state", return_value=news), mock.patch.object(cc.news, "cleared_ideas", return_value=([], [])), mock.patch.object(cc.plan, "_load_analytics_videos", return_value=[{**v, "date": dt.datetime.combine(v["date"], dt.time())} for v in VIDEOS]), \
                 mock.patch.object(cc.news, "now_et", return_value=dt.datetime(2026, 12, 24, 8, tzinfo=cc.news.ET)):
             d = cc.app.test_client().get("/api/ideas").get_json()
         self.assertEqual((d["ok"], d["day"], [p["story"] for p in d["picks"]], list(d["stories"])), (True, "2026-12-24", ["a"], ["a"]))
