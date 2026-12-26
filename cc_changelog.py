@@ -10,6 +10,13 @@ Write each line for Tevis: what he will notice, in plain words, no file or code 
 KINDS = ("new", "better", "fixed")
 
 RELEASES = [
+    {"version": "6.40.0", "date": "2026-12-25", "title": "Is there enough for a video?", "changes": [
+        ("new", "Next moves now also says what a video could be about. For each stock you're due to cover, ClipCutter looks up what happened since your last video and shows up to three angles, each with its steps and its news, dated and linked."),
+        ("new", "Every angle says if there's enough: Enough for a video, Thin so far, or Not enough new yet. That is counted from recent facts with a link that your scripts don't have yet, so a slow week says so instead of stretching old news."),
+        ("new", "The news is held against the scripts of your last videos on that stock, and against the titles of two years of videos and livestreams. An angle you may have covered before says so. What you already told is marked with the day you told it, each angle says what not to repeat, and ClipCutter looks for what a well-informed viewer would hold against it."),
+        ("new", "Make this video puts the question, the steps, the facts and the links into a new card. Dates that would give you a stronger video, like earnings, are listed under it."),
+        ("new", "It runs on your Claude plan when you open Next moves, never during a show, and an answer stays for five days. Look again starts a fresh one. A stock to ease off is only looked up when you click. The switch is at the top of Next moves."),
+    ]},
     {"version": "6.39.0", "date": "2026-12-25", "title": "Everything at the right volume", "changes": [
         ("new", "Shorts and the recording in your DaVinci export now come out at the volume YouTube plays at. They used to be about 5 dB quieter than most videos next to them. Peaks are held down so nothing distorts, and your original recording is never changed."),
         ("new", "Every finished Short and export is measured. You get a note if one is clearly too quiet or too loud. Nothing is held back."),

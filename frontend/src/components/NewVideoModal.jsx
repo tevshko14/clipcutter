@@ -213,6 +213,7 @@ export function NewVideoModal({ open, onOpenChange, initialMode = 'card', initia
         {/* Default Card Placeholder Form (Zero LLM triggered) */}
         {mode === 'card' ? (
           <div className="space-y-3.5">
+            {initialSeed?.notes && text.trim() && <p className="text-[13px] text-[var(--ink-secondary)]">The steps, facts and links of this angle go in the description.</p>}
             <div className="grid grid-cols-1 sm:grid-cols-[130px_1fr] gap-2.5">
               <div>
                 <label className="block text-[12px] font-medium text-[var(--ink-secondary)] mb-1">Ticker</label>

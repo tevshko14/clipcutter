@@ -263,6 +263,14 @@ def _rows(week: str = "") -> list[dict]:
     return [{**json.loads(r["data"]), "key": r["key"], "week": r["week"], "at": r["at"], "read": r["read"], "skipped": bool(r["skipped"])} for r in rows]
 
 
+def this_week(today: dt.date) -> list[dict]:
+    """The moves as they were last shown. Empty while Next moves is off."""
+    if not on():
+        return []
+    _tables()
+    return _rows(monday(today).isoformat())
+
+
 def skip(key: str, gone: bool, today: dt.date) -> None:
     """Take a move off this week's list, or put it back."""
     _tables()

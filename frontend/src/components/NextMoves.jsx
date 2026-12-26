@@ -6,6 +6,7 @@ import { count, day, many } from '@/lib/channel'
 import { SURE, WAYS, heading, linePoints, outcome, replayed, spell, title, told, why, yearMarks } from '@/lib/nextMoves'
 import { agrees, fell } from '@/lib/worth'
 import { Label } from '@/components/ChannelLabel'
+import { VideoAngles, useAngles } from '@/components/VideoAngles'
 import { getTickerBrand } from '@/components/ui/TickerBadge'
 import { Tip } from '@/components/ui/Tip'
 import { Button, Tag, ToggleSwitch } from '@/components/ui/primitives'
@@ -27,6 +28,7 @@ export function Way({ way }) {
 export function NextMoves({ onMake, onOpenCard }) {
   const [data, setData] = useState(null)
   const [error, setError] = useState('')
+  const [angles, askAngles] = useAngles(Boolean(data?.on))
   const take = useCallback((d) => {
     if (d.error) return false
     setData(d)
@@ -69,6 +71,7 @@ export function NextMoves({ onMake, onOpenCard }) {
         Worked out from your own watch hours, with numbers from {day(data.read)}. New moves come every Monday.
         {data.numbers_old > 14 && ` Those numbers are ${data.numbers_old} days old, so a new export makes this sharper.`}
       </p>
+      {angles && list.some((m) => m.ticker) && <div className="mt-2.5"><ToggleSwitch id="angles-on" checked={angles.on} onCheckedChange={(on) => askAngles(on ? { on, due: true } : { on })} label="Look up what each video could be about" /></div>}
       <ol className="mt-4">
         {list.map((m) => (
           <li key={m.key} data-move={m.key} className="flex flex-wrap items-start gap-x-6 gap-y-3 border-t border-[var(--border)] py-4 last:border-b">
@@ -78,6 +81,7 @@ export function NextMoves({ onMake, onOpenCard }) {
               </h3>
               <p className="mt-1 max-w-[74ch] text-[14px] leading-relaxed text-[var(--ink-secondary)]">{why(m, data.trends[m.ticker]?.fresh, m.fell ? fell(m.fell) : '')}{m.also ? agrees(m.also) : ''}</p>
               {['done', 'waiting'].includes(m.result.state) && <p className="mt-1 text-[13px]"><Check className="mr-1 inline h-3.5 w-3.5 text-[var(--ok)]" />{m.result.title}</p>}
+              {angles?.on && m.result.state === 'open' && <VideoAngles ticker={m.ticker} look={angles.looks[m.ticker]} onLook={() => askAngles({ ticker: m.ticker })} onMake={onMake} />}
             </div>
             <div className="flex shrink-0 items-center gap-1.5">
               {['due', 'rising'].includes(m.kind) && m.result.state === 'open' && (m.card

@@ -192,6 +192,7 @@ import cc_short_post as short_post
 import cc_advice as advice
 import cc_worth as worth
 import cc_loudness as loudness
+import cc_angles as angles
 import cc_moves as next_moves
 import cc_channel as channel
 import cc_early as early
@@ -8358,6 +8359,23 @@ def api_channel_moves():
         m["card"] = planned.get(m.get("ticker"))
     worth.beside_moves(out.get("moves", []), vs, today, numbers.taken(vs) or today)
     return jsonify({"ok": True, **out})
+
+
+@app.route("/api/channel/angles", methods=["GET", "POST"])
+def api_channel_angles():
+    """What a new video about this week's stocks could be about, and whether there's enough. POST looks up one `ticker`, or with `due` every stock that waits for it; `on` is the switch."""
+    vs, now = numbers.videos(), news.now_et().replace(microsecond=0)
+    rows = next_moves.this_week(now.date())
+    data = (request.json or {}) if request.method == "POST" else {}
+    if isinstance(data.get("on"), bool):
+        angles.switch(data["on"])
+    elif data.get("ticker"):
+        if data["ticker"] not in {m.get("ticker") for m in rows}:
+            return jsonify({"error": "That stock isn't on this week's list anymore."}), 404
+        angles.look(data["ticker"], vs, now)
+    elif request.method == "POST" and not data.get("due"):
+        return jsonify({"error": "Pick a stock first."}), 400
+    return jsonify({"ok": True, **angles.page(rows, vs, now, begin=bool(data.get("due")))})
 
 
 @app.route("/api/channel/review", methods=["GET"])
