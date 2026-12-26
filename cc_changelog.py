@@ -10,6 +10,13 @@ Write each line for Tevis: what he will notice, in plain words, no file or code 
 KINDS = ("new", "better", "fixed")
 
 RELEASES = [
+    {"version": "6.41.0", "date": "2026-12-25", "title": "Every stock and show as a line", "changes": [
+        ("new", "Where each stock is heading can now show every stock you made a video on in the last two years, not only the highlights. A stock with one or two videos gets its dots too, and says that it's too early for a direction."),
+        ("new", "Livestreams have the same view, show by show. The rule for rising and cooling was tested on your past livestreams first, and it was right about as often as for videos."),
+        ("new", "You can sort by direction, watch hours, newest, most uploads or name. ClipCutter remembers how you last had it."),
+        ("better", "Every line says how many uploads it shows and how many older ones there are, and a hollow dot is one that's too new to count."),
+        ("better", "How the moves turn out is no longer a section of its own. Point at How they turn out at the top of Next moves for the short version. From next week on, a click shows every move."),
+    ]},
     {"version": "6.40.0", "date": "2026-12-25", "title": "Is there enough for a video?", "changes": [
         ("new", "Next moves now also says what a video could be about. For each stock you're due to cover, ClipCutter looks up what happened since your last video and shows up to three angles, each with its steps and its news, dated and linked."),
         ("new", "Every angle says if there's enough: Enough for a video, Thin so far, or Not enough new yet. That is counted from recent facts with a link that your scripts don't have yet, so a slow week says so instead of stretching old news."),

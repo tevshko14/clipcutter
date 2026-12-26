@@ -23,7 +23,7 @@ from cc_channel import NOT_STOCKS, name
 from cc_db import with_db
 
 LAST, BEFORE = 3, 4         # uploads that say where a stock is now, and the ones they are held against
-COOLING, RISING = 0.7, 1.43  # times the ones before. Replayed on his last year, the next video agreed about 4 times out of 5.
+COOLING, RISING = 0.7, 1.43  # times the ones before. Replayed on his last year, the next video agreed about 4 times out of 5, and over two years the next livestream did too.
 CURRENT = 120               # days after which a stock's last video says nothing about now
 SHOWN = 730                 # days of uploads a stock's line shows
 PEAK = 5                    # uploads in a row that make a peak, so one hit isn't one
@@ -31,6 +31,7 @@ REST = 7                    # days without a video before a good stock is due
 MOST = 4                    # moves a week
 BACK = 120                  # days of uploads a range is worked out from
 OWN = 4                     # a stock's own uploads that count in its range
+UNNAMED = NOT_STOCKS | {"OTHER LIVE"}  # labels that hold a bit of everything, so they have no direction worth a highlight
 STORY_REST = {"interview": 30, "money": 14}
 STORIES: dict[str, Callable[[str], bool]] = {
     "interview": lambda t: bool(re.search(r"\bI asked\b|\binterview\b|\bexclusive\b", t, re.I)),
@@ -45,11 +46,11 @@ def _mid(xs: Iterable[float]) -> float:
     return statistics.median(xs)
 
 
-def _videos(vs: list[dict], before: dt.date | None = None) -> list[dict]:
-    """His videos with watch hours, oldest first, only the ones that had settled by `before`."""
-    out = [{**v, "day": _day(v), "stock": name(v["ticker"])} for v in vs if v.get("type", "Video") == "Video" and v.get("watch")]
+def _videos(vs: list[dict], before: dt.date | None = None, kind: str = "Video") -> list[dict]:
+    """His videos (or livestreams) with watch hours, oldest first, only the ones that had settled by `before`."""
+    out = [{**v, "day": _day(v), "stock": name(v["ticker"])} for v in vs if v.get("type", "Video") == kind and v.get("watch")]
     if before:
-        out = [v for v in out if (before - v["day"]).days >= SETTLED]
+        out = [v for v in out if before - v["day"] >= advice.settled(kind)]
     return sorted(out, key=lambda v: v["day"])
 
 
@@ -92,33 +93,49 @@ def heading(of: list[dict], today: dt.date, fresh: Iterable[dict] = ()) -> dict:
     return out
 
 
-def trends(vs: list[dict], today: dt.date, read: dt.date) -> dict[str, dict]:
+def trends(vs: list[dict], today: dt.date, read: dt.date, kind: str = "Video", every: bool = False) -> dict[str, dict]:
+    """Where each stock (or show) is heading. every: also the labels that are no stock, and the ones with nothing old enough to count."""
     by, new = defaultdict(list), defaultdict(list)
-    for v in _videos(vs):
+    for v in _videos(vs, kind=kind):
         if v["day"] <= today:
-            (by if (min(today, read) - v["day"]).days >= SETTLED else new)[v["stock"]].append(v)
+            (by if min(today, read) - v["day"] >= advice.settled(kind) else new)[v["stock"]].append(v)
+    for t in new if every else ():
+        by[t]
     return {t: {**heading(of, today, new[t]), "n": len(of), "last": max(v["day"] for v in [*of, *new[t]]).isoformat(),
-                "fresh": [{"title": v["title"], "date": v["day"].isoformat(), "watch": v["watch"]} for v in new[t]],
-                "dots": [{"id": v["id"], "title": v["title"], "date": v["day"].isoformat(), "watch": v["watch"]} for v in of if (today - v["day"]).days <= SHOWN]} for t, of in by.items() if t not in NOT_STOCKS}
+                "fresh": [{"id": v["id"], "title": v["title"], "date": v["day"].isoformat(), "watch": v["watch"]} for v in new[t]],
+                "dots": [{"id": v["id"], "title": v["title"], "date": v["day"].isoformat(), "watch": v["watch"]} for v in of if (today - v["day"]).days <= SHOWN]} for t, of in by.items() if every or t not in NOT_STOCKS}
 
 
-def mark(ways: dict[str, dict], vs: list[dict], today: dt.date, read: dt.date) -> dict[str, dict]:
+def lines(vs: list[dict], today: dt.date, read: dt.date, kind: str) -> dict:
+    """Every stock with a video in the time the lines show, or every show with a livestream. older: how many labels only have older ones."""
+    every = mark(trends(vs, today, read, kind, every=True), vs, today, read, kind)
+    rows = {}
+    for t, h in every.items():
+        of = h["dots"] + h["fresh"]
+        if of:
+            if h["peak"] and (today - _day({"date": h["last"]})).days > CURRENT:
+                h["peak"]["now"] = False  # its best run was its last one, but that is long ago
+            rows[t] = {**h, "shown": len(of), "before": h["n"] - len(h["dots"]), "named": t not in UNNAMED, "few": _mid([d["watch"] for d in of]) if h["now"] is None else None}
+    return {"rows": rows, "older": len(every) - len(rows), "called": _once(f"called {kind}", vs, today, lambda: called(vs, today, read, kind))}
+
+
+def mark(ways: dict[str, dict], vs: list[dict], today: dt.date, read: dt.date, kind: str = "Video") -> dict[str, dict]:
     """Every dot of the lines with how it did next to the usual video of the weeks around it, the same as Videos by stock says."""
-    times = {v["id"]: t for v, _, t in advice.beside(_videos(vs, min(today, read)))}
-    times |= {v["id"]: t for r in advice.labels(vs, "Video", today, read).values() for v, _, t in r["of"]}
+    times = {v["id"]: t for v, _, t in advice.beside(_videos(vs, min(today, read), kind))}
+    times |= {v["id"]: t for r in advice.labels(vs, kind, today, read).values() for v, _, t in r["of"]}
     for h in ways.values():
         for d in h["dots"]:
             d["times"] = times.get(d["id"])
     return ways
 
 
-def called(vs: list[dict], today: dt.date, read: dt.date) -> dict[str, dict]:
+def called(vs: list[dict], today: dt.date, read: dt.date, kind: str = "Video") -> dict[str, dict]:
     """How often a stock's next video agreed when this rule would have called it rising or cooling, over the last year."""
     by, out = defaultdict(list), {k: {"n": 0, "right": 0} for k in ("rising", "cooling")}
-    for v in _videos(vs, min(today, read)):
-        own = [u for u in by[v["stock"]] if (v["day"] - u["day"]).days >= SETTLED]
+    for v in _videos(vs, min(today, read), kind):
+        own = [u for u in by[v["stock"]] if v["day"] - u["day"] >= advice.settled(kind)]
         by[v["stock"]].append(v)
-        if v["stock"] in NOT_STOCKS or (today - v["day"]).days > 365 or not own:
+        if v["stock"] in UNNAMED or (today - v["day"]).days > 365 or not own:
             continue
         h = heading(own, v["day"])
         if h["way"] in out:
@@ -348,8 +365,8 @@ def page(vs: list[dict], today: dt.date, read: dt.date) -> dict:
             conn.commit()
         now = [score(m) for m in _rows(week)]
     return {"on": True, "week": week, "moves": now, "past": [m for m in told if m["week"] < week and m["kind"] != "hold"], "stopped": sorted(drop),
-            "trends": mark(trends(vs, today, read), vs, today, read), "read": read.isoformat(), "numbers_old": (today - read).days,
-            "replay": _once("replay", vs, today, lambda: replay(vs, today, read)), "called": _once("called", vs, today, lambda: called(vs, today, read))}
+            "lines": {kind: lines(vs, today, read, kind) for kind in advice.LIMITS}, "read": read.isoformat(), "numbers_old": (today - read).days,
+            "replay": _once("replay", vs, today, lambda: replay(vs, today, read))}
 
 
 def beside_ideas(vs: list[dict], today: dt.date, read: dt.date) -> Callable[[str], dict]:

@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { between, heading, linePoints, outcome, replayed, rough, spell, title, told, why, yearMarks } from '../src/lib/nextMoves.js'
+import { between, linePoints, outcome, picked, replayed, rough, soFar, spell, title, told, why, yearMarks } from '../src/lib/nextMoves.js'
 
 test('a guess is never shown as exact', () => {
   assert.deepEqual([417, 3312, 76, 3, 1249].map(rough), [400, 3300, 80, 10, 1200])
@@ -26,9 +26,32 @@ test('a peak says its months', () => {
   assert.deepEqual([['2025-11-16', '2025-12-14'], ['2025-12-20', '2026-01-10'], ['2026-05-01', '2026-05-23']].map(([from, to]) => spell({ from, to })), ['Nov to Dec 2025', 'Dec 2025 to Jan 2026', 'May 2026'])
 })
 
-test('stocks that move come first, and long gone ones are left out', () => {
-  const t = (way, now, last = '2026-12-01') => ({ way, now, last })
-  assert.deepEqual(heading({ A: t('steady', 9), B: t('rising', 1), C: t('cooling', 1), D: t('quiet', 1, '2025-02-01'), E: t('', 1), F: t('steady', 20) }, '2026-12-25').map((s) => s.ticker), ['C', 'B', 'F', 'A'])
+test('highlights are the ones that move, and every stock can be shown and sorted', () => {
+  const t = (way, now, last = '2026-12-01', shown = 9, named = true) => ({ way, now, few: now ? null : 5, last, shown, named })
+  const rows = { A: t('steady', 9), B: t('rising', 1, '2026-12-20'), C: t('cooling', 1), D: t('quiet', 1, '2025-02-01'), E: t('', null, '2026-12-22', 1), F: t('steady', 20, '2026-11-01', 40), OTHER: t('steady', 30, '2026-10-01', 8, false) }
+  const names = (view) => picked(rows, '2026-12-25', view).map((s) => s.ticker).join(' ')
+  assert.equal(names(), 'C B F A')
+  assert.equal(names({ all: true }), 'C B OTHER F A D E')
+  assert.equal(names({ all: true, by: 'watch' }), 'OTHER F A E B C D')
+  assert.equal(names({ all: true, by: 'last' }).slice(0, 3), 'E B')
+  assert.equal(names({ all: true, by: 'shown' }).slice(0, 3), 'F A')
+  assert.equal(names({ by: 'name' }), 'A B C F')
+})
+
+test('one too new to count gets a dot but does not move the line', () => {
+  const dots = [['2026-06-01', 100], ['2026-08-01', 100]].map(([date, watch]) => ({ date, watch }))
+  const with1 = linePoints(dots, '2026-12-25', 730, 100, 100, [{ date: '2026-12-26', watch: 9 }])
+  assert.equal(with1.path, linePoints(dots, '2026-12-25', 730, 100, 100).path)
+  assert.deepEqual([with1.dots.length, with1.dots[2].new, with1.dots[2].x], [3, true, 100])
+  assert.equal(linePoints([dots[0]], '2026-12-25', 730, 100, 100).dots[0].y, 50, 'one alone is neither high nor low')
+  assert.match(told({ title: 'A', date: '2026-10-01', watch: 200, new: true }), /Too new to count yet$/)
+})
+
+test('how the moves went, in a sentence', () => {
+  const m = (state, times) => ({ result: { state, times } })
+  assert.equal(soFar([]), '')
+  assert.equal(soFar([m('missed')]), 'So far you made 0 of 1 move.')
+  assert.equal(soFar([m('done', 2), m('done', 0.5), m('waiting'), m('missed')]), 'So far you made 3 of 4 moves. 1 of the 2 with numbers beat your usual video.')
 })
 
 test('a line runs from old to new, and one hit does not bend it', () => {

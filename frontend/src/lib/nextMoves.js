@@ -44,13 +44,23 @@ export function spell({ from, to }) {
   return `${name(a, a[0] !== b[0])} to ${name(b, true)}`
 }
 
-/** The stocks with a direction, the ones that move first. A stock without a video in a year is left out. */
-export function heading(trends, today) {
+const typical = (s) => s.now ?? s.few ?? 0
+const ORDER = ['cooling', 'rising', 'steady', 'quiet', '']
+/** What the lines can be sorted by: the words for it, and which of two comes first. */
+export const SORTS = {
+  way: ['Direction', (a, b) => ORDER.indexOf(a.way) - ORDER.indexOf(b.way) || typical(b) - typical(a)],
+  watch: ['Watch hours', (a, b) => typical(b) - typical(a)],
+  last: ['Newest first', (a, b) => b.last.localeCompare(a.last)],
+  shown: ['Most uploads', (a, b) => b.shown - a.shown || typical(b) - typical(a)],
+  name: ['Name', (a, b) => a.ticker.localeCompare(b.ticker)],
+}
+
+/** The lines to show. The highlights are the stocks with a direction and something new within a year. */
+export function picked(rows, today, { all = false, by = 'way' } = {}) {
   const old = new Date(`${today}T12:00`)
   old.setFullYear(old.getFullYear() - 1)
-  const order = ['cooling', 'rising', 'steady', 'quiet']
-  return Object.entries(trends).filter(([, t]) => t.way && new Date(`${t.last}T12:00`) >= old)
-    .map(([ticker, t]) => ({ ticker, ...t })).sort((a, b) => order.indexOf(a.way) - order.indexOf(b.way) || b.now - a.now)
+  return Object.entries(rows).map(([ticker, s]) => ({ ticker, ...s }))
+    .filter((s) => all || (s.named && s.way && new Date(`${s.last}T12:00`) >= old)).sort(SORTS[by][1])
 }
 
 const back = (iso, today) => Math.round((Date.parse(`${today}T12:00`) - Date.parse(`${iso}T12:00`)) / 864e5)
@@ -73,11 +83,12 @@ export function yearMarks(today, days) {
 
 const GAP = 120 // days without a video after which the line stops and starts again
 
-/** Where every dot of a stock's line goes: days along the bottom, and watch hours from zero upward. A rare hit goes to the top edge so it doesn't flatten the rest. The line is the middle of three in a row. */
-export function linePoints(dots, today, days, wide, high) {
-  if (!dots.length) return { dots: [], path: '' }
-  const sorted = dots.map((d) => d.watch).sort((a, b) => a - b), top = sorted[Math.floor((sorted.length - 1) * 0.92)] * 1.05
-  const x = (d) => wide * (1 - Math.min(days, back(d.date, today)) / days), y = (n) => high * (1 - Math.min(1, n / top))
+/** Where every dot of a stock's line goes: days along the bottom, and watch hours from zero upward. A rare hit goes to the top edge so it doesn't flatten the rest. The line is the middle of three in a row. fresh: the ones too new to count, which get a dot but don't move the line. */
+export function linePoints(dots, today, days, wide, high, fresh = []) {
+  const every = [...dots, ...fresh.map((d) => ({ ...d, new: true }))]
+  if (!every.length) return { dots: [], path: '' }
+  const sorted = (dots.length ? dots : fresh).map((d) => d.watch).sort((a, b) => a - b), top = sorted[Math.floor((sorted.length - 1) * 0.92)] * 1.05
+  const x = (d) => wide * (1 - Math.max(0, Math.min(days, back(d.date, today))) / days), y = (n) => (every.length === 1 ? high / 2 : high * (1 - Math.min(1, n / top))) // one alone is neither high nor low
   const middle = (xs) => (xs.length % 2 ? xs[(xs.length - 1) / 2] : (xs[xs.length / 2 - 1] + xs[xs.length / 2]) / 2)
   let from = 0
   const path = dots.map((d, i) => {
@@ -85,8 +96,15 @@ export function linePoints(dots, today, days, wide, high) {
     const mid = middle(dots.slice(Math.max(from, i - 2), i + 1).map((o) => o.watch).sort((a, b) => a - b))
     return `${i === from ? 'M' : 'L'}${x(d).toFixed(1)} ${y(mid).toFixed(1)}`
   }).join('')
-  return { dots: dots.map((d) => ({ ...d, x: x(d), y: y(d.watch) })), path }
+  return { dots: every.map((d) => ({ ...d, x: x(d), y: y(d.watch) })), path }
 }
 
-export const told = (d) => `${d.title}. ${day(d.date, true)}, ${count(d.watch)} watch hours${d.times ? `, ${times(d.times)} your usual then` : ''}`
+export const told = (d) => `${d.title}. ${day(d.date, true)}, ${count(d.watch)} watch hours${d.times ? `, ${times(d.times)} your usual then` : ''}${d.new ? '. Too new to count yet' : ''}`
+/** How the moves he had so far turned out, in a sentence. */
+export function soFar(past) {
+  const of = (state) => past.filter((m) => m.result.state === state)
+  const done = of('done'), wait = of('waiting').length
+  if (!past.length) return ''
+  return `So far you made ${done.length + wait} of ${many(past.length, 'move')}.${done.length ? ` ${done.filter((m) => m.result.times > 1).length} of the ${done.length} with numbers beat your usual video.` : ''}`
+}
 export const replayed = ({ followed: f, other: o }) => (f.n < 5 ? '' : `${f.above} of the ${many(f.n, 'video')} that fit a move beat your usual one. Of the other ${o.n}, ${o.above} did.`)

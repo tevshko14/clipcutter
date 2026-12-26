@@ -83,6 +83,25 @@ class Moves(unittest.TestCase):
         self.assertEqual({k: mine[k] for k in page}, page)
         self.assertEqual(len(mv.trends(vs + [up("AAA", 100, 700), up("AAA", 100, 740)], TODAY, TODAY)["AAA"]["dots"]), len(ways["AAA"]["dots"]) + 1, "two years")
 
+    def test_every_label_has_a_line_with_all_its_videos(self):
+        vs = channel() + [up("ONE", 80, 40), up("NEWS", 90, 3), up("5 STOCKS", 70, 50), up("GONE", 500, 800), up("GOOD", 50, 2)]
+        d = mv.lines(vs, TODAY, TODAY, "Video")
+        rows = d["rows"]
+        self.assertEqual(({"ONE", "NEWS", "5 STOCKS", "GOOD"} <= set(rows), "GONE" in rows, d["older"]), (True, False, 1))
+        self.assertEqual((rows["ONE"]["few"], rows["ONE"]["now"], rows["ONE"]["way"], rows["5 STOCKS"]["named"], rows["GOOD"]["named"]), (80, None, "", False, True))
+        self.assertEqual((rows["NEWS"]["dots"], len(rows["NEWS"]["fresh"]), rows["NEWS"]["few"]), ([], 1, 90), "too new to count, but there")
+        self.assertEqual(sum(r["shown"] for r in rows.values()), len(vs) - 1)
+        was = mv.lines([up("OLD", 100 + i, 200 + 9 * i) for i in range(4)] + [up("OLD", 100, 740 + i) for i in range(5)], TODAY, TODAY, "Video")["rows"]["OLD"]
+        self.assertEqual((was["shown"], was["before"], was["way"], was["peak"]["now"]), (4, 5, "quiet", False))
+        self.assertNotIn("5 STOCKS", mv.trends(vs, TODAY, TODAY), "the moves still only know stocks")
+
+    def test_shows_get_lines_of_their_own_and_count_after_two_days(self):
+        vs = channel() + [up("LATE SHOW", w, 3 + 7 * i, kind="Livestream") for i, w in enumerate((300, 310, 320, 900, 910, 920, 930))]
+        d = mv.lines(vs, TODAY, TODAY, "Livestream")
+        self.assertEqual(list(d["rows"]), ["LATE SHOW"])
+        self.assertEqual((d["rows"]["LATE SHOW"]["way"], d["rows"]["LATE SHOW"]["now"], d["rows"]["LATE SHOW"]["fresh"]), ("cooling", 310, []))
+        self.assertNotIn("LATE SHOW", mv.lines(vs, TODAY, TODAY, "Video")["rows"])
+
     def test_a_kind_of_story_needs_a_record_and_a_rest(self):
         talks = [up(t, 400, ago, f"I asked the CEO {ago}") for t, ago in (("AAA", 31), ("BBB", 40), ("CCC", 50))]
         told = lambda vs, **more: [k for k in keys(vs, **more) if k == "interview:"]

@@ -3,7 +3,7 @@ import { CalendarPlus, Check, ChevronDown, Loader2, RefreshCw, X } from 'lucide-
 import { toast } from 'sonner'
 import { api } from '@/lib/api'
 import { cn } from '@/lib/utils'
-import { Way } from '@/components/NextMoves'
+import { Way } from '@/components/Way'
 import { between } from '@/lib/nextMoves'
 import { MakeVideo } from '@/components/MarketNews'
 import { TickerBadge } from '@/components/ui/TickerBadge'
