@@ -195,6 +195,7 @@ import cc_loudness as loudness
 import cc_angles as angles
 import cc_fans as fans
 import cc_moves as next_moves
+import cc_plans as dated
 import cc_channel as channel
 import cc_early as early
 import cc_review as review
@@ -8338,7 +8339,7 @@ def api_channel_advice():
 
 @app.route("/api/channel/moves", methods=["GET", "POST"])
 def api_channel_moves():
-    """What to do next. POST switches it on or off with `on`, the part about new people with `people`, or takes the move `key` off this week's list with `skip`."""
+    """What to do next. POST switches it on or off with `on`, the part about new people with `people` and the one about dates with `plans`. `dismiss` takes a move or plan away for good, `back` brings one back."""
     vs, today = numbers.videos(), news.now_et().date()
     if request.method == "POST":
         data = request.json or {}
@@ -8346,21 +8347,32 @@ def api_channel_moves():
             next_moves.switch(data["on"])
         elif isinstance(data.get("people"), bool):
             fans.switch(data["people"])
-        elif data.get("key"):
+        elif isinstance(data.get("plans"), bool):
+            dated.switch(data["plans"])
+        elif data.get("back"):
             try:
-                next_moves.skip(str(data["key"]), data.get("skip") is not False, today)
+                next_moves.bring_back(str(data["back"]), today)
             except ValueError as e:
                 return jsonify({"error": str(e)}), 404
-        else:
+        elif not data.get("dismiss"):
             return jsonify({"error": "Pick a move first."}), 400
-    out = next_moves.page(vs, today, numbers.taken(vs) or today)
-    planned = {}
-    for p in prod.list_projects() if out["on"] else []:
-        if str(p.get("target_date") or "") >= today.isoformat() and not p.get("published_at") and p.get("stage") != "published":
-            planned.setdefault(channel.name(p.get("ticker") or ""), {"id": p["id"], "title": p.get("title") or "", "date": p["target_date"]})
+    read = numbers.taken(vs) or today
+    cards = [{"id": p["id"], "ticker": p.get("ticker") or "", "title": p.get("title") or "", "date": str(p["target_date"])[:10]} for p in prod.list_projects()
+             if re.match(r"\d{4}-\d\d-\d\d", str(p.get("target_date") or "")) and not p.get("published_at") and p.get("stage") not in ("published", "archived")]
+    out = next_moves.page(vs, today, read, cards)
+    if request.method == "POST" and data.get("dismiss"):
+        m = next((m for m in [*out.get("moves", []), *out.get("plans", {}).get("list", [])] if m["key"] == data["dismiss"]), None)
+        if not m:
+            return jsonify({"error": "That one isn't on the list anymore."}), 404
+        next_moves.dismiss(m, today)
+        out = next_moves.page(vs, today, read, cards)
+    planned: dict = {}
+    for c in cards:
+        if c["date"] >= today.isoformat():
+            planned.setdefault(channel.name(c["ticker"]), {"id": c["id"], "title": c["title"], "date": c["date"]})
     for m in out.get("moves", []):
         m["card"] = planned.get(m.get("ticker"))
-    worth.beside_moves(out.get("moves", []), vs, today, numbers.taken(vs) or today)
+    worth.beside_moves(out.get("moves", []), vs, today, read)
     return jsonify({"ok": True, **out})
 
 

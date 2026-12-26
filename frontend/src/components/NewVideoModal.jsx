@@ -222,7 +222,7 @@ export function NewVideoModal({ open, onOpenChange, initialMode = 'card', initia
                   onChange={(e) => setTicker(e.target.value.toUpperCase())}
                   placeholder="SOFI, NBIS…"
                   className="font-mono-ui text-[13px] uppercase"
-                  autoFocus
+                  autoFocus={!initialSeed?.title}
                 />
               </div>
               <div>
@@ -243,6 +243,7 @@ export function NewVideoModal({ open, onOpenChange, initialMode = 'card', initia
                   type="date"
                   value={targetDate}
                   onChange={(e) => setTargetDate(e.target.value)}
+                  autoFocus={Boolean(initialSeed?.title)}
                   className="font-mono-ui text-[13px]"
                 />
               </div>

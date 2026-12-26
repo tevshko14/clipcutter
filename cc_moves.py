@@ -19,6 +19,7 @@ from typing import Callable, Iterable
 import cc_advice as advice
 import cc_fans as fans
 import cc_numbers as numbers
+import cc_plans as plans
 from cc_advice import ENOUGH, FEW, SETTLED, _day
 from cc_channel import NOT_STOCKS, name
 from cc_db import with_db
@@ -40,6 +41,7 @@ STORIES: dict[str, Callable[[str], bool]] = {
     and not re.search(r"\b(five|5) stocks\b", t, re.I)),
 }
 STORY_GOOD = 1.25           # times what its stock was good for, and three out of four above it, before a kind of story is a move
+PLANS = ("series", "earnings")  # these have a date and come from cc_plans
 POOR_MOVE = 5               # followed moves of a kind after which a bad record stops it
 
 
@@ -198,9 +200,9 @@ def _stories(done: list[dict], today: dt.date) -> dict[str, dict]:
     return out
 
 
-def moves(vs: list[dict], today: dt.date, read: dt.date, newer: Iterable[dict] = (), drop: Iterable[str] = ()) -> list[dict]:
-    """The moves for the days from `today` on, best first. vs: the saved uploads. newer: videos that are out but not in the numbers yet (title, date, ticker). drop: kinds of moves that didn't work for him."""
-    known, drop = [v for v in vs if _day(v) < today], set(drop)
+def moves(vs: list[dict], today: dt.date, read: dt.date, newer: Iterable[dict] = (), drop: Iterable[str] = (), gone: Iterable[str] = ()) -> list[dict]:
+    """The moves for the days from `today` on, best first. vs: the saved uploads. newer: videos that are out but not in the numbers yet (title, date, ticker). drop: kinds of moves that didn't work for him. gone: what he dismissed, by `about`."""
+    known, drop, gone = [v for v in vs if _day(v) < today], set(drop), set(gone)
     done = _videos(known, min(today, read))
     if len(done) < advice.NEEDED:
         return []
@@ -227,10 +229,15 @@ def moves(vs: list[dict], today: dt.date, read: dt.date, newer: Iterable[dict] =
         told = [d for d, _, title in out_now if STORIES[kind](title)]
         if s["times"] >= STORY_GOOD and s["above"] >= advice.MOST * s["n"] and (not told or (today - max(told)).days >= STORY_REST[kind]):
             found.append((min(1.5, s["times"]) if s["n"] >= 2 * ENOUGH else 1.1, {"kind": kind, **s, "days": (today - max(told)).days if told else None, "sure": "early"}))
-    found = [(p, m) for p, m in found if m["kind"] not in drop]
+    found = [(p, m) for p, m in found if m["kind"] not in drop and about(m) not in gone]
     makes = sorted((x for x in found if x[1]["kind"] in ("due", "rising")), key=lambda x: -x[0])[:2]
     rest = sorted((x for x in found if x[1]["kind"] not in ("due", "rising")), key=lambda x: -x[0])
     return [{"key": f"{m['kind']}:{m.get('ticker', '')}", **m} for _, m in [*makes, *rest][:MOST]]
+
+
+def about(m: dict) -> str:
+    """What a move is about, however it is put: a stock he dismissed as due doesn't come back as rising."""
+    return f"{'make' if m['kind'] in ('due', 'rising', 'people') else m['kind']}:{m.get('ticker', '')}"
 
 
 def follows(m: dict, title: str, ticker: str) -> bool:
@@ -264,6 +271,10 @@ def replay(vs: list[dict], today: dt.date, read: dt.date, weeks: int = 52) -> di
 def _tables() -> None:
     with with_db() as conn:
         conn.execute("CREATE TABLE IF NOT EXISTS channel_moves (week TEXT, key TEXT, at TEXT, read TEXT, data TEXT, skipped INTEGER DEFAULT 0, PRIMARY KEY (week, key))")
+        if not conn.execute("SELECT 1 FROM sqlite_master WHERE name = 'channel_moves_gone'").fetchone():
+            conn.execute("CREATE TABLE channel_moves_gone (about TEXT PRIMARY KEY, at TEXT, data TEXT)")
+            for r in conn.execute("SELECT data, at FROM channel_moves WHERE skipped = 1").fetchall():  # what he took off a week's list before dismissing was for good
+                conn.execute("INSERT OR REPLACE INTO channel_moves_gone VALUES (?,?,?)", (about(json.loads(r["data"])), r["at"], r["data"]))
         conn.commit()
 
 
@@ -289,14 +300,51 @@ def this_week(today: dt.date) -> list[dict]:
     return [m for m in _rows(monday(today).isoformat()) if m["kind"] != "people" or fans.on()]
 
 
-def skip(key: str, gone: bool, today: dt.date) -> None:
-    """Take a move off this week's list, or put it back."""
+def dismiss(m: dict, today: dt.date) -> None:
+    """Take a move or a plan away for good. It only comes back when he has made that video since, or a stock cools again."""
     _tables()
     with with_db() as conn:
-        done = conn.execute("UPDATE channel_moves SET skipped = ? WHERE week = ? AND key = ?", (int(gone), monday(today).isoformat(), key)).rowcount
+        conn.execute("UPDATE channel_moves SET skipped = 1 WHERE week = ? AND key = ?", (monday(today).isoformat(), m["key"]))
+        conn.execute("INSERT OR REPLACE INTO channel_moves_gone VALUES (?,?,?)", (m["key"] if m["kind"] in PLANS else about(m), today.isoformat(), json.dumps({k: m.get(k) for k in ("key", "kind", "ticker", "name", "title", "date")})))
         conn.commit()
-    if not done:
-        raise ValueError("That move isn't on this week's list anymore.")
+
+
+def bring_back(what: str, today: dt.date) -> None:
+    _tables()
+    with with_db() as conn:
+        if not conn.execute("DELETE FROM channel_moves_gone WHERE about = ?", (what,)).rowcount:
+            raise ValueError("That one isn't dismissed anymore.")
+        for r in conn.execute("SELECT key, data FROM channel_moves WHERE week = ?", (monday(today).isoformat(),)).fetchall():
+            if about(json.loads(r["data"])) == what:
+                conn.execute("UPDATE channel_moves SET skipped = 0 WHERE week = ? AND key = ?", (monday(today).isoformat(), r["key"]))
+        conn.execute("UPDATE channel_moves SET read = '' WHERE week = ?", (monday(today).isoformat(),))  # the list is worked out again
+        conn.commit()
+    numbers._state("fans_told", "")
+
+
+def dismissed(ups: list[dict], ways: dict[str, dict], today: dt.date) -> dict[str, dict]:
+    """What he dismissed and still stays away. ups: his videos, the newest too."""
+    _tables()
+    with with_db() as conn:
+        rows = conn.execute("SELECT * FROM channel_moves_gone ORDER BY at DESC").fetchall()
+    out, over = {}, []
+    for r in rows:
+        m, at = json.loads(r["data"]), r["at"]
+        if m["kind"] == "hold":
+            back = ways.get(m["ticker"], {}).get("way") not in ("cooling", None)
+        elif m["kind"] in PLANS:
+            back = (today - dt.date.fromisoformat(at)).days > plans.GONE
+        else:
+            back = any(v["date"][:10] > at and follows(m, v["title"], v["ticker"]) for v in ups)
+        if back:
+            over.append(r["about"])
+        else:
+            out[r["about"]] = {**m, "about": r["about"], "at": at}
+    if over:
+        with with_db() as conn:
+            conn.executemany("DELETE FROM channel_moves_gone WHERE about = ?", [(a,) for a in over])
+            conn.commit()
+    return out
 
 
 def newer(vs: list[dict], today: dt.date) -> list[dict]:
@@ -340,8 +388,8 @@ def _once(what: str, vs: list[dict], today: dt.date, make: Callable[[], dict]) -
     return _kept[key]
 
 
-def page(vs: list[dict], today: dt.date, read: dt.date) -> dict:
-    """This week's moves, where every stock is heading, and how earlier moves went. A week's moves are kept once he has seen them, so they can be held against what he made."""
+def page(vs: list[dict], today: dt.date, read: dt.date, cards: Iterable[dict] = ()) -> dict:
+    """This week's moves, where every stock is heading, and how earlier moves went. A week's moves are kept once he has seen them, so they can be held against what he made. cards: his unpublished cards that have a day."""
     if not on():
         return {"on": False}
     _tables()
@@ -351,6 +399,7 @@ def page(vs: list[dict], today: dt.date, read: dt.date) -> dict:
     joined = fans.times(vs, today, read) if people else {}
     score = lambda m: {**m, "result": _result(m, vs, new, joined if m["kind"] == "people" else times, today)}
     told = [score(m) for m in _rows()]
+    away = dismissed([*(v for v in vs if v["type"] == "Video"), *new], trends(vs, today, read), today)
     followed = defaultdict(list)
     for m in told:
         if m["result"]["state"] == "done":
@@ -359,7 +408,7 @@ def page(vs: list[dict], today: dt.date, read: dt.date) -> dict:
     now = [m for m in told if m["week"] == week]
     if not now or any(m["read"] != read.isoformat() for m in now):  # a new week, or new numbers: what he did or skipped stays
         keep = [m for m in now if m["skipped"] or m["result"]["state"] in ("done", "waiting")]
-        fresh = [m for m in moves(vs, today, read, new, drop) if m["key"] not in {k["key"] for k in keep}]
+        fresh = [m for m in moves(vs, today, read, new, drop, away) if m["key"] not in {k["key"] for k in keep}]
         with with_db() as conn:
             conn.execute("DELETE FROM channel_moves WHERE week = ? AND key NOT IN (SELECT value FROM json_each(?))", (week, json.dumps([m["key"] for m in keep])))
             conn.execute("UPDATE channel_moves SET read = ? WHERE week = ?", (read.isoformat(), week))
@@ -369,16 +418,24 @@ def page(vs: list[dict], today: dt.date, read: dt.date) -> dict:
         now = [score(m) for m in _rows(week)]
     found = fans.stocks(vs, today, read) if people else None
     if people:
-        now = sorted(_people(now, found, vs, new, today, read, week, "people" in drop, score), key=lambda m: m["kind"] == "people")
+        now = sorted(_people(now, found, vs, new, today, read, week, "people" in drop, score, away), key=lambda m: m["kind"] == "people")
     else:
         now, told = [[m for m in of if m["kind"] != "people"] for of in (now, told)]
-    return {"on": True, "week": week, "moves": now, "past": [m for m in told if m["week"] < week and m["kind"] != "hold"], "stopped": sorted(drop),
+    dated = plans.page(vs, new, list(cards), today) if plans.on() else None
+    if dated:
+        dated["list"] = [p for p in dated["list"] if p["key"] not in away]
+        busy = {p["ticker"] for p in dated["list"] if p["kind"] == "earnings" and p["now"]}
+        coming = {p["ticker"]: {"date": p["date"], "sure": p["sure"]} for p in dated["list"] if p["kind"] == "earnings"}
+        for m in now:
+            m["earnings"] = coming.get(m.get("ticker"))
+            m["under"] = m["kind"] in ("due", "rising", "people") and m["ticker"] in busy  # its earnings video is that video
+    return {"on": True, "week": week, "moves": now, "plans": {"on": bool(dated), **(dated or {})}, "gone": list(away.values()), "past": [m for m in told if m["week"] < week and m["kind"] != "hold"], "stopped": sorted(drop),
             "lines": {kind: lines(vs, today, read, kind) for kind in advice.LIMITS}, "read": read.isoformat(), "numbers_old": (today - read).days,
             "people": {"on": people, **({**found, "held": _once("fans", vs, today, lambda: fans.held(vs, today, read))} if people else {})},
             "replay": _once("replay", vs, today, lambda: replay(vs, today, read))}
 
 
-def _people(now: list[dict], found: dict, vs: list[dict], new: list[dict], today: dt.date, read: dt.date, week: str, stop: bool, score: Callable[[dict], dict]) -> list[dict]:
+def _people(now: list[dict], found: dict, vs: list[dict], new: list[dict], today: dt.date, read: dt.date, week: str, stop: bool, score: Callable[[dict], dict], away: Iterable[str]) -> list[dict]:
     """Adds one move for new people after this week's others, once a week and again with new numbers. It never takes the place of another."""
     if stop or any(m["kind"] == "people" for m in now) or numbers._state("fans_told") == f"{week} {read}":
         return now
@@ -386,7 +443,7 @@ def _people(now: list[dict], found: dict, vs: list[dict], new: list[dict], today
     for v in [*(v for v in vs if v["type"] == "Video"), *new]:
         if _day(v) <= today:
             last[name(v["ticker"])] = max(_day(v), last.get(name(v["ticker"]), _day(v)))
-    m = fans.move(found, last, trends(vs, today, read), today, {m.get("ticker") for m in now})
+    m = fans.move(found, last, trends(vs, today, read), today, {m.get("ticker") for m in now} | {a[5:] for a in away if a.startswith("make:")})
     if m:
         m["range"] = ranges(vs, today, read)(m["ticker"])
         with with_db() as conn:

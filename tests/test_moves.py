@@ -183,6 +183,7 @@ class Page(unittest.TestCase):
         self.http, self.vs, self.today, self.read, self.ups = cc.app.test_client(), channel(first=12), TODAY, TODAY, []
         for p in (mock.patch.object(cc.numbers, "videos", lambda: self.vs), mock.patch.object(cc.numbers, "taken", lambda vs: self.read),
                   mock.patch.object(cc.news, "now_et", lambda: dt.datetime.combine(self.today, dt.time(9))), mock.patch.object(mv, "newer", lambda vs, today: self.ups),
+                  mock.patch.object(mv.plans, "_fetch", lambda stocks: {}), mock.patch.object(mv.plans, "dates", lambda stocks, today: ({}, False)),
                   mock.patch.object(cc.prod, "list_projects", lambda: self.cards)):
             p.start()
             self.addCleanup(p.stop)
@@ -191,6 +192,7 @@ class Page(unittest.TestCase):
         mv.switch(True)
         with mv.with_db() as conn:
             conn.execute("DELETE FROM channel_moves")
+            conn.execute("DELETE FROM channel_moves_gone")
             conn.commit()
         mv.fans.switch(True)
         mv.numbers._state("fans_told", "")
@@ -230,13 +232,69 @@ class Page(unittest.TestCase):
         self.today = dt.date(2026, 12, 28)
         self.assertEqual([m["result"]["state"] for m in self.get()["past"]], ["missed"])
 
-    def test_skip_and_put_back(self):
+    def test_dismissed_stays_away_and_can_come_back(self):
         self.get()
-        self.assertEqual(self.state(self.post(key="due:GOOD", skip=True).get_json()), [("due:GOOD", "skipped")])
-        self.read = dt.date(2026, 12, 26)  # new numbers don't bring it back
+        d = self.post(dismiss="due:GOOD").get_json()
+        self.assertEqual((self.state(d), [g["about"] for g in d["gone"]]), ([("due:GOOD", "skipped")], ["make:GOOD"]))
+        self.read = dt.date(2026, 12, 26)  # not with new numbers
         self.assertEqual(self.state(self.get()), [("due:GOOD", "skipped")])
-        self.assertEqual(self.state(self.post(key="due:GOOD", skip=False).get_json()), [("due:GOOD", "open")])
-        self.assertEqual((self.post(key="due:NONE").status_code, self.post().status_code), (404, 400))
+        self.today = self.read = dt.date(2026, 12, 28)  # and not next week
+        self.assertEqual(self.state(self.get()), [])
+        self.assertEqual(self.state(self.post(back="make:GOOD").get_json()), [("due:GOOD", "open")])
+        self.assertEqual([self.post(**b).status_code for b in ({"dismiss": "due:NONE"}, {"back": "make:NONE"}, {})], [404, 404, 400])
+
+    def test_bringing_it_back_the_same_week(self):
+        self.get()
+        self.post(dismiss="due:GOOD")
+        d = self.post(back="make:GOOD").get_json()
+        self.assertEqual((self.state(d), d["gone"]), ([("due:GOOD", "open")], []))
+
+    def test_dismissed_also_when_it_would_be_put_differently(self):
+        self.get()
+        self.post(dismiss="due:GOOD")
+        for kind in ("rising", "people"):
+            self.assertEqual(mv.about({"kind": kind, "ticker": "GOOD"}), "make:GOOD")
+        self.vs = with_people(self.vs)
+        self.vs = [{**v, "subs": 60} if v["ticker"] == "GOOD" else v for v in self.vs if v["ticker"] != "FANS"]
+        self.today = self.read = dt.date(2026, 12, 28)
+        self.assertEqual([m for m in self.state(self.get()) if "GOOD" in m[0]], [])
+
+    def test_dismissed_is_over_once_he_made_it(self):
+        self.get()
+        self.post(dismiss="due:GOOD")
+        self.ups = [{"id": "new", "title": "GOOD again", "ticker": "GOOD", "date": "2026-12-26"}]
+        self.today = dt.date(2026, 12, 27)
+        self.assertEqual(self.get()["gone"], [])
+
+    def test_a_dismissed_warning_is_over_when_the_stock_stops_cooling(self):
+        self.vs = channel(good=0) + [up("GOOD", w, 12 + 9 * i) for i, w in enumerate((130, 140, 150, 400, 410, 420, 430))]
+        self.assertEqual(self.state(self.get()), [("hold:GOOD", "open")])
+        self.post(dismiss="hold:GOOD")
+        self.today = self.read = dt.date(2026, 12, 28)
+        self.assertEqual(self.state(self.get()), [])
+        self.vs += [up("GOOD", 450, 8 - i) for i in range(3)]
+        self.today = self.read = dt.date(2027, 1, 4)
+        self.assertEqual(self.get()["gone"], [])
+
+    def test_what_was_skipped_before_is_dismissed_too(self):
+        self.get()
+        with mv.with_db() as conn:
+            conn.execute("DROP TABLE channel_moves_gone")
+            conn.execute("UPDATE channel_moves SET skipped = 1")
+            conn.commit()
+        self.assertEqual([g["about"] for g in self.get()["gone"]], ["make:GOOD"])
+
+    def test_a_stock_with_its_earnings_on_is_told_once(self):
+        event = {"key": "earnings:GOOD", "kind": "earnings", "ticker": "GOOD", "name": "Good", "date": "2026-12-28", "sure": True, "now": True}
+        with mock.patch.object(mv.plans, "page", lambda *a: {"list": [dict(event)], "streams": None, "loading": False}):
+            d = self.get()
+            self.assertEqual((d["moves"][0]["under"], d["moves"][0]["earnings"]["date"]), (True, "2026-12-28"))
+            d = self.post(dismiss="earnings:GOOD").get_json()
+            self.assertEqual((d["plans"]["list"], d["moves"][0]["under"], [g["name"] for g in d["gone"]]), ([], False, ["Good"]))
+            self.today = dt.date(2027, 3, 20)  # by then it's the next one
+            self.assertEqual(len(self.get()["plans"]["list"]), 1)
+            self.assertEqual(self.post(plans=False).get_json()["plans"], {"on": False})
+            self.post(plans=True)
 
     def test_new_numbers_bring_new_moves(self):
         self.get()
@@ -273,7 +331,7 @@ class Page(unittest.TestCase):
         self.assertEqual(self.state(d), [("due:GOOD", "open"), ("people:FANS", "open")])
         self.assertEqual((d["people"]["on"], d["people"]["rows"]["FANS"]["say"], d["people"]["rows"]["AAA"]["say"]), (True, "many", "usual"))
         self.assertEqual(self.state(self.get()), self.state(d), "the same all week")
-        self.post(key="people:FANS", skip=True)
+        self.post(dismiss="people:FANS")
         self.read = dt.date(2026, 12, 26)
         self.assertEqual(self.state(self.get())[-1], ("people:FANS", "skipped"), "new numbers don't bring it back, and no other takes its place")
 

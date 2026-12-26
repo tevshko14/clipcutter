@@ -10,6 +10,14 @@ Write each line for Tevis: what he will notice, in plain words, no file or code 
 KINDS = ("new", "better", "fixed")
 
 RELEASES = [
+    {"version": "6.44.0", "date": "2026-12-25", "title": "Next moves, tidied up and with your schedule", "changes": [
+        ("better", "Every move is one closed row now, like in Market Desk: what to make, the stock, why now and what it does for your growth, from your own numbers. Click it for the news, the angles and the rest."),
+        ("better", "Make a video fills in the title too, so you only pick the day. With news found, it takes the best angle and its facts. Without, a plain working title."),
+        ("better", "A dismissed move stays away, also next week and with new numbers. It only comes back once you made that video, when a stock cools again, or for the next earnings. Options lists what you dismissed, and you can bring it back there."),
+        ("new", "Your five stocks video shows up for the last week of every month, with the title for the new month filled in. If it's on your calendar already, the row says so."),
+        ("new", "Coming up shows the next earnings of the stocks you cover, up to 45 days ahead, as three uploads: prediction, livestream and breakdown, each with its day and what you made last time. A week before the first one is due, it moves up to this week. The day says likely until the company confirms it."),
+        ("new", "The switches for all of this are under Options."),
+    ]},
     {"version": "6.43.0", "date": "2026-12-25", "title": "Who brings new people", "changes": [
         ("new", "Where each stock is heading now also shows how many new people a stock brings: new subscribers for every 1,000 clicks on the thumbnail. Watch hours tell you what your viewers like, this tells you who finds you."),
         ("new", "Each stock says Many, Usual or Few. With one or two videos it says that there are too few to tell. A stock you just began with that is far above your usual says Strong start. You can sort by it, and point at New people to see your usual and how often this was right."),

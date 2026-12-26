@@ -31,7 +31,7 @@ export function useAngles(on) {
 
 /** Under a move: is there enough for a new video, about what, and from which news. */
 export function VideoAngles({ ticker, look, onLook, onMake }) {
-  const [open, setOpen] = useState(0)
+  const [open, setOpen] = useState(-1)
   const [all, setAll] = useState(false)
   if (!look) return null
   const again = <Button size="xs" variant={look.at ? 'ghost' : 'secondary'} onClick={onLook}>{look.at ? <RotateCw className="h-3 w-3" /> : <Search className="h-3 w-3" />}{look.at ? 'Look again' : 'Find an angle'}</Button>
@@ -70,7 +70,7 @@ export function VideoAngles({ ticker, look, onLook, onMake }) {
       {look.coming.length > 0 && (
         <div className="mt-2.5 text-[13px]">
           <h4 className="font-medium">Coming up</h4>
-          <ul className="mt-0.5 space-y-0.5">{look.coming.map((c) => <li key={c.date + c.what} className="flex gap-3"><span className="w-[48px] shrink-0 tabular-nums">{day(c.date)}</span><span className="text-[var(--ink-secondary)]">{c.what}{c.sure || /confirm/i.test(c.what) ? '' : ' Date not confirmed.'}</span></li>)}</ul>
+          <ul className="mt-0.5 space-y-0.5">{look.coming.map((c) => <li key={c.date + c.what} className="flex gap-3"><span className="w-[48px] shrink-0 tabular-nums">{day(c.date)}</span><span className="text-[var(--ink-secondary)]">{c.what}{c.sure || /confirm/i.test(c.what) ? '' : `${/[.!?]$/.test(c.what) ? '' : '.'} Date not confirmed.`}</span></li>)}</ul>
         </div>
       )}
       {busy ? <div className="mt-2">{busy}</div> : <p className="mt-1.5 flex flex-wrap items-center gap-x-1.5 text-[12px] text-[var(--ink-muted)]">Looked on {day(look.at.slice(0, 10))}. {against(look)} {again}</p>}
