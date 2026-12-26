@@ -10,6 +10,18 @@ Write each line for Tevis: what he will notice, in plain words, no file or code 
 KINDS = ("new", "better", "fixed")
 
 RELEASES = [
+    {"version": "6.43.0", "date": "2026-12-25", "title": "Who brings new people", "changes": [
+        ("new", "Where each stock is heading now also shows how many new people a stock brings: new subscribers for every 1,000 clicks on the thumbnail. Watch hours tell you what your viewers like, this tells you who finds you."),
+        ("new", "Each stock says Many, Usual or Few. With one or two videos it says that there are too few to tell. A stock you just began with that is far above your usual says Strong start. You can sort by it, and point at New people to see your usual and how often this was right."),
+        ("new", "Next moves can add one video a week on a stock that brings many new people and that you haven't covered for two weeks. It comes after the other moves and never takes the place of one. How it turns out is judged by new people, not by watch hours."),
+        ("new", "The switch is at the top of Next moves: Show who brings new people. Off, everything is as before."),
+    ]},
+    {"version": "6.42.0", "date": "2026-12-25", "title": "Thumbnail ideas from your real results", "changes": [
+        ("better", "When you ask for three thumbnail ideas, the AIs now get what viewers really clicked lately, for that stock and for your channel. It stays current by itself. Before, they were given a few fixed numbers from the past."),
+        ("better", "At most one of the three ideas should be a question like PRICED IN? now. The others are asked to be statements. If an AI brings a question all the same, its statement goes first, and a question is still marked."),
+        ("new", "Above the ideas you can open what got clicked on that stock, with the thumbnails. The switch next to it puts everything back to how it was. How thumbnails are drawn is unchanged."),
+        ("fixed", "In a narrow window, the Polish Now button no longer sticks out of its card."),
+    ]},
     {"version": "6.41.0", "date": "2026-12-25", "title": "Every stock and show as a line", "changes": [
         ("new", "Where each stock is heading can now show every stock you made a video on in the last two years, not only the highlights. A stock with one or two videos gets its dots too, and says that it's too early for a direction."),
         ("new", "Livestreams have the same view, show by show. The rule for rising and cooling was tested on your past livestreams first, and it was right about as often as for videos."),

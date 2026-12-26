@@ -2258,6 +2258,30 @@ def _hydrate_race_generations(row: Dict[str, Any]) -> None:
                 p["gen"] = g
 
 
+# He used questions a lot lately and they stopped standing out, so only one of the three ideas may be one.
+MAY_ASK = "claude"
+QUESTION_RULE = {
+    False: """
+
+LAST RULE, ABOVE EVERY EXAMPLE: overlay_line1 and overlay_line2 are statements in ALL your concepts, with no question mark, even where the examples or the hook seed above have one. Never choose "binary_question".
+Say what is true in this video. Never turn something open into a fact: if the video doesn't answer it, name the event, the number or the stakes instead.""",
+    True: """
+
+LAST RULE, ABOVE EVERY EXAMPLE: at most ONE of your concepts may have a question mark in overlay_line1 or overlay_line2, and only if it is clearly stronger than a statement, even where the examples or the hook seed above have one.
+A statement has to be true in this video. Never turn something open into a fact.""",
+}
+
+
+def _statement_first(norm: Dict[str, Any]) -> None:
+    """If an AI put a question first all the same, its statement goes first. Its reason was about the other order, so that goes."""
+    ideas = norm["concepts"]
+    if ideas and ideas[0]["has_question"] and any(not c["has_question"] for c in ideas):
+        ideas.sort(key=lambda c: c["has_question"])
+        for i, c in enumerate(ideas):
+            c["is_recommended"] = i == 0
+        norm["recommendation_reason"] = ideas[0]["why_click"]
+
+
 def start_concept_race(
     project_id: str = "",
     title: str = "",
@@ -2273,8 +2297,10 @@ def start_concept_race(
     title_brief: Optional[Dict[str, Any]] = None,
     style_anchor_id: str = "",
     openai_tier: str = "flare",
+    results: str = "",
 ) -> Dict[str, Any]:
-    """Non-blocking prepare -> background 3-LLM concept race using Title Creative Brief -> optional auto-render!"""
+    """results: what got clicked lately (cc_title_results.thumbs). It takes the place of the fixed numbers and allows one question at most.
+    Non-blocking prepare -> background 3-LLM concept race using Title Creative Brief -> optional auto-render!"""
     ensure_seeded_assets()
     race_id = f"trace_{uuid.uuid4().hex[:10]}"
     contender_list = contenders or ["gemini", "claude", "openai"]
@@ -2310,12 +2336,15 @@ def start_concept_race(
         conn.commit()
 
     style_dna = get_style_dna()
-    analytics_digest = _build_channel_analytics_digest(effective_ticker)
+    analytics_digest = results or _build_channel_analytics_digest(effective_ticker)
     angle_hints = {
         "gemini": "Puzzle focus: Pick 1 = 'concrete_stakes' or 'complete_story' (crisp upper-left chart/proof + massive bottom-left hook + hand-drawn circle/arrow); Pick 2 = 'visual_anchor'. Strictly obey DO-NOT-SPOIL & color harmony.",
         "claude": "Puzzle focus: Pick 1 = 'binary_question' (2-word gut verdict like PRICED IN? / FLOOR OR TRAP? / 2027 FIXED? with upright highlight box); Pick 2 = 'double_down'. Strictly obey DO-NOT-SPOIL & calm direct portrait.",
         "openai": "Puzzle focus: Pick 1 = 'double_down' or 'complete_story' (bold high-contrast focal visual + tight 1-3 word bottom-left typography); Pick 2 = 'concrete_stakes'. Strictly obey DO-NOT-SPOIL & color harmony.",
     }
+
+    if results:
+        angle_hints[MAY_ASK] = "Puzzle focus: Pick 1 = 'complete_story', or 'binary_question' if a question is clearly stronger for this story; Pick 2 = 'double_down'. Strictly obey DO-NOT-SPOIL & calm direct portrait."
 
     def _run_one(cid: str) -> Tuple[str, Dict[str, Any], Dict[str, Any]]:
         cfg = load_config()
@@ -2326,6 +2355,8 @@ def start_concept_race(
             competitor_ref=comp_ref, contender_angle=angle_hints.get(cid, ""),
             analytics_digest=analytics_digest, title_brief=effective_brief,
         )
+        if results:
+            prompt += QUESTION_RULE[cid == MAY_ASK]
         try:
             if cid == "gemini":
                 if keys.get("gemini"):
@@ -2355,6 +2386,8 @@ def start_concept_race(
                 raise RuntimeError(f"Unknown contender {cid}")
 
             norm = _normalize_concepts(raw or {}, effective_title, headshots, cid, title_brief=effective_brief)
+            if results and cid != MAY_ASK:
+                _statement_first(norm)
             gen_id = ""
             # Auto-render this engine's #1 Recommended Pick immediately!
             if auto_render_top_picks and norm.get("concepts"):

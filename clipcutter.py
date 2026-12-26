@@ -193,6 +193,7 @@ import cc_advice as advice
 import cc_worth as worth
 import cc_loudness as loudness
 import cc_angles as angles
+import cc_fans as fans
 import cc_moves as next_moves
 import cc_channel as channel
 import cc_early as early
@@ -8337,12 +8338,14 @@ def api_channel_advice():
 
 @app.route("/api/channel/moves", methods=["GET", "POST"])
 def api_channel_moves():
-    """What to do next. POST switches it on or off with `on`, or takes the move `key` off this week's list with `skip`."""
+    """What to do next. POST switches it on or off with `on`, the part about new people with `people`, or takes the move `key` off this week's list with `skip`."""
     vs, today = numbers.videos(), news.now_et().date()
     if request.method == "POST":
         data = request.json or {}
         if isinstance(data.get("on"), bool):
             next_moves.switch(data["on"])
+        elif isinstance(data.get("people"), bool):
+            fans.switch(data["people"])
         elif data.get("key"):
             try:
                 next_moves.skip(str(data["key"]), data.get("skip") is not False, today)
@@ -9975,6 +9978,17 @@ def api_thumb_studio_lock_title():
     return jsonify({"ok": True, "title_brief": derived, "project": prod.get_project(project_id)})
 
 
+def _thumb_results(data: dict) -> str:
+    """What the AIs hear about clicks for thumbnail ideas, unless he switched it off."""
+    if not data.get("from_results"):
+        return ""
+    try:
+        return title_results.thumbs(title_results.clicked(numbers.videos(), str(data.get("ticker") or ""), news.now_et().date()))
+    except (OSError, ValueError) as e:
+        log.warning("Couldn't read what got clicked: %s", e)
+        return ""
+
+
 @app.route("/api/thumb-studio/concept-race", methods=["POST"])
 def api_thumb_studio_concept_race():
     data = request.json or {}
@@ -9993,6 +10007,7 @@ def api_thumb_studio_concept_race():
         title_brief=data.get("title_brief"),
         style_anchor_id=data.get("style_anchor_id", ""),
         openai_tier=data.get("openai_tier", "flare"),
+        results=_thumb_results(data),
     )
     return jsonify(res)
 

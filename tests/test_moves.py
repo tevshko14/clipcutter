@@ -21,6 +21,16 @@ def channel(good=6, first=12, every=9):
     return [up(t, 100 + d % 7, d) for i, t in enumerate(("AAA", "BBB", "CCC")) for d in range(9 + i, 110, 12)] + [up("GOOD", 300 + i, first + every * i) for i in range(good)]
 
 
+def fan(ticker, ago, subs, shown=20000, watch=100):
+    """A video with a 5% click rate, so 20,000 times shown are 1,000 clicks."""
+    return {**up(ticker, watch, ago), "imp": shown, "subs": subs}
+
+
+def with_people(vs, stock=True):
+    """The same uploads with 5 new subscribers per 1,000 clicks, and a stock that brings many more but fewer watch hours."""
+    return [{**v, "imp": 20000, "subs": 5} for v in vs] + ([fan("FANS", 20 + 6 * i, 40, watch=60) for i in range(3)] if stock else [])
+
+
 def keys(vs, today=TODAY, **more):
     return [m["key"] for m in mv.moves(vs, today, today, **more)]
 
@@ -129,6 +139,43 @@ class Moves(unittest.TestCase):
         self.assertEqual(r["followed"]["n"], r["followed"]["above"])
 
 
+class Fans(unittest.TestCase):
+    """How many new people a stock brings."""
+
+    def rows(self, *vs):
+        return mv.fans.stocks(with_people(channel(good=0), stock=False) + list(vs), TODAY, TODAY)
+
+    def test_per_click_and_not_by_how_often_it_was_shown(self):
+        d = self.rows(*(fan("SMALL", 20 + i, 30, shown=10000) for i in range(3)), *(fan("BIG", 20 + i, 60, shown=100000) for i in range(3)))
+        self.assertEqual((d["usual"], d["rows"]["SMALL"]["rate"], d["rows"]["BIG"]["rate"]), (5, 60, 12))
+        self.assertEqual((d["rows"]["SMALL"]["say"], d["rows"]["AAA"]["say"]), ("many", "usual"))
+
+    def test_too_few_videos_say_so(self):
+        d = self.rows(fan("ONE", 20, 60), fan("TWO", 20, 12), fan("TWO", 25, 12))
+        self.assertEqual([(d["rows"][t]["say"], d["rows"][t]["start"]) for t in ("ONE", "TWO")], [("early", False)] * 2)
+
+    def test_a_new_stock_far_above_the_usual_starts_strong(self):
+        self.assertTrue(self.rows(fan("NEWER", 20, 40), fan("NEWER", 30, 40))["rows"]["NEWER"]["start"])
+        old = [fan("NEWER", 400 + i, 5) for i in range(3)]
+        self.assertFalse(self.rows(fan("NEWER", 20, 40), fan("NEWER", 30, 40), *old)["rows"]["NEWER"]["start"], "not new anymore")
+
+    def test_a_few_subscribers_more_prove_little(self):
+        r = self.rows(*(fan("TINY", 20 + i, 1, shown=1000) for i in range(3)))["rows"]["TINY"]
+        self.assertEqual((r["rate"], r["say"]), (20, "usual"))
+
+    def test_lost_subscribers_and_missing_numbers(self):
+        d = self.rows(*(fan("LOST", 20 + i, -5, shown=20000) for i in range(3)), {**fan("GAP", 20, 5), "imp": None}, {**fan("GAP", 21, 5), "subs": None}, fan("TODAY", 1, 90))
+        self.assertEqual((d["rows"]["LOST"]["rate"], d["rows"]["LOST"]["say"]), (0, "few"))
+        self.assertFalse({"GAP", "TODAY"} & set(d["rows"]))
+        self.assertEqual(mv.fans.stocks(channel(), TODAY, TODAY), {"usual": None, "rows": {}})
+
+    def test_the_move_skips_what_is_fresh_cooling_or_listed(self):
+        found = self.rows(*(fan("FANS", 20 + i, 60) for i in range(3)))
+        go = lambda ago=20, way="", taken=(): mv.fans.move(found, {"FANS": TODAY - dt.timedelta(days=ago)}, {"FANS": {"way": way}}, TODAY, set(taken))
+        self.assertEqual(go()["key"], "people:FANS")
+        self.assertEqual([go(ago=5), go(way="cooling"), go(taken=["FANS"])], [None] * 3)
+
+
 class Page(unittest.TestCase):
     def setUp(self):
         cc.app.config["TESTING"] = True
@@ -145,6 +192,8 @@ class Page(unittest.TestCase):
         with mv.with_db() as conn:
             conn.execute("DELETE FROM channel_moves")
             conn.commit()
+        mv.fans.switch(True)
+        mv.numbers._state("fans_told", "")
 
     def get(self):
         return self.http.get("/api/channel/moves").get_json()
@@ -218,6 +267,33 @@ class Page(unittest.TestCase):
         self.assertEqual((self.get()["on"], mv.beside_ideas(self.vs, TODAY, TODAY)("GOOD")), (False, {}))
         self.assertTrue(self.post(on=True).get_json()["on"])
 
+    def test_new_people_add_one_move_and_take_none_away(self):
+        self.vs = with_people(self.vs)
+        d = self.get()
+        self.assertEqual(self.state(d), [("due:GOOD", "open"), ("people:FANS", "open")])
+        self.assertEqual((d["people"]["on"], d["people"]["rows"]["FANS"]["say"], d["people"]["rows"]["AAA"]["say"]), (True, "many", "usual"))
+        self.assertEqual(self.state(self.get()), self.state(d), "the same all week")
+        self.post(key="people:FANS", skip=True)
+        self.read = dt.date(2026, 12, 26)
+        self.assertEqual(self.state(self.get())[-1], ("people:FANS", "skipped"), "new numbers don't bring it back, and no other takes its place")
+
+    def test_new_people_switched_off(self):
+        plain = self.get()
+        self.vs = with_people(self.vs)
+        self.read = dt.date(2026, 12, 26)
+        self.assertIn("people:FANS", [m["key"] for m in self.get()["moves"]])
+        d = self.post(people=False).get_json()
+        self.assertEqual((d["people"], self.state(d)), ({"on": False}, self.state(plain)))
+        self.assertNotIn("people:FANS", [m["key"] for m in mv.this_week(TODAY)])
+        self.assertIn("people:FANS", [m["key"] for m in self.post(people=True).get_json()["moves"]])
+
+    def test_a_move_for_new_people_is_judged_by_them(self):
+        self.vs = with_people(self.vs)
+        self.get()
+        self.vs, self.today = self.vs + [fan("FANS", -1, 30, watch=20)], dt.date(2027, 1, 5)
+        self.read = self.today
+        r = next(m["result"] for m in self.get()["past"] if m["kind"] == "people")
+        self.assertEqual((r["state"], r["times"]), ("done", 6))
 
 if __name__ == "__main__":
     unittest.main()

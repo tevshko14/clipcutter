@@ -6,8 +6,8 @@ import { Button, ToggleSwitch } from '@/components/ui/primitives'
 
 const clicks = (n) => `${n.toFixed(1)}x`
 
-/** What viewers clicked on this stock before, next to the title process. It only adds. */
-export function TitleResults({ ticker, extra, onExtra }) {
+/** What viewers clicked on this stock before, next to the title and thumbnail ideas. */
+export function TitleResults({ ticker, extra, onExtra, label = 'One extra title per AI from these results' }) {
   const [found, setFound] = useState(null)
   const [open, setOpen] = useState(false)
 
@@ -26,14 +26,14 @@ export function TitleResults({ ticker, extra, onExtra }) {
     <div className="rounded-[9px] border border-[var(--border)] bg-[var(--surface-subtle)] px-3.5 py-2.5">
       <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
         <button type="button" onClick={() => setOpen((v) => !v)} aria-expanded={open} className="flex cursor-pointer items-center gap-1.5 text-left text-[13px] font-semibold">
-          <Arrow className="h-3.5 w-3.5 shrink-0" />{found.own ? `What got clicked on your ${found.n} ${found.ticker} videos` : 'What got clicked on your channel'}
+          <Arrow className="h-3.5 w-3.5 shrink-0" />{found.own ? `What got clicked on your ${found.ticker} videos` : 'What got clicked on your channel'}
         </button>
-        <ToggleSwitch checked={extra} onCheckedChange={onExtra} label="One extra title per AI from these results" />
+        <ToggleSwitch checked={extra} onCheckedChange={onExtra} label={label} />
       </div>
       {open && (
         <div className="mt-2.5 border-t border-[var(--border)] pt-2.5">
           <p className="mb-2 text-[13px] text-[var(--ink-secondary)]">
-            Click rate next to your usual one in the weeks around it, since YouTube changed how it counts.
+            {found.own && `From ${found.n} videos. `}Click rate next to your usual one in the weeks around it, since YouTube changed how it counts.
             {found.habits.length > 0 && ` Titles with ${listed(found.habits.map((h) => `${h.name} got ${clicks(h.times)}`))} the clicks of others about the same stock.`}
           </p>
           <div className="grid gap-x-6 gap-y-3 lg:grid-cols-2">

@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { between, linePoints, outcome, picked, replayed, rough, soFar, spell, title, told, why, yearMarks } from '../src/lib/nextMoves.js'
+import { alsoPeople, between, linePoints, outcome, peopleTold, peopleWord, picked, replayed, rough, soFar, spell, title, told, why, yearMarks } from '../src/lib/nextMoves.js'
 
 test('a guess is never shown as exact', () => {
   assert.deepEqual([417, 3312, 76, 3, 1249].map(rough), [400, 3300, 80, 10, 1200])
@@ -83,4 +83,24 @@ test('a dot says how it did next to the usual', () => {
 test('the replay needs enough videos to say something', () => {
   assert.equal(replayed({ followed: { n: 4, above: 4 }, other: { n: 100, above: 50 } }), '')
   assert.equal(replayed({ followed: { n: 10, above: 8 }, other: { n: 100, above: 50 } }), '8 of the 10 videos that fit a move beat your usual one. Of the other 100, 50 did.')
+})
+
+test('new people: what the figure, the move and the explanation say', () => {
+  const p = (say, n, start = false) => ({ say, n, start, rate: 12.34, times: 2 })
+  assert.deepEqual([p('many', 5), p('few', 5), p('early', 1), p('early', 2), p('early', 2, true)].map(peopleWord), ['Many', 'Few', '1 video only', '2 videos only', 'Strong start'])
+  const m = { kind: 'people', ticker: 'NEW', n: 3, rate: 12.34, usual: 4.6, days: 20, start: true }
+  assert.equal(title(m), 'Make a NEW video for new people')
+  assert.equal(why(m), 'It started strong: your last 3 brought 12 new subscribers per 1,000 clicks, your usual is 4.6. Your last one was 20 days ago.')
+  assert.match(why({ ...m, start: false }), /^Your last 3 brought/)
+  assert.equal(alsoPeople(p('usual', 5)) + alsoPeople(undefined), '')
+  assert.match(alsoPeople(p('many', 5), 4.6), /12 new subscribers per 1,000 clicks, your usual is 4\.6\./)
+  const held = (n) => ({ many: { n, right: 6 }, few: { n, right: 7 } })
+  assert.match(peopleTold({ usual: 4.6, held: held(10) }), /6 of 10 times for many and 7 of 10 for few/)
+  assert.ok(!peopleTold({ usual: 4.6, held: held(9) }).includes('last year'))
+  assert.equal(outcome({ state: 'done', times: 2 }, 'people')[0], 'Made it, 2.0x your usual new people')
+})
+
+test('the lines can be sorted by new people, the ones with too few videos below, and the ones without a figure last', () => {
+  const rows = { A: { people: { times: 0.6 } }, B: {}, C: { people: { times: 2 } }, D: { people: { times: 1.8, say: 'early' } }, E: { people: { times: 1.9, say: 'early', start: true } } }
+  assert.deepEqual(picked(rows, '2026-12-25', { all: true, by: 'people' }).map((s) => s.ticker), ['C', 'E', 'A', 'D', 'B'])
 })

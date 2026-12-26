@@ -3,7 +3,7 @@ import { CalendarPlus, Check, Info, Loader2, X } from 'lucide-react'
 import { toast } from 'sonner'
 import { api } from '@/lib/api'
 import { day, many } from '@/lib/channel'
-import { SURE, outcome, replayed, soFar, title, why } from '@/lib/nextMoves'
+import { SURE, alsoPeople, outcome, replayed, soFar, title, why } from '@/lib/nextMoves'
 import { agrees, fell } from '@/lib/worth'
 import { StockLines } from '@/components/StockLines'
 import { VideoAngles, useAngles } from '@/components/VideoAngles'
@@ -60,7 +60,7 @@ export function NextMoves({ onMake, onOpenCard }) {
         Worked out from your own watch hours, with numbers from {day(data.read)}. New moves come every Monday.
         {data.numbers_old > 14 && ` Those numbers are ${data.numbers_old} days old, so a new export makes this sharper.`}
       </p>
-      <div className="mt-2.5 flex flex-wrap items-center gap-x-5 gap-y-2">{angles && list.some((m) => m.ticker) && <ToggleSwitch id="angles-on" checked={angles.on} onCheckedChange={(on) => askAngles(on ? { on, due: true } : { on })} label="Look up what each video could be about" />}<Turned data={data} /></div>
+      <div className="mt-2.5 flex flex-wrap items-center gap-x-5 gap-y-2">{angles && list.some((m) => m.ticker) && <ToggleSwitch id="angles-on" checked={angles.on} onCheckedChange={(on) => askAngles(on ? { on, due: true } : { on })} label="Look up what each video could be about" />}<ToggleSwitch id="people-on" checked={data.people.on} onCheckedChange={(people) => change({ people })} label="Show who brings new people" /><Turned data={data} /></div>
       <ol className="mt-4">
         {list.map((m) => (
           <li key={m.key} data-move={m.key} className="flex flex-wrap items-start gap-x-6 gap-y-3 border-t border-[var(--border)] py-4 last:border-b">
@@ -68,12 +68,12 @@ export function NextMoves({ onMake, onOpenCard }) {
               <h3 className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[17px] font-semibold tracking-[-0.015em]">{title(m)}
                 {m.kind === 'hold' ? <Way way="cooling" /> : <Tag tone={m.sure === 'strong' ? 'ok' : 'neutral'}>{SURE[m.sure]}</Tag>}
               </h3>
-              <p className="mt-1 max-w-[74ch] text-[14px] leading-relaxed text-[var(--ink-secondary)]">{why(m, data.lines.Video.rows[m.ticker]?.fresh, m.fell ? fell(m.fell) : '')}{m.also ? agrees(m.also) : ''}</p>
+              <p className="mt-1 max-w-[74ch] text-[14px] leading-relaxed text-[var(--ink-secondary)]">{why(m, data.lines.Video.rows[m.ticker]?.fresh, m.fell ? fell(m.fell) : '')}{m.also ? agrees(m.also) : ''}{['due', 'rising'].includes(m.kind) ? alsoPeople(data.people.rows?.[m.ticker], data.people.usual) : ''}</p>
               {['done', 'waiting'].includes(m.result.state) && <p className="mt-1 text-[13px]"><Check className="mr-1 inline h-3.5 w-3.5 text-[var(--ok)]" />{m.result.title}</p>}
               {angles?.on && m.result.state === 'open' && <VideoAngles ticker={m.ticker} look={angles.looks[m.ticker]} onLook={() => askAngles({ ticker: m.ticker })} onMake={onMake} />}
             </div>
             <div className="flex shrink-0 items-center gap-1.5">
-              {['due', 'rising'].includes(m.kind) && m.result.state === 'open' && (m.card
+              {['due', 'rising', 'people'].includes(m.kind) && m.result.state === 'open' && (m.card
                 ? <Button size="sm" variant="ghost" title={m.card.title} onClick={() => onOpenCard?.(m.card.id)}><Check className="h-3.5 w-3.5" />Planned for {day(m.card.date)}</Button>
                 : <Button size="sm" onClick={() => onMake?.({ ticker: m.ticker })}><CalendarPlus className="h-3.5 w-3.5" />Make a video</Button>)}
               {m.result.state === 'open' && <Button size="icon" variant="ghost" title="Not this week" aria-label={`Not this week: ${title(m)}`} onClick={() => skip(m)}><X className="h-4 w-4" /></Button>}
@@ -82,12 +82,12 @@ export function NextMoves({ onMake, onOpenCard }) {
         ))}
       </ol>
 
-      <StockLines lines={data.lines} today={data.read} />
+      <StockLines lines={data.lines} today={data.read} people={data.people} />
     </>
   )
 }
 
-const KINDS = { due: 'videos on a stock that is due', rising: 'riding a rising stock', interview: 'CEO interviews', money: 'videos about your trades' }
+const KINDS = { due: 'videos on a stock that is due', rising: 'riding a rising stock', people: 'videos for new people', interview: 'CEO interviews', money: 'videos about your trades' }
 
 /** How earlier moves turned out: in short on hover, and move by move once there are some. */
 function Turned({ data }) {
@@ -104,7 +104,7 @@ function Turned({ data }) {
       <Modal open={open} onOpenChange={setOpen} title="How the moves turned out" description={text} maxWidth="max-w-[860px]">
         <ul className="max-h-[60vh] overflow-y-auto">
           {data.past.slice(0, 52).map((m) => {
-            const [words, tone] = outcome(m.result)
+            const [words, tone] = outcome(m.result, m.kind)
             return (
               <li key={m.week + m.key} className="grid grid-cols-[60px_210px_190px_minmax(0,1fr)] items-center gap-x-4 border-t border-[var(--border)] py-2 text-[13px] first:border-t-0">
                 <span className="text-[var(--ink-secondary)]">{day(m.week)}</span><span>{title(m)}</span><span><Tag tone={tone}>{words}</Tag></span><span className="truncate text-[var(--ink-secondary)]" title={m.result.title}>{m.result.title}</span>

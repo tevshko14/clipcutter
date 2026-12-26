@@ -13,7 +13,7 @@ export const WAYS = { rising: ['Rising', 'ok'], cooling: ['Cooling', 'warn'], st
 export const SURE = { strong: 'Strong record', early: 'Promising, few videos' }
 
 export function title(m) {
-  return { due: `Make a ${m.ticker} video`, rising: `Keep going with ${m.ticker}`, hold: `Ease off ${m.ticker}`, interview: 'Line up a CEO interview', money: 'Tell them about a trade you made' }[m.kind]
+  return { due: `Make a ${m.ticker} video`, people: `Make a ${m.ticker} video for new people`, rising: `Keep going with ${m.ticker}`, hold: `Ease off ${m.ticker}`, interview: 'Line up a CEO interview', money: 'Tell them about a trade you made' }[m.kind]
 }
 
 /** Why this move, in one or two sentences. fresh: the stock's videos too new to count. fell: what else fell with a cooling stock. */
@@ -22,6 +22,7 @@ export function why(m, fresh = [], fell = '') {
   const range = m.range ? ` The next one will likely get ${between(m.range)}.` : ''
   if (m.kind === 'due') return `Your last one was ${ago(m.days)}. ${beat} beat your usual video, typically with ${count(m.watch)} watch hours.${range}`
   if (m.kind === 'rising') return `Your last 3 typically got ${count(m.now)} watch hours, the 4 before ${count(m.was)}. Your last one was ${ago(m.days)}.${range}`
+  if (m.kind === 'people') return `${m.start ? 'It started strong: y' : 'Y'}our last ${m.n} brought ${perClicks(m.rate)} new subscribers per 1,000 clicks, your usual is ${perClicks(m.usual)}. Your last one was ${ago(m.days)}.${range}`
   if (m.kind === 'hold') {
     const so = fresh.length ? ` ${fresh.length === 1 ? 'The newest has' : `The newest ${fresh.length} have`} ${fresh.map((f) => count(f.watch)).join(' and ')} so far.` : ''
     return `Your last 3 typically got ${count(m.now)} watch hours, the 4 before ${count(m.was)}.${so}${fell} It still beats your usual video, so keep it for real news.`
@@ -30,9 +31,22 @@ export function why(m, fresh = [], fell = '') {
   return `${beat} did better than their stock usually does, typically ${times(m.times)}.${m.days === null ? '' : ` The last one was ${ago(m.days)}.`}${best}`
 }
 
+/** New subscribers per 1,000 clicks. */
+export const perClicks = (n) => (n < 10 ? n.toFixed(1) : String(Math.round(n)))
+export const PEOPLE = { many: ['Many', 'ok'], few: ['Few', 'warn'], usual: ['Usual', 'neutral'], early: ['Too few yet', ''] }
+/** The word under a stock's figure: how few videos there are when they can't say more. */
+export const peopleWord = (p) => (p.start ? 'Strong start' : p.say === 'early' ? `${many(p.n, 'video')} only` : PEOPLE[p.say][0])
+/** After another move about a stock: whether it also brings new people. */
+export const alsoPeople = (p, usual) => (p?.say === 'many' || p?.start ? ` It also brings in new people: ${perClicks(p.rate)} new subscribers per 1,000 clicks, your usual is ${perClicks(usual)}.` : '')
+/** What the column says, how it's judged and how often that held. */
+export function peopleTold({ usual, held: h }) {
+  const right = h.many.n >= 10 && h.few.n >= 10 ? ` Over the last year the next video agreed ${h.many.right} of ${h.many.n} times for many and ${h.few.right} of ${h.few.n} for few.` : ''
+  return `New subscribers per 1,000 clicks on the thumbnail, from videos of the last 6 months. Your usual is ${perClicks(usual)}. Many and few take 3 videos or more. A strong start is a new stock, with 2 to 4 videos ever, that is far above your usual.${right}`
+}
+
 /** What came of a move, as words and a tone. */
-export function outcome({ state, times: t }) {
-  if (state === 'done') return t > 1 ? [`Made it, ${times(t)} your usual`, 'ok'] : [`Made it, ${times(t)} your usual`, 'neutral']
+export function outcome({ state, times: t }, kind = '') {
+  if (state === 'done') return [`Made it, ${times(t)} your usual${kind === 'people' ? ' new people' : ''}`, t > 1 ? 'ok' : 'neutral']
   return { waiting: ['Made it, numbers to come', 'info'], open: ['This week', 'neutral'], missed: ['Not made', 'neutral'], skipped: ['Skipped', 'neutral'] }[state]
 }
 
@@ -46,12 +60,14 @@ export function spell({ from, to }) {
 
 const typical = (s) => s.now ?? s.few ?? 0
 const ORDER = ['cooling', 'rising', 'steady', 'quiet', '']
+const known = (p) => (!p ? 0 : p.say === 'early' && !p.start ? 1 : 2) // too few videos to tell goes below the ones that say something
 /** What the lines can be sorted by: the words for it, and which of two comes first. */
 export const SORTS = {
   way: ['Direction', (a, b) => ORDER.indexOf(a.way) - ORDER.indexOf(b.way) || typical(b) - typical(a)],
   watch: ['Watch hours', (a, b) => typical(b) - typical(a)],
   last: ['Newest first', (a, b) => b.last.localeCompare(a.last)],
   shown: ['Most uploads', (a, b) => b.shown - a.shown || typical(b) - typical(a)],
+  people: ['New people', (a, b) => known(b.people) - known(a.people) || (b.people?.times ?? 0) - (a.people?.times ?? 0)],
   name: ['Name', (a, b) => a.ticker.localeCompare(b.ticker)],
 }
 

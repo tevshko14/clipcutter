@@ -17,6 +17,7 @@ from collections import defaultdict
 from typing import Callable, Iterable
 
 import cc_advice as advice
+import cc_fans as fans
 import cc_numbers as numbers
 from cc_advice import ENOUGH, FEW, SETTLED, _day
 from cc_channel import NOT_STOCKS, name
@@ -234,7 +235,7 @@ def moves(vs: list[dict], today: dt.date, read: dt.date, newer: Iterable[dict] =
 
 def follows(m: dict, title: str, ticker: str) -> bool:
     """Whether an upload is what this move asked for."""
-    return STORIES[m["kind"]](title) if m["kind"] in STORIES else m["kind"] in ("due", "rising") and name(ticker) == m["ticker"]
+    return STORIES[m["kind"]](title) if m["kind"] in STORIES else m["kind"] in ("due", "rising", "people") and name(ticker) == m["ticker"]
 
 
 def monday(d: dt.date) -> dt.date:
@@ -285,7 +286,7 @@ def this_week(today: dt.date) -> list[dict]:
     if not on():
         return []
     _tables()
-    return _rows(monday(today).isoformat())
+    return [m for m in _rows(monday(today).isoformat()) if m["kind"] != "people" or fans.on()]
 
 
 def skip(key: str, gone: bool, today: dt.date) -> None:
@@ -317,7 +318,7 @@ def newer(vs: list[dict], today: dt.date) -> list[dict]:
 
 
 def _result(m: dict, vs: list[dict], new: list[dict], times: dict[str, float], today: dt.date) -> dict:
-    """Whether he did what this move said between being told and the end of that week, and how it went."""
+    """Whether he did what this move said between being told and the end of that week, and how it went. times: next to usual, in what the move was about."""
     end = dt.date.fromisoformat(m["week"]) + dt.timedelta(days=6)
     did = [v for v in [*(v for v in vs if v["type"] == "Video"), *new] if m["at"] <= v["date"] <= end.isoformat() and follows(m, v["title"], v["ticker"])]
     if not did:
@@ -346,7 +347,9 @@ def page(vs: list[dict], today: dt.date, read: dt.date) -> dict:
     _tables()
     new, week = newer(vs, today), monday(today).isoformat()
     times = {v["id"]: t for v, _, t in advice.beside(_videos(vs, min(today, read)))}
-    score = lambda m: {**m, "result": _result(m, vs, new, times, today)}
+    people = fans.on()
+    joined = fans.times(vs, today, read) if people else {}
+    score = lambda m: {**m, "result": _result(m, vs, new, joined if m["kind"] == "people" else times, today)}
     told = [score(m) for m in _rows()]
     followed = defaultdict(list)
     for m in told:
@@ -364,9 +367,34 @@ def page(vs: list[dict], today: dt.date, read: dt.date) -> dict:
                 conn.execute("INSERT INTO channel_moves (week, key, at, read, data) VALUES (?,?,?,?,?)", (week, m["key"], today.isoformat(), read.isoformat(), json.dumps(m)))
             conn.commit()
         now = [score(m) for m in _rows(week)]
+    found = fans.stocks(vs, today, read) if people else None
+    if people:
+        now = sorted(_people(now, found, vs, new, today, read, week, "people" in drop, score), key=lambda m: m["kind"] == "people")
+    else:
+        now, told = [[m for m in of if m["kind"] != "people"] for of in (now, told)]
     return {"on": True, "week": week, "moves": now, "past": [m for m in told if m["week"] < week and m["kind"] != "hold"], "stopped": sorted(drop),
             "lines": {kind: lines(vs, today, read, kind) for kind in advice.LIMITS}, "read": read.isoformat(), "numbers_old": (today - read).days,
+            "people": {"on": people, **({**found, "held": _once("fans", vs, today, lambda: fans.held(vs, today, read))} if people else {})},
             "replay": _once("replay", vs, today, lambda: replay(vs, today, read))}
+
+
+def _people(now: list[dict], found: dict, vs: list[dict], new: list[dict], today: dt.date, read: dt.date, week: str, stop: bool, score: Callable[[dict], dict]) -> list[dict]:
+    """Adds one move for new people after this week's others, once a week and again with new numbers. It never takes the place of another."""
+    if stop or any(m["kind"] == "people" for m in now) or numbers._state("fans_told") == f"{week} {read}":
+        return now
+    last: dict[str, dt.date] = {}
+    for v in [*(v for v in vs if v["type"] == "Video"), *new]:
+        if _day(v) <= today:
+            last[name(v["ticker"])] = max(_day(v), last.get(name(v["ticker"]), _day(v)))
+    m = fans.move(found, last, trends(vs, today, read), today, {m.get("ticker") for m in now})
+    if m:
+        m["range"] = ranges(vs, today, read)(m["ticker"])
+        with with_db() as conn:
+            conn.execute("INSERT OR IGNORE INTO channel_moves (week, key, at, read, data) VALUES (?,?,?,?,?)", (week, m["key"], today.isoformat(), read.isoformat(), json.dumps(m)))
+            conn.commit()
+        now = [score(r) for r in _rows(week)]
+    numbers._state("fans_told", f"{week} {read}")
+    return now
 
 
 def beside_ideas(vs: list[dict], today: dt.date, read: dt.date) -> Callable[[str], dict]:

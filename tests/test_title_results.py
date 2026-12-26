@@ -1,8 +1,10 @@
 """What got clicked is added to the title process. Made without it, everything is exactly as before."""
 import datetime as dt
+import time
 import unittest
 from unittest import mock
 
+import cc_thumbnail_studio as ts
 import cc_title_lab as tl
 import cc_title_results as tr
 
@@ -49,6 +51,76 @@ class Results(unittest.TestCase):
         race = lambda i, title, ago: {"id": i, "winner_title": title, "created_at": f"{TODAY - dt.timedelta(days=ago)} 15:00:00"}
         got = tr.picked([race("a", "I BOUGHT more...", 31), race("b", "Could Nebius LOSE its place", 2), race("c", "I bought more", 90), race("d", "", 31), race("e", "Something never made", 31)], up, TODAY)
         self.assertEqual({k: (v["id"], v["times"] and round(v["times"], 2)) for k, v in got.items()}, {"a": ("v20", 1.5), "b": ("v40", None)})
+
+
+class Thumbnails(unittest.TestCase):
+    """Ideas for thumbnails: his results instead of the fixed numbers, one question at most. Switched off, everything is as before."""
+
+    KEYS = {"gemini": "x", "anthropic": "x", "openai": "x"}
+    CALLS = {"gemini": "_call_gemini_json", "claude": "_call_anthropic_api_json", "openai": "_call_openai_api_json"}
+
+    def race(self, results, first="PRICED IN?", second="NOT GOOD"):
+        asked = {}
+
+        def call(who):
+            def answer(prompt, *_):
+                asked[who] = prompt
+                return {"recommendation_reason": "The question wins.", "concepts": [{"overlay_line1": t, "why_click": f"About {t}"} for t in (first, second)]}, "m"
+            return answer
+        with mock.patch.object(tl, "_get_provider_keys", return_value=self.KEYS), mock.patch.multiple(tl, **{f: call(who) for who, f in self.CALLS.items()}):
+            r = ts.start_concept_race(title="Nebius fell", ticker="NBIS", auto_render_top_picks=False, results=results)
+            for _ in range(200):
+                got = ts.get_concept_race(r["id"])
+                if got["status"] != "running":
+                    break
+                time.sleep(0.02)
+        self.assertEqual((got["status"], len(asked)), ("done", 3))
+        return asked, {who: [c["overlay_line1"] for c in b["concepts"]] for who, b in got["concepts"].items()}, got["concepts"]
+
+    def facts(self):
+        with mock.patch.object(tr.numbers, "taken", return_value=TODAY):
+            return tr.thumbs(tr.clicked(OTHERS + NBIS, "NBIS", TODAY)), tr.thumbs(tr.clicked([], "NBIS", TODAY))
+
+    def test_what_they_hear(self):
+        facts, none = self.facts()
+        self.assertEqual(none, "")
+        self.assertIn('His usual click rate now is 6.0%', facts)
+        self.assertIn('more than usual, about NBIS:\n  * 1.50x (9.0%) "I bought more"', facts)
+        self.assertIn('less than usual, about NBIS:\n  * 0.70x (4.2%) "New price target"', facts)
+        self.assertNotIn("Only fans saw this", facts)
+
+    def test_with_his_results(self):
+        facts, _ = self.facts()
+        asked, order, full = self.race(facts)
+        for who, p in asked.items():
+            self.assertIn(facts, p)
+            self.assertNotIn("Proven High-CTR Drivers", p)
+            self.assertEqual("statements in ALL your concepts" in p, who != "claude")
+            self.assertEqual("at most ONE of your concepts" in p, who == "claude")
+        self.assertEqual(order, {"claude": ["PRICED IN?", "NOT GOOD"], "gemini": ["NOT GOOD", "PRICED IN?"], "openai": ["NOT GOOD", "PRICED IN?"]})
+        self.assertEqual((full["gemini"]["recommendation_reason"], [c["is_recommended"] for c in full["gemini"]["concepts"]]), ("About NOT GOOD", [True, False]))
+        self.assertEqual(full["claude"]["recommendation_reason"], "The question wins.")
+
+    def test_two_questions_stay_as_they_are(self):
+        self.assertEqual(self.race(self.facts()[0], second="WORTH IT?")[1]["gemini"], ["PRICED IN?", "WORTH IT?"])
+
+    def test_switched_off_nothing_changes(self):
+        asked, order, full = self.race("")
+        for who, p in asked.items():
+            self.assertIn("Proven High-CTR Drivers", p)
+            self.assertNotIn("LAST RULE", p)
+            self.assertTrue(p.endswith("}}") or p.endswith("}"))
+            self.assertEqual(order[who], ["PRICED IN?", "NOT GOOD"])
+        self.assertIn("Pick 1 = 'binary_question' (2-word gut verdict", asked["claude"])
+
+    def test_the_switch(self):
+        import clipcutter as app
+        with mock.patch.object(app.numbers, "videos", return_value=OTHERS + NBIS), mock.patch.object(app.title_results.numbers, "taken", return_value=TODAY), \
+                mock.patch.object(app.news, "now_et", return_value=dt.datetime(2026, 12, 25, 12)):
+            self.assertIn("I bought more", app._thumb_results({"from_results": True, "ticker": "NBIS"}))
+            self.assertEqual(app._thumb_results({"ticker": "NBIS"}), "")
+        with mock.patch.object(app.numbers, "videos", side_effect=OSError("gone")):
+            self.assertEqual(app._thumb_results({"from_results": True, "ticker": "NBIS"}), "")
 
 
 class Process(unittest.TestCase):

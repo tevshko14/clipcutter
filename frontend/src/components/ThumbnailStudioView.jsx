@@ -25,6 +25,7 @@ import { toast } from 'sonner'
 import { api, apiUpload } from '@/lib/api'
 import { cn } from '@/lib/utils'
 import { Button, Input, SegmentedControl } from '@/components/ui/primitives'
+import { TitleResults } from '@/components/TitleResults'
 import { ThumbnailLiveCanvas, DEFAULT_LAYOUT_RECTS, defaultRectsForFacePos } from '@/components/ThumbnailLiveCanvas'
 
 const STUDIO_TABS = [
@@ -301,6 +302,7 @@ export function ThumbnailStudioView({
   // Concept Race state
   const [activeRace, setActiveRace] = useState(null)
   const [racingConcepts, setRacingConcepts] = useState(false)
+  const [fromResults, setFromResults] = useState(() => localStorage.getItem('thumbs.fromResults') !== 'off')
   const [selectedConceptId, setSelectedConceptId] = useState('')
 
   // The 5 Cyclable Building Blocks
@@ -681,6 +683,7 @@ export function ThumbnailStudioView({
         face_mode: faceMode,
         render_engine: 'gemini',
         openai_tier: openaiTier,
+        from_results: fromResults,
       })
       if (d?.error) {
         toast.error(d.error)
@@ -1283,6 +1286,15 @@ export function ThumbnailStudioView({
             </div>
           )}
 
+          {isTitleLocked && !editingLockedTitle && (
+            <TitleResults
+              ticker={(tickerDraft || videoCtx?.ticker || '').trim().toUpperCase()}
+              extra={fromResults}
+              onExtra={(on) => { setFromResults(on); localStorage.setItem('thumbs.fromResults', on ? 'on' : 'off') }}
+              label="Use these for ideas, with one question at most"
+            />
+          )}
+
           {/* CONCEPT PITCH STRIP (3 Complementary Puzzle-Piece Concepts) */}
           {(flatConcepts.length > 0 || raceRunning) && isTitleLocked && (
             <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5">
@@ -1361,7 +1373,7 @@ export function ThumbnailStudioView({
                       )}
                     </div>
                     {c && (
-                      <div className="flex items-center justify-between gap-1.5 pt-1.5 border-t border-[var(--border)]/60">
+                      <div className="flex flex-wrap items-center justify-between gap-1.5 pt-1.5 border-t border-[var(--border)]/60">
                         <Button
                           variant="secondary"
                           size="xs"

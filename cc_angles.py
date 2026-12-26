@@ -276,7 +276,7 @@ def page(moves: list[dict], vs: list[dict], now: dt.datetime, begin: bool = Fals
     looks = {}
     for m in moves:
         ticker = m.get("ticker") or ""
-        if not ticker or m.get("skipped") or m["kind"] not in ("due", "rising", "hold"):
+        if not ticker or m.get("skipped") or m["kind"] not in ("due", "rising", "people", "hold"):
             continue
         made = _made(ticker, vs, now.date())
         s = state(ticker, made, now)

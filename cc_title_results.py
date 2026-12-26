@@ -1,5 +1,5 @@
-"""What viewers clicked, brought back to where titles are made. It only adds: his playbook, the scores and the titles the AIs
-write by it stay as they are. Clicks are always next to the usual ones of the weeks around it, because views say more about
+"""What viewers clicked, brought back to where titles and thumbnails are made. For titles it only adds: his playbook, the scores
+and the titles the AIs write by it stay as they are. For thumbnail ideas it takes the place of older fixed numbers, unless switched off. Clicks are always next to the usual ones of the weeks around it, because views say more about
 the stock than about the title.
 """
 
@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import datetime as dt
 import re
+import statistics
 
 import cc_numbers as numbers
 import cc_review as review
@@ -43,7 +44,7 @@ def clicked(vs: list[dict], ticker: str, today: dt.date) -> dict:
     borrowed = len(better) < PAIR
     return {"ticker": ticker, "own": own, "borrowed": borrowed, "n": len(mine) if own else len(fair), "better": best(fair) if borrowed else better,
             "worse": [_row(m) for m in sorted(mine if own else fair, key=lambda m: m["times"]["clicked"]) if m["times"]["clicked"] <= WORSE][:3],
-            "habits": review.habits(ms)["clear"] if ms else []}
+            "habits": review.habits(ms)["clear"] if ms else [], "usual": statistics.median(m["v"]["ctr"] for m in ms) if ms else None}
 
 
 def ask(found: dict, count: int) -> str:
@@ -70,6 +71,22 @@ Work out what the better ones promise that the others don't, and do that for THI
 Never say Tevis bought, sold or did anything that isn't in the script above.
 The thumbnail and the news of the day also played a part, so take this as a hint, not a rule. It has to be true to the video, and every ban above still counts.
 In "why_tevis", say in one short sentence which of these results it builds on."""
+
+
+def thumbs(found: dict) -> str:
+    """What the AIs hear about clicks when they think up thumbnails. Nothing when there is nothing to learn from."""
+    if not found["better"]:
+        return ""
+    lines = lambda rows: "\n".join(f'  * {r["times"]:.2f}x ({r["ctr"]:.1f}%) "{r["title"]}"' for r in rows)
+    channel, about = "on the whole channel", f'about {found["ticker"]}'
+    out = [f"- His usual click rate now is {found['usual']:.1f}%. Below, 1.00x is the usual one of the weeks around each video. Title and thumbnail earned it together.",
+           f"- Clicked more than usual, {channel if found['borrowed'] else about}:\n{lines(found['better'])}"]
+    if found["worse"]:
+        out.append(f"- Clicked less than usual, {about if found['own'] else channel}:\n{lines(found['worse'])}")
+    out += [f"- Titles with {h['name']} got {h['times']:.2f}x the clicks of other titles about the same stock." for h in found["habits"]]
+    out.append("- No single look (face, logo, big number, chart, number of words) is proven to win on this channel. Choose what fits this story. "
+               "Never say Tevis bought, sold or did anything that isn't in the script or the title.")
+    return "\n".join(out)
 
 
 def _words(s: str) -> set[str]:
