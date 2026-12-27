@@ -108,6 +108,10 @@ def _saved() -> dict:
         return {}
 
 
+def known_name(ticker: str) -> str:
+    return str((_saved().get("dates") or {}).get(ticker, {}).get("name") or "")
+
+
 def join(old: dict[str, dict], new: dict[str, dict]) -> dict[str, dict]:
     """The new dates. The service moves on to the next quarter right after a report, so the one that just was is kept for its breakdown."""
     out = dict(old)

@@ -33,6 +33,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from cc_config import AGY_NO_TOOLS, AGY_RULES, current_claude, load_config
 from cc_config import VIEW_SHIFT_DATE, classify_ticker_to_tier, get_content_tiers
+import cc_title_names as title_names
 from cc_log import log
 
 # ---------- Channel Analytics Taxonomy (Synced with Channel_Analytics_Playbook_2026Q4.md) ----------
@@ -156,6 +157,7 @@ TITLE_GEN_SCHEMA: Dict[str, Any] = {
                     "why_tevis": {"type": "string"},
                     "recommended": {"type": "boolean"},
                     "from_results": {"type": "boolean"},
+                    "from_name": {"type": "boolean"},
                 },
                 "required": ["title", "thumbnail_hook", "angle_type", "mechanism", "why_tevis", "recommended"],
             },
@@ -1616,8 +1618,11 @@ def _normalize_contender_titles(
     ticker: str,
     tier_info: Dict[str, Any],
     contender_id: str,
+    company: Optional[Dict[str, str]] = None,
 ) -> List[Dict[str, Any]]:
+    """company: the name to have in at least one title (cc_title_names). Without it, that part does nothing."""
     out: List[Dict[str, Any]] = []
+    named: List[Dict[str, Any]] = []  # the one more with the company's name
     extra: List[Dict[str, Any]] = []  # made from his results (cc_title_results): always last, never the recommended one
     seen = set()
     for item in (raw_titles or []):
@@ -1641,17 +1646,20 @@ def _normalize_contender_titles(
         seen.add(title_txt.lower())
         scored = score_title_against_playbook(title_txt, ticker=ticker, tier_info=tier_info)
         from_results = isinstance(item, dict) and item.get("from_results") is True
-        (extra if from_results else out).append({
+        from_name = company is not None and not from_results and isinstance(item, dict) and item.get("from_name") is True
+        (extra if from_results else named if from_name else out).append({
             "title": title_txt,
             "thumbnail_hook": hook,
             "angle_type": angle_type,
             "mechanism": mechanism,
             "why_tevis": why,
-            "recommended": rec if isinstance(item, dict) and not from_results else False,
+            "recommended": rec if isinstance(item, dict) and not from_results and not from_name else False,
             "contender": contender_id,
             **scored,
             **({"from_results": True} if from_results else {}),
         })
+    if named and not out:  # it marked all of them: then these are its own
+        out, named = named, []
     # Ensure exactly 1 recommended title per LLM (preserve LLM's own #1 pick; fallback to highest Playbook score)
     rec_idxs = [i for i, x in enumerate(out) if x.get("recommended")]
     if len(rec_idxs) == 0 and out:
@@ -1663,12 +1671,17 @@ def _normalize_contender_titles(
             out[i]["recommended"] = (i == keep_i)
     # Pin each LLM's #1 Recommended title first, then sort remaining by Playbook score descending
     out.sort(key=lambda x: (not x.get("recommended"), -x["score"]))
+    more = title_names.one_with_name(out, extra, named, company) if company else None
+    if more:
+        if more.pop("swapped", False):
+            more.update(score_title_against_playbook(more["title"], ticker=ticker, tier_info=tier_info))
+        extra.append({**more, "recommended": False, "from_name": True})
     return out + extra
 
 
 def _by_the_playbook(titles: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
-    """The ones an AI is judged on, without the extra one from his results."""
-    return [t for t in titles if not t.get("from_results")] or titles
+    """The ones an AI is judged on, without the extra ones."""
+    return [t for t in titles if not t.get("from_results") and not t.get("from_name")] or titles
 
 
 def _run_single_contender(
@@ -1677,6 +1690,7 @@ def _run_single_contender(
     ticker: str,
     tier_info: Dict[str, Any],
     cfg: Dict[str, Any],
+    company: Optional[Dict[str, str]] = None,
 ) -> Dict[str, Any]:
     t0 = time.monotonic()
     keys = _get_provider_keys(cfg)
@@ -1743,7 +1757,7 @@ def _run_single_contender(
         else:
             return {"id": cid, "name": cname, "status": "error", "error": f"Unknown contender: {cid}", "titles": [], "elapsed_sec": 0.0}
 
-        titles = _normalize_contender_titles(data.get("titles") or [], ticker, tier_info, cid)
+        titles = _normalize_contender_titles(data.get("titles") or [], ticker, tier_info, cid, company)
         if not titles:
             return {"id": cid, "name": cname, "status": "error", "model_label": model_lbl, "error": "Model returned 0 valid titles", "titles": [], "elapsed_sec": round(time.monotonic() - t0, 2)}
 
@@ -1785,10 +1799,12 @@ def prepare_title_race(
     runtime_min: float = 0.0,
     philosophy_id: str = "",
     extra: str = "",
+    company: Optional[Dict[str, str]] = None,
 ) -> Dict[str, Any]:
     """Prepare prompt, analytics, and initial running-state race snapshot for instant async UI response.
 
-    extra: goes after the whole prompt, which stays as it is (cc_title_results.ask)."""
+    extra: goes after the whole prompt, which stays as it is (cc_title_results.ask, cc_title_names.ask).
+    company: the name at least one title of each AI should have."""
     cfg = load_config()
     selected = [c for c in (contenders or ["claude", "gemini", "openai"]) if c in ("claude", "gemini", "openai")]
     if not selected:
@@ -1824,6 +1840,7 @@ def prepare_title_race(
             {"id": cid, "name": names.get(cid, cid), "status": "running", "titles": [], "elapsed_sec": 0.0}
             for cid in selected
         ],
+        **({"company": company} if company else {}),
     }
     return {
         "cfg": cfg,
@@ -1851,7 +1868,7 @@ def execute_title_race_prepared(
 
     with ThreadPoolExecutor(max_workers=len(selected)) as ex:
         fut_to_cid = {
-            ex.submit(_run_single_contender, cid, prompt, analytics_ctx["ticker"], analytics_ctx["tier_info"], cfg): cid
+            ex.submit(_run_single_contender, cid, prompt, analytics_ctx["ticker"], analytics_ctx["tier_info"], cfg, race_state.get("company")): cid
             for cid in selected
         }
         for fut in as_completed(fut_to_cid):
@@ -1897,6 +1914,7 @@ def parse_manual_contender_reply(
     contender_id: str,
     ticker: str = "",
     topic: str = "",
+    company: Optional[Dict[str, str]] = None,
 ) -> Dict[str, Any]:
     """Parse pasted JSON or numbered/bulleted titles from Claude.app / ChatGPT.app & score them."""
     ctx = load_title_analytics_context(ticker=ticker, topic=topic)
@@ -1915,7 +1933,7 @@ def parse_manual_contender_reply(
             if len(clean) >= 18 and not clean.lower().startswith(("here are", "strategy", "option", "thumbnail")):
                 raw_titles.append(clean)
 
-    titles = _normalize_contender_titles(raw_titles[:10], ctx["ticker"], ctx["tier_info"], contender_id)
+    titles = _normalize_contender_titles(raw_titles[:10], ctx["ticker"], ctx["tier_info"], contender_id, company)
     if not titles:
         raise ValueError("Could not find any titles in pasted text — paste JSON or one title per line.")
     rec_item = next((x for x in titles if x.get("recommended")), titles[0])

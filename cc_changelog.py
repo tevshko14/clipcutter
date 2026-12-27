@@ -10,6 +10,11 @@ Write each line for Tevis: what he will notice, in plain words, no file or code 
 KINDS = ("new", "better", "fixed")
 
 RELEASES = [
+    {"version": "6.45.0", "date": "2026-12-27", "title": "Nebius, not only NBIS", "changes": [
+        ("new", "Title ideas always have at least one title with the company's name, for stocks where the ticker is something else, like NBIS or BMNR. If none of an AI's own titles has it, it adds one more, apart from the others. Your title process stays as it is."),
+        ("new", "A short note under every title that only has the ticker, also under the one you type yourself."),
+        ("new", "A switch above the titles turns both off."),
+    ]},
     {"version": "6.44.0", "date": "2026-12-25", "title": "Next moves, tidied up and with your schedule", "changes": [
         ("better", "Every move is one closed row now, like in Market Desk: what to make, the stock, why now and what it does for your growth, from your own numbers. Click it for the news, the angles and the rest."),
         ("better", "Make a video fills in the title too, so you only pick the day. With news found, it takes the best angle and its facts. Without, a plain working title."),

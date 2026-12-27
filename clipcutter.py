@@ -182,6 +182,7 @@ import cc_audio_clean as audio_clean
 import cc_voice_patch as voice_patch
 import cc_color as color_eng
 import cc_title_lab as tlab
+import cc_title_names as title_names
 import cc_title_results as title_results
 import cc_thumbnail_studio as tstudio
 import cc_pipeline as pipe
@@ -8837,11 +8838,20 @@ def _title_lab_recent_races(conn, limit: int = 12) -> list:
     return rows
 
 
+def _title_ticker(data: dict) -> str:
+    return tlab.load_title_analytics_context(ticker=str(data.get("ticker") or ""), topic=f"{data.get('topic') or ''} {str(data.get('hook_excerpt') or '')[:300]}")["ticker"]
+
+
+def _title_company(data: dict) -> dict | None:
+    """The company whose name at least one title should have, unless he switched that off."""
+    return title_names.company(_title_ticker(data)) if data.get("company_name") is True else None
+
+
 def _extra_title(data: dict, count: int = 5) -> str:
     """What the AIs are told about his results, unless he switched the extra title off."""
     if not data.get("from_results"):
         return ""
-    ticker = tlab.load_title_analytics_context(ticker=str(data.get("ticker") or ""), topic=f"{data.get('topic') or ''} {str(data.get('hook_excerpt') or '')[:300]}")["ticker"]
+    ticker = _title_ticker(data)
     try:
         return title_results.ask(title_results.clicked(numbers.videos(), ticker, news.now_et().date()), max(3, min(8, count)))
     except (OSError, ValueError) as e:
@@ -8853,6 +8863,12 @@ def _extra_title(data: dict, count: int = 5) -> str:
 def api_title_lab_results():
     """The titles about a stock that got more or fewer clicks than usual."""
     return jsonify({"ok": True, **title_results.clicked(numbers.videos(), request.args.get("ticker", ""), news.now_et().date())})
+
+
+@app.route("/api/title-lab/company", methods=["GET"])
+def api_title_lab_company():
+    """What the company behind a ticker is called, when that isn't the same word."""
+    return jsonify({"ok": True, "company": title_names.company(request.args.get("ticker", ""))})
 
 
 def _title_lab_philosophy_stats(conn) -> dict:
@@ -9133,7 +9149,7 @@ def api_title_lab_preview_prompt():
         hook_excerpt=hook_excerpt,
         runtime_min=runtime_min,
         philosophy_id=philosophy_id,
-    ) + _extra_title(data)
+    ) + _extra_title(data) + title_names.ask(_title_company(data))
     return jsonify({"ok": True, "prompt": prompt})
 
 
@@ -9157,6 +9173,7 @@ def api_title_lab_race():
         return jsonify({"error": "Select a recent video or enter a topic/ticker to start a Title Race."}), 400
 
     try:
+        company = _title_company(data)
         prep = tlab.prepare_title_race(
             topic=topic,
             ticker=ticker,
@@ -9167,7 +9184,8 @@ def api_title_lab_race():
             hook_excerpt=hook_excerpt,
             runtime_min=runtime_min,
             philosophy_id=philosophy_id,
-            extra=_extra_title(data, count),
+            extra=_extra_title(data, count) + title_names.ask(company),
+            company=company,
         )
     except Exception as e:
         log.error("Title Lab race init failed: %s", e)
@@ -9260,8 +9278,13 @@ def api_title_lab_paste():
     ticker = (data.get("ticker") or "").strip()
     topic = (data.get("topic") or "").strip()
 
+    company = None
+    if race_id:
+        with with_db() as conn:
+            row = conn.execute("SELECT result_json FROM title_races WHERE id = ?", (race_id,)).fetchone()
+            company = json.loads(row["result_json"] or "{}").get("company") if row else None
     try:
-        parsed_lane = tlab.parse_manual_contender_reply(raw_text, contender_id, ticker=ticker, topic=topic)
+        parsed_lane = tlab.parse_manual_contender_reply(raw_text, contender_id, ticker=ticker, topic=topic, company=company)
     except Exception as e:
         return jsonify({"error": str(e)}), 400
 

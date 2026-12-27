@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react'
 import { ChevronDown, ChevronUp } from 'lucide-react'
 import { api } from '@/lib/api'
 import { listed } from '@/lib/channel'
+import { onlyTicker } from '@/lib/titles'
 import { Button, ToggleSwitch } from '@/components/ui/primitives'
 
 const clicks = (n) => `${n.toFixed(1)}x`
@@ -46,6 +47,32 @@ export function TitleResults({ ticker, extra, onExtra, label = 'One extra title 
   )
 }
 
+/** One title with the company's name, when its ticker isn't that name. */
+export function CompanyName({ ticker, company, onCompany, on, onOn }) {
+  useEffect(() => {
+    let gone = false
+    const later = setTimeout(async () => {
+      const d = await api('GET', `/api/title-lab/company?ticker=${encodeURIComponent(ticker || '')}`)
+      if (!gone) onCompany(d.company || null)
+    }, 300)
+    return () => { gone = true; clearTimeout(later) }
+  }, [ticker, onCompany])
+
+  if (!company) return null
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 rounded-[9px] border border-[var(--border)] bg-[var(--surface-subtle)] px-3.5 py-2.5">
+      <p className="text-[13px]"><span className="font-semibold">{company.name}, not only {company.ticker}.</span> <span className="text-[var(--ink-secondary)]">So far, mostly on your Nebius videos, titles with the name reached more people who aren't subscribed.</span></p>
+      <ToggleSwitch id="company-name" checked={on} onCheckedChange={onOn} label={`Always one title with "${company.name}"`} />
+    </div>
+  )
+}
+
+/** A short note under a title that has the ticker and not the name. */
+export function OnlyTicker({ title, company }) {
+  if (!onlyTicker(title, company)) return null
+  return <p data-only-ticker className="text-[13px] text-[var(--warn)]">Only says {company.ticker}. New viewers may know {company.name} better.</p>
+}
+
 function Side({ name, rows, good = false }) {
   return (
     <div>
@@ -65,15 +92,19 @@ function Side({ name, rows, good = false }) {
   )
 }
 
-/** The extra titles, one per AI, apart from the ones made by the playbook. */
-export function ExtraTitles({ lanes, picked, useLabel, usedLabel, onPick, onCopy, onTweak }) {
-  const extras = lanes.flatMap((lane) => (lane.titles || []).filter((t) => t.from_results).map((t) => ({ t, lane })))
-  if (!extras.length) return null
+/** The extra titles, apart from the ones made by the playbook. */
+export function ExtraTitles({ lanes, ...rest }) {
+  const of = (kind) => lanes.flatMap((lane) => (lane.titles || []).filter((t) => t[kind]).map((t) => ({ t, lane })))
+  return <><Extras name="Extra, from your results" rows={of('from_results')} {...rest} /><Extras name="Extra, with the company's name" rows={of('from_name')} {...rest} /></>
+}
+
+function Extras({ name, rows, picked, useLabel, usedLabel, onPick, onCopy, onTweak }) {
+  if (!rows.length) return null
   return (
     <section className="rounded-[12px] border border-[var(--border)] bg-[var(--surface)] px-4 py-3">
-      <h3 className="text-[13px] font-semibold">Extra, from your results</h3>
+      <h3 className="text-[13px] font-semibold">{name}</h3>
       <ul>
-        {extras.map(({ t, lane }) => (
+        {rows.map(({ t, lane }) => (
           <li key={lane.id} className="flex flex-wrap items-center gap-x-4 gap-y-2 border-b border-[var(--border)] py-3 last:border-0 last:pb-1">
             <div className="min-w-[280px] flex-1">
               <p className="text-[15px] font-semibold leading-snug">{t.title}</p>

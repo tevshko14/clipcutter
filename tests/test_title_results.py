@@ -6,6 +6,7 @@ from unittest import mock
 
 import cc_thumbnail_studio as ts
 import cc_title_lab as tl
+import cc_title_names as tn
 import cc_title_results as tr
 
 TODAY = dt.date(2026, 12, 25)
@@ -155,6 +156,94 @@ class Process(unittest.TestCase):
             tl.synthesize_best_hybrid_titles("t", "NBIS", [lane])
         self.assertIn("Made by the playbook", ask.call_args.args[0])
         self.assertNotIn("Made from results", ask.call_args.args[0])
+
+
+class CompanyName(unittest.TestCase):
+    """At least one title says Nebius, not only NBIS. Without it, everything is as before."""
+
+    NBIS = {"ticker": "NBIS", "name": "Nebius", "strict": False}
+
+    def setUp(self):
+        p = mock.patch.object(tn.cc_plans, "known_name", lambda t: {"SOFI": "SoFi", "AEHR": "Aehr Test", "QBTS": "D-Wave"}.get(t, ""))
+        p.start()
+        self.addCleanup(p.stop)
+        import clipcutter as app
+        p = mock.patch.dict(app.app.config, TESTING=True)
+        p.start()
+        self.addCleanup(p.stop)
+        self.tier = tl.classify_ticker_strategy("NBIS")
+
+    def named(self, titles, company=NBIS):
+        return tl._normalize_contender_titles(titles, "NBIS", self.tier, "claude", company)
+
+    def test_only_where_the_ticker_is_not_the_name(self):
+        self.assertEqual(tn.company("nbis"), self.NBIS)
+        self.assertEqual([(tn.company(t) or {}).get("name") for t in ("SOFI", "AEHR", "QBTS", "XYZ", "", "MACRO NEWS", "5 STOCKS", "BMNR")], [None, None, "D-Wave", None, None, None, None, "BitMine"])
+
+    def test_words_that_look_like_a_ticker(self):
+        now = tn.company("NOW")
+        self.assertEqual([tn.only_ticker(t, now) for t in ("What I'm BUYING NOW", "Is it over? (NOW)", "$NOW fell", "ServiceNow (NOW) fell")], [False, True, True, False])
+        self.assertEqual(tn.swapped("Sell NOW? (NOW)", now), "Sell NOW? (ServiceNow)")
+        self.assertEqual([tn.swapped(t, self.NBIS) for t in ("Why $NBIS FELL", "NEBIUS (NBIS) fell", "NBIS " + "x" * 95)], ["Why Nebius FELL", "", ""])
+
+    def test_the_ai_adds_one(self):
+        own = [{"title": "NBIS Just CRASHED...", "recommended": True}, {"title": "This Is Getting SCARY"}]
+        got = self.named([*own, {"title": "Nebius Just CRASHED...", "from_name": True, "recommended": True, "why_tevis": "Based on the first."}])
+        self.assertEqual(got[:-1], self.named(own, None))
+        self.assertEqual((got[-1]["title"], got[-1]["from_name"], got[-1]["recommended"], got[-1]["why_tevis"]), ("Nebius Just CRASHED...", True, False, "Based on the first."))
+        self.assertEqual(tl._by_the_playbook(got), got[:-1])
+
+    def test_when_it_forgets_its_best_one_gets_the_name(self):
+        own = [{"title": "This Is Getting SCARY"}, {"title": "NBIS Just CRASHED...", "recommended": True}]
+        for sent in (own, [*own, {"title": "Still only NBIS here", "from_name": True}]):
+            last = self.named(sent)[-1]
+            self.assertEqual((last["title"], last["from_name"], last["recommended"], last["char_len"]), ("Nebius Just CRASHED...", True, False, 22))
+            self.assertNotIn("swapped", last)
+
+    def test_nothing_is_added_when_one_has_it(self):
+        self.assertEqual([t["title"] for t in self.named([{"title": "NEBIUS Is Back?!", "recommended": True}, {"title": "Nebius again", "from_name": True}])], ["NEBIUS Is Back?!"])
+        both = self.named([{"title": "NBIS fell", "recommended": True}, {"title": "I bought MORE Nebius", "from_results": True}])
+        self.assertEqual([bool(t.get("from_name")) for t in both], [False, False])
+        self.assertEqual([t["title"] for t in self.named([{"title": "No stock in here"}])], ["No stock in here"])
+
+    def test_all_marked_by_mistake_are_its_own(self):
+        got = self.named([{"title": "Nebius one", "from_name": True}, {"title": "NBIS two", "from_name": True}])
+        self.assertEqual((len(got), sum(bool(t["recommended"]) for t in got)), (2, 1))
+
+    def test_switched_off_the_mark_means_nothing(self):
+        got = self.named([{"title": "NBIS fell", "recommended": True}, {"title": "Nebius fell", "from_name": True}], None)
+        self.assertEqual((len(got), [t for t in got if t.get("from_name")]), (2, []))
+
+    def test_what_the_ais_get(self):
+        import clipcutter as app
+        c = app.app.test_client()
+        ask = lambda **b: c.post("/api/title-lab/preview-prompt", json={"topic": "Funding", "ticker": "NBIS", **b}).get_json()["prompt"]
+        with mock.patch.object(app.numbers, "videos", return_value=[]):
+            off, on = ask(), ask(company_name=True)
+            self.assertEqual((on, off), (off + tn.ask(self.NBIS), ask(company_name=False)))
+            self.assertEqual(c.get("/api/title-lab/company?ticker=NBIS").get_json()["company"], self.NBIS)
+            self.assertIsNone(c.get("/api/title-lab/company?ticker=SOFI").get_json()["company"])
+            sofi = {"ticker": "SOFI"}
+            self.assertEqual(ask(**sofi, company_name=True), ask(**sofi))
+
+    def test_a_race_and_a_pasted_reply(self):
+        import clipcutter as app
+        c = app.app.test_client()
+        reply = {"titles": [{"title": "NBIS Just CRASHED...", "recommended": True}]}
+        with mock.patch.object(app.numbers, "videos", return_value=[]), mock.patch.object(tl, "_get_provider_keys", return_value={"claude": "k", "gemini": "", "openai": ""}), \
+                mock.patch.object(tl, "_call_anthropic_api_json", side_effect=lambda *a: (reply, "Claude")):
+            for on, want in ((True, ["NBIS Just CRASHED...", "Nebius Just CRASHED..."]), (False, ["NBIS Just CRASHED..."])):
+                d = c.post("/api/title-lab/race", json={"topic": "Funding", "ticker": "NBIS", "contenders": ["claude"], "sync": True, "company_name": on}).get_json()
+                lane = d["race"]["contenders"][0]
+                self.assertEqual(([t["title"] for t in lane["titles"]], lane["recommended_title"]["title"], "company" in d["race"]), (want, want[0], on))
+                p = c.post("/api/title-lab/paste", json={"race_id": d["race_id"], "contender_id": "openai", "ticker": "NBIS", "raw_text": "1. NBIS Just Changed EVERYTHING"}).get_json()
+                self.assertEqual(len(p["contender"]["titles"]), len(want))
+
+    def test_combining_leaves_it_out(self):
+        lane = {"status": "ok", "name": "Claude", "titles": [{"title": "Its own"}, {"title": "The Nebius one", "from_name": True}]}
+        with mock.patch.object(tl, "_get_provider_keys", return_value={"gemini": "k", "claude": "", "openai": ""}), mock.patch.object(tl, "_call_gemini_json", return_value=({"winners": []}, "G")) as ask:
+            tl.synthesize_best_hybrid_titles("t", "NBIS", [lane])
+        self.assertNotIn("The Nebius one", ask.call_args.args[0])
 
 
 if __name__ == "__main__":

@@ -28,7 +28,8 @@ import { toast } from 'sonner'
 import { api } from '@/lib/api'
 import { cn } from '@/lib/utils'
 import { realTicker } from '@/lib/ticker'
-import { ExtraTitles, TitleResults } from '@/components/TitleResults'
+import { CompanyName, ExtraTitles, OnlyTicker, TitleResults } from '@/components/TitleResults'
+import { isExtra } from '@/lib/titles'
 import { Button, Input, Tag, Textarea } from '@/components/ui/primitives'
 
 function scoreTone(score) {
@@ -81,6 +82,8 @@ export function TitleLabView({
   const [philosophyStats, setPhilosophyStats] = useState({})
   const [analytics, setAnalytics] = useState(null)
   const [fromResults, setFromResults] = useState(() => localStorage.getItem('titles.fromResults') !== 'off')
+  const [withName, setWithName] = useState(() => localStorage.getItem('titles.companyName') !== 'off')
+  const [company, setCompany] = useState(null) // when the ticker isn't the company's name
   const [leaderboard, setLeaderboard] = useState({ counts: { claude: 0, gemini: 0, openai: 0, hybrid: 0, manual: 0 }, total_picked: 0 })
   const [recentRaces, setRecentRaces] = useState([])
   const [projects, setProjects] = useState([])
@@ -279,6 +282,8 @@ export function TitleLabView({
     return () => clearTimeout(t)
   }, [ticker, topic])
 
+  const shownCompany = withName ? company : null
+
   // Live scratchpad scorer (debounced)
   useEffect(() => {
     if (!customTitle.trim()) {
@@ -373,6 +378,7 @@ export function TitleLabView({
         runtime_min: runtimeMin || 0,
         philosophy_id: philosophyId || defaultPhilosophyId || '',
         from_results: fromResults,
+        company_name: withName,
       })
       if (d.error) { toast.error(d.error); return }
       setPromptPreview(d.prompt || '')
@@ -410,6 +416,7 @@ export function TitleLabView({
         count: 5,
         philosophy_id: usePhilId,
         from_results: fromResults,
+        company_name: withName,
       })
       if (d.error) { toast.error(d.error); setRacing(false); return }
       setRaceId(d.race_id || '')
@@ -1241,6 +1248,7 @@ export function TitleLabView({
           )}
 
           <TitleResults ticker={th?.ticker || ticker} extra={fromResults} onExtra={(on) => { setFromResults(on); localStorage.setItem('titles.fromResults', on ? 'on' : 'off'); setShowPromptPreview(false) }} />
+          <CompanyName ticker={th?.ticker || ticker} company={company} onCompany={setCompany} on={withName} onOn={(on) => { setWithName(on); localStorage.setItem('titles.companyName', on ? 'on' : 'off'); setShowPromptPreview(false) }} />
 
           {/* Title Philosophy Playbook Selector (Default: Expanded Playbook v1.0 · Fallback: Concise) */}
           {philosophies.length > 0 && (() => {
@@ -1371,6 +1379,7 @@ export function TitleLabView({
                         <Tag tone={scoreTone(w.score)}>{w.score}/100 ({w.grade})</Tag>
                       </div>
                       <div className="text-[14px] font-semibold text-[var(--ink)] leading-snug">{w.title}</div>
+                      <OnlyTicker title={w.title} company={shownCompany} />
                       {w.thumbnail_hook && (
                         <div className="text-[12px] font-mono-ui text-[var(--ink-muted)]">Thumb: {w.thumbnail_hook}</div>
                       )}
@@ -1409,8 +1418,8 @@ export function TitleLabView({
 
         {/* Best pick Hero + Default-Closed Accordion for All Other Options */}
         {race && (race.contenders || []).length > 0 && (() => {
-          // The extra titles from his results get their own block, so these lists stay what the playbook made
-          const lanes = race.contenders.map((c) => ({ ...c, titles: (c.titles || []).filter((t) => !t.from_results) }))
+          // The extra titles get their own block, so these lists stay what the playbook made
+          const lanes = race.contenders.map((c) => ({ ...c, titles: (c.titles || []).filter((t) => !isExtra(t)) }))
           const okLanes = lanes.filter((c) => c.status === 'ok' && (c.recommended_title || c.titles.length > 0))
           const runningLanes = race.contenders.filter((c) => c.status === 'running')
           // Pick the single #1 Top Recommended Title (preferring synthesis #1 if run, else highest-scoring LLM #1 pick)
@@ -1511,6 +1520,7 @@ export function TitleLabView({
                   </div>
 
                   <div className="text-[16px] font-semibold text-[var(--ink)] leading-snug">{rec.title}</div>
+                  <OnlyTicker title={rec.title} company={shownCompany} />
 
                   {(rec.thumbnail_hook || rec.why_tevis || rec.why_winner) && (
                     <div className="space-y-1">
@@ -1749,6 +1759,7 @@ export function TitleLabView({
                                         <div className={cn('text-[14px] leading-snug text-[var(--ink)]', isRec ? 'font-semibold' : 'font-medium')}>
                                           {t.title}
                                         </div>
+                                        <OnlyTicker title={t.title} company={shownCompany} />
                                         {t.why_tevis && (
                                           <div className="text-[13px] text-[var(--ink-secondary)]">{t.why_tevis}</div>
                                         )}
@@ -1957,6 +1968,7 @@ export function TitleLabView({
                       Tweaked from {contenderAccent(customTweakedFrom).short}
                     </span>
                   )}
+                  <OnlyTicker title={trimmedManual} company={shownCompany} />
                 </div>
 
                 {trimmedManual && (
