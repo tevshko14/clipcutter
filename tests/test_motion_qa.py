@@ -7,6 +7,7 @@ import sqlite3
 import sys
 import tempfile
 import unittest
+from unittest import mock
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
@@ -2070,6 +2071,7 @@ class TestTitleLabArena(unittest.TestCase):
         self.assertTrue(st["available"], f"Chatterbox sidecar unavailable: {st}")
         self.assertIn("chatterbox_venv", st["sidecar_python"])
 
+        self.enterContext(mock.patch.dict(cc.app.config, TESTING=True))
         client = cc.app.test_client()
         r_st = client.get("/api/media/voice-patch/status")
         self.assertEqual(r_st.status_code, 200)

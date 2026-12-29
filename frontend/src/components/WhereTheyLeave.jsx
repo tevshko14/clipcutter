@@ -61,7 +61,7 @@ function Curves({ data, kind, load }) {
         {kind === 'Livestream' && 'YouTube measures in 100 steps, so a moment in a two-hour livestream is right to about a minute.'}
       </p>
       <Reading data={data} load={load} />
-      {!login.connected && <Connect login={login} problem={work.error} load={load} again />}
+      {(!login.connected || work.kind === 'login') && <Connect login={login} problem={work.error} load={load} again />}
 
       {uploads.length > 0 && (
         <>

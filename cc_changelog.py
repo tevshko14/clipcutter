@@ -10,6 +10,21 @@ Write each line for Tevis: what he will notice, in plain words, no file or code 
 KINDS = ("new", "better", "fixed")
 
 RELEASES = [
+    {"version": "6.45.1", "date": "2026-12-28", "title": "Search and clips first in Market Desk, and numbers read right", "changes": [
+        ("new", "Market Desk has a search box. Type a stock, a company or any words, and it finds the stories about it, then the ones that only mention it, with the sentence. It looks through your earlier lists too: click one to open that day."),
+        ("new", "Every video has the title card and the subscribe clip. Before DaVinci opens, ClipCutter checks the finished timeline for both. If one is missing, it stops, says why, and offers to put it back or to export without it."),
+        ("better", "Both are found in more ways: also when you say notifications instead of bell, or don't say your lines at all. Then they get the best place, marked as a guess. If the subscribe clip doesn't fit after your line, it plays a little later. Recordings for Shorts, under four minutes, are left alone."),
+        ("new", "When a note on a graphic already knows the answer, one click makes the change, like Change to FINANCIALS. It works for typos, and for a wrong ticker where the right one is known. Edit and It's fine are still there."),
+        ("fixed", "The subscribe page was left out of the export when you had retaken the line right after it. It now closes a little sooner instead: the bell comes a bit earlier and Like is skipped. With enough time it is the same as before."),
+        ("better", "When an export leaves something out, the reason stays on the Export step instead of only popping up for a few seconds."),
+        ("fixed", "A graphic you had just edited could fail with a message about its duration when the list refreshed while it was being made."),
+        ("new", "A mark in the wrong list can be moved: press To clips on a timestamp, in Market Desk or on the livestream page, during the show or after it. It keeps its name and time."),
+        ("better", "In Market Desk a mark is now a potential clip first, also when you mark a news story. Timestamp is still there as the second button, and stays first everywhere else."),
+        ("fixed", "Click rates from YouTube were read 100 times too small because of one odd row, so the automatic numbers never matched your export."),
+        ("fixed", "Impressions in an export can end a day before its views. ClipCutter now compares and continues them from the right day."),
+        ("better", "One refusal from Google no longer signs you out of YouTube. ClipCutter tries again after an hour, and you can also sign in again right away."),
+        ("better", "If Google does end the sign-in, ClipCutter writes down why."),
+    ]},
     {"version": "6.45.0", "date": "2026-12-27", "title": "Nebius, not only NBIS", "changes": [
         ("new", "Title ideas always have at least one title with the company's name, for stocks where the ticker is something else, like NBIS or BMNR. If none of an AI's own titles has it, it adds one more, apart from the others. Your title process stays as it is."),
         ("new", "A short note under every title that only has the ticker, also under the one you type yourself."),

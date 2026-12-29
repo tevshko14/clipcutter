@@ -12,11 +12,16 @@ export function hms(sec) {
   return h ? `${h}:${two(Math.floor((s % 3600) / 60))}:${two(s % 60)}` : `${Math.floor(s / 60)}:${two(s % 60)}`
 }
 
-/** The last timestamp that carries this headline, so a story shows when it was marked. */
+/** The last mark that carries this headline, timestamp or clip, so a story shows when it was marked. */
 export function markedAt(entries, headline) {
-  const hit = (entries || []).filter((e) => e.type === 'timestamp' && e.note === headline).pop()
+  const hit = (entries || []).filter((e) => e.note === headline).pop()
   return hit ? hit.elapsed_seconds : null
 }
+
+/** Which mark comes first. His market news shows are solo: he only marks clips there. */
+export const marksFor = (market) => (market ? ['clip', 'timestamp'] : ['timestamp', 'clip'])
+
+export const other = (type) => (type === 'clip' ? 'timestamp' : 'clip')
 
 /** The marks so far, newest on top, with the one being worked on in its place even before it's saved. */
 export function markRows(entries, last) {

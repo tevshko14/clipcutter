@@ -3,7 +3,7 @@ import { Bookmark, ExternalLink, RotateCw, Scissors, Undo2, X } from 'lucide-rea
 import { toast } from 'sonner'
 import { api } from '@/lib/api'
 import { cn } from '@/lib/utils'
-import { elapsed, hms, markRows } from '@/lib/liveShow'
+import { elapsed, hms, markRows, marksFor, other } from '@/lib/liveShow'
 import { Button } from '@/components/ui/primitives'
 
 const Live = createContext({ show: null, entries: [], last: null, mark: () => {} })
@@ -11,6 +11,9 @@ export const useLive = () => useContext(Live)
 
 const EVERY = 10_000
 const NAME = { timestamp: 'Timestamp', clip: 'Clip' }
+const ICON = { timestamp: Bookmark, clip: Scissors }
+const WHY = { timestamp: 'Mark this moment', clip: 'Mark a moment for a Short' }
+const THERE = { timestamp: 'To timestamps', clip: 'To clips' }
 
 /** Knows whether a show is live on any screen, and saves marks to the same lists as the livestream page. */
 export function LiveProvider({ view, onOpenShow, children }) {
@@ -18,6 +21,7 @@ export function LiveProvider({ view, onOpenShow, children }) {
   const [entries, setEntries] = useState([])
   const [last, setLast] = useState(null) // the newest mark made here: { key, id, type, at, note, state }
   const [panel, setPanel] = useState(false) // the side bar panel is on screen, so the strip at the bottom isn't needed
+  const [market, setMarket] = useState(false) // Market Desk is on screen
   const asked = useRef(0)
 
   const refresh = useCallback(async () => {
@@ -65,13 +69,22 @@ export function LiveProvider({ view, onOpenShow, children }) {
     void refresh()
   }, [last, refresh])
 
-  const value = useMemo(() => ({ show, entries, last, setLast, mark, save, undo, refresh, panel, setPanel, onOpenShow }), [show, entries, last, mark, save, undo, refresh, panel, onOpenShow])
+  // Clicked the wrong button: the mark changes lists and keeps its note and time.
+  const move = useCallback(async (id, type) => {
+    const d = await api('PUT', `/api/show-entries/${id}`, { type })
+    if (d.error) { toast.error(`That mark isn't moved. ${d.error}`); return }
+    setLast((l) => (l?.id === id ? { ...l, type } : l))
+    setEntries((list) => list.map((e) => (e.id === id ? { ...e, type } : e)))
+    void refresh()
+  }, [refresh])
+
+  const value = useMemo(() => ({ show, entries, last, setLast, mark, save, undo, move, refresh, panel, setPanel, market, setMarket, onOpenShow }), [show, entries, last, mark, save, undo, move, refresh, panel, market, onOpenShow])
   return <Live.Provider value={value}>{children}</Live.Provider>
 }
 
 /** The strip at the bottom while a show is live. The livestream page has its own, so it's hidden there. */
 export function LiveBar({ hidden }) {
-  const { show, entries, last, mark, save, undo, refresh, panel, onOpenShow } = useLive()
+  const { show, entries, last, save, undo, move, refresh, panel, onOpenShow } = useLive()
   // No hot keys on purpose: during a show Tevis works in other windows, and a stray key must never leave a mark.
   if (!show || hidden || panel) return null
 
@@ -82,15 +95,17 @@ export function LiveBar({ hidden }) {
       <span className="flex shrink-0 items-center gap-2 font-semibold" title={show.title}>
         <span className="h-2 w-2 rounded-full bg-[var(--brand)]" />Live <Clock show={show} />
       </span>
-      <Button size="sm" className="shrink-0" onClick={() => mark('timestamp')} title="Mark this moment"><Bookmark className="h-3.5 w-3.5" />Timestamp</Button>
-      <Button variant="secondary" size="sm" className="shrink-0" onClick={() => mark('clip')} title="Mark a moment for a Short"><Scissors className="h-3.5 w-3.5" />Clip</Button>
+      <MarkButtons className="shrink-0" />
       {last ? (
         <div className="flex min-w-0 flex-1 items-center gap-2">
           <span className="shrink-0 tabular-nums text-[var(--ink-secondary)]"><span className="hidden lg:inline">{NAME[last.type]} at </span>{hms(last.at)}</span>
           <Note key={last.key} last={last} refresh={refresh} />
           {last.state === 'failed'
             ? <Button variant="ghost" size="xs" className="shrink-0" onClick={() => save(last)}><RotateCw className="h-3 w-3" />Save again</Button>
-            : <Button variant="ghost" size="xs" className="shrink-0" disabled={last.state === 'saving'} onClick={undo}><Undo2 className="h-3 w-3" />Undo</Button>}
+            : <>
+              <Button variant="ghost" size="xs" className="shrink-0" disabled={last.state === 'saving'} title="Keeps its note and time" onClick={() => move(last.id, other(last.type))}>{THERE[other(last.type)]}</Button>
+              <Button variant="ghost" size="xs" className="shrink-0" disabled={last.state === 'saving'} onClick={undo}><Undo2 className="h-3 w-3" />Undo</Button>
+            </>}
         </div>
       ) : <span className="min-w-0 flex-1 truncate text-[13px] text-[var(--ink-secondary)]">Click at the moment, then type a note if you want one.</span>}
       <button type="button" onClick={onOpenShow} title="Open the livestream page" className="hidden shrink-0 cursor-pointer lg:block rounded-[7px] px-2 py-1 text-[13px] text-[var(--ink-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--ink)]">
@@ -100,17 +115,38 @@ export function LiveBar({ hidden }) {
   )
 }
 
-const ICON = { timestamp: Bookmark, clip: Scissors }
+/** The two buttons, with the one he uses most in this place first. */
+function MarkButtons({ className }) {
+  const { mark, market } = useLive()
+  return marksFor(market).map((type, i) => {
+    const Icon = ICON[type]
+    return <Button key={type} variant={i ? 'secondary' : 'primary'} size="sm" className={className} onClick={() => mark(type)} title={WHY[type]}><Icon className="h-3.5 w-3.5" />{NAME[type]}</Button>
+  })
+}
+
+/** Moves a mark to the other list. On a timestamp it always shows, because that is the mistake that happens. */
+function Move({ id, type, disabled, onMove }) {
+  return (
+    <button type="button" disabled={disabled} title={`Move ${THERE[other(type)].toLowerCase()}, with its note and time`} onClick={() => onMove(id, other(type))}
+      className={cn('shrink-0 cursor-pointer rounded-[5px] px-1.5 py-0.5 text-[12px] text-[var(--ink-secondary)] hover:bg-[var(--surface-active)] hover:text-[var(--ink)] disabled:opacity-45', type === 'clip' && 'hidden group-focus-within/mark:block group-hover/mark:block')}>
+      {THERE[other(type)]}
+    </button>
+  )
+}
 
 /** The same controls for Market Desk's side bar: clock, buttons, and the marks so far, newest on top. */
 export function LivePanel() {
-  const { show, entries, last, setLast, mark, save, undo, refresh, setPanel, onOpenShow } = useLive()
+  const { show, entries, last, setLast, save, undo, move, refresh, setPanel, setMarket, onOpenShow } = useLive()
   const wide = useWide()
   const on = Boolean(show && wide)
   useEffect(() => {
     setPanel(on)
     return () => setPanel(false)
   }, [on, setPanel])
+  useEffect(() => {
+    setMarket(true)
+    return () => setMarket(false)
+  }, [setMarket])
   if (!on) return null
 
   const rows = markRows(entries, last)
@@ -125,10 +161,9 @@ export function LivePanel() {
         <span className="truncate">{show.title}</span><ExternalLink className="h-3 w-3 shrink-0 opacity-60" />
       </button>
       <div className="mt-3 grid grid-cols-2 gap-2">
-        <Button size="sm" className="w-full px-2" onClick={() => mark('timestamp')} title="Mark this moment"><Bookmark className="h-3.5 w-3.5" />Timestamp</Button>
-        <Button variant="secondary" size="sm" className="w-full px-2" onClick={() => mark('clip')} title="Mark a moment for a Short"><Scissors className="h-3.5 w-3.5" />Clip</Button>
+        <MarkButtons className="w-full px-2" />
       </div>
-      {rows.length === 0 && <p className="mt-2.5 text-[12px] text-[var(--ink-muted)]">Your timestamps and clips show up here.</p>}
+      {rows.length === 0 && <p className="mt-2.5 text-[12px] text-[var(--ink-muted)]">Your clips and timestamps show up here.</p>}
       {rows.length > 0 && (
         <ul className="-mx-2 mt-2 max-h-[168px] overflow-y-auto">
           {rows.map((r) => {
@@ -136,23 +171,25 @@ export function LivePanel() {
             const time = <span className="w-[50px] shrink-0 tabular-nums text-[var(--ink-secondary)]">{hms(r.at)}</span>
             if (!r.current) {
               return (
-                <li key={r.id}>
+                <li key={r.id} className="group/mark flex h-7 items-center rounded-[6px] pr-1 hover:bg-[var(--surface-hover)]">
                   <button type="button" title={r.note ? `${r.note} (click to edit)` : 'Add a note'} onClick={() => setLast({ key: r.id, id: r.id, show: show.id, type: r.type, at: r.at, note: r.note, state: 'saved', typing: true })}
-                    className="flex h-7 w-full cursor-pointer items-center gap-2 rounded-[6px] px-2 text-left text-[13px] hover:bg-[var(--surface-hover)]">
+                    className="flex h-7 min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-[6px] px-2 text-left text-[13px]">
                     {time}
                     <Icon className="h-3 w-3 shrink-0 text-[var(--ink-muted)]" aria-label={NAME[r.type]} />
                     <span className={cn('min-w-0 truncate', r.note ? 'text-[var(--ink)]' : 'text-[var(--ink-muted)]')}>{r.note || 'No note'}</span>
                   </button>
+                  <Move id={r.id} type={r.type} onMove={move} />
                 </li>
               )
             }
             return (
-              <li key={last.key} className="flex h-8 items-center gap-2 px-2 text-[13px]">
+              <li key={last.key} className="group/mark flex h-8 items-center gap-2 px-2 text-[13px]">
                 {time}
                 <Icon className="h-3 w-3 shrink-0 text-[var(--ink-muted)]" aria-label={NAME[r.type]} />
                 {last.typing
                   ? <Note last={last} refresh={refresh} small />
                   : <button type="button" title="Edit the note" onClick={() => setLast((l) => ({ ...l, typing: true }))} className={cn('min-w-0 flex-1 cursor-pointer truncate text-left', r.note ? 'text-[var(--ink)]' : 'text-[var(--ink-muted)]')}>{r.note || 'No note'}</button>}
+                {last.state !== 'failed' && !(last.typing && r.type === 'clip') && <Move id={last.id} type={r.type} disabled={last.state === 'saving'} onMove={move} />}
                 {last.state === 'failed'
                   ? <button type="button" title="Not saved. Save again" aria-label="Save again" onClick={() => save(last)} className="shrink-0 cursor-pointer p-1 text-[var(--danger)]"><RotateCw className="h-3.5 w-3.5" /></button>
                   : <button type="button" title="Remove this mark" aria-label="Remove this mark" disabled={last.state === 'saving'} onClick={undo} className="shrink-0 cursor-pointer p-1 text-[var(--ink-muted)] hover:text-[var(--ink)]"><X className="h-3.5 w-3.5" /></button>}

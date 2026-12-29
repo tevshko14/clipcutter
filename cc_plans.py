@@ -20,7 +20,7 @@ import cc_advice as advice
 import cc_numbers as numbers
 from cc_advice import _day
 from cc_channel import NOT_STOCKS, name
-from cc_news import WATCH
+import cc_news as news  # the whole module: it needs this one too, so WATCH may not be there yet
 
 AHEAD = 45           # days earnings are shown before they come
 SOON = 7             # days before a piece is due when it goes on this week's list
@@ -217,7 +217,7 @@ def _event(t: str, d: dict, day: dt.date, vs: list[dict], new: list[dict], cards
 def page(vs: list[dict], new: list[dict], cards: list[dict], today: dt.date) -> dict:
     """Everything with a date, first what comes first. cards: unpublished ones with a day."""
     cards = [{**c, "day": _day(c)} for c in cards]
-    known, loading = dates(sorted(_stocks(vs, today) | set(WATCH)), today)
+    known, loading = dates(sorted(_stocks(vs, today) | set(news.WATCH)), today)
     done = [v for v in vs if today - _day(v) >= advice.settled("Video")]
     by = advice.labels(done, "Video", today, today, name)
     out = []

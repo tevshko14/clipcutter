@@ -22,6 +22,7 @@ from difflib import SequenceMatcher
 from pathlib import Path
 from typing import Optional
 
+import cc_must_have as must
 from cc_roughcut import STOPWORDS, normalize_text, probe_video
 
 IMAGE_EXTS = (".png", ".jpg", ".jpeg", ".webp")
@@ -667,6 +668,9 @@ def align_visuals_to_roughcut(
 
     if title_asset:
         hit = _find_signature_title_unit(kept_units, phrases=tc_phrases)
+        guess = must.guess_title(kept_units) if not hit and must.is_video(units) else None  # every video gets one
+        if guess:
+            hit = (guess, "", max(float(guess["start"]), float(guess["end"]) - 1.0))
         if hit:
             sig_u, matched_phrase, t_trigger = hit
             dur_s = float(title_asset.get("duration_sec") or 3.0)
@@ -727,7 +731,8 @@ def align_visuals_to_roughcut(
                 "lead_in_sec": lead_in_s,
                 "gap_sec": round(max(0.0, gap_s), 2),
                 "duration_sec": round(dur_s, 2),
-                "cue_text": f'Auto-matched "{matched_phrase}"',
+                "cue_text": "Best guess" if guess else f'Auto-matched "{matched_phrase}"',
+                **({"guessed": True} if guess else {}),
                 "matched_text": matched_display[:120],
                 "note": title_note,
                 "tickers": title_asset.get("tickers", []),

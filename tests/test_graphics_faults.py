@@ -2,6 +2,7 @@
 import json
 import shutil
 import subprocess
+import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -130,6 +131,24 @@ class ChartScale(unittest.TestCase):
         self.assertAlmostEqual(got["bars"]["bars"][0], -365)
         self.assertEqual(got["split"], [["Must clear 7,400 for conviction"], ["Bigger business,", "same price"]])
         self.assertEqual(got["neg"], [True, True, False, False])
+
+
+
+class WhileItIsMade(unittest.TestCase):
+    def test_a_refresh_of_the_list_leaves_the_file_being_made_alone(self):
+        with tempfile.TemporaryDirectory() as td:
+            half = Path(td) / "m_1_stat.rendering.mp4"
+
+            def render(cues, out_dir, *a, **k):
+                half.write_bytes(b"x")
+                mot.reconcile_motion_cues_with_disk(cues, out_dir)  # what opening the list does
+                self.assertTrue(half.exists())
+                raise RuntimeError("stopped")
+
+            with mock.patch.object(mot, "_render_batch", render), self.assertRaises(RuntimeError):
+                mot.render_motion_cues_batch([], Path(td), only_cue_ids={"m_1"})
+            mot.reconcile_motion_cues_with_disk([], Path(td))
+            self.assertFalse(half.exists(), "a real leftover is still cleaned up")
 
 
 if __name__ == "__main__":

@@ -132,7 +132,7 @@ YTDLP_HD_FORMAT = (
 # Run bootstrap before importing flask/webview
 check_and_install_pip_deps()
 
-from typing import Optional
+from typing import Callable, Optional
 
 from flask import Flask, Response, request, jsonify, send_file
 from werkzeug.exceptions import HTTPException
@@ -163,6 +163,7 @@ from cc_log import log
 import cc_roughcut as rc
 import cc_visuals as vis
 import cc_llm_editor as llm_ed
+import cc_must_have as must
 import cc_subscribe as subscribe
 import cc_title_reel as title_reel
 import cc_motion as mot
@@ -5337,6 +5338,11 @@ def api_motion_update(job_id):
                         return jsonify({"error": "There is no earlier wording to put back."}), 400
                 if data.get("label_fixed") is False and not labels.put_back(c):
                     return jsonify({"error": "There is no earlier ticker to put back."}), 400
+                if data.get("fix_labels"):  # the change his note already knows, so he doesn't have to type it
+                    before = {**c}
+                    if not labels.mend(c):
+                        return jsonify({"error": "That can't be changed for you right now. Use Edit instead."}), 400
+                    factlock.approve_edits(before, c, motion.setdefault("fact_approvals", {}))
                 if data.get("labels_ok"):
                     labels.fine(c)
                 if data.get("figures_ok") and c.get("figures"):
@@ -5350,7 +5356,7 @@ def api_motion_update(job_id):
                         c["words_only"] = True
                     figures.fill([c])
                 if "props" in data:
-                    for k in ("own_words", "label_fixed", "word_fixed"):  # it's his wording now
+                    for k in ("own_words", "label_fixed", "word_fixed", "words_fixed"):  # it's his wording now
                         c.pop(k, None)
                 if any(k in data for k in ("label", "start_sec", "end_sec", "props")):
                     c["user_edited"] = True
@@ -6484,8 +6490,20 @@ def _run_roughcut_export_core(job_id: str, data: dict, task_id: str = "") -> tup
     timeline = json.loads(job["timeline_json"] or "{}")
     video_info = json.loads(job["video_info_json"] or "{}")
     visuals_data = json.loads(job.get("visuals_json") or "{}")
-    title_reel.apply(visuals_data, load_config() if mode != "dual_track" else {"title_style": "file"}, analysis.get("units"))  # that one is only for review
-    subscribe.apply(visuals_data, analysis.get("units"), load_config() if mode != "dual_track" else {"subscribe_page": False})
+    review = mode == "dual_track"  # that one is only for review
+    both_cfg = {"title_style": "file", "subscribe_page": False} if review else load_config()
+    if data.get("put_both_in") and not review:  # he was told one is missing and wants it in
+        both_cfg = {**both_cfg, "title_style": "reel", "subscribe_page": True}
+        for p in visuals_data.get("placements") or []:
+            if p.get("kind") in ("title_card", "title_slide", subscribe.KIND):
+                p["enabled"] = True
+    title_reel.apply(visuals_data, both_cfg, analysis.get("units"))
+    subscribe.apply(visuals_data, analysis.get("units"), both_cfg)
+    needs_both = not review and not data.get("without_both")
+    if needs_both and (gone := must.missing(visuals_data.get("placements"), analysis.get("units"), both_cfg)):
+        return {"error": must.say(gone), "missing": gone}, 409
+    if data.get("put_both_in") and not review:
+        _roughcut_update(job_id, visuals_json=json.dumps(visuals_data))
     prevet_data = json.loads(job.get("prevet_json") or "{}")
     motion_data = _load_job_motion(job, visuals_data, analysis_units=analysis.get("units"))
     motion_cues = motion_data.get("cues") or []
@@ -6587,30 +6605,43 @@ def _run_roughcut_export_core(job_id: str, data: dict, task_id: str = "") -> tup
 
     under_title: list[dict] = []
 
+    def _twice(make: Callable[[], str]) -> str:
+        try:
+            return make()
+        except title_reel.TitleFailed as e:
+            log.warning("Trying it once more: %s", e)
+            return make()
+
     def _make_title(shown: list) -> str:
         _set_export_task(task_id, message="Making your film reel title… · about 30 seconds")
         with cc_work.work("Title page", job_id):
-            titles.append(title_reel.make(export_src_video, shown, ROUGHCUT_CACHE_DIR / job_id / "motion"))
+            titles.append(_twice(lambda: title_reel.make(export_src_video, shown, ROUGHCUT_CACHE_DIR / job_id / "motion")))
         return titles[-1]
 
-    sub_note, subscribe_cfg = "", load_config()
+    sub_note, sub_why, subscribe_cfg = "", "", load_config()
 
     def _make_subscribe(spot: dict, left_out: list) -> str:
-        nonlocal sub_note
+        nonlocal sub_note, sub_why
         sub_note = f"The subscribe page couldn't be made ({spot['error']}), so this export goes without it." if spot.get("error") else ""
+        sub_why = spot.get("error") or ""
         if spot.get("error"):
+            log.warning("Subscribe page left out of export %s: %s", job_id, spot["error"])
             return ""
         _set_export_task(task_id, message="Making your subscribe page… · about 30 seconds")
         try:
             with cc_work.work("Subscribe page", job_id):
-                page = subscribe.make(export_src_video, spot, subscribe_cfg, ROUGHCUT_CACHE_DIR / job_id / "motion")
+                page = _twice(lambda: subscribe.make(export_src_video, spot, subscribe_cfg, ROUGHCUT_CACHE_DIR / job_id / "motion"))
         except title_reel.TitleFailed as e:
             log.warning("Subscribe page skipped on export: %s", e)
             sub_note = f"The subscribe page couldn't be made ({e}), so this export goes without it."
+            sub_why = f"it couldn't be made ({e})"
             return ""
+        if spot.get("moved"):
+            at = int(spot["start"] / float(video_info.get("fps") or 30))
+            sub_note = f"The subscribe page plays at {at // 60}:{at % 60:02d}, because {spot['moved']}."
         if left_out:
             names = ", ".join(str(v.get("note") or v.get("filename") or "a graphic")[:60] for v in left_out)
-            sub_note = f"Left out because the subscribe page is on screen there: {names}. Hide the subscribe page under Visuals to keep it."
+            sub_note = f"{sub_note} Left out because the subscribe page is on screen there: {names}.".strip()
         return page
 
     def _write_timeline():
@@ -6623,7 +6654,7 @@ def _run_roughcut_export_core(job_id: str, data: dict, task_id: str = "") -> tup
             raise_db=raise_db,
         )
 
-    title_warning, reels = "", [p for p in placements if p.get("reel") and p.get("enabled")]
+    title_warning, title_why, reels = "", "", [p for p in placements if p.get("reel") and p.get("enabled")]
     try:
         _write_timeline()
         if reels and not titles:
@@ -6632,9 +6663,14 @@ def _run_roughcut_export_core(job_id: str, data: dict, task_id: str = "") -> tup
         log.warning("Film reel title skipped on export: %s", e)
         for p in reels:
             title_reel.plain(p)
+        title_why = f"it couldn't be made ({e})"
         title_warning = f"The film reel title couldn't be made ({e})" + (
             ", so your other title card is in its place." if any(p.get("enabled") for p in reels) else ", so this export has no title.")
         _write_timeline()
+    # What counts is what is in the file DaVinci gets
+    if needs_both and (gone := must.missing(placements, analysis.get("units"), both_cfg, xml=fcpxml_path, why={must.TITLE: title_why, must.SUBSCRIBE: sub_why})):
+        log.warning("Export %s stopped: %s", job_id, must.say(gone))
+        return {"error": must.say(gone), "missing": gone}, 409
     if under_title:
         names = ", ".join(str(v.get("note") or v.get("filename") or "a graphic")[:60] for v in under_title)
         title_warning = f"{title_warning} Left out because your title plays there: {names}.".strip()
@@ -6727,6 +6763,7 @@ def _run_roughcut_export_core(job_id: str, data: dict, task_id: str = "") -> tup
         "shorts_mining_started": shorts_mining_started,
         "shorts_task_id": shorts_task_id,
         "x_thread_started": x_thread_started,
+        "both_in": needs_both and must.is_video(analysis.get("units")),
         "clip_count": timeline.get("clip_count", 0),
         "visual_count": sum(1 for v in placements if v.get("enabled")),
         "kept_duration": timeline.get("kept_duration", 0),
@@ -6813,7 +6850,7 @@ def api_roughcut_export(job_id):
             try:
                 res, code = _run_roughcut_export_core(job_id, data, task_id=tid)
                 if code >= 400 or res.get("error"):
-                    _set_export_task(tid, status="error", error=res.get("error") or f"HTTP {code}", message="Export failed")
+                    _set_export_task(tid, status="error", error=res.get("error") or f"HTTP {code}", missing=res.get("missing"), message="Export failed")
                 else:
                     _set_export_task(tid, status="done", result=res, message="Exported & Ready for DaVinci Resolve")
             except Exception as e:
@@ -7238,7 +7275,10 @@ def api_roughcut_visuals_update(job_id):
         placements.sort(key=lambda p: (0 if p.get("start_uid") is not None else 1, p.get("start_sec", 0)))
     elif action == "delete":
         vid = data.get("id")
-        visuals_data["placements"] = [p for p in placements if p["id"] != vid]
+        for p in placements:  # these two are only hidden, or they'd come right back
+            if p["id"] == vid and p.get("kind") in ("title_card", "title_slide", subscribe.KIND):
+                p["enabled"] = False
+        visuals_data["placements"] = [p for p in placements if p["id"] != vid or p.get("kind") in ("title_card", "title_slide", subscribe.KIND)]
 
     title_reel.apply(visuals_data, load_config(), analysis.get("units"))
     subscribe.apply(visuals_data, analysis.get("units"), load_config())
@@ -8163,6 +8203,11 @@ def api_producer_retry_pitch(project_id):
 @app.route("/api/news", methods=["GET"])
 def api_news():
     return jsonify({"ok": True, **news.state(request.args.get("day") or "")})
+
+
+@app.route("/api/news/search", methods=["GET"])
+def api_news_search():
+    return jsonify({"ok": True, "found": news.look_up(request.args.get("q") or "")})
 
 
 @app.route("/api/news/check", methods=["POST"])

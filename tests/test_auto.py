@@ -24,6 +24,7 @@ class Tube:
     def __init__(self, videos, today=EXPORTED + 4 * D, percent=True):
         self.videos, self.today, self.percent = videos, today, percent
         self.lag, self.reach_from, self.scale, self.asked, self.hidden, self.no, self.job, self.gone = 2, EXPORTED - 30 * D, {}, [], set(), None, None, set()
+        self.behind, self.odd = 0, ""  # days the export's impressions end sooner than its views, and a line YouTube adds to every report
 
     def day(self, i, d):
         born, _, top = self.videos[i]
@@ -44,7 +45,8 @@ class Tube:
         for i, (born, sec, _) in self.videos.items():
             if born <= end and born.isoformat() >= since and i not in self.hidden:
                 t = self.total(i, end, part)
-                rows.append(f'{i},"Micron story {i}","{born:%b} {born.day}, {born.year}",{sec},{int(t["views"])},{t["estimatedMinutesWatched"] / 60:.4f},{int(t["subscribersGained"])},{t["estimatedRevenue"]:.3f},{int(t["imp"])},{100 * t["clicks"] / t["imp"]:.2f}\n')
+                t.update({k: n for k, n in self.total(i, end - self.behind * D, part).items() if k in ("imp", "clicks")})
+                rows.append(f'{i},"Micron story {i}","{born:%b} {born.day}, {born.year}",{sec},{int(t["views"])},{t["estimatedMinutesWatched"] / 60:.4f},{int(t["subscribersGained"])},{t["estimatedRevenue"]:.3f},{int(t["imp"])},{100 * t["clicks"] / (t["imp"] or 1):.2f}\n')
         return ("Content,Video title,Video publish time,Duration,Views,Watch time (hours),Subscribers,Estimated revenue (USD),Thumbnail impressions,Thumbnail click-through rate (%)\n" + "".join(rows)).encode()
 
     def __call__(self, url, form=None, token="", body=None, text=False):
@@ -87,7 +89,7 @@ class Tube:
         if at.startswith(yt.BULK + "v1/media/"):
             d = dt.date.fromisoformat(at.rsplit("/", 1)[1])
             rows = [(i, self.day(i, d)) for i in self.videos if self.videos[i][0] <= d]
-            return "date,channel_id,video_id,video_thumbnail_impressions,video_thumbnail_impressions_ctr\n" + "".join(f"{d:%Y%m%d},UCmine,{i},{t['imp']},{t['clicks'] / t['imp'] * (100 if self.percent else 1)}\n" for i, t in rows) + f"{d:%Y%m%d},UCmine,,5,0\n"
+            return "date,channel_id,video_id,video_thumbnail_impressions,video_thumbnail_impressions_ctr\n" + "".join(f"{d:%Y%m%d},UCmine,{i},{t['imp']},{t['clicks'] / t['imp'] * (100 if self.percent else 1)}\n" for i, t in rows) + f"{d:%Y%m%d},UCmine,,5,0\n" + self.odd
         raise AssertionError(url)
 
 
@@ -212,6 +214,29 @@ class Auto(unittest.TestCase):
         self.run_()
         self.assertTrue(au.page()["match"]["ok"])
 
+    def test_one_odd_row_does_not_change_how_click_rates_are_read(self):
+        """More clicks than impressions, as YouTube really sent it: 2.0 among thousands of shares."""
+        self.tube.percent, self.tube.odd = False, "20261210,UCmine,old,1,2.0\n"
+        self.run_()
+        self.assertTrue(au.page()["match"]["ok"])
+        self.run_(first=True)
+        nb.save()
+        self.right(EXPORTED + 2 * D)
+
+    def test_impressions_that_end_a_day_before_the_views(self):
+        self.tube.behind = 1
+        nb._write(list(nb.COLUMNS), [nb._row({**v, "views": 100, "ticker": "MU", "type": "Video"}) for v in nb.read_export(self.tube.export())])
+        nb.begin(self.tube.export(), "export.csv")
+        nb.save()
+        self.made_on(EXPORTED)
+        self.run_()
+        p = au.page()["match"]
+        self.assertEqual((p["day"], au.base()["imp_day"], p["of"]["imp"], p["of"]["ctr"]["ok"], p["ok"]), (EXPORTED.isoformat(), (EXPORTED - D).isoformat(), {"right": 15, "of": 15, "off": [], "ok": True}, True, True))
+        self.assertAlmostEqual(au.base()["imp_share"], PART, delta=0.02)
+        self.run_(first=True)
+        nb.save()
+        self.right(EXPORTED + 2 * D)  # also the older ones, where the export is continued: no day is lost or counted twice
+
     def test_an_export_that_waits_goes_first_and_a_new_one_is_compared_again(self):
         self.run_()
         nb.begin(self.tube.export(EXPORTED + 3 * D), "again.csv")
@@ -281,7 +306,39 @@ class Auto(unittest.TestCase):
         self.tube.no = yt.Refused("login", "Google ended the sign-in. Please sign in again.")
         yt._token.clear()
         self.assertFalse(self.run_())
-        self.assertEqual((yt.connected(), au.page()["work"]["kind"], nb.draft()), (False, "login", None))
+        self.assertEqual((yt.connected(), au.page()["work"]["kind"], yt.pause(au.EVERY)), (True, "login", 3600))
+        yt._save({**yt._saved(), "refused": yt.time.time() - 3600})
+        self.assertFalse(self.run_())  # an hour later it says so again
+        self.assertEqual((yt.connected(), au.page()["work"]["kind"], nb.draft(), yt.pause(au.EVERY)), (False, "login", None, au.EVERY))
+
+    def test_one_refusal_does_not_sign_him_out(self):
+        self.tube.no = yt.Refused("login", yt.ENDED)
+        self.run_()
+        self.run_()  # right after it: still not believed
+        self.assertTrue(yt.connected())
+        self.tube.no = None
+        self.run_()
+        self.assertEqual((yt.connected(), "refused" in yt._saved(), au.page()["work"]["error"], au.page()["step"]), (True, False, "", "ready"))
+
+    def test_a_pass_that_is_not_taken_is_renewed(self):
+        real, left = self.tube, [1]
+
+        def ask(url, form=None, **more):
+            if url != yt.TOKEN and left[0]:
+                left[0] -= 1
+                raise yt._why(401, '{"error": {"code": 401, "status": "UNAUTHENTICATED"}}')
+            return real(url, form, **more)
+        self.assertTrue(yt.data(ask, "channels")["items"])
+        self.assertEqual(sum(u == yt.TOKEN for u in real.asked), 2)
+        left[0] = 99
+        with self.assertRaises(yt.Refused) as no:
+            yt.data(ask, "channels")
+        self.assertEqual((no.exception.kind, yt.connected()), ("later", True))
+
+    def test_the_reason_is_written_down(self):
+        with self.assertLogs("clipcutter.youtube", "WARNING") as told:
+            yt._why(400, '{"error": "invalid_grant", "error_description": "Token has been expired or revoked."}')
+        self.assertIn("Token has been expired or revoked", told.output[0])
 
     def test_the_sign_in_only_goes_to_youtube(self):
         with self.assertRaises(yt.Refused):

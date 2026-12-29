@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { agenda, arrange, clock, isoDay, joinable, lastTime, laterShow, matches, openVideos, pct, tickerCounts, watchRows } from '../src/lib/marketNews.js'
+import { agenda, arrange, clock, isoDay, joinable, lastTime, laterShow, matches, openVideos, pct, searchView, tickerCounts, watchRows } from '../src/lib/marketNews.js'
 
 const story = (id, batch, rank, more = {}) => ({ id, batch, rank, sector: 'chips', tickers: [], time: '', updates: [], ...more })
 const data = {
@@ -21,6 +21,18 @@ test('the whole day has every story exactly once', () => {
   const v = arrange(data, false, { sort: 'rank' })
   assert.deepEqual([...v.top, ...v.sectors.flatMap((x) => x.stories)].map((s) => s.id).sort(), ['a', 'b', 'c', 'd'])
   assert.equal(v.older.length, 0)
+})
+
+test('a search shows this day first, mentions apart, and other days below', () => {
+  const d = { ...data, day: '2026-12-24', now: '2026-12-24T15:00' }
+  const hit = (day, id, says = '', tickers = []) => ({ day, id, says, tickers })
+  const found = [hit('2026-12-24', 'c'), hit('2026-12-24', 'a'), hit('2026-12-23', 'a', '', ['MU']), hit('2026-12-24', 'd', 'A sentence.')]
+  const ids = (v) => [v.main, v.also, v.days].map((x) => x.map((s) => s.id))
+  const v = searchView(d, found, { sort: 'rank' })
+  assert.deepEqual(ids(v), [['a', 'c'], ['d'], ['a']])
+  assert.deepEqual([v.main[1].mark, v.also[0].says], ['New', 'A sentence.'])
+  assert.deepEqual(ids(searchView(d, found, { filter: { ticker: 'MU' } })), [[], [], ['a']])
+  assert.deepEqual(ids(searchView(d, found, { filter: { time: '3' } })), [[], [], []])
 })
 
 test('an empty day has nothing to show', () => {

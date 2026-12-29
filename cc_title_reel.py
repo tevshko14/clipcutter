@@ -14,6 +14,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Callable, Optional
 
+import cc_must_have as must
 from cc_config import APP_DIR
 
 log = logging.getLogger("clipcutter")
@@ -67,6 +68,8 @@ def back(units: list, sec: float, by: float) -> float:
 def apply(visuals: Optional[dict], cfg: dict, units: Optional[list] = None) -> dict:
     """Give a video's title the style chosen in Settings. Safe to repeat; a title swapped for a file of their own is left alone."""
     visuals = visuals if isinstance(visuals, dict) else {}
+    if must.is_video(units) and not must.rows(visuals.get("placements"), must.TITLE):
+        _add(visuals, cfg, units)
     for p in visuals.get("placements") or []:
         if p.get("kind") != "title_card":
             continue
@@ -75,6 +78,16 @@ def apply(visuals: Optional[dict], cfg: dict, units: Optional[list] = None) -> d
         elif p.get("reel"):
             plain(p)
     return visuals
+
+
+def _add(visuals: dict, cfg: dict, units: list) -> None:
+    """A video without a title gets one: made before titles were set up, or the row was lost."""
+    import cc_visuals as vis
+
+    card = card_cfg(cfg)
+    if card["path"] and os.path.isfile(os.path.expanduser(card["path"])):
+        end = max(float(u["end"]) for u in units)
+        visuals["placements"] = vis.align_visuals_to_roughcut(None, units, end, title_card_cfg=card)["placements"] + list(visuals.get("placements") or [])
 
 
 def _use(p: dict, units: Optional[list]) -> None:
@@ -94,7 +107,8 @@ def _use(p: dict, units: Optional[list]) -> None:
         "lead_in_sec": round(lead, 3), "gap_sec": round(LENGTH - lead + BEAT, 2),
         # The rest plays in the pause, so only the words under it are taken
         "end_sec": round(split + BEAT, 3),
-        "note": "This video zooms out into your film reel while you finish the sentence. It's made when you export.",
+        "note": "This video zooms out into your film reel while you finish the sentence. It's made when you export."
+        + (" You never say your line here, so its place is a best guess." if p.get("guessed") else ""),
     })
 
 

@@ -30,6 +30,7 @@ REACH = "channel_reach_basic_a1"
 MANY = 200             # videos per question
 BACK = 6               # an export is looked for this many days before it was brought in
 EVERY = 6 * 3600
+ONE = dt.timedelta(days=1)
 PACIFIC = dt.timedelta(hours=8)  # YouTube's day
 # How far a number may be off next to the export: at least this much, or this share of it
 NEAR = {"views": (2, 0.005), "watch": (0.2, 0.01), "subs": (1, 0.02), "rev": (0.05, 0.03), "imp": (5, 0.02), "ctr": (0.15, 0.03)}
@@ -157,7 +158,8 @@ class Reach:
         with with_db() as conn:
             self.days = {r["day"] for r in conn.execute("SELECT day FROM channel_reach_days").fetchall()}
             rows = conn.execute("SELECT day, video, imp, ctr FROM channel_reach").fetchall()
-        whole = 1 if any(r["ctr"] > 1 for r in rows) else 100  # YouTube doesn't document whether 5% is sent as 5 or as 0.05
+        # YouTube doesn't document whether 5% is sent as 5 or as 0.05. All of them together say it: one row can hold more clicks than impressions.
+        whole = 1 if sum(r["imp"] * r["ctr"] for r in rows) > 0.5 * sum(r["imp"] for r in rows) else 100
         self.by: dict[str, dict[str, tuple[int, float]]] = defaultdict(dict)
         for r in rows:
             self.by[r["video"]][r["day"]] = (r["imp"], r["imp"] * r["ctr"] * whole / 100)
@@ -216,12 +218,22 @@ def compare(b: dict, start: str, ask: Callable[..., Any], reach: Reach) -> dict:
     total = lambda of: sum(v["views"] for v in of.values())
     b["day"] = day.isoformat()
     b["share"] = min(1.0, max(0.0, (sum(r["views"] or 0 for i, r in rows.items() if i in late) - total(early)) / ((total(late) - total(early)) or 1)))
-    first = reach.since(day) if day.isoformat() in reach.days else None
+    # An export's impressions can end a day or two before its views do, so they are looked for on their own.
+    had = {i: r["imp"] for i, r in rows.items() if r["imp"] is not None}
+    seen = lambda d, i: reach.sum(i, "", d.isoformat())[0]
+    fit = lambda d: sum(_between("imp", n, seen(d - ONE, i), seen(d, i)) for i, n in had.items() if _date(rows[i]["date"]) > reach.since(d)) if {d.isoformat(), day.isoformat()} <= reach.days else -1
+    imp_day = max((day - k * ONE for k in range(3)), key=lambda d: (fit(d), d))
+    first = reach.since(imp_day) if fit(imp_day) >= 0 else None
+    b["imp_day"], b["imp_share"] = day.isoformat(), b["share"]
+    if first:
+        whole = [i for i in had if _date(rows[i]["date"]) > first]
+        a, z = (sum(seen(d, i) for i in whole) for d in (imp_day - ONE, imp_day))
+        b["imp_day"], b["imp_share"] = imp_day.isoformat(), min(1.0, max(0.0, (sum(had[i] for i in whole) - a) / ((z - a) or 1)))
     out: dict[str, dict] = {k: {"right": 0, "of": 0, "off": []} for k in NEAR}
     for i, r in rows.items():
         pairs = {k: (early.get(i, none)[k], late.get(i, none)[k]) for k in none} if i in late else {}
         if first and _date(r["date"]) > first:
-            (i0, c0), (i1, c1) = reach.sum(i, "", before.isoformat()), reach.sum(i, "", day.isoformat())
+            (i0, c0), (i1, c1) = reach.sum(i, "", (imp_day - ONE).isoformat()), reach.sum(i, "", imp_day.isoformat())
             pairs["imp"] = (i0, i1)
             pairs["ctr"] = (100 * c0 / i0 if i0 else 100 * c1 / i1 if i1 else 0, 100 * c1 / i1 if i1 else 0)
         for k, (lo, hi) in pairs.items():
@@ -242,12 +254,17 @@ def compare(b: dict, start: str, ask: Callable[..., Any], reach: Reach) -> dict:
 
 # ---------- bringing them in ----------
 
+def _imp(b: dict) -> tuple[str, float]:
+    """The day the export's impressions end on, and how much of that day it had."""
+    return b.get("imp_day") or b.get("day") or "", b.get("imp_share", b.get("share", 0.0))
+
+
 def rows(b: dict, end: dt.date, start: str, reach: Reach, ask: Callable[..., Any]) -> tuple[list[dict], dict[str, int]]:
     """What an export through that day would say, and the public view counts of the newest long videos."""
     saved = {v["id"]: v for v in numbers.videos()}
     ids = list(dict.fromkeys([*saved, *uploads(ask)]))
     now, about = totals(ids, start, end, ask), details(ids, ask)
-    first, out = reach.since(end), []
+    first, out, upto, share = reach.since(end), [], *_imp(b)
     for i in ids:
         old, new = saved.get(i), about.get(i)
         if i not in now or (not old and not (new and new["public"] and new["sec"] and new["date"] <= end.isoformat())):
@@ -256,10 +273,10 @@ def rows(b: dict, end: dt.date, start: str, reach: Reach, ask: Callable[..., Any
         was = b["rows"].get(i)
         if _date(date) > first:  # every day it was up is there
             imp, clicks = reach.sum(i, "", end.isoformat())
-        elif was and was["imp"] is not None and b["day"]:  # what the export had, the rest of that day, and the days since
-            part, clicked = reach.sum(i, (_date(b["day"]) - dt.timedelta(days=1)).isoformat(), b["day"])
-            more, since = reach.sum(i, b["day"], end.isoformat())
-            imp, clicks = was["imp"] + (1 - b["share"]) * part + more, was["imp"] * (was["ctr"] or 0) / 100 + (1 - b["share"]) * clicked + since
+        elif was and was["imp"] is not None and upto:  # what the export had, the rest of that day, and the days since
+            part, clicked = reach.sum(i, (_date(upto) - ONE).isoformat(), upto)
+            more, since = reach.sum(i, upto, end.isoformat())
+            imp, clicks = was["imp"] + (1 - share) * part + more, was["imp"] * (was["ctr"] or 0) / 100 + (1 - share) * clicked + since
         out.append({"id": i, "title": new["title"] if new else old["title"], "date": date, "sec": old["sec"] if old and old["sec"] else new["sec"] if new else 0, "type": "", "ticker": "",
                     **now[i], "imp": None if imp is None else round(imp), "ctr": None if imp is None else 100 * clicks / imp if imp else 0.0})
     long = sorted((r for r in out if r["sec"] > 180 and about.get(r["id"], {}).get("public")), key=lambda r: r["date"], reverse=True)[:15]
@@ -272,7 +289,7 @@ def _start() -> str:
 
 def _end(last: dt.date, b: dict, reach: Reach) -> dt.date | None:
     """The last day for which everything is there."""
-    got = reach.through(_date(b["day"])) if b.get("day") else None
+    got = reach.through(_date(_imp(b)[0])) if b.get("day") else None
     return min(last, got) if got else None
 
 
@@ -318,9 +335,7 @@ def run(today: dt.date, ask: Callable[..., Any] = youtube._ask, changed: Callabl
             changed()
         return True
     except youtube.Refused as e:
-        _now.update(error=str(e), kind=e.kind)
-        if e.kind == "login":
-            youtube.forget()
+        _now.update(error=youtube.ended() if e.kind == "login" else str(e), kind=e.kind)
         if first:
             raise ValueError(str(e)) from e
         return False
@@ -340,7 +355,7 @@ def begin_loop(today: Callable[[], dt.date], changed: Callable[[], None], sleep:
         while True:
             sleep(150)
             try:
-                if youtube.connected() and time.time() - float(numbers._state("auto_tried") or 0) >= EVERY:
+                if youtube.connected() and time.time() - float(numbers._state("auto_tried") or 0) >= youtube.pause(EVERY):
                     run(today(), changed=changed)
             except Exception as e:
                 log.warning("The automatic numbers couldn't be read: %s", str(e)[:160])
@@ -366,6 +381,6 @@ def page() -> dict:
     else:
         d = numbers.draft()
         step = "on" if on() else "check" if d and d.get("auto") else "ready"
-    gap = bool(on() and b.get("day") and last and reach.through(_date(b["day"])) and any(d > reach.through(_date(b["day"])).isoformat() for d in reach.days))
+    gap = bool(on() and b.get("day") and last and reach.through(_date(_imp(b)[0])) and any(d > reach.through(_date(_imp(b)[0])).isoformat() for d in reach.days))
     return {"login": youtube.status(), "money": youtube.money(), "step": step, "match": m, "at": b.get("at", ""), "last": last, "through": numbers._state("auto_through"), "days": len(reach.days), "gap": gap,
             "read": float(numbers._state("auto_read") or 0) or None, "work": dict(_now)}

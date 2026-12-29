@@ -416,6 +416,22 @@ class RouteTests(Base):
         r = self.http.post(f"/api/news/{DAY}/stories/{self.sid}/card", json=body)
         return r.status_code, r.get_json()
 
+    def test_the_search_looks_in_every_saved_day(self):
+        self.clean()
+
+        def add(day, *stories):
+            def fill(d):
+                for i, s in enumerate(stories):
+                    d["stories"].append({**news.clean_story(raw(url=f"https://a.com/{day}{i}", **s), "chips", "morning", SINCE, NOW, keys(f"https://a.com/{day}{i}")), "id": f"{day}_{i}"})
+            news.change(day, fill)
+        add("2026-12-21", {"headline": "Chip makers rise", "what": "Traders bought. Micron said its aircraft sensors cost $1,250 each.", "tickers": ["AMD"]})
+        add(DAY, {"headline": "Idaho plant gets bigger"}, {"headline": "Banks said little", "tickers": ["JPM"], "what": "Nothing.", "why": "", "ask": ""})
+        got = lambda q: [(x["day"][-2:], x["says"]) for x in self.http.get("/api/news/search", query_string={"q": q}).get_json()["found"]]
+        self.assertEqual(got("micron"), [("22", ""), ("21", "Micron said its aircraft sensors cost $1,250 each.")])  # by the company's name, though only MU is on it
+        self.assertEqual(got("MICRON plant"), [("22", "")])
+        self.assertEqual(got("$1250"), [("21", "Micron said its aircraft sensors cost $1,250 each.")])
+        self.assertEqual([got("ai"), got("a"), got(""), got("micron zebra"), got("(")], [[], [], [], [], []])
+
     def test_a_story_becomes_a_card_once(self):
         code, d = self.card(title="Micron's Big Bet", ticker="MU", target_date="2026-12-23")
         p = d["project"]

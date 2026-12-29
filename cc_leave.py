@@ -96,9 +96,7 @@ def read(vs: list[dict], today: dt.date, ask: Callable[..., dict] = youtube._ask
         numbers._state("curves_read", str(time.time()))
         return len(todo)
     except youtube.Refused as e:
-        _now.update(error=str(e), kind=e.kind)
-        if e.kind == "login":
-            youtube.forget()
+        _now.update(error=youtube.ended() if e.kind == "login" else str(e), kind=e.kind)
         return _now["done"]
     finally:
         _now["of"] = 0
@@ -121,7 +119,7 @@ def begin_loop(videos: Callable[[], list[dict]], today: Callable[[], dt.date], s
         while True:
             sleep(90)
             try:
-                if youtube.connected() and time.time() - float(numbers._state("curves_tried") or 0) >= EVERY:
+                if youtube.connected() and time.time() - float(numbers._state("curves_tried") or 0) >= youtube.pause(EVERY):
                     read(videos(), today())
             except Exception as e:
                 log.warning("The curves couldn't be read: %s", str(e)[:160])

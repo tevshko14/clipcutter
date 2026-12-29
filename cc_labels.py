@@ -254,21 +254,23 @@ def _typo(word: str, words: Words) -> str:
     return min(said or near & (names.his_words() | names.FINE), default="", key=len)
 
 
-def _wording(cue: dict, words: Words) -> list[str]:
-    out = []
+def _wording(cue: dict, words: Words) -> dict[str, Optional[dict]]:
+    """Each note about odd wording, with what to change when the right word is known."""
+    out: dict[str, Optional[dict]] = {}
     for text in _texts(cue):
         for m in STUCK.finditer(text):
             if m[0] not in words.all:
-                out.append(f"\u201c{m[0]}\u201d looks like two things run together.")
+                out[f"\u201c{m[0]}\u201d looks like two things run together."] = None
         for m in names.TOKEN.finditer(text):
             w = m[0]
             if not w.isalpha() or names._plain(w) in words.spelling.here:
                 continue
             if right := _typo(w, words):
-                out.append(f"\u201c{w}\u201d looks like a typo of \u201c{right.upper() if w.isupper() else right}\u201d.")
+                out[f"\u201c{w}\u201d looks like a typo of \u201c{right.upper() if w.isupper() else right}\u201d."] = {
+                    "was": w, "now": right.upper() if w.isupper() else right[:1].upper() + right[1:] if w[:1].isupper() else right}
             elif CUT.fullmatch(w) and words.spelling.odd(w):
-                out.append(f"\u201c{w}\u201d isn't a word.")
-    return list(dict.fromkeys(out))
+                out[f"\u201c{w}\u201d isn't a word."] = None
+    return out
 
 
 def _draws(cue: dict) -> bool:
@@ -331,7 +333,7 @@ def fix(cues: list[dict], units: Iterable[dict], script: str = "", only: Optiona
             if not _draws(cue) and cue["label_fixed"]["props"].keys() <= {"ticker", "logoPath"}:
                 del cue["label_fixed"]  # nothing he can see has changed
         elif why:
-            cue["ticker_note"] = {"for": old, "text": why.replace("The ticker said", "The ticker says")}
+            cue["ticker_note"] = {"for": old, "text": why.replace("The ticker said", "The ticker says"), **({"to": right} if right else {})}
         if cue.get("template") not in QUOTES and (twice := [m[1] for s in _texts(cue) for m in TWICE.finditer(s)]):
             cue["props"] = names._changed(cue["props"], lambda s: TWICE.sub(lambda m: m[1], s))
             cue["word_fixed"], touched = f"\u201c{twice[0]}\u201d was there twice.", True
@@ -352,26 +354,59 @@ def put_back(cue: dict) -> bool:
     return True
 
 
+def mend(cue: dict) -> bool:
+    """He pressed the button that makes the change a note already knows. False when there is none, or the new prices can't be had."""
+    todo = cue.get("label_fixes") or []
+    if not todo:
+        return False
+    spelled = [f for f in todo if not f.get("ticker")]
+
+    def right(text: str) -> str:
+        for f in spelled:
+            text = re.sub(rf"\b{re.escape(f['was'])}\b", lambda _: f["now"], text)
+        return text
+
+    if spelled:
+        cue["props"], cue["label"] = names._changed(copy.deepcopy(cue["props"]), right), right(str(cue.get("label") or ""))
+        if was := cue.get("label_fixed"):  # putting an earlier ticker back doesn't bring the typo back
+            cue["label_fixed"] = {**was, "label": right(was["label"]), "props": names._changed(was["props"], right)}
+        cue["words_fixed"] = [*(cue.get("words_fixed") or []), *({"was": f["was"], "now": f["now"]} for f in spelled)]
+    for f in todo:
+        if f.get("ticker"):
+            if not _swap(cue, f["was"], f["now"], (cue.get("ticker_note") or {}).get("text", "").replace("The ticker says", "The ticker said")):
+                return False
+            cue.pop("ticker_note", None)
+    for k in ("label_fixes", "label_notes"):
+        cue.pop(k, None)
+    cue["status"] = "planned"
+    return True
+
+
 def fine(cue: dict) -> None:
     """He says it's right as it is, so don't bring it up again."""
     cue["labels_ok"] = sorted({*(cue.get("labels_ok") or []), *(cue.get("label_notes") or []), *([cue["ticker_note"]["for"]] if cue.get("ticker_note") else [])})
 
 
 def review(cues: list[dict], units: Iterable[dict], script: str = "") -> None:
-    """Set cue["label_notes"]. Runs every time a video is opened, so it never goes online."""
+    """Set cue["label_notes"], and cue["label_fixes"] for those with a known answer. Runs every time a video is opened, so it never goes online."""
     words, looking = None, on()
     for cue in cues or []:
         if isinstance(cue, dict):
             cue.pop("label_notes", None)
+            cue.pop("label_fixes", None)
         if not looking or not _open(cue) or cue.get("user_custom") or cue.get("source_placement_id"):
             continue
         words = words or Words(units, script)
         ok, note = cue.get("labels_ok") or [], cue.get("ticker_note") or {}
-        out = [note["text"]] if note.get("for") and note["for"] == cue["props"].get("ticker") and note["for"] not in ok and _draws(cue) else []
+        out: dict[str, Optional[dict]] = {}
+        if note.get("for") and note["for"] == cue["props"].get("ticker") and note["for"] not in ok and _draws(cue):
+            out[note["text"]] = {"was": note["for"], "now": note["to"], "ticker": True} if note.get("to") else None
         if cue.get("template") not in QUOTES:
-            out += _quarter(cue, words) + _wording(cue, words)
-        if out := [t for t in out if t not in ok]:
-            cue["label_notes"] = out
+            out.update({**dict.fromkeys(_quarter(cue, words)), **_wording(cue, words)})
+        if out := {t: f for t, f in out.items() if t not in ok}:
+            cue["label_notes"] = list(out)
+        if known := [f for f in out.values() if f]:
+            cue["label_fixes"] = known
 
 
 def count(cues: Iterable[dict]) -> int:

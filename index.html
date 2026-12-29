@@ -2130,6 +2130,19 @@
     border-radius: 4px;
   }
   .live-entry-actions button:hover { color: var(--text); background: var(--surface-3); }
+  .live-entry-row:focus-within .live-entry-actions { display: flex; }
+  .live-entry-move {
+    flex: 0 0 auto;
+    background: none;
+    border: 1px solid var(--border);
+    color: var(--text-dim);
+    cursor: pointer;
+    font-size: 12px;
+    padding: 3px 9px;
+    border-radius: 6px;
+    white-space: nowrap;
+  }
+  .live-entry-move:hover { color: var(--text); background: var(--surface-3); }
   .live-list-head {
     display: flex;
     align-items: center;
@@ -4748,6 +4761,17 @@
   </div>
 
   <!-- Unrendered Motion Graphics Gate Modal (prevents exporting before Step 3 graphics are rendered) -->
+  <div class="modal-overlay" id="mustHaveModal" onclick="if(event.target===this)this.classList.remove('show')">
+    <div class="modal" style="max-width:480px;border-color:var(--border-hover);">
+      <div class="modal-title" id="mustHaveTitle" style="margin:0 0 10px;"></div>
+      <div id="mustHaveBody" style="font-size:13px;line-height:1.55;color:var(--text-dim);"></div>
+      <div class="modal-actions" style="margin-top:20px;display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
+        <button class="btn-ghost btn-sm" id="mustHaveSkip">Export without it</button>
+        <button class="btn-primary btn-sm" id="mustHaveFix" style="padding:8px 16px;"></button>
+      </div>
+    </div>
+  </div>
+
   <div class="modal-overlay" id="unrenderedMotionModal" onclick="if(event.target===this)rcCloseUnrenderedMotionModal()">
     <div class="modal" style="max-width:520px;border-color:var(--border-hover);">
       <div style="display:flex;align-items:center;gap:10px;margin-bottom:10px;">
@@ -6796,9 +6820,10 @@ function renderEntryLists() {
           <span class="live-entry-note">${esc(e.note) || '<span style="color:var(--text-dimmer);">(mark)</span>'}</span>
           <span class="live-entry-actions">
             <button title="Edit" onclick="liveEditingEntryId='${e.id}';renderEntryLists()">&#9998;</button>
-            <button title="Move to ${type === 'clip' ? 'Timestamps' : 'Potential Clips'}" onclick="switchEntryType('${e.id}')">&#8644;</button>
+            ${type === 'clip' ? `<button title="Move to Timestamps, with its name and time" onclick="switchEntryType('${e.id}')">To timestamps</button>` : ''}
             <button title="Delete" onclick="deleteEntry('${e.id}')">&#10005;</button>
           </span>
+          ${type === 'timestamp' ? `<button class="live-entry-move" title="Move to Potential Clips, with its name and time" onclick="switchEntryType('${e.id}')">To clips</button>` : ''}
         </div>`;
     }).join('');
     // Keep newest visible
@@ -6828,8 +6853,24 @@ async function switchEntryType(entryId) {
   const d = await api('PUT', `/api/show-entries/${entryId}`, {type: newType});
   if (d.error) { toast(d.error); return; }
   entry.type = newType;
+  toast(newType === 'clip' ? 'Moved to potential clips' : 'Moved to timestamps');
+  const n = t => currentShow.entries.filter(e => e.type === t).length;
+  const meta = $('showEndedMeta');
+  if (!meta) { renderEntryLists(); return; }
+  // The first or last of a kind changes what the page offers, so all of it is drawn again. Otherwise only the counts and lists.
+  if (n(newType) === 1 || n(newType === 'clip' ? 'timestamp' : 'clip') === 0) { renderShowEnded(); return; }
+  meta.textContent = showEndedMeta(currentShow);
+  if ($('clipCountNote')) $('clipCountNote').textContent = clipCountNote(n('clip'));
   renderEntryLists();
+  showShortsLoad(currentShow.id);
 }
+
+function showEndedMeta(s) {
+  const count = (t, one) => { const k = (s.entries || []).filter(e => e.type === t).length; return `${k} ${one}${k === 1 ? '' : 's'}`; };
+  return `Ended · ${fmtHMS(showElapsed(s))} · ${count('timestamp', 'timestamp')} · ${count('clip', 'clip')}`;
+}
+
+function clipCountNote(k) { return `— ${k} potential clip${k === 1 ? '' : 's'}`; }
 
 async function deleteEntry(entryId) {
   await api('DELETE', `/api/show-entries/${entryId}`);
@@ -7110,7 +7151,7 @@ function renderShowEnded() {
       <button class="btn-ghost btn-sm" onclick="currentShow=null; loadLiveTab()" style="flex:0 0 auto;">&larr; All shows</button>
       <div class="show-head-text">
         <span class="show-head-title">${esc(s.title)}</span>
-        <span class="show-head-meta">Ended · ${fmtHMS(showElapsed(s))} · ${tsCount} timestamp${tsCount === 1 ? '' : 's'} · ${clipCount} clip${clipCount === 1 ? '' : 's'}</span>
+        <span class="show-head-meta" id="showEndedMeta">${showEndedMeta(s)}</span>
       </div>
     </div>
 
@@ -7118,10 +7159,10 @@ function renderShowEnded() {
     <div class="live-getclips-panel">
       ${clipCount === 0 ? `
       <div class="section-label">Get Clips</div>
-      <div style="font-size:13px;color:var(--text-dim);line-height:1.5;">No Potential Clips entries on this show. Move a timestamp over with &#8644; or add one below.</div>
+      <div style="font-size:13px;color:var(--text-dim);line-height:1.5;">No Potential Clips entries on this show. Move a timestamp over with "To clips", or add one below.</div>
       ` : `
       <div class="live-getclips-head">
-        <div class="section-label">Only the clips <span style="color:var(--text-dimmer);">— ${clipCount} potential clip${clipCount === 1 ? '' : 's'}</span></div>
+        <div class="section-label">Only the clips <span id="clipCountNote" style="color:var(--text-dimmer);">${clipCountNote(clipCount)}</span></div>
         <div class="live-source-row">
           <button class="live-source-btn ${liveClipsSource === 'local' ? 'active' : ''}" onclick="setClipsSource('local')">Local recording</button>
           <button class="live-source-btn ${liveClipsSource === 'url' ? 'active' : ''}" onclick="setClipsSource('url')">YouTube URL</button>
@@ -9530,7 +9571,8 @@ async function rcExportResolve(opts = {}) {
   if (btn) btn.disabled = true;
   const mode = rcExportMode || 'dual_track';
   try {
-    const d = await api('POST', `/api/roughcut/jobs/${rcCurrentJobId}/export`, { mode, auto_publish_kit: true });
+    const d = await api('POST', `/api/roughcut/jobs/${rcCurrentJobId}/export`, { mode, auto_publish_kit: true, ...(opts.both || {}) });
+    if (rcAskForBoth(d, both => rcExportResolve({ bypassMotionGate: true, both }))) return;
     if (d.error) { toast(d.error); return; }
     rcCurrentJob.fcpxml_path = d.fcpxml_path;
     rcCurrentJob.srt_path = d.srt_path;
@@ -11890,7 +11932,9 @@ function pvFiguresNote(c, busy) {
 // Tickers, quarters and words: what was put right already, and what is left to look at.
 function pvLabelNote(c, busy) {
   const btn = 'flex:0 0 auto;width:auto;padding:3px 10px;font-size:12px;';
-  const fixed = [c.label_fixed && `<strong style="color:var(--text);">Changed ${esc(c.label_fixed.was)} to ${esc(c.label_fixed.now)}.</strong> ${esc(c.label_fixed.text)}`, c.word_fixed && `<strong style="color:var(--text);">Fixed a double word.</strong> ${esc(c.word_fixed)}`].filter(Boolean);
+  const fixed = [c.label_fixed && `<strong style="color:var(--text);">Changed ${esc(c.label_fixed.was)} to ${esc(c.label_fixed.now)}.</strong> ${esc(c.label_fixed.text)}`, c.word_fixed && `<strong style="color:var(--text);">Fixed a double word.</strong> ${esc(c.word_fixed)}`,
+    ...(c.words_fixed || []).map(f => `<strong style="color:var(--text);">Changed ${esc(f.was)} to ${esc(f.now)}.</strong>`)].filter(Boolean);
+  const known = c.label_fixes || []; // notes with an answer: one click makes the change
   const notes = c.label_notes || [];
   return (fixed.length ? `
     <div data-label-fixed="${esc(c.id)}" style="grid-column:1/-1;display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:12px;color:var(--text-dim);">
@@ -11900,6 +11944,7 @@ function pvLabelNote(c, busy) {
     <div data-label-note="${esc(c.id)}" style="grid-column:1/-1;padding:10px 12px;border-radius:7px;border:1px solid rgba(251,191,36,0.4);background:rgba(120,53,15,0.18);font-size:13px;display:flex;flex-direction:column;gap:8px;">
       <div style="display:flex;flex-direction:column;gap:3px;">${notes.map(t => `<div>${esc(t)}</div>`).join('')}</div>
       <div style="display:flex;gap:6px;flex-wrap:wrap;">
+        ${busy || !known.length ? '' : `<button type="button" class="btn-primary btn-sm" onclick="pvMotionFixLabels('${escJs(c.id)}')" title="${esc(known.map(f => `${f.was} becomes ${f.now}`).join(', '))}" style="${btn}">${known.length > 1 ? `Fix all ${known.length}` : `Change to ${esc(known[0].now)}`}</button>`}
         ${busy ? '' : `<button type="button" class="btn-ghost btn-sm" onclick="pvMotionEditInBuilder('${escJs(c.id)}')" style="${btn}">Edit</button>`}
         <button type="button" class="btn-ghost btn-sm" onclick="pvMotionUpdateCue('${escJs(c.id)}', {labels_ok:true})" title="Don't bring it up again." style="${btn}">It's fine</button>
       </div>
@@ -12440,6 +12485,14 @@ async function pvMotionUpdateCue(cueId, patch) {
   if (scrolled && $('pvStageRoot')) $('pvStageRoot').scrollTop = scrolled;
 }
 
+// Makes the change a note already knows. A finished graphic has to be made again after it.
+async function pvMotionFixLabels(cueId) {
+  const find = () => ((rcCurrentJob && rcCurrentJob.motion && rcCurrentJob.motion.cues) || []).find(c => c.id === cueId) || {};
+  const made = find().status === 'rendered';
+  await pvMotionUpdateCue(cueId, { fix_labels: true });
+  if (made && find().status === 'planned') toast('Changed. Render makes this graphic again');
+}
+
 async function pvMotionDeleteCue(cueId) {
   if (!rcCurrentJobId) return;
   const d = await api('PUT', `/api/roughcut/jobs/${rcCurrentJobId}/motion`, { action: 'delete', cue_id: cueId });
@@ -12519,6 +12572,7 @@ let pvAutoPublishKit = localStorage.getItem('cc_exp_auto_pub') !== '0';
 let pvAutoMineShorts = localStorage.getItem('cc_exp_auto_shorts') !== '0';
 let pvAutoDraftXThread = localStorage.getItem('cc_exp_auto_xthread') !== '0';
 let pvLastResolveMsg = '';
+let pvExportNote = { job: '', text: '' }; // what the last export left out. It stays: the pop-up is gone by the time he's back from Resolve
 let pvFinalSrt = { job: '', name: '' }; // the second caption file, for once the spare clips are deleted
 let pvColorFrameOffset = 0;
 
@@ -12764,6 +12818,10 @@ function pvRenderStep4Export() {
           <span style="font-family:var(--mono);color:var(--green);font-weight:600;">${hasV2Track ? 'A4' : 'A3'}</span>
           <span style="color:var(--text-dim);">${esc(a3Summary)}</span>
         </div>
+        <div data-must-have style="display:flex;justify-content:space-between;gap:12px;padding-top:6px;border-top:1px solid var(--border);">
+          <span style="color:var(--text);font-weight:600;">In every video</span>
+          <span>${pvMustHaveRow()}</span>
+        </div>
         <div style="display:flex;gap:14px;flex-wrap:wrap;padding-top:8px;border-top:1px solid var(--border);color:var(--text-dim);font-size:13px;">
           <label style="display:inline-flex;align-items:center;gap:6px;cursor:pointer;">
             <input type="checkbox" ${pvAutoOpenResolve ? 'checked' : ''} onchange="pvAutoOpenResolve=this.checked;">
@@ -12799,6 +12857,8 @@ function pvRenderStep4Export() {
           <div style="min-width:0;">
             <div style="color:var(--green);font-weight:600;">${esc(pvLastResolveMsg || 'Exported & Ready for DaVinci Resolve')}</div>
             <div style="font-family:var(--mono);font-size:12px;color:var(--text-dim);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(expFname)}</div>
+            ${pvExportNote.job === rcCurrentJobId && pvExportNote.both ? '<div style="font-size:13px;color:var(--text);margin-top:4px;">✓ The title card and the subscribe clip are both in the timeline.</div>' : ''}
+            ${pvExportNote.job === rcCurrentJobId && pvExportNote.text ? `<div data-export-note style="font-size:13px;color:var(--text);margin-top:8px;padding:9px 12px;border:1px solid rgba(251,191,36,.45);background:rgba(251,191,36,.08);border-radius:7px;line-height:1.5;">${esc(pvExportNote.text)}</div>` : ''}
             ${pvFinalSrt.job === rcCurrentJobId && pvFinalSrt.name ? `<div style="font-size:12px;color:var(--text-dim);margin-top:4px;line-height:1.5;">There are two caption files. <b>${esc((rcCurrentJob.srt_path || '').split('/').pop())}</b> matches the timeline as it opens. Use <b>${esc(pvFinalSrt.name)}</b> once you've deleted the spare clips.</div>` : ''}
           </div>
           <button class="btn-ghost btn-sm" onclick="snipcutRevealFile('${safePath}')" style="flex:0 0 auto;padding:5px 12px;">Reveal in Finder</button>
@@ -12838,6 +12898,30 @@ function rcHandoffToProducerPublish(projectId, publishKitStarted, resolveMsg, ex
   }
 }
 
+// Every video has the title card and the subscribe clip. When one is missing, DaVinci stays closed until he decides.
+function rcAskForBoth(d, again) {
+  const m = $('mustHaveModal'), gone = d.missing || [];
+  if (!gone.length) return false;
+  const hidden = gone.every(g => /hidden|switched off/.test(g.why)), names = gone.map(g => g.what).join(' and ');
+  $('mustHaveTitle').textContent = `No ${names} in this video`;
+  $('mustHaveBody').innerHTML = gone.map(g => `<p style="margin:0 0 8px;">The <strong style="color:var(--text);">${esc(g.what)}</strong> is missing: ${esc(g.why)}.</p>`).join('') + '<p style="margin:0;">Nothing was opened in DaVinci.</p>';
+  $('mustHaveFix').textContent = hidden ? 'Put it back and export' : 'Try again';
+  $('mustHaveFix').onclick = () => { m.classList.remove('show'); again({ put_both_in: true }); };
+  $('mustHaveSkip').onclick = () => { m.classList.remove('show'); again({ without_both: true }); };
+  m.classList.add('show');
+  return true;
+}
+
+function pvMustHaveRow() {
+  const all = (rcCurrentJob.visuals && rcCurrentJob.visuals.placements) || [];
+  const part = (name, kinds) => {
+    const p = all.find(v => kinds.includes(v.kind));
+    const ok = p && p.enabled !== false;
+    return `<span style="color:${ok ? 'var(--green)' : 'var(--yellow)'};">${ok ? '✓' : '!'} ${name}${!p ? ' missing' : !ok ? ' hidden' : p.guessed ? ' (best guess, have a look)' : ''}</span>`;
+  };
+  return `${part('Title card', ['title_card', 'title_slide'])} &nbsp; ${part('Subscribe clip', ['subscribe_page'])}`;
+}
+
 async function pvExportPrevet(opts = {}) {
   if (!rcCurrentJobId) return;
   if (!opts.bypassMotionGate && rcCurrentJob && _rcGetUnrenderedMotionInfo(rcCurrentJob).needsRender) {
@@ -12863,6 +12947,7 @@ async function pvExportPrevet(opts = {}) {
       auto_mine_shorts: pvAutoMineShorts,
       auto_draft_x_thread: pvAutoDraftXThread,
       async: true,
+      ...(opts.both || {}),
     });
     if (d.error) { toast(d.error); return; }
     if (d.async && d.task_id) {
@@ -12870,6 +12955,7 @@ async function pvExportPrevet(opts = {}) {
       while (true) {
         await new Promise(r => setTimeout(r, 1500));
         const st = await api('GET', `/api/roughcut/export-tasks/${tid}`);
+        if (st.status === 'error' && rcAskForBoth(st, both => pvExportPrevet({ bypassMotionGate: true, both }))) return;
         if (st.error && st.status !== 'running') { toast(st.error); return; }
         if (btn && st.message) {
           const sec = st.elapsed_sec ? ` (${Math.round(st.elapsed_sec)}s)` : '';
@@ -12889,6 +12975,8 @@ async function pvExportPrevet(opts = {}) {
     rcCurrentJob.fcpxml_path = d.fcpxml_path;
     rcCurrentJob.srt_path = d.srt_path;
     pvLastResolveMsg = (d.resolve && d.resolve.message) ? d.resolve.message : 'Exported & Ready for DaVinci Resolve';
+    pvExportNote = { job: rcCurrentJobId, text: d.warning || '', both: !!d.both_in };
+    if (d.both_in && opts.both && opts.both.put_both_in) ((rcCurrentJob.visuals || {}).placements || []).forEach(v => { if (['title_card', 'title_slide', 'subscribe_page'].includes(v.kind)) v.enabled = true; });
     pvFinalSrt = { job: rcCurrentJobId, name: (d.final_srt_path || '').split('/').pop() };
     pvRenderStage();
     toast(d.warning ? `Warning: ${d.warning}` : pvLastResolveMsg, d.warning ? 7500 : undefined);

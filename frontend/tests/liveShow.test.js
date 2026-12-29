@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { elapsed, hms, markedAt, markRows } from '../src/lib/liveShow.js'
+import { elapsed, hms, markedAt, markRows, marksFor, other } from '../src/lib/liveShow.js'
 
 test('the clock counts from the start and never goes below zero', () => {
   const show = { started_at: '2026-12-24T12:30:00.500000+00:00' }
@@ -18,7 +18,11 @@ test('the marks are listed newest first, with the one being worked on in its pla
   assert.deepEqual(markRows(undefined, null), [])
 })
 
-test('a story shows its own latest mark', () => {
-  const list = [{ type: 'timestamp', note: 'A', elapsed_seconds: 5 }, { type: 'clip', note: 'A', elapsed_seconds: 9 }, { type: 'timestamp', note: 'A', elapsed_seconds: 7 }]
-  assert.deepEqual([markedAt(list, 'A'), markedAt(list, 'B'), markedAt(undefined, 'A')], [7, null, null])
+test('in market news a clip comes first, everywhere else a timestamp', () => {
+  assert.deepEqual([marksFor(true), marksFor(false), other('clip'), other('timestamp')], [['clip', 'timestamp'], ['timestamp', 'clip'], 'timestamp', 'clip'])
+})
+
+test('a story shows its own latest mark, whichever kind', () => {
+  const list = [{ type: 'timestamp', note: 'A', elapsed_seconds: 5 }, { type: 'clip', note: 'A', elapsed_seconds: 9 }, { type: 'clip', note: 'A', elapsed_seconds: 12 }]
+  assert.deepEqual([markedAt(list, 'A'), markedAt(list, 'B'), markedAt(undefined, 'A')], [12, null, null])
 })

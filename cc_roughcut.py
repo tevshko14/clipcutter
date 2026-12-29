@@ -2467,8 +2467,7 @@ def export_fcpxml(
         tc_insert_after_idx: Optional[int] = None
         if tc_visual and tc_gap_frames > 0 and tc_split_f is not None and spine_clips:
             cands = [idx for idx, c in enumerate(spine_clips) if c["end_frame"] <= tc_split_f + int(0.6 * fps)]
-            if cands:
-                tc_insert_after_idx = cands[-1]
+            tc_insert_after_idx = cands[-1] if cands else 0  # every video has it
 
         spare_f = 0  # length of the spare clips so far
 

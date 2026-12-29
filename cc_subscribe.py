@@ -10,6 +10,7 @@ import shutil
 from pathlib import Path
 from typing import Optional
 
+import cc_must_have as must
 import cc_title_reel as reel
 from cc_config import APP_DIR
 
@@ -18,6 +19,9 @@ KIND = "subscribe_page"
 FPS = 30
 LEAD = 4.4  # from the start of the zoom out to the click on Subscribe
 MIN_LEAD = 2.6  # any later start and the click waits for the zoom
+CLOSE = 1.5  # from the click on the bell until the page has closed, when there's no time for Like
+EARLY = 1.0  # the most the clicks may run ahead of his words. A little early beats no page at all
+NEVER = 99.0  # a like_at past the end: the page closes without that click
 _WORD = re.compile(r"[^a-z']")
 
 
@@ -49,12 +53,31 @@ def find(units: Optional[list]) -> Optional[dict]:
     return None
 
 
+def find_any(units: list, placements: list) -> Optional[dict]:
+    """Every video has the page, also when he words it differently or never asks: then it plays early in the story."""
+    if not must.is_video(units):
+        return None
+    words = [(_WORD.sub("", str(w.get("word") or "").lower()), float(w["start"]), u)
+             for u in units if u.get("keep") for w in u.get("words") or [] if w.get("start") is not None]
+    for i, (w, at, u) in enumerate(words[:900]):  # the first five or six minutes
+        if w == "subscribe":
+            then = next((s for x, s, _ in words[i + 1:i + 25] if x.startswith(("notif", "alert")) and s - at < 8), None)
+            again = then is not None and any(x == "subscribe" and s < then for x, s, _ in words[i + 1:i + 25])
+            if not again:
+                return {"sub_sec": round(at, 3), "bell_sec": round(max(then or 0.0, at + 0.7) if then else at + 1.2, 3), "unit": u}
+    title = next(iter(must.rows(placements, must.TITLE)), None)
+    split = float(title.get("split_sec") or title.get("start_sec") or 0.0) if title else 60.0
+    at = must.later(units, split, LEAD + 0.6)
+    unit = next((u for u in units if u.get("keep") and at is not None and float(u["start"]) <= at <= float(u["end"])), None)
+    return {"sub_sec": round(at, 3), "bell_sec": round(at + 1.2, 3), "unit": unit, "guessed": True} if unit else None
+
+
 def apply(visuals: Optional[dict], units: Optional[list], cfg: dict) -> dict:
     """Keep the page's place in a video up to date with its cut. Safe to repeat; hiding it in one video sticks."""
     visuals = visuals if isinstance(visuals, dict) else {}
     rows = visuals.setdefault("placements", [])
     old = next((p for p in rows if p.get("kind") == KIND), None)
-    spot = find(units) if wanted(cfg) else None
+    spot = (find(units) or find_any(units or [], rows)) if wanted(cfg) else None
     rows[:] = [p for p in rows if p.get("kind") != KIND]
     if spot:
         start, u = round(reel.back(units, spot["sub_sec"], LEAD), 3), spot["unit"]
@@ -65,8 +88,9 @@ def apply(visuals: Optional[dict], units: Optional[list], cfg: dict) -> dict:
             "fps_num": FPS, "fps_den": 1, "has_audio": False, "start_uid": u.get("uid"), "end_uid": u.get("uid"),
             "start_sec": start, "end_sec": end, "duration_sec": round(end - start, 2), "native_duration_sec": round(end - start, 2),
             "sub_sec": spot["sub_sec"], "bell_sec": spot["bell_sec"], "cue_text": "", "matched_text": str(u.get("text") or "")[:110],
-            "note": "This video shrinks into its YouTube page, and the mouse clicks Subscribe, the bell and Like. It's made when you export.",
-            "tickers": [], "suggested_swaps": [],
+            "note": "This video shrinks into its YouTube page, and the mouse clicks Subscribe, the bell and Like. It's made when you export."
+            + (" You never ask to subscribe here, so its place is a best guess." if spot.get("guessed") else ""),
+            "tickers": [], "suggested_swaps": [], **({"guessed": True} if spot.get("guessed") else {}),
         })
         rows.sort(key=lambda p: (0 if p.get("start_uid") is not None else 1, p.get("start_sec") or 0))
     elif old and not old.get("enabled", True):
@@ -85,8 +109,17 @@ def plan(clips: list[tuple[int, int, int]], runs: list[tuple[int, int]], fps: fl
         return next((off + f - a for a, b, off in clips if a <= f < b), None)
 
     sub, bell = place(sub_sec), place(bell_sec)
-    if sub is None:
-        return {"error": "the sentence it follows isn't in the cut"}
+    spot = _lay(clips, runs, fps, sub, bell) if sub is not None else {"error": "the sentence it follows isn't in the cut"}
+    if "error" in spot:  # every video has it, so it plays in the next stretch that is long enough
+        for a, b in runs:
+            at = max(a, sub or 0) + LEAD * fps
+            if b - at >= (0.7 + CLOSE + 0.1) * fps:
+                return {**_lay(clips, runs, fps, at, at + 1.2 * fps), "moved": spot["error"]}
+    return spot
+
+
+def _lay(clips: list, runs: list, fps: float, sub: float, bell: Optional[float]) -> dict:
+    """The page with its click on Subscribe on frame `sub` of the timeline."""
     first, last = next((r for r in runs if r[0] <= sub < r[1]), (0, 0))
     start = max(first, round(sub - LEAD * fps))
     sub_at = max(MIN_LEAD, (sub - start) / fps + 0.05)
@@ -97,8 +130,12 @@ def plan(clips: list[tuple[int, int, int]], runs: list[tuple[int, int]], fps: fl
     if start + frames > last:  # a pause or the end comes first: close a little sooner
         frames = last - start
         count = int(frames * FPS / fps)
-        if count / FPS < like_at + 1.35:
-            return {"error": "there isn't enough room after the sentence"}
+        room = count / FPS
+        if room < like_at + 1.35:  # he retook the next line, so there's a gap right after this one: no Like, and a quicker bell
+            early = max(0.0, sub_at + 0.7 + CLOSE - room)
+            if early > EARLY or sub_at - early < MIN_LEAD - 1e-6:
+                return {"error": "there isn't enough room after the sentence"}
+            sub_at, bell_at, like_at = sub_at - early, min(bell_at, room - CLOSE), NEVER
     spans: list[list] = []
     for i in range(count):
         t = start + int(i * fps / FPS + 1e-6)

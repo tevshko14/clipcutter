@@ -26,7 +26,9 @@ from typing import Any, Callable
 from zoneinfo import ZoneInfo
 
 import cc_live_shorts as live
+import cc_plans
 import cc_title_lab as tlab
+import cc_title_names as tnames
 from cc_config import config_transaction, load_config, save_config
 from cc_db import with_db
 from cc_log import log
@@ -917,6 +919,47 @@ def find(data: dict, story_id: str) -> dict:
     if not story:
         raise ValueError("That story isn't on the list any more.")
     return story
+
+
+def _plain(v: Any) -> str:
+    """Lower case, straight quotes, and 1,000 as 1000, so what he types is found however it was written."""
+    return re.sub(r"(?<=\d),(?=\d{3})", "", str(v or "").lower().replace("\u2019", "'"))
+
+
+def _has(word: str, text: str) -> bool:
+    """`word` starts a word in the text. One or two letters have to be the whole word, or "ai" would find "aircraft"."""
+    return bool(re.search(rf"(?<![a-z0-9]){re.escape(word)}" + (r"(?![a-z0-9])" if len(word) < 3 else ""), text))
+
+
+def look_up(query: str) -> list[dict]:
+    """The saved stories that have every word he typed, on any day: those with it in the headline, stock or company first,
+    then those that only mention it, with the sentence. Reads what's saved, asks nobody."""
+    words = [w for x in _plain(query)[:120].split() if (w := x.strip(".,;:!?\"'()$#"))]
+    if len("".join(words)) < 2:
+        return []
+    names: dict[str, str] = {}
+    out = []
+    for day in days():
+        for s in load(day)["stories"]:
+            for t in s["tickers"]:
+                if t not in names:
+                    names[t] = tnames.NAMES.get(t) or cc_plans.known_name(t)
+            title = _plain(" ".join([s["headline"], *s["tickers"], *(names[t] for t in s["tickers"])]))
+            left = [w for w in words if not _has(w, title) and not any(t.lower().startswith(w) for t in s["tickers"])]
+            says = ""
+            if left:
+                table = s.get("table") or {}
+                parts = [*(u["text"] for u in reversed(s["updates"])), s["what"], s["why"], s["unknown"], s["ask"], *(f"{n['label']}: {n['value']}" for n in s["numbers"]),
+                         *(", ".join(map(str, r)) for r in table.get("rows") or []), *(s.get("more") or {}).values()]
+                everything = _plain("\n".join(str(p) for p in parts if p))
+                if not all(_has(w, everything) for w in left):
+                    continue
+                lines = [x for p in parts if p for x in re.split(r"(?<=[.?!])\s+", str(p))]
+                plain = [_plain(x) for x in lines]
+                says = _text(lines[max(range(len(lines)), key=lambda i: sum(_has(w, plain[i]) for w in left))], 220)
+            out.append({"day": day, "id": s["id"], "headline": s["headline"], "tickers": s["tickers"], "time": max([s["time"], *(u["time"] for u in s["updates"])]), "says": says})
+    out.sort(key=lambda x: (x["day"], x["time"]), reverse=True)
+    return sorted(out, key=lambda x: bool(x["says"]))
 
 
 def _money(story: dict) -> list[float]:

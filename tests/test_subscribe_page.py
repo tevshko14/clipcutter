@@ -97,8 +97,19 @@ class SubscribePage(unittest.TestCase):
         self.assertEqual((spot["start"], spot["sub_at"]), (100, sub.MIN_LEAD))
 
     def test_no_room_or_no_line_says_so(self):
-        self.assertIn("error", sub.plan([(300, 640, 0)], [(0, 340)], 30.0, 18.8, 20.8))
+        self.assertIn("error", sub.plan([(300, 600, 0)], [(0, 300)], 30.0, 18.8, 20.8))
+        self.assertIn("error", sub.plan([(540, 640, 0)], [(0, 100)], 30.0, 18.8, 20.8), "a pause before it and one right after")
         self.assertIn("error", sub.plan([(300, 500, 0)], [(0, 200)], 30.0, 18.8, 20.8))
+
+    def test_a_retake_right_after_the_line_makes_it_shorter_and_never_drops_it(self):
+        for fps in (30.0, 60.0, 60000 / 1001, 24.0):
+            for sec in (1.3, 1.6, 2.0, 2.3, 2.8, 3.3, 3.8):  # from "subscribe" to the gap
+                f = lambda s: round(s * fps)  # noqa: E731, B023
+                spot = self.check([(f(10), f(18.8 + sec), 0)], [(0, f(18.8 + sec) - f(10))], fps, 18.8, 20.0)
+                self.assertEqual(spot["like_at"] == sub.NEVER, sec < 3.4, sec)
+                self.assertGreaterEqual(spot["sub_at"], sub.LEAD - sub.EARLY)
+                self.assertGreaterEqual(spot["bell_at"] - spot["sub_at"], 0.699)
+                self.assertLessEqual(spot["bell_at"] + sub.CLOSE, spot["length"] + 0.01)
 
     def test_other_graphics_end_before_it_or_wait(self):
         item = lambda a, d: {"tl_pos": a, "dur_f": d}  # noqa: E731

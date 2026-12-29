@@ -36,6 +36,7 @@ DATA = "https://www.googleapis.com/youtube/v3/"
 BULK = "https://youtubereporting.googleapis.com/"
 SERVICES = (("youtubereporting", "YouTube Reporting API"), ("youtube.googleapis.com", "YouTube Data API v3"))
 WAIT = 600  # seconds he has to finish signing in
+SURE = 3000  # seconds after which a second no from Google counts, tried again after an hour
 
 _LOCK = threading.Lock()
 _token: dict[str, Any] = {}    # the short-lived one, only in memory
@@ -43,7 +44,7 @@ _login: dict[str, Any] = {}    # a sign-in that is going on, or how the last one
 
 
 class Refused(Exception):
-    """Google said no. kind: 'login' he has to sign in again, 'off' the service isn't switched on, 'channel' not his channel, 'later' try again."""
+    """Google said no. kind: 'login' he has to sign in again, 'pass' the short-lived pass wasn't taken, 'off' the service isn't switched on, 'channel' not his channel, 'later' try again."""
 
     def __init__(self, kind: str, words: str):
         super().__init__(words)
@@ -99,14 +100,23 @@ def _ask(url: str, form: dict | None = None, token: str = "", body: dict | None 
         raise Refused("later", "Google didn't answer. Check the internet connection.") from e
 
 
+ENDED = "Google ended the sign-in. Please sign in again."
+
+
 def _why(code: int, body: str) -> Refused:
+    more = ""
     try:
         err = json.loads(body).get("error")
+        more = str(json.loads(body).get("error_description") or "")
     except (ValueError, AttributeError):
         err = body[:200]
     text = json.dumps(err)
-    if err in ("invalid_grant", "unauthorized_client") or code == 401 and err not in ("invalid_client",):
-        return Refused("login", "Google ended the sign-in. Please sign in again.")
+    if err in ("invalid_grant", "unauthorized_client"):
+        log.warning("Google refused the sign-in: %s %s %s", code, err, more[:200])
+        return Refused("login", ENDED)
+    if code == 401 and err != "invalid_client":
+        log.warning("YouTube didn't take the pass: %s", text[:200])
+        return Refused("pass", "YouTube didn't take the sign-in this time. ClipCutter tries again by itself.")
     if err in ("invalid_client", "invalid_request"):
         return Refused("app", "Google doesn't accept the client ID and secret. Check that both were copied completely.")
     if "accessNotConfigured" in text or "SERVICE_DISABLED" in text:
@@ -128,31 +138,48 @@ def token(ask: Callable[..., dict] = _ask) -> str:
             raise Refused("login", "ClipCutter isn't connected to YouTube.")
         got = ask(TOKEN, {"client_id": s["client_id"], "client_secret": s.get("client_secret", ""), "refresh_token": s["refresh"], "grant_type": "refresh_token"})
         _token.update({"pass": got["access_token"], "until": time.time() + int(got.get("expires_in", 3600))})
+        if s.pop("refused", None):  # it was only for a moment
+            _save(s)
         return _token["pass"]
+
+
+def _signed(ask: Callable[..., Any], url: str, **more: Any) -> Any:
+    """Ask as him. A pass YouTube doesn't take is renewed once, which says nothing about the sign-in itself."""
+    try:
+        return ask(url, token=token(ask), **more)
+    except Refused as e:
+        if e.kind != "pass":
+            raise
+    with _LOCK:
+        _token.clear()
+    try:
+        return ask(url, token=token(ask), **more)
+    except Refused as e:
+        raise Refused("later", str(e)) if e.kind == "pass" else e
 
 
 def report(ask: Callable[..., dict] = _ask, **query: str) -> list[dict]:
     """One answer of YouTube's statistics, as rows with their names."""
-    d = ask(REPORTS + "?" + urllib.parse.urlencode({"ids": "channel==MINE", **query}), token=token(ask))
+    d = _signed(ask, REPORTS + "?" + urllib.parse.urlencode({"ids": "channel==MINE", **query}))
     names = [c["name"] for c in d.get("columnHeaders") or []]
     return [dict(zip(names, row)) for row in d.get("rows") or []]
 
 
 def data(ask: Callable[..., Any] = _ask, what: str = "", **query: str) -> dict:
     """The channel's list of uploads, and what each one is."""
-    return ask(DATA + what + "?" + urllib.parse.urlencode(query), token=token(ask))
+    return _signed(ask, DATA + what + "?" + urllib.parse.urlencode(query))
 
 
 def bulk(ask: Callable[..., Any] = _ask, what: str = "", body: dict | None = None, **query: str) -> dict:
     """The reports YouTube makes once a day."""
-    return ask(BULK + "v1/" + what + ("?" + urllib.parse.urlencode(query) if query else ""), token=token(ask), **({"body": body} if body is not None else {}))
+    return _signed(ask, BULK + "v1/" + what + ("?" + urllib.parse.urlencode(query) if query else ""), **({"body": body} if body is not None else {}))
 
 
 def fetch(ask: Callable[..., Any], url: str) -> str:
     """One of those reports. The sign-in goes to YouTube's own address and nowhere else."""
     if not url.startswith(BULK):
         raise Refused("later", "YouTube sent an address ClipCutter doesn't know, so it didn't go there.")
-    return ask(url, token=token(ask), text=True)
+    return _signed(ask, url, text=True)
 
 
 # ---------- signing in and out ----------
@@ -246,8 +273,29 @@ def forget() -> None:
     with _LOCK:
         s = _saved()
         s.pop("refresh", None)
+        s.pop("refused", None)
         _token.clear()
         _save(s)
+
+
+def ended() -> str:
+    """Google said the sign-in is over. One no isn't believed yet: it is forgotten only when Google says it again an hour later. Returns what to tell him."""
+    with _LOCK:
+        s = _saved()
+        since = s.get("refused")
+        if s.get("refresh") and not since:
+            _save({**s, "refused": time.time()})
+    if s.get("refresh") and (not since or time.time() - since < SURE):
+        return "Google refused the sign-in. ClipCutter tries once more in an hour, or you can sign in again now."
+    if s.get("refresh"):
+        log.warning("Signed out of YouTube: Google refused the sign-in twice")
+        forget()
+    return ENDED
+
+
+def pause(usual: float) -> float:
+    """Seconds between two rounds: sooner while it isn't sure whether the sign-in still works."""
+    return min(usual, 3600) if _saved().get("refused") else usual
 
 
 def leave(ask: Callable[..., dict] = _ask) -> None:

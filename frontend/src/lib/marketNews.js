@@ -100,6 +100,22 @@ export function arrange(data, sinceFirst, { sort = 'time', filter = {} } = {}) {
   }
 }
 
+/** What a search found: on the day he's looking at, those that only mention it apart, and the same on other days. */
+export function searchView(data, found, { sort = 'time', filter = {} } = {}) {
+  const says = new Map(found.filter((x) => x.day === data.day).map((x) => [x.id, x.says]))
+  const first = firstBatch(data)
+  const here = (data.stories || [])
+    .filter((s) => says.has(s.id) && matches(s, filter, data.day, data.now))
+    .map((s) => ({ ...s, mark: mark(s, first), says: says.get(s.id) }))
+    .sort(sort === 'time' ? byTime : byRank)
+  return {
+    main: here.filter((s) => !s.says),
+    also: here.filter((s) => s.says),
+    // A time like "last 3 hours" is about this day only.
+    days: filter.time ? [] : found.filter((x) => x.day !== data.day && (!filter.ticker || x.tickers.includes(filter.ticker))),
+  }
+}
+
 /** True once a run came hours after the first one: that's for the next show, so only what's new matters. */
 export function laterShow(data) {
   const first = firstBatch(data)

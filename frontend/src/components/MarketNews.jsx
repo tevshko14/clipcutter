@@ -1,11 +1,11 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react'
-import { Bookmark, CalendarPlus, Check, ChevronDown, ExternalLink, FileText, Loader2, Plus, RefreshCw, X } from 'lucide-react'
+import { CalendarPlus, Check, ChevronDown, ExternalLink, FileText, Loader2, Plus, RefreshCw, Scissors, Search, X } from 'lucide-react'
 import { toast } from 'sonner'
 import { api } from '@/lib/api'
 import { cn } from '@/lib/utils'
-import { agenda, arrange, clock, isoDay, joinable, lastTime, laterShow, openVideos, pct, tickerCounts, watchRows } from '@/lib/marketNews'
+import { agenda, arrange, clock, isoDay, joinable, lastTime, laterShow, openVideos, pct, searchView, tickerCounts, watchRows } from '@/lib/marketNews'
 import { LivePanel, useLive } from '@/components/LiveBar'
-import { hms, markedAt } from '@/lib/liveShow'
+import { hms, markedAt, marksFor } from '@/lib/liveShow'
 import { TickerBadge } from '@/components/ui/TickerBadge'
 import { Button, Input, Modal, SegmentedControl, Select, StatusDot, Tag, ToggleSwitch } from '@/components/ui/primitives'
 
@@ -34,6 +34,8 @@ export function MarketNews({ onOpenCard, onCardsChanged }) {
   const [sort, setSort] = useState(() => localStorage.getItem('cc_news_sort') || 'time')
   const [ticker, setTicker] = useState('')
   const [time, setTime] = useState('')
+  const [query, setQuery] = useState('')
+  const [found, setFound] = useState(null) // the last search and what it found, on every day. Until then the list stays.
   const [making, setMaking] = useState(null)
   const [busy, setBusy] = useState('')
   const [asking, setAsking] = useState('')
@@ -49,6 +51,28 @@ export function MarketNews({ onOpenCard, onCardsChanged }) {
     const t = setInterval(load, running ? 2500 : 20000)
     return () => clearInterval(t)
   }, [load, running])
+
+  // Again with every refresh of the list, so a story that just came in is found too.
+  const asked = query.trim()
+  const searching = asked.length > 1
+  useEffect(() => {
+    if (!searching) { setFound(null); return }
+    let gone = false
+    const t = setTimeout(async () => {
+      const d = await api('GET', `/api/news/search?q=${encodeURIComponent(asked)}`)
+      if (!gone && d.found) setFound({ asked, stories: d.found })
+    }, 150)
+    return () => { gone = true; clearTimeout(t) }
+  }, [asked, searching, data])
+
+  // A story he opened from another day comes into view once that day is on screen.
+  const goTo = useRef(null)
+  useEffect(() => {
+    const story = data?.day === goTo.current?.day && document.getElementById(`news-${goTo.current?.id}`)
+    if (!story) return
+    goTo.current = null
+    story.scrollIntoView({ block: 'start' })
+  }, [data])
 
   const isToday = !data || data.day === data.today
   useEffect(() => {
@@ -76,6 +100,7 @@ export function MarketNews({ onOpenCard, onCardsChanged }) {
   const since = canSplit && (mode ? mode === 'since' : laterShow(data))
   const view = arrange(data, since, { sort, filter: { ticker, time } })
   const filtered = Boolean(ticker || time)
+  const hits = searching && found ? searchView(data, found.stories, { sort, filter: { ticker, time } }) : null
   const plan = agenda(data)
   const last = [...data.batches].reverse().find((b) => b.finished)
   const worked = [...data.batches].reverse().find((b) => b.finished && !b.problem)
@@ -123,11 +148,21 @@ export function MarketNews({ onOpenCard, onCardsChanged }) {
   }
 
   function pickDay(v) {
+    goTo.current = null
     setDay(v)
     setMode('')
     setOpen({})
     setTicker('')
     setTime('')
+    setQuery('')
+  }
+
+  // The search stays, so he can go on to the next one it found.
+  function openOn(x) {
+    setDay(x.day)
+    setMode('')
+    setOpen({ [x.id]: true })
+    goTo.current = x
   }
 
   const isOpen = (s, i, top) => open[s.id] ?? (top && i === 0)
@@ -185,14 +220,22 @@ export function MarketNews({ onOpenCard, onCardsChanged }) {
 
       <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_270px] xl:grid-cols-[minmax(0,1fr)_320px]">
         <div className="min-w-0 px-6 py-5">
-          {empty && !running && (
+          {empty && !running && !hits && (
             <div className="py-16 text-center">
               <p className="text-[14px] font-medium text-[var(--ink)]">No news yet for this day</p>
               {isToday && <p className="mt-1 text-[13px] text-[var(--ink-secondary)]">Click Check now. The first stories show up in about two minutes, the whole list in about four.</p>}
             </div>
           )}
-          {!empty && (
+          {(!empty || data.days.length > 1) && (
             <div className="mb-4 flex flex-wrap items-center gap-2">
+              <div className="relative w-full sm:w-[230px]">
+                <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--ink-muted)]" />
+                <Input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search the news" aria-label="Search the news" className="h-8 pl-8 pr-8" />
+                {query && (
+                  <button type="button" aria-label="Clear the search" onClick={() => setQuery('')} className="absolute right-1.5 top-1/2 -translate-y-1/2 cursor-pointer rounded p-1 text-[var(--ink-muted)] hover:text-[var(--ink)]"><X className="h-3.5 w-3.5" /></button>
+                )}
+              </div>
+              {!empty && <>
               <Select value={sort} onChange={(e) => pickSort(e.target.value)} title="Sort">
                 <option value="time">Newest first</option>
                 <option value="rank">Most important, by sector</option>
@@ -205,7 +248,7 @@ export function MarketNews({ onOpenCard, onCardsChanged }) {
                 {isToday && <option value="12">Last 12 hours</option>}
                 <option value="day">{isToday ? 'Today only' : 'That day only'}</option>
               </Select>
-              {filtered && (
+              {filtered && !hits && (
                 <>
                   <span className="text-[13px] text-[var(--ink-secondary)]">
                     {view.shown} of {data.stories.length} stories{view.untimed > 0 && `, ${view.untimed} without a time left out`}
@@ -213,8 +256,10 @@ export function MarketNews({ onOpenCard, onCardsChanged }) {
                   <Button variant="ghost" size="xs" onClick={() => { setTicker(''); setTime('') }}><X className="h-3 w-3" />Clear</Button>
                 </>
               )}
+              </>}
             </div>
           )}
+          {hits ? <Found hits={hits} asked={found.asked} filtered={filtered} today={data.today} row={(s) => row(s, 1, false)} onOpen={openOn} /> : <>
           {filtered && view.shown === 0 && <p className="py-10 text-center text-[13px] text-[var(--ink-secondary)]">No stories match. Clear the filters to see the whole list.</p>}
           {view.top.length > 0 && (
             <Group name={since ? 'New for the show' : 'Top stories for the show'}>{view.top.map((s, i) => row(s, i, true))}</Group>
@@ -232,6 +277,7 @@ export function MarketNews({ onOpenCard, onCardsChanged }) {
               {older && <div className="divide-y divide-[var(--border)]">{view.older.map((s, i) => row(s, i, false))}</div>}
             </section>
           )}
+          </>}
         </div>
 
         <aside className="space-y-7 border-t border-[var(--border)] px-6 py-5 lg:border-l lg:border-t-0">
@@ -302,6 +348,34 @@ function Group({ name, small, later, children }) {
   )
 }
 
+function Found({ hits, asked, filtered, today, row, onOpen }) {
+  const { main, also, days } = hits
+  if (!main.length && !also.length && !days.length) {
+    return <p className="py-10 text-center text-[13px] text-[var(--ink-secondary)]">Nothing about &ldquo;{asked}&rdquo; in your saved news{filtered && ' with these filters'}.</p>
+  }
+  return (
+    <div>
+      {!main.length && !also.length && <p className="pb-6 text-[13px] text-[var(--ink-secondary)]">Nothing on this day{filtered && ' with these filters'}.</p>}
+      {main.length > 0 && <Group name={`${main.length} ${main.length === 1 ? 'story' : 'stories'} about it`}>{main.map(row)}</Group>}
+      {also.length > 0 && <Group name={`Mentioned in ${also.length}${main.length ? ' more' : ''}`} later={main.length > 0}>{also.map(row)}</Group>}
+      {days.length > 0 && (
+        <Group name={`On other days (${days.length})`} later={main.length + also.length > 0}>
+          {days.map((x) => (
+            <button key={x.day + x.id} type="button" onClick={() => onOpen(x)} className="-mx-3 grid w-[calc(100%+24px)] cursor-pointer grid-cols-[84px_1fr] gap-3 px-3 py-3 text-left hover:bg-[var(--surface-hover)]">
+              <span className="pt-0.5 text-[13px] text-[var(--ink-muted)]">{x.day === today ? 'Today' : shortDay(x.day)}</span>
+              <span className="min-w-0">
+                <span className="block text-[14px] font-medium leading-snug text-[var(--ink)]">{x.headline}</span>
+                {x.says && <span className="mt-1 block text-[13px] leading-snug text-[var(--ink-secondary)]">{x.says}</span>}
+                {x.tickers.length > 0 && <span className="mt-1.5 flex flex-wrap gap-1">{x.tickers.slice(0, 4).map((t) => <TickerBadge key={t} ticker={t} />)}</span>}
+              </span>
+            </button>
+          ))}
+        </Group>
+      )}
+    </div>
+  )
+}
+
 function TickerFilter({ counts, value, onChange }) {
   const [open, setOpen] = useState(false)
   const [find, setFind] = useState('')
@@ -368,7 +442,7 @@ function Story({ story: s, day, first, ticker, big, open, explaining, onExplain,
     onToggle()
   }
   return (
-    <article onClick={click} className={cn('-mx-3 cursor-pointer px-3 transition-colors', big ? 'py-5' : 'py-3.5', !open && 'hover:bg-[var(--surface-hover)]')}>
+    <article id={`news-${s.id}`} onClick={click} className={cn('-mx-3 scroll-mt-4 cursor-pointer px-3 transition-colors', big ? 'py-5' : 'py-3.5', !open && 'hover:bg-[var(--surface-hover)]')}>
       <div className="flex items-start gap-3">
       <button type="button" data-toggle aria-expanded={open} className="flex min-w-0 flex-1 cursor-pointer items-start gap-4 text-left">
         <span className="min-w-0 flex-1">
@@ -381,14 +455,14 @@ function Story({ story: s, day, first, ticker, big, open, explaining, onExplain,
             {s.mark && <Tag tone={s.mark === 'New' ? 'ok' : 'info'}>{s.mark}</Tag>}
             {s.project_id && <span className="inline-flex items-center gap-1 text-[var(--ok)]"><Check className="h-3.5 w-3.5" />On your calendar</span>}
           </span>
-          {newest && !open && <span className="mt-1.5 block text-[14px] leading-normal text-[var(--ink)]">{newest.text}</span>}
+          {(s.says || newest) && !open && <span className="mt-1.5 block text-[14px] leading-normal text-[var(--ink)]">{s.says || newest.text}</span>}
         </span>
         <ChevronDown className={cn('mt-1.5 h-4 w-4 shrink-0 text-[var(--ink-muted)] transition-transform', !open && '-rotate-90')} />
       </button>
       {live.show && (marked === null ? (
-        <Button variant="secondary" size="xs" className="w-[78px] shrink-0" onClick={() => live.mark('timestamp', s.headline)} title="Save a timestamp with this headline"><Bookmark className="h-3 w-3" />Mark</Button>
+        <Button variant="secondary" size="xs" className="w-[78px] shrink-0" onClick={() => live.mark(marksFor(true)[0], s.headline)} title="Save a potential clip with this headline"><Scissors className="h-3 w-3" />Clip</Button>
       ) : (
-        <span className="inline-flex h-7 w-[78px] shrink-0 items-center justify-center gap-1 text-[13px] tabular-nums text-[var(--ok)]" title="Your timestamp for this story"><Check className="h-3.5 w-3.5" />{hms(marked)}</span>
+        <span className="inline-flex h-7 w-[78px] shrink-0 items-center justify-center gap-1 text-[13px] tabular-nums text-[var(--ok)]" title="You marked this story here"><Check className="h-3.5 w-3.5" />{hms(marked)}</span>
       ))}
       </div>
 

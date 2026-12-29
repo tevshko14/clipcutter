@@ -192,6 +192,41 @@ class Wording(unittest.TestCase):
         self.assertEqual(len(notes(cue, self.UNITS)), 1)
 
 
+class OneClick(unittest.TestCase):
+    UNITS = said("The compute rally shows concentration in EBITDA.")
+
+    def test_a_typo_is_changed_everywhere_on_the_graphic(self):
+        cue = card(headline="CONCENTATION RISK", metrics=[{"label": "Concentation", "value": "$22.3B"}], imagePath="/a/concentation.png")
+        cue["label"] = "Concentation risk"
+        self.assertEqual(len(notes(cue, self.UNITS)), 2)
+        self.assertEqual([(f["was"], f["now"]) for f in cue["label_fixes"]], [("CONCENTATION", "CONCENTRATION"), ("Concentation", "Concentration")])
+        self.assertTrue(lab.mend(cue))
+        self.assertEqual(cue["props"], {"headline": "CONCENTRATION RISK", "metrics": [{"label": "Concentration", "value": "$22.3B"}], "imagePath": "/a/concentation.png"})
+        self.assertEqual((cue["label"], cue["status"]), ("Concentration risk", "planned"))
+        self.assertEqual(notes(cue, self.UNITS), [])
+        self.assertFalse(lab.mend(cue), "there is nothing left to change")
+
+    def test_a_note_without_an_answer_has_no_button_and_stays(self):
+        cue = card(headline="CONCENTATION", sub="23% DECT MARGIN")
+        self.assertEqual((len(notes(cue, self.UNITS)), len(cue["label_fixes"])), (2, 1))
+        lab.mend(cue)
+        self.assertEqual(notes(cue, self.UNITS), ["\u201cDECT\u201d isn't a word."])
+        self.assertNotIn("label_fixes", cue)
+        self.assertFalse(lab.mend(cue))
+
+    def test_a_known_ticker_and_putting_it_back_keeps_the_spelling(self):
+        cue = card("TSLA", "stock_price_trace", headline="TSLA CONCENTATION", pricePoints=[1, 2])
+        cue["ticker_note"] = {"for": "TSLA", "to": "SPCX", "text": "The ticker says TSLA. This one is about SpaceX, which is SPCX."}
+        self.assertEqual(len(notes(cue, self.UNITS)), 2)
+        with mock.patch.object(mot, "fetch_ticker_history", return_value=None):
+            self.assertFalse(lab.mend(json.loads(json.dumps(cue))), "never the new name over the old prices")
+        with mock.patch.object(mot, "fetch_ticker_history", return_value={"pricePoints": [5, 6]}), mock.patch.object(mot, "fetch_ticker_logo", return_value=""):
+            self.assertTrue(lab.mend(cue))
+        self.assertEqual((cue["props"]["headline"], cue["props"]["pricePoints"]), ("SPCX CONCENTRATION", [5, 6]))
+        self.assertTrue(lab.put_back(cue))
+        self.assertEqual((cue["props"]["headline"], cue["props"]["pricePoints"]), ("TSLA CONCENTRATION", [1, 2]))
+
+
 class InTheApp(unittest.TestCase):
     def test_the_ai_is_told_the_ticker(self):
         prompt = mot.build_director_prompt(said("Corvane grew a lot this year and I like it."), script_text=SCRIPT)
@@ -213,7 +248,7 @@ class InTheApp(unittest.TestCase):
     def test_a_note_never_means_making_it_again(self):
         cue = card("CPSX")
         h = mot._cue_hash(cue)
-        self.assertEqual(mot._cue_hash({**cue, "label_notes": ["x"], "labels_ok": ["x"], "ticker_note": {"for": "CPSX", "text": "x"}}), h)
+        self.assertEqual(mot._cue_hash({**cue, "label_notes": ["x"], "labels_ok": ["x"], "ticker_note": {"for": "CPSX", "text": "x"}, "label_fixes": [{}], "words_fixed": [{}]}), h)
 
     def test_the_buttons(self):
         import clipcutter as cc
@@ -234,6 +269,12 @@ class InTheApp(unittest.TestCase):
             self.assertEqual(put(cue_id="c1", label_fixed=False).status_code, 400)
             seen = {c["id"]: c for c in put(cue_id="c11", labels_ok=True).get_json()["motion"]["cues"]}
             self.assertNotIn("label_notes", seen["c11"])
+            self.assertEqual(put(cue_id="c11", fix_labels=True).status_code, 400)
+            seen = put(cue_id="c11", props={"headline": "STILL GROWNIG"}).get_json()["motion"]["cues"][1]
+            self.assertEqual(seen["label_fixes"], [{"was": "GROWNIG", "now": "GROWING"}])
+            seen = put(cue_id="c11", fix_labels=True).get_json()["motion"]["cues"][1]
+            self.assertEqual((seen["props"]["headline"], seen["words_fixed"]), ("STILL GROWING", [{"was": "GROWNIG", "now": "GROWING"}]))
+            self.assertNotIn("label_notes", seen)
 
     @staticmethod
     def drop(cc, jid):

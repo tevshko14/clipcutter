@@ -54,7 +54,7 @@ export function AutoNumbers({ act, onRead }) {
       </Block>
     )
   }
-  const from = data.at && day(data.at)
+  const from = data.at && day(data.at), refused = work.kind === 'login'
   const says = !data.money
     ? ['Revenue is missing from your sign-in', "The box for revenue wasn't ticked on Google's page. Sign out under Insights, Where they leave, then sign in again and tick every box."]
     : {
@@ -71,10 +71,11 @@ export function AutoNumbers({ act, onRead }) {
     <Block title={says[0]} text={says[1]} good={data.money && (step === 'on' || step === 'ready')}
       action={data.money && step === 'ready' && <Button variant="primary" size="sm" disabled={busy || work.busy} onClick={() => go('POST', { use: true })}>{busy && <Loader2 className="h-3.5 w-3.5 animate-spin" />}{busy ? 'Reading from YouTube' : 'Use them'}</Button>}>
       {data.gap && <p className="mt-2 text-[14px] text-[var(--warn)]">A day of impressions is missing at YouTube, so the numbers stop there. If it doesn't come in, add an export and they go on from that.</p>}
+      {refused && <Connect login={login} problem={work.error} load={load} again />}
       {match && <Match match={match} open={step === 'differs'} />}
       <p className="mt-2 flex flex-wrap items-center gap-x-2 text-[13px] text-[var(--ink-secondary)]">
         {work.busy ? <span className="flex items-center gap-2"><Loader2 className="h-3.5 w-3.5 animate-spin" />Reading from YouTube</span>
-          : work.error ? <span className="text-[var(--warn)]">{work.error}</span>
+          : work.error && !refused ? <span className="text-[var(--warn)]">{work.error}</span>
             : data.read && `Last read ${new Date(data.read * 1000).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}`}
         {!work.busy && !busy && <Button size="xs" variant="ghost" onClick={async () => { await go('POST', {}); setTimeout(load, 700) }}><RefreshCw className="h-3.5 w-3.5" />Read now</Button>}
         {step === 'on' && !busy && <Button size="xs" variant="ghost" onClick={stop}>Go back to exports</Button>}

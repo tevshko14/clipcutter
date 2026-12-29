@@ -31,6 +31,7 @@ import uuid
 import wave
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from collections import Counter
 from typing import Any, Callable, Iterable, Optional
 
 import cc_factlock as factlock
@@ -2977,6 +2978,9 @@ def _terminate_proc_group(proc: subprocess.Popen) -> None:
                 pass
 
 
+_RENDERING: Counter = Counter()  # folders a graphic is being made in right now, also when it's just the one he edited
+
+
 def reconcile_motion_cues_with_disk(
     cues: list[dict],
     out_dir: Path,
@@ -2995,7 +2999,8 @@ def reconcile_motion_cues_with_disk(
     recovered = 0
     invalidated = 0
 
-    if not is_running and out_dir.is_dir():
+    # The graphics list calls this every time it refreshes. A file that is still being made is not a leftover.
+    if not is_running and not _RENDERING[str(out_dir)] and out_dir.is_dir():
         for p in out_dir.iterdir():
             if not p.is_file():
                 continue
@@ -3369,7 +3374,16 @@ def render_motion_stills(cues: list[dict], out_dir: Path, motion_style: Optional
     return done
 
 
-def render_motion_cues_batch(
+def render_motion_cues_batch(cues: list[dict], out_dir: Path, *args: Any, **kwargs: Any) -> list[dict]:
+    """Make the graphics (see _render_batch), with their folder marked as in use for as long as it takes."""
+    _RENDERING[str(out_dir)] += 1
+    try:
+        return _render_batch(cues, out_dir, *args, **kwargs)
+    finally:
+        _RENDERING[str(out_dir)] -= 1
+
+
+def _render_batch(
     cues: list[dict],
     out_dir: Path,
     progress_cb: Optional[Callable[[int, int, str], None]] = None,

@@ -130,7 +130,7 @@ class Leave(unittest.TestCase):
     def test_what_google_refuses(self):
         kinds = lambda code, body: yt._why(code, json.dumps(body)).kind
         self.assertEqual([kinds(400, {"error": "invalid_grant"}), kinds(401, {"error": {"code": 401}}), kinds(401, {"error": "invalid_client"}), kinds(403, {"error": {"errors": [{"reason": "accessNotConfigured"}]}}),
-                          kinds(403, {"error": {"message": "Forbidden"}}), kinds(403, {"error": {"errors": [{"reason": "quotaExceeded"}]}}), kinds(500, {})], ["login", "login", "app", "off", "channel", "later", "later"])
+                          kinds(403, {"error": {"message": "Forbidden"}}), kinds(403, {"error": {"errors": [{"reason": "quotaExceeded"}]}}), kinds(500, {})], ["login", "pass", "app", "off", "channel", "later", "later"])
         self.assertEqual(yt._why(502, "<html>").kind, "later")
 
     # ---------- reading ----------
@@ -168,7 +168,10 @@ class Leave(unittest.TestCase):
         self.google.no = yt.Refused("login", "Please sign in again.")
         self.assertEqual(self.read([up("v", 10), up("w", 9)]), 0)
         p = cl.page([up("v", 10)], TODAY, "Video")
-        self.assertEqual((len(p["uploads"]), p["login"]["connected"], p["login"]["app"], p["work"]["error"], p["work"]["of"]), (1, False, True, "Please sign in again.", 0))
+        self.assertEqual((len(p["uploads"]), p["login"]["connected"], p["login"]["app"], p["work"]["error"], p["work"]["of"]), (1, True, True, yt.ended(), 0))
+        yt._save({**yt._saved(), "refused": 1})  # and it still says so much later
+        self.read([up("v", 10), up("w", 9)])
+        self.assertEqual((yt.connected(), cl._now["error"]), (False, yt.ENDED))
 
     def test_the_wrong_channel(self):
         self.connect()
