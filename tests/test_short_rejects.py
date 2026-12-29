@@ -2,6 +2,7 @@
 import unittest
 from unittest import mock
 
+import cc_db
 import cc_live_shorts as live
 import cc_short_cut as cut
 import cc_short_ideas as ideas
@@ -13,6 +14,10 @@ from cc_db import with_db
 
 
 class Rejects(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cc_db.init_db()  # as at every start of the app
+
     def setUp(self):
         patch = mock.patch.dict(cc.app.config, TESTING=True)
         patch.start()
@@ -176,6 +181,35 @@ class Rejects(unittest.TestCase):
         share = self.view()["share"]
         self.assertEqual((share["of"], share["yes"], share["before"]), (6, 3, None))
         self.assertEqual(share["why"], [{"reason": "Framing or layout is off", "times": 3}])
+
+    def put(self, sid, **fields):
+        res = self.web.put(f"/api/shorts/jobs/{sid}", json=fields)
+        return res.get_json().get("job") or res.status_code
+
+    def test_the_day_he_marks_it_as_posted_is_kept(self):
+        sid = self.short(stage="scheduled")
+        day = self.put(sid, lifecycle_stage="posted", posted_yt=1, posted_ig=1, posted_tt=1)["posted_at"]
+        self.assertRegex(day, r"^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d$")
+        self.assertEqual(self.put(sid, posted_at="2026-11-30 17:00:00")["posted_at"], "2026-11-30 17:00:00")
+        self.assertEqual(self.put(sid, lifecycle_stage="posted", posted_x=1)["posted_at"], "2026-11-30 17:00:00")  # still the same post
+        self.assertEqual(self.put(sid, title="New title")["posted_at"], "2026-11-30 17:00:00")
+        self.assertEqual(self.put(sid, lifecycle_stage="scheduled")["posted_at"], "")
+        self.assertEqual(self.put(sid, lifecycle_stage="posted", posted_at="2026-11-30 17:00:00")["posted_at"], "2026-11-30 17:00:00")  # undo
+        self.assertEqual(self.put(sid, posted_at="last week"), 400)
+
+    def test_a_list_that_is_cut_off_still_counts_every_month(self):
+        for month in ("2026-10", "2026-11", "2026-11"):
+            self.put(self.short(stage="scheduled"), lifecycle_stage="posted", posted_at=f"{month}-15 12:00:00")
+        res = self.web.get("/api/shorts/jobs?limit=1").get_json()
+        listed = [j["posted_at"][:7] for j in res["jobs"]]
+        self.assertEqual(sorted(listed + [m for m, n in res["older_posted"].items() for _ in range(n)]), ["2026-10", "2026-11", "2026-11"])
+        self.assertEqual(self.web.get("/api/shorts/jobs?limit=300").get_json()["older_posted"], {})
+
+    def test_posted_before_the_day_was_kept(self):
+        sid = self.short(stage="posted", days=6)
+        cc_db.init_db()
+        job = sh.get_short_job(sid)
+        self.assertEqual(job["posted_at"], job["updated_at"])
 
     def test_a_deleted_one_is_still_remembered(self):
         sid = self.short("Gone one")

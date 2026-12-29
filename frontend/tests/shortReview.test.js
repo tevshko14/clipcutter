@@ -1,22 +1,22 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { canApprove, cardFields, cardLine, graphicsOf, heldText, isOut, isPosted, lastDay, lengthOf, listOf, madeOn, nextId, postedLabel, postedOn, postingText, previewParts, problems, reviewList, shareText, tickChange, whyText } from '../src/lib/shortReview.js'
+import { canApprove, cardFields, daySaved, dayValue, cardLine, graphicsOf, heldText, isPosted, lastDay, lengthOf, listOf, madeOn, nextId, postedLabel, postedMonths, postedOn, postingText, previewParts, problems, reviewList, shareText, tickChange, whyText } from '../src/lib/shortReview.js'
 
 const job = (id, over = {}) => ({ id, lifecycle_stage: 'active', status: 'ready', output_mp4_path: '/x.mp4', source_kind: 'clip', spec: {}, ...over })
 
 test('older Shorts land in the right list', () => {
   assert.equal(listOf({}), 'decide')
   assert.equal(listOf(job('a', { lifecycle_stage: 'scheduled' })), 'approved')
-  assert.equal(listOf(job('a', { lifecycle_stage: 'posted' })), 'approved')
+  assert.equal(listOf(job('a', { lifecycle_stage: 'posted' })), 'posted')
   assert.equal(listOf(job('a', { lifecycle_stage: 'archived' })), 'approved')
   assert.equal(listOf(job('a', { lifecycle_stage: 'rejected' })), 'rejected')
 })
 
-test('approved Shorts share one list, with the posted ones last', () => {
-  const jobs = [job('old', { lifecycle_stage: 'posted' }), job('ticked', { lifecycle_stage: 'scheduled', posted_yt: true }), job('new', { lifecycle_stage: 'scheduled' }), job('open')]
-  assert.deepEqual(reviewList(jobs, 'approved').map((j) => j.id), ['ticked', 'new', 'old'])
-  assert.deepEqual(reviewList(jobs, 'approved').filter(isOut).map((j) => j.id), ['old']) // on YouTube only, so still one to post
-  assert.deepEqual(jobs.map(isPosted), [true, true, false, false])
+test('approved holds what is still to post, posted ones have their own list, newest first', () => {
+  const jobs = [job('old', { lifecycle_stage: 'posted', posted_at: '2026-12-01 10:00:00' }), job('late', { lifecycle_stage: 'posted', posted_at: '2026-12-09 10:00:00' }), job('ticked', { lifecycle_stage: 'scheduled', posted_yt: true }), job('new', { lifecycle_stage: 'scheduled' }), job('open')]
+  assert.deepEqual(reviewList(jobs, 'approved').map((j) => j.id), ['ticked', 'new']) // on YouTube only is still one to post
+  assert.deepEqual(reviewList(jobs, 'posted').map((j) => j.id), ['late', 'old'])
+  assert.deepEqual(jobs.map(isPosted), [true, true, true, false, false])
 })
 
 test('the ones he can watch come first and keep their order', () => {
@@ -135,4 +135,15 @@ test('why a Short was rejected, and how many he approves', () => {
   assert.equal(shareText({ of: 4, yes: 1, why: [] }).line, '')
   assert.deepEqual(shareText({ of: 20, yes: 9, before: { of: 20, yes: 5 }, why: [{ reason: 'Graphics are off', times: 4 }] }),
     { line: 'You approved 9 of your last 20 Shorts.', before: 'Of the 20 before that it was 5.', why: 'Most often wrong: graphics are off (4).' })
+})
+
+test('posted Shorts are counted by the month he posted them, on his clock', () => {
+  const at = (id, day, hour = 12) => job(id, { lifecycle_stage: 'posted', posted_at: new Date(`${day}T${String(hour).padStart(2, '0')}:00:00`).toISOString().slice(0, 19).replace('T', ' ') })
+  const jobs = [at('c', '2027-01-01', 0), at('b', '2026-12-31', 23), at('a', '2026-12-02')]
+  const shape = (m) => [m.label, m.count, m.jobs.map((j) => j.id)]
+  assert.deepEqual(postedMonths(jobs).map(shape), [['January 2027', 1, ['c']], ['December 2026', 2, ['b', 'a']]])
+  assert.deepEqual(postedMonths(jobs, { '2026-12': 4, '2026-11': 7 }).map(shape), [['January 2027', 1, ['c']], ['December 2026', 6, ['b', 'a']], ['November 2026', 7, []]])
+  assert.deepEqual(postedMonths([]), [])
+  assert.equal(dayValue(daySaved('2026-12-31')), '2026-12-31')
+  assert.equal(dayValue(''), '')
 })

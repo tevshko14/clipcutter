@@ -489,12 +489,15 @@ def init_db():
         "ALTER TABLE thumb_generations ADD COLUMN model_used TEXT DEFAULT ''",
         "ALTER TABLE short_jobs ADD COLUMN lifecycle_stage TEXT DEFAULT 'active'",
         "ALTER TABLE short_jobs ADD COLUMN posted_x INTEGER DEFAULT 0",
+        "ALTER TABLE short_jobs ADD COLUMN posted_at TEXT DEFAULT ''",
     ]:
         try:
             conn.execute(prod_mig)
         except sqlite3.OperationalError as e:
             if "duplicate column name" not in str(e):
                 raise
+    # Posted before the day was kept: the last change is the closest there is.
+    conn.execute("UPDATE short_jobs SET posted_at = COALESCE(updated_at, created_at) WHERE lifecycle_stage = 'posted' AND COALESCE(posted_at, '') = ''")
     conn.commit()
 
     # Called during single-instance startup, before launching any new workers.

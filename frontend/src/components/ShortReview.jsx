@@ -4,7 +4,7 @@ import {
   MoreHorizontal, Plus, Scissors, ShieldCheck, SkipForward, SlidersHorizontal, ThumbsDown, Trash2, Type, Video, Wand2, Wrench,
 } from 'lucide-react'
 import { cn } from '@/lib/utils'
-import { GROUPS, canApprove, groupOf, isOut, isPosted, lastDay, lengthOf, listOf, madeOn, postedOn, previewParts, problems, tickChange } from '@/lib/shortReview'
+import { GROUPS, canApprove, groupOf, dayText, isPosted, lastDay, lengthOf, listOf, madeOn, postedMonths, postedOn, previewParts, problems, tickChange } from '@/lib/shortReview'
 import { ActionMenu } from './ui/ActionMenu'
 import { Button, Modal, Select } from './ui/primitives'
 import { NameQuestions } from './NameQuestions'
@@ -14,10 +14,11 @@ import { CleanupCard } from './ShortsCleanup'
 import { RejectPanel, RejectedCard, RejectedHead } from './ShortReject'
 import { PostPanel } from './ShortPosting'
 
-const LISTS = [['decide', 'To decide'], ['approved', 'Approved'], ['rejected', 'Rejected']]
+const LISTS = [['rejected', 'Rejected'], ['decide', 'To decide'], ['approved', 'Approved'], ['posted', 'Posted']]
 const EMPTY = {
   decide: ['Nothing left to decide', 'Say yes to an idea, or pick a source video, and the Short shows up here.'],
-  approved: ['Nothing approved yet', 'Shorts you approve end up here, with their titles and captions to copy.'],
+  approved: ['Nothing left to post', 'Shorts you approve wait here, with their titles and captions to copy, until you mark them as posted.'],
+  posted: ['Nothing posted yet', 'Shorts you mark as posted end up here, counted by month.'],
   rejected: ['Nothing rejected', 'Shorts you reject end up here, and so do the ones you leave for three days. You can always bring one back.'],
 }
 const SOURCES = [['all', 'All Shorts'], ['clip', 'From livestreams'], ['roughcut', 'From rough cuts'], ['edited_video', 'From edited videos'], ['edited_short', 'Edited elsewhere'], ['companion', 'Recorded as a Short']]
@@ -25,19 +26,22 @@ const clock = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStar
 const Label = ({ children }) => <h3 className="text-[13px] font-semibold">{children}</h3>
 const Key = ({ children }) => <kbd className="ml-0.5 rounded border border-current px-1 font-mono-ui text-[12px] font-normal opacity-50">{children}</kbd>
 
-function Queue({ jobs, list, counts, onList, source, onSource, selectedId, onSelect, edited, loading, onAdd, className, cleanup, onCleanup, titleOf, rejects }) {
-  const [openPosted, setOpenPosted] = useState(false)
-  const out = jobs.filter(isOut)
-  useEffect(() => { if (out.some((j) => j.id === selectedId)) setOpenPosted(true) }, [selectedId]) // eslint-disable-line react-hooks/exhaustive-deps
-  const left = jobs.filter((j) => !isOut(j))
+function Queue({ jobs, list, counts, onList, source, onSource, selectedId, onSelect, edited, loading, onAdd, className, cleanup, onCleanup, titleOf, rejects, olderPosted }) {
+  const months = list === 'posted' ? postedMonths(jobs, source === 'all' ? olderPosted : {}) : []
+  const [folded, setFolded] = useState({}) // months he opened or closed himself; without that only the newest is open
+  const isOpen = (m, i) => folded[m.key] ?? i === 0
+  useEffect(() => { // the Short on screen is never hidden in a closed month
+    const at = months.findIndex((m) => m.jobs.some((j) => j.id === selectedId))
+    if (at > 0) setFolded((f) => ({ ...f, [months[at].key]: true }))
+  }, [selectedId]) // eslint-disable-line react-hooks/exhaustive-deps
   const row = (j) => {
-    const note = j.status === 'rendering' ? `${Math.round(j.progress || 0)}%` : j.status === 'error' ? 'Stopped' : edited[j.id] ? 'Changed' : cleanup.waiting.includes(j.id) ? 'New version' : list === 'approved' && isPosted(j) && !isOut(j) ? `On ${postedOn(j).join(', ')}` : j.posted_x ? 'On X' : lastDay(j, rejects) ? 'Last day' : list === 'rejected' && rejects.rows[j.id]?.auto ? 'No answer' : ''
+    const note = j.status === 'rendering' ? `${Math.round(j.progress || 0)}%` : j.status === 'error' ? 'Stopped' : edited[j.id] ? 'Changed' : cleanup.waiting.includes(j.id) ? 'New version' : list === 'posted' ? j.posted_at && `Posted ${dayText(j.posted_at)}` : list === 'approved' && isPosted(j) ? `On ${postedOn(j).join(', ')}` : j.posted_x ? 'On X' : lastDay(j, rejects) ? 'Last day' : list === 'rejected' && rejects.rows[j.id]?.auto ? 'No answer' : ''
     return (
       <button key={j.id} type="button" data-short={j.id} aria-current={j.id === selectedId || undefined} onClick={() => onSelect(j.id)}
         className={cn('block w-full rounded-[7px] px-2.5 py-2 text-left cursor-pointer', j.id === selectedId ? 'bg-[var(--surface-active)]' : 'hover:bg-[var(--surface-hover)]')}>
         <span className="line-clamp-2 text-[13px] font-medium leading-snug text-[var(--ink)]">{j.title || 'Untitled Short'}</span>
         <span className="mt-0.5 flex justify-between gap-2 text-[13px] text-[var(--ink-muted)]">
-          <span title={madeOn(j) && `Created ${madeOn(j)}`}>{[j.ticker, lengthOf(j) ? clock(lengthOf(j)) : '', madeOn(j)].filter(Boolean).join(' · ')}</span>
+          <span title={madeOn(j) && `Created ${madeOn(j)}`}>{[j.ticker, lengthOf(j) ? clock(lengthOf(j)) : '', list !== 'posted' && madeOn(j)].filter(Boolean).join(' · ')}</span>
           {note && <span title={note === 'Last day' ? `Moves to Rejected after ${rejects.days} days without an answer` : undefined} className={j.status === 'error' ? 'text-rose-500' : 'text-[var(--ink-secondary)]'}>{note}</span>}
         </span>
       </button>
@@ -49,8 +53,8 @@ function Queue({ jobs, list, counts, onList, source, onSource, selectedId, onSel
         <div role="tablist" aria-label="Shorts lists" className="flex justify-between gap-0.5">
           {LISTS.map(([id, label]) => (
             <button key={id} type="button" role="tab" aria-selected={list === id} onClick={() => onList(id)}
-              className={cn('whitespace-nowrap rounded-[7px] px-1.5 py-1.5 text-[13px] cursor-pointer', list === id ? 'bg-[var(--surface-active)] font-semibold text-[var(--ink)]' : 'text-[var(--ink-secondary)] hover:text-[var(--ink)]')}>
-              {label} <span className="opacity-60">{counts[id]}</span>
+              className={cn('flex-auto whitespace-nowrap rounded-[7px] px-1 py-1 text-center text-[13px] leading-tight cursor-pointer', list === id ? 'bg-[var(--surface-active)] font-semibold text-[var(--ink)]' : 'text-[var(--ink-secondary)] hover:text-[var(--ink)]')}>
+              {label} <span className="block tabular-nums opacity-60">{counts[id]}</span>
             </button>
           ))}
         </div>
@@ -64,9 +68,20 @@ function Queue({ jobs, list, counts, onList, source, onSource, selectedId, onSel
       {list === 'decide' && <CleanupCard cleanup={cleanup} titleOf={titleOf} onOpen={onCleanup} />}
       {list === 'rejected' && <RejectedHead rejects={rejects} />}
       <div className="flex-1 overflow-y-auto p-2">
-        {left.length === 0 && <p className="px-3 py-6 text-center text-[13px] text-[var(--ink-secondary)]">{loading ? 'Loading your Shorts…' : source === 'all' ? out.length ? 'Nothing left to post' : EMPTY[list][0] : 'None from this source.'}</p>}
-        {(list === 'decide' ? GROUPS : [{ id: 'all' }]).map((g) => {
-          const inGroup = g.id === 'all' ? left : left.filter((j) => groupOf(j) === g.id)
+        {jobs.length === 0 && !months.length && <p className="px-3 py-6 text-center text-[13px] text-[var(--ink-secondary)]">{loading ? 'Loading your Shorts…' : source === 'all' ? EMPTY[list][0] : 'None from this source.'}</p>}
+        {months.map((m, i) => (
+          <section key={m.key} className="mb-1.5">
+            <button type="button" aria-expanded={isOpen(m, i)} onClick={() => setFolded((f) => ({ ...f, [m.key]: !isOpen(m, i) }))}
+              className="flex w-full cursor-pointer items-center gap-1.5 rounded-[7px] px-1.5 py-1.5 text-left text-[13px] font-medium text-[var(--ink)] hover:bg-[var(--surface-hover)]">
+              <ChevronRight className={cn('h-4 w-4 text-[var(--ink-muted)] transition-transform', isOpen(m, i) && 'rotate-90')} />{m.label}
+              <span className="ml-auto pr-1 font-normal tabular-nums text-[var(--ink-secondary)]">{m.count} posted</span>
+            </button>
+            {isOpen(m, i) && m.jobs.map(row)}
+            {isOpen(m, i) && m.count > m.jobs.length && <p className="px-2.5 py-1.5 text-[13px] text-[var(--ink-muted)]">{m.jobs.length ? `${m.count - m.jobs.length} more` : 'These'} from further back {m.jobs.length ? 'aren\'t listed.' : 'are only counted.'}</p>}
+          </section>
+        ))}
+        {(list === 'decide' ? GROUPS : list === 'posted' ? [] : [{ id: 'all' }]).map((g) => {
+          const inGroup = g.id === 'all' ? jobs : jobs.filter((j) => groupOf(j) === g.id)
           if (!inGroup.length) return null
           return (
             <section key={g.id} className="mb-3">
@@ -76,14 +91,6 @@ function Queue({ jobs, list, counts, onList, source, onSource, selectedId, onSel
           )
         })}
       </div>
-      {out.length > 0 && (
-        <div className="flex max-h-[50%] shrink-0 flex-col border-t border-[var(--border)]">
-          <button type="button" aria-expanded={openPosted} onClick={() => setOpenPosted(!openPosted)} className="flex shrink-0 cursor-pointer items-center gap-1 px-3 py-2.5 text-left text-[13px] text-[var(--ink-secondary)] hover:text-[var(--ink)]">
-            <ChevronRight className={cn('h-4 w-4 transition-transform', openPosted && 'rotate-90')} />Posted <span className="opacity-60">{out.length}</span>
-          </button>
-          {openPosted && <div className="min-h-0 overflow-y-auto px-2 pb-2">{out.map(row)}</div>}
-        </div>
-      )}
     </aside>
   )
 }
@@ -159,7 +166,7 @@ function FixPanel({ job, act, layouts, trimming, directing, slowAi, onClose, vid
 /** Watch a finished Short, then approve it, fix it or skip it. Every detailed control is behind Adjust. */
 export default function ShortReview({
   jobs, list, counts, onList, source, onSource, job, onSelect, held, names, unconfirmed, editedMap, layouts, loading, act,
-  trimming, directing, directorError, slowAi, exporting, checking, version, paused, onAdd, cleanup, onCleanup, titleOf, rejects,
+  trimming, directing, directorError, slowAi, exporting, checking, version, paused, onAdd, cleanup, onCleanup, titleOf, rejects, olderPosted,
 }) {
   const [fixing, setFixing] = useState(false)
   const [rejecting, setRejecting] = useState(false)
@@ -223,9 +230,9 @@ export default function ShortReview({
   const makeLabel = !job?.output_mp4_path ? 'Make the video' : job.status === 'error' ? 'Try again' : 'Make it again'
 
   return (
-    <div className="grid min-h-0 flex-1 grid-cols-1 min-[1000px]:grid-cols-[288px_minmax(0,1fr)]">
+    <div className="grid min-h-0 flex-1 grid-cols-1 min-[1000px]:grid-cols-[300px_minmax(0,1fr)]">
       <Queue jobs={jobs} list={list} counts={counts} onList={onList} source={source} onSource={onSource} selectedId={job?.id} edited={editedMap}
-        loading={loading} onAdd={onAdd} onSelect={(id) => { setPlayNext(false); setBrowsing(false); onSelect(id) }} cleanup={cleanup} onCleanup={onCleanup} titleOf={titleOf} rejects={rejects} className={cn(!browsing && 'max-[1000px]:hidden')} />
+        loading={loading} onAdd={onAdd} onSelect={(id) => { setPlayNext(false); setBrowsing(false); onSelect(id) }} cleanup={cleanup} onCleanup={onCleanup} titleOf={titleOf} rejects={rejects} olderPosted={olderPosted} className={cn(!browsing && 'max-[1000px]:hidden')} />
 
       <div className={cn('@container min-h-0 overflow-y-auto p-5', browsing && 'max-[1000px]:hidden')}>
         <Button className="mb-3 min-[1000px]:hidden" onClick={() => setBrowsing(true)}><List className="h-4 w-4" />All Shorts</Button>
@@ -233,8 +240,8 @@ export default function ShortReview({
           <div className="mx-auto mt-[18vh] max-w-sm text-center">
             {loading ? <Loader2 className="mx-auto h-5 w-5 animate-spin text-[var(--ink-muted)]" /> : (
               <>
-                <h2 className="text-[16px] font-semibold">{jobs.length ? 'Nothing left to post' : EMPTY[list][0]}</h2>
-                <p className="mt-1 text-[13px] text-[var(--ink-secondary)]">{jobs.length ? 'Everything you approved is out. Open Posted at the bottom of the list to see it.' : EMPTY[list][1]}</p>
+                <h2 className="text-[16px] font-semibold">{EMPTY[list][0]}</h2>
+                <p className="mt-1 text-[13px] text-[var(--ink-secondary)]">{EMPTY[list][1]}</p>
                 {list === 'decide' && <Button className="mt-4" onClick={onAdd}>Open Source videos</Button>}
               </>
             )}
@@ -342,14 +349,14 @@ export default function ShortReview({
                 <RejectPanel key={job.id} reasons={rejects.reasons} onClose={() => setRejecting(false)} onDone={(reasons, note) => { videoRef.current?.pause(); setPlayNext(true); return act.reject(reasons, note) }} />
               )}
               {where === 'rejected' && <RejectedCard key={job.id} id={job.id} rejects={rejects} onWhy={act.sayWhy} onBack={act.bringBack} />}
-              {where === 'approved' && (
+              {(where === 'approved' || where === 'posted') && (
                 <>
                   {!canApprove(job, edited) && <Button disabled={job.status === 'rendering'} onClick={run.make}><Video className="h-4 w-4" />{makeLabel}</Button>}
                   <PostPanel key={job.id} job={job} act={act} />
                 </>
               )}
 
-              {where !== 'approved' && (
+              {(where === 'decide' || where === 'rejected') && (
                 <div className="space-y-2 text-[13px] leading-relaxed text-[var(--ink-secondary)]">
                   {spec.take_summary && <p><span className="font-medium text-[var(--ink)]">The take: </span>{spec.take_summary}</p>}
                   {spec.hook_line && <p><span className="font-medium text-[var(--ink)]">Opens: </span>{spec.hook_line}</p>}

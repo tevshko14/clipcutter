@@ -10799,7 +10799,7 @@ def api_shorts_jobs():
             lifecycle_stage=lifecycle_stage,
             limit=limit,
         )
-        return jsonify({"ok": True, "jobs": jobs})
+        return jsonify({"ok": True, "jobs": jobs, "older_posted": shorts_eng.posted_not_listed([j["id"] for j in jobs])})
 
     data = request.get_json(silent=True) or {}
     mode = (data.get("mode") or data.get("source_kind") or "companion").strip().lower()
@@ -10852,12 +10852,18 @@ def api_shorts_job_detail(short_id):
     data = request.get_json(silent=True) or {}
     allowed = {
         "title", "ticker", "layout", "matting_mode", "spec", "packaging",
-        "posted_yt", "posted_ig", "posted_tt", "posted_x", "lifecycle_stage", "status", "status_message",
+        "posted_yt", "posted_ig", "posted_tt", "posted_x", "lifecycle_stage", "posted_at", "status", "status_message",
     }
     fields = {k: v for k, v in data.items() if k in allowed}
     typed_ids = [str(i) for i in data.get("typed_ids") or []]
     if fields.get("lifecycle_stage") == "rejected":
         return jsonify({"error": "Use Reject for that."}), 400
+    if fields.get("posted_at"):
+        from datetime import datetime
+        try:
+            datetime.strptime(str(fields["posted_at"]), "%Y-%m-%d %H:%M:%S")
+        except ValueError:
+            return jsonify({"error": "That isn't a day."}), 400
     if "layout" in fields and fields["layout"] not in short_video.VALID_SHORT_LAYOUTS:
         return jsonify({"error": f"Invalid layout: {fields['layout']}"}), 400
     if "spec" in fields and not isinstance(fields["spec"], dict):

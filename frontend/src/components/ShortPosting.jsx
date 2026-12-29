@@ -1,7 +1,7 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { AlertTriangle, Check, CheckCircle2, ChevronDown, Copy, Download, FolderOpen, Loader2, RotateCcw, Wand2 } from 'lucide-react'
 import { cn } from '@/lib/utils'
-import { APPS, X_SIDES, isOut, postedLabel, postedOn, postingText, tickChange } from '@/lib/shortReview'
+import { APPS, X_SIDES, daySaved, dayValue, listOf, postedLabel, postedOn, postingText, tickChange } from '@/lib/shortReview'
 import { AppLogo } from './ui/AppLogo'
 import { Button } from './ui/primitives'
 
@@ -77,6 +77,12 @@ function Posted({ job, act }) {
         </div>
       )}
       <Tick checked={!!job.posted_x} onChange={(yes) => act.tick({ posted_x: yes ? 1 : 0 })}><AppLogo app="X" />Posted on X</Tick>
+      {listOf(job) === 'posted' && (
+        <label className="flex items-center gap-2 text-[13px] text-[var(--ink-secondary)]">Counts for
+          <input type="date" value={dayValue(job.posted_at)} max={dayValue(new Date().toISOString())} onChange={(e) => { if (e.target.value && e.target.value <= e.target.max) act.tick({ posted_at: daySaved(e.target.value) }) }}
+            title="The day you posted it. It decides the month it's counted in." className="h-8 rounded-[7px] border border-[var(--border-strong)] bg-[var(--surface)] px-2 text-[13px] text-[var(--ink)]" />
+        </label>
+      )}
     </div>
   )
 }
@@ -90,9 +96,9 @@ export function PostPanel({ job, act }) {
   const wait = (what) => <p role="status" className="flex items-center gap-2 text-[13px] text-[var(--ink-secondary)]"><Loader2 className="h-4 w-4 animate-spin" />{what}</p>
   return (
     <section aria-label="Post this Short" className="space-y-6">
-      {(job.output_mp4_path || !isOut(job)) && (
+      {(job.output_mp4_path || listOf(job) !== 'posted') && (
         <div className="flex flex-wrap items-center gap-2 text-[13px]">
-          {!isOut(job) && <Button variant="primary" className="h-10 px-5 text-[14px]" title="On YouTube, Instagram and TikTok. It moves to Posted, and the next one to post comes up." onClick={() => act.tick(tickChange(job, 'all', true))}><CheckCircle2 className="h-4 w-4" />Mark as posted</Button>}
+          {listOf(job) !== 'posted' && <Button variant="primary" className="h-10 px-5 text-[14px]" title="On YouTube, Instagram and TikTok. It moves to Posted, and the next one to post comes up." onClick={() => act.tick(tickChange(job, 'all', true))}><CheckCircle2 className="h-4 w-4" />Mark as posted</Button>}
           {job.output_mp4_path && <>
           {copy?.name && <span title={copy.name} className="flex items-center gap-2"><Check className="h-4 w-4 shrink-0 text-emerald-500" />Saved to your Downloads</span>}
           {copy && !copy.name && <span className="flex items-center gap-2"><AlertTriangle className="h-4 w-4 shrink-0 text-amber-500" />It couldn't be saved to Downloads.</span>}

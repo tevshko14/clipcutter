@@ -46,7 +46,7 @@ import { createShortSaves } from '@/lib/shortSaves'
 import { slotToGraphic } from '@/lib/slotGraphic'
 import { NameQuestions } from './NameQuestions'
 import { useRejects } from './ShortReject'
-import { heldText, isOut, listOf, nextId, reviewList, showsUnchecked } from '@/lib/shortReview'
+import { heldText, listOf, nextId, reviewList, showsUnchecked } from '@/lib/shortReview'
 import {
   hasBeatOrderOrOverlapIssues,
   moveBeatWithSnap,
@@ -244,7 +244,7 @@ export function ShortsStudioView({
   const [covSparkline, setCovSparkline] = useState(false)
   const [ytDescDraft, setYtDescDraft] = useState('')
   const [ideasNonce, setIdeasNonce] = useState(0)
-  const [reviewing, setReviewing] = useState('decide') // 'decide' | 'approved' | 'rejected'
+  const [reviewing, setReviewing] = useState('decide') // 'rejected' | 'decide' | 'approved' | 'posted'
   // Shorts changed since their video was made. Kept across restarts, so an out-of-date video can't be approved.
   const [dirtyMap, setDirtyMap] = useState(() => {
     try { return JSON.parse(localStorage.getItem('cc_shorts_changed') || '{}') } catch { return {} }
@@ -410,6 +410,7 @@ export function ShortsStudioView({
     }
   }
 
+  const [olderPosted, setOlderPosted] = useState({}) // {month: count} beyond the list
   const rejects = useRejects()
   const loadRejects = rejects.load
   const loadAll = useCallback(async (quiet = false) => {
@@ -425,6 +426,7 @@ export function ShortsStudioView({
       ])
       if (jRes.ok) {
         const list = jRes.jobs || []
+        setOlderPosted(jRes.older_posted || {})
         setJobs(list)
         setSelectedId((prev) => (prev && list.some((x) => x.id === prev) ? prev : (reviewList(list, 'decide')[0]?.id || null)))
       }
@@ -1407,7 +1409,6 @@ export function ShortsStudioView({
   // Keep sidebar active count badge synced whenever jobs mutate
 
   const reviewJobs = reviewList(jobs, reviewing, sourceFilter)
-  const upNext = (id) => nextId(reviewJobs.filter((j) => !isOut(j)), id) // never one that is posted already
 
   // Whatever opens a Short (a new one, an undo, another screen) also brings up the list it's in.
   useEffect(() => {
@@ -1420,14 +1421,14 @@ export function ShortsStudioView({
     setReviewing(list)
     setSourceFilter(source)
     const shown = reviewList(jobs, list, source)
-    if (!shown.some((j) => j.id === selectedId)) setSelectedId(shown.find((j) => !isOut(j))?.id || null)
+    if (!shown.some((j) => j.id === selectedId)) setSelectedId(shown[0]?.id || null)
   }
 
   const setJobLifecycle = async (jobObj, nextStage, extraFields = {}) => {
     if (!jobObj?.id || !(await saves.flush(jobObj.id))) return
-    const before = { lifecycle_stage: jobObj.lifecycle_stage || 'active' }
+    const before = { lifecycle_stage: jobObj.lifecycle_stage || 'active', posted_at: jobObj.posted_at || '' }
     for (const key of Object.keys(extraFields)) before[key] = jobObj[key] ? 1 : 0
-    const after = upNext(jobObj.id)
+    const after = nextId(reviewJobs, jobObj.id)
     const res = await api('PUT', `/api/shorts/jobs/${jobObj.id}`, { lifecycle_stage: nextStage, ...extraFields })
     if (res.error) {
       toast.error(res.error)
@@ -1435,7 +1436,7 @@ export function ShortsStudioView({
     }
     setJobs((cur) => cur.map((j) => (j.id === jobObj.id ? res.job : j)))
     setSelectedId((cur) => (cur === jobObj.id ? after : cur))
-    toast.success({ active: 'Back in To decide', posted: 'Moved to Posted' }[nextStage], {
+    toast.success({ active: 'Back in To decide', posted: `Posted in ${new Date().toLocaleDateString('en-US', { month: 'long' })}` }[nextStage], {
       description: jobObj.title,
       action: {
         label: 'Undo',
@@ -1533,7 +1534,7 @@ export function ShortsStudioView({
 
   const tickPosted = ({ lifecycle_stage: stage, ...ticks }) => {
     const now = { ...selectedJob, ...ticks, lifecycle_stage: stage || selectedJob.lifecycle_stage }
-    if (isOut(now) && !isOut(selectedJob)) void setJobLifecycle(selectedJob, stage, ticks)
+    if (listOf(now) === 'posted' && listOf(selectedJob) !== 'posted') void setJobLifecycle(selectedJob, stage, ticks)
     else void patchSelected({ ...ticks, ...(stage && { lifecycle_stage: stage }) }, true)
   }
 
@@ -1952,8 +1953,8 @@ export function ShortsStudioView({
     updateSpecField({ beats })
   }
 
-  const listCounts = { decide: 0, approved: 0, rejected: 0 }
-  for (const j of jobs) if (!isOut(j)) listCounts[listOf(j)] += 1
+  const listCounts = { rejected: 0, decide: 0, approved: 0, posted: Object.values(olderPosted).reduce((a, b) => a + b, 0) }
+  for (const j of jobs) listCounts[listOf(j)] += 1
 
   // Distinct show names (ordered by most recent clip first) + date-range & sort logic
   const showNames = Array.from(new Set(sources.clips.map((c) => c.show_title).filter(Boolean)))
@@ -2651,6 +2652,7 @@ export function ShortsStudioView({
         <ShortReview
           cleanup={cleanup}
           rejects={rejects}
+          olderPosted={olderPosted}
           onCleanup={() => { void cleanup.load(); setShowCleanup(true) }}
           titleOf={(id) => jobs.find((j) => j.id === id)?.title || ''}
           jobs={reviewJobs}

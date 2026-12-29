@@ -27,6 +27,7 @@ import threading
 import time
 import urllib.parse
 import uuid
+from collections import Counter
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
 from xml.etree import ElementTree as ET
@@ -341,7 +342,7 @@ def update_short_job(short_id: str, **fields: Any) -> Optional[Dict[str, Any]]:
         "title", "ticker", "layout", "matting_mode", "status", "progress",
         "status_message", "error_text", "spec_json", "packaging_json",
         "render_meta_json", "output_mp4_path", "fcpxml_path", "srt_path",
-        "posted_yt", "posted_ig", "posted_tt", "posted_x", "lifecycle_stage",
+        "posted_yt", "posted_ig", "posted_tt", "posted_x", "lifecycle_stage", "posted_at",
     }
     updates: Dict[str, Any] = {}
     for k, v in fields.items():
@@ -360,16 +361,26 @@ def update_short_job(short_id: str, **fields: Any) -> Optional[Dict[str, Any]]:
             if ls in VALID_SHORT_LIFECYCLE_STAGES:
                 updates["lifecycle_stage"] = ls
         elif k in allowed:
-            updates[k] = int(bool(v)) if k.startswith("posted_") else v
+            updates[k] = int(bool(v)) if k.startswith("posted_") and k != "posted_at" else v
     if not updates:
         return get_short_job(short_id)
 
     sets = ", ".join(f"{k} = ?" for k in updates.keys()) + ", updated_at = CURRENT_TIMESTAMP"
+    if "lifecycle_stage" in updates and "posted_at" not in updates:  # the day he marks it as posted, kept while it stays there
+        sets += ", posted_at = " + ("CASE WHEN lifecycle_stage = 'posted' AND COALESCE(posted_at, '') != '' THEN posted_at ELSE CURRENT_TIMESTAMP END"
+                                    if updates["lifecycle_stage"] == "posted" else "''")
     vals = list(updates.values()) + [short_id]
     with with_db() as conn:
         conn.execute(f"UPDATE short_jobs SET {sets} WHERE id = ?", vals)
         conn.commit()
     return get_short_job(short_id)
+
+
+def posted_not_listed(listed: List[str]) -> Dict[str, int]:
+    """{"2026-12": 3} for posted Shorts outside a list that was cut off, so the count of a month is always whole."""
+    with with_db() as conn:
+        rows = conn.execute("SELECT id, strftime('%Y-%m', posted_at, 'localtime') AS month FROM short_jobs WHERE lifecycle_stage = 'posted'").fetchall()
+    return dict(Counter(r["month"] or "" for r in rows if r["id"] not in set(listed)))
 
 
 def short_spoken(job: Dict[str, Any]) -> str:

@@ -10,6 +10,12 @@ Write each line for Tevis: what he will notice, in plain words, no file or code 
 KINDS = ("new", "better", "fixed")
 
 RELEASES = [
+    {"version": "6.47.0", "date": "2026-12-29", "title": "Four lists in order, and Shorts posted per month", "changes": [
+        ("better", "The lists for Shorts now run in order: Rejected, To decide, Approved, Posted. Posted is a list of its own instead of a line at the bottom of Approved."),
+        ("new", "Posted is grouped by month, with how many Shorts you posted in each. Marking one as posted in December counts it for December. The newest month is open, and a click opens an older one."),
+        ("new", "Forgot to mark one in time? Change its day under Where it's posted, and it moves to the right month."),
+        ("new", "Shorts you had posted already are in there too. Their day is when they were last changed, because the day you marked them wasn't kept before."),
+    ]},
     {"version": "6.46.0", "date": "2026-12-29", "title": "Rejected and Posted, and Shorts that learn from your no", "changes": [
         ("new", "Shorts have a third list, Rejected. Press Reject on a Short, tick everything that is wrong with it, and add your own words if you like. The next Short comes up right away. A reason is never required."),
         ("new", "A Short you leave in To decide for three days moves to Rejected by itself. Changing it starts the three days again, and it says Last day before it goes. Shorts you edited yourself stay. The switch is at the top of Rejected."),

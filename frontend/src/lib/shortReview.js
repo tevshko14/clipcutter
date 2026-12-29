@@ -1,23 +1,30 @@
 import { cardMetric } from './cardText.js'
 // Deciding on finished Shorts: which list one is in, the order to go through them, and what needs his attention.
 
-/** 'decide' (not answered yet), 'rejected', or 'approved', posted or not. Stored as lifecycle_stage active / rejected / scheduled / posted. */
-export const listOf = (job) => ({ active: 'decide', rejected: 'rejected' }[job?.lifecycle_stage || 'active'] || 'approved')
+/** 'rejected', 'decide' (not answered yet), 'approved' (still to post) or 'posted'. Stored as lifecycle_stage rejected / active / scheduled / posted. */
+export const listOf = (job) => ({ active: 'decide', rejected: 'rejected', posted: 'posted' }[job?.lifecycle_stage || 'active'] || 'approved')
 export const isPosted = (job) => !!(job && (job.lifecycle_stage === 'posted' || job.posted_yt || job.posted_ig || job.posted_tt))
 
-/** The day a Short was created, as "Dec 24", with the year once that is another one. Saved in UTC, shown in local time. */
-export function madeOn(job, now = new Date()) {
-  const m = /^(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2}:\d{2})/.exec(job?.created_at || '')
+/** A saved time, which is in UTC, as a Date. null when there is none. */
+export function savedTime(text) {
+  const m = /^(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2}:\d{2})/.exec(text || '')
   const d = m && new Date(`${m[1]}T${m[2]}Z`)
-  if (!d || Number.isNaN(d.getTime())) return ''
+  return d && !Number.isNaN(d.getTime()) ? d : null
+}
+
+/** A day as "Dec 24", with the year once that is another one. Shown in local time. */
+export const madeOn = (job, now = new Date()) => dayText(job?.created_at, now)
+export function dayText(text, now = new Date()) {
+  const d = savedTime(text)
+  if (!d) return ''
   return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', ...(d.getFullYear() !== now.getFullYear() && { year: 'numeric' }) })
 }
 
 /** True on the last day before an unanswered Short moves to Rejected. Any change to it starts its days again. */
 export function lastDay(job, { on, days }, now = Date.now()) {
-  const m = /^(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2}:\d{2})/.exec(job?.updated_at || '')
-  if (!on || !m || listOf(job) !== 'decide' || isPosted(job) || job.source_kind === 'edited_short' || job.status === 'rendering') return false
-  return now - Date.parse(`${m[1]}T${m[2]}Z`) > (days - 1) * 86400000
+  const changed = savedTime(job?.updated_at)
+  if (!on || !changed || listOf(job) !== 'decide' || isPosted(job) || job.source_kind === 'edited_short' || job.status === 'rendering') return false
+  return now - changed.getTime() > (days - 1) * 86400000
 }
 
 /** Why a Short is in Rejected. */
@@ -48,7 +55,7 @@ export function reviewList(jobs, list, source = 'all') {
   return jobs
     .filter((j) => listOf(j) === list && (source === 'all' || j.source_kind === source))
     .map((job, i) => ({ job, i }))
-    .sort((a, b) => isOut(a.job) - isOut(b.job) || rank(a.job) - rank(b.job) || a.i - b.i)
+    .sort((a, b) => (list === 'posted' && (b.job.posted_at || '').localeCompare(a.job.posted_at || '')) || rank(a.job) - rank(b.job) || a.i - b.i)
     .map(({ job }) => job)
 }
 
@@ -157,8 +164,25 @@ export function postedLabel(job) {
   return on.length && on.length < APPS.length ? `Posted on ${on.join(' and ')} only` : 'Posted everywhere'
 }
 
-/** He is done posting it, so it's off his list of ones to post. X goes at his own pace and doesn't hold it back. */
-export const isOut = (job) => job?.lifecycle_stage === 'posted'
+const pad = (n) => String(n).padStart(2, '0')
+
+/** The day he posted it, for a date field: "2026-12-29". And back: noon that day, saved in UTC like every other time. */
+export const dayValue = (text) => { const d = savedTime(text); return d ? `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}` : '' }
+export const daySaved = (day) => new Date(`${day}T12:00:00`).toISOString().slice(0, 19).replace('T', ' ')
+
+/** Posted Shorts by the month he posted them, newest first. `older` counts the ones too far back to be in the list. */
+export function postedMonths(jobs, older = {}) {
+  const months = new Map(Object.entries(older).map(([key, count]) => [key, { key, count, jobs: [] }]))
+  for (const job of jobs) {
+    const key = dayValue(job.posted_at).slice(0, 7)
+    if (!months.has(key)) months.set(key, { key, count: 0, jobs: [] })
+    const month = months.get(key)
+    month.jobs.push(job)
+    month.count += 1
+  }
+  return [...months.values()].sort((a, b) => b.key.localeCompare(a.key))
+    .map((m) => ({ ...m, label: m.key ? new Date(`${m.key}-01T12:00:00`).toLocaleDateString('en-US', { month: 'long', year: 'numeric' }) : 'No day known' }))
+}
 
 /** What to save when he ticks one app, or 'all' of them. It is posted once all of them are ticked, and approved until then. */
 export function tickChange(job, key, on) {
