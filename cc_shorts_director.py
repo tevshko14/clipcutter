@@ -31,6 +31,7 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 
 import cc_director_v2 as director_v2
 import cc_factlock as factlock
+import cc_short_rejects as rejects
 from cc_config import load_config
 from cc_db import row_to_dict, with_db, safe_json as _safe_json
 from cc_log import log
@@ -616,6 +617,7 @@ def _build_shorts_director_prompt(
     research_notes: str = "",
     custom_assets_only: bool = False,
     limit: Optional[int] = None,
+    lessons: str = "",
 ) -> str:
     """`limit` is how many graphics director v2 may use. Without it, v1 aims for a number of beats."""
     density = normalize_motion_density(motion_density)
@@ -719,7 +721,7 @@ CONTEXT:
 - Current Tightened Clip Length: {total_dur:.1f}s
 - Multi-Host Split-Screen Livestream: {'YES' if is_multi_host else 'NO'}
 - Requested Motion Graphics Density: {density_line}
-{analytics_block}{ref_blueprint_block}
+{analytics_block}{ref_blueprint_block}{lessons}
 
 YOUTUBE SHORTS + INSTAGRAM REELS ALGORITHM PLAYBOOK (MANDATORY):
 1. COLD AUDIENCE FIRST: Strangers decide in SECOND 0–1 whether to watch or swipe.
@@ -1643,6 +1645,7 @@ def direct_short_job(
         research_notes=research_notes,
         custom_assets_only=only_custom,
         limit=short_graphics_limit(density, total_dur, active_words) if v2 else None,
+        lessons=rejects.lessons("edit"),
     )
 
     ai_data: Optional[Dict[str, Any]] = None

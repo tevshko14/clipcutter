@@ -1,7 +1,8 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { AlertTriangle, Check, ChevronDown, Copy, Download, FolderOpen, Loader2, RotateCcw, Wand2 } from 'lucide-react'
+import { AlertTriangle, Check, CheckCircle2, ChevronDown, Copy, Download, FolderOpen, Loader2, RotateCcw, Wand2 } from 'lucide-react'
 import { cn } from '@/lib/utils'
-import { APPS, X_SIDES, postedLabel, postedOn, postingText, tickChange } from '@/lib/shortReview'
+import { APPS, X_SIDES, isOut, postedLabel, postedOn, postingText, tickChange } from '@/lib/shortReview'
+import { AppLogo } from './ui/AppLogo'
 import { Button } from './ui/primitives'
 
 const Label = ({ children }) => <h3 className="text-[13px] font-semibold">{children}</h3>
@@ -72,10 +73,10 @@ function Posted({ job, act }) {
       </div>
       {open && (
         <div className="flex flex-wrap gap-5 pl-6">
-          {APPS.map(([key, label]) => <Tick key={key} checked={on.includes(label)} onChange={(yes) => act.tick(tickChange(job, key, yes))}>{label}</Tick>)}
+          {APPS.map(([key, label]) => <Tick key={key} checked={on.includes(label)} onChange={(yes) => act.tick(tickChange(job, key, yes))}><AppLogo app={label} />{label}</Tick>)}
         </div>
       )}
-      <Tick checked={!!job.posted_x} onChange={(yes) => act.tick({ posted_x: yes ? 1 : 0 })}>Posted on X</Tick>
+      <Tick checked={!!job.posted_x} onChange={(yes) => act.tick({ posted_x: yes ? 1 : 0 })}><AppLogo app="X" />Posted on X</Tick>
     </div>
   )
 }
@@ -89,12 +90,15 @@ export function PostPanel({ job, act }) {
   const wait = (what) => <p role="status" className="flex items-center gap-2 text-[13px] text-[var(--ink-secondary)]"><Loader2 className="h-4 w-4 animate-spin" />{what}</p>
   return (
     <section aria-label="Post this Short" className="space-y-6">
-      {job.output_mp4_path && (
+      {(job.output_mp4_path || !isOut(job)) && (
         <div className="flex flex-wrap items-center gap-2 text-[13px]">
+          {!isOut(job) && <Button variant="primary" className="h-10 px-5 text-[14px]" title="On YouTube, Instagram and TikTok. It moves to Posted, and the next one to post comes up." onClick={() => act.tick(tickChange(job, 'all', true))}><CheckCircle2 className="h-4 w-4" />Mark as posted</Button>}
+          {job.output_mp4_path && <>
           {copy?.name && <span title={copy.name} className="flex items-center gap-2"><Check className="h-4 w-4 shrink-0 text-emerald-500" />Saved to your Downloads</span>}
           {copy && !copy.name && <span className="flex items-center gap-2"><AlertTriangle className="h-4 w-4 shrink-0 text-amber-500" />It couldn't be saved to Downloads.</span>}
           {!copy?.name && <Button size="sm" onClick={act.download}><Download className="h-3.5 w-3.5" />Save to Downloads</Button>}
           <Button size="sm" onClick={act.reveal}><FolderOpen className="h-3.5 w-3.5" />Show the file</Button>
+          </>}
         </div>
       )}
       {texts?.state === 'failed' && (
@@ -107,6 +111,7 @@ export function PostPanel({ job, act }) {
         <Label>Titles and captions</Label>
         {(text.length ? text : [['Title', job.title]]).map(([label, value]) => (
           <div key={label} className="flex items-start gap-3 rounded-[8px] border border-[var(--border)] bg-[var(--surface)] px-3 py-2">
+            <AppLogo app={label.split(' ')[0]} size={22} className="mt-0.5" />
             <div className="min-w-0 flex-1">
               <div className="text-[13px] text-[var(--ink-muted)]">{label}</div>
               <div className="line-clamp-2 text-[13px]">{value}</div>
@@ -122,7 +127,7 @@ export function PostPanel({ job, act }) {
       </div>
       {(forX || texts?.state !== 'failed') && (
         <div className="space-y-1.5">
-          <Label>Post for X</Label>
+          <div className="flex items-center gap-2"><AppLogo app="X" /><Label>Post for X</Label></div>
           {forX ? <XPost key={job.id} job={job} act={act} />
             : writing ? wait('Writing two posts for X, so you can pick.')
               : <Button onClick={act.write}><Wand2 className="h-4 w-4" />Write a post for X</Button>}

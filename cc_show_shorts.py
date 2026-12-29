@@ -157,7 +157,7 @@ def _short(job: dict) -> dict:
     notes = ([f"{held} graphic{' is' if held == 1 else 's are'} left out until you confirm the number or quote."] if held else []) + \
             ([f"The automatic check found {seen} thing{'' if seen == 1 else 's'} to look at."] if seen else [])
     status = job["status"]
-    state = "making" if status == "rendering" else "error" if status == "error" else "approved" if stage != "active" else \
+    state = "making" if status == "rendering" else "error" if status == "error" else "rejected" if stage == "rejected" else "approved" if stage != "active" else \
         "ready" if status == "ready" and job.get("output_mp4_path") else "making" if status == "draft" and not job.get("output_mp4_path") else "ready"
     return {"id": job["id"], "title": job["title"], "ticker": job["ticker"], "state": state, "progress": round(float(job.get("progress") or 0)),
             "text": job.get("error_text") if state == "error" else job.get("status_message") or "", "notes": notes if state == "ready" else [],
@@ -182,7 +182,7 @@ def topics(show: dict, specs: Callable[[], list[dict]], cutting: Optional[dict])
         return {"rows": rows, "on": on, "hold": state["hold"] or text, "busy": on or working}
     task = live.running(session_id)
     busy = bool(task and task["status"] == "running")
-    answers = ideas._answers()
+    answers = ideas._card_answers()
     for g in live.plan(session_id):
         key, clips = _key(g["clips"]), _clips_of(session_id, g["clips"])
         row = {"clips": g["clips"], "key": key, "names": g["names"], "start": g["start"], "seconds": g["seconds"], "state": "clip", "text": ""}

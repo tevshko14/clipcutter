@@ -1,8 +1,8 @@
 import { cardMetric } from './cardText.js'
 // Deciding on finished Shorts: which list one is in, the order to go through them, and what needs his attention.
 
-/** 'decide' (not answered yet) or 'approved', posted or not. Stored as lifecycle_stage active / scheduled / posted. */
-export const listOf = (job) => ((job?.lifecycle_stage || 'active') === 'active' ? 'decide' : 'approved')
+/** 'decide' (not answered yet), 'rejected', or 'approved', posted or not. Stored as lifecycle_stage active / rejected / scheduled / posted. */
+export const listOf = (job) => ({ active: 'decide', rejected: 'rejected' }[job?.lifecycle_stage || 'active'] || 'approved')
 export const isPosted = (job) => !!(job && (job.lifecycle_stage === 'posted' || job.posted_yt || job.posted_ig || job.posted_tt))
 
 /** The day a Short was created, as "Dec 24", with the year once that is another one. Saved in UTC, shown in local time. */
@@ -11,6 +11,28 @@ export function madeOn(job, now = new Date()) {
   const d = m && new Date(`${m[1]}T${m[2]}Z`)
   if (!d || Number.isNaN(d.getTime())) return ''
   return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', ...(d.getFullYear() !== now.getFullYear() && { year: 'numeric' }) })
+}
+
+/** True on the last day before an unanswered Short moves to Rejected. Any change to it starts its days again. */
+export function lastDay(job, { on, days }, now = Date.now()) {
+  const m = /^(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2}:\d{2})/.exec(job?.updated_at || '')
+  if (!on || !m || listOf(job) !== 'decide' || isPosted(job) || job.source_kind === 'edited_short' || job.status === 'rendering') return false
+  return now - Date.parse(`${m[1]}T${m[2]}Z`) > (days - 1) * 86400000
+}
+
+/** Why a Short is in Rejected. */
+export function whyText(row, reasons, days) {
+  const why = [...(row?.reasons || []).map((k) => reasons[k]).filter(Boolean), row?.note && `\u201C${row.note}\u201D`].filter(Boolean).join(' \u00B7 ')
+  return { head: row?.auto ? `Moved here after ${days} days without an answer.` : 'You rejected this one.', why }
+}
+
+/** How many of the latest Shorts he approved. Nothing to say before there are five. */
+export function shareText(share) {
+  if (!share || share.of < 5) return { line: '', before: '', why: '' }
+  const line = `You approved ${share.yes} of your last ${share.of} Shorts.`
+  const before = share.before ? `Of the ${share.before.of} before that it was ${share.before.yes}.` : ''
+  const why = share.why.length ? `Most often wrong: ${share.why.map((w) => `${w.reason.toLowerCase()} (${w.times})`).join(', ')}.` : ''
+  return { line, before, why }
 }
 
 export const GROUPS = [
@@ -26,7 +48,7 @@ export function reviewList(jobs, list, source = 'all') {
   return jobs
     .filter((j) => listOf(j) === list && (source === 'all' || j.source_kind === source))
     .map((job, i) => ({ job, i }))
-    .sort((a, b) => (list === 'approved' && isPosted(a.job) - isPosted(b.job)) || rank(a.job) - rank(b.job) || a.i - b.i)
+    .sort((a, b) => isOut(a.job) - isOut(b.job) || rank(a.job) - rank(b.job) || a.i - b.i)
     .map(({ job }) => job)
 }
 
@@ -135,11 +157,14 @@ export function postedLabel(job) {
   return on.length && on.length < APPS.length ? `Posted on ${on.join(' and ')} only` : 'Posted everywhere'
 }
 
-/** What to save when he ticks one app, or 'all' of them. The last tick off makes it only approved again. */
+/** He is done posting it, so it's off his list of ones to post. X goes at his own pace and doesn't hold it back. */
+export const isOut = (job) => job?.lifecycle_stage === 'posted'
+
+/** What to save when he ticks one app, or 'all' of them. It is posted once all of them are ticked, and approved until then. */
 export function tickChange(job, key, on) {
   const now = postedOn(job)
   const fields = Object.fromEntries(APPS.map(([k, name]) => [k, (key === 'all' || k === key ? on : now.includes(name)) ? 1 : 0]))
-  return { ...fields, lifecycle_stage: Object.values(fields).some(Boolean) ? 'posted' : 'scheduled' }
+  return { ...fields, lifecycle_stage: Object.values(fields).every(Boolean) ? 'posted' : 'scheduled' }
 }
 
 // ---------- Fixing one graphic ----------

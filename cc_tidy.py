@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import Any, Callable, Optional
 
 import cc_live_shorts
+import cc_short_rejects as rejects
 from cc_config import APP_DIR, config_transaction, load_config, save_config
 from cc_db import row_to_dict, rows_to_list, with_db
 from cc_log import log
@@ -81,6 +82,7 @@ def finished_copy_is_complete(clip: dict) -> bool:
 
 def published() -> dict[tuple[str, str], dict]:
     """Everything published right now: {(kind, id): {title, when, row}}."""
+    unanswered = rejects.timed_out()  # he may still want these ideas
     found: dict[tuple[str, str], dict] = {}
     with with_db() as conn:
         projects = {p["roughcut_job_id"]: p for p in rows_to_list(conn.execute(
@@ -88,7 +90,8 @@ def published() -> dict[tuple[str, str], dict]:
         jobs = rows_to_list(conn.execute("SELECT id, video_filename, stage, updated_at, motion_json FROM roughcut_jobs").fetchall())
         shorts = rows_to_list(conn.execute("SELECT id, title, updated_at, output_mp4_path FROM short_jobs WHERE lifecycle_stage = 'posted'").fetchall())
         clips = rows_to_list(conn.execute("SELECT id, note, created_at, raw_file, export_file FROM clips WHERE posted = 1 AND raw_file != ''").fetchall())
-        sources = {str((json.loads(r[0] or "{}") or {}).get("source_video") or "") for r in conn.execute("SELECT spec_json FROM short_jobs WHERE COALESCE(lifecycle_stage, '') != 'passed'").fetchall()}
+        sources = {str((json.loads(r[0] or "{}") or {}).get("source_video") or "") for r in conn.execute("SELECT spec_json, lifecycle_stage, id FROM short_jobs").fetchall()
+                   if r["lifecycle_stage"] != "passed" or r["id"] in unanswered}
     for j in jobs:
         p = projects.get(j["id"])
         if (p["status"] if p else j["stage"]) == "published":

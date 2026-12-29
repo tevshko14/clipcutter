@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { canApprove, cardFields, cardLine, graphicsOf, heldText, isPosted, lengthOf, listOf, madeOn, nextId, postedLabel, postedOn, postingText, previewParts, problems, reviewList, tickChange } from '../src/lib/shortReview.js'
+import { canApprove, cardFields, cardLine, graphicsOf, heldText, isOut, isPosted, lastDay, lengthOf, listOf, madeOn, nextId, postedLabel, postedOn, postingText, previewParts, problems, reviewList, shareText, tickChange, whyText } from '../src/lib/shortReview.js'
 
 const job = (id, over = {}) => ({ id, lifecycle_stage: 'active', status: 'ready', output_mp4_path: '/x.mp4', source_kind: 'clip', spec: {}, ...over })
 
@@ -9,11 +9,13 @@ test('older Shorts land in the right list', () => {
   assert.equal(listOf(job('a', { lifecycle_stage: 'scheduled' })), 'approved')
   assert.equal(listOf(job('a', { lifecycle_stage: 'posted' })), 'approved')
   assert.equal(listOf(job('a', { lifecycle_stage: 'archived' })), 'approved')
+  assert.equal(listOf(job('a', { lifecycle_stage: 'rejected' })), 'rejected')
 })
 
 test('approved Shorts share one list, with the posted ones last', () => {
   const jobs = [job('old', { lifecycle_stage: 'posted' }), job('ticked', { lifecycle_stage: 'scheduled', posted_yt: true }), job('new', { lifecycle_stage: 'scheduled' }), job('open')]
-  assert.deepEqual(reviewList(jobs, 'approved').map((j) => j.id), ['new', 'old', 'ticked'])
+  assert.deepEqual(reviewList(jobs, 'approved').map((j) => j.id), ['ticked', 'new', 'old'])
+  assert.deepEqual(reviewList(jobs, 'approved').filter(isOut).map((j) => j.id), ['old']) // on YouTube only, so still one to post
   assert.deepEqual(jobs.map(isPosted), [true, true, false, false])
 })
 
@@ -107,10 +109,30 @@ test('one tick for everywhere, with single apps when he needs them', () => {
   assert.equal(postedLabel({ ...approved, ...all }), 'Posted everywhere')
   const two = { ...approved, ...all, ...tickChange({ ...approved, ...all }, 'posted_tt', false) }
   assert.equal(postedLabel(two), 'Posted on YouTube and Instagram only')
-  assert.equal(two.lifecycle_stage, 'posted')
+  assert.equal(two.lifecycle_stage, 'scheduled') // still one to post
+  assert.equal(tickChange(two, 'posted_tt', true).lifecycle_stage, 'posted')
   assert.equal(tickChange(two, 'all', false).lifecycle_stage, 'scheduled')
   // Marked as posted before there were ticks
   const old = job('b', { lifecycle_stage: 'posted' })
   assert.equal(postedOn(old).length, 3)
-  assert.deepEqual(tickChange(old, 'posted_ig', false), { posted_yt: 1, posted_ig: 0, posted_tt: 1, lifecycle_stage: 'posted' })
+  assert.deepEqual(tickChange(old, 'posted_ig', false), { posted_yt: 1, posted_ig: 0, posted_tt: 1, lifecycle_stage: 'scheduled' })
+})
+
+test('only the last day before a Short moves is marked', () => {
+  const now = Date.parse('2026-12-29T12:00:00Z'), rule = { on: true, days: 3 }
+  const at = (updated_at, over) => lastDay(job('a', { updated_at, ...over }), rule, now)
+  assert.equal(at('2026-12-27 11:00:00'), true)
+  assert.equal(at('2026-12-27 13:00:00'), false)
+  assert.equal(at('2026-12-27 11:00:00', { source_kind: 'edited_short' }), false)
+  assert.equal(at('2026-12-27 11:00:00', { lifecycle_stage: 'scheduled' }), false)
+  assert.equal(lastDay(job('a', { updated_at: '2026-12-27 11:00:00' }), { ...rule, on: false }, now), false)
+})
+
+test('why a Short was rejected, and how many he approves', () => {
+  const reasons = { graphics: 'Graphics are off' }
+  assert.deepEqual(whyText({ reasons: ['graphics'], note: 'busy' }, reasons, 3), { head: 'You rejected this one.', why: 'Graphics are off \u00B7 \u201Cbusy\u201D' })
+  assert.deepEqual(whyText({ reasons: [], auto: true }, reasons, 3), { head: 'Moved here after 3 days without an answer.', why: '' })
+  assert.equal(shareText({ of: 4, yes: 1, why: [] }).line, '')
+  assert.deepEqual(shareText({ of: 20, yes: 9, before: { of: 20, yes: 5 }, why: [{ reason: 'Graphics are off', times: 4 }] }),
+    { line: 'You approved 9 of your last 20 Shorts.', before: 'Of the 20 before that it was 5.', why: 'Most often wrong: graphics are off (4).' })
 })

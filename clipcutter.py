@@ -210,6 +210,7 @@ import cc_show_shorts as show_shorts
 import cc_receipts as receipts
 import cc_short_ideas as short_ideas
 import cc_short_cleanup as short_cleanup
+import cc_short_rejects as short_rejects
 import cc_shorts_director as shorts_dir
 import cc_x_threads as xthreads_eng
 import cc_changelog
@@ -10855,6 +10856,8 @@ def api_shorts_job_detail(short_id):
     }
     fields = {k: v for k, v in data.items() if k in allowed}
     typed_ids = [str(i) for i in data.get("typed_ids") or []]
+    if fields.get("lifecycle_stage") == "rejected":
+        return jsonify({"error": "Use Reject for that."}), 400
     if "layout" in fields and fields["layout"] not in short_video.VALID_SHORT_LAYOUTS:
         return jsonify({"error": f"Invalid layout: {fields['layout']}"}), 400
     if "spec" in fields and not isinstance(fields["spec"], dict):
@@ -10878,7 +10881,30 @@ def api_shorts_job_detail(short_id):
         updated = shorts_eng.update_short_job(short_id, **fields)
     if not updated:
         return jsonify({"error": "Short job not found"}), 404
+    if "lifecycle_stage" in fields:
+        short_rejects.forget(short_id)
     return jsonify({"ok": True, "job": updated})
+
+
+@app.route("/api/shorts/rejected", methods=["GET", "POST"])
+def api_shorts_rejected():
+    """Why each one was rejected and how many he approves lately. POST {"on"} switches the move after three days."""
+    if request.method == "POST":
+        short_rejects.set_on(bool((request.get_json(silent=True) or {}).get("on")))
+    return jsonify({"ok": True, **short_rejects.view()})
+
+
+@app.route("/api/shorts/jobs/<short_id>/reject", methods=["POST"])
+def api_shorts_reject(short_id):
+    """He turns a Short down, with {"reasons", "note"}, or says why for one that is there already. {"undo": true} brings it back."""
+    data = request.get_json(silent=True) or {}
+    try:
+        job = short_rejects.bring_back(short_id) if data.get("undo") else short_rejects.reject(short_id, [str(r) for r in data.get("reasons") or []], str(data.get("note") or ""))
+    except ValueError as e:
+        return jsonify({"error": str(e)}), 400
+    if not job:
+        return jsonify({"error": "That Short isn't there any more."}), 404
+    return jsonify({"ok": True, "job": job, **{k: v for k, v in short_rejects.view().items() if k != "reasons"}})
 
 
 @app.route("/api/shorts/jobs/<short_id>/yes", methods=["POST"])
@@ -12358,6 +12384,9 @@ def main():
     early.begin_loop(_channel_url)
     where_left.begin_loop(numbers.videos, lambda: news.now_et().date())
     auto_numbers.begin_loop(lambda: news.now_et().date(), plan.numbers_changed)
+
+    # Shorts nobody answered for three days move to Rejected
+    short_rejects.start()
 
     # Put the working files of published work in the Trash
     tidy.start()

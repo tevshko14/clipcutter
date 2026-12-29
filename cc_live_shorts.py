@@ -28,6 +28,7 @@ from typing import Any, Callable, Optional
 import numpy as np
 
 import cc_cuts
+import cc_short_rejects as rejects
 import cc_shorts as sh
 from cc_config import APP_DIR, load_config
 from cc_db import rows_to_list, with_db
@@ -498,7 +499,7 @@ How he cuts these himself:
 - Every join must read as natural speech. Read your script back as one text before you answer.
 
 Length: {length}
-{examples}
+{examples}{lessons}
 THE RECORDING. Lines with a number are his. Lines marked "other" are someone else, for context only.
 {said}
 
@@ -521,14 +522,14 @@ def _numbered(said: list[dict]) -> str:
     return "\n".join(out)
 
 
-def prompt_for(said: list[dict], names: list[str], examples: list[str] = (), wrong: str = "") -> str:
+def prompt_for(said: list[dict], names: list[str], examples: list[str] = (), wrong: str = "", lessons: str = "") -> str:
     mine = sum(l["end"] - l["start"] for l in said if l["me"] is not False)
     known = any(l["me"] is not None for l in said)
     length = (f"{AIM_SEC[0]} to {AIM_SEC[1]} seconds. He talks for {mine:.0f} seconds here, so choose." if mine > AIM_SEC[1]
               else f"he only talks for {mine:.0f} seconds here, so keep nearly all of it. Never pad.")
     others = ("Nothing anyone else says." if known else
               "The voices couldn't be told apart here, so work out from the words who is answering, and leave out the co-host.")
-    text = PROMPT.format(names=", ".join(names) or "(no name)", others=others, length=length, said=_numbered(said),
+    text = PROMPT.format(names=", ".join(names) or "(no name)", others=others, length=length, said=_numbered(said), lessons=lessons,
                          examples="".join(f"\nA CUT HE MADE HIMSELF, to show his taste:\n{e}\n" for e in examples))
     return f"{text}\n\nYour last answer had a problem: {wrong}\nFix that and answer again in the same JSON." if wrong else text
 
@@ -612,7 +613,7 @@ def problem_with(cut: list[dict], segments: list[dict], said: list[dict]) -> str
 
 
 def write(said: list[dict], names: list[str], sound: Optional[np.ndarray] = None, examples: list[str] = (),
-          asker: Callable[[str], tuple[dict, str]] = ask) -> dict:
+          asker: Callable[[str], tuple[dict, str]] = ask, lessons: str = "") -> dict:
     """{"title", "ticker", "take", "segments", "engine", "note"}. Falls back to his whole answers when the AI can't help."""
     if not turns(said):
         raise ValueError("You barely talk in this one, so there is nothing to cut.")
@@ -620,7 +621,7 @@ def write(said: list[dict], names: list[str], sound: Optional[np.ndarray] = None
     wrong = ""
     try:
         for _ in range(2):
-            data, model = asker(prompt_for(said, names, examples, wrong))
+            data, model = asker(prompt_for(said, names, examples, wrong, lessons))
             cut = [p for p in data["cut"] if isinstance(p, dict)]
             cut = [p for p in cut if isinstance(p.get("line"), int) and 0 <= p["line"] < len(said) and said[p["line"]]["me"] is not False] if wrong else cut
             segments = segments_for([p for p in cut if not (isinstance(p.get("line"), int) and 0 <= p["line"] < len(said) and said[p["line"]]["me"] is False)], said, sound)
@@ -746,7 +747,7 @@ def draft(session_id: str, clip_ids: list[str], say: Callable[[str], None] = lam
     said = lines(words, who(path))
     say("Choosing the cut")
     sound = _sound(path, 0, 24 * 3600)
-    cut = write(said, names, sound, past_cuts(), asker=(ask_plan if plan_only else ask) if use_ai else _no_ai)
+    cut = write(said, names, sound, past_cuts(), asker=(ask_plan if plan_only else ask) if use_ai else _no_ai, lessons=rejects.lessons("cut"))
     say("Tidying the pauses")
     everything, cut["segments"], stutters = finish_cuts(path, [w for l in said for w in l["words"]], without_pauses(said, cut["segments"]))
     media = Path(path)  # the graphics and captions read this file again, so it keeps the names he'd want and one copy of a stutter
@@ -885,10 +886,11 @@ def unused_joins(older_than: float) -> list[Path]:
     if not files:
         return out
     with with_db() as conn:
-        rows = rows_to_list(conn.execute("SELECT spec_json, lifecycle_stage, strftime('%s', updated_at) AS at FROM short_jobs WHERE source_kind = ?", (SOURCE_KIND,)).fetchall())
+        rows = rows_to_list(conn.execute("SELECT id, spec_json, lifecycle_stage, strftime('%s', updated_at) AS at FROM short_jobs WHERE source_kind = ?", (SOURCE_KIND,)).fetchall())
     needed: set[str] = set()
+    unanswered = rejects.timed_out()
     for r in rows:
-        if r["lifecycle_stage"] not in ("posted", "passed") or float(r["at"] or 0) >= older_than:
+        if r["lifecycle_stage"] not in ("posted", "passed") or r["id"] in unanswered or float(r["at"] or 0) >= older_than:
             spec = json.loads(r["spec_json"] or "{}")
             needed |= {str(spec.get("source_video") or ""), str(spec.get("preview_video") or "")}
     return [f for f in files if str(f) not in needed]

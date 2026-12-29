@@ -6885,7 +6885,7 @@ let showShorts = { show: '', data: null, drawn: {}, open: {}, saying: {}, full: 
 
 const SS_STATE = {
   waiting: ['', 'Marked'], cutting: ['busy', 'Cutting'], next: ['busy', 'Up next'], writing: ['busy', 'Writing the draft'], clip: ['', 'No draft yet'],
-  draft: ['you', 'Draft ready'], passed: ['', 'You passed'], making: ['busy', 'Making it'], ready: ['you', 'Ready to approve'], approved: ['good', 'Approved'],
+  draft: ['you', 'Draft ready'], passed: ['', 'You passed'], making: ['busy', 'Making it'], ready: ['you', 'Ready to approve'], approved: ['good', 'Approved'], rejected: ['', 'Rejected'],
   error: ['bad', "Couldn't be made"], failed: ['bad', 'No draft'], stopped: ['bad', "Couldn't be cut"],
 };
 
@@ -6973,12 +6973,12 @@ function showShortsRow(r, i, d) {
     <span class="ss-dot ${dot}"></span>
     <span class="ss-names">${r.names.map(esc).join(' <span class="live-shorts-plus">+</span> ')}</span>
     <span class="ss-meta">${fmtHMS(r.start)} · ${mins} min</span>
-    <span class="ss-state">${(r.state === 'waiting' && d.on) || (r.state === 'next' && d.hold) ? 'Waiting' : label}</span>
+    <span class="ss-state">${(r.state === 'waiting' && d.on) || (r.state === 'next' && d.hold) ? 'Waiting' : r.draft?.waited ? 'No answer' : label}</span>
     ${r.state === 'clip' ? go(`showShortsOne(${i})`, 'Draft this one') : ''}
     ${r.state === 'failed' ? go(`showShortsOne(${i})`, 'Try again') : ''}
     ${r.state === 'stopped' ? go(`showShortsRecut(${i})`, 'Try again') : ''}
     ${r.state === 'passed' ? go(`showShortsAnswer(${i}, { answer: 'undo' })`, 'Undo') : ''}
-    ${['approved', 'error'].includes(r.state) ? go(`showShortsOpen(${i})`, 'Open') : ''}
+    ${['approved', 'rejected', 'error'].includes(r.state) ? go(`showShortsOpen(${i})`, 'Open') : ''}
   </div>`;
   if (r.state === 'draft') return line + showShortsDraft(r, i, d);
   if (r.state === 'ready') return line + showShortsReady(r, i);
@@ -6986,7 +6986,7 @@ function showShortsRow(r, i, d) {
     return `${line}<div class="ss-why" role="status">${esc(r.short.title)}${r.text ? ` · ${esc(r.text)}` : ''}</div>
       <div class="ss-bar"><i style="width:${Math.max(2, Math.min(100, r.short.progress))}%"></i></div>`;
   }
-  if (r.state === 'approved') return `${line}<div class="ss-why">${esc(r.short.title)}</div>`;
+  if (r.state === 'approved' || r.state === 'rejected') return `${line}<div class="ss-why">${esc(r.short.title)}</div>`;
   if (r.state === 'passed') return `${line}<div class="ss-why">${esc([r.draft.title, r.draft.reason, r.draft.note].filter(Boolean).join(' · '))}</div>`;
   return r.text ? `${line}<div class="ss-why${dot === 'bad' ? ' bad' : ''}">${esc(r.text)}</div>` : line;
 }

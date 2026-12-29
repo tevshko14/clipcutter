@@ -81,7 +81,7 @@ function IdeaCard({ idea, reasons, busy, onAnswer }) {
 
         {passed ? (
           <div className="flex flex-wrap items-center gap-3 pt-1 text-[13px] text-[var(--ink-secondary)]">
-            <span>{['You passed', idea.reason, idea.note].filter(Boolean).join(' · ')}</span>
+            <span>{[idea.waited ? 'Moved here after 3 days without an answer' : 'You passed', idea.reason, idea.note].filter(Boolean).join(' · ')}</span>
             <button type="button" className={BTN} disabled={busy} onClick={() => onAnswer(idea, { answer: 'undo' })}><RotateCcw className="h-3.5 w-3.5" />Bring back</button>
           </div>
         ) : saying ? (

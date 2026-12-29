@@ -11,6 +11,7 @@ import time
 import uuid
 from typing import Any
 
+import cc_short_rejects as rejects
 import cc_shorts as sh
 from cc_db import rows_to_list, with_db
 from cc_live_shorts import usual_look
@@ -55,7 +56,7 @@ def _card(job: dict[str, Any], answers: dict[str, dict]) -> dict[str, Any]:
         "text": " ".join(str(w.get("word") or "").strip() for w in spec.get("words") or []),
         "seconds": round(sum(s["end"] - s["start"] for s in segments) or float(spec.get("duration_est_sec") or 0), 1),
         "segments": segments, "created_at": job["created_at"],
-        "reason": REASONS.get(answer.get("reason") or "", ""), "note": answer.get("note") or "",
+        "waited": bool(answer.get("waited")), "reason": REASONS.get(answer.get("reason") or "", ""), "note": answer.get("note") or "",
     }
 
 
@@ -64,8 +65,13 @@ def _answers() -> dict[str, dict]:
         return {r["short_id"]: r for r in rows_to_list(conn.execute("SELECT * FROM short_answers").fetchall())}
 
 
+def _card_answers() -> dict[str, dict]:
+    """His answers, plus the ideas that moved without one."""
+    return {**{i: {"waited": True} for i in rejects.timed_out()}, **_answers()}
+
+
 def listing(stage: str = "idea") -> list[dict[str, Any]]:
-    answers = _answers()
+    answers = _card_answers()
     return [_card(j, answers) for j in sh.list_short_jobs(lifecycle_stage=stage, limit=200)]
 
 
@@ -99,10 +105,12 @@ def answer(short_id: str, yes: bool, reason: str = "", note: str = "") -> bool:
 
 def undo_no(short_id: str) -> bool:
     with with_db() as conn:
-        moved = conn.execute("UPDATE short_jobs SET lifecycle_stage = 'idea' WHERE id = ? AND lifecycle_stage = 'passed'", (short_id,)).rowcount
+        moved = conn.execute("UPDATE short_jobs SET lifecycle_stage = 'idea', updated_at = CURRENT_TIMESTAMP WHERE id = ? AND lifecycle_stage = 'passed'", (short_id,)).rowcount
         if moved:
             conn.execute("DELETE FROM short_answers WHERE short_id = ?", (short_id,))
         conn.commit()
+    if moved:
+        rejects.forget(short_id)
     return bool(moved)
 
 
@@ -171,7 +179,7 @@ def answered_spans(source_kind: str, source_id: str) -> list[list[dict[str, Any]
     out = []
     for row in rows:
         spec = sh._hydrate_short_row(row)["spec"]
-        if row["lifecycle_stage"] in ("idea", "passed") or row["id"] in answers:
+        if row["lifecycle_stage"] in ("idea", "passed", "rejected") or row["id"] in answers:
             out.append(spec.get("original_segments") or spec.get("segments") or [])
     return [s for s in out if s]
 
@@ -183,13 +191,15 @@ def taste_block() -> str:
         jobs = conn.execute(
             "SELECT * FROM short_jobs WHERE lifecycle_stage IN ('posted', 'scheduled') ORDER BY updated_at DESC LIMIT 15").fetchall()
         posted = [sh._hydrate_short_row(r) for r in rows_to_list(jobs)]
-    known = {r["short_id"] for r in rows}
+    known, gone = {r["short_id"] for r in rows}, rejects.pick_nos()
     likes = [f'- "{_line(p["title"], 80)}": {_line(p["spec"]["take_summary"], 220)} ({"he published this one" if p["lifecycle_stage"] == "posted" else "he approved the finished Short"})'
              for p in posted if p["spec"].get("take_summary") and p["id"] not in known]
-    likes += [f'- "{_line(r["title"], 80)}": {_line(r["take"], 220)}' for r in rows if r["yes"]]
+    likes += [f'- "{_line(r["title"], 80)}": {_line(r["take"], 220)}' for r in rows if r["yes"] and r["short_id"] not in gone]
     passes = []
     for r in rows:
-        if not r["yes"]:
+        if r["short_id"] in gone:
+            passes.append(f'- "{_line(r["title"], 80)}": {_line(r["take"], 220)} WHY NOT: he liked the idea but rejected the finished Short. {_line(gone[r["short_id"]], 260)}')
+        elif not r["yes"]:
             why = ". ".join(x for x in (REASONS.get(r["reason"], ""), f'He wrote: {_line(r["note"], 200)}' if r["note"] else "") if x)
             passes.append(f'- "{_line(r["title"], 80)}": {_line(r["take"], 220)}' + (f" WHY NOT: {why}" if why else ""))
     if not likes and not passes:

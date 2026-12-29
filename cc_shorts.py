@@ -111,7 +111,7 @@ def _sanitize_slug(raw: str, fallback: str = "SHORT") -> str:
     return cleaned[:40] or fallback
 
 
-VALID_SHORT_LIFECYCLE_STAGES = ("active", "scheduled", "posted", "archived", "idea", "passed")
+VALID_SHORT_LIFECYCLE_STAGES = ("active", "scheduled", "posted", "archived", "idea", "passed", "rejected")
 _NOT_YET_SHORTS = "COALESCE(lifecycle_stage, '') NOT IN ('idea', 'passed')"  # waiting for Tevis's yes, or got a no
 
 
@@ -169,7 +169,7 @@ def list_short_jobs(
     params.append(lim)
     with with_db() as conn:
         rows = rows_to_list(
-            conn.execute(f"SELECT * FROM short_jobs{where} ORDER BY created_at DESC LIMIT ?", params).fetchall()
+            conn.execute(f"SELECT * FROM short_jobs{where} ORDER BY COALESCE(lifecycle_stage, '') = 'rejected', created_at DESC LIMIT ?", params).fetchall()
         )
     return [_hydrate_short_row(r) for r in rows if r]  # type: ignore[misc]
 

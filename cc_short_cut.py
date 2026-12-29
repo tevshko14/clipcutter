@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any, Callable, Optional
 
 import cc_live_shorts as live
+import cc_short_rejects as rejects
 import cc_shorts as sh
 import cc_shorts_director as sdir
 from cc_db import rows_to_list, with_db
@@ -57,7 +58,7 @@ How he cuts these himself:
 - Every join must read as natural speech. Read your script back as one text before you answer.
 
 Length: {length}
-{others}{examples}
+{others}{examples}{lessons}
 THE VIDEO, line by line, with the time each line starts. Lines marked * are the moment that was found. Use as many or as few of them as the story needs.
 {said}
 
@@ -87,13 +88,13 @@ def video_lines(words: list[dict], found: list[dict]) -> list[dict]:
     return said
 
 
-def prompt_for(job: dict, said: list[dict], others: list[str], examples: list[str], wrong: str = "") -> str:
+def prompt_for(job: dict, said: list[dict], others: list[str], examples: list[str], wrong: str = "", lessons: str = "") -> str:
     text = PROMPT.format(
         title=job.get("title") or "", take=(job.get("spec") or {}).get("take_summary") or "work it out from the marked lines",
         length=f"as long as this one story needs, usually {AIM_SEC[0]} to {AIM_SEC[1]} seconds and never under {LEAST_SEC + 5}. When the point is made, stop. Never add a side story to get longer.",
         others="".join(["\nOther Shorts from this video, so leave their point to them:\n", *(f"- {o}\n" for o in others)]) if others else "",
         examples="".join(f"\nA SHORT HE CUT HIMSELF, to show his taste (its facts are not for this one):\n{e}\n" for e in examples),
-        said="\n".join(f"[{i}]{'*' if l['found'] else ''} {sh._fmt_mmss(l['start'])} ({l['end'] - l['start']:.0f}s) {l['text']}" for i, l in enumerate(said)))
+        lessons=lessons, said="\n".join(f"[{i}]{'*' if l['found'] else ''} {sh._fmt_mmss(l['start'])} ({l['end'] - l['start']:.0f}s) {l['text']}" for i, l in enumerate(said)))
     return f"{text}\n\nYour last answer had a problem: {wrong}\nFix that and answer again in the same JSON." if wrong else text
 
 
@@ -160,7 +161,7 @@ def problems(segments: list[dict], said: list[dict]) -> list[str]:
 def _others(job: dict) -> list[str]:
     with with_db() as conn:
         rows = rows_to_list(conn.execute(
-            "SELECT * FROM short_jobs WHERE source_kind = ? AND source_id = ? AND id != ? AND COALESCE(lifecycle_stage, '') != 'passed' ORDER BY created_at DESC LIMIT 8",
+            "SELECT * FROM short_jobs WHERE source_kind = ? AND source_id = ? AND id != ? AND COALESCE(lifecycle_stage, '') NOT IN ('passed', 'rejected') ORDER BY created_at DESC LIMIT 8",
             (job["source_kind"], job["source_id"], job["id"])).fetchall())
     return [f"{r['title']}: {(sh._hydrate_short_row(r)['spec'].get('take_summary') or '')[:200]}" for r in rows]
 
@@ -183,7 +184,7 @@ def rewrite(job: dict, asker: Optional[Callable[[str], tuple[dict, str]]] = None
     wrong = ""
     try:
         for _ in range(2):
-            data, model = asker(prompt_for(job, said, others, examples, wrong))
+            data, model = asker(prompt_for(job, said, others, examples, wrong, rejects.lessons("cut")))
             cut = [p for p in data.get("cut") or [] if isinstance(p, dict)]
             segments = with_his_rhythm(live.without_pauses(said, live.segments_for(cut, said, sound)), said, kept)
             bad = problems(segments, said)

@@ -10,6 +10,18 @@ Write each line for Tevis: what he will notice, in plain words, no file or code 
 KINDS = ("new", "better", "fixed")
 
 RELEASES = [
+    {"version": "6.46.0", "date": "2026-12-29", "title": "Rejected and Posted, and Shorts that learn from your no", "changes": [
+        ("new", "Shorts have a third list, Rejected. Press Reject on a Short, tick everything that is wrong with it, and add your own words if you like. The next Short comes up right away. A reason is never required."),
+        ("new", "A Short you leave in To decide for three days moves to Rejected by itself. Changing it starts the three days again, and it says Last day before it goes. Shorts you edited yourself stay. The switch is at the top of Rejected."),
+        ("new", "Short ideas you leave for three days move to the ones you passed on, so only fresh ones wait for a yes."),
+        ("new", "Nothing is deleted. Every Short in Rejected keeps its video and its edit, and Bring back puts it where it was, with three new days."),
+        ("new", "Approved now only holds what you still have to post. Press Mark as posted once a Short is out, and it moves to Posted while the next one comes up. Posted is one closed line at the bottom of the list with the number on it, and a click opens it."),
+        ("better", "The titles, captions and ticks have the logo of YouTube, Instagram, TikTok or X next to the name, so you see at a glance where a text goes."),
+        ("better", "A Short that is out on YouTube only, or any two of the three, stays in Approved and says where it is already. X is still a tick of its own."),
+        ("new", "Your reasons shape the next Shorts. Not interesting, no opinion or old news steers which moments are picked and what is kept. A wrong start or end and choppy cuts go to the step that cuts. Graphics, numbers and framing go to the step that edits."),
+        ("new", "A Short that only ran out of days teaches nothing, because you may just not have got to it. Press Say why on it if you want it to count."),
+        ("new", "The top of Rejected shows how many of your latest Shorts you approved, next to the ones before, and what is wrong most often."),
+    ]},
     {"version": "6.45.1", "date": "2026-12-28", "title": "Search and clips first in Market Desk, and numbers read right", "changes": [
         ("new", "Market Desk has a search box. Type a stock, a company or any words, and it finds the stories about it, then the ones that only mention it, with the sentence. It looks through your earlier lists too: click one to open that day."),
         ("new", "Every video has the title card and the subscribe clip. Before DaVinci opens, ClipCutter checks the finished timeline for both. If one is missing, it stops, says why, and offers to put it back or to export without it."),

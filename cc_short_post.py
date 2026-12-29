@@ -19,6 +19,7 @@ import cc_factlock as factlock
 import cc_live_shorts as live
 import cc_names as names
 import cc_producer as producer
+import cc_short_rejects as rejects
 import cc_shorts as sh
 from cc_log import log
 import cc_work
@@ -221,6 +222,7 @@ def approve(short_id: str) -> Optional[dict[str, Any]]:
     if job.get("status") != "ready" or not Path(job.get("output_mp4_path") or "/nothing").is_file():
         raise ValueError("The finished video can't be found. Make it again first.")
     sh.update_short_job(short_id, lifecycle_stage="scheduled")
+    rejects.forget(short_id)
     save_copy(job)
     start(short_id)
     return sh.get_short_job(short_id)
