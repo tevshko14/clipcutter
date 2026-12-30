@@ -3,7 +3,7 @@ import { CalendarPlus, Check, ChevronDown, ExternalLink, FileText, Loader2, Plus
 import { toast } from 'sonner'
 import { api } from '@/lib/api'
 import { cn } from '@/lib/utils'
-import { agenda, arrange, clock, isoDay, joinable, lastTime, laterShow, openVideos, pct, searchView, tickerCounts, watchRows } from '@/lib/marketNews'
+import { agenda, arrange, clock, isoDay, joinable, lastTime, laterShow, latestCheck, openVideos, pct, searchView, tickerCounts, watchRows } from '@/lib/marketNews'
 import { LivePanel, useLive } from '@/components/LiveBar'
 import { hms, markedAt, marksFor } from '@/lib/liveShow'
 import { TickerBadge } from '@/components/ui/TickerBadge'
@@ -24,13 +24,12 @@ const dayName = (iso, opts) => {
 const longDay = (iso) => dayName(iso, { weekday: 'long', month: 'long', day: 'numeric' })
 const shortDay = (iso) => dayName(iso, { weekday: 'short', month: 'short', day: 'numeric' })
 
-export function MarketNews({ onOpenCard, onCardsChanged }) {
+export function MarketNews({ onOpenCard }) {
   const [data, setData] = useState(null)
   const [day, setDay] = useState('')
   const [live, setLive] = useState(null)
   const [mode, setMode] = useState('') // '' lets the day decide: everything for the first show, only what's new for a later one
   const [open, setOpen] = useState({})
-  const [older, setOlder] = useState(false)
   const [sort, setSort] = useState(() => localStorage.getItem('cc_news_sort') || 'time')
   const [ticker, setTicker] = useState('')
   const [time, setTime] = useState('')
@@ -96,9 +95,12 @@ export function MarketNews({ onOpenCard, onCardsChanged }) {
   }
 
   const whole = arrange(data, false)
-  const canSplit = whole.added + whole.updated > 0
+  const canSplit = whole.added + whole.updated + whole.foundLater > 0
   const since = canSplit && (mode ? mode === 'since' : laterShow(data))
   const view = arrange(data, since, { sort, filter: { ticker, time } })
+  const check = latestCheck(data)
+  const checkClock = check ? clock(check.from, data.day) : ''
+  const onlyLatest = time === 'new'
   const filtered = Boolean(ticker || time)
   const hits = searching && found ? searchView(data, found.stories, { sort, filter: { ticker, time } }) : null
   const plan = agenda(data)
@@ -106,6 +108,7 @@ export function MarketNews({ onOpenCard, onCardsChanged }) {
   const worked = [...data.batches].reverse().find((b) => b.finished && !b.problem)
   const firstClock = view.first ? at(view.first.started) : ''
   const sinceLabel = firstClock.endsWith('AM') ? 'this morning' : firstClock
+  const cutoff = onlyLatest ? checkClock : firstClock
   const before = view.first ? data.prices[view.first.id] : null
   const shownPrices = isToday && live ? live : Object.values(data.prices).sort((a, b) => b.at - a.at)[0]
   const empty = !data.stories.length
@@ -117,6 +120,7 @@ export function MarketNews({ onOpenCard, onCardsChanged }) {
     setBusy('')
     if (d.error) { toast.error(d.error); return }
     pickDay('')
+    if (onlyLatest) setTime('new') // this check is what he wants to see
     setData(d)
   }
 
@@ -179,7 +183,7 @@ export function MarketNews({ onOpenCard, onCardsChanged }) {
           <h1 className="text-[24px] font-semibold tracking-[-0.025em] text-[var(--ink)]">{longDay(data.day)}</h1>
           <p className="mt-0.5 text-[13px] text-[var(--ink-secondary)]">
             {worked ? `Updated ${at(worked.finished)}` : isToday ? 'Not checked yet' : 'No news saved'}
-            {canSplit && ` · ${[view.added && `${view.added} new`, view.updated && `${view.updated} updated`].filter(Boolean).join(', ')} since ${firstClock}`}
+            {canSplit && ` · ${[whole.added && `${whole.added} new`, whole.updated && `${whole.updated} updated`].filter(Boolean).join(', ') || 'Nothing new'} since ${firstClock}`}
             {data.note && ` · ${data.note}`}
           </p>
         </div>
@@ -243,6 +247,7 @@ export function MarketNews({ onOpenCard, onCardsChanged }) {
               <TickerFilter counts={tickerCounts(data.stories)} value={ticker} onChange={setTicker} />
               <Select value={time} onChange={(e) => setTime(e.target.value)} title="Filter by time">
                 <option value="">Any time</option>
+                {check && <option value="new">New since {checkClock}</option>}
                 {isToday && <option value="1">Last hour</option>}
                 {isToday && <option value="3">Last 3 hours</option>}
                 {isToday && <option value="12">Last 12 hours</option>}
@@ -260,23 +265,20 @@ export function MarketNews({ onOpenCard, onCardsChanged }) {
             </div>
           )}
           {hits ? <Found hits={hits} asked={found.asked} filtered={filtered} today={data.today} row={(s) => row(s, 1, false)} onOpen={openOn} /> : <>
-          {filtered && view.shown === 0 && <p className="py-10 text-center text-[13px] text-[var(--ink-secondary)]">No stories match. Clear the filters to see the whole list.</p>}
+          {filtered && view.shown === 0 && <p className="py-10 text-center text-[13px] text-[var(--ink-secondary)]">{onlyLatest ? `Nothing new${ticker ? ` about ${ticker}` : ''} since ${checkClock}.` : 'No stories match.'} Clear the filters to see the whole list.</p>}
           {view.top.length > 0 && (
-            <Group name={since ? 'New for the show' : 'Top stories for the show'}>{view.top.map((s, i) => row(s, i, true))}</Group>
+            <Group name={onlyLatest ? `New since ${checkClock}` : since ? 'New for the show' : 'Top stories for the show'}>{view.top.map((s, i) => row(s, i, true))}</Group>
           )}
           {view.more.length > 0 && <Group name="More news" later={view.top.length > 0}>{view.more.map((s, i) => row(s, i, false))}</Group>}
           {view.sectors.length > 0 && view.top.length > 0 && <h2 className="mt-10 text-[20px] font-semibold tracking-[-0.02em] text-[var(--ink)]">More news</h2>}
           {view.sectors.map((x) => <Group key={x.key} name={x.name} small>{x.stories.map((s, i) => row(s, i, false))}</Group>)}
-          {view.older.length > 0 && (
-            <section className="mt-8">
-              <button type="button" aria-expanded={older} onClick={() => setOlder(!older)}
-                className="flex w-full cursor-pointer items-center gap-2 border-t border-[var(--border)] py-3 text-left text-[13px] text-[var(--ink-secondary)] hover:text-[var(--ink)]">
-                <ChevronDown className={cn('h-3.5 w-3.5 transition-transform', !older && '-rotate-90')} />
-                From {firstClock.endsWith('AM') ? 'this morning' : 'earlier'}, nothing new ({view.older.length})
-              </button>
-              {older && <div className="divide-y divide-[var(--border)]">{view.older.map((s, i) => row(s, i, false))}</div>}
-            </section>
+          {view.late.length > 0 && (
+            <Group name="New to you, but older" says={`From before ${cutoff}, but not on your list until now.`} later={view.top.length + view.more.length + view.sectors.length > 0}>
+              {view.late.map((s, i) => row(s, i, false))}
+            </Group>
           )}
+          {view.again.length > 0 && <Fold name={`On an earlier day's list, nothing new (${view.again.length})`}>{view.again.map((s, i) => row(s, i, false))}</Fold>}
+          {view.older.length > 0 && <Fold name={`From ${firstClock.endsWith('AM') ? 'this morning' : 'earlier'}, nothing new (${view.older.length})`}>{view.older.map((s, i) => row(s, i, false))}</Fold>}
           </>}
         </div>
 
@@ -311,7 +313,7 @@ export function MarketNews({ onOpenCard, onCardsChanged }) {
 
       {making && (
         <MakeVideo story={making} day={data.day} today={data.today} onClose={() => setMaking(null)}
-          onMade={(d) => { setMaking(null); setData(d); onCardsChanged?.() }} />
+          onMade={(d) => { setMaking(null); setData(d) }} />
       )}
     </div>
   )
@@ -339,10 +341,28 @@ function Progress({ run }) {
   )
 }
 
-function Group({ name, small, later, children }) {
+/** Stories he doesn't need for the show, closed until he asks. */
+function Fold({ name, children }) {
+  const [open, setOpen] = useState(false)
+  return (
+    <section className="mt-8">
+      <button type="button" aria-expanded={open} onClick={() => setOpen(!open)}
+        className="flex w-full cursor-pointer items-center gap-2 border-t border-[var(--border)] py-3 text-left text-[13px] text-[var(--ink-secondary)] hover:text-[var(--ink)]">
+        <ChevronDown className={cn('h-3.5 w-3.5 transition-transform', !open && '-rotate-90')} />
+        {name}
+      </button>
+      {open && <div className="divide-y divide-[var(--border)]">{children}</div>}
+    </section>
+  )
+}
+
+function Group({ name, says, small, later, children }) {
   return (
     <section className={small ? 'mt-6' : later ? 'mt-10' : ''}>
-      <h2 className={cn('border-b border-[var(--border)] pb-2.5', small ? 'text-[14px] font-medium text-[var(--ink-secondary)]' : 'text-[20px] font-semibold tracking-[-0.02em] text-[var(--ink)]')}>{name}</h2>
+      <div className="border-b border-[var(--border)] pb-2.5">
+        <h2 className={small ? 'text-[14px] font-medium text-[var(--ink-secondary)]' : 'text-[20px] font-semibold tracking-[-0.02em] text-[var(--ink)]'}>{name}</h2>
+        {says && <p className="mt-0.5 text-[13px] text-[var(--ink-secondary)]">{says}</p>}
+      </div>
       <div className="divide-y divide-[var(--border)]">{children}</div>
     </section>
   )
@@ -452,7 +472,8 @@ function Story({ story: s, day, first, ticker, big, open, explaining, onExplain,
             {[...s.tickers].sort((a, b) => (b === ticker) - (a === ticker)).slice(0, 4).map((t) => <TickerBadge key={t} ticker={t} />)}
             <span className="whitespace-nowrap tabular-nums">{clock(lastTime(s), day) || 'Time not shown'}</span>
             <span className="text-[var(--ink-muted)]">{(newest || s.links[0]).source}</span>
-            {s.mark && <Tag tone={s.mark === 'New' ? 'ok' : 'info'}>{s.mark}</Tag>}
+            {s.mark && <Tag tone={{ New: 'ok', Updated: 'info' }[s.mark]}>{s.mark}</Tag>}
+            {s.again && <span title={s.again.headline}><Tag>Also on {dayName(s.again.day, { weekday: 'long' })}</Tag></span>}
             {s.project_id && <span className="inline-flex items-center gap-1 text-[var(--ok)]"><Check className="h-3.5 w-3.5" />On your calendar</span>}
           </span>
           {(s.says || newest) && !open && <span className="mt-1.5 block text-[14px] leading-normal text-[var(--ink)]">{s.says || newest.text}</span>}
@@ -591,14 +612,14 @@ function Watchlist({ rows, since, from }) {
         <h2 className="text-[14px] font-semibold text-[var(--ink)]">Watchlist</h2>
         <span className="text-[12px] text-[var(--ink-muted)]">{since ? `Biggest moves since ${from}` : early ? 'Premarket' : 'Last price'}</span>
       </div>
-      <table className="w-full text-[13px] tabular-nums">
+      <table className={cn('w-full tabular-nums', since ? 'text-[12px]' : 'text-[13px]')}>
         <tbody>
           {rows.map((r) => (
             <tr key={r.symbol} className="border-b border-[var(--border)] last:border-0">
               <td className="py-1.5"><TickerBadge ticker={r.symbol} /></td>
               <td className="py-1.5 text-right text-[var(--ink-secondary)]">${r.price.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td>
-              {since && <td className="py-1.5 pl-3 text-right" title={`Since ${from}`}><Move v={r.since} /></td>}
-              <td className="py-1.5 pl-3 text-right" title="Today"><Move v={r.pct} plain={since} /></td>
+              {since && <td className="py-1.5 pl-2 text-right" title={`Since ${from}`}><Move v={r.since} /></td>}
+              <td className={cn('py-1.5 text-right', since ? 'pl-2' : 'pl-3')} title="Today"><Move v={r.pct} plain={since} /></td>
             </tr>
           ))}
         </tbody>

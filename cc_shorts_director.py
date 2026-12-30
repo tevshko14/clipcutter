@@ -392,6 +392,7 @@ def match_trigger_phrase_to_words(
 
 # ---------- 4. AI Shorts Producer & Visual Director Schema + Prompt ----------
 
+PLAN_TIMEOUT_SEC = 240  # his Claude plan needs longer for a whole Short than the 50 seconds other questions get
 SHORTS_DIRECTOR_SCHEMA: Dict[str, Any] = {
     "type": "object",
     "properties": {
@@ -826,9 +827,19 @@ Return ONLY valid JSON using THESE EXACT TOP-LEVEL KEYS (no markdown fences, no 
 }}"""
 
 
-def _call_director_llm(prompt: str) -> Tuple[Optional[Dict[str, Any]], str]:
-    """Call fastest connected LLM first (Gemini Flash API ~2s -> APIs -> Claude CLI -> Codex -> Neon CLI)."""
+def _call_director_llm(prompt: str, plan_only: bool = False) -> Tuple[Optional[Dict[str, Any]], str]:
+    """Call fastest connected LLM first (Gemini Flash API ~2s -> APIs -> Claude CLI -> Codex -> Neon CLI).
+
+    plan_only: his Claude plan and nothing else, or cc_live_shorts.PlanAway."""
     import cc_title_lab as tlab
+
+    if plan_only:
+        import cc_live_shorts as live
+
+        data, label = live.plan_json(prompt, SHORTS_DIRECTOR_SCHEMA, timeout_sec=PLAN_TIMEOUT_SEC)
+        if not (isinstance(data, dict) and isinstance(data.get("beats"), list) and data["beats"]):
+            raise live.PlanAway("Its answer had no graphics in it.")
+        return data, label
 
     cfg = load_config()
     keys = tlab._get_provider_keys(cfg)
@@ -842,7 +853,7 @@ def _call_director_llm(prompt: str) -> Tuple[Optional[Dict[str, Any]], str]:
         attempts.append(("openai_api", lambda: tlab._call_openai_api_json(prompt, keys["openai"])))
     cbin = tlab._find_cli_bin("claude", [cfg.get("claude_bin") or ""])
     if cbin and tlab._is_claude_cli_logged_in(cbin):
-        attempts.append(("claude_cli", lambda: tlab._call_claude_cli_json(prompt, SHORTS_DIRECTOR_SCHEMA, cbin)))
+        attempts.append(("claude_cli", lambda: tlab._call_claude_cli_json(prompt, SHORTS_DIRECTOR_SCHEMA, cbin, timeout_sec=PLAN_TIMEOUT_SEC)))
     codex_bin = tlab._find_cli_bin("codex", [cfg.get("codex_bin") or ""])
     if codex_bin and tlab._is_codex_cli_logged_in(codex_bin):
         attempts.append(("codex_cli", lambda: tlab._call_codex_cli_json(prompt, codex_bin)))
@@ -1569,6 +1580,7 @@ def direct_short_job(
     custom_assets_only: Optional[bool] = None,
     director: Optional[str] = None,
     say: Callable[[str], None] = lambda message: None,
+    plan_only: bool = False,
 ) -> Dict[str, Any]:
     """Run the full AI Shorts Producer & Visual Director on a Short job ($0 Claude CLI + WhisperX 20ms).
 
@@ -1662,7 +1674,7 @@ def direct_short_job(
         ai_data = director_v2._answer(ask("design", prompt, []), "beats")
         engine_used = run["model"]
     elif use_llm:
-        ai_data, lbl = _call_director_llm(prompt)
+        ai_data, lbl = _call_director_llm(prompt, plan_only)
         if ai_data:
             engine_used = lbl
 
@@ -1739,7 +1751,7 @@ def direct_short_job(
         cleanup.tidy_new_plan(directed_beats, with_sources, active_words)
         if planned_by_ai:
             # One more small call: cards that say very little are written again from his own words.
-            fine = short_cards.improve_plan(job.get("title") or "", job.get("ticker") or "", directed_beats, with_sources, active_words)
+            fine = short_cards.improve_plan(job.get("title") or "", job.get("ticker") or "", directed_beats, with_sources, active_words, plan_only)
             spec["cards_ok"] = sorted({*(spec.get("cards_ok") or []), *fine})
         placed_asset_ids = {str(b.get("asset_id") or "") for b in directed_beats if b.get("asset_id")}
         user_media_beats = [

@@ -1421,11 +1421,13 @@ def _call_short_miner_llm(
     *,
     tier: str = "discover",
     allow_empty_shorts: bool = False,
+    plan_only: bool = False,
 ) -> Tuple[Optional[Dict[str, Any]], str]:
-    """2-tier Shorts Producer LLM router:
+    """2-tier Shorts Producer LLM router (plan_only: his Claude plan and nothing else, or cc_live_shorts.PlanAway):
     - `tier="editorial"` (Pass 2 Executive Producer / single-video discovery): Claude Paid Sub CLI -> Anthropic API -> OpenAI API -> Gemini Pro (thinking=2048) -> Gemini Flash (thinking=1024) -> Codex -> AGY.
     - `tier="discover"` (parallel multi-chapter scan on long 2h streams): Gemini Flash (thinking=1024) -> Claude API -> OpenAI API -> Claude CLI -> Codex -> AGY.
     """
+    import cc_live_shorts as live
     import cc_title_lab as tlab
 
     cfg = load_config()
@@ -1438,7 +1440,9 @@ def _call_short_miner_llm(
     agy_bin = tlab._find_cli_bin("agy", [cfg.get("agy_bin") or ""])
 
     attempts: List[Tuple[str, Callable[[], Tuple[Dict[str, Any], str]]]] = []
-    if tier == "editorial":
+    if plan_only:
+        attempts.append(("claude_plan", lambda: live.plan_json(prompt, SHORT_MINER_SCHEMA)))
+    elif tier == "editorial":
         # Quality-first editorial brain: Claude Paid Sub / Sonnet first, then GPT-4.1, then Gemini Pro with thinking!
         if claude_cli_ok:
             attempts.append(("claude_cli", lambda: tlab._call_claude_cli_json(prompt, SHORT_MINER_SCHEMA, cbin, timeout_sec=95)))
@@ -1511,9 +1515,13 @@ def _call_short_miner_llm(
                 ):
                     return data, model_lbl
             log.warning("Short miner provider %s returned JSON with 0 valid timed segments; falling through", name)
+        except live.PlanAway:
+            raise
         except Exception as e:
             log.info("Short miner provider %s skipped: %s", name, str(e)[:140])
             continue
+    if plan_only:
+        raise live.PlanAway("Its answer couldn't be used.")
     return None, ""
 
 
@@ -1802,6 +1810,7 @@ def mine_shorts_from_units(
     clean_voice: bool = False,
     use_llm: bool = True,
     progress_cb: Optional[Callable[[str], None]] = None,
+    plan_only: bool = False,
 ) -> Dict[str, Any]:
     """Core dual-source miner V4: Opinion-Backed Take Engine + Claude Executive Producer kill gate."""
     from concurrent.futures import ThreadPoolExecutor
@@ -1846,7 +1855,7 @@ def mine_shorts_from_units(
                     chapter_label=f"Part {ch_idx}/{total_ch}",
                 )
                 ch_data, ch_model = _call_short_miner_llm(
-                    ch_prompt, units=kept_units, tier="discover", allow_empty_shorts=True
+                    ch_prompt, units=kept_units, tier="discover", allow_empty_shorts=True, plan_only=plan_only
                 )
                 return ch_idx, ch_data, ch_model
 
@@ -1870,7 +1879,7 @@ def mine_shorts_from_units(
             prompt = _build_miner_prompt(kept_units, ticker, topic, 0 if is_auto else max_shorts, is_multi_host, source_kind)
             # Single-video / clip fits in one pass -> use quality-first editorial brain directly!
             llm_data, model_lbl = _call_short_miner_llm(
-                prompt, units=kept_units, tier="editorial", allow_empty_shorts=True
+                prompt, units=kept_units, tier="editorial", allow_empty_shorts=True, plan_only=plan_only
             )
             if llm_data:
                 llm_evaluated_source = True
@@ -1939,7 +1948,7 @@ def mine_shorts_from_units(
                     try:
                         p2_prompt = _build_script_doctor_prompt(drafts_for_doctor, kept_units, ticker, source_kind=source_kind)
                         p2_data, p2_model = _call_short_miner_llm(
-                            p2_prompt, units=kept_units, tier="editorial", allow_empty_shorts=True
+                            p2_prompt, units=kept_units, tier="editorial", allow_empty_shorts=True, plan_only=plan_only
                         )
                         if p2_data and isinstance(p2_data.get("shorts"), list):
                             p2_ran_cleanly = True
@@ -2076,6 +2085,7 @@ def mine_shorts_from_roughcut(
     job_id: str,
     count: Optional[int] = 0,
     use_llm: bool = True,
+    plan_only: bool = False,
 ) -> Dict[str, Any]:
     """Dynamically mine standalone vertical Shorts directly from an analyzed Studio Rough Cut job (zero re-transcription)."""
     with with_db() as conn:
@@ -2134,6 +2144,7 @@ def mine_shorts_from_roughcut(
         is_multi_host=False,
         clean_voice=False,
         use_llm=use_llm,
+        plan_only=plan_only,
     )
     # Apply strict outtake guard + automatic filler/pause tightening on every mined Rough Cut Short!
     if kept_spans and res.get("jobs"):

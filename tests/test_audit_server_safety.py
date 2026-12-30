@@ -77,7 +77,7 @@ class ShortSpecPatch(IsolatedDb):
     def test_edit_made_while_ai_director_runs_is_kept(self):
         sid = self._job()
 
-        def slow_llm(_prompt):
+        def slow_llm(_prompt, _plan_only=False):
             sh.patch_short_job_spec(sid, {"caption_y": 1111})  # the user drags captions meanwhile
             return None, ""
 

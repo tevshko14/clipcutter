@@ -20,7 +20,6 @@ import {
   Lock,
   MessageSquareText,
   Mic,
-  Newspaper,
   Plus,
   RefreshCw,
   Scissors,
@@ -47,12 +46,11 @@ import { doneSteps, nextStep, openingScreen, VIDEO_STEPS } from '@/lib/nextStep'
 import { realTicker } from '@/lib/ticker'
 import { ActionMenu } from '@/components/ui/ActionMenu'
 import { WeeklyCalendarView, matchProjectToTier, TIER_COLORS, FALLBACK_TIERS } from '@/components/WeeklyCalendarView'
-import { MarketNews } from '@/components/MarketNews'
 import { CardNumbers } from '@/components/CardNumbers'
 import { VideoIdeas } from '@/components/VideoIdeas'
 import { StageChecklistBar } from '@/components/StageChecklistBar'
 
-const BACK_TO = { board: 'the board', market_desk: 'Market Desk', ideas: 'Ideas' }
+const BACK_TO = { board: 'the board', ideas: 'Ideas' }
 
 function statusTone(p) {
   if (p.busy || p.visuals_status === 'building') return { tone: 'info', pulse: true, label: 'Working' }
@@ -76,6 +74,7 @@ export function ProducerView({
   returnHomeNonce = 0,
   refreshNonce = 0,
   onStudioSubViewChange,
+  onBackToMarket = null,
   onSelectProjectId,
   onOpenNewVideo,
   onOpenRoughcutJob,
@@ -102,6 +101,7 @@ export function ProducerView({
   const [listFailed, setListFailed] = useState(false)
   const [viewMode, setViewMode] = useState(() => (initialStepHint !== null && initialStepHint !== undefined ? 'detail' : studioSubView || 'calendar')) // 'calendar' | 'board' | 'market_desk' | 'detail' | 'split'
   const [returnView, setReturnView] = useState('calendar')
+  const backTo = onBackToMarket ? 'Market Desk' : BACK_TO[returnView] || 'the calendar'
   const [newTagText, setNewTagText] = useState('')
   const [tagsOpen, setTagsOpen] = useState(false)
   const [replaceCut, setReplaceCut] = useState(false)
@@ -291,7 +291,7 @@ export function ProducerView({
 
   // Sync external studioSubView changes (e.g. from Command Palette or sidebar)
   useEffect(() => {
-    if (studioSubView && ['calendar', 'board', 'market_desk', 'ideas'].includes(studioSubView)) {
+    if (studioSubView && ['calendar', 'board', 'ideas'].includes(studioSubView)) {
       setViewMode(studioSubView)
       if (studioSubView === 'calendar' || studioSubView === 'board') {
         setReturnView(studioSubView)
@@ -1152,10 +1152,10 @@ export function ProducerView({
     if (current?.id) loadProject(current.id, false)
   }
 
-  if (['calendar', 'board', 'market_desk', 'ideas'].includes(viewMode)) {
+  if (['calendar', 'board', 'ideas'].includes(viewMode)) {
     return (
       <div className="flex h-full flex-col overflow-hidden bg-[var(--bg)]">
-        {/* Unified Studio Top Bar: Calendar (Default) | Board (Kanban) | Market Desk */}
+        {/* Unified Studio Top Bar: Calendar (Default) | Board (Kanban) | Ideas */}
         <header className="flex h-[52px] shrink-0 items-center justify-between gap-2 border-b border-[var(--border)] bg-[var(--surface)] px-3.5 xl:px-5 min-w-0">
           <div className="flex items-center gap-2.5 min-w-0">
             <h1 className="hidden sm:block text-[16px] font-semibold tracking-[-0.015em] text-[var(--ink)] shrink-0">Videos</h1>
@@ -1163,7 +1163,6 @@ export function ProducerView({
               {[
                 { id: 'calendar', label: 'Calendar', icon: Calendar },
                 { id: 'board', label: 'Board', icon: Kanban },
-                { id: 'market_desk', label: 'Market Desk', icon: Newspaper },
                 { id: 'ideas', label: 'Ideas', icon: Lightbulb },
               ].map((tab) => {
                 const Icon = tab.icon
@@ -1273,15 +1272,6 @@ export function ProducerView({
           />
         )}
 
-        {viewMode === 'market_desk' && (
-          <div className="min-h-0 flex-1 overflow-y-auto">
-            <MarketNews
-              onOpenCard={(pid) => { setReturnView('market_desk'); onSelectProjectId?.(pid); setViewMode('detail') }}
-              onCardsChanged={() => { loadList(false); loadDash() }}
-            />
-          </div>
-        )}
-
         {viewMode === 'ideas' && (
           <div className="min-h-0 flex-1 overflow-y-auto">
             <VideoIdeas onUpdateNumbers={onUpdateNumbers} onOpenNewVideo={onOpenNewVideo} onOpenCard={(pid) => { setReturnView('ideas'); onSelectProjectId?.(pid); setViewMode('detail') }}
@@ -1373,7 +1363,7 @@ export function ProducerView({
           <>
             <header className="flex shrink-0 items-center justify-between gap-3 border-b border-[var(--border)] bg-[var(--surface)] px-5 py-2.5">
               <div className="flex min-w-0 items-center gap-2.5">
-                <Button variant="ghost" size="icon-xs" onClick={() => setViewMode(returnView || 'calendar')} aria-label={`Back to ${BACK_TO[returnView] || 'the calendar'}`} title={`Back to ${BACK_TO[returnView] || 'the calendar'}`}>
+                <Button variant="ghost" size="icon-xs" onClick={onBackToMarket || (() => setViewMode(returnView || 'calendar'))} aria-label={`Back to ${backTo}`} title={`Back to ${backTo}`}>
                   <ArrowLeft className="h-4 w-4" />
                 </Button>
                 {realTicker(current.ticker) && <TickerBadge ticker={current.ticker} size="md" className="shrink-0" />}

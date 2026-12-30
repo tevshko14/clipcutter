@@ -108,7 +108,7 @@ Already on today's list. Never send these again as stories. When something new h
 {items}
 """
 BEFORE = """
-Covered on the last list. Leave these out unless something new has happened since, and then say only what is new:
+On the lists of the last days, so the host has had these. Leave them out, also when another outlet reports them now. Only when something new has happened since, send that as a story, with only what is new in the headline:
 {items}
 """
 EXTRA = ""","releases":[{"name":"November PCE inflation","time":"YYYY-MM-DD HH:MM","url":"","rows":[{"label":"Core PCE, yearly","expected":"3.4%","actual":""}]}],"coming":[{"date":"YYYY-MM-DD","time":"HH:MM","what":"","tickers":[]}]"""
@@ -559,35 +559,67 @@ def _line(s: dict) -> str:
     return f'[{s["id"]}] {"/".join(s["tickers"]) or "economy"}: {s["headline"]}. {last}'
 
 
+def earlier(day: str, now: dt.datetime) -> list[tuple[str, dict]]:
+    """Every story of the days before that a show can still repeat, back to the day before the last close, the latest day first."""
+    first = (last_close(now).date() - dt.timedelta(1)).isoformat()
+    return [(d, s) for d in days(8) if first <= d < day for s in load(d)["stories"]][:250]
+
+
 def build_prompt(topic: str, data: dict, since: dt.datetime, now: dt.datetime) -> str:
     known = KNOWN.format(since=_said(since), items="\n".join(map(_line, data["stories"]))) if data["stories"] else ""
-    if not data["batches"][1:]:
-        before = [s for d in days(6) if (last_close(now).date() - dt.timedelta(1)).isoformat() <= d < data["day"] for s in load(d)["stories"]]
-        if before:
-            known += BEFORE.format(items="\n".join(f'- {"/".join(s["tickers"])}: {s["headline"]}' for s in before[:60]))
+    before = earlier(data["day"], now)
+    if before:
+        known += BEFORE.format(items="\n".join(f'- {"/".join(s["tickers"]) or "economy"}: {s["headline"]}' for _, s in before))
     return PROMPT.format(now=_said(now), since=_said(since), topic=next(t for k, _, t in TOPICS if k == topic), known=known,
                          sectors=", ".join(k for k, _ in SECTORS), more=MORE, shape=MORE_SHAPE, extra=EXTRA if topic == "markets" else "") + (
         "\n\"releases\": only economic reports due or published today that can move the whole market: inflation, jobs, growth, retail sales, confidence, home sales, manufacturing. Leave out small weekly ones like mortgage rates, mortgage applications and rig counts. Give the expected number for each row. Leave \"actual\" as \"\" until the number is out.\n\"coming\": first everything else on today's calendar that viewers should be reminded of: Fed speakers and minutes, Treasury auctions, earnings before the open or after the close, court rulings, votes, product events, early closes. Then dated events in the next 30 days that matter to this show: earnings, Fed meetings, data, deadlines, lockups, court dates. \"time\" is Eastern in 24 hour form, or \"\" when no time is set; don't repeat the time in \"what\". Keep \"what\" under 12 words. Don't repeat today's \"releases\" here." if topic == "markets" else "")
 
 
-SAME = {"type": "object", "properties": {"same": {"type": "array", "items": {"type": "array", "items": {"type": "string"}}}}, "required": ["same"]}
+_PAIRS = {"type": "array", "items": {"type": "array", "items": {"type": "string"}}}
+SAME = {"type": "object", "properties": {"same": _PAIRS, "again": {"type": "array", "items": {"type": "object", "properties": {k: {"type": "string"} for k in ("today", "earlier", "new")}, "required": ["today", "earlier", "new"]}}}, "required": ["same"]}
+AGAIN = """
+
+The host already had the stories below on an earlier day. In "again", pair each story from TODAY'S LIST marked NEW with an earlier one about the same event, if there is one.
+For each pair, compare the two and write in "new" what today's story says that the earlier one doesn't: another number, forecast, date, company, step, decision, reaction or price move. A deal that was due to close and has now closed is new. So is a rumor that is now confirmed. Leave "new" empty only when the host would be telling viewers the very same thing twice, for example because another outlet reports it now.
+Two stories on the same theme, or about the same company, are not the same event. Don't pair those.
+EARLIER DAYS:
+"""
+
+
+def tidy_prompt(data: dict, fresh: set[str], before: list[tuple[str, dict]]) -> str:
+    return ("These are stories on one day's market news list. In \"same\", find entries that report the SAME event, only worded differently or from another outlet. "
+            "Two different events about one company are not the same. When unsure, leave them apart.\nTODAY'S LIST:\n" + "\n".join(("NEW " if s["id"] in fresh else "") + _line(s) for s in data["stories"]) +
+            (AGAIN + "\n".join(_line(s) for _, s in before) if before else "") +
+            '\nAnswer with JSON only: {"same": [["n_1", "n_2"]], "again": [{"today": "n_1", "earlier": "n_5", "new": ""}]}. "same" has one list of ids per event that appears more than once today. Leave a list empty when there is nothing.')
 
 
 def tidy(day: str, batch: str) -> None:
-    """Searches run side by side, so two can bring the same story in different words. Join those."""
+    """Searches run side by side, so two can bring the same story in different words. Join those, and mark what he had on an earlier day."""
     data = load(day)
     fresh = {s["id"] for s in data["stories"] if s["batch"] == batch}
-    if not fresh or len(data["stories"]) < 2:
+    before = earlier(day, now_et())
+    if not fresh or (len(data["stories"]) < 2 and not before):
         return
-    prompt = ("These are stories on one day's market news list. Find entries that report the SAME event, only worded differently or from another outlet. "
-              "Two different events about one company are not the same. When unsure, leave them apart.\n" + "\n".join(map(_line, data["stories"])) +
-              '\nAnswer with JSON only: {"same": [["n_1", "n_2"]]}, one list of ids per event that appears more than once, or {"same": []}.')
     try:
-        answer, _ = live.plan_json(prompt, SAME, timeout_sec=90)
+        answer, _ = live.plan_json(tidy_prompt(data, fresh, before), SAME, timeout_sec=120)
     except Exception as e:  # the list is fine without it
         log.info("News: couldn't check for repeats: %s", str(e)[:120])
         return
-    change(day, lambda d: join_same(d, answer.get("same"), batch))
+
+    def both(d: dict) -> None:
+        mark_again(d, answer.get("again"), batch, before)
+        join_same(d, answer.get("same"), batch)
+    change(day, both)
+
+
+def mark_again(data: dict, found: Any, batch: str, before: list[tuple[str, dict]]) -> None:
+    """Say on a story that he had it on an earlier day. It stays on the list, so a wrong mark loses nothing."""
+    old = {s["id"]: (d, s) for d, s in before}
+    new = {s["id"]: s for s in data["stories"] if s["batch"] == batch}
+    for x in _list(found):
+        if isinstance(x, dict) and str(x.get("today")) in new and str(x.get("earlier")) in old and x.get("new") == "":  # it has to say that nothing is new
+            day, was = old[str(x["earlier"])]
+            new[str(x["today"])]["again"] = {"day": day, "headline": was["headline"]}
 
 
 def join_same(data: dict, groups: Any, batch: str) -> None:
@@ -605,6 +637,8 @@ def join_same(data: dict, groups: Any, batch: str) -> None:
                 keep["updates"].append(_as_update(s, batch))
             else:
                 _join(keep, s)
+                if not s.get("again"):
+                    keep.pop("again", None)  # one of the two has something he didn't know
             order.pop(s["id"])
     data["stories"] = [s for s in data["stories"] if s["id"] in order]
 
@@ -895,6 +929,16 @@ def snapshot(day: str, batch: str) -> None:
 
 # ---------- what the screen and the PDF show ----------
 
+def last_run_before(day: str) -> str:
+    """When the last run of the saved day before this one began: what "new" means for a day's first list."""
+    for d in days(60):
+        if d < day:
+            runs = [b for b in load(d)["batches"] if b.get("finished") and not b.get("problem") and not b.get("slept")]
+            if runs:
+                return runs[-1]["started"]
+    return ""
+
+
 def state(day: str = "") -> dict:
     now = now_et()
     today = now.date().isoformat()
@@ -910,7 +954,7 @@ def state(day: str = "") -> dict:
     run = run if run.get("day") == day else None
     if run:
         run["topics"] = [{"key": k, "name": NAMES[k], "state": v} for k, v in run["topics"].items()]
-    return {**data, "explaining": sorted(EXPLAINING), "today": today, "now": now.strftime("%Y-%m-%dT%H:%M"), "run": run, "note": note_for(dt.date.fromisoformat(day)), "days": sorted(set(days()) | {today}, reverse=True),
+    return {**data, "explaining": sorted(EXPLAINING), "last_before": last_run_before(day), "today": today, "now": now.strftime("%Y-%m-%dT%H:%M"), "run": run, "note": note_for(dt.date.fromisoformat(day)), "days": sorted(set(days()) | {today}, reverse=True),
             "sectors": [{"key": k, "name": n} for k, n in SECTORS], "settings": settings(), "next": next_run(now)}
 
 

@@ -46,6 +46,7 @@ import { createShortSaves } from '@/lib/shortSaves'
 import { slotToGraphic } from '@/lib/slotGraphic'
 import { NameQuestions } from './NameQuestions'
 import { useRejects } from './ShortReject'
+import { usePublished } from './ShortSource'
 import { heldText, listOf, nextId, reviewList, showsUnchecked } from '@/lib/shortReview'
 import {
   hasBeatOrderOrOverlapIssues,
@@ -448,6 +449,7 @@ export function ShortsStudioView({
   useEffect(() => {
     loadAll()
   }, [loadAll])
+  const published = usePublished(useCallback(() => void loadAll(true), [loadAll]))
   useEffect(() => {
     if (!shortToOpen) return
     setSelectedId(shortToOpen)
@@ -2344,6 +2346,7 @@ export function ShortsStudioView({
         />
       ) : subView === 'ideas' ? (
         <ShortIdeas
+          published={published}
           refresh={ideasNonce}
           onCount={onIdeasCountChange}
           onYes={followMake}
@@ -2653,6 +2656,7 @@ export function ShortsStudioView({
           cleanup={cleanup}
           rejects={rejects}
           olderPosted={olderPosted}
+          published={published}
           onCleanup={() => { void cleanup.load(); setShowCleanup(true) }}
           titleOf={(id) => jobs.find((j) => j.id === id)?.title || ''}
           jobs={reviewJobs}

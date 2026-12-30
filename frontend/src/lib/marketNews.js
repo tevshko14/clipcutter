@@ -1,4 +1,4 @@
-/** What Market Desk shows first: which stories are new since the day's first run, and in what order. */
+/** What Market Desk shows first: which stories are new since the day's first run or the check before, and in what order. */
 
 const TOP = 5
 
@@ -18,11 +18,34 @@ export function firstBatch(data) {
   return (data.batches || []).find((b) => used.has(b.id)) || null
 }
 
-export function mark(story, first) {
-  if (!first) return ''
-  if (story.batch !== first.id) return 'New'
-  return (story.updates || []).some((u) => u.batch !== first.id) ? 'Updated' : ''
+/** What came in after the day's first list. Only what really happened after it is "New". */
+export const sinceFirstList = (data) => {
+  const first = firstBatch(data)
+  return first && { from: first.started || '', has: (batch) => batch !== first.id }
 }
+
+/** What the latest check brought, and when the check before it began, on this day or an earlier one. */
+export function latestCheck(data) {
+  const used = new Set((data.stories || []).flatMap((s) => [s.batch, ...(s.updates || []).map((u) => u.batch)]))
+  const runs = (data.batches || []).filter((b) => used.has(b.id) || (b.finished && !b.problem && !b.slept))
+  const last = runs[runs.length - 1]
+  const from = runs[runs.length - 2]?.started || data.last_before || ''
+  return last && from ? { from, has: (batch) => batch === last.id } : null
+}
+
+/** New, Updated, or Found later: it wasn't on the list yet, but it's from before then. Without a time it counts as new. */
+export function mark(story, since) {
+  if (!since) return ''
+  const from = since.from.slice(0, 16)
+  const fresh = (x) => since.has(x.batch) && (!from || !x.time || x.time >= from)
+  const updates = story.updates || []
+  if (hadBefore(story)) return ''
+  if (since.has(story.batch)) return fresh(story) || updates.some(fresh) ? 'New' : 'Found later'
+  return updates.some((u) => since.has(u.batch)) ? 'Updated' : ''
+}
+
+/** He had this on an earlier day, and nothing came in about it since. */
+export const hadBefore = (story) => Boolean(story.again) && !(story.updates || []).length
 
 /** When something last happened in a story: its own time, or its newest update's. */
 export function lastTime(story) {
@@ -32,10 +55,11 @@ export function lastTime(story) {
 const byRank = (a, b) => b.rank - a.rank || lastTime(b).localeCompare(lastTime(a))
 const byTime = (a, b) => lastTime(b).localeCompare(lastTime(a)) || b.rank - a.rank
 
-/** Stories can be narrowed to one ticker, and to what happened in the last hours or on the day itself. */
-export function matches(story, { ticker = '', time = '' } = {}, day = '', now = '') {
+/** Stories can be narrowed to one ticker, and to the latest check, the last hours or the day itself. */
+export function matches(story, { ticker = '', time = '' } = {}, day = '', now = '', check = null) {
   if (ticker && !story.tickers.includes(ticker)) return false
   if (!time) return true
+  if (time === 'new') return Boolean(check) && (check.has(story.batch) || Boolean(mark(story, check)))
   const at = lastTime(story)
   if (!at) return false
   if (time === 'day') return at.slice(0, 10) === day
@@ -81,32 +105,44 @@ export function tickerCounts(stories) {
 /** Top stories are always their own block. Within each block: newest first, or most important first and by sector. */
 export function arrange(data, sinceFirst, { sort = 'time', filter = {} } = {}) {
   const first = firstBatch(data)
-  const every = (data.stories || []).map((s) => ({ ...s, mark: mark(s, first) }))
-  const all = every.filter((s) => matches(s, filter, data.day, data.now)).sort(byRank)
-  const shown = sinceFirst ? all.filter((s) => s.mark) : all
+  const check = latestCheck(data)
+  const day = sinceFirstList(data)
+  const latest = filter.time === 'new'
+  const onlyNew = sinceFirst || latest
+  const every = (data.stories || []).map((s) => ({ ...s, mark: mark(s, latest ? check : day) }))
+  const all = every.filter((s) => matches(s, filter, data.day, data.now, check)).sort(byRank)
+  const again = all.filter(hadBefore)
+  const fresh = all.filter((s) => !hadBefore(s))
+  const late = onlyNew ? fresh.filter((s) => s.mark === 'Found later') : []
+  const shown = onlyNew ? fresh.filter((s) => s.mark && s.mark !== 'Found later') : fresh
   const top = shown.filter((s) => s.rank >= 6).slice(0, TOP)
   const rest = shown.filter((s) => !top.includes(s))
-  if (sort === 'time') [top, rest].forEach((list) => list.sort(byTime))
+  if (sort === 'time') [top, rest, late].forEach((list) => list.sort(byTime))
+  const count = (m) => every.filter((s) => s.mark === m).length
   return {
     first,
     shown: all.length,
-    untimed: filter.time ? every.filter((s) => !lastTime(s) && matches(s, { ticker: filter.ticker })).length : 0,
+    untimed: filter.time && !latest ? every.filter((s) => !lastTime(s) && matches(s, { ticker: filter.ticker })).length : 0,
     top,
     more: sort === 'time' ? rest : [],
     sectors: sort === 'time' ? [] : (data.sectors || []).map((x) => ({ ...x, stories: rest.filter((s) => s.sector === x.key) })).filter((x) => x.stories.length),
-    older: sinceFirst ? all.filter((s) => !s.mark) : [],
-    added: every.filter((s) => s.mark === 'New').length,
-    updated: every.filter((s) => s.mark === 'Updated').length,
+    late,
+    again,
+    older: onlyNew ? fresh.filter((s) => !s.mark) : [],
+    added: count('New'),
+    updated: count('Updated'),
+    foundLater: count('Found later'),
   }
 }
 
 /** What a search found: on the day he's looking at, those that only mention it apart, and the same on other days. */
 export function searchView(data, found, { sort = 'time', filter = {} } = {}) {
   const says = new Map(found.filter((x) => x.day === data.day).map((x) => [x.id, x.says]))
-  const first = firstBatch(data)
+  const check = latestCheck(data)
+  const since = filter.time === 'new' ? check : sinceFirstList(data)
   const here = (data.stories || [])
-    .filter((s) => says.has(s.id) && matches(s, filter, data.day, data.now))
-    .map((s) => ({ ...s, mark: mark(s, first), says: says.get(s.id) }))
+    .filter((s) => says.has(s.id) && matches(s, filter, data.day, data.now, check))
+    .map((s) => ({ ...s, mark: mark(s, since), says: says.get(s.id) }))
     .sort(sort === 'time' ? byTime : byRank)
   return {
     main: here.filter((s) => !s.says),

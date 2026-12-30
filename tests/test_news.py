@@ -10,6 +10,7 @@ from unittest import mock
 import cc_news as news
 import clipcutter as cc
 
+TIDY = news.tidy  # the real one; the other tests go without it
 DAY = "2026-12-22"
 NOW = dt.datetime(2026, 12, 22, 7, 0, tzinfo=news.ET)
 SINCE = dt.datetime(2026, 12, 21, 16, 0, tzinfo=news.ET)
@@ -89,6 +90,52 @@ class ListTests(Base):
         for _, prompt in self.asked:
             self.assertIn(f"[{sid}] MU: Micron doubles", prompt)
             self.assertIn("December 22, 2026, 6:15 AM", prompt)
+
+    def test_every_search_knows_all_of_the_last_days(self):
+        def day(d, n, name):
+            def fill(x):
+                x["stories"] = [dict(news.clean_story(raw(f"https://a.com/{d}/{i}", f"{name} number {i}"), "chips", "m", SINCE, NOW, keys(f"https://a.com/{d}/{i}"))) for i in range(n)]
+            news.change(d, fill)
+        day("2026-12-21", 81, "Monday"), day("2026-12-20", 2, "Sunday"), day("2026-12-18", 2, "Friday")
+        self.answers = {"chips": {"stories": [raw()]}}
+        self.run_now("morning")
+        self.now = NOW.replace(hour=14)
+        self.run_now("afternoon")
+        self.assertEqual(len(self.asked), 2 * len(news.TOPICS))
+        for _, prompt in self.asked:
+            for text in ("Monday number 0\n", "Monday number 80\n", "Sunday number 1\n"):
+                self.assertIn(text, prompt)
+            self.assertNotIn("Friday number", prompt)
+
+    def test_a_repeat_from_an_earlier_day_is_marked_and_stays(self):
+        self.answers = {"chips": {"stories": [raw(), raw("https://b.com/2", "Nvidia buys a startup", tickers=["NVDA"])]}}
+        a, b = [s["id"] for s in self.run_now("morning")["stories"]]
+        before = [("2026-12-21", {"id": "n_old", "headline": "Micron to double its budget", "tickers": ["MU"], "what": "", "updates": []})]
+        answer = {"same": [], "again": [{"today": a, "earlier": "n_old", "new": ""}, {"today": b, "earlier": "n_old", "new": "It has closed."}, {"today": b, "earlier": "n_old"},
+                                         {"today": b, "earlier": "n_none", "new": ""}, {"today": "n_none", "earlier": "n_old", "new": ""}, "x", [a], {"today": ["y"]}]}
+        with mock.patch.object(news, "tidy", TIDY), mock.patch.object(news, "earlier", return_value=before), mock.patch.object(news.live, "plan_json", return_value=(answer, "m")) as ask:
+            news.tidy(DAY, "morning")
+            self.assertIn(f"NEW [{a}]", ask.call_args[0][0])
+            self.assertIn("[n_old] MU: Micron to double", ask.call_args[0][0])
+        got = news.load(DAY)["stories"]
+        self.assertEqual([s.get("again") for s in got], [{"day": "2026-12-21", "headline": "Micron to double its budget"}, None])
+
+    def test_two_write_ups_are_only_a_repeat_when_both_are(self):
+        def two(*again):
+            data = {"stories": [dict(news.clean_story(raw(f"https://a.com/{i}", f"Story number {i} here"), "chips", "m", SINCE, NOW, keys(f"https://a.com/{i}")), id=f"n_{i}") for i in (1, 2)]}
+            before = [("2026-12-21", {"id": "n_old", "headline": "h"})]
+            news.mark_again(data, [{"today": i, "earlier": "n_old", "new": ""} for i in again], "m", before)
+            news.join_same(data, [["n_1", "n_2"]], "m")
+            return [bool(s.get("again")) for s in data["stories"]]
+        self.assertEqual([two("n_1", "n_2"), two("n_1"), two("n_2"), two()], [[True], [False], [False], [False]])
+
+    def test_the_last_run_before_a_day_skips_what_failed(self):
+        def runs(*b):
+            return lambda d: d.update(batches=[{"id": str(i), "started": f"t{i}", "finished": "x", **x} for i, x in enumerate(b)])
+        self.assertEqual(news.last_run_before(DAY), "")
+        news.change("2026-12-18", runs({}, {}))
+        news.change("2026-12-21", runs({"problem": "Away"}, {"slept": True}, {"finished": ""}))
+        self.assertEqual(news.state(DAY)["last_before"], "t1")
 
     def test_the_same_update_isnt_added_twice(self):
         self.answers = {"chips": {"stories": [raw()]}}

@@ -210,7 +210,9 @@ import cc_show_shorts as show_shorts
 import cc_receipts as receipts
 import cc_short_ideas as short_ideas
 import cc_short_cleanup as short_cleanup
+import cc_publish_shorts as publish_shorts
 import cc_short_rejects as short_rejects
+import cc_short_source as short_source
 import cc_shorts_director as shorts_dir
 import cc_x_threads as xthreads_eng
 import cc_changelog
@@ -10799,6 +10801,8 @@ def api_shorts_jobs():
             lifecycle_stage=lifecycle_stage,
             limit=limit,
         )
+        for job in jobs:
+            job["source"] = short_source.of(job)
         return jsonify({"ok": True, "jobs": jobs, "older_posted": shorts_eng.posted_not_listed([j["id"] for j in jobs])})
 
     data = request.get_json(silent=True) or {}
@@ -10890,6 +10894,21 @@ def api_shorts_job_detail(short_id):
     if "lifecycle_stage" in fields:
         short_rejects.forget(short_id)
     return jsonify({"ok": True, "job": updated})
+
+
+@app.route("/api/shorts/published", methods=["GET", "POST"])
+def api_shorts_published():
+    """Shorts made because a video was published: what is being looked for and what didn't work.
+    POST {"on"} switches it, {"again": card} tries once more, {"close": card} takes a line away."""
+    if request.method == "POST":
+        data = request.get_json(silent=True) or {}
+        if "on" in data:
+            publish_shorts.set_on(bool(data["on"]))
+        if data.get("again") and not publish_shorts.again(str(data["again"])):
+            return jsonify({"error": "It's already being looked at."}), 409
+        if data.get("close"):
+            publish_shorts.close(str(data["close"]))
+    return jsonify({"ok": True, **publish_shorts.view(autocut.someone_live())})
 
 
 @app.route("/api/shorts/rejected", methods=["GET", "POST"])
@@ -12390,6 +12409,9 @@ def main():
     early.begin_loop(_channel_url)
     where_left.begin_loop(numbers.videos, lambda: news.now_et().date())
     auto_numbers.begin_loop(lambda: news.now_et().date(), plan.numbers_changed)
+
+    # The best Short of every video he publishes
+    publish_shorts.start(autocut.someone_live)
 
     # Shorts nobody answered for three days move to Rejected
     short_rejects.start()

@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { agenda, arrange, clock, isoDay, joinable, lastTime, laterShow, matches, openVideos, pct, searchView, tickerCounts, watchRows } from '../src/lib/marketNews.js'
+import { agenda, arrange, clock, isoDay, joinable, lastTime, latestCheck, laterShow, matches, openVideos, pct, searchView, tickerCounts, watchRows } from '../src/lib/marketNews.js'
 
 const story = (id, batch, rank, more = {}) => ({ id, batch, rank, sector: 'chips', tickers: [], time: '', updates: [], ...more })
 const data = {
@@ -126,4 +126,51 @@ test('stories that can join a video: biggest first, found by ticker or word, nev
 test('only videos that are not out yet can take a story, the next one up first', () => {
   const v = [{ id: 'later', stage: 'idea', target_date: '2026-12-30' }, { id: 'out', stage: 'published', target_date: '2026-12-20' }, { id: 'open', stage: 'scripting', target_date: '' }, { id: 'next', stage: 'editing', target_date: '2026-12-25' }]
   assert.deepEqual(openVideos(v).map((x) => x.id), ['next', 'later', 'open'])
+})
+
+const checks = [{ id: 'morning', started: '2026-12-24T07:18:00-05:00', finished: 'x' }, { id: 'afternoon', started: '2026-12-24T13:40:00-05:00', finished: 'x' }, { id: 'check-1420', started: '2026-12-24T14:20:00-05:00', finished: 'x' }]
+const two = {
+  day: '2026-12-24', sectors: [], batches: checks.slice(0, 2), last_before: '2026-12-23T14:16:00-05:00',
+  stories: [
+    story('old', 'morning', 9, { time: '2026-12-24T06:00' }), story('moved', 'morning', 5, { time: '2026-12-24T06:00', updates: [{ batch: 'afternoon', time: '' }] }),
+    story('real', 'afternoon', 8, { time: '2026-12-24T11:00' }), story('missed', 'afternoon', 9, { time: '2026-12-24T05:00' }), story('notime', 'afternoon', 7),
+    story('repeat', 'afternoon', 8, { time: '2026-12-24T12:00', again: { day: '2026-12-23', headline: 'x' } }),
+  ],
+}
+const parts = (v) => ['top', 'more', 'late', 'again', 'older'].map((k) => v[k].map((s) => s.id))
+
+test('new means it happened since, and what was only found late is apart', () => {
+  const v = arrange(two, true)
+  assert.deepEqual(parts(v), [['real', 'notime'], ['moved'], ['missed'], ['repeat'], ['old']])
+  assert.deepEqual([v.added, v.updated, v.foundLater], [2, 1, 1])
+  assert.deepEqual(arrange(two, false).late, [])
+  assert.deepEqual(parts(arrange(two, false)).flat().sort(), two.stories.map((s) => s.id).sort())
+})
+
+test('the filter shows only what the latest check brought, also when it brought nothing', () => {
+  const filter = { time: 'new' }
+  assert.deepEqual(parts(arrange(two, false, { filter })), [['real', 'notime'], ['moved'], ['missed'], ['repeat'], []])
+  const third = { ...two, batches: checks }
+  assert.equal(latestCheck(third).from, checks[1].started)
+  assert.equal(arrange(third, true, { filter }).shown, 0)
+  const more = { ...third, stories: [...two.stories, story('now', 'check-1420', 4, { time: '2026-12-24T14:05' })] }
+  assert.deepEqual(parts(arrange(more, true, { filter })).flat(), ['now'])
+})
+
+test("a day's first list is measured against the check of the day before", () => {
+  const first = { ...two, batches: checks.slice(0, 1), stories: [story('night', 'morning', 7, { time: '2026-12-23T20:00' }), story('noon', 'morning', 7, { time: '2026-12-23T12:00' })] }
+  assert.deepEqual(parts(arrange(first, false, { filter: { time: 'new' } })), [['night'], [], ['noon'], [], []])
+  assert.equal(latestCheck({ ...first, last_before: '' }), null)
+  assert.equal(latestCheck({ stories: [], batches: [] }), null)
+})
+
+test("a check that failed, slept or hasn't found anything yet doesn't count as the latest", () => {
+  const with_ = (b) => latestCheck({ ...two, batches: [...checks.slice(0, 2), b] }).from
+  for (const b of [{ id: 'x', started: 'z', finished: 'x', problem: 'Away' }, { id: 'x', started: 'z', finished: 'x', slept: true }, { id: 'x', started: 'z', finished: '' }]) assert.equal(with_(b), checks[0].started)
+})
+
+test('a repeat comes back up once something new came in about it', () => {
+  const s = { ...two.stories[5], updates: [{ batch: 'check-1420', time: '2026-12-24T14:10' }] }
+  const v = arrange({ ...two, batches: checks, stories: [s] }, true, { filter: { time: 'new' } })
+  assert.deepEqual([v.top.map((x) => [x.id, x.mark]), v.again.length], [[['repeat', 'Updated']], 0])
 })

@@ -112,7 +112,7 @@ export function CommandPalette({
               <Command.Group heading="Go to" className="mt-1 [&_[cmdk-group-heading]]:px-2.5 [&_[cmdk-group-heading]]:py-1.5 [&_[cmdk-group-heading]]:text-[12px] [&_[cmdk-group-heading]]:font-medium [&_[cmdk-group-heading]]:text-[var(--ink-muted)]">
                 <CmdItem icon={Calendar} onSelect={() => run(() => onNavigate('studio:calendar'))}>Calendar</CmdItem>
                 <CmdItem icon={Kanban} onSelect={() => run(() => onNavigate('studio:board'))}>Board</CmdItem>
-                <CmdItem icon={Newspaper} onSelect={() => run(() => onNavigate('studio:market_desk'))}>Market Desk</CmdItem>
+                <CmdItem icon={Newspaper} onSelect={() => run(() => onNavigate('market'))}>Market Desk</CmdItem>
                 <CmdItem icon={Lightbulb} onSelect={() => run(() => onNavigate('studio:ideas'))}>Ideas</CmdItem>
                 <CmdItem icon={Scissors} onSelect={() => run(() => onNavigate('roughcut'))}>Rough cuts</CmdItem>
                 <CmdItem icon={Layers} onSelect={() => run(() => onNavigate('motionstudio'))}>Graphics</CmdItem>

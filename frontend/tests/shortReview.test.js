@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { canApprove, cardFields, daySaved, dayValue, cardLine, graphicsOf, heldText, isPosted, lastDay, lengthOf, listOf, madeOn, nextId, postedLabel, postedMonths, postedOn, postingText, previewParts, problems, reviewList, shareText, tickChange, whyText } from '../src/lib/shortReview.js'
+import { canApprove, cardFields, daySaved, dayValue, cardLine, graphicsOf, heldText, isPosted, lastDay, lengthOf, listOf, madeOn, nextId, postedLabel, postedMonths, postedOn, postingText, previewParts, problems, reviewList, shareText, tickChange, whyText, sourceText } from '../src/lib/shortReview.js'
 
 const job = (id, over = {}) => ({ id, lifecycle_stage: 'active', status: 'ready', output_mp4_path: '/x.mp4', source_kind: 'clip', spec: {}, ...over })
 
@@ -146,4 +146,11 @@ test('posted Shorts are counted by the month he posted them, on his clock', () =
   assert.deepEqual(postedMonths([]), [])
   assert.equal(dayValue(daySaved('2026-12-31')), '2026-12-31')
   assert.equal(dayValue(''), '')
+})
+
+test('where a Short came from', () => {
+  assert.deepEqual(sourceText({ kind: 'video', title: 'My video', at: [42, 252] }), { lead: 'From', name: 'My video', at: 'around 0:42 and 4:12' })
+  assert.deepEqual(sourceText({ kind: 'stream', title: 'Red Day', at: [4000] }), { lead: 'From your livestream', name: 'Red Day', at: 'around 1:06:40' })
+  assert.equal(sourceText({ kind: 'video', title: 'A', at: [1, 60, 120, 180, 240] }).at, 'around 0:01, 1:00, 2:00 and 2 more places')
+  assert.equal(sourceText({ kind: 'file', title: 'A', at: [] }).at, '')
 })

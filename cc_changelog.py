@@ -10,6 +10,21 @@ Write each line for Tevis: what he will notice, in plain words, no file or code 
 KINDS = ("new", "better", "fixed")
 
 RELEASES = [
+    {"version": "6.49.0", "date": "2026-12-30", "title": "News that is really new", "changes": [
+        ("better", "New for the show only has what happened since your first list of the day. An older story the first search missed is in its own section below: New to you, but older."),
+        ("new", "The time filter in Market Desk has New since your last check, with the time of that check. In the morning that is the afternoon check of the day before, so you see what came in overnight."),
+        ("new", "A story that was already on an earlier day's list, with nothing new in it, says which day and moves into a closed line at the bottom. It comes back up when something new happens."),
+        ("fixed", "Every search now knows all stories of the last days. Before, only the day's first search did, and only the first 60 stories, so some came back as new the next morning."),
+    ]},
+    {"version": "6.48.0", "date": "2026-12-30", "title": "Publish a video, get a Short", "changes": [
+        ("new", "When a video goes to Published, its best Short gets made by itself and lands in To decide. It takes the idea the AI scored highest from that video. If there are none left, it looks through the video once more."),
+        ("new", "The other ideas from the video stay in Ideas, and a video you already took a Short from is left alone. The switch is at the top of Ideas."),
+        ("new", "It only uses your Claude plan, never a paid key. When the plan is at its limit it waits and tries again. Nothing starts while you are live. If a video gives no Short, To decide says why."),
+        ("new", "Every Short says which video or livestream it was cut from, and around which minute. You see it in To decide and in Ideas."),
+        ("better", "Market Desk has its own place in the menu, right under Livestreams, because it helps with every format. A video you open from it takes you back there."),
+        ("fixed", "Clicking Videos in the menu always shows the calendar or the board again, not the video you opened last."),
+        ("fixed", "Making a Short with your Claude plan gets four minutes instead of 50 seconds, so it no longer stops halfway when the first AI doesn't answer."),
+    ]},
     {"version": "6.47.0", "date": "2026-12-29", "title": "Four lists in order, and Shorts posted per month", "changes": [
         ("better", "The lists for Shorts now run in order: Rejected, To decide, Approved, Posted. Posted is a list of its own instead of a line at the bottom of Approved."),
         ("new", "Posted is grouped by month, with how many Shorts you posted in each. Marking one as posted in December counts it for December. The newest month is open, and a click opens an older one."),

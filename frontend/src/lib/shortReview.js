@@ -235,3 +235,12 @@ export function cardLine({ props = {} } = {}) {
   const about = p.headline || p.title || p.label || p.kicker || ''
   return [big, about].filter(Boolean).join(' · ') || (p.ticker ? `${p.ticker} chart` : 'Graphic')
 }
+
+const spot = (s) => (s >= 3600 ? `${Math.floor(s / 3600)}:${String(Math.floor((s % 3600) / 60)).padStart(2, '0')}` : `${Math.floor(s / 60)}`) + `:${String(Math.floor(s % 60)).padStart(2, '0')}`
+
+/** The video or livestream a Short was cut from, and where in it: "around 4:12 and 9:20". */
+export function sourceText(source) {
+  const at = (source?.at || []).map(spot)
+  const list = at.length > 4 ? `${at.slice(0, 3).join(', ')} and ${at.length - 3} more places` : at.length > 1 ? `${at.slice(0, -1).join(', ')} and ${at.at(-1)}` : at[0] || ''
+  return { lead: source?.kind === 'stream' ? 'From your livestream' : 'From', name: source?.title || '', at: list && `around ${list}` }
+}

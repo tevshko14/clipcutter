@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { Check, Loader2, Play, RotateCcw, X } from 'lucide-react'
+import { PublishedSwitch, SourceLine } from './ShortSource'
 import { api } from '@/lib/api'
 import { cn } from '@/lib/utils'
 import { madeOn } from '@/lib/shortReview'
@@ -64,8 +65,9 @@ function IdeaCard({ idea, reasons, busy, onAnswer }) {
         <div>
           <h3 className="text-[16px] font-semibold leading-snug">{idea.title}</h3>
           <p className="mt-0.5 text-[13px] text-[var(--ink-muted)]">
-            {[idea.ticker, length(idea.seconds), idea.score ? `AI score ${idea.score}` : '', madeOn(idea), idea.source_name].filter(Boolean).join(' · ')}
+            {[idea.ticker, length(idea.seconds), idea.score ? `AI score ${idea.score}` : '', madeOn(idea)].filter(Boolean).join(' · ')}
           </p>
+          <SourceLine source={idea.source} places className="mt-1" />
         </div>
         {idea.draft_note && <p className="text-[13px] text-[var(--ink-muted)]">{idea.draft_note}</p>}
         {idea.take && <p className="text-[13px] text-[var(--ink-secondary)]"><span className="font-medium text-[var(--ink)]">The take: </span>{idea.take}</p>}
@@ -115,7 +117,7 @@ function IdeaCard({ idea, reasons, busy, onAnswer }) {
 }
 
 /** Shorts the AI found, waiting for Tevis's yes or no. Nothing is edited or rendered before a yes. */
-export default function ShortIdeas({ refresh, onCount, onYes, onOpenLibrary }) {
+export default function ShortIdeas({ published, refresh, onCount, onYes, onOpenLibrary }) {
   const [stage, setStage] = useState('idea')
   const [ideas, setIdeas] = useState(null)
   const [reasons, setReasons] = useState({})
@@ -163,6 +165,7 @@ export default function ShortIdeas({ refresh, onCount, onYes, onOpenLibrary }) {
             {stage === 'idea' ? 'Ones you passed on' : 'Back to ideas'}
           </button>
         </div>
+        {stage === 'idea' && <PublishedSwitch published={published} />}
         {ideas === null ? (
           <div className="flex justify-center p-10"><Loader2 className="h-5 w-5 animate-spin text-[var(--ink-muted)]" /></div>
         ) : ideas.length === 0 ? (

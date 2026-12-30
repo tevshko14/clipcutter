@@ -176,10 +176,15 @@ def view() -> dict:
             "rows": {r["short_id"]: {k: r[k] for k in ("reasons", "note", "auto", "at")} for r in _rows("WHERE was != 'idea'")}}
 
 
+def picked_wrong() -> list[dict]:
+    """Rejected Shorts where the moment itself was the problem."""
+    return [r for r in _rows("WHERE was != 'idea'") if any(x in PICK for x in r["reasons"])]
+
+
 def pick_nos() -> dict[str, str]:
     """{short id: why} for ideas he liked whose finished Short then turned out not to be worth it."""
     return {r["short_id"]: " ".join([*(f"{REASONS[x]}." for x in r["reasons"] if x in PICK), *([f'He wrote: {r["note"]}'] if r["note"] else [])])
-            for r in _rows("WHERE was != 'idea'") if any(x in PICK for x in r["reasons"])}
+            for r in picked_wrong()}
 
 
 def lessons(step: str) -> str:

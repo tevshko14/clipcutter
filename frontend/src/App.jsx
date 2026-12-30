@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react'
 import { Toaster, toast } from 'sonner'
-import { ArrowLeft, ChartColumn, Clapperboard, Layers, Moon, Radio, Scissors, Search, Settings, Smartphone, Sun, ChevronLeft, ChevronRight } from 'lucide-react'
+import { ArrowLeft, ChartColumn, Clapperboard, Layers, Moon, Newspaper, Radio, Scissors, Search, Settings, Smartphone, Sun, ChevronLeft, ChevronRight } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { api } from '@/lib/api'
 import { ProducerView } from '@/components/ProducerView'
@@ -10,6 +10,7 @@ import { ThumbnailStudioView } from '@/components/ThumbnailStudioView'
 import { ShortsStudioView } from '@/components/ShortsStudioView'
 import { XThreadsView } from '@/components/XThreadsView'
 import { ChannelView } from '@/components/ChannelView'
+import { MarketNews } from '@/components/MarketNews'
 import { NewVideoModal } from '@/components/NewVideoModal'
 import { CommandPalette } from '@/components/CommandPalette'
 import { ChangeLog } from '@/components/ChangeLog'
@@ -21,6 +22,7 @@ const MENU = [
   { label: 'Videos', icon: Clapperboard, to: 'studio', views: ['studio', 'roughcut', 'titlelab', 'thumblab', 'xthreads'] },
   { label: 'Shorts', icon: Smartphone, to: 'shorts', views: ['shorts'] },
   { label: 'Livestreams', icon: Radio, to: 'live', views: ['live', 'clips', 'history'] },
+  { label: 'Market Desk', icon: Newspaper, to: 'market', views: ['market'] },
   { label: 'Graphics', icon: Layers, to: 'motionstudio', views: ['motionstudio'] },
   { label: 'Channel', icon: ChartColumn, to: 'channel', views: ['channel'] },
 ]
@@ -37,7 +39,7 @@ const LEGACY_VIEWS = new Set(['live', 'clips', 'history', 'roughcut', 'snipcut',
 
 export default function App() {
   const [view, setView] = useState('studio')
-  const [studioSubView, setStudioSubView] = useState('calendar') // 'calendar' | 'board' | 'market_desk' | 'ideas'
+  const [studioSubView, setStudioSubView] = useState('calendar') // 'calendar' | 'board' | 'ideas'
   const [openCardNonce, setOpenCardNonce] = useState(0)
   const [returnHomeNonce, setReturnHomeNonce] = useState(0)
   const [studioRefreshNonce, setStudioRefreshNonce] = useState(0)
@@ -56,6 +58,7 @@ export default function App() {
   const [thumbLabProjectId, setThumbLabProjectId] = useState(null)
   const [stepHint, setStepHint] = useState(null)
   const [toolFrom, setToolFrom] = useState(null) // { pid, step } when a tool was opened from a video
+  const [cardFromMarket, setCardFromMarket] = useState(false) // the open video came from Market Desk, so its Back button goes there
 
   // Shorts section state
   const [shortsSubView, setShortsSubView] = useState('studio') // 'create' | 'ideas' | 'studio' | 'library'
@@ -112,6 +115,8 @@ export default function App() {
 
   const navigate = useCallback((nextView, extraMsg = null) => {
     setToolFrom(null)
+    setCardFromMarket(false)
+    if (nextView.startsWith('studio') || nextView === 'planner' || nextView === 'producer') { setOpenCardNonce(0); setStepHint(null) } // the page, not the video opened last
     if (nextView === 'studio' || nextView === 'planner' || nextView === 'producer') {
       setView('studio')
       if (nextView === 'planner') setStudioSubView('calendar')
@@ -164,6 +169,7 @@ export default function App() {
   const jumpToProducer = useCallback((pid, step = null) => {
     setSelectedProjectId(pid)
     setStepHint(step)
+    setCardFromMarket(false)
     setView('studio')
     setOpenCardNonce((n) => n + 1)
   }, [])
@@ -275,7 +281,7 @@ export default function App() {
       if (e.dataTransfer?.types && Array.from(e.dataTransfer.types).includes('Files')) {
         e.preventDefault()
         // The page reads an export itself, so ClipCutter needs no access to the folder it came from.
-        const table = view === 'channel' ? /\.(csv|zip)$/i : view === 'studio' ? /\.csv$/i : null
+        const table = view === 'channel' ? /\.(csv|zip)$/i : view === 'studio' || view === 'market' ? /\.csv$/i : null
         const file = table && Array.from(e.dataTransfer.files || []).find((f) => table.test(f.name))
         if (file) { setNumbersFile(file); navigate('channel:check') }
         else if (view === 'channel') toast('Drop the CSV or zip file from YouTube Studio')
@@ -291,12 +297,13 @@ export default function App() {
         const docExts = ['.pdf', '.txt', '.md', '.srt']
         const imgExts = ['.png', '.jpg', '.jpeg', '.webp']
 
-        if (view === 'studio') {
+        if (view === 'studio' || view === 'market') {
           if (items.some((it) => !it.is_dir && it.path.toLowerCase().endsWith('.csv'))) return // onDrop has it
 
+          const openCard = view === 'studio' && selectedProjectId && studioSubView !== 'ideas'
           const docIt = items.find((it) => !it.is_dir && docExts.some((e) => it.path.toLowerCase().endsWith(e)))
           if (docIt) {
-            if (selectedProjectId && !['market_desk', 'ideas'].includes(studioSubView)) {
+            if (openCard) {
               setProducerDropEvt({ kind: 'doc', path: docIt.path, ts: Date.now() })
             } else {
               const d = await api('POST', '/api/producer/extract-doc', { path: docIt.path })
@@ -305,12 +312,12 @@ export default function App() {
             return
           }
           const imgIt = items.find((it) => !it.is_dir && imgExts.some((e) => it.path.toLowerCase().endsWith(e)))
-          if (imgIt && selectedProjectId) {
+          if (imgIt && view === 'studio' && selectedProjectId) {
             setProducerDropEvt({ kind: 'image', path: imgIt.path, ts: Date.now() })
             return
           }
           const vidIt = items.find((it) => !it.is_dir && videoExts.some((e) => it.path.toLowerCase().endsWith(e)))
-          if (vidIt && selectedProjectId) {
+          if (vidIt && view === 'studio' && selectedProjectId) {
             setProducerDropEvt({ kind: 'video', path: vidIt.path, ts: Date.now() })
             return
           }
@@ -442,6 +449,7 @@ export default function App() {
               returnHomeNonce={returnHomeNonce}
               refreshNonce={studioRefreshNonce}
               onStudioSubViewChange={setStudioSubView}
+              onBackToMarket={cardFromMarket ? () => navigate('market') : null}
               onSelectProjectId={(pid) => { setSelectedProjectId(pid); setStepHint(null) }}
               onOpenNewVideo={openNewVideo}
               onOpenRoughcutJob={(jobId, step) => fromVideo(() => openRoughcutJob(jobId), step)}
@@ -457,6 +465,17 @@ export default function App() {
               externalDropEvent={producerDropEvt}
               onUpdateNumbers={() => navigate('channel:check')}
             />
+          )}
+
+          {view === 'market' && (
+            <div className="flex h-full flex-col bg-[var(--bg)]">
+              <header className="flex h-[52px] shrink-0 items-center border-b border-[var(--border)] bg-[var(--surface)] px-5">
+                <h1 className="text-[16px] font-semibold tracking-[-0.015em]">Market Desk</h1>
+              </header>
+              <div className="min-h-0 flex-1 overflow-y-auto">
+                <MarketNews onOpenCard={(pid) => { jumpToProducer(pid); setCardFromMarket(true) }} />
+              </div>
+            </div>
           )}
 
           {view === 'titlelab' && <TitleLabView />}

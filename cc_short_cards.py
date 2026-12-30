@@ -190,7 +190,7 @@ def _usable(old: dict, answer: dict, spec: dict, words: list[dict], evidence: fa
     return new
 
 
-def rewrite(title: str, ticker: str, spec: dict, words: list[dict]) -> dict[str, dict]:
+def rewrite(title: str, ticker: str, spec: dict, words: list[dict], plan_only: bool = False) -> dict[str, dict]:
     """One AI call for all the weak graphics in a Short: {id: {"why", "new": graphic, or None to stay on camera}}.
 
     `fine` marks one the AI would leave as it is. One it couldn't improve isn't in the answer. Nothing is saved.
@@ -200,7 +200,7 @@ def rewrite(title: str, ticker: str, spec: dict, words: list[dict]) -> dict[str,
     found = weak(spec, words)
     if not found:
         return {}
-    data, _ = director._call_director_llm(_prompt(title, ticker, spec, words, found))
+    data, _ = director._call_director_llm(_prompt(title, ticker, spec, words, found), plan_only)
     if not data:
         raise RuntimeError("The AI didn't answer. Try again in a minute.")
     graphics, evidence = _graphics(spec), factlock.short_evidence(spec, words)
@@ -226,10 +226,10 @@ def rewrite(title: str, ticker: str, spec: dict, words: list[dict]) -> dict[str,
     return out
 
 
-def improve_plan(title: str, ticker: str, beats: list[dict], spec: dict, words: list[dict]) -> list[str]:
+def improve_plan(title: str, ticker: str, beats: list[dict], spec: dict, words: list[dict], plan_only: bool = False) -> list[str]:
     """For a plan the AI just wrote: put the better versions in. Returns the signs of the graphics that are fine as they are."""
     try:
-        answers = rewrite(title, ticker, {**spec, "beats": beats}, words)
+        answers = rewrite(title, ticker, {**spec, "beats": beats}, words, plan_only)
     except Exception as e:
         log.warning("Kept the graphics as planned: %s", e)
         return []

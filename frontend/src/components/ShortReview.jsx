@@ -13,6 +13,7 @@ import { GraphicFixes, NextLines } from './ShortFixes'
 import { CleanupCard } from './ShortsCleanup'
 import { RejectPanel, RejectedCard, RejectedHead } from './ShortReject'
 import { PostPanel } from './ShortPosting'
+import { PublishedLines, SourceLine } from './ShortSource'
 
 const LISTS = [['rejected', 'Rejected'], ['decide', 'To decide'], ['approved', 'Approved'], ['posted', 'Posted']]
 const EMPTY = {
@@ -26,7 +27,7 @@ const clock = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStar
 const Label = ({ children }) => <h3 className="text-[13px] font-semibold">{children}</h3>
 const Key = ({ children }) => <kbd className="ml-0.5 rounded border border-current px-1 font-mono-ui text-[12px] font-normal opacity-50">{children}</kbd>
 
-function Queue({ jobs, list, counts, onList, source, onSource, selectedId, onSelect, edited, loading, onAdd, className, cleanup, onCleanup, titleOf, rejects, olderPosted }) {
+function Queue({ jobs, list, counts, onList, source, onSource, selectedId, onSelect, edited, loading, onAdd, className, cleanup, onCleanup, titleOf, rejects, olderPosted, published }) {
   const months = list === 'posted' ? postedMonths(jobs, source === 'all' ? olderPosted : {}) : []
   const [folded, setFolded] = useState({}) // months he opened or closed himself; without that only the newest is open
   const isOpen = (m, i) => folded[m.key] ?? i === 0
@@ -44,6 +45,7 @@ function Queue({ jobs, list, counts, onList, source, onSource, selectedId, onSel
           <span title={madeOn(j) && `Created ${madeOn(j)}`}>{[j.ticker, lengthOf(j) ? clock(lengthOf(j)) : '', list !== 'posted' && madeOn(j)].filter(Boolean).join(' · ')}</span>
           {note && <span title={note === 'Last day' ? `Moves to Rejected after ${rejects.days} days without an answer` : undefined} className={j.status === 'error' ? 'text-rose-500' : 'text-[var(--ink-secondary)]'}>{note}</span>}
         </span>
+        {list === 'decide' && <SourceLine source={j.source} className="mt-0.5" />}
       </button>
     )
   }
@@ -66,6 +68,7 @@ function Queue({ jobs, list, counts, onList, source, onSource, selectedId, onSel
         </div>
       </div>
       {list === 'decide' && <CleanupCard cleanup={cleanup} titleOf={titleOf} onOpen={onCleanup} />}
+      {list === 'decide' && <PublishedLines published={published} />}
       {list === 'rejected' && <RejectedHead rejects={rejects} />}
       <div className="flex-1 overflow-y-auto p-2">
         {jobs.length === 0 && !months.length && <p className="px-3 py-6 text-center text-[13px] text-[var(--ink-secondary)]">{loading ? 'Loading your Shorts…' : source === 'all' ? EMPTY[list][0] : 'None from this source.'}</p>}
@@ -166,7 +169,7 @@ function FixPanel({ job, act, layouts, trimming, directing, slowAi, onClose, vid
 /** Watch a finished Short, then approve it, fix it or skip it. Every detailed control is behind Adjust. */
 export default function ShortReview({
   jobs, list, counts, onList, source, onSource, job, onSelect, held, names, unconfirmed, editedMap, layouts, loading, act,
-  trimming, directing, directorError, slowAi, exporting, checking, version, paused, onAdd, cleanup, onCleanup, titleOf, rejects, olderPosted,
+  trimming, directing, directorError, slowAi, exporting, checking, version, paused, onAdd, cleanup, onCleanup, titleOf, rejects, olderPosted, published,
 }) {
   const [fixing, setFixing] = useState(false)
   const [rejecting, setRejecting] = useState(false)
@@ -232,7 +235,7 @@ export default function ShortReview({
   return (
     <div className="grid min-h-0 flex-1 grid-cols-1 min-[1000px]:grid-cols-[300px_minmax(0,1fr)]">
       <Queue jobs={jobs} list={list} counts={counts} onList={onList} source={source} onSource={onSource} selectedId={job?.id} edited={editedMap}
-        loading={loading} onAdd={onAdd} onSelect={(id) => { setPlayNext(false); setBrowsing(false); onSelect(id) }} cleanup={cleanup} onCleanup={onCleanup} titleOf={titleOf} rejects={rejects} olderPosted={olderPosted} className={cn(!browsing && 'max-[1000px]:hidden')} />
+        loading={loading} onAdd={onAdd} onSelect={(id) => { setPlayNext(false); setBrowsing(false); onSelect(id) }} cleanup={cleanup} onCleanup={onCleanup} titleOf={titleOf} rejects={rejects} olderPosted={olderPosted} published={published} className={cn(!browsing && 'max-[1000px]:hidden')} />
 
       <div className={cn('@container min-h-0 overflow-y-auto p-5', browsing && 'max-[1000px]:hidden')}>
         <Button className="mb-3 min-[1000px]:hidden" onClick={() => setBrowsing(true)}><List className="h-4 w-4" />All Shorts</Button>
@@ -277,6 +280,7 @@ export default function ShortReview({
                   <p className="mt-1 text-[13px] text-[var(--ink-secondary)]">
                     {[job.ticker, lengthOf(job, edited) ? clock(lengthOf(job, edited)) : '', layouts.find((l) => l.id === job.layout)?.name, madeOn(job) && `Created ${madeOn(job)}`.replaceAll(' ', '\u00A0')].filter(Boolean).join(' · ')}
                   </p>
+                  <SourceLine source={job.source} places className="mt-1.5" />
                 </div>
                 <Button onClick={() => act.adjust()} title="Every detailed control for this Short"><SlidersHorizontal className="h-4 w-4" />Adjust</Button>
                 <ActionMenu items={[
