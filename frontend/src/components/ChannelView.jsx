@@ -71,6 +71,7 @@ export function ChannelView({ tab, onTabChange, dropped, onDroppedHandled, onWai
         ]} />
         <div className="ml-auto flex items-center gap-2 text-[13px] text-[var(--ink-secondary)]">
           {data.draft && tab !== 'check' && sort(data.draft).canSave && <Button size="sm" variant="ghost" className="text-[var(--warn)]" onClick={() => onTabChange('check')}>{data.draft.auto ? 'New videos to check' : 'Export not saved yet'}</Button>}
+          {data.signed_out && tab !== 'check' && <Button size="sm" variant="ghost" className="text-[var(--warn)]" onClick={() => onTabChange('check')} title={`Your YouTube sign-in ended, so watch hours, revenue and click rates stop at ${day(data.read)}. Views keep updating.`}>Sign in to YouTube again</Button>}
           <span className="mr-1 whitespace-nowrap">{data.videos ? `${many(data.videos, 'video')}, through ${day(data.through)}` : 'No numbers yet'}</span>
           <Button size="sm" variant="ghost" onClick={copy} disabled={!data.videos} title="Save all numbers as a file in your sheet's format"><Download className="h-3.5 w-3.5" />Save a copy</Button>
           <Button size="sm" disabled={reading} onClick={() => pick.current?.click()} title="Pick the file you downloaded from YouTube Studio">

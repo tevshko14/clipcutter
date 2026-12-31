@@ -133,6 +133,42 @@ class Early(unittest.TestCase):
         self.assertEqual([(u["id"], u["views"], u["saved"]) for u in got], [("both", 900, False), ("missing", 1500, True)], "each once, and the public count is the newer one")
         self.assertEqual((got[1]["against"], got[1]["line"], got[1]["day"], got[1]["marks"]["1"]), ({"days": 0, "times": 1.5, "usual": 1000, "of": 5}, [], None, None))
 
+    def test_every_day_is_compared_until_the_week_is_over(self):
+        saved = [{"id": f"o{i}", "title": "x", "type": "Video", "ticker": "SOFI", "date": "2026-12-10", "views": 1000} for i in range(8)]
+        grown = [(1, 500), (2, 800), (3, 900), (4, 950), (5, 980), (6, 990), (7, 1000)]
+        for i in range(3):
+            self.put(f"o{i}", 15, grown)
+        self.put("done", 7.5, [(a, 2 * n) for a, n in grown])
+        self.put("hot", 2.1, [(1, 1000), (2, 1200), (2.1, 1210)])
+        self.put("today", 0.5, [(0.5, 100)])
+        today, hot, done = self.view(saved)["uploads"][:3]
+        self.assertEqual((today["against"], today["daily"], today["next"]), (None, {}, 1), "nothing before a full day")
+        self.assertEqual((hot["daily"], hot["against"]["days"], hot["final"], hot["next"]), ({"1": 2.0, "2": 1.5}, 2, False, 3), "the newest day counts, the ones before stay to see")
+        self.assertEqual((list(done["daily"].values()), done["final"]), ([2.0] * 7, True))
+        self.assertEqual({a: round(u["usual"]) for a, u in self.view(saved)["usual"].items() if a in "17"}, {"1": 500, "7": 1000}, "half of a week's views come on the first day")
+
+    def test_growth_needs_three_for_every_day(self):
+        m = lambda **k: {a: k.get(f"d{a}") for a in ea.AGES}
+        self.assertEqual(ea.growth([m(d6=90, d7=100)] * 3 + [m(d5=45, d6=90)] * 2), {7: 1.0, 6: 0.9})
+        self.assertEqual(ea.growth([]), {7: 1.0})
+        self.assertEqual(ea.growth([m(d6=101, d7=100)] * 3)[6], 1.0, "YouTube takes views back now and then")
+
+    def test_the_usual_moves_on_without_an_export(self):
+        saved = [{"id": f"o{i}", "title": "x", "type": "Video", "ticker": "SOFI", "date": "2026-10-10", "views": 1000} for i in range(9)]
+        self.assertEqual(self.view(saved)["usual"]["7"]["usual"], 1000)
+        for i in range(8):
+            self.put(f"n{i}", 10, [(9.9, 3000)])
+        self.assertEqual({k: v for k, v in self.view(saved)["usual"]["7"].items() if k in ("usual", "of")}, {"usual": 3000, "of": 8})
+
+    def test_new_ones_are_open_dots_next_to_their_stock(self):
+        saved = [{"id": f"o{i}", "title": "x", "type": "Video", "ticker": "SOFI", "date": "2026-12-10", "views": 1000} for i in range(8)]
+        self.put("hot", 8, [(7.9, 2000)])
+        self.put("o1", 15, [(14.9, 1000)])
+        page = {"kinds": {"Video": {"rows": [{"label": "SOFI", "say": "more", "ratio": 2, "last": "2026-12-10", "dots": [{"id": "o1"}]}]}}}
+        got = ea.beside_advice(page, ea.view(saved, lambda *a: "MU", NOW), {v["id"] for v in saved})["kinds"]["Video"]
+        self.assertEqual([(r["label"], r["say"], len(r["dots"]), r.get("fresh")) for r in got["rows"]], [("SOFI", "more", 1, None), ("MU", "early", 1, 1)], "nothing twice, and no verdict moves")
+        self.assertEqual((got["rows"][1]["dots"][0]["times"], got["early"]), (2, 1))
+
     def test_the_last_24_hours(self):
         self.put("v", 3, [(1.75, 1000), (2, 1100), (2.5, 1300), (3, 1600)])
         self.put("once", 3, [(3, 1600)])

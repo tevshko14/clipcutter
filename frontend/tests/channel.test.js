@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { curvePath, part, afterDays, ageOf, doublings, fits, reason, find, held, length, listed, matching, monthName, openNote, place, ready, sort, steps } from '../src/lib/channel.js'
+import { curvePath, part, afterDays, ageOf, doublings, fits, reason, find, held, howItGoes, length, listed, matching, monthName, openNote, place, ready, sort, steps } from '../src/lib/channel.js'
 
 const item = (more = {}) => ({ id: 'a', type: 'Video', ticker: 'MU', sure: { type: true, ticker: true }, why: '', use: null, ok: false, ...more })
 const unsure = { type: true, ticker: false }
@@ -87,4 +87,8 @@ test('a video says in words where it lost or won', () => {
 test('a curve is a line through every part, and a share a whole percentage', () => {
   assert.equal(curvePath([1, 0.5], (i) => i * 10, (n) => 20 - n * 20), 'M0.0 0.0L10.0 10.0')
   assert.deepEqual([part(0.625), part(1.2), part(null)], ['63%', '120%', '–'])
+})
+
+test('an upload is ahead, behind or too close to call', () => {
+  assert.deepEqual([1.25, 1.24, 1, 0.76, 0.75].map(howItGoes), ['ahead', 'usual', 'usual', 'usual', 'behind'])
 })

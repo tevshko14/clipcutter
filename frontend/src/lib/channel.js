@@ -79,6 +79,9 @@ export function matching(labels, text) {
 /** How long an upload waits before it counts, in words. */
 export const waited = (days) => (days === 7 ? 'a week' : `${days} days`)
 
+/** Ahead of the usual one, behind it, or too close to call. Outside these limits views and watch hours agreed on nearly every past upload. */
+export const howItGoes = (times) => (times >= 1.25 ? 'ahead' : times <= 0.75 ? 'behind' : 'usual')
+
 /** How long an upload has been out. */
 export function ageOf(days) {
   const hours = Math.max(1, Math.round(days * 24))

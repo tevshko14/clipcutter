@@ -23,6 +23,11 @@ def channel(kind="Video", good=5, poor=5):
 class Advice(unittest.TestCase):
     def setUp(self):
         cc.app.config["TESTING"] = True
+        cc.init_db()
+        cc.early._tables()
+        with cc.early.with_db() as conn:  # no new uploads next to the made-up ones
+            conn.execute("DELETE FROM channel_uploads")
+            conn.commit()
 
     def say(self, vs, kind="Video", **more):
         return {k: r["say"] for k, r in ad.labels(vs, kind, TODAY, TODAY, **more).items()}

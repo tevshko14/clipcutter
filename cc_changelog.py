@@ -10,6 +10,13 @@ Write each line for Tevis: what he will notice, in plain words, no file or code 
 KINDS = ("new", "better", "fixed")
 
 RELEASES = [
+    {"version": "6.51.0", "date": "2026-12-31", "title": "See how an upload does from day 1", "changes": [
+        ("better", "New uploads gives every video, livestream and Short its first answer after one day: ahead of your usual, about as usual, or behind. It's updated every day and final after a week. A livestream is final after two days, because nearly all of its views are in by then."),
+        ("new", "You see the views after each of the first 7 days, and next to them how that compares with your usual at the same age."),
+        ("better", "Your usual for each day comes from your uploads of the last 30 days and moves on by itself, without an export. So Too early no longer stays there for days."),
+        ("new", "Videos by stock and Livestreams by show have your newest uploads as open dots, from their views so far. The advice itself still waits for the watch hours."),
+        ("new", "If your YouTube sign-in ends, the top of Channel says so. Until you sign in again, watch hours, revenue and click rates stand still, but the views keep updating."),
+    ]},
     {"version": "6.50.0", "date": "2026-12-30", "title": "Cheat sheets for your shows", "changes": [
         ("new", "Market Desk has cheat sheets: one page per company or topic with how fast it's growing, answers to the questions viewers ask, the bull and the bear case, the latest news and the deals. Click one on the right, or type a few letters and press Enter."),
         ("new", "There are 23 companies and 6 topics, such as who pays for AI data centers and chip export rules. BitMine and ETH share one sheet."),

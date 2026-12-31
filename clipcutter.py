@@ -8425,7 +8425,8 @@ def api_channel():
     if request.args.get("count"):
         return jsonify({"ok": True, "waiting": numbers.open_questions(numbers.draft())})
     vs = numbers.videos()
-    return jsonify({**_channel_state(), **numbers.overview(vs, plan.TIER1_CORE, news.now_et().date(), numbers.taken(vs)), "labels": sorted({v["ticker"] for v in vs if v["ticker"]})})
+    return jsonify({**_channel_state(), **numbers.overview(vs, plan.TIER1_CORE, news.now_et().date(), numbers.taken(vs)), "labels": sorted({v["ticker"] for v in vs if v["ticker"]}),
+                    "signed_out": youtube.status()["app"] and not youtube.connected()})
 
 
 @app.route("/api/channel/advice", methods=["GET", "POST"])
@@ -8443,6 +8444,10 @@ def api_channel_advice():
         ways = next_moves.trends(vs, today, read)
         for r in out["kinds"]["Video"]["rows"]:
             r["way"] = {k: ways.get(channel.name(r["label"]), {}).get(k) for k in ("way", "now", "was")}
+    try:
+        out = early.beside_advice(out, early.view(vs, numbers.labeler(vs), read=numbers.taken(vs)), {v["id"] for v in vs})
+    except (KeyError, ValueError, ZeroDivisionError) as e:  # the advice stands without the newest ones
+        log.warning("Couldn't add the newest uploads: %s", e)
     return jsonify({"ok": True, **worth.beside_advice(out, vs, today, read)})
 
 

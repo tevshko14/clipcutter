@@ -46,7 +46,7 @@ function Kind({ k, words, live, since, enough, worth, onWorth }) {
   const say = (what) => k.rows.filter((r) => (r.group || r.say) === what)
   const [more, usual, less, early] = ['more', 'usual', 'less', 'early'].map(say)
   const strong = more.filter((r) => r.way?.way !== 'cooling') // one that is cooling has its own line right below
-  const some = early.filter((r) => r.n + r.new >= 3), few = early.filter((r) => r.n + r.new < 3)
+  const some = early.filter((r) => r.n + r.new + (r.fresh || 0) >= 3), few = early.filter((r) => r.n + r.new + (r.fresh || 0) < 3)
   const range = doublings(k.rows.flatMap((r) => r.dots.map((d) => d.times)))
   const rows = (list) => list.map((r) => <Row key={r.label} r={r} range={range} live={live} days={k.days} worth={worth} />)
   const names = (list) => listed(list.map((r) => r.label))
@@ -64,6 +64,7 @@ function Kind({ k, words, live, since, enough, worth, onWorth }) {
       <p className="mt-2 max-w-[78ch] text-[14px] leading-relaxed text-[var(--ink-secondary)]">
         From {many(k.n, words.one)} between {day(since)} and {day(k.through)}. Your usual one gets {count(k.watch)} watch hours and {money(k.rev)}. Each is compared with the others from the weeks around it, so a slow month doesn't count against it.
         {k.new > 0 && ` ${many(k.new, `newer ${words.one}`)} ${k.new > 1 ? 'were' : 'was'} less than ${waited(k.days)} old in your last export, so ${k.new > 1 ? 'they count' : 'it counts'} from your next one on.`}
+        {k.early > 0 && ` The open dots are your newest ones, from their views so far. They don't change the advice yet.`}
         {live && ' The day, the time and the guest also play a part, not only the show.'}
       </p>
       {more.filter((r) => r.way?.way === 'cooling').map((r) => (
@@ -115,6 +116,7 @@ const Group = ({ name, note, tone = '', children }) => (
 )
 
 function Row({ r, range, live, days, worth }) {
+  const fresh = r.new + (r.fresh || 0)
   return (
     <div className={`${GRID} border-b border-[var(--border)] py-2.5 text-right text-[13px] tabular-nums last:border-0`} style={cols(live, worth)}>
       <span className="truncate text-left" title={r.label}><Label ticker={r.label} />{['rising', 'cooling'].includes(r.way?.way) && <span className="mt-1 block"><Way way={r.way.way} /></span>}</span>
@@ -122,7 +124,7 @@ function Row({ r, range, live, days, worth }) {
         <span className="absolute inset-x-0 top-1/2 h-px bg-[var(--border)]" />
         <span className="absolute inset-y-0 w-px bg-[var(--ink-muted)]" style={{ left: `${place(1, range)}%` }} />
         {r.dots.map((d) => (
-          <Tip key={d.id} focusable={false} text={`${d.title}. ${day(d.date)}, ${count(d.watch)} watch hours, ${times(d.times)} your usual then${d.new ? '. Too new to count yet' : ''}`} className="absolute top-1/2 -translate-x-1/2 -translate-y-1/2 p-[3px] hover:z-10" style={{ left: `${place(d.times, range)}%` }}>
+          <Tip key={d.id} focusable={false} text={d.views ? `${d.title}. ${day(d.date)}, ${times(d.times)} your usual ${d.days ? `after ${d.days} ${d.days === 1 ? 'day' : 'days'}` : 'so far'}, from ${count(d.views)} views. Watch hours aren't in yet` : `${d.title}. ${day(d.date)}, ${count(d.watch)} watch hours, ${times(d.times)} your usual then${d.new ? '. Too new to count yet' : ''}`} className="absolute top-1/2 -translate-x-1/2 -translate-y-1/2 p-[3px] hover:z-10" style={{ left: `${place(d.times, range)}%` }}>
             <i className={`h-[10px] w-[10px] rounded-full border-[1.5px] ${d.new ? 'border-[var(--ink-muted)] bg-[var(--surface)]' : `border-[var(--surface)] ${d.times > 1 ? 'bg-[var(--ok)]' : 'bg-[var(--ink-muted)]'}`}`} />
           </Tip>
         ))}
@@ -130,7 +132,7 @@ function Row({ r, range, live, days, worth }) {
       <b className="text-[14px] font-semibold">{r.n ? times(r.ratio) : '–'}</b>
       <span>
         {r.n ? `${r.above} of ${r.n}` : '–'}
-        {r.new > 0 && <span className="block"><Tip text={`${many(r.new, 'more upload')} ${r.new > 1 ? 'were' : 'was'} less than ${waited(days)} old in your last export. New uploads shows how ${r.new > 1 ? 'they are' : 'it is'} doing.`} className="cursor-help text-[12px] text-[var(--ink-secondary)]">+{r.new} new</Tip></span>}
+        {fresh > 0 && <span className="block"><Tip text={r.fresh ? `${many(fresh, 'newer upload')} ${fresh > 1 ? "don't" : "doesn't"} have final watch hours yet. New uploads shows how ${fresh > 1 ? 'they are' : 'it is'} doing.` : `${many(r.new, 'more upload')} ${r.new > 1 ? 'were' : 'was'} less than ${waited(days)} old in your last export. New uploads shows how ${r.new > 1 ? 'they are' : 'it is'} doing.`} className="cursor-help text-[12px] text-[var(--ink-secondary)]">+{fresh} new</Tip></span>}
       </span>
       <span className={worth ? tone(r.say) : ''}>{r.n ? count(r.watch) : '–'}</span>
       {live && <span>{r.n ? count(r.per_hour) : '–'}</span>}
