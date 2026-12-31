@@ -5,6 +5,7 @@ import { api } from '@/lib/api'
 import { cn } from '@/lib/utils'
 import { agenda, arrange, clock, isoDay, joinable, lastTime, laterShow, latestCheck, openVideos, pct, searchView, tickerCounts, watchRows } from '@/lib/marketNews'
 import { LivePanel, useLive } from '@/components/LiveBar'
+import { CheatSheet, SheetPicker } from '@/components/CheatSheets'
 import { hms, markedAt, marksFor } from '@/lib/liveShow'
 import { TickerBadge } from '@/components/ui/TickerBadge'
 import { Button, Input, Modal, SegmentedControl, Select, StatusDot, Tag, ToggleSwitch } from '@/components/ui/primitives'
@@ -38,6 +39,7 @@ export function MarketNews({ onOpenCard }) {
   const [making, setMaking] = useState(null)
   const [busy, setBusy] = useState('')
   const [asking, setAsking] = useState('')
+  const [sheet, setSheet] = useState('') // the cheat sheet that is open instead of the list
 
   const load = useCallback(async () => {
     const d = await api('GET', `/api/news${day ? `?day=${day}` : ''}`)
@@ -223,7 +225,8 @@ export function MarketNews({ onOpenCard }) {
       {failed ? <Notice>Couldn&apos;t finish looking at: {last.failed.map((k) => TOPIC[k] || k).join(', ')}. {last.id in SHOWS ? 'It tries again by itself.' : 'Check now looks again.'}</Notice> : null}
 
       <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_270px] xl:grid-cols-[minmax(0,1fr)_320px]">
-        <div className="min-w-0 px-6 py-5">
+        {sheet && <CheatSheet key={sheet} id={sheet} onClose={() => setSheet('')} />}
+        <div className={cn('min-w-0 px-6 py-5', sheet && 'hidden')}>
           {empty && !running && !hits && (
             <div className="py-16 text-center">
               <p className="text-[14px] font-medium text-[var(--ink)]">No news yet for this day</p>
@@ -284,6 +287,7 @@ export function MarketNews({ onOpenCard }) {
 
         <aside className="space-y-7 border-t border-[var(--border)] px-6 py-5 lg:border-l lg:border-t-0">
           <LivePanel />
+          <SheetPicker open={sheet} onOpen={setSheet} />
           {data.batches.length > 0 && <Today items={plan.today} name={isToday ? 'Coming up today' : 'On the calendar that day'} />}
           {shownPrices?.stocks?.length > 0 && <Watchlist rows={watchRows(shownPrices, before, since)} since={since} from={firstClock} />}
           {plan.later.length > 0 && (

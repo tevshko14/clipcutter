@@ -58,6 +58,7 @@ PLAN_AWAY = "Your Claude plan can't be used right now."
 _LOCK = threading.RLock()
 RUN: dict[str, Any] = {}  # the run in progress: day, batch, topics {key: waiting|searching|done|failed}
 _SEARCHES: set[subprocess.Popen] = set()  # what is being asked right now
+PLAN_USE: dict[str, dict] = {}  # five_hour and seven_day: how full, and when it starts again
 SLEPT_SEC = 60  # a search doesn't survive the Mac sleeping longer than this
 
 MORE = """- "more": the full breakdown, for a host who has to talk about this live without having read up on it. Spoken, plain language, and explain any term a normal viewer wouldn't know.
@@ -436,13 +437,13 @@ def _claude() -> str:
     return path
 
 
-def search(prompt: str, claude: str) -> tuple[dict, set[str]]:
-    """One web search on the Claude plan: its answer, and every link it was really shown."""
+def search(prompt: str, claude: str, need: str = "stories", model: str = "") -> tuple[dict, set[str]]:
+    """One web search on the Claude plan: its answer, which has a list called `need`, and every link it was really shown."""
     env = tlab._cli_env(claude)
     for k in ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"):
         env.pop(k, None)  # the plan only, never a paid key
     cmd = [claude, "-p", "--output-format", "stream-json", "--verbose", "--no-session-persistence", "--tools", "WebSearch,WebFetch",
-           "--allowedTools", "WebSearch,WebFetch", "--strict-mcp-config", "--mcp-config", '{"mcpServers":{}}']
+           "--allowedTools", "WebSearch,WebFetch", "--strict-mcp-config", "--mcp-config", '{"mcpServers":{}}'] + (["--model", model] if model else [])
     asked = subprocess.Popen(["nice", "-n", "5", *cmd], env=env, cwd=tempfile.gettempdir(), stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
     _SEARCHES.add(asked)
     try:
@@ -457,7 +458,7 @@ def search(prompt: str, claude: str) -> tuple[dict, set[str]]:
             asked.communicate()
     if RUN.get("slept"):
         raise Away("The Mac went to sleep during the search.")
-    return read_stream(out or "", err or "")
+    return read_stream(out or "", err or "", need)
 
 
 # ---------- a Mac that sleeps ----------
@@ -521,7 +522,7 @@ def salvage(text: str) -> dict:
     return {"stories": stories, "partial": True} if stories else {}
 
 
-def read_stream(out: str, err: str = "") -> tuple[dict, set[str]]:
+def read_stream(out: str, err: str = "", need: str = "stories") -> tuple[dict, set[str]]:
     seen, asked, final = set(), {}, None
     for line in out.splitlines():
         try:
@@ -532,6 +533,8 @@ def read_stream(out: str, err: str = "") -> tuple[dict, set[str]]:
             continue
         if ev.get("type") == "result":
             final = ev
+        if ev.get("type") == "rate_limit_event":
+            _note_use(ev.get("rate_limit_info"))
         content = (ev.get("message") or {}).get("content") if isinstance(ev.get("message"), dict) else None
         for part in (x for x in _list(content) if isinstance(x, dict)):
             if part.get("type") == "tool_use" and part.get("name") == "WebFetch":
@@ -546,12 +549,21 @@ def read_stream(out: str, err: str = "") -> tuple[dict, set[str]]:
         raise Away(str((final or {}).get("result") or err or "Claude didn't answer.")[:200])
     text = str(final.get("result") or "")
     answer = tlab._extract_json_obj(text)
-    if not isinstance(answer, dict) or not isinstance(answer.get("stories"), list):
-        answer = salvage(text)
+    if not isinstance(answer, dict) or not isinstance(answer.get(need), list):
+        answer = salvage(text) if need == "stories" else {}
     if not answer:
         log.info("News: unreadable answer, %d characters, ends with %r", len(text), text[-80:])
-        raise Away("The answer wasn't a list of stories.")
+        raise Away(f"The answer had no list of {need}.")
     return answer, seen
+
+
+def _note_use(info: Any) -> None:
+    """How much of his plan is used, in five hours and in seven days, and when each starts again. Claude says so with every answer."""
+    windows = info.get("unifiedWindows") if isinstance(info, dict) else None
+    for k in ("five_hour", "seven_day"):
+        w = windows.get(k) if isinstance(windows, dict) else None
+        if isinstance(w, dict) and isinstance(w.get("utilization"), (int, float)) and isinstance(w.get("resetsAt"), (int, float)):
+            PLAN_USE[k] = {"used": float(w["utilization"]), "again": float(w["resetsAt"])}
 
 
 def _line(s: dict) -> str:

@@ -206,6 +206,7 @@ import cc_auto as auto_numbers
 import cc_youtube as youtube
 import cc_numbers as numbers
 import cc_news as news
+import cc_sheets as sheets
 import cc_show_shorts as show_shorts
 import cc_receipts as receipts
 import cc_short_ideas as short_ideas
@@ -8303,6 +8304,65 @@ def api_news_pdf(day):
     return jsonify({"ok": True, "path": str(pdf)})
 
 
+# ---------- Market Desk: cheat sheets ----------
+
+
+@app.route("/api/sheets", methods=["GET"])
+def api_sheets():
+    return jsonify({"ok": True, **sheets.index()})
+
+
+@app.route("/api/sheets/settings", methods=["PUT"])
+def api_sheets_settings():
+    sheets.set_auto(bool((request.json or {}).get("auto")))
+    return jsonify({"ok": True, **sheets.index()})
+
+
+def _sheet(key, do=None):
+    """Do something to one sheet, then send it back as it is now."""
+    try:
+        if do:
+            do()
+        return jsonify({"ok": True, **sheets.state(key)})
+    except ValueError as e:
+        return jsonify({"error": str(e)}), 404 if key not in sheets.SHEETS else 400
+
+
+@app.route("/api/sheets/<key>", methods=["GET"])
+def api_sheet(key):
+    return _sheet(key)
+
+
+@app.route("/api/sheets/<key>/price", methods=["GET"])
+def api_sheet_price(key):
+    try:
+        return jsonify({"ok": True, "rows": sheets.price(key)})
+    except Exception as e:
+        log.info("Cheat sheet price: %s", str(e)[:160])
+        return jsonify({"ok": False, "rows": []})
+
+
+@app.route("/api/sheets/<key>/update", methods=["POST"])
+def api_sheet_update(key):
+    return _sheet(key, lambda: sheets.start(key))
+
+
+@app.route("/api/sheets/<key>/lines", methods=["POST"])
+def api_sheet_add(key):
+    return _sheet(key, lambda: sheets.add_line(key, str((request.json or {}).get("text") or "")))
+
+
+@app.route("/api/sheets/<key>/lines/<line_id>", methods=["DELETE"])
+def api_sheet_remove(key, line_id):
+    return _sheet(key, lambda: sheets.remove_line(key, line_id))
+
+
+@app.route("/api/sheets/<key>/back", methods=["POST"])
+def api_sheet_back(key):
+    data = request.json or {}
+    return _sheet(key, lambda: sheets.put_back(key, str(data.get("id") or ""), data.get("own")))
+
+
 @app.route("/api/ideas", methods=["GET"])
 def api_ideas():
     return jsonify({"ok": True, **_ideas()})
@@ -12406,6 +12466,7 @@ def main():
 
     # Market Desk's news list, ready before his shows
     news.begin_loop()
+    sheets.begin_loop()
     early.begin_loop(_channel_url)
     where_left.begin_loop(numbers.videos, lambda: news.now_et().date())
     auto_numbers.begin_loop(lambda: news.now_et().date(), plan.numbers_changed)

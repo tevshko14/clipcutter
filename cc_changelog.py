@@ -10,6 +10,14 @@ Write each line for Tevis: what he will notice, in plain words, no file or code 
 KINDS = ("new", "better", "fixed")
 
 RELEASES = [
+    {"version": "6.50.0", "date": "2026-12-30", "title": "Cheat sheets for your shows", "changes": [
+        ("new", "Market Desk has cheat sheets: one page per company or topic with how fast it's growing, answers to the questions viewers ask, the bull and the bear case, the latest news and the deals. Click one on the right, or type a few letters and press Enter."),
+        ("new", "There are 23 companies and 6 topics, such as who pays for AI data centers and chip export rules. BitMine and ETH share one sheet."),
+        ("new", "Every line has its source next to it and gets a second check that tries to prove it wrong. What can't be confirmed stays off the sheet. Each sheet says when its facts were checked."),
+        ("new", "Sheets stay up to date by themselves: after every earnings report, BitMine every Monday, topics every week, everything else once a month or when something big happens. The price and the latest news are always from today. New marks what changed since your last show."),
+        ("new", "The cross on a line takes it off for good, and you can add your own lines. Updates never change those. Update now makes a sheet again right away."),
+        ("new", "Sheets only use your Claude plan, one at a time, and leave room for the news checks. Nothing starts while you are live, except new earnings numbers and BitMine's Monday update. The switch is under the list."),
+    ]},
     {"version": "6.49.0", "date": "2026-12-30", "title": "News that is really new", "changes": [
         ("better", "New for the show only has what happened since your first list of the day. An older story the first search missed is in its own section below: New to you, but older."),
         ("new", "The time filter in Market Desk has New since your last check, with the time of that check. In the morning that is the afternoon check of the day before, so you see what came in overnight."),
