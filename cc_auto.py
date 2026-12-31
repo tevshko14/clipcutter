@@ -304,6 +304,15 @@ def stop() -> None:
         numbers.discard()
 
 
+def members() -> None:
+    """Which videos only members can see. Without an answer the last one stands."""
+    numbers._state("members_tried", str(time.time()))
+    try:
+        numbers.look_for_members()
+    except Exception as e:
+        log.info("The members-only list couldn't be read: %s", str(e)[:160])
+
+
 def run(today: dt.date, ask: Callable[..., Any] = youtube._ask, changed: Callable[[], None] = lambda: None, first: bool = False) -> bool:
     """One round: collect, compare while that is open, and bring the numbers in when he uses them. first: he just said so."""
     if not _BUSY.acquire(blocking=False):
@@ -329,6 +338,7 @@ def run(today: dt.date, ask: Callable[..., Any] = youtube._ask, changed: Callabl
                 raise ValueError("An export still waits in To check. Save or discard it first.")
             return False
         found, public = rows(b, end, start, reach, ask)
+        members()
         numbers.take(found, public, end.isoformat(), first and not on())
         if on():
             numbers.refresh()
@@ -355,6 +365,8 @@ def begin_loop(today: Callable[[], dt.date], changed: Callable[[], None], sleep:
         while True:
             sleep(150)
             try:
+                if time.time() - float(numbers._state("members_tried") or 0) >= EVERY:
+                    members()
                 if youtube.connected() and time.time() - float(numbers._state("auto_tried") or 0) >= youtube.pause(EVERY):
                     run(today(), changed=changed)
             except Exception as e:

@@ -8416,7 +8416,7 @@ def _ideas() -> dict:
 
 def _channel_state() -> dict:
     d, last = numbers.draft(), numbers.last_save()
-    return {"ok": True, "draft": d, "waiting": numbers.open_questions(d),
+    return {"ok": True, "draft": d, "waiting": numbers.open_questions(d), "members_out": numbers.members_out(),
             "last": {k: last[k] for k in ("at", "file", "added", "updated")} | {"undo": bool(last["draft"])} if last else None}
 
 
@@ -8627,6 +8627,16 @@ def api_channel_check():
         numbers.answer(items)
     except ValueError as e:
         return jsonify({"error": str(e)}), 400
+    return jsonify(_channel_state())
+
+
+@app.route("/api/channel/members", methods=["PUT"])
+def api_channel_members():
+    """Whether videos only members can see are left out of the numbers."""
+    out = (request.json or {}).get("out")
+    if not isinstance(out, bool):
+        return jsonify({"error": "Say on or off."}), 400
+    numbers.leave_members_out(out)
     return jsonify(_channel_state())
 
 

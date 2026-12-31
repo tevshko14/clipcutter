@@ -10,6 +10,11 @@ Write each line for Tevis: what he will notice, in plain words, no file or code 
 KINDS = ("new", "better", "fixed")
 
 RELEASES = [
+    {"version": "6.51.1", "date": "2026-12-31", "title": "No members-only videos in your numbers", "changes": [
+        ("fixed", "Videos only members can watch no longer land in To check when the numbers come straight from YouTube. Their few views would pull your averages down and count against a stock or show."),
+        ("new", "ClipCutter knows them from YouTube's own members-only list, not from the title. A line under To check says how many were left out and which ones. If you open one for everyone later, it comes in by itself."),
+        ("new", "The switch is under How ClipCutter decides, if you ever want them in."),
+    ]},
     {"version": "6.51.0", "date": "2026-12-31", "title": "See how an upload does from day 1", "changes": [
         ("better", "New uploads gives every video, livestream and Short its first answer after one day: ahead of your usual, about as usual, or behind. It's updated every day and final after a week. A livestream is final after two days, because nearly all of its views are in by then."),
         ("new", "You see the views after each of the first 7 days, and next to them how that compares with your usual at the same age."),

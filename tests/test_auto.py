@@ -116,6 +116,15 @@ class Auto(unittest.TestCase):
         nb.save()
         self.made_on(EXPORTED)
         yt._save({"client_id": "a", "client_secret": "b", "refresh": "long", "money": True})
+        nb._state("channel_id", "UCmine")
+        self.members = []  # what YouTube's members-only list has, and never the real one
+        real = nb.look_for_members
+        look = mock.patch.object(nb, "look_for_members", lambda: real(lambda url: self.page(self.members)))
+        look.start()
+        self.addCleanup(look.stop)
+
+    def page(self, ids, said=None):
+        return f'"numVideosText":{{"runs":[{{"text":"{said or len(ids)}"}},{{"text":" videos"}}]}}' + "".join(f'"contentId":"{i}","videoId":"other-video"' for i in ids)
 
     def made_on(self, day):
         """The last export was saved on the day it was made."""
@@ -181,6 +190,56 @@ class Auto(unittest.TestCase):
         nb.save()
         self.right(EXPORTED + 10 * D, ["new", "v00", "v39"])
         self.assertNotIn("secret", self.now())
+
+    def test_videos_only_members_can_see_are_left_out_by_themselves(self):
+        ids = [f"member{n:05d}" for n in range(3)]
+        self.run_()
+        for i in [*ids, "new"]:
+            self.videos[i] = (EXPORTED + D, 600, 50)
+        self.run_(first=True)
+        nb.answer([{"id": ids[0], "type": "Video", "ticker": "MEMBERS ONLY"}])
+        self.assertEqual(len(nb.draft()["new"]), 4)
+        self.members = ids
+        au.members()  # the list comes in later: they go, also one he had labeled
+        d = nb.draft()
+        self.assertEqual(([n["id"] for n in d["new"]], sorted(n["id"] for n in d["members"]), len(d["changed"])), (["new"], ids, 40))
+        nb.leave_members_out(False)  # the switch brings them back, with his label
+        self.assertEqual({n["id"]: n["ok"] for n in nb.draft()["new"]}, {"new": False, ids[0]: True, ids[1]: False, ids[2]: False})
+        nb.leave_members_out(True)
+        nb.answer([{"id": "new", "type": "Video", "ticker": "MU"}])
+        nb.save()
+        self.assertEqual((set(ids) & set(self.now()), "new" in self.now(), nb.draft()), (set(), True, None))
+        self.run_(EXPORTED + 9 * D)
+        self.assertEqual((nb.draft(), set(ids) & set(self.now())), (None, set()), "and they don't come back the next day")
+        self.members = ids[1:]  # one was opened for everyone
+        self.run_(EXPORTED + 12 * D)
+        self.assertEqual([n["id"] for n in nb.draft()["new"]], ids[:1])
+
+    def test_a_members_list_that_is_odd_changes_nothing(self):
+        a, b, c = (f"member{n:05d}" for n in range(3))
+        self.assertEqual((nb.look_for_members(), nb._members()), (0, set()))
+        self.members = [a, b]
+        au.members()
+        for page in ("", "<html>Before you continue</html>", '"contentId":"' + c + '"'):
+            with mock.patch.object(nb, "look_for_members", side_effect=OSError("offline")) if not page else mock.patch.object(self, "page", lambda ids, p=page: p):
+                au.members()
+            self.assertEqual(nb._members(), {a, b})
+        with mock.patch.object(self, "page", lambda ids, real=self.page: real([c], 250)):
+            au.members()
+        self.assertEqual(nb._members(), {a, b, c}, "a long list only shows its newest, the older ones stay known")
+        with nb.with_db() as conn:
+            conn.execute("CREATE TABLE IF NOT EXISTS channel_uploads (video TEXT PRIMARY KEY, kind TEXT, title TEXT, published REAL)")
+            conn.execute("INSERT OR REPLACE INTO channel_uploads VALUES (?,?,?,?)", (a, "Video", "x", 1))
+            conn.commit()
+        self.addCleanup(self.forget, a)
+        self.members = [a, b]
+        au.members()
+        self.assertEqual(nb._members(), {b}, "what everyone can see is never left out")
+
+    def forget(self, vid):
+        with nb.with_db() as conn:
+            conn.execute("DELETE FROM channel_uploads WHERE video = ?", (vid,))
+            conn.commit()
 
     def test_numbers_that_differ_are_shown_and_never_used(self):
         self.tube.scale = {"estimatedRevenue": 1.2}

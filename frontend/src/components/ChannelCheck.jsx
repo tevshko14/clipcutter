@@ -6,7 +6,7 @@ import { cn } from '@/lib/utils'
 import { count, day, length, many, money, percent, sort } from '@/lib/channel'
 import { AutoNumbers } from '@/components/AutoNumbers'
 import { Label, LabelForm } from '@/components/ChannelLabel'
-import { Button } from '@/components/ui/primitives'
+import { Button, ToggleSwitch } from '@/components/ui/primitives'
 
 const WHY = {
   short: '3 minutes or less', live: "Show's name in the title", video: 'Under 30 minutes, no show named', long: 'Long, but no show named', brief_show: 'Show named, but very short',
@@ -18,7 +18,7 @@ const NUMBERS = [
   ['rev', 'Revenue', money], ['imp', 'Impressions', count], ['ctr', 'Click rate', percent], ['engaged', 'Engaged views', count],
 ]
 
-export function ChannelCheck({ draft, last, labels, reading, onPick, onRead, act }) {
+export function ChannelCheck({ draft, last, labels, reading, membersOut, onPick, onRead, act }) {
   const [busy, setBusy] = useState(false)
 
   async function run(method, url, body) {
@@ -28,6 +28,7 @@ export function ChannelCheck({ draft, last, labels, reading, onPick, onRead, act
     return d
   }
   const answer = (items) => run('PUT', '/api/channel/check', { items })
+  const members = <Members out={membersOut} onChange={(out) => run('PUT', '/api/channel/members', { out })} />
 
   async function save() {
     const d = await run('POST', '/api/channel/save', {})
@@ -62,7 +63,7 @@ export function ChannelCheck({ draft, last, labels, reading, onPick, onRead, act
           If you can, add the <b className="font-semibold text-[var(--ink)]">Engaged views</b> column first, with the plus next to the columns. That's YouTube's stricter count: only people who stayed past the first seconds. ClipCutter keeps it when it's in the file.
         </p>
         <LastSave last={last} busy={busy} onUndo={undo} />
-        <Rules />
+        <Rules members={members} />
       </div>
     )
   }
@@ -120,6 +121,14 @@ export function ChannelCheck({ draft, last, labels, reading, onPick, onRead, act
             <Changed items={draft.changed} />
           </Fold>
         )}
+        {draft.members?.length > 0 && (
+          <Fold title={`${many(draft.members.length, 'members-only video')} left out`}>
+            <p className="max-w-[70ch] pb-2 text-[13px] leading-relaxed text-[var(--ink-secondary)]">Only members can watch these, so their few views would pull your averages down. They come from YouTube's own list. The switch is under How ClipCutter decides.</p>
+            <ul className="text-[13px] tabular-nums">
+              {draft.members.map((n) => <li key={n.id} className="flex gap-4 border-b border-[var(--border)] py-1.5 last:border-0"><span className="min-w-0 flex-1 truncate" title={n.title}>{n.title}</span><span className="text-[var(--ink-secondary)]">{day(n.date, true)}</span><span className="w-[90px] text-right">{many(n.views, 'view')}</span></li>)}
+            </ul>
+          </Fold>
+        )}
         <p className="py-3 text-[13px] text-[var(--ink-secondary)]">
           {draft.file}, {many(draft.seen, 'video')}, newest from {day(draft.newest)}.{' '}
           {draft.public === null && "YouTube's public view counts couldn't be reached, so that check was skipped."}
@@ -129,7 +138,7 @@ export function ChannelCheck({ draft, last, labels, reading, onPick, onRead, act
       </div>
       <div className="mt-8 [&>section]:mb-0 [&>section]:border-0 [&>section]:pb-0"><AutoNumbers act={act} onRead={onRead} /></div>
       <LastSave last={last} busy={busy} onUndo={undo} />
-      <Rules />
+      <Rules members={members} />
     </div>
   )
 }
@@ -273,7 +282,9 @@ function LastSave({ last, busy, onUndo }) {
 }
 
 /** Which rules fill in by themselves, and how often each agrees with the labels already there. */
-function Rules() {
+const Members = ({ out, onChange }) => <div className="pb-4"><ToggleSwitch id="members-out" checked={out} onCheckedChange={onChange} label="Leave out members-only videos" /></div>
+
+function Rules({ members }) {
   const [open, setOpen] = useState(false)
   const [data, setData] = useState(null)
   useEffect(() => {
@@ -285,6 +296,7 @@ function Rules() {
       <button type="button" aria-expanded={open} onClick={() => setOpen(!open)} className="flex cursor-pointer items-center gap-1.5 py-3 font-medium hover:text-[var(--ink-secondary)]">
         How ClipCutter decides<ChevronDown className={cn('h-4 w-4 text-[var(--ink-muted)] transition-transform', open && 'rotate-180')} />
       </button>
+      {open && members}
       {open && !data && <Loader2 className="h-4 w-4 animate-spin text-[var(--ink-muted)]" />}
       {open && data && (
         <>

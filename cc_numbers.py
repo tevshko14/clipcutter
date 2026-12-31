@@ -428,6 +428,63 @@ def trusted() -> set[str]:
 
 # ---------- an export comes in ----------
 
+# ---------- videos only members can see ----------
+
+def members_out() -> bool:
+    return _state("members_in") != "yes"
+
+
+def _members() -> set[str]:
+    return set(json.loads(_state("members") or "[]"))
+
+
+def read_members(page: str) -> tuple[set[str], int]:
+    """The videos on YouTube's own list of members-only videos, and how many it says there are. A page shows the newest hundred."""
+    said = re.search(r'"numVideosText":\{"runs":\[\{"text":"([\d,]+)"', page)
+    ids = set(re.findall(r'"contentId":"([\w-]{11})"', page)) or set(re.findall(r'"playlistVideoRenderer":\{"videoId":"([\w-]{11})"', page))
+    return ids, int(said.group(1).replace(",", "")) if said else 0
+
+
+def _apart(d: dict) -> dict:
+    """Members-only videos go to a list of their own in the draft. Their few views say nothing about how a stock or a show does."""
+    out = _members() if members_out() else set()
+    every = [*d["new"], *d.get("members", [])]
+    d["new"] = sorted((n for n in every if n["id"] not in out), key=lambda n: n["date"], reverse=True)
+    d["members"] = sorted((n for n in every if n["id"] in out), key=lambda n: n["date"], reverse=True)
+    return d
+
+
+def look_for_members(get: Callable[[str], str] = _get) -> int:
+    """Read YouTube's list and take them out of what waits. A list that couldn't be read changes nothing."""
+    channel = _state("channel_id")
+    if not channel:
+        return 0
+    ids, said = read_members(get(f"https://www.youtube.com/playlist?list=UUMO{channel[2:]}"))
+    if not ids or not said:
+        return 0
+    with _LOCK:
+        if len(ids) < said:  # a long list only shows its newest, so the older ones stay known. A whole one replaces the last, so a video that was opened for everyone comes in.
+            ids |= _members()
+        with with_db() as conn:  # what is on the public lists can be seen by everyone, whatever that page says
+            if conn.execute("SELECT 1 FROM sqlite_master WHERE name = 'channel_uploads'").fetchone():
+                ids -= {r["video"] for r in conn.execute("SELECT video FROM channel_uploads").fetchall()}
+        _state("members", json.dumps(sorted(ids)))
+        _state("members_read", str(time.time()))
+        d = draft()
+        if d:
+            _apart(d)
+            _keep(d if d["new"] or d["held"] or d["changed"] else None)
+    return len(ids)
+
+
+def leave_members_out(on: bool) -> None:
+    with _LOCK:
+        _state("members_in", "" if on else "yes")
+        d = draft()
+        if d:
+            _keep(_apart(d))
+
+
 def begin(raw: bytes, name: str, channel_url: str = "", look: Callable[..., dict[str, int]] = public_views) -> dict:
     """Read and check an export. Nothing reaches his numbers before save()."""
     rows = read_export(raw)
@@ -482,7 +539,7 @@ def _sort(rows: list[dict], name: str, starts: str, public: dict[str, int] | Non
         before = draft()
         here = {e["id"] for e in rows} | set(saved)
         if before:  # what still waited from the last export keeps waiting, and labels he approved stay approved
-            said = {n["id"]: n for n in before["new"] if n["ok"]}
+            said = {n["id"]: n for n in [*before["new"], *before.get("members", [])] if n["ok"]}
             reason = lambda n: re.sub(r"[\d,]+", "", n["why"])  # a view count in it moves every day
             use = {n["id"]: (reason(n), n["use"]) for n in [*before["new"], *before["held"]]}
             for n in [*out["new"], *out["held"]]:
@@ -492,8 +549,7 @@ def _sort(rows: list[dict], name: str, starts: str, public: dict[str, int] | Non
                 if n["id"] in said:
                     n.update({k: said[n["id"]][k] for k in ("type", "ticker", "ok")})
             out["new"] += [n for n in before["new"] if n["id"] not in here]
-        out["new"].sort(key=lambda n: n["date"], reverse=True)
-        _keep(out)
+        _keep(_apart(out))
         return out
 
 
