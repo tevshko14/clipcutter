@@ -1,36 +1,53 @@
 import React, { useState } from 'react'
-import { MEASURES, OPEN, PLURAL, TYPES, count, day, money, monthName, openNote, plural } from '@/lib/channel'
+import { MEASURES, OPEN, PLURAL, TYPES, count, day, fullYears, money, monthName, openNote, plural } from '@/lib/channel'
 import { Groups, Legend, Lines, Stacks } from '@/components/ChannelCharts'
 import { Label } from '@/components/ChannelLabel'
 import { Tip } from '@/components/ui/Tip'
-import { Button, SegmentedControl, Select } from '@/components/ui/primitives'
+import { Button, SegmentedControl, Select, ToggleSwitch } from '@/components/ui/primitives'
 
 const COLOR = { Video: 'var(--chart-1)', Livestream: 'var(--chart-2)', Short: 'var(--chart-3)' }
 const SPLIT = ['var(--chart-4)', 'var(--chart-5)', 'var(--chart-6)']
 const ROWS = 12
 const NAME = { views: 'Average views', engaged: 'Engaged views', watch: 'Watch hours', rev: 'Revenue', ctr: 'Click rate', subs: 'New subscribers' }
+const ENGAGED = { value: 'engaged', label: 'Engaged views', long: 'Average engaged views', show: count }
 const SHOW = { ...Object.fromEntries(MEASURES.map((m) => [m.value, m.show])), engaged: count, subs: (n) => (n === null ? '–' : n.toFixed(1)) }
 
 /** Videos, livestreams and Shorts each on their own, in stretches of time where every view was counted the same way. */
-export function ChannelOverview({ data }) {
+export function ChannelOverview({ data: saved }) {
   const [kind, setKind] = useState('Video')
   const [picked, setPicked] = useState('')
   const [measure, setMeasure] = useState('views')
+  const [joined, setJoined] = useState(() => localStorage.getItem('channel.fullYear') === 'on')
+  const full = joined && Boolean(saved.whole)
+  const data = full ? { ...saved, full, periods: fullYears(saved.periods, saved.whole), years: fullYears(saved.years, saved.whole) } : saved
   if (!data.periods.length) return <p className="py-20 text-center text-[14px] text-[var(--ink-secondary)]">Add a YouTube Studio export to see your channel here.</p>
 
   const p = data.periods.find((x) => x.key === picked) || data.periods[0]
   const cut = day(data.since, true)
-  const at = MEASURES.find((m) => m.value === measure)
-  const measures = <SegmentedControl value={measure} onChange={setMeasure} options={MEASURES.map(({ value, label }) => ({ value, label }))} />
+  const year = data.since.slice(0, 4)
+  const choices = MEASURES.map((m) => (full && data.alike && m.value === 'views' ? ENGAGED : m)) // counted the same all year, views are not
+  const at = choices[MEASURES.findIndex((m) => m.value === measure)]
+  const measures = <SegmentedControl value={at.value} onChange={(v) => setMeasure(v === 'engaged' ? 'views' : v)} options={choices.map(({ value, label }) => ({ value, label }))} />
+  const join = (on) => {
+    localStorage.setItem('channel.fullYear', on ? 'on' : 'off')
+    setJoined(on)
+    setPicked(on ? saved.whole.key : '')
+  }
   return (
     <div className="mx-auto max-w-[1180px] space-y-9 px-6 py-6">
       <section>
         <div className="flex flex-wrap items-center justify-between gap-3">
           <SegmentedControl value={kind} onChange={setKind} options={[...TYPES.map((t) => ({ value: t, label: PLURAL[t] })), { value: 'all', label: 'All together' }]} />
-          <Select title="Period" value={p.key} onChange={(e) => setPicked(e.target.value)}>{data.periods.map((x) => <option key={x.key} value={x.key}>{x.label}</option>)}</Select>
+          <div className="flex items-center gap-4">
+            {saved.whole && <ToggleSwitch id="full-year" checked={full} onCheckedChange={join} label={`Full year ${year}`} />}
+            <Select title="Period" value={p.key} onChange={(e) => setPicked(e.target.value)}>{data.periods.map((x) => <option key={x.key} value={x.key}>{x.label}</option>)}</Select>
+          </div>
         </div>
         <p className="mt-3 text-[13px] text-[var(--ink-secondary)]">
-          {p.new ? `YouTube started counting a view the moment a video plays. Everything here is from ${cut} on, so it all compares fairly.` : `Views here were counted the old way, so don't compare them with views from ${cut} on.`}
+          {full ? (data.alike
+            ? `YouTube counts more views since ${cut}. The charts use engaged views, which are counted the same all along, so every month and year compares fairly.`
+            : `YouTube counts more views since ${cut}, so views from before and after don't compare. Watch hours, revenue and click rate do.`)
+            : p.new ? `YouTube started counting a view the moment a video plays. Everything here is from ${cut} on, so it all compares fairly.` : `Views here were counted the old way, so don't compare them with views from ${cut} on.`}
           {kind === 'Short' && " Only YouTube's numbers, without Instagram and TikTok."}
         </p>
         {p.thin && <p className="mt-2 text-[13px] text-[var(--warn)]">The saved numbers for this year are far lower than what YouTube shows. A Lifetime export with these videos in it fixes that.</p>}
@@ -140,7 +157,7 @@ function Together({ data, p, at, measures }) {
 
       <section>
         <Title name="Year by year" aside={measures}>
-          {at.long} per upload.{at.value === 'views' && ` ${data.since.slice(0, 4)} is split where YouTube changed how it counts views.`}{thin.length > 0 && ` The saved numbers for ${thin.join(' and ')} are too low to compare.`}
+          {at.long} per upload.{at.value === 'views' && !data.full && ` ${data.since.slice(0, 4)} is split where YouTube changed how it counts views.`}{thin.length > 0 && ` The saved numbers for ${thin.join(' and ')} are too low to compare.`}
         </Title>
         <Groups name={`${at.long} per upload by year and kind`} labels={years.map((y) => y.label)} format={at.show} series={byYear} />
         <div className="mt-2 flex justify-end"><Legend series={byYear} /></div>

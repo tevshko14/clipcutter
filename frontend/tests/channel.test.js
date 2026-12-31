@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { curvePath, part, afterDays, ageOf, doublings, fits, reason, find, held, howItGoes, length, listed, matching, monthName, openNote, place, ready, sort, steps } from '../src/lib/channel.js'
+import { curvePath, part, afterDays, ageOf, doublings, fits, fullYears, reason, find, held, howItGoes, length, listed, matching, monthName, openNote, place, ready, sort, steps } from '../src/lib/channel.js'
 
 const item = (more = {}) => ({ id: 'a', type: 'Video', ticker: 'MU', sure: { type: true, ticker: true }, why: '', use: null, ok: false, ...more })
 const unsure = { type: true, ticker: false }
@@ -47,6 +47,15 @@ test('a month says which part of it counts, and why it is not finished', () => {
   assert.equal(openNote({ month: '2026-11', open: '' }, '2026-12-25'), null)
   assert.match(openNote({ month: '2026-12', open: 'running' }, '2026-12-25').text, /^Dec is still running\. These numbers are from Dec 25/)
   assert.match(openNote({ month: '2026-11', open: 'early' }, '2026-11-30').text, /next export completes/)
+})
+
+test('a year that was split can be one again, also when the next one has begun', () => {
+  const p = (key, label = key) => ({ key, label })
+  const whole = p('2026whole', '2026')
+  const names = (list) => fullYears(list, whole).map((x) => x.key)
+  assert.deepEqual(names([p('new', 'Since Aug 27, 2026'), p('2026', '2026 to Aug 26'), p('2025')]), ['2026whole', '2025'])
+  assert.deepEqual(names([p('new'), p('2027'), p('2026new'), p('2026'), p('2025')]), ['2027', '2026whole', '2025'])
+  assert.deepEqual(fullYears([p('2025')], null).map((x) => x.key), ['2025'])
 })
 
 test('the list can start where the new way of counting starts', () => {

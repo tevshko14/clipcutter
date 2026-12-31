@@ -270,6 +270,18 @@ class Showing(Base):
         self.assertEqual([(p["key"], p["label"], p["kinds"]["Video"]["n"]) for p in o["periods"]],
                          [("new", "Since Aug 27, 2026", 3), ("2027", "2027", 1), ("2026new", "2026 since Aug 27", 2), ("2026", "2026 to Aug 26", 1), ("2025", "2025", 1)])
 
+    def test_the_year_of_the_change_can_be_seen_in_one_piece(self):
+        on = lambda i, date, views, engaged, **more: fresh(i, f"Micron {i}", date=date, views=views, engaged=engaged, **more)
+        vs = [on(1, "2026-02-03", 100, 100), on(2, "2026-08-26", 300, 300), on(3, "2026-08-27", 900, 500), on(4, "2026-12-02", 1100, 700), on(5, "2025-08-30", 50, 50)]
+        o = nb.overview(vs, ["MU"], dt.date(2026, 12, 31))
+        w, apart = o["whole"], [p for p in o["years"] if p["key"].startswith("2026")]
+        self.assertEqual((w["label"], w["new"], w["all"]["n"], w["kinds"]["Video"]["engaged"], [(m["month"], m["part"], m["kinds"]["Video"]["n"]) for m in w["months"]]),
+                         ("2026", False, 4, 400, [("2026-02", "", 1), ("2026-08", "", 2), ("2026-12", "", 1)]))
+        self.assertEqual({k: sum(p["all"]["all"][k] for p in apart) for k in ("watch", "rev", "subs")}, w["all"]["all"])
+        self.assertEqual((o["alike"], [p["key"] for p in o["periods"]]), (True, ["new", "2026", "2025"]))  # without the switch it's all as before
+        self.assertFalse(nb.overview([*vs, on(6, "2026-03-01", 70, None)], ["MU"])["alike"])
+        self.assertIsNone(nb.overview(vs[2:], ["MU"])["whole"])  # nothing was split
+
     def test_a_month_says_when_it_is_not_finished(self):
         vs = [fresh(i, f"Micron {i}", date=f"2026-{m:02}-05") for i, m in enumerate((10, 11, 12))]
         states = lambda today, read: [m["open"] for m in nb.overview(vs, ["MU"], today, read)["periods"][0]["months"]]

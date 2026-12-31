@@ -10,6 +10,10 @@ Write each line for Tevis: what he will notice, in plain words, no file or code 
 KINDS = ("new", "better", "fixed")
 
 RELEASES = [
+    {"version": "6.52.0", "date": "2026-12-31", "title": "2026 as one full year", "changes": [
+        ("new", "Channel > Overview has a switch, Full year 2026. It puts the two halves back together everywhere: the period menu, August in the monthly charts and tables, and Year by year. ClipCutter remembers it, and off is exactly as before."),
+        ("new", "With the switch on, the charts use engaged views instead of views. YouTube counts those the same before and after its August change, so all twelve months and every year compare fairly. The tables still show both."),
+    ]},
     {"version": "6.51.1", "date": "2026-12-31", "title": "No members-only videos in your numbers", "changes": [
         ("fixed", "Videos only members can watch no longer land in To check when the numbers come straight from YouTube. Their few views would pull your averages down and count against a stock or show."),
         ("new", "ClipCutter knows them from YouTube's own members-only list, not from the title. A line under To check says how many were left out and which ones. If you open one for everyone later, it comes in by itself."),

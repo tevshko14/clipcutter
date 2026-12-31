@@ -39,6 +39,13 @@ export function openNote({ month, open }, read) {
     : `These numbers are from ${day(read)}, when the last uploads of ${name} were still collecting views. Your next export completes them.` }
 }
 
+/** Every year in one piece: the parts of the year YouTube changed its counting in make way for the whole of it. */
+export function fullYears(list, whole) {
+  if (!whole) return list
+  const years = list.filter((p) => p.key !== 'new' && !p.key.startsWith(whole.label))
+  return [...years, whole].sort((a, b) => b.label.localeCompare(a.label))
+}
+
 const two = (n) => String(n).padStart(2, '0')
 export function length(sec) {
   const min = Math.floor(sec / 60)

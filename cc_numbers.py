@@ -840,8 +840,8 @@ def _by_month(vs: list[dict]) -> list[tuple[str, list[dict]]]:
     return sorted(by.items())
 
 
-def _period(key: str, label: str, vs: list[dict], core: list[str], read: dt.date, today: dt.date) -> dict:
-    """One stretch of time in which every view was counted the same way, each kind of video on its own."""
+def _period(key: str, label: str, vs: list[dict], core: list[str], read: dt.date, today: dt.date, whole: bool = False) -> dict:
+    """One stretch of time in which every view was counted the same way, each kind of video on its own. whole: the year of the change in one piece."""
     kinds = {}
     for t in TYPES:
         mine = [v for v in vs if v["type"] == t]
@@ -854,15 +854,15 @@ def _period(key: str, label: str, vs: list[dict], core: list[str], read: dt.date
     months = []
     for m, of in _by_month(vs):
         by = {t: [v for v in of if v["type"] == t] for t in TYPES}
-        months.append({"month": m, "open": _unfinished(m, read, today), "part": (("from" if new_count(of[0]) else "to") if m == f"{SHIFT:%Y-%m}" else ""),
+        months.append({"month": m, "open": _unfinished(m, read, today), "part": (("from" if new_count(of[0]) else "to") if m == f"{SHIFT:%Y-%m}" and not whole else ""),
                        "kinds": {t: {**_sum_up(by[t]), "lines": {c: _sum_up([v for v in by[t] if v["ticker"] == c]) for c in kinds[t]["lines"]}} for t in TYPES}})
     long = [v["views"] or 0 for v in vs if v["type"] == "Video"]
-    return {"key": key, "label": label, "new": new_count(vs[0]), "kinds": kinds, "all": _sum_up(vs), "months": months,
+    return {"key": key, "label": label, "new": not whole and new_count(vs[0]), "kinds": kinds, "all": _sum_up(vs), "months": months,
             "thin": bool(long) and statistics.median(long) < 100}  # saved from exports that didn't count everything
 
 
 def overview(vs: list[dict], core: Iterable[str], today: dt.date | None = None, read: dt.date | None = None) -> dict:
-    """His pivot tables, from the same rows. No period mixes the old and the new way of counting views."""
+    """His pivot tables, from the same rows. No period mixes the old and the new way of counting views, except the whole year he can switch to."""
     today, core, last = today or dt.date.today(), list(core), max((v["date"] for v in vs), default="")
     read = read or (dt.date.fromisoformat(last) if last else today)
     cut = f"{SHIFT:%b} {SHIFT.day}"
@@ -877,7 +877,10 @@ def overview(vs: list[dict], core: Iterable[str], today: dt.date | None = None, 
     since = [_period("new", f"Since {cut}, {SHIFT.year}", fresh, core, read, today)] if fresh else []
     only = sum(p["new"] for p in years) == 1  # until 2027 has videos, that year is the whole new count
     recent = _by_month([v for v in vs if v["type"] in TYPES])[-13:]
-    return {"periods": since + [p for p in years if not (only and p["new"])], "years": [{k: p[k] for k in ("key", "label", "new", "kinds", "all", "thin")} for p in years],
+    both = [v for v in vs if v["date"][:4] == str(SHIFT.year)] if {(SHIFT.year, True), (SHIFT.year, False)} <= set(parts) else []
+    whole = _period(f"{SHIFT.year}whole", str(SHIFT.year), both, core, read, today, whole=True) if both else None
+    # Engaged views are counted alike before and after. They stand in for views only when every video has them.
+    return {"whole": whole, "alike": all(v.get("engaged") is not None or not v["views"] for v in vs), "periods": since + [p for p in years if not (only and p["new"])], "years": [{k: p[k] for k in ("key", "label", "new", "kinds", "all", "thin")} for p in years],
             "long": [{"month": m, "open": _unfinished(m, read, today), "kinds": {t: _sum_up([v for v in of if v["type"] == t]) for t in TYPES}} for m, of in recent],
             "since": SHIFT.isoformat(), "read": read.isoformat() if vs else "", "through": last, "videos": len(vs), "engaged": any(v.get("engaged") is not None for v in vs)}
 
